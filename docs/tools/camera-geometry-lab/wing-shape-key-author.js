@@ -27,7 +27,10 @@
       'Edits drive the shared module live. <b>Preview reach</b> forces any key whatever the pose (1 = shoulder one full wing away). Shows the first Kenkari hand.</div>'+
       '<div class="lab-row"><label><input type="checkbox" id="wskEnabled" checked> Wing shape keys</label><label><input type="checkbox" id="wskSpine" checked title="Ride the wing\'s side-view centreline as it shortens, so there is no sideways offset."> Follow spine</label>'+
         '<label>Preview reach <select id="wskMode"><option value="auto">Auto (from the pose)</option><option value="manual">Manual</option><option value="sweep">Sweep</option></select></label></div>'+
-      '<div class="lab-row"><label title="The wing extends as far as it can without touching the portrait\'s opaque art (the wing\'s own spine, carried through the live hand pose, feels a distance field baked once from the portrait). Off: the older rule, closing from Start reach."><input type="checkbox" id="wskWhisker" checked> Portrait whisker drives the length</label><label title="Draw the whisker-tip sphere (the collider) in the 3D preview: green clear, red touching the portrait."><input type="checkbox" id="wskTipShow" checked> Show tip sphere</label></div>'+
+      '<div class="lab-row"><label title="The wing extends as far as it can without touching the portrait\'s opaque art (the wing\'s own spine, carried through the live hand pose, feels a distance field baked once from the portrait). Off: the older rule, closing from Start reach."><input type="checkbox" id="wskWhisker" checked> Portrait whisker drives the length</label><label title="Draw the collider in the 3D preview: the tested wing vertices (outline mode) or the tip sphere (spine mode; green clear, red touching)."><input type="checkbox" id="wskTipShow" checked> Show collider</label></div>'+
+      '<div class="lab-row"><label title="Outline: the wing\'s own shape is tested against the portrait. Spine: only its centreline with a sphere at the tip.">Collider <select id="wskMode"><option value="outline">Wing outline</option><option value="spine">Spine + tip sphere</option></select></label>'+
+        '<label title="Original: the GLB\'s own wing, scaled about the grip. Keyed: the shape-key wing at each length.">Outline geometry <select id="wskGeom"><option value="original">Original geometry</option><option value="keyed">Shape-keyed</option></select></label></div>'+
+      '<div class="lab-grid">'+slider('wskOutMargin','Outline margin (× portrait height)',0,.05,.001,'Slack around the wing outline before it counts as touching.')+slider('wskOutClear','Outline depth tolerance (× portrait height)',0,.3,.005,'How far behind the card a wing vertex may be before it counts as hidden. The wing\'s trailing edge naturally leans back; raise this to let it.')+slider('wskOutSamples','Outline samples',8,160,1,'Vertices of the wing tested (fixed stride).')+'</div>'+
       '<div class="lab-grid">'+slider('wskMargin','Whisker tip sphere radius (× portrait height)',0,.12,.002,'The sphere at the end of the whisker: the wing stops where it would touch opaque art, smoothly.')+
         slider('wskClear','Whisker depth clearance (× portrait height)',0,.15,.005,'Over the portrait\'s art, the spine counts as touching once it is behind the card by more than this. On or in front of the card is fine.')+
         slider('wskExtend','Lengthen speed (wings/s)',.3,10,.1,'How fast the wing may grow back.')+
@@ -50,7 +53,7 @@
       '<div id="wskMessage" class="small" role="status"></div>';
 
     // ---- controls <-> module settings ----
-    const ids=['wskReach','wskMargin','wskClear','wskExtend','wskRetract','wskSamples','wskStart','wskRamp','wskRampDeg','wskSmooth','wskFromX','wskFromY','wskToX','wskToY','wskBow'];
+    const ids=['wskReach','wskMargin','wskClear','wskExtend','wskRetract','wskOutMargin','wskOutClear','wskOutSamples','wskSamples','wskStart','wskRamp','wskRampDeg','wskSmooth','wskFromX','wskFromY','wskToX','wskToY','wskBow'];
     const keyIds=start.keys.slice(1).map((_,i)=>['wskA'+i,'wskR'+i,'wskT'+i]);
     const num=id=>Number(el(id).value);
     const out=id=>{const o=el(id+'Out'),v=el(id).value;if(o.textContent!==v)o.textContent=v;};
@@ -58,14 +61,14 @@
       const s=M.getSettings();
       el('wskEnabled').checked=s.enabled;el('wskSpine').checked=s.spine.enabled;el('wskWhisker').checked=s.whisker.enabled;
       const set=(id,v)=>{const input=el(id);input.value=clamp(v,+input.min,+input.max);out(id);};
-      set('wskMargin',s.whisker.margin);set('wskClear',s.whisker.clearance);set('wskExtend',s.whisker.extendPerSecond);set('wskRetract',s.whisker.retractPerSecond);set('wskSamples',s.whisker.samples);
+      set('wskMargin',s.whisker.margin);set('wskOutMargin',s.whisker.outlineMargin);set('wskOutClear',s.whisker.outlineClearance);set('wskOutSamples',s.whisker.outlineSamples);el('wskMode').value=s.whisker.mode;el('wskGeom').value=s.whisker.outlineGeometry;set('wskClear',s.whisker.clearance);set('wskExtend',s.whisker.extendPerSecond);set('wskRetract',s.whisker.retractPerSecond);set('wskSamples',s.whisker.samples);
       set('wskStart',s.startReach);set('wskRamp',s.ramp);set('wskRampDeg',s.radiusRampDeg);set('wskSmooth',s.smoothing.iterations);
       set('wskFromX',s.cutCurve.from[0]);set('wskFromY',s.cutCurve.from[1]);set('wskToX',s.cutCurve.to[0]);set('wskToY',s.cutCurve.to[1]);set('wskBow',s.cutCurve.bow);
       s.keys.slice(1).forEach((k,i)=>{set('wskA'+i,k.angleScale);set('wskR'+i,k.radiusScale);set('wskT'+i,k.thickness||0);});
     }
     function write(){ // Controls -> module (one patch per change), then persist the draft.
       const s=M.getSettings();
-      const patch={enabled:el('wskEnabled').checked,spine:{enabled:el('wskSpine').checked},whisker:{enabled:el('wskWhisker').checked,margin:num('wskMargin'),clearance:num('wskClear'),extendPerSecond:num('wskExtend'),retractPerSecond:num('wskRetract'),samples:num('wskSamples')},startReach:num('wskStart'),ramp:num('wskRamp'),radiusRampDeg:num('wskRampDeg'),
+      const patch={enabled:el('wskEnabled').checked,spine:{enabled:el('wskSpine').checked},whisker:{enabled:el('wskWhisker').checked,mode:el('wskMode').value,outlineGeometry:el('wskGeom').value,outlineMargin:num('wskOutMargin'),outlineClearance:num('wskOutClear'),outlineSamples:num('wskOutSamples'),margin:num('wskMargin'),clearance:num('wskClear'),extendPerSecond:num('wskExtend'),retractPerSecond:num('wskRetract'),samples:num('wskSamples')},startReach:num('wskStart'),ramp:num('wskRamp'),radiusRampDeg:num('wskRampDeg'),
         smoothing:{iterations:num('wskSmooth')},cutCurve:{from:[num('wskFromX'),num('wskFromY')],to:[num('wskToX'),num('wskToY')],bow:num('wskBow')},
         keys:s.keys.map((k,i)=>i===0?k:{name:k.name,angleScale:num('wskA'+(i-1)),radiusScale:num('wskR'+(i-1)),thickness:num('wskT'+(i-1))})};
       M.configure(patch);
@@ -75,7 +78,7 @@
     el('wskReach').value=1;out('wskReach'); // Manual preview starts at one full wing.
     try{const saved=JSON.parse(localStorage.getItem(DRAFT_STORE)||'null');if(saved&&typeof saved==='object')M.configure(saved);}catch(_){}
     read();
-    for(const id of [...ids.filter(i=>i!=='wskReach'),...keyIds.flat(),'wskEnabled','wskSpine','wskWhisker'])el(id).addEventListener('input',write);
+    for(const id of [...ids.filter(i=>i!=='wskReach'),...keyIds.flat(),'wskEnabled','wskSpine','wskWhisker','wskMode','wskGeom'])el(id).addEventListener('input',write);
     el('wskReach').addEventListener('input',()=>out('wskReach'));
     el('wskReset').onclick=()=>{M.resetSettings();try{localStorage.removeItem(DRAFT_STORE);}catch(_){}read();el('wskMessage').textContent='Reset to the shipped defaults.';};
     el('wskCopy').onclick=async()=>{
@@ -114,9 +117,30 @@
       const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshBasicMaterial({color:0x44ff88,wireframe:true,transparent:true,opacity:.7,depthTest:false}));
       mesh.renderOrder=999;mesh.frustumCulled=false;mesh.visible=false;mesh.name='WingWhiskerTipSphere';scene.add(mesh);tips[index]=mesh;return mesh;
     }
+    let outlinePoints=null;
+    function updateOutline(show,hands){ // The wing's tested vertices (world space), yellow; shown in Outline mode.
+      if(!THREE||!scene)return;
+      if(!outlinePoints){
+        const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(2*400*3),3));
+        outlinePoints=new THREE.Points(g,new THREE.PointsMaterial({color:0xffd23a,size:4,sizeAttenuation:false,depthTest:false,transparent:true}));
+        outlinePoints.renderOrder=998;outlinePoints.frustumCulled=false;outlinePoints.name='WingWhiskerOutlinePoints';scene.add(outlinePoints);
+      }
+      let n=0;const arr=outlinePoints.geometry.attributes.position.array;
+      if(show)for(const h of hands){
+        if(!h.outlinePts||!h.mesh)continue;
+        const e=h.mesh.matrixWorld.elements;
+        for(let k=0;k<h.outlineCount&&n<800;k++,n++){
+          const x=h.outlinePts[k*3],y=h.outlinePts[k*3+1],z=h.outlinePts[k*3+2];
+          arr[n*3]=e[0]*x+e[4]*y+e[8]*z+e[12];arr[n*3+1]=e[1]*x+e[5]*y+e[9]*z+e[13];arr[n*3+2]=e[2]*x+e[6]*y+e[10]*z+e[14];
+        }
+      }
+      outlinePoints.geometry.setDrawRange(0,n);outlinePoints.geometry.attributes.position.needsUpdate=n>0;outlinePoints.visible=n>0;
+    }
     function updateTips(){
       const W=global.HobunjiWingWhisker,s=M.getSettings(),show=!!(W&&M.inspectAll&&s.whisker.enabled&&THREE&&scene&&el('wskTipShow')?.checked);
-      const hands=show?M.inspectAll():[];let used=0;
+      const all=(W&&M.inspectAll&&s.whisker.enabled&&THREE&&scene)?M.inspectAll():[];
+      updateOutline(s.whisker.mode==='outline'&&!!el('wskTipShow')?.checked,all);
+      const hands=show&&s.whisker.mode==='spine'?all:[];let used=0;
       for(const h of hands){
         if(!h.whisker||!h.spine||!h.root||!W.tipSphere(h.root,h.mesh,h.spine,h.whisker.fraction,s.whisker,tipPos))continue;
         const m=tipMesh(used++);if(!m)break;

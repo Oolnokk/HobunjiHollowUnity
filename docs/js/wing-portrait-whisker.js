@@ -127,6 +127,27 @@
     return result;
   }
 
+  // Outline test support: prepare(root, mesh, opts, out) captures the mesh-source -> portrait-plane matrix and the sphere/clearance in
+  // plane units (out is reused; returns null without a portrait); gap(prep, x, y, z) is the continuous gap of a source-space point
+  // (<= 0 = touching: near opaque art while behind the card). The wing's own outline points go through this instead of a spine.
+  function prepare(root, mesh, opts, out) {
+    const plane = planeFor(root), grid = plane && gridFor(root);
+    if (!grid || !mesh) return null;
+    const s = scratch();
+    plane.updateWorldMatrix?.(true, false);
+    s.inv.copy(plane.matrixWorld).invert();
+    s.m.multiplyMatrices(s.inv, mesh.matrixWorld);
+    out.grid = grid; out.radius = opts.margin * grid.modelH; out.clearance = opts.clearance * grid.modelH;
+    if (!out.e) out.e = new Float64Array(16);
+    for (let i = 0; i < 16; i++) out.e[i] = s.m.elements[i];
+    return out;
+  }
+  function gap(prep, x, y, z) {
+    const e = prep.e;
+    const px = e[0] * x + e[4] * y + e[8] * z + e[12], py = e[1] * x + e[5] * y + e[9] * z + e[13], pz = e[2] * x + e[6] * y + e[10] * z + e[14];
+    return Math.max(sample(prep.grid, px, py) - prep.radius, pz + prep.clearance);
+  }
+
   // World-space tip sphere for visualisation: the spine point at `fraction` (0..1, interpolated) through the wing mesh's pose, and
   // the sphere radius (opts.margin of the portrait height, scaled by the plane's world scale). out: {x, y, z, r}. False without a portrait.
   function tipSphere(root, mesh, spine, fraction, opts, out) {
@@ -140,5 +161,5 @@
     return true;
   }
 
-  global.HobunjiWingWhisker = { tipSphere, bakeMask, sample, whisker, spineFraction, invalidate, gridFor, OPAQUE };
+  global.HobunjiWingWhisker = { prepare, gap, tipSphere, bakeMask, sample, whisker, spineFraction, invalidate, gridFor, OPAQUE };
 })(typeof window === 'undefined' ? globalThis : window);

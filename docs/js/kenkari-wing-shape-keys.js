@@ -34,7 +34,7 @@
     // Driver. The whisker (js/wing-portrait-whisker.js) lets the wing extend as far as it can without touching the portrait's opaque
     // art (its spine must not go behind the card, by more than clearance, wherever the card is opaque); margin (the radius of the whisker-tip sphere)/clearance are fractions of the portrait height; extendPerSecond eases lengthening (shortening is immediate: no touching).
     // With the whisker off (or before a portrait exists) the older distance rule applies: closing starts at startReach full wings.
-    whisker: { enabled: true, margin: 0.03, clearance: 0.01, samples: 24, extendPerSecond: 2.5, retractPerSecond: 7 },
+    whisker: { enabled: true, mode: 'outline', outlineGeometry: 'original', outlineMargin: 0.006, outlineClearance: 0.09, outlineSamples: 64, margin: 0.03, clearance: 0.01, samples: 24, extendPerSecond: 2.5, retractPerSecond: 7 },
     startReach: 1.35, // Wing begins to close once the shoulder is closer than this many full wings: >1 so it is already closing before it would lie over the torso. The gap to the shoulder is bridged by the arm (bicep) meanwhile.
     // thickness (optional): the folded wing is squeezed into a band at most this tall above the curve (smooth, order-preserving),
     // so the shortest key literally is the cut curve with a hair of body, never degenerate. Others have none.
@@ -60,7 +60,9 @@
       if (patch.smoothing && typeof patch.smoothing === 'object') for (const k of ['iterations', 'lambda', 'mu']) if (Number.isFinite(Number(patch.smoothing[k]))) settings.smoothing[k] = Number(patch.smoothing[k]);
       if (patch.whisker && typeof patch.whisker === 'object') {
         if (typeof patch.whisker.enabled === 'boolean') settings.whisker.enabled = patch.whisker.enabled;
-        for (const k of ['margin', 'clearance', 'samples', 'extendPerSecond', 'retractPerSecond']) if (Number.isFinite(Number(patch.whisker[k]))) settings.whisker[k] = Math.max(0, Number(patch.whisker[k]));
+        if (patch.whisker.mode === 'outline' || patch.whisker.mode === 'spine') settings.whisker.mode = patch.whisker.mode;
+        if (patch.whisker.outlineGeometry === 'original' || patch.whisker.outlineGeometry === 'keyed') settings.whisker.outlineGeometry = patch.whisker.outlineGeometry;
+        for (const k of ['margin', 'outlineMargin', 'outlineClearance', 'outlineSamples', 'clearance', 'samples', 'extendPerSecond', 'retractPerSecond']) if (Number.isFinite(Number(patch.whisker[k]))) settings.whisker[k] = Math.max(0, Number(patch.whisker[k]));
       }
       if (patch.spine && typeof patch.spine === 'object') {
         if (typeof patch.spine.enabled === 'boolean') settings.spine.enabled = patch.spine.enabled;
@@ -153,6 +155,18 @@
     while (i < last - 1 && r < keys[i + 1].reach) i++;
     const hi = keys[i].reach, lo = keys[i + 1].reach;
     return { a: i, b: i + 1, t: smooth(clamp((hi - r) / Math.max(1e-6, hi - lo), 0, 1)) };
+  }
+
+  const rk = { a: 0, b: 0, t: 0 };
+  function resolveKeysInto(reach, out) { // resolveKeys without the allocation (hot path of the outline search).
+    const r = reach / Math.max(1e-6, settings.startReach), keys = settings.keys, last = keys.length - 1;
+    if (r >= keys[0].reach) { out.a = 0; out.b = 0; out.t = 0; return out; }
+    if (r <= keys[last].reach) { out.a = last; out.b = last; out.t = 0; return out; }
+    let i = 0;
+    while (i < last - 1 && r < keys[i + 1].reach) i++;
+    const hi = keys[i].reach, lo = keys[i + 1].reach;
+    out.a = i; out.b = i + 1; out.t = smooth(clamp((hi - r) / Math.max(1e-6, hi - lo), 0, 1));
+    return out;
   }
 
   const states = new WeakMap(); // visual -> state
@@ -265,9 +279,52 @@
   // Applies a reach to this visual. Returns true when vertices were rewritten.
   // ctx (optional, from the pose solver): {root, restBone, distance}. With it the portrait whisker sets the reach: the full wing's
   // spine, through the hand's live pose, feels for the portrait's opaque art; the wing is as long as the spine got before contact.
+  const prep = {};
+  // Smallest gap (<= 0 = touching) over the wing's sampled vertices when the wing is `ratio` of full length (the key blend for that
+  // length, through the hand's live pose). Samples are a fixed stride of the wing's own vertices: its real outline, not a centreline.
+  function outlineGap(state, ratio, record) {
+    const original = settings.whisker.outlineGeometry !== 'keyed'; // 'original': the GLB's own wing scaled about the grip origin.
+    if (!original) resolveKeysInto(ratio * settings.startReach, rk);
+    const W = global.HobunjiWingWhisker, part = state.parts[0], ka = original ? part.source : keyedArray(part, rk.a), kb = original ? ka : keyedArray(part, rk.b), t = original ? 0 : rk.t, ids = state.outline;
+    let min = Infinity;
+    for (let k = 0; k < ids.length; k++) {
+      const o = ids[k] * 3, m = original ? ratio : 1;
+      const x = (ka[o] + (kb[o] - ka[o]) * t) * m, y = (ka[o + 1] + (kb[o + 1] - ka[o + 1]) * t) * m, z = (ka[o + 2] + (kb[o + 2] - ka[o + 2]) * t) * m;
+      const g = W.gap(prep, x, y, z);
+      if (g < min) min = g;
+      if (record) { record[k * 3] = x; record[k * 3 + 1] = y; record[k * 3 + 2] = z; }
+    }
+    return min;
+  }
+  function measureOutline(state, ctx) {
+    const W = global.HobunjiWingWhisker, w = settings.whisker, part = state.parts[0];
+    if (!W.prepare(ctx.root, part.mesh, { margin: w.outlineMargin, clearance: w.outlineClearance }, prep)) return null;
+    const want = Math.max(8, w.outlineSamples | 0);
+    if (!state.outline || state.outlineWant !== want || state.outlineRev !== revision) {
+      const all = part.indices, stride = Math.max(1, Math.floor(all.length / want)), ids = [];
+      for (let i = 0; i < all.length; i += stride) ids.push(all[i]);
+      state.outline = Uint32Array.from(ids); state.outlineWant = want; state.outlineRev = revision;
+      state.outlinePts = new Float32Array(ids.length * 3);
+    }
+    if (outlineGap(state, 1, null) > 0) return { fraction: 1, contact: false };
+    const STEPS = 16;
+    let hit = 1, clear = -1;
+    for (let k = 1; k <= STEPS; k++) { const r = 1 - k / STEPS; if (outlineGap(state, r, null) > 0) { clear = r; break; } hit = r; }
+    if (clear < 0) return { fraction: 0, contact: true };
+    for (let it = 0; it < 6; it++) { const mid = (clear + hit) / 2; if (outlineGap(state, mid, null) > 0) clear = mid; else hit = mid; } // Refine between the last contact and clear.
+    return { fraction: clear, contact: true };
+  }
   function measureWhisker(visual, ctx) { // Run after the hand is aimed: the spine is read through the hand's final world matrix.
     const state = visual && states.get(visual), W = global.HobunjiWingWhisker, w = settings.whisker;
     if (!state || !w.enabled || !W || !ctx) return false;
+    if (w.mode === 'outline' && W.prepare) {
+      const found = measureOutline(state, ctx);
+      state.root = ctx.root;
+      if (!found) { state.found = null; return false; }
+      state.found = found;
+      outlineGap(state, found.fraction, state.outlinePts); // Keep the evaluated outline for the lab's preview.
+      return true;
+    }
     const n = w.samples | 0, pts = state.spinePts && state.spinePts.length === n * 3 ? state.spinePts : (state.spinePts = new Float32Array(n * 3));
     const cap = state.restCap;
     for (let i = 0; i < n; i++) { // The full wing's spine in source space: grip origin to the cap, depth riding the centreline.
@@ -336,7 +393,7 @@
     const byName = new Map(); // A rebuilt avatar can leave an older visual behind: the newest of each name wins.
     for (const visual of live) {
       const snap = inspect(visual), state = states.get(visual);
-      if (snap) { snap.name = visual.name || ''; snap.mesh = state.parts[0].mesh; snap.spine = state.spinePts || null; snap.root = state.root || null; byName.set(snap.name || byName.size, snap); }
+      if (snap) { snap.name = visual.name || ''; snap.mesh = state.parts[0].mesh; snap.spine = state.spinePts || null; snap.root = state.root || null; snap.mode = settings.whisker.mode; snap.outlinePts = state.outlinePts || null; snap.outlineCount = state.outline ? state.outline.length : 0; byName.set(snap.name || byName.size, snap); }
     }
     return [...byName.values()];
   }
