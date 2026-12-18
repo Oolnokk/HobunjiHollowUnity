@@ -28,9 +28,10 @@
       '<div class="lab-row"><label><input type="checkbox" id="wskEnabled" checked> Wing shape keys</label><label><input type="checkbox" id="wskSpine" checked title="Ride the wing\'s side-view centreline as it shortens, so there is no sideways offset."> Follow spine</label>'+
         '<label>Preview reach <select id="wskMode"><option value="auto">Auto (from the pose)</option><option value="manual">Manual</option><option value="sweep">Sweep</option></select></label></div>'+
       '<div class="lab-row"><label title="The wing extends as far as it can without touching the portrait\'s opaque art (the wing\'s own spine, carried through the live hand pose, feels a distance field baked once from the portrait). Off: the older rule, closing from Start reach."><input type="checkbox" id="wskWhisker" checked> Portrait whisker drives the length</label></div>'+
-      '<div class="lab-grid">'+slider('wskMargin','Whisker margin (× portrait height)',0,.08,.002,'How close to opaque art counts as touching.')+
+      '<div class="lab-grid">'+slider('wskMargin','Whisker tip sphere radius (× portrait height)',0,.12,.002,'The sphere at the end of the whisker: the wing stops where it would touch opaque art, smoothly.')+
         slider('wskClear','Whisker depth clearance (× portrait height)',0,.15,.005,'Over the portrait\'s art, the spine counts as touching once it is behind the card by more than this. On or in front of the card is fine.')+
-        slider('wskExtend','Lengthen speed (wings/s)',.3,10,.1,'How fast the wing may grow back. Shortening is always immediate.')+
+        slider('wskExtend','Lengthen speed (wings/s)',.3,10,.1,'How fast the wing may grow back.')+
+        slider('wskRetract','Shorten speed (wings/s)',.5,20,.5,'How fast the wing may shorten when the tip sphere touches the portrait. Eased so crossing an edge never snaps.')+
         slider('wskSamples','Whisker samples',8,64,1,'Points along the spine.')+'</div>'+
       '<div class="lab-grid">'+slider('wskReach','Reach (full wings)',.2,1.8,.01,'Manual preview reach.')+
         slider('wskStart','Start reach (distance rule)',.8,2,.01,'Distance rule only (whisker off): shortening begins when the shoulder is closer than this many full wings.')+
@@ -49,7 +50,7 @@
       '<div id="wskMessage" class="small" role="status"></div>';
 
     // ---- controls <-> module settings ----
-    const ids=['wskReach','wskMargin','wskClear','wskExtend','wskSamples','wskStart','wskRamp','wskRampDeg','wskSmooth','wskFromX','wskFromY','wskToX','wskToY','wskBow'];
+    const ids=['wskReach','wskMargin','wskClear','wskExtend','wskRetract','wskSamples','wskStart','wskRamp','wskRampDeg','wskSmooth','wskFromX','wskFromY','wskToX','wskToY','wskBow'];
     const keyIds=start.keys.slice(1).map((_,i)=>['wskA'+i,'wskR'+i,'wskT'+i]);
     const num=id=>Number(el(id).value);
     const out=id=>{const o=el(id+'Out'),v=el(id).value;if(o.textContent!==v)o.textContent=v;};
@@ -57,14 +58,14 @@
       const s=M.getSettings();
       el('wskEnabled').checked=s.enabled;el('wskSpine').checked=s.spine.enabled;el('wskWhisker').checked=s.whisker.enabled;
       const set=(id,v)=>{const input=el(id);input.value=clamp(v,+input.min,+input.max);out(id);};
-      set('wskMargin',s.whisker.margin);set('wskClear',s.whisker.clearance);set('wskExtend',s.whisker.extendPerSecond);set('wskSamples',s.whisker.samples);
+      set('wskMargin',s.whisker.margin);set('wskClear',s.whisker.clearance);set('wskExtend',s.whisker.extendPerSecond);set('wskRetract',s.whisker.retractPerSecond);set('wskSamples',s.whisker.samples);
       set('wskStart',s.startReach);set('wskRamp',s.ramp);set('wskRampDeg',s.radiusRampDeg);set('wskSmooth',s.smoothing.iterations);
       set('wskFromX',s.cutCurve.from[0]);set('wskFromY',s.cutCurve.from[1]);set('wskToX',s.cutCurve.to[0]);set('wskToY',s.cutCurve.to[1]);set('wskBow',s.cutCurve.bow);
       s.keys.slice(1).forEach((k,i)=>{set('wskA'+i,k.angleScale);set('wskR'+i,k.radiusScale);set('wskT'+i,k.thickness||0);});
     }
     function write(){ // Controls -> module (one patch per change), then persist the draft.
       const s=M.getSettings();
-      const patch={enabled:el('wskEnabled').checked,spine:{enabled:el('wskSpine').checked},whisker:{enabled:el('wskWhisker').checked,margin:num('wskMargin'),clearance:num('wskClear'),extendPerSecond:num('wskExtend'),samples:num('wskSamples')},startReach:num('wskStart'),ramp:num('wskRamp'),radiusRampDeg:num('wskRampDeg'),
+      const patch={enabled:el('wskEnabled').checked,spine:{enabled:el('wskSpine').checked},whisker:{enabled:el('wskWhisker').checked,margin:num('wskMargin'),clearance:num('wskClear'),extendPerSecond:num('wskExtend'),retractPerSecond:num('wskRetract'),samples:num('wskSamples')},startReach:num('wskStart'),ramp:num('wskRamp'),radiusRampDeg:num('wskRampDeg'),
         smoothing:{iterations:num('wskSmooth')},cutCurve:{from:[num('wskFromX'),num('wskFromY')],to:[num('wskToX'),num('wskToY')],bow:num('wskBow')},
         keys:s.keys.map((k,i)=>i===0?k:{name:k.name,angleScale:num('wskA'+(i-1)),radiusScale:num('wskR'+(i-1)),thickness:num('wskT'+(i-1))})};
       M.configure(patch);

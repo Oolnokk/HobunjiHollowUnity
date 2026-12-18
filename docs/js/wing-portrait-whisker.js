@@ -9,8 +9,8 @@
 //    pixel, in plane units). No per-frame image work.
 //  * Per-frame whisker: the wing's own SPINE (its centreline in the side view, the curve that drifts toward the back as it
 //    rises), carried through the hand's live pose into portrait-plane coordinates. Samples along it read the distance
-//    field; the first sample that is within `margin` of opaque art and BEHIND the card by more than `clearance` (z < -clearance)
-//    is contact: there the wing would be hidden by, or cut off by, the portrait. On or in front of the card is fine (the grip itself sits on it). The wing may be as long as the spine
+//    field. The whisker's tip is a sphere (`margin` = its radius): it touches when the 3D distance to opaque art is under the radius
+//    while the spine is BEHIND the card by more than `clearance`: there the wing would be hidden by, or cut off by, the portrait. On or in front of the card is fine (the grip itself sits on it). The wing may be as long as the spine
 //    got before contact (never longer than the way to the shoulder; the arm bridges the rest). Art-free space is always clear.
 //
 // The pure core (bakeMask, sample, whisker) has no three.js or DOM dependency so tests run it directly.
@@ -52,14 +52,26 @@
     return (d[y0 * grid.w + x0] * (1 - tx) + d[y0 * grid.w + x1] * tx) * (1 - ty) + (d[y1 * grid.w + x0] * (1 - tx) + d[y1 * grid.w + x1] * tx) * ty;
   }
 
-  // Spine samples in plane-local coordinates: flat [x, y, z, x, y, z, ...], base first. Returns {fraction (0..1 of the
-  // spine before contact), contact}. A sample is contact when it is near opaque art and behind the card by more than clearance.
-  function whisker(grid, pts, count, margin, clearance) {
-    let prev = 0;
+  // Spine samples in plane-local coordinates: flat [x, y, z, x, y, z, ...], base first. The whisker's end is a SPHERE of
+  // radius `radius` swept along the spine. Its gap to the portrait is continuous in all three axes: the distance from the sphere
+  // to the nearest opaque pixel (sdf - radius) while it is behind the card, and clear on or in front of the card (z > -clearance).
+  // gap = max(sdf - radius, z + clearance), so it never jumps when the tip crosses an edge or the card plane.
+  // The allowed length is where the gap first reaches 0, interpolated between samples (not snapped to a sample).
+  // Returns {fraction (0..1 of the spine before contact), contact}.
+  function gapAt(grid, pts, i, radius, clearance) {
+    const x = pts[i * 3], y = pts[i * 3 + 1], z = pts[i * 3 + 2], d = sample(grid, x, y);
+    return Math.max(d - radius, z + clearance);
+  }
+  function whisker(grid, pts, count, radius, clearance) {
+    let prevGap = 0, prevT = 0;
     for (let i = 0; i < count; i++) {
-      const t = count > 1 ? i / (count - 1) : 0, x = pts[i * 3], y = pts[i * 3 + 1], z = pts[i * 3 + 2];
-      if (z < -clearance && sample(grid, x, y) <= margin) return { fraction: prev, contact: true };
-      prev = t;
+      const t = count > 1 ? i / (count - 1) : 0, gap = gapAt(grid, pts, i, radius, clearance);
+      if (gap <= 0) {
+        if (i === 0) return { fraction: 0, contact: true };
+        const k = prevGap / (prevGap - gap); // Linear crossing between the last clear sample and this one.
+        return { fraction: prevT + (t - prevT) * k, contact: true };
+      }
+      prevGap = gap; prevT = t;
     }
     return { fraction: 1, contact: false };
   }
