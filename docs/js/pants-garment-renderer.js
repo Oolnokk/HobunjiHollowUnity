@@ -603,6 +603,9 @@
     'attribute vec4 pantsSkinW0;', // Weight channels belt, leftThigh, leftCalf, rightThigh (Core.WEIGHT_CHANNELS order).
     'attribute float pantsSkinW1;', // rightCalf.
     'attribute vec2 pantsRingInfluence;', // Left/right ankle-ring follow strength.
+    'attribute vec2 pantsFootW;', // Inflated hems: left/right follow of the foot's own turn at the ankle (0 when inflation is off).
+    'uniform mat3 uPantsFootM[2];',
+    'uniform vec3 uPantsFootP[2];',
     'uniform float uPantsGpuSkin;',
     'uniform mat3 uPantsBoneM[4];',
     'uniform vec3 uPantsBoneT[4];',
@@ -610,6 +613,8 @@
   ].join('\n');
   const GPU_SKIN_VERTEX_BODY = [
     'if (uPantsGpuSkin > 0.5) {',
+    '  transformed = mix(transformed, uPantsFootM[0] * (transformed - uPantsFootP[0]) + uPantsFootP[0], pantsFootW.x);', // Rest space, before the calf skin.
+    '  transformed = mix(transformed, uPantsFootM[1] * (transformed - uPantsFootP[1]) + uPantsFootP[1], pantsFootW.y);',
     '  vec3 pantsSkinned = pantsSkinW0.x * transformed',
     '    + pantsSkinW0.y * (uPantsBoneM[0] * transformed + uPantsBoneT[0])',
     '    + pantsSkinW0.z * (uPantsBoneM[1] * transformed + uPantsBoneT[1])',
@@ -638,7 +643,12 @@
     let local = null; // vPantsLocal, shared by the position and opacity steps of one build.
     ports.extend(material, 'setupPosition', 'pants-gpu-skin', function pantsSkinNode(builder, base) {
       const { attribute, positionGeometry: restGeometry, vec2, varying, select } = THREE.TSL;
-      const positionGeometry = this.positionNode || restGeometry; // js/portrait-inflation.js pre-sets this: rest position plus its depth, ahead of the skin (as in GLSL).
+      const inflatedRest = this.positionNode || restGeometry; // js/portrait-inflation.js pre-sets this: rest position plus its depth, ahead of the skin (as in GLSL).
+      const footW = attribute('pantsFootW', 'vec2'), footTurn = (pos, i, w) => { // Inflated hems follow the foot's turn at the ankle (rest space).
+        const pivot = arraySlot('uPantsFootP', i, new THREE.Vector3());
+        return pos.add(arraySlot('uPantsFootM', i, new THREE.Matrix3()).mul(pos.sub(pivot)).add(pivot).sub(pos).mul(w));
+      };
+      const positionGeometry = footTurn(footTurn(inflatedRest, 0, footW.x), 1, footW.y).toVar();
       const w0 = attribute('pantsSkinW0', 'vec4'), w1 = attribute('pantsSkinW1', 'float');
       const ring = attribute('pantsRingInfluence', 'vec2'), spine = attribute('pantsSpineShift', 'vec3');
       const bone = i => arraySlot('uPantsBoneM', i, new THREE.Matrix3()).mul(positionGeometry).add(arraySlot('uPantsBoneT', i, new THREE.Vector3()));
@@ -646,8 +656,8 @@
         .add(arraySlot('uPantsRingShift', 0, new THREE.Vector3()).mul(ring.x)).add(arraySlot('uPantsRingShift', 1, new THREE.Vector3()).mul(ring.y)).toVar();
       const gpu = slot('uPantsGpuSkin', 0).greaterThan(0.5);
       // The mask lives in portrait space: skinned, before the spine carries it (CPU path: the buffer includes the shift).
-      local = varying(select(gpu, skinned.xy, positionGeometry.xy.sub(spine.xy)), 'vPantsLocal');
-      this.positionNode = select(gpu, skinned.add(spine), positionGeometry);
+      local = varying(select(gpu, skinned.xy, inflatedRest.xy.sub(spine.xy)), 'vPantsLocal');
+      this.positionNode = select(gpu, skinned.add(spine), inflatedRest);
       return base();
     });
     ports.extend(material, 'setupDiffuseColor', 'pants-mask', function pantsMaskNode(builder, base) {
@@ -676,7 +686,11 @@
     handle.geometry.setAttribute('pantsSkinW0', new THREE.BufferAttribute(w0, 4));
     handle.geometry.setAttribute('pantsSkinW1', new THREE.BufferAttribute(w1, 1));
     handle.geometry.setAttribute('pantsRingInfluence', new THREE.BufferAttribute(ring, 2));
+    handle.footW = footFollowWeights(handle); // Once per garment; null (all zero) unless portrait inflation is on.
+    handle.geometry.setAttribute('pantsFootW', new THREE.BufferAttribute(handle.footW || new Float32Array(count * 2), 2));
     Object.assign(handle.maskUniforms, {
+      uPantsFootM: { value: [new THREE.Matrix3(), new THREE.Matrix3()] },
+      uPantsFootP: { value: [new THREE.Vector3(), new THREE.Vector3()] },
       uPantsGpuSkin: { value: 0 },
       uPantsBoneM: { value: [0, 1, 2, 3].map(() => new THREE.Matrix3()) },
       uPantsBoneT: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
@@ -687,6 +701,78 @@
     handle.baseVersion = 0;
     handle.uploadedBaseVersion = -1;
     handle.gpuScratch = { point: new Float32Array(3), corner: new Float32Array(3), shift: { x: 0, y: 0, z: 0 } };
+  }
+
+  // Inflated hems (js/portrait-inflation.js) are bound to the feet: each grid vertex near a leg opening follows that leg's foot
+  // turn at the ankle by the same cuff mask the flat hem uses, fully at the opening and easing out up the shin. Built once.
+  function footFollowWeights(handle) {
+    if (global.HobunjiPortraitInflation?.isEnabled?.() !== true || handle.garmentId === 'layered_skirt') return null;
+    const SEGMENTS = handle.segments, out = new Float32Array((SEGMENTS + 1) * (SEGMENTS + 1) * 2);
+    const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    let any = false;
+    LEG_SIDES.forEach((side, s) => {
+      const line = handle.garment?.legOpenings?.[side];
+      if (!Array.isArray(line) || line.length < 2) return;
+      for (let row = 0, i = 0; row <= SEGMENTS; row++) for (let col = 0; col <= SEGMENTS; col++, i++) {
+        const u = col / SEGMENTS, v = row / SEGMENTS;
+        let d = Infinity;
+        for (let k = 0; k + 1 < line.length; k++) {
+          const a = line[k], b = line[k + 1], abx = b.x - a.x, aby = b.y - a.y, len2 = abx * abx + aby * aby;
+          const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((u - a.x) * abx + (v - a.y) * aby) / len2)) : 0;
+          d = Math.min(d, Math.hypot(u - (a.x + abx * t), v - (a.y + aby * t)));
+        }
+        const w = (1 - smooth(CUFF_CORE, CUFF_FADE, d)) * (handle.rings?.[side]?.influence?.[i] ?? 1); // Only this leg's half.
+        if (w > 0) { out[i * 2 + s] = w; any = true; }
+      }
+    });
+    return any ? out : null;
+  }
+
+  // This frame's foot turn per side, in garment rest space about the rest ankle: D = Rcalf^-1 * Rfoot, where Rcalf is the
+  // garment calf channel's rotation and Rfoot the live foot's orientation (avatar-local) relative to its leg root (the
+  // levelled, unrolled stance a standing foot has). After the calf skin the hem then carries exactly the foot's orientation.
+  const FOOT_IDENTITY = Object.freeze([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  function updateFootTurns(handle, transforms) {
+    const turns = handle.footTurns ||= [{ m: FOOT_IDENTITY.slice(), p: { x: 0, y: 0, z: 0 }, on: false }, { m: FOOT_IDENTITY.slice(), p: { x: 0, y: 0, z: 0 }, on: false }];
+    const THREE = global.THREE, scratch = handle.footScratch ||= THREE && { model: new THREE.Quaternion(), foot: new THREE.Quaternion(), root: new THREE.Quaternion(), m4: new THREE.Matrix4() };
+    LEG_SIDES.forEach((side, s) => {
+      const turn = turns[s], calf = side === 'left' ? handle.nodes?.leftCalf : handle.nodes?.rightCalf, t = transforms[s === 0 ? 2 : 4];
+      const foot = calf?.children?.find?.(child => /_foot$/.test(child.name)), root = calf?.parent?.parent?.parent;
+      turn.on = false;
+      if (!handle.footW || !scratch || !foot || !root || !t?.m) return;
+      handle.model.getWorldQuaternion(scratch.model).invert();
+      foot.getWorldQuaternion(scratch.foot).premultiply(scratch.model);
+      root.getWorldQuaternion(scratch.root).premultiply(scratch.model);
+      scratch.foot.multiply(scratch.root.invert()); // Foot orientation relative to its standing (leg-root) orientation, avatar-local.
+      const e = scratch.m4.makeRotationFromQuaternion(scratch.foot).elements; // Column-major.
+      const f = [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]], c = t.m; // Row-major.
+      const det = c[0] * (c[4] * c[8] - c[5] * c[7]) - c[1] * (c[3] * c[8] - c[5] * c[6]) + c[2] * (c[3] * c[7] - c[4] * c[6]);
+      if (!(Math.abs(det) > 1e-9)) return;
+      const inv = [(c[4] * c[8] - c[5] * c[7]) / det, (c[2] * c[7] - c[1] * c[8]) / det, (c[1] * c[5] - c[2] * c[4]) / det,
+        (c[5] * c[6] - c[3] * c[8]) / det, (c[0] * c[8] - c[2] * c[6]) / det, (c[2] * c[3] - c[0] * c[5]) / det,
+        (c[3] * c[7] - c[4] * c[6]) / det, (c[1] * c[6] - c[0] * c[7]) / det, (c[0] * c[4] - c[1] * c[3]) / det];
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) turn.m[r * 3 + k] = inv[r * 3] * f[k] + inv[r * 3 + 1] * f[3 + k] + inv[r * 3 + 2] * f[6 + k];
+      const rest = handle.rest?.[side], flat = handle.bones2D?.[side];
+      if (!rest || !flat) return;
+      turn.p.x = rest.ankle.x + flat.knee.x - rest.knee.x; turn.p.y = rest.ankle.y + flat.knee.y - rest.knee.y; turn.p.z = rest.ankle.z + flat.knee.z - rest.knee.z; // The calf channel's own pivot mapping.
+      turn.on = true;
+    });
+    return turns;
+  }
+  // The foot turn applied to one rest vertex (CPU paths), into out[0..2].
+  function footTurnVertex(handle, vertex, x, y, z, out) {
+    out[0] = x; out[1] = y; out[2] = z;
+    const w = handle.footW, turns = handle.footTurns;
+    if (!w || !turns) return out;
+    for (let s = 0; s < 2; s++) {
+      const k = w[vertex * 2 + s], turn = turns[s];
+      if (!(k > 0) || !turn.on) continue;
+      const m = turn.m, p = turn.p, dx = out[0] - p.x, dy = out[1] - p.y, dz = out[2] - p.z;
+      out[0] += (m[0] * dx + m[1] * dy + m[2] * dz + p.x - out[0]) * k;
+      out[1] += (m[3] * dx + m[4] * dy + m[5] * dz + p.y - out[1]) * k;
+      out[2] += (m[6] * dx + m[7] * dy + m[8] * dz + p.z - out[2]) * k;
+    }
+    return out;
   }
 
   function gpuSkinUsable(handle) {
@@ -709,9 +795,12 @@
   }
 
   // One vertex of the CPU skin (identical maths to Core.skinWeightedPositions) plus the ring shifts applied so far.
-  function skinVertexInto(handle, transforms, vertex, out, ringShifts, ringSidesDone) {
+  // The ring anchors are measured WITHOUT the inflated hem's foot turn (pass footTurn true to include it): the ring keeps the
+  // calf's cuff on the bone axis, and the foot then turns the hem about the ankle on top of that.
+  function skinVertexInto(handle, transforms, vertex, out, ringShifts, ringSidesDone, footTurn = false) {
     const base = handle.basePositions, weights = handle.weights;
-    const x = base[vertex * 3], y = base[vertex * 3 + 1], z = base[vertex * 3 + 2];
+    const turned = footTurn ? footTurnVertex(handle, vertex, base[vertex * 3], base[vertex * 3 + 1], base[vertex * 3 + 2], handle.footTurnScratch ||= new Float32Array(3)) : null;
+    const x = turned ? turned[0] : base[vertex * 3], y = turned ? turned[1] : base[vertex * 3 + 1], z = turned ? turned[2] : base[vertex * 3 + 2];
     let ox = 0, oy = 0, oz = 0;
     for (let channel = 0; channel < 5; channel++) {
       const weight = weights[vertex * 5 + channel];
@@ -733,6 +822,11 @@
   function writeGpuSkinUniforms(handle, transforms, aim) {
     const Core = core(), u = handle.maskUniforms;
     for (let channel = 1; channel < 5; channel++) writeBoneUniform(u.uPantsBoneM.value[channel - 1], u.uPantsBoneT.value[channel - 1], transforms[channel]);
+    if (u.uPantsFootM && handle.footTurns) for (let s = 0; s < 2; s++) { // Identity unless an inflated hem follows this foot.
+      const turn = handle.footTurns[s], m = turn.on ? turn.m : FOOT_IDENTITY;
+      u.uPantsFootM.value[s].set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+      if (turn.on) u.uPantsFootP.value[s].set(turn.p.x, turn.p.y, turn.p.z); else u.uPantsFootP.value[s].set(0, 0, 0);
+    }
     // The ankle rings are corrected in order (left, then right on top of it), exactly as the CPU path does: each needs the skinned
     // garment at its anchor, which is four vertices, so only those are skinned here.
     const stride = handle.segments + 1, scratch = handle.gpuScratch, p = scratch.point, c = scratch.corner, ringShifts = u.uPantsRingShift.value;
@@ -1521,6 +1615,15 @@
         handle.uploadedBaseVersion = -1;
         handle.dirty = true;
       }
+      if (handle.footW) { // A foot can turn while the legs hold still; the bound hem must follow it.
+        const sig = handle.footSig ||= new Float32Array(8);
+        let k = 0, changed = false;
+        for (const calf of [handle.nodes?.leftCalf, handle.nodes?.rightCalf]) {
+          const q = calf?.children?.find?.(child => /_foot$/.test(child.name))?.quaternion;
+          for (const value of q ? [q.x, q.y, q.z, q.w] : [0, 0, 0, 1]) { if (Math.abs(sig[k] - value) > POSE_EPSILON) { sig[k] = value; changed = true; } k++; }
+        }
+        if (changed) moved = true;
+      }
       if (!moved && !handle.dirty) return;
       lastPoseComponents.set(poseComponents); // Record precisely the pose used for this GPU/CPU skin update.
       hasLastPose = true;
@@ -1531,6 +1634,7 @@
       transforms[2] = boneTransform('left', 'knee', 'ankle', aim);
       transforms[3] = boneTransform('right', 'hip', 'knee', aim);
       transforms[4] = boneTransform('right', 'knee', 'ankle', aim);
+      if (handle.footW) updateFootTurns(handle, transforms); // Inflated hems: the foot's own turn at the ankle.
       const position = handle.geometry.getAttribute('position');
       if (gpu) { // The vertex shader skins: only the bone and ring uniforms change per pose, the vertex buffer holds the rest grid.
         if (handle.uploadedBaseVersion !== handle.baseVersion) {
@@ -1545,21 +1649,40 @@
         writeGpuSkinUniforms(handle, transforms, aim);
         return;
       }
-      Core.skinWeightedPositions(handle.basePositions, handle.weights, transforms, position.array);
+      let skinBase = handle.basePositions;
+      if (handle.footW && handle.footTurns) { // CPU parity for the inflated hem's foot turn.
+        const turned = handle.footTurnBase && handle.footTurnBase.length === skinBase.length ? handle.footTurnBase : (handle.footTurnBase = new Float32Array(skinBase.length)), v3 = new Float32Array(3);
+        for (let i = 0; i < skinBase.length / 3; i++) { footTurnVertex(handle, i, skinBase[i * 3], skinBase[i * 3 + 1], skinBase[i * 3 + 2], v3); turned[i * 3] = v3[0]; turned[i * 3 + 1] = v3[1]; turned[i * 3 + 2] = v3[2]; }
+        skinBase = turned;
+      }
+      Core.skinWeightedPositions(skinBase, handle.weights, transforms, position.array);
       // The ring around the pole: slide each ankle ring's centre onto its 3D bone axis (closest point on the knee->ankle line) and
       // carry the rest of the ring, and the garment around it, along rigidly so the ring keeps its shape.
       const out = position.array;
+      if (handle.footRingShifts) for (const shift of handle.footRingShifts) shift.x = shift.y = shift.z = 0;
       for (const side of ['left', 'right']) {
         const ring = handle.rings?.[side];
         if (!ring) continue;
         const shift = handle.scratch.ringShift, sm = ring.anchor, stride = SEGMENTS + 1;
-        const a = sm.i * 3, b = (sm.i + 1) * 3, c = (sm.i + stride) * 3, d = (sm.i + stride + 1) * 3;
-        const px = out[a] + (out[b] - out[a]) * sm.fx, qx = out[c] + (out[d] - out[c]) * sm.fx;
-        const py = out[a + 1] + (out[b + 1] - out[a + 1]) * sm.fx, qy = out[c + 1] + (out[d + 1] - out[c + 1]) * sm.fx;
-        const pz = out[a + 2] + (out[b + 2] - out[a + 2]) * sm.fx, qz = out[c + 2] + (out[d + 2] - out[c + 2]) * sm.fx;
-        const ax = px + (qx - px) * sm.fy, ay = py + (qy - py) * sm.fy, az = pz + (qz - pz) * sm.fy; // Where the bone crosses the spline, on the skinned garment.
+        let ax, ay, az;
+        if (handle.footW && handle.footTurns) { // Inflated hems: the anchor on the un-turned skin (see skinVertexInto), with the earlier ring's shift.
+          const c3 = handle.footRingScratch ||= new Float32Array(3), done = side === 'left' ? 0 : 1, shifts = handle.footRingShifts ||= [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }];
+          ax = ay = az = 0;
+          for (let k = 0; k < 4; k++) {
+            const right = k & 1, below = k >> 1, weight = (right ? sm.fx : 1 - sm.fx) * (below ? sm.fy : 1 - sm.fy);
+            skinVertexInto(handle, transforms, sm.i + right + below * stride, c3, shifts, done);
+            ax += c3[0] * weight; ay += c3[1] * weight; az += c3[2] * weight;
+          }
+        } else {
+          const a = sm.i * 3, b = (sm.i + 1) * 3, c = (sm.i + stride) * 3, d = (sm.i + stride + 1) * 3;
+          const px = out[a] + (out[b] - out[a]) * sm.fx, qx = out[c] + (out[d] - out[c]) * sm.fx;
+          const py = out[a + 1] + (out[b + 1] - out[a + 1]) * sm.fx, qy = out[c + 1] + (out[d + 1] - out[c + 1]) * sm.fx;
+          const pz = out[a + 2] + (out[b + 2] - out[a + 2]) * sm.fx, qz = out[c + 2] + (out[d + 2] - out[c + 2]) * sm.fx;
+          ax = px + (qx - px) * sm.fy; ay = py + (qy - py) * sm.fy; az = pz + (qz - pz) * sm.fy; // Where the bone crosses the spline, on the skinned garment.
+        }
         if (!Core.offsetOntoAxis(ax, ay, az, aim[side].knee, aim[side].ankle, shift)) continue;
         const dx = shift.x, dy = shift.y, dz = shift.z;
+        if (handle.footRingShifts) Object.assign(handle.footRingShifts[side === 'left' ? 0 : 1], { x: dx, y: dy, z: dz }); // For the right ring's anchor.
         const influence = ring.influence;
         for (let i = 0; i < influence.length; i++) {
           const k = influence[i];

@@ -461,7 +461,15 @@ foot stencil mask, foot depth push).
   `getFootWidthX` (the foot's live scale, so species/age/size settings apply, times the rig's extremity ratio; mirrored X for
   the left GLB). The pants' `alignToRest` (bind, anatomy revision or width change only) already stretches each opening to the
   foot width; it now also maps the opening's rest X span across that profile (`fitHems`) and re-bakes both shells once. Each
-  hem texel takes the front (or back) reach at its fraction across the foot, plus 6% padding. The hem rides the calf like the
-  rest of the cuff; a foot rolling on its own ankle during a stride is not followed.
+  hem texel takes the front (or back) reach at its fraction across the foot, plus 6% padding.
+- **Hem bound to the foot.** `installGpuSkin` gives each grid vertex a `pantsFootW` (left/right) weight once: the same cuff
+  mask, limited to that leg's half. Every pose update, `updateFootTurns` works out each foot's turn relative to its standing
+  orientation (leg root, avatar-local) and folds out the garment calf's own rotation (D = Rcalf⁻¹ · Rfoot, pivot at the
+  garment's rest ankle). The vertex shader (GLSL and the TSL port) turns the hem by D in rest space just before the calf
+  skin, so after skinning the hem carries the foot's orientation. Only two mat3/vec3 uniforms change per frame, like the bone
+  uniforms; the CPU skin applies the same turn. The ankle-ring correction measures its anchor on the un-turned skin so it
+  does not fight the turn. Foot-only motion (a roll while the legs hold still) also counts as a pose change. Measured in
+  the lab: a fully bound hem vertex stays within ~1.5% of the foot's size in the foot's own frame under roll and yaw (the
+  rest comes from the garment's flattened ankle not sitting exactly on the real ankle).
 - `inside: ±1` (generalising the cards' black back faces) is set on the pants shells too, oriented from the grid's winding,
   so any place the shells do part shows black, not the world.
