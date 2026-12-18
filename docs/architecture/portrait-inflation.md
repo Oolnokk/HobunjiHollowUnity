@@ -564,3 +564,13 @@ level (its additive × plateau) wherever an overwear is worn, not only where the
 texel. Flat body pieces no longer reset the stack, and the level closes at the outline over the piece's own shelf instead of the
 long falloff. Measured in the lab (rough poncho + rounded pauldron, two planes): the pauldron rides a uniform 3.75% of portrait
 height above where it sits alone. Before, it was 0–2.9% and tilted.
+
+Beards and side hair on the inflating plane (2026-12-18): the two-plane capture is now an ordered slice list. `overwearSplit.make`
+is a canvas factory, and `split.slices = [{plane: 'base' | 'garment', canvas}]` follows the overwear stage. Overwear, pauldrons,
+facial hair and side hair go to 'garment' when drawn after the overwear (front view; from behind, side hair is drawn under
+the body, so it stays on the base). The lab paints garment slices onto the inflating plane, and each later base slice erases
+what it covers. This replaces the mid/pauldron variant.
+In simple mode, beards and side hair are flat themselves (`blendHair`). Each hair texel takes the level under it (the overwear's,
+where the overwear's hidden coverage lies beneath; 0 elsewhere), smoothed together with the surface around it over the existing
+`hairBlend` distance (10 px per 200; 0 = a hard step). It also eases down to its plane's outline over that distance. The full mode
+keeps `inheritHair`.

@@ -2286,12 +2286,20 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const split = renderOptions?.overwearSplit; // Caller-owned below/garment/above canvases; no extra pixel work on ordinary portrait bakes.
   const splitTargetOk = target => target && target !== canvas && target.width === canvas.width && target.height === canvas.height;
   const canSplit = split && !headCosmeticsOnly && [split.below, split.garment, split.above].every(splitTargetOk);
-  // Optional: pauldrons on their own slice too (split.mid = what lies between the overwear and the pauldrons, split.pauldron =
-  // the pauldrons alone), so a caller can put overwear and pauldrons on one plane and everything else on another.
-  const splitPauldron = canSplit && splitTargetOk(split.mid) && splitTargetOk(split.pauldron);
-  if (canSplit) split.ready = false;
-  if (splitPauldron) for (const target of [split.mid, split.pauldron]) target.getContext('2d').clearRect(0, 0, target.width, target.height);
-  let pauldronCaptured = false;
+  // Optional two-plane capture (split.make = a canvas factory): an ORDERED list of slices, split.slices = [{plane, canvas}], each
+  // 'base' or 'garment'. The overwear stage opens it; overwear, pauldrons, and the facial and side hair drawn after the overwear
+  // go to 'garment', everything else to 'base'. A caller builds a flat plane from the base slices and an inflating plane from
+  // the garment slices, each garment slice clipped by the base slices drawn after it, so every pixel shows on one plane, as in
+  // the flat composite. below/garment/above are still filled (below = before the overwear, garment = the overwear, above = rest).
+  const sequence = canSplit && typeof split.make === 'function';
+  if (sequence) split.slices = [];
+  let planeNow = 'base';
+  const toPlane = plane => { // Close the current slice when the plane changes (only once the overwear stage has opened the sequence).
+    if (!sequence || !splitCaptured || plane === planeNow) return;
+    const target = split.make(); copySplit(target); split.slices.push({ plane: planeNow, canvas: target });
+    clearSplit(); planeNow = plane;
+  };
+  const onGarment = draw => (...args) => { toPlane('garment'); const out = draw(...args); toPlane('base'); return out; };
   let splitCaptured = false; // Only the real overwear stage can start a split.
   const copySplit = target => {
     const dest = target.getContext('2d');
@@ -2310,16 +2318,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       splitCaptured = true;
     } else drawBreathingLayers(overwearLayers);
   };
-  const drawPauldrons = () => {
-    if (splitPauldron && splitCaptured && !pauldronCaptured) {
-      copySplit(split.mid); // Everything drawn since the overwear.
-      clearSplit();
-      drawEmoteLayers(pauldronLayers);
-      copySplit(split.pauldron);
-      clearSplit();
-      pauldronCaptured = true;
-    } else drawEmoteLayers(pauldronLayers);
-  };
+  const drawPauldrons = onGarment(() => drawEmoteLayers(pauldronLayers));
+  const drawSideHair = onGarment(list => drawEmoteLayers(list)); // Side hair too, when drawn after the overwear (front view).
   const finishSplit = () => {
     if (!splitCaptured) return;
     copySplit(split.above);
@@ -2328,8 +2328,10 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const target of pauldronCaptured ? [split.below, split.garment, split.mid, split.pauldron, split.above] : [split.below, split.garment, split.above]) ctx.drawImage(target, 0, 0);
-    split.pauldronSplit = pauldronCaptured;
+    if (sequence) { // `above` is the last slice; the composite is rebuilt from the ordered slices.
+      split.slices.push({ plane: planeNow, canvas: split.above });
+      for (const slice of [{ canvas: split.below }, { canvas: split.garment }, ...split.slices]) ctx.drawImage(slice.canvas, 0, 0);
+    } else for (const target of [split.below, split.garment, split.above]) ctx.drawImage(target, 0, 0);
     ctx.restore();
     split.ready = true;
   };
@@ -2356,8 +2358,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     };
     const _behindDraw = {
       hoodTrim:      () => drawRearHoodTrim(),
-      sideLeft:      () => drawEmoteLayers(sideLeftLayers),
-      rightSideHair: () => drawEmoteLayers(rightSideHairLayers),
+      sideLeft:      () => drawSideHair(sideLeftLayers), // Before the overwear in the default rear order: stays on the base plane.
+      rightSideHair: () => drawSideHair(rightSideHairLayers),
       baseLeftArm:   () => drawBreathingLayers(baseLeftArmLayers),
       baseTorso:     () => drawBreathingLayers(baseTorsoLayers),
       baseRightArm:  () => drawBreathingLayers(baseRightArmLayers),
@@ -2529,17 +2531,17 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       } else negotiationError=result.error;
     }
   }
-  const drawNegotiatedBeard = () => {
+  const drawNegotiatedBeard = onGarment(() => { // Two-plane capture: beards go on the inflating plane.
     if (!negotiatedBeard) return drawEmoteLayers(facialHairLayers);
     ctx.drawImage(negotiatedBeard,0,0,PORTRAIT_CW,PORTRAIT_CH);
     traceMark('(facial hair)', ctx, null, 'facialHair');
-  };
+  });
   const _beardBelowHead = _BEARD_BELOW_HEAD_SPECIES.has(String(speciesId || '').toLowerCase().replace(/_/g, '-'));
-  drawEmoteLayers(sideLeftLayers);
+  drawSideHair(sideLeftLayers);
   if (_beardBelowHead) drawNegotiatedBeard();
   if (headUrl && !skipHeadSprite) { const img = imgMap.get(headUrl); if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), tintA, 1, headUrl); }
   const _isMaskSpecies = mouthImg && _isMouthMask(speciesId);
-  drawEmoteLayers(rightSideHairLayers);
+  drawSideHair(rightSideHairLayers);
   if (!_beardBelowHead) drawNegotiatedBeard();
   drawEmoteLayers(frontHairLayers);
   drawEmoteLayers(eyesLayers);

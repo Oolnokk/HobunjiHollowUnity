@@ -145,10 +145,10 @@
   const FLAT = {scale: 0, seam: 1, falloff: 1}; // A flat sprite keeps only the base gap.
   const SEAM_LUMA = 56; // Rec.709 luma below which an opaque pixel counts as black outline ink.
 
-  // withPauldrons: the pauldrons go on the inflating plane with the overwear (mid = layers between the two stages).
-  function makeSlices(make, withPauldrons = false) {
-    return withPauldrons ? {below: make(), garment: make(), mid: make(), pauldron: make(), above: make(), ready: false}
-      : {below: make(), garment: make(), above: make(), ready: false};
+  // planes: the compositor's ordered two-plane capture (split.slices): pauldrons, beards and side hair go on the inflating plane
+  // with the overwear.
+  function makeSlices(make, planes = false) {
+    return planes ? {below: make(), garment: make(), above: make(), make, ready: false} : {below: make(), garment: make(), above: make(), ready: false};
   }
 
   // Receives, from the portrait compositor, which sprite owns every pixel of
@@ -163,22 +163,17 @@
     if (!split?.ready) throw new Error('Portrait did not return overwear slices');
     // Keep the head/hood/pauldrons in their original picture plane. Clip
     // garment pixels covered by these higher layers, rather than bulging them.
-    // With split.pauldronSplit the inflating plane holds only overwear + pauldrons and the base plane everything else: the overwear
-    // is clipped by what lies between it and the pauldrons, the pauldrons go on top, and both are clipped by what lies above them.
-    const two = split.pauldronSplit === true;
-    const base = api.makeVariantCanvas(split.below);
-    if (two) base.getContext('2d').drawImage(split.mid, 0, 0);
-    base.getContext('2d').drawImage(split.above, 0, 0);
+    // With split.slices (ordered two-plane capture) the inflating plane holds only the garment slices (overwear, pauldrons, beards,
+    // side hair) and the base plane everything else: in draw order, a garment slice is painted on, a base slice erases what it covers.
+    const slices = Array.isArray(split.slices) ? split.slices : [{plane: 'base', canvas: split.above}];
+    const base = api.makeVariantCanvas(split.below), baseCtx = base.getContext('2d');
     const garment = api.makeVariantCanvas(split.garment);
     const ctx = garment.getContext('2d');
-    ctx.globalCompositeOperation = 'destination-out';
-    if (two) {
-      ctx.drawImage(split.mid, 0, 0);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.drawImage(split.pauldron, 0, 0);
-      ctx.globalCompositeOperation = 'destination-out';
+    for (const slice of slices) {
+      if (slice.plane === 'base') baseCtx.drawImage(slice.canvas, 0, 0);
+      ctx.globalCompositeOperation = slice.plane === 'base' ? 'destination-out' : 'source-over';
+      ctx.drawImage(slice.canvas, 0, 0);
     }
-    ctx.drawImage(split.above, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     const baseArt = rear ? api.makeVariantCanvas(base, {flipX:true}) : base;
     const garmentArt = rear ? api.makeVariantCanvas(garment, {flipX:true}) : garment;
@@ -380,6 +375,7 @@
       return (grid[y0 * n + x0] * (1 - a) + grid[y0 * n + x1] * a) * (1 - b) + (grid[y1 * n + x0] * (1 - a) + grid[y1 * n + x1] * a) * b;
     }
 
+    const gamePeak = () => [0, 1].map(i => { const st = global.HobunjiPortraitInflation?.stateOf?.(materials[i]); let m = 0; if (st?.depth) for (const v of st.depth) m = Math.max(m, Math.abs(v)); return m / height; });
     function update(settings) {
       if (disposed) return;
       if (pants) { if (settings.enabled === true) updatePants(settings); else clearPants(); }
@@ -393,7 +389,6 @@
       if (gameDepth) { // Depth comes from the game module's shader; here only the gap in front of the flat plane.
         const gap = clamp(finite(settings.gap, 0.002), 0.0005, 0.03);
         if (source.geometry !== lastSourceGeometry) rebuildGeometry();
-        peak = [0, 1].map(i => { const st = global.HobunjiPortraitInflation?.stateOf?.(materials[i]); let m = 0; if (st?.depth) for (const v of st.depth) m = Math.max(m, Math.abs(v)); return m / height; }); // Once baked (first draw).
         if (lastShape?.gap === gap && lastShape.game) return;
         lastShape = {gap, game: true, flip: faces[0].garment.repeat.x};
         const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal'), bindPos = source.geometry.getAttribute('position');
@@ -483,7 +478,7 @@
         cells: faces.reduce((n, face) => n + face.regions.sprite.filter((s, c) => c && s === i).length, 0) + (key === 'pants' ? pants?.regions?.count || 0 : 0)})).filter(s => s.cells),
       regionSize: side => [faces[side].regions.width, faces[side].regions.height],
       regionPixels: (side, selectedKey) => regionPixels(faces[side].regions, faces[side].regions.sprite, spriteKeys.indexOf(selectedKey)),
-      get active() {return active;}, snapshot: () => ({
+      get active() {return active;}, snapshot: () => (gameDepth && (peak = gamePeak()), { // Game depth: read the module's bake as drawn.
       active, opaquePixels: faces.map(face => face.field.count), seamPixels: faces.map(face => face.quilt.seams), bridgedEdges: bridged, regions: faces.map(face => face.regions.count), sprites: spriteKeys.length - 1 || 1, overrides: overrides.size, pants: pants?.field ? {opaquePixels: pants.field.count, cells: pants.regions.count, peak: pants.peak || 0} : null, peak: [...peak],
       triangles: geometry.getAttribute('position').count / 3,
     })};

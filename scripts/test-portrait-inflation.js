@@ -349,6 +349,15 @@ console.log('portrait inflation: item data registration passed');
     trace.roles = ['torso', 'overwear', 'pauldron']; Q.noteTrace(img, trace);
     const pOver = depthAt(32, 32), pPast = depthAt(96, 32), wearLvl = 0.1 * 0.25; // tunic_x add 0.1 x plateau
     assert.ok(Math.abs(pOver - 0.0375 - wearLvl) < 0.006 && Math.abs(pPast - pOver) < 0.004, 'the pauldron adds on the overwear, as one piece: ' + pOver.toFixed(4) + ', ' + pPast.toFixed(4));
+    // Side hair (the top half) over an overwear (the left half): flat itself, it takes the overwear's level where the overwear lies
+    // under it, stays flat beside it, and eases between the two over hairBlend.
+    trace.roles = ['torso', 'overwear', 'sideHair']; Q.noteTrace(img, trace);
+    const hOver = depthAt(32, 32), hPast = depthAt(100, 32), hMid = depthAt(64, 32);
+    assert.ok(Math.abs(hOver - wearLvl) < 0.004 && Math.abs(hPast) < 0.002, 'side hair inherits the overwear under it and is flat elsewhere: ' + hOver.toFixed(4) + ', ' + hPast.toFixed(4));
+    assert.ok(hMid > 0.2 * wearLvl && hMid < 0.8 * wearLvl, 'and blends across the overwear\'s edge: ' + hMid.toFixed(4));
+    Q.setParams({ hairBlend: 0 });
+    assert.ok(Math.abs(depthAt(60, 32) - wearLvl) < 0.004 && Math.abs(depthAt(68, 32)) < 0.002, 'hairBlend 0: a hard step');
+    Q.setParams({ hairBlend: 10 });
     Q.setParams({ mode: 'full' }); trace.roles = ['torso', null, null]; Q.noteTrace(img, trace);
     assert.ok(Math.abs(depthAt(96, 96) - 0.12) > 0.05 || depthAt(96, 96) > 0.05, 'back to full: the torso dome returns');
     console.log('portrait inflation: simple mode inflates only overwear and pauldrons passed');

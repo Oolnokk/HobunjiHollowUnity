@@ -386,6 +386,30 @@
       depth[i] += own[i] * ramp;
     }
   }
+  // Simple mode: beards and side hair are flat themselves but sit on the overwear under them. Each hair texel takes the level beneath
+  // it (the overwear's, where the overwear's hidden coverage lies under the hair; 0 elsewhere), and the whole is smoothed over the
+  // hair's blend distance (params.hairBlend, px per 200; 0 = a hard step) together with the surface around the hair, so it eases
+  // between the flat and the inflated parts and down to the outline of the plane it is on.
+  function blendHair(depth, hair, own, level, silTex, rows, imgH) {
+    const N = BAKE, field = new Float32Array(N * N), byRadius = new Map();
+    for (let i = 0; i < N * N; i++) {
+      field[i] = hair[i] ? level[i] : depth[i];
+      if (!hair[i]) continue;
+      const r = Math.round(rows.blend[hair[i]] * N / Math.max(1, imgH));
+      (byRadius.get(r) || byRadius.set(r, []).get(r)).push(i);
+    }
+    const tmp = new Float32Array(N * N), out = new Float32Array(N * N);
+    for (const [r, idx] of byRadius) {
+      if (r > 0) { // Separable box blur of radius r texels (edges average what is in bounds).
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let a = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < N) { a += field[y * N + xx]; n++; } } tmp[y * N + x] = a / n; }
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let a = 0, n = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < N) { a += tmp[yy * N + x]; n++; } } out[y * N + x] = a / n; }
+      } else out.set(field);
+      for (const i of idx) {
+        const env = smoothstep01((silTex[i] - 1) / Math.max(1, rows.blend[hair[i]])); // Down to the outline of its plane.
+        depth[i] = (out[i] + own[i]) * env;
+      }
+    }
+  }
   // `pre` (optional): a twin shell's measured surface for the same picture and settings (see shareFrom in attachMaterial):
   // the distance fields and the texel loop are skipped, and only the hem, sign and shading below are this shell's own.
   function bake(THREE, material, state, image, found, preKey, pre, measure = null) {
@@ -442,11 +466,12 @@
       if (anyHair && rows.inherit[id]) { hair[i] = id; own[i] = depthFor(1e9, at(ink, x, y), row, plat); depth[i] = 0; } // Own shelf, on top of what it covers.
       else { if (hair) hair[i] = 0; depth[i] = depthFor(sd, at(under, x, y), row, plat); }
     }
+    let level = null; // Layering: the level under each texel's topmost sprite (stackUnder).
     if (layering) { // A body piece's level is its real surface: the mean of its visible interior (its seams dip it well below its full amount).
       const sum = new Float64Array(256), n = new Uint32Array(256);
       for (let i = 0; i < BAKE * BAKE; i++) { const id = ids[i]; if (rows.body[id] && silTex[i] > rows[id * 4 + 2]) { sum[id] += depth[i]; n[id]++; } }
       for (let id = 1; id < 256; id++) if (rows.body[id]) rows.lvl[id] = n[id] >= 8 ? sum[id] / n[id] : rows[id * 4] * rows[id * 4 + 1]; // Hidden piece: its seam level.
-      const level = stackUnder(tr, rows, flip, ids, silTex);
+      level = stackUnder(tr, rows, flip, ids, silTex);
       if (params.mode === 'simple' && state.roles) { // Simple mode: a pauldron rides on the overwear as one rigid piece, lifted by the overwear's whole
         let wear = 0; // level wherever an overwear is worn, not only where it happens to lie under each pauldron texel.
         state.roles.forEach((role, j) => { if (role === 'overwear' && tr.cover[j]?.some(Boolean)) wear += rows.lvl[j + 1]; });
@@ -454,7 +479,8 @@
       }
       for (let i = 0; i < BAKE * BAKE; i++) if (env[i] > 0) depth[i] += level[i] * env[i];
     }
-    if (anyHair) inheritHair(depth, hair, own, rows, h);
+    if (anyHair && level && params.mode === 'simple') blendHair(depth, hair, own, level, silTex, rows, h);
+    else if (anyHair) inheritHair(depth, hair, own, rows, h);
     let live = null; // Simple mode: the dark rim only where something rises, so the flat rest of the portrait keeps its plain edge.
     if (params.mode === 'simple') { live = new Uint8Array(BAKE * BAKE); for (let i = 0; i < BAKE * BAKE; i++) live[i] = rows.live[ids[i]] || Math.abs(depth[i]) > 1e-6 ? 1 : 0; }
     if (state.sharedBy) state.pre = { key: preKey, image, depth: depth.slice(), edge, silTex, w, h, keys: state.keys, kinds: state.kinds, roles: state.roles, species: state.species };
