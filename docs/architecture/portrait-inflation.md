@@ -386,7 +386,7 @@ halves meet at a centre line; that line is the seam seen in mounts from above. H
 Animal cards are double-sided while inflation is on (`attachMaterial`, card state) and the inside of a dome renders black
 (`gl_FrontFacing` in GLSL, `frontFacing` in the TSL `outputNode`), so where the two halves part (steep slopes, neck/yaw folds of head-rig
 cards, edge-on views) you see a dark filled seam instead of the world behind. The silhouette also fades to black over ~3 px at
-`params.rim` (default 0.8, 0 = off) through the bake's G channel. Humanoid portraits are unchanged (their two groups share one
+`params.rim` (default 0.4, lowered from 0.8 because in game it read too dark; 0 = off) through the bake's G channel. Humanoid portraits are unchanged (their two groups share one
 geometry and stay single-sided).
 
 ### 6h. Lab parity (2026-12-17)
@@ -521,3 +521,10 @@ foot stencil mask, foot depth push).
   rest comes from the garment's flattened ankle not sitting exactly on the real ankle).
 - `inside: ±1` (generalising the cards' black back faces) is set on the pants shells too, oriented from the grid's winding,
   so any place the shells do part shows black, not the world.
+
+### Shading floor (2026-12-18)
+
+In game the baked shading multiplies on top of the scene's own lighting, so a deep cavity at night went close to black.
+`params.shadeDark` (default 0.15) caps how far the interior shading may darken: never below 85% of the art's colour. The rim
+at the silhouette is separate (`params.rim`, now 0.4). The lab's "Darkest shading" slider (0–100%) sets it live;
+`setParams({shadeDark: 1})` restores the old, unclamped look.

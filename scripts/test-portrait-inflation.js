@@ -316,6 +316,15 @@ console.log('portrait inflation: item data registration passed');
     Q.setSpeciesBodyOffsets('testkin', { torso: 0.08 });
     const br2 = depthAt(96, 96), tl2 = depthAt(32, 32);
     assert.ok(Math.abs(br2 - br - 0.06) < 0.02 && Math.abs(tl2 - tl - 0.06) < 0.02, 'the species torso offset lifts everything on it: ' + (br2 - br).toFixed(3) + ', ' + (tl2 - tl).toFixed(3));
+    { // The baked shading (G) never darkens the interior past shadeDark; only the rim at the outline goes further.
+      const st = Q.stateOf(m); let darkest = 0;
+      for (let r = 12; r < N - 12; r++) for (let c = 12; c < N - 12; c++) darkest = Math.min(darkest, st.baked[(r * N + c) * 4 + 1]);
+      assert.ok(darkest >= -Q.getParams().shadeDark - 1e-6, 'interior shading floor: ' + darkest);
+      Q.setParams({ shadeDark: 0 }); depthAt(32, 32); let d0 = 0;
+      for (let r = 12; r < N - 12; r++) for (let c = 12; c < N - 12; c++) d0 = Math.min(d0, Q.stateOf(m).baked[(r * N + c) * 4 + 1]);
+      assert.ok(d0 >= -1e-6, 'shadeDark 0: the shading only ever lightens: ' + d0);
+      Q.setParams({ shadeDark: 0.15 });
+    }
     Q.setSpeciesBodyOffsets('testkin', null);
     console.log('portrait inflation: clothing stacks on the species body passed');
   }

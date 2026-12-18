@@ -28,7 +28,7 @@ window.addEventListener("error",function(event){
 <script src="../../js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
 <script src="../../js/character-spine.js?v=20261202rigSpine1"></script>
 <script src="../../js/portrait-torso-wrap.js?v=20261216torsoWrap1"></script>
-<script src="../../js/portrait-inflation.js?v=20261218slots1"></script>
+<script src="../../js/portrait-inflation.js?v=20261218shade1"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261218h5374f62"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -105,6 +105,8 @@ window.addEventListener("error",function(event){
       <div id="labGamePanel" hidden>
         <div class="small">The game's own module drives the portrait: its defaults, item data and hair roles, its shading and the halved facing deadzone. The lab sliders and quilt sprite controls below do not apply. Switching in or out reloads the page.</div>
         <label><input type="checkbox" id="labGameShade" checked> Game shading (creases, light, dark rim)</label>
+        <div class="field"><label for="labGameShadeDark">Darkest shading <output id="labGameShadeDarkOut">15%</output></label><input id="labGameShadeDark" type="range" min="0" max="100" step="1" value="15"></div>
+        <div class="small">The most the shading may darken the art (creases, faces turned from the light). In game it stacks on the scene's own lighting.</div>
         <label><input type="checkbox" id="labGameHairInherit" checked> Side hair and beards inherit the surface under them</label>
         <div class="field"><label for="labGameHairBlend">Hair blend <output id="labGameHairBlendOut">10 px</output></label><input id="labGameHairBlend" type="range" min="0" max="120" step="1" value="10"></div>
         <div class="small">How far in from a braid's or beard's edge its own shelf takes to ramp in on top of the face under it. 0 = a hard step.</div>
@@ -190,6 +192,6 @@ window.addEventListener("error",function(event){
 <script src="shoulder-offset-author.js?v=20261216h0061755"></script>
 <script src="shrinkwrap-author.js?v=20261216h3be6350"></script>
 <script src="stance-preview.js?v=20261216h72c8c95"></script>
-<script src="app.js?v=20261218slots1"></script>
+<script src="app.js?v=20261218shade1"></script>
 </body>
 </html>

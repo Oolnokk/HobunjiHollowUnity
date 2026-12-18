@@ -33,7 +33,8 @@
   // clothing adds its own depth on top. amount = front*scale of portrait height.
   const DEFAULTS = Object.freeze({
     enabled: false, front: 0.1, rear: 0.1, scale: 1, seam: 0.2, seamLevel: 1, falloff: 40, falloffScale: 1, quilt: true,
-    rim: 0.8, // Black fill where the two halves meet: darkens the last few pixels of the silhouette (0 = off), so an edge-on card reads as a closed seam.
+    rim: 0.4, // Black fill where the two halves meet: darkens the last few pixels of the silhouette (0 = off), so an edge-on card reads as a closed seam.
+    shadeDark: 0.15, // The most the shading may darken (0.15 = never below 85% of the art's colour; the rim is separate). In game it multiplies on top of the scene's own lighting.
     shade: 0.35, // Fake shading from the baked depth: darkens creases and faces turned from the light, lightens faces turned to it (0 = off).
     cardScale: 12, // Animal cards: their outlined cells are small next to the image-height falloff, so the same settings rise less than on a humanoid portrait; 12 keeps the card depth measured in docs/architecture/portrait-inflation.md (was 3x height x 4).
     // Clothing cells rise by distance from the nearest seam, not by cell size: from the seam level at a black line, over
@@ -486,7 +487,7 @@
       const lam = (-gx * LIGHT[0] - gy * LIGHT[1] + LIGHT[2]) * inv - LIGHT[2];
       const cav = Math.min(1, Math.max(0, (blur[i] - outward[i]) / (0.015 * H)));
       const edge = 1 - smoothstep01(silTex[i] / Math.max(1, 3 * imgH / 200)); // 0 inside, 1 on the silhouette
-      const g = Math.max(-1, strength * (Math.max(-0.6, Math.min(0.6, 5 * lam)) - 0.7 * cav) - params.rim * edge);
+      const g = Math.max(-1, Math.max(-params.shadeDark, strength * (Math.max(-0.6, Math.min(0.6, 5 * lam)) - 0.7 * cav)) - params.rim * edge);
       out[i * 4 + 1] = half(g);
     }
   }
@@ -688,7 +689,7 @@
   }
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 120], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['headAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['rim', 0, 1]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 120], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['headAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['shadeDark', 0, 1], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;

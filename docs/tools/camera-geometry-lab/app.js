@@ -147,6 +147,8 @@
     for(const id of ['labInflateShelf','labInflatePlateau'])$(id).addEventListener('input',()=>gameInflation.setParams({shelf:Number($('labInflateShelf').value),plateau:Number($('labInflatePlateau').value)/100})); // Live: the game module re-bakes.
     const shading={shade:gameInflation.getParams().shade,rim:gameInflation.getParams().rim};
     $('labGameShade').addEventListener('change',()=>gameInflation.setParams($('labGameShade').checked?shading:{shade:0,rim:0}));
+    $('labGameShadeDark').value=Math.round(gameInflation.getParams().shadeDark*100);$('labGameShadeDarkOut').textContent=$('labGameShadeDark').value+'%';
+    $('labGameShadeDark').addEventListener('input',()=>{$('labGameShadeDarkOut').textContent=$('labGameShadeDark').value+'%';gameInflation.setParams({shadeDark:Number($('labGameShadeDark').value)/100});});
     const pct=x=>(Math.round(x*1000)/10)+'%',name=key=>key?decodeURIComponent(String(key).split('?')[0].split('/').pop()).replace(/\.png$/i,''):'(untraced)';
     const readout=()=>{ // Every inflated material on the lab character, with the settings the game resolves per sprite.
       const P=gameInflation.getParams(),lines=[`front ${pct(P.front)} · rear ${pct(P.rear)} · seam ${pct(P.seam)} · edge falloff ${P.falloff} px · quilt ${P.quilt?'on':'off'} · clothing shelf ${P.shelf>=40?'off':P.shelf+' px to '+pct(P.plateau)}`,
