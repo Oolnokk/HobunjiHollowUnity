@@ -335,6 +335,7 @@
       window.InventoryStacks?.applyHeadIcon(icon, kind, a.genotype);
     });
 
+    window.FarmGlancePalette?.apply?.(); // Direct overlay redraws also preserve service box colors.
     if (glanceTile) {
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
       ctx.strokeRect?.((glanceTile.col - minCol) * PX + 1, glanceTile.row * PX + 1, PX - 2, PX - 2);
@@ -1476,6 +1477,13 @@
         welfare.textContent = !status.housed ? 'Stasis' : (status.hasTrough ? status.feedDays + ' days of feed' : 'Needs trough')
           + (status.pettedToday ? ' · Petted' : ' · Needs attention') + (status.resourceReady ? ' · Collect' : '');
         row.appendChild(welfare);
+      }
+      const lineage = entry.offspringProvenance;
+      if (lineage?.parents?.length) {
+        const pedigree = document.createElement('div'); pedigree.className = 'farm-note'; // Birth-time snapshots, not guesses based on present-day appearance.
+        const parents = lineage.parents.map(parent => livestock.find(animal => animal.id === parent.id)?.name || stable.find(animal => animal.id === parent.id)?.name || 'Recorded ' + parent.source + ' parent');
+        pedigree.textContent = 'Born day ' + (lineage.birthDay ?? '?') + ' · ' + parents.join(' × ');
+        extra.appendChild(pedigree);
       }
       if (canManage) {
         const houseOnly = window.SCRATCHBONES_CONFIG?.game?.livestock?.housing?.[entry.kind]; // Honeyfuzzle swarms live in their own house, never a barn.

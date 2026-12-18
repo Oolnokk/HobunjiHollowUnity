@@ -16,7 +16,7 @@
     deps = injectedDeps;
     window.CropVarieties?.attach?.({ cropData: deps.cropData, ITEM_DEFS: deps.ITEM_DEFS, inventory: deps.inventory,
       inventoryItems: deps.inventoryItems, loadStorage: deps.loadStorage }); // Existing registries own produce, seeds and cooking effects.
-    for (const definition of Object.values(catalog)) deps.ITEM_DEFS[definition.planItem] = { label: definition.label + ' Plan', icon: '📜', cat: 'building', sellPrice: Math.round(definition.price * 0.4), desc: 'Place from the Farm map. Persistent queue; slower processing with enhanced yield.' };
+    for (const definition of Object.values(catalog)) deps.ITEM_DEFS[definition.planItem] = { label: definition.label + ' Plan', icon: '📜', cat: 'building', sellPrice: Math.round(definition.price * 0.4), desc: 'Place using Farm Layout. Persistent queue; slower processing with enhanced yield.' };
     window.HoneyfuzzleHouse?.registerQueenItem?.(deps.ITEM_DEFS); // Register the one-per-hive queen even before wildlife or house state initializes.
     window.MootRegistration?.registerBabyItem?.(deps.ITEM_DEFS); // Converts the Ranch's legacy baby placeholder into real deployable livestock.
     window.MootRegistration?.registerLootItems?.(deps); // Preserve Moot carcass products in the same inventory catalog used by the Farm.
@@ -191,11 +191,20 @@
     }
     if (!canPlace(key, col, row, null)) return { ok: false, message: 'Needs clear ground over the entire building footprint.' };
     if ((deps.inventory[definition.planItem] || 0) < 1) return { ok: false, message: 'Withdraw the plan from storage first.' };
+    const owned = deps.inventory[definition.planItem]; // Retain the plan until layout and member saves both succeed.
     deps.inventory[definition.planItem]--;
     const entry = { id: 'production_' + Math.random().toString(36).slice(2), key, col, row, rot: 0, queue: [], ready: [], nextAt: null, water: 0 }; // Completed production building purchased via its plan.
     buildings.push(entry); spawn(entry);
-    window.FarmBuildings.clearFootprint(col, row, definition.w, definition.h);
-    placement = null; deps.saveFarmLayout(); deps.saveMemberWorldData();
+    const cleared = window.FarmBuildings.clearFootprint(col, row, definition.w, definition.h);
+    const layoutSaved = deps.saveFarmLayout() !== false;
+    if (!layoutSaved || deps.saveMemberWorldData() === false) {
+      removeVisual(entry); buildings.splice(buildings.indexOf(entry), 1);
+      window.FarmBuildings.restoreFootprint?.(cleared);
+      deps.inventory[definition.planItem] = owned;
+      if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Production plan rollback failed. Check farm data.', 'error');
+      return { ok: false, message: 'Could not save the building; plan restored.' };
+    }
+    placement = null;
     return { ok: true, message: definition.label + ' placed.' };
   }
   function outputsFor(key, itemKey) {
@@ -323,6 +332,10 @@
     }
     if (storedGroups && !workerId) {
       for (const group of storedGroups) queueGroup(group.stars, group.amount); // At most five queue operations, even for thousands of stored inputs.
+    } else if (source === 'bag' && !workerId && window.CookingSystem?.consumeQualityByPolicy) {
+      const groups = window.CookingSystem.consumeQualityByPolicy(itemKey, count, 'lowest')?.groups;
+      if (!groups) return { ok: false, message: 'Not enough ingredients available.' };
+      for (const group of groups) { consumedGroups.set(group.stars, group.amount); queueGroup(group.stars, group.amount); }
     } else {
       for (let index = 0; index < count; index++) {
         const stars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : deps.consumeInput(itemKey); // Preserve worker usefulness and the existing Pack policy.
@@ -417,7 +430,7 @@
     if (!entry) return;
     const definition = catalog[entry.key]; // Label/tier and silo capacity for this building.
     if (definition.family === 'honeyfuzzleHouse') { window.HoneyfuzzleHouse?.open(entry); return; }
-    if (definition.family === 'seedMaker') { openSeedMaker(entry); return; } // Seed and crossbreeding controls have two parent selectors. // One-slot egg/swarm house with its own panel (js/honeyfuzzle-house.js).
+    if (definition.family === 'seedMaker') { openSeedMaker(entry, selection); return; } // Seed and crossbreeding controls have two parent selectors. // One-slot egg/swarm house with its own panel (js/honeyfuzzle-house.js).
     document.getElementById('farmProductionModal')?.remove();
     const modal = document.createElement('div'); // Touch-friendly in-file management and diagnostics.
     modal.id = 'farmProductionModal'; modal.style.cssText = 'position:fixed;inset:0;background:#000b;z-index:11000;display:grid;place-items:center;padding:12px';
@@ -568,7 +581,8 @@
     const family = crops?.produceFamily?.(first?.itemKey);
     if (!family || (second && crops.produceFamily(second.itemKey) !== family))
       return { ok: false, message: 'Choose harvested crops of the same kind. Different crop species cannot cross.' };
-    const storage = { ...deps.loadStorage() }; // Detached snapshot: a rejected write must not mutate the live storage object.
+    const originalStorage = deps.loadStorage();
+    const storage = { ...originalStorage }; // Detached snapshot: a rejected write must not mutate the live storage object.
     const choices = [first, ...(second ? [second] : [])];
     const needed = new Map(); // Source/key counters validate duplicates atomically before moving any item.
     for (const choice of choices) {
@@ -581,7 +595,7 @@
       if ((Number(stock[value.key]) || 0) < value.count) return { ok: false, message: 'Not enough harvested crops for this batch.' };
     }
     const rng = () => window.GameRandom?.random?.() ?? Math.random(); // Uses the same game RNG as harvests when available.
-    const offspring = second ? crops.breed(first.itemKey, second.itemKey, rng)
+    const offspring = second ? crops.breed(first.itemKey, second.itemKey, rng, { deferProvenance: true })
       : crops.ensure(first.itemKey) || { seedKey: deps.cropData[family]?.seedKey, label: deps.cropData[family]?.label };
     if (!offspring?.seedKey) return { ok: false, message: 'No compatible seeds were produced.' };
     const storageChoices = choices.filter(choice => choice.source === 'storage'); // Reserve all shared parents before touching personal stock or the queue.
@@ -592,17 +606,33 @@
       quality.push(groups[0].stars);
     }
     if (storageChoices.length && deps.saveStorage(storage) === false) return { ok: false, message: 'Could not save ingredient withdrawal.' };
-    for (const choice of choices) if (choice.source === 'bag') quality.push(Number(deps.consumeInput(choice.itemKey)) || 3);
+    const bagDebits = []; // Preserve exact parent grades when a queue cannot be committed.
+    for (const choice of choices) if (choice.source === 'bag') {
+      const stars = Number(deps.consumeInput(choice.itemKey)) || 3;
+      bagDebits.push({ key: choice.itemKey, stars }); quality.push(stars);
+    }
+    const previousQueue = copy(entry.queue), previousAt = entry.nextAt;
     entry.queue.push({ itemKey: first.itemKey, count: 1, stars: Math.min(...quality),
       outputs: [{ key: offspring.seedKey, label: offspring.label + ' Seeds' }] }); // Queue snapshots preserve the generated seed key across saves.
     if (entry.nextAt == null) entry.nextAt = now() + catalog[entry.key].daysPerInput;
-    deps.saveMemberWorldData(); deps.saveFarmLayout();
+    const layoutSaved = deps.saveFarmLayout() !== false;
+    if (!layoutSaved || (bagDebits.length && deps.saveMemberWorldData() === false)) {
+      entry.queue = previousQueue; entry.nextAt = previousAt;
+      for (const debit of bagDebits) {
+        if (window.CookingSystem?.addQualityStock) window.CookingSystem.addQualityStock(debit.key, debit.stars, 1);
+        else deps.inventory[debit.key] = (deps.inventory[debit.key] || 0) + 1;
+      }
+      if (storageChoices.length && deps.saveStorage(originalStorage) === false) deps.debugLog?.('Seed maker storage rollback failed.', 'error');
+      if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Seed maker layout rollback failed.', 'error');
+      return { ok: false, message: 'Could not save seed queue; parents restored.' };
+    }
+    offspring.commitProvenance?.(); // Only an actual saved batch counts as an observed cross.
     const seedCrop = offspring.id || first.itemKey; // Native seed extraction returns no new cultivar ID, so use its harvested parent.
     const buffLabel = inheritedBuffLabel(seedCrop, crops); // Native ingredient power depends on quality; cultivar buffs use their fixed inherited stacks.
     return { ok: true, message: (second ? 'Crossbreeding ' : 'Extracting ') + offspring.label + ' seeds. Cooking traits: ' + buffLabel + '.' };
   }
 
-  function openSeedMaker(entry) {
+  function openSeedMaker(entry, selection = null) {
     document.getElementById('farmProductionModal')?.remove();
     const modal = document.createElement('div'); // Reuses the production modal's ID so only one building can be managed at a time.
     modal.id = 'farmProductionModal';
@@ -636,7 +666,9 @@
       title.append(select); return select;
     }
     const first = selector('First harvested crop', false); // Input one is always required.
-    const second = selector('Second harvested crop (optional)', true); // Crossing is opt-in, not accidental.
+    const second = selector('Second harvested crop (optional)', true);
+    if (selection?.first && Array.from(first.options || first.children || []).some(option => option.value === selection.first)) first.value = selection.first;
+    if (selection?.second && Array.from(second.options || second.children || []).some(option => option.value === selection.second)) second.value = selection.second; // Crossing is opt-in, not accidental.
     const preview = document.createElement('div'); // Preview inherited buffs as well as color on mobile without devtools.
     preview.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:9px 0 12px;font-size:12px';
     preview.setAttribute('aria-live', 'polite');
@@ -645,6 +677,12 @@
       preview.textContent = '';
       if (!first.value) return;
       const firstItem = JSON.parse(first.value).itemKey; // Select values were authored from filtered inventory, not external JSON.
+      const firstFamily = window.CropVarieties?.produceFamily?.(firstItem);
+      for (const option of Array.from(second.options || second.children || [])) {
+        if (!option.value) continue;
+        option.disabled = window.CropVarieties?.produceFamily?.(JSON.parse(option.value).itemKey) !== firstFamily;
+      }
+      if (second.value && window.CropVarieties?.produceFamily?.(JSON.parse(second.value).itemKey) !== firstFamily) second.value = '';
       const secondItem = second.value ? JSON.parse(second.value).itemKey : null;
       const crops = window.CropVarieties; // Reuses the actual color-mixing calculation, never a separate UI formula.
       const firstColor = crops?.colorOf?.(firstItem);
@@ -671,6 +709,15 @@
         ? 'Parent cooking traits: ' + inheritedBuffLabel(firstItem, crops) + ' × ' + inheritedBuffLabel(secondItem, crops)
         : 'Harvest cooking traits: ' + inheritedBuffLabel(firstItem, crops);
       preview.append(parentBuffs);
+      for (const parent of [firstItem, secondItem].filter(Boolean)) {
+        const provenance = crops?.provenanceFor?.(parent);
+        if (!provenance?.routes?.length) continue;
+        const history = document.createElement('div'); history.className = 'farm-note'; history.style.flexBasis = '100%';
+        history.textContent = (deps.ITEM_DEFS[parent]?.label || parent) + ' — recorded crosses: ' + provenance.routes.slice(0,4).map(route =>
+          (deps.ITEM_DEFS[route.parentA]?.label || route.parentA) + ' × ' + (deps.ITEM_DEFS[route.parentB]?.label || route.parentB) + ' (' + route.observations + ')').join(' · ')
+          + (provenance.routes.length > 4 || provenance.unrecordedRoutes ? ' · More routes recorded' : '') + '. Cultivar history, not individual stack ancestry.';
+        preview.append(history);
+      }
       if (secondItem) {
         const outcomes = crops?.possibleOffspringEffects?.(firstItem, secondItem) || []; // Same 50/50 effect-gene selection as the real breeder, without RNG consumption.
         if (outcomes.length) {
@@ -693,7 +740,7 @@
     button('Queue seeds', () => {
       if (!first.value) return;
       const outcome = enqueueSeeds(entry.id, JSON.parse(first.value), second.value ? JSON.parse(second.value) : null);
-      deps.showToast(outcome.message, outcome.ok); open(entry.id);
+      deps.showToast(outcome.message, outcome.ok); open(entry.id, { first: first.value, second: second.value });
     }).disabled = !available.length;
     button('Collect finished seeds', () => { const outcome = collect(entry.id); deps.showToast(outcome.message, outcome.ok); open(entry.id); });
     button('Close', () => modal.remove()).setAttribute('data-ctrl-cancel', '');

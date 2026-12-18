@@ -803,7 +803,7 @@
     refreshTownWaterRender,
     updateZoneWaterMeshes,
     buildMergedWaterMesh,
-    resetFarmWaterMesh,
+    resetFarmWaterMesh, invalidateFarmWaterVisuals: () => { _waterSimDirty = true; },
     debugFloodSnapshot,
     isTownFloodEmergency,
     setTownFloodEmergencyDebugOverride,
