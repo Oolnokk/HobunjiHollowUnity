@@ -222,6 +222,7 @@ const rangedSandbox = {
 vm.createContext(rangedSandbox);
 vm.runInContext('let lastEvent = "idle";\n'
   + rangedFn('fireReleaseFrac', 'isLoaded') + '\n'
+  + rangedFn('projectileTargetEligible', 'stagedTargetHit') + '\n'
   + rangedFn('stagedTargetHit', 'nearestHostileHit') + '\n'
   + rangedFn('stagedAimPitch', 'banditAimPitch').replace('const STAGED_LOS_REFRESH_MS', 'var STAGED_LOS_REFRESH_MS') + '\n'
   + rangedFn('beginBanditAction', 'banditLosSegment') + '\n'

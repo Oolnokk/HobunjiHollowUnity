@@ -4216,3 +4216,28 @@ Measured in Node with the same 40×40 farm, 60×50 initially uniform grassy town
 - Ordinary den and roaming-forager cohorts retain stable identities, latent adult counts, one age counter and a scalar regional food reserve; the native spawn factories materialize only the remaining adults on arrival. One shared census counts existing living actors (including cavern residents) so a latent count cannot duplicate them. A single authoritative daily edge advances hidden conditions; a failed/blocked placement retains the reserve. Observed regions, unknown guest locations, pending layouts and shelter/march conditions prevent invisible hunting or maturation. Existing special dens/nest owners, named combatants and quest encounters remain native.
 - Established tribal hunting expeditions contribute pressure; intact bandit camps or rival parties reduce success. The model can account for at most one ordinary prey loss per unobserved region/morning and defer at most one existing expedition cohort after a contested day. No unseen exact battles, leader deaths, loot, bounty credit, or newly generated camps. Food availability can modestly reduce newly placed berry clusters (80–100% of native density); placed berries remain untouched. Fixed migratory herds add a three-qualifying-morning maternal brood age and one pending recruitment below initial herd size, retaining placement/visual ownership in the existing native factory. Daily save commits clock and ecology/age together; generation changes discard obsolete cohorts.
 - Synthetic isolated Node planner: 4 regions × 32 cohorts, 5,001 mornings: median 0.120 ms/morning, mean 0.148 ms, p95 0.172 ms; serialized snapshot 10,957 bytes. Excludes the shared native roster scan and rendering; not actual device FPS. No new RAF or hidden scene builds. The existing Wildlife dev panel exposes region food, live/latent/young counts, hunt losses and the scheduled expedition deferral.
+
+### 2026-12-19 — Combat audit first implementation
+- Unify accepted contact and 3D melee probes for player techniques, including
+  compound rider/mount checks; rejected damage no longer receives secondary
+  mastery, enchantment or ammunition effects. Projectile sweeps stop at their
+  actual 3D range and evaluate falloff at the contact, not the end of the frame.
+- Passive fractional recovery carries sub-tenth increments across frames and
+  resets with life history. Tests exercise identical elapsed time from 10 to
+  144 Hz. Target-specific NPC search memories are invalidated on area/target
+  changes; observed duel staging accounts for co-op guests. Blocked attack-slot
+  retries and stationary separation reuse a 125ms lease, with immediate slot
+  release wake-up and rear-slot specialist priority retained.
+- Decorative lunge stamps now use a single instanced draw per scene, with growth
+  and fade driven by a GPU clock. An isolated actual-vendor Three.js test emits
+  24 stamps in one scene and one in another, verifies 24 instances in one mesh,
+  observes zero instance attribute rewrites on the subsequent stationary update,
+  and checks expiry, pooling and both material paths. Projectile lane batching
+  cuts the mesh count per trail from one per lane to one; no GPU readbacks or
+  changes to authoritative collision. Exact-shape resource ring buffers are
+  ref-counted and shared. Pixel Probe reports the new diagnostic counters.
+- These are verified operation counts and invariants, not measured gameplay
+  FPS; the local Chromium executable was unavailable for live pixel checks.
+  Larger-scale crowd broad phase, GPU trail extrusion, and the remaining
+  presentation workloads require separate measured follow-up before claiming
+  the full audit is complete.

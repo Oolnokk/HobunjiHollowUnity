@@ -116,7 +116,7 @@ assert.deepEqual(calls.pop(), ['local', 7, 1, 2, 30, opts]);
   assert.equal(dmg.hit(local, 1, 0, 0, 0, opts), 'wrapped:bare', 'a hit on the local player reaches a wrapper installed after init');
   dmg.init({ damageLocalPlayer: (...a) => { calls.push(['local', ...a]); return 'L'; } }); // restore the spy for the checks below
 }
-assert.equal(dmg.hit(guest, 9, 1, 2, 30, opts), undefined, 'no remote handler: unhandled');
+assert.equal(dmg.hit(guest, 9, 1, 2, 30, opts), false, 'no remote handler: explicitly rejected');
 assert.equal(calls.length, 0, 'a hit on a remote player must never damage the local player');
 assert.equal(dmg.getRecent().pop().outcome, 'unhandled');
 
@@ -137,6 +137,6 @@ dmg.hit(local, 4, 0, 0, 0, opts);
 assert.equal(seen[0].attackerId, reg.idOf(wolf));
 assert.equal(seen[0].targetId, localId);
 assert.equal(seen[0].amount, 4);
-assert.equal(dmg.hit(null, 1, 0, 0, 0, {}), undefined);
+assert.equal(dmg.hit(null, 1, 0, 0, 0, {}), false);
 
 console.log('multiplayer foundation tests passed');

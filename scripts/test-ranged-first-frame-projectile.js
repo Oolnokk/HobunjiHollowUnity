@@ -34,6 +34,8 @@ const deps = {
 const sandbox = {
   Math, window: {}, deps, projectiles, shots, reloads, sounds, MAX_FIRE_TRIGGER_TO_PROJECTILE_S,
   AIM_EPSILON: 1e-6,
+  THREE: {MathUtils:{lerp:(a,b,t)=>a+(b-a)*t}},
+  projectileLocalCandidates: [],
   setLoaded: (key, loaded) => reloads.push([key, loaded]),
   playRangedActionSfx: (key, kind) => sounds.push([key, kind]),
   playerAimSolution: () => ({ angle: 0, pitch: 0 }),
@@ -113,6 +115,7 @@ projectiles.push(verticalShot);
 sim.update(1/60);
 assert.equal(verticalShot.dead, true, 'purely vertical shots expire after their 3D travel limit');
 assert.equal(verticalShot.distancePx, 0, 'vertical flight still has no horizontal travel');
-assert.ok(verticalShot.flightDistancePx > verticalShot.maxDistancePx, 'vertical flight correctly accumulates world-space range');
+assert.equal(verticalShot.flightDistancePx, verticalShot.maxDistancePx, 'vertical range clips at its exact flight limit');
+assert.equal(verticalShot.worldY, 1 + verticalShot.maxDistancePx / deps.TILE, 'collision sweep ends at the maximum range rather than overshooting');
 
 console.log('Player ranged firing spawns and advances projectiles in the first update frame.');

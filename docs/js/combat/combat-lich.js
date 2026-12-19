@@ -87,6 +87,8 @@
   });
 
   let deps = null; // BanditCombat's injected gameplay dependencies captured by the init wrapper and used by all lich simulation.
+  let inactiveRuntimeClean = false; // One arena exit cleanup, not repeated scans during every peaceful world frame.
+  let inactiveFramesSkipped = 0; // Pixel Probe lifetime counter.
   const projectiles = new Set(); // Live Tothal/Kanthic spell projectiles updated from the normal RangedWeapons gameplay tick.
   const puddles = new Set(); // Live Kanthic petroleum hazards updated/disposed alongside custom projectiles.
   const puddleTouchedActors = new Set(); // Keeps only actors with active immersion; allows cheap idle cleanup.
@@ -588,7 +590,11 @@
     let best = null; // Nearest actor intersection chosen across player and hostile bodies.
     for (const actor of candidateActors(projectile)) {
       const hitbox = window.RangedWeapons?.actorHitbox?.(actor); // Reuses ranged combat's real portrait-aware hitbox.
-      const t = segmentBoxT(start, end, hitbox?.box, projectile.payload.radiusWorld);
+      let t = null; // Avoid the empty union gap of a rider and its mount.
+      for (const part of hitbox?.parts || (hitbox ? [hitbox] : [])) {
+        const hitT = segmentBoxT(start, end, part.box, projectile.payload.radiusWorld);
+        if (hitT != null && (t == null || hitT < t)) t = hitT;
+      }
       if (t == null || (best && best.t <= t)) continue;
       best = { actor, t };
     }
@@ -609,8 +615,10 @@
     const options = { tag: 'blunt', ranged: true, footingDamageMultiplier: (p.footingDamageMultiplier || 0) * power, afflictionBonuses: {}, attacker: projectile.owner || null }; // Canonical damage path still owns Tothal knockback/stagger/prone transitions.
     const damage = (p.damage || 0) * power;
     const knockback = (p.knockbackPxS || 0) * power;
-    if (actor === deps.player) deps.damagePlayer?.(damage, hitX, hitY, knockback, options);
-    else deps.damageCreature?.(actor, damage, hitX, hitY, knockback, { ...options, friendlyFire: true });
+    const applied = actor === deps.player || window.ActorRegistry?.isPlayer?.(actor)
+      ? (window.DamageAuthority?.hit ? window.DamageAuthority.hit(actor, damage, hitX, hitY, knockback, options) : deps.damagePlayer?.(damage, hitX, hitY, knockback, options))
+      : deps.damageCreature?.(actor, damage, hitX, hitY, knockback, { ...options, friendlyFire: true });
+    if (applied === false) return; // Dodge, interception or protected actors cannot receive on-hit frost.
     const RS = window.ResourceSystem; // Central affliction authority for fixed lich payload buildup.
     if (projectile.type === 'tothal') {
       const added = RS?.addAffliction?.(actor, 'frostbittenStamina', (p.frostbittenStamina || 0) * power);
@@ -1951,6 +1959,8 @@
   function updateRuntime(dt) {
     if (!(dt > 0)) return;
     if (!isArena()) {
+      if (inactiveRuntimeClean && !projectiles.size && !eruptions.size && !puddles.size && !puddleTouchedActors.size) { inactiveFramesSkipped++; return; }
+      inactiveRuntimeClean = true; // The transition sweep retires all legacy statuses exactly once.
       window.DevRandomRuinLichThemes?.clearArenaBossPillars?.(); // Arena summons cannot outlive a map switch.
       window.SpecialHarlyaoLiches?.clear?.(); // Dispose charge remnants when leaving the arena or dungeon.
       for (const projectile of [...projectiles]) disposeProjectile(projectile); // Custom spell objects never survive a Testing Arena transition.
@@ -1972,6 +1982,7 @@
       updateEntrancerMarker(dt);
       return;
     }
+    inactiveRuntimeClean = false; // An active encounter can create new state.
     if(currentLichArea()==='map_dev_arena')window.DevRandomRuinLichThemes?.updateArenaBossPillars?.(dt); // Test Arena uses the same pillar rise, pulses and explosion as a real Hronal ruin.
     else window.DevRandomRuinLichThemes?.clearArenaBossPillars?.(); // No phantom arena columns when gameplay continues inside a generated ruin.
     window.SpecialHarlyaoLiches?.updateEffects?.(dt); // Bound charged-plasm particle work to one tick per frame.
@@ -2071,7 +2082,7 @@
       classId: CLASS_ID, arenaOnly: ARENA_ID, wrappersInstalled,
       activeLiches: liches.map(lich => ({ id: lich.id, name: lich.name, givenName: lich.lichGivenName || null, surname: lich.lichSurname || null, type: lich.lichType, dye: lich.lichDyeId, resolvedDyes: lich.avatarRef?.resolvedRosterDyes || null, command: lich._lichCommand, casting: lich._lichCastingAbility || null, hovering: !!lich.avatarRef?.legs?.isHoverMode?.(), hoverOffset: Number(lich._lichHoverOffsetWorld) || 0, aerialOffset: Number(lich._specialHoverOffsetWorld)||0, comboStep: Number(lich._specialComboStep)||0, comboLeftMs: Math.max(0,(Number(lich._specialComboUntilMs)||0)-performance.now()), strikeHoldLeftMs: Math.max(0,(Number(lich._specialStrikeHoldUntilMs)||0)-performance.now()), specialMode: lich._specialMode||null, dodging: !!lich.dodging, lunging: !!lich._specialLunge, handRig: !!handRigForLich(lich), emptyLightWeapon: !!lich._lichCastWeaponSocket, primaryCd: lich._lichPrimaryCooldownS, summonCd: lich._lichSummonCooldownS, summons: [...(lich._lichSummons || [])].filter(isLiveActor).length })),
       specialLiches: window.SpecialHarlyaoLiches?.snapshot?.() || null, // Mobile debug source for named-boss effects and current stage.
-      projectiles: projectiles.size,
+      projectiles: projectiles.size, inactiveFramesSkipped,
       tothalFogOrbs: [...projectiles].filter(projectile => projectile.type === 'tothal').length,
       eruptions: eruptions.size,
       hronalStoneInstances: [...eruptions].reduce((sum, erupt) => sum + (erupt.particles?.length || 0), 0), // On-demand diagnostic proves the bounded instanced stone load across overlapping warnings.

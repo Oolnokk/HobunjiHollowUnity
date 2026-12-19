@@ -393,24 +393,23 @@
           ) || 0;
           let hits = 0, lastName = '';
           const ordinaryHitTargets = new Set(); // Used after real charged-hit validity so Living Gust's widened region stays knockback-only.
+          const hitGeometry = { rangePx, halfConeRad, yaw: deps.player.angle, pitch: deps.getPlayerMeleeAimPitch?.() || 0 }; // Snapshot once per committed swing.
+          const probe = window.Combat.createMeleeStrikeProbe?.(deps.player, hitGeometry) || (target => window.Combat.meleeHit(deps.player, target, hitGeometry));
+          const area = deps.getCurrentArea(); // Reuse the current area for all candidates.
           for (const c of deps.hostileObjects) {
-            if (c.health <= 0 || c.areaId !== deps.getCurrentArea()) continue;
-            if (!window.Combat.meleeHit(deps.player, c, {
-              rangePx,
-              halfConeRad,
-              yaw: deps.player.angle,
-              pitch: deps.getPlayerMeleeAimPitch?.() || 0,
-            })) continue;
+            if (c.health <= 0 || c.areaId !== area) continue;
+            if (!probe(c)) continue;
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used by Mirrored Health for post-mitigation damage only.
             const impactDamage = mounted ? Math.round(damage * (window.Mounts?.mountedMeleeDamageMultiplier?.() || 1)) : damage; // Impact resolves from actual collision-tested speed, not charge pose alone.
-            deps.damageCreature(c, impactDamage, deps.player.x, deps.player.y, knockbackPxS, {
+            const applied = deps.damageCreature(c, impactDamage, deps.player.x, deps.player.y, knockbackPxS, {
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
-              abilityId: 'chargedBreaker', // Identifies the committed hit for authored training objectives.
+              meleeContactVerified: true, abilityId: 'chargedBreaker', // Identifies the committed hit for authored training objectives.
               tag: deps.currentWeaponDamageType(),
               heavy: true,
               footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
               afflictionBonuses: attackAfflictions,
             });
+            if (applied === false) continue;
             ordinaryHitTargets.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,

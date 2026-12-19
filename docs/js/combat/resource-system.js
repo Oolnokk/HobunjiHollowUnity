@@ -823,7 +823,21 @@
   });
   const getAfflictionNaturalRecoveryScale = id => PASSIVE_RECOVERY_SCALES[id] ?? 1;
   const recoveryRemainders = new WeakMap(); // Fractional tenths carried by time-based affliction removal, including damage-over-time.
-  const proneFootingRemainders = new WeakMap(); // Carry fractional Footing tenths only during prone recovery so refill timing does not vary with FPS.
+  const passiveRecoveryRemainders = new WeakMap(); // Per-life fractions for passive resource regeneration, never serialized.
+  function recoveryTarget(entity, key, current, gain, max) {
+    let fractions = passiveRecoveryRemainders.get(entity); // Shared by Health, Stamina, black Stamina and Footing.
+    if (!(current < max)) {
+      if (fractions) delete fractions[key];
+      return max;
+    }
+    if (!(gain > 0)) return current;
+    if (!fractions) passiveRecoveryRemainders.set(entity, fractions = Object.create(null));
+    const total = gain + (fractions[key] || 0); // Accumulate before quantizing, not once per frame.
+    const whole = Math.floor(total * 10 + 1e-7) / 10;
+    const result = Math.min(max, round1(current + whole));
+    fractions[key] = result >= max ? 0 : Math.max(0, total - whole);
+    return Math.max(current, result);
+  }
   const nonlethalWildlifeDots = new WeakMap(); // Only the bleeding amount from an explicitly nonlethal wildlife hit; independent lethal buildup stays lethal.
   const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
   const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
@@ -905,7 +919,6 @@
     nonlethalWildlifeDots.delete(entity); // A fresh actor life must not inherit another encounter's transient buildup provenance.
     if (entity?.stableRole === 'shoulderPet') return entity; // Presentation-only attachments do not own combat resources.
     window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
-    proneFootingRemainders.delete(entity); // A new life must not inherit a prior prone refill fraction.
     recoveryRemainders.delete(entity); // Reused actors must not inherit fractional recovery or damage from a previous life.
     dotDamageRemainders.delete(entity); // Already-incurred sub-tenth damage is also life-local.
     clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
@@ -1280,7 +1293,7 @@
       ? combinedStatModifier(entity, lowHealth ? [...regenerationKeys, 'lowHealthHealing'] : regenerationKeys)
       : (lowHealth ? statModifier(entity, 'lowHealthHealing') : 1); // Passive healing groups its applicable equipment deltas; direct healing has only the low-Health channel.
     const recoveryAmount = Math.max(0, Number(amount) || 0) * timedDebuffModifier(entity, "healingReceived") * lowHealthHealMultiplier; // Inhibited scales recovery percentage without altering Health-affliction state.
-    const target = clamp(before + recoveryAmount, 0, effectiveMax); // Used as the unrounded recovery target before the living floor is reapplied.
+    const target = regenerationKeys ? recoveryTarget(entity, "health", before, recoveryAmount, effectiveMax) : clamp(before + recoveryAmount, 0, effectiveMax); // Used as the unrounded recovery target before the living floor is reapplied.
     entity.health = clamp(round1(target), livingFloor, effectiveMax);
     return round1(entity.health - before);
   }
@@ -1401,6 +1414,8 @@
   function clearExhaustedIfFull(entity) {
     if (!entity.exhaustion.active || entity.exhaustion.blackStamina < 100) return false;
     entity.exhaustion.active = false;
+    const fractions = passiveRecoveryRemainders.get(entity); // A later debt starts with no banked recovery.
+    if (fractions) delete fractions.blackStamina;
     entity.exhaustion.blackStamina = 100;
     window.StatusVfx?.changed?.(entity,'exhausted',0);
     entity.stamina = 0; // Clearing black-Stamina debt re-enables ordinary Stamina recovery from empty instead of refilling the bar.
@@ -1847,6 +1862,7 @@
   const lastAttackOutcome = new WeakMap(); // Latest completed tracked strike per actor.
   const lifeVersions = new WeakMap(); // Pending attacks cannot publish outcomes into a reused actor's new life.
   function clearCombatHistory(entity) {
+    passiveRecoveryRemainders.delete(entity); // Respawn also resets accumulated passive recovery.
     recentCombatImpacts.delete(entity);
     impactTimesBySource.delete(entity);
     directImpactSources.delete(entity);
@@ -2022,14 +2038,16 @@
     const staminaRegenBlocked = isStaminaRegenBlocked(entity); // Used to pause both ordinary and Exhausted Stamina regeneration while any held-action blocker is active.
 
     if (entity.exhaustion.active) {
+      const fractions = passiveRecoveryRemainders.get(entity); // Discard the ordinary pool fraction while indebted.
+      if (fractions) delete fractions.stamina;
       entity.stamina = 0; // Black Stamina recovery owns the stamina channel until the debt is completely cleared.
       if (!staminaRegenBlocked) {
-        entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina + cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'exhaustionRecovery']) * mul * dt, 0, 100));
+        entity.exhaustion.blackStamina = recoveryTarget(entity, "blackStamina", entity.exhaustion.blackStamina, cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'exhaustionRecovery']) * mul * dt, 100);
       }
       clearExhaustedIfFull(entity);
     } else if (!staminaRegenBlocked) {
       const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'ordinaryStaminaRegen']); // Only ordinary recovery uses Death's Momentum.
-      entity.stamina = round1(clamp(entity.stamina + staminaRate * mul * dt, 0, getEffectiveMax(entity, "stamina")));
+      entity.stamina = recoveryTarget(entity, "stamina", entity.stamina, staminaRate * mul * dt, getEffectiveMax(entity, "stamina"));
     }
 
     if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt, rest.rested ? ["healthRegen"] : ["healthRegen", "healthRegenInCombat"]);
@@ -2037,20 +2055,11 @@
     if (!entity.prone || entity.health <= 0 || entity._downed) windProneStates.delete(entity); // Retire the break lease before a later unrelated knockdown.
     const previousProneT = entity.proneT || 0; // Used to integrate only the part of the current tick after the prone recovery delay.
     entity.proneT = entity.prone ? previousProneT + dt : 0;
-    if (!entity.prone && previousProneT > 0) proneFootingRemainders.delete(entity);
     const footingRegenDt = entity.prone ? clamp(entity.proneT - cfg.proneRecoveryDelayS, 0, dt) : dt;
     if (footingRegenDt > 0 && Number.isFinite(entity.footing)) {
       const footingRate = (opts.footingRegenPerSec ?? cfg.footingRegenPerSec) * statModifier(entity, "footingRegen") * timedDebuffModifier(entity, "footingRegen");
       const footingMax = getEffectiveMax(entity, "footing");
-      if (entity.prone) {
-        const accrued = (proneFootingRemainders.get(entity) || 0) + footingRate * mul * footingRegenDt; // Keep the sub-tenth remainder between prone ticks.
-        const whole = Math.floor(accrued * 10 + 1e-7) / 10;
-        entity.footing = round1(clamp(entity.footing + whole, 0, footingMax));
-        if (entity.footing >= footingMax) proneFootingRemainders.delete(entity);
-        else proneFootingRemainders.set(entity, Math.max(0, accrued - whole));
-      } else {
-        entity.footing = round1(clamp(entity.footing + footingRate * mul * dt, 0, footingMax)); // Preserve existing standing recovery.
-      }
+      entity.footing = recoveryTarget(entity, "footing", entity.footing, footingRate * mul * footingRegenDt, footingMax);
     }
 
     resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked);

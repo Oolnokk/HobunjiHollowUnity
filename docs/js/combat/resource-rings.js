@@ -81,11 +81,41 @@
     }
   }
 
+  const liveArcGeometry = new Map(); // Immutable shapes shared across simultaneously visible resource rings.
+  const arcGeometryOwners = new WeakMap(); // Refcount so retiring one HUD cannot destroy another NPC's GPU buffer.
+  let sharedGeometryHits = 0; // Mobile diagnostic: avoided tessellation and buffer creation.
+  function acquireArcGeometry(key, build) {
+    let entry = liveArcGeometry.get(key);
+    if (entry) { entry.refs++; sharedGeometryHits++; return entry.geometry; }
+    const geometry = build();
+    entry = { key, geometry, refs: 1 };
+    liveArcGeometry.set(key, entry);
+    arcGeometryOwners.set(geometry, entry);
+    return geometry;
+  }
+  function releaseArcGeometry(geometry) {
+    const entry = arcGeometryOwners.get(geometry);
+    if (!entry) { geometry.dispose(); return; }
+    if (--entry.refs > 0) return;
+    liveArcGeometry.delete(entry.key);
+    arcGeometryOwners.delete(geometry);
+    geometry.dispose();
+  }
+  function makeArcGeometry(vertices, indices) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    return geometry;
+  }
   function makeArcMesh(innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset, segments = 32, additive = false, renderOrderOffset = yOffset) {
-    const vertices = []; // Holds this arc's final positions for the shared mesh builder.
-    const indices = []; // Holds this arc's triangle indices.
-    appendFlatArc(vertices, indices, innerRadius, outerRadius, startDeg, endDeg, yOffset, segments);
-    return makeArcMeshFromBuffers(vertices, indices, color, opacity, additive, renderOrderOffset);
+    const key = [innerRadius, outerRadius, startDeg, endDeg, yOffset, segments].join('|'); // Exact authored angles, no quantization or changed outlines.
+    const geometry = acquireArcGeometry(key, () => {
+      const vertices = [], indices = [];
+      appendFlatArc(vertices, indices, innerRadius, outerRadius, startDeg, endDeg, yOffset, segments);
+      return makeArcGeometry(vertices, indices);
+    });
+    return makeArcMeshFromBuffers(null, null, color, opacity, additive, renderOrderOffset, geometry);
   }
 
   // Ring arcs are rebuilt whenever a resource value changes. Arcs with the same color, opacity and
@@ -108,11 +138,8 @@
     return material;
   }
 
-  function makeArcMeshFromBuffers(vertices, indices, color, opacity, additive, renderOrderOffset) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
+  function makeArcMeshFromBuffers(vertices, indices, color, opacity, additive, renderOrderOffset, sharedGeometry = null) {
+    const geometry = sharedGeometry || makeArcGeometry(vertices, indices); // Exact static shapes reuse a GPU buffer while any ring references it.
     const material = sharedArcMaterial(color, opacity, additive) || new THREE.MeshBasicMaterial({
       color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
       // X-ray through grass billboards/foliage/anything else in front —
@@ -526,7 +553,7 @@
 
   function disposeObject(object) {
     if (object.children) while (object.children.length) disposeObject(object.children.pop());
-    if (object.geometry) object.geometry.dispose();
+    if (object.geometry) releaseArcGeometry(object.geometry);
     if (object.material) {
       const release = m => { if (m && !sharedArcMaterialSet.has(m)) m.dispose?.(); };
       if (Array.isArray(object.material)) object.material.forEach(release);
@@ -665,7 +692,7 @@
   window.ResourceRings = {
     updateRingHud,
     disposeRingHud,
-    debugSnapshot: () => ({ dashedArcsBuilt, dashMeshesAvoided: dashedArcsBuilt * (DASH_COUNT - 1), resourceArcRebuilds, resourceArcReuses, targetHaloRebuilds, capacityChecks, capacityInvalidations }),
+    debugSnapshot: () => ({ sharedGeometryHits, liveSharedGeometries: liveArcGeometry.size, dashedArcsBuilt, dashMeshesAvoided: dashedArcsBuilt * (DASH_COUNT - 1), resourceArcRebuilds, resourceArcReuses, targetHaloRebuilds, capacityChecks, capacityInvalidations }),
     parseCssColor,
     // Exposed so other visual systems (game.js's weapon ghost-trail) can
     // reuse the exact same per-affliction color the resource bars themselves

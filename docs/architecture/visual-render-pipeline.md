@@ -584,3 +584,17 @@ not an exclusive CPU breakdown or GPU timer.
 `CreaturePresentationDisposal.release(actor, fallbackScene)` owns avatar generation, ground shadow, weapon assemblies, held flask sprite and trail mesh teardown for normal game despawn, wildlife visual streaming, corpse markers and the enemy workshop. It does not own logical entity removal or shared weapon caches. Avatar generations are weakly tracked so repeated release cannot double-dispose an old avatar while a new promoted rig can still retire normally. Weapon holders drop assembly records and explicitly release Counter Shield glow/trail borrowers before disposing private geometry/materials; shared tool geometry/maps remain cached, and per-instance flask maps are released. Producers still own their specialized avatar `dispose()` callbacks and scene lifecycle.
 
 Creator camera composition now runs directly inside `renderPreviewFrame` in the creator redesign, once for both base and outline passes; camera position/quaternion and preview drag yaw restore on failure as well as success. The old global renderer patch and repeated installation check are gone. Face-view CSS projection remains creator-session scoped.
+
+### Combat stamp and projectile batches (2026-12-19)
+
+`js/combat/lunge-trail-renderer.js` owns decorative lunge ring instances with one
+base ring and one instance draw per occupied scene. The existing game update
+supplies the emission position, authored lifetime, color and surface lift. The
+TSL (WebGPU / WebGPU renderer fallback) and GLSL (legacy WebGL renderer) materials
+grow and fade from a shared clock uniform; per-instance attributes are rewritten
+only on emission, surface lift changes, capacity growth or compaction. The
+bounded pool contains no live scene references. No new RAF or gameplay ownership.
+Projectile trails combine the existing colored lanes in one indexed mesh;
+their extrusion still uses CPU geometry, with a circular point history.
+Resource ring geometries are shared by identical shape parameters with explicit
+reference ownership; gameplay values and hit admission remain CPU authoritative.

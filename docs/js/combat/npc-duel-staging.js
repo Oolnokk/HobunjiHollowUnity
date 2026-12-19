@@ -88,11 +88,15 @@
   }
 
   function playerNear(entity, tiles) {
-    const player = deps?.player;
-    if (!player || !deps?.TILE) return false;
+    if (!deps?.TILE || !entity) return false;
     const limit = tiles * deps.TILE;
-    const dx = entity.x - player.x, dy = entity.y - player.y;
-    return dx * dx + dy * dy <= limit * limit;
+    const players = window.ActorRegistry?.getPlayers?.() || [deps.player]; // Any participating player promotes the fight to full simulation.
+    for (const player of players) {
+      if (!player || window.ActorRegistry?.isElsewhere?.(player, entity.areaId)) continue;
+      const dx = entity.x - player.x, dy = entity.y - player.y;
+      if (dx * dx + dy * dy <= limit * limit) return true;
+    }
+    return false;
   }
 
   // Player involvement with hysteresis: a staged fighter goes full at
@@ -100,7 +104,7 @@
   function playerInvolved(c, target) {
     const now = nowMs();
     if (recentlyHitByTeam(c, now) || recentlyHitByTeam(target, now)) return true;
-    if (target === deps?.player) return true;
+    if (target === deps?.player || window.ActorRegistry?.isPlayer?.(target)) return true;
     const tiles = c._npcDuel ? INVOLVE_TILES : RELEASE_TILES;
     return playerNear(c, tiles) || playerNear(target, tiles);
   }

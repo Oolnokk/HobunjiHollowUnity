@@ -128,7 +128,7 @@ assert(shot(animal,.5,2.2),'same cached UV samples follow current skin pose');
 assert(!shot(animal,.5,1.6),'old unposed head is not a headshot');
 assert(!shot({...animal,__targetableHitbox:()=>body},.5,2.2),'prop hitboxes never get headshots');
 
-const a=source.indexOf('  function projectileHit(p, maxSegmentT = 1) {'),z=source.indexOf('\n  // Projectile orientation begins',a);
+const a=source.indexOf('  function projectileHit('),z=source.indexOf('\n  // Projectile orientation begins',a);
 let cover=null, target=hostile, damage=[], effects=[], ammo=[];
 window.NearbyVolumeCollision={segmentHit:()=>cover};
 window.EnchantmentSystem={applyRangedImpact(...args){effects.push(args);}};
@@ -141,7 +141,7 @@ const ctx={window,deps,friendlyFireHits:0,lastEvent:'idle',AIM_EPSILON:1e-6,_pro
   playProjectileImpactSfx(){},impactPower:geometryAPI.impactPower,
   applySpecialAmmoDebuff(c,id,m){ammo.push({c,id,m});},
 };
-const hit=new Function(...Object.keys(ctx),source.slice(a,z)+';return projectileHit;')(...Object.values(ctx));
+const hit=new Function(...Object.keys(ctx),source.slice(source.indexOf('  function projectileTargetEligible('),source.indexOf('  function stagedTargetHit(')) + source.slice(a,z)+';return projectileHit;')(...Object.values(ctx));
 const projectile={team:'player',itemKey:'bow',prevX:0,x:0,prevY:-2,y:-.9,prevWorldY:2.5,worldY:2.5,def:{damage:10,knockbackPxS:5,rangedType:'crossbow'},knockbackMul:1,afflictionBonuses:{bleedingHealth:.15},specialAmmoId:'shrapnel',footingDamageMultiplier:2,owner:deps.player};
 assert.equal(hit(projectile).kind,'actor');
 assert.equal(damage[0].n,20);
@@ -292,3 +292,14 @@ const vm = require('node:vm');
   checkAccepted(); // The live Drunken Health adapter must preserve the same semantics.
 }
 console.log('Ranged mastery purchase, save identity, preview, accepted resource transactions and callout isolation passed.');
+
+// A rejected collision still stops the projectile but grants no impact effects.
+{
+  const prevDamage = deps.damageCreature;
+  deps.damageCreature = () => false;
+  const effectsBefore = effects.length, ammoBefore = ammo.length;
+  assert.equal(hit(projectile).rejected,true);
+  assert.equal(effects.length,effectsBefore);
+  assert.equal(ammo.length,ammoBefore);
+  deps.damageCreature = prevDamage;
+}

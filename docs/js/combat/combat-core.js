@@ -538,6 +538,7 @@
   // A target is hit when its portrait Box3 intersects the pitched, vertically
   // extruded pie piece described above.
   function meleeHit(attacker, target, opts = {}, prepared = null) {
+    if (!opts.targetBox && (!target || target._denHidden || target._downed || target._deathTransitionStarted || target.stableRole === "shoulderPet" || (Number.isFinite(target.health) && target.health <= 0))) return false; // Shared physical target eligibility, not dodge admission.
     if(attacker===deps?.player&&(target?._hookCaptured||target?._hookFlight))return false; // The carried actor's damage is owned by Hook's separate contact transaction.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
@@ -546,7 +547,13 @@
     if (!prepared && opts.debug === false && !meleeColliderScratch) meleeColliderScratch = { origin: new THREE.Vector3(), direction: new THREE.Vector3() };
     const collider = prepared?.collider || meleeColliderVolume(attacker, opts, solution, opts.debug === false ? meleeColliderScratch : null);
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
-    const targetBox = opts.targetBox || combatActorHitbox(target)?.box; // Furniture uses the same exact test as a portrait.
+    const actorBounds = opts.targetBox ? null : combatActorHitbox(target); // Mounted actors have separate occupied body/rider components.
+    if (actorBounds?.parts?.length) {
+      const snapshot = prepared || { solution, collider }; // Reuse the same strike for every real component.
+      for (const part of actorBounds.parts) if (meleeHit(attacker, target, { ...opts, targetBox: part.box }, snapshot)) return true;
+      return false;
+    }
+    const targetBox = opts.targetBox || actorBounds?.box; // Furniture uses the same exact test as a portrait.
     const rangePx = Math.max(0, Number(opts.rangePx) || 0);
     const halfConeRad = collider.halfConeRad;
     if (targetBox && collider.shape === 'oblate-spheroid') {
@@ -1197,12 +1204,12 @@
 
   function isStaggered(entity) {
     if (entity?.prone) return true;
-    return !!(entity?.staggered?.active && performance.now() < entity.staggered.endsAt);
+    return !!(entity?.staggered?.active && (window.SimClock?.now?.() ?? performance.now()) < entity.staggered.endsAt);
   }
 
   function beginStagger(entity, direction, durationS) {
     if (!entity || !(durationS > 0)) return;
-    entity.staggered = { active: true, direction, endsAt: performance.now() + durationS * 1000 };
+    entity.staggered = { active: true, direction, endsAt: (window.SimClock?.now?.() ?? performance.now()) + durationS * 1000 };
   }
 
   let playerDamageInterceptor = null;
@@ -1466,7 +1473,7 @@
   RS.applyDamage = function drunkenAwareApplyDamage(entity, amount, opts = {}) {
     if (entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0;
     if (!(amount > 0)) return original.applyDamage(entity, amount, opts); // Preserve the base zero-Health contact/Guard Charge handling.
-    entity.lastAttackReceivedAt = performance.now();
+    entity.lastAttackReceivedAt = window.SimClock?.now?.() ?? performance.now();
     RS.recordDirectImpactSource?.(entity, opts); // Live Drunken Health adapter must retain the same attribution as base damage.
     let finalDamage = Number(amount) || 0;
     if (opts.heavy) {

@@ -272,3 +272,17 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   delete windowStub.Combat; delete windowStub.TothalBlizzard; delete windowStub.PersistentGroundFire; delete windowStub.GameRandom; delete windowStub.Music;
 }
 console.log('Tothal storm Windblown exposure, directional gusts and warmth recovery passed');
+
+// Actual production ticks across common game/LOD frequencies yield identical totals.
+for (const hz of [10,20,30,60,120,144]) {
+  const actor = makeEntity({health:50, footing:50});
+  const tired = makeEntity({exhaustion:{active:true,blackStamina:10}});
+  for (let i=0;i<hz;i++) {
+    ResourceSystem.tick(actor,1/hz);
+    ResourceSystem.tick(tired,1/hz);
+  }
+  assert.equal(actor.health,51.2,'Health at '+hz);
+  assert.equal(actor.stamina,17.5,'Stamina at '+hz);
+  assert.equal(actor.footing,56,'Footing at '+hz);
+  assert.equal(tired.exhaustion.blackStamina,40,'black Stamina at '+hz);
+}

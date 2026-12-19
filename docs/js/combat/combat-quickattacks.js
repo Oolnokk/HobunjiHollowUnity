@@ -517,13 +517,12 @@
           const reservedOpenings = []; // Only physical openings that would otherwise have expired before contact.
           const appliedDebuffs = []; // Mobile-readable list of real duration effects applied by this resolution.
           const appliedInstantEffects = []; // Mobile-readable list of one-shot effects, including exact Bleeding consumed by Bleedout.
+          const hitGeometry = { rangePx, halfConeRad, yaw: deps.player.angle, pitch: deps.getPlayerMeleeAimPitch?.() || 0 }; // Snapshot once per committed swing.
+          const probe = window.Combat.createMeleeStrikeProbe?.(deps.player, hitGeometry) || (target => window.Combat.meleeHit(deps.player, target, hitGeometry));
+          const area = deps.getCurrentArea(); // Reuse the current area for all candidates.
           for (const c of deps.hostileObjects) {
-            if (c.health <= 0 || c.areaId !== deps.getCurrentArea()) continue;
-            if (!window.Combat.meleeHit(deps.player, c, {
-              rangePx, halfConeRad,
-              yaw: deps.player.angle,
-              pitch: deps.getPlayerMeleeAimPitch?.() || 0,
-            })) continue;
+            if (c.health <= 0 || c.areaId !== area) continue;
+            if (!probe(c)) continue;
             if (Number(c.invulnUntil) > strikeAtMs) continue; // Match combo and Hyped hit admission; a dodge cannot award Bleedout, stacks, or cooldown/refund.
 
             // Resolve the conditional NOW, against the creature actually hit.
@@ -552,7 +551,7 @@
             const knockbackPxS = baseAbil.knockbackPxS * hitTech.knockbackMul * (attackContext.modifiers?.knockback || 1);
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used to expose actual post-mitigation Health damage including a same-proc Bleedout.
             const proneEffectMul = window.ResourceSystem?.getProneAttackMultiplier?.(c) ?? 1; // Pre-impact snapshot prevents the first knockdown from powering up its own proc.
-            if (masteryProc) {
+            const beforeAcceptedHit = masteryProc ? () => {
               for (const pack of bonusPackages) {
                 const fraction = pack === secondaryPackage ? secondaryFraction : primaryFraction;
                 if (!fraction) continue;
@@ -565,15 +564,16 @@
                   }
                 }
               }
-            }
+            } : undefined; // Old Bleeding is consumed only by an admitted hit.
 
             const masteryAfflictions = primaryFraction && secondaryFraction ? combinedAfflictions
               : primaryFraction ? (primaryFraction === 1 ? primaryPackage.afflictions : primaryPackage.halfAfflictions)
                 : secondaryFraction ? (secondaryFraction === 1 ? secondaryPackage.afflictions : secondaryPackage.halfAfflictions) : null;
             const hitAfflictions = masteryProc ? mergeEffectMaps(attackAfflictions, masteryAfflictions) : attackAfflictions;
             const impactDamage = mounted ? Math.round(damage * (window.Mounts?.mountedMeleeDamageMultiplier?.() || 1)) : damage; // Strike-frame carrier velocity, never desired speed.
-            deps.damageCreature(c, impactDamage, deps.player.x, deps.player.y, knockbackPxS, {
+            const applied = deps.damageCreature(c, impactDamage, deps.player.x, deps.player.y, knockbackPxS, {
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
+              meleeContactVerified: true, beforeAcceptedHit,
               abilityId: id, conditionBonusUsed, // Identifies the committed cooldown-ready bonus hit for authored training objectives.
               tag: deps.currentWeaponDamageType(),
               category: 'quickAttack',
@@ -581,6 +581,7 @@
               footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
               afflictionBonuses: hitAfflictions,
             });
+            if (applied === false) continue;
             if (masteryProc && c.health > 0) {
               for (const pack of bonusPackages) {
                 const fraction = pack === secondaryPackage ? secondaryFraction : primaryFraction;

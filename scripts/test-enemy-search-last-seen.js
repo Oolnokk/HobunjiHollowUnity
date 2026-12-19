@@ -25,8 +25,9 @@ const hostile = () => ({ x: 100, y: 100, facing: 0, def: { aggroRangePx: 2000 },
 // A normal pursuit: sight is checked every frame, so the sample is current when sight is lost.
 {
   const c = hostile();
-  assert.equal(AI.enemyCanSeeTarget(c, { ...player, x: 500, y: 200 }, 2000), true);
+  assert.equal(AI.enemyCanSeeTarget(c, Object.assign(player, { x: 500, y: 200 }), 2000), true);
   now += 100; // Sight breaks a few frames later.
+  Object.assign(player, {x:900,y:300});
   AI.beginEnemySearch(c, player);
   assert.deepEqual([c._enemySearchLastKnownX, c._enemySearchLastKnownY], [500, 200], 'searches where the target was last actually seen, not where they are now');
 }
@@ -34,8 +35,9 @@ const hostile = () => ({ x: 100, y: 100, facing: 0, def: { aggroRangePx: 2000 },
 // An earlier fight left a sample; much later a hit from behind forces a chase with no new sighting.
 {
   const c = hostile();
-  AI.enemyCanSeeTarget(c, { ...player, x: 500, y: 200 }, 2000); // Old fight.
+  AI.enemyCanSeeTarget(c, Object.assign(player, { x: 500, y: 200 }), 2000); // Old fight.
   now += maxAge + 1000;
+  Object.assign(player, {x:900,y:300});
   AI.beginEnemySearch(c, player);
   assert.deepEqual([c._enemySearchLastKnownX, c._enemySearchLastKnownY], [player.x, player.y], 'a stale sighting from an earlier fight is not used; the attacker position is');
 }
@@ -43,8 +45,9 @@ const hostile = () => ({ x: 100, y: 100, facing: 0, def: { aggroRangePx: 2000 },
 // Right at the limit the sighting still counts; a creature that never saw anyone falls back to the target.
 {
   const c = hostile();
-  AI.enemyCanSeeTarget(c, { ...player, x: 500, y: 200 }, 2000);
+  AI.enemyCanSeeTarget(c, Object.assign(player, { x: 500, y: 200 }), 2000);
   now += maxAge;
+  Object.assign(player, {x:900,y:300});
   AI.beginEnemySearch(c, player);
   assert.equal(c._enemySearchLastKnownX, 500, 'a sighting exactly at the limit is still part of this pursuit');
   const never = hostile();
@@ -55,9 +58,20 @@ const hostile = () => ({ x: 100, y: 100, facing: 0, def: { aggroRangePx: 2000 },
 // The sweep direction follows the position actually used.
 {
   const c = hostile(); c.facing = 0;
-  AI.enemyCanSeeTarget(c, { ...player, x: 400, y: 400 }, 2000); // Seen below-right of a creature facing +x.
+  AI.enemyCanSeeTarget(c, Object.assign(player, { x: 400, y: 400 }), 2000); // Seen below-right of a creature facing +x.
   now += 50;
-  AI.beginEnemySearch(c, { ...player, x: 400, y: -400 });
+  AI.beginEnemySearch(c, Object.assign(player, { x: 400, y: -400 }));
   assert.equal(c._enemySearchDirection, 1, 'first scan turns toward the side of the last sighting, not the target\'s current side');
 }
 console.log('Enemy search last-seen sample checks passed.');
+
+// A fresh sighting cannot be borrowed from another target or area.
+{
+  const c = hostile(), other = {x: -200, y: 250, health: 10};
+  AI.enemyCanSeeTarget(c, player, 2000);
+  AI.beginEnemySearch(c, other);
+  assert.deepEqual([c._enemySearchLastKnownX,c._enemySearchLastKnownY],[-200,250]);
+  c.areaId = 'other-area';
+  AI.beginEnemySearch(c, player);
+  assert.deepEqual([c._enemySearchLastKnownX,c._enemySearchLastKnownY],[player.x,player.y]);
+}

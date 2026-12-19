@@ -341,13 +341,16 @@ const damageGate = vm.createContext({
 });
 vm.runInContext(game.slice(damageStart, damageGateEnd) + 'return true; } return true; }', damageGate);
 const torchHit = { abilityId: 'torch_swing' };
-assert.equal(damageGate.damageCreature({ verticalGap: 0.8 }, 6, 0, 0, 0, torchHit), false,
+assert.equal(damageGate.damageCreature({ health: 10, verticalGap: 0.8 }, 6, 0, 0, 0, torchHit), false,
   'torch contact honors the same final vertical reach gate as a melee weapon');
 assert.equal(damageGate.lastMeleeHeightBlock.verticalGap, 0.8);
-assert.equal(damageGate.damageCreature({ verticalGap: 0.4 }, 6, 0, 0, 0, torchHit), true,
+assert.equal(damageGate.damageCreature({ health: 10, verticalGap: 0.4 }, 6, 0, 0, 0, torchHit), true,
   'a height gap at the weapon reach tolerance still allows a torch hit');
-assert.equal(damageGate.damageCreature({ verticalGap: 0.8 }, 6, 0, 0, 0, { ranged: true }), true,
+assert.equal(damageGate.damageCreature({ health: 10, verticalGap: 0.8 }, 6, 0, 0, 0, { ranged: true }), true,
   'the held torch cannot impose melee reach on a projectile hit');
+assert.equal(damageGate.damageCreature({ health: 10, verticalGap: 0.8 }, 6, 0, 0, 0, { ...torchHit, meleeContactVerified: true }), true,
+  'a verified pitched hit must not be rejected by the legacy flat height gate');
+assert.equal(damageGate.damageCreature({ health: 0, verticalGap: 0 }, 6, 0, 0, 0, torchHit), false, 'retired actors reject the hit before height checks');
 const torchActionStart = game.indexOf("const torchVisual = activeTool === 'adventuring'"); // The central action dispatch must start the forehand before queuing the physical contact.
 const torchActionQueued = game.indexOf('pendingAction = { col: reticle.col, row: reticle.row, action: activeAction, tool: activeTool };', torchActionStart);
 assert(torchActionStart >= 0 && torchActionQueued > torchActionStart, 'torch action queues contact after selecting its visual');

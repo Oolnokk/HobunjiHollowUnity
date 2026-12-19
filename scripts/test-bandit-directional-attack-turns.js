@@ -288,6 +288,7 @@ simulation=vm.runInNewContext(
   section(source,'  const BANDIT_MAX_ATTACK_SLOTS =','  // Queued (non-slot-holding)') +
   section(source,'  const BANDIT_QUEUE_RING_CAPACITY =','  // A point on a ring of the given radius') +
   section(source,'  function beginBanditMeleeStage(', '  function resolvedBanditCombatTarget(') +
+  section(source,'  const waitingSpacing =', '  function banditPersonalSpaceAdjust(') +
   section(source,'  function updateBanditCombatAI(', '  // ── Bandit weapon visuals') +
   'return {tick:updateBanditCombatAI,slot:claimBanditAttackSlot,owner:banditAttackTurnOwner,' +
   'acquire:claimBanditAttackTurn,release:releaseBanditAttackTurn,' +

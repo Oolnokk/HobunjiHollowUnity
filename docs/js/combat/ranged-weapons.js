@@ -944,78 +944,84 @@
   }
 
   function createProjectileTrails(scene, colorEntries, radiusPx) {
+    const laneCount = colorEntries.length; // All lanes of one projectile share one GPU draw and buffer pair.
+    if (!laneCount) return [];
     const trailWidth = Math.max(0.012, radiusPx / deps.TILE * 0.32);
-    return colorEntries.map((entry, laneIndex) => {
-      const recycled = projectileTrailPool.pop();
-      if (recycled) {
-        projectilePoolStats.trailReuses++;
-        const mesh = new THREE.Mesh(recycled.geometry, recycled.material);
-        mesh.name = `projectileCometTrail:${entry.id}`;
-        mesh.frustumCulled = false;
-        mesh.renderOrder = (deps.heldObjectRenderOrder || 1.5) - 0.01;
-        mesh.geometry.setDrawRange(0, 0);
-        scene.add(mesh);
-        return { mesh, color: new THREE.Color(entry.color), id: entry.id, laneIndex, laneCount: colorEntries.length, trailWidth };
-      }
-      const geometry = new THREE.BufferGeometry();
-      const positions = new Float32Array(PROJECTILE_TRAIL_MAX_POINTS * 2 * 3);
-      const colors = new Float32Array(PROJECTILE_TRAIL_MAX_POINTS * 2 * 3);
+    const poolIndex = projectileTrailPool.findIndex(entry => entry.laneCount === laneCount);
+    let geometry, material;
+    if (poolIndex >= 0) {
+      ({ geometry, material } = projectileTrailPool.splice(poolIndex, 1)[0]);
+      projectilePoolStats.trailReuses++;
+    } else {
+      geometry = new THREE.BufferGeometry();
+      const verticesPerSample = laneCount * 2; // Sample-major layout permits a contiguous indexed draw range.
+      const positions = new Float32Array(PROJECTILE_TRAIL_MAX_POINTS * verticesPerSample * 3);
+      const colors = new Float32Array(positions.length);
       const indices = [];
-      for (let i = 0; i < PROJECTILE_TRAIL_MAX_POINTS - 1; i++) {
-        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      for (let i = 0; i < PROJECTILE_TRAIL_MAX_POINTS - 1; i++) for (let lane = 0; lane < laneCount; lane++) {
+        const a = i * verticesPerSample + lane * 2, b = a + 1, c = a + verticesPerSample, d = c + 1;
         indices.push(a, b, c, b, d, c);
       }
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geometry.setIndex(indices);
-      geometry.setDrawRange(0, 0);
-      const material = new THREE.MeshBasicMaterial({
+      material = new THREE.MeshBasicMaterial({
         transparent: true, opacity: 0.86, depthWrite: false, vertexColors: true,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
       });
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.name = `projectileCometTrail:${entry.id}`;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = (deps.heldObjectRenderOrder || 1.5) - 0.01;
-      scene.add(mesh);
-      return { mesh, color: new THREE.Color(entry.color), id: entry.id, laneIndex, laneCount: colorEntries.length, trailWidth };
-    });
+    }
+    geometry.setDrawRange(0, 0);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'projectileCometTrail:batched';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = (deps.heldObjectRenderOrder || 1.5) - 0.01;
+    scene.add(mesh);
+    return [{ mesh, laneCount, trailWidth, colors: colorEntries.map(entry => new THREE.Color(entry.color)) }];
   }
 
   function updateProjectileTrails(p) {
-    const point = { x: p.x / deps.TILE, y: p.mesh.position.y - 0.01, z: p.y / deps.TILE };
-    const prior = p.trailPoints[p.trailPoints.length - 1];
-    if (!prior || Math.hypot(point.x - prior.x, point.z - prior.z) > 0.01) p.trailPoints.push(point);
-    while (p.trailPoints.length > PROJECTILE_TRAIL_MAX_POINTS) p.trailPoints.shift();
-    const count = p.trailPoints.length;
+    const batch = p.trailMeshes[0]; // No history work when the projectile has no colored trails.
+    if (!batch) return;
+    const points = p.trailPoints, cap = PROJECTILE_TRAIL_MAX_POINTS;
+    let start = p.trailStart || 0; // Circular buffer start; reuse every sample once full.
+    const prior = points[(start + points.length - 1) % cap];
+    const x = p.x / deps.TILE, y = p.mesh.position.y - 0.01, z = p.y / deps.TILE;
+    if (prior && Math.hypot(x - prior.x, z - prior.z) <= 0.01 && Math.abs(y - prior.y) <= 0.01) return;
+    if (points.length === cap) {
+      const sample = points[start];
+      sample.x = x; sample.y = y; sample.z = z;
+      p.trailStart = start = (start + 1) % cap;
+    } else points.push({ x, y, z });
+    const count = points.length;
     if (count < 2) return;
-
-    for (const lane of p.trailMeshes) {
-      const positionAttr = lane.mesh.geometry.attributes.position;
-      const colorAttr = lane.mesh.geometry.attributes.color;
-      const laneOffset = (lane.laneIndex - (lane.laneCount - 1) / 2) * lane.trailWidth * 1.45;
-      for (let i = 0; i < count; i++) {
-        const sample = p.trailPoints[i];
-        const before = p.trailPoints[Math.max(0, i - 1)];
-        const after = p.trailPoints[Math.min(count - 1, i + 1)];
-        const dx = after.x - before.x, dz = after.z - before.z;
-        const length = Math.hypot(dx, dz) || 1;
-        const px = -dz / length, pz = dx / length;
-        const u = i / Math.max(1, count - 1);
-        const halfWidth = lane.trailWidth * (0.18 + u * 0.82);
+    const positionAttr = batch.mesh.geometry.attributes.position;
+    const colorAttr = batch.mesh.geometry.attributes.color;
+    const laneCount = batch.laneCount;
+    for (let i = 0; i < count; i++) {
+      const sample = points[(start + i) % cap];
+      const before = points[(start + Math.max(0, i - 1)) % cap];
+      const after = points[(start + Math.min(count - 1, i + 1)) % cap];
+      const dx = after.x - before.x, dz = after.z - before.z;
+      const length = Math.hypot(dx, dz) || 1;
+      const px = -dz / length, pz = dx / length;
+      const u = i / Math.max(1, count - 1);
+      const halfWidth = batch.trailWidth * (0.18 + u * 0.82);
+      const intensity = 0.05 + 0.95 * u * u; // Shared tangent and taper once per sample, not per affliction.
+      for (let lane = 0; lane < laneCount; lane++) {
+        const laneOffset = (lane - (laneCount - 1) / 2) * batch.trailWidth * 1.45;
         const centerX = sample.x + px * laneOffset, centerZ = sample.z + pz * laneOffset;
-        const vertex = i * 2;
+        const vertex = (i * laneCount + lane) * 2;
+        const color = batch.colors[lane];
         positionAttr.setXYZ(vertex, centerX - px * halfWidth, sample.y, centerZ - pz * halfWidth);
         positionAttr.setXYZ(vertex + 1, centerX + px * halfWidth, sample.y, centerZ + pz * halfWidth);
-        const intensity = 0.05 + 0.95 * u * u;
-        colorAttr.setXYZ(vertex, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
-        colorAttr.setXYZ(vertex + 1, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
+        colorAttr.setXYZ(vertex, color.r * intensity, color.g * intensity, color.b * intensity);
+        colorAttr.setXYZ(vertex + 1, color.r * intensity, color.g * intensity, color.b * intensity);
       }
-      positionAttr.needsUpdate = true;
-      colorAttr.needsUpdate = true;
-      lane.mesh.geometry.setDrawRange(0, (count - 1) * 6);
-      lane.mesh.visible = true;
     }
+    positionAttr.needsUpdate = true;
+    colorAttr.needsUpdate = true;
+    batch.mesh.geometry.setDrawRange(0, (count - 1) * laneCount * 6);
+    batch.mesh.visible = true;
   }
 
   function projectileFiniteStat(value, fallback, min = 0) {
@@ -1060,7 +1066,7 @@
       if (projectileTrailPool.length < PROJECTILE_POOL_LIMIT) {
         lane.mesh.geometry.setDrawRange(0, 0);
         lane.mesh.visible = false;
-        projectileTrailPool.push({ geometry: lane.mesh.geometry, material: lane.mesh.material });
+        projectileTrailPool.push({ geometry: lane.mesh.geometry, material: lane.mesh.material, laneCount: lane.laneCount });
       } else {
         lane.mesh.geometry?.dispose?.();
         lane.mesh.material?.dispose?.();
@@ -2027,16 +2033,22 @@
 
   // A staged duel shot (js/combat/npc-duel-staging.js) tests its one intended
   // target instead of sweeping every hostile in the area each flight frame.
+  function projectileTargetEligible(target, areaId, playerTarget = false) {
+    // Downed players remain physical targets: damagePlayer alone owns bleed-out shortening.
+    if (!target || !(target.health > 0) || target._denHidden || (target._downed && !playerTarget) || target._timeKnockedOut || target._deathTransitionStarted || target.stableRole === 'shoulderPet') return false;
+    const targetArea = playerTarget || window.ActorRegistry?.isPlayer?.(target) ? (window.ActorRegistry?.areaOf?.(target) ?? target.areaId) : target.areaId; // Local area comes from the registry, not stale entity data.
+    return !targetArea || targetArea === areaId;
+  }
   function stagedTargetHit(target, start, end, projectileRadius, areaId) {
-    if (!target || target.health <= 0 || (target.areaId && target.areaId !== areaId) || target._denHidden) return null;
+    if (!projectileTargetEligible(target, areaId)) return null;
     const interval = segmentHitboxInterval(start, end, actorHitbox(target), projectileRadius);
     return interval ? { creature: target, interval } : null;
   }
 
-  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null) {
+  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null, candidates = deps.hostileObjects) {
     let nearest = null;
-    for (const c of deps.hostileObjects) {
-      if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || c.health <= 0 || (c.areaId && c.areaId !== areaId) || c._denHidden) continue;
+    for (const c of candidates) {
+      if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || !projectileTargetEligible(c, areaId) || (candidates !== deps.hostileObjects && !deps.hostileObjects.has(c))) continue;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       nearest = { creature: c, interval };
@@ -2051,7 +2063,7 @@
     const player = deps.player || combatDeps?.player; // Distinguishes player-owned ground companions from NPC-owned hounds.
     for (const c of companions || []) {
       if (c.stableRole !== 'companion' || c.isCompanion !== true || c.banditCompanion ||
-          (c.master && c.master !== player) ||
+          (c.master && c.master !== player && !window.ActorRegistry?.isPlayer?.(c.master)) ||
           c._downed || c._deathTransitionStarted || c.health <= 0 ||
           (c.areaId && c.areaId !== areaId)) continue; // Shoulder pets, mounts, NPC hounds, downed pets and enemy allies cannot intercept shots.
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
@@ -2066,10 +2078,11 @@
   // projectile actually despawns — see updateProjectiles). A shot that
   // hits within its intended range always deals full damage; one that
   // outran it lands weaker the further past that point it's traveled.
-  function projectileFalloffMultiplier(p) {
-    if (p.distancePx <= p.effectiveRangePx) return 1;
+  function projectileFalloffMultiplier(p, t = 1) {
+    const distancePx = p.distancePx - (p.stepDistancePx || 0) * (1 - t); // Use the actual contact along this clipped sweep.
+    if (distancePx <= p.effectiveRangePx) return 1;
     const tailPx = Math.max(1, p.maxDistancePx - p.effectiveRangePx);
-    const beyondPx = Math.min(tailPx, p.distancePx - p.effectiveRangePx);
+    const beyondPx = Math.min(tailPx, distancePx - p.effectiveRangePx);
     return 1 - (beyondPx / tailPx) * (1 - RANGE_FALLOFF_MIN_FRACTION);
   }
 
@@ -2090,7 +2103,7 @@
     window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1, worldY); // Same arrow hit, twice the pitch for darts only.
   }
 
-  function projectileHit(p, maxSegmentT = 1) {
+  function projectileHit(p, maxSegmentT = 1, candidates = deps.hostileObjects) {
     const start = _projectileHitStart.set(p.prevX / deps.TILE, p.prevWorldY, p.prevY / deps.TILE);
     const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
     const projectileRadius = projectileCollisionRadiusWorld(p); // Same opaque-pixel hitbox used by terrain, actors and breakable cover.
@@ -2098,14 +2111,15 @@
     const rawCoverHit = window.NearbyVolumeCollision?.segmentHit?.(start, end, projectileRadius) || null;
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
-    const falloff = projectileFalloffMultiplier(p);
-    const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1);
-    const damage = p.team === 'player' && p.def.rangedType === 'thrown'
-      ? Math.max(0, scaledDamage)
-      : Math.max(1, scaledDamage);
-    const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff * (p.rangedEnchantment?.modifiers?.knockback ?? 1);
+    const impactAt = t => { // Contact-specific damage and knockback; never sample the end-of-frame distance.
+      const falloff = projectileFalloffMultiplier(p, t);
+      const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1);
+      const damage = p.team === 'player' && p.def.rangedType === 'thrown' ? Math.max(0, scaledDamage) : Math.max(1, scaledDamage);
+      const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff * (p.rangedEnchantment?.modifiers?.knockback ?? 1);
+      return { damage, knockbackPxS };
+    };
     if (p.team === 'player') {
-      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId);
+      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId, null, candidates);
       if (nearest && nearest.interval.enter > segmentLimit + AIM_EPSILON) nearest = null;
       const fireLimit = Math.min(segmentLimit, coverHit?.t ?? segmentLimit, shatterHit?.t ?? segmentLimit, nearest?.interval.enter ?? segmentLimit);
       window.DungeonFire?.contactProjectile?.(p, start, end, fireLimit, projectileRadius); // Fire-reactive mechanisms obey the same swept, occlusion-capped projectile path.
@@ -2121,19 +2135,22 @@
         return { kind: 'cover', t: coverHit.t, coverHit };
       }
       if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}}); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
+        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player, {knockbackPxS:impactAt(shatterHit.t).knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}}); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
         playProjectileImpactSfx(p,shatterHit.t);
         return {kind:'actor',t:shatterHit.t,shattercask:true};
       }
       if (!nearest) return null;
       const c = nearest.creature;
+      const { damage, knockbackPxS } = impactAt(nearest.interval.enter);
       const power = impactPower(p, c, start, end, projectileRadius); // Winning actor only, after all cover checks.
       const healthBefore = Math.max(0, Number(c?.health) || 0); // Used after damage to detect the exact lethal ranged transition even though RangedWeapons owns its own damageCreature reference.
-      playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
       const applyPlayerHit = () => playerDamageCreature(c, damage * (p.masteryDamageMultiplier ?? 1) * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.damageMul || 0)), p.prevX, p.prevY, knockbackPxS * power.multiplier * Math.max(0, 1 + (power.headshotMastery?.stats?.knockbackMul || 0)), { tag: 'sharp', ranged: true, headshot: power.headshot, rangedHeadshotMastery: power.headshotMastery, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner || deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
-      if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
+      const applied = p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome
+        ? window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit) : applyPlayerHit();
+      if (applied === false) return { kind: 'actor', t: nearest.interval.enter, actor: c, rejected: true }; // Physical interception is distinct from a successful hit.
+      playProjectileImpactSfx(p, nearest.interval.enter);
       const actualDamage = Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0));
       const es = window.EnchantmentSystem;
       if (p.itemKey !== 'torch' && es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
@@ -2150,14 +2167,14 @@
     // Remote players are skipped when known to be in another area (the local one never is: single-player behaviour is unchanged).
     let playerInterval = null, struckPlayer = deps.player;
     for (const pl of deps.players || window.ActorRegistry?.getPlayers?.() || [deps.player]) {
-      if (!pl || pl === p.owner) continue;
+      if (!pl || pl === p.owner || !projectileTargetEligible(pl, p.areaId, true)) continue;
       if (pl !== deps.player && p.areaId != null && window.ActorRegistry?.areaOf?.(pl) != null && window.ActorRegistry.areaOf(pl) !== p.areaId) continue;
       const iv = segmentHitboxInterval(start, end, actorHitbox(pl), projectileRadius);
       if (iv && iv.enter <= segmentLimit + AIM_EPSILON && (!playerInterval || iv.enter < playerInterval.enter)) { playerInterval = iv; struckPlayer = pl; }
     }
     let friendly = p.stagedTarget
       ? stagedTargetHit(p.stagedTarget, start, end, projectileRadius, p.areaId)
-      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner);
+      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner, candidates);
     if (friendly && friendly.interval.enter > segmentLimit + AIM_EPSILON) friendly = null;
     let nearest = playerInterval ? { kind: 'player', interval: playerInterval, actor: struckPlayer } : null;
     const petHit = nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId); // Ground companions are separate actors, not part of the player hitbox.
@@ -2175,22 +2192,25 @@
       return { kind: 'cover', t: coverHit.t, coverHit };
     }
     if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-      window.Shattercasks.hitProjectile(shatterHit, false, p.owner, {knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}});
+      window.Shattercasks.hitProjectile(shatterHit, false, p.owner, {knockbackPxS:impactAt(shatterHit.t).knockbackPxS,direction:{x:end.x-start.x,z:end.z-start.z}});
       playProjectileImpactSfx(p,shatterHit.t);
       return {kind:'actor',t:shatterHit.t,shattercask:true};
     }
     if (!nearest) return null;
+    const { damage, knockbackPxS } = impactAt(nearest.interval.enter);
     const power = impactPower(p, nearest.actor, start, end, projectileRadius); // NPC and player targets use the same headshot classification.
-    playProjectileImpactSfx(p, nearest.interval.enter);
     if (nearest.kind === 'hostile' || nearest.kind === 'companion') {
       const friendlyFire = nearest.kind === 'hostile'; // A ground pet hit is hostile damage, not allied-projectile friendly fire.
-      if (friendlyFire) friendlyFireHits++;
       const applyActorHit = () => deps.damageCreature(nearest.actor, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, {
         tag: 'sharp', ranged: true, headshot: power.headshot, rangedItemKey: p.itemKey, ammoId: p.ammoId,
         friendlyFire, attacker: p.owner || undefined, afflictionBonuses: power.afflictionBonuses,
         attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier,
       });
-      if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyActorHit); else applyActorHit();
+      const applied = p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome
+        ? window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyActorHit) : applyActorHit();
+      if (applied === false) return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor, rejected: true };
+      playProjectileImpactSfx(p, nearest.interval.enter);
+      if (friendlyFire) friendlyFireHits++;
       applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
       if (friendlyFire) lastEvent = `friendly-fire:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'hostile'}`; // Preserve the established friendly-fire diagnostic format.
       else lastEvent = `enemy-pet-hit:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'creature'}`; // Separate mobile-readable proof of hits on the player's ground pet.
@@ -2198,7 +2218,10 @@
     }
     const playerHitOpts = { tag: 'sharp', ranged: true, headshot: power.headshot, afflictionBonuses: power.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null };
     const applyRangedPlayerHit = () => window.DamageAuthority ? window.DamageAuthority.hit(nearest.actor, damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, playerHitOpts) : deps.damagePlayer(damage * power.multiplier, p.prevX, p.prevY, knockbackPxS * power.multiplier, playerHitOpts); // Actual victim's damage authority.
-    if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit); else applyRangedPlayerHit();
+    const applied = p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome
+      ? window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit) : applyRangedPlayerHit();
+    if (applied === false) return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor, rejected: true };
+    playProjectileImpactSfx(p, nearest.interval.enter);
     applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
     return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
   }
@@ -2274,10 +2297,26 @@
     disposeProjectileTrails(p);
   }
 
+  const projectileLocalCandidates = []; // Frame-local scratch, retained only during the update.
   function updateProjectiles(dt) {
+    if (!projectiles.length) return;
+    const area = deps.getCurrentArea(); // All live projectiles below are from this area.
+    const roster = deps.hostileObjects;
+    let candidates = roster;
+    const rosterSize = roster?.size; // Structural changes during impact callbacks invalidate the snapshot.
+    let multipleFlights = false; // Avoid allocating a filtered projectile array in the hot path.
+    if (roster?.size > 16) {
+      let flying = 0;
+      for (const p of projectiles) if (!p.dead && !p.embedded && p.areaId === area && ++flying > 1) { multipleFlights = true; break; }
+    }
+    if (multipleFlights) {
+      for (const actor of roster) if (projectileTargetEligible(actor, area)) projectileLocalCandidates.push(actor);
+      candidates = projectileLocalCandidates;
+    }
+    try {
     for (const p of projectiles) {
       if (p.dead) continue;
-      if (p.areaId !== deps.getCurrentArea()) { disposeProjectile(p); continue; }
+      if (p.areaId !== area) { disposeProjectile(p); continue; }
 
       if (p.embedded) {
         window.DungeonFire?.updateProjectile?.(p, dt); // Embedded burning weapons retain a short-lived flame until their normal fade/disposal.
@@ -2309,14 +2348,24 @@
       }
       p.worldY += p.vyWorld * dt - 0.5 * p.projectileGravityWorldS2 * gravityDt * gravityDt;
       if (gravityDt > 0) p.vyWorld -= p.projectileGravityWorldS2 * gravityDt;
-      p.flightDistancePx += Math.hypot(dx, dy, (p.worldY - p.prevWorldY) * deps.TILE); // Full 3D range also expires near-vertical trajectories.
+      const stepLength = Math.hypot(dx, dy, (p.worldY - p.prevWorldY) * deps.TILE); // Full 3D range consumes vertical travel as well.
+      const remaining = Math.max(0, p.maxDistancePx - p.flightDistancePx);
+      const stepFraction = stepLength > 0 ? Math.min(1, remaining / stepLength) : 1; // Limit the *collision segment*, not only its lifetime.
+      if (stepFraction < 1) {
+        p.x = p.prevX + dx * stepFraction;
+        p.y = p.prevY + dy * stepFraction;
+        p.worldY = THREE.MathUtils.lerp(p.prevWorldY, p.worldY, stepFraction);
+      }
+      p.stepDistancePx = horizontalStepPx * stepFraction; // Falloff must sample the winning swept contact.
+      p.distancePx = priorDistancePx + p.stepDistancePx;
+      p.flightDistancePx = Math.min(p.maxDistancePx, p.flightDistancePx + stepLength);
 
       p.mesh.position.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
       updateProjectileVisual(p, dt);
       window.DungeonFire?.updateProjectile?.(p, dt); // Keeps thrown metal-pixel embers and upright arrow flames attached to the live trajectory.
 
       const sweptTerrainImpact = terrainImpactForStep(p); // Uses the same height-aware collision for player and hostile shots.
-      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
+      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1, roster?.size !== rosterSize ? roster : candidates); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
       if (hit?.kind === 'actor') {
         if (hit.shattercask && p.attackOutcomeGroup) p.attackOutcomeGroup.outcome.contact = true; // A struck burden is not empty air.
         settleProjectileAttack(p);
@@ -2353,6 +2402,7 @@
       updateProjectileTrails(p);
     }
     for (let i = projectiles.length - 1; i >= 0; i--) if (projectiles[i].dead) projectiles.splice(i, 1);
+    } finally { projectileLocalCandidates.length = 0; }
   }
 
   // Real vertical aim for a bandit's shot — targetPlayer.x/y (horizontal)
@@ -2864,8 +2914,9 @@
     const { start, end } = shotSegment(solution, def);
     const radiusWorld = projectileAimRadiusWorld(def); // Same alpha-tight radius as live thrown projectiles after their PNG decodes.
     let first = null;
+    const areaId = deps.getCurrentArea(); // Same hidden/downed/area admission as live projectiles.
     for (const actor of deps.hostileObjects) {
-      if (actor.health <= 0 || actor.areaId !== deps.getCurrentArea()) continue;
+      if (!projectileTargetEligible(actor, areaId)) continue;
       const interval = segmentHitboxInterval(start, end, actorHitbox(actor), radiusWorld);
       if (interval && (!first || interval.enter < first.t)) first = { kind: 'hostile', t: interval.enter };
     }

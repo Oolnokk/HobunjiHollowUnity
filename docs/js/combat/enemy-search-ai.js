@@ -14,6 +14,7 @@
   let sightDecisionSerial = 0; // Staggers the first refresh across a spawned crowd without consuming gameplay RNG.
   let sightGeometryChecks = 0; // Pixel Probe exposes perception work performed.
   let sightGeometryReuses = 0; // Pixel Probe exposes full LOS queries avoided.
+  const lastSeenTargets = new WeakMap(); // Identity and zone of the last genuinely visible target.
   const sightDecisions = new WeakMap(); // Per-observer target/area leases never retain despawned creatures.
 
   const LAST_SEEN_MAX_AGE_MS = 4000; // A sighting older than this predates the current pursuit (geometry perception runs at 10 Hz, so a real sample is at most one decision old).
@@ -50,6 +51,7 @@
     const interval = cached ? SIGHT_DECISION_INTERVAL_MS : 60 + (sightDecisionSerial++ % 5) * 10; // Spread the first refresh, then retain each actor's cadence.
     sightDecisions.set(c, { target, area: c.areaId, targetArea: target.areaId, nextAt: now + interval, visible });
     if (visible) {
+      lastSeenTargets.set(c, { target, area: c.areaId, targetArea: target.areaId });
       c._enemyLastSeenX = target.x; // Updated only when the target is actually inside range, facing cone, and clear sight.
       c._enemyLastSeenY = target.y; // The search destination must never follow an unseen player's current position.
       c._enemyLastSeenAt = performance.now(); // Useful for future diagnostics and bounded stale-target policies.
@@ -64,8 +66,9 @@
     // Reuse the last position confirmed visible, but only while that sighting belongs to this pursuit.
     // _enemyLastSeen* is never cleared, so a chase forced by something other than sight (a hit from behind or
     // out of the facing cone) would otherwise send the hostile to where it saw the player in an earlier fight.
-    const seenAgeMs = performance.now() - (Number(c._enemyLastSeenAt) || -Infinity);
-    const freshSighting = Number.isFinite(c._enemyLastSeenX) && Number.isFinite(c._enemyLastSeenY)
+    const seenAgeMs = performance.now() - (c._enemyLastSeenAt ?? -Infinity);
+    const seen = lastSeenTargets.get(c); // Do not reuse a previous opponent or zone.
+    const freshSighting = seen?.target === target && seen.area === c.areaId && seen.targetArea === target.areaId && Number.isFinite(c._enemyLastSeenX) && Number.isFinite(c._enemyLastSeenY)
       && seenAgeMs >= 0 && seenAgeMs <= LAST_SEEN_MAX_AGE_MS;
     c._enemySearchLastKnownX = freshSighting ? c._enemyLastSeenX : target.x; // Forced chases without a recent sight sample head for the attacker's actual position.
     c._enemySearchLastKnownY = freshSighting ? c._enemyLastSeenY : target.y; // Paired with X for the last-known world position.

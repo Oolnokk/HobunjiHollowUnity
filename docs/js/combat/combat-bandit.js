@@ -2279,6 +2279,18 @@
   const BANDIT_STRAFE_SPEED_PX_S = 55; // Final positioning speed after pursuing the assigned sector; never replaces chase sprint.
   const _banditAttackSlots = []; // [{ bandit, target, sector, angle }] The existing mobile arena log reads the same array.
   const _banditSlotForActor = new WeakMap(); // Constant-time existing-sector lookup; the strong debug collection is still pruned of dead/unloaded actors.
+  const banditSlotRetries = new WeakMap(); // Waiting attackers only test sectors at 8 Hz or after target occupancy changes.
+  const banditSlotVersions = new WeakMap(); // Incremented when a target's reservation is released.
+  let slotRetrySkips = 0, slotQueries = 0; // On-demand Pixel Probe counters.
+  function invalidateBanditSlots(target) {
+    if (target) banditSlotVersions.set(target, (banditSlotVersions.get(target) || 0) + 1);
+  }
+  function forgetBanditSlot(slot, index = _banditAttackSlots.indexOf(slot)) {
+    if (index >= 0) _banditAttackSlots.splice(index, 1);
+    _banditSlotForActor.delete(slot.bandit);
+    banditSlotRetries.delete(slot.bandit);
+    invalidateBanditSlots(slot.target);
+  }
   let _banditSlotsPrunedAt = -Infinity; // Shared once-per-frame cleanup rather than scanning every combatant's peers on every AI decision.
   const BANDIT_SLOT_PRUNE_INTERVAL_MS = 12;
   const _banditTargetTurns = new WeakMap(); // O(1) per-target committed attacker/held-charge owner; targets are weak keys so unloads do not leak encounters.
@@ -2299,7 +2311,7 @@
   }
   function banditTurnValid(holder, target) {
     return !!holder && holder.target === target && holder.actor?.health > 0
-      && holder.actor.state === 'chase' && !holder.actor.tzatzulCapturedBy
+      && holder.actor.state === 'chase' && !holder.actor.tzatzulCapturedBy && !holder.actor._downed && !holder.actor._deathTransitionStarted && !holder.actor._battleTrapHeld
       && (!target?.areaId || !holder.actor.areaId || holder.actor.areaId === target.areaId);
   }
   function banditAttackTurnOwner(target) {
@@ -2390,8 +2402,7 @@
       for (let i = _banditAttackSlots.length - 1; i >= 0; i--) {
         const s = _banditAttackSlots[i];
         if (s.bandit.health <= 0 || s.bandit.state !== 'chase' || !s.bandit.avatarRef?.group?.parent) {
-          _banditSlotForActor.delete(s.bandit);
-          _banditAttackSlots.splice(i, 1);
+          forgetBanditSlot(s, i);
         }
       }
     }
@@ -2401,10 +2412,13 @@
       return existing;
     }
     if (existing) {
-      const index = _banditAttackSlots.indexOf(existing);
-      if (index >= 0) _banditAttackSlots.splice(index, 1); // A changed opponent releases the former direction.
-      _banditSlotForActor.delete(c);
+      forgetBanditSlot(existing); // A changed opponent releases the former direction.
     }
+    const version = banditSlotVersions.get(target) || 0; // A released reservation wakes waiters immediately.
+    const retry = banditSlotRetries.get(c);
+    if (c.def?.banditAbilityLoadout?.tap2 !== 'backstabFlick' && retry?.target === target && retry.area === c.areaId && retry.version === version && now < retry.nextAt) { slotRetrySkips++; return null; }
+    slotQueries++;
+    banditSlotRetries.set(c, { target, area: c.areaId, version, nextAt: now + 125 });
     if (!banditDirectional(c)) {
       const competing = _banditAttackSlots.filter(s => s.bandit.areaId === c.areaId && s.target === target);
       if (competing.length >= BANDIT_SPECIAL_ATTACK_SLOTS) return null;
@@ -2431,8 +2445,7 @@
       if (!backstabber || !rearOwner || rearOwner.bandit.def?.banditAbilityLoadout?.tap2 === 'backstabFlick') return null;
       if (rearOwner.bandit._banditAction || rearOwner.bandit._banditPreparedCharge
         || banditAttackTurnOwner(target) === rearOwner.bandit) return null; // Do not steal a slot during its visible attack or charged preparation; the backstabber can claim it once safe.
-      _banditAttackSlots.splice(_banditAttackSlots.indexOf(rearOwner), 1); // Upgrade an idle rear holder when a real Backstab specialist joins.
-      _banditSlotForActor.delete(rearOwner.bandit);
+      forgetBanditSlot(rearOwner); // Upgrade an idle rear holder when a real Backstab specialist joins.
       used[3] = false;
     }
     let chosen = -1, best = Infinity;
@@ -2521,11 +2534,8 @@
 
   function releaseBanditApproach(c) {
     const slot = _banditSlotForActor.get(c); // A fighter that switches to ranged/flask/staged combat must release its previous melee sector.
-    if (slot) {
-      const index = _banditAttackSlots.indexOf(slot);
-      if (index >= 0) _banditAttackSlots.splice(index, 1);
-      _banditSlotForActor.delete(c);
-    }
+    if (slot) forgetBanditSlot(slot);
+    banditSlotRetries.delete(c); // Re-entering melee is a new tactical decision.
     releaseBanditQueueRing(c); // Combat-mode switches share the same one-owner queue release as slot promotion.
   }
 
@@ -2622,6 +2632,25 @@
   // Nudges a movement target away from nearby living bandits. An actor can
   // push the target into the NEXT grid cell; expand the candidate set then,
   // so downstream actors still influence it in original hostile list order.
+  const waitingSpacing = new WeakMap(); // Cosmetic crowd spacing lease, never used for attack/defence admission.
+  let spacingReuses = 0; // Pixel Probe tracks avoided bucket queries.
+  function banditWaitingSpace(c, point, result, combatTarget) {
+    const x = point.x, y = point.y, now = performance.now();
+    let record = waitingSpacing.get(c);
+    const threshold = deps.TILE * .25;
+    if (record && record.target === combatTarget && record.area === c.areaId && now < record.nextAt
+        && Math.hypot(x - record.x, y - record.y) < threshold
+        && Math.hypot(c.x - record.actorX, c.y - record.actorY) < threshold) {
+      result.x = x + record.dx; result.y = y + record.dy;
+      spacingReuses++;
+      return result;
+    }
+    banditPersonalSpaceAdjust(c, point, result, combatTarget);
+    if (!record) waitingSpacing.set(c, record = {});
+    Object.assign(record, {target: combatTarget, area:c.areaId, x, y, actorX:c.x, actorY:c.y, dx:result.x-x, dy:result.y-y, nextAt:now+125});
+    return result;
+  }
+
   function banditPersonalSpaceAdjust(c, point, result = null, combatTarget = null) {
     let px = point.x, py = point.y;
     const personalSpacePx = banditPersonalSpacePx();
@@ -2976,21 +3005,8 @@
     const stagedDuel = npcDuelStagingUpdate(c, dt, targetPlayer, distToPlayer, towardAngle);
     if (stagedDuel) { releaseBanditApproach(c); return stagedDuel; }
 
-    // banditPersonalSpaceAdjust only nudges a MOVEMENT TARGET away from
-    // other bandits -- once a bandit is "in range" (below) it stops
-    // approaching entirely and just holds position to fight, so with
-    // nothing else keeping them apart a fast-moving player can walk two
-    // stationary attackers onto the exact same tile as each other.
-    // Applied every frame regardless of engage/queued state. Player
-    // separation is handled separately, unconditionally at the top of
-    // this function, by enforceBanditPlayerCollision -- that one's a hard positional
-    // deps.clamp (the player has no "movement target" a bandit could aim
-    // short of), this one only ever nudges where a bandit is walking
-    // toward, never teleports it.
-    const movementPoint = c._banditMovementPoint || (c._banditMovementPoint = { x: 0, y: 0 }); // Per-bandit scratch reused by both collision nudges and the queue-ring calculation.
-    const unstack = banditPersonalSpaceAdjust(c, c, movementPoint, targetPlayer); // Only separate the bandit from other nearby allies, never its chosen opponent.
-    if (Math.hypot(unstack.x - c.x, unstack.y - c.y) > 1) deps.moveCreatureToward(c, unstack.x, unstack.y, def.moveSpeed, dt);
-    if(c._battleTrapHeld||c._enemyDodge?.source==='beast-trap')return {aimAngle:towardAngle,moving:!!c._enemyDodge}; // A spacing step may have just claimed trap movement.
+    // Moving branches already combine ally spacing with their tactical destination. Do not spend a second full dt on an independent movement.
+    const movementPoint = c._banditMovementPoint || (c._banditMovementPoint = { x: 0, y: 0 }); // Per-bandit scratch for all movement decisions.
 
     const attackProfile = compileBanditReach(def,loadout); // One cached profile read for both approach and opening affordability.
     const engageRangePx = banditEngagementReachPx(c, def, loadout, targetPlayer, attackProfile);
@@ -3010,6 +3026,9 @@
           c._banditTactic = 'flanking';
           return { aimAngle: towardAngle, moving };
         }
+        c._banditFlankElapsedS = 0;
+        c._banditFlankRetryS = def.backstabRetrySeconds || 2.5;
+        return { aimAngle: towardAngle, moving: false }; // One movement budget even when the path is blocked.
       }
       c._banditFlankElapsedS = 0;
       c._banditFlankRetryS = def.backstabRetrySeconds || 2.5; // Blocked flank or timeout: fight normally, then look for another opening.
@@ -3102,7 +3121,7 @@
       // another bandit -- the common case is a pure ring point, so
       // "back off when waiting" and "sway side to side" both fall out
       // of this same call instead of being two separate movements.
-      const targetPoint = banditPersonalSpaceAdjust(c, ringPoint, movementPoint, slot ? targetPlayer : null); // Directional attackers can approach within hit reach; queued fighters still respect every hostile's space.
+      const targetPoint = banditWaitingSpace(c, ringPoint, movementPoint, slot ? targetPlayer : null); // Directional attackers can approach within hit reach; queued fighters still respect every hostile's space.
       // BANDIT_STRAFE_SPEED_PX_S (55px/s) is deliberately slow -- right
       // for the final small-amplitude sway once already near the ring,
       // but an outer queue ring can sit 500-800px out for a big gang
@@ -3119,6 +3138,11 @@
       const moving = deps.moveCreatureToward(c, targetPoint.x, targetPoint.y, travelSpeed, dt);
       c._banditTactic = distToTarget > sprintThreshold ? 'pursuing' : 'standoff'; // Testing Arena exposes the actual combat movement choice on mobile.
       return { aimAngle: towardAngle, moving };
+    }
+    const unstack = banditPersonalSpaceAdjust(c, c, movementPoint, targetPlayer); // A stationary ready fighter still separates from overlapping allies.
+    if (Math.hypot(unstack.x - c.x, unstack.y - c.y) > 1) {
+      const moving = deps.moveCreatureToward(c, unstack.x, unstack.y, def.moveSpeed, dt);
+      if (c._battleTrapHeld || c._enemyDodge?.source === 'beast-trap' || moving) return { aimAngle: towardAngle, moving: !!(moving || c._enemyDodge) };
     }
     const alignment = window.Combat?.attackAlignmentStep?.(c, targetPlayer, dt, {
       turnMultiplier: window.Combat?.postAttackTurnMultiplier?.(c) ?? 1,
@@ -4088,6 +4112,7 @@
     DIRECTION_SECTORS: BANDIT_DIRECTION_SECTORS,
     attackTurnOwner: banditAttackTurnOwner, chargeOwner: banditChargeOwner, // Mobile testing tools inspect the per-target turn and preparation without mutating a reservation.
     get attackSlots() { return _banditAttackSlots; },
+    slotWork: () => ({ spacingReuses, queries: slotQueries, retrySkips: slotRetrySkips, reserved: _banditAttackSlots.length, queued: _banditQueueRings.length }),
     get queueRings() { return _banditQueueRings; },
   };
 })();

@@ -170,7 +170,7 @@ const meleeContext={
   BANDIT_STRAFE_HZ:.14,BANDIT_STRAFE_ANGLE_AMPLITUDE_RAD:Math.PI/6,BANDIT_STRAFE_SPEED_PX_S:55,
 }; // Only collaborators outside the movement/decision function are stubbed; the real function drives their selection.
 const updateMelee=vm.runInNewContext(
-  '(function(){'+section(bandit,'  function updateBanditCombatAI(', '  // ── Bandit weapon visuals')+
+  '(function(){'+section(bandit,'  const waitingSpacing =', '  function banditPersonalSpaceAdjust(')+section(bandit,'  function updateBanditCombatAI(', '  // ── Bandit weapon visuals')+
   'return updateBanditCombatAI;})()',meleeContext
 );
 const meleeDef={banditAbilityLoadout:{tap1:'swingCombo',tap2:'backstabFlick',hold1:null,hold2:null},
