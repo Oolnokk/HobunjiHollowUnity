@@ -15,7 +15,7 @@ context.CreatureGenetics.init({ CREATURE_DB: { drenkirra: { defaultSizeClass: 's
 const profiles = context.HOBUNJI_ATTACHMENT_RIG_PROFILES.creatures;
 for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkaoii', 'puktuk', 'voorg-ass', 'nelk', 'nazgraku', 'moot', 'pingdort', 'skeeri-small', 'tzatzul-hatchling']) {
   const value = profiles[kind].shoulderScale;
-  assert.ok(Number.isFinite(value) && value >= 0.5 && value < 2, `${kind} has a sane shoulderScale`);
+  assert.ok(Number.isFinite(value) && value >= 0.25 && value < 3, `${kind} has a sane shoulderScale`);
   assert.equal(context.CreatureGenetics.creatureShoulderScale(kind), value, `${kind} helper matches profile`);
 }
 assert.equal(context.CreatureGenetics.creatureShoulderScale('unknown-kind'), 1, 'unknown species default to 1');

@@ -8031,10 +8031,31 @@ async function measureRigComboOpaqueRatio(owner, pet, carrierKey, petKind) {
   const perchObject = owner.rigAnchors?.shoulderPerch;
   if (!ownerRows || !petRows || !perchObject) return null;
   const perchY = new THREE.Vector3().setFromMatrixPosition(perchObject.matrixWorld).y;
+  const masterCharacters = window.HOBUNJI_ATTACHMENT_RIG_MASTER?.profiles?.characters || {}; // The game resolves the perch from the master's source pixel on the flipped portrait, not from the stored XYZ.
+  const aliasMap = window.HOBUNJI_ATTACHMENT_RIG_MASTER?.transformSpeciesAliases || {};
+  const [carrierSpecies, carrierGender] = String(carrierKey).split('::');
+  const pixelProfile = masterCharacters[carrierKey] || masterCharacters[(aliasMap[carrierSpecies] || carrierSpecies) + '::' + carrierGender];
+  const sourcePixel = pixelProfile?.anchors?.shoulderPerch?.sourcePixel;
+  let gamePerch = null; // World position of that pixel, exactly as game.js samples it.
+  const portraitApi = window.PNGPlaneAvatar;
+  if (sourcePixel && portraitApi?.resolveSkinnedPixelWorldPosition) {
+    const candidates = [];
+    owner.model.traverse(mesh => { if (mesh.isMesh && !mesh.userData?.hobunjiShoulderPetLayering) candidates.push(mesh); });
+    for (const mesh of candidates) {
+      let skinnedRoot = null;
+      try { skinnedRoot = portraitApi.resolveSkinnedPortraitRoot?.(mesh); } catch {}
+      for (const target of [skinnedRoot, mesh, owner.model]) {
+        if (!target || gamePerch) continue;
+        try { gamePerch = portraitApi.resolveSkinnedPixelWorldPosition(target, sourcePixel); } catch {}
+      }
+      if (gamePerch) break;
+    }
+  }
+  const gamePerchY = gamePerch ? gamePerch.y : perchY; // Carriers without a master source pixel fall back to the stored anchor, as the game does.
   const gripObject = pet.rigAnchors?.shoulderGrip; // The pet's own authored grip socket, pinned to the carrier's perch.
   const gripY = gripObject ? new THREE.Vector3().setFromMatrixPosition(gripObject.matrixWorld).y : perchY;
   const petH = petRows.top - gripY, headToPerch = ownerRows.top - perchY; // petH: authored grip Y up to the top of the pet's own opaque bounds.
-  return { carrier: carrierKey, pet: petKind, perched: !!controller?.status().hasPose, hasGripAnchor: !!gripObject, gripY: +gripY.toFixed(4), petH: +petH.toFixed(4), headTopY: +ownerRows.top.toFixed(4), perchY: +perchY.toFixed(4), petBottomY: +petRows.bottom.toFixed(4), petTopY: +petRows.top.toFixed(4), headToPerch: +headToPerch.toFixed(4), ratio: +(petH / headToPerch).toFixed(4), resolution: +ownerRows.resolution.toFixed(5) };
+  return { carrier: carrierKey, pet: petKind, perched: !!controller?.status().hasPose, hasGripAnchor: !!gripObject, gripY: +gripY.toFixed(4), petH: +petH.toFixed(4), headTopY: +ownerRows.top.toFixed(4), perchY: +perchY.toFixed(4), petBottomY: +petRows.bottom.toFixed(4), petTopY: +petRows.top.toFixed(4), headToPerch: +headToPerch.toFixed(4), ratio: +(petH / headToPerch).toFixed(4), gamePerchY: +gamePerchY.toFixed(4), gamePerchX: gamePerch ? +gamePerch.x.toFixed(4) : null, gameRatio: +(petH / (ownerRows.top - gamePerchY)).toFixed(4), resolution: +ownerRows.resolution.toFixed(5) };
 }
 async function cycleRigCarrierPetCombinations() {
   if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.token++; refreshRigComboCycleButton(); return; }

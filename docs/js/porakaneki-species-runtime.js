@@ -158,7 +158,7 @@
       const profile = clone(source); // Independent copy prevents future Porakaneki edits from mutating Kenkari.
       profile.species = SPECIES_ID;
       profile.gender = gender;
-      if (profile.anchors?.shoulderPerch) profile.anchors.shoulderPerch.scale = { x: 0.709020, y: 0.709020, z: 0.709020 }; // Independent authored perch size.
+      if (profile.anchors?.shoulderPerch) profile.anchors.shoulderPerch.scale = { x: 0.844372, y: 0.709020, z: 0.709020 }; // Independent authored perch size.
       if (profile.shoulderPerchRule?.appearanceSpeciesId) profile.shoulderPerchRule.appearanceSpeciesId = SPECIES_ID;
       if (profile.posteriorRule?.appearanceSpeciesId) profile.posteriorRule.appearanceSpeciesId = SPECIES_ID;
       characters[`${SPECIES_ID}::${gender}`] = profile;
