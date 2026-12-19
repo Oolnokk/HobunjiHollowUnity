@@ -185,7 +185,7 @@
       return {
         effectId: id,
         title: definition.name || pretty(id),
-        icon: definition.resource === 'stamina' ? '◆' : definition.resource === 'footing' ? '⬡' : '♥',
+        icon: definition?.resource === 'stamina' ? '◆' : definition?.resource === 'footing' ? '⬡' : '♥',
         iconColor: window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors?.[id],
         kicker: [resource, family].filter(Boolean).join(' · '),
         text: definition.desc || 'A status effect tracked by the resource system.',
