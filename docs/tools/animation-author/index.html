@@ -1211,7 +1211,7 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
 <script>window.__hobunjiCharacterDimensionsNoAutoMeasure = true;</script> <!-- Full Character Scale starts exact bare-PNG measurement only after finishing its own portrait queue. -->
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script> <!-- Shared pixel-accurate floor-to-crown measurements, already used by gameplay. -->
 <script src="../../js/local-db-overrides.js?v=20261216h151805a"></script> <!-- Reuses the gameplay NPC species composer. -->
-<script src="../../js/animal-chathead-frame.js?v=20261215skeeriRigAudit3"></script>
+<script src="../../js/animal-chathead-frame.js?v=20261219h689afd3"></script>
 <script src="../../js/transform-dump-utils.js?v=20261017h3ce7f8d"></script>
 <script src="../../js/spouse-kiss-motion.js?v=20261129h956e12f"></script>
 <script src="../../js/animation-author-creature-gameplay-parity.js?v=20261122hAnimalRig28"></script> <!-- Shared game creature dimensions and floor solver. -->
@@ -4090,6 +4090,11 @@ function creatureSizeProfileEntry(actor, sizeClass = actor?.creatureSizeClass) {
   return ensureCreatureTransformProfile(actor.source.kind).classes[normalizedClass];
 }
 
+function shoulderPreviewMultiplier(actor) {
+  if (!actor?.randomRigShoulderPreview || actor.source?.type !== 'creature') return 1; // Only the temporary perched preview carries the shoulder-only multiplier.
+  const multiplier = Number(window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[actor.source.kind]?.shoulderScale); // Canonical game profile: the editor's normalized library drops this game-only field.
+  return Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
+}
 function applyCreatureSizeClass(actor, sizeClass, { announce = true, render = true } = {}) {
   if (actor?.source?.type !== 'creature' || !actor.visualOffset) return false;
   actor.creatureSizeClass = normalizeCreatureSizeClass(sizeClass);
@@ -7890,7 +7895,7 @@ function rigAnchorFieldMarkup(actor, anchorName) {
 }
 
 let randomRigShoulderPreviewBusy = false; // Prevent overlapping async animal builds from creating duplicate previews.
-async function previewRandomRigShoulderPet(owner, requestedKind = null) {
+async function previewRandomRigShoulderPet(owner, requestedKind = null, previewOptions = {}) {
   if (randomRigShoulderPreviewBusy || animationAuthor.mode !== 'rig' || owner?.source?.type !== 'npc' || !animationAuthor.actors.includes(owner)) return null;
   const existing = animationAuthor.actors.find(actor => actor.randomRigShoulderPreview && actor.targetId === owner.id);
   const creatures = animationAuthor.attachmentRigProfiles.creatures; // Use existing authored creature grips, not fabricated offsets.
@@ -7919,7 +7924,7 @@ async function previewRandomRigShoulderPet(owner, requestedKind = null) {
     if (controller) { pet.shoulderGripPoseChoiceV1549 = 'perched'; controller.setPose('perched'); }
     animationAuthor.rig.selectedAnchor = 'shoulderPerch'; // Start on the carrier; the actor list can switch to the pet's own grip.
     selectAnimationActor(owner.id);
-    frameAllAnimationActors('angle');
+    if (!previewOptions.keepCamera) frameAllAnimationActors('angle'); // The combo cycle keeps the user's camera and zoom.
     setStatus('Shoulder preview · ' + pet.label, 'good');
     setAnimationRecentChange('Random shoulder-pet preview: ' + pet.label + '. Authored perch unchanged.');
     return pet;
@@ -7951,6 +7956,26 @@ function rigComboCarrierNpcs() {
   }
   return [...seen.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 }
+function measureRigComboEyeLevel(owner, pet, carrierKey, petKind) {
+  const THREE = state.three?.THREE;
+  if (!THREE || !owner?.model || !pet?.model) return null;
+  if (owner.rigComboEyeBase === undefined || owner.rigComboEyeBase.id !== owner.id) {
+    pet.model.visible = false; // Measure the bare carrier once.
+    const bare = new THREE.Box3().setFromObject(owner.model);
+    pet.model.visible = true;
+    owner.rigComboEyeBase = { id: owner.id, min: bare.min.y, max: bare.max.y };
+  }
+  const base = owner.rigComboEyeBase;
+  const eye = base.min + 0.76 * (base.max - base.min); // Same 0.76 face-height convention the game uses for dialogue targets.
+  const box = new THREE.Box3().setFromObject(pet.model);
+  const height = box.max.y - box.min.y;
+  if (!(height > 0)) return null;
+  const maxScaleFactor = (eye - box.min.y) / height; // Uniform scale about the pet's feet that would put its top exactly at eye level.
+  const perchObject = owner.rigAnchors?.shoulderPerch;
+  const perchY = perchObject ? new THREE.Vector3().setFromMatrixPosition(perchObject.matrixWorld).y : box.min.y;
+  const needScale = (eye - perchY) / (box.max.y - perchY); // Uniform pet scale about the pinned grip/perch that puts the top exactly at eye level.
+  return { carrier: carrierKey, pet: petKind, perchY: +perchY.toFixed(3), needScale: +needScale.toFixed(3), eyeY: +eye.toFixed(3), petBottomY: +box.min.y.toFixed(3), petTopY: +box.max.y.toFixed(3), aboveEye: +(box.max.y - eye).toFixed(3), maxScaleFactor: +maxScaleFactor.toFixed(3) };
+}
 async function cycleRigCarrierPetCombinations() {
   if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.token++; refreshRigComboCycleButton(); return; }
   if (animationAuthor.mode !== 'rig') return;
@@ -7961,6 +7986,10 @@ async function cycleRigCarrierPetCombinations() {
   if (!pets.length || !carriers.length) { setStatus('No carrier/pet combinations are available to cycle.', 'warn'); return; }
   const token = ++rigComboCycle.token;
   rigComboCycle.running = true;
+  rigComboCycle.report = [];
+  window.__rigComboReport = rigComboCycle.report; // Eye-level measurements, one row per pairing.
+  disposeRigReferenceNpcV1531({ render: false }); // The reference NPC (e.g. Garanki Gabu) would otherwise survive every carrier swap.
+  let framedOnce = false;
   const live = () => rigComboCycle.running && rigComboCycle.token === token && animationAuthor.mode === 'rig';
   const total = carriers.length * pets.length;
   let index = 0;
@@ -7977,8 +8006,13 @@ async function cycleRigCarrierPetCombinations() {
         refreshRigComboCycleButton();
         while (randomRigShoulderPreviewBusy) await new Promise(resolve => setTimeout(resolve, 50)); // Never overlap an async animal build.
         if (!live() || !animationAuthor.actors.includes(owner)) break;
-        const pet = await previewRandomRigShoulderPet(owner, kind);
-        if (pet) setStatus('Combo ' + rigComboCycle.label, 'good');
+        const pet = await previewRandomRigShoulderPet(owner, kind, { keepCamera: framedOnce });
+        if (pet) {
+          if (!framedOnce) framedOnce = true; // First pairing frames the scene once; later swaps never move the camera.
+          setStatus('Combo ' + rigComboCycle.label, 'good');
+          const row = measureRigComboEyeLevel(owner, pet, key, kind);
+          if (row) rigComboCycle.report.push(row);
+        }
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
@@ -9480,7 +9514,9 @@ function creaturePlaneScaleForActorV1513(actor, sizeClass = actor?.creatureSizeC
   if (actor?.source?.type !== 'creature') return DEFAULT_CREATURE_PLANE_SCALES_V1513.medium;
   const profile = attachmentRigProfileForActor(actor); // Used to retrieve the species-shared scale selected by the actor's active class.
   const scales = ensureCreatureRigSizeScalesV1513(profile);
-  return scales?.[normalizeCreatureSizeClass(sizeClass)] || DEFAULT_CREATURE_PLANE_SCALES_V1513.medium;
+  const base = scales?.[normalizeCreatureSizeClass(sizeClass)] || DEFAULT_CREATURE_PLANE_SCALES_V1513.medium;
+  const shoulder = shoulderPreviewMultiplier(actor);
+  return shoulder === 1 ? base : { ...base, x: base.x * shoulder, y: base.y * shoulder }; // Perched preview pets use the game's shoulder-only multiplier.
 }
 
 function applyCreaturePlaneScaleV1513(actor, sizeClass = actor?.creatureSizeClass) {
@@ -15709,8 +15745,11 @@ function preserveFixedPerchScale(key, outputProfile, sourceProfile) {
   const canonical = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[key]; // Current species-specific fixed profile, including installed derived species.
   if (!canonical?.anchors?.shoulderPerch) return;
   const guard = window.HOBUNJI_ATTACHMENT_RIG_MASTER_GUARD;
-  const size = guard?.reconcileShoulderPerchScale?.(key, sourceProfile, canonical)
+  let size = guard?.reconcileShoulderPerchScale?.(key, sourceProfile, canonical)
     || canonical.anchors.shoulderPerch.scale;
+  const untouchedPlaceholder = sourceProfile?.shoulderPerchRule?.authoredScaleVersion !== 1
+    && ['x', 'y', 'z'].every(axis => Number(size?.[axis]) === 1); // The approved library ships a 1x placeholder that is not an authored size.
+  if (untouchedPlaceholder) size = canonical.anchors.shoulderPerch.scale;
   outputProfile.anchors.shoulderPerch.scale = structuredCloneSafe(size);
   if (sourceProfile?.shoulderPerchRule?.authoredScaleVersion === 1) {
     outputProfile.shoulderPerchRule ||= {};
@@ -16150,7 +16189,11 @@ setAnimationAuthorMode = async function(mode, ...args) {
       if (actor?.source?.type !== 'creature' || actor.source.kind === 'omgurku-lower') return null; // Hybrid lower-body calibration has its own height and floor solver.
       const modelHeight = Number(actor.shoulderRestModelDimensions?.modelHeight)
         || Number(actor.model?.userData?.modelHeight) || 0; // Unscaled native PNG height, fixed when the actor is created.
-      return parityV1554.placement(attachmentRigProfileForActor(actor), sizeClass, modelHeight);
+      const shoulder = shoulderPreviewMultiplier(actor);
+      const profile = attachmentRigProfileForActor(actor);
+      const key = normalizeCreatureSizeClass(sizeClass);
+      const sizeScales = profile?.sizeScales?.[key] && shoulder !== 1 ? { ...profile.sizeScales, [key]: { ...profile.sizeScales[key], x: profile.sizeScales[key].x * shoulder, y: profile.sizeScales[key].y * shoulder } } : profile?.sizeScales;
+      return parityV1554.placement(sizeScales === profile?.sizeScales ? profile : { ...profile, sizeScales }, sizeClass, modelHeight);
     }
     const oldScaleV1554 = applyCreaturePlaneScaleV1513; // V15.14 already moved visible sizing onto mesh-local X/Y and left an anchor-only X/Y carrier.
     applyCreaturePlaneScaleV1513 = function(actor, sizeClass = actor?.creatureSizeClass) {

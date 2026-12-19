@@ -412,6 +412,14 @@
       y: (Number.isFinite(y) && y > 0 ? y : 1) * speciesScale,
     };
   }
+  // Shoulder-pet-only size multiplier (profile field shoulderScale, default 1), authored so a perched Small pet's top stays at or below its carrier's eye line.
+  function creatureShoulderScale(kind) {
+    const profiles = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures;
+    const ownProfile = profiles?.[kind];
+    const profileKind = ownProfile ? kind : (window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatureTransformAliases?.[kind] || CREATURE_SIZE_PROFILE_ALIAS[kind] || GENOTYPE_SPECIES_ALIAS[kind] || kind);
+    const value = Number(profiles?.[profileKind]?.shoulderScale);
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  }
   function creatureGroundOffset(kind, genotypeOrSizeClass) {
     const sizeClass = typeof genotypeOrSizeClass === 'string'
       ? normalizeCreatureSizeClass(genotypeOrSizeClass)
@@ -822,6 +830,7 @@
     stableEntryRole,
     creatureSizeClass,
     creatureSizeScale,
+    creatureShoulderScale,
     creatureGroundOffset,
     applyCreatureBillboardScale,
     creatureBreathScaleY,

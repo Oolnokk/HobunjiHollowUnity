@@ -55,11 +55,11 @@ assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.p
 
 // Fixed authored perch sizes, initially baked from adult portrait widths.
 const authoredPerchScales = {
-  'tletingan::male': 0.88455, 'tletingan::female': 0.952191,
-  'engh-sho::male': 0.814153, 'engh-sho::female': 0.866491,
-  'mao-ao::male': 0.9, 'mao-ao::female': 0.876591,
-  'kenkari::male': 1.188087, 'kenkari::female': 1.010039,
-  'mashtzarr::male': 0.93903, 'mashtzarr::female': 1.300196,
+  'tletingan::male': 1.069846, 'tletingan::female': 0.985392,
+  'engh-sho::male': 1.141146, 'engh-sho::female': 0.755791,
+  'mao-ao::male': 1.391944, 'mao-ao::female': 1.090704,
+  'kenkari::male': 1.246741, 'kenkari::female': 1.351251,
+  'mashtzarr::male': 1.886827, 'mashtzarr::female': 1.694995,
 };
 for (const [key, authored] of Object.entries(authoredPerchScales)) {
   const profile = profiles.characters[key];
@@ -74,7 +74,7 @@ const retainedPerch = guard.reconcileProfiles({ characters: { 'engh-sho::male': 
 assert.strictEqual(retainedPerch.anchors.shoulderPerch.scale.x, .67, 'custom grip size must survive independent portrait edits');
 const stockPerch = JSON.parse(JSON.stringify(customPerch));
 stockPerch.anchors.shoulderPerch.scale = { x: .896974, y: .896974, z: .896974 };
-assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, 0.814153);
+assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, 1.141146);
 stockPerch.shoulderPerchRule.authoredScaleVersion = 1;
 assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, .896974, 'explicit edit equal to a retired stock value is preserved');
 const oldCoordinates = JSON.parse(JSON.stringify(customPerch));

@@ -3,7 +3,7 @@
   'use strict';
   const ID = 'mammakhbuur'; // Shared species identity for player/NPC appearance, scale and attachment registries.
   const DONOR = 'mashtzarr'; // Authored cosmetic, palette, hand/foot and anatomy authority.
-  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 1.525564, female: 1.613442 }); // Fixed authored perch scale from relative adult portrait width; independently editable.
+  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 1.886905, female: 1.640427 }); // Fixed authored perch scale from relative adult portrait width; independently editable.
   const clone = value => JSON.parse(JSON.stringify(value)); // Copies donor data so edits never mutate Mashtzarr definitions.
   const withoutFrontHair = genderData => { // Mammakhbuur do not expose or retain any front-hair cosmetic, while every other Mashtzarr cosmetic remains inherited.
     const data = clone(genderData || {});

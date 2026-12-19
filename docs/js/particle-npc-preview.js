@@ -44,7 +44,7 @@
   "js/pants-garment-renderer.js?v=20261213hea14175",
   "js/perp-rotation.js?v=20261129perchedAudit1",
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
-  "js/creature-genetics.js?v=20261213coatInversion3",
+  "js/creature-genetics.js?v=20261219hdc447bc",
   "js/creature-genetics-render.js?v=20261213coatInversion3",
   "config/modular-weapons.js?v=20261217h9d7babe",
   "js/modular-weapons.js?v=20261217hbe74c3c",
