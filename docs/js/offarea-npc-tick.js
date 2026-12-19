@@ -285,6 +285,7 @@
     const lockRevision = window.CharacterActionLocks?.getRevision?.();
     const spouse = window.RomanceSystem?.getSpouse?.()?.npcId;
     const entering = batchArea !== area;
+    const enteringMap = !sameSimulationMap(batchArea, area); // Doorways within town are scene changes, not a new simulation map.
     const newlyReady = ready && !batchReady;
     if (!ready) { batchReady = false; return true; } // Destination geometry must exist before placing actors.
     if (!batchDirty && !entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
@@ -296,7 +297,7 @@
       if (typeof w?.area !== 'string' || !w.area) continue;
       const wasDormant = oldDormant.has(w);
       const unseen = !sameSimulationMap(w.area, area);
-      const coveredEntry = covered && ((entering && (unseen || wasDormant || batchArea !== null))
+      const coveredEntry = covered && ((enteringMap && (unseen || wasDormant || batchArea !== null))
         || (newlyReady && (unseen || wasDormant)));
       if (!unseen && !coveredEntry) continue;
       // Ownership checks and target resolution share the per-actor error boundary.
