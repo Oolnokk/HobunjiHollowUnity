@@ -54,7 +54,7 @@
   const FAR_ENTER_TILES = 30; // Distant NPCs enter schedule-only presentation outside the player's immediate surroundings.
   const FAR_EXIT_TILES = 22; // Hysteresis keeps NPCs from toggling behavior as the player moves near the boundary.
   let lightweight = new WeakMap(); // Per-walker schedule commitment and hysteresis for residents of the active town map.
-  const lightStats = { skippedTicks: 0, scheduleDecisions: 0, placements: 0, promotions: 0, active: 0 };
+  const lightStats = { skippedTicks: 0, scheduleDecisions: 0, placements: 0, promotions: 0 };
   function lightweightStep(w) {
     if (!logicalEnabled || enabled || (window.ActorRegistry?.playerCount?.() || 1) > 1
         || !w?.root?.position || !sameSimulationMap(w.area, deps.getCurrentArea?.())) {
