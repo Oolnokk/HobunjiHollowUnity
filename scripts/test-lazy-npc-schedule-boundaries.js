@@ -122,6 +122,9 @@ area='town';
 assert.equal(T.step(far,1/60),null,'far resident skips the expensive walker update');
 assert.equal(T.step(room,1/60),null,'distant town interior is lightweight even though it shares the map');
 assert.equal(T.step(near,1/60),1/60,'nearby resident keeps full AI');
+assert.equal(T.isFullDetail(near),true,'nearby NPC may take part in live relationship progression');
+assert.equal(T.isFullDetail(far),false,'distant NPC must not earn relationship progress');
+assert.equal(T.isFullDetail(room),false,'another town room is not a witnessed encounter');
 assert.equal(lightDecisions,2);
 for(let i=0;i<60;i++){assert.equal(T.step(far,1/60),null);assert.equal(T.step(room,1/60),null);}
 assert.equal(lightDecisions,2,'lightweight scheduling does not poll every rendered frame');
