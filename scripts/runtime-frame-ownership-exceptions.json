@@ -213,7 +213,7 @@
     "function": "restoreSource",
     "reason": "A single next-paint callback restores the exact original menu focus and scroll positions after the nested status reference closes; the callback does not reschedule itself and never runs during normal gameplay frames.",
     "migrationStage": "not-planned",
-    "line": 230
+    "line": 236
   },
   {
     "file": "docs/js/controller-input.js",
