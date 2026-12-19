@@ -87,7 +87,14 @@
     const matches = []; // Canonical term matches, shared by rendering and pure regression tests.
     for (const match of text.matchAll(matcher)) {
       const term = match[0];
-      if (term.toLocaleLowerCase() === 'heavy' && AMBIGUOUS_HEAVY_CONTEXT.test(text.slice(match.index + term.length))) continue;
+      if (term.toLocaleLowerCase() === 'heavy') {
+        const tail = text.slice(match.index + term.length);
+        const lead = text.slice(Math.max(0, match.index - 34), match.index);
+        if (AMBIGUOUS_HEAVY_CONTEXT.test(tail)) continue;
+        const contextIsStatus = /\b(?:adds?|appl(?:y|ies|ied)|inflict(?:s|ed)?|grants?|suffers?|becomes?|causes?)\s*$/i.test(lead)
+          || /^\s+(?:debuff|status|effect|stacks?)\b/i.test(tail);
+        if (term === 'heavy' && !contextIsStatus) continue; // Lowercase everyday adjectives are not the Heavy debuff.
+      }
       const id = tokenIds.get(term.toLocaleLowerCase());
       if (id) matches.push({ term, id, start: match.index, end: match.index + term.length });
     }
