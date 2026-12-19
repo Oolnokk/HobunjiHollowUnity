@@ -260,9 +260,12 @@
       originalFocus = link || document.activeElement;
       originalMenu = link?.closest?.('.mp-pane') || menu.querySelector('.mp-pane.active') || menu;
       originalScroll = saveScroll(link || originalMenu);
-      const activeTab = menu.querySelector('.mp-tab.active'); // Icons can replace the visible tab text, so use its stable tab identity.
+      const activeTab = menu.querySelector('.mp-tab.active'); // Icons can replace tab text; stable IDs still identify ordinary pages.
       const tabKey = activeTab?.dataset?.mpanel || 'menu';
-      originLabel = activeTab?.getAttribute?.('aria-label') || tabKey.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+      const paneKey = originalMenu?.id?.startsWith('mp') ? originalMenu.id.slice(2) : ''; // Contextual service panes have no matching top-level tab.
+      const sourceKey = paneKey && paneKey.toLowerCase() !== tabKey.toLowerCase() ? paneKey : tabKey;
+      const sourceName = sourceKey.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+      originLabel = sourceKey !== tabKey ? sourceName : activeTab?.getAttribute?.('aria-label') || sourceName;
       originEffect = id;
       diagnostics.lastOrigin = originLabel;
       history.length = 0;
