@@ -38,11 +38,11 @@ for (const path of ['docs/js/nuhongan-species-runtime.js', 'docs/js/longoran-spe
   'docs/js/harlyao-species-runtime.js', 'docs/js/mammakhbuur-species-runtime.js',
   'docs/js/skeleton-species-runtime.js', 'docs/js/harlyao-skeleton-species-runtime.js']) run(path);
 const expected = { // Constant values supplied by species installers, not derived by gameplay.
-  'nuhongan': ['tletingan', 0.796095, 0.856972],
-  'longoran': ['tletingan', 1.32032, 1.470303],
-  'harlyao': ['engh-sho', 1.39569, 1.386967],
-  'mammakhbuur': ['mashtzarr', 1.733595, 1.833457],
-  'harlyao-skeleton': ['engh-sho', 1.39569, 1.386967],
+  'nuhongan': ['tletingan', 0.700564, 0.754135],
+  'longoran': ['tletingan', 1.161882, 1.293867],
+  'harlyao': ['engh-sho', 1.228207, 1.220531],
+  'mammakhbuur': ['mashtzarr', 1.525564, 1.613442],
+  'harlyao-skeleton': ['engh-sho', 1.228207, 1.220531],
 };
 for (const [species, [donorSpecies, male, female]] of Object.entries(expected)) {
   for (const [gender, size] of [['male', male], ['female', female]]) {
