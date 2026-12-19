@@ -75,3 +75,48 @@ console.log('arm elbow limits ok');
   }
 }
 console.log('wing behind ok');
+
+// One-way hinge: over many wrist/shoulder placements the wing end is never on the front side of the
+// wrist->shoulder line, and (when no limit clamps) lies behind the shoulder by the margin.
+{
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  let checked = 0;
+  for (let i = 0; i < 400; i++) {
+    const wrist = { x: rnd() * .4, y: rnd() * .4, z: rnd() * .3 }, sh = { x: rnd() * .4, y: .27 + rnd() * .1, z: rnd() * .3 };
+    const bone = 0.06 + (rnd() + .5) * 0.1;
+    const d = dist(wrist, sh); if (d < 1e-3) continue;
+    const u = { x: (sh.x - wrist.x) / d, y: (sh.y - wrist.y) / d, z: (sh.z - wrist.z) / d };
+    // A random starting wing end, as a pole-dependent solve may produce (any side of the line).
+    let v = { x: rnd(), y: rnd(), z: rnd() }; const vl = Math.hypot(v.x, v.y, v.z) || 1;
+    const cap = { x: wrist.x + v.x / vl * bone, y: wrist.y + v.y / vl * bone, z: wrist.z + v.z / vl * bone };
+    const o = { x: 0, y: 0, z: 0 };
+    const w = A.pushWingEndBehind({ wrist, shoulder: sh, cap, bone }, o);
+    assert(Math.abs(dist(wrist, o) - bone) < 1e-9, 'wing length preserved');
+    if (w.clamped) continue;
+    const px = o.x - wrist.x, py = o.y - wrist.y, pz = o.z - wrist.z, k = px * u.x + py * u.y + pz * u.z;
+    const sideBack = -(pz - u.z * k); // back = -Z
+    assert(sideBack >= -1e-9, 'elbow bends toward back only (case ' + i + ')');
+    assert(sh.z - o.z >= w.margin - 1e-9, 'wing end behind shoulder by margin (case ' + i + ')');
+    checked++;
+  }
+  assert(checked > 100, 'enough unclamped cases checked: ' + checked);
+}
+console.log('one-way hinge ok');
+
+// The default elbow preference leans back more than it hangs down.
+{
+  const pole = A.defaultPole('right', { x: .2, y: .6, z: 0 }, { x: 0, y: 0, z: 0 });
+  assert(-pole.z > -pole.y, 'default elbow pole favours back over straight down');
+  assert(-pole.z > 0 && -pole.y > 0, 'still down a little and back');
+}
+console.log('pole bias ok');
+
+// No bend unless the grip is close: a hand within the slack of full reach keeps the arm straight.
+{
+  const near = { x: 0.2, y: 0.6 - reach * (1 - A.LIMITS.straightSlack) - 0.001, z: 0 };
+  const r2 = A.solve({ side: 'left', shoulder, hand: near, reach }, out);
+  assert(r2.straight && r2.flexion < 1e-4, 'hand just inside full reach keeps the arm straight');
+  const close = { x: 0.2, y: 0.6 - reach * 0.6, z: 0.05 };
+  assert(!A.solve({ side: 'left', shoulder, hand: close, reach }, out).straight, 'a close grip bends the elbow');
+}
+console.log('straight slack ok');

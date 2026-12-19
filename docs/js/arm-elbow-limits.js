@@ -23,6 +23,8 @@
     flexionMax: 150 * DEG,    // Adult elbow flexion.
     swivelMax: 80 * DEG,      // How far the elbow may be rotated about the shoulder-wrist line from its pole.
     upperShare: 0.52,         // Shoulder->elbow share of the shoulder->wrist reach (the rest is forearm).
+    straightSlack: 0.08,      // The arm stays straight until the hand is this share inside its full reach: no bend unless the grip is close to the shoulder.
+    poleOut: 0.3, poleDown: 0.7, poleBack: 0.75, // Preferred elbow direction: leans back rather than hanging straight down, a little outward.
     wingBehindShare: 0.25,    // Parrot wing end must sit at least this share of the wing bone behind the shoulder target.
   });
 
@@ -36,11 +38,11 @@
     return { near, far };
   }
 
-  // Preferred elbow direction (not necessarily perpendicular to the arm): down, back, a little outward.
+  // Preferred elbow direction (not necessarily perpendicular to the arm): back first, with a lesser drop, a little outward.
   // Parent-local convention shared with the parrot-arm fallback: -Z is back, outward follows the shoulder's X.
   function defaultPole(side, shoulder, out) {
     const outward = Math.sign(shoulder?.x) || (side === 'left' ? 1 : -1);
-    out.x = outward * 0.35; out.y = -1; out.z = -0.45;
+    out.x = outward * LIMITS.poleOut; out.y = -LIMITS.poleDown; out.z = -LIMITS.poleBack;
     return out;
   }
 
@@ -73,7 +75,8 @@
     const d = Math.hypot(dx, dy, dz);
     if (!(reach > 1e-6) || !(d > 1e-8)) { out.x = shoulder.x; out.y = shoulder.y; out.z = shoulder.z; return result; }
     const share = clamp(Number(args.upperShare) || limits.upperShare, 0.2, 0.8);
-    const upper = reach * share, fore = reach - upper;
+    const bendReach = reach * (1 - limits.straightSlack); // Bones are sized so "straight" covers the last few percent of reach.
+    const upper = bendReach * share, fore = bendReach - upper;
     result.upper = upper; result.fore = fore;
     _u.x = dx / d; _u.y = dy / d; _u.z = dz / d;
     const range = reachRange(upper, fore, limits);
@@ -143,9 +146,16 @@
     const bdot = back.x * _d0.x + back.y * _d0.y + back.z * _d0.z;
     const want = (margin - wristBack) / bone;      // Required back-component of the wing direction.
     const t = clamp(want, -1, 0.98);
+    if (want > 0.98) wing.clamped = 'reach'; // The wing is too short to get behind the shoulder from here: best effort.
+    // One-way hinge: the elbow only bends toward `back`. With u = wrist->shoulder, the wing end must lie on the back
+    // side of that line, i.e. the part of the wing direction across u points the way `back` does (sideBack >= 0).
+    const ul = Math.hypot(shoulder.x - wrist.x, shoulder.y - wrist.y, shoulder.z - wrist.z);
+    const ux = ul > 1e-9 ? (shoulder.x - wrist.x) / ul : 0, uy = ul > 1e-9 ? (shoulder.y - wrist.y) / ul : 0, uz = ul > 1e-9 ? (shoulder.z - wrist.z) / ul : 0;
+    const buDot = back.x * ux + back.y * uy + back.z * uz;
+    const sideBack = (dx, dy, dz) => { const k = dx * ux + dy * uy + dz * uz; return back.x * (dx - ux * k) + back.y * (dy - uy * k) + back.z * (dz - uz * k); };
     wing.flexion = angleBetween(shoulder.x - cap.x, shoulder.y - cap.y, shoulder.z - cap.z, _d0.x, _d0.y, _d0.z);
-    if (bdot >= t) { out.x = cap.x; out.y = cap.y; out.z = cap.z; return wing; } // Already behind enough.
-    // Rotate _d0 toward back in their shared plane by alpha so back . dir = t.
+    if (bdot >= t && (ul < 1e-9 || sideBack(_d0.x, _d0.y, _d0.z) >= -1e-9)) { out.x = cap.x; out.y = cap.y; out.z = cap.z; return wing; } // Already behind enough, on the hinge's side.
+    // Rotate _d0 toward back in their shared plane by alpha. alpha = angle(d0, back) puts the wing straight back.
     _e.x = back.x - _d0.x * bdot; _e.y = back.y - _d0.y * bdot; _e.z = back.z - _d0.z * bdot;
     let el = Math.hypot(_e.x, _e.y, _e.z);
     if (el < 1e-6) { // Wing points straight along back or against it: any perpendicular works.
@@ -154,16 +164,22 @@
       el = Math.hypot(_e.x, _e.y, _e.z);
     }
     _e.x /= el; _e.y /= el; _e.z /= el;
-    let alpha = Math.acos(clamp(bdot, -1, 1)) - Math.acos(t);
-    if (want > 0.98) wing.clamped = 'reach';
-    for (let i = 0; i < 14; i++) {
-      const c = Math.cos(alpha), s = Math.sin(alpha);
+    const alphaMax = Math.acos(clamp(bdot, -1, 1));
+    const rotate = a => {
+      const c = Math.cos(a), s = Math.sin(a);
       _dir.x = _d0.x * c + _e.x * s; _dir.y = _d0.y * c + _e.y * s; _dir.z = _d0.z * c + _e.z * s;
+    };
+    let alpha = Math.max(0, alphaMax - Math.acos(t)); // Least rotation that reaches the required depth.
+    rotate(alpha);
+    for (let i = 0; i < 64 && alpha < alphaMax && ul >= 1e-9 && sideBack(_dir.x, _dir.y, _dir.z) < 0; i++) { alpha = Math.min(alphaMax, alpha + 0.05); rotate(alpha); } // Keep going until the bend is on the hinge's side.
+    for (let i = 0; i < 14; i++) {
+      rotate(alpha);
       const cx = wrist.x + _dir.x * bone, cy = wrist.y + _dir.y * bone, cz = wrist.z + _dir.z * bone;
       const flex = angleBetween(shoulder.x - cx, shoulder.y - cy, shoulder.z - cz, _dir.x, _dir.y, _dir.z);
       if (flex <= limits.flexionMax || alpha <= 1e-4) { wing.flexion = flex; break; }
       alpha *= 0.85; wing.clamped = 'flexion';
     }
+    void buDot;
     out.x = wrist.x + _dir.x * bone; out.y = wrist.y + _dir.y * bone; out.z = wrist.z + _dir.z * bone;
     wing.moved = true; wing.angle = alpha;
     return wing;
