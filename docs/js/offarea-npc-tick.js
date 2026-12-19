@@ -19,14 +19,14 @@
     const linksFrom = window.NpcPathfinding?.areaLinksFrom;
     if (typeof linksFrom !== 'function') return;
     const pending = ['town']; // Used to traverse authored town-to-building connections without loading their scenes.
-    const found = new Set(townMapAreas);
+    const found = new Set(['town', 'map_hobunji_town']);
     for (let i = 0; i < pending.length && i < 128; i++) {
       const origin = pending[i];
       let links = [];
       try { links = linksFrom(origin, { warmBuildings: false }) || []; } catch (_) { continue; }
       for (const link of links) {
         const dest = link?.toArea;
-        if (!dest || found.has(dest) || !(deps.isBuildingArea?.(dest) || String(dest).startsWith('map_i_'))) continue;
+        if (!dest || found.has(dest) || !(deps.isBuildingArea?.(dest) || window.GridTileAccessors?.isBuildingArea?.(dest) || String(dest).startsWith('map_i_'))) continue;
         found.add(dest);
         pending.push(dest);
       }
