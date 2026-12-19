@@ -133,6 +133,9 @@ jobs:
       - name: Controller modal pin browser regression
         if: steps.select.outputs.controller_modal == 'true'
         run: node scripts/test-controller-ui-modal-pin.js
+      - name: Contextual Compendium reference and return browser regression
+        if: steps.select.outputs.compendium_context == 'true'
+        run: node scripts/test-compendium-context-links-browser.js
       - name: Farmwork controller tile grid and stepper browser regression
         if: steps.select.outputs.farmwork == 'true'
         run: node scripts/test-farmwork-controller-browser.js
