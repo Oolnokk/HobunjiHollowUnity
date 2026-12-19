@@ -102,19 +102,26 @@ assert.equal(away.ticks(), 0);
 
 console.log('water/calendar cadence: eight ticks per game hour across speed changes; paused clocks, Sleep/Wait locks and off-map gating passed');
 
-// Both logical grids have one cursor, regardless of current scene.
+// The farm and town still share a cursor, but an absent town advances cheap representatives.
 {
   const window={};const context=vm.createContext({window,console});
   vm.runInContext(waterSource,context);
-  const water=window.WaterSystem,farm=[[{}]],town=[[{}]];let farmTicks=0,townTicks=0;
-  water.init({getGrid:()=>farm,getTownGrid:()=>town,getTownZone:()=>({rows:1,cols:1})});
+  const water=window.WaterSystem,farm=[[{type:'grass',water:0}]],town=[[{type:'grass',water:0}]];let farmTicks=0,townTicks=0;
+  let area='mine';
+  water.init({getGrid:()=>farm,getTownGrid:()=>town,getTownZone:()=>({rows:1,cols:1}),getCurrentArea:()=>area,
+    calendar:{isRaining:false},MAX_WATER:3,RAIN_RATE:.018,TileType:{GRASS:'grass',RIVER:'river',STREAM:'stream',TRENCH:'trench',PADDY:'paddy'},
+    isSolid:()=>false,clamp:(v,a,b)=>Math.max(a,Math.min(v,b)),getTownSouthLevel:()=>[0]});
   water.recomputeWater=(decay,grid)=>{if(grid===town)townTicks++;else farmTicks++;};
   water.resetFarmClock(30);
   water.tickSimulation(0,'mine',{absoluteHour:31});
-  assert.equal(farmTicks,8);assert.equal(townTicks,8);
+  assert.equal(farmTicks,8);assert.equal(townTicks,0,'no full town-grid solver while absent');
+  assert.equal(water.farmClockDebug().townCoarseSteps,8);
+  area='town';
   water.tickSimulation(1,'town',{absoluteHour:31,gameHoursPerSecond:.125});
-  assert.equal(townTicks,8,'town presentation cannot repeat an authoritative tick');
+  assert.equal(townTicks,0,'arrival materializes but does not replay elapsed ticks');
+  assert.equal(water.farmClockDebug().townMaterializations,1);
   water.advanceFarmClock(33);
-  assert.equal(farmTicks,24);assert.equal(townTicks,24);
-  assert.equal(water.farmClockDebug().townSteps,24);
+  assert.equal(farmTicks,24);assert.equal(townTicks,16);
+  assert.equal(water.farmClockDebug().townSteps,16);
+  assert.equal(water.farmClockDebug().townCoarseSteps,8);
 }
