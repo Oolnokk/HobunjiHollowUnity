@@ -105,7 +105,7 @@ assert.equal(production.collect('mill').ok,false);inventory.needlegrainFlour=0;p
   controls().find(child => child.textContent === 'Queue').click();
   assert.equal(inventory.needlegrain, beforeQueue - 1);
   assert.equal(modal().getAttribute('data-ctrl-panel'), '', 'queue refresh retains controller ownership');
-  controls().find(child => child.textContent === 'Collect goods').click();
+  controls().find(child => child.textContent === 'Collect goods to Pack').click();
   assert.equal(modal().getAttribute('data-ctrl-panel'), '', 'collection refresh retains controller ownership');
   controls().find(child => child.getAttribute('data-ctrl-cancel') === '').click();
 }

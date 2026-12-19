@@ -153,6 +153,14 @@
     }).join('') : '<p class="farm-note">No spouse or children yet.</p>';
     const refresh = document.getElementById('farmFamilyRefreshBtn');
     if (refresh) refresh.onclick = renderFamilyProgress;
+    const choresButton = document.getElementById('farmFamilyChoresBtn'); // Reuse the in-world farmwork editor rather than duplicate assignments.
+    if (choresButton) {
+      choresButton.hidden = !window.FarmworkUI?.canOpen?.();
+      choresButton.onclick = () => {
+        if (!window.FarmworkUI?.canOpen?.()) return;
+        if (window.FarmworkUI.open()) deps.closeMenu?.();
+      };
+    }
   }
   function refreshVisibleFamilyProgress() {
     if (typeof document === 'undefined') return;
@@ -385,7 +393,7 @@
   }
 
   // Status and management stay on Buildings. Rename/materials and editing
-  // actions live on Customize Farm; owned plans open the map for placement.
+  // actions live on Plans & Layout; owned plans open the map for placement.
   function renderFarmBuildings() {
     const list = document.getElementById('farmBuildingsList');
     const note = document.getElementById('farmBuildingsNote');
@@ -400,9 +408,9 @@
     if (note) {
       note.textContent = !canAlter ? "Only the farm's owner (or a granted farmhand) can move or build here."
         : _farmPlacementMode
-          ? (_farmPlacementMode.type === 'move' ? 'Click a tile on the map above to move it there.'
-            : `Click a tile above to place the ${BARN_TIERS[_farmPlacementMode.tier].label} foundation.`)
-          : 'Check and manage buildings here. Rename, materials and construction are on Customize Farm.';
+          ? (_farmPlacementMode.type === 'move' ? 'Choose a tile on the Overview map to move it there.'
+            : `Choose a tile on the Overview map to place the ${BARN_TIERS[_farmPlacementMode.tier].label} foundation.`)
+          : 'View farm structures here. Open Plans & Layout to build or rearrange them.';
     }
     if (cancelBtn) {
       cancelBtn.hidden = !_farmPlacementMode && !window.FarmProduction?.hasPlacement();
@@ -440,7 +448,7 @@
       btn.className = 'settings-small-btn';
       btn.textContent = 'Edit Layout';
       btn.addEventListener('click', () => openHouseLayoutModal());
-      const editRow = row.cloneNode(true); // Keep house status on Buildings while its editor lives on Customize Farm.
+      const editRow = row.cloneNode(true); // Keep house status on Buildings while its editor lives on Plans & Layout.
       editRow.appendChild(btn); customization.appendChild(editRow);
       list.appendChild(row);
     }
@@ -466,7 +474,9 @@
         customization.appendChild(row);
       });
     }
-    window.FarmProduction?.renderRows(list, customization);
+    const productionList = document.getElementById('farmProductionBuildingList') || list; // Production orders have their own category; construction remains in Plans & Layout.
+    if (productionList !== list) productionList.replaceChildren();
+    window.FarmProduction?.renderRows(productionList, customization);
   }
 
   // ── House Layout editor ─────────────────────────────────────────────
@@ -1274,7 +1284,7 @@
       const label = isAging ? 'Aging' : def.name; // Keep vats, mills, racks and smokers distinguishable on the farm's mobile processor grid.
       return remainingHours > 0
         ? { status: 'working', label: `${label} — ${window.ItemProcessing?.formatProcessHours?.(remainingHours) || remainingHours.toFixed(1) + 'h'} left${worker ? ` · ${worker.name}` : ''}`, worker }
-        : { status: 'ready', label: 'Ready to collect', worker };
+        : { status: 'ready', label: job.sharedDelivery || job.source === 'family' || job.source === 'family-chore' ? 'Ready for Farm Storage' : 'Ready to collect', worker };
     }
     if (worker) return { status: 'livestock', label: `Worked by ${worker.name}`, worker };
     return { status: 'idle', label: 'Idle' };
@@ -1305,11 +1315,12 @@
       if (status === 'ready' && deps.hasFarmPermission('alterFarm')) {
         const btn = document.createElement('button');
         btn.className = 'settings-small-btn';
-        btn.textContent = 'Collect';
+        const job = obj.getJob?.(); // Family batches have a distinct destination even when collected by the player.
+        btn.textContent = job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore' ? 'Store in Farm Storage' : 'Collect';
         btn.addEventListener('click', () => {
           const result = obj.onAction('obj_process_' + obj.furnitureKey);
           deps.showToast(result.message, result.ok);
-          renderFarmProcessors(); renderFarmGridGlance();
+          renderFarmProcessors(); renderFarmGridGlance(); renderFarmStoragePane();
         });
         tile.appendChild(btn);
       }

@@ -409,6 +409,24 @@
     return !!storageFoodEntry(store, key) || isQualityTrackedItem(deps.ITEM_DEFS[key]);
   }
 
+  // Stage newly produced units directly into detached shared stock, never through the Pack.
+  function stageStorageOutput(store, key, stars, amount) {
+    if (!deps || !store || typeof key !== 'string' || key.startsWith('__') || Object.hasOwn(Object.prototype, key) ||
+        !deps.ITEM_DEFS[key] || !QUALITY_TIERS.includes(stars) || !Number.isSafeInteger(amount) || amount <= 0) return false;
+    if (window.AlchemySystem?.parseBrewedItemKey?.(key) || window.AnimalHides?.isHide?.(key)) return false;
+    const held = Number(store[key] ?? 0); // The world ledger has no character Pack stack ceiling.
+    if (!Number.isSafeInteger(held) || held < 0 || !Number.isSafeInteger(held + amount)) return false;
+    if (isFarmFoodStock(store, key)) {
+      const entry = storageFoodEntry(store, key), definition = storageDefinition(key); // Preserve a generated recipe's frozen identity.
+      if (held && !sameStorageDefinition(entry?.definition, definition)) return false;
+      const bucket = storageQualityBucket(store, key);
+      bucket[stars] = (bucket[stars] || 0) + amount;
+      store[key] = held + amount;
+      writeStorageFoodEntry(store, key, bucket, entry?.definition || definition);
+    } else store[key] = held + amount; // Ungraded materials (e.g. fertilizer) keep their normal inventory semantics.
+    return true;
+  }
+
   // Returns null for non-food inventory, so existing alchemy/furniture paths retain ownership.
   function transferFarmFood(store, key, amount, direction, save, stars = null) {
     if (!deps || !store || typeof save !== 'function' || typeof key !== 'string' || key.startsWith('__') || Object.hasOwn(Object.prototype, key)) return null;
@@ -1211,7 +1229,7 @@
     init, restore, serialize, repairPreservedInventory, update, openAtHearth, close, isOpen, eat, recordItemQuality, consumeBestQuality,
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
     setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice, admissibleStock, addQualityStock,
-    isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
+    isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, stageStorageOutput, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
     registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
     grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,

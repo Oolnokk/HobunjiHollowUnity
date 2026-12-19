@@ -3285,13 +3285,46 @@
           const now = window.ItemProcessing?.gameHour?.(); // No input is consumed if the game clock cannot schedule a job.
           if (!Number.isFinite(now)) return { ok: false, message: 'The game calendar is not ready for processing.' };
           const durationHours = baseProcessingHours(def.method);
+          nextFamilyDeliveryHour = -Infinity;
           job = { kind: 'timed', outputs, inputStars, inputLabel, source, yieldMultiplier,
             durationHours, readyAtGameHour: now + durationHours, substanceColor: timelineSubstanceColor(outputs) };
           const saved = window.FarmEditor.saveFarmLayout();
-          if (source === 'family-chore' && saved === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; } // Family caller refunds the reserved ingredient.
+          if ((source === 'family-chore' || source === 'family') && saved === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; } // Family caller refunds the reserved ingredient.
           window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().processStart);
           triggerBurst(); // Authored timeline/particle animations remain on render-time seconds, distinct from production.
           return { ok: true, started: true, durationHours };
+        }
+        let nextFamilyDeliveryHour = -Infinity; // Dedicated vat retry cadence; no repeated storage writes every rendered frame.
+        function usesSharedOutput() { return !!job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore'; }
+        function finishSharedJob(notify = true) {
+          if (!job || !hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
+          const production = window.FarmProduction;
+          if (!production?.createSharedDelivery || !production?.creditSharedDelivery) return { ok: false, message: 'Farm Storage is not ready.' };
+          const saveLayout = () => { try { return window.FarmEditor.saveFarmLayout() !== false; } catch (_) { return false; } };
+          const fixed = job.source === 'family' || familyBatch();
+          if (!job.collectionPlan) job.collectionPlan = resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier, fixed);
+          for (const output of job.outputs) window.ItemProcessing.ensureProcessedItemDef(output);
+          if (!job.sharedDelivery) {
+            job.sharedDelivery = production.createSharedDelivery(job.outputs.map(output => ({ key: output.key, stars: job.collectionPlan.stars, count: job.collectionPlan.units })), true);
+            if (!saveLayout()) { delete job.sharedDelivery; return { ok: false, message: 'Could not save delivery; batch remains ready.' }; }
+          }
+          const finished = job, delivery = job.sharedDelivery;
+          if (!production.creditSharedDelivery(delivery)) return { ok: false, message: 'Could not deliver to Farm Storage; batch remains ready.' };
+          job = null;
+          if (!saveLayout()) { job = finished; return { ok: false, message: 'Goods delivered to Farm Storage; station clearance will retry safely.' }; }
+          production.forgetSharedDelivery(delivery);
+          window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
+          window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig()[PROCESSING_SFX_KEY[furnitureKey]]);
+          const message = `${def.icon} ${window.LootRolling.starRatingText(finished.collectionPlan.stars)} ${finished.outputs.map(output => output.label).join(', ')} delivered to Farm Storage.`;
+          if (notify) showToast(message, true);
+          return { ok: true, message };
+        }
+        function collectAutomaticFamilyOutput() {
+          if (job?.source !== 'family' || jobRemainingHours() > 0) return false; // Generic chore batches still wait for their worker's actual collection claim.
+          const hour = window.ItemProcessing?.gameHour?.();
+          if (!Number.isFinite(hour) || hour < nextFamilyDeliveryHour) return false;
+          nextFamilyDeliveryHour = hour + 0.125;
+          return finishSharedJob(false).ok;
         }
         function familyBatch() { return job?.source === 'family-chore'; } // Generic family assignments collect their own finished batch.
         function familyOutputFits() {
@@ -3315,6 +3348,7 @@
         }
         function finishTimedJob(notify = true) {
           if (job?.kind !== 'timed') return null;
+          if (usesSharedOutput()) return finishSharedJob(notify);
           if (!prepareJobCollection()) {
             const message = 'Make room in your bag to collect this batch.';
             if (notify) showToast(message);
@@ -3335,7 +3369,8 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (job?.kind === 'timed' && !familyBatch() && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
+          if (job?.source === 'family') collectAutomaticFamilyOutput();
+          else if (job?.kind === 'timed' && !familyBatch() && !job.sharedDelivery && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
           if (burstRemaining > 0) burstRemaining = Math.max(0, burstRemaining - dt);
@@ -3384,7 +3419,8 @@
             const worker = window.DewVats?.assignedWorkerForVat?.(obj.id); // A loader may supply a vat, but may not bypass its dedicated stomper requirement.
             return !!worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id));
           },
-          familyReady() { return !!job && jobRemainingHours() <= 0 && familyOutputFits(); },
+          familyReady() { return !!job && !!job.outputs?.length && jobRemainingHours() <= 0; },
+          collectAutomaticFamilyOutput,
           startFamilyJob(itemKey, workerId) {
             if (!obj.familyEligible || !obj.familyCanLoad() || job || !workerId || !hasFarmPermission('storage')) return { ok: false };
             const outputs = obj.familyRecipe(itemKey);
@@ -3403,7 +3439,7 @@
           },
           collectFamilyJob() {
             if (!obj.familyEligible || !hasFarmPermission('storage') || !obj.familyReady()) return { ok: false };
-            return obj.onAction('obj_process_' + furnitureKey);
+            return finishSharedJob(false); // A family collector always delivers to the shared ledger, even if a player loaded the station.
           },
           getButtons() {
             if (def.specialMode === 'teaGrinder') {
@@ -3415,7 +3451,7 @@
                 return [{ icon: '⏳', label: `${isAging ? 'Aging' : 'Processing'}… ${window.ItemProcessing.formatProcessHours(remainingHours)} left`, action: 'obj_process_' + furnitureKey, style: 'secondary', allowed: false }];
               }
               const outDef = job.outputs?.[0] || {};
-              return [{ icon: outDef.icon || def.icon, label: `Collect ${outDef.label || 'finished batch'}`, action: 'obj_process_' + furnitureKey, style: 'primary', allowed: true }];
+              return [{ icon: outDef.icon || def.icon, label: `${usesSharedOutput() ? 'Store' : 'Collect'} ${outDef.label || 'finished batch'}`, action: 'obj_process_' + furnitureKey, style: 'primary', allowed: true }];
             }
             // Insertion eligibility requires the ingredient to actually be
             // the held item (heldMode === 'item'), not merely whatever
@@ -3443,6 +3479,7 @@
             if (job) {
               const remainingHours = jobRemainingHours();
               if (remainingHours > 0) return { ok: false, message: `${def.name} is still working — ${window.ItemProcessing.formatProcessHours(remainingHours)} left.` };
+              if (usesSharedOutput()) return finishSharedJob(false);
               if (job.kind === 'timed') return finishTimedJob(false);
               if (!prepareJobCollection()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
               const outputs = job.outputs;
@@ -35134,6 +35171,7 @@
       });
 
       window.FarmPanel?.init({
+        closeMenu: () => closeMenu(), // Household assignment launcher hands off to the existing Farmwork editor.
         cropData, applyItemSpriteIcon, // Shared crop identities and bag artwork for the farm map.
         LIVESTOCK_ITEM_KINDS,
         inventory,

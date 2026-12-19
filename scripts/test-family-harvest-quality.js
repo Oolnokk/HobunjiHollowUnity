@@ -51,7 +51,8 @@ assert.equal(processingRerolls, 1, 'ordinary processing still calls player maste
 
 // Exercise the actual small-processor factory: manual player input, family
 // input, aging and timed jobs all use this persisted state machine.
-let gameHour = 10, allowLayout = true, vatWorker = null;
+let gameHour = 10, allowLayout = true, vatWorker = null, allowStorage = true, rejectClear = false;
+let shared = {}; // Independent persisted world stock; never touches processorInventory.
 const processorInventory = {}, processorQuality = [];
 const processorWindow = {
   ...processingContext.window,
@@ -61,7 +62,7 @@ const processorWindow = {
     getProcessingOutputs: (_method, key) => key === 'fruit' ? [{ key:'juice', label:'Juice' }] : null,
     formatProcessHours: hours => hours + 'h'
   },
-  FarmEditor: { saveFarmLayout: () => allowLayout },
+  FarmEditor: { saveFarmLayout: () => allowLayout && !rejectClear },
   RomanceFamily: { rollWorkQuality: () => 2, isFamilyWorkUnavailable: id => id === 'carried' },
   DewVats: { assignedWorkerForVat: () => vatWorker },
   CookingSystem: { addQualityStock(item, stars, count) { const amount = Math.min(count, 999 - (processorInventory[item] || 0)); processorInventory[item] = (processorInventory[item] || 0) + amount; if (amount) processorQuality.push([item, stars, amount]); return amount; } },
@@ -69,6 +70,19 @@ const processorWindow = {
   LootRolling: { starRatingText: n => n+'★' },
   HudUpdate: { refreshItemScroll() {} }
 };
+// Production delivery receipt helper executes with the same storage callback as the processor.
+const productionSource = fs.readFileSync(path.join(__dirname, '../docs/js/farm-production.js'), 'utf8');
+const helper = productionSource.slice(productionSource.indexOf('  function familyStorageAccess('), productionSource.indexOf('  function smallStation('));
+processorWindow.CookingSystem.stageStorageOutput = (next, key, stars, count) => {
+  next[key] = (next[key] || 0) + count;
+  next.grades = { ...next.grades, [stars]: (next.grades?.[stars] || 0) + count };
+  return true;
+};
+processorWindow.FarmProduction = new Function('window', 'deps', 'let lastError; ' + helper +
+  'return {createSharedDelivery,creditSharedDelivery,forgetSharedDelivery};')(processorWindow, {
+  hasFarmPermission: () => true, loadStorage: () => JSON.parse(JSON.stringify(shared)),
+  saveStorage(next) { if (!allowStorage) return false; shared = JSON.parse(JSON.stringify(next)); return true; },
+});
 const factory = vm.runInNewContext(
   extractFunction('      function resolveProcessedBatch(', '\n      function placeProcessingFurniture(') + '\nmakeProcessingFurniture;', {
     window: processorWindow, inventory: processorInventory,
@@ -99,15 +113,22 @@ gameHour=12; pestle.update(1);
 assert.equal(processorInventory.juice,undefined,'ready family batch is not auto-collected');
 assert.equal(pestle.familyReady(),true);
 processorInventory.juice=999;
+allowStorage=false;
 assert.equal(pestle.collectFamilyJob().ok,false);
-assert.ok(pestle.getJob(),'full bag retains timed batch');
-processorInventory.juice=0;allowLayout=false;
+assert.ok(pestle.getJob(),'rejected shared write retains timed batch');
+assert.equal(shared.juice,undefined);
+allowStorage=true;allowLayout=false;
 assert.equal(pestle.collectFamilyJob().ok,false);
-assert.ok(pestle.getJob(),'failed collection write retains timed batch');
-assert.equal(processorInventory.juice,0);
-allowLayout=true;assert.equal(pestle.collectFamilyJob().ok,true);
-assert.equal(processorInventory.juice,1);assert.equal(pestle.getJob(),null);
-assert.equal(processorQuality.at(-1)[1],2,'family processing uses family usefulness, not player perks');
+assert.ok(pestle.getJob(),'failed final layout write retains receipt and timed batch');
+assert.equal(shared.juice,1);
+const savedPestle = JSON.parse(JSON.stringify(pestle.getJob()));
+allowLayout=true;
+const reloadedPestle = factory(1,1,'pestle',savedPestle);
+assert.equal(reloadedPestle.collectFamilyJob().ok,true);
+assert.equal(shared.juice,1,'already-credited receipt prevents duplicate output after reload');
+assert.equal(reloadedPestle.getJob(),null);
+assert.equal(processorInventory.juice,999,'full Pack does not prevent family delivery');
+assert.equal(shared.grades[2],1,'family processing uses family usefulness, not player perks');
 const barrel = factory(2,2,'barrel');allowLayout=false;
 assert.equal(barrel.startFamilyJob('fruit','worker').ok,false);
 assert.equal(barrel.getJob(),null,'failed aging job save leaves no batch');
@@ -115,12 +136,22 @@ allowLayout=true;assert.equal(barrel.startFamilyJob('fruit','worker').ok,true);
 gameHour=14;allowLayout=false;assert.equal(barrel.collectFamilyJob().ok,false);
 assert.ok(barrel.getJob(),'failed aging collection retains saved batch');
 allowLayout=true;assert.equal(barrel.collectFamilyJob().ok,true);
-assert.equal(processorInventory.juice,2);
+assert.equal(shared.juice,2);
+assert.equal(processorInventory.juice,999);
 const vat=factory(3,3,'vat');
 assert.equal(vat.startFamilyJob('fruit','worker').ok,false,'vat requires a dedicated stomper');
 vatWorker={id:'carried',familyWorker:true};assert.equal(vat.startFamilyJob('fruit','worker').ok,false);
 vatWorker={id:'available',familyWorker:true};assert.equal(vat.startFamilyJob('fruit','worker').ok,true);
 assert.equal(factory(4,4,'tea').familyEligible,false,'three-input tea recipes remain manual');
+
+// The dedicated family stomper also delivers automatically at completion, without a chore claim.
+const dedicated = factory(7,7,'vat');
+assert.ok(dedicated.startTimedJob({ outputs: [{key:'juice',label:'Juice'}], inputStars: 1, source:'family', yieldMultiplier:2 }).ok);
+gameHour += 2; dedicated.update(1);
+assert.equal(dedicated.getJob(),null);
+assert.equal(shared.juice,4);
+assert.equal(shared.grades[1],2);
+assert.equal(processorInventory.juice,999);
 
 // Manual and livestock batches must also retain their exact completed yield until it fits.
 let manualRolls = 0; // Blocked collection and reload must not reroll the product.

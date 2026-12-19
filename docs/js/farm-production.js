@@ -29,7 +29,7 @@
   function serialize() {
     if (!loaded) return null;
     return buildings.map(entry => ({ id: entry.id, key: entry.key, col: entry.col, row: entry.row, rot: entry.rot || 0,
-      queue: copy(entry.queue), ready: copy(entry.ready), nextAt: entry.nextAt, water: entry.water, ...(entry.house ? { house: copy(entry.house) } : {}) }));
+      queue: copy(entry.queue), ready: copy(entry.ready), nextAt: entry.nextAt, water: entry.water, ...(entry.sharedDelivery ? { sharedDelivery: copy(entry.sharedDelivery) } : {}), ...(entry.house ? { house: copy(entry.house) } : {}) }));
   }
   function clear() {
     for (const entry of buildings) removeVisual(entry);
@@ -89,6 +89,7 @@
         queue: (record.queue || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0 && Array.isArray(batch.outputs)).map(copy),
         ready: (record.ready || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0).map(copy),
         nextAt: Number.isFinite(record.nextAt) ? record.nextAt : null, water: Math.min(definition.waterCapacity, Math.max(0, Number(record.water) || 0)),
+        ...(record.sharedDelivery?.id && Array.isArray(record.sharedDelivery.goods) ? { sharedDelivery: copy(record.sharedDelivery) } : {}),
         ...(record.house && typeof record.house === 'object' ? { house: copy(record.house) } : {}) }; // World-scoped durable queue and tank state; a Honeyfuzzle House also keeps its egg/swarm slot.
       if (definition.family !== 'seedMaker' && window.ItemProcessing?.migrateQueuedOutput) {
         for (const batch of entry.queue) batch.outputs = batch.outputs.map(window.ItemProcessing.migrateQueuedOutput);
@@ -227,6 +228,71 @@
     if (!deps?.hasFarmPermission?.('storage') || !deps.loadStorage || !deps.saveStorage) return null;
     return { load: deps.loadStorage, save: deps.saveStorage }; // Shared with livestock trough refilling.
   }
+  const DELIVERY_RECEIPTS = '__familyProcessingReceipts'; // Idempotency marker stored with the exact credited goods.
+  function createSharedDelivery(goods, all = false) {
+    const id = 'delivery_' + (window.crypto?.randomUUID?.() || (Date.now().toString(36) + '_' + Math.random().toString(36).slice(2)));
+    return { id, all, goods: goods.map(({ key, stars, count }) => ({ key, stars, count })) }; // Frozen output snapshot persisted before any stock credit.
+  }
+  function creditSharedDelivery(delivery) {
+    const storage = familyStorageAccess();
+    if (!storage || !delivery?.id || !delivery.goods?.length) return false;
+    try {
+      const stock = storage.load(); // Snapshot includes previously credited goods and their durable receipts.
+      if (!stock || typeof stock !== 'object') return false;
+      const receipts = stock[DELIVERY_RECEIPTS] || {};
+      if (Object.hasOwn(receipts, delivery.id)) return true; // Reload/retry after credit but before station clear cannot duplicate goods.
+      const next = { ...stock };
+      for (const result of delivery.goods) {
+        if (!window.CookingSystem?.stageStorageOutput?.(next, result.key, result.stars, result.count)) {
+          lastError = 'Family output cannot be stored: ' + result.key;
+          return false;
+        }
+      }
+      next[DELIVERY_RECEIPTS] = { ...receipts, [delivery.id]: true };
+      if (storage.save(next) === false) throw new Error('Storage write rejected');
+      return true;
+    } catch (error) {
+      lastError = 'Family output storage write failed: ' + error.message;
+      return false;
+    }
+  }
+  function forgetSharedDelivery(delivery) {
+    const storage = familyStorageAccess(); // Remove the receipt only after the station's cleared state has been saved.
+    if (!storage || !delivery?.id) return;
+    try {
+      const stock = storage.load();
+      if (!stock || typeof stock !== 'object') return;
+      const receipts = { ...stock[DELIVERY_RECEIPTS] };
+      if (!Object.hasOwn(receipts, delivery.id)) return;
+      delete receipts[delivery.id];
+      const next = { ...stock };
+      if (Object.keys(receipts).length) next[DELIVERY_RECEIPTS] = receipts; else delete next[DELIVERY_RECEIPTS];
+      if (storage.save(next) === false) throw new Error('Storage write rejected');
+    } catch (_) {
+      lastError = 'Family output delivered; receipt cleanup deferred.';
+    }
+  }
+  function saveDeliveryLayout() {
+    try { return deps.saveFarmLayout() !== false; } catch (_) { return false; }
+  }
+  function collectShared(entry, all) {
+    if (!entry.sharedDelivery) {
+      const goods = entry.ready.filter(result => all || result.familyOwned); // Manual batches remain in the station for ordinary Pack collection.
+      if (!goods.length) return { ok: false, message: 'No shared goods are ready.' };
+      entry.sharedDelivery = createSharedDelivery(goods, all);
+      if (!saveDeliveryLayout()) { entry.sharedDelivery = null; return { ok: false, message: 'Could not save delivery; goods remain at the station.' }; }
+    }
+    const delivery = entry.sharedDelivery, previous = entry.ready;
+    if (!creditSharedDelivery(delivery)) return { ok: false, message: 'Could not deliver to farm storage; goods remain at the station.' };
+    entry.ready = previous.filter(result => !delivery.all && !result.familyOwned);
+    entry.sharedDelivery = null;
+    if (!saveDeliveryLayout()) {
+      entry.ready = previous; entry.sharedDelivery = delivery;
+      return { ok: false, message: 'Goods delivered to farm storage; station clearance will retry safely.' };
+    }
+    forgetSharedDelivery(delivery);
+    return { ok: true, message: 'Delivered ' + delivery.goods.reduce((sum, result) => sum + result.count, 0) + ' goods to Farm Storage.' };
+  }
   function smallStation(id) {
     for (const obj of deps?.processingFurnitureObjects || []) if (obj.id === id && obj.familyEligible) return obj;
     return null;
@@ -278,7 +344,7 @@
     const size = footprint(entry.key, entry.rot); // Work at the accessible front edge, rather than inside a building.
     const c = entry.col + Math.floor(size.w / 2), r = entry.row + size.h - 1;
     const common = { source: 'processing', key: 'processing:' + id, stationId: id, c, r };
-    if (entry.ready.some(result => result.count > 0 && (deps.inventory[result.key] || 0) < window.InventoryStacks.MAX_TOTAL))
+    if (entry.sharedDelivery || entry.ready.some(result => result.count > 0))
       return { ...common, job: 'processingCollect', activity: 'collecting processed goods' };
     // Never grow unattended queues or consume ingredients other than the selected recipe.
     if (entry.ready.length || entry.queue.length || entry.nextAt != null || !inputKey) return null;
@@ -302,7 +368,7 @@
       if (!result?.ok) { if (storage.save(originalStock) === false) deps.debugLog?.('Family processor refund could not restore storage; check saved farm data.','error'); return false; } // Rejected starts refund the reserved input.
       return true;
     }
-    return (job.job === 'processingCollect' ? collect(job.stationId) : enqueue(job.stationId, job.inputKey, 1, 'storage', workerId)).ok === true;
+    return (job.job === 'processingCollect' ? collect(job.stationId, 'storage') : enqueue(job.stationId, job.inputKey, 1, 'storage', workerId)).ok === true;
   }
   function enqueue(id, itemKey, count, source = 'bag', workerId = null) {
     if (!deps.hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
@@ -326,9 +392,9 @@
     }
     function queueGroup(stars, amount) {
       const previous = entry.queue[entry.queue.length - 1]; // Coalesces identical quality batches without limiting queue capacity.
-      if (previous?.itemKey === itemKey && previous.stars === stars && previous.outputs.length === outputs.length &&
+      if (previous?.itemKey === itemKey && previous.stars === stars && !!previous.familyOwned === !!workerId && previous.outputs.length === outputs.length &&
           previous.outputs.every((output, index) => output.key === outputs[index].key)) previous.count += amount; // Never merge different frozen identities.
-      else entry.queue.push({ itemKey, count: amount, stars, outputs: copy(outputs) });
+      else entry.queue.push({ itemKey, count: amount, stars, outputs: copy(outputs), ...(workerId ? { familyOwned: true } : {}) });
     }
     if (storedGroups && !workerId) {
       for (const group of storedGroups) queueGroup(group.stars, group.amount); // At most five queue operations, even for thousands of stored inputs.
@@ -360,9 +426,11 @@
     return { ok: true, message: 'Queued ' + count + ' ingredients.' };
   }
   function tick() {
-    if (!deps || !buildings.length) return;
+    if (!deps || !loaded) return;
+    for (const obj of deps.processingFurnitureObjects || []) obj.collectAutomaticFamilyOutput?.(); // Dedicated family vat batches also complete offscreen.
     let changed = false; // Writes only when a queued batch actually completes.
     for (const entry of buildings) {
+      if (entry.sharedDelivery) continue; // Preserve the frozen ready snapshot until its credited receipt is cleared.
       const definition = catalog[entry.key]; // Tier output multiplier and processing duration.
       while (entry.queue.length && entry.nextAt != null && entry.nextAt <= now()) {
         const batch = entry.queue[0]; // Only the front batch runs; subsequent batches start automatically.
@@ -370,9 +438,9 @@
         for (const output of batch.outputs) {
           if (definition.family === 'seedMaker') window.CropVarieties?.ensure?.(output.key);
           else window.ItemProcessing.ensureProcessedItemDef(output);
-          const previous = entry.ready.find(result => result.key === output.key && result.stars === batch.stars); // Output quality remains tied to its actual input quality.
+          const previous = entry.ready.find(result => result.key === output.key && result.stars === batch.stars && !!result.familyOwned === !!batch.familyOwned); // Output quality remains tied to its actual input quality.
           if (previous) previous.count += completed * definition.yield;
-          else entry.ready.push({ ...copy(output), stars: batch.stars, count: completed * definition.yield });
+          else entry.ready.push({ ...copy(output), stars: batch.stars, count: completed * definition.yield, ...(batch.familyOwned ? { familyOwned: true } : {}) });
         }
         batch.count -= completed; entry.nextAt += completed * definition.daysPerInput;
         if (!batch.count) entry.queue.shift();
@@ -383,11 +451,12 @@
     if (changed) { window.NpcFarmPlots?.invalidateFamilyChoreJobs?.(); deps.saveFarmLayout(); deps.debugLog('Farm production finished queued batches.'); }
     window.HoneyfuzzleHouse?.tick(buildings, now()); // Establishes due queen colonies; same low-frequency timer, no extra loop.
   }
-  function collect(id) {
+  function collect(id, destination = 'bag') {
     if (!deps.hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
     tick();
     const entry = buildings.find(candidate => candidate.id === id); // Resolves the live output buffer.
     if (!entry) return { ok: false, message: 'Building not found.' };
+    if (entry.sharedDelivery || destination === 'storage' || entry.ready.some(result => result.familyOwned)) return collectShared(entry, destination === 'storage');
     let collected = 0; // No result disappears when the personal stack limit is reached.
     const previousReady = copy(entry.ready), transfers = []; // Exact admitted grades roll back if either save fails.
     for (const result of entry.ready) {
@@ -475,13 +544,14 @@
       button('Queue', () => { if (!select.value) return; const choice = JSON.parse(select.value); const result = enqueue(id, choice.itemKey, Number(quantity.value), choice.source); deps.showToast(result.message, result.ok); reopen(); });
       button('Queue entire stack', () => { if (!select.value) return; const choice = JSON.parse(select.value); const stock = choice.source === 'bag' ? deps.inventory : deps.loadStorage(); const result = enqueue(id, choice.itemKey, Number(stock[choice.itemKey]), choice.source); deps.showToast(result.message, result.ok); reopen(); });
       if (definition.family === 'compostBin') button('Fertilize planted crops', () => { const result = fertilize(); deps.showToast(result.message, result.ok); });
-      button('Collect goods', () => { const result = collect(id); deps.showToast(result.message, result.ok); reopen(); });
-      for (const batch of entry.ready) { const line = document.createElement('div'); line.textContent = `${batch.label} · ${batch.count} · ${batch.stars}★`; panel.append(line); }
+      button(entry.sharedDelivery || entry.ready.some(batch => batch.familyOwned) ? 'Deliver family goods to storage' : 'Collect goods to Pack', () => { const result = collect(id); deps.showToast(result.message, result.ok); reopen(); });
+      if (entry.ready.length && !entry.sharedDelivery && !entry.ready.some(batch => batch.familyOwned)) button('Deliver goods to Farm Storage', () => { const result = collect(id, 'storage'); deps.showToast(result.message, result.ok); reopen(); });
+      for (const batch of entry.ready) { const line = document.createElement('div'); line.textContent = `${batch.label} · ${batch.count} · ${batch.stars}★${batch.familyOwned ? ' · Farm Storage' : ''}`; panel.append(line); }
     }
     button('Close', () => modal.remove()).setAttribute('data-ctrl-cancel', '');
     const debug = document.createElement('details'); // Mobile-readable state; contains the most recent feature change.
     const heading = document.createElement('summary'); heading.textContent = 'Production diagnostics'; heading.setAttribute('tabindex', '0'); debug.append(heading);
-    const text = document.createElement('pre'); text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; text.textContent = JSON.stringify({ mostRecentChange: 'Shared-storage processors and seed makers preserve exact ingredient grades and generated identities; worker usefulness still determines family output quality.', starterPlacement: { westOfColumn: STARTER_ENTRANCE_WEST_COL, firstRow: STARTER_SCAN_ROW }, worldTime: now(), building: serialize().find(record => record.id === id), lastError }, null, 2); debug.append(text); panel.append(debug);
+    const text = document.createElement('pre'); text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; text.textContent = JSON.stringify({ mostRecentChange: 'Family processing outputs enter shared Farm Storage directly with exact grades and saved delivery receipts; manual collection still uses the Pack.', starterPlacement: { westOfColumn: STARTER_ENTRANCE_WEST_COL, firstRow: STARTER_SCAN_ROW }, worldTime: now(), building: serialize().find(record => record.id === id), lastError }, null, 2); debug.append(text); panel.append(debug);
     modal.append(panel); document.body.append(modal);
   }
   function connectedCrops(entry, grid) {
@@ -756,7 +826,7 @@
     if (!deps || !list) return;
     const button = (row, label, action) => { const element = document.createElement('button'); element.className = 'settings-small-btn'; element.textContent = label; element.onclick = action; row.append(element); }; // Farm menu row actions reuse existing small button styling.
     for (const entry of buildings) {
-      const row = document.createElement('div'); row.className = 'farm-row'; row.style.flexWrap = 'wrap'; // Multi-tile production appears beside other farm buildings.
+      const row = document.createElement('div'); row.className = 'farm-row'; row.style.flexWrap = 'wrap'; // Specialized facilities have their own working page.
       const name = document.createElement('span'); name.className = 'farm-row-name'; name.textContent = catalog[entry.key].icon + ' ' + catalog[entry.key].label; row.append(name);
       const status = document.createElement('span'); status.className = 'farm-note';
       status.textContent = catalog[entry.key].family === 'waterSilo' ? Math.round(entry.water) + '/' + catalog[entry.key].waterCapacity + ' water' : entry.ready.reduce((n, batch) => n + batch.count, 0) + ' ready · ' + entry.queue.reduce((n, batch) => n + batch.count, 0) + ' queued'; row.append(status);
@@ -801,6 +871,6 @@
   }
   function refreshColors() { for (const entry of buildings) { removeVisual(entry); spawn(entry); } }
   window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, renderShop, refreshColors,
-    familyStorageAccess, isFamilyStation, familyStations, familyJob, applyFamilyJob,
+    familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, isFamilyStation, familyStations, familyJob, applyFamilyJob,
     hasPlacement: () => !!placement, cancelPlacement: () => { placement = null; }, outputsFor, canPlace, irrigate, connectedCrops, fertilize, entries: () => buildings, now };
 })();

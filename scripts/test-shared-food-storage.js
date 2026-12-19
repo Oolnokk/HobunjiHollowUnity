@@ -151,6 +151,50 @@ assert.equal(world.fruitTest, 0);
 assert.equal(world.__foodStock.fruitTest, undefined);
 console.log('Shared food storage quality, identities, transfer failures and production reservations: ok');
 
+// Family delivery credits are direct, exact, and replay safe across both saves.
+{
+  const person = character({ fruitTest: 10 });
+  const pending = { ready: [{ key:'fruitTest', stars:2, count:3, familyOwned:true }, { key:'fruitTest', stars:5, count:1 }, { key:'plank', stars:1, count:2, familyOwned:true }] };
+  let stock = { fruitTest: 20 }, writes = 0, layoutSaves = 0, rejectLayoutAt = 2, rejectStorage = false;
+  const deps = { hasFarmPermission: () => true, loadStorage: () => copy(stock),
+    saveStorage(next) { writes++; if (rejectStorage) return false; stock = copy(next); return true; },
+    saveFarmLayout() { return ++layoutSaves !== rejectLayoutAt; } };
+  const api = new Function('window', 'deps', 'let lastError; ' + extract('familyStorageAccess', 'smallStation') +
+    'return {collectShared};')(person.window, deps);
+  assert.equal(api.collectShared(pending,false).ok,false,'credited receipt survives rejected final station clearance');
+  assert.equal(stock.fruitTest,23);
+  assert.equal(stock.plank,2);
+  assert.deepEqual(stock.__foodStock.fruitTest.quality,{2:3,3:20});
+  assert.equal(person.inventory.fruitTest,10,'Pack count is untouched');
+  assert.equal(Object.keys(stock.__familyProcessingReceipts).length,1);
+  const reloaded = copy(pending);
+  assert.equal(api.collectShared(reloaded,false).ok,true);
+  assert.equal(stock.fruitTest,23,'receipt blocks duplicate quantity on retry');
+  assert.equal(stock.plank,2);
+  assert.deepEqual(reloaded.ready,[{key:'fruitTest',stars:5,count:1}],'personal goods are left ready for personal collection');
+  assert.equal(stock.__familyProcessingReceipts,undefined);
+  rejectLayoutAt = layoutSaves + 1;
+  assert.equal(api.collectShared(reloaded,true).ok,false,'first layout rejection cannot credit goods');
+  assert.equal(stock.fruitTest,23);
+  rejectStorage = true;
+  assert.equal(api.collectShared(reloaded,true).ok,false);
+  assert.equal(stock.fruitTest,23);
+  assert.equal(reloaded.ready.length,1);
+  rejectStorage = false;
+  assert.equal(api.collectShared(reloaded,true).ok,true);
+  assert.deepEqual(stock.__foodStock.fruitTest.quality,{2:3,3:20,5:1});
+  const generated = person.window.ItemProcessing.getProcessingOutput('churning','mootMilk');
+  person.window.ItemProcessing.ensureProcessedItemDef(generated);
+  assert.ok(person.owner.stageStorageOutput(stock,generated.key,4,12));
+  const recipient = character();
+  assert.ok(recipient.owner.hydrateStorageDefinition(stock,generated.key));
+  assert.deepEqual(recipient.owner.storageQualityEntries(stock,generated.key),[{stars:4,count:12}]);
+  assert.equal(person.inventory[generated.key],undefined);
+  assert.equal(person.owner.stageStorageOutput(stock,generated.key,0,1),false);
+  assert.equal(person.owner.stageStorageOutput(stock,'__foodStock',2,1),false);
+}
+console.log('Family deliveries preserve grades, identities, full Pack independence and receipt replay safety: ok');
+
 // Atomic save callback must observe the staged Pack count and grade ledger,
 // and a rejected or throwing commit must restore both without a second write.
 {

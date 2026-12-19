@@ -1346,7 +1346,7 @@
     wrap.style.marginTop = '8px';
     const heading = document.createElement('div'); // Explains the new barn-specific modular layout system.
     heading.className = 'farm-note';
-    heading.textContent = 'Incubator status and management — building edits are on Customize Farm:';
+    heading.textContent = 'Incubator status and management — building edits are under Buildings → Plans & Layout:';
     wrap.appendChild(heading);
     barns.forEach((barn, index) => {
       const button = document.createElement('button'); // Mobile-friendly barn editor launcher.

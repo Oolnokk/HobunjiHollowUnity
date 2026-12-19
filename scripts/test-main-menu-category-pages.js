@@ -72,7 +72,7 @@ class Element {
 
 const button = (id, x = 10, y = 40) => new Element('button', { id }, [], x, y); // Native control inside an authored page.
 const section = (id, label, children, cls = 'farm-section') => new Element('div', { id, 'aria-label': label, class: cls }, children, 10, 30); // Same boundaries as the shipped menu.
-const layout = section('farmSectionLayout', 'Layout', [button('layout-action')]);
+const layout = section('farmSectionLayout', 'Overview', [button('layout-action')]);
 const bag = section('bag', 'Bag', [button('bag-action')], 'farm-storage-col');
 const storageBox = section('storage-box', 'Storage Box', [button('storage-action')], 'farm-storage-col');
 const storage = section('farmSectionStorage', 'Storage', [bag, storageBox]);
@@ -83,8 +83,24 @@ nurseryToggle.onclick = () => nurseryToggle.setAttribute('aria-expanded', String
 const nursery = section('livestockNurserySection', 'Nursery Babies', [nurseryToggle, button('nursery-action')], '');
 nursery.setAttribute('data-ctrl-subtab', '');
 const roster = new Element('div', { id: 'farmLivestockList', 'data-ctrl-group': '' }, [nursery, adults]);
-const livestock = section('farmSectionLivestock', 'Livestock', [button('pair-action'), roster]);
-const farm = new Element('div', { id: 'mpFarm', class: 'mp-pane active', 'data-ctrl-initial-subtab': 'farmSectionLayout' }, [layout, storage, livestock]);
+const livestock = section('farmSectionLivestock', 'Animals', [button('pair-action'), roster]);
+const specialized = section('farmSectionProductionBuildings', 'Specialized Buildings', [button('specialized-action')]);
+const workstations = section('farmSectionFoodProcessing', 'Workstations', [button('station-action')]);
+const dew = section('farmSectionDew', 'Dew Piles', [button('dew-action')]);
+const production = section('farmPageProduction', 'Production', [specialized, workstations, dew]);
+production.setAttribute('data-ctrl-initial-subtab', 'farmSectionProductionBuildings');
+const structures = section('farmSectionBuildings', 'Structures', [button('structures-action')]);
+const plans = section('farmSectionCustomize', 'Plans & Layout', [button('plan-action')]);
+const furniture = section('farmSectionFurniture', 'Furniture', [button('furniture-action')]);
+const appearance = section('farmSectionAppearance', 'Appearance', [button('appearance-action')]);
+const buildings = section('farmPageBuildings', 'Buildings', [structures, plans, furniture, appearance]);
+buildings.setAttribute('data-ctrl-initial-subtab', 'farmSectionBuildings');
+const family = section('farmSectionFamily', 'Family', [button('family-action')]);
+const farmhands = section('farmhandsSection', 'Farmhands', [button('farmhands-action')]);
+farmhands.hidden = true;
+const household = section('farmPageHousehold', 'Household', [family, farmhands]);
+household.setAttribute('data-ctrl-initial-subtab', 'farmSectionFamily');
+const farm = new Element('div', { id: 'mpFarm', class: 'mp-pane active', 'data-ctrl-initial-subtab': 'farmSectionLayout' }, [layout, livestock, production, storage, buildings, household]);
 const questLog = section('tasksSectionQuestLog', 'Quest Log', [button('quest-action')], 'menu-section');
 const rumors = section('tasksSectionRumors', 'Rumors', [button('rumor-action')], 'menu-section');
 const latePage = section('tasksSectionLate', 'Late Page', [], 'menu-section');
@@ -136,7 +152,7 @@ const flush = async (target, extras = {}) => {
 }; // Reconcile through the production observers, including class-driven major tab changes.
 const bar = () => menu.querySelector('.mp-category-bar');
 const choices = row => [...bar().children[row].children];
-const hidden = node => node.classList.contains('ctrl-nav-subtab-hidden');
+const hidden = node => node.hidden || node.classList.contains('ctrl-nav-subtab-hidden');
 const click = (row, label) => {
   const item = choices(row).find(control => control.textContent === label);
   assert.ok(item, 'category exists: ' + label);
@@ -157,8 +173,32 @@ async function main() {
   menu.hidden = false; await flush(menu, { type: 'attributes', attributeName: 'hidden' });
   assert.ok(bar() && !bar().hidden, 'category bar is present without a connected controller');
   assert.equal(menu.children.indexOf(bar()), menu.children.indexOf(menuBody) - 1, 'category bar reserves space above the pane body');
-  assert.equal(choices(0).map(control => control.textContent).join('|'), 'Layout|Livestock|Storage', 'authored priority is shared across inputs');
+  assert.equal(choices(0).map(control => control.textContent).join('|'), 'Overview|Animals|Production|Storage|Buildings|Household', 'authored priority is shared across inputs');
   assert.ok(hidden(storage) && hidden(livestock) && !hidden(layout), 'initial menu is a real page, not stacked sections');
+  click(0, 'Production');
+  assert.equal(choices(1).map(control => control.textContent).join('|'), 'Specialized Buildings|Workstations|Dew Piles');
+  assert.ok(!hidden(specialized) && hidden(workstations));
+  click(1, 'Workstations');
+  assert.ok(!hidden(workstations) && hidden(specialized));
+  click(0, 'Buildings');
+  assert.equal(choices(1).map(control => control.textContent).join('|'), 'Structures|Plans & Layout|Furniture|Appearance');
+  click(1, 'Appearance');
+  assert.ok(!hidden(appearance) && hidden(structures));
+  click(0, 'Household');
+  assert.ok(!hidden(family) && hidden(farmhands));
+  farmhands.hidden = false;
+  await flush(farmhands, { type: 'attributes', attributeName: 'hidden' });
+  assert.equal(choices(1).map(control => control.textContent).join('|'), 'Family|Farmhands');
+  click(1, 'Farmhands');
+  assert.ok(!hidden(farmhands) && hidden(family));
+  farmhands.hidden = true;
+  await flush(farmhands, { type: 'attributes', attributeName: 'hidden' });
+  assert.ok(!hidden(family) && hidden(farmhands), 'permission revocation selects surviving Family page');
+  click(0, 'Production');
+  assert.ok(!hidden(workstations) && hidden(specialized), 'nested selection survives parent switching');
+  ui.press('confirm'); // Enter the selected Production group before cycling its child pages.
+  ui.press('tabNext');
+  assert.ok(!hidden(dew) && hidden(workstations), 'controller bumpers advance Production subpages');
   click(0, 'Storage');
   assert.ok(hidden(layout) && !hidden(storage) && hidden(storageBox), 'selecting a parent shows its nested page');
   assert.equal(bar().children.length, 2);
@@ -181,7 +221,9 @@ async function main() {
   assert.ok(!bar().contains(document.activeElement), 'F6 exits the category bar into content');
   assert.equal(key('F6'), true);
   assert.equal(key('ArrowLeft'), true);
-  assert.equal(document.activeElement.textContent, 'Livestock');
+  assert.equal(document.activeElement.textContent, 'Production');
+  assert.equal(key('ArrowLeft'), true);
+  assert.equal(document.activeElement.textContent, 'Animals');
   assert.ok(hidden(storage) && !hidden(livestock));
   assert.equal(choices(1).map(control => control.textContent).join('|'), 'Nursery Babies|Adult Livestock', 'nested roster categories are exposed through the structural Farm group');
   assert.ok(hidden(nursery) && !hidden(adults), 'livestock starts on the normal adult page');

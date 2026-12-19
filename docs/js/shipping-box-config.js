@@ -103,9 +103,9 @@
       moveButtonText: 'Move',
       cursor: 'crosshair',
       planPrefix: '📜',
-      placementPrompt: 'Click a tile on the map above to move the Shipping Box there.',
-      defaultBuildingNote: 'Move a barn, or place an owned barn plan, by clicking the map above. Open House Layout to edit your house.',
-      combinedBuildingNote: 'Move a barn or the Shipping Box by clicking the map above. Place owned barn plans here, or open House Layout to edit your house.',
+      placementPrompt: 'Choose a tile on the Overview map to move the Shipping Box there.',
+      defaultBuildingNote: 'View farm structures here. Open Plans & Layout to build or rearrange them.',
+      combinedBuildingNote: 'View farm structures here. Open Plans & Layout to move barns or the Shipping Box, place plans, or edit the house.',
       messages: {
         notReady: 'Shipping Box move system is not ready.',
         invalidTile: 'Choose a valid farm tile.',

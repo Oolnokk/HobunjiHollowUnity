@@ -10,9 +10,9 @@ class TestDate extends Date { static now() { return cacheNow; } }
 let smallJob = null, allowLoad = true, failStorage = false, failLayout = false, failSmallStart = false;
 const small = { id: 'processor_pestle_8_8', label: 'Pestle Station', col: 8, row: 8, familyEligible: true,
   familyRecipe: key => key === 'fruit' ? [{key:'juice'}] : null, familyCanLoad: () => allowLoad, getJob: () => smallJob,
-  familyReady: () => !!smallJob?.ready && (inventory.juice || 0) < 99,
+  familyReady: () => !!smallJob?.ready,
   startFamilyJob: (key, workerId) => { assert.equal(workerId,'worker'); if (failSmallStart) return {ok:false}; smallJob = { key, ready: false }; return {ok:true}; },
-  collectFamilyJob: () => { inventory.juice++; smallJob = null; return {ok:true}; }
+  collectFamilyJob: () => { stock.juice = (stock.juice || 0) + 1; smallJob = null; return {ok:true}; }
 };
 const calendar = { day: 1, time01: 0 }, config = { livestock: 'worker', processing: {} };
 const barn = { id: 'barn', kind: 'barn', stage: 'built', tier: 'small', col: 4, row: 4, w: 2, h: 2 };
@@ -27,7 +27,7 @@ const win = {
   AuthoredFurniture: { load: async () => null },
   InventoryStacks: { MAX_TOTAL: 99 },
   ItemProcessing: { getProcessingOutputs: (_method, key) => key === 'fruit' ? [{ key: 'juice', label: 'Juice' }] : null, ensureProcessedItemDef() {} },
-  CookingSystem: { recordItemQuality: (...args) => quality.push(args), addQualityStock(item, stars, count) { const amount = Math.min(count, 99 - (inventory[item] || 0)); inventory[item] = (inventory[item] || 0) + amount; if (amount) quality.push([item, stars, amount]); return amount; } },
+  CookingSystem: { stageStorageOutput(next,key,stars,count) { next[key] = (next[key] || 0) + count; quality.push([key,stars,count]); return true; }, recordItemQuality: (...args) => quality.push(args), addQualityStock(item, stars, count) { const amount = Math.min(count, 99 - (inventory[item] || 0)); inventory[item] = (inventory[item] || 0) + amount; if (amount) quality.push([item, stars, amount]); return amount; } },
   CalendarSystem: { getHour: () => hour },
   NpcPathfinding: { isNpcTileWalkable: () => true },
   RomanceFamily: { familyChores: () => config, usefulnessInfo: id => id === 'worker' ? { level: 2 } : null, rollWorkQuality: () => 2, awardWork: (id, job) => xp.push([id,job]), isFamilyWorkUnavailable: () => carried },
@@ -36,7 +36,7 @@ const ctx = vm.createContext({ window: win, console, setInterval: () => 1, clear
 for (const name of ['farm-production', 'farm-animals', 'npc-farm-plots']) vm.runInContext(fs.readFileSync('docs/js/' + name + '.js', 'utf8'), ctx, { filename: name });
 const deps = { calendar, inventory, ITEM_DEFS: { fruit: {label:'Fruit'}, milk: {label:'Milk'}, plantFodder: {label:'Fodder'} },
   COLS: 40, ROWS: 40, worldObjects: new Map(), animalObjects: new Set([animal]), getCurrentArea: () => 'farm',
-  hasFarmPermission: () => permission, loadStorage: () => stock, saveStorage(next) { if (failStorage) return false; Object.assign(stock,next); return true; }, processingFurnitureObjects: new Set([small]), saveFarmLayout() { return !failLayout; }, saveMemberWorldData() {}, debugLog() {},
+  hasFarmPermission: () => permission, loadStorage: () => stock, saveStorage(next) { if (failStorage) return false; const snapshot = JSON.parse(JSON.stringify(next)); for (const key of Object.keys(stock)) delete stock[key]; Object.assign(stock,snapshot); return true; }, processingFurnitureObjects: new Set([small]), saveFarmLayout() { return !failLayout; }, saveMemberWorldData() {}, debugLog() {},
   getFarmBuildings: () => [barn], loadWorldLivestock: () => herd, saveWorldLivestock() {}, getBarnTiers: () => ({ small: { slots: 1 } }),
   LIVESTOCK_RESOURCE_DEFS: { cow: { itemKey: 'milk', cooldownDays: 2 } }, LIVESTOCK_DIET: { cow: 'prey' },
   recordItemQuality: (...args) => quality.push(args), rollItemStars: () => 5, awardFarmingXp: () => playerXp++,
@@ -108,7 +108,7 @@ calendar.time01 = .5; win.FarmProduction.tick();
 assert.match(approach().activity, /collecting processed/);
 hour = 19; finish(); assert.equal(inventory.juice, undefined, 'off-shift work cancels');
 hour = 10; assert.match(approach().activity, /collecting processed/); finish();
-assert.equal(inventory.juice, 2); assert.equal(xp.at(-1)[1], 'processingCollect');
+assert.equal(stock.juice, 2); assert.equal(inventory.juice, undefined); assert.equal(xp.at(-1)[1], 'processingCollect');
 assert.equal(quality.at(-1)[1],2,'large family processor output uses worker usefulness');
 config.processing.press1.inputKey = ''; api.invalidateFamilyChores();
 assert.equal(approach(), null, 'collect-only never consumes storage');
@@ -133,9 +133,7 @@ failSmallStart=false; assert.match(approach().activity,/loading/); finish();
 assert.equal(stock.fruit,0); assert.equal(smallJob.key,'fruit');
 assert.equal(approach(),null,'busy small station cannot consume another ingredient');
 smallJob.ready=true; inventory.juice=99; cacheNow+=500;
-assert.equal(approach(),null,'full bag keeps ready small processor job');
-inventory.juice=2; cacheNow+=500;
 assert.match(approach().activity,/collecting/); finish();
-assert.equal(inventory.juice,3); assert.equal(smallJob,null);
+assert.equal(inventory.juice,99,'full Pack is irrelevant to family processing'); assert.equal(stock.juice,3); assert.equal(smallJob,null);
 assert.equal(xp.at(-1)[1],'processingCollect');
 console.log('Family livestock, storage, large/small processor queues and scheduler interruptions: PASS');
