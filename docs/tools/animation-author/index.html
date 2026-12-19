@@ -7934,6 +7934,59 @@ async function previewRandomRigShoulderPet(owner, requestedKind = null) {
   }
 }
 
+// Rig Coordinates: step through every carrier species/gender × pet species pairing, one second each.
+const rigComboCycle = { running: false, token: 0, label: '' }; // Shared by the button, which is rebuilt whenever the inspector re-renders.
+function refreshRigComboCycleButton() {
+  const button = $('maaCycleRigCombos');
+  if (!button) return;
+  button.textContent = rigComboCycle.running ? 'Stop cycling · ' + rigComboCycle.label : 'Cycle all carrier + pet combinations (1 s each)';
+}
+function rigComboCarrierNpcs() {
+  const seen = new Map(); // One representative repository NPC per species::gender profile key.
+  for (const npc of state.npcs || []) {
+    const key = characterRigProfileKey({ appearance: npc.appearance, species: npc.species, gender: npc.gender });
+    if (!animationAuthor.attachmentRigProfiles.characters?.[key] || seen.has(key)) continue;
+    seen.set(key, npc);
+  }
+  return [...seen.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+async function cycleRigCarrierPetCombinations() {
+  if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.token++; refreshRigComboCycleButton(); return; }
+  if (animationAuthor.mode !== 'rig') return;
+  const creatures = animationAuthor.attachmentRigProfiles.creatures;
+  const registry = window.CreatureGeneticsRender?.SPECIES || {};
+  const pets = Object.keys(creatures || {}).filter(kind => registry[kind] && kind !== 'omgurku-lower' && creatures[kind]?.anchors?.shoulderGrip);
+  const carriers = rigComboCarrierNpcs();
+  if (!pets.length || !carriers.length) { setStatus('No carrier/pet combinations are available to cycle.', 'warn'); return; }
+  const token = ++rigComboCycle.token;
+  rigComboCycle.running = true;
+  const live = () => rigComboCycle.running && rigComboCycle.token === token && animationAuthor.mode === 'rig';
+  const total = carriers.length * pets.length;
+  let index = 0;
+  try {
+    for (const [key, npc] of carriers) {
+      if (!live()) break;
+      let owner = null;
+      try { owner = await addNpcAnimationActor(npc.id || npc.name); }
+      catch (error) { log('Combo cycle skipped carrier ' + key + ': ' + error.message, 'warn'); index += pets.length; continue; }
+      for (const kind of pets) {
+        if (!live()) break;
+        index++;
+        rigComboCycle.label = `${index}/${total} ${key} + ${kind}`;
+        refreshRigComboCycleButton();
+        while (randomRigShoulderPreviewBusy) await new Promise(resolve => setTimeout(resolve, 50)); // Never overlap an async animal build.
+        if (!live() || !animationAuthor.actors.includes(owner)) break;
+        const pet = await previewRandomRigShoulderPet(owner, kind);
+        if (pet) setStatus('Combo ' + rigComboCycle.label, 'good');
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
+  } finally {
+    if (rigComboCycle.token === token) rigComboCycle.running = false;
+    refreshRigComboCycleButton();
+  }
+}
+
 function renderAttachmentRigInspector() {
   const inspector = $('maaInspector');
   const actor = selectedAnimationActor();
@@ -7970,7 +8023,7 @@ function renderAttachmentRigInspector() {
         <button id="maaRigSpaceBtn" class="secondary">Space: ${animationAuthor.transformSpace === 'local' ? 'Local' : 'World'}</button>
       </div>
       <div class="maaRigAnchorCard">${rigAnchorFieldMarkup(actor, selected)}</div>
-      ${character ? `<div class="maaRow" style="margin-top:8px"><button id="maaRandomRigShoulderPet" class="secondary grow"${randomRigShoulderPreviewBusy ? ' disabled' : ''}>Preview random shoulder pet</button><button id="maaHideRigShoulderPet" class="secondary">Hide pet</button></div>` : ''}
+      ${character ? `<div class="maaRow" style="margin-top:8px"><button id="maaRandomRigShoulderPet" class="secondary grow"${randomRigShoulderPreviewBusy ? ' disabled' : ''}>Preview random shoulder pet</button><button id="maaHideRigShoulderPet" class="secondary">Hide pet</button></div><div class="maaRow" style="margin-top:6px"><button id="maaCycleRigCombos" class="secondary grow" title="Steps through every carrier species/gender with every pet species, one second each."></button></div>` : ''}
       <div class="maaRow" style="margin-top:8px">
         <button id="maaResetRigAnchorBtn" class="secondary grow">Reset selected coordinate</button>
         <button id="maaCopyRigProfileBtn" class="secondary grow">Copy profile JSON</button>
@@ -7981,6 +8034,8 @@ function renderAttachmentRigInspector() {
       <div class="maaSmall maaMuted">A mount animation keys an invisible parent attached to the creature saddle. The character visual is placed beneath it with the posterior at parent origin. A shoulder-pet animation does the same with shoulder perch and shoulder grip. Left/right hand shoulder targets are edited with this same gizmo; idle hands render at matching shoulder X and derived posterior Y.</div>
     </section>`;
   $('maaRandomRigShoulderPet')?.addEventListener('click', () => previewRandomRigShoulderPet(actor));
+  $('maaCycleRigCombos')?.addEventListener('click', () => cycleRigCarrierPetCombinations());
+  refreshRigComboCycleButton();
   $('maaHideRigShoulderPet')?.addEventListener('click', () => {
     if (randomRigShoulderPreviewBusy) return; // A replacement already owns the preview operation.
     const pet = animationAuthor.actors.find(candidate => candidate.randomRigShoulderPreview && candidate.targetId === actor.id);
