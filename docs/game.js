@@ -16583,6 +16583,7 @@
         // Per-column far-terrain water level south of the town grid — same
         // gap-continuation tracking as the farm's farSouthLevel (see recomputeWater).
         townSouthLevel = new Float32Array(TCOLS).fill(0.5);
+        window.WaterSystem.invalidateTownHydrology(); // Do not carry an old map's flood or representative pools into a replacement layout.
         worldTownTransitions = (layout.transitions || []).filter(t =>
           t && Number.isFinite(t.col) && Number.isFinite(t.row) && (
             (Number.isFinite(t.targetCol) && Number.isFinite(t.targetRow)) ||
@@ -18965,6 +18966,7 @@
       function enterTown(col, row) {
         const fromArea = currentArea; // Used to distinguish a genuine exterior-to-town gate crossing from other town spawns.
         const fromScene = window.GridTileAccessors.getActiveScene();
+        window.WaterSystem.materializeTownWater(); // One cheap reconciliation before a player can see or interact with town.
         buildTownScene();
         farmPlayerSave = { x: player.x, y: player.y, angle: player.angle };
         _currentBuildingMapId = null;
@@ -20987,6 +20989,7 @@
         clamp: window.FormatUtils.clamp, debugLog, isSolid, markTileDirty, tileSurfaceY, _markTerrainEdgeId,
         getGrid: () => grid,
         getTownGrid: () => townGrid,
+        getCurrentArea: () => currentArea,
         getTownZone: () => _townZone,
         getTownSouthLevel: () => townSouthLevel,
         getZoneWaterMeshes: () => _zoneWaterMeshes,
