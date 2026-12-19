@@ -78,4 +78,26 @@ assert.equal(away.ticks(), 0);
 away.advance(1);
 assert.equal(away.ticks(), 0);
 
+// Real authoritative clock cursor advances the farm equally offscreen and on the farm.
+{
+  const window = {};
+  const context = vm.createContext({window,console});
+  vm.runInContext(waterSource,context);
+  const water=window.WaterSystem; let count=0;
+  water.init({getGrid:()=>[[{}]],getTownZone:()=>null,getTownGrid:()=>[]});
+  water.recomputeWater=()=>count++;
+  water.resetFarmClock(30.25);
+  water.tickSimulation(0,'wilderness',{absoluteHour:30.5});
+  assert.equal(count,2);
+  water.advanceFarmClock(31);
+  assert.equal(count,6);
+  water.tickSimulation(0,'farm',{absoluteHour:31});
+  assert.equal(count,6,'returning does not replay elapsed ticks');
+  water.advanceFarmClock(33);
+  assert.equal(count,22,'skipping two hours advances sixteen real water steps');
+  water.resetFarmClock(10);
+  water.advanceFarmClock(10.125);
+  assert.equal(count,23,'world reset does not bank old elapsed time');
+}
+
 console.log('water/calendar cadence: eight ticks per game hour across speed changes; paused clocks, Sleep/Wait locks and off-map gating passed');

@@ -100,7 +100,7 @@
 
   // excludeId may be one id or a Set of ids (a structure moving as one rigid group).
   function canPlaceAt(col, row, w, h, excludeId) {
-    if (!Number.isFinite(col) || !Number.isFinite(row)) return false;
+    if (![col,row,w,h].every(Number.isInteger) || w < 1 || h < 1) return false;
     const excluded = id => excludeId instanceof Set ? excludeId.has(id) : id === excludeId;
     const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
     if (col < minCol || row < 0 || col + w > cols || row + h > rows) return false;
@@ -125,16 +125,27 @@
 
   function clearFootprint(col, row, w, h) {
     const grid = deps.getGrid();
+    const cleared = []; // Record only the mutated cosmetic/terrain cells for failed plan placement.
     for (let r = row; r < row + h; r++) {
       for (let c = col; c < col + w; c++) {
         const tile = grid[r]?.[c];
         if (tile && (tile.type === deps.TileType.ROCK || tile.type === deps.TileType.SHRUB || tile.type === deps.TileType.WEEDS)) {
+          cleared.push({ c, r, type: tile.type });
           tile.type = deps.TileType.GRASS;
           deps.markTileDirty(c, r);
         }
       }
     }
-    deps.recomputeWater(false);
+    window.WaterSystem?.invalidateFarmWaterVisuals?.(); // Building placement does not advance rain, silting or irrigation.
+    return cleared;
+  }
+  function restoreFootprint(cleared) {
+    for (const cell of cleared || []) {
+      const tile = deps.getGrid()[cell.r]?.[cell.c];
+      if (!tile) continue;
+      tile.type = cell.type; deps.markTileDirty(cell.c, cell.r);
+    }
+    window.WaterSystem?.invalidateFarmWaterVisuals?.();
   }
 
   // Each barn tier has its own authored piece and cache. The three supplied
@@ -537,6 +548,7 @@
     if (!canPlaceAt(col, row, pieceDef.w, pieceDef.h)) {
       return { ok: false, message: 'Cannot build here — needs clear, untilled, un-trenched ground.' };
     }
+    const owned = deps.inventory[tierDef.planItem]; // Exact plan count for rollback.
     deps.inventory[tierDef.planItem]--;
     deps.clampInventoryStack(tierDef.planItem);
     const entry = {
@@ -545,9 +557,15 @@
     };
     deps.getFarmBuildings().push(entry);
     spawnEntry(entry);
-    clearFootprint(col, row, entry.w, entry.h);
-    deps.saveFarmLayout();
-    deps.saveMemberWorldData();
+    const cleared = clearFootprint(col, row, entry.w, entry.h);
+    const layoutSaved = deps.saveFarmLayout() !== false;
+    if (!layoutSaved || deps.saveMemberWorldData() === false) {
+      _unregisterFootprint(entry); _disposeMesh(entry._mesh);
+      const list = deps.getFarmBuildings(); list.splice(list.indexOf(entry),1);
+      restoreFootprint(cleared); deps.inventory[tierDef.planItem] = owned;
+      if (layoutSaved && deps.saveFarmLayout() === false) deps.debugLog?.('Barn plan rollback failed. Check farm data.', 'error');
+      return { ok: false, message: 'Could not save the foundation; plan restored.' };
+    }
     return { ok: true, message: `Placed a ${tierDef.label} foundation. Interact with it to build.` };
   }
 
@@ -699,7 +717,7 @@
     canPlaceAt,
     isRegisteredCollisionTile,
     sharedEdge, connectedBarnRooms,
-    clearFootprint,
+    clearFootprint, restoreFootprint,
     label,
     spawnEntry,
     placePlan,

@@ -27,6 +27,9 @@
     // SLAB_H, WATER_UNIT, and other late world constants. Store their getter
     // closures here, but do not invoke them until simulation/render work runs.
     deps = injectedDeps;
+    _simAccumulator = 0;
+    _farmClockStep = null;
+    _farmClockStats = { steps: 0, lastHour: null };
   }
 
   // ── Water simulation constants ──
@@ -464,14 +467,35 @@
   const SIM_TICK_GAME_HOURS = 0.125;
   let _simAccumulator = 0; // Game-hours banked toward the next farm/town tick.
 
+  let _farmClockStep = null; // Last simulated eighth-hour, independent of the visible area.
+  let _farmClockStats = { steps: 0, lastHour: null };
+  function resetFarmClock(hour) {
+    _farmClockStep = Number.isFinite(hour) ? Math.floor(hour / SIM_TICK_GAME_HOURS + 1e-7) : null;
+    _farmClockStats = { steps: 0, lastHour: hour };
+  }
+  function advanceFarmClock(hour) {
+    if (!Number.isFinite(hour) || !deps?.getGrid?.()?.length) return;
+    const target = Math.floor(hour / SIM_TICK_GAME_HOURS + 1e-7);
+    if (_farmClockStep == null || target < _farmClockStep) { resetFarmClock(hour); return; }
+    const recompute = window.WaterSystem?.recomputeWater || recomputeWater;
+    while (_farmClockStep < target) {
+      recompute(false);
+      _farmClockStep++;
+      _farmClockStats.steps++;
+    }
+    _farmClockStats.lastHour = hour;
+  }
+
   function tickSimulation(dt, currentArea, hooks = {}) {
+    const clockOwned = Number.isFinite(hooks.absoluteHour);
+    if (clockOwned) advanceFarmClock(hooks.absoluteHour); // Natural time and skipped hours share one cursor.
     if (currentArea !== 'farm' && currentArea !== 'town') return;
     _simAccumulator += dt * (Number(hooks.gameHoursPerSecond) || 0);
     if (_simAccumulator < SIM_TICK_GAME_HOURS) return;
     _simAccumulator -= SIM_TICK_GAME_HOURS;
     const recompute = window.WaterSystem?.recomputeWater || recomputeWater; // Public lookup so dev-testing-switchbox's noWaterSim stub still takes effect.
     if (currentArea === 'farm') {
-      recompute(false);
+      if (!clockOwned) recompute(false);
       hooks.onFarmTick?.();
     } else {
       const townZone = deps.getTownZone();
@@ -773,13 +797,13 @@
   window.WaterSystem = {
     init,
     recomputeWater,
-    tickSimulation,
+    tickSimulation, advanceFarmClock, resetFarmClock, farmClockDebug: () => ({ ..._farmClockStats, step: _farmClockStep }),
     updateWaterMeshes,
     updateTownWaterMeshes,
     refreshTownWaterRender,
     updateZoneWaterMeshes,
     buildMergedWaterMesh,
-    resetFarmWaterMesh,
+    resetFarmWaterMesh, invalidateFarmWaterVisuals: () => { _waterSimDirty = true; },
     debugFloodSnapshot,
     isTownFloodEmergency,
     setTownFloodEmergencyDebugOverride,

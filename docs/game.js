@@ -3285,13 +3285,47 @@
           const now = window.ItemProcessing?.gameHour?.(); // No input is consumed if the game clock cannot schedule a job.
           if (!Number.isFinite(now)) return { ok: false, message: 'The game calendar is not ready for processing.' };
           const durationHours = baseProcessingHours(def.method);
+          nextFamilyDeliveryHour = -Infinity;
           job = { kind: 'timed', outputs, inputStars, inputLabel, source, yieldMultiplier,
             durationHours, readyAtGameHour: now + durationHours, substanceColor: timelineSubstanceColor(outputs) };
           const saved = window.FarmEditor.saveFarmLayout();
-          if (source === 'family-chore' && saved === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; } // Family caller refunds the reserved ingredient.
+          if ((source === 'family-chore' || source === 'family') && saved === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; } // Family caller refunds the reserved ingredient.
           window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().processStart);
           triggerBurst(); // Authored timeline/particle animations remain on render-time seconds, distinct from production.
           return { ok: true, started: true, durationHours };
+        }
+        let nextFamilyDeliveryHour = -Infinity; // Dedicated vat retry cadence; no repeated storage writes every rendered frame.
+        function usesSharedOutput() { return !!job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore'; }
+        function finishSharedJob(notify = true) {
+          if (!job || !hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
+          const production = window.FarmProduction;
+          if (!production?.createSharedDelivery || !production?.creditSharedDelivery) return { ok: false, message: 'Farm Storage is not ready.' };
+          const saveLayout = () => { try { return window.FarmEditor.saveFarmLayout() !== false; } catch (_) { return false; } };
+          const fixed = job.source === 'family' || familyBatch();
+          if (!job.collectionPlan) job.collectionPlan = resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier, fixed);
+          for (const output of job.outputs) window.ItemProcessing.ensureProcessedItemDef(output);
+          if (!job.sharedDelivery) {
+            job.sharedDelivery = production.createSharedDelivery(job.outputs.map(output => ({ key: output.key, stars: job.collectionPlan.stars, count: job.collectionPlan.units })), true);
+            if (!saveLayout()) { delete job.sharedDelivery; return { ok: false, message: 'Could not save delivery; batch remains ready.' }; }
+          }
+          const finished = job, delivery = job.sharedDelivery;
+          if (!production.creditSharedDelivery(delivery)) return { ok: false, message: 'Could not deliver to Farm Storage; batch remains ready.' };
+          job = null;
+          if (!saveLayout()) { job = finished; return { ok: false, message: 'Goods delivered to Farm Storage; station clearance will retry safely.' }; }
+          production.forgetSharedDelivery(delivery);
+          window.FarmPanel?.refreshProductionViews?.(true); // A family vat may finish while the Farm menu is already open.
+          window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
+          window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig()[PROCESSING_SFX_KEY[furnitureKey]]);
+          const message = `${def.icon} ${window.LootRolling.starRatingText(finished.collectionPlan.stars)} ${finished.outputs.map(output => output.label).join(', ')} delivered to Farm Storage.`;
+          if (notify) showToast(message, true);
+          return { ok: true, message };
+        }
+        function collectAutomaticFamilyOutput() {
+          if (job?.source !== 'family' || jobRemainingHours() > 0) return false; // Generic chore batches still wait for their worker's actual collection claim.
+          const hour = window.ItemProcessing?.gameHour?.();
+          if (!Number.isFinite(hour) || hour < nextFamilyDeliveryHour) return false;
+          nextFamilyDeliveryHour = hour + 0.125;
+          return finishSharedJob(false).ok;
         }
         function familyBatch() { return job?.source === 'family-chore'; } // Generic family assignments collect their own finished batch.
         function familyOutputFits() {
@@ -3315,6 +3349,7 @@
         }
         function finishTimedJob(notify = true) {
           if (job?.kind !== 'timed') return null;
+          if (usesSharedOutput()) return finishSharedJob(notify);
           if (!prepareJobCollection()) {
             const message = 'Make room in your bag to collect this batch.';
             if (notify) showToast(message);
@@ -3335,7 +3370,8 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (job?.kind === 'timed' && !familyBatch() && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
+          if (job?.source === 'family') collectAutomaticFamilyOutput();
+          else if (job?.kind === 'timed' && !familyBatch() && !job.sharedDelivery && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
           if (burstRemaining > 0) burstRemaining = Math.max(0, burstRemaining - dt);
@@ -3384,7 +3420,8 @@
             const worker = window.DewVats?.assignedWorkerForVat?.(obj.id); // A loader may supply a vat, but may not bypass its dedicated stomper requirement.
             return !!worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id));
           },
-          familyReady() { return !!job && jobRemainingHours() <= 0 && familyOutputFits(); },
+          familyReady() { return !!job && !!job.outputs?.length && jobRemainingHours() <= 0; },
+          collectAutomaticFamilyOutput,
           startFamilyJob(itemKey, workerId) {
             if (!obj.familyEligible || !obj.familyCanLoad() || job || !workerId || !hasFarmPermission('storage')) return { ok: false };
             const outputs = obj.familyRecipe(itemKey);
@@ -3403,7 +3440,7 @@
           },
           collectFamilyJob() {
             if (!obj.familyEligible || !hasFarmPermission('storage') || !obj.familyReady()) return { ok: false };
-            return obj.onAction('obj_process_' + furnitureKey);
+            return finishSharedJob(false); // A family collector always delivers to the shared ledger, even if a player loaded the station.
           },
           getButtons() {
             if (def.specialMode === 'teaGrinder') {
@@ -3415,7 +3452,7 @@
                 return [{ icon: '⏳', label: `${isAging ? 'Aging' : 'Processing'}… ${window.ItemProcessing.formatProcessHours(remainingHours)} left`, action: 'obj_process_' + furnitureKey, style: 'secondary', allowed: false }];
               }
               const outDef = job.outputs?.[0] || {};
-              return [{ icon: outDef.icon || def.icon, label: `Collect ${outDef.label || 'finished batch'}`, action: 'obj_process_' + furnitureKey, style: 'primary', allowed: true }];
+              return [{ icon: outDef.icon || def.icon, label: `${usesSharedOutput() ? 'Store' : 'Collect'} ${outDef.label || 'finished batch'}`, action: 'obj_process_' + furnitureKey, style: 'primary', allowed: true }];
             }
             // Insertion eligibility requires the ingredient to actually be
             // the held item (heldMode === 'item'), not merely whatever
@@ -3443,6 +3480,7 @@
             if (job) {
               const remainingHours = jobRemainingHours();
               if (remainingHours > 0) return { ok: false, message: `${def.name} is still working — ${window.ItemProcessing.formatProcessHours(remainingHours)} left.` };
+              if (usesSharedOutput()) return finishSharedJob(false);
               if (job.kind === 'timed') return finishTimedJob(false);
               if (!prepareJobCollection()) return { ok: false, message: 'Make room in your bag to collect this batch.' };
               const outputs = job.outputs;
@@ -10829,9 +10867,9 @@
       // js/world-meta-store.js (window.WorldMetaStore). These wrappers keep
       // the old names every caller and init(deps) handoff already uses.
       function _loadWorldLivestock() { return window.WorldMetaStore.loadLivestock(_tothalWorldId()); }
-      function _saveWorldLivestock(list) { window.WorldMetaStore.saveLivestock(_tothalWorldId(), list); }
+      function _saveWorldLivestock(list) { return window.WorldMetaStore.saveLivestock(_tothalWorldId(), list); }
       function _loadWorldBreedingPairs() { return window.WorldMetaStore.loadBreedingPairs(_tothalWorldId()); }
-      function _saveWorldBreedingPairs(list) { window.WorldMetaStore.saveBreedingPairs(_tothalWorldId(), list); }
+      function _saveWorldBreedingPairs(list) { return window.WorldMetaStore.saveBreedingPairs(_tothalWorldId(), list); }
       function _loadWorldStorage() { return window.WorldMetaStore.loadStorage(_tothalWorldId()); }
       function _saveWorldStorage(store) { return window.WorldMetaStore.saveStorage(_tothalWorldId(), store); }
 
@@ -10887,6 +10925,7 @@
         }
         if (window.FarmExpansion) world.farmExpansion = window.FarmExpansion.serialize(); // Shares the wallet's transaction.
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
+        if (window.FarmCrates?.serializeShipping) world.shippingStock = window.FarmCrates.serializeShipping(); // Counts, cutoff and provenance share the member save.
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
         const member = world.members[charId] || (world.members[charId] = defaultWorldMemberState());
         const skillProfile = window.__hobunjiPlayerProfile || _playerData; // Awards mirror XP here; startup captures must not overwrite it with unrestored runtime defaults.
@@ -23581,8 +23620,8 @@
         debugLog(`${result.ok ? 'ok' : 'blocked'} ${action} @ c${col},r${row}: ${result.message}`);
         // The farm tile-mesh/water systems below are farm-grid specific; off
         // the farm (town, zones) col/row index into a different grid entirely.
-        if (currentArea === 'farm') {
-          window.WaterSystem.recomputeWater(false);
+        if (currentArea === 'farm' && result.ok !== false) {
+          if (action !== 'harvest' && !action.startsWith('plant_')) window.WaterSystem.recomputeWater(false);
           // dig/fill/raise/till/smooth/plant/harvest/place_* all land here —
           // previously none of them ever called window.FarmEditor.saveFarmLayout() (only the
           // farm editor's brush path did), so any terraforming or planting
@@ -29515,6 +29554,7 @@
           const miscWaterPerf=window.PerfProfiler?.begin('misc: water simulation and farm tick');
           window.WaterSystem.tickSimulation(dt, currentArea, {
             gameHoursPerSecond: window.CalendarSystem.getNaturalGameHoursPerSecond(),
+            absoluteHour: window.CalendarSystem.getAbsoluteGameHour(), // Irrigation advances even while exploring other areas.
             onFarmTick: tickWorldObjects,
             onTick: () => window.WeatherFX.spawnRipples(),
           });
@@ -29926,6 +29966,7 @@
 
       // Once per represented hour reached (info.hour is the new hour 0-23).
       function onClockHour(info) {
+        window.WaterSystem.advanceFarmClock(window.CalendarSystem.getAbsoluteGameHour()); // Catch skipped hours before their weather changes.
         // The blizzard peak is civil midnight, before the 06:00 gameplay rollover.
         // The authoritative hour edge also covers Sleep/Wait and developer skips.
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
@@ -29950,8 +29991,10 @@
       // Once per day rollover. The clock has ALREADY moved to the next day's morning (the pipeline
       // owns calendar.day/time01); this runs that morning's world effects.
       function onNewDay() {
+        window.WaterSystem.advanceFarmClock(window.CalendarSystem.getAbsoluteGameHour()); // Last hour of yesterday before rolling new weather.
+        tickCropDay(true);
         window.WeatherFX.chooseWeatherForDay();
-        tickCropDay();
+        window.FarmEditor.saveFarmLayout();
         window.NpcFarmPlots?.onNewDay?.();
         // Breeding is ticked hourly (see onClockHour), not
         // here — by the time a day rolls over, every one of its
@@ -29984,7 +30027,7 @@
         getGrid: () => grid, getCalendar: () => calendar, cropData, TileType,
         MAX_WATER, RAIN_RATE, ROWS, COLS, cardinalNeighbors,
       });
-      function tickCropDay() { window.CropGrowth.tickCropDay(); }
+      function tickCropDay(waterAlreadySimulated = false) { window.CropGrowth.tickCropDay(waterAlreadySimulated); }
 
       function canPlantCropOnTile(crop, tile) {
         if (!cropData[crop]) return false;
@@ -31531,7 +31574,8 @@
         }
         const expansionClock = window.CalendarSystem.getAbsoluteGameHour(); // Preserve paid work across a calendar reset.
         window.CalendarSystem.restoreTothalSchedule(null, null, 1); // A full farm reset starts the original seed sequence.
-        window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' }); // A reset is not time passing: no hour/day effects run.
+        window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' });
+        window.WaterSystem.resetFarmClock(window.CalendarSystem.getAbsoluteGameHour()); // A reset is not time passing: no hour/day effects run.
         farmExpansion.rebaseClock(expansionClock, window.CalendarSystem.getAbsoluteGameHour());
         calendar.weather = 'rain';
         calendar.isRaining = true;
@@ -35128,6 +35172,7 @@
       });
 
       window.FarmPanel?.init({
+        closeMenu: () => closeMenu(), // Household assignment launcher hands off to the existing Farmwork editor.
         cropData, applyItemSpriteIcon, // Shared crop identities and bag artwork for the farm map.
         LIVESTOCK_ITEM_KINDS,
         inventory,
@@ -35139,7 +35184,7 @@
         setFarmName,
         getFarmOwnerName,
         TileType,
-        COLS, ROWS,
+        COLS, ROWS, MAX_WATER,
         getGrid: () => grid,
         isHouseFootprint: window.GridTileAccessors.isHouseFootprint,
         processingFurnitureObjects,
@@ -37498,7 +37543,8 @@
           } catch (e) { console.error('starter bed seed:', e); }
         }
         window.FarmAnimals.respawnWorldLivestock(); // after furniture, so occupancy checks see final tile state
-        window.WaterSystem.recomputeWater(false);
+        if (!_worldLayout?.water) window.WaterSystem.recomputeWater(false); // Do not advance saved water merely by logging in.
+        window.WaterSystem.resetFarmClock(window.CalendarSystem.getAbsoluteGameHour());
 
         // Non-gear inventory (resources) and pack clothing are world-scoped
         // per character — they stay behind in this world's member record
@@ -37531,6 +37577,7 @@
         window.FestivalSystem?.refreshSavedCandy?.(); // Existing sweets use the current potent recipe, preserving saved count and quality.
         window.Rootledoots?.restore?.(playerData.rootledootState);
         window.AnimalHides?.restore?.(playerData.isNewWorld ? null : playerData.animalHides, inventory); // Restore coat records only after the authoritative bag counts load.
+        window.FarmCrates.restoreShipping(window.WorldMetaStore.loadShippingStock(_tothalWorldId())); // Restore the world's actual crate, after cooking and coat ledgers.
         window.SkillSystem.restore(playerData);
         window.PerkSystem?.restorePreferredBuild(playerData);
 
@@ -37569,7 +37616,7 @@
         // deterministically encodes its effects (see ensurePotionItemDef).
         window.AlchemySystem.migrateLegacyPotionInventory(inventory);
         window.AlchemySystem.restorePotionBatches?.(playerData.alchemyPotionBatches, inventory); // Load counted ingredient trios before rebuilding potion item sprites.
-        Object.keys(inventory).forEach(key => {
+        Object.keys({ ...inventory, ...shippingBoxObject?.getContents?.() }).forEach(key => {
           const payload = window.AlchemySystem.getPotionEffectsFromKey(key);
           if (payload?.recipeId) window.AlchemySystem.ensureRecipeItemDef(payload.recipeId, payload.potencyTier);
           else if (payload?.legacyEffects) window.AlchemySystem.ensurePotionItemDef(payload.legacyEffects);

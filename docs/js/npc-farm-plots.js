@@ -270,8 +270,10 @@
       // A claim made during schedule planning is not proof that this NPC actually chose farmwork (newborn care, bed, outings can override it).
       const active = walker && (!('currentScheduleTarget' in walker) || walker.currentScheduleTarget?.id === target.id);
       const at = active && walker.area === 'farm' && walker.root && Math.hypot(walker.root.position.x - (claim.standC + .5), walker.root.position.z - (claim.standR + .5)) <= .8;
-      if (at) claim.workedS += dt;
-      else claim.workedS = 0; // Require continuous actual attendance; never complete phantom jobs from another map.
+      const unseen = deps.getCurrentArea?.() !== 'farm' && (!walker || !walker.root || walker.area !== deps.getCurrentArea?.());
+      // Only a worker whose schedule actually selected this job may use the offscreen fallback.
+      if (at || (active && unseen && claim.ageS > 6)) claim.workedS += dt;
+      else claim.workedS = 0;
       if (claim.workedS >= 3) {
         releaseFamilyClaim(id);
         const assignments = familyChoreAssignments(id); // Revalidate actual assignment immediately before mutation.

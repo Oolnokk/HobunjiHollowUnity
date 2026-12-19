@@ -88,6 +88,13 @@
   // renderFarmGridGlance(). null when nothing is being moved/placed.
   let _farmPlacementMode = null; // { type: 'move', buildingId } | { type: 'place', tier } — barns only; house-piece move/place lives in the House Layout modal's own _houseLayoutPlacementMode below
 
+  function refreshProductionViews(workstations = false) {
+    if (!document.getElementById('menuPanel')?.classList.contains('open') || !document.getElementById('mpFarm')?.classList.contains('active')) return;
+    window.FarmProduction?.refreshStatusRows?.(); // Do not rebuild existing Manage buttons or reset the selected category.
+    if (workstations) renderFarmProcessors();
+    renderFarmStoragePane();
+  }
+
   function renderFarmPanel() {
     if (!document.getElementById('mpFarm')) return;
     renderFarmHeader();
@@ -153,6 +160,14 @@
     }).join('') : '<p class="farm-note">No spouse or children yet.</p>';
     const refresh = document.getElementById('farmFamilyRefreshBtn');
     if (refresh) refresh.onclick = renderFamilyProgress;
+    const choresButton = document.getElementById('farmFamilyChoresBtn'); // Reuse the in-world farmwork editor rather than duplicate assignments.
+    if (choresButton) {
+      choresButton.hidden = !window.FarmworkUI?.canOpen?.();
+      choresButton.onclick = () => {
+        if (!window.FarmworkUI?.canOpen?.()) return;
+        if (window.FarmworkUI.open()) deps.closeMenu?.();
+      };
+    }
   }
   function refreshVisibleFamilyProgress() {
     if (typeof document === 'undefined') return;
@@ -219,11 +234,36 @@
   // Read-only top-down status glance — modeled on the map-editor's canvas2d
   // cell-fill approach, but simplified: no camera controls, no editing,
   // just "what does the farm look like right now."
+  let glanceLayer = 'crops'; // Map mode persists when switching Farm pages.
+  let glanceTile = null; // Shared pointer/controller inspection coordinate.
+  function inspectFarmTile(col, row) {
+    glanceTile = { col, row };
+    const tile = deps.getGrid()?.[row]?.[col], label = document.getElementById('farmGlanceInspect');
+    if (!label) return;
+    const crop = tile?.crop && deps.cropData?.[tile.crop];
+    const moisture = tile && Number.isFinite(tile.water) ? Math.round(100 * tile.water / (deps.MAX_WATER || 1)) + '% water' : '';
+    label.textContent = tile ? col + ', ' + row + ' · ' + (crop?.label || tile.type) + ' · ' + moisture
+      + (crop ? ' · ' + (tile.cropReady ? 'Ready' : (tile.stress || 'Growing')) + (tile.fertilized ? ' · Fertilized' : '') : '') : 'Unpurchased land';
+  }
+
   function renderFarmGridGlance() {
     const canvas = document.getElementById('farmGlanceCanvas');
     if (!canvas) return;
     const FARM_GLANCE_TILE_COLORS = _tileColors();
     const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    const layers = document.getElementById('farmGlanceLayers');
+    if (layers && !layers.dataset.bound) {
+      layers.dataset.bound = '1';
+      for (const button of layers.querySelectorAll('button[data-farm-layer]')) button.onclick = () => { glanceLayer = button.dataset.farmLayer; renderFarmGridGlance(); };
+      for (const button of layers.querySelectorAll('button[data-farm-step]')) button.onclick = () => {
+        const bounds = window.FarmExpansion?.bounds || { minCol: 0, cols: deps.COLS, rows: deps.ROWS };
+        const [dx, dy] = button.dataset.farmStep.split(',').map(Number);
+        const point = glanceTile || { col: Math.floor((bounds.cols + (bounds.minCol || 0)) / 2), row: Math.floor(bounds.rows / 2) };
+        inspectFarmTile(Math.max(bounds.minCol || 0, Math.min(bounds.cols - 1, point.col + dx)), Math.max(0, Math.min(bounds.rows - 1, point.row + dy)));
+        renderFarmGridGlance();
+      };
+    }
+    for (const button of layers?.querySelectorAll('button[data-farm-layer]') || []) button.setAttribute('aria-pressed', String(button.dataset.farmLayer === glanceLayer));
     canvas.width = (cols - minCol) * FARM_GLANCE_PX;
     canvas.height = rows * FARM_GLANCE_PX;
     const expansion = window.FarmExpansion;
@@ -257,7 +297,15 @@
         const tile = grid[r]?.[c];
         ctx.fillStyle = tile ? (FARM_GLANCE_TILE_COLORS[tile.type] || '#3c6e3f') : '#1a1a1a';
         ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
-        if (tile?.crop) {
+        if (tile && glanceLayer === 'water') {
+          const fraction = Math.max(0, Math.min(1, (Number(tile.water) || 0) / (deps.MAX_WATER || 1)));
+          ctx.fillStyle = 'rgba(40,155,255,' + fraction + ')'; ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
+        }
+        if (tile?.crop && glanceLayer === 'work') {
+          ctx.fillStyle = tile.cropReady ? '#e2bd4e' : tile.stress ? '#bd644a' : tile.fertilized ? '#82bc64' : '#477852';
+          ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
+        }
+        if (tile?.crop && glanceLayer === 'crops') {
           const key = deps.cropData?.[tile.crop]?.cropKey || tile.crop; // Harvest item identity drives the same icon as the bag.
           const def = deps.ITEM_DEFS[key] || {}; // Missing/modded crops retain a readable fallback.
           const icon = marker(c, r, `${def.label || key}${tile.cropReady ? ' (ready)' : ' (growing)'}`, def.icon || '🌱'); // Crop status remains visible around its item artwork.
@@ -302,6 +350,12 @@
       window.InventoryStacks?.applyHeadIcon(icon, kind, a.genotype);
     });
 
+    window.FarmGlancePalette?.apply?.(); // Direct overlay redraws also preserve service box colors.
+    if (glanceTile) {
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+      ctx.strokeRect?.((glanceTile.col - minCol) * PX + 1, glanceTile.row * PX + 1, PX - 2, PX - 2);
+      inspectFarmTile(glanceTile.col, glanceTile.row);
+    }
     const legend = document.getElementById('farmGridLegend');
     if (legend && !legend.dataset.built) {
       legend.dataset.built = '1';
@@ -325,11 +379,11 @@
     if (!canvas.dataset.clickBound) {
       canvas.dataset.clickBound = '1';
       canvas.addEventListener('click', (e) => {
-        if ((!_farmPlacementMode && !window.FarmProduction?.hasPlacement()) || !deps.hasFarmPermission('alterFarm')) return;
         const rect = canvas.getBoundingClientRect();
         const origin = window.FarmExpansion?.bounds.minCol ?? 0; // The bound handler survives map redraws.
         const col = origin + Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / PX);
         const row = Math.floor((e.clientY - rect.top) * (canvas.height / rect.height) / PX);
+        if ((!_farmPlacementMode && !window.FarmProduction?.hasPlacement()) || !deps.hasFarmPermission('alterFarm')) { inspectFarmTile(col, row); renderFarmGridGlance(); return; }
         if (window.FarmProduction?.hasPlacement()) {
           const productionResult = window.FarmProduction.placeAt(col, row); // Uses this same map-click owner for multi-tile production buildings.
           deps.showToast(productionResult.message, productionResult.ok); window.FarmPanel.render(); return;
@@ -346,7 +400,7 @@
   }
 
   // Status and management stay on Buildings. Rename/materials and editing
-  // actions live on Customize Farm; owned plans open the map for placement.
+  // actions live on Plans & Layout; owned plans open the map for placement.
   function renderFarmBuildings() {
     const list = document.getElementById('farmBuildingsList');
     const note = document.getElementById('farmBuildingsNote');
@@ -361,9 +415,9 @@
     if (note) {
       note.textContent = !canAlter ? "Only the farm's owner (or a granted farmhand) can move or build here."
         : _farmPlacementMode
-          ? (_farmPlacementMode.type === 'move' ? 'Click a tile on the map above to move it there.'
-            : `Click a tile above to place the ${BARN_TIERS[_farmPlacementMode.tier].label} foundation.`)
-          : 'Check and manage buildings here. Rename, materials and construction are on Customize Farm.';
+          ? (_farmPlacementMode.type === 'move' ? 'Choose a tile on the Overview map to move it there.'
+            : `Choose a tile on the Overview map to place the ${BARN_TIERS[_farmPlacementMode.tier].label} foundation.`)
+          : 'View farm structures here. Open Plans & Layout to build or rearrange them.';
     }
     if (cancelBtn) {
       cancelBtn.hidden = !_farmPlacementMode && !window.FarmProduction?.hasPlacement();
@@ -401,7 +455,7 @@
       btn.className = 'settings-small-btn';
       btn.textContent = 'Edit Layout';
       btn.addEventListener('click', () => openHouseLayoutModal());
-      const editRow = row.cloneNode(true); // Keep house status on Buildings while its editor lives on Customize Farm.
+      const editRow = row.cloneNode(true); // Keep house status on Buildings while its editor lives on Plans & Layout.
       editRow.appendChild(btn); customization.appendChild(editRow);
       list.appendChild(row);
     }
@@ -422,12 +476,14 @@
         const btn = document.createElement('button');
         btn.className = 'settings-small-btn';
         btn.textContent = 'Place';
-        btn.addEventListener('click', () => { window.FarmProduction?.cancelPlacement(); _farmPlacementMode = { type: 'place', tier }; window.FarmPanel.render(); showFarmMap(); });
+        btn.addEventListener('click', () => { if (window.FarmLayoutEditor?.openPlan) { window.FarmLayoutEditor.openPlan('barn', tier); return; } window.FarmProduction?.cancelPlacement(); _farmPlacementMode = { type: 'place', tier }; window.FarmPanel.render(); showFarmMap(); });
         row.appendChild(btn);
         customization.appendChild(row);
       });
     }
-    window.FarmProduction?.renderRows(list, customization);
+    const productionList = document.getElementById('farmProductionBuildingList') || list; // Production orders have their own category; construction remains in Plans & Layout.
+    if (productionList !== list) productionList.replaceChildren();
+    window.FarmProduction?.renderRows(productionList, customization);
   }
 
   // ── House Layout editor ─────────────────────────────────────────────
@@ -457,6 +513,7 @@
     closeHouseLayoutModal();
     _layoutAdapter = adapter;
     _houseLayoutSelectedId = adapter?.selectedId || null;
+    _houseLayoutPlacementMode = adapter?.initialPlacement || null;
     _setLayoutCursorActive(false); // The previous editor must not leave its cursor/carry state behind.
     const title = adapter?.title || 'House Layout'; // Shared header reflects the currently edited building.
     modal.querySelector('.house-layout-title').textContent = title;
@@ -474,6 +531,7 @@
         const report = JSON.stringify({
           layout:window.FarmPanel.layoutEditorDebug(),farmColors:window.FarmWorldSettings?.current?.(),
           barn:_layoutAdapter ? (_layoutAdapter.debugSnapshot ? _layoutAdapter.debugSnapshot() : window.BarnIncubator?.debugSnapshot?.()) : null,
+          waterClock: window.WaterSystem?.farmClockDebug?.(),
           cropGenealogy:{status:window.CropVarieties?.provenanceStatus || null,lastBreeding:breeding || null,
             lastChildRoutes:breeding ? window.CropVarieties?.provenanceFor?.(breeding.offspring) || null : null},
           breedingMateFollowing:window.FarmAnimals?.breedingFollowDebug?.() || null, // Existing mobile Copy Layout Debug now shows live world-only follower-to-leader bindings.
@@ -688,7 +746,7 @@
       });
       gCol = minC + dCol; gRow = minR + dRow; gw = maxC - minC; gh = maxR - minR;
     }
-    if (_layoutAdapter) {
+    if (_layoutAdapter && !drag.plan) {
       const preview = _layoutAdapter.resolveMove(drag.entry, gCol, gRow); // Barn wall snapping previews the same placement used on release.
       if (preview) { gCol = preview.col; gRow = preview.row; gw = preview.w; gh = preview.h; }
     }
@@ -703,11 +761,20 @@
     // releasing the pointer here actually does. Whole-house drags skip the
     // tint (stay gold) since there's no cheap non-mutating moveHouse check.
     if (!drag.isWholeHouse) {
-      const valid = _layoutAdapter ? _layoutAdapter.canMove(drag.entry, drag.candidateCol, drag.candidateRow) : deps.canMovePieceTo(drag.entry.id, drag.candidateCol, drag.candidateRow);
+      const valid = drag.plan ? drag.plan.valid : _layoutAdapter ? _layoutAdapter.canMove(drag.entry, drag.candidateCol, drag.candidateRow) : deps.canMovePieceTo(drag.entry.id, drag.candidateCol, drag.candidateRow);
       ghostMesh.material.color.set(valid == null ? 0xf9e28a : valid ? 0x8ef98a : 0xf95a5a); // null: the adapter can only validate on release.
     } else {
       ghostMesh.material.color.set(0xf9e28a);
     }
+  }
+  function _previewArmedPlan(world) {
+    const preview = world && _layoutAdapter?.previewPlacement?.(world, _houseLayoutPlacementMode); // The same snap and validation as confirm.
+    if (!preview) return;
+    const ghost = _houseLayout3d?.ghostMesh;
+    const signature = [preview.col, preview.row, preview.w, preview.h, preview.valid].join(',');
+    if (ghost?.visible && ghost.userData?.planSignature === signature) return; // Avoid allocating geometry on every mousemove over one tile.
+    _updateGhost({ entry: preview, candidateCol: preview.col, candidateRow: preview.row, plan: preview });
+    if (_houseLayout3d?.ghostMesh?.userData) _houseLayout3d.ghostMesh.userData.planSignature = signature;
   }
   function _hideGhost() {
     if (_houseLayout3d) _houseLayout3d.ghostMesh.visible = false;
@@ -765,6 +832,7 @@
     _setLayoutCursorActive(true);
     _layoutCursor.confirmDown = true; // The opening A press must be released before A can pick up a room.
     _layoutCursor.cancelDown = false;
+    _previewArmedPlan({ x: _layoutCursor.col + .5, z: _layoutCursor.row + .5 });
   }
 
   function _commitHouseLayoutMove(drag) {
@@ -786,6 +854,7 @@
       const result = _layoutAdapter.place(world, _houseLayoutPlacementMode); // Existing structure-placement rules handle tap and controller equally.
       deps.showToast(result.message, result.ok);
       if (result.ok) {
+        _hideGhost();
         _houseLayoutPlacementMode = null;
         _houseLayoutSelectedId = result.addition?.id || _houseLayoutSelectedId;
       }
@@ -829,7 +898,7 @@
       drag.candidateCol = col - drag.grabDX;
       drag.candidateRow = row - drag.grabDZ;
       _updateGhost(drag);
-    }
+    } else _previewArmedPlan({ x: col + .5, z: row + .5 });
   }
 
   function _confirmLayoutCursor() {
@@ -864,6 +933,7 @@
     } else if (_houseLayoutPlacementMode || _houseLayoutFeatureMode) {
       _houseLayoutPlacementMode = null;
       _houseLayoutFeatureMode = null;
+      _hideGhost();
       renderHouseLayoutModal();
     } else _setLayoutCursorActive(false); // B hands focus back to the normal menu navigator without closing the editor.
     _renderHouseLayoutHint();
@@ -938,6 +1008,7 @@
     });
 
     canvas.addEventListener('pointermove', (e) => {
+      if (_houseLayoutPlacementMode && !_layoutCursor.active) _previewArmedPlan(_screenToWorldXZ(e.clientX, e.clientY));
       if (e.pointerId !== ptrId || !_houseLayoutDrag) return;
       if (!_houseLayoutDrag.moved && Math.hypot(e.clientX - startX, e.clientY - startY) < 6) return;
       _houseLayoutDrag.moved = true;
@@ -1139,7 +1210,7 @@
         actions: document.getElementById('houseLayoutSelectedActions'),
         architecture: document.getElementById('houseLayoutArchitecture'),
         deeds: document.getElementById('houseLayoutDeeds'),
-        arm: mode => { _houseLayoutPlacementMode = mode; renderHouseLayoutModal(); },
+        arm: mode => { _houseLayoutPlacementMode = mode; _hideGhost(); renderHouseLayoutModal(); },
         select: id => { _houseLayoutSelectedId = id; },
         refresh: renderHouseLayoutModal,
       });
@@ -1220,7 +1291,7 @@
       const label = isAging ? 'Aging' : def.name; // Keep vats, mills, racks and smokers distinguishable on the farm's mobile processor grid.
       return remainingHours > 0
         ? { status: 'working', label: `${label} — ${window.ItemProcessing?.formatProcessHours?.(remainingHours) || remainingHours.toFixed(1) + 'h'} left${worker ? ` · ${worker.name}` : ''}`, worker }
-        : { status: 'ready', label: 'Ready to collect', worker };
+        : { status: 'ready', label: job.sharedDelivery || job.source === 'family' || job.source === 'family-chore' ? 'Ready for Farm Storage' : 'Ready to collect', worker };
     }
     if (worker) return { status: 'livestock', label: `Worked by ${worker.name}`, worker };
     return { status: 'idle', label: 'Idle' };
@@ -1251,11 +1322,12 @@
       if (status === 'ready' && deps.hasFarmPermission('alterFarm')) {
         const btn = document.createElement('button');
         btn.className = 'settings-small-btn';
-        btn.textContent = 'Collect';
+        const job = obj.getJob?.(); // Family batches have a distinct destination even when collected by the player.
+        btn.textContent = job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore' ? 'Store in Farm Storage' : 'Collect';
         btn.addEventListener('click', () => {
           const result = obj.onAction('obj_process_' + obj.furnitureKey);
           deps.showToast(result.message, result.ok);
-          renderFarmProcessors(); renderFarmGridGlance();
+          renderFarmProcessors(); renderFarmGridGlance(); renderFarmStoragePane();
         });
         tile.appendChild(btn);
       }
@@ -1368,6 +1440,7 @@
     });
   }
 
+  let expandedLivestockId = null; // Keep the selected animal's management controls open across roster refreshes.
   function renderFarmLivestock() {
     const list = document.getElementById('farmLivestockList');
     if (!list) return;
@@ -1380,6 +1453,7 @@
     const stableCandidates = stableBreedingCandidates(stable); // Only adult animals outside storage can be selected for Farm breeding.
 
     const owner = deps.isFarmOwner();
+    const care = window.FarmAnimals?.livestockStatus?.(livestock.map(entry => entry.id)); // One batch read for the visible roster.
     list.innerHTML = '';
     if (!livestock.length) list.appendChild(Object.assign(document.createElement('div'), { className: 'farm-note', textContent: 'No livestock on the farm yet.' }));
     livestock.forEach(entry => {
@@ -1415,6 +1489,20 @@
       // and Take to Stable (if the owner flagged this one stable-able).
       const extra = document.createElement('div');
       extra.className = 'farm-row-extra';
+      const status = care?.get(entry.id);
+      if (status) {
+        const welfare = document.createElement('span'); welfare.className = 'farm-note';
+        welfare.textContent = !status.housed ? 'Stasis' : (status.hasTrough ? status.feedDays + ' days of feed' : 'Needs trough')
+          + (status.pettedToday ? ' · Petted' : ' · Needs attention') + (status.resourceReady ? ' · Collect' : '');
+        row.appendChild(welfare);
+      }
+      const lineage = entry.offspringProvenance;
+      if (lineage?.parents?.length) {
+        const pedigree = document.createElement('div'); pedigree.className = 'farm-note'; // Birth-time snapshots, not guesses based on present-day appearance.
+        const parents = lineage.parents.map(parent => livestock.find(animal => animal.id === parent.id)?.name || stable.find(animal => animal.id === parent.id)?.name || 'Recorded ' + parent.source + ' parent');
+        pedigree.textContent = 'Born day ' + (lineage.birthDay ?? '?') + ' · ' + parents.join(' × ');
+        extra.appendChild(pedigree);
+      }
       if (canManage) {
         const houseOnly = window.SCRATCHBONES_CONFIG?.game?.livestock?.housing?.[entry.kind]; // Honeyfuzzle swarms live in their own house, never a barn.
         if (houseOnly) {
@@ -1509,8 +1597,8 @@
           offerBtn.className = 'settings-small-btn';
           offerBtn.textContent = 'Offer for Sale';
           offerBtn.addEventListener('click', () => {
-            const price = Math.max(1, Math.round(Number(priceInput.value) || 0));
-            if (!price) { deps.showToast('Enter a price first.', false); return; }
+            const price = Number(priceInput.value);
+            if (!Number.isSafeInteger(price) || price < 1) { deps.showToast('Enter a whole price of at least 1g.', false); return; }
             setLivestockForSale(entry.id, price);
           });
           extra.appendChild(priceInput);
@@ -1532,7 +1620,21 @@
           extra.appendChild(takeBtn);
         }
       }
-      if (extra.children.length) row.appendChild(extra);
+      if (extra.children.length) {
+        const manage = document.createElement('button');
+        manage.className = 'settings-small-btn'; manage.type = 'button';
+        const expanded = expandedLivestockId === entry.id;
+        manage.textContent = expanded ? 'Hide details' : 'Manage';
+        manage.setAttribute('aria-expanded', String(expanded)); extra.hidden = !expanded;
+        extra.style.display = expanded ? '' : 'none'; // Explicitly override the existing flex rule while collapsed.
+        manage.onclick = () => {
+          expandedLivestockId = expandedLivestockId === entry.id ? null : entry.id;
+          renderFarmLivestock();
+          document.getElementById('farmManage_' + entry.id)?.focus?.();
+        };
+        manage.id = 'farmManage_' + entry.id;
+        row.appendChild(manage); row.appendChild(extra);
+      }
       list.appendChild(row);
     });
 
@@ -1745,11 +1847,12 @@
 
   function setLivestockForSale(id, price) {
     if (!deps.isFarmOwner()) return;
+    if (price != null && (!Number.isSafeInteger(price) || price < 1)) { deps.showToast('Enter a whole price of at least 1g.', false); return; }
     const livestock = deps._loadWorldLivestock();
     const entry = livestock.find(l => l.id === id);
     if (!entry) return;
     entry.forSale = price ? { price } : null;
-    deps._saveWorldLivestock(livestock);
+    if (deps._saveWorldLivestock(livestock) === false) { deps.showToast('Could not save the sale offer.', false); return; }
     deps.showToast(price ? `${entry.name} offered for sale at ${price}g.` : `${entry.name} no longer for sale.`, true);
     renderFarmLivestock();
   }
@@ -1811,41 +1914,64 @@
     const canAccess = deps.hasFarmPermission('storage');
     if (locked) locked.hidden = canAccess;
     if (body) body.hidden = !canAccess;
+    const controls = document.getElementById('farmStorageControls');
+    if (controls) controls.hidden = !canAccess;
     if (!canAccess) return;
 
+    const search = document.getElementById('farmStorageSearch'); // Shared filter across both sides.
+    const quantity = document.getElementById('farmStorageQuantity');
+    if (search) search.oninput = renderFarmStoragePane;
+    const matches = label => !search?.value || String(label).toLowerCase().includes(search.value.trim().toLowerCase());
+    const selectedQuantity = count => Math.min(count, Math.max(1, Math.floor(Number(quantity?.value) || 1)));
+    const previousFocus = document.activeElement?.dataset?.farmStorageAction; // Preserve a controller's selected row/action on a Pack refresh.
+    const focusTargets = new Map();
+    const bindFocus = (button, side, key, grade, action) => {
+      const id = JSON.stringify([side, key, grade.stars, grade.variant, action]);
+      button.dataset.farmStorageAction = id; focusTargets.set(id, button);
+    };
     const store = ensureStarterWindowsInFarmStorage();
     const food = window.CookingSystem; // Shared owner of exact grades and generated definitions.
     food?.hydrateStorageDefinitions?.(store);
     const bagList = document.getElementById('farmStorageBagList');
     if (bagList) {
-      const keys = Object.keys(deps.inventory).filter(k => k !== 'gold' && deps.ITEM_DEFS[k] && (deps.inventory[k] || 0) > 0);
+      const keys = Object.keys(deps.inventory).filter(k => k !== 'gold' && deps.ITEM_DEFS[k] && matches(deps.ITEM_DEFS[k].label) && (deps.inventory[k] || 0) > 0).sort((a,b) => deps.ITEM_DEFS[a].label.localeCompare(deps.ITEM_DEFS[b].label));
       bagList.innerHTML = keys.length ? '' : '<div class="farm-note">Bag is empty.</div>';
       keys.forEach(k => {
         const def = deps.ITEM_DEFS[k];
-        const grades = food?.isFarmFoodStock?.(store, k) ? food.availableQualityEntries(k) : []; // Each graded stack gets its own explicit transfer control.
+        const variants = window.LivestockItemGenotypePersistence?.groupsFor?.(k, deps.inventory[k]);
+        const grades = variants?.length ? variants.map(group => ({ ...group, stars: null })) : food?.isFarmFoodStock?.(store, k) ? food.availableQualityEntries(k) : []; // Each graded stack gets its own explicit transfer control.
         for (const grade of grades.length ? grades : [{ stars: null, count: deps.inventory[k] }]) {
           const row = document.createElement('div');
           row.className = 'farm-storage-row';
-          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}</span><button class="settings-small-btn">Store</button>`;
-          row.querySelector('button').addEventListener('click', () => depositToFarmStorage(k, 1, grade.stars));
+          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(def.label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}${grade.variant ? (grade.genotype ? ' · inherited' : ' · generic') : ''}</span><button class="settings-small-btn">Store</button><button class="settings-small-btn">All</button>`;
+          const buttons = row.querySelectorAll('button');
+          bindFocus(buttons[0], 'bag', k, grade, 'move'); bindFocus(buttons[1], 'bag', k, grade, 'all');
+          buttons[0].addEventListener('click', () => depositToFarmStorage(k, selectedQuantity(grade.count), grade.stars, grade.variant));
+          buttons[1].addEventListener('click', () => depositToFarmStorage(k, grade.count, grade.stars, grade.variant));
+          if (grade.genotype) window.InventoryStacks?.applyHeadIcon?.(row.querySelector('.farm-row-icon'), deps.LIVESTOCK_ITEM_KINDS?.[k]?.kind || deps.LIVESTOCK_ITEM_KINDS?.[k], grade.genotype);
           bagList.appendChild(row);
         }
       });
     }
     const boxList = document.getElementById('farmStorageBoxList');
     if (boxList) {
-      const keys = Object.keys(store).filter(k => !k.startsWith('__') && (store[k] || 0) > 0);
+      const keys = Object.keys(store).filter(k => !k.startsWith('__') && (store[k] || 0) > 0 && matches(deps.ITEM_DEFS[k]?.label || k)).sort((a,b) => (deps.ITEM_DEFS[a]?.label || a).localeCompare(deps.ITEM_DEFS[b]?.label || b));
       boxList.innerHTML = keys.length ? '' : '<div class="farm-note">Storage is empty.</div>';
       keys.forEach(k => {
         const def = deps.ITEM_DEFS[k] || { icon: '📦', label: k };
         const graded = food?.isFarmFoodStock?.(store, k); // Potion provenance remains with AlchemySystem.
-        const grades = graded ? food.storageQualityEntries(store, k) : [];
+        const variants = window.LivestockItemGenotypePersistence?.storageGroups?.(store, k);
+        const grades = variants?.length ? variants.map(group => ({ ...group, stars: null })) : graded ? food.storageQualityEntries(store, k) : [];
         const label = graded ? food.storedFoodLabel(store, k) : def.label; // A conflicting legacy identity retains its own visible name.
         for (const grade of grades.length ? grades : [{ stars: null, count: store[k] }]) {
           const row = document.createElement('div');
           row.className = 'farm-storage-row';
-          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}</span><button class="settings-small-btn">Take</button>`;
-          row.querySelector('button').addEventListener('click', () => withdrawFromFarmStorage(k, 1, grade.stars));
+          row.innerHTML = `<span class="farm-row-icon">${def.icon}</span><span class="farm-row-value">${deps.esc(label)}${grade.stars == null ? '' : ' · ' + grade.stars + '★'} ×${grade.count}${grade.variant ? (grade.genotype ? ' · inherited' : ' · generic') : ''}</span><button class="settings-small-btn">Take</button><button class="settings-small-btn">All</button>`;
+          const buttons = row.querySelectorAll('button');
+          bindFocus(buttons[0], 'storage', k, grade, 'move'); bindFocus(buttons[1], 'storage', k, grade, 'all');
+          buttons[0].addEventListener('click', () => withdrawFromFarmStorage(k, selectedQuantity(grade.count), grade.stars, grade.variant));
+          buttons[1].addEventListener('click', () => withdrawFromFarmStorage(k, grade.count, grade.stars, grade.variant));
+          if (grade.genotype) window.InventoryStacks?.applyHeadIcon?.(row.querySelector('.farm-row-icon'), deps.LIVESTOCK_ITEM_KINDS?.[k]?.kind || deps.LIVESTOCK_ITEM_KINDS?.[k], grade.genotype);
           if (window.FurniturePlacer?.canPlaceFromStorage?.(k)) {
             const placeButton = document.createElement('button'); // Starts ordinary reticle placement directly from shared farm stock.
             placeButton.className = 'settings-small-btn';
@@ -1857,61 +1983,68 @@
         }
       });
     }
-  }
-
-  function transferFoodStorage(store, key, amount, direction, stars) {
-    const food = window.CookingSystem; // Only the cooking owner can move graded items.
-    if (!food?.isFarmFoodStock?.(store, key)) return null;
-    if (typeof deps.commitFoodStorage !== 'function') return { ok: false, message: 'Food storage is not ready.' };
-    return food.transferFarmFood(store, key, amount, direction, deps.commitFoodStorage, stars);
-  }
-
-  function finishFoodStorageTransfer(result) {
-    if (!result) return false;
-    if (!result.ok) { deps.showToast?.(result.message, false); return true; }
-    // The food transfer callback already committed both inventories in one metadata write.
-    renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
-    window.HudUpdate?.refreshItemScroll?.(); // Held-item wheel and quality selections reflect the transfer immediately.
-    return true;
-  }
-
-  function depositToFarmStorage(key, amount, stars = null) {
-    if (!deps.hasFarmPermission('storage')) return;
-    const n = Math.min(amount, deps.inventory[key] || 0);
-    if (n <= 0) return;
-    const store = deps._loadWorldStorage(); // World-level stock holds provenance even when another character withdraws it.
-    if (finishFoodStorageTransfer(transferFoodStorage(store, key, n, 'deposit', stars))) return;
-    const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Only authored alchemy stacks require the provenance sidecar.
-    if (potion) {
-      const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Reserved world-storage metadata ignored by ordinary item rows.
-      if (!window.AlchemySystem.movePotionProvenance(key, n, 'deposit', batches, store[key] || 0)) return;
+    if (previousFocus) {
+      const [side] = JSON.parse(previousFocus);
+      (focusTargets.get(previousFocus) || [...focusTargets].find(([id]) => JSON.parse(id)[0] === side)?.[1] || quantity)?.focus?.();
     }
-    deps.inventory[key] -= n;
-    deps.clampInventoryStack(key);
-    store[key] = (store[key] || 0) + n;
-    deps._saveWorldStorage(store);
-    deps.saveMemberWorldData();
-    renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
   }
 
-  function withdrawFromFarmStorage(key, amount, stars = null) {
-    if (!deps.hasFarmPermission('storage')) return;
+  function transferFarmStock(key, amount, direction, stars = null, variant = null) {
+    if (!deps.hasFarmPermission('storage') || !Number.isSafeInteger(amount) || amount < 1 || key.startsWith('__') || key === 'gold') return;
     const store = deps._loadWorldStorage();
-    const room = Math.max(0, (window.InventoryStacks?.MAX_TOTAL || 9999) - (deps.inventory[key] || 0)); // Do not discard bottles when a bag is already full.
-    const n = Math.min(amount, store[key] || 0, room);
-    if (n <= 0) return;
-    if (finishFoodStorageTransfer(transferFoodStorage(store, key, n, 'withdraw', stars))) return;
-    const potion = window.AlchemySystem?.parseBrewedItemKey?.(key); // Restore the original colors instead of treating returned potions as newly found.
-    if (potion) {
-      const batches = store.__alchemyPotionBatches || (store.__alchemyPotionBatches = {}); // Persist the shared stock's remaining ingredient counts.
-      if (!window.AlchemySystem.movePotionProvenance(key, n, 'withdraw', batches, store[key] || 0)) return;
+    const oldCount = deps.inventory[key]; // Both the count and exact key presence are restored if the commit fails.
+    const held = Number(oldCount) || 0;
+    const stored = Number(store[key]) || 0;
+    const genes = window.LivestockItemGenotypePersistence;
+    const groups = direction === 'deposit' ? genes?.groupsFor?.(key, held) : genes?.storageGroups?.(store, key);
+    const selected = variant == null ? null : groups?.find(group => group.variant === variant);
+    const room = Math.max(0, (window.InventoryStacks?.MAX_TOTAL || 9999) - held);
+    const n = Math.min(amount, direction === 'deposit' ? held : Math.min(stored, room), selected?.count ?? amount);
+    if (n <= 0 || (variant != null && !selected)) { deps.showToast?.('No stock available, or your bag is full.', false); return; }
+    const commit = (next, expected) => {
+      if (typeof deps.commitFoodStorage !== 'function') return false;
+      const save = (value, baseline) => {
+        const hides = window.AnimalHides;
+        return hides?.commitFarmStorage ? hides.commitFarmStorage(key, n, direction, held, baseline, value, deps.commitFoodStorage) : deps.commitFoodStorage(value, baseline);
+      };
+      return genes?.commitStorageTransfer ? genes.commitStorageTransfer(key, n, direction, variant, expected, next, save) : save(next, expected);
+    };
+    const food = window.CookingSystem; // Reuse its exact grade and dynamic definition transaction.
+    let result = !window.AnimalHides?.isHide?.(key) && food?.isFarmFoodStock?.(store, key) ? food.transferFarmFood(store, key, n, direction, commit, stars) : null;
+    if (!result) {
+      const next = { ...store };
+      const alchemy = window.AlchemySystem;
+      const potion = alchemy?.parseBrewedItemKey?.(key);
+      const priorPotions = potion ? alchemy.serializePotionBatches?.() : null; // Restore exact recipe colors if saving fails.
+      if (potion) {
+        next.__alchemyPotionBatches = JSON.parse(JSON.stringify(store.__alchemyPotionBatches || {}));
+        if (!alchemy.movePotionProvenance(key, n, direction, next.__alchemyPotionBatches, stored)) return;
+      }
+      if (direction === 'deposit') {
+        deps.inventory[key] = held - n; deps.clampInventoryStack(key);
+        next[key] = stored + n;
+      } else {
+        deps.inventory[key] = held + n; next[key] = stored - n;
+        if (!next[key]) delete next[key];
+      }
+      let saved = false;
+      try { saved = commit(next, store) === true; } catch (_) {}
+      if (!saved) {
+        if (oldCount === undefined) delete deps.inventory[key]; else deps.inventory[key] = oldCount;
+        if (priorPotions) alchemy.restorePotionBatches?.(priorPotions, deps.inventory);
+      }
+      result = { ok: saved, message: saved ? '' : 'Could not save transfer; your stock was restored.' };
     }
-    store[key] -= n;
-    if (store[key] <= 0) delete store[key];
-    deps._saveWorldStorage(store);
-    deps.inventory[key] = (deps.inventory[key] || 0) + n;
-    deps.saveMemberWorldData();
+    if (!result.ok) { deps.showToast?.(result.message, false); return; }
     renderFarmStoragePane(); deps.buildInventoryGrid(); deps.refreshActionBar();
+    window.HudUpdate?.refreshItemScroll?.();
+  }
+
+  function depositToFarmStorage(key, amount, stars = null, variant = null) {
+    transferFarmStock(key, amount, 'deposit', stars, variant);
+  }
+  function withdrawFromFarmStorage(key, amount, stars = null, variant = null) {
+    transferFarmStock(key, amount, 'withdraw', stars, variant);
   }
 
   const FARMHAND_PERM_LABELS = { storage: 'Storage', plant: 'Plant', harvest: 'Harvest', placeFurniture: 'Furniture', alterFarm: 'Till/Dig', livestock: 'Livestock' };
@@ -2058,7 +2191,7 @@
     render: renderFarmPanel,
     showMap: showFarmMap,
     renderStablePanel,
-    renderFarmProcessors, renderFamilyProgress, refreshVisibleFamilyProgress,
+    renderFarmProcessors, refreshProductionViews, renderFamilyProgress, refreshVisibleFamilyProgress,
     onAnimalSalesCollected, // Mirrors atomically collected animals out of the farm scene without re-saving.
     activeStableIdForRole,
     openLayoutEditor: openHouseLayoutModal,

@@ -113,12 +113,20 @@
     return { ok: false, message: 'This structure cannot be rotated here.' };
   }
 
-  function createAdapter(selectedId = null) {
+  function previewPlacement(world, mode) {
+    if (mode?.type !== 'placeFarmPlan') return null;
+    const size = mode.kind === 'barn' ? window.FarmBuildings.pieceDefForTier(mode.key) : productionDefs()[mode.key];
+    if (!size) return null;
+    const col = Math.round(world.x - size.w / 2), row = Math.round(world.z - size.h / 2);
+    return { col, row, w: size.w, h: size.h, valid: canAlter() && window.FarmBuildings.canPlaceAt(col, row, size.w, size.h) };
+  }
+
+  function createAdapter(selectedId = null, initialPlacement = null) {
     let cached = null;
     const pieces = () => cached || (cached = [housePiece(), ...barnPieces(), ...productionPieces(), shippingPiece()].filter(Boolean));
     const find = id => pieces().find(piece => piece.id === id) || null;
     return {
-      kind: 'farm', title: 'Farm Layout', listTitle: 'Structures', selectedId,
+      kind: 'farm', title: 'Farm Layout', listTitle: 'Structures', selectedId, initialPlacement, previewPlacement,
       noPermissionHint: "Only the farm's owner (or a granted farmhand) can rearrange the farm.",
       getPieces: pieces,
       refresh: () => { cached = null; },
@@ -131,16 +139,27 @@
       resolveMove: (piece, col, row) => ({ col, row, w: piece.w, h: piece.h }),
       canMove, move, rotate,
       place(world, mode) {
+        if (mode?.type === 'placeFarmPlan') {
+          const spot = previewPlacement(world, mode);
+          if (!spot?.valid) return { ok: false, message: 'Choose clear ground for the entire footprint.' };
+          return mode.kind === 'barn' ? window.FarmBuildings.placePlan(mode.key, spot.col, spot.row) : window.FarmProduction.placePlan(mode.key, spot.col, spot.row);
+        }
         const piece = mode?.type === 'moveStructure' ? find(mode.id) : null; // Tap-to-move fallback for controller and keyboard users.
         if (!piece) return { ok: false, message: 'Structure not found.' };
         const result = move(piece, Math.round(world.x - piece.w / 2), Math.round(world.z - piece.h / 2));
         return { ...result, addition: result.ok ? piece : null }; // Keeps the moved structure selected.
       },
-      getHint: mode => mode?.type === 'moveStructure' ? `Tap where the ${label(find(mode.id) || {})} should go.`
+      getHint: mode => mode?.type === 'placeFarmPlan' ? 'Choose a green footprint. Click or use Tile Cursor and A to place the plan.' : mode?.type === 'moveStructure' ? `Tap where the ${label(find(mode.id) || {})} should go.`
         : 'Drag a structure to move it. Tap one to select it; barns and production buildings can also be rotated.',
       debugSnapshot: () => ({ pieces: pieces().map(({ rects, ...piece }) => ({ ...piece, parts: rects?.length || 1 })) }),
       renderSidebar(ui) {
         ui.actions.innerHTML = ''; ui.architecture.innerHTML = ''; ui.deeds.innerHTML = '';
+        if (ui.mode?.type === 'placeFarmPlan') {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = 'settings-small-btn'; button.textContent = 'Cancel Placement';
+          button.onclick = () => ui.arm(null); ui.actions.appendChild(button);
+          return;
+        }
         const piece = find(ui.selectedId);
         if (!piece) return;
         const button = (text, action, disabled = false) => {
@@ -171,6 +190,13 @@
     return { ok: true, message: 'Opened the farm layout editor.' };
   }
 
+  function openPlan(kind, key) {
+    if (!canAlter() || !window.FarmPanel?.openLayoutEditor) return { ok: false, message: 'Building permission required.' };
+    window.FarmProduction?.cancelPlacement?.(); window.FarmPanel.cancelBarnPlacement?.();
+    window.FarmPanel.openLayoutEditor(createAdapter(null, { type: 'placeFarmPlan', kind, key }));
+    return { ok: true };
+  }
+
   // One row at the top of the Farm tab's buildings list.
   function renderLauncher(list) {
     if (!deps || !list) return;
@@ -186,5 +212,5 @@
     list.appendChild(row);
   }
 
-  window.FarmLayoutEditor = { init, open, createAdapter, renderLauncher };
+  window.FarmLayoutEditor = { init, open, openPlan, createAdapter, renderLauncher };
 })();

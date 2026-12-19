@@ -44,7 +44,7 @@
   function init(injectedDeps) {
     config();
     deps = injectedDeps;
-    lastObservedDay = currentCalendarDay();
+    lastObservedDay = currentCutoffDay();
     installFarmPanelShippingIntegration();
     installShippingPlacementGuard();
     installShippingLifecycle();
@@ -58,6 +58,12 @@
   function currentCalendarDay() {
     const life = lifecycleCfg();
     return Math.max(Number(life.minCalendarDay), Math.floor(Number(deps?.calendar?.day) || Number(life.minCalendarDay)));
+  }
+
+  function currentCutoffDay() {
+    const day = currentCalendarDay();
+    const fraction = Number(deps?.calendar?.time01); // Gameplay day rolls at 06:00; the civil midnight cutoff is eighteen hours into it.
+    return day + (Number.isFinite(fraction) && fraction >= 18 / 24 ? 1 : 0);
   }
 
   function pendingSaleTotal() {
@@ -79,7 +85,7 @@
   }
 
   function captureMidnightCutoff() {
-    const day = currentCalendarDay();
+    const day = currentCutoffDay();
     if (lastObservedDay == null) { lastObservedDay = day; return false; }
     if (day < lastObservedDay) {
       lastObservedDay = day;
@@ -113,25 +119,35 @@
       if (!shippingBoxInstance || pendingSaleTotal() < 1) return { sold: 0, earned: 0 };
 
       const bin = shippingBoxInstance.getContents();
+      const before = shippingBoxInstance.snapshot(); // Keep item, grade, coat and ingredient records together on a failed sale.
+      const previousGold = deps.inventory.gold;
       let sold = 0;
       let earned = 0;
       const soldParts = [];
       for (const [key, pending] of Object.entries(pendingSaleCounts)) {
         const qty = Math.max(0, Math.min(Number(pending) || 0, Number(bin[key]) || 0));
-        delete pendingSaleCounts[key];
-        if (qty < 1) continue;
+        if (qty < 1) { delete pendingSaleCounts[key]; continue; }
         const hideSale = window.AnimalHides?.isHide?.(key) ? window.AnimalHides.consume(key, qty, 'shipping', shipPrice(key) || 1, bin[key], null, { eligibleCount: qty }) : null; // The actual deposited coats determine the sale price.
         if (hideSale && !hideSale.ok) continue;
-        bin[key] -= qty;
+        const foodSale = hideSale ? null : shippingBoxInstance.consumeFood(key, qty);
+        if (foodSale && !foodSale.ok) continue;
+        delete pendingSaleCounts[key];
+        if (!foodSale) bin[key] -= qty;
         window.AlchemySystem?.reconcilePotionContainer?.(key, shippingBoxInstance?.getPotionProvenance?.(), bin[key]); // Sold bottles must leave the shipping stock's ingredient ledger.
         sold += qty;
-        const subtotal = hideSale ? hideSale.total : qty * (shipPrice(key) || 0);
+        const subtotal = hideSale ? hideSale.total : foodSale ? foodSale.total : qty * (shipPrice(key) || 0);
         earned += window.TownMine?.applySaleBonus?.(subtotal) ?? subtotal; // Town Value sale bonus after individual valuation.
         soldParts.push((deps.itemIconForKey(key) || key) + '×' + qty);
       }
       if (sold < 1) return { sold: 0, earned: 0 };
 
       deps.inventory.gold = (deps.inventory.gold || 0) + earned;
+      if (deps.saveMemberWorldData() === false) {
+        if (previousGold === undefined) delete deps.inventory.gold; else deps.inventory.gold = previousGold;
+        shippingBoxInstance.restore(before);
+        window.__farmLog?.('Shipping sale could not be saved; all stock was restored.', 'error');
+        return { sold: 0, earned: 0 };
+      }
       const ui = interactionCfg();
       const line = `Day ${currentCalendarDay()} ${ui.deliveryLogLabel} — ${soldParts.join(' ')} = ${earned}g (${reason})`;
       const deliveryLog = deps.getDeliveryLog();
@@ -141,7 +157,6 @@
       shippingBoxInstance.refreshVisual?.();
       if (deps.getMenuOpen()) deps.buildInventoryGrid();
       if (window.ShippingPanel?.isOpen?.()) deps.buildShippingTransferUI();
-      deps.saveMemberWorldData();
       return { sold, earned };
     } finally {
       lifecycleBusy = false;
@@ -351,7 +366,54 @@
     const object = objectCfg();
     const fallbackCfg = object.fallback;
     const bin = Object.fromEntries(Object.keys(deps.BASE_PRICES).map(key => [key, 0]));
-    const potionProvenance = {}; // Companion ingredient ledger for this in-memory Shipping Box; no non-item keys in bin.
+    const potionProvenance = {}; // Companion ingredient ledger; no non-item keys in bin.
+    let foodLedger = {}; // Cooking-owned exact quality buckets and dynamic food definitions.
+    const foodLots = {}; // FIFO grade batches retain the cutoff's physical deposit ordering.
+    const clone = value => JSON.parse(JSON.stringify(value));
+    const replace = (target, value) => { for (const key of Object.keys(target)) delete target[key]; Object.assign(target, clone(value || {})); };
+    const foodStock = () => ({ ...bin, __foodStock: foodLedger });
+    const foodApi = () => window.CookingSystem;
+    const foodTracked = key => foodApi()?.isFarmFoodStock?.(foodStock(), key) && !window.AnimalHides?.isHide?.(key);
+    const appendLot = (key, stars, amount) => {
+      if (amount <= 0) return;
+      const lots = foodLots[key] || (foodLots[key] = []);
+      const last = lots[lots.length - 1];
+      if (last?.stars === stars) last.amount += amount; else lots.push({ stars, amount });
+    };
+    function foodPlan(key, amount) {
+      const groups = new Map(); // Group the oldest physical units by grade, at most five distinct groups.
+      let left = amount;
+      for (const lot of foodLots[key] || []) {
+        const take = Math.min(left, lot.amount);
+        if (take > 0) groups.set(lot.stars, (groups.get(lot.stars) || 0) + take);
+        left -= take; if (!left) break;
+      }
+      return left ? null : [...groups].map(([stars, amount]) => ({ stars, amount }));
+    }
+    function removeLotGrade(key, stars, amount) {
+      const lots = foodLots[key] || []; // Remove earliest matching grade without disturbing other deposits.
+      for (const lot of lots) {
+        if (lot.stars !== stars || amount <= 0) continue;
+        const take = Math.min(amount, lot.amount); lot.amount -= take; amount -= take;
+      }
+      foodLots[key] = lots.filter(lot => lot.amount > 0);
+      if (!foodLots[key].length) delete foodLots[key];
+    }
+    function consumeFood(key, qty) {
+      if (!foodTracked(key)) return null;
+      const plan = foodPlan(key, qty);
+      if (!plan) return { ok: false };
+      const next = foodStock();
+      let total = 0;
+      for (const group of plan) {
+        if (!foodApi().takeStorageQuality(next, key, group.amount, group.stars)) return { ok: false };
+        total += Math.round(group.amount * (shipPrice(key) || 0) * foodApi().valueMultiplierForStars(group.stars));
+      }
+      for (const group of plan) removeLotGrade(key, group.stars, group.amount);
+      bin[key] = next[key]; foodLedger = next.__foodStock;
+      return { ok: true, total };
+    }
+
     const position = { col, row };
     const furniture = window.ProceduralFurniture;
     const sourceRecipe = furniture?.CATALOG?.[fallbackCfg.sourceCatalogKey];
@@ -479,14 +541,7 @@
           if (!item || shipPrice(item.key) === undefined) return { ok: false, message: labels.cannotDeposit };
           const qty = deps.inventory[item.key] || 0;
           if (qty < 1) return { ok: false, message: messages.noItemPrefix + item.label + messages.noItemSuffix };
-          const originalCount = deps.inventory[item.key]; // Used to transfer exact coat metadata before the bag count changes.
-          const hideMove = window.AnimalHides?.isHide?.(item.key) ? window.AnimalHides.transfer(item.key, 1, 'pack', 'shipping', originalCount, shipPrice(item.key)) : null;
-          if (hideMove && !hideMove.ok) return { ok: false, message: 'This hide is no longer available.' };
-          if (window.AlchemySystem?.parseBrewedItemKey?.(item.key) && !window.AlchemySystem.movePotionProvenance(item.key, 1, 'deposit', potionProvenance, bin[item.key] || 0)) return { ok: false, message: 'Could not transfer potion ingredients.' };
-          deps.inventory[item.key]--;
-          deps.clampInventoryStack(item.key);
-          bin[item.key] = (bin[item.key] || 0) + 1;
-          syncVisualTransform(Number(object.lidLiftWhenOccupied));
+          if (!worldObject.depositItem(item.key, 1)) return { ok: false, message: 'Could not ship this item.' };
           return { ok: true, message: messages.depositedPrefix + item.icon + messages.depositedSuffix };
         }
         if (action === actions.legacyOpen || action === actions.open) {
@@ -497,23 +552,68 @@
         return { ok: false, message: labels.unknownAction };
       },
       getContents() { return bin; },
+      snapshot() {
+        return clone({ contents: Object.fromEntries(Object.entries(bin).filter(([, count]) => count > 0)),
+          potionProvenance, foodLedger, foodLots, pending: pendingSaleCounts, lastObservedDay,
+          hides: window.AnimalHides?.serializeShipping?.() || {} });
+      },
+      restore(saved) {
+        replace(bin, { ...Object.fromEntries(Object.keys(deps.BASE_PRICES).map(key => [key, 0])), ...Object.fromEntries(Object.entries(saved?.contents || {}).filter(([key, count]) => !key.startsWith('__') && Number.isSafeInteger(count) && count > 0)) });
+        replace(potionProvenance, saved?.potionProvenance);
+        foodLedger = clone(saved?.foodLedger || {});
+        replace(foodLots, saved?.foodLots);
+        replace(pendingSaleCounts, Object.fromEntries(Object.entries(saved?.pending || {}).filter(([key, count]) => count > 0 && count <= (bin[key] || 0))));
+        lastObservedDay = Number.isSafeInteger(saved?.lastObservedDay) ? saved.lastObservedDay : currentCutoffDay();
+        window.AnimalHides?.restoreShipping?.(saved?.hides, bin);
+        foodApi()?.hydrateStorageDefinitions?.(foodStock());
+        syncVisualTransform(occupiedLift());
+      },
+      consumeFood,
+      foodQuote(key, amount) {
+        const groups = foodPlan(key, amount);
+        return groups ? groups.reduce((total, group) => total + Math.round(group.amount * (shipPrice(key) || 0) * foodApi().valueMultiplierForStars(group.stars)), 0) : null;
+      },
       getPotionProvenance() { return potionProvenance; }, // Allows midnight sales to reconcile the non-inventory recipe records.
       getTotalItems() { return totalItems(); },
       depositItem(key, qty) {
-        if (shipPrice(key) === undefined) return 0;
+        if (shipPrice(key) === undefined || !Number.isSafeInteger(qty) || qty < 1) return 0;
+        captureMidnightCutoff(); // Classify existing lots before a new deposit can join them.
+        // Living juveniles must use the farm/stable or intentional animal sale; generic shipment cannot sell an inherited lineage.
+        if (window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key]) return 0;
         const moved = Math.max(0, Math.min(qty, deps.inventory[key] || 0));
         if (moved < 1) return 0;
+        if (foodTracked(key)) {
+          const stock = foodStock();
+          const previous = new Map(foodApi().storageQualityEntries(stock, key).map(group => [group.stars, group.count]));
+          const result = foodApi().transferFarmFood(stock, key, moved, 'deposit', next => {
+            const before = worldObject.snapshot();
+            for (const group of foodApi().storageQualityEntries(next, key)) appendLot(key, group.stars, group.count - (previous.get(group.stars) || 0));
+            bin[key] = next[key]; foodLedger = next.__foodStock;
+            if (deps.saveMemberWorldData() === false) { worldObject.restore(before); return false; }
+            return true;
+          });
+          if (!result?.ok) return 0;
+          syncVisualTransform(occupiedLift()); return moved;
+        }
+        const before = worldObject.snapshot(), packHides = window.AnimalHides?.serialize?.(), packPotions = window.AlchemySystem?.serializePotionBatches?.(); // Exact rollback state for non-food transfers.
         const originalCount = deps.inventory[key]; // Source count must include the units being moved for legacy/untracked hide handling.
         const hideMove = window.AnimalHides?.isHide?.(key) ? window.AnimalHides.transfer(key, moved, 'pack', 'shipping', originalCount, shipPrice(key)) : null;
         if (hideMove && !hideMove.ok) return 0;
         if (window.AlchemySystem?.parseBrewedItemKey?.(key) && !window.AlchemySystem.movePotionProvenance(key, moved, 'deposit', potionProvenance, bin[key] || 0)) return 0;
-        deps.inventory[key] -= moved;
+        deps.inventory[key] -= moved; deps.clampInventoryStack(key);
         bin[key] = (bin[key] || 0) + moved;
+        if (deps.saveMemberWorldData() === false) {
+          deps.inventory[key] = originalCount;
+          if (packHides) window.AnimalHides.restore(packHides, deps.inventory);
+          if (packPotions) window.AlchemySystem.restorePotionBatches?.(packPotions, deps.inventory);
+          worldObject.restore(before); return 0;
+        }
         syncVisualTransform(Number(object.lidLiftWhenOccupied));
         return moved;
       },
       withdrawItem(key, qty) {
-        if (!deps.hasFarmPermission(inventoryCfg().permissions.withdraw)) return 0;
+        if (!deps.hasFarmPermission(inventoryCfg().permissions.withdraw) || !Number.isSafeInteger(qty) || qty < 1) return 0;
+        captureMidnightCutoff();
         // Bound the move by how much room is actually left in the pack stack
         // (not just how much is in the box) — moved is what's both taken out
         // of the box AND added to the pack below. Clamping only the deposit
@@ -523,6 +623,30 @@
         const room = Math.max(0, window.InventoryStacks.MAX_TOTAL - (deps.inventory[key] || 0)); // Past 999 the pack shows another stack (js/inventory-stacks.js).
         const moved = Math.max(0, Math.min(qty, bin[key] || 0, room));
         if (moved < 1) return 0;
+        if (foodTracked(key)) {
+          const eligible = Math.min(moved, pendingSaleCounts[key] || 0);
+          // Withdraw pending units first; never cross the cutoff in an individual grade transaction.
+          const groups = foodPlan(key, eligible || moved);
+          if (!groups) return 0;
+          let returned = 0;
+          for (const group of groups) {
+            const result = foodApi().transferFarmFood(foodStock(), key, group.amount, 'withdraw', next => {
+              const before = worldObject.snapshot();
+              bin[key] = next[key]; foodLedger = next.__foodStock;
+              removeLotGrade(key, group.stars, group.amount);
+              const pending = Math.max(0, (pendingSaleCounts[key] || 0) - group.amount);
+              if (pending) pendingSaleCounts[key] = pending; else delete pendingSaleCounts[key];
+              if (deps.saveMemberWorldData() === false) { worldObject.restore(before); return false; }
+              return true;
+            }, group.stars);
+            if (!result?.ok) break;
+            returned += group.amount;
+          }
+          if (returned === eligible && eligible > 0 && returned < moved) returned += worldObject.withdrawItem(key, moved - returned);
+          syncVisualTransform(occupiedLift()); return returned;
+        }
+        const before = worldObject.snapshot(), packHides = window.AnimalHides?.serialize?.(), packPotions = window.AlchemySystem?.serializePotionBatches?.();
+        const packCount = deps.inventory[key]; // Preserve exact bag key presence on a rejected save.
         const originalCount = bin[key]; // The Shipping Box owns the source counts until the return succeeds.
         const hideMove = window.AnimalHides?.isHide?.(key) ? window.AnimalHides.transfer(key, moved, 'shipping', 'pack', originalCount, shipPrice(key), { pendingFirst: pendingSaleCounts[key] || 0 }) : null;
         if (hideMove && !hideMove.ok) return 0;
@@ -533,6 +657,12 @@
           if (pendingSaleCounts[key] < 1) delete pendingSaleCounts[key];
         }
         deps.inventory[key] = (deps.inventory[key] || 0) + moved;
+        if (deps.saveMemberWorldData() === false) {
+          if (packCount === undefined) delete deps.inventory[key]; else deps.inventory[key] = packCount;
+          if (packHides) window.AnimalHides.restore(packHides, deps.inventory);
+          if (packPotions) window.AlchemySystem.restorePotionBatches?.(packPotions, deps.inventory);
+          worldObject.restore(before); return 0;
+        }
         syncVisualTransform(occupiedLift());
         return moved;
       },
@@ -544,8 +674,9 @@
         Object.keys(bin).forEach(key => { bin[key] = 0; });
         Object.keys(potionProvenance).forEach(key => { delete potionProvenance[key]; }); // A reset Shipping Box cannot retain phantom bottle batches.
         clearPendingSales();
+        foodLedger = {}; replace(foodLots, {});
         window.AnimalHides?.clearShipping?.(); // Reset the transit records whenever the in-memory Shipping Box resets.
-        lastObservedDay = currentCalendarDay();
+        lastObservedDay = currentCutoffDay();
         syncVisualTransform();
       },
     };
@@ -614,6 +745,8 @@
     getPendingShippingTotal: pendingSaleTotal,
     getShippingConfig: config,
     getShippingBox: () => shippingBoxInstance,
+    serializeShipping: () => shippingBoxInstance?.snapshot() || null,
+    restoreShipping: saved => shippingBoxInstance?.restore(saved),
     moveShippingBox: moveShippingBoxFromFarmPanel,
   };
 })();

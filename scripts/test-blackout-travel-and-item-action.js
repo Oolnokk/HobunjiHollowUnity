@@ -192,7 +192,7 @@ assert.equal(fakeTile.cropAge, 0, 'new mobile-planted crops start at age zero');
 assert.equal(fakeTile.cropReady, false, 'new mobile-planted crops are not prematurely harvestable');
 assert.equal(calls.dirty, 1, 'successful mobile planting marks the target tile dirty for visual rebuild');
 assert.equal(calls.saveLayout, 1, 'successful mobile planting persists the farm layout');
-assert.equal(calls.water, 1, 'successful mobile planting follows the ordinary farm recompute path');
+assert.equal(calls.water, 0, 'successful mobile planting persists the crop without advancing calendar-owned irrigation');
 assert.equal(calls.clamp, 1, 'successful mobile planting clamps the consumed seed stack');
 assert.equal(calls.refreshItems, 1, 'successful mobile planting refreshes the selected-item HUD');
 assert.equal(calls.refreshActions, 1, 'successful mobile planting refreshes action availability');

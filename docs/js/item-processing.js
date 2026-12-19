@@ -490,12 +490,12 @@
   function migrateQueuedOutput(output) {
     if (!SHARED_PRODUCT_KEYS.has(output?.key) || !isTrackedProcessedOutput(output) ||
         typeof output.cookingProcessSourceKey !== 'string' || !output.cookingProcessSourceKey) return output;
-    const { stars, count, ...definition } = output; // Buffer quantity and grade must not enter the product identity hash.
+    const { stars, count, familyOwned, ...definition } = output; // Buffer quantity and grade must not enter the product identity hash.
     if (definition.key === 'uumkaoiiCheese') {
       definition.cookingCategories = ['cheese', 'uumkaoiiCheese']; // Repair old curd-category snapshots without recomputing their frozen effect or multiplier.
     }
     const migrated = withProductIdentity(definition, definition.cookingProcessSourceKey);
-    return { ...migrated, ...(stars == null ? {} : { stars }), ...(count == null ? {} : { count }) };
+    return { ...migrated, ...(stars == null ? {} : { stars }), ...(count == null ? {} : { count }), ...(familyOwned ? { familyOwned: true } : {}) };
   }
 
   function serializeProcessedDefinitions() {

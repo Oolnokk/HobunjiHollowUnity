@@ -77,6 +77,15 @@
         border-top: 0;
         padding-top: 2px;
       }
+      #${WORKSPACE_ID} > .farm-menu-page > .farm-section {
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+        border: 0;
+        background: transparent;
+        padding: 8px 0;
+      }
+      #${WORKSPACE_ID} > .farm-menu-page > .farm-section > .settings-section-title,
       #${WORKSPACE_ID} > .farm-section > .settings-section-title {
         display: flex;
         align-items: center;
@@ -88,6 +97,7 @@
         font-weight: 800;
         letter-spacing: .025em;
       }
+      #${WORKSPACE_ID} > .farm-menu-page > .farm-section > .settings-section-title::after,
       #${WORKSPACE_ID} > .farm-section > .settings-section-title::after {
         content: '';
         flex: 1 1 auto;
@@ -317,6 +327,7 @@
   }
 
   function classifySection(section) {
+    if (section.classList?.contains('farm-menu-page')) return section.getAttribute('aria-label').toLowerCase();
     if (section.querySelector('#farmLivestockList')) return 'livestock';
     if (section.querySelector('#farmGlanceCanvas')) return 'layout';
     if (section.querySelector('#farmBuildingsList')) return 'buildings';
@@ -646,7 +657,7 @@
     const roster = document.getElementById('farmLivestockList');
     const directRows = roster ? [...roster.querySelectorAll(':scope > .farm-row.livestock-trait-row')].filter(row => row.id !== WORLD_IDENTITY_SENTINEL_ID) : [];
     return {
-      mostRecentChange: 'A full-width divider and larger Your Stable heading mark the breeding candidates in the adult livestock roster.',
+      mostRecentChange: 'Six shared desktop/controller categories group farm overview, animals, production, storage, buildings and household.',
       installed,
       workspace: !!document.getElementById(WORKSPACE_ID),
       sections: [...document.querySelectorAll('#' + WORKSPACE_ID + ' > .farm-section')].map(section => section.dataset.farmMenuKind || classifySection(section)),

@@ -27,8 +27,8 @@ assert.match(bridge, /hasFarmPermission\?\.\('plant'\)/,
   'Plant preserves the farm planting permission gate');
 assert.match(bridge, /hasFarmPermission\?\.\('harvest'\)/,
   'Harvest preserves the separate farm harvesting permission gate');
-assert.match(bridge, /recomputeWater\?\.\(false\)[\s\S]*?markTileDirty\?\.\(reticle\.col, reticle\.row\)[\s\S]*?saveFarmLayout\?\.\(\)/,
-  'both crop actions preserve water recomputation, tile rebuild, and farm persistence');
+assert.match(bridge, /function persistCropTile\(reticle\)[\s\S]*?markTileDirty\?\.\(reticle\.col, reticle\.row\)[\s\S]*?saveFarmLayout\?\.\(\)/,
+  'both crop actions preserve tile rebuild and farm persistence without advancing the water clock');
 assert.match(bridge, /tryCropAction,[\s\S]*?tryPlantAction,[\s\S]*?tryHarvestAction/,
   'the bridge exposes a single generic crop-action API plus backward-compatible specific entry points');
 
@@ -87,6 +87,15 @@ for (const roll of [0, 0.99]) {
   visible.tap('harvest');
   assert.equal(visible.quality.length, 1, 'a stale second tap cannot harvest an empty tile');
 }
+
+const full = fixture(0);
+full.inventory.needlegrain = 9999;
+full.tap('harvest');
+assert.equal(full.tile().cropReady, true, 'full Pack preserves the ripe crop');
+assert.equal(full.quality.length, 0);
+assert.equal(full.xp.length, 0);
+assert.equal(full.inventory.needlegrain, 9999);
+assert.doesNotMatch(bridge.match(/function persistCropTile[\s\S]*?\n  }/)[0], /recomputeWater/, 'harvesting does not advance simulated rain or drainage');
 
 const planting = fixture(); // Immediate planting also delegates rather than maintaining a second mutation path.
 planting.setTile({ type: 'tilled', crop: '' });

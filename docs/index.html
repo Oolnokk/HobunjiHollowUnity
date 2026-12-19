@@ -221,7 +221,7 @@
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
-  <script src="js/format-utils.js?v=20261215animalBalanceAudit2"></script>
+  <script src="js/format-utils.js?v=20261219h0097276"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -258,8 +258,8 @@
   <!-- Seed planting/crop harvesting, extracted out of game.js. Must load
        before game.js, which calls window.CropPlanting.init(...). -->
   <script src="js/item-acquisition-rarity.js?v=20261114queenPerf1"></script> <!-- Acquisition odds, crop value premiums, and festival ingredient-source rarity. -->
-  <script src="js/crop-varieties.js?v=20261114regionalBuffs2"></script>
-  <script src="js/crop-planting.js?v=20261114posobj1754"></script>
+  <script src="js/crop-varieties.js?v=20261218h7db6f57"></script>
+  <script src="js/crop-planting.js?v=20261218hcdb8b93"></script>
   <!-- Wilderness den teleport + Den-Mother nest hold-to-take interaction,
        extracted out of game.js. Must load before game.js, which calls
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
@@ -324,7 +324,7 @@
        js/wild-berries.js also read from it via their own init() calls
        further down game.js. Doesn't touch the DOM (see player-vitals.js's
        comment above and the plan notes on that bug class). -->
-  <script src="js/item-processing.js?v=20261215livestockPotionAudit1"></script>
+  <script src="js/item-processing.js?v=20261219heb53ede"></script>
   <script src="js/inventory-wheel-list.js?v=20261213rangedFlaskInput5"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <!-- Non-blocking: a plain rel="stylesheet" here holds back every script below it until the third-party host answers, so a slow or
@@ -420,7 +420,7 @@
   <script src="js/creature-genetics.js?v=20261213coatInversion3"></script>
   <script src="js/animal-attack-mastery.js?v=20261215animalBalanceAudit2"></script>
   <script src="js/veteran-wildlife.js?v=20261214wildlifePhase1"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
-  <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
+  <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
   <script src="js/creature-texture-cache.js?v=20261210residency2"></script>
   <script src="js/creature-genetics-render.js?v=20261213coatInversion3"></script>
@@ -644,11 +644,11 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.FarmAnimals.init(...) during its own setup. -->
-  <script src="js/farm-production.js?v=20261213foodStorageQuality1"></script>
+  <script src="js/farm-production.js?v=20261219h4050805"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
-  <script src="js/farm-layout-editor.js?v=20261207barnrot2"></script>
-  <script src="js/world-meta-store.js?v=20261214herdPersistence5"></script>
-  <script src="js/farm-animals.js?v=20261215livestockPotionAudit1"></script>
+  <script src="js/farm-layout-editor.js?v=20261218h3594544"></script>
+  <script src="js/world-meta-store.js?v=20261218he0695cf"></script>
+  <script src="js/farm-animals.js?v=20261218he247bd8"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
   <!-- Death ragdoll → lootable corpse (window.CreatureDeath) —
@@ -672,7 +672,7 @@
        before game.js, which calls window.FarmCrates.init(...) during its
        own setup. -->
   <script src="js/pending-animal-sales.js?v=20261122cancelAnimal2"></script> <!-- Reversible livestock sale marker; FarmPanel initializes it, FarmCrates settles it at shipping collection. -->
-  <script src="js/farm-crates.js?v=20261130h88806cb"></script>
+  <script src="js/farm-crates.js?v=20261218h3a18016"></script>
   <!-- Procedural tasks: bulletin board + trusted-NPC favors
        (window.ProceduralTasks) — self-contained aside from deps injected
        via init(), so load order relative to the other systems above
@@ -822,7 +822,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls window.GeneralStore.init(...)
        during its own setup. -->
-  <script src="js/general-store.js?v=20261213materialAudit3"></script>
+  <script src="js/general-store.js?v=20261219h9bbc8d9"></script>
   <!-- Carpenter's shop: barn plans + furniture blueprints
        (window.CarpenterShop) — self-contained aside from deps injected via
        init(), and reads window.ConditionRegistry at render time (already
@@ -947,7 +947,7 @@
        createInitialGrid() call (which itself calls recomputeWater()
        synchronously to settle day-one water levels), well before most of
        the other window.<Namespace>.init(...) calls below. -->
-  <script src="js/water-system.js?v=20261130farmRebase1"></script>
+  <script src="js/water-system.js?v=20261218hd80f4c4"></script>
   <!-- Weather rolling, day/night + weather lighting overlay, and trench
        water particle/paddy ripple FX (window.WeatherFX) — reads
        window.CalendarSystem at call time (already global by then), so load
@@ -977,7 +977,7 @@
        so load order relative to the other systems above doesn't matter;
        must load before game.js, which calls window.FarmPanel.init(...)
        during its own setup. -->
-  <script src="js/farm-panel.js?v=20261213foodAtomicTransfer1"></script>
+  <script src="js/farm-panel.js?v=20261219h0f9d560"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -997,7 +997,7 @@
        load before game.js, which calls window.ShippingPanel.init(...)
        during its own setup, and also wires boot-time shipping-tab button
        listeners through window.ShippingPanel.* directly. -->
-  <script src="js/shipping-panel.js?v=20261207saleRow2"></script>
+  <script src="js/shipping-panel.js?v=20261218hd7f38ca"></script>
   <!-- Settings tab's input-binding rows (window.InputSettingsPanel) — pure
        DOM/state, no other window.* system reads; must load before game.js,
        which calls window.InputSettingsPanel.init(...) and an immediate
@@ -1147,7 +1147,7 @@
        (window.WorldPortraitLife; game.js calls init and ticks it). -->
   <!-- Daily crop growth tick + water/ditch growth multiplier
        (window.CropGrowth; game.js calls init and forwards tickCropDay). -->
-  <script src="js/crop-growth.js?v=20261130farmRebase1"></script>
+  <script src="js/crop-growth.js?v=20261218h16b4aec"></script>
   <!-- Perception Mode: toggleable eagle-vision highlights + crop/livestock
        info lists (window.PerceptionMode; game.js calls init/update/renderOverlay). -->
   <script src="js/perception-mask-renderer.js?v=20261205h81d49ca"></script>
@@ -1746,8 +1746,18 @@
             <div class="farm-owner-row">Owned by <span id="farmOwnerName">—</span></div>
           </div>
 
-          <div class="farm-section" id="farmSectionLayout">
-            <div class="settings-section-title">Layout</div>
+          <div class="farm-section" id="farmSectionLayout" aria-label="Overview">
+            <div class="settings-section-title">Farm Map</div>
+            <div id="farmGlanceLayers" class="farm-toolbar" style="flex-wrap:wrap">
+              <button class="settings-small-btn" data-farm-layer="crops" aria-pressed="true">Crops</button>
+              <button class="settings-small-btn" data-farm-layer="water" aria-pressed="false">Water</button>
+              <button class="settings-small-btn" data-farm-layer="work" aria-pressed="false">Work</button>
+              <button class="settings-small-btn" data-farm-step="-1,0" aria-label="Inspect west">←</button>
+              <button class="settings-small-btn" data-farm-step="0,-1" aria-label="Inspect north">↑</button>
+              <button class="settings-small-btn" data-farm-step="0,1" aria-label="Inspect south">↓</button>
+              <button class="settings-small-btn" data-farm-step="1,0" aria-label="Inspect east">→</button>
+            </div>
+            <div id="farmGlanceInspect" class="farm-note" aria-live="polite">Select a tile to inspect it. Work: gold ready, red stressed, light green fertilized.</div>
             <div class="farm-grid-wrap"><canvas id="farmGlanceCanvas" width="480" height="480"></canvas></div>
             <div class="farm-grid-legend" id="farmGridLegend"></div>
             <div class="farm-toolbar">
@@ -1756,41 +1766,7 @@
 
           </div>
 
-          <div class="farm-section" id="farmSectionBuildings">
-            <div class="settings-section-title">Buildings</div>
-            <div id="farmBuildingsNote" class="farm-note"></div>
-            <div id="farmBuildingsList" class="farm-list"></div>
-          </div>
-
-          <div class="farm-section" id="farmSectionCustomize">
-            <div class="settings-section-title">Customize Farm</div>
-            <div class="farm-name-row">
-              <input id="farmNameInput" class="farm-name-input" type="text" maxlength="40" disabled aria-label="Farm name">
-              <button id="farmNameSaveBtn" class="settings-small-btn" hidden>Save</button>
-            </div>
-            <div id="farmBuildingCustomizationList" class="farm-list"></div>
-          </div>
-
-          <div class="farm-section" id="farmSectionFoodProcessing">
-            <div class="settings-section-title">Food Processing</div>
-            <div id="farmProcessorsNote" class="farm-note"></div>
-            <div id="farmProcessorsSummary" class="farm-note"></div>
-            <div id="farmProcessorsGrid" class="farm-processor-grid"></div>
-          </div>
-
-          <div class="farm-section" id="farmSectionDew">
-            <div class="settings-section-title">Dew</div>
-            <div id="farmDewNote" class="farm-note"></div>
-            <div id="farmDewList" class="farm-list"></div>
-          </div>
-
-          <div class="farm-section" id="farmSectionFurniture">
-            <div class="settings-section-title">Furniture</div>
-            <div id="farmFurnitureNote" class="farm-note"></div>
-            <div id="farmFurnitureList" class="farm-list"></div>
-          </div>
-
-          <div class="farm-section" id="farmSectionLivestock">
+          <div class="farm-section" id="farmSectionLivestock" aria-label="Animals">
             <div class="settings-section-title">Livestock</div>
             <div class="farm-toolbar">
               <button id="farmAddLivestockBtn" class="settings-small-btn">Add Livestock ▾</button>
@@ -1802,15 +1778,35 @@
             <div id="farmLivestockList" class="farm-list"></div>
           </div>
 
-          <div class="farm-section" id="farmSectionFamily" aria-label="Family">
-            <div class="settings-section-title">Family</div>
-            <div id="farmFamilyProgress" class="farm-list"></div>
-            <div class="farm-toolbar"><button id="farmFamilyRefreshBtn" class="settings-small-btn">Refresh</button></div>
+          <div class="farm-section farm-menu-page" id="farmPageProduction" aria-label="Production" data-ctrl-initial-subtab="farmSectionProductionBuildings">
+            <div class="farm-section" id="farmSectionProductionBuildings" aria-label="Specialized Buildings">
+              <div class="settings-section-title">Specialized Buildings</div>
+              <div class="farm-note">Manage production orders and collect finished goods.</div>
+              <div id="farmProductionBuildingList" class="farm-list"></div>
+            </div>
+
+            <div class="farm-section" id="farmSectionFoodProcessing" aria-label="Workstations">
+              <div class="settings-section-title">Workstations</div>
+              <div id="farmProcessorsNote" class="farm-note"></div>
+              <div id="farmProcessorsSummary" class="farm-note"></div>
+              <div id="farmProcessorsGrid" class="farm-processor-grid"></div>
+            </div>
+
+            <div class="farm-section" id="farmSectionDew" aria-label="Dew Piles">
+              <div class="settings-section-title">Dew Piles</div>
+              <div id="farmDewNote" class="farm-note"></div>
+              <div id="farmDewList" class="farm-list"></div>
+            </div>
           </div>
 
-          <div class="farm-section" id="farmSectionStorage">
+          <div class="farm-section" id="farmSectionStorage" aria-label="Storage">
             <div class="settings-section-title">Storage</div>
+            <div class="farm-note">Family processing deliveries go directly to Farm Storage.</div>
             <div id="farmStorageLocked" class="farm-note" hidden>🔒 Storage access hasn't been granted to you on this farm.</div>
+            <div class="farm-toolbar" id="farmStorageControls">
+              <input id="farmStorageSearch" type="search" placeholder="Find an item" aria-label="Find items in bag and farm storage">
+              <label>Quantity <input id="farmStorageQuantity" type="number" min="1" step="1" value="1" style="width:5em" aria-label="Storage transfer quantity"></label>
+            </div>
             <div id="farmStorageBody" class="farm-storage">
               <div class="farm-storage-col">
                 <div class="farm-storage-col-title">🎒 Bag</div>
@@ -1823,12 +1819,47 @@
             </div>
           </div>
 
-          <div class="farm-section" id="farmhandsSection" hidden>
-            <div class="settings-section-title">Farmhands</div>
-            <div id="farmhandsList" class="farm-list"></div>
-            <div class="farm-toolbar">
-              <select id="farmAddFarmhandSelect" class="settings-select"></select>
-              <button id="farmAddFarmhandBtn" class="settings-small-btn">Add Farmhand</button>
+          <div class="farm-section farm-menu-page" id="farmPageBuildings" aria-label="Buildings" data-ctrl-initial-subtab="farmSectionBuildings">
+            <div class="farm-section" id="farmSectionBuildings" aria-label="Structures">
+              <div class="settings-section-title">Structures</div>
+              <div id="farmBuildingsNote" class="farm-note"></div>
+              <div id="farmBuildingsList" class="farm-list"></div>
+            </div>
+
+            <div class="farm-section" id="farmSectionCustomize" aria-label="Plans &amp; Layout">
+              <div class="settings-section-title">Plans &amp; Layout</div>
+              <div id="farmBuildingCustomizationList" class="farm-list"></div>
+            </div>
+
+            <div class="farm-section" id="farmSectionFurniture" aria-label="Furniture">
+              <div class="settings-section-title">Furniture</div>
+              <div id="farmFurnitureNote" class="farm-note"></div>
+              <div id="farmFurnitureList" class="farm-list"></div>
+            </div>
+
+            <div class="farm-section" id="farmSectionAppearance" aria-label="Appearance">
+              <div class="settings-section-title">Farm Appearance</div>
+              <div class="farm-name-row">
+                <input id="farmNameInput" class="farm-name-input" type="text" maxlength="40" disabled aria-label="Farm name">
+                <button id="farmNameSaveBtn" class="settings-small-btn" hidden>Save</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="farm-section farm-menu-page" id="farmPageHousehold" aria-label="Household" data-ctrl-initial-subtab="farmSectionFamily">
+            <div class="farm-section" id="farmSectionFamily" aria-label="Family">
+              <div class="settings-section-title">Family</div>
+              <div id="farmFamilyProgress" class="farm-list"></div>
+              <div class="farm-toolbar"><button id="farmFamilyChoresBtn" class="settings-small-btn" hidden>Manage Fields &amp; Chores</button><button id="farmFamilyRefreshBtn" class="settings-small-btn">Refresh</button></div>
+            </div>
+
+            <div class="farm-section" id="farmhandsSection" hidden>
+              <div class="settings-section-title">Farmhands</div>
+              <div id="farmhandsList" class="farm-list"></div>
+              <div class="farm-toolbar">
+                <select id="farmAddFarmhandSelect" class="settings-select"></select>
+                <button id="farmAddFarmhandBtn" class="settings-small-btn">Add Farmhand</button>
+              </div>
             </div>
           </div>
         </div>
@@ -3311,14 +3342,14 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261216ha3d3c46"></script>
+  <script src="game.js?v=20261219hdb7a897"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261215loreRebase1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
   <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261212packNestedAudit4"></script>
+  <script src="js/controller-ui-nav.js?v=20261219h3d1aa79"></script>
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
   <script src="js/controller-select-steppers.js?v=20261014h3e0bf66"></script>
   <script>

@@ -330,7 +330,7 @@
     }
     return [...combinations.values()].sort((a, b) => b.probability - a.probability); // Rare existing mutations are deliberately excluded from these ordinary inheritance odds.
   }
-  function breed(firstKey, secondKey, rng = Math.random) {
+  function breed(firstKey, secondKey, rng = Math.random, { deferProvenance = false } = {}) {
     const a = produceFamily(firstKey), b = produceFamily(secondKey);
     if (!a || !b || a !== b) return null; // Same crop species only, equivalent in complexity to livestock breeding.
     const firstParent = genesFor(firstKey), secondParent = genesFor(secondKey); // Read both genotypes and existing phenotypes, including prior blends.
@@ -347,6 +347,7 @@
       ? { id: a, seedKey: cropData[a]?.seedKey, label: cropData[a]?.label, ...phenotype(a, '000000') }
       : register(a, childCode, mixedPigment); // All other crosses visibly blend and preserve color in their ordinary seed IDs.
     if (result) {
+      const commitProvenance = () => {
       const odds = window.ItemAcquisitionRarity?.inheritance?.({parentA:first,parentB:second,target:childCode}) || null; // Exact conditional genotype probability for this breeding attempt.
       const provenance = recordBreedingPair(result.id,firstKey,secondKey,odds?.probability ?? null,mixedPigment); // Save all observed family routes, not only the last attempt.
       lastBreeding = {parentA:firstKey,parentB:secondKey,offspring:result.id,genotypeChance:odds?.probability ?? null,
@@ -359,8 +360,12 @@
           if (updated != null) definition.sellPrice = updated; // New recorded pathways refresh the current market without compounding the old premium.
         }
       }
+      return provenance.saved;
+      };
       lastChange = 'Crossbred ' + firstKey + ' × ' + secondKey + ' → ' + result.label + '.';
       window.CookingSystem?.registerIngredientItems?.(); // The newly invented ingredient keeps its inherited buffs in every recipe picker.
+      if (deferProvenance) return { ...result, commitProvenance };
+      commitProvenance();
     }
     return result;
   }

@@ -85,6 +85,15 @@ assert.equal(production.collect('mill').ok,false);inventory.needlegrainFlour=0;p
   }
   const body = new Element('body'); // Owns dynamically opened modal roots and tracks replacement/close.
   context.document = { createElement: tag => new Element(tag), body, getElementById: id => body.children.find(child => child.id === id) || null };
+  const list = new Element('div'); list.id = 'farmProductionBuildingList';
+  const plans = new Element('div'); body.append(list, plans);
+  production.renderRows(list, plans);
+  const status = list.children[0].children[1], manage = list.children[0].children[2];
+  // Locate the actual stable status node beneath the Farm list, not a copied row.
+  const find = (node, id) => node.id === id ? node : node.children.map(child => find(child, id)).find(Boolean);
+  context.document.getElementById = id => find(body, id) || null;
+  let refreshes = 0;
+  context.FarmPanel = { refreshProductionViews() { refreshes++; production.refreshStatusRows(); } };
   const modal = () => context.document.getElementById('farmProductionModal'); // Reads the live root after queue/collect rebuilds it.
   const controls = () => modal().children[0].children; // Mirrors native controls discovered by the shared controller navigator.
   for (const id of ['mill', 'smokehouse', 'jerky']) {
@@ -101,13 +110,21 @@ assert.equal(production.collect('mill').ok,false);inventory.needlegrainFlour=0;p
     close.click(); assert.equal(modal(), null, 'controller cancel closes the facility root');
   }
   production.open('mill');
+  const beforeStatus = status.textContent, beforeRefresh = refreshes;
   const beforeQueue = inventory.needlegrain; // Confirms menu activation reaches the existing validated queue authority.
   controls().find(child => child.textContent === 'Queue').click();
   assert.equal(inventory.needlegrain, beforeQueue - 1);
+  assert.notEqual(status.textContent, beforeStatus, 'underlying production totals reflect the queued input immediately');
+  assert.equal(list.children[0].children[2], manage, 'status refresh preserves the controller entry button');
+  assert.ok(refreshes > beforeRefresh, 'reopened modal refreshes the underlying Farm panel');
   assert.equal(modal().getAttribute('data-ctrl-panel'), '', 'queue refresh retains controller ownership');
-  controls().find(child => child.textContent === 'Collect goods').click();
+  controls().find(child => child.textContent === 'Collect goods to Pack').click();
   assert.equal(modal().getAttribute('data-ctrl-panel'), '', 'collection refresh retains controller ownership');
   controls().find(child => child.getAttribute('data-ctrl-cancel') === '').click();
+  allowed=false; const visitorList = new Element('div'), visitorPlans = new Element('div');
+  production.renderRows(visitorList, visitorPlans);
+  assert.equal(visitorList.children[0].children[2].disabled,true,'visitors without storage access cannot enter a dead-end Manage action');
+  allowed=true; delete context.FarmPanel;
 }
 allowed=false;assert.equal(production.enqueue('mill','needlegrain',1).ok,false);assert.equal(settings.saveColors({stone:'#88847d',wood:'#604632'}).ok,false);allowed=true;
 assert.equal(settings.saveColors({stone:'#88847d',wood:'#604632'}).ok,true);assert.equal(settings.current().stone,'#88847d');

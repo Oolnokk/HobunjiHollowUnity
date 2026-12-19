@@ -326,6 +326,60 @@
     else delete member[MEMBER_FIELD];
   }
 
+  const STORAGE_GENES = '__livestockGenotypes'; // Shared storage owns lineages while their physical items are deposited.
+  function storageGroups(store, key) {
+    if (!window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key]) return null;
+    const count = Math.max(0, Number(store[key]) || 0);
+    const genes = (store[STORAGE_GENES]?.[key] || []).slice(0, count);
+    const groups = new Map();
+    for (const genotype of genes) {
+      const variant = window.InventoryStacks.genotypeKey(genotype);
+      const group = groups.get(variant) || { variant, genotype, count: 0 };
+      group.count++; groups.set(variant, group);
+    }
+    if (count > genes.length) groups.set('generic', { variant: 'generic', genotype: null, count: count - genes.length });
+    return [...groups.values()];
+  }
+
+  // Stage exact genotype units in the same canonical save as their count/quality.
+  // A null variant follows FIFO; a selected generic unit never consumes a lineage.
+  function commitStorageTransfer(key, amount, direction, variant, store, next, commit) {
+    if (!window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key]) return commit(next, store);
+    if (!ensureLoaded() || stagedOffering || injectedIntoFarmAnimals.has(key)) return false;
+    const carried = (queues[key] || []).slice();
+    const stored = (store[STORAGE_GENES]?.[key] || []).slice();
+    const source = direction === 'deposit' ? carried : stored;
+    const destination = direction === 'deposit' ? stored : carried;
+    const sourceTotal = direction === 'withdraw' ? Number(store[key]) || 0 : null;
+    const indices = [];
+    for (let index = 0; index < source.length && indices.length < amount; index++) {
+      if (variant == null || (variant !== 'generic' && window.InventoryStacks.genotypeKey(source[index]) === variant)) indices.push(index);
+    }
+    if (variant != null && variant !== 'generic' && indices.length !== amount) return false;
+    if (direction === 'withdraw' && amount - indices.length > Math.max(0, sourceTotal - source.length)) return false;
+    const genes = indices.map(index => source[index]);
+    for (const index of indices.reverse()) source.splice(index, 1);
+    destination.push(...genes);
+    const prior = queues[key]; // Preserve the original queue and order on failure.
+    if (carried.length) queues[key] = carried; else delete queues[key];
+    groupCache.delete(key);
+    const sidecar = { ...store[STORAGE_GENES] };
+    if (stored.length) sidecar[key] = stored; else delete sidecar[key];
+    next[STORAGE_GENES] = sidecar;
+    let saved = false;
+    try {
+      stagedOffering = { identity: activeIdentity };
+      saved = commit(next, store) === true;
+    } catch (error) { debug.errors.push('storage: ' + String(error?.message || error)); }
+    finally { stagedOffering = null; }
+    if (!saved) {
+      if (prior) queues[key] = prior; else delete queues[key];
+      groupCache.delete(key);
+    }
+    debug.lastAction = saved ? 'storage-' + direction : 'storage-save-failed';
+    return saved;
+  }
+
   // Stage a purchased lineage in the same canonical member snapshot as the wallet,
   // bag and merchant stock. The merchant owns rolling back its live count and gold.
   function commitAcquisition(itemKey, genotype, finalizePurchase) {
@@ -445,7 +499,7 @@
 
   window.LivestockItemGenotypePersistence = {
     install: ensureReady,
-    groupsFor,
+    groupsFor, storageGroups, commitStorageTransfer,
     consumeVariant, captureStagedOffering, commitAcquisition,
     acquireNestItem, ruinBroodRemaining,
     flush: saveQueues,

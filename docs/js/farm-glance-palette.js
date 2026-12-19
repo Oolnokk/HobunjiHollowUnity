@@ -18,10 +18,12 @@
   let overlayPasses = 0; // Exposed in the mobile-friendly debug snapshot to confirm redraws are happening.
 
   function tileMetrics(canvas) {
-    const cols = Math.max(1, Number(panelDeps?.COLS) || 1); // Used to convert farm columns into canvas X coordinates.
-    const rows = Math.max(1, Number(panelDeps?.ROWS) || 1); // Used to convert farm rows into canvas Y coordinates.
+    const bounds = window.FarmExpansion?.bounds; // Expanded farms include negative western columns and purchased southern rows.
+    const minCol = bounds?.minCol ?? 0;
+    const cols = Math.max(1, (bounds?.cols ?? Number(panelDeps?.COLS)) - minCol || 1); // Used to convert farm columns into canvas X coordinates.
+    const rows = Math.max(1, Number(bounds?.rows ?? panelDeps?.ROWS) || 1); // Used to convert farm rows into canvas Y coordinates.
     return {
-      pxX: canvas.width / cols,
+      minCol, pxX: canvas.width / cols,
       pxY: canvas.height / rows,
     };
   }
@@ -88,16 +90,16 @@
     if (!canvas || !panelDeps) return false;
     const ctx = canvas.getContext('2d'); // Same 2D context FarmPanel uses for its base map.
     if (!ctx) return false;
-    const { pxX, pxY } = tileMetrics(canvas); // Shared tile dimensions for boxes and livestock.
+    const { minCol, pxX, pxY } = tileMetrics(canvas); // Shared tile dimensions for boxes and livestock.
 
     panelDeps.worldObjects?.forEach?.((obj, key) => {
       if (!obj || (obj.type !== 'sell_crate' && obj.type !== 'supply_box')) return;
       const [col, row] = String(key).split(',').map(Number); // World-object key supplies the exact occupied farm tile.
       if (!Number.isFinite(col) || !Number.isFinite(row)) return;
-      drawServiceMarker(ctx, col, row, pxX, pxY, MARKER_COLORS[obj.type], obj.type);
+      drawServiceMarker(ctx, col - minCol, row, pxX, pxY, MARKER_COLORS[obj.type], obj.type);
     });
 
-    if (!canvas.dataset?.iconMarkers) for (const animal of panelDeps.animalObjects || []) drawLivestockMarker(ctx, animal, pxX, pxY);
+    if (!canvas.dataset?.iconMarkers) for (const animal of panelDeps.animalObjects || []) drawLivestockMarker(ctx, { ...animal, col: animal.col - minCol }, pxX, pxY);
     recolorLegend();
     overlayPasses++;
     return true;

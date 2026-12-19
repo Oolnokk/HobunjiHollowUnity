@@ -221,7 +221,6 @@
   }
 
   function persistCropTile(reticle) {
-    farmWorldDeps.recomputeWater?.(false);
     farmWorldDeps.markTileDirty?.(reticle.col, reticle.row);
     farmWorldDeps.saveFarmLayout?.();
     lastDeps.refreshItemScroll?.();

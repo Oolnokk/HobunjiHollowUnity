@@ -268,7 +268,7 @@
     const grid = deps.getGrid();
     const shippingBoxObject = deps.getShippingBoxObject();
     const supplyBoxObject = deps.getSupplyBoxObject();
-    const layout = { version: 3, tiles: [], objects: {}, furniture: [], decor: [], productionBuildings: window.FarmProduction?.serialize?.() || previousLayout?.productionBuildings || [] };
+    const layout = { version: 3, tiles: [], water: [], objects: {}, furniture: [], decor: [], productionBuildings: window.FarmProduction?.serialize?.() || previousLayout?.productionBuildings || [] };
     layout.farmhousePartitions = window.FarmhouseRoomPlanner?.serialize?.() || previousLayout?.farmhousePartitions || null; // Saved per world, including custom walls and moved join doors.
     const farmPlots = window.FarmPlotEditor?.serialize?.() ?? previousLayout?.farmPlots;
     if (farmPlots?.length) layout.farmPlots = farmPlots; // Persist assigned family plot groups alongside normal layout.
@@ -280,7 +280,8 @@
         const t = grid[r]?.[c];
         if (!t) continue;
         const def = deps.createDayOneTile(c, r);
-        if (t.type !== def.type || (t.crop && t.crop !== deps.CropType.NONE) || t.dewPile) {
+        if (Number.isFinite(t.water) && t.water > 0) layout.water.push([c, r, t.water]); // Sparse moisture checkpoint; zero is implicit.
+        if (t.type !== def.type || (t.type === deps.TileType.TRENCH && t.depth !== def.depth) || (t.crop && t.crop !== deps.CropType.NONE) || t.dewPile) {
           layout.tiles.push({ c, r, type: t.type, depth: t.type === deps.TileType.TRENCH && Number.isFinite(t.depth) ? window.FormatUtils.clamp(t.depth, 0, 1) : 0, crop: t.crop || '', dewPile: t.dewPile || '',
             cropAge: t.crop && t.crop !== deps.CropType.NONE ? t.cropAge : undefined,
             cropReady: t.crop && t.crop !== deps.CropType.NONE ? !!t.cropReady : undefined, fertilized: !!t.fertilized });
@@ -395,6 +396,11 @@
         }
       }
     });
+    if (Array.isArray(layout.water)) {
+      const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+      for (let r = 0; r < rows; r++) for (let c = minCol; c < cols; c++) if (grid[r]?.[c]) grid[r][c].water = 0;
+      for (const [c, r, amount] of layout.water) if (grid[r]?.[c] && Number.isFinite(amount) && amount > 0) grid[r][c].water = amount;
+    }
   }
 
   // Cleans up a legacy bug: createInitialGrid() used to stamp a hardcoded

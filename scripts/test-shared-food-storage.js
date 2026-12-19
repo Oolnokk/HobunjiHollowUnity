@@ -151,6 +151,93 @@ assert.equal(world.fruitTest, 0);
 assert.equal(world.__foodStock.fruitTest, undefined);
 console.log('Shared food storage quality, identities, transfer failures and production reservations: ok');
 
+// Family delivery credits are direct, exact, and replay safe across both saves.
+{
+  const person = character({ fruitTest: 10 });
+  const pending = { ready: [{ key:'fruitTest', stars:2, count:3, familyOwned:true }, { key:'fruitTest', stars:5, count:1 }, { key:'plank', stars:1, count:2, familyOwned:true }] };
+  let stock = { fruitTest: 20 }, writes = 0, layoutSaves = 0, rejectLayoutAt = 2, rejectStorage = false;
+  const deps = { hasFarmPermission: () => true, loadStorage: () => copy(stock),
+    saveStorage(next) { writes++; if (rejectStorage) return false; stock = copy(next); return true; },
+    saveFarmLayout() { return ++layoutSaves !== rejectLayoutAt; } };
+  const api = new Function('window', 'deps', 'let lastError; ' + extract('familyStorageAccess', 'smallStation') +
+    'return {collectShared};')(person.window, deps);
+  assert.equal(api.collectShared(pending,false).ok,false,'credited receipt survives rejected final station clearance');
+  assert.equal(stock.fruitTest,23);
+  assert.equal(stock.plank,2);
+  assert.deepEqual(stock.__foodStock.fruitTest.quality,{2:3,3:20});
+  assert.equal(person.inventory.fruitTest,10,'Pack count is untouched');
+  assert.equal(Object.keys(stock.__familyProcessingReceipts).length,1);
+  const reloaded = copy(pending);
+  assert.equal(api.collectShared(reloaded,false).ok,true);
+  assert.equal(stock.fruitTest,23,'receipt blocks duplicate quantity on retry');
+  assert.equal(stock.plank,2);
+  assert.deepEqual(reloaded.ready,[{key:'fruitTest',stars:5,count:1}],'personal goods are left ready for personal collection');
+  assert.equal(stock.__familyProcessingReceipts,undefined);
+  rejectLayoutAt = layoutSaves + 1;
+  assert.equal(api.collectShared(reloaded,true).ok,false,'first layout rejection cannot credit goods');
+  assert.equal(stock.fruitTest,23);
+  rejectStorage = true;
+  assert.equal(api.collectShared(reloaded,true).ok,false);
+  assert.equal(stock.fruitTest,23);
+  assert.equal(reloaded.ready.length,1);
+  rejectStorage = false;
+  assert.equal(api.collectShared(reloaded,true).ok,true);
+  assert.deepEqual(stock.__foodStock.fruitTest.quality,{2:3,3:20,5:1});
+  const generated = person.window.ItemProcessing.getProcessingOutput('churning','mootMilk');
+  person.window.ItemProcessing.ensureProcessedItemDef(generated);
+  assert.ok(person.owner.stageStorageOutput(stock,generated.key,4,12));
+  const recipient = character();
+  assert.ok(recipient.owner.hydrateStorageDefinition(stock,generated.key));
+  assert.deepEqual(recipient.owner.storageQualityEntries(stock,generated.key),[{stars:4,count:12}]);
+  assert.equal(person.inventory[generated.key],undefined);
+  assert.equal(person.owner.stageStorageOutput(stock,generated.key,0,1),false);
+  assert.equal(person.owner.stageStorageOutput(stock,'__foodStock',2,1),false);
+}
+console.log('Family deliveries preserve grades, identities, full Pack independence and receipt replay safety: ok');
+
+// Run the receipt transaction through the actual world metadata adapter, not only
+// the detached-stock mock above. Force a storage failure, a mixed invalid batch,
+// and a crash after the credit has committed but before station clearance.
+{
+  const person = character({ fruitTest: 10 });
+  let raw = JSON.stringify({ worlds: [{ id:'farm', storage:{ fruitTest: 4 } }, { id:'other', storage:{ fruitTest:99 } }] });
+  let rejectWrites = false, allowed = true, failClear = false;
+  const localStorage = { getItem: () => raw, setItem: (_key,value) => { if (rejectWrites) throw new Error('quota'); raw = value; } };
+  new Function('window','localStorage',read('docs/js/world-meta-store.js'))(person.window,localStorage);
+  const worldMeta = person.window.WorldMetaStore;
+  const makeApi = () => new Function('window','deps','let lastError; '+extract('familyStorageAccess','smallStation')+'return {collectShared};')(person.window,{
+    hasFarmPermission:()=>allowed, loadStorage:()=>worldMeta.loadStorage('farm'), saveStorage:next=>worldMeta.saveStorage('farm',next),
+    saveFarmLayout:()=>!failClear || !worldMeta.loadStorage('farm').__familyProcessingReceipts
+  });
+  const invalid = {ready:[{key:'fruitTest',stars:2,count:2,familyOwned:true},{key:'missingItem',stars:3,count:1,familyOwned:true}]};
+  const first = makeApi();
+  assert.equal(first.collectShared(invalid,false).ok,false,'later invalid output rejects the entire multi-product delivery');
+  assert.deepEqual(worldMeta.loadStorage('farm'),{fruitTest:4});
+  const pending = {ready:[{key:'fruitTest',stars:5,count:2,familyOwned:true},{key:'plank',stars:1,count:4,familyOwned:true}]};
+  allowed=false; assert.equal(first.collectShared(pending,false).ok,false);
+  allowed=true; rejectWrites=true; assert.equal(first.collectShared(pending,false).ok,false);
+  assert.deepEqual(worldMeta.loadStorage('farm'),{fruitTest:4});
+  rejectWrites=false; failClear=true;
+  assert.equal(first.collectShared(pending,false).ok,false);
+  assert.equal(worldMeta.loadStorage('farm').fruitTest,6);
+  // A normal storage deposit while a failed station-clear receipt is outstanding
+  // must preserve the receipt. The next independent transaction consumes it.
+  const store = worldMeta.loadStorage('farm');
+  assert.ok(person.owner.stageStorageOutput(store,'fruitTest',1,1));
+  assert.ok(worldMeta.saveStorage('farm',store));
+  assert.equal(Object.keys(worldMeta.loadStorage('farm').__familyProcessingReceipts).length,1);
+  failClear=false;
+  const restarted = copy(pending);
+  assert.equal(makeApi().collectShared(restarted,false).ok,true);
+  assert.equal(worldMeta.loadStorage('farm').fruitTest,7);
+  assert.deepEqual(worldMeta.loadStorage('farm').__foodStock.fruitTest.quality,{1:1,3:4,5:2});
+  assert.equal(worldMeta.loadStorage('farm').plank,4);
+  assert.equal(worldMeta.loadStorage('farm').__familyProcessingReceipts,undefined);
+  assert.deepEqual(worldMeta.loadStorage('other'),{fruitTest:99},'no stock leaked into another farm');
+  assert.equal(person.inventory.fruitTest,10);
+}
+console.log('Actual world metadata: atomic family delivery, full Pack, permission and quota failures, replay and world isolation: ok');
+
 // Atomic save callback must observe the staged Pack count and grade ledger,
 // and a rejected or throwing commit must restore both without a second write.
 {
@@ -245,3 +332,59 @@ console.log('Shared food storage quality, identities, transfer failures and prod
   assert.equal(persisted.members.test.nonGearInventory.fruitTest, 2);
 }
 console.log('Atomic food transfers and canonical member save: ok');
+
+// Exercise real CookingSystem + FarmCrates, including midnight versus morning,
+// oldest eligible grades, persistent dynamic stock, and rejected canonical saves.
+{
+  const person = character({ fruitTest: 3, plank: 1 });
+  person.owner.recordItemQuality('fruitTest', 1, 1);
+  person.owner.recordItemQuality('fruitTest', 5, 2);
+  person.ITEM_DEFS.fruitTest.sellPrice = 20;
+  const win = person.window;
+  const doc = { getElementById: () => null };
+  win.setInterval = () => 1; win.addEventListener = () => {};
+  win.ShippingPanel = { getShipPrice: key => person.ITEM_DEFS[key]?.sellPrice };
+  class Vec { constructor(x=0,y=0,z=0) { this.set(x,y,z); } set(x,y,z){ Object.assign(this,{x,y,z}); } clone(){ return new Vec(this.x,this.y,this.z); } }
+  const mesh = () => ({ position: new Vec(), userData: {}, add() {} });
+  win.ProceduralFurniture = { CATALOG: { crateStack: [{}, {}, {}] }, buildPartMesh: mesh };
+  const THREE = { Mesh: class { constructor(){ Object.assign(this,mesh()); } }, BoxGeometry: class {}, MeshLambertMaterial: class {} };
+  for (const file of ['shipping-box-config','farm-crates']) new Function('window','document','THREE',read('docs/js/' + file + '.js'))(win,doc,THREE);
+  const calendar = { day: 1, time01: .74 }; // Just before civil midnight.
+  let writable = true, saved;
+  const log = [];
+  const host = { inventory: person.inventory, BASE_PRICES: { fruitTest:20, plank:2 },
+    calendar, scene: { add(){},remove(){} }, TileType: { GRASS:'grass' }, tileSurfaceY: () => 0,
+    hasFarmPermission: () => true, clampInventoryStack(){}, itemIconForKey: key => key,
+    getDeliveryLog: () => log, showToast(){}, getMenuOpen: () => false,
+    saveMemberWorldData(){ if(!writable)return false; saved=copy(win.FarmCrates.serializeShipping()); return true; } };
+  win.FarmCrates.init(host);
+  let box = win.FarmCrates.makeSellCrate(1,1);
+  assert.equal(box.depositItem('fruitTest',1),1);
+  assert.deepEqual(box.snapshot().foodLots.fruitTest,[{stars:1,amount:1}]);
+  calendar.time01=.75; // The cutoff is midnight, not the 06:00 gameplay rollover.
+  assert.equal(box.depositItem('fruitTest',2),2);
+  assert.equal(box.getPendingSaleCountFor('fruitTest'),1);
+  assert.deepEqual(box.snapshot().foodLots.fruitTest,[{stars:1,amount:1},{stars:5,amount:2}]);
+  const checkpoint = copy(saved);
+  box = win.FarmCrates.makeSellCrate(1,1);
+  win.FarmCrates.restoreShipping(checkpoint);
+  assert.equal(box.getContents().fruitTest,3);
+  assert.equal(box.getPendingSaleCountFor('fruitTest'),1);
+  const sale = win.FarmCrates.settlePendingShippingSale();
+  assert.equal(sale.sold,1);
+  assert.equal(sale.earned,Math.round(20*person.owner.valueMultiplierForStars(1)));
+  assert.equal(box.getContents().fruitTest,2);
+  assert.equal(box.withdrawItem('fruitTest',1),1);
+  assert.deepEqual(person.owner.availableQualityEntries('fruitTest'),[{stars:5,count:1}]);
+  writable=false;
+  const before=box.snapshot();
+  assert.equal(box.withdrawItem('fruitTest',1),0);
+  assert.deepEqual(box.snapshot(),before);
+  assert.deepEqual(person.owner.availableQualityEntries('fruitTest'),[{stars:5,count:1}]);
+  assert.equal(box.depositItem('fruitTest',1),0);
+  assert.deepEqual(box.snapshot(),before);
+  assert.equal(person.inventory.fruitTest,1);
+  assert.equal(box.depositItem('plank',1),0);
+  assert.equal(person.inventory.plank,1);
+}
+console.log('Shipping cutoffs, grade FIFO, reload and failed transfers: ok');

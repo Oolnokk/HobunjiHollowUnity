@@ -31,8 +31,9 @@ vm.createContext(context);
 for (const file of ['docs/config/farm-specializations.js', 'docs/js/farm-production.js', 'docs/js/farm-layout-editor.js']) vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
 
 const production = context.FarmProduction;
-production.init({ calendar: { day: 1, time01: 0 }, inventory: {}, ITEM_DEFS: {}, COLS, ROWS, scene: { add() {}, remove() {} }, worldObjects: objects,
-  hasFarmPermission: () => allowed, getGrid: () => [], surfaceY: () => 0, saveFarmLayout: () => { saves++; return true; }, saveMemberWorldData() {}, showToast() {}, debugLog() {} });
+const inventory = {}; let rejectLayout = false;
+production.init({ calendar: { day: 1, time01: 0 }, inventory, ITEM_DEFS: {}, COLS, ROWS, scene: { add() {}, remove() {} }, worldObjects: objects,
+  hasFarmPermission: () => allowed, getGrid: () => [], surfaceY: () => 0, saveFarmLayout: () => { saves++; return !rejectLayout; }, saveMemberWorldData() {}, showToast() {}, debugLog() {} });
 
 // Compost bins are shipping-box-like: width x ceil(width/2), matching their authored asset.
 const defs = context.FARM_SPECIALIZATIONS_CONFIG.buildings;
@@ -75,6 +76,18 @@ assert.equal(adapter.move(barn, barn.col - 2, barn.row).ok, true);
 assert.deepEqual({ ...moves[0], ids: Array.from(moves[0].ids) }, { ids: ['barnA'], dCol: -2, dRow: 0 });
 assert.equal(adapter.rotate(barn).ok, true);
 assert.deepEqual(moves[1], { rotate: 'barnA' }, 'barn rotation goes through its domain authority');
+const plan = { type: 'placeFarmPlan', kind: 'production', key: 'compostBinSmall' };
+inventory[defs.compostBinSmall.planItem] = 1;
+const preview = adapter.previewPlacement({x:5.5,z:8.5}, plan);
+assert.equal(preview.valid,true);
+rejectLayout = true;
+assert.equal(adapter.place({x:5.5,z:8.5},plan).ok,false);
+assert.equal(inventory[defs.compostBinSmall.planItem],1,'failed placement refunds the plan');
+assert.equal(objects.get(preview.col+','+preview.row),undefined,'failed placement clears occupancy');
+rejectLayout = false;
+assert.equal(adapter.place({x:5.5,z:8.5},plan).ok,true);
+assert.ok(objects.get(preview.col+','+preview.row));
+assert.equal(inventory[defs.compostBinSmall.planItem],0);
 allowed = false;
 assert.equal(adapter.rotate(barn).ok, false);
 adapter.refresh();
