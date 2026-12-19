@@ -70,7 +70,7 @@
     ['engh-sho::female', -49.500000000000014, 27.5, [-0.24815066240089945,0.46042886220274515,0,0.755791], [0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0], [71.9398595258999,112.5], 0.95,0.975,0.95,1.225,1.325,0],
   ];
 
-  const creatureShoulderScales = Object.freeze({"dabinggi-hound": 1.319, "drenkirra": 1.0, "gar-wolf": 1.29, "grehlr": 1.074, "moot": 1.083, "nazgraku": 1.166, "nelk": 0.765, "pingdort": 1.684, "puktuk": 1.044, "skeeri-small": 1.532, "tzatzul-hatchling": 2.082, "uumkaoii": 1.355, "voorg-ass": 1.118, "skeeri": 1.532, "skeeri-large": 0.426, "skeeri-medium": 2.328, "tzatzul": 1.301}); // Shoulder-pet-only size multiplier per species, fitted so each perched Small pet's top reaches (never passes) its carrier's eye line; ground size is untouched.
+  const creatureShoulderScales = Object.freeze({"drenkirra": 1.0, "skeeri": 1.532, "skeeri-small": 1.532, "skeeri-large": 0.426, "skeeri-medium": 2.328, "tzatzul": 1.301}); // Shoulder-pet-only size multiplier per species, fitted so each perched Small pet's top reaches (never passes) its carrier's eye line; ground size is untouched.
   const previousCharacterPerchScales = Object.freeze({"engh-sho::female": 0.755791, "engh-sho::male": 0.810214, "kenkari::female": 0.775888, "kenkari::male": 0.614768, "mao-ao::female": 0.638716, "mao-ao::male": 0.697225, "mashtzarr::female": 0.678086, "mashtzarr::male": 0.411328, "tletingan::female": 0.725544, "tletingan::male": 0.924561}); // Stock perch sizes before the shoulder-pet/head-size retune; migrates only untouched copies (never an explicitly edited scale).
   const staleCharacterPerchScales = Object.freeze({"tletingan::male":0.957582,"engh-sho::male":0.896974,"mao-ao::male":1,"mao-ao::female":0.972531,"kenkari::male":1.217687,"kenkari::female":1.093433,"tletingan::female":1.016629,"mashtzarr::male":1.412534,"mashtzarr::female":1.617147,"engh-sho::female":0.950541,"nohuknuk::male":1,
     "nuhongan::male":0.667566,"nuhongan::female":0.708730,"longoran::male":1.776533,"longoran::female":1.996992,
@@ -177,18 +177,23 @@
     moot: Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }), medium: Object.freeze({ x: 0.75, y: 0.75 }) }), // Exact previous Moot Small/Medium stock defaults.
     drenkirra: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
   });
-  const previousSmallSizeScales = Object.freeze({ // Stock Small rows before the shared "Small ≈ Drenkirra opaque area" retune; migrates only untouched copies.
-    grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }),
-    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.33, y: 0.4 }) }), // Non-uniform Small row retired: Y now matches X.
-    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }),
-    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.24, y: 0.24 }) }),
-    puktuk: Object.freeze({ small: Object.freeze({ x: 0.28, y: 0.28 }) }),
-    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.34, y: 0.34 }) }),
-    nelk: Object.freeze({ small: Object.freeze({ x: 0.44, y: 0.44 }) }),
-    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.5, y: 0.5 }) }),
-    moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }),
-    pingdort: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
+  const legacyForcedSmallSizeScales = Object.freeze({ grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }), moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }), pingdort: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }) }); // Old editor-forced Grehlr Small default (V15.22 fallback).
+  const previousSmallSizeScales = Object.freeze({ // Small rows before the Drenkirra-anchored shoulder fit; migrates only untouched copies.
+    grehlr: Object.freeze({ small: Object.freeze({ x: 0.28, y: 0.28 }) }),
+    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.33, y: 0.33 }) }),
+    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.46, y: 0.46 }) }),
+    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.3, y: 0.3 }) }),
+    puktuk: Object.freeze({ small: Object.freeze({ x: 0.34, y: 0.34 }) }),
+    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.44, y: 0.44 }) }),
+    nelk: Object.freeze({ small: Object.freeze({ x: 0.78, y: 0.78 }) }),
+    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.62, y: 0.62 }) }),
+    moot: Object.freeze({ small: Object.freeze({ x: 0.43, y: 0.43 }) }),
+    pingdort: Object.freeze({ small: Object.freeze({ x: 1.5, y: 1.5 }) }),
+    'tzatzul-hatchling': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }),
+    skeeri: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
+    'skeeri-small': Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
   });
+
   const staleCreatureGroundOffsets = Object.freeze({
     pingdort: Object.freeze({ large: 0.14842300556586271, medium: 0.14842300556586271, small: 0.14842300556586271 }), // Exact previous floor table; the newly authored Small offset is 0.07.
     skeeri: Object.freeze({ large: 0, medium: 0, small: 0 }), // Old automatic floor sentinel from uncalibrated domestic Skeeri editor data.
@@ -440,6 +445,16 @@
   for (const [kind, position] of Object.entries(suppliedCreatureShoulderGrips)) if (masterCreatures[kind]) masterCreatures[kind].anchors.shoulderGrip.position = { x: 0, y: position[1], z: position[2] }; // Grip X is always 0.
   for (const profile of Object.values(masterCreatures)) profile.anchors.shoulderGrip.rotationDeg = { ...profile.anchors.shoulderGrip.rotationDeg, y: 0 }; // Creature grips are neutral; the facing correction now lives on the character perch.
   for (const profile of Object.values(masterCharacters)) if (profile.anchors?.shoulderPerch) profile.anchors.shoulderPerch.rotationDeg = { ...profile.anchors.shoulderPerch.rotationDeg, y: -61 }; // Every NPC/character perch carries the -61 degree yaw.
+  const shoulderFitSmallClassFactors = Object.freeze({"grehlr": 1.074, "gar-wolf": 1.29, "dabinggi-hound": 1.319, "uumkaoii": 1.355, "puktuk": 1.044, "voorg-ass": 1.118, "nelk": 0.765, "nazgraku": 1.166, "moot": 1.083, "pingdort": 1.684, "tzatzul-hatchling": 2.082}); // Former shoulder-only multipliers, now folded into each species' Small class (Drenkirra is the unscaled anchor).
+  for (const [kind, factor] of Object.entries(shoulderFitSmallClassFactors)) {
+    const profile = masterCreatures[kind];
+    if (!profile) continue;
+    const round4 = value => Math.round(value * 1e4) / 1e4;
+    const size = round4(profile.sizeScales.small.x * factor);
+    profile.sizeScales.small = { x: size, y: size };
+    if (Number(profile.groundOffsets?.small) > 0) profile.groundOffsets.small = round4(profile.groundOffsets.small * factor);
+    if (profile.sizeScalePercentages) profile.sizeScalePercentages.small = { x: size * 100, y: size * 100 };
+  }
   for (const [kind, shoulderScale] of Object.entries(creatureShoulderScales)) if (masterCreatures[kind]) masterCreatures[kind].shoulderScale = shoulderScale; // Applied only while perched on a carrier's shoulder.
   const masterProfiles = { characters: clone(masterCharacters), creatures: clone(masterCreatures), creatureTransformAliases };
   const master = { version: MASTER_VERSION, schema: MASTER_SCHEMA, assembledAt: '2026-09-03', provenance: MASTER_PROVENANCE, transformSpeciesAliases: characterTransformAliases, profiles: masterProfiles };
@@ -619,7 +634,7 @@
     return source;
   }
   function repairKnownCreatureSizeScale(kind, merged, canonical) {
-    const staleRows = [staleCreatureSizeScales[kind], supersededCreatureSizeScales[kind], previousSmallSizeScales[kind]].filter(Boolean); // Preserve custom class edits while upgrading old stock values.
+    const staleRows = [staleCreatureSizeScales[kind], supersededCreatureSizeScales[kind], previousSmallSizeScales[kind], legacyForcedSmallSizeScales[kind]].filter(Boolean); // Preserve custom class edits while upgrading old stock values.
     if (!staleRows.length) return false;
     let repaired = false;
     merged.sizeScales ||= clone(canonical.sizeScales || {});
@@ -889,7 +904,7 @@
         if (isStaleGroundOffsets(kind, candidate.groundOffsets)) stale.push(`${kind}.groundOffsets`);
         if (isStaleCreatureFrame(kind, candidate.chatheadFrame)) stale.push(`${kind}.chatheadFrame`);
       }
-      for (const [kind, staleByClass] of [...Object.entries(staleCreatureSizeScales), ...Object.entries(supersededCreatureSizeScales), ...Object.entries(previousSmallSizeScales)]) {
+      for (const [kind, staleByClass] of [...Object.entries(staleCreatureSizeScales), ...Object.entries(supersededCreatureSizeScales), ...Object.entries(previousSmallSizeScales), ...Object.entries(legacyForcedSmallSizeScales)]) {
         for (const [sizeClass, staleScale] of Object.entries(staleByClass)) {
           const liveScale = live?.creatures?.[kind]?.sizeScales?.[sizeClass];
           if (sameNumber(liveScale?.x, staleScale.x) && sameNumber(liveScale?.y, staleScale.y)) stale.push(`${kind}.sizeScales.${sizeClass}`);

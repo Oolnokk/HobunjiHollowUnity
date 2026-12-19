@@ -7741,6 +7741,40 @@ function selectedRigAnchorName(actor = selectedAnimationActor()) {
   return name;
 }
 
+function gameResolvedShoulderPerchWorld(actor) {
+  // Where game.js really puts the shoulder perch: the master's source pixel on the (default UV-flipped) portrait, not the stored XYZ.
+  const portraitApi = window.PNGPlaneAvatar;
+  const master = window.HOBUNJI_ATTACHMENT_RIG_MASTER;
+  if (!portraitApi?.resolveSkinnedPixelWorldPosition || !master || actor?.source?.type !== 'npc' || !actor.model) return null;
+  const carrierKey = characterRigProfileKey({ appearance: actor.source.appearance, species: actor.source.species, gender: actor.source.gender });
+  const [species, gender] = String(carrierKey).split('::');
+  const aliases = master.transformSpeciesAliases || {};
+  const sourcePixel = (master.profiles?.characters?.[carrierKey] || master.profiles?.characters?.[(aliases[species] || species) + '::' + gender])?.anchors?.shoulderPerch?.sourcePixel;
+  if (!sourcePixel) return null;
+  actor.model.updateWorldMatrix(true, true);
+  const candidates = [];
+  actor.model.traverse(mesh => { if (mesh.isMesh) candidates.push(mesh); });
+  for (const mesh of candidates) {
+    let skinnedRoot = null;
+    try { skinnedRoot = portraitApi.resolveSkinnedPortraitRoot?.(mesh); } catch {}
+    for (const target of [skinnedRoot, mesh, actor.model]) {
+      if (!target) continue;
+      try { const world = portraitApi.resolveSkinnedPixelWorldPosition(target, sourcePixel); if (world) return world; } catch {}
+    }
+  }
+  return null;
+}
+function reflectGameFlipOnShoulderPerch(actor) {
+  // Preview parity: show the carrier's perch (and so the pet) where the flipped in-game portrait puts it, except while a gizmo drag is in progress. The game ignores the stored XYZ whenever the master has a source pixel, so the preview follows the pixel too.
+  if (actor?.source?.type !== 'npc' || !actor.rigAnchors?.shoulderPerch) return;
+  if (animationAuthor.transformControls?.dragging) return; // Never fight an in-progress gizmo drag.
+  const world = gameResolvedShoulderPerchWorld(actor);
+  const group = actor.rigAnchors.shoulderPerch;
+  if (!world || !group.parent) return;
+  group.parent.updateWorldMatrix(true, false);
+  group.position.copy(group.parent.worldToLocal(world.clone()));
+  group.updateMatrixWorld(true);
+}
 function applyAttachmentRigProfileToActor(actor) {
   const profile = attachmentRigProfileForActor(actor);
   if (!profile || !actor?.rigAnchors) return;
@@ -7752,6 +7786,7 @@ function applyAttachmentRigProfileToActor(actor) {
       : profile.anchors[name];
     applyTransformSnapshot(group, snapshot);
   }
+  reflectGameFlipOnShoulderPerch(actor);
   updateActorAttachmentAlignment(actor);
   updateRigAnchorVisibility(actor);
 }

@@ -138,7 +138,7 @@ for(const kind of ['grehlr','uumkaoii']) {
   assert.equal(defaultGrip.rotationDeg.y,current.rotationDeg.y,kind+' default yaw matches game');
 }
 // Grehlr and Moot keep the shared authored Small scale across the old editor normalization layer.
-for(const [kind,retired,expected] of [['grehlr',.2,.28],['grehlr',.3,.28],['grehlr',.25,.28],['moot',.35,.43],['moot',.3,.43],['moot',.27,.43]]) {
+for(const [kind,retired,expected] of [['grehlr',.2,.3007],['grehlr',.3,.3007],['grehlr',.25,.3007],['moot',.35,.4657],['moot',.3,.4657],['moot',.27,.4657]]) {
   const input=library();
   input.creatures[kind]=clone(master.profiles.creatures[kind]);
   input.creatures[kind].sizeScales.small={x:retired,y:retired};
