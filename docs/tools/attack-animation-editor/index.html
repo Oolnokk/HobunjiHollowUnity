@@ -411,7 +411,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261218h711fa6b"></script>
+<script src="../../js/held-action-animations.js?v=20261219hcdfccf8"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -424,6 +424,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/festival-ancestor-figures.js?v=20261215sharedCarving1"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
 <script type="module">
 import * as THREE from 'three';
+window.THREE = window.THREE || THREE; // Classic-script hand modules (wing-portrait-whisker.js, ...) read the global; this page only imports three as a module.
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 // Statue Author freezes the already-assembled rig into reusable furniture geometry.

@@ -138,6 +138,7 @@
     const parrotAimPoint = new THREE.Vector3();
     const parrotElbowBySide = { left: new THREE.Vector3(), right: new THREE.Vector3() };
     const parrotElbowValid = { left: false, right: false };
+    const wingBack = { x: 0, y: 0, z: -1 }; // Far side of the portrait plane in socket-parent space: where the wing end must sit relative to the shoulder target.
     const wingWhiskerCtx = { left: { root: null, restBone: 0, distance: 0 }, right: { root: null, restBone: 0, distance: 0 } }; // Wing shape-key driver context (js/wing-portrait-whisker.js).
     const localGripAxis = new THREE.Vector3(1, 0, 0); // Across the grasp; first allowed proximal-target hinge.
     const localPalmNormalAxis = new THREE.Vector3(0, 0, -1); // Authored source palms face away from camera, so the directed palm normal is local -Z.
@@ -519,7 +520,7 @@
     };
 
     rig.shoulderPositionLocal = (side,out) => { const point=shoulderInParent(side);return point ? out.copy(point) : null; }; // Paired poses capture the same authored/scanned shoulder the existing hand aim uses.
-    rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side),socket=socketFor(side);if(!shoulder||!socket)return null;if(parrotElbowValid[side]&&aimsAtArmAnchor(side))return out.copy(parrotElbowBySide[side]);const solved=resolveElbowInParent(side,shoulder,out);if(solved?.source==='pose-authored')return out.copy(solved.elbow);return out.copy(shoulder).lerp(socket.position,.5); }; // Authored elbow or a live arm midpoint for legacy poses.
+    rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side),socket=socketFor(side);if(!shoulder||!socket)return null;if(parrotElbowValid[side]&&aimsAtArmAnchor(side))return out.copy(parrotElbowBySide[side]);const solved=resolveElbowInParent(side,shoulder,out);if(solved?.source==='pose-authored'||solved?.source==='auto-limited')return out.copy(solved.elbow);return out.copy(shoulder).lerp(socket.position,.5); }; // Authored elbow or a live arm midpoint for legacy poses.
     rig.idlePositionLocal = (side, out) => { // Read-only neutral wrist for Koma/food; no temporary tool or hand-pose ownership.
       const shoulder = shoulderInParent(side);
       if (!shoulder || !out?.set) return null;
@@ -609,18 +610,24 @@
           shoulder.y + Number(authoredOffset.y || 0),
           shoulder.z + Number(authoredOffset.z || 0),
         );
-      } else {
-        // Legacy animations predate elbow keyframes. Preserve their old hand-to-
-        // shoulder targeting; midpoint creation belongs exclusively to the editor.
-        target.copy(shoulder);
       }
+      // No authored elbow: place one automatically from the elbow's rotational limits (js/arm-elbow-limits.js:
+      // flexion range + swivel about the shoulder-wrist line), so every pose gets a plausible elbow to target. A
+      // hand at full reach yields a straight arm = the old hand-to-shoulder aim. Midpoint creation stays the editor's.
+      const limits = !authoredOffset && !window.DevTestingSwitchbox?.flags?.noAutoElbow ? global.ArmElbowLimits : null;
+      let autoSolve = null;
+      if (limits) autoSolve = limits.solve({ side, shoulder, hand: socket.position, reach: armGuideLength(side) }, target);
+      else if (!authoredOffset) target.copy(shoulder); // Switchbox bypass / module missing: legacy shoulder target.
       const upperArmLength = target.distanceTo(shoulder);
       const forearmLength = target.distanceTo(socket.position);
       const shoulderWristDistance = shoulder.distanceTo(socket.position);
       const diagnosticArmLength = armGuideLength(side);
       return {
         elbow: target,
-        source: authoredOffset ? 'pose-authored' : 'legacy-shoulder-target',
+        source: authoredOffset ? 'pose-authored' : autoSolve ? 'auto-limited' : 'legacy-shoulder-target',
+        generated: !!autoSolve,
+        elbowFlexion: autoSolve ? autoSolve.flexion : null, // Radians; 0 = straight arm.
+        elbowClamped: autoSolve ? autoSolve.clamped : null, // 'reach' | 'flexion' | null.
         authoredOffset: authoredOffset ? { x: authoredOffset.x, y: authoredOffset.y, z: authoredOffset.z } : null,
         diagnosticArmLength,
         upperArmLength,
@@ -784,13 +791,18 @@
       if (rig.copyGlbUpLocal?.(side, parrotPole)) parrotPole.applyQuaternion(authoredQuaternion).applyMatrix3(socketFrameFix);
       else parrotPole.set(Math.sign(shoulder.x) || (side === 'left' ? 1 : -1), 0, -1);
       const straight = solveTwoBoneElbow(socket.position, shoulder, boneLength, parrotPole, out);
+      // A GENERATED elbow (bone longer than the distance to the shoulder) must end up BEHIND the shoulder target, never
+      // flush with it or in front: swing the wing end back about the wrist as far as the elbow's flexion limit allows
+      // (js/arm-elbow-limits.js). A straight arm (shoulder at least one bone away) is left exactly as solved.
+      const limits = window.DevTestingSwitchbox?.flags?.noAutoElbow ? null : global.ArmElbowLimits;
+      const behind = limits && !straight ? limits.pushWingEndBehind({ wrist: socket.position, shoulder, cap: out, bone: boneLength, back: wingBack }, out) : null;
       parrotAimPoint.copy(straight ? shoulder : out);
       return {
         elbow: out,
         aimPoint: parrotAimPoint,
         straight,
         generated: true,
-        source: straight ? 'parrot-straight' : 'parrot-two-bone',
+        source: straight ? 'parrot-straight' : behind?.moved ? 'parrot-behind-shoulder' : 'parrot-two-bone',
         authoredOffset: authoredSolve?.authoredOffset || null,
         diagnosticArmLength: boneLength + out.distanceTo(shoulder),
         upperArmLength: out.distanceTo(shoulder),
