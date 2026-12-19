@@ -9,7 +9,7 @@
     '#menuPanel .loadout-option-desc', '#menuPanel .sh-desc',
     '#menuPanel .companion-attack-masteries > div',
   ].join(', '); // Description hosts in Inventory, Mastery, Loadout, Enchantments, crafting and companions.
-  const AMBIGUOUS_HEAVY_CONTEXT = /^\s+(?:attack|weapon|stance|hit|strike|blade|swing|tool|armor|armour|loadout|idle|guard|charge)\b/i; // Prevents the Heavy debuff from hijacking ordinary combat prose.
+  const AMBIGUOUS_HEAVY_CONTEXT = /^\s+(?:attacks?|weapons?|stances?|hits?|strikes?|blades?|swings?|tools?|armor|armour|loadouts?|idle|guard|charge)\b/i; // Prevents the Heavy debuff from hijacking ordinary combat prose.
   const diagnostics = { installed: false, linked: 0, opens: 0, returns: 0, lastEffect: null, lastOrigin: null, errors: [] }; // Accessible in-game for mobile users.
   let matcher = null; // Compiled once from ResourceSystem's canonical status names.
   let tokenIds = null; // Exact visible term -> canonical status ID.
