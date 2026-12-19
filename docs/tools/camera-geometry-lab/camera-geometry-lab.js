@@ -45,6 +45,7 @@
     stencil:{label:'Original geometry + depth-aware stencil',geometry:false,shoulder:false,wing:false,mask:true,depth:true,portrait:true},
     flat:{label:'Original geometry + screen-space stencil (previous mask)',geometry:false,shoulder:false,wing:false,mask:true,depth:false,portrait:true,wrap:false},
     unmasked:{label:'Original geometry — no overwear mask',geometry:false,shoulder:false,wing:false,mask:false,portrait:true},
+    shapekeys:{label:'Shape keys only — no camera geometry, tilt, deformation, overwear mask or torso wrap',geometry:false,shoulder:false,wing:false,mask:false,portrait:true,wrap:false},
     raw:{label:'Raw wings — no mask or portrait',geometry:false,shoulder:false,wing:false,mask:false,portrait:false},
     previous:{label:'Previous game: far-wing geometry + screen-space stencil',geometry:true,shoulder:true,wing:true,mask:true,depth:false,portrait:true,wrap:false},
     tilt:{label:'Shoulder tilt only',geometry:true,shoulder:true,wing:false,mask:false,portrait:true},
@@ -127,7 +128,8 @@
     for(const id of ['labPauldronMode','labGate','labMaskLayers','labWrap','labEnabled','labShoulder','labWing','labStencil','labDepthAware','labPortrait','labKeyframes','labWingMode','labSide','labWingPauldron',...Object.keys(geometryDefaults)]){
       el(id).addEventListener('input',()=>{el('labPreset').value='custom';});
     }
-    applyPreset(DEFAULT_PRESET);
+    const wanted=(()=>{try{return new URLSearchParams(global.location?.search||'').get('preset');}catch(_){return null;}})(); // ?preset=shapekeys opens the lab with only the wing shape keys active.
+    applyPreset(wanted&&PRESETS[wanted]?wanted:DEFAULT_PRESET);
     function settings(){return {yawDead:numeric('labYawDead'),pitchDead:numeric('labPitchDead'),clearance:numeric('labClearance'),grazing:numeric('labGrazing'),maxShift:numeric('labMaxShift'),maxTilt:numeric('labMaxTilt'),shoulder:el('labShoulder').checked,side:el('labSide').value,
       wing:el('labWing').checked,wingClearance:numeric('labWingClearance'),wingBand:numeric('labWingBand'),wingStart:numeric('labWingStart'),wingGrazing:numeric('labWingGrazing'),wingMode:el('labWingMode').value,wingPauldron:el('labWingPauldron').checked,wingMargin:numeric('labWingMargin'),wingFeather:numeric('labWingFeather')};}
     el('labExport').onclick=()=>{
