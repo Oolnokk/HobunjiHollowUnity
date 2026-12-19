@@ -25,6 +25,7 @@
   let originalMenu = null; // Retained live pane, not a reconstructed tab.
   let originalScroll = []; // Saved scroll offsets for the source menu's existing containers.
   let originLabel = 'menu'; // Used by the contextual return control.
+  let originEffect = null; // Stable fallback link ID, even after following nested statuses.
   const history = []; // Nested status links pop to the prior page before returning to source.
 
   function statusDefinitions() {
@@ -77,28 +78,34 @@
     return link;
   }
 
-  function linkText(node) {
-    if (!matcher || !node?.parentElement || node.parentElement.closest('.compendium-effect-link')) return;
-    const text = node.nodeValue;
-    if (!text || !matcher.test(text)) { matcher.lastIndex = 0; return; }
+  function effectMentions(text) {
+    if (!matcher || !text) return [];
     matcher.lastIndex = 0;
-    const pieces = document.createDocumentFragment();
-    let position = 0;
-    let added = 0;
+    const matches = []; // Canonical term matches, shared by rendering and pure regression tests.
     for (const match of text.matchAll(matcher)) {
       const term = match[0];
       if (term === 'Heavy' && AMBIGUOUS_HEAVY_CONTEXT.test(text.slice(match.index + term.length))) continue;
       const id = tokenIds.get(term);
-      if (!id) continue;
-      if (match.index > position) pieces.append(document.createTextNode(text.slice(position, match.index)));
-      pieces.append(makeLink(term, id));
-      position = match.index + term.length;
-      added++;
+      if (id) matches.push({ term, id, start: match.index, end: match.index + term.length });
     }
-    if (!added) return;
+    return matches;
+  }
+
+  function linkText(node) {
+    if (!node?.parentElement || node.parentElement.closest('.compendium-effect-link')) return;
+    const text = node.nodeValue;
+    const mentions = effectMentions(text);
+    if (!mentions.length) return;
+    const pieces = document.createDocumentFragment();
+    let position = 0;
+    for (const mention of mentions) {
+      if (mention.start > position) pieces.append(document.createTextNode(text.slice(position, mention.start)));
+      pieces.append(makeLink(mention.term, mention.id));
+      position = mention.end;
+    }
     if (position < text.length) pieces.append(document.createTextNode(text.slice(position)));
     node.replaceWith(pieces);
-    diagnostics.linked += added;
+    diagnostics.linked += mentions.length;
   }
 
   function linkHost(host) {
@@ -145,15 +152,19 @@
     history.length = 0;
     diagnostics.returns++;
     const focusTarget = originalFocus?.isConnected ? originalFocus
-      : originalMenu?.querySelector?.('.compendium-effect-link[data-compendium-effect-id="' + diagnostics.lastEffect + '"]')
+      : originalMenu?.querySelector?.('.compendium-effect-link[data-compendium-effect-id="' + originEffect + '"]')
       || originalMenu?.querySelector?.('[aria-selected="true"], [aria-pressed="true"]')
       || originalMenu;
     const offsets = originalScroll;
     originalFocus = null;
+    originalMenu = null;
     originalScroll = [];
+    originEffect = null;
     // The source DOM was never torn down; reapplying offsets protects against focus-driven scrolling.
     const finish = () => {
-      try { focusTarget?.focus?.({ preventScroll: true }); } catch (_) {}
+      if (document.getElementById('menuPanel')?.classList?.contains('open')) {
+        try { focusTarget?.focus?.({ preventScroll: true }); } catch (_) {}
+      }
       for (const saved of offsets) if (saved.node.isConnected) {
         saved.node.scrollTop = saved.top;
         saved.node.scrollLeft = saved.left;
@@ -192,7 +203,10 @@
       originalFocus = link || document.activeElement;
       originalMenu = link?.closest?.('.mp-pane') || menu.querySelector('.mp-pane.active') || menu;
       originalScroll = saveScroll(link || originalMenu);
-      originLabel = menu.querySelector('.mp-tab.active')?.textContent?.trim().replace(/^[^\p{L}\p{N}]+/u, '') || 'menu';
+      const activeTab = menu.querySelector('.mp-tab.active'); // Icons can replace the visible tab text, so use its stable tab identity.
+      const tabKey = activeTab?.dataset?.mpanel || 'menu';
+      originLabel = activeTab?.getAttribute?.('aria-label') || tabKey.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+      originEffect = id;
       diagnostics.lastOrigin = originLabel;
       history.length = 0;
     } else if (history[history.length - 1] === id) return true;
@@ -317,13 +331,14 @@
     injectStyles();
     menu.querySelectorAll(HOST_SELECTOR).forEach(linkHost);
     observer = new MutationObserver(linkNewDescriptions);
-    observer.observe(menu, { childList: true, characterData: true, subtree: true });
+    observer.observe(menu.querySelector('.mp-body') || menu, { childList: true, characterData: true, subtree: true });
     diagnostics.installed = true;
     return true;
   }
 
   window.CompendiumContextLinks = {
     install, openEffect, close: restoreSource,
+    __test: { rebuildMatcher: () => { matcher = buildMatcher(); return !!matcher; }, effectMentions }, // Pure matching contract for Node tests.
     debug: () => ({ ...diagnostics, active: !!modal && !modal.hidden, history: [...history], originConnected: !!originalMenu?.isConnected }),
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install, { once: true });
