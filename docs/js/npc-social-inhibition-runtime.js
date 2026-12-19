@@ -520,7 +520,8 @@
 
   function arrivedForSocialPose(walker, target) {
     if (!walker?.root || !target) return false;
-    if (!Number.isFinite(target.c) || !Number.isFinite(target.r)) return false;
+    // Facing-only presentation targets have no navigation destination.
+    if (!Number.isFinite(target.c) || !Number.isFinite(target.r)) return walker.state === 'idle';
     return Math.hypot(walker.root.position.x - (target.c + 0.5), walker.root.position.z - (target.r + 0.5)) <= 0.72;
   }
 

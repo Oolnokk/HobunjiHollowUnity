@@ -1005,10 +1005,12 @@
   // Do not consume a once-a-day greeting from actors who cannot actually respond.
   function greetingAvailable(walker, babyAnchor = null) {
     const id = walker?.rec?.id;
-    return !!id && !walker.rec.dead && !walker.rec.deceased
-      && (babyAnchor || (walker.root?.visible !== false && !!walker.root?.position))
+    if (!id || walker.rec.dead || walker.rec.deceased
+      || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(id)) return false;
+    // A visible carried baby speaks from its burden, not the paused cradle walker.
+    if (babyAnchor) return !!babyAnchor.group && babyAnchor.group.visible !== false;
+    return walker.root?.visible !== false && !!walker.root?.position
       && !walker._bedLieActive && walker.pause !== Infinity && !walker.combatTutorialSuspended
-      && !window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(id)
       && !window.NpcConversations?.isBusy?.(walker)
       && !window.CharacterActionLocks?.isLocked?.('npc:'+id,'pose');
   }
@@ -1025,7 +1027,7 @@
     if (!greetingAvailable(walker,babyAnchor)) return false;
     // The active event remains in this list through its final opacity fade,
     // so this releases the NPC only after the prior greeting is fully gone.
-    if (state.active.some(event => event.speakerId === speakerId) || window.FestivalDialogue?.isStorytellingSpeaker?.(speakerId)) return false;
+    if (hasActiveGreetingFor(speakerId) || (!newborn && state.active.some(event => event.speakerId === speakerId)) || window.FestivalDialogue?.isStorytellingSpeaker?.(speakerId)) return false;
     const targetId = target.id;
     const proximityKey = `${speakerId}>${targetId}`; // Used by the existing dwell timer; relationship policy is intentionally deferred until a greeting is otherwise ready to fire.
     const key = greetPairKey(day, speakerId, targetId);

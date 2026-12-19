@@ -176,6 +176,11 @@ function makeRenderer(window, log) {
   renderer.render(world, {});
   window.RenderHooks.endWorldFrame();
   assert.equal(window.NpcSocialInhibition.getDebug().facingApplications, 2, 'the next world frame applies again');
+  walker.currentScheduleTarget = { c: 20, r: 20, socialLookAt: { x: 21, z: 21 } };
+  window.RenderHooks.beginWorldFrame({ renderer, scene: world });
+  renderer.render(world, {});
+  window.RenderHooks.endWorldFrame();
+  assert.equal(window.NpcSocialInhibition.getDebug().facingApplications, 2, 'idle status alone cannot apply a distant navigation target');
 }
 
 // Exercise two draws in the same frame with the production portrait hooks.

@@ -101,6 +101,8 @@ async function main() {
 
   // With the real walker far away, only the carried proxy can be close enough to trigger the player greeting.
   carryAnchor = { mapId: 'interior', group: carriedGroup };
+  walker.pause = Infinity; // The real cradle walker is paused and hidden while the burden is carried.
+  babyRoot.visible = false;
   sceneAvailable = false;
   ambient.update(10000); // First normal 5 Hz scan starts the existing 300 ms dwell timer.
   ambient.update(10400); // Scene is unavailable; the baby's one daily greeting must not be spent.
@@ -113,6 +115,8 @@ async function main() {
   assert.equal(ambient.getDebug().lastBabySpeech.root, carriedGroup.name);
 
   infant = false;
+  walker.pause = 0;
+  babyRoot.visible = true;
   proxyActive = false;
   carryAnchor = null;
   const toddler = ambient.show(babyRoot, 'Up! Up!', { speakerId: walker.rec.id });
