@@ -10,6 +10,12 @@
     '#menuPanel .companion-attack-masteries > div',
   ].join(', '); // Description hosts in Inventory, Mastery, Loadout, Enchantments, crafting and companions.
   const AMBIGUOUS_HEAVY_CONTEXT = /^\s+(?:attacks?|weapons?|stances?|hits?|strikes?|blades?|swings?|tools?|armor|armour|loadouts?|idle|guard|charge)\b/i; // Prevents the Heavy debuff from hijacking ordinary combat prose.
+  const SHORT_STATUS_ALIASES = new Set([
+    'Shambling', 'Wounded', 'Bleeding', 'Congealed', 'Infected', 'Winded',
+    'Frostbitten', 'Entranced', 'Bruised', 'Shattered', 'Burning', 'Kindling',
+    'Furious', 'Unshackled', 'Weightless', 'Moralized', 'Windblown',
+    'Leadbound', 'Soulweighted', 'Veilmarked', 'Demented', 'Panicked', 'Hyped',
+  ]); // Used only to hyperlink unambiguous status-specific shorthand; never generic terms such as Current or Guardian.
   const diagnostics = { installed: false, linked: 0, opens: 0, returns: 0, lastEffect: null, lastOrigin: null, errors: [] }; // Accessible in-game for mobile users.
   let matcher = null; // Compiled once from ResourceSystem's canonical status names.
   let tokenIds = null; // Exact visible term -> canonical status ID.
@@ -43,7 +49,7 @@
       if (!name) continue;
       tokenIds.set(name, id);
       const suffix = name.match(/^(.{5,}?) (Health|Stamina|Footing)$/);
-      if (suffix) {
+      if (suffix && SHORT_STATUS_ALIASES.has(suffix[1])) {
         const alias = suffix[1];
         if (!aliases.has(alias)) aliases.set(alias, id);
         else aliases.set(alias, null);
