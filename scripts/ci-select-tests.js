@@ -23,6 +23,7 @@ const TESTS = Object.freeze({
     stone_age: { file: 'scripts/test-stone-age-multiroom-browser.js', tags: ['ruin'] },
     root_author: { file: 'scripts/test-root-snare-author-browser.js', tags: ['root'] },
     controller_modal: { file: 'scripts/test-controller-ui-modal-pin.js', tags: ['ui'] },
+    compendium_context: { file: 'scripts/test-compendium-context-links-browser.js', tags: ['ui'] }, // Source-menu retention and nested reference ownership.
     farmwork: { file: 'scripts/test-farmwork-controller-browser.js', tags: ['farm', 'ui'] },
     mastery: { file: 'scripts/test-controller-mastery-inventory-browser.js', tags: ['ui', 'weapon'] },
     compact_pack: { file: 'scripts/test-compact-pack-geometry-browser.js', tags: ['ui'] },
