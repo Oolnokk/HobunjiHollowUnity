@@ -77,6 +77,10 @@
       label: 'Kenkari Special Hand Rig',
       hint: 'Bypasses parrot-hand shoulder targeting, camera-relative tilt/wing pushing and special wing-overwear masking and forced hiding of the wing when the hand is masked. Uses the ordinary elbow solve and depth instead.',
     },
+    noAutoElbow: {
+      label: 'Auto Elbow Limits',
+      hint: 'Bypasses the joint-limited automatic elbow (js/arm-elbow-limits.js) for poses without an authored elbow; hands go back to aiming straight at the shoulder.',
+    },
     noVerdigris: {
       label: '🟢 Verdigris',
       hint: 'Skips tool oxidation/aging recoloring; base metal tinting still applies.',

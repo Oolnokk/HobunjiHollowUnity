@@ -519,7 +519,7 @@
     };
 
     rig.shoulderPositionLocal = (side,out) => { const point=shoulderInParent(side);return point ? out.copy(point) : null; }; // Paired poses capture the same authored/scanned shoulder the existing hand aim uses.
-    rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side),socket=socketFor(side);if(!shoulder||!socket)return null;if(parrotElbowValid[side]&&aimsAtArmAnchor(side))return out.copy(parrotElbowBySide[side]);const solved=resolveElbowInParent(side,shoulder,out);if(solved?.source==='pose-authored')return out.copy(solved.elbow);return out.copy(shoulder).lerp(socket.position,.5); }; // Authored elbow or a live arm midpoint for legacy poses.
+    rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side),socket=socketFor(side);if(!shoulder||!socket)return null;if(parrotElbowValid[side]&&aimsAtArmAnchor(side))return out.copy(parrotElbowBySide[side]);const solved=resolveElbowInParent(side,shoulder,out);if(solved?.source==='pose-authored'||solved?.source==='auto-limited')return out.copy(solved.elbow);return out.copy(shoulder).lerp(socket.position,.5); }; // Authored elbow or a live arm midpoint for legacy poses.
     rig.idlePositionLocal = (side, out) => { // Read-only neutral wrist for Koma/food; no temporary tool or hand-pose ownership.
       const shoulder = shoulderInParent(side);
       if (!shoulder || !out?.set) return null;
@@ -609,18 +609,24 @@
           shoulder.y + Number(authoredOffset.y || 0),
           shoulder.z + Number(authoredOffset.z || 0),
         );
-      } else {
-        // Legacy animations predate elbow keyframes. Preserve their old hand-to-
-        // shoulder targeting; midpoint creation belongs exclusively to the editor.
-        target.copy(shoulder);
       }
+      // No authored elbow: place one automatically from the elbow's rotational limits (js/arm-elbow-limits.js:
+      // flexion range + swivel about the shoulder-wrist line), so every pose gets a plausible elbow to target. A
+      // hand at full reach yields a straight arm = the old hand-to-shoulder aim. Midpoint creation stays the editor's.
+      const limits = !authoredOffset && !window.DevTestingSwitchbox?.flags?.noAutoElbow ? global.ArmElbowLimits : null;
+      let autoSolve = null;
+      if (limits) autoSolve = limits.solve({ side, shoulder, hand: socket.position, reach: armGuideLength(side) }, target);
+      else if (!authoredOffset) target.copy(shoulder); // Switchbox bypass / module missing: legacy shoulder target.
       const upperArmLength = target.distanceTo(shoulder);
       const forearmLength = target.distanceTo(socket.position);
       const shoulderWristDistance = shoulder.distanceTo(socket.position);
       const diagnosticArmLength = armGuideLength(side);
       return {
         elbow: target,
-        source: authoredOffset ? 'pose-authored' : 'legacy-shoulder-target',
+        source: authoredOffset ? 'pose-authored' : autoSolve ? 'auto-limited' : 'legacy-shoulder-target',
+        generated: !!autoSolve,
+        elbowFlexion: autoSolve ? autoSolve.flexion : null, // Radians; 0 = straight arm.
+        elbowClamped: autoSolve ? autoSolve.clamped : null, // 'reach' | 'flexion' | null.
         authoredOffset: authoredOffset ? { x: authoredOffset.x, y: authoredOffset.y, z: authoredOffset.z } : null,
         diagnosticArmLength,
         upperArmLength,
