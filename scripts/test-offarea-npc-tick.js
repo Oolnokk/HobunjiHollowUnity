@@ -37,26 +37,24 @@ assert.equal(mover._offAreaCoarseDt, 0, 'accumulator cleared on resume');
 const big = { area: 'inn' }; current = 'town'; assert.ok(T.step(big, 5) <= 0.5, 'a huge frame is capped');
 console.log('off-area npc coarse tick passed');
 
-// The real minute-batched simulation records only consecutive co-presence.
+// Unvisited maps have scheduled locations, never simulated social outcomes.
 {
   T.setEnabled(false);
-  current='town';special=null;
-  let minute=600, encounters=0;
-  window.CalendarSystem={getHour:()=>minute/60,getRawDay:()=>1,getAbsoluteGameHour:()=>minute/60};
-  window.NpcActivityPlanner={relationshipBonus:()=>8,recordEncounter:()=>encounters++};
-  const a={area:'inn',rec:{id:'a',agenda:[{}]},currentScheduleTarget:{area:'inn',c:0,r:0,pose:'sit',activity:'visiting'}};
-  const b={area:'inn',rec:{id:'b',agenda:[{}]},currentScheduleTarget:{area:'inn',c:1,r:0,pose:'sit',activity:'visiting'}};
-  T.init({getCurrentArea:()=>current,resolveLogicalTarget:rec=>(rec.id==='a'?a:b).currentScheduleTarget,relocateLogical:()=>true});
-  for(let i=0;i<=9;i++){minute=600+i;T.reconcileBatch([a,b]);}
-  assert.equal(encounters,0);
-  minute=610;T.reconcileBatch([a,b]);
-  assert.equal(encounters,1,'ten consecutive logical minutes earn one encounter');
-  minute=611;T.reconcileBatch([a,b]);
-  assert.equal(encounters,1,'co-presence cannot farm every minute');
-  minute=800;T.reconcileBatch([a,b]);
-  assert.equal(encounters,1,'time skip cannot backfill social rewards');
-  assert.equal(T.isLogicallyParked(a),true);
-  current='inn';T.reconcileBatch([a,b]);
-  assert.equal(T.isLogicallyParked(a),false,'real presentation becomes authoritative on visible entry');
+  current = 'town'; special = null;
+  let minute = 600, encounters = 0, decisions = 0;
+  window.CalendarSystem = { getHour: () => minute / 60, getRawDay: () => 1, getAbsoluteGameHour: () => minute / 60 };
+  window.NpcActivityPlanner = { relationshipBonus: () => 8, recordEncounter: () => encounters++ };
+  const a = { area: 'inn', rec: { id: 'a', agenda: [{}] }, currentScheduleTarget: { area: 'inn', c: 0, r: 0, pose: 'sit', activity: 'visiting' } };
+  const b = { area: 'inn', rec: { id: 'b', agenda: [{}] }, currentScheduleTarget: { area: 'inn', c: 1, r: 0, pose: 'sit', activity: 'visiting' } };
+  T.init({ getCurrentArea: () => current, resolveLogicalTarget: rec => { decisions++; return (rec.id === 'a' ? a : b).currentScheduleTarget; }, relocateLogical: () => true });
+  for (let i = 0; i <= 15; i++) { minute = 600 + i; T.reconcileBatch([a, b]); }
+  assert.equal(encounters, 0, 'unobserved co-presence never creates relationship progress');
+  assert.equal(T.getDebug().lazyBatch.socialEncounters, 0, 'off-map social simulation remains disabled');
+  assert.equal(decisions, 32, 'each NPC receives one deterministic schedule resolution per clock minute');
+  minute = 800; T.reconcileBatch([a, b]);
+  assert.equal(encounters, 0, 'time skips never backfill relationship progress');
+  assert.equal(T.isLogicallyParked(a), true);
+  current = 'inn'; T.reconcileBatch([a, b]);
+  assert.equal(T.isLogicallyParked(a), false, 'observed entry restores live behavior');
 }
-console.log('Logical social encounter regression passed.');
+console.log('Off-map schedule-only regression passed.');
