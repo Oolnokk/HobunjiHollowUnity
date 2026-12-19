@@ -2432,6 +2432,7 @@
       shelteredZones: [...tothalShelteredCampZones],
       residentCount: [...deps.hostileObjects].filter(c => !!c._tothalTentShelter).length }), // Mobile-copyable garrison audit. // Test seam: executes the camp reinforcement lifecycle without a full zone.
     isCampCleared: isBanditCampCleared,
+    regionalPressure: zoneId => campsEnabled?(_banditCampInstances.get(zoneId)||[]).filter(rec=>!rec.hideoutMapId&&!rec.captainDefeated&&!Number.isFinite(rec.collapseCivilDay)&&!isBanditCampCleared(rec)).length:0, // Established camps only, no captain/bounty simulation.
     recordDeath: recordBanditDeath,
     registerHideout, forgetHideout, invalidateHideoutRegistrations, spawnHideoutMember, canSeedBounty,
     updateCampBanners: updateBanditCampBanners,

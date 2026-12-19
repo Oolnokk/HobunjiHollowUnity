@@ -530,7 +530,7 @@
   <script src="js/remote-player-state.js?v=20261214wildlifeMerge15"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
   <script src="js/remote-player-avatar.js?v=20261126mp4"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
-  <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
+  <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261215loreRebase1"></script>
@@ -571,7 +571,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261213tribalLootMerge1"></script>
+  <script src="js/bandit-camps.js?v=20261219h41b8c65"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -629,7 +629,7 @@
        deps injected via init(), so load order relative to the other
        systems above doesn't matter; must load before game.js, which
        calls window.WildBerries.init(...) during its own setup. -->
-  <script src="js/wild-berries.js?v=20261213materialAudit3"></script>
+  <script src="js/wild-berries.js?v=20261219h1e002b4"></script>
   <!-- Buried wilderness treasure (window.WildTreasure) — self-contained
        aside from deps injected via init(), and reads window.AlchemySystem/
        window.DyeSystem at roll time (both already global by then), so
@@ -647,7 +647,7 @@
   <script src="js/farm-production.js?v=20261219h4050805"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261218h3594544"></script>
-  <script src="js/world-meta-store.js?v=20261219h1bdb5e4"></script>
+  <script src="js/world-meta-store.js?v=20261219hd7b8366"></script>
   <script src="js/farm-animals.js?v=20261218he247bd8"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
@@ -887,8 +887,9 @@
        calls window.WildlifeSpawn.init(...) during its own setup. -->
   <script src="js/shared-herd-combat.js?v=20261219h52a5c45"></script>
   <script src="js/herd-offarea-simulation.js?v=20261219hd6d7b93"></script>
-  <script src="js/herd-migration.js?v=20261219h680ca42"></script>
-  <script src="js/wildlife-spawn.js?v=20261219h3f1a309"></script>
+  <script src="js/herd-migration.js?v=20261219h935d230"></script>
+  <script src="js/regional-ecology.js?v=20261219regional1"></script>
+  <script src="js/wildlife-spawn.js?v=20261219h2868907"></script>
   <!-- Town/zone building mesh spawning + decorative furniture/prop spawning
        (window.TownZoneBuildings) — reads globally-loaded HousePieceGen/
        WallBuilder/BuildingDoor/window.ProceduralFurniture/window.Music at
@@ -989,7 +990,7 @@
   <script src="js/tasks-panel.js?v=20261129captainHideouts2"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
-  <script src="js/wildlife-debug-panel.js?v=20261214wildlifeCpu19"></script>
+  <script src="js/wildlife-debug-panel.js?v=20261219h864273f"></script>
   <script src="js/wildlife-behavior-map.js?v=20261010hb5092df"></script>
   <!-- Shipping tab (player bag <-> shipping-box transfer UI, window.
        ShippingPanel) — pure DOM/state, no other window.* system reads;
@@ -3342,7 +3343,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261219hde2c4b6"></script>
+  <script src="game.js?v=20261219h4b1536b"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261215loreRebase1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

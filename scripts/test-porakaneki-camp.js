@@ -407,6 +407,27 @@ function hunterDebug(api, zoneId, campId, index) {
   assert.equal(debug.fullSimulationReleaseRadiusTiles, 24);
   assert.equal(Object.keys(debug.zones).length, 4);
   assert.equal(debug.totalSmallCamps, ZONES.length, 'each wilderness map has exactly one Porakaneki hunting camp, including minimum-recovery zones');
+  {
+    cfg.behavior.intermittentExpeditions=true;
+    const oldHour=hour;
+    let tested=false;
+    for(const zoneId of ZONES){
+      const windows=api.regionalHuntWindows(zoneId,day);
+      if(!windows.length)continue;
+      const slot=windows[0];hour=6+4*slot;
+      const plan=api.__test.zoneExpedition(zoneId,day,hour);
+      const zone=api.ensureZoneState(zoneId);
+      const camp=zone.chiefCamp&&plan.chiefRoll<.25?zone.chiefCamp:zone.smallCamps[0];
+      assert(api.__test.scheduledCohortIndex(camp)>=0,'the authored scheduled expedition would dispatch');
+      contextWindow.WildlifeSpawn={regionalExpeditionBlocked:(z,t,d,s)=>z===zoneId&&t==='porakaneki'&&d===day&&s===slot};
+      assert.equal(api.__test.scheduledCohortIndex(camp),-1,'real ordinary expedition dispatcher observes coarse faction withdrawal');
+      assert(!api.regionalHuntWindows(zoneId,day).includes(slot),'withdrawn expedition does not count toward abstract hunt pressure');
+      delete contextWindow.WildlifeSpawn;tested=true;break;
+    }
+    hour=oldHour;cfg.behavior.intermittentExpeditions=false;
+    assert(tested,'fixture contains an eligible scheduled expedition');
+  }
+
   for (const zoneId of ZONES) {
     if (zoneId === 'map_northern_cliffs') {
       assert.equal(debug.zones[zoneId].smallCampCount, 1, `${zoneId} recovers to exactly the hard one-camp minimum after all ordinary placements fail`);

@@ -771,7 +771,7 @@
       window.ActorRegistry.setLocalAreaResolver(() => window.AreaScope ? window.AreaScope.listenerArea() : currentArea); // player.areaId is not always rewritten on a map swap; the listener's REAL area even during a remote-area tick.
       // Co-op time rules (beds, Wait/Sleep, blackouts) live in js/time-consensus.js; a knocked-out local avatar cannot act until revived or the skip lands.
       window.SharedCutscene.init({ tilePx: TILE });
-      window.RemoteAreaTick?.init({ tickPre: dt => window.WildernessSimulationLOD?.tick?.(dt), tickHostiles: dt => updateHostiles(dt), populate: () => window.WildlifeSpawn?.populateZone?.(), isCalm: () => !cutscenePreviewActive && !paused && !dialogueOpen, announce: () => showToast('A friend is arriving in a new area. One moment...', true), getCurrentArea: () => currentArea }); // updateHostiles is a hoisted declaration below.
+      window.RemoteAreaTick?.init({ tickPre: dt => window.WildernessSimulationLOD?.tick?.(dt), tickHostiles: dt => updateHostiles(dt), populate: arrival => window.WildlifeSpawn?.populateZone?.(arrival), isCalm: () => !cutscenePreviewActive && !paused && !dialogueOpen, announce: () => showToast('A friend is arriving in a new area. One moment...', true), getCurrentArea: () => currentArea }); // updateHostiles is a hoisted declaration below.
       let _timeKnockoutLock = null;
       window.TimeConsensus.init({
         tilePx: TILE,
@@ -10850,8 +10850,12 @@
         };
       }
 
-      function _saveWorldCalendar() {
-        if (window.WorldMetaStore.saveCalendar(_tothalWorldId(), snapshotWorldCalendar())) _lastWorldClockPersistAt = Date.now();
+      function _saveWorldCalendar(capturePopulation = false) {
+        const capture=world=>{
+          window.WildlifeSpawn?.captureRegionalEcology?.(world);
+          if(capturePopulation)window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1); // Birth/age and day rollover commit atomically.
+        };
+        if (window.WorldMetaStore.saveCalendar(_tothalWorldId(), snapshotWorldCalendar(),capture)) _lastWorldClockPersistAt = Date.now();
       }
 
       // The hourly flush (onClockHour, ~every 42 real s) rewrites the whole
@@ -10980,7 +10984,8 @@
         // inside the farmhouse (see spawnPlayerAvatar).
         member.lastPosition = { area: currentArea, x: player.x, y: player.y, angle: player.angle };
         window.BanditCamps?.captureRetirements?.(world); // A consumed defeated-camp tent and its member reward share the same snapshot.
-        window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1); // Capture live and unloaded herds in the existing canonical transaction.
+        window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1);
+        window.WildlifeSpawn?.captureRegionalEcology?.(world); // Capture live and unloaded herds in the existing canonical transaction.
         return meta;
       }
 
@@ -11367,7 +11372,7 @@
           if (remainingLocales.length) {
             debugLog(`Tothal Shift: ${remainingLocales.length} locale(s) found no room in any zone this shift: ${remainingLocales.map(l => l.id).join(', ')}`, 'warn');
           }
-          if (forceRegenerate) window.HerdMigration?.invalidateGeneration?.(); // Even a same-year dev reroll invalidates old logical herd coordinates.
+          if (forceRegenerate) { window.HerdMigration?.invalidateGeneration?.(); window.WildlifeSpawn?.invalidateRegionalEcology?.(); } // Even a same-year dev reroll invalidates old logical herd coordinates.
           _saveTothalYear(year,forceRegenerate); // Same transaction clears old same-cycle herd coordinates before a reload can see them.
           _tothalShiftedThisSession = true;
           if (!silent) {
@@ -30100,12 +30105,13 @@
         // into — see ensureCurrentZoneDenPacks, which does the actual
         // (lazy, current-zone-only) spawning once this fires.
         window.WildlifeSpawn.clearPendingDenRespawn();
+        window.WildlifeSpawn.advanceRegionalDay?.();
         window.ReagentPlants.respawnAllZoneReagents();
         window.WildBerries.respawnAll();
         window.WildTreasure.respawnAll();
         window.ZoneRegrowth.tickFelledTreeRegrowth();
         window.ZoneRegrowth.tickMinedRockRegrowth();
-        _saveWorldCalendar();
+        _saveWorldCalendar(true);
       }
 
       window.BedLiePose?.init?.({ THREE }); // NPC mattress presentation only; player sleep belongs to CalendarSystem.
@@ -36362,6 +36368,7 @@
       });
 
       window.WildlifeSpawn?.init({
+        regionalEcologyEnabled:true, // Cohort-level den/forager simulation, no scenes or additional RAF.
         herdMigrationEnabled:true, // Stable global herd population; isolated registration fixtures may omit the opt-in.
         herdOffAreaEnabled:true, // Only generated logical layouts are used; never force-build a scene.
         herdWorldReady:()=>window.__hobunjiGameStarted===true&&!_tothalShiftInFlight&&!_tothalShiftPromise&&!_pendingTothalZoneTurnovers.size&&!cutscenePreviewActive&&window.CalendarSystem?.isInitialized?.()!==false,
@@ -36894,7 +36901,7 @@
       window.CalendarSystem?.onClockAdvance?.(record => {
         window.HerdMigration?.queueElapsed?.(record);
         const hour=window.CalendarSystem.getAbsoluteGameHour(); // One authoritative clock observation for restores and explicit fractional skips.
-        if (record.kind === 'restore') window.WaterSystem.resetFarmClock(hour);
+        if (record.kind === 'restore') { window.WaterSystem.resetFarmClock(hour); window.WildlifeSpawn?.regionalClockRestore?.(); }
         else if (record.kind === 'advance' && record.source !== 'natural') {
           window.WaterSystem.advanceFarmClock(hour);
           if (farmExpansion.active) farmExpansion.tick(hour);

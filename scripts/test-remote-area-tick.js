@@ -94,6 +94,16 @@ rat.init({ getCurrentArea: () => currentArea, tickHostiles: () => ticks.push(1) 
 rat.update(1);
 assert.equal(ticks.length, 0, 'players in the local area are ticked by the normal loop');
 
+// Repeated remote population calls only materialize recruits on a genuinely new guest arrival.
+{
+  rat.setEnabled(false);rat.setEnabled(true);guest.areaId='map_b';
+  const entry=[];
+  rat.init({getCurrentArea:()=>currentArea,populate:arrival=>{entry.push(arrival);return true;},tickHostiles(){}});
+  rat.update(1);for(let i=0;i<12;i++)rat.update(1);
+  assert.equal(entry[0],true);assert(entry.includes(false));
+  guest.areaId='map_a';rat.update(1);guest.areaId='map_b';rat.update(1);
+  assert.equal(entry.at(-1),true,'re-entry releases the remote population arrival gate');
+}
 // Stage 3: an occupied zone nobody built is announced, painted, then built (one at a time, calm only), populated and ticked.
 {
   const buildLog = [], popLog = [], announced = [];

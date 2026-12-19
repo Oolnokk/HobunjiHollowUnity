@@ -86,7 +86,7 @@ assert.match(source,/makeCreatureEntity\('drenkirra', position\.x, position\.y, 
 assert.match(source,/makeCreatureEntity\(offer\.species,position\.x,position\.y,/);
 assert.match(source,/makeCreatureEntity\(creatureKey, position\.x, position\.y,/);
 assert.match(source,/recoverEmbeddedGroundWildlife\(currentArea\)/);
-assert.match(source,/if \(!blizzardShelter\) \{\s*ensureCurrentZoneDenPacks\(\);\s*ensureCurrentZoneRoamingHerds\(\);\s*ensureCurrentZoneNestTrees\(\);/);
+assert.match(source,/if \(!blizzardShelter\) \{[\s\S]*?ensureCurrentZoneDenPacks\([^)]*\);\s*ensureCurrentZoneRoamingHerds\([^)]*\);\s*ensureCurrentZoneNestTrees\(\);/);
 assert.match(game,/resolveGroundSpawnPosition\?\.\(c\.x, c\.y\)/);
 assert.match(game,/canOccupyCreatureGround\(sleepX, sleepY, TILE \* 0\.45\)/);
 console.log('wildlife plateau spawn and recovery checks passed');

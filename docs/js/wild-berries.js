@@ -116,7 +116,10 @@
     if (!zi) return [];
     // Roughly doubled density (was /70, capped 4-24) — berries were meant
     // to read as a common wild forageable, not a rare find.
-    const targetCount = Math.max(8, Math.min(40, Math.round((zi.cols * zi.rows) / 35)));
+    const baseCount = Math.max(8, Math.min(40, Math.round((zi.cols * zi.rows) / 35)));
+    const food=window.WildlifeSpawn?.regionalFood?.(mapId); // Use the day's existing browse reserve when relevant; no offscreen bush/mesh generation.
+    const targetCount=Number.isFinite(food)?Math.max(6,Math.round(baseCount*(.8+.2*food/100))):baseCount; // Modest scarcity only; an already-scattered/collected day is never rewritten.
+
     const rng = deps._mbRng(deps._seedFromString(mapId + ':berries:' + deps.calendar.day));
     const reagentPlacements = deps._zoneReagentPersist.get(mapId)?.placements || [];
     const spots = deps.findZoneFlatEmptyTiles(mapId, targetCount, rng, reagentPlacements);

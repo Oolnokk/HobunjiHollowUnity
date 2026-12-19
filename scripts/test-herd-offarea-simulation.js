@@ -158,3 +158,39 @@ M.queueElapsed({kind:'advance',source:'dev',actualMinutes:Infinity});
 assert.equal(M.pendingElapsed()[N],240,'invalid elapsed input cannot poison the scheduler');
 M.queueElapsed({kind:'restore'});
 assert.equal(Object.keys(M.pendingElapsed()).length,0);
+
+// Real fixed-herd juvenile maturation through the existing data-only member factory.
+actors.clear();scenes.clear();area='farm';M.init(deps);
+for(let j=0;j<12;j++)M.tickUnloaded(1,'breed|1',1,loneSpawn,()=>null);
+const breeding=[...actors].find(c=>c.herdKey==='migrating-herd:moot-0');
+assert(breeding);breeding.isHerdMother=true;breeding.creatureKey='moot-herd-mother';breeding.carriedBabyCount=2;breeding.genotype={line:'original'};
+const casualty=[...actors].find(c=>c!==breeding&&c.herdKey===breeding.herdKey);actors.delete(casualty);
+assert.equal(actors.size,7);
+M.advancePopulation(2,()=>100,()=>true,()=>false); // Observed day does not age the hidden cohort.
+M.advancePopulation(3,()=>0,()=>false,()=>false);
+M.advancePopulation(4,()=>100,()=>false,()=>true);
+assert.equal(M.census(W).herds.find(g=>g.herdKey===breeding.herdKey).broodDays,0);
+M.advancePopulation(5,()=>100,()=>false,()=>false);
+M.advancePopulation(5,()=>100,()=>false,()=>false);
+assert.equal(M.census(W).herds.find(g=>g.herdKey===breeding.herdKey).broodDays,1);
+M.rebasePopulationDay(100);
+M.advancePopulation(101,()=>100,()=>false,()=>false);
+M.advancePopulation(102,()=>100,()=>false,()=>false);
+assert(M.census(W).herds.find(g=>g.herdKey===breeding.herdKey).recruitPending);
+const herdSave={id:'breed'};assert(M.captureWorld(herdSave,1));
+assert(herdSave.herdMigration.records.find(r=>r.key===breeding.herdKey).recruitPending);
+let recruits=0;
+const makeRecruit=(zone,key,kind,row,p,offline)=>{
+  assert(offline);assert.equal(kind,'moot');assert.equal(row.creatureKey,'moot');assert.equal(row.genotype.line,'original');
+  recruits++;return {...makeActor(key,row.id,p.x,p.y),areaId:zone,genotype:row.genotype};
+};
+breeding.mountedBy={id:'temporary-rider'};
+for(let j=0;j<12;j++)M.tickUnloaded(1,'breed|1',1,loneSpawn,makeRecruit);
+assert.equal(recruits,0);assert(M.census(W).herds.find(g=>g.herdKey===breeding.herdKey).recruitPending,'busy mother retains queued juvenile');
+delete breeding.mountedBy;
+for(let j=0;j<12;j++)M.tickUnloaded(1,'breed|1',1,loneSpawn,()=>{throw new Error('temporary factory failure');});
+assert.equal(breeding.carriedBabyCount,2);assert(M.census(W).herds.find(g=>g.herdKey===breeding.herdKey).recruitPending);
+for(let j=0;j<12;j++)M.tickUnloaded(1,'breed|1',1,loneSpawn,makeRecruit);
+assert.equal(recruits,1);assert.equal(actors.size,8);assert.equal(breeding.carriedBabyCount,1);assert.equal(scenes.size,0);
+assert(!M.census(W).herds.find(g=>g.herdKey===breeding.herdKey).recruitPending);
+console.log('PASS herd juvenile age, observation/food/shelter gating, clock restore, persisted pending maturation and one native data-only adult');

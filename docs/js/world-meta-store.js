@@ -275,12 +275,24 @@
         if (!world) return false;
         world.lastTothalYear=year;
         delete world.herdMigration;
+        delete world.regionalEcology; // Region cohorts belong to the exact same terrain generation.
         localStorage.setItem(META_KEY, JSON.stringify(meta));
         return true;
       } catch { return false; }
     },
     loadCalendar(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'calendar') ?? null; } catch { return null; } },
-    saveCalendar: (worldId, calendar) => writeField(worldId, 'calendar', calendar),
+    saveCalendar(worldId, calendar, captureRegional = null) {
+      if (!captureRegional) return writeField(worldId, 'calendar', calendar);
+      if (!worldId || window.CalendarSystem?.getClockAuthority?.()==='guest') return false;
+      try {
+        const {meta,world}=readWorld(worldId); // Population deadlines and world clock commit together.
+        if(!world)return false;
+        world.calendar=calendar;
+        captureRegional(world);
+        localStorage.setItem(META_KEY,JSON.stringify(meta));
+        return true;
+      } catch { return false; }
+    },
     loadBreedingPairs,
     saveBreedingPairs: (worldId, list) => writeField(worldId, 'breedingPairs', list),
     loadIncubators: worldId => readWorldField(worldId, 'incubators'), // Incubation travels with the canonical world and every recovery snapshot.
@@ -303,6 +315,9 @@
         localStorage.setItem(META_KEY, JSON.stringify(meta));
         return true;
       } catch { return false; }
+    },
+    loadRegionalEcology(worldId) {
+      try { return readWorldField(worldId,'regionalEcology') || null; } catch { return null; }
     },
     loadHerdMigration(worldId) { // World/cycle-scoped animal identities travel with portable world snapshots.
       try { return readWorldField(worldId,'herdMigration') || null; } catch { return null; }

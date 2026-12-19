@@ -77,6 +77,10 @@
       g.lastSpawnDay=Number.isInteger(row.lastSpawnDay)&&row.lastSpawnDay>=1?row.lastSpawnDay:null;
       if(row.born&&!g.born)g.lastSpawnDay=day;
       g.parked=g.born&&row.parked===true;
+      g.populationDay=Number.isSafeInteger(row.populationDay)&&row.populationDay>=1?row.populationDay:null;
+      g.broodDays=Math.max(0,Math.min(3,Math.floor(Number(row.broodDays)||0)));
+      g.recruitPending=g.born&&row.recruitPending===true;
+      g.recruitSerial=Number.isSafeInteger(row.recruitSerial)&&row.recruitSerial>=0?row.recruitSerial:0;
     }
     for(const zone of [N,W,C,E]){
       const seconds=Number(saved.pendingElapsed?.[zone]);
@@ -91,7 +95,7 @@
     for(const g of records.values()){
       const members=g.savedMembers?.length?g.savedMembers:(live.get(g.key)||[]).map(snapshotMember);
       const born=members.length>0,wiped=g.born&&!born;
-      entries.push({key:g.key,zone:g.zone,born,parked:born&&!!g.parked,initial:born?Math.max(g.initial,members.length):0,lastSpawnDay:wiped?day:g.lastSpawnDay,members});
+      entries.push({key:g.key,zone:g.zone,born,parked:born&&!!g.parked,initial:born?Math.max(g.initial,members.length):0,lastSpawnDay:wiped?day:g.lastSpawnDay,members,populationDay:g.populationDay??null,broodDays:born?(g.broodDays||0):0,recruitPending:born&&!!g.recruitPending,recruitSerial:g.recruitSerial||0});
     }
     world.herdMigration={version:1,cycle:Number(cycle),records:entries,pendingElapsed:Object.fromEntries(offDebt)}; // Same canonical save transaction as other world state; no new localStorage writes.
     return true;
@@ -196,7 +200,7 @@
         if(g.zone===zone)restorePending(g,resolve,restore);
         continue;
       }
-      if(g.born&&!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.parked=false;g.departure=null;}
+      if(g.born&&!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.parked=false;g.departure=null;g.broodDays=0;g.recruitPending=false;}
       if(g.zone===zone&&occupied(zone))for(const c of g.members)window.HerdOffAreaSimulation?.leave(c); // Resume observed AI from the same positions and identities.
       if(!g.born){g.zone=g.desired;continue;}
       if(shelterOnly||window.HarlyaoNightMarch?.suppressesExterior?.(g.zone)||g.members.some(c=>c._denHidden))continue;
@@ -217,6 +221,46 @@
       if(count>0){g.born=true;g.lastSpawnDay=day;g.members=[...deps.hostileObjects].filter(c=>c.herdKey===g.key&&c.health>0&&!c.veteran);g.initial=g.members.length;for(const c of g.members)c._herdInitialSize=g.initial;}
     }
   }
+  function advancePopulation(rawDay,food,isOccupied,isSheltered){
+    if(!deps?.herdOffAreaEnabled||!Number.isSafeInteger(rawDay)||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
+    const live=collectLive(); // One roster census for all six identities at the morning edge.
+    for(const g of records.values()){
+      if(g.populationDay===rawDay||g.populationDay>rawDay)continue;
+      g.populationDay=rawDay;
+      if(!g.born||g.parked||isOccupied(g.zone)||isSheltered(g.zone)||!(food(g.zone)>=35))continue;
+      const members=g.savedMembers||live.get(g.key)||[],mother=members.find(c=>c.isHerdMother&&c.health>0);
+      if(!mother||g.recruitPending||(!g.savedMembers&&window.HerdOffAreaSimulation?.frozen(mother)))continue;
+      g.broodDays=(g.broodDays||0)+1; // A representative three-day brood age, no animation or ticking individual babies.
+      if(g.broodDays<3)continue;
+      g.broodDays=0;
+      const carried=Math.max(0,Math.min(4,Math.floor(Number(mother.carriedBabyCount)||0)));
+      if(carried>0&&members.length<g.initial){g.recruitPending=true;continue;}
+      if(carried<4){ // The same existing recoverable clutch/baby counter, capped at the authored maximum.
+        mother.carriedBabyCount=carried+1;
+        if(!g.savedMembers)deps.releaseCreatureVisuals?.(mother); // Next real promotion rebuilds the native saddle-baby presentation.
+      }
+    }
+  }
+  function rebasePopulationDay(rawDay){for(const g of records.values())g.populationDay=rawDay;}
+  function materializeRecruit(g,resolve,restore) {
+    if(!g.recruitPending||g.parked||g.members.length>=g.initial||deps.isRegionOccupied?.(g.zone)||typeof restore!=='function')return false;
+    const mother=g.members.find(c=>c.isHerdMother&&c.health>0&&c.carriedBabyCount>0);
+    if(!mother){g.recruitPending=false;return false;}
+    if(simFrozen(mother))return false; // Temporary combat, sleep or other actions must not consume the pending youngster.
+    const pos=resolve(mother.x+deps.TILE*.6,mother.y);
+    if(!pos)return false; // Until there is legal ground, the youngster remains in the existing clutch.
+    const serial=(g.recruitSerial||0)+1;
+    const row={...snapshotMember(mother),id:g.key+':recruit:'+serial,creatureKey:g.def.kind,isHerdMother:false,
+      x:pos.x,y:pos.y,health:Number.MAX_SAFE_INTEGER,stamina:Number.MAX_SAFE_INTEGER,carriedBabyCount:0,masteryRank:null,masteries:null};
+    let c; // Native data-only factory may temporarily fail; keep the clutch until it succeeds.
+    try{c=restore(g.zone,g.key,g.def.kind,row,pos,true);}catch(err){window.__farmLog?.('[herd migration] recruit restore failed: '+String(err),'wildlife');return false;}
+    if(!c)return false;
+    c._herdInitialSize=g.initial;deps.hostileObjects.add(c);g.members.push(c);
+    deps.releaseCreatureVisuals?.(mother);mother.carriedBabyCount--;g.recruitPending=false;g.recruitSerial=serial;
+    window.__farmLog?.('[herd migration] juvenile matured in '+g.key,'wildlife');
+    return true;
+  }
+  function simFrozen(c){return window.HerdOffAreaSimulation?.frozen(c)||window.SharedHerdCombat?.controlled(c)||busy(c);}
   function queueElapsed(record){
     if(record?.kind==='restore'){offDebt.clear();return;}
     if(!deps?.herdOffAreaEnabled||record?.kind!=='advance'||record.source==='natural'||!Number.isFinite(record.actualMinutes)||!(record.actualMinutes>0)||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
@@ -271,7 +315,7 @@
     for(let i=0;i<here.length;i++){
       const g=here[i];g.members=byKey.get(g.key)||[];
       if(g.savedMembers?.length){if(!seeded&&restorePending(g,resolve,restore,true))seeded=true;continue;}
-      if(g.born&&!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.parked=false;g.departure=null;}
+      if(g.born&&!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.parked=false;g.departure=null;g.broodDays=0;g.recruitPending=false;}
       if(!g.born){
         g.zone=g.desired;if(g.zone!==zone||g.lastSpawnDay===day||seeded)continue;
         const count=spawn(zone,i,g.key,g.def.kind,here.length,true,resolve);
@@ -279,6 +323,8 @@
         continue;
       }
       if(g.parked){if(!seeded&&arrive(g,resolve,true))seeded=true;continue;}
+      if(g.recruitPending&&g.members.length>=g.initial)g.recruitPending=false;
+      if(!seeded&&g.zone===g.desired&&materializeRecruit(g,resolve,restore))seeded=true;
       if(g.zone===g.desired){if(g.departure){g.departure=null;for(const c of g.members)cleanTravel(c);}continue;}
       if(g.members.some(c=>sim.frozen(c)||window.SharedHerdCombat?.controlled(c)))continue;
       if(!g.departure){const p=gate(zone);g.departure=resolve(p.x,p.y);}
@@ -293,7 +339,7 @@
     for(const g of here){
       if(g.zone!==zone||!g.born||g.parked||g.savedMembers?.length)continue;
       g.members=g.members.filter(c=>c.health>0&&deps.hostileObjects.has(c));
-      if(!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.departure=null;continue;}
+      if(!g.members.length){g.born=false;g.lastSpawnDay=day;g.initial=0;g.departure=null;g.broodDays=0;g.recruitPending=false;continue;}
       if(g.zone!==g.desired&&g.departure&&g.members.every(c=>!sim.frozen(c)&&!window.SharedHerdCombat?.controlled(c)&&Math.hypot(c.x-g.departure.x,c.y-g.departure.y)<=deps.TILE*1.5))park(g);
     }
   }
@@ -304,8 +350,9 @@
       mothers:(g.savedMembers||g.members).filter(c=>c.health>0&&c.isHerdMother).length,
       carriedBabies:(g.savedMembers||g.members).reduce((n,c)=>n+(c.health>0?Number(c.carriedBabyCount)||0:0),0),
       sleeping:g.members.filter(c=>c.health>0&&c._animalSleeping).length,wildlifeTier:(g.savedMembers||g.members)[0]?.wildlifeTier,
+      broodDays:g.broodDays||0,recruitPending:!!g.recruitPending,
       migration:g.parked?'in transit':g.savedMembers?.length?'saved / unloaded':g.zone!==g.desired?'to '+g.desired:g.members.some(c=>c._herdOffAreaActive)?'unobserved simulation':'grazing',desired:g.desired
     }))};
   }
-  window.HerdMigration=Object.freeze({pendingElapsed:()=>Object.fromEntries(offDebt),invalidateGeneration,init,sync,tick,tickUnloaded,queueElapsed,census,captureWorld,setMire,getMire:()=>mire,scheduledZone,definitions:DEFINITIONS,snapshot:()=>[...records.values()].map(g=>({key:g.key,zone:g.zone,desired:g.desired,born:g.born,parked:!!g.parked,living:(g.savedMembers||g.members).length,saved:!!g.savedMembers?.length}))});
+  window.HerdMigration=Object.freeze({pendingElapsed:()=>Object.fromEntries(offDebt),invalidateGeneration,init,sync,tick,tickUnloaded,queueElapsed,advancePopulation,rebasePopulationDay,census,captureWorld,setMire,getMire:()=>mire,scheduledZone,definitions:DEFINITIONS,snapshot:()=>[...records.values()].map(g=>({key:g.key,zone:g.zone,desired:g.desired,born:g.born,parked:!!g.parked,living:(g.savedMembers||g.members).length,saved:!!g.savedMembers?.length}))});
 })();

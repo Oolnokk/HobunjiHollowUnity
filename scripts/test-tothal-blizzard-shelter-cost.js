@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/npc-scheduling.js','utf8');
 const wildlife = fs.readFileSync('docs/js/wildlife-spawn.js','utf8');
 assert.match(wildlife,/if \(!storm && !tothalWildlifeShelterZones\.has\(zoneId\)\) return false;/,'wildlife inactive scan must be gated');
-assert.match(wildlife,/if \(!blizzardShelter\) \{\s*ensureCurrentZoneDenPacks\(\);\s*ensureCurrentZoneRoamingHerds\(\);\s*ensureCurrentZoneNestTrees\(\);/,'new outdoor wildlife must not spawn after a storm shelter pass');
+assert.match(wildlife,/if \(!blizzardShelter\) \{\s*const arrival=[^;]+;\s*const population=regionalPopulation\(currentArea,arrival\);\s*ensureCurrentZoneDenPacks\(arrival,population\);\s*ensureCurrentZoneRoamingHerds\(false,arrival,population\);\s*ensureCurrentZoneNestTrees\(\);/,'new outdoor wildlife must not spawn after a storm shelter pass');
 let storm=.7; // Synthetic shift-storm intensity for the full NPC scheduling pass.
 let indexedReads=0; // Counts numeric array reads to catch quadratic walker searches.
 const walkers=Array.from({length:200},(_,i)=>({rec:{id:'npc_'+i},area:'farm',

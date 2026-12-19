@@ -1846,7 +1846,7 @@
 
   function campDens(camp) {
     return Array.isArray(camp?.zoneState?.layoutRef?.dens)
-      ? camp.zoneState.layoutRef.dens.filter(den => den && den.id != null && !den.collapsed && den.isAnimalDen !== false) // Hunting parties only target caves an animal den lives in (js/cave-site-system.js).
+      ? camp.zoneState.layoutRef.dens.filter(den => den && den.id != null && !den.collapsed && den.turnoverStage !== 'cleared' && den.turnoverStage !== 'ready' && den.isAnimalDen !== false) // Hunting parties only target caves an animal den lives in (js/cave-site-system.js).
       : [];
   }
   function denExteriorPoint(camp, den) {
@@ -1906,6 +1906,12 @@
       const j = Math.floor(party.rng() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
+    const knownPopulation=window.WildlifeSpawn?.regionalDenPopulation; // Ask the wildlife owner only at a real party routing decision.
+    if(knownPopulation){
+      const populated=[],empty=[]; // Unknown and populated targets retain the existing deterministic shuffled ordering.
+      for(const den of shuffled)(knownPopulation(camp.zoneId,den.id)===0?empty:populated).push(den);
+      shuffled.splice(0,shuffled.length,...populated,...empty);
+    }
     let den = null, target = null;
     for (const candidate of shuffled) {
       const exterior = denExteriorPoint(camp, candidate);
@@ -1932,10 +1938,28 @@
     return true;
   }
   function expeditionsEnabled() { return cfg?.behavior?.intermittentExpeditions === true; }
+  function regionalHuntWindows(zoneId, day) {
+    const zone=state.zones.get(zoneId); // Only established camps count; no offscreen camp placement or roster construction.
+    if(!zone||!cfg||!Number.isInteger(day)||day<1)return [];
+    const windows=[];
+    for(let slot=0;slot<4;slot++){
+      const plan=zoneExpedition(zoneId,day,6+slot*4,generationYear()); // Reuse authored expedition windows, not a second war timetable.
+      if(expeditionsEnabled()&&(!plan[KEY]||window.WildlifeSpawn?.regionalExpeditionBlocked?.(zoneId,KEY,day,slot)))continue;
+      const camp=zone.chiefCamp&&plan.chiefRoll<.25?zone.chiefCamp:zone.smallCamps[0];
+      if(!camp||camp.spawnDisabled||!camp.center||!campDens(camp).length)continue;
+      const cohort=Math.floor((KEY==='porakaneki'?plan.porakanekiCohort:plan.omgurkuCohort)*camp.cohortSizes.length);
+      const minimum=Math.min(Math.max(2,Math.floor(num(cfg?.behavior?.denHuntGroupMin,2))),camp.cohortSizes[cohort]||0);
+      if(minimum<2)continue;
+      let available=0;
+      for(const h of camp.hunters)if(h.cohortIndex===cohort&&!isAvenger(h)&&!h.slain&&!h.killCounted&&(!h.entity||h.entity.health>0))available++;
+      if(available>=minimum)windows.push(slot);
+    }
+    return windows;
+  }
   function scheduledCohortIndex(camp) {
     if (!expeditionsEnabled()) return null; // Legacy configs and independent tactical tests.
     const plan = zoneExpedition(camp.zoneId);
-    if (isSleepingHour() || !plan[KEY]) return -1;
+    if (isSleepingHour() || !plan[KEY] || window.WildlifeSpawn?.regionalExpeditionBlocked?.(camp.zoneId,KEY,gameDay(),plan.slot)) return -1;
     const selectedCamp = camp.zoneState.chiefCamp && plan.chiefRoll < 0.25
       ? camp.zoneState.chiefCamp : camp.zoneState.smallCamps[0];
     if (selectedCamp !== camp) return -1;
@@ -3156,6 +3180,7 @@
     occupiedSites,
     reservedSites,
     hasSharedEnemyNearby,
+    regionalHuntWindows,
     travellingHunters,
     isTravellingHunter, // Rival bands revalidate quarry using the owning tribe's calendar.
     huntersNear,
@@ -3169,7 +3194,7 @@
       const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
-    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, hunterCombatTier, hunterCombatMetal, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox, refreshRescueAssignments, tryRescue, updateSpawnDisabled, finishTribalTentBurn, restoreTentBurns, rescueAssignmentFor: entity => rescueAssignments.get(entity) || null }),
+    __test: Object.freeze({ zoneExpedition, scheduledCohortIndex, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, hunterCombatTier, hunterCombatMetal, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox, refreshRescueAssignments, tryRescue, updateSpawnDisabled, finishTribalTentBurn, restoreTentBurns, rescueAssignmentFor: entity => rescueAssignments.get(entity) || null }),
   });
 
   tribeRuntimes.push(api);
@@ -3254,6 +3279,12 @@
         return false; // Geometry query only; never ignite in the enumeration pass.
       },true);
       return !!nearest && TribeCamps.igniteTorchMelee(zoneId,mesh=>mesh===nearest);
+    },
+    regionalHuntPressure(zoneId,day) {
+      const totals=[0,0,0,0]; // Count overlapping rival party windows; no pairwise hunter simulation.
+      const windows=[]; // Actual eligible tribe/window pairs, not synthesized camp actors.
+      for(const runtime of tribeRuntimes)for(const slot of runtime.regionalHuntWindows(zoneId,day)){totals[slot]++;windows.push({tribe:runtime.tribeId,slot});}
+      return {hunts:windows.length,rivals:totals.filter(n=>n>1).length,windows};
     },
     list: () => [...tribeRuntimes],
     get: tribeId => tribeRuntimes.find(runtime => runtime.tribeId === tribeId) || null,
