@@ -12,15 +12,14 @@
   // Keep that shared combat pipeline untouched. BanditCamps already receives
   // the shared hostileObjects/player/current-area dependencies through init(),
   // so this small adapter temporarily moves only FAR + COMPLETELY IDLE bandits
-  // onto a non-current area id. updateHostiles' existing area guard then skips
-  // them for free. They wake well before their normal 6-8 tile aggro radius.
+  // into a dormant state without rewriting their world area. The hostile
+  // roster explicitly excludes the sleeping flag. They wake well before their normal 6-8 tile aggro radius.
   // Anything state-sensitive (combat, returning home, hit reactions, prone,
   // active attacks) is never put to sleep.
 
   const BANDIT_WAKE_RADIUS_TILES = 14; // Used to wake sleeping bandits before the player can reach normal aggro range.
   const BANDIT_SLEEP_RADIUS_TILES = 18; // Used as a hysteresis gap so bandits do not flap awake/asleep near one threshold.
   const BANDIT_LOD_CHECK_INTERVAL_S = 0.25; // Used to keep the distance-management pass cheap while still waking four times per second.
-  const SLEEP_AREA_PREFIX = '__wilderness_lod_sleep__:'; // Used to make game.js's existing current-area hostile guard skip sleeping entities.
 
   let deps = null; // Captures BanditCamps' already-existing shared game dependencies without adding another game.js injection point.
   const lodAccumByArea = new Map(); // Per-area cadence: a remote-area tick (js/remote-area-tick.js) and the local pass must not starve each other.
@@ -37,7 +36,7 @@
   const originalUpdateCampBanners = banditCamps.updateCampBanners.bind(banditCamps); // Preserves the existing camp-banner update after the LOD pre-pass.
 
   function actualAreaId(c) {
-    return c?._wildernessLodAreaId || c?.areaId || null;
+    return c?.areaId || null;
   }
 
   function distanceTilesToPlayer(c) {
@@ -60,7 +59,7 @@
     // lunging, swinging, or still settling its weapon pose keeps the normal
     // full-rate hostile update until that state has resolved naturally.
     if (c._hookCaptured||c._hookFlight||c._battleTrapHeld) return false; // Tactics retain the actor's area/ownership; visual LOD remains independent.
-    if (c.state !== 'idle' || c._banditTentExit) return false; // Finish the short one-way doorway walk before sleeping.
+    if (c.state !== 'idle' || c._banditTentExit || c.targetPlayer || c.targetCreature) return false; // Finish the short one-way doorway walk before sleeping.
     if (c.prone || (c.knockbackT || 0) > 0 || (c.retreatT || 0) > 0) return false;
     if (c._banditAction || c._banditLunging || c.telegraphState) return false;
     if (performance.now() < (c._banditToolSettleUntil || 0)) return false;
@@ -93,9 +92,7 @@
 
   function sleepBandit(c) {
     if (isSleeping(c)) return;
-    c._wildernessLodAreaId = c.areaId;
     c._wildernessLodSleeping = true;
-    c.areaId = SLEEP_AREA_PREFIX + c._wildernessLodAreaId;
     c.vx = 0;
     c.vy = 0;
     releaseBanditReservations(c);
@@ -105,7 +102,6 @@
 
   function wakeBandit(c) {
     if (!isSleeping(c)) return;
-    c.areaId = c._wildernessLodAreaId;
     c._wildernessLodSleeping = false;
     c._wildlifeVisualLodHidden = false; // Shown here; js/wildlife-visual-lod.js re-applies its far-bandit hide on the next hostile tick.
     setBanditVisuals(c, true);

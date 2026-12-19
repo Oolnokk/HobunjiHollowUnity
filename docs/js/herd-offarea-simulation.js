@@ -1,20 +1,27 @@
 // Coarse simulation of fixed herds in unoccupied exterior zones. No scene construction or player combat side effects.
 (() => {
   'use strict';
-  const MAX_NODES=4000, SEARCHES_PER_STEP=2, RETRY_S=12; // Match native bounded A*; globally limit expensive detours per scheduled step.
+  const MAX_NODES=4000, SEARCHES_PER_STEP=2, RETRY_S=12, MAX_STEP_S=1, MAX_ELAPSED_S=4; // Match native bounded A*; globally limit expensive detours per scheduled step.
   let terrainCache=new WeakMap(), routes=new WeakMap(), cursor=0;
   const clockMs=()=>typeof performance!=='undefined'?performance.now():Date.now(); // CPU timings sampled only at coarse steps or actual searches.
   const stats={steps:0,searches:0,blocked:0,strikes:0,deaths:0,directMoves:0,terrainBuilds:0,peakTerrainMs:0,peakSearchMs:0,lastPassMs:0,peakPassMs:0}; // Shared with the existing on-device herd census.
   function reset(){terrainCache=new WeakMap();routes=new WeakMap();cursor=0;for(const k of Object.keys(stats))stats[k]=0;}
-  function terrain(layout,types){
+  function invalidateTerrain(layout){if(layout)terrainCache.delete(layout);}
+  function terrain(layout,types,edits=[]){
     if(!layout||!Number.isInteger(layout.cols)||!Number.isInteger(layout.rows)||layout.cols<1||layout.rows<1||layout.cols*layout.rows>4e6||!Array.isArray(layout.tiles))return null;
     const old=terrainCache.get(layout);if(old)return old;
     const started=clockMs(); // Report first-use terrain preparation separately.
     const cols=layout.cols,rows=layout.rows,cells=new Uint16Array(cols*rows);cells.fill(1); // Unspecified layout tiles use the native default grass.
     const water=new Uint8Array(cells.length),ramps=new Uint8Array(cells.length),height=new Float32Array(cells.length); // Compact terrain data, no scene tile grid.
     const rampCells=[]; // Only actual ramps need the native flush-side curtain rule.
-    for(const t of layout.tiles){
-      if(!Number.isInteger(t.c)||!Number.isInteger(t.r)||t.c<0||t.r<0||t.c>=cols||t.r>=rows)continue;
+    // Apply sparse authoritative edits before calculating ramp skirts and food patches.
+    const overlays=new Map(); // Only modified tiles need an extra lookup/merge during navigation construction.
+    for(const edit of (typeof edits==='function'?edits():edits)||[])if(Number.isInteger(edit?.c)&&Number.isInteger(edit?.r)){
+      const key=edit.r*cols+edit.c;
+      if(edit.c>=0&&edit.r>=0&&edit.c<cols&&edit.r<rows)overlays.set(key,{...overlays.get(key),...edit});
+    }
+    function writeTile(t){
+      if(!Number.isInteger(t.c)||!Number.isInteger(t.r)||t.c<0||t.r<0||t.c>=cols||t.r>=rows)return;
       const idx=t.r*cols+t.c;
       cells[idx]=t.incline||t.mapBoundary||t.type===types.ROCK||t.type===types.SHRUB?0:1+Math.max(0,Math.min(65534,Math.floor(Number(t.elevTier)||0)));
       water[idx]=t.type===types.RIVER||t.type===types.STREAM||t.type===(types.WATERFALL||'waterfall')?1:0;
@@ -22,6 +29,12 @@
       height[idx]=ramp?Number(t.rampElevation)||0:Number(t.elevTier)||0; // Native elevation tiers use 2.5 world units.
       if(ramp&&cells[idx])rampCells.push([t.c,t.r]);
     }
+    for(const tile of layout.tiles){
+      const key=tile.r*cols+tile.c,edit=overlays.get(key);
+      writeTile(edit?{...tile,...edit}:tile);
+      if(edit)overlays.delete(key);
+    }
+    for(const edit of overlays.values())writeTile(edit);
     const index=(x,y)=>Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<cols&&y<rows?y*cols+x:-1;
     for(const [x,y] of rampCells){
       const at=index(x,y);
@@ -133,22 +146,31 @@
     }
     return true;
   }
-  function step(area,actors,nav,tile,dt,identity,time,removeDead){
-    if(!nav||!window.SharedHerdCombat||!Array.isArray(actors)||!actors.length)return;
+  function step(area,actors,nav,tile,dt,identity,time,removeDead,options={}){
+    if(!nav||!window.SharedHerdCombat||!Array.isArray(actors)||!actors.length||!Number.isFinite(dt)||dt<=0)return;
+    const elapsed=Math.min(MAX_ELAPSED_S,dt); // Same bounded elapsed contract as the round-robin area scheduler.
+    const budget={searches:SEARCHES_PER_STEP,time:time-elapsed}; // Shared across all substeps; no pathfinding burst from a larger area tick.
+    let left=elapsed;
+    while(left>1e-6){
+      const slice=Math.min(MAX_STEP_S,left);left-=slice;budget.time+=slice;
+      stepSlice(area,actors,nav,tile,slice,identity,budget,removeDead,options);
+    }
+  }
+  function stepSlice(area,actors,nav,tile,dt,identity,budget,removeDead,options){
     const ready=actors.filter(c=>c.health>0&&!c._deathTransitionStarted&&!frozen(c)); // Never move a trapped, sheltered, mounted, or committed cliff-traversal actor.
     if(!ready.length)return;
     stats.steps++;
     for(const c of ready)enterOffline(c);
     const shared=window.SharedHerdCombat,livingCounts=new Map(); // A trapped, mounted or cliff-traversing adult is not a casualty.
     for(const c of actors)if(shared.eligible(c)&&c.health>0&&!c._deathTransitionStarted)livingCounts.set(c.herdKey,(livingCounts.get(c.herdKey)||0)+1);
-    shared.tick(dt,ready,[],[],area,tile,nav.layout,identity,true,livingCounts);
-    const budget={searches:SEARCHES_PER_STEP,time}; // Rotating iteration distributes the bounded path budget across all adults.
+    shared.tick(dt,ready,[],[],area,tile,nav.layout,identity,true,livingCounts,options.night===true);
     const start=cursor++%ready.length;
     for(let j=0;j<ready.length;j++){
       const c=ready[(start+j)%ready.length];if(!(c.health>0))continue;
       const def=c.def||{},speed=Math.max(0,Number(def.moveSpeed)||0);
       c.attackCooldownT=Math.max(0,(Number(c.attackCooldownT)||0)-dt);
       const controlled=shared.apply(c,[]),target=c.targetCreature;
+      if(!options.night||controlled||c._herdMigrationGoal){c._animalSleeping=false;c.scaleY=1;}
       if(shared.fighting(c)&&target&&target.health>0&&shared.opposing(c,target)){
         const dist=Math.hypot(c.x-target.x,c.y-target.y),reach=Math.max(tile*.35,Number(def.attackRangePx)||tile*.85);
         if(dist<=reach&&contactClear(nav,tile,c,target)){
@@ -160,11 +182,30 @@
         }else move(c,target.x,target.y,nav,tile,dt,budget,Number(def.chaseSpeed)||speed);
         continue;
       }
-      const goal=!controlled&&c._herdMigrationGoal?c._herdMigrationGoal:{x:c.homeX,y:c.homeY};
+      const sleeping=options.night===true&&!controlled&&!c._herdMigrationGoal;
+      const hour=options.hour,interval=options.drinkInterval,duration=options.drinkDuration;
+      // Preserve the native drinking deadline across ownership handoffs. The coarse actor walks to a legal shore tile.
+      if(!sleeping&&!controlled&&!c._herdMigrationGoal&&c.waterTile&&Number.isFinite(hour)&&interval>0&&duration>0){
+        if(!Number.isFinite(c.nextDrinkHour)){
+          let hash=0; // Stable per-member stagger, independent of visitation and random-call order.
+          for(const ch of String(c.id))hash=(Math.imul(hash,31)+ch.charCodeAt(0))>>>0;
+          c.nextDrinkHour=hour+(hash%1000)/1000*interval;
+        }
+        if(hour>=c.nextDrinkHour){
+          const arrived=move(c,(c.waterTile.x+.5)*tile,(c.waterTile.y+.5)*tile,nav,tile,dt,budget,speed);
+          c.state=arrived?'drinking':'traveling-to-drink';
+          if(arrived){c._drinkT=(c._drinkT||0)+dt;if(c._drinkT>=duration){c._drinkT=0;c.nextDrinkHour=hour+interval;}}
+          continue;
+        }
+      }
+      const goal=sleeping?{x:(c.herdSleepX??c.homeX)+(c.herdSleepOffsetX||0),y:(c.herdSleepY??c.homeY)+(c.herdSleepOffsetY||0)}:
+        !controlled&&c._herdMigrationGoal?c._herdMigrationGoal:{x:c.homeX,y:c.homeY};
       const arrived=move(c,goal.x,goal.y,nav,tile,dt,budget,speed);
-      c.state=controlled?'return':c._herdMigrationGoal?'herd-migrating':arrived?'at-station-grazing':'return';
+      c._animalSleeping=sleeping&&arrived;
+      if(c._animalSleeping)c.scaleY=.5;
+      c.state=controlled?'return':c._herdMigrationGoal?'herd-migrating':sleeping?(arrived?'herd-sleeping':'herd-settling'):arrived?'at-station-grazing':'return';
     }
   }
   function recordPass(ms){stats.lastPassMs=Math.max(0,ms);stats.peakPassMs=Math.max(stats.peakPassMs,stats.lastPassMs);}
-  window.HerdOffAreaSimulation=Object.freeze({terrain,resolve,contactClear,step,leave,reset,frozen,recordPass,snapshot:()=>({...stats})});
+  window.HerdOffAreaSimulation=Object.freeze({terrain,invalidateTerrain,resolve,contactClear,step,leave,reset,frozen,recordPass,snapshot:()=>({...stats})});
 })();

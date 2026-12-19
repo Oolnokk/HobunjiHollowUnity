@@ -101,3 +101,20 @@ assert.equal(away.ticks(), 0);
 }
 
 console.log('water/calendar cadence: eight ticks per game hour across speed changes; paused clocks, Sleep/Wait locks and off-map gating passed');
+
+// Both logical grids have one cursor, regardless of current scene.
+{
+  const window={};const context=vm.createContext({window,console});
+  vm.runInContext(waterSource,context);
+  const water=window.WaterSystem,farm=[[{}]],town=[[{}]];let farmTicks=0,townTicks=0;
+  water.init({getGrid:()=>farm,getTownGrid:()=>town,getTownZone:()=>({rows:1,cols:1})});
+  water.recomputeWater=(decay,grid)=>{if(grid===town)townTicks++;else farmTicks++;};
+  water.resetFarmClock(30);
+  water.tickSimulation(0,'mine',{absoluteHour:31});
+  assert.equal(farmTicks,8);assert.equal(townTicks,8);
+  water.tickSimulation(1,'town',{absoluteHour:31,gameHoursPerSecond:.125});
+  assert.equal(townTicks,8,'town presentation cannot repeat an authoritative tick');
+  water.advanceFarmClock(33);
+  assert.equal(farmTicks,24);assert.equal(townTicks,24);
+  assert.equal(water.farmClockDebug().townSteps,24);
+}

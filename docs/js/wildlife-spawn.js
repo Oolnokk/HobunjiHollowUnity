@@ -253,13 +253,13 @@
     const patches = zoneData?.foliagePatches;
     if (!patches || !patches.length) return null;
     const homeCol = homeX / deps.TILE, homeRow = homeY / deps.TILE;
-    const scored = patches.map(p => ({ p, d: Math.hypot(p.centroid.x - homeCol, p.centroid.y - homeRow) })).sort((a, b) => a.d - b.d);
-    if (preferRich) {
-      const rich = scored.find(s => s.p.rich);
-      if (rich) return rich.p;
-      return null; // no rich patch anywhere in the zone — this predator gets no patrol route, falls back to plain wander
+    let best = null, bestD = Infinity; // Linear minimum; preserves authored order for equal distances.
+    for (const patch of patches) {
+      if (preferRich && !patch.rich) continue;
+      const d = (patch.centroid.x-homeCol)**2 + (patch.centroid.y-homeRow)**2;
+      if (d < bestD) { best = patch; bestD = d; }
     }
-    return scored[0].p;
+    return best;
   }
 
   // Nearest river/stream tile to a home point, scanning the zone's own
@@ -599,6 +599,7 @@
         }
       }
     }
+    window.HerdOffAreaSimulation?.invalidateTerrain?.(layout);
   }
 
   function rectsOverlap(a,b,margin=0) {
@@ -1501,6 +1502,8 @@
     const c=deps.makeCreatureEntity(creatureKey,x,y,offline?{...opts,...offlineHerdOptions(zoneId)}:opts);if(!c)return null;
     c.health=Math.min(c.maxHealth,Math.max(.001,num('health',c.maxHealth))); // Restore after resource initialization, respecting current authored caps.
     c.stamina=Math.min(c.maxStamina,Math.max(0,num('stamina',c.maxStamina)));
+    if(Number.isFinite(saved.nextDrinkHour))c.nextDrinkHour=saved.nextDrinkHour;
+    if(Number.isFinite(saved._drinkT))c._drinkT=Math.max(0,saved._drinkT);
     return c; // HerdMigration inserts all restored members atomically.
   }
 
@@ -1636,7 +1639,7 @@
     if (!zdef) return;
     if (!shelterOnly) deliverFestivalAnimalReleases(zoneId); // No festival release event during the march.
     const migration=deps.herdMigrationEnabled?window.HerdMigration:null;
-    if(migration){migration.sync(currentDenTurnoverIdentity().key,caveCivilDay());migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly,restoreRoamingHerdMember);}
+    if(migration && migration.sync(currentDenTurnoverIdentity().key,caveCivilDay())!==false){migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly,restoreRoamingHerdMember);}
     const normalSpecies = migration?[]:(zdef.roamingHerdSpecies || []); // Moots and Voorg-Asses use the same daily rotating slots.
     const normalCount = normalSpecies.length ? Math.max(1, Math.floor(Number(zdef.roamingHerdCount) || 1)) : 0;
     const foragers = Array.isArray(zdef.roamingForagerSpecies) ? zdef.roamingForagerSpecies : []; // Separate authored slots so Nazgraku never crowds out Voorg-Ass.
@@ -2303,9 +2306,10 @@
     // wilderness zone map — the combat card's own wolves are added to
     // hostileObjects explicitly (see game.js's runCombat).
     const currentArea = deps.getCurrentArea();
-    if (currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
+    const pendingGeneration=deps.isZoneLayoutPending?.(currentArea); // Keep existing presentation running, suppress only new population.
+    if (!pendingGeneration && currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
     if (deps.getCutscenePreviewActive()) return;
-    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
+    if (!pendingGeneration && window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
       // On a cold first visit only, establish the usual logical packs/herds; no rigs or exterior AI run.
       // The march immediately parks them so entering a den can expose its real sheltering population.
       if (lastMarchSeedArea !== currentArea || lastMarchSeedLayout !== deps.zoneLayouts.get(currentArea)) {
@@ -2325,6 +2329,7 @@
     window.TzatzulFlightRuntime?.update?.(dt); // Reuses the same tick, not an additional RAF or scan.
     window.TzatzulNestEncounter?.update?.(dt); // Only the active authored nest cave is evaluated; no second RAF. // Actual dev-spawned Tzatzul get their authored body/wing rig in the existing update loop, even outside wilderness zones.
     }
+    if (pendingGeneration) return;
     denCheckTimer -= dt;
     if (denCheckTimer > 0) return;
     denCheckTimer = DEN_CHECK_INTERVAL_S;
