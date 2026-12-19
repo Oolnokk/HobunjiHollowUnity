@@ -1127,7 +1127,7 @@
   if (window.CompendiumUI?.install) { window.CompendiumUI.install(); return; }
   if (document.querySelector('script[data-hobunji-compendium]')) return;
   const script = document.createElement('script'); // Used to load the isolated player-facing Compendium module once.
-  script.src = 'js/compendium-ui.js?v=20261219contextAudit2';
+  script.src = 'js/compendium-ui.js?v=20261219contextFinal3';
   script.async = false;
   script.dataset.hobunjiCompendium = 'true';
   script.onload = () => window.CompendiumUI?.install?.();
