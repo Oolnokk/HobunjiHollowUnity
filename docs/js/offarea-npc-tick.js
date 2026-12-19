@@ -154,6 +154,13 @@
   function observed(area) {
     return sameSimulationMap(area, deps.getCurrentArea?.()) || (window.ActorRegistry?.playerCount?.()>1 && window.ActorRegistry.isAnyPlayerInArea?.(area));
   }
+  function isFullDetail(w) {
+    const current = deps.getCurrentArea?.();
+    const p = deps.getPlayerPosition?.();
+    if (!w?.root?.position || w.area !== current || lightweight.has(w)
+        || !Number.isFinite(p?.x) || !Number.isFinite(p?.z)) return false;
+    return (w.root.position.x-p.x)**2 + (w.root.position.z-p.z)**2 <= FAR_ENTER_TILES**2;
+  }
   function arrivalDoor(from, destination) {
     const visited=new Set();
     while (from!==destination && !visited.has(from) && visited.size<32) {
@@ -353,7 +360,7 @@
   }
 
   window.OffAreaNpcTick = {
-    init, step, eligible, sameSimulationMap, lightweightStep, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
+    init, step, eligible, sameSimulationMap, isFullDetail, lightweightStep, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
     isLogicallyParked: w => !!w && !observed(w.area) && (dormant.has(w) || (!!w._offAreaLogicalLease && !w._offAreaLogicalLease.fallback)),
     invalidateBatch() { batchDirty = true; },
     setLogicalEnabled(on) { logicalEnabled=!!on; return logicalEnabled; },
