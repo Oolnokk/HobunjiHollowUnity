@@ -55,7 +55,7 @@ console.log('arm elbow limits ok');
 // Parrot wing end must land behind the shoulder target (heavy-stance numbers from the Attack Editor).
 {
   const cases = [
-    { name: 'straight, wing end in front', wrist: { x: .138, y: .09, z: .002 }, sh: { x: .138, y: .27, z: -.054 }, bone: .099 },
+    { name: 'pure solver on a long-reach wing (the arm solve skips straight arms)', wrist: { x: .138, y: .09, z: .002 }, sh: { x: .138, y: .27, z: -.054 }, bone: .099 },
     { name: 'flush two-bone', wrist: { x: -.231, y: .241, z: .001 }, sh: { x: -.145, y: .272, z: .021 }, bone: .098 },
   ];
   for (const c of cases) {

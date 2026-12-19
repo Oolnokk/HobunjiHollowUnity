@@ -790,13 +790,12 @@
       // elbow follows the hand's orientation. Fallback, before the GLB loads its matrices: outward and back.
       if (rig.copyGlbUpLocal?.(side, parrotPole)) parrotPole.applyQuaternion(authoredQuaternion).applyMatrix3(socketFrameFix);
       else parrotPole.set(Math.sign(shoulder.x) || (side === 'left' ? 1 : -1), 0, -1);
-      let straight = solveTwoBoneElbow(socket.position, shoulder, boneLength, parrotPole, out);
-      // The wing's end (this elbow) must end up BEHIND the shoulder target, never flush with it or in front: swing it
-      // back about the wrist as far as the elbow's flexion limit allows (js/arm-elbow-limits.js). Straight arms that are
-      // already behind stay straight and keep aiming at the shoulder.
+      const straight = solveTwoBoneElbow(socket.position, shoulder, boneLength, parrotPole, out);
+      // A GENERATED elbow (bone longer than the distance to the shoulder) must end up BEHIND the shoulder target, never
+      // flush with it or in front: swing the wing end back about the wrist as far as the elbow's flexion limit allows
+      // (js/arm-elbow-limits.js). A straight arm (shoulder at least one bone away) is left exactly as solved.
       const limits = window.DevTestingSwitchbox?.flags?.noAutoElbow ? null : global.ArmElbowLimits;
-      const behind = limits ? limits.pushWingEndBehind({ wrist: socket.position, shoulder, cap: out, bone: boneLength, back: wingBack }, out) : null;
-      if (behind?.moved) straight = false;
+      const behind = limits && !straight ? limits.pushWingEndBehind({ wrist: socket.position, shoulder, cap: out, bone: boneLength, back: wingBack }, out) : null;
       parrotAimPoint.copy(straight ? shoulder : out);
       return {
         elbow: out,
