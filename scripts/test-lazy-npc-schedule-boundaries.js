@@ -81,4 +81,28 @@ players=2;assert.equal(T.canParkRecord(owned.rec),false,'co-op startup cannot us
 players=1;T.setEnabled(true);assert.equal(T.canParkRecord(owned.rec),false);assert.equal(T.reconcileBatch(walkers),false);T.setEnabled(false);
 window.DevTestingSwitchbox={flags:{noNpcBehavior:true}};
 assert.equal(T.reconcileBatch(walkers),false);
+// The town and all its linked interiors constitute one active simulation map.
+delete window.DevTestingSwitchbox;
+window.NpcPathfinding.areaLinksFrom = (from, opts) => {
+  assert.equal(opts.warmBuildings, false, 'map discovery must not generate off-map geometry');
+  return from === 'town' ? [{ toArea: 'inn' }] : from === 'inn' ? [{ toArea: 'inn_room' }] : [];
+};
+T.init({
+  getCurrentArea: () => area,
+  isBuildingArea: name => name === 'inn' || name === 'inn_room',
+  resolveLogicalTarget: rec => targets.get(rec.id),
+  relocateLogical: (w, target) => { w.area = target.area; w.currentScheduleTarget = target; return true; },
+});
+area = 'town';
+assert.equal(T.sameSimulationMap('town', 'inn'), true);
+assert.equal(T.sameSimulationMap('town', 'inn_room'), true, 'nested town rooms belong to town');
+assert.equal(T.sameSimulationMap('town', 'farm'), false);
+const indoorResident = actor('indoorResident', 'inn_room');
+targets.set('indoorResident', goal('inn_room'));
+T.reconcileBatch([indoorResident]);
+assert.equal(T.skipDormant(indoorResident), false, 'town resident indoors remains active while the town is visited');
+assert.equal(T.eligible(indoorResident), false, 'town interior is not an off-map actor');
+area = 'farm';
+T.reconcileBatch([indoorResident], { covered: true });
+assert.equal(T.skipDormant(indoorResident), true, 'leaving the town suspends its interior NPC simulation');
 console.log('Lazy NPC schedule boundaries passed');
