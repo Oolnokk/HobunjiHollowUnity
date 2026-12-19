@@ -102,4 +102,8 @@ assert.equal(offeredAffliction.dataset.compendiumEffectId,'bleedingHealth');
 assert.equal(offeredDebuff.dataset.compendiumEffectId,'exposed');
 assert.equal(actualWindow.CompendiumUI.createEffectCard('unknownEffect'),null);
 assert.equal(typeof actualWindow.CompendiumUI.open,'function','normal Compendium navigation remains available');
+pane.id = 'mpGarankiEnchanter'; // Contextual shop pane is active while an unrelated top-level tab remains highlighted.
+assert.equal(api.openEffect('exposed',link),true);
+assert.match(back.textContent,/Return to Garanki Enchanter/,'return button identifies the contextual service rather than a stale top-level tab');
+api.close();
 console.log('Contextual Compendium regression passed.');
