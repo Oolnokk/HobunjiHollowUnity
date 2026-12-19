@@ -75,7 +75,7 @@
     // Scheduled snapshots are refreshed once per game minute, not per frame.
     // Nothing in this tier calls walker.update, pathfinding, or social encounter logic.
     const day = window.CalendarSystem?.getRawDay?.();
-    const minute = Math.floor((window.CalendarSystem?.getHour?.() || 0)*60);
+    const minute = Math.round((window.CalendarSystem?.getHour?.() || 0)*60); // Match NpcScheduling and the dormant batch clock.
     const revision = window.NpcScheduling?.getTargetRevision?.();
     const emergency = (window.WaterSystem?.isTownFloodEmergency?.() ? 1 : 0)
       | ((window.TothalBlizzard?.currentState?.()?.storm || 0) > .01 ? 2 : 0);
