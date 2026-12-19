@@ -15,8 +15,9 @@
   let deps=null,identity=null,day=1,mire=false,forcedReset=false; // Forced same-cycle regeneration discards the obsolete roster.
   const offLastStep=new Map(); // Last simulated time by zone, discarded while occupied or sheltered.
   const offSimTime=new Map(); // Monotonic per-region time for route retry deadlines.
+  const MAX_PENDING_ELAPSED=240; // At most four represented hours of illustrative extra activity per unoccupied region; long skips do not replay invisible history.
   const offDebt=new Map(); // Explicitly skipped represented minutes awaiting bounded coarse processing.
-  let offAccum=0,offTime=0,offCursor=0,catchupAccum=0; // One bounded unoccupied zone pass per simulation second, independent of rendering.
+  let offAccum=0,offTime=0,offCursor=0,catchupCursor=0,catchupAccum=0; // One bounded unoccupied zone pass per simulation second, independent of rendering.
   const records=new Map(); // Only six herd identities, no per-frame or per-chunk global scans.
   function route(def){return mire&&def.kind==='uumkaoii-wild'?[C,N,E,N]:def.route;}
   function scheduledZone(def,ordinal=day){
@@ -33,7 +34,7 @@
       z.roamingHerdCount=DEFINITIONS.filter(d=>scheduledZone(d)===zone).length;
     }
   }
-  function init(d){deps=d;identity=null;forcedReset=false;records.clear();day=1;offAccum=0;offTime=0;offCursor=0;catchupAccum=0;offLastStep.clear();offSimTime.clear();offDebt.clear();window.HerdOffAreaSimulation?.reset();try{mire=localStorage.getItem('hobunjiHerdMire')==='true';}catch(_){mire=false;}configurePools();}
+  function init(d){deps=d;identity=null;forcedReset=false;records.clear();day=1;offAccum=0;offTime=0;offCursor=0;catchupCursor=0;catchupAccum=0;offLastStep.clear();offSimTime.clear();offDebt.clear();window.HerdOffAreaSimulation?.reset();try{mire=localStorage.getItem('hobunjiHerdMire')==='true';}catch(_){mire=false;}configurePools();}
 
   // Only logical data enters the world save: never a rig, scene, attack target, or circular runtime state.
   const MEMBER_NUMBERS=['x','y','homeX','homeY','herdHomeX','herdHomeY','herdSleepX','herdSleepY','herdSleepOffsetX','herdSleepOffsetY','health','stamina','wildlifeTier','carriedBabyCount','facing','nextDrinkHour','_drinkT']; // Allowlisted fields for each herd animal.
@@ -79,7 +80,7 @@
     }
     for(const zone of [N,W,C,E]){
       const seconds=Number(saved.pendingElapsed?.[zone]);
-      if(Number.isFinite(seconds)&&seconds>0)offDebt.set(zone,Math.min(seconds,1440*28)); // Validate old or corrupt world saves.
+      if(Number.isFinite(seconds)&&seconds>0)offDebt.set(zone,Math.min(seconds,MAX_PENDING_ELAPSED)); // Validate old or corrupt world saves.
     }
     window.__farmLog?.('[herd migration] restored world ledger for '+worldKey,'wildlife');
   }
@@ -101,7 +102,7 @@
       if(deps.canRekeyHerds?.()===false)return false;
       // Regenerated worlds must not inherit parked logical animals from a previous Tothal cycle.
       for(const c of deps.hostileObjects)if(c.herdKey?.startsWith('migrating-herd:')){deps.despawnCreature?.(c);deps.hostileObjects.delete(c);}
-      records.clear();identity=worldKey;day=Math.max(1,Number(ordinal)||1);offCursor=0;offLastStep.clear();offSimTime.clear();offDebt.clear();window.HerdOffAreaSimulation?.reset();
+      records.clear();identity=worldKey;day=Math.max(1,Number(ordinal)||1);offCursor=0;catchupCursor=0;catchupAccum=0;offLastStep.clear();offSimTime.clear();offDebt.clear();window.HerdOffAreaSimulation?.reset();
       for(const def of DEFINITIONS)records.set(key(def),{key:key(def),def,zone:scheduledZone(def),born:false,lastSpawnDay:null,initial:0,members:[],savedMembers:null});
       if(!forcedReset)restoreLedger(worldKey);
       forcedReset=false;
@@ -218,10 +219,10 @@
   }
   function queueElapsed(record){
     if(record?.kind==='restore'){offDebt.clear();return;}
-    if(!deps?.herdOffAreaEnabled||record?.kind!=='advance'||record.source==='natural'||!(record.actualMinutes>0)||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
+    if(!deps?.herdOffAreaEnabled||record?.kind!=='advance'||record.source==='natural'||!Number.isFinite(record.actualMinutes)||!(record.actualMinutes>0)||window.CalendarSystem?.getClockAuthority?.()==='guest')return;
     // Queue only unoccupied regions. Each represented minute corresponds to one normal simulation second.
     for(const zone of [N,W,C,E])if(!occupied(zone)&&deps.zoneLayouts.has(zone))
-      offDebt.set(zone,(offDebt.get(zone)||0)+record.actualMinutes);
+      offDebt.set(zone,Math.min(MAX_PENDING_ELAPSED,(offDebt.get(zone)||0)+record.actualMinutes));
   }
   function tickUnloaded(dt,worldKey,ordinal,spawn,restore){
     if(!deps?.herdOffAreaEnabled||!window.HerdOffAreaSimulation||!(dt>0))return;
@@ -255,7 +256,7 @@
     for(const z of offDebt.keys())if(!zones.includes(z))offDebt.delete(z);
     const eligible=regular?zones:zones.filter(z=>offDebt.get(z)>0);
     if(!eligible.length)return;
-    const zone=eligible[offCursor++%eligible.length],layout=deps.zoneLayouts.get(zone),nav=sim.terrain(layout,deps.TileType||{},()=>deps.getHerdTerrainEdits?.(zone)||[]);
+    const zone=eligible[(regular?offCursor++:catchupCursor++)%eligible.length],layout=deps.zoneLayouts.get(zone),nav=sim.terrain(layout,deps.TileType||{},()=>deps.getHerdTerrainEdits?.(zone)||[]);
     const normal=regular?Math.min(4,Math.max(0,offTime-(offLastStep.get(zone)??offTime-1))):0;
     if(regular)offLastStep.set(zone,offTime);
     const debt=Math.min(4-normal,offDebt.get(zone)||0),elapsed=normal+debt; // One pass, one shared pathfinding budget.
@@ -298,7 +299,7 @@
   }
   function census(zone){
     const here=[...records.values()].filter(g=>g.zone===zone);
-    return {zoneId:zone,pendingElapsedSeconds:offDebt.get(zone)||0,configuredHerds:here.length,species:[...new Set(here.map(g=>g.def.kind))],herds:here.map(g=>({
+    return {zoneId:zone,pendingElapsedSeconds:offDebt.get(zone)||0,maxPendingElapsedSeconds:MAX_PENDING_ELAPSED,configuredHerds:here.length,species:[...new Set(here.map(g=>g.def.kind))],herds:here.map(g=>({
       herdKey:g.key,species:g.def.kind,adults:(g.savedMembers||g.members).filter(c=>c.health>0).length,
       mothers:(g.savedMembers||g.members).filter(c=>c.health>0&&c.isHerdMother).length,
       carriedBabies:(g.savedMembers||g.members).reduce((n,c)=>n+(c.health>0?Number(c.carriedBabyCount)||0:0),0),

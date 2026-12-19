@@ -267,7 +267,18 @@
     // Tothal year and world calendar (day, time, weather), moved from game.js's
     // _loadTothalYear/_saveTothalYear/_loadWorldCalendar/_saveWorldCalendar.
     loadTothalYear(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'lastTothalYear') ?? null; } catch { return null; } },
-    saveTothalYear: (worldId, year) => writeField(worldId, 'lastTothalYear', year),
+    saveTothalYear(worldId, year, { invalidateHerds = false } = {}) {
+      if (!invalidateHerds) return writeField(worldId, 'lastTothalYear', year);
+      if (!worldId || window.CalendarSystem?.getClockAuthority?.()==='guest') return false;
+      try {
+        const { meta, world }=readWorld(worldId); // A forced same-cycle terrain seed and its obsolete herd ledger retire in one save.
+        if (!world) return false;
+        world.lastTothalYear=year;
+        delete world.herdMigration;
+        localStorage.setItem(META_KEY, JSON.stringify(meta));
+        return true;
+      } catch { return false; }
+    },
     loadCalendar(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'calendar') ?? null; } catch { return null; } },
     saveCalendar: (worldId, calendar) => writeField(worldId, 'calendar', calendar),
     loadBreedingPairs,

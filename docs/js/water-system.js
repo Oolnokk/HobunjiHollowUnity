@@ -619,6 +619,7 @@
   let _farmClockStats=newClockStats(null);
   function resetFarmClock(hour) {
     materializeTownWater(); // A clock reset is not elapsed time; preserve the state already simulated.
+    _simAccumulator=0; // A reset drops the old local presentation/tick fraction as well.
     _farmClockStep=Number.isFinite(hour)?Math.floor(hour/SIM_TICK_GAME_HOURS+1e-7):null;
     _farmClockStats=newClockStats(hour);
   }

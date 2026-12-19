@@ -42,7 +42,7 @@ function fixture() {
       water.tickSimulation(1 / 60, area, { gameHoursPerSecond: vm.runInContext(waterRateExpression, context) });
     }
   }
-  return { clock, calendar, advance, ticks: () => ticks,
+  return { clock, calendar, advance, ticks: () => ticks, context, window, water,
     setSpeed: speed => panels.get('time-weather').onAction('speed', { speed }),
     openWait() {
       document.body = { appendChild: root => roots.push(root) };
@@ -124,4 +124,25 @@ console.log('water/calendar cadence: eight ticks per game hour across speed chan
   assert.equal(farmTicks,24);assert.equal(townTicks,16);
   assert.equal(water.farmClockDebug().townSteps,16);
   assert.equal(water.farmClockDebug().townCoarseSteps,8);
+}
+
+// Integrate the actual game.js clock listener instead of manually invoking resetFarmClock.
+{
+  const {clock,context,water}=fixture();
+  water.init({getGrid:()=>[[{}]],getTownGrid:()=>[]});
+  let solves=0;water.recomputeWater=()=>solves++;
+  context.farmExpansion={active:false};
+  const start=gameSource.indexOf('      window.CalendarSystem?.onClockAdvance?.(record => {');
+  const end=gameSource.indexOf('\n      });',start);
+  assert(start>=0&&end>start);
+  vm.runInContext(gameSource.slice(start,end+9),context);
+  water.resetFarmClock(clock.getAbsoluteGameHour());
+  clock.restoreClock({day:20,time01:.5,source:'debug-jump'});
+  water.advanceFarmClock(clock.getAbsoluteGameHour());
+  assert.equal(solves,0,'forward restore may not simulate the skipped weeks');
+  clock.advanceClock({minutes:15,source:'test'});
+  assert.equal(solves,2,'a true fractional skip advances water immediately, without needing a rendered frame');
+  clock.restoreClock({day:1,time01:0,source:'debug-jump'});
+  water.advanceFarmClock(clock.getAbsoluteGameHour());
+  assert.equal(solves,2,'backward restore also does no work');
 }

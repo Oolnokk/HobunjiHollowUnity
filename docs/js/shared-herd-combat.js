@@ -94,7 +94,7 @@
   function tick(dt,actors,players,companions,area,tile,layout,worldKey,unobserved=false,livingCounts=null,night=false) {
     reset(worldKey);
     const elapsed=(clocks.get(area)||0)+Math.max(0,dt||0);
-    if(elapsed<STEP_S)return;
+    if(elapsed+1e-9<STEP_S){clocks.set(area,elapsed);return;} // Bank ordinary frame deltas; a 60 FPS player must see the same group decisions as an absent region.
     clocks.set(area,0);
     revision++; // Advance only on a perception pass, not every rendered frame.
     const active=new Map(); // One roster pass; pairwise checks are on groups, not every world actor.
