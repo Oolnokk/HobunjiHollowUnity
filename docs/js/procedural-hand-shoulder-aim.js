@@ -138,6 +138,7 @@
     const parrotAimPoint = new THREE.Vector3();
     const parrotElbowBySide = { left: new THREE.Vector3(), right: new THREE.Vector3() };
     const parrotElbowValid = { left: false, right: false };
+    const wingBack = { x: 0, y: 0, z: -1 }; // Far side of the portrait plane in socket-parent space: where the wing end must sit relative to the shoulder target.
     const wingWhiskerCtx = { left: { root: null, restBone: 0, distance: 0 }, right: { root: null, restBone: 0, distance: 0 } }; // Wing shape-key driver context (js/wing-portrait-whisker.js).
     const localGripAxis = new THREE.Vector3(1, 0, 0); // Across the grasp; first allowed proximal-target hinge.
     const localPalmNormalAxis = new THREE.Vector3(0, 0, -1); // Authored source palms face away from camera, so the directed palm normal is local -Z.
@@ -789,14 +790,20 @@
       // elbow follows the hand's orientation. Fallback, before the GLB loads its matrices: outward and back.
       if (rig.copyGlbUpLocal?.(side, parrotPole)) parrotPole.applyQuaternion(authoredQuaternion).applyMatrix3(socketFrameFix);
       else parrotPole.set(Math.sign(shoulder.x) || (side === 'left' ? 1 : -1), 0, -1);
-      const straight = solveTwoBoneElbow(socket.position, shoulder, boneLength, parrotPole, out);
+      let straight = solveTwoBoneElbow(socket.position, shoulder, boneLength, parrotPole, out);
+      // The wing's end (this elbow) must end up BEHIND the shoulder target, never flush with it or in front: swing it
+      // back about the wrist as far as the elbow's flexion limit allows (js/arm-elbow-limits.js). Straight arms that are
+      // already behind stay straight and keep aiming at the shoulder.
+      const limits = window.DevTestingSwitchbox?.flags?.noAutoElbow ? null : global.ArmElbowLimits;
+      const behind = limits ? limits.pushWingEndBehind({ wrist: socket.position, shoulder, cap: out, bone: boneLength, back: wingBack }, out) : null;
+      if (behind?.moved) straight = false;
       parrotAimPoint.copy(straight ? shoulder : out);
       return {
         elbow: out,
         aimPoint: parrotAimPoint,
         straight,
         generated: true,
-        source: straight ? 'parrot-straight' : 'parrot-two-bone',
+        source: straight ? 'parrot-straight' : behind?.moved ? 'parrot-behind-shoulder' : 'parrot-two-bone',
         authoredOffset: authoredSolve?.authoredOffset || null,
         diagnosticArmLength: boneLength + out.distanceTo(shoulder),
         upperArmLength: out.distanceTo(shoulder),

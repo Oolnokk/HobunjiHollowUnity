@@ -51,3 +51,27 @@ for (const h of [shoulder, { x: 0.2, y: 0.1, z: 0 }, { x: 0.2, y: 1.1, z: 0 }]) 
 A.solve({ side: 'left', shoulder, hand, reach: 0 }, out);
 assert(Number.isFinite(out.x + out.y + out.z), 'zero reach is finite');
 console.log('arm elbow limits ok');
+
+// Parrot wing end must land behind the shoulder target (heavy-stance numbers from the Attack Editor).
+{
+  const cases = [
+    { name: 'straight, wing end in front', wrist: { x: .138, y: .09, z: .002 }, sh: { x: .138, y: .27, z: -.054 }, bone: .099 },
+    { name: 'flush two-bone', wrist: { x: -.231, y: .241, z: .001 }, sh: { x: -.145, y: .272, z: .021 }, bone: .098 },
+  ];
+  for (const c of cases) {
+    // Seed the cap the way solveTwoBoneElbow would: on the line toward the shoulder.
+    const dx = c.sh.x - c.wrist.x, dy = c.sh.y - c.wrist.y, dz = c.sh.z - c.wrist.z, d = Math.hypot(dx, dy, dz);
+    const cap = { x: c.wrist.x + dx / d * c.bone, y: c.wrist.y + dy / d * c.bone, z: c.wrist.z + dz / d * c.bone };
+    const o = { x: 0, y: 0, z: 0 };
+    const w = A.pushWingEndBehind({ wrist: c.wrist, shoulder: c.sh, cap, bone: c.bone }, o);
+    assert(w.moved, c.name + ': moved');
+    assert(Math.abs(dist(c.wrist, o) - c.bone) < 1e-9, c.name + ': wing length preserved');
+    assert(c.sh.z - o.z >= w.margin - 1e-9 || w.clamped, c.name + ': wing end behind shoulder by the margin');
+    assert(w.flexion <= A.LIMITS.flexionMax + 1e-9, c.name + ': elbow flexion within limit');
+    // Already far enough back: untouched.
+    const behindCap = { x: c.wrist.x, y: c.wrist.y, z: c.wrist.z - c.bone };
+    const w2 = A.pushWingEndBehind({ wrist: c.wrist, shoulder: c.sh, cap: behindCap, bone: c.bone }, o);
+    assert(!w2.moved && o.z === behindCap.z, c.name + ': a wing end already behind is left alone');
+  }
+}
+console.log('wing behind ok');

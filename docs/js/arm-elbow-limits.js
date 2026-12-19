@@ -23,6 +23,7 @@
     flexionMax: 150 * DEG,    // Adult elbow flexion.
     swivelMax: 80 * DEG,      // How far the elbow may be rotated about the shoulder-wrist line from its pole.
     upperShare: 0.52,         // Shoulder->elbow share of the shoulder->wrist reach (the rest is forearm).
+    wingBehindShare: 0.25,    // Parrot wing end must sit at least this share of the wing bone behind the shoulder target.
   });
 
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -114,5 +115,59 @@
     return result;
   }
 
-  global.ArmElbowLimits = Object.freeze({ LIMITS, reachRange, defaultPole, solve });
+  // Parrot wing: hand socket -> bone (the wing, fixed length) -> its proximal end (the "elbow") -> bicep (a tape
+  // measure, any length) -> shoulder target. The wing end must land BEHIND the shoulder target along `back`
+  // (parent-local -Z, the portrait plane's far side), at least margin = bone * wingBehindShare behind it, never
+  // flush with it or in front. `cap` is the end the caller already solved (on the wrist->shoulder line, or off it
+  // for a too-long bone); if it is not far enough back, its direction from the wrist is rotated toward `back`
+  // by the least angle that gets it there, bounded by the elbow's flexion limit (angle between the bicep and the
+  // wing's continuing direction). Writes the new end into out (may be cap) and returns
+  // { moved, angle, flexion, clamped, margin }; clamped is 'flexion' or 'reach' when the target could not be met.
+  const wing = { moved: false, angle: 0, flexion: 0, clamped: null, margin: 0 };
+  const _d0 = { x: 0, y: 0, z: 0 }, _e = { x: 0, y: 0, z: 0 }, _dir = { x: 0, y: 0, z: 0 };
+  function angleBetween(ax, ay, az, bx, by, bz) {
+    const la = Math.hypot(ax, ay, az), lb = Math.hypot(bx, by, bz);
+    if (la < 1e-9 || lb < 1e-9) return 0;
+    return Math.acos(clamp((ax * bx + ay * by + az * bz) / (la * lb), -1, 1));
+  }
+  function pushWingEndBehind(args, out) {
+    const { wrist, shoulder, cap } = args;
+    const limits = args.limits || LIMITS;
+    const bone = Number(args.bone);
+    const back = args.back || { x: 0, y: 0, z: -1 };
+    wing.moved = false; wing.angle = 0; wing.flexion = 0; wing.clamped = null; wing.margin = 0;
+    if (!(bone > 1e-6)) { out.x = cap.x; out.y = cap.y; out.z = cap.z; return wing; }
+    _d0.x = (cap.x - wrist.x) / bone; _d0.y = (cap.y - wrist.y) / bone; _d0.z = (cap.z - wrist.z) / bone;
+    const margin = bone * limits.wingBehindShare; wing.margin = margin;
+    const wristBack = back.x * (wrist.x - shoulder.x) + back.y * (wrist.y - shoulder.y) + back.z * (wrist.z - shoulder.z);
+    const bdot = back.x * _d0.x + back.y * _d0.y + back.z * _d0.z;
+    const want = (margin - wristBack) / bone;      // Required back-component of the wing direction.
+    const t = clamp(want, -1, 0.98);
+    wing.flexion = angleBetween(shoulder.x - cap.x, shoulder.y - cap.y, shoulder.z - cap.z, _d0.x, _d0.y, _d0.z);
+    if (bdot >= t) { out.x = cap.x; out.y = cap.y; out.z = cap.z; return wing; } // Already behind enough.
+    // Rotate _d0 toward back in their shared plane by alpha so back . dir = t.
+    _e.x = back.x - _d0.x * bdot; _e.y = back.y - _d0.y * bdot; _e.z = back.z - _d0.z * bdot;
+    let el = Math.hypot(_e.x, _e.y, _e.z);
+    if (el < 1e-6) { // Wing points straight along back or against it: any perpendicular works.
+      const ref = Math.abs(_d0.x) < 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+      _e.x = _d0.y * ref.z - _d0.z * ref.y; _e.y = _d0.z * ref.x - _d0.x * ref.z; _e.z = _d0.x * ref.y - _d0.y * ref.x;
+      el = Math.hypot(_e.x, _e.y, _e.z);
+    }
+    _e.x /= el; _e.y /= el; _e.z /= el;
+    let alpha = Math.acos(clamp(bdot, -1, 1)) - Math.acos(t);
+    if (want > 0.98) wing.clamped = 'reach';
+    for (let i = 0; i < 14; i++) {
+      const c = Math.cos(alpha), s = Math.sin(alpha);
+      _dir.x = _d0.x * c + _e.x * s; _dir.y = _d0.y * c + _e.y * s; _dir.z = _d0.z * c + _e.z * s;
+      const cx = wrist.x + _dir.x * bone, cy = wrist.y + _dir.y * bone, cz = wrist.z + _dir.z * bone;
+      const flex = angleBetween(shoulder.x - cx, shoulder.y - cy, shoulder.z - cz, _dir.x, _dir.y, _dir.z);
+      if (flex <= limits.flexionMax || alpha <= 1e-4) { wing.flexion = flex; break; }
+      alpha *= 0.85; wing.clamped = 'flexion';
+    }
+    out.x = wrist.x + _dir.x * bone; out.y = wrist.y + _dir.y * bone; out.z = wrist.z + _dir.z * bone;
+    wing.moved = true; wing.angle = alpha;
+    return wing;
+  }
+
+  global.ArmElbowLimits = Object.freeze({ LIMITS, reachRange, defaultPole, solve, pushWingEndBehind });
 })(typeof window !== 'undefined' ? window : globalThis);
