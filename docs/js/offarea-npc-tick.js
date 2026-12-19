@@ -120,51 +120,10 @@
   let batchEmergency = null, batchRevision = null, batchReady = false;
   let batchLockRevision = null, batchSpouse = null, batchDirty = true; // Shared ownership invalidation, not one lock scan per dormant walker.
   const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
-  // Logical social co-presence: two eligible neighbors actually spend at
-  // least 10 consecutive game minutes together. No pathfinding, no visual
-  // work and no catch-up award for a time skip or world/area transition.
-  const logicalEncounters = new Map();
-  let lastSocialMinute = null;
-  function updateLogicalEncounters(walkers, parked, area, minute) {
-    const absolute = window.CalendarSystem?.getAbsoluteGameHour?.();
-    if (!Number.isFinite(absolute)) return;
-    const now = Math.floor(absolute*60);
-    if (lastSocialMinute === now) return;
-    const delta = lastSocialMinute == null ? 0 : now-lastSocialMinute;
-    lastSocialMinute = now;
-    if (delta !== 1) logicalEncounters.clear();
-    const groups = new Map();
-    for (const w of walkers) {
-      const t = w.currentScheduleTarget;
-      if (!parked.has(w) || w.area === area || !t || t.area !== w.area || !ordinary(w)
-        || t.obligation === 'duty' || t.obligation === 'critical' || t.interruptibility === 0
-        || t.pose === 'lie' || /sleep|nap|working/i.test(t.activity || '')
-        || !(t.pose === 'sit' || t.obligation === 'leisure' || /chat|visit|play|with friends/i.test(t.activity || ''))) continue;
-      if (!groups.has(w.area)) groups.set(w.area,[]);
-      groups.get(w.area).push(w);
-    }
-    const present = new Set();
-    for (const group of groups.values()) {
-      for (let i=0;i<group.length;i++) for(let j=i+1;j<group.length;j++) {
-        const a=group[i],b=group[j], ta=a.currentScheduleTarget,tb=b.currentScheduleTarget;
-        if (Math.hypot(ta.c-tb.c,ta.r-tb.r)>3) continue;
-        const relationship = window.NpcActivityPlanner?.relationshipBonus?.(a.rec,b.rec.id) ?? 0;
-        const reverse = window.NpcActivityPlanner?.relationshipBonus?.(b.rec,a.rec.id) ?? 0;
-        if (relationship<0 || reverse<0 || (relationship+reverse<=0 && !(ta.tableId && ta.tableId===tb.tableId))) continue;
-        const key=JSON.stringify([a.rec.id,b.rec.id].sort());
-        present.add(key);
-        let record=logicalEncounters.get(key);
-        if (!record) {record={since:now,awarded:false}; logicalEncounters.set(key,record);}
-        if (!record.awarded && now-record.since>=10) {
-          window.NpcActivityPlanner?.recordEncounter?.(a.rec.id,b.rec.id);
-          record.awarded=true;
-        }
-      }
-    }
-    for (const key of logicalEncounters.keys()) if (!present.has(key)) logicalEncounters.delete(key);
-  }
+  // Off-map NPCs are schedule records, not social actors. Relationships are
+  // earned only through actual observed encounters; elapsed time never grants
+  // an unseen conversation, friendship, rapport or participation reward.
   function resetBatch() {
-    logicalEncounters.clear(); lastSocialMinute=null;
     dormant = new WeakSet(); batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
   }
   function canParkRecord(rec) {
@@ -266,7 +225,6 @@
         deps.reportError?.(w,error); // One broken schedule, route or placement must not abort an entire transition.
       }
     }
-    updateLogicalEncounters(walkers,nextDormant,area,minute);
     dormant = nextDormant;
     batchArea = area; batchMinute = minute; batchDay = day; batchCount = walkers.length;
     batchEmergency = emergency; batchRevision = revision; batchLockRevision = lockRevision; batchSpouse = spouse; batchReady = true; batchDirty = false;
@@ -294,6 +252,6 @@
     setLogicalEnabled(on) { logicalEnabled=!!on; return logicalEnabled; },
     setEnabled(on) { enabled = !!on; return enabled; },
     isEnabled: () => enabled,
-    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats, lazyBatch: { ...batchStats, area: batchArea, minute: batchMinute, socialEncounters:logicalEncounters.size } }),
+    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats, lazyBatch: { ...batchStats, area: batchArea, minute: batchMinute, socialEncounters:0 } }),
   };
 })();
