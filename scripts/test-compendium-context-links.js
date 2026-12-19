@@ -73,6 +73,7 @@ assert.equal(match('heavy attacks cause exposed'), 'exposed', 'lowercase Heavy a
 assert.equal(match('A heavy metal tool applies exposed'), 'exposed', 'ordinary lowercase heavy adjectives must not link');
 assert.equal(match('Adds heavy stacks'), 'heavy', 'contextual lowercase Heavy debuff names remain discoverable');
 assert.equal(match('Poisoned and Poisoned Health'), 'poisonedHealth');
+assert.equal(match('Current equipment and Guardian companions'), '', 'generic adjectives must never become status hyperlinks');
 assert.equal(match('Heavy attacks cause Exposed; Heavy debuff slows movement'), 'exposed,heavy');
 assert.equal(match('BleedingHealth and Woundedness'), '');
 assert.equal(api.openEffect('noSuchEffect',link),false);
