@@ -195,7 +195,7 @@ const femalePerch = rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters
 assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.position)),
   { x: -0.16564616738866406, y: 0.25011972083640993, z: 0 },
   'Kenkari female retains her authored shoulder coordinates');
-assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.scale)), { x: 1.351251, y: 1.351251, z: 1.351251 },
+assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.scale)), { x: 0.775888, y: 0.775888, z: 0.775888 },
   'Kenkari female uses the new fixed Mao-ao-referenced authored perch scale');
 assert.strictEqual(rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['rakakoan::female'].anchors.shoulderPerch, femalePerch,
   'Rakakoan female shares the exact same live perch as Kenkari female');

@@ -55,11 +55,11 @@ assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.p
 
 // Fixed authored perch sizes, initially baked from adult portrait widths.
 const authoredPerchScales = {
-  'tletingan::male': 1.069846, 'tletingan::female': 0.985392,
-  'engh-sho::male': 1.141146, 'engh-sho::female': 0.755791,
-  'mao-ao::male': 1.391944, 'mao-ao::female': 1.090704,
-  'kenkari::male': 1.246741, 'kenkari::female': 1.351251,
-  'mashtzarr::male': 1.886827, 'mashtzarr::female': 1.694995,
+  'tletingan::male': 0.924561, 'tletingan::female': 0.725544,
+  'engh-sho::male': 0.810214, 'engh-sho::female': 0.755791,
+  'mao-ao::male': 0.697225, 'mao-ao::female': 0.638716,
+  'kenkari::male': 0.614768, 'kenkari::female': 0.775888,
+  'mashtzarr::male': 0.411328, 'mashtzarr::female': 0.678086,
 };
 for (const [key, authored] of Object.entries(authoredPerchScales)) {
   const profile = profiles.characters[key];
@@ -74,7 +74,7 @@ const retainedPerch = guard.reconcileProfiles({ characters: { 'engh-sho::male': 
 assert.strictEqual(retainedPerch.anchors.shoulderPerch.scale.x, .67, 'custom grip size must survive independent portrait edits');
 const stockPerch = JSON.parse(JSON.stringify(customPerch));
 stockPerch.anchors.shoulderPerch.scale = { x: .896974, y: .896974, z: .896974 };
-assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, 1.141146);
+assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, 0.810214);
 stockPerch.shoulderPerchRule.authoredScaleVersion = 1;
 assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': stockPerch } }).characters['engh-sho::male'].anchors.shoulderPerch.scale.x, .896974, 'explicit edit equal to a retired stock value is preserved');
 const oldCoordinates = JSON.parse(JSON.stringify(customPerch));
@@ -189,8 +189,8 @@ for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkao
 
 
 // November 16 export and November 24 Voorg-ass grip-only update: animal-only updates. Character/NPC anatomy and posterior data from the same export are deliberately excluded.
-const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.33,"y":0.4}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.46,"y":0.46}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.15328485004424916,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.34,"y":0.34}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.44,"y":0.44}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.78,"y":0.78}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.62,"y":0.62}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.3,"y":0.3}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.43,"y":0.43},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
-const suppliedGrips2026_12_19 = {"drenkirra": {"x": -0.0036970156287619823, "y": -0.15328485004424916, "z": 0.05005642846433017}, "grehlr": {"x": 0.01, "y": -0.5689442626004149, "z": 0.09111564500894845}, "gar-wolf": {"x": 0.01, "y": -0.2635035416954669, "z": 0.09330043479846822}, "dabinggi-hound": {"x": -0.16036566987282258, "y": -0.28730296598186056, "z": 0.16166085960199394}, "uumkaoii": {"x": 0, "y": -0.4429208525666603, "z": -0.004605298975405354}, "puktuk": {"x": 0, "y": -0.26651213068995133, "z": 0.07660480218373375}, "voorg-ass": {"x": 0, "y": -0.2309058299784625, "z": 0.05843953083730209}, "nelk": {"x": 0.06204949382557142, "y": -0.14902354273018875, "z": 0.12574166080171223}, "nazgraku": {"x": -0.010120303229480966, "y": -0.1393306736764196, "z": 0.03788112709874161}, "moot": {"x": -0.01559477578207618, "y": -0.2534061879340175, "z": 0.008574358531148657}, "pingdort": {"x": 0, "y": -0.10491884728619276, "z": 0.12938182635140583}, "skeeri-medium": {"x": 0, "y": -0.22812293694092436, "z": 0.0102310515982494}, "skeeri": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri-small": {"x": 0, "y": -0.13113890627159855, "z": 0.013703442604618532}, "skeeri-large": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "omgurku-lower": {"x": 0, "y": 0, "z": 0}, "tzatzul": {"x": 0, "y": -0.3129251670837402, "z": 0}, "tzatzul-hatchling": {"x": 0, "y": -0.19557822942733763, "z": 0}}; // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export; supersedes earlier per-kind grips.
+const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.33,"y":0.33}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.46,"y":0.46}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.15328485004424916,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.34,"y":0.34}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.44,"y":0.44}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.78,"y":0.78}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.62,"y":0.62}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.3,"y":0.3}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.43,"y":0.43},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
+const suppliedGrips2026_12_19 = {"drenkirra": {"x": 0, "y": -0.15328485004424916, "z": 0.05005642846433017}, "grehlr": {"x": 0, "y": -0.5689442626004149, "z": 0.09111564500894845}, "gar-wolf": {"x": 0, "y": -0.2635035416954669, "z": 0.09330043479846822}, "dabinggi-hound": {"x": 0, "y": -0.28730296598186056, "z": 0.16166085960199394}, "uumkaoii": {"x": 0, "y": -0.4429208525666603, "z": -0.004605298975405354}, "puktuk": {"x": 0, "y": -0.26651213068995133, "z": 0.07660480218373375}, "voorg-ass": {"x": 0, "y": -0.2309058299784625, "z": 0.05843953083730209}, "nelk": {"x": 0, "y": -0.14902354273018875, "z": 0.12574166080171223}, "nazgraku": {"x": 0, "y": -0.1393306736764196, "z": 0.03788112709874161}, "moot": {"x": 0, "y": -0.2534061879340175, "z": 0.008574358531148657}, "pingdort": {"x": 0, "y": -0.10491884728619276, "z": 0.12938182635140583}, "skeeri-medium": {"x": 0, "y": -0.22812293694092436, "z": 0.0102310515982494}, "skeeri": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri-small": {"x": 0, "y": -0.13113890627159855, "z": 0.013703442604618532}, "skeeri-large": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "omgurku-lower": {"x": 0, "y": 0, "z": 0}, "tzatzul": {"x": 0, "y": -0.3129251670837402, "z": 0}, "tzatzul-hatchling": {"x": 0, "y": -0.19557822942733763, "z": 0}}; // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export; supersedes earlier per-kind grips.
 for (const [kind, expected0] of Object.entries(novemberAnimalAuthoring)) {
   const expected = { ...expected0, grip: suppliedGrips2026_12_19[kind] };
   const animal = profiles.creatures[kind]; // Checks shared gameplay defaults used by Animation Author, without replacing any character fields.
@@ -361,7 +361,7 @@ for (const kind of ['moot', 'skeeri-medium', 'pingdort']) {
 // Use the December 15 Grehlr grip and migrate superseded stock coordinates.
 const grehlrGrip = profiles.creatures.grehlr.anchors.shoulderGrip;
 assert.deepStrictEqual(plainAnimalRig(grehlrGrip), {
-  position: { x: 0.01, y: -0.5689442626004149, z: 0.09111564500894845 },
+  position: { x: 0, y: -0.5689442626004149, z: 0.09111564500894845 },
   rotationDeg: { x: 0, y: 0, z: 0 },
   scale: { x: 1, y: 1, z: 1 },
 }, 'Grehlr grip matches the December 15 author export');

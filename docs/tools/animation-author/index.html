@@ -7976,6 +7976,66 @@ function measureRigComboEyeLevel(owner, pet, carrierKey, petKind) {
   const needScale = (eye - perchY) / (box.max.y - perchY); // Uniform pet scale about the pinned grip/perch that puts the top exactly at eye level.
   return { carrier: carrierKey, pet: petKind, perchY: +perchY.toFixed(3), needScale: +needScale.toFixed(3), eyeY: +eye.toFixed(3), petBottomY: +box.min.y.toFixed(3), petTopY: +box.max.y.toFixed(3), aboveEye: +(box.max.y - eye).toFixed(3), maxScaleFactor: +maxScaleFactor.toFixed(3) };
 }
+function rigComboOpaqueRows(root, THREE, box, exclude = null) {
+  // Renders only `root` through an orthographic front camera onto a transparent target and returns its opaque top/bottom world Y.
+  const three = state.three, renderer = three.renderer, scene = three.scene;
+  const heightWorld = Math.max(0.5, (box.max.y - box.min.y) * 1.25), px = 1024;
+  const centerX = (box.min.x + box.max.x) / 2, centerY = (box.min.y + box.max.y) / 2;
+  const widthWorld = heightWorld;
+  const camera = new THREE.OrthographicCamera(-widthWorld / 2, widthWorld / 2, heightWorld / 2, -heightWorld / 2, 0.01, 200);
+  camera.position.set(centerX, centerY, 60); camera.lookAt(centerX, centerY, 0); camera.updateMatrixWorld(true);
+  const hidden = [];
+  const inside = new Set();
+  const collect = o => { if (/^RigAnchor/.test(o.name || '') || o.isLine || o.isHelper || /Helper|Gizmo|Axes/.test(o.type || '')) return; inside.add(o); o.children.forEach(collect); }; // Skip anchor gizmo sockets and helpers.
+  collect(root);
+  if (exclude) exclude.traverse(o => inside.delete(o)); // e.g. the perched pet is parented under its carrier but must not count toward the carrier's own top.
+  const artless = o => o.isMesh && !(Array.isArray(o.material) ? o.material.some(m => m?.map || m?.isShaderMaterial) : (o.material?.map || o.material?.isShaderMaterial)); // Gizmo arrows and anchor markers are flat-colored.
+  root.traverse(o => { if ((o.isMesh || o.isLine || o.isPoints || o.isSprite) && o.visible && (!inside.has(o) || artless(o))) { o.visible = false; hidden.push(o); } });
+  const extraLights = [new THREE.HemisphereLight(0xffffff, 0xffffff, 1), new THREE.DirectionalLight(0xffffff, 1)]; // Rendering the subtree alone keeps the editor gizmos and grid out of the pixels.
+  extraLights.forEach(light => root.add(light));
+  const target = new THREE.WebGLRenderTarget(px, px);
+  const prev = { target: renderer.getRenderTarget(), color: renderer.getClearColor(new THREE.Color()).clone(), alpha: renderer.getClearAlpha(), background: scene.background, fog: scene.fog, autoClear: renderer.autoClear };
+  let top = null, bottom = null;
+  try {
+    scene.background = null; scene.fog = null; renderer.autoClear = true;
+    renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 0); renderer.clear();
+    renderer.render(root, camera);
+    const data = new Uint8Array(px * px * 4);
+    renderer.readRenderTargetPixels(target, 0, 0, px, px, data); // Row 0 is the bottom of the frustum.
+    for (let row = px - 1; row >= 0 && top === null; row--) for (let col = 0; col < px; col++) if (data[(row * px + col) * 4 + 3] >= 128) { top = row; break; }
+    for (let row = 0; row < px && bottom === null; row++) for (let col = 0; col < px; col++) if (data[(row * px + col) * 4 + 3] >= 128) { bottom = row; break; }
+  } finally {
+    renderer.setRenderTarget(prev.target); renderer.setClearColor(prev.color, prev.alpha); scene.background = prev.background; scene.fog = prev.fog; renderer.autoClear = prev.autoClear;
+    for (const o of hidden) o.visible = true;
+    extraLights.forEach(light => root.remove(light));
+    target.dispose();
+  }
+  if (top === null) return null;
+  const worldY = row => centerY - heightWorld / 2 + (row + 0.5) / px * heightWorld;
+  return { top: worldY(top + 0.5), bottom: worldY(bottom - 0.5), resolution: heightWorld / px };
+}
+async function measureRigComboOpaqueRatio(owner, pet, carrierKey, petKind) {
+  const THREE = state.three?.THREE;
+  if (!THREE || !owner?.model || !pet?.model) return null;
+  syncShoulderGripPosePreviewV1549(); // Builds the gameplay perched deformation for an attached pet.
+  const controller = pet.shoulderGripPosePreviewControllerV1549;
+  for (let wait = 0; controller && wait < 120; wait++) {
+    const status = controller.status();
+    if (status.hasPose && !status.loading) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  state.three.renderer.render(state.three.scene, state.three.camera);
+  owner.model.updateWorldMatrix(true, true); pet.model.updateWorldMatrix(true, true);
+  const ownerBox = new THREE.Box3().setFromObject(owner.model), petBox = new THREE.Box3().setFromObject(pet.model);
+  const petRoot = (() => { let o = pet.model; while (o && !/^ActorRoot_/.test(o.name || '')) o = o.parent; return o || pet.model; })(), ownerRows = rigComboOpaqueRows(owner.model, THREE, ownerBox, petRoot), petRows = rigComboOpaqueRows(petRoot, THREE, ownerBox);
+  const perchObject = owner.rigAnchors?.shoulderPerch;
+  if (!ownerRows || !petRows || !perchObject) return null;
+  const perchY = new THREE.Vector3().setFromMatrixPosition(perchObject.matrixWorld).y;
+  const gripObject = pet.rigAnchors?.shoulderGrip; // The pet's own authored grip socket, pinned to the carrier's perch.
+  const gripY = gripObject ? new THREE.Vector3().setFromMatrixPosition(gripObject.matrixWorld).y : perchY;
+  const petH = petRows.top - gripY, headToPerch = ownerRows.top - perchY; // petH: authored grip Y up to the top of the pet's own opaque bounds.
+  return { carrier: carrierKey, pet: petKind, perched: !!controller?.status().hasPose, hasGripAnchor: !!gripObject, gripY: +gripY.toFixed(4), petH: +petH.toFixed(4), headTopY: +ownerRows.top.toFixed(4), perchY: +perchY.toFixed(4), petBottomY: +petRows.bottom.toFixed(4), petTopY: +petRows.top.toFixed(4), headToPerch: +headToPerch.toFixed(4), ratio: +(petH / headToPerch).toFixed(4), resolution: +ownerRows.resolution.toFixed(5) };
+}
 async function cycleRigCarrierPetCombinations() {
   if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.token++; refreshRigComboCycleButton(); return; }
   if (animationAuthor.mode !== 'rig') return;
@@ -8011,7 +8071,12 @@ async function cycleRigCarrierPetCombinations() {
           if (!framedOnce) framedOnce = true; // First pairing frames the scene once; later swaps never move the camera.
           setStatus('Combo ' + rigComboCycle.label, 'good');
           const row = measureRigComboEyeLevel(owner, pet, key, kind);
-          if (row) rigComboCycle.report.push(row);
+          let opaque = null; // The first frames after a swap may not have rendered the carrier or perched pose yet.
+          for (let attempt = 0; attempt < 6 && !opaque && live(); attempt++) {
+            opaque = await measureRigComboOpaqueRatio(owner, pet, key, kind);
+            if (!opaque) await new Promise(resolve => setTimeout(resolve, 700));
+          }
+          if (row) rigComboCycle.report.push({ ...row, opaque });
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
       }

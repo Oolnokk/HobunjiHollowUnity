@@ -21,7 +21,7 @@ const profileData = scope.HOBUNJI_ATTACHMENT_RIG_PROFILES; // One source for bot
 const expected = {
   drenkirra: [[2, 2, .9], [.45, .4, .17]],
   grehlr: [[1, .5, .28], [.625, .325, .146]],
-  'gar-wolf': [[1.5, 1, [.33, .4]], [.525, .35, .131]],
+  'gar-wolf': [[1.5, 1, .33], [.525, .35, .131]],
   'dabinggi-hound': [[2, 1, .46], [.7, .35, .118]],
   uumkaoii: [[1.5, 1, .3], [.75, .25, .0625]],
   puktuk: [[.75, .45, .34], [.3, .175, .146]],

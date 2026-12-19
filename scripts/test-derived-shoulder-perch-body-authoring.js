@@ -41,7 +41,7 @@ const expected = { // Constant values supplied by species installers, not derive
   'nuhongan': ['tletingan', 0.700564, 0.754135],
   'longoran': ['tletingan', 1.161882, 1.293867],
   'harlyao': ['engh-sho', 1.228207, 1.220531],
-  'mammakhbuur': ['mashtzarr', 1.886905, 1.640427],
+  'mammakhbuur': ['mashtzarr', 0.462103, 1.640427],
   'harlyao-skeleton': ['engh-sho', 1.228207, 1.220531],
 };
 for (const [species, [donorSpecies, male, female]] of Object.entries(expected)) {
