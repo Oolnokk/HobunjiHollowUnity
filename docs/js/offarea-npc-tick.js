@@ -56,8 +56,7 @@
   const lightStats = { skippedTicks: 0, scheduleDecisions: 0, placements: 0, promotions: 0, active: 0 };
   function lightweightStep(w) {
     if (!logicalEnabled || enabled || (window.ActorRegistry?.playerCount?.() || 1) > 1
-        || !w?.root?.position || !ordinary(w) || !supportedTarget(w.currentScheduleTarget)
-        || !sameSimulationMap(w.area, deps.getCurrentArea?.())) {
+        || !w?.root?.position || !sameSimulationMap(w.area, deps.getCurrentArea?.())) {
       if (lightweight.has(w)) { lightweight.delete(w); lightStats.promotions++; }
       return false;
     }
@@ -68,7 +67,7 @@
     const distSquared = sameScene ? (w.root.position.x-p.x)**2 + (w.root.position.z-p.z)**2 : Infinity;
     const prior = lightweight.get(w);
     const limit = prior ? FAR_EXIT_TILES : FAR_ENTER_TILES;
-    if (distSquared <= limit*limit) {
+    if (distSquared <= limit*limit || !ordinary(w) || !supportedTarget(w.currentScheduleTarget)) {
       if (prior) { lightweight.delete(w); lightStats.promotions++; }
       return false;
     }
@@ -85,15 +84,31 @@
         deps.reportError?.(w,error); return false; // Broken schedules do not strand a visible NPC.
       }
       lightStats.scheduleDecisions++;
-      if (!supportedTarget(target)) return false; // Quest, visitor and emergency owners retain native updates.
+      if (!supportedTarget(target)) {
+        lightweight.delete(w);
+        return false; // Quest, visitor and emergency owners retain native updates.
+      }
       const destination = deps.normalizeArea?.(target.area) || target.area;
       if (sameSimulationMap(destination,current)) {
+        // Never snap a scheduled target into the player's surroundings; let
+        // the real walker approach that visible location on foot instead.
+        const targetNearPlayer = destination === current && Number.isFinite(p?.x) && Number.isFinite(p?.z)
+          && (target.c + .5 - p.x)**2 + (target.r + .5 - p.z)**2 < FAR_ENTER_TILES**2;
+        if (targetNearPlayer) {
+          lightweight.delete(w);
+          return false;
+        }
         // A resident can change rooms cheaply while unobserved; crossing into
         // the player's actual scene instead uses the authored entrance.
         let landing = target;
         if (w.area !== destination && destination === current) {
           landing = arrivalDoor(w.area,destination);
           if (!Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
+          if (Number.isFinite(p?.x) && Number.isFinite(p?.z)
+              && (landing.c + .5 - p.x)**2 + (landing.r + .5 - p.z)**2 < FAR_ENTER_TILES**2) {
+            lightweight.delete(w);
+            return false; // A nearby doorway must be entered through normal locomotion.
+          }
           // Once the NPC reaches this scene, let its real walker finish the journey.
           if (!deps.relocateLogical?.(w,target,landing,{deferLoad:false})) return false;
           lightweight.delete(w);
