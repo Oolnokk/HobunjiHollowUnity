@@ -237,7 +237,7 @@
     const id = walker?.rec?.id;
     return !!id && !!walker.root?.position && !walker.rec.dead && !walker.rec.deceased
       && !walker.animalDef && !walker.rec.visitorPresence && walker.root.visible !== false
-      && !walker._bedLieActive && !walker._npcCliffClimb && walker.pause !== Infinity
+      && walker.state!=='alcohol-blackout' && !walker._bedLieActive && !walker._npcCliffClimb && walker.pause !== Infinity
       && !walker._familyBabyFollowing && !walker._npcRunning && !walker.combatTutorialSuspended
       && !(walker._wildlifeThreatUntil > nowMs())
       && !window.NpcInteractionPolicy?.isPassiveGreatFey?.(id)
@@ -422,7 +422,8 @@
       const target = w.currentScheduleTarget;
       if (target?.obligation === 'critical' || target?.obligation === 'duty' || target?.interruptibility === 0 || target?.pose === 'lie') continue;
       if (!incoming && (getMemory(id).socialCooldownUntil || 0) > nowMs()) continue;
-      if (!incoming && (getMemory(id).freeHold || getMemory(id).zoneHold)?.untilMs > nowMs()) continue;
+      const otherHold=getMemory(id).freeHold || getMemory(id).zoneHold;
+      if (!incoming && otherHold?.untilMs>nowMs() && !['wander','visit'].includes(otherHold.key)) continue;
       const d = Math.hypot(pos.x-w.root.position.x,pos.z-w.root.position.z);
       const bond = relationshipBonus(ctx.rec,id);
       if (d > 9 || bond < -20) continue;
@@ -442,8 +443,10 @@
     if (held && !opts.preferOpportunity) return held;
     if (opts.preferOpportunity) endSession(liveSession(npcId));
     const hold = memory.freeHold;
+    const incoming = liveSession(npcId);
+    const mayHearInvitation = incoming?.phase==='invited' && incoming.ids[1]===npcId && ['wander','visit'].includes(hold?.key);
     const beatId = ctx.beat?.id || 'free';
-    if (!opts.preferOpportunity && hold && hold.visible === (walker.area === deps.getCurrentArea()) && zoneHoldValid(hold, { ...ctx, beat: {id:beatId} }, walker.area)) {
+    if (!opts.preferOpportunity && !mayHearInvitation && hold && hold.visible === (walker.area === deps.getCurrentArea()) && zoneHoldValid(hold, { ...ctx, beat: {id:beatId} }, walker.area)) {
       return window.NpcActivities.ready({...hold.target}, 'still ' + hold.key);
     }
     const candidates = [{ key: 'wander', score: FREE_TIME_BASE.wander + seedNoise(npcId, day, 'wander') }];
@@ -573,7 +576,9 @@
     const chat = beat.obligation === 'critical' || beat.interruptibility === 0 ? null : heldChat(ctx);
     if (chat) return chat;
     const hold = memory.zoneHold;
-    if (zoneHoldValid(hold, ctx, area)) {
+    const incoming=liveSession(npcId);
+    const mayHearInvitation=incoming?.phase==='invited' && incoming.ids[1]===npcId && ['wander','visit'].includes(hold?.key);
+    if (!mayHearInvitation && zoneHoldValid(hold, ctx, area)) {
       return window.NpcActivities.ready({ ...hold.target }, `still ${hold.key} (${Math.round((hold.untilMs - nowMs()) / 1000)}s left)`);
     }
     const wants = new Set(Array.isArray(beat.wants) ? beat.wants : []);

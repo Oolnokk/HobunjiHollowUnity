@@ -555,3 +555,17 @@ function socialTick(w) {
   assert.equal(Planner.playSessionFor(b.rec.id),null,'both children released');
 }
 console.log('social audit invitation, arrival, commitment, seat, duty and child play regressions passed');
+{
+  const area='social-audit-wandering-invitation';
+  const a=makeWalker({id:'audit_wandering_a',personality:{sociability:1}},area,.5,.5);
+  const b=makeWalker({id:'audit_wandering_b',personality:{sociability:1}},area,2.5,.5);
+  mockCurrentArea=area;walkers=[b];
+  assert.equal(socialTick(b).semanticActivity,'wander','alone, the NPC commits to a local wander');
+  walkers.push(a);
+  const first=socialTick(a);
+  assert.equal(first.socialPartnerId,b.rec.id,'unstructured wandering is available for an invitation');
+  const accepted=socialTick(b);
+  assert.equal(accepted.socialPartnerId,a.rec.id,'wander hold yields to a real incoming invitation');
+  assert.equal(Planner.socialSessionFor(b.rec.id).phase,'approaching');
+}
+console.log('Wandering NPC invitation regression passed');

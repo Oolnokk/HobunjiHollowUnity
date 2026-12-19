@@ -297,13 +297,13 @@
     if (!request) return result;
     let candidates = candidateSeats(request);
     if (request.role === 'spirit_communion' && !candidates.length) return activities.unavailable('Spirit Communion benches are not registered');
-    if (candidates.length < 2 && request.role !== 'spirit_communion') return result;
-
     const snapshots = debugNpcSnapshots(request.area || result.target.area, rec.id);
     const free = candidates.filter(station => !isOccupied(station, snapshots, rec.id));
-    if (request.role === 'spirit_communion' && !free.length) return activities.unavailable('Spirit Communion benches are occupied');
-    if (free.length) candidates = free;
-    if (!candidates.length) return result;
+    if (!free.length) {
+      if (request.role === 'spirit_communion' || isOccupied(result.target,snapshots,rec.id)) return activities.unavailable('all eligible social seats are occupied');
+      return result; // Original unoccupied fixed seat remains legitimate when no replacement is offered.
+    }
+    candidates = free;
 
     const scored = candidates.map(station => scoreCandidate(station, rec, beat, callerCtx, snapshots));
     scored.sort((a, b) => b.score - a.score || String(a.station.stationId || a.station.id).localeCompare(String(b.station.stationId || b.station.id)));

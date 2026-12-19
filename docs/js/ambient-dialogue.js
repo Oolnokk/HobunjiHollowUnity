@@ -1187,12 +1187,20 @@
     for (const [table,ids] of tables) {
       if (ids.length < 2) continue;
       ids.sort();
-      const key = 'table:'+table+':'+bucket;
-      if (socialTurn(nearby,key,ids.slice(0,4),now,day)) {
-        const progress = socialTurns.get(key);
-        if (progress?.turn === 3) window.NpcActivityPlanner?.recordEncounter?.(ids[0],ids[1]);
-        return true;
+      const group=ids.slice(0,4);
+      const key = 'table:'+table+':'+bucket+':'+JSON.stringify(group);
+      const progress = socialTurns.get(key);
+      if (progress?.turn===3 && !progress.awarded && now>=progress.next) {
+        progress.awarded=true; // Only after the final rendered turn finished, with the same seated participants.
+        const pairs=new Set();
+        for(let i=0;i<3;i++) {
+          const pair=[group[i%group.length],group[(i+1)%group.length]].sort();
+          const k=JSON.stringify(pair);
+          if(!pairs.has(k))window.NpcActivityPlanner?.recordEncounter?.(...pair);
+          pairs.add(k);
+        }
       }
+      if (socialTurn(nearby,key,group,now,day)) return true;
     }
     return false;
   }

@@ -123,7 +123,7 @@
     ['js/day-progress-review.js?v=20261204bonding1', () => Number(window.DayProgressReview?.version) >= 1],
     ['js/day-progress-review-relationship-ui.js?v=20261016h4aa30ec', () => Number(window.DayProgressReviewRelationshipUi?.version) >= 1],
     ['js/menu-tab-icon-only.js?v=20261111worldProgress2', () => Number(window.HobunjiMenuTabIcons?.version) >= 1],
-    ['js/npc-social-seating-bridge.js?v=20261219h3edde65', () => !!window.HobunjiNpcSocialSeating],
+    ['js/npc-social-seating-bridge.js?v=20261219h10937f1', () => !!window.HobunjiNpcSocialSeating],
     ['js/performance-loop-optimizations.js?v=20261203h51163af', () => !!window.HobunjiPerformanceLoopOptimizations],
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
     ['js/combat/enemy-weapon-stances.js?v=20261213h1bec7cc', () => !!window.EnemyWeaponStances],
