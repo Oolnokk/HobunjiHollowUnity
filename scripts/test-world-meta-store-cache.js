@@ -55,6 +55,20 @@ assert.equal(api.saveTribalTentBurns('w1',receipt),true);
 assert.equal(JSON.parse(localStorage.getItem('hobunjiSaveMeta')).worlds[0].calendar.day,29,'never persist a guest clock');
 assert.equal(api.saveTribalTentBurns('w1',{cycle:1,tents:['not-committed']},()=>{throw Error('capture rejected');}),false);
 assert.equal(plain(api.loadTribalTentBurns('w1')),plain(receipt),'failed capture does not consume a tent');
+// A force-regenerated same-cycle seed cannot resurrect the previous herd ledger on browser reload.
+window.CalendarSystem.getClockAuthority=()=> 'host';
+const oldMeta=JSON.parse(localStorage.getItem('hobunjiSaveMeta'));
+oldMeta.worlds[0].herdMigration={version:1,cycle:2,records:[{key:'obsolete'}]};
+localStorage.setItem('hobunjiSaveMeta',JSON.stringify(oldMeta));
+assert(api.saveTothalYear('w1',2),'ordinary year save succeeds');
+assert(api.loadHerdMigration('w1'),'ordinary same-cycle load preserves its herd ledger');
+window.CalendarSystem.getClockAuthority=()=> 'guest';
+assert.equal(api.saveTothalYear('w1',2,{invalidateHerds:true}),false,'guest cannot erase the world’s herds');
+assert(api.loadHerdMigration('w1'));
+window.CalendarSystem.getClockAuthority=()=> 'host';
+assert(api.saveTothalYear('w1',2,{invalidateHerds:true}));
+assert.equal(api.loadHerdMigration('w1'),null,'forced seed and obsolete ledger are committed atomically');
+assert.equal(api.loadTothalYear('w1'),2);
 localStorage.removeItem('hobunjiSaveMeta');
 assert.equal(plain(api.loadStorage('w1')), JSON.stringify({}), 'a cleared save reads as empty');
 // When the canonical storage guard supplies a trustworthy revision, repeated

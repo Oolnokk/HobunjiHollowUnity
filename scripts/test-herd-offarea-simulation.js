@@ -147,3 +147,14 @@ assert.equal(M.pendingElapsed()[N],undefined,'observed area cannot replay retroa
 M.queueElapsed({kind:'restore',source:'load'});
 assert.equal(Object.keys(M.pendingElapsed()).length,0,'restoring a clock cannot retain old elapsed-time debt');
 console.log('PASS cadence parity, terrain invalidation, sleep/drink continuity and bounded skipped-time catch-up');
+
+// Never bank days of invisible combat after a large dev/sleep skip.
+area='farm';
+M.queueElapsed({kind:'advance',source:'dev',actualMinutes:1440*28});
+assert.equal(M.pendingElapsed()[N],240);
+M.queueElapsed({kind:'advance',source:'dev',actualMinutes:1440*28});
+assert.equal(M.pendingElapsed()[N],240,'repeated long skips cannot grow an unbounded backlog');
+M.queueElapsed({kind:'advance',source:'dev',actualMinutes:Infinity});
+assert.equal(M.pendingElapsed()[N],240,'invalid elapsed input cannot poison the scheduler');
+M.queueElapsed({kind:'restore'});
+assert.equal(Object.keys(M.pendingElapsed()).length,0);

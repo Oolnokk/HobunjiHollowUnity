@@ -28,20 +28,42 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
   const zone='map_northern_cliffs',den='map_i_den_'+zone+'_1';
   const resident={areaId:zone},sleeper={areaId:zone,_wildernessLodSleeping:true},cave={areaId:den},town={areaId:'town'},ruin={areaId:'map_i_ruin_1'},pet={areaId:zone,isCompanion:true};
   const hostileObjects=new Set([resident,sleeper,cave,town,ruin,pet]),corpse={areaId:zone},corpseObjects=new Set([corpse]),disposed=[],forgot=[];
-  let currentArea=den,guestAreas=[];
-  const window={ActorRegistry:{playersInArea:area=>guestAreas.filter(a=>a===area),occupiedAreas:()=>guestAreas},WildlifeSpawn:{forgetZoneDenState:area=>forgot.push(area)},BanditCamps:{forgetZoneState(){}}};
-  const ctx=vm.createContext({window,hostileObjects,corpseObjects,despawnCreature:c=>disposed.push(c),_disposeZoneScene:area=>disposed.push(area),currentArea});
-  vm.runInContext(source.slice(a,b)+';this.api={pending:_pendingTothalZoneTurnovers,finish:finishTothalZoneTurnover};',ctx);
-  ctx.api.pending.add(zone);
-  assert.equal(ctx.api.finish(zone),false,'local den pins its old region');
-  ctx.currentArea='farm';guestAreas=[den];
+  const local={areaId:den},guest={areaId:den}; // Exercise real actor identity and unknown-area protection.
+  const players=[local],oldLayout={toTownExit:{col:2,row:3}},newLayout={toTownExit:{col:8,row:9}},finalLayout={toTownExit:{col:4,row:5}};
+  const _zoneLayouts=new Map([[zone,oldLayout]]),_zoneScenes=new Map([[zone,{generatedLayout:oldLayout}]]),EXTERIOR_ZONES={[zone]:{entryCol:2,entryRow:3}},stations=[],parkedNpcs=[];
+  const window={ActorRegistry:{getPlayers:()=>players,areaOf:p=>p.areaId,isLocalPlayer:p=>p===local},WildlifeSpawn:{forgetZoneDenState:area=>forgot.push(area)},BanditCamps:{forgetZoneState(){}}};
+  const ctx=vm.createContext({window,hostileObjects,corpseObjects,despawnCreature:c=>disposed.push(c),
+    _disposeZoneScene:area=>{disposed.push(area);_zoneScenes.delete(area);},currentArea:den,_zoneScenes,_zoneLayouts,EXTERIOR_ZONES,
+    parkZoneNpcs:area=>parkedNpcs.push(area),registerNpcStations:(value,area)=>stations.push([value,area])});
+  vm.runInContext(source.slice(a,b)+';this.api={pending:_pendingTothalZoneTurnovers,queue:queueTothalZoneTurnover,finish:finishTothalZoneTurnover,ready:hasReadyZoneGeneration,occupied:tothalZoneOccupied,entry:resolveZoneEntry};',ctx);
+  assert.equal(ctx.api.queue(zone,newLayout,['old queued']),false,'local den pins its old region');
+  assert.strictEqual(_zoneLayouts.get(zone),oldLayout,'terrain is not published before it is safe to use');
+  assert.equal(EXTERIOR_ZONES[zone].entryCol,2,'retained layout keeps its actual gate');
+  assert.equal(ctx.api.ready(zone),true,'remote readiness recognizes the authoritative retained scene');
+  assert.equal(stations.length,0,'station declarations wait with their layout');
+  ctx.currentArea='farm';local.areaId='farm';players.push(guest);
   assert.equal(ctx.api.finish(zone),false,'remote den pins its old region');
-  guestAreas=[];
-  assert.equal(ctx.api.finish(zone),true,'unoccupied old generation can retire');
+  assert.equal(ctx.api.occupied(zone,true),true,'a forced local reroll also respects a remote den occupant');
+  _zoneScenes.delete(zone);
+  assert.equal(ctx.api.ready(zone),false,'an evicted exterior is not ready until rebuilt from its authoritative old layout');
+  _zoneScenes.set(zone,{generatedLayout:oldLayout});
+  assert.equal(ctx.api.ready(zone),true,'rebuilding the old exterior lets a guest exit its den');
+  guest.areaId=null;
+  assert.equal(ctx.api.finish(zone),false,'unknown guest location cannot be assumed unoccupied');
+  assert.equal(ctx.api.queue(zone,finalLayout,['latest']),false,'a subsequent shift replaces the staged candidate only');
+  assert.strictEqual(_zoneLayouts.get(zone),oldLayout);
+  players.pop();
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.api.entry(zone,2,3,{col:2,row:3}))),{col:4,row:5},'an arriving player follows the gate of the newly published layout');
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.api.entry(zone,1,undefined,{col:4,row:5}))),{col:1,row:5},'an explicitly supplied coordinate remains explicit');
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.api.entry(zone,undefined,undefined,{col:4,row:5}))),{col:4,row:5},'forced reentry uses the published gate');
+  assert.strictEqual(_zoneLayouts.get(zone),finalLayout);
+  assert.deepEqual(EXTERIOR_ZONES[zone],{entryCol:4,entryRow:5});
+  assert.deepEqual(stations,[[['latest'],zone]]);
   assert.deepEqual([...hostileObjects],[town,ruin,pet],'unrelated actors and companions are preserved');
   assert.deepEqual(disposed,[resident,sleeper,cave,corpse,zone]);
   assert.equal(corpseObjects.size,0);
   assert.deepEqual(forgot,[zone]);
+  assert.deepEqual(parkedNpcs,[zone],'civilian walkers are parked before their scene is disposed');
   assert.equal(ctx.api.finish(zone),false,'teardown is idempotent');
 }
 console.log('World regrowth + generation continuity regression passed');

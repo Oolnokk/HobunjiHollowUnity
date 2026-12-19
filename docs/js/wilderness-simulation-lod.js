@@ -151,7 +151,7 @@
 
   banditCamps.updateCampBanners = function wildernessLodBanditCampUpdate(dt) {
     // game.js calls updateCampBanners immediately before updateHostiles, so
-    // this is a clean pre-pass: sleepers have their non-current area id in
+    // this is a clean pre-pass: sleepers have their explicit dormant flag in
     // place before the expensive shared hostile loop reaches them.
     updateBanditLod(dt);
     return originalUpdateCampBanners(dt);
