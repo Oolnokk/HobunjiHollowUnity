@@ -3313,6 +3313,7 @@
           job = null;
           if (!saveLayout()) { job = finished; return { ok: false, message: 'Goods delivered to Farm Storage; station clearance will retry safely.' }; }
           production.forgetSharedDelivery(delivery);
+          window.FarmPanel?.refreshProductionViews?.(true); // A family vat may finish while the Farm menu is already open.
           window.FarmAnimals?.clearVatWorkerPose?.(obj.id);
           window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig()[PROCESSING_SFX_KEY[furnitureKey]]);
           const message = `${def.icon} ${window.LootRolling.starRatingText(finished.collectionPlan.stars)} ${finished.outputs.map(output => output.label).join(', ')} delivered to Farm Storage.`;

@@ -195,6 +195,49 @@ console.log('Shared food storage quality, identities, transfer failures and prod
 }
 console.log('Family deliveries preserve grades, identities, full Pack independence and receipt replay safety: ok');
 
+// Run the receipt transaction through the actual world metadata adapter, not only
+// the detached-stock mock above. Force a storage failure, a mixed invalid batch,
+// and a crash after the credit has committed but before station clearance.
+{
+  const person = character({ fruitTest: 10 });
+  let raw = JSON.stringify({ worlds: [{ id:'farm', storage:{ fruitTest: 4 } }, { id:'other', storage:{ fruitTest:99 } }] });
+  let rejectWrites = false, allowed = true, failClear = false;
+  const localStorage = { getItem: () => raw, setItem: (_key,value) => { if (rejectWrites) throw new Error('quota'); raw = value; } };
+  new Function('window','localStorage',read('docs/js/world-meta-store.js'))(person.window,localStorage);
+  const worldMeta = person.window.WorldMetaStore;
+  const makeApi = () => new Function('window','deps','let lastError; '+extract('familyStorageAccess','smallStation')+'return {collectShared};')(person.window,{
+    hasFarmPermission:()=>allowed, loadStorage:()=>worldMeta.loadStorage('farm'), saveStorage:next=>worldMeta.saveStorage('farm',next),
+    saveFarmLayout:()=>!failClear || !worldMeta.loadStorage('farm').__familyProcessingReceipts
+  });
+  const invalid = {ready:[{key:'fruitTest',stars:2,count:2,familyOwned:true},{key:'missingItem',stars:3,count:1,familyOwned:true}]};
+  const first = makeApi();
+  assert.equal(first.collectShared(invalid,false).ok,false,'later invalid output rejects the entire multi-product delivery');
+  assert.deepEqual(worldMeta.loadStorage('farm'),{fruitTest:4});
+  const pending = {ready:[{key:'fruitTest',stars:5,count:2,familyOwned:true},{key:'plank',stars:1,count:4,familyOwned:true}]};
+  allowed=false; assert.equal(first.collectShared(pending,false).ok,false);
+  allowed=true; rejectWrites=true; assert.equal(first.collectShared(pending,false).ok,false);
+  assert.deepEqual(worldMeta.loadStorage('farm'),{fruitTest:4});
+  rejectWrites=false; failClear=true;
+  assert.equal(first.collectShared(pending,false).ok,false);
+  assert.equal(worldMeta.loadStorage('farm').fruitTest,6);
+  // A normal storage deposit while a failed station-clear receipt is outstanding
+  // must preserve the receipt. The next independent transaction consumes it.
+  const store = worldMeta.loadStorage('farm');
+  assert.ok(person.owner.stageStorageOutput(store,'fruitTest',1,1));
+  assert.ok(worldMeta.saveStorage('farm',store));
+  assert.equal(Object.keys(worldMeta.loadStorage('farm').__familyProcessingReceipts).length,1);
+  failClear=false;
+  const restarted = copy(pending);
+  assert.equal(makeApi().collectShared(restarted,false).ok,true);
+  assert.equal(worldMeta.loadStorage('farm').fruitTest,7);
+  assert.deepEqual(worldMeta.loadStorage('farm').__foodStock.fruitTest.quality,{1:1,3:4,5:2});
+  assert.equal(worldMeta.loadStorage('farm').plank,4);
+  assert.equal(worldMeta.loadStorage('farm').__familyProcessingReceipts,undefined);
+  assert.deepEqual(worldMeta.loadStorage('other'),{fruitTest:99},'no stock leaked into another farm');
+  assert.equal(person.inventory.fruitTest,10);
+}
+console.log('Actual world metadata: atomic family delivery, full Pack, permission and quota failures, replay and world isolation: ok');
+
 // Atomic save callback must observe the staged Pack count and grade ledger,
 // and a rejected or throwing commit must restore both without a second write.
 {

@@ -88,6 +88,13 @@
   // renderFarmGridGlance(). null when nothing is being moved/placed.
   let _farmPlacementMode = null; // { type: 'move', buildingId } | { type: 'place', tier } — barns only; house-piece move/place lives in the House Layout modal's own _houseLayoutPlacementMode below
 
+  function refreshProductionViews(workstations = false) {
+    if (!document.getElementById('menuPanel')?.classList.contains('open') || !document.getElementById('mpFarm')?.classList.contains('active')) return;
+    window.FarmProduction?.refreshStatusRows?.(); // Do not rebuild existing Manage buttons or reset the selected category.
+    if (workstations) renderFarmProcessors();
+    renderFarmStoragePane();
+  }
+
   function renderFarmPanel() {
     if (!document.getElementById('mpFarm')) return;
     renderFarmHeader();
@@ -2184,7 +2191,7 @@
     render: renderFarmPanel,
     showMap: showFarmMap,
     renderStablePanel,
-    renderFarmProcessors, renderFamilyProgress, refreshVisibleFamilyProgress,
+    renderFarmProcessors, refreshProductionViews, renderFamilyProgress, refreshVisibleFamilyProgress,
     onAnimalSalesCollected, // Mirrors atomically collected animals out of the farm scene without re-saving.
     activeStableIdForRole,
     openLayoutEditor: openHouseLayoutModal,

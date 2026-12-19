@@ -368,7 +368,9 @@
       if (!result?.ok) { if (storage.save(originalStock) === false) deps.debugLog?.('Family processor refund could not restore storage; check saved farm data.','error'); return false; } // Rejected starts refund the reserved input.
       return true;
     }
-    return (job.job === 'processingCollect' ? collect(job.stationId, 'storage') : enqueue(job.stationId, job.inputKey, 1, 'storage', workerId)).ok === true;
+    const result = job.job === 'processingCollect' ? collect(job.stationId, 'storage') : enqueue(job.stationId, job.inputKey, 1, 'storage', workerId);
+    if (result.ok || job.job === 'processingCollect') window.FarmPanel?.refreshProductionViews?.();
+    return result.ok === true;
   }
   function enqueue(id, itemKey, count, source = 'bag', workerId = null) {
     if (!deps.hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
@@ -448,7 +450,7 @@
         changed = true;
       }
     }
-    if (changed) { window.NpcFarmPlots?.invalidateFamilyChoreJobs?.(); deps.saveFarmLayout(); deps.debugLog('Farm production finished queued batches.'); }
+    if (changed) { window.NpcFarmPlots?.invalidateFamilyChoreJobs?.(); deps.saveFarmLayout(); deps.debugLog('Farm production finished queued batches.'); window.FarmPanel?.refreshProductionViews?.(); }
     window.HoneyfuzzleHouse?.tick(buildings, now()); // Establishes due queen colonies; same low-frequency timer, no extra loop.
   }
   function collect(id, destination = 'bag') {
@@ -498,6 +500,7 @@
     const entry = buildings.find(candidate => candidate.id === id); // Modal reads actual persisted queue and output buffer.
     if (!entry) return;
     const definition = catalog[entry.key]; // Label/tier and silo capacity for this building.
+    refreshProductionViews(); // The modal can change stock and queue totals without re-opening the underlying Farm tab.
     if (definition.family === 'honeyfuzzleHouse') { window.HoneyfuzzleHouse?.open(entry); return; }
     if (definition.family === 'seedMaker') { openSeedMaker(entry, selection); return; } // Seed and crossbreeding controls have two parent selectors. // One-slot egg/swarm house with its own panel (js/honeyfuzzle-house.js).
     document.getElementById('farmProductionModal')?.remove();
@@ -544,7 +547,7 @@
       button('Queue', () => { if (!select.value) return; const choice = JSON.parse(select.value); const result = enqueue(id, choice.itemKey, Number(quantity.value), choice.source); deps.showToast(result.message, result.ok); reopen(); });
       button('Queue entire stack', () => { if (!select.value) return; const choice = JSON.parse(select.value); const stock = choice.source === 'bag' ? deps.inventory : deps.loadStorage(); const result = enqueue(id, choice.itemKey, Number(stock[choice.itemKey]), choice.source); deps.showToast(result.message, result.ok); reopen(); });
       if (definition.family === 'compostBin') button('Fertilize planted crops', () => { const result = fertilize(); deps.showToast(result.message, result.ok); });
-      button(entry.sharedDelivery || entry.ready.some(batch => batch.familyOwned) ? 'Deliver family goods to storage' : 'Collect goods to Pack', () => { const result = collect(id); deps.showToast(result.message, result.ok); reopen(); });
+      button(entry.sharedDelivery ? 'Retry Farm Storage delivery' : entry.ready.some(batch => batch.familyOwned) ? 'Deliver family goods to storage' : 'Collect goods to Pack', () => { const result = collect(id); deps.showToast(result.message, result.ok); reopen(); });
       if (entry.ready.length && !entry.sharedDelivery && !entry.ready.some(batch => batch.familyOwned)) button('Deliver goods to Farm Storage', () => { const result = collect(id, 'storage'); deps.showToast(result.message, result.ok); reopen(); });
       for (const batch of entry.ready) { const line = document.createElement('div'); line.textContent = `${batch.label} · ${batch.count} · ${batch.stars}★${batch.familyOwned ? ' · Farm Storage' : ''}`; panel.append(line); }
     }
@@ -822,21 +825,47 @@
     diagnostics.append(pre); panel.append(diagnostics); modal.append(panel); document.body.append(modal);
   }
 
+  function productionStatus(entry) {
+    const definition = catalog[entry.key]; // Shared row and live refresh text.
+    if (definition.family === 'waterSilo') return Math.round(entry.water) + '/' + definition.waterCapacity + ' water';
+    const ready = entry.ready.reduce((n, batch) => n + batch.count, 0);
+    const queued = entry.queue.reduce((n, batch) => n + batch.count, 0);
+    return ready + ' ready · ' + queued + ' queued' + (entry.sharedDelivery ? ' · delivery pending' : '');
+  }
+  function refreshStatusRows() {
+    if (typeof document === 'undefined') return;
+    for (const entry of buildings) {
+      const status = document.getElementById('farmProductionStatus_' + entry.id); // Preserve the Manage button and its focus path.
+      if (!status) continue;
+      const text = productionStatus(entry);
+      if (status.textContent !== text) status.textContent = text;
+    }
+  }
+  function refreshProductionViews() {
+    window.FarmPanel?.refreshProductionViews?.(); // The panel skips DOM work unless it is actually open.
+  }
   function renderRows(list, customization = list) {
     if (!deps || !list) return;
-    const button = (row, label, action) => { const element = document.createElement('button'); element.className = 'settings-small-btn'; element.textContent = label; element.onclick = action; row.append(element); }; // Farm menu row actions reuse existing small button styling.
+    const button = (row, label, action) => { const element = document.createElement('button'); element.className = 'settings-small-btn'; element.textContent = label; element.onclick = action; row.append(element); return element; }; // Farm menu row actions reuse existing small button styling.
     for (const entry of buildings) {
       const row = document.createElement('div'); row.className = 'farm-row'; row.style.flexWrap = 'wrap'; // Specialized facilities have their own working page.
       const name = document.createElement('span'); name.className = 'farm-row-name'; name.textContent = catalog[entry.key].icon + ' ' + catalog[entry.key].label; row.append(name);
       const status = document.createElement('span'); status.className = 'farm-note';
-      status.textContent = catalog[entry.key].family === 'waterSilo' ? Math.round(entry.water) + '/' + catalog[entry.key].waterCapacity + ' water' : entry.ready.reduce((n, batch) => n + batch.count, 0) + ' ready · ' + entry.queue.reduce((n, batch) => n + batch.count, 0) + ' queued'; row.append(status);
-      button(row, 'Manage', () => open(entry.id));
+      status.id = 'farmProductionStatus_' + entry.id;
+      status.textContent = productionStatus(entry); row.append(status);
+      const manage = button(row, 'Manage', () => open(entry.id)); // Read-only farm visitors may inspect status but cannot access production storage.
+      manage.disabled = !deps.hasFarmPermission('storage');
+      if (manage.disabled) manage.title = 'Storage permission required';
       if (deps.hasFarmPermission('alterFarm')) {
         const editRow = document.createElement('div'); // Layout controls live separately from the working building's Manage action.
         editRow.className = 'farm-row'; editRow.textContent = name.textContent;
         button(editRow, 'Move', () => window.FarmLayoutEditor?.open?.(entry.id)); customization.append(editRow);
       }
       list.append(row);
+    }
+    if (!buildings.length && list.id === 'farmProductionBuildingList') {
+      const empty = document.createElement('div'); // Make a valid, empty production page understandable.
+      empty.className = 'farm-note'; empty.textContent = 'No specialized buildings on this farm yet.'; list.append(empty);
     }
     if (deps.hasFarmPermission('alterFarm')) for (const definition of Object.values(catalog)) {
       if (!(deps.inventory[definition.planItem] > 0)) continue;
@@ -870,7 +899,7 @@
     }
   }
   function refreshColors() { for (const entry of buildings) { removeVisual(entry); spawn(entry); } }
-  window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, renderShop, refreshColors,
+  window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, refreshStatusRows, renderShop, refreshColors,
     familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, isFamilyStation, familyStations, familyJob, applyFamilyJob,
     hasPlacement: () => !!placement, cancelPlacement: () => { placement = null; }, outputsFor, canPlace, irrigate, connectedCrops, fertilize, entries: () => buildings, now };
 })();

@@ -101,6 +101,35 @@ farmhands.hidden = true;
 const household = section('farmPageHousehold', 'Household', [family, farmhands]);
 household.setAttribute('data-ctrl-initial-subtab', 'farmSectionFamily');
 const farm = new Element('div', { id: 'mpFarm', class: 'mp-pane active', 'data-ctrl-initial-subtab': 'farmSectionLayout' }, [layout, livestock, production, storage, buildings, household]);
+// Compare the shipped HTML category hierarchy against the behavioral fixture, including
+// permission-hidden Farmhands. A mocked group tree alone cannot catch misplaced authored sections.
+{
+  const html = fs.readFileSync('docs/index.html', 'utf8');
+  const start = html.indexOf('<div class="mp-pane" id="mpFarm"');
+  const end = html.indexOf('</div><!-- /mpFarm -->', start);
+  assert.ok(start >= 0 && end > start);
+  const stack = [], pages = new Map();
+  for (const [tag, closing, attrs] of html.slice(start, end).matchAll(/<(\/?)div\b([^>]*)>/g)) {
+    if (closing) { stack.pop(); continue; }
+    const id = attrs.match(/\bid="([^"]+)"/)?.[1] || null;
+    const classes = attrs.match(/\bclass="([^"]+)"/)?.[1].split(/\s+/) || [];
+    const parent = stack.findLast(node => node.isPage)?.id || null;
+    const isPage = classes.includes('farm-section');
+    if (isPage) {
+      assert.ok(id && !pages.has(id), 'unique authored section identity');
+      pages.set(id, { parent, label: attrs.match(/aria-label="([^"]+)"/)?.[1].replaceAll('&amp;', '&'), initial: attrs.match(/data-ctrl-initial-subtab="([^"]+)"/)?.[1], hidden: /\bhidden\b/.test(attrs) });
+    }
+    stack.push({ id, isPage });
+  }
+  assert.deepEqual([...pages.entries()].filter(([, page]) => page.parent === null).map(([id, page]) => [id,page.label]),
+    farm.children.map(page => [page.id,page.getAttribute('aria-label')]));
+  for (const group of [production, buildings, household]) {
+    assert.equal(pages.get(group.id).initial, group.getAttribute('data-ctrl-initial-subtab'));
+    assert.deepEqual([...pages.entries()].filter(([,page]) => page.parent===group.id).map(([id,page])=>[id,page.label || 'Farmhands']),
+      group.children.map(page=>[page.id,page.getAttribute('aria-label')]));
+  }
+  assert.equal(pages.get('farmhandsSection').hidden,true);
+}
 const questLog = section('tasksSectionQuestLog', 'Quest Log', [button('quest-action')], 'menu-section');
 const rumors = section('tasksSectionRumors', 'Rumors', [button('rumor-action')], 'menu-section');
 const latePage = section('tasksSectionLate', 'Late Page', [], 'menu-section');
