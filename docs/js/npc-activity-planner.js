@@ -207,6 +207,10 @@
   }
   function recordEncounter(a, b) {
     if (!a || !b || a===b) return;
+    // Relationship progress requires two actual, nearby, fully simulated participants.
+    // Schedule-only staging and quest-owned off-map exceptions cannot earn it.
+    const fullDetail = window.OffAreaNpcTick?.isFullDetail;
+    if (fullDetail && (!fullDetail(deps?.findNpcWalker?.(a)) || !fullDetail(deps?.findNpcWalker?.(b)))) return;
     if (deps?.findNpcWalker?.(a)?.rec?.socialPreferences?.avoidNpcIds?.includes(b)
       || deps?.findNpcWalker?.(b)?.rec?.socialPreferences?.avoidNpcIds?.includes(a)) return;
     ensureHistory();
