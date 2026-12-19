@@ -68,6 +68,8 @@ assert(api.__test.rebuildMatcher());
 const match=text=>Array.from(api.__test.effectMentions(text),row=>row.id).join(',');
 assert.equal(match('Bleeding Health and Wounded Stamina'), 'bleedingHealth,woundedStamina');
 assert.equal(match('Adds Bleeding and Dread stacks'), 'bleedingHealth,dread');
+assert.equal(match('adds bleeding health and exposed stacks'), 'bleedingHealth,exposed', 'status links ignore capitalization without changing effect identity');
+assert.equal(match('heavy attacks cause exposed'), 'exposed', 'lowercase Heavy attacks are not misidentified as a status');
 assert.equal(match('Poisoned and Poisoned Health'), 'poisonedHealth');
 assert.equal(match('Heavy attacks cause Exposed; Heavy debuff slows movement'), 'exposed,heavy');
 assert.equal(match('BleedingHealth and Woundedness'), '');
