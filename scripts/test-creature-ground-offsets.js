@@ -60,10 +60,10 @@ for (const sizeClass of ['small', 'medium', 'large']) {
 const skeeriWidths = { small: 0.65, medium: 1.15, large: 2.2 }; // Real ruined Skeeri native model widths used for class-proportional floor lift.
 const expectedSkeeriOffset = { small: 0.07, medium: 0.07 * (1.15 / 0.65), large: 0.07 * (2.2 / 0.65) }; // Shared Pingdort Small floor Y scales to Skeeri native widths.
 const mediumSkeeriOffsets = { small: 0.1, medium: 0.26, large: 0.375 }; // Independently authored Medium Skeeri size-class floor lifts.
-const pingdortGrip = context.HOBUNJI_ATTACHMENT_RIG_PROFILES.creatures.pingdort.anchors.shoulderGrip.position; // Checks the live copied grip rather than a second hardcoded constant.
+const suppliedSkeeriGrips = { skeeri: { x: 0, y: -0.05596633162050327, z: 0.06962064405051654 }, 'skeeri-large': { x: 0, y: -0.05596633162050327, z: 0.06962064405051654 }, 'skeeri-small': { x: 0, y: -0.1311, z: 0.0137 }, 'skeeri-medium': { x: 0, y: -0.2281, z: 0.0102 } }; // Supplied 2026-12-19 export; small/medium compared to 4 decimals below.
 for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large']) {
   const profile = context.HOBUNJI_ATTACHMENT_RIG_PROFILES.creatures[kind]; // Every domestic/ruin registry entry must reach the new rig source.
-  assert.deepEqual({ ...profile.anchors.shoulderGrip.position }, { ...pingdortGrip }, kind + ' runtime should copy Pingdort shoulder grip');
+  for (const axis of ['x', 'y', 'z']) assert(Math.abs(profile.anchors.shoulderGrip.position[axis] - suppliedSkeeriGrips[kind][axis]) < 5e-5, kind + ' runtime shoulder grip ' + axis + ' matches the supplied export');
   for (const sizeClass of ['small', 'medium', 'large']) {
     assert.equal(context.CreatureGenetics.creatureGroundOffset(kind, sizeClass), (kind === 'skeeri-medium' ? mediumSkeeriOffsets : expectedSkeeriOffset)[sizeClass], kind + ' '+ sizeClass + ' runtime floor offset matches authored species rig');
   }

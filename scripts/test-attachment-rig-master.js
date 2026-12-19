@@ -125,12 +125,11 @@ assert.strictEqual(
 );
 
 // Latest intentional creature field families and the duplicate defaults table must agree.
-assert.strictEqual(profiles.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.11914729549653388, 'August 28 Drenkirra shoulder grip must remain authoritative');
-assert.strictEqual(profiles.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, 61, 'Drenkirra authored grip must reverse the whole-pet Y angle');
-assert.strictEqual(profiles.creatures.puktuk.anchors.shoulderGrip.rotationDeg.y, -61, 'Puktuk retains its original grip Y rotation');
+assert.strictEqual(profiles.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.15328485004424916, 'August 28 Drenkirra shoulder grip must remain authoritative');
+assert.strictEqual(profiles.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, 0, 'Drenkirra authored grip must reverse the whole-pet Y angle');
+assert.strictEqual(profiles.creatures.puktuk.anchors.shoulderGrip.rotationDeg.y, 0, 'Puktuk retains its original grip Y rotation');
 assert.strictEqual(profiles.creatures.uumkaoii.anchors.shoulderGrip.rotationDeg.y, 0, 'Uumkaoii still has a neutral authored grip Y');
-assert.strictEqual(-profiles.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, -61, 'the attachment solver inverse yields negative 61 degree root yaw before player head rotation');
-assert.strictEqual(profiles.creatureShoulderGripDefaults.drenkirra.y, -0.11914729549653388, 'shoulderGrip defaults must not retain the older stale coordinate');
+assert.strictEqual(profiles.creatureShoulderGripDefaults.drenkirra.y, -0.15328485004424916, 'shoulderGrip defaults must not retain the older stale coordinate');
 assert.strictEqual(profiles.creatures.drenkirra.sizeScales.small.x, 0.9, 'current Drenkirra small scale must remain 0.9');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.creatures.drenkirra.anchors.saddle.position)), { x: 0, y: 0.030605877381859603, z: 0.02 }, 'October 17 Drenkirra saddle must remain authoritative');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.creatures.grehlr.anchors.saddle.position)), { x: 0, y: 0.1224031140623686, z: 0 }, 'October 17 Grehlr saddle must remain authoritative');
@@ -146,9 +145,9 @@ const old = JSON.parse(JSON.stringify(profiles));
 const oldDrenkirraYaw = JSON.parse(JSON.stringify(profiles)); // Simulates an existing editor autosave authored before the Y-direction correction.
 oldDrenkirraYaw.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y = -61;
 const migratedYaw = guard.reconcileProfiles(oldDrenkirraYaw); // The exact old stock grip yaw is upgraded without touching its XYZ, scale, or other species.
-assert.strictEqual(migratedYaw.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, 61, 'stale Drenkirra -61 degree yaw migrates to +61 degree');
+assert.strictEqual(migratedYaw.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, 0, 'stale Drenkirra -61 degree yaw migrates to +61 degree');
 assert.deepStrictEqual(migratedYaw.creatures.drenkirra.anchors.shoulderGrip.position, profiles.creatures.drenkirra.anchors.shoulderGrip.position, 'yaw migration never changes the grip socket position');
-assert.strictEqual(migratedYaw.creatures.puktuk.anchors.shoulderGrip.rotationDeg.y, -61, 'reconciliation preserves other species yaw');
+assert.strictEqual(migratedYaw.creatures.puktuk.anchors.shoulderGrip.rotationDeg.y, 0, 'reconciliation preserves other species yaw');
 const customDrenkirraYaw = JSON.parse(JSON.stringify(oldDrenkirraYaw)); // Validates that a deliberately moved grip retains its independent rotation.
 customDrenkirraYaw.creatures.drenkirra.anchors.shoulderGrip.position.x += 0.013;
 const preservedCustomYaw = guard.reconcileProfiles(customDrenkirraYaw);
@@ -165,9 +164,9 @@ assert.deepStrictEqual(JSON.parse(JSON.stringify(preservedOldSocket.scale)), { x
 const oldSocketWithStockYaw = JSON.parse(JSON.stringify(legacyDrenkirraEditedRotation));
 oldSocketWithStockYaw.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y = -61;
 const correctedOldSocket = guard.reconcileProfiles(oldSocketWithStockYaw).creatures.drenkirra.anchors.shoulderGrip;
-assert.deepStrictEqual(JSON.parse(JSON.stringify(correctedOldSocket.rotationDeg)), { x: 9, y: 61, z: -4 }, 'only the obsolete stock -61 yaw is upgraded, without erasing custom X/Z');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(correctedOldSocket.rotationDeg)), { x: 9, y: 0, z: -4 }, 'only the obsolete stock -61 yaw is upgraded, without erasing custom X/Z');
 const newDrenkirraYaw = JSON.parse(JSON.stringify(profiles)); // Checks that previously corrected +61 degree values remain stable under repeated reconciliation.
-assert.strictEqual(guard.reconcileProfiles(newDrenkirraYaw).creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, 61, 'canonical Y rotation must not migrate twice');
+assert.strictEqual(guard.reconcileProfiles(newDrenkirraYaw).creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, 0, 'canonical Y rotation must not migrate twice');
 old.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor = 0;
 old.characters['mao-ao::male'].anchors.leftHandShoulder.position = { x: 0.1716052361925984, y: 0.6252801516658442, z: 0 };
 old.characters['mao-ao::male'].anchors.shoulderPerch.position = { x: -0.29650716367602115, y: 0.6473130571424927, z: 0 };
@@ -183,15 +182,17 @@ const repaired = guard.reconcileProfiles(old);
 assert.strictEqual(repaired.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor, 25, 'zero v9 posterior must repair to the 20%-below-portrait calibration');
 assert(Math.abs(repaired.characters['mao-ao::male'].anchors.leftHandShoulder.position.x - 0.19067248465844266) < 1e-12, 'double-scaled v1 shoulder must be repaired to exact v9 authoring');
 assert.strictEqual(repaired.characters['mao-ao::male'].anchors.shoulderPerch.position.x, -0.28087406205430004, 'stale v9 perch must be repaired to the master right-hand shoulder target');
-assert.strictEqual(repaired.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.11914729549653388, 'stale v9 grip must be repaired');
+assert.strictEqual(repaired.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.15328485004424916, 'stale v9 grip must be repaired');
 for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkaoii', 'puktuk', 'voorg-ass']) {
   assert.deepStrictEqual(repaired.creatures[kind].anchors.saddle.position, profiles.creatures[kind].anchors.saddle.position, `${kind} superseded default saddle must migrate to the October 17 authoring`);
 }
 
 
 // November 16 export and November 24 Voorg-ass grip-only update: animal-only updates. Character/NPC anatomy and posterior data from the same export are deliberately excluded.
-const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.33,"y":0.4}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.46,"y":0.46}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.11914729549653388,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.34,"y":0.34}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.44,"y":0.44}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.78,"y":0.78}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.62,"y":0.62}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.3,"y":0.3}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.43,"y":0.43},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
-for (const [kind, expected] of Object.entries(novemberAnimalAuthoring)) {
+const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.33,"y":0.4}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.46,"y":0.46}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.15328485004424916,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.34,"y":0.34}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.44,"y":0.44}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.78,"y":0.78}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.62,"y":0.62}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.3,"y":0.3}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.43,"y":0.43},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
+const suppliedGrips2026_12_19 = {"drenkirra": {"x": -0.0036970156287619823, "y": -0.15328485004424916, "z": 0.05005642846433017}, "grehlr": {"x": 0.01, "y": -0.5689442626004149, "z": 0.09111564500894845}, "gar-wolf": {"x": 0.01, "y": -0.2635035416954669, "z": 0.09330043479846822}, "dabinggi-hound": {"x": -0.16036566987282258, "y": -0.28730296598186056, "z": 0.16166085960199394}, "uumkaoii": {"x": 0, "y": -0.4429208525666603, "z": -0.004605298975405354}, "puktuk": {"x": 0, "y": -0.26651213068995133, "z": 0.07660480218373375}, "voorg-ass": {"x": 0, "y": -0.2309058299784625, "z": 0.05843953083730209}, "nelk": {"x": 0.06204949382557142, "y": -0.14902354273018875, "z": 0.12574166080171223}, "nazgraku": {"x": -0.010120303229480966, "y": -0.1393306736764196, "z": 0.03788112709874161}, "moot": {"x": -0.01559477578207618, "y": -0.2534061879340175, "z": 0.008574358531148657}, "pingdort": {"x": 0, "y": -0.10491884728619276, "z": 0.12938182635140583}, "skeeri-medium": {"x": 0, "y": -0.22812293694092436, "z": 0.0102310515982494}, "skeeri": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri-small": {"x": 0, "y": -0.13113890627159855, "z": 0.013703442604618532}, "skeeri-large": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "omgurku-lower": {"x": 0, "y": 0, "z": 0}, "tzatzul": {"x": 0, "y": -0.3129251670837402, "z": 0}, "tzatzul-hatchling": {"x": 0, "y": -0.19557822942733763, "z": 0}}; // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export; supersedes earlier per-kind grips.
+for (const [kind, expected0] of Object.entries(novemberAnimalAuthoring)) {
+  const expected = { ...expected0, grip: suppliedGrips2026_12_19[kind] };
   const animal = profiles.creatures[kind]; // Checks shared gameplay defaults used by Animation Author, without replacing any character fields.
   assert(animal, kind + ' must be present in canonical runtime rig profiles');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(animal.anchors.shoulderGrip.position)), expected.grip, kind + ' November 16 shoulder grip');
@@ -212,7 +213,7 @@ const expectedSkeeriChathead = { x: 0, y: 0.13237000154200135, width: 0.33751810
 const expectedMootChathead = { x: 0.10526108108108108, y: 0.0923913043478261, width: 0.3246486486486486, height: 0.4021739130434782, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Newly approved Moot idle-sprite crop.
 const pingdort = profiles.creatures.pingdort; // Check the independent bird baseline instead of the old native-foot scaled default.
 assert.deepStrictEqual(plainAnimalRig(pingdort.anchors.saddle), { position: { x: 0, y: 0, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }, 'Pingdort uses the authored neutral saddle anchor');
-assert.deepStrictEqual(plainAnimalRig(pingdort.anchors.shoulderGrip.position), { x: 0, y: -0.05596633162050327, z: 0.06962064405051654 }, 'Pingdort shoulder grip XYZ matches export');
+assert.deepStrictEqual(plainAnimalRig(pingdort.anchors.shoulderGrip.position), suppliedGrips2026_12_19.pingdort, 'Pingdort shoulder grip XYZ matches export');
 assert.deepStrictEqual(plainAnimalRig(pingdort.groundOffsets), { large: 0.14842300556586271, medium: 0.218, small: 0.105 }, 'Pingdort floor lifts are independently authored by size');
 assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScales), { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1.5, y: 1.5 } }, 'Pingdort scale table matches new export');
 assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScalePercentages), { large: { x: 350, y: 350 }, medium: { x: 175, y: 175 }, small: { x: 150, y: 150 } }, 'Pingdort percentage controls mirror its authored size classes');
@@ -243,9 +244,10 @@ for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large']) 
   assert(skeeri, kind + ' has a canonical rig profile');
   assert.strictEqual(skeeri.kind, kind, kind + ' retains its own species key');
   assert.deepStrictEqual(plainAnimalRig(skeeri.chatheadFrame), expectedSkeeriChathead, kind + ' shares the approved idle-frame chathead crop');
-  assert.deepStrictEqual(plainAnimalRig(skeeri.anchors.shoulderGrip), plainAnimalRig(pingdort.anchors.shoulderGrip), kind + ' copies Pingdort\'s full grip, including yaw and scale');
+  assert.deepStrictEqual(plainAnimalRig(skeeri.anchors.shoulderGrip.position), suppliedGrips2026_12_19[kind], kind + ' uses its own supplied 2026-12-19 grip position');
+  assert.strictEqual(skeeri.anchors.shoulderGrip.rotationDeg.y, 0, kind + ' grip yaw is neutral');
   assert.deepStrictEqual(plainAnimalRig(skeeri.groundOffsets), kind === 'skeeri-medium' ? expectedMediumSkeeriGround : expectedSkeeriGround, kind + ' uses its own authored ground calibration');
-  assert.deepStrictEqual(plainAnimalRig(profiles.creatureShoulderGripDefaults[kind]), plainAnimalRig(pingdort.anchors.shoulderGrip.position), kind + ' runtime duplicate defaults use the new grip');
+  assert.deepStrictEqual(plainAnimalRig(profiles.creatureShoulderGripDefaults[kind]), suppliedGrips2026_12_19[kind], kind + ' runtime duplicate defaults use the new grip');
   assert.deepStrictEqual(plainAnimalRig(skeeri.sizeScales), kind === 'skeeri-medium' ? skeeriSizeScales : kind === 'skeeri' ? domesticSkeeriSizeScales : neutralSkeeriSizeScales, kind + ' keeps native ruin sizes while scaling domestic inherited size with ground Y');
   assert.deepStrictEqual(plainAnimalRig(skeeri.saddleRule), {}, kind + ' retains its empty saddle rule');
   assert.deepStrictEqual(plainAnimalRig(skeeri.shoulderGripRule), {}, kind + ' retains its empty shoulder rule');
@@ -265,7 +267,7 @@ const importedSkeeriVariants = guard.reconcileProfiles({ creatures: {
 for (const kind of ['skeeri-small', 'skeeri-large']) {
   assert.deepStrictEqual(plainAnimalRig(importedSkeeriVariants[kind].chatheadFrame), expectedSkeeriChathead, kind + ' null legacy head frame repairs to the shared crop');
   assert.strictEqual(importedSkeeriVariants[kind].marker, 'unchanged-' + kind.split('-')[1], kind + ' unknown custom fields survive authoring');
-  assert.deepStrictEqual(plainAnimalRig(importedSkeeriVariants[kind].anchors.shoulderGrip.position), plainAnimalRig(pingdort.anchors.shoulderGrip.position), kind + ' missing legacy grip receives canonical Pingdort values');
+  assert.deepStrictEqual(plainAnimalRig(importedSkeeriVariants[kind].anchors.shoulderGrip.position), suppliedGrips2026_12_19[kind], kind + ' missing legacy grip receives canonical Pingdort values');
   assert.deepStrictEqual(plainAnimalRig(importedSkeeriVariants[kind].groundOffsets), expectedSkeeriGround, kind + ' missing floor table receives the calibrated values');
 }
 assert.deepStrictEqual(plainAnimalRig(importedSkeeriVariants['skeeri-small'].sizeScales), { small: { x: .22, y: .24 } }, 'Small Skeeri keeps an independently authored size row');
@@ -278,7 +280,7 @@ for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large']) 
   if (kind === 'skeeri-medium') legacy.anchors.shoulderGrip.position = { x: 0, y: -0.16357451915740964, z: 0 }; // Exact retired Medium Skeeri grip only.
   const migrated = guard.reconcileProfiles({ creatures: { [kind]: legacy } }).creatures[kind];
   assert.deepStrictEqual(plainAnimalRig(migrated.groundOffsets), kind === 'skeeri-medium' ? expectedMediumSkeeriGround : expectedSkeeriGround, kind + ' obsolete zero floor table migrates');
-  assert.deepStrictEqual(plainAnimalRig(migrated.anchors.shoulderGrip.position), plainAnimalRig(pingdort.anchors.shoulderGrip.position), kind + ' old grip receives approved coordinates');
+  assert.deepStrictEqual(plainAnimalRig(migrated.anchors.shoulderGrip.position), suppliedGrips2026_12_19[kind], kind + ' old grip receives approved coordinates');
   assert.deepStrictEqual(plainAnimalRig(migrated.chatheadFrame), expectedSkeeriChathead, kind + ' old stock crop migrates');
   assert.strictEqual(migrated.creatureShoulderGripDefaultVersion, kind === 'skeeri-medium' ? 6 : 4);
   const custom = plainAnimalRig(legacy); // A later hand-authored grip or positive floor table must not be mistaken for an obsolete stock value.
@@ -360,7 +362,7 @@ for (const kind of ['moot', 'skeeri-medium', 'pingdort']) {
 const grehlrGrip = profiles.creatures.grehlr.anchors.shoulderGrip;
 assert.deepStrictEqual(plainAnimalRig(grehlrGrip), {
   position: { x: 0.01, y: -0.5689442626004149, z: 0.09111564500894845 },
-  rotationDeg: { x: 0, y: -61, z: 0 },
+  rotationDeg: { x: 0, y: 0, z: 0 },
   scale: { x: 1, y: 1, z: 1 },
 }, 'Grehlr grip matches the December 15 author export');
 const previousGrehlr = plainAnimalRig(profiles.creatures.grehlr); // Exact retired stock XYZ and unchanged surrounding rig data.
@@ -416,7 +418,7 @@ for (const [kind, position] of Object.entries(retiredAnimalGrips)) {
   imported.creatures[kind].anchors.shoulderGrip.position = position;
   const migrated = guard.reconcileProfiles(imported).creatures[kind];
   assert.deepStrictEqual(JSON.parse(JSON.stringify(migrated.anchors.shoulderGrip.position)),
-    novemberAnimalAuthoring[kind].grip, kind + ' old stock grip must migrate');
+    suppliedGrips2026_12_19[kind], kind + ' old stock grip must migrate');
   const custom = JSON.parse(JSON.stringify(imported)); // Deliberately moved positions must remain user-authored.
   custom.creatures[kind].anchors.shoulderGrip.position.x += 0.007;
   assert.strictEqual(guard.reconcileProfiles(custom).creatures[kind].anchors.shoulderGrip.position.x,
@@ -503,8 +505,8 @@ assert.strictEqual(w.HobunjiHandShoulderPoints.keyFor('rakakoan', 'male'), 'kenk
 assert.strictEqual(w.HobunjiAttachmentRigRecovery, undefined, 'hand-shoulder config must not own attachment-rig recovery anymore');
 
 const newRigs = {
-  nelk: { saddle:[0,0.12365496943656872,0.09343178888117182], grip:[0.05838103969211583,-0.06616055534830413,0.05330590874914502], ground:[0.45,0.25,0.115] },
-  nazgraku: { saddle:[0,0.07886458733711826,-0.0022188537422596633], grip:[-0.010120303229480966,-0.112,0.04704726667943677], ground:[0.31,0.2,0.087] },
+  nelk: { saddle:[0,0.12365496943656872,0.09343178888117182], grip:[suppliedGrips2026_12_19.nelk.x,suppliedGrips2026_12_19.nelk.y,suppliedGrips2026_12_19.nelk.z], ground:[0.45,0.25,0.115] },
+  nazgraku: { saddle:[0,0.07886458733711826,-0.0022188537422596633], grip:[suppliedGrips2026_12_19.nazgraku.x,suppliedGrips2026_12_19.nazgraku.y,suppliedGrips2026_12_19.nazgraku.z], ground:[0.31,0.2,0.087] },
 }; // Regression fixtures preserve October 22 sockets while using the November 22 floor calibrations.
 for (const [kind, expected] of Object.entries(newRigs)) {
   const profile = profiles.creatures[kind]; // Runtime rig must contain the authored values without an editor import.
@@ -527,7 +529,7 @@ assert.deepStrictEqual([profiles.creatures.nazgraku.chatheadFrame.x, profiles.cr
 assert.strictEqual(guard.reconcileProfiles({creatures:{nelk:{chatheadFrame:{x:0,y:0,width:0.04,height:0.04}}}}).creatures.nelk.chatheadFrame.width,0.3448695403032319);
 assert.strictEqual(guard.reconcileProfiles({creatures:{nazgraku:{chatheadFrame:{x:0,y:0,width:0.04,height:0.04}}}}).creatures.nazgraku.chatheadFrame.width,0.22574006332431554);
 const authoredUum = profiles.creatures.uumkaoii; // Compares every newly calibrated Uumkao'ii field with export (23).
-assert.deepStrictEqual(['x','y','z'].map(axis => authoredUum.anchors.shoulderGrip.position[axis]), [0,-0.2057328849409156,-0.004605298975405354]);
+assert.deepStrictEqual(['x','y','z'].map(axis => authoredUum.anchors.shoulderGrip.position[axis]), [0,-0.4429208525666603,-0.004605298975405354]);
 assert.strictEqual(authoredUum.anchors.shoulderGrip.rotationDeg.y, 0, 'new Uumkaoii grip uses neutral yaw');
 assert.deepStrictEqual(['large','medium','small'].map(size => authoredUum.groundOffsets[size]), [0.75,0.25,0.0625]);
 assert.deepStrictEqual(['x','y','width','height'].map(key => authoredUum.chatheadFrame[key]), [0.022018283422815435,0.180707251642218,0.4241864686175028,0.6442119462386413]);

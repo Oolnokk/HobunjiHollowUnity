@@ -11834,7 +11834,7 @@ log('V15.19 patch installed: true batch-head gizmo and confirmed Grehlr stink-oi
 // a shoulder pet is actually attached, so repository/NPC startup is not blocked
 // by additional portrait renders.
 // -----------------------------------------------------------------------------
-const SHOULDER_GRIP_DEFAULT_Y_DEG_V1521 = -61; // Exact local Y facing used by every creature shoulder-grip default.
+const SHOULDER_GRIP_DEFAULT_Y_DEG_V1521 = 0; // Neutral local Y used by every creature shoulder-grip default; the -61° facing now lives on the character perch.
 const SHOULDER_GRIP_ROTATION_DEFAULT_VERSION_V1521 = 2; // New migration version so older 0/-60.7/-61.4 values normalize once.
 
 function applyShoulderGripRotationDefaultV1521(profile, { force = false } = {}) {
@@ -12230,7 +12230,7 @@ function applyCreatureShoulderGripDefaultsV1522(kind, profile, { force = false }
   grip.scale ||= { x: 1, y: 1, z: 1 };
   grip.position.x = SHOULDER_PET_DEFAULT_X_OFFSET_V1522;
   grip.rotationDeg.x = Number(grip.rotationDeg.x) || 0;
-  grip.rotationDeg.y = -61;
+  grip.rotationDeg.y = 0;
   grip.rotationDeg.z = Number(grip.rotationDeg.z) || 0;
   if (String(kind || profile?.kind || '').trim().toLowerCase() === 'grehlr') grip.position.z = GREHLR_SHOULDER_GRIP_Z_DEFAULT_V1522;
   profile.creatureShoulderGripDefaultVersion = CREATURE_SHOULDER_GRIP_DEFAULT_VERSION_V1522;
