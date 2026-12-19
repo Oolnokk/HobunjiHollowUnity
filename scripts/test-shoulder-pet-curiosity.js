@@ -135,7 +135,7 @@ assert.match(probeSource, /Shoulder plane deadzone:/,
   'Pixel Probe reports whether the shoulder-pet deadzone bypass is active');
 assert.match(source, /const SHOULDER_PET_POSE_HOLD_MIN_S = 1\.5;[\s\S]{0,120}const SHOULDER_PET_POSE_HOLD_MAX_S = 3\.0;/,
   'both local facing poses use the same short sustained hold range');
-assert.match(source, /const SHOULDER_PET_INWARD_CHANCE = 0\.5;/,
+assert.match(source, /const SHOULDER_PET_INWARD_CHANCE = 0;/,
   'shoulder pose selection is an unbiased 50/50 roll');
 assert.doesNotMatch(source, /SHOULDER_PET_IDLE_INWARD_CHANCE|SHOULDER_PET_MOVING_INWARD_CHANCE|SHOULDER_PET_MOVING_SPEED_SQ/,
   'shoulder pose selection has no idle/moving bias machinery');
@@ -221,7 +221,7 @@ const curiosityRuntime = vm.runInNewContext('(() => { ' + curiositySlice
   window: { FormatUtils: { clamp: (value, low, high) => Math.max(low, Math.min(high, value)) },
     ShoulderPetObservationFlip: { recordPose() {} } },
   rnd: () => curiosityRandom.shift() ?? 0.5,
-  SHOULDER_PET_INWARD_CHANCE: 0.5,
+  SHOULDER_PET_INWARD_CHANCE: 0,
   SHOULDER_PET_POSE_HOLD_MIN_S: 1.5,
   SHOULDER_PET_POSE_HOLD_MAX_S: 3,
   SHOULDER_PET_CURIOUS_PITCH_DEG: 5,
@@ -241,7 +241,7 @@ const curiosityPet = {
 }; // Deliberately nonzero legacy lean and off-origin body reveal accidental root updates.
 const fixedBody = JSON.stringify(curiosityPet.group);
 curiosityRuntime.apply(curiosityPet, 0.2);
-assert.equal(curiosityPet.__hobunjiShoulderFacingInward, true, 'first authored observation pose is inward');
+assert.equal(curiosityPet.__hobunjiShoulderFacingInward, false, 'first observation pose stays outward (no whole-body turn)');
 assert.equal(curiosityPet.shoulderCuriosity.currentLeanDeg, 0, 'old body lean is neutralized on the first frame');
 assert.equal(curiosityPet.shoulderCuriosity.targetLeanDeg, 0, 'new lean targets are never generated');
 assert(headYawSamples[0] > 0 && headPitchSamples.length === 1, 'head yaw/pitch remain independently driven');
