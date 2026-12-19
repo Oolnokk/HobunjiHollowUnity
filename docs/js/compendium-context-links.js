@@ -26,6 +26,7 @@
   let originalScroll = []; // Saved scroll offsets for the source menu's existing containers.
   let originLabel = 'menu'; // Used by the contextual return control.
   let originEffect = null; // Stable fallback link ID, even after following nested statuses.
+  let sourceAccessibility = []; // Original inert/aria-hidden states of the underlying menu sections.
   const history = []; // Nested status links pop to the prior page before returning to source.
 
   function statusDefinitions() {
@@ -171,10 +172,31 @@
     return offsets;
   }
 
+  function setSourceShielded(shielded) {
+    if (shielded) {
+      const menu = document.getElementById('menuPanel');
+      sourceAccessibility = [...(menu?.querySelectorAll(':scope > .mp-header, :scope > .mp-body') || [])]
+        .map(node => ({ node, inert: node.hasAttribute('inert'), ariaHidden: node.getAttribute('aria-hidden') })); // Exact authored accessibility state for reversible reference navigation.
+      for (const saved of sourceAccessibility) {
+        saved.node.setAttribute('inert', '');
+        saved.node.setAttribute('aria-hidden', 'true');
+      }
+      return;
+    }
+    for (const saved of sourceAccessibility) {
+      if (!saved.node.isConnected) continue;
+      if (!saved.inert) saved.node.removeAttribute('inert');
+      if (saved.ariaHidden === null) saved.node.removeAttribute('aria-hidden');
+      else saved.node.setAttribute('aria-hidden', saved.ariaHidden);
+    }
+    sourceAccessibility = [];
+  }
+
   function restoreSource() {
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     modal.setAttribute('aria-hidden', 'true');
+    setSourceShielded(false); // Keyboard/screen-reader controls become available before restoring original focus.
     if (document.getElementById('menuPanel')?.classList?.contains('open')) window.ControllerUI?.focusPanel?.(document.getElementById('menuPanel')); // Return ownership to the exact existing menu.
     history.length = 0;
     diagnostics.returns++;
@@ -244,6 +266,7 @@
       return false;
     }
     diagnostics.opens++;
+    if (!nested) setSourceShielded(true);
     modal.hidden = false;
     modal.setAttribute('aria-hidden', 'false');
     window.ControllerUI?.focusPanel?.(modal); // Register the nested modal synchronously to avoid a same-frame Back closing gameplay.
@@ -346,7 +369,20 @@
     menu.appendChild(modal);
     // Gameplay's Escape closes the whole menu. Consume it here while the reference is active.
     window.addEventListener('keydown', event => {
-      if (!modal?.hidden && (event.key === 'Escape' || event.key === 'BrowserBack')) {
+      if (modal?.hidden) return;
+      if (event.key === 'Tab') {
+        const candidates = [...modal.querySelectorAll('button, .compendium-effect-link[tabindex="0"], summary')]
+          .filter(node => !node.hidden && !node.disabled && node.getClientRects().length > 0);
+        if (candidates.length) {
+          const current = candidates.indexOf(document.activeElement);
+          const next = (current + (event.shiftKey ? -1 : 1) + candidates.length) % candidates.length;
+          candidates[next].focus({ preventScroll: false });
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation(); // The universal menu navigator borrows Tab for tab strips, but this modal needs a focus loop.
+        return;
+      }
+      if (event.key === 'Escape' || event.key === 'BrowserBack') {
         event.preventDefault();
         event.stopImmediatePropagation();
         navigateBack();
