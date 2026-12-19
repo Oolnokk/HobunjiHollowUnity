@@ -62,6 +62,7 @@
 
   function entryCard(definition) {
     const card = element('article', 'compendium-entry');
+    if (definition.effectId) card.dataset.compendiumEffectId = definition.effectId; // Stable identity for contextual affliction navigation.
     const heading = element('div', 'compendium-entry-head');
     if (definition.icon) {
       const icon = element('span', 'compendium-entry-icon', definition.icon);
@@ -157,44 +158,58 @@
     });
   }
 
+  // Build one authoritative status entry for both the normal Compendium and
+  // contextual references. A linked, offered mastery/enchantment may be read
+  // before discovery without adding it to the character's discovery save.
+  function effectEntryDefinition(id) {
+    const definition = window.ResourceSystem?.AFFLICTIONS?.[id];
+    if (definition) {
+      const resource = pretty(definition.resource || 'status');
+      const family = definition.family ? pretty(definition.family) + ' family' : '';
+      const tags = Array.isArray(definition.tags) && definition.tags.length
+        ? 'Tags: ' + definition.tags.map(pretty).join(', ') + '.' : '';
+      const scale = window.ResourceSystem?.getAfflictionNaturalRecoveryScale?.(id) ?? 1;
+      const recovery = definition.recovers === true
+        ? scale === .25 ? 'Natural recovery is one-quarter of its former rate (four times the duration).'
+          : scale === .8 ? 'Natural recovery is 80% of its former rate (25% longer).'
+          : 'Uses the standard passive affliction-recovery rule.'
+        : definition.recovers === false
+          ? 'Uses status-specific decay or a separate slow recovery rule, not standard passive recovery.'
+          : '';
+      const capacityNote = definition.reducesEffectiveMax
+        ? id === 'woundedHealth'
+          ? 'Reduces effective capacity; the wounded band drips while the missing-cap section narrows.'
+          : 'Reduces effective capacity; both the afflicted band and its missing-cap section narrow into starved curves.'
+        : id === 'drunkenFooting'
+          ? 'Reserves Footing capacity, displayed by a narrowed missing-cap section.' : '';
+      return {
+        effectId: id,
+        title: definition.name || pretty(id),
+        icon: definition?.resource === 'stamina' ? '◆' : definition?.resource === 'footing' ? '⬡' : '♥',
+        iconColor: window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors?.[id],
+        kicker: [resource, family].filter(Boolean).join(' · '),
+        text: definition.desc || 'A status effect tracked by the resource system.',
+        notes: [recovery, capacityNote, tags],
+        keywords: [id, definition.resource, definition.family, ...(definition.tags || [])],
+      };
+    }
+    const timed = window.ResourceSystem?.TIMED_DEBUFFS?.[id];
+    if (!timed) return null;
+    return {
+      effectId: id, title: timed.name || pretty(id), icon: '☣',
+      kicker: 'Timed status', text: timed.desc,
+      notes: timed.maxStacks > 1 ? ['Stacks up to ' + timed.maxStacks + '.'] : [],
+      keywords: [id],
+    };
+  }
+
   function afflictionSection() {
-    const registry = window.ResourceSystem?.AFFLICTIONS || {};
-    const entries = Object.entries(registry)
+    const entries = Object.entries(window.ResourceSystem?.AFFLICTIONS || {})
       .filter(([id]) => window.CompendiumDiscovery?.hasEffect?.(id))
       .sort(([, a], [, b]) => String(a?.name || '').localeCompare(String(b?.name || '')))
-      .map(([id, definition]) => {
-        const resource = pretty(definition?.resource || 'status');
-        const family = definition?.family ? `${pretty(definition.family)} family` : '';
-        const tags = Array.isArray(definition?.tags) && definition.tags.length
-          ? `Tags: ${definition.tags.map(pretty).join(', ')}.` : '';
-        const scale = window.ResourceSystem?.getAfflictionNaturalRecoveryScale?.(id) ?? 1;
-        const recovery = definition?.recovers === true
-          ? scale === .25 ? 'Natural recovery is one-quarter of its former rate (four times the duration).'
-            : scale === .8 ? 'Natural recovery is 80% of its former rate (25% longer).'
-            : 'Uses the standard passive affliction-recovery rule.'
-          : definition?.recovers === false
-            ? 'Uses status-specific decay or a separate slow recovery rule, not standard passive recovery.'
-            : '';
-        const capacityNote = definition?.reducesEffectiveMax
-          ? id === 'woundedHealth'
-            ? 'Reduces effective capacity; the wounded band drips while the missing-cap section narrows.'
-            : 'Reduces effective capacity; both the afflicted band and its missing-cap section narrow into starved curves.'
-          : id === 'drunkenFooting'
-            ? 'Reserves Footing capacity, displayed by a narrowed missing-cap section.' : '';
-        return {
-          title: definition?.name || pretty(id),
-          icon: definition?.resource === 'stamina' ? '◆' : definition?.resource === 'footing' ? '⬡' : '♥',
-          iconColor: window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors?.[id],
-          kicker: [resource, family].filter(Boolean).join(' · '),
-          text: definition?.desc || 'A status effect tracked by the resource system.',
-          notes: [recovery, capacityNote, tags],
-          keywords: [id, definition?.resource, definition?.family, ...(definition?.tags || [])],
-        };
-      });
-
-    for (const [id, def] of Object.entries(window.ResourceSystem?.TIMED_DEBUFFS || {})) {
-      if (!window.CompendiumDiscovery?.hasEffect?.(id)) continue;
-      entries.push({title:def.name || pretty(id), icon:'☣', kicker:'Timed status', text:def.desc, notes: def.maxStacks > 1 ? ['Stacks up to ' + def.maxStacks + '.'] : [], keywords:[id]});
+      .map(([id]) => effectEntryDefinition(id));
+    for (const id of Object.keys(window.ResourceSystem?.TIMED_DEBUFFS || {})) {
+      if (window.CompendiumDiscovery?.hasEffect?.(id)) entries.push(effectEntryDefinition(id));
     }
     if (!entries.length && !window.ResourceSystem?.AFFLICTIONS) {
       entries.push({
@@ -202,11 +217,8 @@
         text: 'The Compendium could not read ResourceSystem.AFFLICTIONS yet. Close and reopen this tab after the game finishes loading.',
       });
     }
-
     return section({
-      id: 'afflictions',
-      icon: '☣',
-      title: 'Afflictions & Enhancements',
+      id: 'afflictions', icon: '☣', title: 'Afflictions & Enhancements',
       intro: 'Discovered afflictions, enhanced resources, and timed statuses. Experience them or obtain equipment or mastery options that produce them to learn more.',
       entries,
     });
@@ -801,6 +813,14 @@
 
     debug.installed = true;
     render();
+    if (!window.CompendiumContextLinks && !document.querySelector('script[data-hobunji-compendium-links]')) {
+      const script = document.createElement('script'); // Loads the shared menu-description link adapter once, after the Compendium is ready.
+      script.src = 'js/compendium-context-links.js?v=20261219contextFinal3';
+      script.async = false;
+      script.dataset.hobunjiCompendiumLinks = 'true';
+      script.onerror = () => debug.errors.push('Contextual Compendium links failed to load');
+      (document.head || document.documentElement).appendChild(script);
+    }
     return true;
   }
 
@@ -808,6 +828,7 @@
     install,
     render,
     open: activate,
+    createEffectCard: id => { const entry = effectEntryDefinition(id); return entry ? entryCard(entry) : null; },
     getDebug: () => ({ ...debug, errors: [...debug.errors] }),
     formatDebug,
   };

@@ -35,6 +35,7 @@ const BROWSER = new Set([
   'test-dev-random-ruin-browser.js',
   'test-dev-random-ruin-collision-browser.js',
   'test-controller-ui-modal-pin.js',
+  'test-compendium-context-links-browser.js', // Real Chromium reference navigation; run in its dedicated CI step.
   'test-selection-arc-browser.js', // Runs after Chromium installation; not part of the fast Node regression suite.
   'test-farmwork-controller-browser.js', // Real-browser Farmwork controller and stepper test.
   'test-controller-mastery-inventory-browser.js', // Runs in the existing Chromium workflow step.

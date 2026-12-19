@@ -204,7 +204,16 @@
     "function": "activate",
     "reason": "Single RAF defers focusing the search input to the next paint after the Compendium tab is activated; not a loop.",
     "migrationStage": "not-planned",
-    "line": 615
+    "line": 683
+  },
+  {
+    "file": "docs/js/compendium-context-links.js",
+    "owner": "CompendiumContextLinks",
+    "classification": "one-shot",
+    "function": "restoreSource",
+    "reason": "A single next-paint callback restores the exact original menu focus and scroll positions after the nested status reference closes; the callback does not reschedule itself and never runs during normal gameplay frames.",
+    "migrationStage": "not-planned",
+    "line": 236
   },
   {
     "file": "docs/js/controller-input.js",
