@@ -26,7 +26,8 @@
       try { links = linksFrom(origin, { warmBuildings: false }) || []; } catch (_) { continue; }
       for (const link of links) {
         const dest = link?.toArea;
-        if (!dest || found.has(dest) || !(deps.isBuildingArea?.(dest) || window.GridTileAccessors?.isBuildingArea?.(dest) || String(dest).startsWith('map_i_'))) continue;
+        if (!dest || found.has(dest) || /^map_i_(?:town_mine_|den_|dev_random_ruin)/.test(dest)
+            || !(deps.isBuildingArea?.(dest) || window.GridTileAccessors?.isBuildingArea?.(dest) || String(dest).startsWith('map_i_'))) continue;
         found.add(dest);
         pending.push(dest);
       }
@@ -121,9 +122,13 @@
         if (!changed) w.currentScheduleTarget = target;
         if (changed) lightStats.placements++;
       } else {
-        // An NPC leaving this map becomes the existing dormant schedule owner's responsibility.
+        // Distant NPCs leave the active map as a logical schedule transition,
+        // not a full AI/pathfinding journey across unobserved terrain.
+        if (!deps.relocateLogical?.(w,target,target,{deferLoad:true})) return false;
+        lightStats.placements++;
         lightweight.delete(w);
-        return false;
+        noteDeparture(w); // Parks immediately, before the next shared schedule boundary.
+        return true;
       }
       lightweight.set(w,{day,minute,revision,emergency});
     }
