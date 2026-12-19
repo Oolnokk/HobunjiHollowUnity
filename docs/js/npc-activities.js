@@ -273,7 +273,7 @@
       if (!ctx.walker) return invalidContent('sit requires an existing walker');
       if (ctx.opportunityStationId) {
         const s = deps.resolveNpcStationTarget(ctx.opportunityStationId, ctx);
-        if (s) return ready(stationTarget(s, ctx), 'sitting');
+        if (s && !isStationOccupied(s, ctx)) return ready(stationTarget(s, ctx), 'sitting');
       }
       return goToRole(ctx, 'sit');
     },

@@ -450,7 +450,7 @@
         const selected = chooseStimulus(walker);
         if (!selected) return underlying;
         const work = workContext(underlying, walker);
-        if (work.critical) return annotateWatchingTarget(underlying, selected.stimulus);
+        if (work.critical || underlying?.interruptibility === 0 || underlying?.socialSessionId) return underlying; // Honor explicit schedule locks and reciprocal social commitments.
         const decision = evaluate(rec, walker, selected, underlying);
         if (decision.dance) return danceDestination(rec, walker, selected.stimulus, underlying);
         return annotateWatchingTarget(underlying, selected.stimulus);
@@ -520,7 +520,6 @@
 
   function arrivedForSocialPose(walker, target) {
     if (!walker?.root || !target) return false;
-    if (walker.state === 'idle') return true;
     if (!Number.isFinite(target.c) || !Number.isFinite(target.r)) return false;
     return Math.hypot(walker.root.position.x - (target.c + 0.5), walker.root.position.z - (target.r + 0.5)) <= 0.72;
   }

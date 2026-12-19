@@ -755,7 +755,8 @@
   function resolveNpcScheduleTarget(rec, options = {}) {
     const tribalStation = window.TribalGreatCamps?.fixedTarget?.(rec); // Chiefs and their attendants hold stable interior stations through migration.
     if (tribalStation) return { ...tribalStation };
-    const overrideTarget = resolveTargetOverride(rec);
+    let overrideTarget = resolveTargetOverride(rec);
+    if (!options.logical && overrideTarget?.overrideOwner === 'romance-family') overrideTarget = window.NpcActivityPlanner?.childPlayTarget?.(rec,overrideTarget) || overrideTarget;
     if (overrideTarget) {
       // Preserve main's normal override precedence outside the Tothal event.
       if ((window.TothalBlizzard?.currentState?.()?.storm || 0) <= 0.01) return overrideTarget;
@@ -786,7 +787,8 @@
           legacyResolve, deferUnoccupied: resolveOptions.deferUnoccupied,
           hasExistingWalker: !options.logical && hasExistingNpcWalker(rec), // Unobserved residents use authored destinations without live reactive free-time decisions.
         }) || null; // Used to preserve the NPC's intended schedule location as the anchor for choosing the nearest flood shelter.
-    return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, normalTarget));
+    const socialTarget = !options.logical ? window.NpcActivityPlanner?.childPlayTarget?.(rec,normalTarget) || normalTarget : normalTarget;
+    return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, socialTarget));
   }
 
   function resolveNpcScheduleTargetCached(walker, visibleArea = true) {

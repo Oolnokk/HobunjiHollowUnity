@@ -8,7 +8,8 @@
 
   const RELATION_TYPES = Object.freeze(['partner', 'family', 'friend']);
   const lastDecisionByNpc = new Map(); // Mobile-friendly debug history for the most recent reseat decision.
-  let relationCacheKey = '';
+  let relationSource = null, relationLength = -1; // Rebuild on graph replacement or explicit authoring invalidation.
+  let relatedByNpc = new Map();
   let relationCache = new Map();
 
   const clamp01 = value => Math.max(0, Math.min(1, Number(value) || 0));
@@ -28,8 +29,8 @@
 
   function relationMap() {
     const relations = socialConfig().relationships || [];
-    const key = JSON.stringify(relations);
-    if (key === relationCacheKey) return relationCache;
+    if (relations === relationSource && relations.length === relationLength) return relationCache;
+    const byNpc = new Map();
     const next = new Map();
     for (const relation of relations) {
       const type = String(relation?.type || '');
@@ -40,16 +41,22 @@
           const key2 = pairKey(members[i], members[j]);
           if (!next.has(key2)) next.set(key2, new Set());
           next.get(key2).add(type);
+          for (const [a,b] of [[members[i],members[j]],[members[j],members[i]]]) {
+            if (!byNpc.has(a)) byNpc.set(a,new Set());
+            byNpc.get(a).add(b);
+          }
         }
       }
     }
-    relationCacheKey = key;
+    relationSource = relations; relationLength = relations.length; relatedByNpc = byNpc;
     relationCache = next;
     return next;
   }
 
   function relationTags(a, b) {
-    return relationMap().get(pairKey(a, b)) || new Set();
+    const tags=relationMap().get(pairKey(a,b));
+    if (!tags?.has('friend') && (window.NpcActivityPlanner?.familiarityFor?.(a,b)||0)>=6) return new Set([...(tags||[]),'friend']);
+    return tags || new Set();
   }
 
   function currentNowMinutes(callerCtx) {
@@ -109,6 +116,9 @@
   }
 
   function debugNpcSnapshots(area, selfId) {
+    if (Array.isArray(window._npcWalkers)) return window._npcWalkers
+      .filter(w => w.rec?.id && w.rec.id !== selfId && w.area === area)
+      .map(w => ({npcId:w.rec.id,snap:{currentScheduleTarget:w.currentScheduleTarget,x:w.root?.position?.x,z:w.root?.position?.z}}));
     const debug = window.__farmDebugTools;
     if (!debug?.listNpcIds || !debug?.npcSnapshot) return [];
     const out = [];
@@ -353,6 +363,8 @@
   window.NpcSocialSeating = {
     version: 1,
     relationTags: (a, b) => [...relationTags(a, b)],
+    relatedIds: id => { relationMap(); return [...new Set([...(relatedByNpc.get(id)||[]),...(window.NpcActivityPlanner?.learnedFriends?.(id)||[])])]; },
+    invalidateRelationships() { relationSource = null; },
     effectiveRelationshipWeights,
     debugSnapshot,
     reseat,

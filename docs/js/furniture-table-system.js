@@ -780,7 +780,7 @@
     const player=deps.getPlayerPosition(); // Interaction reach is measured from the player, never from the trailing camera.
     if (stamp != null && stamp === focusStamp && area === focusArea && ray === focusRay
         && player.x === focusPlayerX && player.z === focusPlayerZ
-        && (!focused || (focused.kind === 'npc' ? focused.walker?.root?.visible !== false && !focused.walker?.rec?.dead && !focused.walker?.rec?.deceased
+        && (!focused || (focused.kind === 'npc' ? focused.walker?.root?.visible !== false && !focused.walker?.rec?.dead && !focused.walker?.rec?.deceased && !window.NpcInteractionPolicy?.unavailableReason?.(focused.walker)
           : !!focused.entry?.root?.parent))) return focused;
     focusStamp=stamp;focusArea=area;focusRay=ray;focusPlayerX=player.x;focusPlayerZ=player.z;
     focusCandidates.length=0;socialCandidates.length=0;
@@ -811,7 +811,7 @@
       }
     }
     const addNpc=walker=>{
-      if(!walker || walker.combatTutorialSuspended || walker.rec?.dead || walker.rec?.deceased || walker.root?.visible===false || areaId(walker.area)!==areaId(area))return;
+      if(!walker || window.NpcInteractionPolicy?.unavailableReason?.(walker) || walker.combatTutorialSuspended || walker.rec?.dead || walker.rec?.deceased || walker.root?.visible===false || areaId(walker.area)!==areaId(area))return;
       const p=walker.root?.position;
       if(!p || Math.hypot(p.x-player.x,p.z-player.z)>(deps.npcReach?.() || 6))return;
       const hitbox=deps.actorHitbox?.(walker); // Canonical portrait dimensions include species scale and seated body placement.

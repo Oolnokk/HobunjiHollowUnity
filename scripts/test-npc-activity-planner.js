@@ -467,3 +467,91 @@ let mockPlayerPos = { x: 0, z: 0 };
 }
 
 console.log('npc activity planner tests passed');
+
+// Social audit: the decision and the actual physical encounter are separate.
+function socialTick(w) {
+  const result = Planner.resolveNpcTarget(w.rec, {legacyResolve:()=>null,hasExistingWalker:true});
+  w.currentScheduleTarget = result;
+  return result;
+}
+{
+  const area='social-audit-phantom';
+  const a=makeWalker({id:'audit_inviter',personality:{restfulness:1,sociability:0},socialPreferences:{avoidNpcIds:['audit_recipient']}},area,.5,.5);
+  const b=makeWalker({id:'audit_recipient'},area,8.5,.5);
+  walkers=[a,b]; mockCurrentArea=area;
+  stationsById.set('audit_seat',{id:'audit_seat',area,c:0,r:0,pose:'sit',roles:['sit']});
+  assert.equal(socialTick(a).stationId,'audit_seat');
+  assert.equal(Planner.socialSessionFor(b.rec.id),null,'losing chat candidate cannot invite');
+  assert.notEqual(socialTick(b).socialPartnerId,a.rec.id,'a seated committed NPC is not selected for an approach');
+  for(let i=0;i<6;i++){mockNowMs+=160;assert.equal(socialTick(a).stationId,'audit_seat','free-time seat is held');}
+}
+{
+  const area='social-audit-companions';
+  const a=makeWalker({id:'audit_friendly',socialPreferences:{preferNpcIds:['audit_friend'],avoidNpcIds:['audit_stranger']}},area,.5,.5);
+  const b=makeWalker({id:'audit_stranger'},area,1.5,.5);
+  const c=makeWalker({id:'audit_friend'},area,3.5,.5);
+  walkers=[a,b,c]; mockCurrentArea=area;
+  const first=socialTick(a);
+  assert.equal(first.socialPartnerId,c.rec.id,'preferred friend beats nearest avoided stranger');
+  assert.equal(Planner.socialSessionFor(a.rec.id).phase,'invited');
+  const second=socialTick(c);
+  assert.equal(second.socialPartnerId,a.rec.id,'friend explicitly accepts');
+  assert.notDeepEqual([first.c,first.r],[second.c,second.r],'meeting tiles must be distinct');
+  assert.equal(Planner.socialSessionFor(a.rec.id).phase,'approaching');
+  assert.equal(Planner.familiarityFor(a.rec.id,c.rec.id),0);
+  for(const w of [a,c]) {w.root.position={x:w.currentScheduleTarget.c+.5,z:w.currentScheduleTarget.r+.5};}
+  mockNowMs+=160;
+  socialTick(a); socialTick(c);
+  assert.equal(Planner.socialSessionFor(a.rec.id).phase,'talking','speech starts only after mutual arrival');
+  const session=Planner.socialSessionFor(a.rec.id);
+  for (let t=mockNowMs+1000;t<=session.untilMs+1000;t+=1000) {
+    mockNowMs=t; socialTick(a);socialTick(c);
+  }
+  assert.equal(Planner.familiarityFor(a.rec.id,c.rec.id),1,'completed encounter changes familiarity once');
+  assert.equal(Planner.socialSessionFor(a.rec.id),null);
+}
+{
+  const area='social-audit-stale';
+  const a=makeWalker({id:'audit_stale_a'},area,.5,.5);
+  const b=makeWalker({id:'audit_stale_b'},area,1.5,.5);
+  walkers=[a,b];mockCurrentArea=area;
+  assert.equal(socialTick(a).socialPartnerId,b.rec.id);
+  a.area=b.area=mockCurrentArea='new-area';
+  mockNowMs+=500;
+  assert.equal(socialTick(b).area,'new-area','stale invitation cannot send NPC back to an obsolete location');
+  assert.equal(Planner.socialSessionFor(a.rec.id),null);
+}
+{
+  const area='social-audit-full-seats';
+  const a=makeWalker({id:'audit_no_seat',personality:{restfulness:1,sociability:0}},area,.5,.5);
+  const b=makeWalker({id:'audit_taken'},area,.5,.5,{currentScheduleTarget:{stationId:'taken_seat',pose:'sit',obligation:'critical'}});
+  stationsById.set('taken_seat',{id:'taken_seat',area,c:0,r:0,pose:'sit',roles:['sit']});
+  walkers=[a,b];mockCurrentArea=area;
+  assert.notEqual(socialTick(a).stationId,'taken_seat','never fall back to occupied seats');
+}
+{
+  const area='social-audit-uninterruptible';
+  const a=makeWalker({id:'audit_duty',personality:{musicalInterest:1,sociability:1},agenda:[{id:'work',activity:'work',obligation:'duty',interruptibility:0,window:['00:00','23:59'],destinationStationId:'audit_work'}]},area,.5,.5);
+  stationsById.set('audit_work',{id:'audit_work',area,c:0,r:0,pose:'stand',roles:['work']});
+  mockCurrentArea=area;walkers=[a];
+  Stimuli.emit({id:'audit_music',type:'music',area,x:.5,z:.5,radius:10,strength:1,durationMs:100000});
+  for(let i=0;i<30;i++){mockNowMs+=500;const t=socialTick(a);assert.equal(t.stationId,'audit_work');assert.equal(t.interruptibility,0);}
+}
+{
+  const target={area:'town',c:4,r:4,activity:'playing',obligation:'leisure'};
+  const a=makeWalker({id:'audit_child_a',isChild:true,childGrowthStage:'child'},'town',3.5,4.5,{currentScheduleTarget:target});
+  const b=makeWalker({id:'audit_child_b',tags:['child']},'town',5.5,4.5,{currentScheduleTarget:target});
+  walkers=[a,b];mockCurrentArea='town';
+  a.currentScheduleTarget=Planner.childPlayTarget(a.rec,target);
+  b.currentScheduleTarget=Planner.childPlayTarget(b.rec,target);
+  assert.ok(a.currentScheduleTarget.childPlayId);
+  assert.equal(a.currentScheduleTarget.childPlayId,b.currentScheduleTarget.childPlayId,'both free children share one play session');
+  for(const w of walkers) w.root.position={x:w.currentScheduleTarget.c+.5,z:w.currentScheduleTarget.r+.5};
+  mockNowMs+=2000;
+  const next=Planner.childPlayTarget(a.rec,target);
+  assert.notDeepEqual([next.c,next.r],[a.currentScheduleTarget.c,a.currentScheduleTarget.r],'play advances after mutual arrival');
+  const duty={...target,activity:'working',obligation:'duty'};
+  assert.equal(Planner.childPlayTarget(a.rec,duty),duty,'work cancels play');
+  assert.equal(Planner.playSessionFor(b.rec.id),null,'both children released');
+}
+console.log('social audit invitation, arrival, commitment, seat, duty and child play regressions passed');

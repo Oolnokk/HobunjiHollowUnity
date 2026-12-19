@@ -69,7 +69,8 @@ const alcoholStub = {
   serializeNpcAlcoholState() { return { baseState: true }; },
   restoreNpcAlcoholState(snapshot) { restoredAlcoholSnapshot = snapshot; return true; },
 };
-const plannerStub = { resolveNpcTarget() { return plannerTarget; } };
+const danceWalker = { rec:{id:'dance_npc'}, area:'town', root:{position:{x:.5,z:.5}}, currentScheduleTarget:null };
+const plannerStub = { resolveNpcTarget() { return plannerTarget; }, walkerFor:()=>danceWalker, currentArea:()=>danceWalker.area };
 const socialWindow = {
   SCRATCHBONES_CONFIG: { game: {} },
   CalendarSystem: { constants: { FULL_DAY_CYCLE: true, DAY_ROLLOVER_HOUR: 6 }, timeDebugSnapshot: () => ({ rawDay, time01 }), getHour: () => clockHour },
@@ -147,39 +148,67 @@ assert.equal(rapport.drinkCooldownRemaining('drink_npc'), 0, 'serialized expired
 
 clockHour = 13;
 activeStimuli = [{ id: 'player-dance-1', type: 'dance', sourceIsPlayer: true, x: 0, z: 0, radius: 8, strength: 1 }];
-plannerTarget = { socialDance: { stimulusId: 'player-dance-1', sourceIsPlayer: true } };
+plannerTarget = { c:0,r:0,socialDance: { stimulusId: 'player-dance-1', sourceIsPlayer: true } };
 performanceNow = 0;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.get('dance_npc'), 0, 'entering an accepted player-dance target starts continuous Rapport timing without the old one-time +3');
 performanceNow = 999;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.get('dance_npc'), 0, 'less than one completed second awards no Rapport yet');
 performanceNow = 1000;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.get('dance_npc'), 1, 'neutral player dancing awards exactly 1 Rapport per completed second');
 relation('dance_npc').favor = 2;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.danceRapportPerSecond('dance_npc'), 3, 'two positive Favor hearts raise the dance rate to 3 Rapport per second');
 performanceNow = 2000;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.get('dance_npc'), 4, 'each completed positive heart adds another Rapport per second');
 relation('dance_npc').favor = -2;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.danceRapportPerSecond('dance_npc'), 1, 'negative hearts never reduce dancing below the neutral 1 Rapport per second base');
 performanceNow = 3000;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.get('dance_npc'), 5, 'negative Favor still earns the neutral base rate while the NPC is willing to dance');
 relation('dance_npc').favor = 12;
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.danceRapportPerSecond('dance_npc'), 11, 'heart bonus is capped to the existing ten positive relationship hearts');
 plannerTarget = { activity: 'wander' };
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 activeStimuli = [{ id: 'player-music-1', type: 'music', sourceIsPlayer: true, x: 0, z: 0, radius: 8, strength: 1 }];
-plannerTarget = { socialDance: { stimulusId: 'player-music-1', sourceIsPlayer: true } };
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+plannerTarget = { c:0,r:0,socialDance: { stimulusId: 'player-music-1', sourceIsPlayer: true } };
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.get('dance_npc'), 7, 'player-music dancing keeps its separate one-time configured +2 Rapport behavior');
-plannerStub.resolveNpcTarget({ id: 'dance_npc' });
+danceWalker.currentScheduleTarget = plannerTarget;
+plannerStub.resolveNpcTarget({ id: 'dance_npc' }, {hasExistingWalker:true});
 assert.equal(rapport.get('dance_npc'), 7, 're-resolving the same player-music dance still cannot farm its one-time Rapport award');
+// A move toward a destination is not a dance, and a long unobserved gap cannot award Rapport.
+activeStimuli = [{ id:'arrival-dance', type:'dance', sourceIsPlayer:true, area:'town' }];
+plannerTarget = {c:0,r:0,socialDance:{stimulusId:'arrival-dance',sourceIsPlayer:true}};
+danceWalker.currentScheduleTarget = plannerTarget;
+danceWalker.root.position.x = 5;
+performanceNow = 4000;
+plannerStub.resolveNpcTarget({id:'dance_npc'},{hasExistingWalker:true});
+performanceNow = 5000;
+plannerStub.resolveNpcTarget({id:'dance_npc'},{hasExistingWalker:true});
+assert.equal(rapport.get('dance_npc'),7,'walking does not accrue Rapport');
+danceWalker.root.position.x = .5;
+plannerStub.resolveNpcTarget({id:'dance_npc'},{hasExistingWalker:true});
+performanceNow = 65000;
+plannerStub.resolveNpcTarget({id:'dance_npc'},{hasExistingWalker:true});
+assert.equal(rapport.get('dance_npc'),7,'a suspended interval is discarded');
+plannerTarget = null;
+plannerStub.resolveNpcTarget({id:'dance_npc'},{hasExistingWalker:true});
 const danceDebug = rapport.getDebug().danceRapportByNpc;
 assert.equal(Object.keys(danceDebug).length, 0, 'dance debug reports no continuous player-dance session after switching to music');
 
