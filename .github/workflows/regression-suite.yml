@@ -91,6 +91,9 @@ jobs:
       - name: Install Chromium for browser regressions
         if: steps.select.outputs.needs_browser == 'true'
         run: npx playwright install --with-deps chromium
+      - name: GPU combat lunge trail shader pixel regression
+        if: steps.select.outputs.combat_trails == 'true'
+        run: node scripts/test-combat-lunge-trail-browser.js
       - name: Particle compositor real browser regression
         if: steps.select.outputs.particle_compositor == 'true'
         run: node scripts/test-particle-compositor-browser.js
