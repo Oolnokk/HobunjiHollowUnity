@@ -108,6 +108,31 @@
     diagnostics.linked += mentions.length;
   }
 
+  function exposeLockedOptionLinks(host) {
+    const choice = host.closest?.('.loadout-option-btn');
+    if (!choice?.disabled || !choice.parentElement) return;
+    // Disabled native buttons suppress activation of their descendants on
+    // some browsers. Put equivalent reference links beside the locked choice,
+    // without enabling the choice or altering mastery purchasing rules.
+    const refs = [...host.querySelectorAll('.compendium-effect-link[data-compendium-effect-id]')];
+    const unique = [...new Map(refs.map(link => [link.dataset.compendiumEffectId, link.textContent])).entries()];
+    const ids = unique.map(([id]) => id).join('|');
+    const existing = choice.nextElementSibling?.classList.contains('compendium-locked-status-links')
+      ? choice.nextElementSibling : null;
+    if (existing?.dataset.statusIds === ids) return;
+    existing?.remove();
+    if (!unique.length) return;
+    const row = document.createElement('div'); // Focusable sibling controls remain accessible while the mastery option stays disabled.
+    row.className = 'compendium-locked-status-links';
+    row.dataset.statusIds = ids;
+    for (const [id, label] of unique) {
+      const link = makeLink('Read ' + label, id);
+      link.classList.add('compendium-locked-status-link');
+      row.appendChild(link);
+    }
+    choice.after(row);
+  }
+
   function linkHost(host) {
     if (!host || host.isConnected === false || !matcher) return;
     const walker = document.createTreeWalker(host, 4); // SHOW_TEXT: leave existing inline formatting and other controls untouched.
@@ -116,6 +141,7 @@
       if (!node.parentElement?.closest('.compendium-effect-link, script, style, textarea')) nodes.push(node);
     }
     for (const node of nodes) linkText(node);
+    exposeLockedOptionLinks(host);
   }
 
   function linkNewDescriptions(records) {
@@ -238,6 +264,8 @@
     style.textContent = [
       '.compendium-effect-link{color:#f9e28a;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px;cursor:pointer;border-radius:2px}',
       '.compendium-effect-link:hover,.compendium-effect-link:focus-visible{color:#fff0b7;background:#53491a;outline:2px solid #f9e28a;outline-offset:2px}',
+      '.compendium-locked-status-links{display:flex;flex-wrap:wrap;gap:9px;padding:1px 8px 5px;font-size:11px}',
+      '.compendium-locked-status-link{display:inline-flex;padding:4px 3px;min-height:30px;align-items:center}',
       '#compendiumQuickReference{position:absolute;inset:0;z-index:140;display:flex;justify-content:center;align-items:center;padding:10px;background:rgba(0,0,0,.84);pointer-events:auto}',
       '#compendiumQuickReference[hidden]{display:none!important}',
       '#compendiumQuickReference .compendium-quick-window{box-sizing:border-box;width:min(760px,100%);max-height:100%;overflow:auto;overscroll-behavior:contain;background:#16251c;border:1px solid #7f8f6e;border-radius:12px;padding:14px;box-shadow:0 12px 50px #000c;color:var(--text,#f5f0df)}',
