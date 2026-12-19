@@ -26,11 +26,11 @@ const source = name => fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 
       .loadout-option-btn:disabled{opacity:.6}.loadout-option-desc{padding-top:4px}
       #mpLoadout .filler{height:350px}.compendium-entry{padding:8px}
     </style><div id="menuPanel" class="open" role="dialog" data-ctrl-panel>
-      <div class="mp-tabs" role="tablist" data-ctrl-tabs>
+      <div class="mp-header"><div class="mp-tabs" role="tablist" data-ctrl-tabs>
         <button class="mp-tab active" data-mpanel="loadout" role="tab">Loadout</button>
         <button class="mp-tab" data-mpanel="inventory" role="tab">Inventory</button>
         <button class="mp-tab" data-mpanel="settings" role="tab">Settings</button>
-      </div><div class="mp-body">
+      </div></div><div class="mp-body">
         <div class="mp-pane active" id="mpLoadout">
           <div class="filler"></div><div class="loadout-options">
             <button id="unlocked" class="loadout-option-btn"><strong>Opened Wound</strong><div class="loadout-option-desc">Applies Bleeding Health.</div></button>
@@ -62,6 +62,9 @@ const source = name => fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 
     const first = page.locator('.compendium-option-status-link[data-compendium-effect-id="bleedingHealth"]');
     await first.click();
     assert.equal(await page.evaluate(() => window.ControllerUI.activePanel()?.id), 'compendiumQuickReference', 'the overlay immediately owns controller inputs');
+    assert.equal(await page.locator('#menuPanel .mp-body').getAttribute('aria-hidden'), 'true', 'underlying menu is shielded from assistive technology');
+    assert.equal(await page.locator('#menuPanel .mp-body').getAttribute('inert'), '', 'underlying menu is not interactable');
+    const scrollAtOpen = await page.locator('#mpLoadout').evaluate(node => node.scrollTop); // Exact source scroll snapshot is preserved while the reader owns the page.
     assert.equal(await page.evaluate(() => window.__choiceCount), 0, 'opening a status must not select its underlying mastery');
     assert.equal(await page.locator('#compendiumQuickReference .compendium-entry-title').innerText(), 'Bleeding Health');
     await page.locator('#compendiumQuickReference .compendium-entry-copy .compendium-effect-link[data-compendium-effect-id="exposed"]').click();
@@ -70,6 +73,10 @@ const source = name => fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 
     assert.equal(await page.locator('#compendiumQuickReference .compendium-entry-title').innerText(), 'Bleeding Health', 'B returns one reference level');
     await page.evaluate(() => window.ControllerUI.press('cancel'));
     assert.equal(await page.locator('#compendiumQuickReference').isHidden(), true, 'second B returns to source menu');
+    await page.waitForFunction(() => document.activeElement?.dataset?.compendiumEffectId === 'bleedingHealth');
+    assert.equal(await page.locator('#menuPanel .mp-body').getAttribute('aria-hidden'), null, 'original accessibility state is restored');
+    assert.equal(await page.locator('#menuPanel .mp-body').getAttribute('inert'), null, 'menu is interactive again');
+    assert.equal(await page.locator('#mpLoadout').evaluate(node => node.scrollTop), scrollAtOpen, 'exact source scroll restored');
     assert.equal(await page.evaluate(() => document.activeElement?.dataset?.compendiumEffectId), 'bleedingHealth', 'original reference focus is restored');
     assert.equal(await page.evaluate(() => window.__choiceCount), 0, 'return cannot purchase a mastery');
 
@@ -77,6 +84,8 @@ const source = name => fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 
     assert.equal(await page.locator('#locked').isDisabled(), true, 'locked mastery stays locked');
     await locked.click();
     assert.equal(await page.locator('#compendiumQuickReference .compendium-entry-title').innerText(), 'Exposed');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('#compendiumQuickReference')), true, 'keyboard Tab stays inside the reference panel');
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#compendiumQuickReference').isHidden(), true);
     assert.equal(await page.locator('#menuPanel').getAttribute('class'), 'open', 'Escape must not close the original menu');
