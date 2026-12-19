@@ -6,7 +6,7 @@
     speciesId: 'boney-shinjimi-skeleton', label: "Boney Shinjimi's Skeleton",
     bodySpeciesId: 'mao-ao', debugLabel: 'Boney Shinjimi',
     extremityColor: '#BDBDB3', genders: ['male'], scaleMultiplier: 1,
-    perchScaleByGender: { male: 1.22429 }, // Fixed authored shoulder-pet size for this species.
+    perchScaleByGender: { male: 1.077375 }, // Fixed authored shoulder-pet size for this species.
     allowedClothingIds: ['ragged_hood', 'tankan_bodywrap', 'rugged_poncho', 'bandolier1',
       'appearance::Mao-ao_M::mao-ao_grandbeard', 'appearance::hat::old_highlands_kasa'],
     forcedEmptySlots: ['eyes', 'upperFace', 'hairFront', 'hairBack', 'hairSide', 'hairSideL'],
