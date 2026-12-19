@@ -55,11 +55,12 @@
     return new RegExp('(?<![\\p{L}\\p{N}_])(?:' + escaped.join('|') + ')(?![\\p{L}\\p{N}_])', 'gu');
   }
 
-  function makeLink(term, id) {
+  function makeLink(term, id, withinButton = false) {
     const link = document.createElement('span'); // A span avoids nesting a button inside loadout choice buttons.
     link.className = 'compendium-effect-link';
-    link.setAttribute('role', 'link');
-    link.tabIndex = 0;
+    // Nested interactive elements inside an option button are not keyboard-focusable; a sibling reference control supplies keyboard/controller access.
+    if (!withinButton) link.setAttribute('role', 'link');
+    link.tabIndex = withinButton ? -1 : 0;
     link.dataset.compendiumEffectId = id;
     link.setAttribute('aria-label', 'Compendium: ' + term);
     link.title = 'Read about ' + term + ' in the Compendium';
@@ -100,7 +101,7 @@
     let position = 0;
     for (const mention of mentions) {
       if (mention.start > position) pieces.append(document.createTextNode(text.slice(position, mention.start)));
-      pieces.append(makeLink(mention.term, mention.id));
+      pieces.append(makeLink(mention.term, mention.id, !!node.parentElement.closest('button')));
       position = mention.end;
     }
     if (position < text.length) pieces.append(document.createTextNode(text.slice(position)));
@@ -108,26 +109,25 @@
     diagnostics.linked += mentions.length;
   }
 
-  function exposeLockedOptionLinks(host) {
+  function exposeOptionLinks(host) {
     const choice = host.closest?.('.loadout-option-btn');
-    if (!choice?.disabled || !choice.parentElement) return;
-    // Disabled native buttons suppress activation of their descendants on
-    // some browsers. Put equivalent reference links beside the locked choice,
-    // without enabling the choice or altering mastery purchasing rules.
+    if (!choice?.parentElement) return;
+    // Keep status references outside native mastery choice buttons for reliable controller focus.
+    // The underlying button stays enabled/disabled exactly as the progression system intended.
     const refs = [...host.querySelectorAll('.compendium-effect-link[data-compendium-effect-id]')];
     const unique = [...new Map(refs.map(link => [link.dataset.compendiumEffectId, link.textContent])).entries()];
     const ids = unique.map(([id]) => id).join('|');
-    const existing = choice.nextElementSibling?.classList.contains('compendium-locked-status-links')
+    const existing = choice.nextElementSibling?.classList.contains('compendium-option-status-links')
       ? choice.nextElementSibling : null;
     if (existing?.dataset.statusIds === ids) return;
     existing?.remove();
     if (!unique.length) return;
     const row = document.createElement('div'); // Focusable sibling controls remain accessible while the mastery option stays disabled.
-    row.className = 'compendium-locked-status-links';
+    row.className = 'compendium-option-status-links';
     row.dataset.statusIds = ids;
     for (const [id, label] of unique) {
       const link = makeLink('Read ' + label, id);
-      link.classList.add('compendium-locked-status-link');
+      link.classList.add('compendium-option-status-link');
       row.appendChild(link);
     }
     choice.after(row);
@@ -138,10 +138,10 @@
     const walker = document.createTreeWalker(host, 4); // SHOW_TEXT: leave existing inline formatting and other controls untouched.
     const nodes = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.parentElement?.closest('.compendium-effect-link, script, style, textarea')) nodes.push(node);
+      if (!node.parentElement?.closest('.compendium-effect-link, script, style, textarea, select, option, input, [contenteditable]')) nodes.push(node);
     }
     for (const node of nodes) linkText(node);
-    exposeLockedOptionLinks(host);
+    exposeOptionLinks(host);
   }
 
   function linkNewDescriptions(records) {
@@ -175,6 +175,7 @@
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     modal.setAttribute('aria-hidden', 'true');
+    if (document.getElementById('menuPanel')?.classList?.contains('open')) window.ControllerUI?.focusPanel?.(document.getElementById('menuPanel')); // Return ownership to the exact existing menu.
     history.length = 0;
     diagnostics.returns++;
     const focusTarget = originalFocus?.isConnected ? originalFocus
@@ -245,6 +246,7 @@
     diagnostics.opens++;
     modal.hidden = false;
     modal.setAttribute('aria-hidden', 'false');
+    window.ControllerUI?.focusPanel?.(modal); // Register the nested modal synchronously to avoid a same-frame Back closing gameplay.
     backButton.focus({ preventScroll: true });
     return true;
   }
@@ -264,8 +266,8 @@
     style.textContent = [
       '.compendium-effect-link{color:#f9e28a;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px;cursor:pointer;border-radius:2px}',
       '.compendium-effect-link:hover,.compendium-effect-link:focus-visible{color:#fff0b7;background:#53491a;outline:2px solid #f9e28a;outline-offset:2px}',
-      '.compendium-locked-status-links{display:flex;flex-wrap:wrap;gap:9px;padding:1px 8px 5px;font-size:11px}',
-      '.compendium-locked-status-link{display:inline-flex;padding:4px 3px;min-height:30px;align-items:center}',
+      '.compendium-option-status-links{display:flex;flex-wrap:wrap;gap:9px;padding:1px 8px 5px;font-size:11px}',
+      '.compendium-option-status-link{display:inline-flex;padding:4px 3px;min-height:30px;align-items:center}',
       '#compendiumQuickReference{position:absolute;inset:0;z-index:140;display:flex;justify-content:center;align-items:center;padding:10px;background:rgba(0,0,0,.84);pointer-events:auto}',
       '#compendiumQuickReference[hidden]{display:none!important}',
       '#compendiumQuickReference .compendium-quick-window{box-sizing:border-box;width:min(760px,100%);max-height:100%;overflow:auto;overscroll-behavior:contain;background:#16251c;border:1px solid #7f8f6e;border-radius:12px;padding:14px;box-shadow:0 12px 50px #000c;color:var(--text,#f5f0df)}',
@@ -294,6 +296,7 @@
     modal.id = 'compendiumQuickReference';
     modal.setAttribute('data-ctrl-panel', '');
     modal.setAttribute('data-ctrl-modal', '');
+    modal.setAttribute('data-ctrl-actions', ''); // B/Cancel always pops the reference stack before controller group navigation.
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-label', 'Compendium status reference');
     modal.setAttribute('role', 'dialog');
@@ -335,6 +338,11 @@
     debug.append(summary, debugText);
     panel.appendChild(debug);
     modal.appendChild(panel);
+    modal.addEventListener('hobunji-controller-panel-action', event => {
+      if (event.detail?.action !== 'cancel') return;
+      event.preventDefault();
+      navigateBack();
+    }); // ControllerUI checks this before leaveGroup(), so one Back means one reference step.
     menu.appendChild(modal);
     // Gameplay's Escape closes the whole menu. Consume it here while the reference is active.
     window.addEventListener('keydown', event => {
