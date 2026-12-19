@@ -124,15 +124,17 @@ async function testDispatcher() {
   const deltaStart = game.indexOf('      function recordWildernessChunkTileDelta(');
   const deltaEnd = game.indexOf('      function restoreWildernessChunkState(', deltaStart);
   assert(deltaStart >= 0 && deltaEnd > deltaStart);
-  const makeDeltas = new Function('window', 'currentTothalYear', 'wildernessChunkTileSize',
+  const makeDeltas = new Function('window', 'currentTothalYear', 'wildernessChunkTileSize', 'invalidateHerdTerrain',
     'let _tothalShiftInFlight = false, _wildernessChunkTileStateYear = 1;\n' +
     'const _dirtyZoneScenes = new Set(), _wildernessChunkTileDeltas = new Map(), _zoneScenes = new Map([["zone", {grid: [[{type:"grass"}]]}]]);\n' +
     game.slice(deltaStart, deltaEnd) +
     '\nreturn {recordWildernessChunkTileDelta, serializeWildernessChunkState, dirty: _dirtyZoneScenes, flight: v => { _tothalShiftInFlight = v; }, generation: v => { _wildernessChunkTileStateYear = v; _wildernessChunkTileDeltas.clear(); }};');
   let cycle = 1; // Simulated live seed for the real tile persistence helpers.
-  const deltas = makeDeltas({}, () => cycle, () => 16);
+  const invalidated = [];
+  const deltas = makeDeltas({}, () => cycle, () => 16, area => invalidated.push(area));
   assert.equal(deltas.recordWildernessChunkTileDelta('zone', 0, 0), true);
   assert.equal(Object.keys(deltas.serializeWildernessChunkState().zones).length, 1);
+  assert.deepEqual(invalidated,['zone'],'an accepted terrain delta invalidates the coarse navigation grid');
   cycle = 2;
   assert.equal(deltas.recordWildernessChunkTileDelta('zone', 0, 0), false);
   assert.deepEqual(deltas.serializeWildernessChunkState().zones, {});

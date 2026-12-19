@@ -14,6 +14,7 @@
   function init(injectedDeps) { deps = injectedDeps; }
 
   function updateClearedZoneVegetationVisual(mapId, col, row, previousType) {
+    if (!deps.isZoneLayoutPending?.(mapId)) deps.invalidateHerdTerrain?.(mapId);
     const zi = deps._zoneScenes.get(mapId);
     if (!zi) return false;
     const removedFoliage = deps.removeZoneVegetationVisual(mapId, col, row);
@@ -127,49 +128,50 @@
   // passed (see _zoneFelledTreePersist/applyAction's axe branch).
   // Called once per day from advanceDay()/sleepInBed(), the same
   // trigger tickCropDay() uses for the farm grid's crop aging.
-  function tickFelledTreeRegrowth() {
-    for (const [mapId, entries] of deps._zoneFelledTreePersist) {
-      if (!entries.length) { deps._zoneFelledTreePersist.delete(mapId); continue; }
-      const zi = deps._zoneScenes.get(mapId);
-      // Zone isn't currently built (never visited this session, or its
-      // scene was disposed) — nothing to mutate live. Leave every entry
-      // exactly as-is; buildZoneScene re-derives due/not-due from
-      // feltDay itself the next time this zone is actually built (see
-      // there), so dropping entries here without a grid to apply them
-      // to would just lose the regrowth timer entirely.
-      if (!zi) continue;
-      const stillFelled = [];
-      let regrewAny = false;
-      for (const entry of entries) {
-        if (deps.calendar.day - entry.feltDay < (entry.regrowDays || deps.TREE_REGROWTH_DAYS)) { stillFelled.push(entry); continue; } // Collapsed hive stumps carry their own, longer regrowDays.
-        if (zi.grid?.[entry.row]?.[entry.col]) zi.grid[entry.row][entry.col].type = deps.TileType.SHRUB;
-        regrewAny = true;
+  function refreshRegrownTiles(mapId, zi, tiles) {
+    if (!tiles.length) return;
+    // Regrowth changes foliage/rock occupancy, not plateau heights or the route apron.
+    if (zi.chunkController && window.WildernessChunks?.rebuildZoneTiles) {
+      for (const {col,row} of tiles) {
+        window.GroundObstacleAvoidance?.invalidate?.(mapId,col,row);
+        window.EnvironmentSurfaceMicroPlateau?.notifyTileChanged?.(mapId,col,row);
       }
-      if (stillFelled.length) deps._zoneFelledTreePersist.set(mapId, stillFelled);
-      else deps._zoneFelledTreePersist.delete(mapId);
-      if (regrewAny && mapId === deps.getCurrentArea()) refreshZoneGroundVisuals(mapId);
+      if (window.WildernessChunks.rebuildZoneTiles(mapId, tiles, 'resource-regrowth'))
+        window.NearbyVolumeCollision?.invalidate?.();
+    } else if(zi.scene) refreshZoneGroundVisuals(mapId); // Cached non-streamed visual scenes refresh too; logical-only grids need no mesh work.
+  }
+
+  function tickRegrowth(persist, tileType, dateKey, defaultDays, isTree) {
+    for (const [mapId, entries] of persist) {
+      if (!entries.length) { persist.delete(mapId); continue; }
+      if (!isTree && mapId.startsWith('map_i_den_') && window.CaveSiteSystem?.profileForMapId?.(mapId)) continue;
+      if (deps.isZoneLayoutPending?.(mapId)) continue; // Old occupied generation must not alter the replacement terrain.
+      const zi = deps._zoneScenes.get(mapId);
+      const remaining = [], changed = []; // Share a single rebuild per zone and resource type.
+      let navigationChanged = false;
+      for (const entry of entries) {
+        const dueDay = entry[dateKey] + (isTree ? entry.regrowDays || defaultDays : defaultDays);
+        if (deps.calendar.day < dueDay) { remaining.push(entry); continue; }
+        if (!zi) {
+          if (deps.calendar.day === dueDay) navigationChanged = true;
+          remaining.push(entry); // A fresh grid restores the authored resource on entry.
+          continue;
+        }
+        const tile = zi.grid?.[entry.row]?.[entry.col];
+        if (tile) { tile.type = tileType; changed.push({col:entry.col,row:entry.row}); }
+        navigationChanged = true;
+      }
+      if (remaining.length) persist.set(mapId,remaining); else persist.delete(mapId);
+      if (navigationChanged) deps.invalidateHerdTerrain?.(mapId);
+      if (zi) refreshRegrownTiles(mapId,zi,changed);
     }
   }
 
-  // Regrows ore rocks broken with the pick once ROCK_REGROWTH_DAYS have
-  // passed — mirrors tickFelledTreeRegrowth above for ROCK/rockKind.
+  function tickFelledTreeRegrowth() {
+    tickRegrowth(deps._zoneFelledTreePersist,deps.TileType.SHRUB,'feltDay',deps.TREE_REGROWTH_DAYS,true);
+  }
   function tickMinedRockRegrowth() {
-    for (const [mapId, entries] of deps._zoneMinedRockPersist) {
-      if (!entries.length) { deps._zoneMinedRockPersist.delete(mapId); continue; }
-      if(mapId.startsWith('map_i_den_')&&window.CaveSiteSystem?.profileForMapId?.(mapId))continue; // Cave renewal, not outdoor daily regrowth, owns these deposits.
-      const zi = deps._zoneScenes.get(mapId);
-      if (!zi) continue;
-      const stillMined = [];
-      let regrewAny = false;
-      for (const entry of entries) {
-        if (deps.calendar.day - entry.minedDay < deps.ROCK_REGROWTH_DAYS) { stillMined.push(entry); continue; }
-        if (zi.grid?.[entry.row]?.[entry.col]) zi.grid[entry.row][entry.col].type = deps.TileType.ROCK;
-        regrewAny = true;
-      }
-      if (stillMined.length) deps._zoneMinedRockPersist.set(mapId, stillMined);
-      else deps._zoneMinedRockPersist.delete(mapId);
-      if (regrewAny && mapId === deps.getCurrentArea()) refreshZoneGroundVisuals(mapId);
-    }
+    tickRegrowth(deps._zoneMinedRockPersist,deps.TileType.ROCK,'minedDay',deps.ROCK_REGROWTH_DAYS,false);
   }
 
   // NPC-directed felling/mining uses the same live zone grid, visual indexes,
@@ -206,6 +208,9 @@
     tile.type=deps.TileType.GRASS; // Existing regrowth restores SHRUB/ROCK from the retained floraKind/rockKind metadata.
     entries.push(kind==='tree'?{col,row,feltDay:deps.calendar.day}:{col,row,minedDay:deps.calendar.day});
     persist.set(mapId,entries);
+    deps.invalidateHerdTerrain?.(mapId);
+    window.GroundObstacleAvoidance?.invalidate?.(mapId,col,row);
+    window.NearbyVolumeCollision?.invalidate?.();
     const removed=kind==='tree'?deps.removeZoneVegetationVisual?.(mapId,col,row)
       :deps.removeZoneMineableRockVisual?.(mapId,col,row); // Both player tool branches remove these one-cell meshes directly.
     if(!removed&&mapId===deps.getCurrentArea?.())refreshZoneGroundVisuals(mapId,col,row);

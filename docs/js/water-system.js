@@ -29,7 +29,10 @@
     deps = injectedDeps;
     _simAccumulator = 0;
     _farmClockStep = null;
-    _farmClockStats = { steps: 0, lastHour: null };
+    _farmClockStats = newClockStats(null);
+    _townOffscreen = null;
+    _townWaterLevel = .5;
+    _townFloodEmergency = false;
   }
 
   // ── Water simulation constants ──
@@ -156,6 +159,30 @@
   let _waterSimDirty = true;
   let _townWaterSimDirty = true;
 
+  // Local weather/drainage is shared between real tiles and offscreen representatives.
+  // Returns true only when rain silts a trench into grass (farm geometry needs a refresh).
+  function advanceLocalWater(tile, strength, raining, runoff, side, farLevel, town) {
+    const types=deps.TileType;
+    let silted=false; // Report terrain-type changes to the real-grid owner.
+    if (raining) {
+      const multiplier=tile.type===types.TRENCH?2:tile.type===types.PADDY?1.4:1;
+      tile.water+=deps.RAIN_RATE*strength*multiplier;
+      if(tile.type===types.TRENCH){
+        tile.depth=Math.max(0,(tile.depth??1)-TRENCH_SILT_RATE*strength);
+        if(tile.depth<=0){tile.type=types.GRASS;tile.depth=0;silted=true;}
+      }
+    }
+    // Preserve the exact order of the original local water operations, including clamping.
+    tile.water=Math.max(0,tile.water-(ABSORB_RATE[tile.type]??.012));
+    tile.water=Math.max(0,tile.water-EVAP_RATE);
+    if(runoff)tile.water=Math.max(0,tile.water-runoff);
+    if(side){const target=farLevel*deps.MAX_WATER;if(tile.water<target)tile.water+=(target-tile.water)*SIDE_INFLOW_RATE;}
+    if(town&&tile.type!==types.TRENCH&&tile.type!==types.PADDY)
+      tile.water=Math.max(0,tile.water-deps.RAIN_RATE*TOWN_DRAIN_RAIN_EQUIVALENT);
+    tile.water=Math.min(tileWaterCapacity(tile),tile.water);
+    return silted;
+  }
+
   function recomputeWater(decayOnly, targetGrid = deps.getGrid(), rows, cols) {
     const bounds = rows == null && cols == null ? window.FarmExpansion?.bounds : null; // Other grids use their explicitly supplied dimensions.
     const minCol = bounds?.minCol ?? 0;
@@ -166,6 +193,7 @@
     const str = calendar.rainStrength || 1;
     const isRaining = calendar.isRaining && !decayOnly;
     const isTown = targetGrid === deps.getTownGrid();
+    if (isTown) materializeTownWater(); // Direct town-grid callers need the current logical state.
 
     // The far terrain's level for this grid's edges: the town tracks its
     // own average (it has nothing upstream of it); the farm tracks the
@@ -189,63 +217,9 @@
           continue;
         }
 
-        if (isRaining) {
-          const rainMul = t.type === TileType.TRENCH ? 2.0
-                        : t.type === TileType.PADDY  ? 1.4 : 1.0;
-          t.water += deps.RAIN_RATE * str * rainMul;
-
-          // Rain gradually silts trenches back in; once fully silted the
-          // trench reverts to plain grass (single-tap dig restores depth to 1).
-          if (t.type === TileType.TRENCH) {
-            t.depth = Math.max(0, (t.depth ?? 1) - TRENCH_SILT_RATE * str);
-            if (t.depth <= 0) {
-              t.type = TileType.GRASS; t.depth = 0;
-              // This mutates tile.type outside any of the normal
-              // dig/fill/action paths, which are the only places that
-              // otherwise call markTileDirty — without it, the trench's
-              // dirt-pit mesh and grass billboards for this tile never
-              // get rebuilt to match the new type, leaving a stale pit
-              // mesh sitting under (or grass tufts sprouting through) a
-              // tile the data now says is plain grass.
-              if (!isTown) deps.markTileDirty(col, row);
-            }
-          }
-        }
-
-        // Soil absorption
-        const absorb = ABSORB_RATE[t.type] ?? 0.012;
-        t.water = Math.max(0, t.water - absorb);
-
-        // Evapotranspiration — slow background loss on all tiles
-        t.water = Math.max(0, t.water - EVAP_RATE);
-
-        // South-edge runoff — bottom 2 rows drain aggressively (gravity outlet)
-        if (!targetGrid[row + 2]?.[col]) {
-          const runoffRate = !targetGrid[row + 1]?.[col] ? 0.08 : 0.03;
-          t.water = Math.max(0, t.water - runoffRate);
-        }
-
-        // West/east edge inflow — the far terrain seeps water into the
-        // side columns toward its own level, entering the map from the
-        // sides instead of only ever draining out the south.
-        if (!targetGrid[row][col - 1] || !targetGrid[row][col + 1]) {
-          const target = farLevel * deps.MAX_WATER;
-          if (t.water < target) t.water += (target - t.water) * SIDE_INFLOW_RATE;
-        }
-
-        // Hobunji's streets have passive storm drainage in addition to the
-        // terrain's normal absorption/evaporation. Keep it rain-rate-relative:
-        // at the authored RAIN_RATE this is only just stronger than the
-        // remainder of ordinary strength-2 rain on hard-packed paths, while a
-        // strength-3 storm still has positive accumulation and can eventually
-        // overwhelm the system. Trenches/paddies deliberately retain their
-        // authored water so drainage does not erase irrigation/ditch behavior.
-        if (isTown && t.type !== TileType.TRENCH && t.type !== TileType.PADDY) {
-          const townDrainPerTick = deps.RAIN_RATE * TOWN_DRAIN_RAIN_EQUIVALENT; // Used here so the drain stays calibrated if global rain tuning changes later.
-          t.water = Math.max(0, t.water - townDrainPerTick);
-        }
-
-        t.water = Math.min(tileWaterCapacity(t), t.water);
+        const runoff = !targetGrid[row + 2]?.[col] ? (!targetGrid[row + 1]?.[col] ? .08 : .03) : 0;
+        const side = !targetGrid[row][col - 1] || !targetGrid[row][col + 1];
+        if (advanceLocalWater(t, str, isRaining, runoff, side, farLevel, isTown) && !isTown) deps.markTileDirty(col, row);
       }
     }
 
@@ -265,7 +239,8 @@
         // Rivers/streams donate no water to neighbours — contained body, no spillover.
         if (!t || deps.isSolid(t.type) || t.water <= 0 || t.type === TileType.RIVER || t.type === TileType.STREAM) continue;
 
-        let surfA = floorZ(t.type, t.depth) + t.water;
+        const sourceFloor = floorZ(t.type,t.depth); // A tile's floor cannot change inside this flow pass.
+        let surfA = sourceFloor + t.water;
 
         for (const { dc, dr } of dirs) {
           const nc = col + dc, nr = row + dr;
@@ -285,7 +260,7 @@
 
           t.water -= transfer;
           n.water += transfer;
-          surfA = floorZ(t.type, t.depth) + t.water; // update after transfer
+          surfA = sourceFloor + t.water; // update after transfer
           if (n.type === TileType.TRENCH) n.flow = true;
           if (t.type === TileType.TRENCH) t.flow = true;
           // Don't break — allow multiple transfers per tick for faster spread
@@ -293,11 +268,19 @@
       }
     }
 
-    // Pass 3: clamp
+    // Pass 3: clamp and count wet town tiles for the logical flood decision.
+    let townWetCells = 0, townWaterSum = 0, townWaterSamples = 0; // Reuses the mandatory grid traversal; no render work.
     for (let row = 0; row < rows; row++) {
       for (let col = minCol; col < cols; col++) {
         const t = targetGrid[row]?.[col];
-        if (t) t.water = clamp(t.water, 0, tileWaterCapacity(t));
+        if (t) {
+          t.water = clamp(t.water, 0, tileWaterCapacity(t));
+          if (isTown && !deps.isSolid(t.type)) {
+            townWaterSum += t.water / deps.MAX_WATER;
+            townWaterSamples++;
+            if (t.water >= .003 && t.type !== TileType.RIVER && t.type !== TileType.STREAM) townWetCells++;
+          }
+        }
       }
     }
 
@@ -317,7 +300,13 @@
     }
 
     // Signal the matching mesh updater to do a full refresh this frame.
-    if (isTown) _townWaterSimDirty = true;
+    if (isTown) {
+      _townWaterSimDirty = true;
+      _townWaterLevel = townWaterSamples ? townWaterSum / townWaterSamples : 0; // Farm sees the completed town tick.
+      if (deps.getNormalTop && deps.getWaterUnit) {
+        _advanceTownFloodEmergency(targetGrid, rows, cols, townWetCells);
+      }
+    }
     else _waterSimDirty = true;
   }
 
@@ -459,36 +448,213 @@
     return _townFloodEmergency;
   }
 
+  // Shelter needs only the relation of the median to one hysteresis threshold.
+  // Count samples on either side and retain the two closest values; no sorted
+  // depth arrays are allocated in logical-only town simulation.
+  function floodSampleClass(type, normal) {
+    const types=deps.TileType;
+    if(deps.isSolid(type)||type===types.RIVER||type===types.STREAM||type===types.TRENCH||type===types.PADDY||
+      Math.abs(deps.tileSurfaceY(type)-normal)>=.001)return 0;
+    return type===types.GRASS||type===types.WEEDS?1:2;
+  }
+  function newFloodThreshold() {
+    const samples=()=>({total:0,below:0,equal:0,maxBelow:-Infinity,minAbove:Infinity});
+    return {threshold:deps.MAX_WATER*(_townFloodEmergency?TOWN_FLOOD_SHELTER_EXIT_FRACTION:TOWN_FLOOD_SHELTER_ENTER_FRACTION),
+      preferred:samples(),fallback:samples()};
+  }
+  function addFloodThresholdSample(state, sampleClass, water, count=1) {
+    if(!sampleClass||!count)return;
+    const sample=sampleClass===1?state.preferred:state.fallback;
+    sample.total+=count;
+    if(water<state.threshold){sample.below+=count;sample.maxBelow=Math.max(sample.maxBelow,water);}
+    else if(water>state.threshold)sample.minAbove=Math.min(sample.minAbove,water);
+    else sample.equal+=count;
+  }
+  function finishTownFloodThreshold(state) {
+    const chosen=state.preferred.total?state.preferred:state.fallback;
+    if(!chosen.total){_townFloodEmergency=false;return;}
+    const low=Math.floor((chosen.total-1)/2),high=Math.floor(chosen.total/2),endEqual=chosen.below+chosen.equal;
+    let comparison=0; // Exact median comparison, including the even-size split across the threshold.
+    if(high<chosen.below)comparison=-1;
+    else if(low>=endEqual)comparison=1;
+    else if(low<chosen.below&&high>=endEqual)comparison=Math.sign((chosen.maxBelow+chosen.minAbove)*.5-state.threshold);
+    else if(low<chosen.below)comparison=-1;
+    else if(high>=endEqual)comparison=1;
+    if(_townFloodEmergency?comparison<=0:comparison>=0)_townFloodEmergency=!_townFloodEmergency;
+  }
+  function _advanceTownFloodEmergency(grid, rows, cols, wetCells) {
+    if(wetCells<Math.ceil(rows*cols*FLOOD_PLANE_MIN_WET_FRACTION)){_townFloodEmergency=false;return;}
+    const state=newFloodThreshold(),normal=deps.getNormalTop();
+    for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+      const tile=grid[row]?.[col];
+      if(tile)addFloodThresholdSample(state,floodSampleClass(tile.type,normal),tile.water);
+    }
+    finishTownFloodThreshold(state);
+  }
+
+  // Away from town, only believable weather, broad flooding, drainage and the
+  // farm's upstream water level matter. A handful of terrain/edge pools replace
+  // every individual flow calculation. The real grid is touched once on demand.
+  const OFFSCREEN_WATER_BANDS=8; // Retain coarse wet/dry differences without tracking individual puddles.
+  let _townOffscreen=null; // Cached statistical representation of this specific town grid.
+
+  function summarizeTownWater(grid) {
+    const types=deps.TileType,max=deps.MAX_WATER,rows=grid.length,cols=grid[0]?.length||0;
+    const byKey=new Map(),permanent=[]; // Real tile references are reused only at materialization.
+    const canFlood=typeof deps.getNormalTop==='function'&&typeof deps.tileSurfaceY==='function';
+    const normal=canFlood?deps.getNormalTop():null;
+    let count=0,total=0; // Weighted upstream water level, including permanent waterways.
+    for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+      const tile=grid[row]?.[col];
+      if(!tile||deps.isSolid(tile.type))continue;
+      count++;
+      if(tile.type===types.RIVER||tile.type===types.STREAM){permanent.push(tile);total+=max;continue;}
+      const water=deps.clamp(Number(tile.water)||0,0,tileWaterCapacity(tile));
+      const depth=tile.type===types.TRENCH?deps.clamp(tile.depth??1,0,1):0;
+      const runoff=!grid[row+2]?.[col]?(!grid[row+1]?.[col] ? .08 : .03):0;
+      const side=!grid[row][col-1]||!grid[row][col+1];
+      const wetBand=Math.min(OFFSCREEN_WATER_BANDS-1,Math.floor(water/max*OFFSCREEN_WATER_BANDS));
+      const key=[tile.type,runoff,side,wetBand].join('|');
+      let pool=byKey.get(key);
+      if(!pool){
+        pool={type:tile.type,sourceType:tile.type,water:0,depth:0,runoff,side,members:[],
+          floodClass:canFlood?floodSampleClass(tile.type,normal):0,uniform:false};
+        byKey.set(key,pool);
+      }
+      pool.members.push(tile);pool.water+=water;pool.depth+=depth;total+=water;
+    }
+    const pools=[...byKey.values()]; // Stable order; no sort in the offscreen tick.
+    for(const pool of pools){
+      pool.water/=pool.members.length;pool.depth/=pool.members.length;
+      pool.startWater=pool.water;pool.startDepth=pool.depth;
+    }
+    _townWaterLevel=count?total/(count*max):0;
+    _farmClockStats.townSummaries++;
+    return {grid,pools,permanent,count,rows,cols,normal,canFlood,steps:0};
+  }
+
+  function advanceOffscreenTown(grid) {
+    if(_townOffscreen?.grid!==grid)_townOffscreen=summarizeTownWater(grid);
+    const state=_townOffscreen,max=deps.MAX_WATER,calendar=deps.calendar;
+    let sum=state.permanent.length*max,wet=0; // Weighted summary; permanent river water is not flooding.
+    const far=_townWaterLevel; // Same preceding-tick upstream level used by the full solver.
+    for(const pool of state.pools){
+      const oldType=pool.type;
+      advanceLocalWater(pool,calendar.rainStrength||1,calendar.isRaining,pool.runoff,pool.side,far,true);
+      if(pool.type!==oldType&&state.canFlood)pool.floodClass=floodSampleClass(pool.type,state.normal);
+      if(pool.water===0||pool.water>=tileWaterCapacity(pool))pool.uniform=true;
+      sum+=pool.water*pool.members.length;
+      if(pool.water>=.003)wet+=pool.members.length;
+    }
+    _townWaterLevel=state.count?sum/(state.count*max):0;
+    if(state.canFlood){
+      if(wet<Math.ceil(state.rows*state.cols*FLOOD_PLANE_MIN_WET_FRACTION))_townFloodEmergency=false;
+      else {
+        const flood=newFloodThreshold();
+        for(const pool of state.pools)addFloodThresholdSample(flood,pool.floodClass,pool.water,pool.members.length);
+        finishTownFloodThreshold(flood);
+      }
+    }
+    state.steps++;
+    _farmClockStats.townCoarseSteps++;
+    _farmClockStats.townPoolUpdates+=state.pools.length;
+  }
+
+  // A replacement map starts from its own authored terrain, not the old pools.
+  function invalidateTownHydrology() {
+    _townOffscreen=null;
+    _townWaterLevel=.5;
+    _townFloodEmergency=false;
+    _townWaterSimDirty=true;
+  }
+
+  function materializeTownWater() {
+    const state=_townOffscreen;
+    if(!state)return;
+    _townOffscreen=null; // Idempotent even when rendering and entry request the same grid.
+    if(state.grid!==deps.getTownGrid()||!state.steps)return; // Never write old-world water to a replacement grid.
+    const max=deps.MAX_WATER,types=deps.TileType;
+    let sum=0,count=0,wet=0; // Restore exact grid-derived upstream level and flood eligibility at handoff.
+    for(const pool of state.pools)for(const tile of pool.members){
+      if(tile.type!==pool.sourceType){ // Respect terrain edits made by another owner.
+        if(!deps.isSolid(tile.type)){
+          count++;sum+=Number(tile.water)||0;
+          if(tile.type!==types.RIVER&&tile.type!==types.STREAM&&tile.water>=.003)wet++;
+        }
+        continue;
+      }
+      tile.type=pool.type;
+      if(pool.sourceType===types.TRENCH)tile.depth=pool.type===types.TRENCH
+        ?deps.clamp((tile.depth??1)+pool.depth-pool.startDepth,0,1):0;
+      if(tile.type===types.TRENCH&&tile.depth<=0)tile.type=types.GRASS;
+      // Preserve small local variation unless the representative dried or saturated.
+      tile.water=deps.clamp(pool.uniform?pool.water:(Number(tile.water)||0)+pool.water-pool.startWater,0,tileWaterCapacity(tile));
+      tile.flow=false;
+      count++;sum+=tile.water;if(tile.water>=.003)wet++;
+    }
+    for(const tile of state.permanent)if(tile.type===types.RIVER||tile.type===types.STREAM){tile.water=max;count++;sum+=max;}
+    _townWaterLevel=count?sum/(count*max):0;
+    if(state.canFlood)_advanceTownFloodEmergency(state.grid,state.rows,state.cols,wet);
+    // No backlog replay. The previously visible apron catches up to the new shore in one pass.
+    const south=deps.getTownSouthLevel?.(),factor=Math.pow(1-FAR_SOUTH_TRACK_RATE,state.steps);
+    if(south)for(let col=0;col<Math.min(south.length,state.cols);col++){
+      const edge=deps.clamp((state.grid[state.rows-1]?.[col]?.water??0)/max,0,1);
+      south[col]=edge+(south[col]-edge)*factor;
+    }
+    _townWaterSimDirty=true;
+    _farmClockStats.townMaterializations++;
+  }
+
   // ── Simulation cadence (moved out of game.js's frame loop) ──
   // Water ticks every 1/8 game-hour (~9s real-time) on the game clock so rain
-  // and drainage stay clock-consistent. Only the area the player is in ticks,
-  // and time in caves/wilderness is never banked, so returning never queues a
-  // backlog of water rebuilds.
+  // and drainage stay clock-consistent. Farm remains detailed; town uses its
+  // inexpensive representative pools when no player is present.
   const SIM_TICK_GAME_HOURS = 0.125;
   let _simAccumulator = 0; // Game-hours banked toward the next farm/town tick.
 
   let _farmClockStep = null; // Last simulated eighth-hour, independent of the visible area.
-  let _farmClockStats = { steps: 0, lastHour: null };
-  function resetFarmClock(hour) {
-    _farmClockStep = Number.isFinite(hour) ? Math.floor(hour / SIM_TICK_GAME_HOURS + 1e-7) : null;
-    _farmClockStats = { steps: 0, lastHour: hour };
+  function newClockStats(hour) {
+    return {steps:0,townSteps:0,townCoarseSteps:0,townPoolUpdates:0,townSummaries:0,townMaterializations:0,lastHour:hour};
   }
-  function advanceFarmClock(hour) {
-    if (!Number.isFinite(hour) || !deps?.getGrid?.()?.length) return;
-    const target = Math.floor(hour / SIM_TICK_GAME_HOURS + 1e-7);
-    if (_farmClockStep == null || target < _farmClockStep) { resetFarmClock(hour); return; }
-    const recompute = window.WaterSystem?.recomputeWater || recomputeWater;
-    while (_farmClockStep < target) {
+  let _farmClockStats=newClockStats(null);
+  function resetFarmClock(hour) {
+    materializeTownWater(); // A clock reset is not elapsed time; preserve the state already simulated.
+    _farmClockStep=Number.isFinite(hour)?Math.floor(hour/SIM_TICK_GAME_HOURS+1e-7):null;
+    _farmClockStats=newClockStats(hour);
+  }
+  function isTownObserved(area) {
+    return (area??deps.getCurrentArea?.())==='town'||window.ActorRegistry?.isAnyPlayerInArea?.('town')===true;
+  }
+  function advanceFarmClock(hour, area) {
+    if(!Number.isFinite(hour)||!deps?.getGrid?.()?.length)return;
+    const target=Math.floor(hour/SIM_TICK_GAME_HOURS+1e-7);
+    if(_farmClockStep==null||target<_farmClockStep){resetFarmClock(hour);return;}
+    if(target===_farmClockStep){
+      if(_townOffscreen&&isTownObserved(area))materializeTownWater();
+      _farmClockStats.lastHour=hour;
+      return;
+    }
+    const observed=isTownObserved(area);
+    if(observed)materializeTownWater(); // Also handles a guest arriving between clock ticks.
+    const recompute=window.WaterSystem?.recomputeWater||recomputeWater;
+    const townGrid=deps.getTownGrid?.();
+    const townRows=townGrid?.length||0,townCols=townGrid?.[0]?.length||0;
+    if(_townOffscreen&&_townOffscreen.grid!==townGrid)_townOffscreen=null;
+    while(_farmClockStep<target){
+      if(townRows&&townCols&&!window.DevTestingSwitchbox?.flags?.noWaterSim){
+        if(observed){recompute(false,townGrid,townRows,townCols);_farmClockStats.townSteps++;}
+        else advanceOffscreenTown(townGrid);
+      }
       recompute(false);
       _farmClockStep++;
       _farmClockStats.steps++;
     }
-    _farmClockStats.lastHour = hour;
+    _farmClockStats.lastHour=hour;
   }
 
   function tickSimulation(dt, currentArea, hooks = {}) {
     const clockOwned = Number.isFinite(hooks.absoluteHour);
-    if (clockOwned) advanceFarmClock(hooks.absoluteHour); // Natural time and skipped hours share one cursor.
+    if (clockOwned) advanceFarmClock(hooks.absoluteHour, currentArea); // Natural time and skipped hours share one cursor.
     if (currentArea !== 'farm' && currentArea !== 'town') return;
     _simAccumulator += dt * (Number(hooks.gameHoursPerSecond) || 0);
     if (_simAccumulator < SIM_TICK_GAME_HOURS) return;
@@ -497,7 +663,7 @@
     if (currentArea === 'farm') {
       if (!clockOwned) recompute(false);
       hooks.onFarmTick?.();
-    } else {
+    } else if (!clockOwned) {
       const townZone = deps.getTownZone();
       recompute(false, deps.getTownGrid(), townZone?.rows || 50, townZone?.cols || 60);
     }
@@ -570,10 +736,14 @@
       }
     }
 
+    return { cells, flowingTrenches, baseline: _computeFloodBaseline(targetGrid, rows, cols, minCol, tileCount, cells.length) };
+  }
+
+  // Shared by logic and rendering; the shelter decision never requires a scene.
+  function _computeFloodBaseline(targetGrid, rows, cols, minCol, tileCount, wetCells) {
+    const TileType = deps.TileType, WATER_UNIT = deps.getWaterUnit();
     const minimumFloodWetCells = Math.ceil(tileCount * FLOOD_PLANE_MIN_WET_FRACTION); // Used to avoid map-wide flood analysis while water is still sparse/local.
-    if (cells.length < minimumFloodWetCells) {
-      return { cells, flowingTrenches, baseline: _dryRenderBaseline() };
-    }
+    if (wetCells < minimumFloodWetCells) return _dryRenderBaseline();
 
     const NORMAL_TOP = deps.getNormalTop();
     const preferredBaselineSamples = _newBaselineSamples(); // Grass/weeds: used first for the weather-driven global plane.
@@ -582,16 +752,9 @@
       for (let col = minCol; col < cols; col++) {
         const tile = targetGrid[row]?.[col];
         if (!tile) continue;
-        const isSolid = deps.isSolid(tile.type);
-        const isPermanent = tile.type === TileType.RIVER || tile.type === TileType.STREAM;
-        if (isSolid || isPermanent || tile.type === TileType.TRENCH || tile.type === TileType.PADDY) continue;
-        const baseSurfaceY = deps.tileSurfaceY(tile.type);
-        if (Math.abs(baseSurfaceY - NORMAL_TOP) >= 0.001) continue;
-        if (tile.type === TileType.GRASS || tile.type === TileType.WEEDS) {
-          _addBaselineSample(preferredBaselineSamples, tile.water);
-        } else {
-          _addBaselineSample(fallbackBaselineSamples, tile.water);
-        }
+        const sampleClass=floodSampleClass(tile.type,NORMAL_TOP);
+        if(sampleClass===1)_addBaselineSample(preferredBaselineSamples,tile.water);
+        else if(sampleClass===2)_addBaselineSample(fallbackBaselineSamples,tile.water);
       }
     }
 
@@ -612,7 +775,7 @@
       renderFlowX: 0,
       renderFlowZ: FLOOD_VISUAL_FLOW_MAGNITUDE,
     };
-    return { cells, flowingTrenches, baseline };
+    return baseline;
   }
 
   function _floodCoversSurface(baseline, surfaceY) {
@@ -716,6 +879,7 @@
   // Same as updateWaterMeshes() but for the town's ditch (TRENCH) tiles,
   // so town weather can fill them with water exactly like farm trenches.
   function updateTownWaterMeshes() {
+    materializeTownWater(); // Rendering makes the local spatial water state relevant again.
     waterTime += 0.016;
     const townScene = deps.getTownScene();
     if (!townScene) return;
@@ -727,7 +891,6 @@
       const snapshot = _collectDynamicWaterCells(deps.getTownGrid(), TROWS, TCOLS, true);
       _townFlowingTrenchTiles = snapshot.flowingTrenches;
       _townFloodBaseline = snapshot.baseline;
-      _syncTownFloodEmergency(snapshot.baseline);
       const localCells = _filterLocalWaterCellsForFlood(snapshot.cells, snapshot.baseline); // Used to keep town ditches hidden while a higher map-wide flood sheet covers them.
       townWaterMesh = _disposeMergedWaterMesh(townScene, townWaterMesh, 'town dynamic');
       townWaterMesh = buildMergedWaterMesh(townScene, localCells, {
@@ -765,6 +928,9 @@
     const town = summarize(_townFloodBaseline, townFloodMesh, townWaterMesh); // Used to append town-only drainage/shelter diagnostics without changing the farm snapshot shape.
     town.stormDrainPerTick = deps ? deps.RAIN_RATE * TOWN_DRAIN_RAIN_EQUIVALENT : 0;
     town.stormDrainRainEquivalent = TOWN_DRAIN_RAIN_EQUIVALENT;
+    town.simulationMode=_townOffscreen?'coarse':'detailed';
+    town.representativePools=_townOffscreen?.pools.length||0;
+    town.logicalWaterLevel=_townWaterLevel;
     town.floodEmergency = isTownFloodEmergency();
     town.simulatedFloodEmergency = _townFloodEmergency;
     town.floodEmergencyDebugOverride = _townFloodEmergencyDebugOverride;
@@ -797,7 +963,9 @@
   window.WaterSystem = {
     init,
     recomputeWater,
-    tickSimulation, advanceFarmClock, resetFarmClock, farmClockDebug: () => ({ ..._farmClockStats, step: _farmClockStep }),
+    tickSimulation, advanceFarmClock, resetFarmClock, materializeTownWater, invalidateTownHydrology,
+    farmClockDebug: () => ({ ..._farmClockStats, step:_farmClockStep, townPools:_townOffscreen?.pools.length||0,
+      townMode:_townOffscreen?'coarse':'detailed', townWaterLevel:_townWaterLevel }),
     updateWaterMeshes,
     updateTownWaterMeshes,
     refreshTownWaterRender,

@@ -92,3 +92,58 @@ assert(game.includes('updateUnloadedHerds?.(dt)'));
 assert(game.includes('offArea ? optScene||null'));
 assert(spawnSource.includes('offlineHerdOptions(zoneId)'));
 console.log('PASS scene-free native A* routes, coarse lethal conflicts, all-zone logical seeding and occupied-zone exclusion');
+
+// Equal represented seconds must not produce a different battle merely because
+// the scheduler has a different number of eligible regions.
+function cadenceBattle(interval) {
+  S.reset();
+  const roster = [...Array.from({length:8},(_,i)=>makeActor('cadence-a','ca'+i,35,35)),
+    ...Array.from({length:8},(_,i)=>makeActor('cadence-b','cb'+i,36,35))];
+  for (const c of roster) { c.health=10000; c.def.attackDamage=1; c.grazingPatchId='a'; }
+  for(let sec=interval;sec<=12;sec+=interval) S.step(N,roster,nav,T,interval,'cadence-'+interval,sec,()=>{});
+  return { strikes:S.snapshot().strikes,health:roster.map(c=>c.health) };
+}
+const cadence1=cadenceBattle(1);
+assert(cadence1.strikes>0);
+for(const interval of [3,4]) assert.deepEqual(cadenceBattle(interval),cadence1,'lethal simulation must not depend on area scheduling interval');
+
+const editLayout={cols:5,rows:5,tiles:[{c:2,r:2,type:'rock'}],foliagePatches:[]};
+let gathers=0;
+const edited=()=>{gathers++;return [{c:2,r:2,type:'grass'},{c:3,r:2,type:'rock'}];};
+let editedNav=S.terrain(editLayout,types,edited);
+assert(editedNav.walkable(2,2));assert(!editedNav.walkable(3,2));
+assert.equal(S.terrain(editLayout,types,edited),editedNav);
+assert.equal(gathers,1,'cache hit does not scan persistent edits');
+S.invalidateTerrain(editLayout);
+editedNav=S.terrain(editLayout,types,()=>[]);
+assert(!editedNav.walkable(2,2));assert(editedNav.walkable(3,2));
+
+const sleeper=makeActor('sleeper','sleeper',35,35);
+sleeper.herdSleepX=35;sleeper.herdSleepY=35;
+S.step(N,[sleeper],nav,T,1,'sleep',1,()=>{},{night:true});
+assert.equal(sleeper.state,'herd-sleeping');
+assert.equal(sleeper._animalSleeping,true);
+S.step(N,[sleeper],nav,T,1,'sleep',2,()=>{},{night:false});
+assert.equal(sleeper._animalSleeping,false);
+const shoreLayout={cols:8,rows:8,tiles:[{c:4,r:3,type:'river'}],foliagePatches:[]};
+const shore=S.terrain(shoreLayout,types);
+sleeper.waterTile={x:4,y:3};sleeper.nextDrinkHour=10;
+for(let sec=1;sec<=4;sec++) S.step(N,[sleeper],shore,T,1,'thirst',sec,()=>{},{hour:10,drinkInterval:5,drinkDuration:4});
+assert.equal(sleeper.nextDrinkHour,15,'offscreen drinking advances the same native deadline');
+assert(shore.walkable(Math.floor(sleeper.x/T),Math.floor(sleeper.y/T)),'drink at a legal shore, not inside water');
+
+area='farm';scenes.clear();actors.clear();M.init(deps);
+for(let j=0;j<20;j++)M.tickUnloaded(1,'elapsed|1',1,spawn,()=>null);
+M.queueElapsed({kind:'advance',source:'sleep',actualMinutes:60});
+assert.equal(M.pendingElapsed()[N],60);
+for(let j=0;j<15;j++) {
+ const beforeSearch=S.snapshot().searches;
+ M.tickUnloaded(.1,'elapsed|1',1,spawn,()=>null);
+ assert(S.snapshot().searches-beforeSearch<=2,'catch-up remains within the per-pass path budget');
+}
+assert(M.pendingElapsed()[N]<60,'explicit skip gets drained even outside the wilderness');
+area=N;M.tickUnloaded(1,'elapsed|1',1,spawn,()=>null);
+assert.equal(M.pendingElapsed()[N],undefined,'observed area cannot replay retroactive invisible combat');
+M.queueElapsed({kind:'restore',source:'load'});
+assert.equal(Object.keys(M.pendingElapsed()).length,0,'restoring a clock cannot retain old elapsed-time debt');
+console.log('PASS cadence parity, terrain invalidation, sleep/drink continuity and bounded skipped-time catch-up');
