@@ -422,6 +422,21 @@ console.log('portrait inflation: item data registration passed');
       assert.ok(Math.abs(at2(pm2, 32, 63) - soloLvl) < 0.002 && at2(pm2, 32, 5) < 0.5 * soloLvl, 'pauldron plane: a cliff at its edge, smooth at the avatar outline: ' + at2(pm2, 32, 63).toFixed(4) + ', ' + at2(pm2, 32, 5).toFixed(4));
       delete c5.document;
     }
+    { // Evening pass (params.smooth): a seam dent through an overwear (a black ink line at x 63-64) is shallower with it than without,
+      // the level away from the dent is unchanged, and the outline stays where it was.
+      const ep = new Uint8ClampedArray(px); for (let y = 4; y < 124; y++) for (const x of [63, 64]) { const i = (y * N + x) * 4; ep[i] = ep[i + 1] = ep[i + 2] = 0; }
+      const eOwner = new Int32Array(N * N), eCover = [new Uint32Array(N * N / 32)];
+      for (let y = 4; y < 124; y++) for (let x = 4; x < 124; x++) { const i = y * N + x; eOwner[i] = 1; eCover[0][i >> 5] |= 1 << (i & 31); }
+      const eimg = { width: N, height: N, getContext: () => ({ getImageData: () => ({ data: ep }) }) };
+      Q.noteTrace(eimg, { width: N, height: N, keys: ['poncho_x.png'], kinds: ['inflate'], roles: ['overwear'], owner: eOwner, cover: eCover, coverSize: N, species: 'testkin', ready: true }); eimg.hobunjiTraceSource = eimg;
+      const em = { map: { image: eimg, userData: {}, matrixAutoUpdate: false, matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }, onBeforeCompile() {}, customProgramCacheKey() { return ''; } };
+      Q.attachMaterial(THREE, em, { height: 1, side: 0, sign: 1 });
+      const eAt = (x, yTop) => { const sh = { vertexShader: '#include <skinning_vertex>', fragmentShader: '#include <alphatest_fragment>', uniforms: {} }; em.onBeforeCompile(sh); void sh.uniforms.hobunjiInflateTex.value; return Q.stateOf(em).depth[(N - 1 - yTop) * N + x]; };
+      Q.setParams({ smooth: 0 }); const dent0 = eAt(30, 64) - eAt(63, 64), edge0 = eAt(4, 64);
+      Q.setParams({ smooth: 6 }); const dent = eAt(30, 64) - eAt(63, 64), edge = eAt(4, 64);
+      assert.ok(dent0 > 0.005 && dent < 0.8 * dent0, 'the evening pass makes a seam dent shallower: ' + dent0.toFixed(4) + ' -> ' + dent.toFixed(4));
+      assert.ok(Math.abs(eAt(30, 64) - 0.0375) < 0.003 && Math.abs(edge - edge0) < 1e-4, 'level and outline unchanged: ' + eAt(30, 64).toFixed(4) + ', ' + edge.toFixed(5) + ' vs ' + edge0.toFixed(5));
+    }
     Q.setParams({ mode: 'full' }); trace.roles = ['torso', null, null]; Q.noteTrace(img, trace);
     assert.ok(Math.abs(depthAt(96, 96) - 0.12) > 0.05 || depthAt(96, 96) > 0.05, 'back to full: the torso dome returns');
     console.log('portrait inflation: simple mode inflates only overwear and pauldrons passed');

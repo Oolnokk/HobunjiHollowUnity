@@ -162,7 +162,7 @@
     const pct=x=>(Math.round(x*1000)/10)+'%',name=key=>key?decodeURIComponent(String(key).split('?')[0].split('/').pop()).replace(/\.png$/i,''):'(untraced)';
     const readout=()=>{ // Every inflated material on the lab character, with the settings the game resolves per sprite.
       const P=gameInflation.getParams(),lines=[`front ${pct(P.front)} · rear ${pct(P.rear)} · seam ${pct(P.seam)} · edge falloff ${P.falloff} px · quilt ${P.quilt?'on':'off'} · clothing shelf ${P.shelf>=40?'off':P.shelf+' px to '+pct(P.plateau)}`,
-        `body x${P.scale} height · x${P.seamLevel} seam level · x${P.falloffScale} falloff · shade ${P.shade} · rim ${P.rim} · hair ${P.hairInherit?'inherits, blend '+P.hairBlend+' px':'own surface'} · animals ${P.cardShelf>=40?'x'+P.cardScale+' height x'+P.cardFalloff+' falloff':'shelf '+P.cardShelf+' px to '+pct(P.cardDepth)}`];
+        `body x${P.scale} height · x${P.seamLevel} seam level · x${P.falloffScale} falloff · shade ${P.shade} · rim ${P.rim} · hair ${P.hairInherit?'inherits, blend '+P.hairBlend+' px':'own surface'} · even ${P.smooth} px, keep >${(P.smoothKeep*100).toFixed(1)}% · animals ${P.cardShelf>=40?'x'+P.cardScale+' height x'+P.cardFalloff+' falloff':'shelf '+P.cardShelf+' px to '+pct(P.cardDepth)}`];
       const seen=new Set();
       three.group?.traverse(o=>{for(const m of [].concat(o.material||[])){
         const st=gameInflation.stateOf(m);if(!st||seen.has(m)||/^lab_inflated/.test(m.name||''))continue; // Skip the lab module's hidden clones.seen.add(m);
@@ -177,7 +177,7 @@
     };
     setInterval(()=>{readout();if(three.inflation)updateInflation();},1000); // The two-plane status reads the bake once it has drawn.
     // --- Hair inheritance (shared) and per-piece settings, written straight into the game module. ---
-    const G1=gameInflation.getParams();$('labGameHairInherit').checked=G1.hairInherit!==false;$('labGameHairBlend').value=G1.hairBlend;$('labGameHairBlendOut').textContent=G1.hairBlend+' px';
+    const G1=gameInflation.getParams();$('labGameHairInherit').checked=G1.hairInherit!==false;$('labGameHairBlend').value=G1.hairBlend;$('labGameHairBlendOut').textContent=G1.hairBlend+' px';$('labGameSmooth').value=G1.smooth;$('labGameSmoothOut').textContent=G1.smooth+' px';$('labGameSmoothKeep').value=G1.smoothKeep;$('labGameSmoothKeepOut').textContent=(G1.smoothKeep*100).toFixed(1)+'%';
     for(const [id,key] of [['labGameSideHairAdd','sideHairAdd'],['labGameBeardAdd','beardAdd'],['labGameHeadAdd','headAdd']]){
       $(id).value=Math.round(G1[key]*1000)/10;$(id+'Out').textContent=$(id).value+'%';
       $(id).addEventListener('input',()=>{$(id+'Out').textContent=$(id).value+'%';gameInflation.setParams({[key]:Number($(id).value)/100});syncPiece();if(key==='headAdd')syncBody();});
@@ -197,6 +197,8 @@
     onCharacter.push(syncBody);
     $('labGameHairInherit').addEventListener('change',()=>gameInflation.setParams({hairInherit:$('labGameHairInherit').checked}));
     $('labGameHairBlend').addEventListener('input',()=>{$('labGameHairBlendOut').textContent=$('labGameHairBlend').value+' px';gameInflation.setParams({hairBlend:Number($('labGameHairBlend').value)});});
+    $('labGameSmooth').addEventListener('input',()=>{$('labGameSmoothOut').textContent=$('labGameSmooth').value+' px';gameInflation.setParams({smooth:Number($('labGameSmooth').value)});});
+    $('labGameSmoothKeep').addEventListener('input',()=>{$('labGameSmoothKeepOut').textContent=(Number($('labGameSmoothKeep').value)*100).toFixed(1)+'%';gameInflation.setParams({smoothKeep:Number($('labGameSmoothKeep').value)});});
     const pieceSel=$('labGameSprite'),original=new Map();let pieceList='',gPicked=null;
     const pieces=()=>{ // Every traced piece on the lab character (front and rear faces, pants), by file name.
       const map=new Map();

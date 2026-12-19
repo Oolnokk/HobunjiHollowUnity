@@ -50,6 +50,10 @@
     // Side hair and beards inherit the surface they lie on (filled in from the surrounding non-hair depth, with the hair's own
     // outlines kept out of it), then their own shelf ramps in from their edges over `hairBlend` px per 200 (0 = a hard step).
     hairInherit: true, hairBlend: 10,
+    // Final evening pass, after everything else (evenOut): smooths the baked surface over `smooth` px per 200 (0 = off), mixing
+    // only neighbours within `smoothKeep` of portrait height of each other, so lumps and dents even out while sheer steps (a
+    // pauldron or mask on the overwear) and the silhouette stay as they are.
+    smooth: 6, smoothKeep: 0.015,
     // Their own offset (fraction of portrait height) on top of what they inherit; a piece's item data can override it.
     sideHairAdd: 0, beardAdd: 0.25, headAdd: 0.05,
     cardFalloff: 3, // Animal cards keep the 300% falloff they were tuned with (when cardShelf is off).
@@ -532,8 +536,31 @@
     if (params.mode === 'simple' && state.roles) blendSeam(depth, ids, state.roles, 'hood', 'overwear', Math.round(params.hairBlend * BAKE / 200));
     let live = null; // Simple mode: the dark rim only where something rises, so the flat rest of the portrait keeps its plain edge.
     if (params.mode === 'simple') { live = new Uint8Array(BAKE * BAKE); for (let i = 0; i < BAKE * BAKE; i++) live[i] = rows.live[ids[i]] || Math.abs(depth[i]) > 1e-6 ? 1 : 0; }
+    evenOut(depth, silTex, h, state.height || 1, live, ids, rows.solo);
     if (state.sharedBy) state.pre = { key: preKey, image, depth: depth.slice(), edge, silTex, w, h, keys: state.keys, kinds: state.kinds, roles: state.roles, species: state.species };
     return finishBake(THREE, state, depth, edge, silTex, w, h, found, live);
+  }
+  // The last pass over a baked surface: an edge-preserving box (a bilateral filter with a hard range) of radius params.smooth (px per
+  // 200, in texels here). Each texel averages the opaque texels around it whose depth is within params.smoothKeep x height of its own,
+  // weighted down as they near that limit; a sheer step is wider than the limit, so neither side reaches across it. It eases in from
+  // the silhouette over the same radius, so the halves still meet at the outline. live (simple mode): only rising texels move,
+  // and only from each other, so the flat parts stay flat. Pauldrons and masks (rows.solo) are walls: their step onto the overwear
+  // can be smaller than the limit, so each solo sprite mixes only with itself and nothing else mixes with it.
+  function evenOut(depth, silTex, imgH, H, live = null, ids = null, solo = null) {
+    const N = BAKE, r = Math.round(params.smooth * N / 200), tol = params.smoothKeep * H;
+    if (!(r > 0) || !(tol > 0)) return;
+    const src = depth.slice(), rPx = Math.max(1, params.smooth * imgH / 200), group = new Int32Array(N * N);
+    if (ids && solo) for (let i = 0; i < N * N; i++) group[i] = solo[ids[i]] === 1 ? ids[i] : 0;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x; if (!(silTex[i] > 0) || (live && !live[i])) continue;
+      const d = src[i]; let s = 0, n = 0;
+      for (let dy = -r; dy <= r; dy++) { const yy = y + dy; if (yy < 0 || yy >= N) continue;
+        for (let dx = -r; dx <= r; dx++) { const xx = x + dx; if (xx < 0 || xx >= N) continue;
+          const j = yy * N + xx; if (!(silTex[j] > 0) || (live && !live[j]) || group[j] !== group[i]) continue;
+          const q = (src[j] - d) / tol; if (q <= -1 || q >= 1) continue;
+          const w = 1 - q * q; s += src[j] * w; n += w; } }
+      if (n > 0) depth[i] = d + (s / n - d) * smoothstep01((silTex[i] - 1) / rPx);
+    }
   }
   // Half-width of the band each texel lies in: climb the distance-to-edge field to the ridge it leads to (a narrow strip's ridge is
   // low, a broad region's high). Steepest-ascent propagation, scanned both ways until settled.
@@ -808,7 +835,7 @@
   function setParams(next = {}) {
     if ('enabled' in next) params.enabled = next.enabled === true;
     if (next.mode === 'full' || next.mode === 'simple') params.mode = next.mode;
-    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 120], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['headAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['shadeDark', 0, 1], ['rim', 0, 1]]) {
+    for (const [key, lo, hi] of [['front', 0, 0.35], ['rear', 0, 0.35], ['scale', 0, 3], ['seam', 0, 1], ['seamLevel', 0, 2], ['falloff', 2, 80], ['falloffScale', 0.25, 3], ['cardScale', 0, 12], ['cardFalloff', 0.25, 3], ['shelf', 1, 40], ['plateau', 0, 1], ['hairBlend', 0, 120], ['smooth', 0, 40], ['smoothKeep', 0, 0.1], ['sideHairAdd', 0, 0.35], ['beardAdd', 0, 0.35], ['headAdd', 0, 0.35], ['cardShelf', 1, 40], ['cardDepth', 0, 0.35], ['shade', 0, 1.5], ['shadeDark', 0, 1], ['rim', 0, 1]]) {
       if (Number.isFinite(Number(next[key]))) params[key] = clamp(Number(next[key]), lo, hi);
     }
     if ('quilt' in next) params.quilt = next.quilt !== false;

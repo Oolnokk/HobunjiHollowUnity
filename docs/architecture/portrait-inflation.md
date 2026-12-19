@@ -603,3 +603,20 @@ Narrow hood cells (simple mode): the hood's falloff is capped per texel at the h
 outline, distance to the holes)`. `cellHalfWidth` propagates the ridge value down each texel's steepest-ascent path, so a thin band
 of hood around the far side of the opening rises over its own width instead of a falloff tuned for the broad hood. A 10 px band
 reaches about 90% of the broad hood's height; without the cap it reached about 7%.
+
+### Evening pass (2026-12-19)
+`evenOut`, the last step of `bake`, runs in both modes, after layering, hair, the hood seam blend and everything else. It is an
+edge-preserving box filter:
+- **Radius:** `params.smooth`, in px per 200 (default 6; 0 = off).
+- **Which neighbours mix:** each texel averages the opaque texels around it whose depth is within `params.smoothKeep` × height of
+  its own (default 1.5%). The weight is `1 - (Δ/limit)²`. A step taller than the limit isn't evened out.
+- **Pauldrons and masks** (`rows.solo`) mix only with their own sprite, because their step onto the overwear (1.25%) is below the
+  limit.
+- **Outline:** the pass eases in from the silhouette, `smoothstep((sil - 1) / radius)`, so the outline stays at 0 and the front
+  and rear still meet.
+- **Simple mode:** only rising texels move, and only from each other, so the flat parts stay flat.
+
+Lab measure (poncho + rounded pauldron + simple hood, two planes): the mean |Laplacian| of the overwear plane's depth, away from
+any step, fell from 8.6 to 4.9 (front) and from 9.4 to 7.0 (rear). The pauldron plane didn't change. A radius of 12 evens no more
+than 6: what's left is bigger than the 1.5% limit, so raise "Keep steps over" to even it too. The lab sliders are "Even out" and
+"Keep steps over".
