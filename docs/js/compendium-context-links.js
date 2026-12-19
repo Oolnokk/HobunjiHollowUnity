@@ -52,8 +52,9 @@
     for (const [name, id] of aliases) if (id && !tokenIds.has(name)) tokenIds.set(name, id);
     const terms = [...tokenIds.keys()].sort((a, b) => b.length - a.length);
     if (!terms.length) return null;
+    tokenIds = new Map([...tokenIds].map(([term, id]) => [term.toLocaleLowerCase(), id])); // Case-insensitive matching still resolves canonical IDs.
     const escaped = terms.map(term => term.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'));
-    return new RegExp('(?<![\\p{L}\\p{N}_])(?:' + escaped.join('|') + ')(?![\\p{L}\\p{N}_])', 'gu');
+    return new RegExp('(?<![\\p{L}\\p{N}_])(?:' + escaped.join('|') + ')(?![\\p{L}\\p{N}_])', 'giu');
   }
 
   function makeLink(term, id, withinButton = false) {
@@ -86,8 +87,8 @@
     const matches = []; // Canonical term matches, shared by rendering and pure regression tests.
     for (const match of text.matchAll(matcher)) {
       const term = match[0];
-      if (term === 'Heavy' && AMBIGUOUS_HEAVY_CONTEXT.test(text.slice(match.index + term.length))) continue;
-      const id = tokenIds.get(term);
+      if (term.toLocaleLowerCase() === 'heavy' && AMBIGUOUS_HEAVY_CONTEXT.test(text.slice(match.index + term.length))) continue;
+      const id = tokenIds.get(term.toLocaleLowerCase());
       if (id) matches.push({ term, id, start: match.index, end: match.index + term.length });
     }
     return matches;
