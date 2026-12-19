@@ -14,5 +14,20 @@
     return PASSIVE_GREAT_FEY_IDS.has(String(id || '').toLowerCase());
   }
 
-  window.NpcInteractionPolicy = Object.freeze({ isPassiveGreatFey });
+  // Shared desktop/controller target eligibility. Explicit story-driven
+  // dialogue can still open directly; ordinary reticle actions cannot.
+  function unavailableReason(walker) {
+    if (!walker || walker.rec?.dead || walker.rec?.deceased || walker.root?.visible === false || walker.combatTutorialSuspended) return 'unavailable';
+    if (walker._bedLieActive || walker._animalSleepRequested) return 'asleep';
+    if (window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(walker.rec?.id)) return 'unconscious';
+    if (window.NpcConversations?.isBusy?.(walker)) return 'talking to someone';
+    if (window.FamilyBabyBurdens?.isProxyActive?.(walker.rec?.id)) return 'being carried';
+    return '';
+  }
+  function activityLabel(walker) {
+    const reason=unavailableReason(walker);
+    if (reason) return reason;
+    return String(walker.currentScheduleTarget?.activity || '').trim();
+  }
+  window.NpcInteractionPolicy = Object.freeze({ isPassiveGreatFey, unavailableReason, activityLabel });
 })();

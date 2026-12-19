@@ -64,6 +64,10 @@
 
   function npcBond(speakerId, targetId) {
     if (!speakerId || !targetId || speakerId === targetId) return null;
+    if (window.NpcSocialSeating?.relationTags) {
+      const tags = window.NpcSocialSeating.relationTags(speakerId,targetId);
+      return tags.includes('partner') ? 'partner' : tags.includes('friend') ? 'friend' : null;
+    }
     const bonds = window.SCRATCHBONES_CONFIG?.game?.socialRelationships?.relationships || []; // Canonical partner/friend graph, shared with seating and festival dances.
     for (const type of ['partner', 'friend']) {
       if (bonds.some(b => b?.type === type && Array.isArray(b.members) && b.members.includes(speakerId) && b.members.includes(targetId))) return type;

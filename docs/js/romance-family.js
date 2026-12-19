@@ -762,7 +762,7 @@
       const peer = peerPool[H.hashInt(`${child.id}:${H.rawDay()}:peer`) % peerPool.length];
       const pos = peer.root.position;
       const spot = H.nearestWalkable('town', Math.floor(pos.x) + 1, Math.floor(pos.z), 3);
-      if (spot) return { area: 'town', c: spot.c, r: spot.r, activity: `playing with ${peer.rec.name || 'friends'}`,
+      if (spot) return { area: 'town', c: spot.c, r: spot.r, activity: `visiting friends near ${peer.rec.name || 'the square'}`,
         stationId: `family_child_peer_${child.id}_${peer.rec.id}`, wanderMode: 'radius', wanderRadiusTiles: Math.max(1, num(town.wanderRadiusTiles, 3)) };
     }
     const roles = Array.isArray(town.stationRoles) ? town.stationRoles : ['play', 'socialize', 'sit']; // Reuse known safe locations; don't invent town coordinates.
@@ -991,6 +991,7 @@
     registeredSocialGraph = relationships;
     registeredChildIds = fam.children.map(child => child.id);
     registeredFriendIds = Array.from(friends);
+    window.NpcSocialSeating?.invalidateRelationships?.(); // Child graph edits may preserve the same array length.
   }
 
   // ── Dialogue for children ─────────────────────────────────────────────

@@ -20,14 +20,17 @@
 
   function nowMs() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
 
+  let nextGeneration=0; // Same ID refreshes a live occurrence; subsequent performances get a new generation.
   const stimuli = new Map(); // id → stimulus record
 
   function emit(stim) {
     if (!stim || !stim.id) return null;
     const durationMs = Number.isFinite(stim.durationMs) ? stim.durationMs
       : Number.isFinite(stim.duration) ? stim.duration * 1000 : 5000;
+    const prior=stimuli.get(stim.id);
+    const generation=prior && prior.expiresAt>nowMs()?prior.generation:++nextGeneration;
     const record = {
-      id: stim.id,
+      id: stim.id,generation,
       type: stim.type || 'generic',
       area: stim.area || null,
       x: stim.x, z: stim.z,
@@ -58,10 +61,11 @@
   // The single best (strength × proximity) stimulus within its own radius
   // of (x,z), or null. This — not raw distance — is what an NPC's interest
   // score should be built from.
-  function strongestNear(area, x, z) {
+  function strongestNear(area, x, z, types = null) {
     let best = null, bestScore = -Infinity, bestProximity = 0;
     if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
     for (const s of getActive(area)) {
+      if (types && !types.includes(s.type)) continue;
       if (!Number.isFinite(s.x) || !Number.isFinite(s.z) || s.radius <= 0) continue;
       const dist = Math.hypot(x - s.x, z - s.z);
       if (dist > s.radius) continue;

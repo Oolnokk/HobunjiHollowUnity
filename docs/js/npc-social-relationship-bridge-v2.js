@@ -89,11 +89,11 @@
     state.romance = 0;
     state.rapportDay = today;
     if (rapportFavor) {
-      if (Array.isArray(state.memory)) state.memory.push({ type: 'rapport_rollover', day: today, amount: rapportFavor, sourceRapport: oldRapport });
+      appendMemory(state, { type: 'rapport_rollover', day: today, amount: rapportFavor, sourceRapport: oldRapport });
       window.__farmLog?.(`Bonding with ${npcId} became ${rapportFavor} permanent favor at midnight.`);
     }
     if (romanceFavor) {
-      if (Array.isArray(state.memory)) state.memory.push({ type: 'romance_rollover', day: today, amount: romanceFavor, sourceRomance: oldRomance });
+      appendMemory(state, { type: 'romance_rollover', day: today, amount: romanceFavor, sourceRomance: oldRomance });
       window.__farmLog?.(`Romance with ${npcId} became ${romanceFavor} permanent favor at midnight.`);
     }
     if (favorGain) {
@@ -122,6 +122,11 @@
     const state = relationship(npcId);
     return state ? clamp(num(state.rapport, 0), num(config.rapportMin, 0), num(config.rapportMax, 100)) : 0;
   }
+  function appendMemory(state, entry) {
+    if (!Array.isArray(state.memory)) return;
+    state.memory.push(entry);
+    if (state.memory.length > 50) state.memory.splice(0,state.memory.length-50);
+  }
   function adjust(npcId, amount, reason = 'social') {
     const state = relationship(npcId);
     if (!state) return 0;
@@ -129,7 +134,7 @@
     const after = clamp(before + num(amount, 0), num(config.rapportMin, 0), num(config.rapportMax, 100));
     state.rapport = after;
     state.rapportDay = socialDay();
-    if (after !== before && Array.isArray(state.memory)) state.memory.push({ type: 'rapport', day: socialDay(), amount: after - before, reason: String(reason || 'social') });
+    if (after !== before) appendMemory(state, { type: 'rapport', day: socialDay(), amount: after - before, reason: String(reason || 'social') });
     if (after > before) window.WorldPopupText?.queueSocialGain?.('rapport', after - before, npcId);
     return after - before;
   }
@@ -144,7 +149,7 @@
     const after = clamp(before + num(amount, 0), romanceMin(), romanceMax());
     state.romance = after;
     state.rapportDay = socialDay();
-    if (after !== before && Array.isArray(state.memory)) state.memory.push({ type: 'romance', day: socialDay(), amount: after - before, reason: String(reason || 'date') });
+    if (after !== before) appendMemory(state, { type: 'romance', day: socialDay(), amount: after - before, reason: String(reason || 'date') });
     if (after > before) window.WorldPopupText?.queueSocialGain?.('romance', after - before, npcId);
     return after - before;
   }
@@ -357,7 +362,10 @@
   }
   function accruePlayerDanceRapport(npcId, session, nowMs = realNowMs()) {
     if (!session?.playerDance) return 0;
-    const elapsedMs = Math.max(0, nowMs - num(session.lastMs, nowMs)) + Math.max(0, num(session.remainderMs, 0));
+    const deltaMs = nowMs - num(session.lastMs, nowMs);
+    // Planner ticks normally arrive at 160 ms. A long gap is not evidence
+    // of dancing (suspended tab, paused game, unloaded area, etc.).
+    const elapsedMs = deltaMs >= 0 && deltaMs <= 1250 ? deltaMs + Math.max(0, num(session.remainderMs, 0)) : 0;
     const wholeSeconds = Math.floor(elapsedMs / 1000);
     session.lastMs = nowMs;
     session.remainderMs = elapsedMs - wholeSeconds * 1000;
@@ -375,61 +383,53 @@
   function activeStimulus(stimulusId) {
     return (window.NpcSocialStimuli?.getActive?.() || []).find(stimulus => String(stimulus?.id || '') === String(stimulusId || '')) || null;
   }
-  function handleDanceTarget(rec, target) {
+  const musicAwards = new Map(); // At most one music award per NPC and live stimulus, even if interrupted.
+  function handleDanceTarget(rec, target, extra) {
     const id = String(rec?.id || '');
     if (!id) return;
     const nowMs = realNowMs();
     const previous = activeDanceByNpc.get(id) || null;
     const dance = target?.socialDance;
-    if (!dance) {
+    const stimulusId = String(dance?.stimulusId || '');
+    const stimulus = stimulusId && activeStimulus(stimulusId);
+    const walker = extra?.hasExistingWalker && (window.NpcActivityPlanner?.walkerFor?.(id) || (window._npcWalkers || []).find(w => w.rec?.id === id));
+    const area = window.NpcActivityPlanner?.currentArea?.() ?? stimulus?.area ?? walker?.area;
+    const arrived = !!walker && !!stimulus && walker.area === area && (!stimulus.area || stimulus.area === area)
+      && walker.currentScheduleTarget?.socialDance?.stimulusId === stimulusId
+      && Number.isFinite(target.c) && Number.isFinite(target.r)
+      && Math.hypot(walker.root.position.x-target.c-.5, walker.root.position.z-target.r-.5) <= .35
+      && !walker._bedLieActive && walker.root.visible !== false && walker.pause !== Infinity
+      && !window.CharacterActionLocks?.isLocked?.('npc:'+id,'pose')
+      && !window.NpcConversations?.isBusy?.(walker)
+      && !window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(id)
+      && !window.AuthoredCutsceneRuntime?.isActive?.()
+      && !window.document?.hidden;
+    if (!arrived) { activeDanceByNpc.delete(id); return; }
+    const occurrence = stimulusId+':'+(stimulus.generation??0);
+    if (previous?.occurrence === occurrence) {
       accruePlayerDanceRapport(id, previous, nowMs);
-      activeDanceByNpc.delete(id);
       return;
     }
-    const stimulusId = String(dance.stimulusId || '');
-    if (!stimulusId) {
-      accruePlayerDanceRapport(id, previous, nowMs);
-      activeDanceByNpc.delete(id);
-      return;
-    }
-    if (previous?.stimulusId === stimulusId) {
-      accruePlayerDanceRapport(id, previous, nowMs);
-      return;
-    }
-    accruePlayerDanceRapport(id, previous, nowMs);
-    const stimulus = activeStimulus(stimulusId);
-    if (!stimulus) {
-      activeDanceByNpc.delete(id);
-      return;
-    }
-    if (!dance.sourceIsPlayer) {
-      activeDanceByNpc.set(id, { stimulusId, sourceIsPlayer: false, type: stimulus.type || null });
-      return;
-    }
-    if (stimulus.type === 'dance') {
-      const rapportPerSecond = danceRapportPerSecond(id); // Used by this NPC's active player-dance session until the next planner observation refreshes the heart-based rate.
+    if (dance.sourceIsPlayer && stimulus.type === 'dance') {
       activeDanceByNpc.set(id, {
-        stimulusId,
-        sourceIsPlayer: true,
-        type: 'dance',
-        playerDance: true,
-        lastMs: nowMs,
-        remainderMs: 0,
-        rapportPerSecond,
-        totalAwarded: 0,
+        stimulusId, occurrence, sourceIsPlayer:true, type:'dance', playerDance:true, lastMs:nowMs,
+        remainderMs:0, rapportPerSecond:danceRapportPerSecond(id), totalAwarded:0,
       });
-      window.HobunjiActivityEvents?.emit('dance_together', { npcId: id });
+      window.HobunjiActivityEvents?.emit('dance_together', { npcId:id });
       return;
     }
-    activeDanceByNpc.set(id, { stimulusId, sourceIsPlayer: true, type: stimulus.type || null });
-    if (stimulus.type === 'music') adjust(id, num(config.rapportDeltas?.playerMusicDance, DEFAULTS.rapportDeltas.playerMusicDance), 'player_music_dance');
+    activeDanceByNpc.set(id, {stimulusId, occurrence, sourceIsPlayer:!!dance.sourceIsPlayer, type:stimulus.type});
+    if (dance.sourceIsPlayer && stimulus.type === 'music' && musicAwards.get(id) !== occurrence) {
+      musicAwards.set(id,occurrence);
+      adjust(id, num(config.rapportDeltas?.playerMusicDance, DEFAULTS.rapportDeltas.playerMusicDance), 'player_music_dance');
+    }
   }
   function patchPlanner(api) {
     if (!api?.resolveNpcTarget || api.__npcRapportEventDrivenWrapped) return false;
     const resolve = api.resolveNpcTarget.bind(api); // Captures the inhibition-aware resolver; Rapport observes its accepted target instead of re-evaluating willingness.
     api.resolveNpcTarget = function (rec, extra = {}) {
       const target = resolve(rec, extra);
-      handleDanceTarget(rec, target);
+      handleDanceTarget(rec, target, extra);
       return target;
     };
     api.__npcRapportEventDrivenWrapped = true;

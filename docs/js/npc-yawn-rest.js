@@ -132,7 +132,10 @@
     rememberChange();
   }
   function asleep(walker) {
-    return !!walker._bedLieActive && walker.currentScheduleTarget?.pose === 'lie';
+    const target=walker.currentScheduleTarget;
+    const logicalSleep=window.OffAreaNpcTick?.isLogicallyParked?.(walker) && target?.area===walker.area
+      && (target.pose==='lie' || target.semanticActivity==='sleep' || /sleep|napping/i.test(target.activity||''));
+    return !!logicalSleep || (!!walker._bedLieActive && target?.pose==='lie');
   }
   function inCombat(walker, globalCombat) {
     if (globalCombat) return true;

@@ -14,12 +14,36 @@
       || window.localStorage?.getItem('hobunjiOffAreaNpcTick') === '1';
   } catch (_) { enabled = false; }
 
-  function init(nextDeps) { deps = nextDeps || {}; resetBatch(); }
+  const townMapAreas = new Set(['town', 'map_hobunji_town']); // Shared simulation map membership for the town and its linked interiors.
+  function refreshTownMap() {
+    const linksFrom = window.NpcPathfinding?.areaLinksFrom;
+    if (typeof linksFrom !== 'function') return;
+    const pending = ['town']; // Used to traverse authored town-to-building connections without loading their scenes.
+    const found = new Set(['town', 'map_hobunji_town']);
+    for (let i = 0; i < pending.length && i < 128; i++) {
+      const origin = pending[i];
+      let links = [];
+      try { links = linksFrom(origin, { warmBuildings: false }) || []; } catch (_) { continue; }
+      for (const link of links) {
+        const dest = link?.toArea;
+        if (!dest || found.has(dest) || /^map_i_(?:town_mine_|den_|dev_random_ruin)/.test(dest)
+            || !(deps.isBuildingArea?.(dest) || window.GridTileAccessors?.isBuildingArea?.(dest) || String(dest).startsWith('map_i_'))) continue;
+        found.add(dest);
+        pending.push(dest);
+      }
+    }
+    townMapAreas.clear();
+    for (const place of found) townMapAreas.add(place);
+  }
+  function sameSimulationMap(a, b) {
+    return a === b || (townMapAreas.has(a) && townMapAreas.has(b));
+  }
+  function init(nextDeps) { deps = nextDeps || {}; townMapAreas.clear(); townMapAreas.add('town'); townMapAreas.add('map_hobunji_town'); resetBatch(); refreshTownMap(); }
 
   // True only for walkers nobody can see AND that need no per-frame control from another system.
   function eligible(w) {
     const area = w.area, current = deps.getCurrentArea?.();
-    if (typeof area !== 'string' || !area || area === current) return false;
+    if (typeof area !== 'string' || !area || sameSimulationMap(area, current)) return false;
     if (window.ActorRegistry?.playerCount() > 1 && window.ActorRegistry.isAnyPlayerInArea(area)) return false; // Another player is there: not off-area for them.
     if (w.animalDef || w._familyBabyFollowing || w._npcCliffClimb || w.pause === Infinity) return false;
     if (w._wildlifeThreatUntil > (deps.now ? deps.now() : performance.now())) return false;
@@ -27,8 +51,94 @@
     return true;
   }
 
+  const FAR_ENTER_TILES = 30; // Distant NPCs enter schedule-only presentation outside the player's immediate surroundings.
+  const FAR_EXIT_TILES = 22; // Hysteresis keeps NPCs from toggling behavior as the player moves near the boundary.
+  let lightweight = new WeakMap(); // Per-walker schedule commitment and hysteresis for residents of the active town map.
+  const lightStats = { skippedTicks: 0, scheduleDecisions: 0, placements: 0, promotions: 0 };
+  function lightweightStep(w) {
+    if (!logicalEnabled || enabled || (window.ActorRegistry?.playerCount?.() || 1) > 1
+        || !w?.root?.position || !sameSimulationMap(w.area, deps.getCurrentArea?.())) {
+      if (lightweight.has(w)) { lightweight.delete(w); lightStats.promotions++; }
+      return false;
+    }
+    const current = deps.getCurrentArea?.();
+    const p = deps.getPlayerPosition?.();
+    const sameScene = w.area === current;
+    if (sameScene && (!Number.isFinite(p?.x) || !Number.isFinite(p?.z))) return false;
+    const distSquared = sameScene ? (w.root.position.x-p.x)**2 + (w.root.position.z-p.z)**2 : Infinity;
+    const prior = lightweight.get(w);
+    const limit = prior ? FAR_EXIT_TILES : FAR_ENTER_TILES;
+    if (distSquared <= limit*limit || !ordinary(w) || !supportedTarget(w.currentScheduleTarget)) {
+      if (prior) { lightweight.delete(w); lightStats.promotions++; }
+      return false;
+    }
+    // Scheduled snapshots are refreshed once per game minute, not per frame.
+    // Nothing in this tier calls walker.update, pathfinding, or social encounter logic.
+    const day = window.CalendarSystem?.getRawDay?.();
+    const minute = Math.round((window.CalendarSystem?.getHour?.() || 0)*60); // Match NpcScheduling and the dormant batch clock.
+    const revision = window.NpcScheduling?.getTargetRevision?.();
+    const emergency = (window.WaterSystem?.isTownFloodEmergency?.() ? 1 : 0)
+      | ((window.TothalBlizzard?.currentState?.()?.storm || 0) > .01 ? 2 : 0);
+    if (!prior || prior.day !== day || prior.minute !== minute || prior.revision !== revision || prior.emergency !== emergency) {
+      let target;
+      try { target = deps.resolveLogicalTarget?.(w.rec); } catch (error) {
+        deps.reportError?.(w,error); return false; // Broken schedules do not strand a visible NPC.
+      }
+      lightStats.scheduleDecisions++;
+      if (!supportedTarget(target)) {
+        lightweight.delete(w);
+        return false; // Quest, visitor and emergency owners retain native updates.
+      }
+      const destination = deps.normalizeArea?.(target.area) || target.area;
+      if (sameSimulationMap(destination,current)) {
+        // Never snap a scheduled target into the player's surroundings; let
+        // the real walker approach that visible location on foot instead.
+        const targetNearPlayer = destination === current && Number.isFinite(p?.x) && Number.isFinite(p?.z)
+          && (target.c + .5 - p.x)**2 + (target.r + .5 - p.z)**2 < FAR_ENTER_TILES**2;
+        if (targetNearPlayer) {
+          lightweight.delete(w);
+          return false;
+        }
+        // A resident can change rooms cheaply while unobserved; crossing into
+        // the player's actual scene instead uses the authored entrance.
+        let landing = target;
+        if (w.area !== destination && destination === current) {
+          landing = arrivalDoor(w.area,destination);
+          if (!Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
+          if (Number.isFinite(p?.x) && Number.isFinite(p?.z)
+              && (landing.c + .5 - p.x)**2 + (landing.r + .5 - p.z)**2 < FAR_ENTER_TILES**2) {
+            lightweight.delete(w);
+            return false; // A nearby doorway must be entered through normal locomotion.
+          }
+          // Once the NPC reaches this scene, let its real walker finish the journey.
+          if (!deps.relocateLogical?.(w,target,landing,{deferLoad:false})) return false;
+          lightweight.delete(w);
+          return false;
+        }
+        const old = w.currentScheduleTarget;
+        const changed = w.area !== destination || old?.c !== target.c || old?.r !== target.r
+          || old?.pose !== target.pose || old?.stationId !== target.stationId || old?.activity !== target.activity;
+        if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:destination!==current})) return false;
+        if (!changed) w.currentScheduleTarget = target;
+        if (changed) lightStats.placements++;
+      } else {
+        // Distant NPCs leave the active map as a logical schedule transition,
+        // not a full AI/pathfinding journey across unobserved terrain.
+        if (!deps.relocateLogical?.(w,target,target,{deferLoad:true})) return false;
+        lightStats.placements++;
+        lightweight.delete(w);
+        noteDeparture(w); // Parks immediately, before the next shared schedule boundary.
+        return true;
+      }
+      lightweight.set(w,{day,minute,revision,emergency});
+    }
+    lightStats.skippedTicks++;
+    return true;
+  }
+
   // Returns the dt to pass to walker.update this frame, or null to skip the update entirely.
   function step(w, dt) {
+    if (lightweightStep(w)) return null;
     if (!enabled || !eligible(w)) {
       if (w._offAreaCoarseDt) w._offAreaCoarseDt = 0; // Entered the player's area or needs control again: resume per-frame updates at once.
       return dt;
@@ -47,7 +157,14 @@
   let logicalEnabled = true;
   const logicalStats = { skippedMovement:0, decisions:0, relocated:0, fallback:0 };
   function observed(area) {
-    return area===deps.getCurrentArea?.() || (window.ActorRegistry?.playerCount?.()>1 && window.ActorRegistry.isAnyPlayerInArea?.(area));
+    return sameSimulationMap(area, deps.getCurrentArea?.()) || (window.ActorRegistry?.playerCount?.()>1 && window.ActorRegistry.isAnyPlayerInArea?.(area));
+  }
+  function isFullDetail(w) {
+    const current = deps.getCurrentArea?.();
+    const p = deps.getPlayerPosition?.();
+    if (!w?.root?.position || w.area !== current || lightweight.has(w)
+        || !Number.isFinite(p?.x) || !Number.isFinite(p?.z)) return false;
+    return (w.root.position.x-p.x)**2 + (w.root.position.z-p.z)**2 <= FAR_ENTER_TILES**2;
   }
   function arrivalDoor(from, destination) {
     const visited=new Set();
@@ -120,7 +237,11 @@
   let batchEmergency = null, batchRevision = null, batchReady = false;
   let batchLockRevision = null, batchSpouse = null, batchDirty = true; // Shared ownership invalidation, not one lock scan per dormant walker.
   const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
+  // Off-map NPCs are schedule records, not social actors. Relationships are
+  // earned only through actual observed encounters; elapsed time never grants
+  // an unseen conversation, friendship, rapport or participation reward.
   function resetBatch() {
+    lightweight = new WeakMap(); // World reload discards stale nearby/distant commitments.
     dormant = new WeakSet(); batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
   }
   function canParkRecord(rec) {
@@ -151,7 +272,7 @@
     return ordinary(w) && (!w.currentScheduleTarget || supportedTarget(w.currentScheduleTarget));
   }
   function noteDeparture(w) {
-    if (!canPark(w) || w.area === deps.getCurrentArea?.()) return;
+    if (!canPark(w) || sameSimulationMap(w.area, deps.getCurrentArea?.())) return;
     dormant.add(w); batchDirty = true;
   }
   function reconcileBatch(walkers, { covered = false, ready = true } = {}) {
@@ -160,6 +281,7 @@
       return false; // Co-op and the explicit legacy A/B path keep their existing behavior.
     }
     const area = deps.getCurrentArea?.();
+    if (batchArea !== area || batchDirty) refreshTownMap(); // Rebuild town membership at scene or graph boundaries, never per frame.
     const minute = Math.round((window.CalendarSystem?.getHour?.() || 0) * 60);
     const day = window.CalendarSystem?.getRawDay?.();
     const emergency = (window.WaterSystem?.isTownFloodEmergency?.() ? 1 : 0)
@@ -168,6 +290,7 @@
     const lockRevision = window.CharacterActionLocks?.getRevision?.();
     const spouse = window.RomanceSystem?.getSpouse?.()?.npcId;
     const entering = batchArea !== area;
+    const enteringMap = !sameSimulationMap(batchArea, area); // Doorways within town are scene changes, not a new simulation map.
     const newlyReady = ready && !batchReady;
     if (!ready) { batchReady = false; return true; } // Destination geometry must exist before placing actors.
     if (!batchDirty && !entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
@@ -178,8 +301,8 @@
     for (const w of walkers) {
       if (typeof w?.area !== 'string' || !w.area) continue;
       const wasDormant = oldDormant.has(w);
-      const unseen = w.area !== area;
-      const coveredEntry = covered && ((entering && (unseen || wasDormant || batchArea !== null))
+      const unseen = !sameSimulationMap(w.area, area);
+      const coveredEntry = covered && ((enteringMap && (unseen || wasDormant || batchArea !== null))
         || (newlyReady && (unseen || wasDormant)));
       if (!unseen && !coveredEntry) continue;
       // Ownership checks and target resolution share the per-actor error boundary.
@@ -194,7 +317,7 @@
       if (!supportedTarget(target)) { batchStats.fallbacks++; continue; }
       const destination = deps.normalizeArea?.(target.area) || target.area;
       const prior = w.currentScheduleTarget;
-      if (destination === area) {
+      if (sameSimulationMap(destination, area)) {
         if (coveredEntry) {
           if (deps.relocateLogical?.(w,target,target,{deferLoad:true})) batchStats.coveredPlacements++;
           else batchStats.fallbacks++;
@@ -210,7 +333,7 @@
       // A logical record may move between areas without loading either scene or walking a route.
       const changed = w.area !== destination || !prior || prior.c !== target.c || prior.r !== target.r
         || prior.pose !== target.pose || prior.stationId !== target.stationId || prior.activity !== target.activity;
-      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; if (w.area !== area) nextDormant.add(w); continue; }
+      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; if (!sameSimulationMap(w.area, area)) nextDormant.add(w); continue; }
       w.currentScheduleTarget = target;
       w._offAreaCoarseDt = 0;
       w._offAreaLogicalLease = null;
@@ -229,7 +352,7 @@
   }
   function skipDormant(w) {
     // Recheck only cheap explicit ownership flags between shared boundaries.
-    if (!dormant.has(w) || (batchReady && w.area === deps.getCurrentArea?.())) return false;
+    if (!dormant.has(w) || (batchReady && sameSimulationMap(w.area, deps.getCurrentArea?.()))) return false;
     if (w.rec?.dead || w.rec?.deceased || w.rec?.visitorPresence || w._doorstepVisitor || w.pause === Infinity
         || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
         || (w.currentScheduleTarget && !supportedTarget(w.currentScheduleTarget))
@@ -243,11 +366,12 @@
   }
 
   window.OffAreaNpcTick = {
-    init, step, eligible, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
+    init, step, eligible, sameSimulationMap, isFullDetail, lightweightStep, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
+    isLogicallyParked: w => !!w && !observed(w.area) && (dormant.has(w) || (!!w._offAreaLogicalLease && !w._offAreaLogicalLease.fallback)),
     invalidateBatch() { batchDirty = true; },
     setLogicalEnabled(on) { logicalEnabled=!!on; return logicalEnabled; },
     setEnabled(on) { enabled = !!on; return enabled; },
     isEnabled: () => enabled,
-    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats, lazyBatch: { ...batchStats, area: batchArea, minute: batchMinute } }),
+    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats, lightweight: { ...lightStats, nearRadius: FAR_EXIT_TILES, farRadius: FAR_ENTER_TILES }, lazyBatch: { ...batchStats, area: batchArea, minute: batchMinute, socialEncounters:0 } }),
   };
 })();

@@ -112,7 +112,10 @@
     // work station is completely unaffected.
     const untaken = candidates.filter(c => !isStationOccupied(c, ctx));
     if (untaken.length) candidates = untaken;
-    else if (candidates.every(candidate=>candidate.pose==='sit')) return waitingOrUnavailable(area, 'all seats already reserved', ctx);
+    else {
+      candidates=candidates.filter(candidate=>candidate.pose!=='sit');
+      if(!candidates.length)return waitingOrUnavailable(area,'all seats already reserved',ctx);
+    }
     candidates = [...candidates].sort((a, b) => String(a.stationId || a.id).localeCompare(String(b.stationId || b.id)));
     const chosen = pickDeterministic(candidates, ctx.npcId, ctx.now?.day, `${ctx.beat.id}:role`);
     return ready(stationTarget(chosen, ctx));
@@ -273,7 +276,7 @@
       if (!ctx.walker) return invalidContent('sit requires an existing walker');
       if (ctx.opportunityStationId) {
         const s = deps.resolveNpcStationTarget(ctx.opportunityStationId, ctx);
-        if (s) return ready(stationTarget(s, ctx), 'sitting');
+        if (s && !isStationOccupied(s, ctx)) return ready(stationTarget(s, ctx), 'sitting');
       }
       return goToRole(ctx, 'sit');
     },

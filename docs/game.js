@@ -14895,6 +14895,8 @@
       });
       window.OffAreaNpcTick.init({
         getCurrentArea: () => currentArea,
+        getPlayerPosition: () => playerMesh?.position, // Nearby/far NPC presentation tiers use the existing player rig position.
+        isBuildingArea: _isBuildingArea, // Shared town map discovery uses authored building classification.
         isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
         resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
         normalizeArea: normalizeNpcArea,

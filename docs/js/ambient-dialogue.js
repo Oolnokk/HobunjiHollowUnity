@@ -239,6 +239,7 @@
       group.forEach(id => { if (id !== npcId) set.add(id); });
     }
     Object.keys(state.settings.npcGreetings?.[npcId]?.friends || {}).forEach(id => set.add(id));
+    for (const id of window.NpcSocialSeating?.relatedIds?.(npcId) || []) set.add(id);
     return set;
   }
 
@@ -692,8 +693,35 @@
     }
   }
 
+  function releaseSocialListener(event) {
+    const listener=event.listenWalker;
+    if (!event.ownsListener || !greetingMayOwnNeck(listener)) return;
+    const neck=listener.neckJoint;
+    if (!neck?.rotation) return;
+    if (window.ActorRigCompositor && neck.quaternion) window.ActorRigCompositor.setSolvedEulerAxes(neck,0,0);
+    else {neck.rotation.x=0;neck.rotation.y=0;}
+    event.ownsListener=false;
+  }
+  function updateSocialListener(event,now) {
+    const listener=event.listenWalker, source=event.faceWalker;
+    if (!listener || !source || !greetingAvailable(listener) || listener.area!==source.area || listener.state!=='idle'
+        || !greetingMayOwnNeck(listener) || state.active.some(e=>e!==event&&e.speakerId===listener.rec.id)) {
+      releaseSocialListener(event);return;
+    }
+    if (!applyGreetingHeadTurn(listener,source.root.position)) return;
+    event.ownsListener=true;
+    // One small acknowledgment near the middle of an actual speaking turn.
+    const progress=(now-event.startedAt)/event.durationMs;
+    const wave=Math.max(0,1-Math.abs(progress-.58)/.12);
+    const pitch=.12*Math.sin(wave*Math.PI/2);
+    const neck=listener.neckJoint;
+    if (window.ActorRigCompositor && neck.quaternion) window.ActorRigCompositor.setSolvedEulerAxes(neck,pitch,undefined);
+    else neck.rotation.x=pitch;
+  }
+
   function dispose(event) {
     releaseGreetingHeadTurn(event);
+    releaseSocialListener(event);
     for (const timer of event.cadenceTimers || []) clearTimeout(timer);
     event.group.parent?.remove(event.group);
     disposePart(event.textPart);
@@ -828,6 +856,8 @@
       root: speechRoot, group, textPart, headPart, profile: options.profile || null,
       chatheadProfile: headPart ? buildChatheadProfile(options.profile) : null,
       faceWalker: options.faceWalker || null,
+      autonomousSocial: options.traceSource === 'ambient autonomous conversation',
+      listenWalker: options.listenWalker || null, ownsListener:false,
       faceTarget: options.faceTarget || null,
       faceMode: options.faceMode === 'head' ? 'head' : 'body', // Ambient greetings can opt into neck-only tracking while non-greeting reactions retain body-facing behavior.
       ownsNeck: options.faceMode === 'head' && greetingMayOwnNeck(options.faceWalker), // True only while this greeting is the neck's current writer.
@@ -889,7 +919,7 @@
       const event = state.active[index];
       const progress = (now - event.startedAt) / event.durationMs;
       const anchor = anchorFor(event.root);
-      if (!anchor || progress >= 1) {
+      if (!anchor || progress >= 1 || (event.autonomousSocial && (!greetingAvailable(event.faceWalker) || event.faceWalker.area !== state.deps?.getCurrentArea?.()))) {
         dispose(event);
         state.active.splice(index, 1);
         continue;
@@ -928,6 +958,7 @@
           event.faceWalker.applyFacingDeadzone?.(angle, 0.34);
         }
       }
+      if (event.listenWalker) updateSocialListener(event,now);
       const opacity = progress < 0.78 ? 1 : Math.max(0, (1 - progress) / 0.22);
       event.textPart.material.opacity = opacity;
       if (event.headPart) {
@@ -938,7 +969,9 @@
   }
 
   function greetPairKey(day, speakerId, targetId) {
-    return `${day}:${speakerId}>${targetId}`;
+    const characterId = state.deps?.getCharacterId?.() ?? window.__hobunjiPlayerProfile?.characterId;
+    const recipient = targetId === 'player' && characterId ? 'player:' + encodeURIComponent(characterId) : targetId;
+    return `${state.lastDay ?? day}:${speakerId}>${recipient}`;
   }
 
   function hasActiveGreetingFor(speakerId) {
@@ -947,6 +980,8 @@
 
   function ensureGreetingLedger(day) {
     const worldId = String(state.deps?.getWorldId?.() || 'local');
+    const absoluteHour = window.CalendarSystem?.getAbsoluteGameHour?.();
+    if (Number.isFinite(absoluteHour)) day = Math.floor(absoluteHour / 24);
     const ledgerKey = `hobunjiAmbientGreetings.v1:${worldId}`;
     if (state.ledgerKey === ledgerKey && state.lastDay === day) return;
     state.ledgerKey = ledgerKey;
@@ -963,8 +998,21 @@
   function saveGreetingLedger(day) {
     if (!state.ledgerKey) return;
     try {
-      localStorage.setItem(state.ledgerKey, JSON.stringify({ day, keys: [...state.greeted] }));
+      localStorage.setItem(state.ledgerKey, JSON.stringify({ day: state.lastDay ?? day, keys: [...state.greeted] }));
     } catch (_) {}
+  }
+
+  // Do not consume a once-a-day greeting from actors who cannot actually respond.
+  function greetingAvailable(walker, babyAnchor = null) {
+    const id = walker?.rec?.id;
+    if (!id || walker.rec.dead || walker.rec.deceased
+      || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(id)) return false;
+    // A visible carried baby speaks from its burden, not the paused cradle walker.
+    if (babyAnchor) return !!babyAnchor.group && babyAnchor.group.visible !== false;
+    return walker.root?.visible !== false && !!walker.root?.position
+      && !walker._bedLieActive && walker.pause !== Infinity && !walker.combatTutorialSuspended
+      && !window.NpcConversations?.isBusy?.(walker)
+      && !window.CharacterActionLocks?.isLocked?.('npc:'+id,'pose');
   }
 
   let babyGreetingWorldPosition = null; // Reused for carried baby world-space distance checks at the normal 5 Hz ambient greeting cadence.
@@ -976,10 +1024,10 @@
     const babyAnchor = walker?.rec?.isChild ? window.FamilyBabyAmbientVoice?.anchorFor?.(speakerId) : null; // When carried, the real walker can remain at the original cradle.
     if (walker?.rec?.isChild && window.FamilyBabyAmbientVoice?.isProxyActive?.(speakerId) && !babyAnchor) return false; // The 5 Hz greeting scan must not fire while the newborn proxy is airborne or invisible.
     if (!speakerId || (babyAnchor?.mapId || walker.area) !== state.deps.getCurrentArea()) return false;
-    if (window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(speakerId)) return false;
+    if (!greetingAvailable(walker,babyAnchor)) return false;
     // The active event remains in this list through its final opacity fade,
     // so this releases the NPC only after the prior greeting is fully gone.
-    if (hasActiveGreetingFor(speakerId) || window.FestivalDialogue?.isStorytellingSpeaker?.(speakerId)) return false;
+    if (hasActiveGreetingFor(speakerId) || (!newborn && state.active.some(event => event.speakerId === speakerId)) || window.FestivalDialogue?.isStorytellingSpeaker?.(speakerId)) return false;
     const targetId = target.id;
     const proximityKey = `${speakerId}>${targetId}`; // Used by the existing dwell timer; relationship policy is intentionally deferred until a greeting is otherwise ready to fire.
     const key = greetPairKey(day, speakerId, targetId);
@@ -990,7 +1038,9 @@
       : walker.root?.position;
     if (!location) return false;
     const distance = Math.hypot(location.x - target.x, location.z - target.z);
-    if (distance > state.settings.greetingRadiusTiles) {
+    const obstructed = !babyAnchor && !walker._seatedStationKey && !target.seated
+      && window.NpcPathfinding?.canNpcBeeline?.(walker.area,location.x,location.z,Math.floor(target.x),Math.floor(target.z),true) === false;
+    if (distance > state.settings.greetingRadiusTiles || obstructed) {
       state.proximity.delete(proximityKey);
       return false;
     }
@@ -1016,10 +1066,7 @@
       state.lastGreetingAt = now;
       return true;
     }
-    state.greeted.add(key);
-    saveGreetingLedger(day);
-    state.lastGreetingAt = now;
-    if (!babyAnchor) applyGreetingHeadTurn(walker, target); // Do not animate the hidden source walker of a carried toddler.
+
     // A pending-request override (see getPendingRequestGreeting) replaces the
     // ordinary nickname-templated line with the quest-giver's own purple
     // call-over line, so it can't be mistaken for a random ambient greeting.
@@ -1036,7 +1083,7 @@
       ? (mayUseActualPlayerName ? override.text : rewriteResolvedGreetingTargetName(override.text, configuredPlayerGreetingName(), lowFavorNickname))
       : templateLine(targetName, speakerId, targetId, day, { omitTargetName, walker, weekdayLine, selection });
     const isWeekdayGreeting = selection.weekday === true;
-    show(walker.root, line, {
+    const rendered = show(walker.root, line, {
       speakerId,
       vocabulary: isWeekdayGreeting ? false : undefined, // Preserve recognizable weekday sayings exactly.
       vocabularyProtectedNames: targetName ? [targetName] : [], // The resolved greeting addressee is a proper name, not a vocabulary source word.
@@ -1051,13 +1098,18 @@
       faceMode: 'head', // Walking and seated greetings to either the player or another NPC preserve body/seat heading and use only the neck.
       traceSource: override ? 'pending-request call-over line (procedural task)' : isWeekdayGreeting ? 'config/dialogue/ambient-dialogue.json weekdayGreetings' : (window.RomanceSystem?.spouseDialogueFor?.(speakerId) && targetId === 'player' ? 'config/romance-config.js married spouse greeting' : `config/dialogue/ambient-dialogue.json greeting template${lowFavorNickname ? ' + NPC "Nicknames" phrase pool (below +1 heart)' : ''}`),
     });
+    if (!rendered) return false;
+    if (!babyAnchor) applyGreetingHeadTurn(walker,target); // Only a successfully rendered greeting may own the neck.
+    state.greeted.add(key);
+    saveGreetingLedger(day);
+    state.lastGreetingAt = now;
     return true;
   }
 
   function playerGreetingWaitMsForWalker(walker, now = performance.now()) {
     const speakerId = String(walker?.rec?.id || ''); // Speaker whose pet reaction is deciding whether an ordinary player greeting still has priority.
     if (!speakerId || window.NpcInteractionPolicy?.isPassiveGreatFey?.(speakerId) || !state.deps || walker?.area !== state.deps.getCurrentArea?.()) return 0; // No deferred greeting priority for excluded Great Fey.
-    if (state.deps.isDialogueOpen?.() || state.deps.isPaused?.() || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(speakerId)) return 0;
+    if (!greetingAvailable(walker) || state.deps.isDialogueOpen?.() || state.deps.isPaused?.()) return 0;
     const player = state.deps.getPlayerPosition?.();
     if (!player) return 0;
     const day = Number(state.deps.getDay?.()) || 1;
@@ -1078,6 +1130,158 @@
     return wait > 0 ? wait + 250 : 250; // One 5 Hz scan of slack lets the private greeting claim its ledger synchronously before a queued pet line may flush.
   }
 
+  const socialTurns = new Map(); // Bound to the current area; each group has at most one live utterance.
+  let socialArea = null;
+  const socialLines = Object.freeze({
+    opener: ['How have you been?', 'How is your day going?', 'Have a moment to talk?'],
+    reply: ['Quite well, thank you.', 'Keeping busy, as usual.', 'It has been a long day.'],
+    followup: ['It is nice to catch up.', 'Good to hear from you.', 'I am glad we had a chance to talk.'],
+    farewell: ['See you later.', 'Until next time.', 'Take care.'],
+    play: ['Over here!', 'Your turn!', 'Come on!'],
+  }); // Short neutral exchanges use the existing NPC voice and mouth cadence; authored greetings remain untouched.
+  function socialTurn(walkers, key, ordered, now, day, farewell = false) {
+    const group = ordered.map(id => walkers.find(w => w.rec.id === id));
+    if (group.some(w => !greetingAvailable(w) || state.active.some(e => e.speakerId === w.rec.id))) return false;
+    const progress = socialTurns.get(key) || {turn:0,next:0};
+    if (now < progress.next || (farewell ? progress.farewell : progress.turn >= 3)) return false;
+    const speaker = group[progress.turn % group.length], listener = group[(progress.turn+1)%group.length];
+    const pool = farewell ? socialLines.farewell : speaker.rec.isChild || speaker.rec.tags?.includes('child') ? socialLines.play
+      : progress.turn === 0 ? socialLines.opener : progress.turn === 1 ? socialLines.reply : socialLines.followup;
+    const line = pick(pool, key+':'+day+':'+progress.turn);
+    const event = show(speaker.root,line,{speakerId:speaker.rec.id,profile:speaker.profile,mode:'chathead',
+      faceWalker:speaker,faceTarget:{root:listener.root},listenWalker:listener,faceMode:'head',tone:'social',
+      traceSource:'ambient autonomous conversation'});
+    if (!event) return false;
+    progress.turn++;
+    progress.next = now + event.durationMs + 900;
+    if (farewell) progress.farewell = true;
+    socialTurns.set(key,progress);
+    if (socialTurns.size > 160) socialTurns.delete(socialTurns.keys().next().value);
+    return true;
+  }
+  function updateSocialSpeech(walkers, player, area, now, day) {
+    if (area !== socialArea) {socialTurns.clear();socialArea=area;}
+    if (!player) return false;
+    const nearby = walkers.filter(w => greetingAvailable(w) && !w.animalDef
+      && !window.NpcInteractionPolicy?.isPassiveGreatFey?.(w.rec.id)
+      && Math.hypot(w.root.position.x-player.x,w.root.position.z-player.z) <= 9);
+    for (const w of nearby) {
+      const session = window.NpcActivityPlanner?.socialSessionFor?.(w.rec.id);
+      const play = window.NpcActivityPlanner?.playSessionFor?.(w.rec.id);
+      if (play?.ids[0]===w.rec.id && play.steps>0 && socialTurn(nearby,'play:'+play.id,play.ids,now,day)) return true;
+      if (!session || session.ids[0] !== w.rec.id || !['talking','farewell'].includes(session.phase)) continue;
+      if (socialTurn(nearby,'chat:'+session.id,session.ids,now,day,session.phase==='farewell')) return true;
+    }
+    // Seated companions talk without standing up or sacrificing their chairs.
+    // Group by actual table; maintain one short exchange per game-time outing.
+    const tables = new Map();
+    for (const w of nearby) {
+      const t = w.currentScheduleTarget;
+      if (t?.pose !== 'sit' || !w._seatedStationKey || w.state !== 'idle'
+        || t.obligation === 'critical' || t.obligation === 'duty' || t.interruptibility === 0) continue;
+      const table = t.tableId || window.FurnitureTableSystem?.tableForSeat?.(area,t)?.id;
+      if (!table) continue;
+      if (!tables.has(table)) tables.set(table,[]);
+      tables.get(table).push(w.rec.id);
+    }
+    const hour = window.CalendarSystem?.getAbsoluteGameHour?.();
+    const bucket = Number.isFinite(hour) ? Math.floor(hour*60/45) : Math.floor(now/45000);
+    for (const [table,ids] of tables) {
+      if (ids.length < 2) continue;
+      ids.sort();
+      const group=ids.slice(0,4);
+      const key = 'table:'+table+':'+bucket+':'+JSON.stringify(group);
+      const progress = socialTurns.get(key);
+      if (progress?.turn===3 && !progress.awarded && now>=progress.next) {
+        progress.awarded=true; // Only after the final rendered turn finished, with the same seated participants.
+        const pairs=new Set();
+        for(let i=0;i<3;i++) {
+          const pair=[group[i%group.length],group[(i+1)%group.length]].sort();
+          const k=JSON.stringify(pair);
+          if(!pairs.has(k))window.NpcActivityPlanner?.recordEncounter?.(...pair);
+          pairs.add(k);
+        }
+      }
+      if (socialTurn(nearby,key,group,now,day)) return true;
+    }
+    return false;
+  }
+
+  // Reuse the existing autonomous cup/bowl animation. Only an authored
+  // leisure meal/drink at a real table can trigger it; never fake an item
+  // in the player's Pack or modify inventory. One serving per meal bucket.
+  function updateOrdinaryMeals(walkers, area, now) {
+    const hour = window.CalendarSystem?.getAbsoluteGameHour?.();
+    if (!Number.isFinite(hour)) return;
+    const bucket = Math.floor(hour*60/40);
+    for (const w of walkers) {
+      const t = w.currentScheduleTarget;
+      const kind = /\b(eat|eating|meal|lunch|dinner|breakfast)\b/i.test(t?.activity || '') ? 'festival_bowl'
+        : /\b(drink|drinking|having a drink)\b/i.test(t?.activity || '') ? 'festival_cup' : null;
+      const active = greetingAvailable(w) && !w.animalDef && !w.rec.isChild && !w.rec.tags?.includes('child') && w.area === area
+        && !t?.overrideOwner && !t?.socialSessionId && t?.pose === 'sit' && w._seatedStationKey && w.state === 'idle'
+        && (t.tableId || window.FurnitureTableSystem?.tableForSeat?.(area,t)) && kind;
+      if (w._ordinaryMeal && now >= w._ordinaryMeal.until) w._ordinaryMeal = null;
+      if (!active) {
+        if (w._ordinaryMeal) window.NpcDrinkInteraction?.stopAutonomous?.(w,w._ordinaryMeal.kind);
+        w._ordinaryMeal = null;
+        continue;
+      }
+      if (w._ordinaryMeal || w._ordinaryMealBucket === bucket || (w._ordinaryMealRetry || 0) > now
+        || state.active.some(event=>event.speakerId===w.rec.id)) continue;
+      if (kind==='festival_cup' && (window.HobunjiDrunkGameplayBridge?.npcDrunkFraction?.(w.rec.id)||0)>.5) continue;
+      w._ordinaryMealRetry = now+1500;
+      const ms = window.NpcDrinkInteraction?.playAutonomous?.(w,kind,kind==='festival_cup'
+        ? ()=>window.HobunjiDrunkGameplayBridge?.addNpcDrunkenness?.(w.rec.id,8,kind) : undefined,
+        {reason:kind==='festival_cup'?'having a drink':'eating a meal',allowWalking:true,preserveFacing:true});
+      if (ms>0) {w._ordinaryMealBucket=bucket;w._ordinaryMeal={kind,until:now+ms};}
+    }
+  }
+
+  // Acknowledge noteworthy events through the existing ambient speaker
+  // without converting a frightened NPC into a performance spectator.
+  // Combat/weather use actual live state; other subsystems may publish
+  // named stimuli on the established social bulletin board.
+  const witnessed = new Map();
+  let lastWitnessAt = -Infinity;
+  const witnessLines = {danger:'Watch out!',noise:'What was that?',magic:'Did you see that?',cry:'Is everything all right?',celebration:'Wonderful!',storm:'That storm is getting fierce.'};
+  function updateWorldWitness(walkers,player,area,now) {
+    if (!player || now-lastWitnessAt<12000) return false;
+    const stimuli = (window.NpcSocialStimuli?.getActive?.(area)||[]).filter(s=>witnessLines[s.type]);
+    const combat = window.Combat?.deps;
+    for (const enemy of combat?.hostileObjects||[]) {
+      const p=enemy.root?.position;
+      if (enemy.health>0 && enemy.areaId===area && p && !enemy._denHidden && /chase|attack|lunge/i.test(enemy.state||''))
+        stimuli.push({id:'danger:'+String(enemy.id||enemy.entityId||enemy.creatureKey||'encounter'),type:'danger',x:p.x,z:p.z,radius:5});
+    }
+    if (state.deps?.getWeather?.()==='storm' && /^(town|farm|wilderness)/.test(area)) {
+      stimuli.push({id:'storm:'+state.lastDay,type:'storm',x:player.x,z:player.z,radius:6});
+    }
+    for(const event of stimuli) {
+      if (!Number.isFinite(event.x)||!Number.isFinite(event.z) || (witnessed.get(event.id)||-Infinity)>now || Math.hypot(event.x-player.x,event.z-player.z)>10)continue;
+      const source={x:event.x,z:event.z};
+      const candidates=walkers.filter(w=>greetingAvailable(w)&&!w.animalDef&&!w.rec.isChild
+        && !w._npcRunning&&!w.currentScheduleTarget?.socialSessionId&&!w.currentScheduleTarget?.childPlayId
+        && w.currentScheduleTarget?.obligation!=='critical' && w.currentScheduleTarget?.interruptibility!==0
+        && !state.active.some(e=>e.speakerId===w.rec.id)
+        && !window.NpcInteractionPolicy?.isPassiveGreatFey?.(w.rec.id)
+        && !window.FestivalDialogue?.isStorytellingSpeaker?.(w.rec.id)
+        && Math.hypot(w.root.position.x-source.x,w.root.position.z-source.z)<=(event.radius||5)
+        && (w._seatedStationKey || window.NpcPathfinding?.canNpcBeeline?.(area,w.root.position.x,w.root.position.z,Math.floor(source.x),Math.floor(source.z),true)!==false))
+        .sort((a,b)=>(b.rec.personality?.sociability??.5)-(a.rec.personality?.sociability??.5));
+      const w=candidates[0];
+      if(!w)continue;
+      const rendered=show(w.root,witnessLines[event.type],{speakerId:w.rec.id,profile:w.profile,mode:'chathead',
+        faceWalker:w,faceTarget:source,faceMode:'head',tone:'social',traceSource:'ambient witnessed '+event.type});
+      if(rendered) {
+        witnessed.set(event.id,now+60000);lastWitnessAt=now;
+        if(witnessed.size>128)witnessed.delete(witnessed.keys().next().value);
+        return true;
+      }
+    }
+    return false;
+  }
+
   function updateGreetings(now) {
     const paused = !!(state.deps?.isDialogueOpen?.() || state.deps?.isPaused?.() || window.AuthoredCutsceneRuntime?.isActive?.()); // Story speech shares the normal ambient pause policy.
     if (paused) {
@@ -1095,6 +1299,8 @@
     window.GuardSystem?.scan?.(now, area, walkers, player);
     if (state.deps?.isDialogueOpen?.()) return; // Capture can open dialogue synchronously.
     if (window.PublicIndecency?.scan?.(now, area, walkers, player)) return;
+    updateOrdinaryMeals(walkers,area,now);
+    if (updateWorldWitness(walkers,player,area,now)) return;
     if (player) {
       for (const walker of walkers) {
         if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
@@ -1103,13 +1309,14 @@
         if (tryGreeting(walker, { id: 'player', name: state.deps.getPlayerName?.() || 'neighbor', ...player }, now, day, override)) return;
       }
     }
+    if (updateSocialSpeech(walkers,player,area,now,day)) return;
     for (const walker of walkers) {
       if (window.GuardSystem?.isPursuing?.(walker.rec?.id)) continue;
       const friends = friendSetFor(walker.rec?.id);
       for (const other of walkers) {
-        if (walker === other || window.GuardSystem?.isPursuing?.(other.rec?.id) || !friends.has(other.rec?.id)
+        if (walker === other || !greetingAvailable(other) || window.GuardSystem?.isPursuing?.(other.rec?.id) || !friends.has(other.rec?.id)
           || (other.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(other.rec.id))) continue; // Do not aim another NPC's conversation at a hidden baby walker.
-        if (tryGreeting(walker, { id: other.rec.id, name: other.rec.name, rec: other.rec, x: other.root.position.x, z: other.root.position.z, root: other.root }, now, day)) return;
+        if (tryGreeting(walker, { id: other.rec.id, name: other.rec.name, rec: other.rec, seated:!!other._seatedStationKey, x: other.root.position.x, z: other.root.position.z, root: other.root }, now, day)) return;
       }
     }
   }
@@ -1207,6 +1414,7 @@
     window.FestivalDialogue?.resetStory?.();
     state.active.splice(0).forEach(dispose);
     state.proximity.clear();
+    socialTurns.clear(); socialArea = null; witnessed.clear(); lastWitnessAt=-Infinity;
     state.lastBabySpeech = null; // Reset world-scoped baby-babble diagnostics alongside the active bubble list.
   }
 
@@ -1252,6 +1460,7 @@
     getDebug() {
       return {
         active: state.active.map(event => ({ speakerId: event.speakerId, greeting: event.greeting, directedAtPlayer: event.directedAtPlayer, faceMode: event.faceMode })),
+        autonomousGroups: [...socialTurns].map(([key,value])=>({key,...value})),
         lastFacing: state.lastFacingDebug ? { ...state.lastFacingDebug } : null,
         lastAddress: state.lastAddressDebug ? { ...state.lastAddressDebug } : null, // Current address choice exposed through existing mobile diagnostics.
         publicIndecency: window.PublicIndecency?.getDebug?.() || null,

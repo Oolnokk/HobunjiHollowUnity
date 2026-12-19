@@ -28,7 +28,7 @@ assert.match(
 );
 assert.match(
   ambient,
-  /if \(newborn\) \{[\s\S]{0,750}return true;\s*\}[\s\S]{0,220}applyGreetingHeadTurn\(walker, target\);/,
+  /if \(newborn\) \{[\s\S]*?return true;\s*\}[\s\S]*?if \(!rendered\) return false;\s*if \(!babyAnchor\) applyGreetingHeadTurn\(walker,target\);/,
   'newborn babbling returns before the head-turn owner, while player/NPC/toddler greetings retain head-only facing',
 );
 assert.match(
@@ -100,3 +100,37 @@ assert(Math.abs(walker.neckJoint.rotation.y + 65 * Math.PI / 180) < 1e-8, 'an un
 assert.equal(walker.rot, Math.PI / 4, 'greeting leaves body direction alone');
 
 console.log('Ambient greeting head-turn checks passed.');
+
+// Audit regression: the actual greeting implementation, with a renderer
+// that can decline to display (e.g. disabled scene) and a sleeping walker.
+{
+  const store = new Map();
+  const state = {lastDay:null,ledgerKey:null,greeted:new Set(),proximity:new Map(),active:[],
+    settings:{greetingRadiusTiles:3,greetingCooldownMs:0,durationMs:2000},
+    lastGreetingAt:0,deps:{getCurrentArea:()=> 'town',getWorldId:()=> 'test-world'}};
+  let rendered=false, shown=0, faced=0;
+  const fakeWindow={__hobunjiPlayerProfile:{characterId:'first'}};
+  const ctx={state,window:fakeWindow,localStorage:{getItem:key=>store.get(key),setItem:(key,value)=>store.set(key,value)},
+    show:()=>{shown++;return rendered?{}:null;},applyGreetingHeadTurn:()=>{faced++;},playerGreetingPolicy:()=>({allowed:true,mayUseActualName:true}),
+    resolveTargetName:()=> 'friend',playerGreetingFavor:()=>2,friendSetFor:()=>new Set(),weekdayGreetingFor:()=>null,templateLine:()=> 'Hello!'};
+  const block=ambient.slice(ambient.indexOf('  function greetPairKey('),ambient.indexOf('  function playerGreetingWaitMsForWalker('));
+  vm.runInNewContext(block,ctx);
+  const w={rec:{id:'audit-speaker'},area:'town',root:{position:{x:0,z:0}},_bedLieActive:true};
+  const target={id:'player',x:1,z:0};
+  ctx.ensureGreetingLedger(1);
+  assert.equal(ctx.tryGreeting(w,target,1000,1),false);
+  assert.equal(shown,0,'sleeping NPC never requests a bubble');
+  w._bedLieActive=false;
+  ctx.tryGreeting(w,target,2000,1);
+  assert.equal(ctx.tryGreeting(w,target,2400,1),false);
+  assert.equal(state.greeted.size,0,'failed render does not consume daily greeting');
+  assert.equal(faced,0,'failed render does not claim the neck');
+  rendered=true;
+  assert.equal(ctx.tryGreeting(w,target,2800,1),true);
+  assert.equal(state.greeted.size,1);
+  assert.equal(faced,1);
+  fakeWindow.__hobunjiPlayerProfile.characterId='second';
+  assert.equal(ctx.tryGreeting(w,target,3200,1),true,'different character has a distinct greeting ledger entry');
+  assert.equal(state.greeted.size,2);
+}
+console.log('Sleeping, failed-render and character-scoped greeting regressions passed.');

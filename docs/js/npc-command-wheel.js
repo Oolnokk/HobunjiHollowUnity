@@ -35,6 +35,7 @@
 
   // ── Claims ────────────────────────────────────────────────────────────
   function optionsFor(walker) {
+    if(window.NpcInteractionPolicy?.unavailableReason?.(walker))return [];
     if(window.FamilyBabyBurdens?.isProxyActive?.(walker?.rec?.id))return []; // Hidden infant NPCs are interacted with as physical Burdens, not as ordinary adults.
     try {
       const options=[...(window.NpcFollowing?.commandOptionsFor?.(walker)||[]),...(window.RomanceSystem?.commandOptionsFor?.(walker)||[]),...(window.FestivalSystem?.socialOptionsFor?.(walker)||[]),...(window.NpcSeatRequest?.optionsFor?.(walker)||[])];
@@ -95,7 +96,7 @@
       else wheelState.latched = true;
       return;
     }
-    if (!active?.walker) return;
+    if (!active?.walker || window.NpcInteractionPolicy?.unavailableReason?.(active.walker) || (deps.getNearbyNpcWalker && deps.getNearbyNpcWalker() !== active.walker)) return;
     debug.lastTap = { npcId: active.walker.rec?.id || null, at: Date.now() };
     deps?.openNpcDialogue?.(active.walker); // A tap is the original Talk.
   }
@@ -115,7 +116,7 @@
 #npcCommandWheel .socialActionLabel.muted{opacity:.5}
 #npcCommandWheel .socialActionLabel{transform:translate(-50%,-50%);pointer-events:none;z-index:1;position:absolute;left:50%;top:50%;width:112px;text-align:center;color:#fff;font:700 20px/1.15 "Pixelify Sans",system-ui,sans-serif;text-shadow:0 2px 4px #000}
 #npcCommandWheel .socialActionIcon{display:block;font-size:30px;line-height:1;margin-bottom:5px}
-#npcCommandWheelCenter{position:absolute;left:50%;top:50%;width:34%;height:34%;transform:translate(-50%,-50%);border-radius:50%;display:grid;place-items:center;z-index:2;text-align:center;padding:10px;box-sizing:border-box;background:rgba(10,4,8,.96);box-shadow:0 0 0 2px rgba(255,190,214,.24);color:#fff;font:700 19px/1.2 "Pixelify Sans",system-ui,sans-serif;pointer-events:none}
+#npcCommandWheelCenter{position:absolute;left:50%;top:50%;width:34%;height:34%;transform:translate(-50%,-50%);border-radius:50%;display:grid;place-items:center;z-index:2;text-align:center;padding:10px;box-sizing:border-box;background:rgba(10,4,8,.96);box-shadow:0 0 0 2px rgba(255,190,214,.24);color:#fff;white-space:pre-line;overflow-wrap:anywhere;font:700 19px/1.2 "Pixelify Sans",system-ui,sans-serif;pointer-events:none}
 `;
     document.head.appendChild(style);
   }
@@ -169,8 +170,13 @@
       label.append(icon, document.createTextNode(option.label || option.id));
       wheelEl.append(sector,label); // Wedge clipping affects only its background, leaving larger labels readable.
     });
-    centerEl.textContent = walker.rec?.name || 'Commands';
+    centerEl.textContent = wheelCenterLabel(walker);
     wheelEl.appendChild(centerEl);
+  }
+  function wheelCenterLabel(walker) {
+    const name = walker.rec?.name || 'Commands';
+    const activity = window.NpcInteractionPolicy?.activityLabel?.(walker);
+    return activity ? name+'\n'+activity : name;
   }
   function setSelected(index) {
     if (!wheelState) return;
@@ -178,7 +184,7 @@
     if (next === wheelState.selected) return;
     wheelState.selected = next;
     wheelEl.querySelectorAll('.socialActionSector').forEach((sector, i) => sector.classList.toggle('active', i === next));
-    centerEl.textContent = next >= 0 ? wheelState.options[next].label : (wheelState.walker.rec?.name || 'Commands');
+    centerEl.textContent = next >= 0 ? wheelState.options[next].label : wheelCenterLabel(wheelState.walker);
   }
   function selectFromVector(x, y, deadzone = 0.3) {
     if (Math.hypot(x, y) < deadzone) { setSelected(-1); return; }
@@ -210,6 +216,7 @@
   }
   function pollController(frame) {
     if (!wheelState || !frame?.pad) return;
+    if (window.NpcInteractionPolicy?.unavailableReason?.(wheelState.walker)) {closeWheel();return;}
     const x = Number(frame.pad.axes?.[0]) || 0, y = Number(frame.pad.axes?.[1]) || 0;
     if (Math.hypot(x, y) > 0.3) selectFromVector(x, y);
     const dodge = window.InputBindings?.getCurrentBindings?.()?.controller?.dodge || 'Button1';
@@ -248,7 +255,8 @@
     if (deps?.isCombatActive?.()) { closeWheel(); return false; }
     const current = wheelState;
     if (!current) return false;
-    const option = current.selected >= 0 ? current.options[current.selected] : null;
+    const selected = current.selected >= 0 ? current.options[current.selected] : null;
+    const option = selected && (!deps.getNearbyNpcWalker || deps.getNearbyNpcWalker() === current.walker) && optionsFor(current.walker).find(o=>o.id===selected.id);
     closeWheel();
     if (!option) return false;
     debug.lastCommit = { npcId: current.walker.rec?.id || null, option: option.id, at: Date.now() };
