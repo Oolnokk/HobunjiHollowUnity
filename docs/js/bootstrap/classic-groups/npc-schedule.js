@@ -5,7 +5,7 @@
     "js/npc-agenda.js?v=20261018a",
     "js/npc-activities.js?v=20261219hc5e507b",
     "js/npc-social-stimuli.js?v=20261219hab24891",
-    "js/npc-activity-planner.js?v=20261219h8e29470",
+    "js/npc-activity-planner.js?v=20261219npcTier2",
     "js/npc-scheduling.js?v=20261219h028b216",
     "js/weekend-npc-cliques.js?v=20261130weekend3",
     "js/npc-farm-plots.js?v=20261218hca3ed78",
