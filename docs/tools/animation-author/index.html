@@ -616,8 +616,8 @@ body[data-multi-avatar-author="true"] #leftPanel .panelSection { border-bottom: 
   scroll-padding-bottom: max(40px, calc(env(safe-area-inset-bottom) + 24px));
 }
 .maaPanelBody.maaDragScroll {
-  touch-action: none !important;
-  cursor: grab;
+  touch-action: pan-y !important;
+  cursor: auto;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -4342,6 +4342,7 @@ function animationUiTemplate() {
 }
 
 function installTouchDragScroll(scroller) {
+  return; // Native touch scrolling only: the old pointer-capture drag scroller moved the drawer a few pixels per swipe on phones.
   if (!scroller || scroller.dataset.maaTouchDragInstalled === 'true') return;
   scroller.dataset.maaTouchDragInstalled = 'true';
   scroller.classList.add('maaDragScroll');
@@ -8008,6 +8009,7 @@ function renderAttachmentRigInspector() {
     <section class="maaSection">
       <div class="maaSectionTitle"><b>${character ? 'Character species + gender rig' : 'Creature species rig'}</b><span class="maaBatchBadge">${escapeHtml(profileLabel)}</span></div>
       <div class="maaSmall maaMuted">This profile is shared by every matching ${character ? 'character species/gender combination' : 'creature species'}. ${character ? 'Posterior Y controls the resting hand height; each hand uses its matching shoulder target X and aims back toward that target.' : 'The points are fixed rig pivots.'} These are not animation keys.</div>
+      ${character ? '<div class="maaRow" style="margin:8px 0">'+'<button id="maaCycleRigCombos" class="secondary grow" title="Steps through every carrier species/gender with every pet species, one second each."></button></div>' : ''}
       <div class="maaRigConnectionDiagram">
         <div>${character ? 'Posterior' : 'Shoulder grip'}<br><span class="maaMuted">rider alignment</span></div>
         <b>→</b>
@@ -8023,7 +8025,7 @@ function renderAttachmentRigInspector() {
         <button id="maaRigSpaceBtn" class="secondary">Space: ${animationAuthor.transformSpace === 'local' ? 'Local' : 'World'}</button>
       </div>
       <div class="maaRigAnchorCard">${rigAnchorFieldMarkup(actor, selected)}</div>
-      ${character ? `<div class="maaRow" style="margin-top:8px"><button id="maaRandomRigShoulderPet" class="secondary grow"${randomRigShoulderPreviewBusy ? ' disabled' : ''}>Preview random shoulder pet</button><button id="maaHideRigShoulderPet" class="secondary">Hide pet</button></div><div class="maaRow" style="margin-top:6px"><button id="maaCycleRigCombos" class="secondary grow" title="Steps through every carrier species/gender with every pet species, one second each."></button></div>` : ''}
+      ${character ? `<div class="maaRow" style="margin-top:8px"><button id="maaRandomRigShoulderPet" class="secondary grow"${randomRigShoulderPreviewBusy ? ' disabled' : ''}>Preview random shoulder pet</button><button id="maaHideRigShoulderPet" class="secondary">Hide pet</button></div>` : ''}
       <div class="maaRow" style="margin-top:8px">
         <button id="maaResetRigAnchorBtn" class="secondary grow">Reset selected coordinate</button>
         <button id="maaCopyRigProfileBtn" class="secondary grow">Copy profile JSON</button>
