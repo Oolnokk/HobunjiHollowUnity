@@ -375,7 +375,7 @@
           .filter(node => !node.hidden && !node.disabled && node.getClientRects().length > 0);
         if (candidates.length) {
           const current = candidates.indexOf(document.activeElement);
-          const next = (current + (event.shiftKey ? -1 : 1) + candidates.length) % candidates.length;
+          const next = current < 0 ? (event.shiftKey ? candidates.length - 1 : 0) : (current + (event.shiftKey ? -1 : 1) + candidates.length) % candidates.length;
           candidates[next].focus({ preventScroll: false });
         }
         event.preventDefault();
