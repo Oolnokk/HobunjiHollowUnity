@@ -85,7 +85,7 @@ assert.equal(T.reconcileBatch(walkers),false);
 delete window.DevTestingSwitchbox;
 window.NpcPathfinding.areaLinksFrom = (from, opts) => {
   assert.equal(opts.warmBuildings, false, 'map discovery must not generate off-map geometry');
-  return from === 'town' ? [{ toArea: 'inn' }] : from === 'inn' ? [{ toArea: 'inn_room' }] : [];
+  return from === 'town' ? [{ toArea: 'inn' }, { toArea: 'map_i_town_mine_safe' }] : from === 'inn' ? [{ toArea: 'inn_room' }] : [];
 };
 T.init({
   getCurrentArea: () => area,
@@ -97,6 +97,7 @@ area = 'town';
 assert.equal(T.sameSimulationMap('town', 'inn'), true);
 assert.equal(T.sameSimulationMap('town', 'inn_room'), true, 'nested town rooms belong to town');
 assert.equal(T.sameSimulationMap('town', 'farm'), false);
+assert.equal(T.sameSimulationMap('town', 'map_i_town_mine_safe'), false, 'town mine is a separate gameplay map');
 const indoorResident = actor('indoorResident', 'inn_room');
 targets.set('indoorResident', goal('inn_room'));
 T.reconcileBatch([indoorResident]);
@@ -147,5 +148,12 @@ assert.equal(lightMoves,movesBeforeApproach,'a visible target must never receive
 const quest = actor('quest','inn_room',{root:{position:{x:4,z:4}},currentScheduleTarget:{...goal('inn_room'),overrideOwner:'quest'}});
 assert.equal(T.step(quest,1/60),1/60,'quest-owned residents retain their native simulation');
 assert.ok(lightMoves>=1,'first distant schedule evaluation places the actor');
+// A far-away NPC leaving town must not run expensive locomotion to cross map boundaries.
+targets.set('far',goal('farm',6,7));minute++;
+const beforeDeparture=lightMoves;
+assert.equal(T.step(far,1/60),null,'distant map departure does not tick the walker');
+assert.equal(far.area,'farm','distant NPC relocates to its new schedule map');
+assert.equal(lightMoves,beforeDeparture+1,'the departure is one logical placement');
+assert.equal(T.skipDormant(far),true,'departing resident parks immediately');
 assert.ok(T.getDebug().lightweight.skippedTicks>0,'tier counters are available in the mobile debug snapshot');
 console.log('Lazy NPC schedule boundaries passed');
