@@ -91,7 +91,7 @@
     g.mode='idle';g.target=null;g.opponent=null;g.reason=null;
     for(const c of g.members){clearCombat(c);if(c.state==='chase'||c.state==='patrol-chase'||c.state==='herd-panic')c.state='return';}
   }
-  function tick(dt,actors,players,companions,area,tile,layout,worldKey,unobserved=false,livingCounts=null) {
+  function tick(dt,actors,players,companions,area,tile,layout,worldKey,unobserved=false,livingCounts=null,night=false) {
     reset(worldKey);
     const elapsed=(clocks.get(area)||0)+Math.max(0,dt||0);
     if(elapsed<STEP_S)return;
@@ -120,7 +120,7 @@
       }
       if(g.mode==='fight'&&(!live(g.target,area)||(!g.opponent&&g.members.every(c=>distance2(c,g.target)>(tile*16)**2))))end(g);
       if(g.mode==='idle'){
-        planGrazing(g,layout,tile,elapsed);
+        if(!night)planGrazing(g,layout,tile,elapsed);
         const mother=g.members.find(c=>c.isHerdMother);
         if(mother){
           const near=other=>live(other,area)&&other!==mother&&other.herdKey!==mother.herdKey&&distance2(mother,other)<=(tile*1.75)**2;

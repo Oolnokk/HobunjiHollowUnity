@@ -48,6 +48,13 @@ function makeGrid(rows, cols, type, water = 0) {
   for (let i = 0; i < 20; i++) windowObject.WaterSystem.recomputeWater(false, townGrid, ROWS, COLS);
   assert(townGrid[2][2].water > 0.1, 'strength-3 rain should overcome town drainage and build floodwater');
 
+  for(const row of townGrid)for(const tile of row)tile.water=3;
+  windowObject.WaterSystem.recomputeWater(false,townGrid,ROWS,COLS);
+  assert.equal(windowObject.WaterSystem.isTownFloodEmergency(),true,'a flooded unrendered town triggers shelter without mesh updates');
+  for(const row of townGrid)for(const tile of row)tile.water=0;
+  calendar.rainStrength=1;
+  windowObject.WaterSystem.recomputeWater(false,townGrid,ROWS,COLS);
+  assert.equal(windowObject.WaterSystem.isTownFloodEmergency(),false,'drainage clears shelter without rendering');
   const debug = windowObject.WaterSystem.debugFloodSnapshot();
   assert.equal(debug.town.stormDrainRainEquivalent, 1.65, 'debug snapshot should expose town drain calibration');
   assert.equal(debug.town.floodEmergencyEnterFraction, 0.88, 'shelter entry should be calibrated as a fraction of max depth');

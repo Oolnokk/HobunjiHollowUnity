@@ -142,15 +142,23 @@
     }
     return state.spot;
   }
-  function scanPrey(c, actors, tile) {
+  function scanPrey(c, actors, ctx) {
     const rule = profile(c);
     if (!rule?.hunts?.length) return null;
-    const maxD2 = (rule.huntRadiusTiles * tile) ** 2;
+    const maxD2 = (rule.huntRadiusTiles * ctx.tile) ** 2;
+    // The frame context is shared by all actors; build each diet's candidate list once.
+    // Position, life and immunity are still read live, preserving roster-order ties.
+    let candidates=actors; // Uncertified/standalone callers still evaluate their supplied live roster.
+    if(ctx.stableRoster===actors){
+      const diets=ctx.preyCandidates||(ctx.preyCandidates=new Map());
+      candidates=diets.get(rule);
+      if(!candidates){candidates=actors.filter(other=>rule.hunts.includes(kindOf(other)));diets.set(rule,candidates);}
+    }
+    const now = performance.now(); // One clock read per actual perception scan, not per candidate.
     let chosen = null, best = maxD2;
-    for (const other of actors) {
+    for (const other of candidates) {
       if (other === c || !available(other) || other.areaId !== c.areaId ||
-          other.state === 'fleeing-low-health' || other._fleeCooldownUntil > performance.now() ||
-          !rule.hunts.includes(kindOf(other))) continue;
+          other.state === 'fleeing-low-health' || other._fleeCooldownUntil > now || !rule.hunts.includes(kindOf(other))) continue;
       const dx = c.x - other.x, dy = c.y - other.y;
       const d2 = dx * dx + dy * dy;
       if (d2 < best) { best = d2; chosen = other; }
@@ -174,8 +182,7 @@
     const s = stateFor(c), spot = ensureFoodSpot(c, s, ctx), radius = ctx.tile * GUARD_RADIUS_TILES;
     if (!spot) return null;
     let best = null, bestD2 = radius * radius;
-    const candidates = [...players, ...actors]; // Local proximity checked only at the 350ms guard cadence.
-    for (const other of candidates) {
+    for (const candidates of [players,actors]) for (const other of candidates) { // Preserve player-first tie order without copying the roster.
       if (!other || other === c || other.isCompanion || other.health <= 0 ||
           (other.creatureKey && kindOf(other) === kindOf(c)) ||
           (other.areaId != null && other.areaId !== c.areaId) ||
@@ -244,7 +251,7 @@
     state.nextHuntScanS -= dt;
     if (state.nextHuntScanS > 0) return;
     state.nextHuntScanS = HUNT_TICK_SECONDS;
-    const prey = scanPrey(c, actors, ctx.tile);
+    const prey = scanPrey(c, actors, ctx);
     if (prey) {
       if (ctx.ambientHuntGate && !canStartAmbientHunt(c, prey, players, ctx, food.huntRadiusTiles, 'food')) return;
       c.state = 'patrol-chase';
