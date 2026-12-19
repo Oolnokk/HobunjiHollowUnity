@@ -20,6 +20,7 @@ function slice(from, to) {
   return game.slice(start, end);
 }
 const evictionBlock = slice('// ── Inactive wilderness zone cache', 'window.__zoneCacheDebug =');
+const turnoverFns = slice('const _dirtyZoneScenes = new Set();', '// Surface Y for a tile'); // Includes the actual pending-generation occupancy guard.
 const persistenceFns = slice('function _captureLivePreviewZonePersistence(mapId)', 'function _disposeTownSceneForLivePreview');
 
 function makeWorld(config) {
@@ -59,7 +60,7 @@ function makeWorld(config) {
   vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/entity-distance-lod.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/wildlife-visual-lod.js'), 'utf8'), context); // The real isStreamableCorpse decides what may become data.
   vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/zone-bandit-release.js'), 'utf8'), context); // The real module game.js hands bandit-only zones to.
-  vm.runInContext(`${persistenceFns}\n${evictionBlock}\nwindow.ZoneBanditRelease.init({ zoneResidents, hostileObjects, corpseObjects, companionObjects, getCurrentArea: () => currentArea, despawnCreature, forgetCampState: id => window.BanditCamps.forgetZoneState(id) });\nthis.api = { releaseResidentRigs, parkZoneNpcs, noteZoneVisited, trimZoneCache, scheduleZoneCacheTrim, zoneEvictionBlocker, evictZoneScene, rebindZoneResidents, order: _zoneVisitOrder };`, context, { filename: 'zone-cache.js' });
+  vm.runInContext(`${turnoverFns}\n${persistenceFns}\n${evictionBlock}\nwindow.ZoneBanditRelease.init({ zoneResidents, hostileObjects, corpseObjects, companionObjects, getCurrentArea: () => currentArea, despawnCreature, forgetCampState: id => window.BanditCamps.forgetZoneState(id) });\nthis.api = { releaseResidentRigs, parkZoneNpcs, noteZoneVisited, trimZoneCache, scheduleZoneCacheTrim, zoneEvictionBlocker, evictZoneScene, rebindZoneResidents, order: _zoneVisitOrder, pending: _pendingTothalZoneTurnovers };`, context, { filename: 'zone-cache.js' });
   const addZone = id => zoneScenes.set(id, { scene: Object.assign(traversable([]), { cleared: false }), grid: ['grid-' + id], cols: 200, rows: 200 });
   const visit = id => { addZone(id); context.currentArea = id; context.api.noteZoneVisited(id); };
   return { registry, holderCalls, farmScene, buildingScenes, traversable, context, api: context.api, timers, disposed, campfireReleases, logs, persist, zoneScenes, hostiles, corpses, companions, npcs, despawned, forgotten, state, addZone, visit };
@@ -386,3 +387,14 @@ assert.match(game, /_zoneScenes\.set\(mapId, info\);\s*\n\s*rebindZoneResidents\
 assert.match(fs.readFileSync(path.join(root, 'docs/js/wilderness-campfire.js'), 'utf8'), /releaseVisualIfZone/, 'the campfire exposes the visual release');
 
 console.log('zone cache eviction regression passed');
+
+// A guest inside a retained den pins the exterior even when the inactive cache limit is zero.
+{
+  const w=makeWorld({game:{zoneCache:{maxInactiveZones:0}}});
+  w.visit('map_a'); w.visit('map_b');
+  w.api.pending.set('map_a',{});
+  const guest={areaId:'map_i_den_map_a_1',x:0,y:0,health:100};
+  w.registry.registerPlayer(guest);
+  w.api.trimZoneCache();
+  assert(w.zoneScenes.has('map_a'),'retained den generation cannot be evicted by an unrelated local visit');
+}

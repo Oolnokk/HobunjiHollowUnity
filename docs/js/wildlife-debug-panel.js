@@ -94,6 +94,13 @@
     </div>`;
   }
 
+  function renderRegionalEcology() {
+    const rows=window.WildlifeSpawn?.regionalCensus?.()||[]; // Only when the existing Wildlife dev tab is refreshed.
+    if(!rows.length)return '';
+    return '<div style="padding:8px 10px;margin-bottom:8px;border:1px solid rgba(133,190,120,.28);border-radius:6px;font-size:12px"><b>Regional ecology</b>'+rows.map(r=>
+      '<div>'+deps.esc(r.zone)+' · day '+r.day+' · food '+r.food+'% · '+r.adults+' adults ('+r.latent+' latent) · '+r.young+' juveniles · '+r.births+' births / '+r.grown+' matured · '+r.losses+' unseen hunt losses · '+r.huntWindows+' hunt / '+r.rivalWindows+' rival windows'+(r.disruption?' · '+deps.esc(r.disruption.tribe)+' postpones window '+(r.disruption.slot+1):'')+'</div>').join('')+'</div>';
+  }
+
   function renderRoamingHerdCensus() {
     const zoneId = deps.getCurrentArea?.();
     if (!zoneId) return '';
@@ -271,7 +278,7 @@
     const container = document.getElementById('wildlifeDenList');
     if (!container) return;
     if(!container._herdMireBound&&typeof container.addEventListener==='function'){container.addEventListener('change',event=>{if(event.target?.classList?.contains('herd-mire-toggle'))window.HerdMigration?.setMire(event.target.checked);});container._herdMireBound=true;} // Delegation survives census DOM refreshes.
-    const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRoamingHerdCensus() + renderHipGripDiagnostics() + renderCloudForestHummingbirdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderSkeeriFlightCensus() + renderPingdortCensus();
+    const censusHtml = renderDenNestCensus() + renderNestingSpeciesAudit() + renderDenTurnoverCensus() + renderRegionalEcology() + renderRoamingHerdCensus() + renderHipGripDiagnostics() + renderCloudForestHummingbirdCensus() + renderCaveGeometryCensus() + renderTzatzulCensus() + renderSkeeriFlightCensus() + renderPingdortCensus();
     if (!window.WildlifeSpawn.getDenGenotypes().size) {
       container.innerHTML = censusHtml + '<div style="opacity:.6;padding:8px 0">No den-family genotypes generated yet this session. Roaming herds are reported separately above because they do not belong to caverns.</div>';
       return;

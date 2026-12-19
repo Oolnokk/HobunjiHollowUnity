@@ -65,3 +65,10 @@ assert.equal(ca[0].targetCreature,cb[1],'nearest rival refreshes on perception t
 cb[1].health=0;api.apply(ca[0],[]);
 assert.equal(ca[0].targetCreature,cb[0],'death invalidates cached target immediately');
 console.log('PASS shared herd conflict, retreat, maternal defense, grazing route, slot replacement and integration seams');
+
+// Previously every sub-.25s frame returned without accumulating it, so the observed herd never formed a group at normal FPS.
+const liveA=[actor('liveA',0),actor('liveA',1)],liveB=[actor('liveB',0),actor('liveB',1)];
+for(let frame=0;frame<14;frame++) step(1/60,[],[...liveA,...liveB],'live-frames');
+assert(!api.fighting(liveA[0]),'perception does not run sooner than its quarter-second budget');
+step(1/60,[],[...liveA,...liveB],'live-frames');
+assert(api.fighting(liveA[0])&&api.fighting(liveB[0]),'15 ordinary frames trigger the same group conflict as one quarter-second call');

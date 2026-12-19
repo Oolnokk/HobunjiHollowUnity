@@ -42,7 +42,7 @@ function fixture() {
       water.tickSimulation(1 / 60, area, { gameHoursPerSecond: vm.runInContext(waterRateExpression, context) });
     }
   }
-  return { clock, calendar, advance, ticks: () => ticks,
+  return { clock, calendar, advance, ticks: () => ticks, context, window, water,
     setSpeed: speed => panels.get('time-weather').onAction('speed', { speed }),
     openWait() {
       document.body = { appendChild: root => roots.push(root) };
@@ -101,3 +101,48 @@ assert.equal(away.ticks(), 0);
 }
 
 console.log('water/calendar cadence: eight ticks per game hour across speed changes; paused clocks, Sleep/Wait locks and off-map gating passed');
+
+// The farm and town still share a cursor, but an absent town advances cheap representatives.
+{
+  const window={};const context=vm.createContext({window,console});
+  vm.runInContext(waterSource,context);
+  const water=window.WaterSystem,farm=[[{type:'grass',water:0}]],town=[[{type:'grass',water:0}]];let farmTicks=0,townTicks=0;
+  let area='mine';
+  water.init({getGrid:()=>farm,getTownGrid:()=>town,getTownZone:()=>({rows:1,cols:1}),getCurrentArea:()=>area,
+    calendar:{isRaining:false},MAX_WATER:3,RAIN_RATE:.018,TileType:{GRASS:'grass',RIVER:'river',STREAM:'stream',TRENCH:'trench',PADDY:'paddy'},
+    isSolid:()=>false,clamp:(v,a,b)=>Math.max(a,Math.min(v,b)),getTownSouthLevel:()=>[0]});
+  water.recomputeWater=(decay,grid)=>{if(grid===town)townTicks++;else farmTicks++;};
+  water.resetFarmClock(30);
+  water.tickSimulation(0,'mine',{absoluteHour:31});
+  assert.equal(farmTicks,8);assert.equal(townTicks,0,'no full town-grid solver while absent');
+  assert.equal(water.farmClockDebug().townCoarseSteps,8);
+  area='town';
+  water.tickSimulation(1,'town',{absoluteHour:31,gameHoursPerSecond:.125});
+  assert.equal(townTicks,0,'arrival materializes but does not replay elapsed ticks');
+  assert.equal(water.farmClockDebug().townMaterializations,1);
+  water.advanceFarmClock(33);
+  assert.equal(farmTicks,24);assert.equal(townTicks,16);
+  assert.equal(water.farmClockDebug().townSteps,16);
+  assert.equal(water.farmClockDebug().townCoarseSteps,8);
+}
+
+// Integrate the actual game.js clock listener instead of manually invoking resetFarmClock.
+{
+  const {clock,context,water}=fixture();
+  water.init({getGrid:()=>[[{}]],getTownGrid:()=>[]});
+  let solves=0;water.recomputeWater=()=>solves++;
+  context.farmExpansion={active:false};
+  const start=gameSource.indexOf('      window.CalendarSystem?.onClockAdvance?.(record => {');
+  const end=gameSource.indexOf('\n      });',start);
+  assert(start>=0&&end>start);
+  vm.runInContext(gameSource.slice(start,end+9),context);
+  water.resetFarmClock(clock.getAbsoluteGameHour());
+  clock.restoreClock({day:20,time01:.5,source:'debug-jump'});
+  water.advanceFarmClock(clock.getAbsoluteGameHour());
+  assert.equal(solves,0,'forward restore may not simulate the skipped weeks');
+  clock.advanceClock({minutes:15,source:'test'});
+  assert.equal(solves,2,'a true fractional skip advances water immediately, without needing a rendered frame');
+  clock.restoreClock({day:1,time01:0,source:'debug-jump'});
+  water.advanceFarmClock(clock.getAbsoluteGameHour());
+  assert.equal(solves,2,'backward restore also does no work');
+}

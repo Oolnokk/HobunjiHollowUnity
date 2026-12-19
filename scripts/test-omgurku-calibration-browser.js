@@ -116,18 +116,25 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     await page.locator('#weaponPreviewStance').selectOption('lightWeapon');
     await page.waitForFunction(()=>Math.abs(window.HobunjiOmgurkuWeaponPreview.snapshot().sample.bodyYawRad+40*Math.PI/180)<1e-7);
     const mounted=await page.evaluate(()=>{
+      // Sync a complete preview pose after the asynchronously measured canonical grip becomes available.
+      window.HobunjiOmgurkuWeaponPreview.update(0);
       const root=window.HobunjiOmgurkuCalibration.context().model,c=root.userData.omgurkuComposite;
-      const p=window.HobunjiOmgurkuWeaponPreview.snapshot().sample;
+      const preview=window.HobunjiOmgurkuWeaponPreview.snapshot(),p=preview.sample;
       const expected=new window.THREE.Vector3(c.upper.userData.handAttachX*p.mirrorBlend+p.x,c.upper.userData.handAttachY+p.y,p.z);
+      // Both the legacy fallback and the newer material-grip percentage projection must use the same mounted frame.
       window.HobunjiSpeciesPoseScale.transformPosePoint(expected,{cx:0,cy:Number(c.upper.userData.poseCentroidY ?? c.upper.userData.portraitModelHeight / 2),cz:0,floorY:0,baseY:c.upper.userData.handAttachY,
         speciesId:'engh-sho',gender:'male',rigScaleY:1,modelHeight:c.upper.userData.portraitModelHeight,
-        armLength:c.upper.userData.armLength,poseOrbitScale:c.upper.userData.poseOrbitAxes ?? c.upper.userData.poseOrbitScale});
+        armLength:c.upper.userData.armLength,poseOrbitScale:c.upper.userData.poseOrbitAxes ?? c.upper.userData.poseOrbitScale,
+        gripAvatar:c.upper,gripSpace:c.riderFrame,gripContext:'melee',
+        gripPose:p,gripToolKey:preview.toolKey,gripScale:p.scale});
       return {offset:c.riderFrame.position.y,height:c.upper.userData.portraitModelHeight,
         error:expected.distanceTo(root.userData.proceduralHandToolHolder.position),
+        normalized:window.HobunjiSpeciesPoseScale.canonicalGripReady,
         hands:root.userData.proceduralHandRig.parent===c.riderFrame};
     });
     assert.equal(mounted.offset,-mounted.height/2,'mounted rider floor compensates portrait center');
-    assert(mounted.error<1e-8 && mounted.hands,'Engh-sho weapon poses and idle hands share mounted floor coordinates');
+    assert(mounted.error<1e-8 && mounted.hands,
+      'Engh-sho weapon poses and idle hands share mounted floor coordinates: '+JSON.stringify(mounted));
     if(process.env.HOBUNJI_WEAPON_QA_SCREENSHOT){
       await page.locator('#angleBtn').click();
       await page.waitForTimeout(300);

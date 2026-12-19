@@ -96,7 +96,7 @@
   function update(dt) {
     if (!enabled || !deps) return;
     stepBuild(); // Finish a build already under way even if co-op just ended: it is cheap to complete and leaves nothing half-built.
-    if (!window.TimeConsensus?.shouldGate?.()) return;
+    if (!window.TimeConsensus?.shouldGate?.()) { populated.clear(); return; }
     accum += Math.max(0, Number(dt) || 0);
     if (accum < INTERVAL_S) return;
     const step = Math.min(MAX_DT_S, accum);
@@ -107,7 +107,9 @@
     populateAccum += step;
     const populateNow = populateAccum >= POPULATE_INTERVAL_S;
     if (populateNow) populateAccum = 0;
-    for (const area of targetAreas()) {
+    const targets=targetAreas(); // Guest departure releases the entry gate; periodic updates are not new arrivals.
+    for(const area of populated)if(!targets.includes(area))populated.delete(area);
+    for (const area of targets) {
       if (!scope.hasScene(area)) {
         // Stage 3: nobody has built this guest's zone on the host. The build is ~2 s of work, so it never runs inside this update:
         // startBuild() tells the host why the game is about to hitch, lets that paint, then stepBuild() advances it one phase
@@ -122,7 +124,7 @@
       }
       try {
         scope.with(area, () => {
-          if (populateNow || !populated.has(area)) { if (deps.populate?.()) { populated.add(area); stats.populated++; } }
+          if (populateNow || !populated.has(area)) { if (deps.populate?.(!populated.has(area))) { populated.add(area); stats.populated++; } }
           deps.tickPre?.(step); deps.tickHostiles(step); // Bandit sleep/wake first, like the local order (camps pre-pass, then hostiles).
         });
         stats.ticks++;
@@ -136,7 +138,7 @@
 
   window.RemoteAreaTick = {
     init, update, targetAreas,
-    setEnabled(on) { enabled = !!on; accum = 0; if (!enabled) { steppingArea = null; building = false; } return enabled; }, // A part-built zone stays resumable in the driver; the next request for it finishes it.
+    setEnabled(on) { enabled = !!on; accum = 0; if (!enabled) { steppingArea = null; building = false; populated.clear(); } return enabled; }, // A part-built zone stays resumable in the driver; the next request for it finishes it.
     isEnabled: () => enabled,
     isBuilding: () => building,
     getDebug: () => ({ enabled, ...stats, lastAreas: stats.lastAreas.slice() }),

@@ -47,10 +47,12 @@
   let forceNextGullet = false; // Used by the mobile-safe debug panel to guarantee the next Gullet encounter.
   let previousFishingState = null; // Used to detect minigame teardown and clean Gullet presentation reliably.
 
-  const frenzyState = { // Used to persist the one nearby frenzy event across render frames.
+  const frenzyAreas = new Map(); // Logical deadlines and coordinates only, never scene objects.
+  let unsubscribeFrenzyClock = null; // The fishing owner listens to clock restores, with one subscription across reinit.
+  let frenzyClockIdentity = null, frenzyClockHour = null; // Reset on world/cycle change or clock restoration.
+  const frenzyState = { // Active area's rendered frenzy, separate from its logical record.
     event: null,
     lastArea: null,
-    lastHour: null,
     spawnDelayHours: randomRange(FRENZY_CONFIG.initialDelayHours),
     realScanCooldown: 0,
   };
@@ -155,9 +157,13 @@
     });
   }
 
-  function clearFrenzyEvent() {
+  function clearFrenzyEvent(preserveLogical = false) {
     const event = frenzyState.event; // Used to remove every visual belonging to the active frenzy.
     if (event?.tiles) event.tiles.forEach(disposeFrenzyMarker);
+    if (!preserveLogical && event) {
+      const record = frenzyAreas.get(event.area);
+      if (record) record.event = null;
+    }
     frenzyState.event = null;
   }
 
@@ -198,6 +204,7 @@
   }
 
   function spawnFrenzyEvent(force = false) {
+    observeFrenzyClock(); // Debug spawning and ordinary spawning share the same logical world clock and area.
     if (frenzyState.event) return frenzyState.event;
     const area = fishingDeps?.getCurrentArea?.(); // Used to bind the event to the current wilderness scene.
     if (!fishingZoneForArea(area)) return null;
@@ -215,6 +222,11 @@
       tiles: markers,
       ageRealSeconds: 0,
     };
+    const record = frenzyAreas.get(area); // Store the actual patch and expiry, independent of its meshes.
+    if (record && Number.isFinite(frenzyClockHour)) {
+      record.event = { expiresAt: frenzyClockHour + frenzyState.event.remainingHours, tiles: markers.map(({col,row})=>({col,row})) };
+      record.nextAt = record.event.expiresAt + randomRange(FRENZY_CONFIG.respawnDelayHours);
+    }
     fishingDeps?.showToast?.('A fishing frenzy is churning nearby!', true);
     window.__farmLog?.(`[fishing-events] frenzy spawned area=${area} tiles=${markers.map(m => `${m.col},${m.row}`).join('|')} lifetime=${frenzyState.event.remainingHours.toFixed(2)}h`, 'fish');
     return frenzyState.event;
@@ -229,37 +241,73 @@
     return event.tiles.some(tile => tile.key === key);
   }
 
-  function updateFrenzyClock(dt) {
-    const area = fishingDeps?.getCurrentArea?.(); // Used to clear event visuals immediately on a scene/zone change.
-    if (area !== frenzyState.lastArea) {
-      clearFrenzyEvent();
-      frenzyState.lastArea = area;
-      frenzyState.lastHour = null;
-      frenzyState.spawnDelayHours = randomRange(FRENZY_CONFIG.initialDelayHours);
+  function rebaseFrenzyClock(record) {
+    if (record?.kind !== 'restore' || !Number.isFinite(frenzyClockHour)) return;
+    const from=record.from,to=record.to; // A clock restore changes the epoch, not the time remaining.
+    const delta=((to?.day-from?.day)+(to?.time01-from?.time01))*24;
+    if(!Number.isFinite(delta))return;
+    for(const state of frenzyAreas.values()){
+      state.nextAt+=delta;
+      if(state.event)state.event.expiresAt+=delta;
     }
-    const hour = Number(fishingDeps?.getHour?.()); // Used as the live in-game clock so frenzy lifetime is measured in game-hours, not real seconds.
+    frenzyClockHour+=delta;
+  }
+
+  function observeFrenzyClock() {
+    const area = fishingDeps?.getCurrentArea?.();
+    const hour = window.CalendarSystem?.getAbsoluteGameHour?.(); // Monotonic, including explicit Sleep/Wait and multi-day skips.
     if (!Number.isFinite(hour)) return;
-    let deltaHours = 0; // Used to advance frenzy lifetime/cooldown across normal clock progression and midnight wrap.
-    if (Number.isFinite(frenzyState.lastHour)) {
-      deltaHours = (hour - frenzyState.lastHour + 24) % 24;
-      if (deltaHours > 12) deltaHours = 0;
+    const identity = String(window.__hobunjiPlayerProfile?.worldId || window.__hobunjiPlayerProfile?.playerId || 'session') + '|' + (window.CalendarSystem?.tothalCycle?.() || 1);
+    if (identity !== frenzyClockIdentity || (Number.isFinite(frenzyClockHour) && hour < frenzyClockHour)) {
+      clearFrenzyEvent();
+      frenzyAreas.clear();
+      frenzyClockIdentity = identity;
+      // All authored fish-bearing regions begin aging at the same world-clock observation.
+      for (const zone of Object.keys(AREA_TO_FISH_ZONE))
+        frenzyAreas.set(zone,{nextAt:hour+randomRange(FRENZY_CONFIG.initialDelayHours),event:null});
     }
-    frenzyState.lastHour = hour;
-    if (frenzyState.event) {
-      frenzyState.event.remainingHours -= deltaHours;
-      frenzyState.event.ageRealSeconds += dt;
-      if (frenzyState.event.remainingHours <= 0) {
-        clearFrenzyEvent();
-        frenzyState.spawnDelayHours = randomRange(FRENZY_CONFIG.respawnDelayHours);
+    frenzyClockHour=hour;
+    const changedArea = area !== frenzyState.lastArea;
+    if (changedArea) {
+      clearFrenzyEvent(true);
+      frenzyState.lastArea=area;
+      frenzyState.realScanCooldown=0;
+    }
+    return hour;
+  }
+
+  function updateFrenzyClock(dt) {
+    const hour=observeFrenzyClock();
+    if(!Number.isFinite(hour))return;
+    const area=frenzyState.lastArea;
+    const record=frenzyAreas.get(area);
+    if(!record)return;
+    if(record.event && hour>=record.event.expiresAt) {
+      clearFrenzyEvent(true);
+      record.event=null;
+    }
+    if(record.event) {
+      // Restore unexpired coordinates on re-entry, without retaining the old scene.
+      const scene=fishingDeps?.getActiveScene?.();
+      if(frenzyState.event?.tiles.some(tile=>tile.group?.parent!==scene))clearFrenzyEvent(true);
+      if(!frenzyState.event && scene) {
+        const tiles=record.event.tiles.filter(({col,row})=>isWaterEdgeTile(col,row));
+        const markers=tiles.map(({col,row})=>buildFrenzyMarker(area,col,row)).filter(Boolean);
+        if(markers.length)frenzyState.event={area,remainingHours:record.event.expiresAt-hour,tiles:markers,ageRealSeconds:0};
+        else if(!tiles.length)record.event=null; // Terrain was replaced or edited while absent.
       }
-    } else if (fishingZoneForArea(area)) {
-      frenzyState.spawnDelayHours -= deltaHours;
-      frenzyState.realScanCooldown -= dt;
-      if (frenzyState.spawnDelayHours <= 0 && frenzyState.realScanCooldown <= 0) {
-        frenzyState.realScanCooldown = 0.75;
-        const spawned = spawnFrenzyEvent(false); // Used to attempt the due random event only when suitable shoreline is actually nearby.
-        if (spawned) frenzyState.spawnDelayHours = randomRange(FRENZY_CONFIG.respawnDelayHours);
+      if(frenzyState.event){
+        frenzyState.event.remainingHours=record.event.expiresAt-hour;
+        frenzyState.event.ageRealSeconds+=dt;
       }
+      if(record.event)return;
+    }
+    frenzyState.spawnDelayHours=record.nextAt-hour;
+    frenzyState.realScanCooldown-=dt;
+    if(hour>=record.nextAt && frenzyState.realScanCooldown<=0){
+      frenzyState.realScanCooldown=.75;
+      // Keep the authored nearby-shore placement and avoid global water-tile scans.
+      if(!spawnFrenzyEvent(false))record.nextAt=hour+FRENZY_CONFIG.retryDelayHours;
     }
   }
 
@@ -693,13 +741,19 @@
           return currentCastFrenzy && source === 'fishing' ? boostedFishingStars(baseStars) : baseStars;
         },
       };
+      clearFrenzyEvent();
       fishingDeps = decorated;
+      frenzyAreas.clear(); frenzyClockIdentity = null; frenzyClockHour = null;
+      frenzyState.lastArea=null; frenzyState.realScanCooldown=0;
+      unsubscribeFrenzyClock?.();
+      unsubscribeFrenzyClock=window.CalendarSystem?.onClockAdvance?.(rebaseFrenzyClock);
       return originalInit.call(api, decorated);
     };
     if (typeof originalBeginCast === 'function') {
       api.beginCast = (...args) => {
         resetGulletEncounter(); // A new cast cannot inherit an escaped or pending previous Gullet.
         const priorState = api.state;
+        updateFrenzyClock(0); // A same-frame cast after arrival/skip uses current logical frenzy state.
         currentCastFrenzy = frenzyAtReticle();
         const gulletSpawnChance = Math.min(0.9, GULLET_CONFIG.spawnChance * (1 + (window.PerkSystem?.rank('fishing', 'increaseGulletSpawnRate') || 0) * 0.35)); // Increase Gullet Fish Spawn Rate perk.
         const result = originalBeginCast.apply(api, args); // Used to run the untouched fish selection/cast setup after Frenzy state is known.
@@ -744,6 +798,13 @@
     return query.get('fishingDebug') === '1' || stored;
   }
 
+  function forceFrenzyNow() {
+    observeFrenzyClock();
+    clearFrenzyEvent();
+    frenzyState.spawnDelayHours=0;
+    return spawnFrenzyEvent(true);
+  }
+
   function ensureDebugPanel() {
     if (!debugEnabled() || debugPanel) return;
     debugPanel = document.createElement('div');
@@ -751,9 +812,7 @@
     debugPanel.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(9,18,22,.88);color:#dff7ff;border:1px solid rgba(130,220,255,.5);border-radius:7px;padding:7px;font:11px/1.35 monospace;max-width:300px;pointer-events:auto;';
     debugPanel.innerHTML = '<div data-status>Fishing events: booting…</div><div style="display:flex;gap:5px;margin-top:5px"><button data-force-frenzy>Force Frenzy</button><button data-force-gullet>Next Gullet</button></div>';
     debugPanel.querySelector('[data-force-frenzy]')?.addEventListener('click', () => {
-      clearFrenzyEvent();
-      frenzyState.spawnDelayHours = 0;
-      const spawned = spawnFrenzyEvent(true); // Used to give mobile testers a deterministic Frenzy spawn attempt without console access.
+      const spawned = forceFrenzyNow(); // Used to give mobile testers a deterministic Frenzy spawn attempt without console access.
       if (!spawned) fishingDeps?.showToast?.('No nearby wilderness water-edge tile found for Frenzy.', false);
     });
     debugPanel.querySelector('[data-force-gullet]')?.addEventListener('click', () => {
@@ -814,7 +873,7 @@
       gulletLocomotionRemaining: gulletState.mode === 'orbit' ? gulletState.locomotionPhaseRemaining : null,
       gulletEscapeRemaining: gulletState.mode === 'surface' ? Math.max(0, GULLET_CONFIG.escapeSeconds - gulletState.surfaceElapsed) : null,
     }),
-    forceFrenzy: () => { clearFrenzyEvent(); frenzyState.spawnDelayHours = 0; return !!spawnFrenzyEvent(true); },
+    forceFrenzy: () => !!forceFrenzyNow(),
     forceGullet: () => { forceNextGullet = true; return true; },
     clearFrenzy: () => clearFrenzyEvent(),
   };

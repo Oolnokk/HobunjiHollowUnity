@@ -26,7 +26,7 @@ assert.match(wildlifeSource, /label: 'Puktuk',[\s\S]*?hostile: false,[\s\S]*?mod
 assert.match(geneticsSource, /itemKey: 'puktukWool'[\s\S]*verb: 'Shear'/, 'Puktuk livestock production uses the existing wool item');
 assert.deepEqual(loot.pools?.creature_puktuk?.entries?.map(entry => entry.itemKey), ['puktukMeat', 'puktukHide'], 'Puktuk drops both meat and a fur-hood-compatible hide');
 assert.match(cookingSource, /"puktukWool"\s*:\s*\{[\s\S]*?"name"\s*:\s*"Puktuk Wool"[\s\S]*?"Heavy"/, 'Puktuk Wool remains tagged Heavy in authored cooking data');
-assert.match(wildlifeSource, /function denSpeciesFor\(zoneId, cavernMapId\)[\s\S]*?_denspecies[\s\S]*?return pool\[Math\.floor\(rng\(\) \* pool\.length\)\]/, 'Explicit denSpecies resolves to one deterministic exact species per den');
+assert.match(wildlifeSource, /function denSpeciesFor\(zoneId, cavernMapId, allocation = null\)[\s\S]*?_denspecies[\s\S]*?return pool\[Math\.floor\(rng\(\) \* pool\.length\)\]/, 'Explicit denSpecies resolves to one deterministic exact species per den');
 assert.match(wildlifeSource, /const speciesKey = denResidentSpeciesFor\(zoneId, cavernMapId\)/, 'Exterior den guards use the unified exact per-den species resolver');
 assert.match(cavernSource, /window\.WildlifeSpawn\.denResidentSpeciesFor\?\.\(zoneId, mapId\)[\s\S]*?nativeSpecies: \[exactResident\]/, 'Cavern residents and Den-Mothers use the same entrance species resolver');
 assert.match(wildlifeSource, /function ensurePuktukRuntimeRegistration\(injectedDeps\)[\s\S]*?function init\(injectedDeps\) \{[\s\S]*?ensurePuktukRuntimeRegistration\(injectedDeps\)/, 'WildlifeSpawn.init owns an init-order-safe Puktuk fallback instead of relying only on DOMContentLoaded wrapping');

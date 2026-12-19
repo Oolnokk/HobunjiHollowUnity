@@ -36,7 +36,7 @@ const tickRemote = dt => scoped(() => w.WildernessSimulationLOD.tick(dt));
 // remote pass puts it to sleep only if it is at least 18 tiles away.
 tickRemote(1);
 assert.equal(asleep(bandit), true, 'a zone_b camp whose only player is 20 tiles away sleeps (the local player being near zone_a is irrelevant)');
-assert.equal(bandit.areaId.startsWith('__wilderness_lod_sleep__:zone_b'), true, 'parked under its own zone, which the hostile loop then skips');
+assert.equal(bandit.areaId, 'zone_b', 'dormancy preserves the same authoritative area identity');
 assert.equal(asleep(localBandit), false, 'a remote pass never touches the local zone\'s bandits');
 
 // The guest walks up to the camp: it wakes.

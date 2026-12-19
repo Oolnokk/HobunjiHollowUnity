@@ -771,7 +771,7 @@
       window.ActorRegistry.setLocalAreaResolver(() => window.AreaScope ? window.AreaScope.listenerArea() : currentArea); // player.areaId is not always rewritten on a map swap; the listener's REAL area even during a remote-area tick.
       // Co-op time rules (beds, Wait/Sleep, blackouts) live in js/time-consensus.js; a knocked-out local avatar cannot act until revived or the skip lands.
       window.SharedCutscene.init({ tilePx: TILE });
-      window.RemoteAreaTick?.init({ tickPre: dt => window.WildernessSimulationLOD?.tick?.(dt), tickHostiles: dt => updateHostiles(dt), populate: () => window.WildlifeSpawn?.populateZone?.(), isCalm: () => !cutscenePreviewActive && !paused && !dialogueOpen, announce: () => showToast('A friend is arriving in a new area. One moment...', true), getCurrentArea: () => currentArea }); // updateHostiles is a hoisted declaration below.
+      window.RemoteAreaTick?.init({ tickPre: dt => window.WildernessSimulationLOD?.tick?.(dt), tickHostiles: dt => updateHostiles(dt), populate: arrival => window.WildlifeSpawn?.populateZone?.(arrival), isCalm: () => !cutscenePreviewActive && !paused && !dialogueOpen, announce: () => showToast('A friend is arriving in a new area. One moment...', true), getCurrentArea: () => currentArea }); // updateHostiles is a hoisted declaration below.
       let _timeKnockoutLock = null;
       window.TimeConsensus.init({
         tilePx: TILE,
@@ -8468,6 +8468,7 @@
             if (!c._downed && !c._deathTransitionStarted) transitionCreatureToDeath(c, c.x, c.y);
             continue;
           }
+          if (c._wildernessLodSleeping) continue; // A sleeping bandit retains its actual area for camp/ecology and co-op identity.
           if (marchSuppressesArea && !c.isHarlyaoArmyMember && !c.isCompanion) continue; // Only the spectral army may enter the outdoor hostile simulation during its march.
           currentHostilesFrame.push(c);
           if (c.def?.diet !== 'herbivore' || c.state !== 'at-station-grazing') continue;
@@ -8475,8 +8476,9 @@
           patchPrey.push(c);
           grazingPreyByPatchFrame.set(c.grazingPatchId, patchPrey);
         }
+        foodWebCtx.stableRoster=currentHostilesFrame; // The frame's membership is complete; candidate lists may safely share it until this batch ends.
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
-        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea])window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1)); // One throttled herd roster per simulated area.
+        if(!devEnemiesFrozen&&!marchSuppressesArea&&EXTERIOR_ZONES[currentArea])window.SharedHerdCombat?.tick(dt,currentHostilesFrame,simPlayers,companionObjects,currentArea,TILE,_zoneScenes.get(currentArea)?.generatedLayout || _zoneLayouts.get(currentArea),String(window.__hobunjiPlayerProfile?.worldId||window.__hobunjiPlayerProfile?.playerId||'session')+'|'+String(window.CalendarSystem?.tothalCycle?.()||1),false,null,window.Music?.isNightTime?.()===true); // One throttled herd roster per simulated area.
         const battleTactics=window.BattleTactics;
         const hookActive=battleTactics?.hasHook?.()===true, trapActive=battleTactics?.hasTrap?.()===true; // One inactive-state check per hostile pass, not per actor.
         for (const c of currentHostilesFrame) {
@@ -9119,7 +9121,8 @@
               if (c.avatarRef?.group) c.avatarRef.group.visible = false;
               aimAngle = idleCreatureAimAngle(c.groupRot);
             }
-          } else if (window.SharedHerdCombat?.eligible(c) && c.grazingTile && Math.hypot(c.x-(c.grazingTile.x+.5)*TILE,c.y-(c.grazingTile.y+.5)*TILE)>DEN_SETTLE_RADIUS_PX) {
+          } else if (window.SharedHerdCombat?.eligible(c) && c.grazingTile &&
+            !(c.waterTile && Number.isFinite(c.nextDrinkHour) && window.CalendarSystem.getAbsoluteGameHour() - 24 >= c.nextDrinkHour) && Math.hypot(c.x-(c.grazingTile.x+.5)*TILE,c.y-(c.grazingTile.y+.5)*TILE)>DEN_SETTLE_RADIUS_PX) {
             c.state='scheduled-travel-to-station';
             moving=travelCreatureToward(c,(c.grazingTile.x+.5)*TILE,(c.grazingTile.y+.5)*TILE,def.moveSpeed,entityDt);
             if(moving)aimAngle=creatureTravelAim(c);
@@ -9135,7 +9138,7 @@
             // spawnPackAtDen), otherwise travels to its assigned grazing tile
             // and settles there. Falls back to plain wander with neither
             // assigned (legacy zones without generator data).
-            const nowHours = (calendar.day - 1) * 24 + window.CalendarSystem.getHour();
+            const nowHours = window.CalendarSystem.getAbsoluteGameHour() - 24; // Retain the previous daytime epoch without its backward midnight jump.
             if (c.nextDrinkHour == null) c.nextDrinkHour = nowHours + rnd() * WILDLIFE_DRINK_INTERVAL_HOURS;
             const wantsDrink = c.waterTile && nowHours >= c.nextDrinkHour;
             if (wantsDrink) {
@@ -10835,7 +10838,7 @@
       // spawnPlayerAvatar (before checkTothalShift) and saved on day rollover,
       // tab close and hourly (see _saveWorldCalendarHourly).
       function _loadTothalYear() { return window.WorldMetaStore.loadTothalYear(_tothalWorldId()); }
-      function _saveTothalYear(year) { window.WorldMetaStore.saveTothalYear(_tothalWorldId(), year); }
+      function _saveTothalYear(year, invalidateHerds = false) { window.WorldMetaStore.saveTothalYear(_tothalWorldId(), year, {invalidateHerds}); }
       function _loadWorldCalendar() { return window.WorldMetaStore.loadCalendar(_tothalWorldId()); }
 
       function snapshotWorldCalendar() {
@@ -10847,8 +10850,12 @@
         };
       }
 
-      function _saveWorldCalendar() {
-        if (window.WorldMetaStore.saveCalendar(_tothalWorldId(), snapshotWorldCalendar())) _lastWorldClockPersistAt = Date.now();
+      function _saveWorldCalendar(capturePopulation = false) {
+        const capture=world=>{
+          window.WildlifeSpawn?.captureRegionalEcology?.(world);
+          if(capturePopulation)window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1); // Birth/age and day rollover commit atomically.
+        };
+        if (window.WorldMetaStore.saveCalendar(_tothalWorldId(), snapshotWorldCalendar(),capture)) _lastWorldClockPersistAt = Date.now();
       }
 
       // The hourly flush (onClockHour, ~every 42 real s) rewrites the whole
@@ -10977,7 +10984,8 @@
         // inside the farmhouse (see spawnPlayerAvatar).
         member.lastPosition = { area: currentArea, x: player.x, y: player.y, angle: player.angle };
         window.BanditCamps?.captureRetirements?.(world); // A consumed defeated-camp tent and its member reward share the same snapshot.
-        window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1); // Capture live and unloaded herds in the existing canonical transaction.
+        window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1);
+        window.WildlifeSpawn?.captureRegionalEcology?.(world); // Capture live and unloaded herds in the existing canonical transaction.
         return meta;
       }
 
@@ -11240,6 +11248,7 @@
               key: o.key === 'statue' ? 'artifactPedestal' : o.key, // Upgrade the three displays in cached camp locales too.
               artifactDisplaySlot: /^obj_statue_[123]$/.test(o.id) ? Number(o.id.slice(-1)) - 1 : undefined,
               elevTier: merged.tiles.get(`${o.x},${o.y}`)?.elevTier || 0 }));
+            let pendingResearchStations = null; // Publish the NPC schedule with its replacement terrain, not before.
             if (tentInstance) {
               const findObj = id => tentInstance.objects.find(o => o.id === id);
               const desk = findObj('obj_desk');
@@ -11267,7 +11276,7 @@
               // stations, used to put Garanki's "sleeping" rule (20:00-08:00,
               // over half the day) standing inside/behind the opaque exterior
               // tent mesh in the wilderness zone — impossible to see or find.
-              registerNpcStations(stations, zoneId);
+              pendingResearchStations = stations;
               // Proactively warm up the tent's interior scene right now instead
               // of waiting for the player to actually walk in — resolveNpcScheduleTarget
               // only auto-warms it lazily, the first time something asks for
@@ -11338,7 +11347,7 @@
                   target: 'building', targetMapId: cavernMapId,
                 };
               });
-            _zoneLayouts.set(zoneId, {
+            const replacementLayout = { // Staged until the old region and its dens are unoccupied.
               cols: merged.cols, rows: merged.rows, tiles: [...merged.tiles.values()],
               transitions: [
                 ...preserved.map(t => ({ id: t.id, label: t.label, col: t.col, row: t.row, target: 'building', targetMapId: t.targetMapId })),
@@ -11354,27 +11363,8 @@
               wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || [],
               ambushStations: workspace.ambushStations || [],
               localeInstances,
-            });
-            // A reshaped zone's dens are all new — forget any leftover pack/
-            // respawn bookkeeping from the previous layout's den ids (see
-            // ensureZoneDenPacks/spawnPackAtDen).
-            window.WildlifeSpawn.forgetZoneDenState(zoneId);
-            window.BanditCamps.forgetZoneState(zoneId);
-            // A campfire the player left standing in this zone (it now
-            // persists indefinitely across leaving — see wilderness-
-            // campfire.js's own header comment) is pinned to terrain that
-            // no longer exists the instant this zone reshapes, whether or
-            // not the player happens to be standing in it right now.
-            window.WildernessCampfire?.clearIfZone(zoneId);
-            // Entering from town has no authored spawn coordinate of its own
-            // (see EXTERIOR_ZONES' comment) — it always falls back to
-            // zdef.entryCol/Row, so keep that pinned to this shift's own entry gate.
-            if (EXTERIOR_ZONES[zoneId] && workspace.entry) {
-              EXTERIOR_ZONES[zoneId].entryCol = workspace.entry.col;
-              EXTERIOR_ZONES[zoneId].entryRow = workspace.entry.row;
-            }
-            if (currentArea === zoneId) _dirtyZoneScenes.add(zoneId);
-            else _disposeZoneScene(zoneId);
+            };
+            queueTothalZoneTurnover(zoneId, replacementLayout, pendingResearchStations);
             debugLog(`Tothal Shift: ${zoneId} reshaped (entry ${workspace.entry?.side ?? '?'} at ${workspace.entry?.col ?? '?'},${workspace.entry?.row ?? '?'})`);
             await new Promise(resolve => setTimeout(resolve, 0)); // yield between zones
           }
@@ -11382,8 +11372,8 @@
           if (remainingLocales.length) {
             debugLog(`Tothal Shift: ${remainingLocales.length} locale(s) found no room in any zone this shift: ${remainingLocales.map(l => l.id).join(', ')}`, 'warn');
           }
-          clearHostileObjects();
-          _saveTothalYear(year);
+          if (forceRegenerate) { window.HerdMigration?.invalidateGeneration?.(); window.WildlifeSpawn?.invalidateRegionalEcology?.(); } // Even a same-year dev reroll invalidates old logical herd coordinates.
+          _saveTothalYear(year,forceRegenerate); // Same transaction clears old same-cycle herd coordinates before a reload can see them.
           _tothalShiftedThisSession = true;
           if (!silent) {
             // showToast is a plain DOM update (no dependency on avatar/gameStarted
@@ -12651,6 +12641,75 @@
       // left alone and only torn down (via _disposeZoneScene, in
       // buildZoneScene) the next time that map is entered fresh.
       const _dirtyZoneScenes = new Set();
+      const _pendingTothalZoneTurnovers = new Map(); // Replacement layouts and station declarations; the live layout remains authoritative until turnover.
+      function belongsToTothalZone(area, mapId) {
+        return area === mapId || typeof area === 'string' && area.startsWith('map_i_den_' + mapId + '_');
+      }
+      function tothalZoneOccupied(mapId, ignoreLocal = false) {
+        if (!ignoreLocal && belongsToTothalZone(currentArea,mapId)) return true;
+        const registry = window.ActorRegistry;
+        if (registry?.getPlayers && registry.areaOf) {
+          for (const actor of registry.getPlayers()) {
+            const isLocal=registry.isLocalPlayer?.(actor)===true;
+            if (ignoreLocal && isLocal) continue;
+            const area = registry.areaOf(actor); // Unknown remote occupancy is conservatively protected; the local area was checked above.
+            if ((area == null && !isLocal) || belongsToTothalZone(area,mapId)) return true;
+          }
+        } else if (!ignoreLocal) {
+          for (const area of registry?.occupiedAreas?.() || [])
+            if (belongsToTothalZone(area,mapId)) return true;
+        }
+        return false;
+      }
+      function queueTothalZoneTurnover(mapId, layout, stations = null) {
+        _pendingTothalZoneTurnovers.set(mapId, {layout,stations});
+        _dirtyZoneScenes.add(mapId);
+        return finishTothalZoneTurnover(mapId);
+      }
+      function finishTothalZoneTurnover(mapId) {
+        const pending = _pendingTothalZoneTurnovers.get(mapId); // Only the most recent replacement can be published.
+        if (!pending || (_zoneLayouts.has(mapId) && tothalZoneOccupied(mapId))) return false;
+        // Forget only inhabitants and generated features belonging to this region.
+        window.WildlifeSpawn.forgetZoneDenState(mapId);
+        window.BanditCamps.forgetZoneState(mapId);
+        window.WildernessCampfire?.clearIfZone(mapId);
+        for (const collection of [hostileObjects, corpseObjects]) for (const c of collection) {
+          if (c.isCompanion || c.banditCompanion || c.mountedBy || c.rider) continue;
+          if (!belongsToTothalZone(c._wildernessLodAreaId || c.areaId || c.zoneId,mapId) &&
+              !belongsToTothalZone(c._tothalStormShelter?.zoneId,mapId)) continue;
+          collection.delete(c);
+          despawnCreature(c);
+        }
+        if (_zoneScenes.has(mapId)) parkZoneNpcs(mapId); // Civilian walkers are not hostile residents; detach their rigs before terrain disposal.
+        _disposeZoneScene(mapId);
+        _zoneLayouts.set(mapId,pending.layout); // Publish the new layout only after retiring the old scene and residents.
+        const gate = pending.layout.toTownExit;
+        if (EXTERIOR_ZONES[mapId] && gate) {
+          EXTERIOR_ZONES[mapId].entryCol = gate.col;
+          EXTERIOR_ZONES[mapId].entryRow = gate.row;
+        }
+        if (pending.stations) registerNpcStations(pending.stations,mapId);
+        _dirtyZoneScenes.delete(mapId);
+        _pendingTothalZoneTurnovers.delete(mapId);
+        return true;
+      }
+      function finishUnoccupiedTothalTurnovers() {
+        // At most one generation teardown per ordinary simulation pass.
+        for (const mapId of _pendingTothalZoneTurnovers.keys()) if (finishTothalZoneTurnover(mapId)) break;
+      }
+      function resolveZoneEntry(mapId, defaultCol, defaultRow, oldGate) {
+        const zdef=EXTERIOR_ZONES[mapId];
+        const followsGate=Number.isFinite(defaultCol)&&Number.isFinite(defaultRow)&&defaultCol===oldGate?.col&&defaultRow===oldGate?.row;
+        finishTothalZoneTurnover(mapId); // Coordinates follow the actual generation selected after the loader's asynchronous paint.
+        return {col:followsGate||!Number.isFinite(defaultCol)?(zdef?.entryCol??0):defaultCol,
+          row:followsGate||!Number.isFinite(defaultRow)?(zdef?.entryRow??0):defaultRow};
+      }
+      function hasReadyZoneGeneration(mapId) {
+        const zi = _zoneScenes.get(mapId);
+        // An occupied retained generation is valid, not an eternally pending remote build.
+        return !!zi && (!_dirtyZoneScenes.has(mapId) ||
+          (_pendingTothalZoneTurnovers.has(mapId) && tothalZoneOccupied(mapId) && zi.generatedLayout === _zoneLayouts.get(mapId)));
+      }
       // Surface Y for a tile actually standing inside an exterior zone. Plateau
       // sub-maps are purely an authoring convenience in the Map Editor — in-game
       // every tier of a plateau stack is merged into its root zone's single grid,
@@ -13115,7 +13174,18 @@
         return _zoneBuildDriver().run(mapId, focusCol, focusRow);
       }
       function* buildZoneSceneStages(mapId, focusCol = null, focusRow = null, stepped = false) {
-        if (_dirtyZoneScenes.has(mapId)) { _disposeZoneScene(mapId); _dirtyZoneScenes.delete(mapId); }
+        if (_dirtyZoneScenes.has(mapId)) {
+          // Ambient spawn and background preload must not tear down an occupied old scene.
+          if (_pendingTothalZoneTurnovers.has(mapId)) {
+            // An occupied but evicted exterior can be rebuilt from its still-authoritative old layout.
+            finishTothalZoneTurnover(mapId);
+            if (hasReadyZoneGeneration(mapId)) return _zoneScenes.get(mapId);
+          } else if (currentArea === mapId && _zoneScenes.has(mapId)) {
+            return _zoneScenes.get(mapId);
+          } else {
+            _disposeZoneScene(mapId); _dirtyZoneScenes.delete(mapId);
+          }
+        }
         if (_zoneScenes.has(mapId)) {
           if (Number.isFinite(focusCol) && Number.isFinite(focusRow)) {
             window.WildernessChunks?.primeZone(mapId, focusCol, focusRow);
@@ -13345,7 +13415,7 @@
         if (stepped) cullables.push(...phases.found.cull);
         else zScene.traverse(o => { if (o.userData?.cullSphere) cullables.push(o); });
 
-        const info = { scene: zScene, grid: zGrid, cols: ZCOLS, rows: ZROWS, transitions, occlusionMeshes, canopyZones, cullables, chunkController: null, pathNet: zonePathNet };
+        const info = { scene: zScene, grid: zGrid, cols: ZCOLS, rows: ZROWS, transitions, occlusionMeshes, canopyZones, cullables, chunkController: null, pathNet: zonePathNet, generatedLayout: zoneData };
         if (_zoneLayouts.get(mapId) !== zoneData) _dirtyZoneScenes.add(mapId); // The layout was replaced while a stepped build was suspended between phases: this scene is stale, so the next request rebuilds it (a synchronous build never suspends, so it never trips this).
         _zoneScenes.set(mapId, info);
         rebindZoneResidents(mapId, info); // Creatures that outlived an evicted copy of this zone point at the new scene and grid.
@@ -16545,6 +16615,7 @@
         // Per-column far-terrain water level south of the town grid — same
         // gap-continuation tracking as the farm's farSouthLevel (see recomputeWater).
         townSouthLevel = new Float32Array(TCOLS).fill(0.5);
+        window.WaterSystem.invalidateTownHydrology(); // Do not carry an old map's flood or representative pools into a replacement layout.
         worldTownTransitions = (layout.transitions || []).filter(t =>
           t && Number.isFinite(t.col) && Number.isFinite(t.row) && (
             (Number.isFinite(t.targetCol) && Number.isFinite(t.targetRow)) ||
@@ -17862,19 +17933,17 @@
       // coordinates that may now be inside a cliff or water tile.
       async function refreshForcedTothalActiveZone(mapId) {
         if (currentArea !== mapId || !_dirtyZoneScenes.has(mapId)) return;
-        const oldScene = _zoneScenes.get(mapId)?.scene || null; // Scene still showing the pre-force terrain while its replacement waits in _zoneLayouts.
-        const zdef = EXTERIOR_ZONES[mapId]; // Newly updated entry coordinates are written here by performTothalShift.
-        const entryCol = zdef?.entryCol ?? 0; // Safe column for the regenerated zone.
-        const entryRow = zdef?.entryRow ?? 0; // Safe row for the regenerated zone.
+        if (tothalZoneOccupied(mapId,true)) return; // A forced local reroll must not strand another player on the old terrain.
+        const oldScene = _zoneScenes.get(mapId)?.scene || null; // Scene still showing the pre-force terrain while its replacement is staged.
         const rebuild = async () => { // Performs the same dirty-zone rebuild enterZone already uses on the next ordinary visit.
           oldScene?.remove(playerMesh, playerGroundShadow, toolHolder, reticleMesh, reticleCircleMesh, reticleRingMesh, reticleWavyGroup);
           currentArea = 'town';
           _currentBuildingMapId = null;
-          await enterZone(mapId, entryCol, entryRow);
+          await enterZone(mapId); // Resolve the entry after the staged generation actually publishes.
         };
         if (window.CalendarSystem?.runScreenTransition) await window.CalendarSystem.runScreenTransition(rebuild);
         else await rebuild();
-        window.__farmLog?.(`[tothal] force-refreshed active zone ${mapId} at ${entryCol},${entryRow}`);
+        window.__farmLog?.(`[tothal] force-refreshed active zone ${mapId}`);
       }
 
       // ── Exterior zones (Northern Cliffs / Southern Cloud Forest) ──────
@@ -17892,8 +17961,7 @@
         }
         const zdef = EXTERIOR_ZONES[mapId];
         if (!zdef && !_zoneLayouts.has(mapId)) return;
-        const col = Number.isFinite(defaultCol) ? defaultCol : (zdef?.entryCol ?? 0);
-        const row = Number.isFinite(defaultRow) ? defaultRow : (zdef?.entryRow ?? 0);
+        const oldGate = {col:zdef?.entryCol,row:zdef?.entryRow}; // Recognize travel targeting the former gate if the generation changes during loading.
         // Wilderness zones stay cached in _zoneScenes forever once built
         // (same as before) -- disposing the outgoing zone on every exit was
         // tried here and reverted: it reproducibly crashed the tab after a
@@ -17919,6 +17987,7 @@
             ownLoader = loader.getDebug?.().generation ?? null;
             await shown;
           }
+          const {col,row} = resolveZoneEntry(mapId,defaultCol,defaultRow,oldGate);
           const zi = buildZoneScene(mapId, col, row);
           if (!zi) return;
         // Optional zone features: one that throws (a failed script download, a
@@ -18037,6 +18106,24 @@
         return window.WildernessChunks?.constants?.CHUNK_TILES || 16;
       }
 
+      // Offscreen navigation reads the same sparse edits and resource timers as the live grid.
+      function invalidateHerdTerrain(mapId) {
+        window.HerdOffAreaSimulation?.invalidateTerrain?.(_zoneLayouts.get(mapId));
+      }
+      function getHerdTerrainEdits(mapId) {
+        const edits = []; // Constructed only on navigation cache misses.
+        if (_wildernessChunkTileStateYear === currentTothalYear()) {
+          for (const chunk of _wildernessChunkTileDeltas.get(mapId)?.values() || [])
+            for (const delta of chunk.values()) edits.push({ ...delta, c: delta.col, r: delta.row });
+        }
+        for (const entry of _zoneFelledTreePersist.get(mapId) || [])
+          if (calendar.day - entry.feltDay < (entry.regrowDays || TREE_REGROWTH_DAYS))
+            edits.push({ c: entry.col, r: entry.row, type: TileType.GRASS });
+        for (const entry of _zoneMinedRockPersist.get(mapId) || [])
+          if (calendar.day - entry.minedDay < ROCK_REGROWTH_DAYS)
+            edits.push({ c: entry.col, r: entry.row, type: TileType.GRASS });
+        return edits;
+      }
       function recordWildernessChunkTileDelta(mapId, col, row) {
         // An occupied zone can retain its old scene until re-entry. Never
         // attribute edits from that scene (or an in-flight shift) to the new seed.
@@ -18067,6 +18154,7 @@
           variation: Number(tile.variation) || 0,
         });
         _wildernessChunkTileStateYear = currentTothalYear();
+        invalidateHerdTerrain(mapId);
         return true;
       }
 
@@ -18101,6 +18189,7 @@
       }
 
       function restoreWildernessChunkState(saved) {
+        for (const mapId of _zoneLayouts.keys()) invalidateHerdTerrain(mapId);
         _wildernessChunkTileDeltas.clear();
         const currentYear = currentTothalYear();
         _wildernessChunkTileStateYear = currentYear;
@@ -18137,6 +18226,7 @@
         return out;
       }
       function restoreZoneFelledTreeState(saved) {
+        for (const mapId of _zoneLayouts.keys()) invalidateHerdTerrain(mapId);
         _zoneFelledTreePersist.clear();
         Object.entries(saved || {}).forEach(([mapId, entries]) => {
           if (Array.isArray(entries)) _zoneFelledTreePersist.set(mapId, entries);
@@ -18151,6 +18241,7 @@
         return out;
       }
       function restoreZoneMinedRockState(saved) {
+        for (const mapId of _zoneLayouts.keys()) invalidateHerdTerrain(mapId);
         _zoneMinedRockPersist.clear();
         Object.entries(saved || {}).forEach(([mapId, entries]) => {
           if (Array.isArray(entries)) _zoneMinedRockPersist.set(mapId, entries);
@@ -18243,10 +18334,8 @@
       }
       function zoneResidents(mapId) {
         const residents = [];
-        // A bandit parked by js/wilderness-simulation-lod.js carries a synthetic areaId ("__wilderness_lod_sleep__:<zone>") so
-        // the hostile update skips it; its real zone is _wildernessLodAreaId. Matching only areaId made sleepers invisible here:
-        // they neither pinned the zone nor were released with it, and each one kept `scene` (so the whole evicted zone's render
-        // lists and geometry) alive through hostileObjects. Found with heap snapshots.
+        // Dormant bandits now retain their real areaId. Keep the prior synthetic-area fallback for migrated/debug actors
+        // so a legacy sleeper cannot pin an evicted scene by retaining its scene and grid references.
         for (const set of [hostileObjects, corpseObjects]) for (const c of set) if (((c._wildernessLodSleeping && c._wildernessLodAreaId) || c.areaId || c.zoneId) === mapId) residents.push(c);
         return residents;
       }
@@ -18378,7 +18467,7 @@
         const inactive = _zoneVisitOrder.filter(id => id !== currentArea && !occupied.has(id) && _zoneScenes.has(id));
         const keep = new Set(inactive.slice(Math.max(0, inactive.length - zoneCacheMaxInactive())));
         for (const mapId of [..._zoneScenes.keys()]) {
-          if (mapId === currentArea || occupied.has(mapId) || keep.has(mapId) || window.WildernessChunks?.isFullyResident?.(mapId)) { entry.kept.push(mapId); continue; }
+          if (mapId === currentArea || occupied.has(mapId) || (_pendingTothalZoneTurnovers.has(mapId) && tothalZoneOccupied(mapId)) || keep.has(mapId) || window.WildernessChunks?.isFullyResident?.(mapId)) { entry.kept.push(mapId); continue; }
           if (window.HarlyaoNightMarch?.pinsShelterZone?.(mapId)) { entry.blocked.push(`${mapId}: march shelter`); continue; }
           releaseResidentRigs(mapId);
           let blocker = zoneEvictionBlocker(mapId);
@@ -18905,6 +18994,7 @@
       function enterTown(col, row) {
         const fromArea = currentArea; // Used to distinguish a genuine exterior-to-town gate crossing from other town spawns.
         const fromScene = window.GridTileAccessors.getActiveScene();
+        window.WaterSystem.materializeTownWater(); // One cheap reconciliation before a player can see or interact with town.
         buildTownScene();
         farmPlayerSave = { x: player.x, y: player.y, angle: player.angle };
         _currentBuildingMapId = null;
@@ -20927,6 +21017,7 @@
         clamp: window.FormatUtils.clamp, debugLog, isSolid, markTileDirty, tileSurfaceY, _markTerrainEdgeId,
         getGrid: () => grid,
         getTownGrid: () => townGrid,
+        getCurrentArea: () => currentArea,
         getTownZone: () => _townZone,
         getTownSouthLevel: () => townSouthLevel,
         getZoneWaterMeshes: () => _zoneWaterMeshes,
@@ -21072,7 +21163,7 @@
         // Stage 3: build a zone's scene for a guest nobody has visited on this host (no player move, no currentArea change).
         ensureScene(areaId) {
           if (!_isZoneArea(areaId)) return false;
-          if (_zoneScenes.has(areaId) && !_dirtyZoneScenes.has(areaId)) return true;
+          if (hasReadyZoneGeneration(areaId)) return true;
           if (!buildZoneScene(areaId)) return false; // Also finishes a build stepScene left part-way, rather than starting a second one.
           _populateBuiltRemoteZone(areaId);
           return true;
@@ -21082,11 +21173,11 @@
         // next frame; false: not a buildable zone.
         stepScene(areaId) {
           if (!_isZoneArea(areaId)) return false;
-          if (_zoneScenes.has(areaId) && !_dirtyZoneScenes.has(areaId)) return 'ready';
+          if (hasReadyZoneGeneration(areaId)) return 'ready';
           const result = _zoneBuildDriver().step(areaId, null, null, true); // `true`: a stepped build (see buildZoneSceneStages)
           if (!result.done) return 'pending';
           if (!result.value) return false;
-          if (_dirtyZoneScenes.has(areaId)) return 'pending'; // The layout changed while the build was suspended: the next step rebuilds it fresh.
+          if (!hasReadyZoneGeneration(areaId)) return 'pending'; // A stale stepped build retries; an intentionally retained generation is ready.
           _populateBuiltRemoteZone(areaId);
           return 'ready';
         },
@@ -23113,6 +23204,7 @@
           const _felledEntries = _zoneFelledTreePersist.get(currentArea) || [];
           _felledEntries.push({ col, row, feltDay: calendar.day });
           _zoneFelledTreePersist.set(currentArea, _felledEntries);
+          invalidateHerdTerrain(currentArea);
           inventory[logKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory[logKey] || 0) + amount);
           inventory.mulch = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.mulch || 0) + 1);
           let addedNutAmount = 0; // Used to report the actual amount accepted when the nut stack is nearly full.
@@ -23157,6 +23249,7 @@
             const _minedEntries = _zoneMinedRockPersist.get(currentArea) || [];
             _minedEntries.push({ col, row, minedDay: calendar.day });
             _zoneMinedRockPersist.set(currentArea, _minedEntries);
+            invalidateHerdTerrain(currentArea);
           }
           inventory.stone = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.stone || 0) + amount);
           let metalMessage = ''; // Used to append raw ore rewards without changing ordinary farm/wilderness rock messaging.
@@ -29458,6 +29551,7 @@
           // bandit AI, spawning, and corpse cleanup along with the NPC walker
           // schedules gated in updateNpcWalkers above.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
+            if (_pendingTothalZoneTurnovers.size && !_tothalShiftInFlight) finishUnoccupiedTothalTurnovers();
             window.WildlifeSpawn?.updateUnloadedHerds?.(dt); // Shared world simulation runs in town, farm and interiors as well as wilderness.
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
@@ -29466,10 +29560,11 @@
               window.BanditCamps.updateCompanionPerception(dt);
               spawnTrace?.end(perceptionTiming);
               const encounterTiming = spawnTrace?.begin('spawn: random encounters');
-              window.BanditCamps.updateRandomEncounters(dt);
+              if (!_dirtyZoneScenes.has(currentArea)) window.BanditCamps.updateRandomEncounters(dt);
               spawnTrace?.end(encounterTiming);
               const bannerTiming = spawnTrace?.begin('spawn: camp banners and retirement');
-              window.BanditCamps.updateCampBanners(dt);
+              if (!_dirtyZoneScenes.has(currentArea)) window.BanditCamps.updateCampBanners(dt);
+              else window.WildernessSimulationLOD?.tick(dt); // Retained terrain still needs to wake existing bandits near a player.
               spawnTrace?.end(bannerTiming);
               const wildlifeTiming = spawnTrace?.begin('spawn: wildlife and cave runtime');
               window.WildlifeSpawn.updateHostileSpawning(dt);
@@ -30010,12 +30105,13 @@
         // into — see ensureCurrentZoneDenPacks, which does the actual
         // (lazy, current-zone-only) spawning once this fires.
         window.WildlifeSpawn.clearPendingDenRespawn();
+        window.WildlifeSpawn.advanceRegionalDay?.();
         window.ReagentPlants.respawnAllZoneReagents();
         window.WildBerries.respawnAll();
         window.WildTreasure.respawnAll();
         window.ZoneRegrowth.tickFelledTreeRegrowth();
         window.ZoneRegrowth.tickMinedRockRegrowth();
-        _saveWorldCalendar();
+        _saveWorldCalendar(true);
       }
 
       window.BedLiePose?.init?.({ THREE }); // NPC mattress presentation only; player sleep belongs to CalendarSystem.
@@ -31577,7 +31673,6 @@
         const expansionClock = window.CalendarSystem.getAbsoluteGameHour(); // Preserve paid work across a calendar reset.
         window.CalendarSystem.restoreTothalSchedule(null, null, 1); // A full farm reset starts the original seed sequence.
         window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' });
-        window.WaterSystem.resetFarmClock(window.CalendarSystem.getAbsoluteGameHour()); // A reset is not time passing: no hour/day effects run.
         farmExpansion.rebaseClock(expansionClock, window.CalendarSystem.getAbsoluteGameHour());
         calendar.weather = 'rain';
         calendar.isRaining = true;
@@ -36273,9 +36368,18 @@
       });
 
       window.WildlifeSpawn?.init({
+        regionalEcologyEnabled:true, // Cohort-level den/forager simulation, no scenes or additional RAF.
         herdMigrationEnabled:true, // Stable global herd population; isolated registration fixtures may omit the opt-in.
         herdOffAreaEnabled:true, // Only generated logical layouts are used; never force-build a scene.
-        herdWorldReady:()=>window.__hobunjiGameStarted===true&&!_tothalShiftInFlight&&!_tothalShiftPromise&&!cutscenePreviewActive&&window.CalendarSystem?.isInitialized?.()!==false,
+        herdWorldReady:()=>window.__hobunjiGameStarted===true&&!_tothalShiftInFlight&&!_tothalShiftPromise&&!_pendingTothalZoneTurnovers.size&&!cutscenePreviewActive&&window.CalendarSystem?.isInitialized?.()!==false,
+        getHerdTerrainEdits,
+        getWildlifeClockHour: () => window.CalendarSystem.getAbsoluteGameHour() - 24,
+        WILDLIFE_DRINK_INTERVAL_HOURS, WILDLIFE_DRINK_DURATION_S,
+        isZoneLayoutPending: area => {
+          for (const mapId of _pendingTothalZoneTurnovers.keys()) if (belongsToTothalZone(area,mapId)) return true;
+          return false;
+        },
+        canRekeyHerds: () => !_tothalShiftInFlight && !_tothalShiftPromise && !_pendingTothalZoneTurnovers.size && (!_tothalShiftedThisSession || _loadTothalYear() === currentTothalYear()),
         releaseCreatureVisuals, // Migration preserves actor identity while retiring the source area's rig.
         canSpawnHerdAt: canOccupyCreatureGround,
         beginTzatzulDrop, // Transfers talon height to the native ledge-fall simulation.
@@ -36508,7 +36612,8 @@
         _zoneFelledTreePersist, _zoneMinedRockPersist,
         calendar, debugLog,
         resolveTileMat, tileYCenter, displaceZoneGeometry,
-        removeZoneVegetationVisual, _buildZoneFloorMeshes,
+        removeZoneVegetationVisual, removeZoneMineableRockVisual, _buildZoneFloorMeshes,
+        invalidateHerdTerrain, isZoneLayoutPending: mapId => _dirtyZoneScenes.has(mapId),
         markTerrainEdgeId: _markTerrainEdgeId,
         getCurrentArea: () => currentArea,
       });
@@ -36794,8 +36899,13 @@
           : _isBuildingArea(currentArea) ? _buildingInteractables.get(currentArea + ',' + reticle.col + ',' + reticle.row) : null)?.bed || null;
       });
       window.CalendarSystem?.onClockAdvance?.(record => {
-        if (record.kind === 'advance' && record.source !== 'natural' && farmExpansion.active)
-          farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Finish a fractional deadline at the end of an explicit skip; restore is not elapsed time.
+        window.HerdMigration?.queueElapsed?.(record);
+        const hour=window.CalendarSystem.getAbsoluteGameHour(); // One authoritative clock observation for restores and explicit fractional skips.
+        if (record.kind === 'restore') { window.WaterSystem.resetFarmClock(hour); window.WildlifeSpawn?.regionalClockRestore?.(); }
+        else if (record.kind === 'advance' && record.source !== 'natural') {
+          window.WaterSystem.advanceFarmClock(hour);
+          if (farmExpansion.active) farmExpansion.tick(hour);
+        }
       });
 
       // Harlyao relic weapons + Garanki Gabu's unbinding/enchanting panel

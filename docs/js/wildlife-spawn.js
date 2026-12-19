@@ -139,7 +139,8 @@
     window.PingdortFlocks?.init?.(injectedDeps); // Native wild flock and companion attack owners use the shared combat/world clock.
     window.TzatzulNestEncounter?.init?.(injectedDeps); // Indoor boss encounter uses the same hostile roster and wildlife tick. // The canonical wildlife update tick will own bird-rig promotion, animation and disposal.
     deps = injectedDeps;
-    if(deps.herdMigrationEnabled)window.HerdMigration?.init(deps); // Production opts into the fixed population; isolated legacy tools retain their explicit fixtures.
+    regional = deps.regionalEcologyEnabled ? window.RegionalEcology?.create() : null; regionalIdentity = null; regionalLayouts.clear();
+    if(deps.herdMigrationEnabled)window.HerdMigration?.init({...deps,isRegionOccupied:regionalOccupied}); // Production opts into the fixed population; isolated legacy tools retain their explicit fixtures.
     installDenTurnoverDeathHook();
   }
 
@@ -253,13 +254,13 @@
     const patches = zoneData?.foliagePatches;
     if (!patches || !patches.length) return null;
     const homeCol = homeX / deps.TILE, homeRow = homeY / deps.TILE;
-    const scored = patches.map(p => ({ p, d: Math.hypot(p.centroid.x - homeCol, p.centroid.y - homeRow) })).sort((a, b) => a.d - b.d);
-    if (preferRich) {
-      const rich = scored.find(s => s.p.rich);
-      if (rich) return rich.p;
-      return null; // no rich patch anywhere in the zone — this predator gets no patrol route, falls back to plain wander
+    let best = null, bestD = Infinity; // Linear minimum; preserves authored order for equal distances.
+    for (const patch of patches) {
+      if (preferRich && !patch.rich) continue;
+      const d = (patch.centroid.x-homeCol)**2 + (patch.centroid.y-homeRow)**2;
+      if (d < bestD) { best = patch; bestD = d; }
     }
-    return scored[0].p;
+    return best;
   }
 
   // Nearest river/stream tile to a home point, scanning the zone's own
@@ -352,6 +353,141 @@
   let lastRoamingHerdMidnight = null; // World-aware civil-midnight identity; ignores repeated midnight-review callbacks.
 
   function denKeyFor(zoneId, den) { return `${zoneId}:${den.id}`; }
+
+  let regional=null, regionalIdentity=null; // One logical cohort planner, owned by the existing WildlifeSpawn lifecycle.
+  const regionalLayouts=new Map(); // Last registered logical layout, refreshed on arrival/day/relocation.
+  function regionalReady(){
+    return !!regional && deps.herdWorldReady?.() && window.CalendarSystem?.getClockAuthority?.()!=='guest';
+  }
+  function syncRegional(){
+    if(!regionalReady())return false;
+    const id=currentDenTurnoverIdentity();
+    if(regionalIdentity!==id.key){
+      regional.sync(id.key,id.year,id.worldId==='session'?null:window.WorldMetaStore?.loadRegionalEcology?.(id.worldId));
+      regionalIdentity=id.key;regionalLayouts.clear();
+      const roster=cohortRoster(); // Seed even never-visited generated regions, without constructing any scene.
+      for(const zone of Object.keys(deps.EXTERIOR_ZONES))registerRegional(zone,roster);
+    }
+    return true;
+  }
+  function regionalDay(){return Math.max(1,Math.floor(Number(deps.calendar?.day)||1));} // Raw morning rollover, same clock as ordinary pack respawns.
+  function cohortKey(c){
+    return c.veteranSourceDenKey||c.denKey||c.veteranSourceHerdKey||c.herdKey;
+  }
+  function cohortRoster(){
+    const counts=new Map(),members=new Map(); // One scan of actual living wildlife at day/arrival/save, never one per logical cohort.
+    for(const c of deps.hostileObjects){
+      if(!(c.health>0)||c._deathTransitionStarted||c.isCompanion&&!c.banditCompanion)continue;
+      const k=cohortKey(c)||(!c.isDenMother&&!c.isNestMother&&!c.isBandit&&!c.isTribeHunter&&_denCavernZoneOf.has(c.areaId)?denKeyForCavern(c.areaId):null);
+      if(!k)continue;
+      counts.set(k,(counts.get(k)||0)+1);
+      let list=members.get(k);if(!list)members.set(k,list=[]);list.push(c);
+    }
+    return {live:k=>counts.get(k)||0,members,removed:k=>counts.set(k,Math.max(0,(counts.get(k)||0)-1))};
+  }
+  function animalDenActive(den){
+    return !!den && (den.caveSite?.inhabitant ? den.caveSite.inhabitant==='animal_den' : den.isAnimalDen!==false) &&
+      !den.collapsed && !['collapsed','ready','cleared'].includes(den.turnoverStage);
+  }
+  function regionalSpecs(zone,layout) {
+    const config=deps.EXTERIOR_ZONES[zone],specs=[]; // Use the same authored population keys, species and count ranges as the native spawners.
+    const pool=[...new Set(config.denSpecies||[])],allocation=pool.length?denSpeciesAllocation(zone,pool):null; // One native den allocation for all slots, not repeated sort/allocation per den.
+    for(const den of layout.dens||[]){
+      if(!animalDenActive(den))continue;
+      const kind=denResidentSpeciesFor(zone,denCavernMapId(zone,den.id),allocation),key=denKeyFor(zone,den);
+      if(!kind||!deps.CREATURE_DB[kind])continue;
+      const prey=config.herbivoreSpecies?.includes(kind)||deps.CREATURE_DB[kind]?.diet==='herbivore';
+      specs.push({key,kind,prey,min:kind===GREHLR_SPECIES?GREHLR_PACK_SIZE_MIN:DEN_PACK_SIZE_MIN,max:kind===GREHLR_SPECIES?GREHLR_PACK_SIZE_MAX:DEN_PACK_SIZE_MAX,previouslySeeded:denEverSpawned.has(key)});
+    }
+    const foragers=config.roamingForagerSpecies||[],count=foragers.length?Math.max(1,Math.floor(Number(config.roamingForagerCount)||1)):0;
+    for(let i=0;i<count;i++){
+      const kind=foragers[i%foragers.length],key=`${zone}:roaming-forager:${kind}:${i}`;
+      if(deps.CREATURE_DB[kind])specs.push({key,kind,prey:true,min:3,max:5,previouslySeeded:roamingHerdEverSpawned.has(key)});
+    }
+    return specs;
+  }
+  function regionalOccupied(zone){
+    if(caveZoneOccupied(zone))return true;
+    for(const p of window.ActorRegistry?.getPlayers?.()||[]){
+      const area=window.ActorRegistry.areaOf(p);
+      if(!area||area===zone||String(area).startsWith('map_i_den_'+zone+'_')||_denCavernZoneOf.get(area)===zone)return true;
+    }
+    return false;
+  }
+  function regionalSheltered(zone){
+    return !!deps.isZoneLayoutPending?.(zone)||!!window.HarlyaoNightMarch?.suppressesExterior?.(zone)||!!window.TothalBlizzard?.isShelteringFor?.(zone);
+  }
+  function removeRegionalAdult(zone,key,roster){
+    // Only an ordinary, uncommitted adult in an entirely empty region.
+    // Preserve mothers, veterans, mounts, injured/engaged actors, loot and quests.
+    const c=(roster.members.get(key)||[]).find(c=>c.areaId===zone&&!c.veteran&&!c.isDenMother&&!c.isHerdMother&&!c.isNestMother&&!c.isCompanion&&!c.banditCompanion&&
+      !c.isBandit&&!c.isTribeHunter&&!c._denHidden&&!c._animalSleeping&&!c._deathTransitionStarted&&!c.targetCreature&&!c.targetPlayer&&!c._foodWeb?.guardTarget&&
+      !c._chunkCombatTarget&&!c._chunkFactionEcologyTarget&&!c.prone&&!(c.knockbackT>0)&&!c._attachment&&!c._hookCaptured&&!c._hookFlight&&!c._inCutscene&&
+      !c.combatTutorialTarget&&!c.combatTutorialPreview&&!c._festivalDuel&&!c._nestDefense&&!c.veteranSourceDenKey&&!c.veteranSourceHerdKey&&
+      !window.HerdOffAreaSimulation?.frozen(c)&&!window.Combat?.animalAttacks?.isBusy?.(c)&&!window.Combat?.telegraph?.isBusy?.(c)&&
+      Number.isFinite(c.maxHealth)&&c.health>=c.maxHealth*.95&&['idle','wander','return','at-station-grazing','patrolling'].includes(c.state));
+    if(!c||regionalOccupied(zone)||regionalSheltered(zone))return false;
+    window.WildlifeFoodWeb?.abandon?.(c);c.health=0;deps.hostileObjects.delete(c);deps.despawnCreature?.(c);roster.removed(key);
+    return true; // Invalidate any stale predator target without a corpse/loot/XP or reputation event.
+  }
+  function registerRegional(zone,roster,refresh=false){
+    const layout=deps.zoneLayouts.get(zone);
+    if(!layout||!deps.EXTERIOR_ZONES[zone]||deps.isZoneLayoutPending?.(zone))return false;
+    if(refresh||regionalLayouts.get(zone)!==layout){
+      regional.register(zone,regionalSpecs(zone,layout),regionalDay(),roster.live);regionalLayouts.set(zone,layout);
+    }else regional.refreshLive(zone,roster.live);
+    return true;
+  }
+  function advanceRegionalDay(){
+    if(!syncRegional()||window.DevTestingSwitchbox?.flags?.noNpcBehavior||window.DevInspectTools?.enemiesFrozen?.()===true)return false;
+    const roster=cohortRoster(),day=regionalDay(); // Once per native morning; no independent frame-driven clock.
+    const herdCounts=new Map();
+    for(const h of window.HerdMigration?.snapshot?.()||[])if(!h.parked)herdCounts.set(h.zone,(herdCounts.get(h.zone)||0)+h.living);
+    for(const zone of Object.keys(deps.EXTERIOR_ZONES)){
+      if(!registerRegional(zone,roster,true))continue;
+      const layout=deps.zoneLayouts.get(zone),observed=regionalOccupied(zone),sheltered=regionalSheltered(zone);
+      const pressure=!observed&&!sheltered?window.TribeCamps?.regionalHuntPressure?.(zone,day-1)||{}:{};
+      const bandits=!observed&&!sheltered?(window.BanditCamps?.regionalPressure?.(zone)||0):0;
+      const nextWindows=(pressure.rivals>0||bandits>0)?window.TribeCamps?.regionalHuntPressure?.(zone,day)?.windows||[]:[];
+      regional.advance(zone,day,{live:roster.live,observed,sheltered,herdAdults:herdCounts.get(zone)||0,
+        browseCapacity:Math.max(8,Math.min(48,(layout.foliagePatches?.length||0)*2)),rain:deps.calendar?.isRaining===true,
+        huntWindows:pressure.hunts||0,rivalWindows:pressure.rivals||0,banditCamps:bandits,nextWindows,
+        removeOrdinary:key=>removeRegionalAdult(zone,key,roster)});
+    }
+    window.HerdMigration?.advancePopulation?.(day,zone=>regional.food(zone),regionalOccupied,regionalSheltered);
+    return true;
+  }
+  // Materialization can be delayed until a real arrival. An occupied zone's
+  // periodic spawn checks never add recruits beside an already-living pack.
+  function regionalPopulation(zone,arrival=false){
+    if(!syncRegional())return null;
+    const roster=cohortRoster();
+    if(!registerRegional(zone,roster,arrival))return null;
+    let allowRecruits=arrival; // A second player arriving must not cause supplemental adults to pop beside the first.
+    if(arrival){
+      let observers=0;
+      for(const p of window.ActorRegistry?.getPlayers?.()||[]){
+        const area=window.ActorRegistry.areaOf(p);
+        if(!area||String(area).startsWith('map_i_den_'+zone+'_')||_denCavernZoneOf.get(area)===zone){allowRecruits=false;break;}
+        if(area===zone&&++observers>1){allowRecruits=false;break;}
+      }
+    }
+    return {count(key){
+      const reserve=regional.reserve(zone,key);
+      return reserve===null?null:(!allowRecruits&&roster.live(key)>0?0:reserve);
+    },inside:key=>(roster.members.get(key)||[]).some(c=>_denCavernZoneOf.get(c.areaId)===zone),
+      consume:(key,count)=>regional.consume(zone,key,count)};
+  }
+  function captureRegionalEcology(world){
+    if(!world?.id||!syncRegional()||regionalIdentity!==String(world.id)+'|'+currentDenTurnoverIdentity().year)return false;
+    world.regionalEcology=regional.snapshot(cohortRoster().live);return true;
+  }
+  function regionalClockRestore(){
+    // An initial load must not overwrite saved cohort age; only rebase an already-loaded planner.
+    if(regionalIdentity===currentDenTurnoverIdentity().key)regional?.rebase(regionalDay());
+    window.HerdMigration?.rebasePopulationDay?.(regionalDay());
+  }
+
 
   function currentDenTurnoverIdentity() {
     const worldId = String(window.__hobunjiPlayerProfile?.worldId || window.__hobunjiPlayerProfile?.playerId || 'session'); // Used to isolate den ecology state between worlds/preview sessions.
@@ -599,6 +735,7 @@
         }
       }
     }
+    window.HerdOffAreaSimulation?.invalidateTerrain?.(layout);
   }
 
   function rectsOverlap(a,b,margin=0) {
@@ -844,6 +981,7 @@
 
   function resetDenPopulationCaches(zoneId, denId, cavernMapId) {
     const key = denKeyFor(zoneId, { id: denId });
+    regional?.forgetGroup(zoneId,key);regionalLayouts.delete(zoneId); // Relocated den is a genuinely new family.
     denEverSpawned.delete(key);
     pendingDenRespawn.delete(key);
     denLastKnownAlive.delete(key);
@@ -1072,6 +1210,7 @@
     if (nest) updateDenClutchState(cavernMapId, nest);
     const den = (deps.zoneLayouts.get(zoneId)?.caveAnchors || deps.zoneLayouts.get(zoneId)?.dens)?.find(candidate => String(candidate.id) === String(denId));
     if (den) den.turnoverStage = 'cleared';
+    regional?.forgetGroup(zoneId,key);regionalLayouts.delete(zoneId);
     persistDenTurnover();
     deps.showZoneBanner?.('DEN CLEARED');
     deps.showToast('The Den-Mother is dead. The cave remains open until its scheduled collapse.', false);
@@ -1501,10 +1640,12 @@
     const c=deps.makeCreatureEntity(creatureKey,x,y,offline?{...opts,...offlineHerdOptions(zoneId)}:opts);if(!c)return null;
     c.health=Math.min(c.maxHealth,Math.max(.001,num('health',c.maxHealth))); // Restore after resource initialization, respecting current authored caps.
     c.stamina=Math.min(c.maxStamina,Math.max(0,num('stamina',c.maxStamina)));
+    if(Number.isFinite(saved.nextDrinkHour))c.nextDrinkHour=saved.nextDrinkHour;
+    if(Number.isFinite(saved._drinkT))c._drinkT=Math.max(0,saved._drinkT);
     return c; // HerdMigration inserts all restored members atomically.
   }
 
-  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null, fixedHerd = false, offlineResolve=null) {
+  function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null, fixedHerd = false, offlineResolve=null, countOverride=null) {
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     const pool = zdef?.roamingHerdSpecies || [];
     if (!pool.length && !speciesOverride) return 0; // Explicit Moot/Nazgraku forager slots need not depend on an unrelated herd pool.
@@ -1512,7 +1653,7 @@
     if (!speciesOverride) herdSpeciesBySlot.set(herdKey, speciesKey); // A wiped herd never silently changes species before the next midnight.
     const herdCount = Math.max(1, Math.floor(Number(totalSlotsOverride ?? zdef.roamingHerdCount) || 1));
     const anchor = roamingHerdAnchor(zoneId, herdIndex, herdCount);
-    const count = speciesOverride && !fixedHerd ? (3 + Math.floor(deps.rnd() * 3)) : (ROAMING_HERD_SIZE_MIN + Math.floor(deps.rnd() * (ROAMING_HERD_SIZE_MAX - ROAMING_HERD_SIZE_MIN + 1))); // Large Moot/Voorg-Ass herds; only dedicated foragers (Nazgraku) use 3-5 actors.
+    const count = countOverride ?? (speciesOverride && !fixedHerd ? (3 + Math.floor(deps.rnd() * 3)) : (ROAMING_HERD_SIZE_MIN + Math.floor(deps.rnd() * (ROAMING_HERD_SIZE_MAX - ROAMING_HERD_SIZE_MIN + 1)))); // Large Moot/Voorg-Ass herds; only dedicated foragers (Nazgraku) use 3-5 actors.
     const zoneData = deps.zoneLayouts.get(zoneId);
     const waterTile = nearestWaterTile(zoneData, anchor.x, anchor.y);
     // Allocate nearby drinking slots once per herd. Keep the original nearest water body/locality rather than sending animals to distant rivers.
@@ -1630,13 +1771,13 @@
     return completed;
   }
 
-  function ensureCurrentZoneRoamingHerds(shelterOnly = false) {
+  function ensureCurrentZoneRoamingHerds(shelterOnly = false, arrival = false, population = regionalPopulation(deps.getCurrentArea(),arrival)) {
     const zoneId = deps.getCurrentArea(); // Used to keep exterior roaming populations tied to the active zone.
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     if (!zdef) return;
     if (!shelterOnly) deliverFestivalAnimalReleases(zoneId); // No festival release event during the march.
     const migration=deps.herdMigrationEnabled?window.HerdMigration:null;
-    if(migration){migration.sync(currentDenTurnoverIdentity().key,caveCivilDay());migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly,restoreRoamingHerdMember);}
+    if(migration && migration.sync(currentDenTurnoverIdentity().key,caveCivilDay())!==false){migration.tick(zoneId,spawnRoamingHerd,herdSpawnPosition,shelterOnly,restoreRoamingHerdMember);}
     const normalSpecies = migration?[]:(zdef.roamingHerdSpecies || []); // Moots and Voorg-Asses use the same daily rotating slots.
     const normalCount = normalSpecies.length ? Math.max(1, Math.floor(Number(zdef.roamingHerdCount) || 1)) : 0;
     const foragers = Array.isArray(zdef.roamingForagerSpecies) ? zdef.roamingForagerSpecies : []; // Separate authored slots so Nazgraku never crowds out Voorg-Ass.
@@ -1663,7 +1804,13 @@
     for (let index = 0; index < normalCount; index++) ensureSlot(roamingHerdKeyFor(zoneId, index), index);
     for (let index = 0; index < foragerCount; index++) {
       const kind = foragers[index % foragers.length]; // Future species can use the same authored extra-slot system.
-      ensureSlot(`${zoneId}:roaming-forager:${kind}:${index}`, normalCount + index, kind);
+      const key=`${zoneId}:roaming-forager:${kind}:${index}`;
+      const count=population?.count(key);
+      if(count==null)ensureSlot(key,normalCount+index,kind);
+      else if(count>0){
+        const placed=spawnRoamingHerd(zoneId,normalCount+index,key,kind,totalSlots,false,null,count);
+        population.consume(key,placed);if(placed>0)roamingHerdEverSpawned.add(key);
+      }
     }
   }
 
@@ -1703,12 +1850,12 @@
     return byDenId;
   }
 
-  function denSpeciesFor(zoneId, cavernMapId) {
+  function denSpeciesFor(zoneId, cavernMapId, allocation = null) {
     const pool = [...new Set(deps.EXTERIOR_ZONES[zoneId]?.denSpecies || [])];
     if (!pool.length) return null;
     const idPrefix = `map_i_den_${zoneId}_`; // denCavernMapId's shape; zoneId is known here, so the den id suffix parses cleanly.
     const denId = _denCavernDenIdOf.get(cavernMapId) ?? (String(cavernMapId).startsWith(idPrefix) ? String(cavernMapId).slice(idPrefix.length) : null);
-    const allocated = denId != null ? denSpeciesAllocation(zoneId, pool)?.get(String(denId)) : null;
+    const allocated = denId != null ? (allocation||denSpeciesAllocation(zoneId, pool))?.get(String(denId)) : null;
     if (allocated) return allocated;
     const rng = window.WildernessMapGenerator.makeRng(cavernMapId + '_denspecies'); // Fallback for a den not in the zone layout: one stable roll per den.
     return pool[Math.floor(rng() * pool.length)] || null;
@@ -1717,8 +1864,8 @@
   // One den identity for exterior home-point residents, interior regular
   // occupants, the guarding mother and its clutch. Legacy multi-species
   // pack/herd pools use the same seeded decision on both sides of the door.
-  function denResidentSpeciesFor(zoneId, cavernMapId) {
-    const exact = denSpeciesFor(zoneId, cavernMapId);
+  function denResidentSpeciesFor(zoneId, cavernMapId, allocation = null) {
+    const exact = denSpeciesFor(zoneId, cavernMapId, allocation);
     if (exact) return exact;
     const zone = deps.EXTERIOR_ZONES?.[zoneId] || {};
     const pack = zone.packSpecies || [], herd = zone.herbivoreSpecies || [];
@@ -1793,13 +1940,13 @@
     });
   }
 
-  function spawnPackAtDen(zoneId, den, denKey) {
+  function spawnPackAtDen(zoneId, den, denKey, countOverride = null) {
     const zdef = deps.EXTERIOR_ZONES[zoneId];
     const cavernMapId = denCavernMapId(zoneId, den.id);
     const speciesKey = denResidentSpeciesFor(zoneId, cavernMapId); // Same permanent species as the entrance, cavern guard and offspring.
     if (!speciesKey || !deps.CREATURE_DB?.[speciesKey]) {
       window.__farmLog?.(`[wildlife] ${denKey}: missing registered den species "${speciesKey || 'none'}" — cannot spawn a mismatched family.`, 'warn');
-      return;
+      return 0;
     }
     const speciesIsHerbivore = !!zdef?.herbivoreSpecies?.includes(speciesKey)
       || deps.CREATURE_DB[speciesKey]?.diet === 'herbivore'; // Den-only foragers retain their prey role.
@@ -1822,9 +1969,9 @@
     const denEntranceX = den.mouthAnchor ? (den.mouthAnchor.x + 0.5) * deps.TILE : homeX;
     const denEntranceY = den.mouthAnchor ? (den.mouthAnchor.y + 0.5) * deps.TILE : homeY;
     const isGrehlrPack = speciesKey === GREHLR_SPECIES;
-    const count = isGrehlrPack
+    const count = countOverride ?? (isGrehlrPack
       ? GREHLR_PACK_SIZE_MIN + Math.floor(deps.rnd() * (GREHLR_PACK_SIZE_MAX - GREHLR_PACK_SIZE_MIN + 1))
-      : DEN_PACK_SIZE_MIN + Math.floor(deps.rnd() * (DEN_PACK_SIZE_MAX - DEN_PACK_SIZE_MIN + 1));
+      : DEN_PACK_SIZE_MIN + Math.floor(deps.rnd() * (DEN_PACK_SIZE_MAX - DEN_PACK_SIZE_MIN + 1)));
     const zoneData = deps.zoneLayouts.get(zoneId);
     let spawned = 0;
     // Scatter radius must clear the footprint's own half-diagonal (den.x/y
@@ -1861,6 +2008,7 @@
     } else if (spawned === 0) {
       window.__farmLog?.(`[wildlife] ${denKey}: pack spawn for "${speciesKey}" placed 0/${count} creatures (fallback: den left empty).`, 'wildlife');
     }
+    return spawned;
   }
 
   // Spawning only positions/heights correctly for the currently active
@@ -1870,7 +2018,7 @@
   // pendingDenRespawn immediately, and the very next visit (or the rest
   // of this visit, once the day turns over) lazily seeds it correctly.
   const _loggedMissingDenZones = new Set();
-  function ensureCurrentZoneDenPacks() {
+  function ensureCurrentZoneDenPacks(arrival = false, population = regionalPopulation(deps.getCurrentArea(),arrival)) {
     const currentArea = deps.getCurrentArea();
     const layout = deps.zoneLayouts.get(currentArea);
     const dens = layout?.dens;
@@ -1891,9 +2039,18 @@
     }
     for (const den of dens) {
       const key = denKeyFor(currentArea, den);
+      if(den.caveSite?.inhabitant?den.caveSite.inhabitant!=='animal_den':den.isAnimalDen===false)continue;
       if (den.collapsed || den.turnoverStage === 'collapsed' || den.turnoverStage === 'ready' || den.turnoverStage === 'cleared') {
         denLastKnownAlive.set(key, false);
         pendingDenRespawn.delete(key);
+        continue;
+      }
+      const count=population?.count(key);
+      if(count!=null){
+        // Sheltered native packs and active cavern defenders must never get an extra exterior copy.
+        if(count>0&&!window.HarlyaoNightMarch?.hasShelteredNativePack?.(key)){
+          if(!population.inside(key)){const placed=spawnPackAtDen(currentArea,den,key,count);population.consume(key,placed);if(placed>0)denEverSpawned.add(key);}
+        }
         continue;
       }
       const alive = isDenPackAlive(key);
@@ -2303,15 +2460,17 @@
     // wilderness zone map — the combat card's own wolves are added to
     // hostileObjects explicitly (see game.js's runCombat).
     const currentArea = deps.getCurrentArea();
-    if (currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
+    const pendingGeneration=deps.isZoneLayoutPending?.(currentArea); // Keep existing presentation running, suppress only new population.
+    if (!pendingGeneration && currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
     if (deps.getCutscenePreviewActive()) return;
-    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
+    if (!pendingGeneration && window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
       // On a cold first visit only, establish the usual logical packs/herds; no rigs or exterior AI run.
       // The march immediately parks them so entering a den can expose its real sheltering population.
       if (lastMarchSeedArea !== currentArea || lastMarchSeedLayout !== deps.zoneLayouts.get(currentArea)) {
         if (deps.buildZoneScene(currentArea)) {
           lastMarchSeedArea = currentArea; lastMarchSeedLayout = deps.zoneLayouts.get(currentArea);
-          ensureCurrentZoneDenPacks(); ensureCurrentZoneRoamingHerds(true);
+          const population=regionalPopulation(currentArea,true);
+          ensureCurrentZoneDenPacks(true,population); ensureCurrentZoneRoamingHerds(true,true,population);
           window.HarlyaoNightMarch.syncExteriorPopulation();
         }
       }
@@ -2325,6 +2484,7 @@
     window.TzatzulFlightRuntime?.update?.(dt); // Reuses the same tick, not an additional RAF or scan.
     window.TzatzulNestEncounter?.update?.(dt); // Only the active authored nest cave is evaluated; no second RAF. // Actual dev-spawned Tzatzul get their authored body/wing rig in the existing update loop, even outside wilderness zones.
     }
+    if (pendingGeneration) return;
     denCheckTimer -= dt;
     if (denCheckTimer > 0) return;
     denCheckTimer = DEN_CHECK_INTERVAL_S;
@@ -2334,8 +2494,10 @@
     if (!deps._isZoneArea(currentArea)) return;
     if (!deps.buildZoneScene(currentArea)) return;
     if (!blizzardShelter) {
-      ensureCurrentZoneDenPacks();
-      ensureCurrentZoneRoamingHerds();
+      const arrival=_zoneEntryAnimalLogPending===currentArea;
+      const population=regionalPopulation(currentArea,arrival);
+      ensureCurrentZoneDenPacks(arrival,population);
+      ensureCurrentZoneRoamingHerds(false,arrival,population);
       ensureCurrentZoneNestTrees();
       recoverEmbeddedGroundWildlife(currentArea); // Same cadence as population, never during storm shelter.
       window.TzatzulFlightRuntime?.ensureZone?.(currentArea); // Cliff birds spawn only where elevated natural ledge geometry exists.
@@ -2439,12 +2601,14 @@
 
   // Co-op remote-area tick (js/remote-area-tick.js): populate `currentArea` (an AreaScope-swapped guest zone) the way the
   // den check does, minus camps/ticking UI. Callers must already have the zone's scene built.
-  function populateZone() {
+  function populateZone(arrival = false) {
     const currentArea = deps.getCurrentArea();
     if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) return false; // Remote co-op population uses the same policy.
     if (!deps._isZoneArea(currentArea) || !deps.buildZoneScene(currentArea)) return false;
-    ensureCurrentZoneDenPacks();
-    ensureCurrentZoneRoamingHerds();
+    if(deps.isZoneLayoutPending?.(currentArea)||window.TothalBlizzard?.isShelteringFor?.(currentArea))return false;
+    const population=regionalPopulation(currentArea,arrival);
+    ensureCurrentZoneDenPacks(arrival,population);
+    ensureCurrentZoneRoamingHerds(false,arrival,population);
     ensureCurrentZoneNestTrees();
     if (!window.TothalBlizzard?.isShelteringFor?.(currentArea)) recoverEmbeddedGroundWildlife(currentArea); // Arrival population also runs in a guest's scoped area.
     window.TzatzulFlightRuntime?.ensureZone?.(currentArea);
@@ -2466,6 +2630,16 @@
     nestingSpeciesAudit,
     denCensus,
     ecologyCensus,
+    advanceRegionalDay, captureRegionalEcology, regionalClockRestore,
+    invalidateRegionalEcology:()=>{regional?.reset();regionalIdentity=null;regionalLayouts.clear();},
+    regionalCensus:()=>regionalIdentity===currentDenTurnoverIdentity().key?(regional?.census(cohortRoster().live)||[]):[],
+    regionalFood:zone=>regionalIdentity===currentDenTurnoverIdentity().key?(regional?.food(zone)??null):null,
+    regionalExpeditionBlocked:(zone,tribe,day,slot)=>!!regional&&regionalIdentity===currentDenTurnoverIdentity().key&&(regional?.expeditionBlocked(zone,tribe,day,slot)||false),
+    regionalDenPopulation:(zone,denId)=>{
+      if(regionalIdentity!==currentDenTurnoverIdentity().key)return null;
+      const g=regional?.group(zone,denKeyFor(zone,{id:denId}));
+      return g?g.reserve+(g.lastLive||0):null;
+    },
     deliverFestivalAnimalReleases, // Explicitly callable from on-device wildlife debug/tests.
     get lastFestivalRelease() { return lastFestivalRelease && {...lastFestivalRelease}; },
     denKeyForCavern,

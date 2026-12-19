@@ -95,7 +95,9 @@
     // The portrait already owns its anatomy scale; apply donor pose proportions once in the mounted floor frame.
     state.poseOptions={cx:0,cy:Number(upper.userData.poseCentroidY ?? upper.userData.portraitModelHeight / 2),cz:0,floorY:0,baseY:upper.userData.handAttachY||0,
       speciesId:'engh-sho',gender:'male',rigScaleY:1,modelHeight:upper.userData.portraitModelHeight,
-      armLength:upper.userData.armLength,poseOrbitScale:upper.userData.poseOrbitAxes ?? upper.userData.poseOrbitScale};
+      armLength:upper.userData.armLength,poseOrbitScale:upper.userData.poseOrbitAxes ?? upper.userData.poseOrbitScale,
+      // The gameplay grip mapper keys projection/counterpart state by the real holder, not its temporary scratch point.
+      gripAvatar:upper,gripHolderPosition:state.holder.position,gripSpace:state.holder.parent,gripContext:'melee'};
     prepare();loadWeapon();
   }
   function update(dt) {

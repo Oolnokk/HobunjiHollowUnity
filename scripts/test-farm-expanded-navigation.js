@@ -92,11 +92,12 @@ assert.deepEqual(plain(panelContext.view()), { col: -22, row: 38, w: 8, h: 7 }, 
 const calendar = { day: 5, time01: 4.5/24, weather: 'clear' };
 let completedAt = null, saves = 0;
 const w = { __hobunjiGameStarted: true, addEventListener() {}, __farmLog() {},
+  WaterSystem: { advanceFarmClock(hour) { assert(Number.isFinite(hour)); }, resetFarmClock(hour) { assert(Number.isFinite(hour)); } },
   WeatherFX: { updateRainState() {}, checkForMajorStorm() {} }, FarmAnimals: { tickBreedingProgress() {} } };
 const ctx = { window: w, console, document: { body: null, documentElement: { dataset: {} }, getElementById: () => null,
   addEventListener() {}, querySelector: () => null }, THREE: { Color: class { setHSL() { return this; } } },
   clearTimeout() {}, setInterval: () => 1, clearInterval() {}, performance: { now: () => 0 },
-  MORNING_HOUR: 6, worldObjectMorningTick() {}, _saveWorldCalendar() {}, onNewDay() {} };
+  MORNING_HOUR: 6, worldObjectMorningTick() {}, _saveWorldCalendar() {}, _saveWorldCalendarHourly() {}, checkTothalShift() {}, onNewDay() {} };
 for (const f of ['calendar-system', 'farm-expansion']) vm.runInNewContext(read('docs/js/' + f + '.js'), ctx);
 const clock = w.CalendarSystem, farm = w.FarmExpansion;
 clock.init({ calendar, MORNING_HOUR: 6, NIGHT_HOUR: 22 });
