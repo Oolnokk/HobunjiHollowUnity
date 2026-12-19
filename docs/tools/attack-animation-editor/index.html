@@ -424,6 +424,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/festival-ancestor-figures.js?v=20261215sharedCarving1"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
 <script type="module">
 import * as THREE from 'three';
+window.THREE = window.THREE || THREE; // Classic-script hand modules (wing-portrait-whisker.js, ...) read the global; this page only imports three as a module.
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 // Statue Author freezes the already-assembled rig into reusable furniture geometry.
