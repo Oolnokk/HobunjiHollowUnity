@@ -815,7 +815,7 @@
     render();
     if (!window.CompendiumContextLinks && !document.querySelector('script[data-hobunji-compendium-links]')) {
       const script = document.createElement('script'); // Loads the shared menu-description link adapter once, after the Compendium is ready.
-      script.src = 'js/compendium-context-links.js?v=20261219clarity1';
+      script.src = 'js/compendium-context-links.js?v=20261219contextAudit2';
       script.async = false;
       script.dataset.hobunjiCompendiumLinks = 'true';
       script.onerror = () => debug.errors.push('Contextual Compendium links failed to load');
