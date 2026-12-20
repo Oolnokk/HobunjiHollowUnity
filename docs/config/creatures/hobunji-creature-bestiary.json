@@ -19039,6 +19039,11 @@
         },
         "shoulderRest": {
           "enabled": true,
+          "legSquish": {
+            "enabled": true,
+            "top": 0.64,
+            "factor": 0.45
+          },
           "useSpline": true,
           "useRun1": false,
           "splitFrame": false,
@@ -20290,6 +20295,11 @@
         },
         "shoulderRest": {
           "enabled": true,
+          "legSquish": {
+            "enabled": true,
+            "top": 0.62,
+            "factor": 0.5
+          },
           "useSpline": true,
           "useRun1": false,
           "splitFrame": false,

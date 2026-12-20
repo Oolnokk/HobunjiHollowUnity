@@ -17,7 +17,7 @@
 
   if (!window.AnimalShoulderSpline || Number(window.AnimalShoulderSpline.version) < 10) {
     loadScript('js/animal-shoulder-spline-profiles.js?v=20261115groundRoster5', 'animal-shoulder-spline-profiles');
-    loadScript('js/animal-shoulder-spline.js?v=20261126hc84ce7c', 'animal-shoulder-spline');
+    loadScript('js/animal-shoulder-spline.js?v=20261220hdbef6b4', 'animal-shoulder-spline');
     loadScript('js/animal-shoulder-spline-layering.js?v=20261206h9fa8af4', 'animal-shoulder-spline-layering');
   }
   if (window.AnimalShoulderSpline) window.AnimalShoulderRest = window.AnimalShoulderSpline;

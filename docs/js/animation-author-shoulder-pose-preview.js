@@ -77,6 +77,7 @@
         ? (rest.splitRightUsesIdle ? 'idle + idle split' : 'idle + run1 split')
         : rest?.useRun1 ? 'run1' : 'idle',
       splitFrame: !!rest?.splitFrame,
+      legSquish: window.AnimalShoulderSpline?.normalizeLegSquish?.(rest?.legSquish) || null,
       hasSpline: !!rest,
       babyPose,
     }); // Used by the Rig Coordinates status label without needing console access.
@@ -145,6 +146,8 @@
       } else {
         posedCanvas = deform(rest?.useRun1 ? await compose('run1') : idle || await compose('idle'));
         spriteWarp = babyPose ? warp.rigWarpForCanvas(posedCanvas) : null;
+        const legSquish = window.AnimalShoulderSpline?.normalizeLegSquish?.(rest?.legSquish);
+        if (legSquish) posedCanvas = window.AnimalShoulderSpline.applyLegSquishToCanvas(posedCanvas, legSquish); // Same authored leg squish as gameplay, after the head warp mapping is read.
       }
       if (!posedCanvas?.toDataURL) throw new Error('Could not compose the authored shoulder pose.');
       if (disposed || !isCurrent()) return null;
