@@ -411,10 +411,10 @@
       // weapon's fixed shoulder source pixel, never for each live skin sample.
       rig.resolvePortraitBoundShoulder = (side, out) => {
         const profile=characterProfileForRig(rig);
-        const name=side==='left'?'leftHandShoulder':'rightHandShoulder';
+        const mirror=global.PNGPlaneAvatar?.getPortraitsFlipped?.()===true?-1:1; // Hand shoulder targets are authored on the unmirrored art. Flipped art puts the authored RIGHT arm on the left hand's side (and vice versa), so each hand reads the opposite anchor with X mirrored; hand geometry keeps its handedness.
+        const name=(side==='left')===(mirror===1)?'leftHandShoulder':'rightHandShoulder';
         if(!profile?.anchors?.[name])return null;
         const p=resolveAnchor(profile,name,metricsForAvatarRoot(rig.avatarRoot,profile));
-        const mirror=global.PNGPlaneAvatar?.getPortraitsFlipped?.()===true?-1:1; // Hand shoulder targets are authored on the unmirrored art; the default UV-flipped portrait (and the shoulder perch's source pixel) sit on the other side.
         return out.set(p.x*mirror,p.y,p.z);
       };
       const originalDebug = rig.getDebug?.bind(rig);
