@@ -4438,3 +4438,18 @@ auto-merged: opposite/mirrored authored anchors when the portrait is flipped,
 and reuse of the body-local coordinate already computed by the live-skin
 sampler. Existing definitions and author assets from main were retained.
 The cache reference check was run against this new main parent.
+
+### 2026-12-20 — Second combined-branch verification
+
+All 13 GitHub Actions workflows at f6024936 succeeded, including the
+regression workflow's real Three.js, WebGL, browser and render-budget checks.
+A further save migration review found a legacy-only NPC familiarity receipt
+could be deleted by a normal folder mirror before that world had ever been
+opened. Portable browser capture now folds those bounded ledgers into each
+world without mutating storage, and the exact legacy bytes participate in
+the normal asynchronous mirror guard. Startup folder saves use the same
+capture adapter. Native legacy data is retained if migration merely stages
+metadata under quota pressure; the durable folder publication can consume
+the receipt. Canonical saved histories take priority over stale legacy ones;
+full checkpoint restores remain authoritative. This is save-boundary work
+and adds no per-frame checks.

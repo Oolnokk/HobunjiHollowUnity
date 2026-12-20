@@ -6,11 +6,29 @@
   const SAVE_META_KEY = 'hobunjiSaveMeta';
   const FARM_LAYOUT_KEY_PREFIX = 'hobunji_farm_layout_v3:';
   const SNAPSHOT_VERSION = 1;
+  const NPC_FAMILIARITY_KEY_PREFIX = 'hobunjiNpcFamiliarity.v1:'; // Legacy world-scoped sidecars, retained until captured durably.
   let cachedBrowserMeta = null; // Cache world ids for lightweight cloud change polling between localStorage updates.
   let cachedBrowserWorldIds = []; // Layout keys read by browserCacheParts without parsing full layouts.
 
   function farmLayoutKey(worldId) {
     return FARM_LAYOUT_KEY_PREFIX + worldId;
+  }
+
+  function readLegacyNpcFamiliarity(worldId, raw = localStorage.getItem(NPC_FAMILIARITY_KEY_PREFIX + worldId)) {
+    if (raw == null) return null;
+    try {
+      const entries = JSON.parse(raw);
+      return Array.isArray(entries) ? entries.slice(-512) : null;
+    } catch (_) { return null; }
+  }
+
+  function appendLegacyBaseline(parts, worldIds, readRaw) {
+    // Only existing sidecars add entries. Ordinary saves keep the same fast
+    // raw-string comparison, and an intervening legacy edit prevents a mirror.
+    for (const id of worldIds) {
+      const raw = readRaw(id);
+      if (raw != null) parts.push(NPC_FAMILIARITY_KEY_PREFIX + id, raw);
+    }
   }
 
   function parseJson(raw, label) {
@@ -39,9 +57,21 @@
     const meta = parseJson(metaRaw, 'Browser save metadata');
     const farmLayouts = {};
     const layoutRaws = includeBrowserBaseline ? new Map() : null; // Exact original strings also guard the asynchronous browser mirror.
+    const familiarityRaws = includeBrowserBaseline ? new Map() : null; // Pin old relationship bytes with the rest of the captured baseline.
 
     for (const world of (meta?.worlds || [])) {
       if (!world?.id) continue;
+      // Unopened worlds may never have run the gameplay migration. Include
+      // their old browser-only history in a portable snapshot before any
+      // successful folder mirror can remove its source.
+      if (familiarityRaws || !Array.isArray(world.npcFamiliarity)) {
+        const legacyRaw = localStorage.getItem(NPC_FAMILIARITY_KEY_PREFIX + world.id);
+        familiarityRaws?.set(String(world.id), legacyRaw);
+        if (!Array.isArray(world.npcFamiliarity)) {
+          const legacy = readLegacyNpcFamiliarity(world.id, legacyRaw);
+          if (legacy !== null) world.npcFamiliarity = legacy;
+        }
+      }
       const raw = localStorage.getItem(farmLayoutKey(world.id));
       layoutRaws?.set(String(world.id), raw || '');
       if (raw == null) continue;
@@ -64,6 +94,7 @@
     if (layoutRaws) {
       const parts = [metaRaw]; // Exact format of browserCacheParts(), without rereading or reparsing saves.
       for (const id of cachedBrowserWorldIds) parts.push(id, layoutRaws.get(id) || '');
+      appendLegacyBaseline(parts, cachedBrowserWorldIds, id => familiarityRaws.get(id));
       Object.defineProperty(snapshot, 'browserBaselineParts', { value: parts, configurable: true });
       if (revision !== undefined) Object.defineProperty(snapshot, 'browserBaselineRevision', { value: revision, configurable: true });
     }
@@ -91,6 +122,7 @@
     for (const worldId of worldIds) {
       parts.push(worldId, localStorage.getItem(farmLayoutKey(worldId)) || '');
     }
+    appendLegacyBaseline(parts, worldIds, id => localStorage.getItem(NPC_FAMILIARITY_KEY_PREFIX + id));
     return parts;
   }
 
@@ -125,13 +157,6 @@
       const store = window.WorldMetaStore;
       store?.primeHotReadFields?.(store.captureHotReadFields?.(snapshot.meta, window.__hobunjiPlayerProfile?.worldId));
     } catch (_) {} // Cache bookkeeping cannot invalidate the committed bytes.
-    // A full restore must never resurrect post-snapshot relationships from
-    // an orphaned pre-migration sidecar, even if the restored save predates the field.
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i);
-      if (key?.startsWith('hobunjiNpcFamiliarity.v1:')) localStorage.removeItem(key);
-    }
-
     cachedBrowserMeta = nextMetaRaw;
     cachedBrowserWorldIds = [...validWorldIds].sort();
     for (const worldId of previousWorldIds) {
@@ -152,6 +177,13 @@
       localStorage.setItem(farmLayoutKey(worldId), JSON.stringify(layout));
     }
 
+    // A complete restore is authoritative even if it predates this field.
+    // A normal folder mirror has already captured all legacy worlds. Consume
+    // their sources only after the entire snapshot has been applied.
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(NPC_FAMILIARITY_KEY_PREFIX)) localStorage.removeItem(key);
+    }
     return summary(snapshot);
   }
 
@@ -179,6 +211,7 @@
     apply,
     fingerprint,
     browserCacheParts,
+    readLegacyNpcFamiliarity,
     summary,
   };
 })();

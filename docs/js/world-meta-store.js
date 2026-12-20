@@ -301,16 +301,24 @@
       if (!worldId) return [];
       const key = 'hobunjiNpcFamiliarity.v1:' + worldId; // One-time migration of the old browser-only ledger.
       try {
+        const discardDurableLegacy = () => {
+          // A successful Storage.setItem may mean transient quota staging,
+          // not a disk commit. Keep the original receipt until a durable
+          // metadata write or a completed folder mirror includes it.
+          if (!window.HobunjiStorageQuota?.hasStagedValues?.()) {
+            try { localStorage.removeItem(key); } catch (_) {}
+          }
+        };
         const canonical = readWorldField(worldId, 'npcFamiliarity');
         if (Array.isArray(canonical)) {
-          try { localStorage.removeItem(key); } catch (_) {}
+          discardDurableLegacy();
           return canonical;
         }
-        const legacy = JSON.parse(localStorage.getItem(key) || '[]');
-        const value = Array.isArray(legacy) ? legacy.slice(-512) : [];
-        if (localStorage.getItem(key) != null && writeField(worldId, 'npcFamiliarity', value)) {
-          try { localStorage.removeItem(key); } catch (_) {}
-        }
+        const raw = localStorage.getItem(key);
+        if (raw == null) return [];
+        const value = window.HobunjiSaveSnapshot?.readLegacyNpcFamiliarity?.(worldId, raw);
+        if (!Array.isArray(value)) return [];
+        if (writeField(worldId, 'npcFamiliarity', value)) discardDurableLegacy();
         return value;
       } catch (_) { return []; }
     },

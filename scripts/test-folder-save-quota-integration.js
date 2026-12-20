@@ -57,6 +57,8 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   const nativeAttempts = []; // Proves direct capture does not attempt browser writes before the folder commit.
   class Storage { // Fresh prototype per browser session, with a quota shared by its native values.
     constructor() { this.limit = Infinity; }
+    get length() { return nativeData.size; }
+    key(index) { return [...nativeData.keys()][index] ?? null; }
     getItem(key) { return nativeData.get(String(key)) ?? null; }
     removeItem(key) { nativeData.delete(String(key)); }
     clear() { nativeData.clear(); }
@@ -134,7 +136,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
     setInterval: () => 1, clearInterval() {}, setTimeout: (fn, delay) => { if (delay === 0) fn(); return 1; }, clearTimeout() {},
     location: { reload() { actions.reloads++; } }, confirm: () => true, alert: message => actions.alerts.push(message),
   });
-  for (const file of ['storage-quota-guard', 'save-snapshot-core', 'local-save-folder-core', 'folder-save-primary', 'farm-editor', 'character-meta-save', 'folder-save-runtime-flush', 'save-checkpoint-manager', 'folder-save-quit-guard']) {
+  for (const file of ['storage-quota-guard', 'save-snapshot-core', 'world-meta-store', 'local-save-folder-core', 'folder-save-primary', 'farm-editor', 'character-meta-save', 'folder-save-runtime-flush', 'save-checkpoint-manager', 'folder-save-quit-guard']) {
     vm.runInContext(fs.readFileSync(`docs/js/${file}.js`, 'utf8'), context, { filename: `${file}.js` });
   }
   await new Promise(resolve => setImmediate(resolve));
@@ -436,6 +438,37 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   assert.equal(deletedCanonical.ok, false, 'missing layout with no backups is also refused');
   assert.equal(deletedCanonical.action, 'load-blocked-missing-canonical-layout');
   assert.match(deletedCanonical.message, /manifest.json: expected 1 canonical farm layout/);
+
+  // Older browser ledgers must be migrated into real canonical folder files,
+  // including an unopened world and a migration that only fits in quota staging.
+  const legacyDisk = { failWrites: false }; // Can inject one legacy-only edit while the folder publication is in flight.
+  const legacyFolder = directory('Legacy Social History', legacyDisk);
+  const familiarityKey = id => 'hobunjiNpcFamiliarity.v1:' + id;
+  const pair = JSON.stringify(['a', 'b']);
+  const legacyMeta = { version: 1, characters: [], worlds: [{ id: 'hollow', label: 'Hollow' }, { id: 'inactive', label: 'Inactive' }] };
+  const legacyBrowser = new Map([
+    ['hobunjiSaveMeta', JSON.stringify(legacyMeta)],
+    [familiarityKey('inactive'), JSON.stringify([[pair, 5]])],
+  ]);
+  const legacySession = await boot(legacyFolder, legacyBrowser);
+  legacyDisk.onWrite = () => legacySession.storage.setItem(familiarityKey('inactive'), JSON.stringify([[pair, 6]]));
+  assert.equal((await legacySession.window.LocalSaveFolder.syncNow()).lastError, null);
+  const migratedDisk = (await legacySession.window.LocalSaveFolder.readPrimarySnapshot()).snapshot;
+  assert.equal(migratedDisk.meta.worlds.find(w => w.id === 'inactive').npcFamiliarity[0][1], 5, 'startup folder save migrates the unopened world without relying on a gameplay load');
+  assert.equal(legacyBrowser.get(familiarityKey('inactive')), JSON.stringify([[pair, 6]]), 'a newer legacy-only edit survives the older folder publication');
+  assert.equal((await legacySession.window.LocalSaveFolder.syncNow()).lastError, null);
+  const newerDisk = (await legacySession.window.LocalSaveFolder.readPrimarySnapshot()).snapshot;
+  assert.equal(newerDisk.meta.worlds.find(w => w.id === 'inactive').npcFamiliarity[0][1], 6);
+  assert.equal(legacyBrowser.has(familiarityKey('inactive')), false, 'consumed only after the matching disk commit');
+  legacySession.storage.setItem(familiarityKey('hollow'), JSON.stringify([[pair, 4]]));
+  legacySession.storage.limit = [...legacyBrowser].reduce((size, [key, value]) => size + key.length + value.length, 0); // No room for the expanded canonical metadata yet.
+  assert.equal(legacySession.window.WorldMetaStore.loadNpcFamiliarity('hollow')[0][1], 4);
+  assert.equal(legacySession.window.HobunjiStorageQuota.hasStagedValues(), true);
+  assert.equal(legacyBrowser.has(familiarityKey('hollow')), true, 'staged write must not consume the native sidecar');
+  assert.equal((await legacySession.window.LocalSaveFolder.syncNow()).lastError, null);
+  const durableFamiliarity = (await legacySession.window.LocalSaveFolder.readPrimarySnapshot()).snapshot;
+  assert.equal(durableFamiliarity.meta.worlds.find(w => w.id === 'hollow').npcFamiliarity[0][1], 4);
+  assert.equal(legacyBrowser.has(familiarityKey('hollow')), false, 'durable folder publication can consume the old native receipt');
 
   console.log('folder quota integration: actual gameplay/farm serializers, linked-window quota failure, zero-write capture, manual/campfire/travel/autosync/quit, browser mirror errors, reloads, and real capture/disk errors verified');
 })().catch(error => { console.error(error); process.exitCode = 1; });

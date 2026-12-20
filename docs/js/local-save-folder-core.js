@@ -837,6 +837,11 @@
   }
 
   function snapshotFromBrowser() {
+    // The canonical browser snapshot also migrates unopened worlds' legacy
+    // social sidecars. Startup saves must use the same adapter as live captures.
+    if (typeof window.HobunjiSaveSnapshot?.capture === 'function') {
+      return window.HobunjiSaveSnapshot.capture({ strict: true, includeBrowserBaseline: true });
+    }
     const revision = window.HobunjiStorageQuota?.getSaveMetaRevision?.(); // Fallback browser snapshot gets the same transient revision guard.
     const meta = readBrowserMeta(); // Canonical browser metadata captured once so guards and writes operate on the same object.
     if (!meta) throw new Error('No browser save is available to write.');
