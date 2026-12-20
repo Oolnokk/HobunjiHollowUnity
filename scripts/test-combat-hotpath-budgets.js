@@ -40,12 +40,18 @@ now += 101;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), false, 'door/wall occlusion is noticed within 100 ms');
 visible = true;
 c.areaId = 'other';
-assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), true, 'area change bypasses lease');
+const beforeMapChange = queries; // Cross-map sight rejects before any geometry work.
+assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), false, 'different maps reject sight even at the same coordinates');
+assert.equal(queries,beforeMapChange,'cross-map sight does no LOS query');
+target.areaId = 'other';
+assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), true, 'a shared area change bypasses the old lease');
+assert.equal(queries,beforeMapChange+1,'both actors in the new map obtain a fresh geometric sight sample');
 const seenX = c._enemyLastSeenX; // Cached visibility must never fabricate a new confirmed sighting.
 target.x += 1;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), true);
 assert.equal(c._enemyLastSeenX, seenX, 'last-seen coordinates only advance on a geometry sample');
 console.log(`crowd sight queries: ${queries} vs 1800 unleased`);
+target.areaId='arena'; // The independent wave-guard fixture is in the arena.
 const waveGuard={x:0,y:0,areaId:'arena',facing:0,ruinWaveAwareness:true}; // Only defense-wave guards ignore facing, not geometry or range.
 cone=false;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(waveGuard,target,100),true,'a wave guard sees a player behind it in open space');
