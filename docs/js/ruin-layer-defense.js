@@ -34,7 +34,7 @@
     const origin={x:room.x+1,z:room.z+1}; // Leave a one-cell border for both actual wing doorway thresholds.
     const inner=composer.rooms.hall({width:room.w-2,depth:room.d-2,ceilingY:3.5});
     const composition=composer.compose(inner,{
-      archetype:'vaultHall',seed:seedFor(id),pressSeconds:PRESS_SECONDS,
+      archetype:'vaultHall',seed:seedFor(String(options.ruinSeed??0)+':'+id),pressSeconds:PRESS_SECONDS,
     });
     if(!composition.ok||!composition.encounter)
       throw new Error('Unsolvable authored Key Statue chamber '+id+': '+composition.reason);

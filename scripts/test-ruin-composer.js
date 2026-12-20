@@ -62,7 +62,7 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   for (const s of enc.spawners) assert(dist(s, plinth) / speed >= 4 - 1e-9, 'every spawner gives the player 4s of lead');
   assert(enc.schedule.every(e => e.t < deadline), 'nothing is scheduled after the press ends');
   assert(demolitionists.every(e => e.plantFuseSeconds === undefined), 'planting never specifies a replacement fuse');
-  const dispenser = by(r, 'statueDispenser')[0]; assert(dist(dispenser, plinth) < 3, 'the statue is dispensed next to the plinth');
+  const dispenser = by(r, 'statueDispenser')[0]; assert(dist(dispenser, plinth)>=2.2&&dist(dispenser,plinth)<=7.5,'statue supply uses a validated site within the same bank');
 }
 
 // ---- scenario 2: a rope-thrown bomb topples the bridge pillar

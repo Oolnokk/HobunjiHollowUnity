@@ -306,3 +306,30 @@ for(const count of [3,4]){
   assert.equal(registeredFireTargets.size,0,'grounded cups release ignition targets');
 }
 console.log('Puzzle Cave chambers: manual instrument notes, plate-only score reveal, dual fire sconces, gate rising, one-shot solve and disposal PASS.');
+
+// Generated cavities use the shared allocator, so the trigger checks must follow
+// the materialized plate and cup positions rather than the old fixed coordinates.
+{
+  let actor={x:0,z:0},solves=0;
+  const relocated=compose({THREE,parent,room,id:'allocated-cave',ruinSeed:1942,kind:'cavePressurePlate',
+    authoredCliffDoor:true,y:0,area,isActive:()=>true,getPlayerPosition:()=>actor,getPlayerY:()=>.2,
+    sampleCaveFloorY:()=>.2,onSolved:()=>solves++,DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints});
+  assert(relocated.slotLayout?.plate);
+  relocated.tick(.05);assert.equal(solves,0);
+  actor={x:relocated.plate.position.x,z:relocated.plate.position.z};
+  assert.equal(relocated.plate.position.y,.28);
+  relocated.tick(.05);assert.equal(solves,1,'the relocated physical plate unlocks its own cave');
+  relocated.dispose();
+  const allocated=compose({THREE,parent,room,id:'allocated-fire-cave',ruinSeed:57,kind:'fireSconces',
+    authoredCliffDoor:true,y:0,area,sconceCount:4,isActive:()=>true,getPlayerPosition:()=>actor,getPlayerY:()=>0,
+    sampleCaveFloorY:()=>.22,onSolved:()=>solves++,DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints,
+    groundFire:{intersects:(scope,x,z)=>scope===area&&hot.has(x+','+z)}});
+  for(const [i,s] of allocated.sconces.entries()){
+    assert.equal(s.x,allocated.slotLayout.sconces[i].x);
+    assert.equal(s.z,allocated.slotLayout.sconces[i].z);
+    assert(Math.abs(s.bracket.position.y-(s.mounted?1.20:.38))<1e-8);
+    hot.add(s.x+','+s.z);
+  }
+  allocated.tick(.05);assert.equal(solves,2);
+  hot.clear();allocated.dispose();assert.equal(blockers.size,0);assert.equal(registeredFireTargets.size,0);
+}

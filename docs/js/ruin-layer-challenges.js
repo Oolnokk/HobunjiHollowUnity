@@ -55,17 +55,96 @@
     return [[-2.55,-.15],[2.55,-.15],[-3,-1.7],[3,-1.7]].slice(0,count); // Ground cups occupy the reserved side-aisle tile centers; their entire .32-radius base fits on one floor tile.
   }
 
+  const spatial=()=>root.RuinPuzzleSlots||(typeof require==='function'?require('./ruin-puzzle-slots.js'):null);
   function ignitionSite(room,seed,id,seal,clear=()=>true){
-    const cx=room.x+room.w/2,cz=room.z+room.d/2,points=[];
-    let h=(Number(seed)>>>0)^2166136261;for(const c of String(id))h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;
-    // Select among interior tiles away from the seal and centered doorways, not a fixed corner.
-    for(let x=room.x+1.5;x<=room.x+room.w-1.5;x+=1)for(let z=room.z+1.5;z<=room.z+room.d-1.5;z+=1){
-      if(Math.abs(x-cx)<1&&Math.abs(z-cz)>room.d/2-2.5||Math.abs(z-cz)<1&&Math.abs(x-cx)>room.w/2-2.5)continue;
-      const d=Math.hypot(x-seal.x,z-seal.z);if(d<3.2||!clear(x,z))continue;
-      points.push({x,z,d});
+    const slots=spatial().create(room,{seed,id});
+    return slots.pick({id:'ignition-source',hx:.52,filter:p=>Math.hypot(p.x-seal.x,p.z-seal.z)>=Math.min(8,Math.min(room.w,room.d)*.58)&&clear(p.x,p.z),
+      score:p=>Math.hypot(p.x-seal.x,p.z-seal.z),preferFraction:.6});
+  }
+  // Plan independently movable hardware before allocating Three objects. The compound
+  // puzzle already reserves the entire nested fixture envelope and its access paths.
+  function planRoomSlots(room,kind,options={}){
+    const api=spatial(),id=options.id??room.id,seed=options.ruinSeed??0;
+    if(!api)throw new Error('Shared ruin puzzle slot planner is unavailable');
+    const cx=room.x+room.w/2,cz=room.z+room.d/2;
+    const cave=options.authoredCliffDoor===true,gateZ=room.z+room.d-2.8;
+    const entry=options.slotStart||(cave?{x:cx,z:room.z+.8}:null);
+    const walkable=p=>(!cave||p.z<gateZ-.3)&&(!options.slotWalkable||options.slotWalkable(p.x,p.z));
+    const rng=api.randomFor(seed,id+':'+kind);
+    // Cavern hardware sits on whole carved tiles; ordinary chambers can use half-tile sites.
+    const make=()=>api.create(room,{seed,id,rng,walkable,start:entry,step:cave?1:.5,
+      fits:options.slotFits,protectDoors:!cave});
+    const need=(p,label)=>{if(!p)throw new Error('No reachable '+label+' slot in '+id);return p;};
+    for(let attempt=0;attempt<12;attempt++){
+      const alloc=make(),plan={version:1,kind,mode:'allocated',attempt:attempt+1};
+      try{
+        if(kind==='cavePressurePlate'||kind==='timedMelody'&&cave){
+          // The authored two score posts/door stay paired and in the plate's viewing cone.
+          plan.plate=need(alloc.pick({id:'plate',hx:.46,
+            filter:p=>Math.abs(p.x-cx)<1.1&&p.z<gateZ-1.6&&p.z>room.z+1.25}),'cave plate');
+        }else if(kind==='pressurePlate'||kind==='timedMelody'||kind==='melodyEcho'){
+          plan.plate=need(alloc.pick({id:'plate',hx:kind==='pressurePlate'?1.1:.55,
+            // Leave enough surrounding stone for the standing player and the inscription.
+            margin:kind==='pressurePlate'?.45:1.0,allowDoor:kind==='pressurePlate'}),'pressure plate');
+        }else if(kind==='dungeonFire'){
+          plan.seal=need(alloc.pick({id:'ice-seal',hx:1.15,hz:.42,approach:'side',allowDoor:Math.min(room.w,room.d)<8,score:p=>Math.hypot(p.x-cx,p.z-cz),preferFraction:.5}),'ice seal');
+          const minDistance=Math.min(8,Math.min(room.w,room.d)*.58);
+          // Stairs are a role slot, not mandatory architecture. The four .30 rises
+          // and top landing are reserved together, and only on a known flat wing.
+          if(options.layeredWing&&Math.min(room.w,room.d)>=12&&rng()<.35){
+            for(const [dx,dz] of api.shuffle(api.DIRECTIONS,rng)){
+              const bowl=p=>({x:p.x+dx*2,z:p.z+dz*2});
+              const r=alloc.pick({id:'raised-ignition',hx:dx?2.52:.52,hz:dz?2.52:.52,
+                filter:p=>api.distance(bowl(p),plan.seal)>=minDistance&&alloc.isReached({x:p.x-dx*3,z:p.z-dz*3}),
+                score:p=>api.distance(bowl(p),plan.seal),preferFraction:.5});
+              if(r){plan.fire={...bowl(r),rise:1.2,steps:[-2,-1,0,1].map(t=>({x:r.x+dx*t,z:r.z+dz*t}))};break;}
+            }
+          }
+          plan.fire??=need(alloc.pick({id:'ignition-source',hx:.52,allowDoor:Math.min(room.w,room.d)<8,filter:p=>api.distance(p,plan.seal)>=minDistance,
+            score:p=>api.distance(p,plan.seal),preferFraction:.5}),'brazier');
+        }else if(kind==='glyphObelisk'){
+          const cols=Math.max(2,Math.floor((room.w-6.4)/2.8)+1),rows=Math.max(2,Math.floor((room.d-6.4)/2.8)+1);
+          const count=cols*rows,hidden=Math.min(3,Math.max(1,count-1));
+          plan.pillars=[];
+          for(let i=0;i<count;i++){
+            const dirs=[[0,1],[1,0],[0,-1],[-1,0]];
+            const at=need(alloc.pick({id:'pillar-'+i,hx:.4,solid:true,gap:1.25,margin:.8,approachDistance:1.2,
+              directions:api.shuffle(dirs,rng)}),'glyph pillar');
+            const side=dirs.findIndex(([dx,dz])=>dx===at.approach.faceX&&dz===at.approach.faceZ);
+            plan.pillars.push({...at,side,hidden:i<hidden});
+          }
+        }else if(kind==='ceilingRailTargets'){
+          const axes=api.shuffle([true,false],rng);
+          for(const alongX of axes){
+            const span=alongX?room.w:room.d,distance=Math.min(Math.max(2,span*.34),(span-2.3)/2);
+            if(distance<1.2)continue;
+            const rail=alloc.pick({id:'rail-sweep',hx:alongX?distance+.5:.6,hz:alongX?.6:distance+.5,margin:.35,allowDoor:true});
+            if(rail){plan.rail={...rail,alongX,distance};break;}
+          }
+          need(plan.rail,'ceiling rail');
+        }else if(kind==='fireSconces'){
+          const count=Math.max(2,Math.min(4,Math.floor(Number(options.sconceCount)||2)));
+          plan.sconces=[];
+          // Some temples keep their mounted pair; others scatter every required cup.
+          const mounted=cave&&rng()<.45;
+          if(mounted)for(const dx of [-2.55,2.55]){
+            const p={x:cx+dx,z:gateZ-.15};
+            // The wall-mounted pair is part of the gate surround. Reserve its approach
+            // on the accessible bank, not the obstructed wall itself.
+            const a=need(alloc.reserve({x:p.x,z:p.z-.85},{id:'mounted-sconce-approach-'+dx,hx:.45}), 'mounted sconce approach');
+            plan.sconces.push({...p,mounted:true,approach:a.approach});
+          }
+          while(plan.sconces.length<count){
+            const p=need(alloc.pick({id:'sconce-'+plan.sconces.length,hx:.34,margin:.6,gap:.65,
+              filter:p=>Math.abs(p.x-cx)>=1.5&&(!cave||p.z<gateZ-1.25)}),'ground sconce');
+            plan.sconces.push({...p,mounted:false});
+          }
+        }else return null; // Coupled traversal and encounters are planned by their authoritative solvers.
+        if(!alloc.validate())continue;
+        plan.reservations=alloc.snapshot();return plan;
+      }catch(error){if(attempt===11)throw error;}
     }
-    points.sort((a,b)=>b.d-a.d||a.x-b.x||a.z-b.z);
-    const count=Math.max(1,Math.ceil(points.length*.6));return points.length?points[h%count]:null;
+    throw new Error('No valid '+kind+' slot layout for '+id);
   }
   function compose(options={}){
     const {THREE,parent,room,id,kind,y,isActive,onSolved,getPlayerPosition,getPlayerY}=options;
@@ -162,14 +241,21 @@
       ||typeof isActive!=='function'||typeof onSolved!=='function')
       throw new Error('Invalid layered ruin challenge '+id+' ('+kind+').');
     const cx=room.x+room.w/2,cz=room.z+room.d/2;
-    const cavePlateZ=cz-1.6; // Shared by the indoor melody and fallback plate.
-    const cavePlateFloorY=options.sampleCaveFloorY?.(cx,cavePlateZ)??y; // Prepared once at scene build from the tile under the slab.
+    // A seed opts the generated dungeon/cave into shared placement; explicitly authored/nested
+    // fixtures retain their already-validated local coordinates and geometry.
+    const layout=!options.compoundSlot&&options.ruinSeed!=null?planRoomSlots(room,kind,options):null;
+    const cavePlateX=layout?.plate?.x??cx,cavePlateZ=layout?.plate?.z??cz-1.6; // Shared by the indoor melody and fallback plate.
+    const cavePlateFloorY=options.sampleCaveFloorY?.(cavePlateX,cavePlateZ)??y; // Prepared once at scene build from the tile under the slab.
     const caveGateZ=room.z+room.d-2.8; // Leave a genuinely reachable treasure alcove behind the slab; the whole door remains inside the carved nine-tile room.
     const caveWallHeight=Math.max(9,Number(options.caveRoofHeight)||0); // Shared roof-height boundary for the permanent stone and its collision, not recomputed on every movement probe.
     const owned=[],materials=[],targets=[],authoredVisuals=[]; // Each challenge owns its geometry, authored fixture instances and their per-room materials.
-    const rec={id,kind,solved:false,elapsed:0,targetCount:0,hits:0,targets,plate:null,linked:false,disposed:false};
+    const rec={id,kind,slotLayout:layout,solved:false,elapsed:0,targetCount:0,hits:0,targets,plate:null,linked:false,disposed:false};
     const group=new THREE.Group(); // Visible mechanism geometry follows the wing floor's presentation culling.
     group.name='ruin-layer-challenge-'+id;parent.add(group);
+    if(layout?.reservations)group.userData.ruinPlacementReservations=layout.reservations.flatMap(r=>{
+      const box={minX:r.x-r.hx-.15,maxX:r.x+r.hx+.15,minZ:r.z-r.hz-.15,maxZ:r.z+r.hz+.15,minY:y,maxY:y+3.1};
+      const a=r.approach;return a?[box,{minX:a.x-.45,maxX:a.x+.45,minZ:a.z-.45,maxZ:a.z+.45,minY:y,maxY:y+1.5}]:[box];
+    }); // Optional furniture must not invade either reserved fixture space or shooting/standing approaches.
     const basic=color=>{const mat=new THREE.MeshBasicMaterial({color});materials.push(mat);return mat;};
     const authoredStone=root.ProceduralFurniture?.makePartMaterial?.({
       materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#777267'
@@ -318,7 +404,7 @@
     };
     if(kind==='pressurePlate'){
       const surface=body('stone-pressure-plate-'+id,
-        new THREE.BoxGeometry(2.2,.18,2.2),plateMat,cx,y+.05,cz);
+        new THREE.BoxGeometry(2.2,.18,2.2),plateMat,layout?.plate?.x??cx,y+.05,layout?.plate?.z??cz);
       rec.plate=surface;
       rec.plateSignal=root.FurniturePatternSurfaces?.attachStoneSignal?.(surface,{width:.68,height:.68,idleColor:'#e8a957',activeColor:'#65ffaf'});
       rec.requiredSeconds=.8;
@@ -397,10 +483,22 @@
     }else if(kind==='dungeonFire'){
       // A short, permanent source brazier ignites the held torch on physical contact.
       // DungeonFire still owns thrown-lit-torch collision with the ice seal and its gate.
-      const sourceSlot=ignitionSite(room,options.ruinSeed??root.DevRandomRuin?.getSeed?.()??0,id,{x:cx+2.1,z:cz},options.ignitionClear);
+      const sourceSlot=layout?.fire||ignitionSite(room,options.ruinSeed??root.DevRandomRuin?.getSeed?.()??0,id,{x:cx+2.1,z:cz},options.ignitionClear);
       const sourceX=sourceSlot?.x??room.x+Math.min(1.5,room.w*.25),sourceZ=sourceSlot?.z??room.z+Math.min(1.5,room.d*.25); // Small authored chambers retain their known-safe fallback.
-      const source=authored('ruinBlueBrazierBowl',sourceX,y+.16,sourceZ)
-        ||body('ruin-fire-source-'+id,new THREE.CylinderGeometry(.5,.35,.24,10),stone,sourceX,y+.28,sourceZ); // Low, wide stone bowl replaces the elevated station.
+      const sourceRise=Number(sourceSlot?.rise)||0; // The ignition collider follows its actual support height.
+      if(sourceRise>0){
+        const DS=options.DynamicSurfaces||root.DynamicSurfaces,scope='layer-fire-steps-'+id;
+        if(!DS?.registerSurface)throw new Error('Raised ignition requires the native surface registry');
+        rec.fireStairScope=scope;
+        const support=(p,h,index)=>{
+          body('ruin-fire-stair-'+id+'-'+index,new THREE.BoxGeometry(1,h,1),stone,p.x,y+h/2,p.z);
+          DS.registerSurface({id:scope+'-'+index,scope,priority:8,bounds:{minX:p.x-.5,maxX:p.x+.5,minZ:p.z-.5,maxZ:p.z+.5},topY:y+h});
+        };
+        sourceSlot.steps.forEach((p,i)=>support(p,sourceRise*(i+1)/sourceSlot.steps.length,i));
+        support({x:sourceX,z:sourceZ},sourceRise,'landing');
+      }
+      const source=authored('ruinBlueBrazierBowl',sourceX,y+sourceRise+.16,sourceZ)
+        ||body('ruin-fire-source-'+id,new THREE.CylinderGeometry(.5,.35,.24,10),stone,sourceX,y+sourceRise+.28,sourceZ); // Low, wide stone bowl replaces the elevated station.
       source.userData.devRuinFootprintIgnore=true; // Decorative bowl and particles do not enlarge the fixed ignition hitbox.
       const contact=new THREE.Mesh(new THREE.CylinderGeometry(.52,.44,.84,10),
         new THREE.MeshBasicMaterial({visible:false})); // Flame-height contact reaches torch swings without blocking player movement.
@@ -409,14 +507,14 @@
       source.add(contact);
       const flameRoot=new THREE.Group(); // Reuse the actual campfire emitter, not a separate solid-cone flame.
       flameRoot.name='ruin-fire-flame-'+id;
-      flameRoot.position.set(sourceX,y+.42,sourceZ);group.add(flameRoot);
+      flameRoot.position.set(sourceX,y+sourceRise+.42,sourceZ);group.add(flameRoot);
       const flameVisual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flameRoot,{
         scale:.94,rateScale:.8,kanthicPuzzleBrazier:true,
       }); // AuthoredFurniture loads campfire_fire from the exact campfire furniture JSON.
       if(flameVisual)flameVisuals.push(flameVisual); // Shared update/dispose lifecycle below remains authoritative.
       const frozen=basic(0x9fdaed);
       const ice=body('ruin-fire-ice-seal-'+id,
-        new THREE.BoxGeometry(2.3,2.1,.75),frozen,cx+2.1,y+1.18,cz);
+        new THREE.BoxGeometry(2.3,2.1,.75),frozen,layout?.seal?.x??cx+2.1,y+1.18,layout?.seal?.z??cz);
       icePlacement=root.DungeonDoorIceCoverage?.create?.({door:ice,parent:group,groundY:y,seed:id})||null;
       if(icePlacement){
         frozen.transparent=true;frozen.opacity=0;frozen.depthWrite=false;
@@ -456,7 +554,7 @@
       const gateY=gate.position.y; // Only the physical slab rises; the sconces remain on the stone wall.
       if(kind==='cavePressurePlate'){
         const plate=body('puzzle-cave-simple-plate-'+id,
-          new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,24),plateMat,cx,cavePlateFloorY+.08,cavePlateZ);
+          new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,24),plateMat,cavePlateX,cavePlateFloorY+.08,cavePlateZ);
         rec.plate=plate; // Used by the runtime occupancy check and the shared stepped-on SFX.
         rec.plateSignal=root.FurniturePatternSurfaces?.attachStoneSignal?.(plate,{
           width:.11,height:.11,idleColor:'#e5aa55',activeColor:'#65ffaf',
@@ -466,10 +564,10 @@
         rec.plateArt=root.PuzzleCavePlateArt?.decorate?.(THREE,plate,{
           radius:MELODY_PLATE_RADIUS,thickness:.15,toward:{x:0,z:1},
         })||null;
-      }else for(const [index,[dx,dz]] of fireSconceOffsets(options.sconceCount).entries()){
-        const px=cx+dx,pz=caveGateZ+dz; // Lit sconce vessels sit just in front of the shifted door and remain reachable by ground fire.
-        const sampledFloorY=index>=2?options.sampleCaveFloorY?.(px,pz):null; // Only freestanding cups need a local floor sample at build time.
-        const cupY=index<2?y+1.20:(Number.isFinite(sampledFloorY)?sampledFloorY:y)+.16; // Preserve mounted pair; seat each ground cup by its .32 cylinder height.
+      }else for(const [index,site] of (layout?.sconces||fireSconceOffsets(options.sconceCount).map(([dx,dz],i)=>({x:cx+dx,z:caveGateZ+dz,mounted:i<2}))).entries()){
+        const px=site.x,pz=site.z; // Lit sconce vessels sit just in front of the shifted door and remain reachable by ground fire.
+        const sampledFloorY=!site.mounted?options.sampleCaveFloorY?.(px,pz):null; // Only freestanding cups need a local floor sample at build time.
+        const cupY=site.mounted?y+1.20:(Number.isFinite(sampledFloorY)?sampledFloorY:y)+.16; // Preserve mounted pair; seat each ground cup by its .32 cylinder height.
         const bracket=body('stone-sconce-'+id+'-'+index,
           new THREE.CylinderGeometry(.27,.32,.32,10),stone,px,cupY,pz);
         const flame=new THREE.Group(); // Real campfire particles replace the former opaque triangle/cone torch flame.
@@ -481,7 +579,7 @@
         if(visual)flameVisuals.push(visual); // The cave's existing lifecycle ticks and disposes each torch's authored particles.
         bracket.userData.puzzleCaveSconce=true;
         flame.userData.torchIgnitionBounds=[-.32,-.28,-.32,.32,.52,.32]; // Visibility gates this fixed flame-height contact, even after save restoration; no helper mesh.
-        rec.sconces.push({index,x:px,z:pz,bracket,flame,lit:false}); // The stone cup remains the incoming melee/projectile receiver.
+        rec.sconces.push({index,x:px,z:pz,mounted:site.mounted,bracket,flame,lit:false}); // The stone cup remains the incoming melee/projectile receiver.
       }
       lightCaveSconce=sconce=>{
         if(rec.disposed||rec.solved||!isActive()||sconce.lit)return false;
@@ -503,9 +601,9 @@
       if(!composer?.generate||!composer?.createSession)throw new Error('PuzzleCaveMelody is not installed.');
       const song=composer.generate(id,options.songOptions||{}); // The cave's stable ID fixes the tune and reward tier on reload.
       const plate=body('puzzle-cave-music-plate-'+id,
-        new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,32),plateMat,cx,cavePlateFloorY+.08,cavePlateZ);
+        new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,32),plateMat,cavePlateX,cavePlateFloorY+.08,cavePlateZ);
       rec.plate=plate;rec.attempts=0;rec.lastDown=false;
-      rec.melodyPlate={x:cx,y:cavePlateFloorY,z:cavePlateZ,radius:MELODY_PLATE_RADIUS}; // Collision and visible stone agree on the same one-tile radius.
+      rec.melodyPlate={x:cavePlateX,y:cavePlateFloorY,z:cavePlateZ,radius:MELODY_PLATE_RADIUS}; // Collision and visible stone agree on the same one-tile radius.
       const plateSignal=root.FurniturePatternSurfaces?.attachStoneSignal?.(plate,{width:.11,height:.11,idleColor:'#e5aa55',activeColor:'#65ffaf'});
       if(plateSignal?.glyph)plateSignal.glyph.position.x=.31; // Small state rune sits outside the central Hao'uun ring.
       rec.plateSignal=plateSignal; // Both the musical session and an external result use the same glyph state.
@@ -527,9 +625,10 @@
       installTimedSession(composer,song);
     }else if(kind==='timedMelody'||kind==='melodyEcho'){
       // Read the inscription and play the ordinary equipped instrument; the plate never opens or claims input.
+      const plateX=layout?.plate?.x??cx,plateZ=layout?.plate?.z??cz;
       const plate=body('ruin-melody-trigger-'+id,
-        new THREE.BoxGeometry(1,.14,1),plateMat,cx,y+.07,cz);
-      const plateSkin=authored('ruinRewardPlate',cx,y,cz);
+        new THREE.BoxGeometry(1,.14,1),plateMat,plateX,y+.07,plateZ);
+      const plateSkin=authored('ruinRewardPlate',plateX,y,plateZ);
       if(plateSkin){
         plateSkin.scale.set(1.24,1,1.24); // The authored .74-tile stone becomes .918 across, matching the .92 trigger diameter without crossing its single tile.
         const invisible=basic(0xffffff);
@@ -552,11 +651,11 @@
       if(!composer?.generate||!composer?.createSession)throw new Error('PuzzleCaveMelody is not installed.');
       const song=composer.generate(id,{difficulty:composer.ruinDifficulty?.(options.ruinTier)??3,...options.songOptions}); // Use the owning ruin's rarity tier; explicit authored scores retain their override.
       rec.notes=song.notes.map(note=>note.index);
-      rec.melodyPlate={x:cx,z:cz,radius:MELODY_PLATE_RADIUS}; // The rhythm is gated only inside the one-tile footprint.
+      rec.melodyPlate={x:plateX,z:plateZ,radius:MELODY_PLATE_RADIUS}; // The rhythm is gated only inside the one-tile footprint.
       rec.lastDown=false;rec.attempts=0;
       rec.heardNotes=[];rec.glyphs=[]; // Accepted notes and owned glyphs remain available in the mobile ruin diagnostics.
       rec.inscription=root.RuinMelodyGlyphDecal?.create?.({
-        root:group,plate:{x:cx,y,z:cz},notes:rec.notes,backingMode:'carved',
+        root:group,plate:{x:plateX,y,z:plateZ},notes:rec.notes,backingMode:'carved',
         bounds:{minX:room.x,maxX:room.x+room.w,minZ:room.z,maxZ:room.z+room.d},
         sampleSupport:()=>({y}),surfaces:options.melodySurfaces||[],surfaceRoot:options.surfaceRoot,
         seed:rec.notes.reduce((sum,n)=>sum*8+n,0),
@@ -595,11 +694,12 @@
       const margin=3.2,pitch=2.8; // Wide margin keeps the doorways and their approach clear.
       const cols=Math.max(2,Math.floor((room.w-margin*2)/pitch)+1),rows=Math.max(2,Math.floor((room.d-margin*2)/pitch)+1);
       const slots=[];
-      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+      if(layout?.pillars)slots.push(...layout.pillars);
+      else for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
         const px=cx+(c-(cols-1)/2)*pitch+(rnd()-.5)*.5,pz=cz+(r-(rows-1)/2)*pitch+(rnd()-.5)*.5;
         slots.push({x:px,z:pz});
       }
-      for(let i=slots.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[slots[i],slots[j]]=[slots[j],slots[i]];}
+      if(!layout?.pillars)for(let i=slots.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[slots[i],slots[j]]=[slots[j],slots[i]];}
       const hidden=Math.min(3,Math.max(1,slots.length-1));
       const clearance=options.glyphClearance; // Compound chambers supply their real outer room and pre-existing solid columns.
       const solidActive=()=>!rec.disposed&&(!!clearance||isActive()); // Nested pillars remain physical after the compound room is completed.
@@ -615,7 +715,7 @@
         return !clearance.obstacles.some(b=>maxX>=b.minX&&minX<=b.maxX&&maxZ>=b.minZ&&minZ<=b.maxZ);
       };
       const faces=slots.slice(0,hidden).map(slot=>{
-        const preferred=Math.floor(rnd()*4);
+        const preferred=slot.side??Math.floor(rnd()*4);
         for(let offset=0;offset<4;offset++){
           const side=(preferred+offset)%4;
           if(approachClear(slot,side))return side;
@@ -669,14 +769,15 @@
     }else if(kind==='ceilingRailTargets'){
       // Both targets physically traverse a rail beneath the room ceiling.
       // They must be aimed at while moving, like the existing V50 target rail.
-      const alongX=room.w>=room.d;
-      const distance=Math.max(3,(alongX?room.w:room.d)*.34);
+      const alongX=layout?.rail?.alongX??room.w>=room.d;
+      const distance=layout?.rail?.distance??Math.max(3,(alongX?room.w:room.d)*.34);
+      const railX=layout?.rail?.x??cx,railZ=layout?.rail?.z??cz;
       const track=body('ruin-moving-target-track-'+id,
         new THREE.BoxGeometry(alongX?distance*2+.9:.18,.12,alongX?.18:distance*2+.9),
-        stone,cx,y+2.72,cz);
+        stone,railX,y+2.72,railZ);
       track.userData.devRuinCeilingRail=true;
       for(let i=0;i<2;i++){
-        const t=target(id+'-moving'+i,cx,y+2.15,cz,true);
+        const t=target(id+'-moving'+i,railX,y+2.15,railZ,true);
         t.alongX=alongX;t.distance=distance;
         t.phase=i*Math.PI;t.speed=1.2+i*.35;
       }
@@ -711,7 +812,7 @@
           new THREE.BoxGeometry(width,height,depth),stone,post.x,y+dy,post.z);
       } // Matching plinths and capitals identify the paired columns as one deliberately built puzzle fixture.
       const inscriptions=posts.map((post,column)=>root.RuinMelodyGlyphDecal?.create?.({
-        root:scoreRoot,plate:{x:cx,y:cavePlateFloorY,z:cavePlateZ},
+        root:scoreRoot,plate:{x:cavePlateX,y:cavePlateFloorY,z:cavePlateZ},
         notes:notes.filter((_,index)=>index%2===column),maxColumns:1,
         surfaces:[{x:post.x,y:y+postHeight/2,z:post.z-.254,yaw:Math.PI}],
         sampleSupport:()=>({y}),
@@ -874,14 +975,14 @@
       const player=getPlayerPosition?.(),currentY=getPlayerY?.();
       if(kind==='pressurePlate'&&isActive()&&!rec.solved){
         const standing=player&&Number.isFinite(currentY)&&Math.abs(currentY-y)<.75
-          &&Math.hypot(player.x-cx,player.z-cz)<1.15;
+          &&Math.hypot(player.x-rec.plate.position.x,player.z-rec.plate.position.z)<1.15;
         root.RuinInteractionAudio?.watchPlate?.(rec.plate,!!standing); // Audible weight-on/weight-off without replaying during the hold timer.
         rec.elapsed=standing?rec.elapsed+Math.min(.05,Math.max(0,dt)):0;
         if(rec.elapsed>=rec.requiredSeconds){rec.plate.material=hit;complete();}
       }
       if(kind==='cavePressurePlate'&&!rec.solved&&isActive()){
-        const standing=player&&Number.isFinite(currentY)&&Math.abs(currentY-y)<.75
-          &&Math.hypot(player.x-cx,player.z-cavePlateZ)<=MELODY_PLATE_RADIUS;
+        const standing=player&&Number.isFinite(currentY)&&Math.abs(currentY-cavePlateFloorY)<.75
+          &&Math.hypot(player.x-cavePlateX,player.z-cavePlateZ)<=MELODY_PLATE_RADIUS;
         root.RuinInteractionAudio?.watchPlate?.(rec.plate,!!standing);
         if(standing)complete(); // One step permanently solves this cave instead of requiring a held timer or a second interaction.
       }
@@ -917,7 +1018,7 @@
       }
       if(kind==='timedMelody'||kind==='melodyEcho'){
         const plate=rec.melodyPlate; // The cave and every former echo use their own existing plate footprint.
-        const down=!rec.solved&&isActive()&&player&&Number.isFinite(currentY)&&Math.abs(currentY-y)<.75
+        const down=!rec.solved&&isActive()&&player&&Number.isFinite(currentY)&&Math.abs(currentY-(plate.y??y))<.75
           &&Math.hypot(player.x-plate.x,player.z-plate.z)<=plate.radius;
         rec.session.step(dt,down); // Only an occupied plate advances the timed score; wrong or late notes reset an attempt.
         rec.flashRemaining=Math.max(0,(rec.flashRemaining||0)-Math.max(0,Number(dt)||0));
@@ -1004,6 +1105,7 @@
       for(const targetId of caveFireTargetIds)fire?.unregisterTarget?.(targetId); // Cached caves must not leave fire targets in an old map.
       caveFireTargetIds.length=0;
       rec.removePillarFootprints?.();
+      if(rec.fireStairScope)(options.DynamicSurfaces||root.DynamicSurfaces)?.clearScope?.(rec.fireStairScope);
       if(rec.pillarScope)(options.DynamicSurfaces||root.DynamicSurfaces)?.clearScope?.(rec.pillarScope); // The pillar hall's solid blockers.
       rec.removeStoneFlanks?.(); // Unregister permanent stone flanks along with their carved scene mesh.
       if(rec.stoneColliderId)(options.DynamicSurfaces||root.DynamicSurfaces)?.remove?.(rec.stoneColliderId);
@@ -1052,6 +1154,6 @@
     };
     return rec;
   }
-  return Object.freeze({TYPES,compose,melodyFor,ropePitForRoom,ignitionSite});
+  return Object.freeze({TYPES,compose,melodyFor,ropePitForRoom,ignitionSite,planRoomSlots});
 });
 

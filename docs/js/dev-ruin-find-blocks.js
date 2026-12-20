@@ -17,23 +17,17 @@
     fire:0xff8e20,ice:0xbceeff,rope:0x6e4b30,mark:0xf3d78c}; // Shared visual palette for this room only.
 
   // Generation-only room plan. Slots are positions, not baked-in mechanism roles.
+  const Slots=()=>root.RuinPuzzleSlots||(typeof require==='function'?require('./ruin-puzzle-slots.js'):null); // Shared room placement primitives.
   const DIRECTIONS=[[1,0],[-1,0],[0,1],[0,-1]];
   const cellKey=(x,z)=>x+','+z;
-  function randomFor(seed,id){
-    let h=(Number(seed)>>>0)^2166136261;
-    for(const c of String(id))h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;
-    return ()=>{h=(h+0x6D2B79F5)>>>0;let t=Math.imul(h^(h>>>15),h|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};
-  }
-  function shuffle(list,rng){
-    const a=list.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;
-  }
   function stairsFor(x,z,dx,side){ // Inward-facing winding stair, reflected in each quadrant.
     return [[4,side],[4,0],[3,0],[3,-side],[2,-side],[2,0],[1,0]].map(([u,v])=>[x+u*dx,z+v]);
   }
   function planLayout(room,seed,options={}){
     if(!room||room.w<18||room.d<18||![room.x,room.z,room.w,room.d].every(Number.isFinite))return null;
     const cx=Math.floor(room.x+room.w*.5)+.5,cz=Math.floor(room.z+room.d*.5)+.5;
-    const rng=randomFor(seed,room.id||room.x+'-'+room.z);
+    const spatial=Slots(),{shuffle,flood:walkFlood}=spatial;
+    const rng=spatial.randomFor(seed,room.id||room.x+'-'+room.z);
     const inside=(x,z)=>x>=room.x+.5&&x<=room.x+room.w-.5&&z>=room.z+.5&&z<=room.z+room.d-.5;
     const cells=[];for(let z=cz-Math.ceil(room.d/2);z<=cz+Math.ceil(room.d/2);z++)for(let x=cx-Math.ceil(room.w/2);x<=cx+Math.ceil(room.w/2);x++)if(inside(x,z))cells.push([x,z]);
     const points=cells.filter(([x,z])=>options.blocked?.(x,z)!==true);
@@ -41,11 +35,8 @@
     const valid=(x,z)=>allowed.has(cellKey(x,z));
     const keyAt=p=>cellKey(p[0],p[1]);
     const distance=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]);
-    const boxes=(set,x,z,hx,hz,pad=.42)=>{for(const [px,pz] of cells)if(Math.abs(px-x)<hx+pad&&Math.abs(pz-z)<hz+pad)set.add(cellKey(px,pz));};
-    function flood(start,blocked){ // A tile graph is used only while planning, never during simulation.
-      const seen=new Map(),q=[];if(valid(...start)&&!blocked.has(keyAt(start))){seen.set(keyAt(start),0);q.push(start);}
-      for(let i=0;i<q.length;i++){const [x,z]=q[i],d=seen.get(keyAt(q[i]));for(const [dx,dz] of DIRECTIONS){const next=[x+dx,z+dz],k=keyAt(next);if(valid(...next)&&!blocked.has(k)&&!seen.has(k)){seen.set(k,d+1);q.push(next);}}}return seen;
-    }
+    const boxes=(set,x,z,hx,hz,pad=.42)=>{for(const k of spatial.cellFootprint(cells,x,z,hx,hz,pad))set.add(k);};
+    const flood=(start,blocked)=>walkFlood(start,valid,blocked);
     function prove(layout,staticCells){ // Replay a constructive solution with all four blocks simultaneously occupying their real cells.
       const at=layout.blocks.map(b=>b.drop||[b.x,b.z]),goals=layout.plates;
       let actor=[cx,cz];const initial=new Set([...staticCells,...at.map(keyAt)]);
@@ -77,14 +68,8 @@
     const netKinds=['fire','glyphs','movingTargets','melody'],pillarKinds=['witchBomb','projectiles','melody','ceilingRail'];
     for(let attempt=0;attempt<72;attempt++){
       const layout={version:2,attempt:attempt+1,blocks:[],plates:[],pillars:[],fire:null,bomb:null};
-      const fixed=new Set(),reserved=new Set(); // fixed is ground movement; reserved includes overhead fixtures and approach space.
+      const {fixed,reserved,reserve}=spatial.cellLedger(room,cells,valid); // Fixed ground and reserved overhead/approach footprints.
       let failed=false;
-      const reserve=(x,z,hx,hz,solid=true)=>{
-        if(x-hx<room.x+.3||x+hx>room.x+room.w-.3||z-hz<room.z+.3||z+hz>room.z+room.d-.3)return false;
-        const footprint=new Set();boxes(footprint,x,z,hx,hz);
-        if([...footprint].some(k=>reserved.has(k))||cells.some(([px,pz])=>footprint.has(cellKey(px,pz))&&!valid(px,pz)))return false;
-        for(const k of footprint){reserved.add(k);if(solid)fixed.add(k);}return true;
-      };
       const quadrants=[[-1,-1],[1,-1],[-1,1],[1,1]];
       for(let i=0;i<4;i++){
         const [sx,sz]=quadrants[i],kind=options.kinds?.[i]||kinds[Math.floor(rng()*kinds.length)];
@@ -405,7 +390,7 @@
       if(netVariant==='fire')registerBurn(name,hit,release);
       else{
         const netChallenge=root.RuinLayerChallenges?.compose?.({
-          THREE,parent:group,room:slot.challenge,y:floorY,
+          THREE,parent:group,compoundSlot:true,room:slot.challenge,y:floorY,
           glyphClearance:netVariant==='glyphs'?{
             room,obstacles:solidRecords.map(stone=>({minX:stone.x-stone.halfX,maxX:stone.x+stone.halfX,
               minZ:stone.z-stone.halfZ,maxZ:stone.z+stone.halfZ}))
@@ -491,7 +476,7 @@
       };
       if(variant==='melody'||variant==='ceilingRail'){
         const challenge=root.RuinLayerChallenges?.compose?.({
-          THREE,parent:group,room:slot.challenge,y:floorY, // Away from all four block plates and their pushing approaches.
+          THREE,parent:group,compoundSlot:true,room:slot.challenge,y:floorY, // Away from all four block plates and their pushing approaches.
           id:id+'-'+name+'-unlock',kind:variant==='melody'?'timedMelody':'ceilingRailTargets',mapId:MAP_ID,
           isActive:alive,onSolved:triggerSink,
           getPlayerPosition:kit.playerWorld,

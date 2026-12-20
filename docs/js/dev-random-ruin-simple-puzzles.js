@@ -1217,7 +1217,17 @@
       const square=(cx,cz)=>[{x:cx,z:cz}]; // Reuse static-floor validation, but the new puzzle occupies just one cell.
       const centres=[];
       for(let cx=bounds.minX+d+.6;cx<=bounds.maxX-d-.6+1e-6;cx+=.5)for(let cz=bounds.minZ+d+.6;cz<=bounds.maxZ-d-.6+1e-6;cz+=.5)centres.push({cx,cz,dist:Math.hypot(cx-centerX,cz-centerZ)});
-      centres.sort((a,b)=>a.dist-b.dist); // Closest free square to the room centre wins.
+      // Select an independently seeded, connected and supported activation site. The underlying
+      // static-floor check still protects against moving dais/hallway supports.
+      const spatial=window.RuinPuzzleSlots;
+      if(spatial){
+        const alloc=spatial.create({bounds},{seed:state.buildSeed,id:'native-melody-'+id,
+          start:roomDoorway(context,owner)||{x:centerX,z:centerZ},
+          walkable:p=>!!sampleSupport(p.x,p.z)&&!window.DevRandomRuinTileOccupancy?.blocksAt?.(p.x,p.z,.1),protectDoors:true});
+        const at=alloc.pick({id:'melody-plate',hx:.38,candidates:centres.map(p=>({x:p.cx,z:p.cz})),
+          filter:p=>squareOnStaticFloor(square(p.x,p.z))});
+        centres.length=0;if(at)centres.push({cx:at.x,cz:at.z});
+      }else centres.sort((a,b)=>a.dist-b.dist); // Isolated legacy tool harnesses lack the shared allocator.
       let chosen=null;
       for(const {cx,cz} of centres){
         const candidate=square(cx,cz);
@@ -1993,7 +2003,7 @@
     return true;
   }
 
-  function buildAuthoredLabMechanism(context,kind,center) {
+  function buildAuthoredLabMechanism(context,kind,center,switchSite=null) {
     const id='lab-'+kind; // Used for this fixture's registration and teardown.
     const key=window.DevRuinSingleRoomTrial.AUTHORED_MECHANISMS[kind];
     const puzzle=window.FurniturePuzzleRuntime;
@@ -2012,7 +2022,8 @@
     if(bombTube){
       const stand=naturalizeStone(new THREE.Mesh(sharedBoxGeometry(.68,.92,.68),makeBasic(0x7a746b))); // A waist-high stone mount places the projectile switch where a player can aim.
       stand.name='lab-witch-bomb-target-pedestal';
-      stand.position.set(center.x,floor+.46,center.z-1.35);
+      stand.position.set(switchSite?.x??center.x,floor+.46,switchSite?.z??center.z-1.35);
+      if(switchSite)stand.rotation.y=Math.atan2(-switchSite.faceX,-switchSite.faceZ);
       stand.userData.devRuinFootprintIgnore=true;state.group.add(stand);
       const marker=naturalizeStone(new THREE.Mesh(sharedBoxGeometry(.56,.54,.12),makeBasic(0x7a746b)));
       marker.name='lab-witch-bomb-projectile-target';
@@ -2034,7 +2045,22 @@
 
   function buildSingleMechanism(context, source, kind, rng) {
     const bounds=roomBounds(context.meta,source); // Uses the V50 room's coordinates for placement and collision.
-    const center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2}; // Anchor for mechanisms with no normal hallway or pit.
+    let center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2}; // Anchor for mechanisms with no normal hallway or pit.
+    let labLayout=null; // Mobile debug lists the exact standalone hardware sites.
+    if(['ceilingGlyph','witchBombTube'].includes(kind)&&window.RuinPuzzleSlots){
+      const S=window.RuinPuzzleSlots,alloc=S.create({bounds},{seed:context.seed,id:'lab-'+kind,
+        walkable:p=>!!sampleSupport(p.x,p.z)&&!window.DevRandomRuinTileOccupancy?.blocksAt?.(p.x,p.z,.1)});
+      const pick=alloc.pick({id:kind,hx:.52,filter:p=>kind!=='witchBombTube'||S.DIRECTIONS.some(([dx,dz])=>
+        [1,1.35].every(d=>alloc.isReached({x:p.x+dx*d,z:p.z+dz*d})))});
+      if(!pick)throw Error('No reachable standalone '+kind+' site');
+      center={x:pick.x,z:pick.z};
+      let switchSite=null;
+      if(kind==='witchBombTube'){
+        const dir=S.DIRECTIONS.find(([dx,dz])=>[1,1.35].every(d=>alloc.isReached({x:center.x+dx*d,z:center.z+dz*d})));
+        switchSite={x:center.x+dir[0]*1.35,z:center.z+dir[1]*1.35,faceX:-dir[0],faceZ:-dir[1]};
+      }
+      labLayout={kind,site:center,switchSite};
+    }
     const complete=()=>{state.singleRoomSolved=true;}; // Signal fixtures report completion through the same lab diagnostics.
     let fixture;
     switch(kind){
@@ -2081,7 +2107,7 @@
         break;
       case 'pillarBridge':
       case 'witchBombTube':
-        fixture=buildAuthoredLabMechanism(context,kind,center);
+        fixture=buildAuthoredLabMechanism(context,kind,center,labLayout?.switchSite);
         break;
       default: {
         const composer=composers.find(candidate=>candidate.fixtureKinds?.includes(kind)); // Only the selected composer may run in this room.
@@ -2090,7 +2116,7 @@
       }
     }
     if(!fixture)throw new Error('Could not place '+kind+' in the lab chamber.');
-    state.singleRoomChallenge={id:fixture.id||kind,kind,ready:true,linked:true,dispose:fixture.dispose};
+    state.singleRoomChallenge={id:fixture.id||kind,kind,slotLayout:labLayout,ready:true,linked:true,dispose:fixture.dispose};
     window.DevRandomRuinTileOccupancy?.scanSolids?.(state.group,SCOPE);
   }
 
@@ -2170,7 +2196,10 @@
     const removeControl=control=>{const i=owner.controls.indexOf(control);if(i>=0)owner.controls.splice(i,1);};
     state.singleRoomChallenge=Challenge.compose({
       THREE,parent:state.group,room,y:floorY,id:'single-room-'+context.seed,kind:selection.kind,side,
-      mapId:MAP_ID,standaloneRoom:true,noLoot:context.noLoot===true,ruinTier:context.tier??null, // Puzzle Lab uses its explicitly selected ruin tier when present.
+      mapId:MAP_ID,standaloneRoom:true,ruinSeed:context.seed,
+      slotStart:{x:side==='E'?room.x+.65:side==='W'?room.x+room.w-.65:centerX,z:side==='S'?room.z+.65:side==='N'?room.z+room.d-.65:centerZ},
+      slotWalkable:(x,z)=>{const h=sampleSupport(x,z)?.y;return Number.isFinite(h)&&Math.abs(h-floorY)<.14&&!window.DevRandomRuinTileOccupancy?.blocksAt?.(x,z,.1,{worldY:floorY+.1});},
+      noLoot:context.noLoot===true,ruinTier:context.tier??null, // Puzzle Lab uses its explicitly selected ruin tier when present.
       isActive:()=>state===owner&&inRuin(),
       onSolved:()=>{owner.singleRoomSolved=true;deps?.showToast?.('Puzzle complete! The test room awards no loot.',true);},
       getPlayerPosition:playerWorld,
@@ -2725,7 +2754,7 @@
     return {
       active:true,
       seed:state.buildSeed,
-      singleRoomChallenge:state.context.singleRoomTrial?{...state.context.singleRoomTrial,solved:state.singleRoomSolved,ready:!!state.singleRoomChallenge&&state.singleRoomChallenge.ready!==false,error:state.singleRoomError||state.singleRoomChallenge?.error||null,ropeError:lastExternalRopeError,attempts:state.singleRoomChallenge?.attempts||0,linked:state.singleRoomChallenge?.linked??false,ropeLinked:state.singleRoomChallenge?.ropeLinked??false,fireLinked:state.singleRoomChallenge?.fireLinked??false,findBlocks:state.singleRoomChallenge?.kind==='findBlocks'?state.singleRoomChallenge.snapshot?.():null,noteCount:state.singleRoomChallenge?.notes?.length||0,targetCount:state.singleRoomChallenge?.targetCount||0}:null, // Defense readiness/errors are asynchronous; don't claim it is ready before authored assets finish loading.
+      singleRoomChallenge:state.context.singleRoomTrial?{...state.context.singleRoomTrial,solved:state.singleRoomSolved,ready:!!state.singleRoomChallenge&&state.singleRoomChallenge.ready!==false,error:state.singleRoomError||state.singleRoomChallenge?.error||null,ropeError:lastExternalRopeError,attempts:state.singleRoomChallenge?.attempts||0,linked:state.singleRoomChallenge?.linked??false,ropeLinked:state.singleRoomChallenge?.ropeLinked??false,fireLinked:state.singleRoomChallenge?.fireLinked??false,findBlocks:state.singleRoomChallenge?.kind==='findBlocks'?state.singleRoomChallenge.snapshot?.():null,slotLayout:state.singleRoomChallenge?.slotLayout??null,noteCount:state.singleRoomChallenge?.notes?.length||0,targetCount:state.singleRoomChallenge?.targetCount||0}:null, // Defense readiness/errors are asynchronous; don't claim it is ready before authored assets finish loading.
       safeGrids:state.safeGrids.map(grid=>({
         hallId:grid.hallId,
         axis:grid.axis,

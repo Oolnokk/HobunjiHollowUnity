@@ -140,6 +140,7 @@ function test(seed,size=24,procedural=false){
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/area-footprint-blockers.js'),'utf8'),env);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/dev-random-ruin-solid-footprints.js'),'utf8'),env);
   soloSolids=env.DevRandomRuinSolidFootprints.createSet();
+  env.RuinPuzzleSlots=require('../docs/js/ruin-puzzle-slots.js');
   vm.runInNewContext(source,env,{filename:'dev-ruin-find-blocks.js'});
   const state={controls:[]}; // The test ensures controls are removed rather than accumulating between lab rerolls.
   const kit={
@@ -471,3 +472,6 @@ assert(generated.some(p=>p.fire?.steps),'a dedicated elevated fire slot occurs')
 assert(generated.some(p=>p.blocks.filter(b=>b.variant==='witchBomb').length>1),'one reusable dispenser supports several bomb targets');
 console.log('PASS 60 generated compound chambers: repeated sources, four distinct push routes, saved completion and scoped cleanup');
 
+
+// The integrated ruin workflow already executes this file; exercise all shared slot families too.
+require('./test-ruin-puzzle-slots.js');

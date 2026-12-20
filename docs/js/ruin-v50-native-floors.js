@@ -462,6 +462,7 @@
           heightAt:(x,z)=>floor.y+(heights.get(key(Math.floor(x),Math.floor(z)))??0),
           showToast:options.showToast,onStateChange:options.onStateChange,
         }); // Native glyphs, braziers, torches, plates, blocks, cubes and motion surfaces are playable on every upper story.
+        let slotClear=null; // Lazy generation-only footprint snapshot, only if an unbound native stage needs new puzzle hardware.
         const kinds=STAGES; // Native V50 generated the real room graph; current shared puzzle runtime supplies stage goals.
         for(let i=0;i<analysis.stages.length;i++){
           const native=analysis.stages[i],world=nativeRoom(native,place);
@@ -493,8 +494,15 @@
               dispose(){this.disposed=true;},
             }; // The original V50 source meshes, inputs and signal remain the only puzzle hardware in this room.
           }else{
+            slotClear??=root.RuinPlacementClearance?.reservations?.(nativeRoot,THREE)||null;
             challenge=Challenges.compose({
               THREE,parent:group,room:world,id:challengeId,kind,y:challengeY,
+              ruinSeed:ruin.seed??plan.options?.seed??0,
+              slotWalkable:(x,z)=>{const h=heights.get(key(Math.floor(x),Math.floor(z)));return Number.isFinite(h)&&Math.abs(floor.y+h-challengeY)<.14
+                &&!DS.blockerAt?.(x,z,{radius:.1,y:challengeY,worldY:challengeY+.1});},
+              slotFits:r=>!slotClear||slotClear.box({minX:r.x-r.hx,maxX:r.x+r.hx,minZ:r.z-r.hz,maxZ:r.z+r.hz,minY:challengeY+.05,maxY:challengeY+(r.id==='rail-sweep'?2.9:2.1)}),
+              // V50 geometry (staircases, stairs, bridges and authored gates) is not freely movable.
+              
               ruinTier:ruin.tier??plan.options?.tier??null, // Native V50 stages inherit the same rarity as the shaft wings.
               isActive:()=>!owner.disposed&&record.solved===i,
               getPlayerPosition,getPlayerY,addControl,removeControl,
@@ -505,7 +513,7 @@
                 options.showToast?.('The chamber gate opens.',true);options.onStateChange?.();
               },
             });
-            challenge.x=world.x+world.w/2;challenge.z=world.z+world.d/2;
+            challenge.x=challenge.plate?.position?.x??world.x+world.w/2;challenge.z=challenge.plate?.position?.z??world.z+world.d/2;
             challenge.floorY=challengeY;
           }
           const door=analysis.gates[i].door,span=Math.max(2,(Number(door.widthCells)||3)*place.cs);

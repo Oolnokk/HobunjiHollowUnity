@@ -1,0 +1,70 @@
+'use strict';
+// Generation-only shared slot contract plus actual chamber plan producers.
+const assert=require('node:assert/strict');
+const Slots=require('../docs/js/ruin-puzzle-slots.js');
+const Challenges=require('../docs/js/ruin-layer-challenges.js');
+const LayerPlan=require('../docs/js/ruin-layer-plan.js');
+const Composer=require('../docs/js/ruin-composer.js');
+const {planLayout}=require('../docs/js/dev-ruin-find-blocks.js');
+const room={id:'slot-test',x:0,z:0,w:14,d:14};
+const key=p=>p.x+','+p.z;
+{
+  const allocator=Slots.create(room,{seed:31,start:{x:2,z:7},walkable:p=>!(p.x>6.5&&p.x<7.5)});
+  assert(allocator.isReached({x:2,z:7}));
+  assert(!allocator.isReached({x:11,z:7}),'a static wall separates the far bank');
+  assert.equal(allocator.reserve({x:11,z:7},{id:'unreachable',hx:.4}),null);
+  assert.equal(allocator.reserve({x:6.6,z:7},{id:'unsupported',hx:.6}),null);
+  const site=allocator.pick({id:'real-site',hx:.4,solid:true});
+  assert(site&&site.approach&&allocator.validate());
+  assert.equal(allocator.reserve(site,{id:'overlap',hx:.2}),null);
+  assert.equal(allocator.snapshot().length,1,'rejected reservation leaves no residue');
+}
+const kinds=['pressurePlate','timedMelody','melodyEcho','dungeonFire','glyphObelisk','ceilingRailTargets','fireSconces','cavePressurePlate'];
+let count=0,raised=0,groundSconces=0;
+for(const kind of kinds){
+  const seen=new Set();
+  for(let seed=1;seed<=80;seed++){
+    const cave=['fireSconces','cavePressurePlate'].includes(kind);
+    const r=cave?{...room,w:9,d:9}:room;
+    const options={ruinSeed:seed,authoredCliffDoor:cave,layeredWing:!cave,sconceCount:4};
+    const p=Challenges.planRoomSlots(r,kind,options);
+    if(seed===1)assert.deepEqual(p,Challenges.planRoomSlots(r,kind,options),'fixed seed reproduces the layout');
+    assert(p.reservations.length>0&&p.attempt<=12);
+    for(const a of p.reservations){assert(a.x-a.hx>=r.x&&a.x+a.hx<=r.x+r.w&&a.z-a.hz>=r.z&&a.z+a.hz<=r.z+r.d);}
+    for(let i=0;i<p.reservations.length;i++)for(let j=i+1;j<p.reservations.length;j++){
+      const a=p.reservations[i],b=p.reservations[j];
+      assert(Math.abs(a.x-b.x)>=a.hx+b.hx||Math.abs(a.z-b.z)>=a.hz+b.hz,'mechanisms do not overlap');
+    }
+    if(p.fire){assert(Slots.distance(p.fire,p.seal)>=8);if(p.fire.rise){assert.equal(p.fire.steps.length,4);raised++;}}
+    if(p.rail){const r=p.rail;assert(r.alongX?r.hx>=r.distance+.45:r.hz>=r.distance+.45);}
+    if(p.pillars){assert.equal(p.pillars.filter(x=>x.hidden).length,3);assert(p.pillars.every(x=>x.side>=0));}
+    if(p.sconces){assert.equal(p.sconces.length,4);assert(p.sconces.every(s=>s.z<6.2));if(p.sconces.every(s=>!s.mounted))groundSconces++;}
+    seen.add(JSON.stringify(p.reservations.map(key)));count++;
+  }
+  assert(seen.size>=10,kind+' has meaningful seed-dependent variety');
+}
+assert(raised>0&&groundSconces>0,'height and mounted/ground variation both occur');
+let generated=0;
+// The real layered generator provides the actual room sizes, entrances, and IDs.
+for(let seed=1;seed<=100;seed++){
+  const plan=LayerPlan.compose({seed,anchorX:320,anchorZ:320,...LayerPlan.tierOptions(['cave','hole','lich'][seed%3])});
+  assert(plan.ok);
+  for(const f of plan.floors)for(const w of f.wings)for(const r of w.rooms){
+    if(!kinds.includes(r.challenge))continue;
+    const cx=r.x+r.w/2,cz=r.z+r.d/2;
+    const slotStart={x:w.side==='E'?r.x+.65:w.side==='W'?r.x+r.w-.65:cx,z:w.side==='S'?r.z+.65:w.side==='N'?r.z+r.d-.65:cz};
+    assert(Challenges.planRoomSlots(r,r.challenge,{ruinSeed:seed,id:r.id,layeredWing:true,slotStart}));
+    generated++;
+  }
+}
+for(let seed=1;seed<=100;seed++)assert(planLayout({...room,w:18,d:18},seed),'compound push proof must still work through the shared lattice');
+const dispenserSites=new Set();
+for(let seed=1;seed<=20;seed++){
+  const result=Composer.compose(Composer.rooms.hall(),{archetype:'vaultHall',seed});
+  assert(result.ok,result.reason);
+  const supply=result.records.find(r=>r.piece==='statueDispenser'),plinth=result.records.find(r=>r.piece==='plinth');
+  assert(Slots.distance(supply,plinth)>=2.19&&Slots.distance(supply,plinth)<=7.51);
+  dispenserSites.add(key(supply));
+}
+assert(dispenserSites.size>=8,'statue dispenser is no longer at one authored offset');
+console.log('PASS shared puzzle slots: '+count+' family plans, '+generated+' actual wing stages, 100 compound proofs, '+raised+' raised sources, '+groundSconces+' ground-only cave sconce plans, '+dispenserSites.size+' statue supply sites');
