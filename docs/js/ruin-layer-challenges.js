@@ -55,6 +55,18 @@
     return [[-2.55,-.15],[2.55,-.15],[-3,-1.7],[3,-1.7]].slice(0,count); // Ground cups occupy the reserved side-aisle tile centers; their entire .32-radius base fits on one floor tile.
   }
 
+  function ignitionSite(room,seed,id,seal,clear=()=>true){
+    const cx=room.x+room.w/2,cz=room.z+room.d/2,points=[];
+    let h=(Number(seed)>>>0)^2166136261;for(const c of String(id))h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;
+    // Select among interior tiles away from the seal and centered doorways, not a fixed corner.
+    for(let x=room.x+1.5;x<=room.x+room.w-1.5;x+=1)for(let z=room.z+1.5;z<=room.z+room.d-1.5;z+=1){
+      if(Math.abs(x-cx)<1&&Math.abs(z-cz)>room.d/2-2.5||Math.abs(z-cz)<1&&Math.abs(x-cx)>room.w/2-2.5)continue;
+      const d=Math.hypot(x-seal.x,z-seal.z);if(d<3.2||!clear(x,z))continue;
+      points.push({x,z,d});
+    }
+    points.sort((a,b)=>b.d-a.d||a.x-b.x||a.z-b.z);
+    const count=Math.max(1,Math.ceil(points.length*.6));return points.length?points[h%count]:null;
+  }
   function compose(options={}){
     const {THREE,parent,room,id,kind,y,isActive,onSolved,getPlayerPosition,getPlayerY}=options;
     if(kind==='findBlocks'){
@@ -67,9 +79,12 @@
       const targets=[],disposers=[]; // Native projectile callbacks and their remover functions for this chamber only.
       let puzzle=null,failed=false;
       const rec={id,kind,solved:false,ready:false,linked:false,disposed:false,error:null};
-      const seed=Array.from(String(id)).reduce((hash,ch)=>Math.imul(hash^ch.charCodeAt(0),16777619)>>>0,2166136261); // A reproducible mix of net and pillar mechanisms per wing.
+      const seed=Number(options.ruinSeed??root.DevRandomRuin?.getSeed?.()??0)>>>0; // Actual dungeon seed; the planner independently hashes the stable room ID.
+      const preplan=root.DevRuinFindBlocks?.planLayout?.(room,seed); // Validate the complete compound room before registering any late runtime geometry.
+      if(root.DevRuinFindBlocks?.planLayout&&!preplan)throw new Error('No solvable compound room layout for '+id);
+      let restored=false; // Completed saves still need their physical room mounted when revisited.
       function setup(){
-        if(rec.disposed||puzzle||failed||!isActive()
+        if(rec.disposed||puzzle||failed||(!isActive()&&!restored)
           ||bus?.hasActiveRuinState?.()!==true||!(game?.hasOccupancy?game.hasOccupancy():game?.getOccupancySnapshot?.()))return; // Presence check only: building the full snapshot sorts every floor cell and ran every frame.
         const player=getPlayerPosition?.(); // Deferred construction avoids eagerly mounting several heavy compound rooms on a story the player has just reached.
         if(!player||player.x<room.x-5||player.x>room.x+room.w+5
@@ -96,12 +111,13 @@
             }
           }; // The same native cube/fire/music/bomb implementation receives a layered-wing lifecycle adapter.
           puzzle=root.DevRuinFindBlocks?.create?.({
-            THREE,kit,context:{seed,ceilingY:y+4.5},room,y,
+            THREE,kit,context:{seed,ceilingY:y+4.5},room,y,layout:preplan,
             showGate:false,isActive,
             onSolved:()=>{if(!rec.disposed&&!rec.solved){rec.solved=true;onSolved(rec);}}
           });
           if(!puzzle)throw new Error('Find the Blocks module is unavailable.');
           rec.variant=puzzle.variant;rec.netVariant=puzzle.netVariant;rec.ready=true;rec.linked=targets.length===0;
+          if(restored)puzzle.restoreSolved?.();
           options.onLink?.(rec);
         }catch(error){
           DS?.clearScope?.(scope); // Roll back raised platforms and blockers if any native submodule failed during construction.
@@ -126,7 +142,9 @@
         }
         puzzle.tick?.(dt);
       };
-      rec.snapshot=()=>puzzle?.snapshot?.()||{id,kind,ready:false,error:rec.error};
+      rec.animate=dt=>{if(rec.disposed)return;setup();puzzle?.animate?.(dt);};
+      rec.restorePuzzle=()=>{restored=true;rec.solved=true;puzzle?.restoreSolved?.();};
+      rec.snapshot=()=>puzzle?.snapshot?.()||{id,kind,ready:false,error:rec.error,layout:preplan?{version:preplan.version,slots:preplan.blocks,fire:preplan.fire,bomb:preplan.bomb}:null};
       rec.dispose=()=>{
         if(rec.disposed)return;rec.disposed=true;
         for(const release of disposers)release();
@@ -379,7 +397,8 @@
     }else if(kind==='dungeonFire'){
       // A short, permanent source brazier ignites the held torch on physical contact.
       // DungeonFire still owns thrown-lit-torch collision with the ice seal and its gate.
-      const sourceX=room.x+Math.min(1.5,room.w*.25),sourceZ=room.z+Math.min(1.5,room.d*.25); // Opposite corner from the seal, away from centered doorways.
+      const sourceSlot=ignitionSite(room,options.ruinSeed??root.DevRandomRuin?.getSeed?.()??0,id,{x:cx+2.1,z:cz},options.ignitionClear);
+      const sourceX=sourceSlot?.x??room.x+Math.min(1.5,room.w*.25),sourceZ=sourceSlot?.z??room.z+Math.min(1.5,room.d*.25); // Small authored chambers retain their known-safe fallback.
       const source=authored('ruinBlueBrazierBowl',sourceX,y+.16,sourceZ)
         ||body('ruin-fire-source-'+id,new THREE.CylinderGeometry(.5,.35,.24,10),stone,sourceX,y+.28,sourceZ); // Low, wide stone bowl replaces the elevated station.
       source.userData.devRuinFootprintIgnore=true; // Decorative bowl and particles do not enlarge the fixed ignition hitbox.
@@ -1033,5 +1052,6 @@
     };
     return rec;
   }
-  return Object.freeze({TYPES,compose,melodyFor,ropePitForRoom});
+  return Object.freeze({TYPES,compose,melodyFor,ropePitForRoom,ignitionSite});
 });
+

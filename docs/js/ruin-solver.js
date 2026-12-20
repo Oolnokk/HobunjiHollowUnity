@@ -168,15 +168,29 @@
     build(goal, room, ctx) {
       const near = room.zones[ctx.nearZone || 'near'], c = goal.near || near;
       if (!c || goal.item !== 'bomb') return [];
-      const candidates = [];
-      for (let a = 0; a < 8; a++) for (const r of [1.6, 2.4]) {
-        const p = { x: c.x + Math.cos(a * Math.PI / 4) * r, z: c.z + Math.sin(a * Math.PI / 4) * r };
-        if (!inBounds(room.bounds, p, 0.6) || isSolid(room, p.x, p.z) || (near && !inZone(near, p))) continue;
-        candidates.push(p);
+      // Flood once from the use position. The whole reachable bank is eligible,
+      // not just a 3-unit ring; the 10-second fuse still needs pickup/throw/retreat time.
+      const step=.5,maxWalk=(BOMB.fuseSeconds-4)*2,ground=groundOf(room),startY=ground(c.x,c.z);
+      const walkable=p=>inBounds(room.bounds,p,.6)&&!isSolid(room,p.x,p.z)&&Math.abs(ground(p.x,p.z)-startY)<.42
+        &&!(room.gaps||[]).some(g=>g.axis==='x'?p.x>g.start-.35&&p.x<g.end+.35&&p.z>=g.crossMin-.35&&p.z<=g.crossMax+.35:p.z>g.start-.35&&p.z<g.end+.35&&p.x>=g.crossMin-.35&&p.x<=g.crossMax+.35);
+      const seen=new Set(['0,0']),queue=[[0,0,0]],candidates=[];
+      for(let i=0;i<queue.length;i++){
+        const [ix,iz,d]=queue[i],p={x:c.x+ix*step,z:c.z+iz*step};
+        if(d>=1.5&&walkable(p)){
+          const direction=[[1,0],[-1,0],[0,1],[0,-1]].find(([dx,dz])=>[.5,1,1.3].every(t=>walkable({x:p.x+dx*t,z:p.z+dz*t})));
+          if(direction)candidates.push({...p,walk:d,switchSite:{x:p.x+direction[0]*1.3,z:p.z+direction[1]*1.3,faceX:-direction[0],faceZ:-direction[1]}}); // The projectile switch faces its accessible dispenser approach.
+        }
+        if(d+step>maxWalk)continue;
+        for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+          const nx=ix+dx,nz=iz+dz,key=nx+','+nz;
+          if(seen.has(key))continue;seen.add(key);
+          if(walkable({x:c.x+nx*step,z:c.z+nz*step}))queue.push([nx,nz,d+step]);
+        }
       }
-      if (!candidates.length) return [];
-      const p = candidates[Math.floor(ctx.rng() * candidates.length)];
-      return [{ rule: 'bombDispenser', score: 1, placements: [{ piece: 'bombDispenser', x: p.x, y: room.ceilingY ?? (room.floorY || 0) + 3, z: p.z, facing: { x: 0, z: 1 }, params: { fuseSeconds: BOMB.fuseSeconds, trigger: 'interact' } }], subgoals: [], checks: [check('dispenserReachable', dist(p, c) <= 3, 'within a few steps of where the bomb is used')] }];
+      if(!candidates.length)return [];
+      const distant=candidates.filter(p=>p.walk>=4),pool=distant.length&&ctx.rng()<.8?distant:candidates;
+      const p=pool[Math.floor(ctx.rng()*pool.length)];
+      return [{rule:'bombDispenser',score:1,placements:[{piece:'bombDispenser',x:p.x,y:room.ceilingY??(room.floorY||0)+3,z:p.z,facing:{x:0,z:1},params:{fuseSeconds:BOMB.fuseSeconds,switchSite:p.switchSite,trigger:'projectile'}}],subgoals:[],checks:[check('dispenserReachable',true,'same walkable bank as the bomb use position'),check('fuseRoute',p.walk<=maxWalk,`${p.walk.toFixed(1)} tiles vs ${maxWalk} tile delivery budget`)]}];
     },
   });
 
@@ -290,3 +304,4 @@
 
   return Object.freeze({ BOMB, PILLAR, ROPE, ENEMY, rngFor, registerRule, unregisterRule, solve, flatten, allChecks, describe, validate, rules: () => Object.fromEntries([...rules].map(([k, v]) => [k, v.map(r => r.id)])) });
 });
+

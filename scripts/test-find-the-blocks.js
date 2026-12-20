@@ -47,7 +47,18 @@ function nativeCollision(block,x,z,y=null,ignoreSource=''){
   return nativeBlocksBox({slidingPushBlocks:new Map([[mesh,pose]])},x,z,.2,y,ignoreSource);
 }
 
-function test(seed,size=24){
+function fixedFixture(seed,room){
+  const cx=Math.floor(room.x+room.w*.5)+.5,cz=Math.floor(room.z+room.d*.5)+.5,offset=Math.max(4,Math.min(5,Math.floor(Math.min(room.w,room.d)*.29)));
+  const x=cx-offset,z=cz+offset,side=seed&2?-1:1;
+  const variant=['melody','projectiles','witchBomb','ceilingRail'][seed%4],netVariant=['fire','glyphs','movingTargets','melody'][Math.floor(seed/4)%4];
+  const pillar={kind:'pillar',name:'pillar',variant,x:cx+offset,z:cz+offset,challenge:{x:cx+1.5,z:cz-4.5,w:3,d:3},posts:[[cx+1,cz+3],[cx+3,cz+1],[cx+5,cz+1]].map(([px,pz])=>({x:px,z:pz,face:Math.abs(px-cx)>=Math.abs(pz-cz)?[Math.sign(cx-px),0]:[0,Math.sign(cz-pz)]}))};
+  return {version:2,attempt:1,blocks:[{kind:'net',name:'net',variant:netVariant,x:cx-offset,z:cz-offset,challenge:{x:cx-offset-1.5-(netVariant==='glyphs'?1.25:0),z:cz-3.5,w:3,d:3}},
+    {kind:'ice',name:'ice',x:cx+offset,z:cz-offset},{kind:'climb',name:'climb',x,z,stairs:[[x+4,z+side],[x+4,z],[x+3,z],[x+3,z-side],[x+2,z-side],[x+2,z],[x+1,z]]},pillar],
+    plates:[[cx-1,cz-1],[cx+1,cz-1],[cx-1,cz+1],[cx+1,cz+1]],pillars:[[cx-3,cz-.5],[cx+3,cz-.5],[cx+.5,cz+4]],fire:{x:cx,z:cz-3,rise:0},
+    bomb:variant==='witchBomb'?{x:pillar.x-5.6,z:pillar.z+1.5,switchX:pillar.x-5.6+1.25,switchZ:pillar.z+1.5-.65,face:[0,-1]}:null};
+}
+
+function test(seed,size=24,procedural=false){
   const center=Math.floor(size*.5)+.5,offset=Math.max(4,Math.min(5,Math.floor(size*.29))); // Exercise both generous lab rooms and minimum-sized 18x18 shaft rooms.
   const fireTargets=[],projectileTargets=[],breakablePillars=[],registeredBlocks=[],unregisteredBlocks=[],surfaces=[],cleared=[],barriers=[]; // Retain native registration and cleanup records along with authored obstruction centers.
   const soloGroup=new Object3D(); // Parent scene has the same lifetime as one Puzzle Lab reroll.
@@ -139,11 +150,45 @@ function test(seed,size=24){
     playerWorld:()=>playerPosition,deps:{showToast(){}}
   };
   const room=env.DevRuinFindBlocks.create({
-    THREE,kit,context:{seed,ceilingY:5},room:{x:0,z:0,w:size,d:size},y:0,
+    THREE,kit,context:{seed,ceilingY:5},room:{x:0,z:0,w:size,d:size},layout:procedural?undefined:fixedFixture(seed,{x:0,z:0,w:size,d:size}),y:0,
     isActive:()=>true,onSolved:()=>solved++
   });
   assert.equal(room.blocks.length,4);
   assert.equal(room.plates.length,4);
+  if(procedural){
+    const plan=room.layout;
+    assert(plan?.proof?.length===4,'Production slot plan contains a verified sequential push route');
+    assert.equal(new Set(registeredBlocks).size,4);
+    const unique=items=>new Set(items.map(t=>t.id)).size===items.length;
+    assert(unique(fireTargets)&&unique(projectileTargets)&&unique(breakablePillars),'Repeated methods own unique registrations');
+    assert.equal(fireTargets.length,plan.blocks.filter(b=>b.kind==='ice'||b.kind==='net'&&b.variant==='fire').length);
+    assert.equal(breakablePillars.length,plan.blocks.filter(b=>b.variant==='witchBomb').length);
+    const switchTarget=projectileTargets.find(t=>t.id.endsWith('-dispenser-projectile-target'));
+    if(plan.bomb){assert(switchTarget);switchTarget.onHit();assert.equal(dispenseCount,1);}else assert(!switchTarget);
+    for(const t of fireTargets)assert.notEqual(t.onBurn(),false);
+    for(const t of projectileTargets)if(t!==switchTarget)t.onHit();
+    for(const c of subpuzzles)c.solve();
+    for(const t of breakablePillars)assert.notEqual(t.onBreak(),false);
+    for(let i=0;i<room.blocks.length;i++)if(plan.blocks[i].drop){const b=room.blocks[i],drop=plan.blocks[i].drop;b.mesh.position.x=drop[0];b.mesh.position.z=drop[1];}
+    // Treat every released ledge as unsupported at its plan's intended drop position.
+    env.DynamicSurfaces.sampleSupport=()=>null;
+    for(let i=0;i<150;i++)room.tick(.05);
+    for(const b of room.blocks)assert.equal(b.phase,'ready','All independent releases must settle: '+b.name);
+    assert.equal(solved,0);
+    for(const route of plan.proof){const b=room.blocks[route.block];for(const move of route.steps){
+      assert.equal(b.mesh.position.x,move.from[0]);assert.equal(b.mesh.position.z,move.from[1]);
+      b.mesh.position.x=move.to[0];b.mesh.position.z=move.to[1];room.tick(.05);
+    }}
+    assert.equal(room.solved,true);assert.equal(solved,1);
+    if(switchTarget){assert.equal(switchTarget.hittable(),false);switchTarget.onHit();assert.equal(dispenseCount,1);}
+    const snap=room.snapshot();assert.equal(snap.weighted,4);assert.equal(snap.layout.slots.length,4);
+    room.dispose();assert.equal(unregisteredBlocks.length,4);assert.equal(soloSolids.count(),0);assert.equal(state.controls.length,0);
+    // Reconstruct a completed saved chamber without replaying the victory callback or leaving live targets.
+    const restored=env.DevRuinFindBlocks.create({THREE,kit,context:{seed,ceilingY:5},room:{x:0,z:0,w:size,d:size},layout:plan,y:0,isActive:()=>false,onSolved:()=>solved++});
+    restored.restoreSolved();assert.equal(restored.solved,true);assert.equal(restored.snapshot().weighted,4);assert.equal(solved,1);
+    restored.animate(.05);restored.dispose();assert.equal(unregisteredBlocks.length,8);assert.equal(soloSolids.count(),0);
+    return plan;
+  }
   const fireBowls=[]; // All native low-bowl fire sources are inspectable without a console or interaction prompt.
   soloGroup.traverse(object=>{if(object?.userData?.fireHazard===true)fireBowls.push(object);});
   assert.equal(fireBowls.length,1,'Find the Blocks provides exactly one reusable torch-lighting hazard');
@@ -154,7 +199,7 @@ function test(seed,size=24){
   const named=new Map();
   soloGroup.traverse(object=>{if(object?.isMesh&&object?.name)named.set(object.name,object);});
   for(const name of ['find-block-net','find-block-inset-net','find-blocks-pressure-plate-0',
-    'find-blocks-plate-frame-0','find-blocks-winding-step-0','find-blocks-high-platform',
+    'find-blocks-plate-frame-0','find-blocks-winding-step-climb-0','find-blocks-high-platform',
     'find-blocks-tall-pillar','find-blocks-blocker-0','find-blocks-gate']){
     const mesh=named.get(name);
     assert(mesh,'Required gameplay mesh exists: '+name);
@@ -339,7 +384,7 @@ function test(seed,size=24){
   // V50 ceiling heights vary with generated wall profiles; none of the four blocks may breach a short roof.
   const lowRoof=3.05;
   const tight=env.DevRuinFindBlocks.create({
-    THREE,kit,context:{seed,ceilingY:lowRoof},room:{x:0,z:0,w:size,d:size},y:0,
+    THREE,kit,context:{seed,ceilingY:lowRoof},room:{x:0,z:0,w:size,d:size},layout:fixedFixture(seed,{x:0,z:0,w:size,d:size}),y:0,
     isActive:()=>true,onSolved:()=>{}
   });
   assert(tight.snapshot().stairRise<.36,'The climbing route compresses safely when the ceiling is low');
@@ -354,7 +399,7 @@ function test(seed,size=24){
     const footprint=env.AreaFootprintBlockers,area='map_i_dev_random_ruin';
     const wingKit={...kit,registerBlocker:blocker=>elevated.push(blocker)};
     const upper=env.DevRuinFindBlocks.create({
-      THREE,kit:wingKit,context:{seed,ceilingY:20.5},room:{id:'floor1-N-room1',x:0,z:0,w:18,d:18},y:16,
+      THREE,kit:wingKit,context:{seed,ceilingY:20.5},room:{id:'floor1-N-room1',x:0,z:0,w:18,d:18},layout:fixedFixture(seed,{x:0,z:0,w:18,d:18}),y:16,
       showGate:false,isActive:()=>wingActive,onSolved:()=>{}
     });
     assert(elevated.length>=3,'Pillars and block obstacles use height-aware collision in upper stories');
@@ -397,7 +442,7 @@ function test(seed,size=24){
     assert.equal(permanent.enabled(),true,'Visible permanent stone remains solid after the wing progression gate opens');
     wingActive=false;
     assert.equal(footprint.blocksBox(area,mx,mz,.2),true,'inactive completed room retains solid stone');
-    const stair=surfaces.find(surface=>surface.id.includes('floor1-N-room1-winding-step-0'));
+    const stair=surfaces.find(surface=>surface.id.includes('floor1-N-room1-climb-winding-step-0'));
     assert(stair?.enabled(),'completed wing retains its walkable stone stairs');
     upper.dispose();
     assert.equal(footprint.providerIds().length,0,'wing footprint unregisters on disposal');
@@ -407,7 +452,7 @@ function test(seed,size=24){
     const partialBefore=unregisteredBlocks.length; // A construction failure must roll back partially attached blocks and controls.
     assert.throws(()=>env.DevRuinFindBlocks.create({
       THREE,kit:{...kit,registerSurface(){throw new Error('injected-surface-failure');}},
-      context:{seed,ceilingY:5},room:{id:'partial',x:0,z:0,w:18,d:18},y:0,
+      context:{seed,ceilingY:5},room:{id:'partial',x:0,z:0,w:18,d:18},layout:fixedFixture(seed,{x:0,z:0,w:18,d:18}),y:0,
       isActive:()=>true,onSolved:()=>{}
     }),/injected-surface-failure/);
     assert.equal(unregisteredBlocks.length-partialBefore,3,'Three registered source blocks are released when a late climbing support fails');
@@ -419,3 +464,10 @@ const combinations=new Set(Array.from({length:16},(_,seed)=>test(seed,24)));
 assert.equal(combinations.size,16,'Four independent pillar triggers and four independent net triggers must generate sixteen stable combinations');
 for(let seed=0;seed<16;seed++)test(seed,18); // Minimum-sized production rooms must preserve four distinct pushable paths.
 console.log('PASS Find the Blocks: 16 native mechanism combinations, 4 blocks/plates, real fire/ice/ledge, reachable push paths, scoped cleanup');
+const generated=[];for(let seed=0;seed<60;seed++)generated.push(test(seed,18,true));
+assert(generated.some(p=>new Set(p.blocks.map(b=>b.kind)).size<4),'release types can repeat');
+assert(generated.some(p=>!p.blocks.some(b=>b.kind==='climb')&&!p.fire?.steps),'stair-free rooms occur');
+assert(generated.some(p=>p.fire?.steps),'a dedicated elevated fire slot occurs');
+assert(generated.some(p=>p.blocks.filter(b=>b.variant==='witchBomb').length>1),'one reusable dispenser supports several bomb targets');
+console.log('PASS 60 generated compound chambers: repeated sources, four distinct push routes, saved completion and scoped cleanup');
+
