@@ -955,6 +955,8 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
 </style>
 
 <script src="../../js/panel-ui.js"></script>
+<script src="../../js/editor-repo-reset.js?v=20261220repoReset1"></script>
+
 </head>
 <body>
 <div id="app">
@@ -2753,6 +2755,7 @@ function tickThree(now) {
 async function placeThreeModel(npc, avatar) {
   await initThree();
   const t = state.three;
+  if (typeof animationAuthor !== 'undefined' && animationAuthor.workspaceMasterRoot) return; // The authoring workspace owns the scene; a base-viewer NPC (the default Garanki Gabu) would sit on top of every mode.
   disposeCurrentThreeModel();
   const previewBaseWidth = animationAuthorAvatarBaseWidthV1536(); // Keeps the repository portrait viewer in the same base-width coordinate space as game.js.
   t.model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(t.THREE, avatar.front, {
@@ -4222,6 +4225,7 @@ function animationUiTemplate() {
         <button id="maaNewBtn" class="secondary">New</button>
         <span class="maaSpacer"></span>
         <button id="maaRepoBtn" class="secondary">Repository</button>
+        <button id="maaResetToRepoBtn" class="bad" title="Clears every saved editor draft and override (all modes and tabs, rig coordinates, scales, head-rig previews, local DB overrides) and reloads from the repository. Game saves are kept.">Reset to repo</button>
         <button id="maaDiagnosticsBtn" class="secondary">Diagnostics</button>
         <button id="maaCopySceneUrlBtn" class="secondary maaMultiOnly" title="Copy a link that rebuilds the selected NPCs and applies the relationship preset">Copy scene link</button>
         <button id="maaExportBtn" class="good">Export JSON</button>
@@ -4488,6 +4492,7 @@ function prepareMultiAvatarAnimationAuthor() {
   $('maaRefreshSingleAnimationsBtn').addEventListener('click', () => loadSingleAvatarAnimationCatalog({ force: true }));
   $('maaSingleAnimationSelect').addEventListener('change', event => { animationAuthor.single.selectedCatalogId = event.target.value; });
   $('maaRepoBtn').addEventListener('click', () => $('leftPanel').open = true);
+  window.HobunjiEditorRepoReset?.bindButton($('maaResetToRepoBtn')); // js/editor-repo-reset.js: editor-wide drafts/overrides only.
   $('maaDiagnosticsBtn').addEventListener('click', () => $('debugPanel').classList.toggle('visible'));
   $('maaExportBtn').addEventListener('click', exportAnimationProject);
   $('maaCopySceneUrlBtn').addEventListener('click', copyCurrentAnimationSceneUrlV1547);
@@ -7866,9 +7871,17 @@ createAnimationActorShell = function(args) {
   return actor;
 };
 
+let rigActorAddGeneration = 0; // Rig mode shows one editable actor: only the most recently requested build may survive.
+function discardSupersededRigActor(actor, generation) {
+  if (animationAuthor.mode !== 'rig' || generation === rigActorAddGeneration || !actor || !animationAuthor.actors.includes(actor)) return false;
+  removeAnimationActor(actor.id); // An older build (e.g. the default Garanki Gabu) resolved after a newer carrier replaced it.
+  return true;
+}
 addNpcAnimationActor = async function(npcId, options = {}) {
+  const rigGeneration = animationAuthor.mode === 'rig' ? ++rigActorAddGeneration : rigActorAddGeneration;
   if (animationAuthor.mode === 'rig' && animationAuthor.actors.length) clearAnimationActors();
   const actor = await baseAddNpcAnimationActorV157(npcId, options);
+  if (discardSupersededRigActor(actor, rigGeneration)) return actor;
   const npc = state.npcs.find(item => String(item.id || item.name) === String(npcId));
   const rigAppearance = portraitExportFor(npc || {}).appearance; // Used as the canonical species/gender source for character rig profiles.
   actor.source.species = rigAppearance.speciesId || actor.source.species || 'unknown';
@@ -7886,9 +7899,11 @@ addNpcAnimationActor = async function(npcId, options = {}) {
 };
 
 addCreatureAnimationActor = async function(kind, frame = 'idle', options = {}) {
+  const rigGeneration = animationAuthor.mode === 'rig' && !options.randomRigShoulderPreview ? ++rigActorAddGeneration : null;
   if (animationAuthor.mode === 'rig' && animationAuthor.actors.length && !options.randomRigShoulderPreview) clearAnimationActors();
   const actor = await baseAddCreatureAnimationActorV157(kind, frame, options);
   if (!actor) return null;
+  if (rigGeneration !== null && discardSupersededRigActor(actor, rigGeneration)) return actor;
   attachmentRigProfileForActor(actor);
   applyAttachmentRigProfileToActor(actor);
   if (animationAuthor.mode === 'rig') {
@@ -7940,13 +7955,28 @@ function rigAnchorFieldMarkup(actor, anchorName) {
     </div>`;
 }
 
+// Species whose egg/baby item the game registers at runtime (js/pingdort-registration.js,
+// js/moot-registration.js, js/puktuk-den-nest-registration.js, js/skeeri-livestock-registration.js);
+// the editor does not load those, so they are mirrored here (scripts/test-rig-shoulder-pet-pool.js checks it).
+const RUNTIME_REGISTERED_STABLE_KINDS = Object.freeze(['pingdort', 'moot', 'puktuk', 'skeeri']);
+function stableObtainableCreatureKinds() {
+  // Only species a player can actually find as an egg/baby and keep in the Stable.
+  const livestock = window.SCRATCHBONES_CONFIG?.game?.livestock || {};
+  const kinds = new Set([...Object.values(livestock.itemKinds || {}), ...RUNTIME_REGISTERED_STABLE_KINDS]);
+  for (const kind of Object.keys(livestock.housing || {})) kinds.delete(kind); // Honeyfuzzle colonies live in a House, never the Stable.
+  return kinds;
+}
+function rigShoulderPetPool() {
+  const creatures = animationAuthor.attachmentRigProfiles.creatures; // Use existing authored creature grips, not fabricated offsets.
+  const registry = window.CreatureGeneticsRender?.SPECIES || {};
+  const obtainable = stableObtainableCreatureKinds();
+  return Object.keys(creatures || {}).filter(kind => registry[kind] && obtainable.has(kind) && creatures[kind]?.anchors?.shoulderGrip);
+}
 let randomRigShoulderPreviewBusy = false; // Prevent overlapping async animal builds from creating duplicate previews.
 async function previewRandomRigShoulderPet(owner, requestedKind = null, previewOptions = {}) {
   if (randomRigShoulderPreviewBusy || animationAuthor.mode !== 'rig' || owner?.source?.type !== 'npc' || !animationAuthor.actors.includes(owner)) return null;
   const existing = animationAuthor.actors.find(actor => actor.randomRigShoulderPreview && actor.targetId === owner.id);
-  const creatures = animationAuthor.attachmentRigProfiles.creatures; // Use existing authored creature grips, not fabricated offsets.
-  const registry = window.CreatureGeneticsRender?.SPECIES || {};
-  const eligible = Object.keys(creatures || {}).filter(kind => registry[kind] && kind !== 'omgurku-lower' && creatures[kind]?.anchors?.shoulderGrip);
+  const eligible = rigShoulderPetPool(); // Stable-obtainable species with an authored grip only.
   const alternatives = eligible.filter(kind => kind !== existing?.source?.kind);
   const pool = alternatives.length ? alternatives : eligible;
   if (!pool.length) { setStatus('No creature with an authored shoulder grip is available.', 'warn'); return null; }
@@ -7987,11 +8017,35 @@ async function previewRandomRigShoulderPet(owner, requestedKind = null, previewO
 }
 
 // Rig Coordinates: step through every carrier species/gender × pet species pairing, one second each.
-const rigComboCycle = { running: false, token: 0, label: '' }; // Shared by the button, which is rebuilt whenever the inspector re-renders.
+const rigComboCycle = { running: false, paused: false, token: 0, label: '' }; // Shared by the buttons, which are rebuilt whenever the inspector re-renders.
 function refreshRigComboCycleButton() {
   const button = $('maaCycleRigCombos');
-  if (!button) return;
-  button.textContent = rigComboCycle.running ? 'Stop cycling · ' + rigComboCycle.label : 'Cycle all carrier + pet combinations (1 s each)';
+  if (button) button.textContent = rigComboCycle.running ? 'Stop cycling · ' + rigComboCycle.label : 'Cycle all carrier + pet combinations (1 s each)';
+  const pause = $('maaPauseRigCombos');
+  if (pause) {
+    pause.hidden = !rigComboCycle.running;
+    pause.textContent = rigComboCycle.paused ? 'Resume' : 'Pause';
+    pause.classList.toggle('active', rigComboCycle.paused);
+  }
+}
+function rigComboCycleControlsMarkup() {
+  return '<div class="maaRow" style="margin:8px 0">'
+    + '<button id="maaCycleRigCombos" class="secondary grow" title="Steps through every carrier species/gender with every pet species, one second each."></button>'
+    + '<button id="maaPauseRigCombos" class="secondary" title="Holds the current pairing so the carrier and pet can be selected and edited."' + (rigComboCycle.running ? '' : ' hidden') + '>Pause</button></div>';
+}
+function toggleRigComboCyclePause() {
+  if (!rigComboCycle.running) return;
+  rigComboCycle.paused = !rigComboCycle.paused; // While paused the loop never swaps actors or changes the selection.
+  setStatus(rigComboCycle.paused ? 'Combo cycle paused · ' + rigComboCycle.label + ' — select the carrier or pet to edit.' : 'Combo cycle resumed', 'good');
+  refreshRigComboCycleButton();
+}
+async function rigComboCycleWait(ms, live) {
+  // Pause-aware sleep: time spent paused does not count toward the step.
+  let remaining = ms;
+  while (live() && (remaining > 0 || rigComboCycle.paused)) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (!rigComboCycle.paused) remaining -= 100;
+  }
 }
 function rigComboCarrierNpcs() {
   const seen = new Map(); // One representative repository NPC per species::gender profile key.
@@ -8103,30 +8157,57 @@ async function measureRigComboOpaqueRatio(owner, pet, carrierKey, petKind) {
   const petH = petRows.top - gripY, headToPerch = ownerRows.top - perchY; // petH: authored grip Y up to the top of the pet's own opaque bounds.
   return { carrier: carrierKey, pet: petKind, perched: !!controller?.status().hasPose, hasGripAnchor: !!gripObject, gripY: +gripY.toFixed(4), petH: +petH.toFixed(4), headTopY: +ownerRows.top.toFixed(4), perchY: +perchY.toFixed(4), petBottomY: +petRows.bottom.toFixed(4), petTopY: +petRows.top.toFixed(4), headToPerch: +headToPerch.toFixed(4), ratio: +(petH / headToPerch).toFixed(4), gamePerchY: +gamePerchY.toFixed(4), gamePerchX: gamePerch ? +gamePerch.x.toFixed(4) : null, gameRatio: +(petH / (ownerRows.top - gamePerchY)).toFixed(4), resolution: +ownerRows.resolution.toFixed(5) };
 }
+function purgeStrayRigPreviewModels() {
+  // Removes carriers left behind by earlier sessions or overlapping builds: actor roots no
+  // longer in animationAuthor.actors, and base-viewer NPC models outside the workspace.
+  const scene = state.three.scene, rigRoot = animationAuthor.modeRoots?.rig;
+  const liveIds = new Set(animationAuthor.actors.map(actor => actor.id));
+  let removed = 0;
+  for (const child of [...(rigRoot?.children || [])]) {
+    const id = child.userData?.animationActorId;
+    if (id == null || liveIds.has(id)) continue;
+    child.removeFromParent();
+    child.traverse(node => { if (node.userData?.animationActorId === id && node !== child) window.PNGPlaneAvatar?.disposeAvatarModel?.(node); });
+    removed++;
+  }
+  for (const child of [...(scene?.children || [])]) {
+    if (child === animationAuthor.workspaceMasterRoot || !/^NPC_/.test(child.name || '')) continue;
+    scene.remove(child);
+    window.PNGPlaneAvatar?.disposeAvatarModel?.(child);
+    removed++;
+  }
+  if (removed) log('Removed ' + removed + ' stray preview model(s) from the rig scene.', 'warn');
+  return removed;
+}
 async function cycleRigCarrierPetCombinations() {
-  if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.token++; refreshRigComboCycleButton(); return; }
+  if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.paused = false; rigComboCycle.token++; refreshRigComboCycleButton(); return; }
   if (animationAuthor.mode !== 'rig') return;
-  const creatures = animationAuthor.attachmentRigProfiles.creatures;
-  const registry = window.CreatureGeneticsRender?.SPECIES || {};
-  const pets = Object.keys(creatures || {}).filter(kind => registry[kind] && kind !== 'omgurku-lower' && creatures[kind]?.anchors?.shoulderGrip);
+  const pets = rigShoulderPetPool();
   const carriers = rigComboCarrierNpcs();
   if (!pets.length || !carriers.length) { setStatus('No carrier/pet combinations are available to cycle.', 'warn'); return; }
   const token = ++rigComboCycle.token;
   rigComboCycle.running = true;
+  rigComboCycle.paused = false;
   rigComboCycle.report = [];
   window.__rigComboReport = rigComboCycle.report; // Eye-level measurements, one row per pairing.
+  rigReferenceBuildGenerationV1531++; // Cancels a reference build still in flight, which would otherwise land after the dispose.
   disposeRigReferenceNpcV1531({ render: false }); // The reference NPC (e.g. Garanki Gabu) would otherwise survive every carrier swap.
+  purgeStrayRigPreviewModels();
   let framedOnce = false;
   const live = () => rigComboCycle.running && rigComboCycle.token === token && animationAuthor.mode === 'rig';
   const total = carriers.length * pets.length;
   let index = 0;
   try {
     for (const [key, npc] of carriers) {
+      await rigComboCycleWait(0, live); // Hold here while paused.
       if (!live()) break;
       let owner = null;
       try { owner = await addNpcAnimationActor(npc.id || npc.name); }
       catch (error) { log('Combo cycle skipped carrier ' + key + ': ' + error.message, 'warn'); index += pets.length; continue; }
+      disposeRigReferenceNpcV1531({ render: false }); // Preserved across ordinary NPC swaps; never during the cycle.
+      purgeStrayRigPreviewModels();
       for (const kind of pets) {
+        await rigComboCycleWait(0, live);
         if (!live()) break;
         index++;
         rigComboCycle.label = `${index}/${total} ${key} + ${kind}`;
@@ -8145,11 +8226,11 @@ async function cycleRigCarrierPetCombinations() {
           }
           if (row) rigComboCycle.report.push({ ...row, opaque });
         }
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await rigComboCycleWait(1000, live);
       }
     }
   } finally {
-    if (rigComboCycle.token === token) rigComboCycle.running = false;
+    if (rigComboCycle.token === token) { rigComboCycle.running = false; rigComboCycle.paused = false; }
     refreshRigComboCycleButton();
   }
 }
@@ -8175,7 +8256,7 @@ function renderAttachmentRigInspector() {
     <section class="maaSection">
       <div class="maaSectionTitle"><b>${character ? 'Character species + gender rig' : 'Creature species rig'}</b><span class="maaBatchBadge">${escapeHtml(profileLabel)}</span></div>
       <div class="maaSmall maaMuted">This profile is shared by every matching ${character ? 'character species/gender combination' : 'creature species'}. ${character ? 'Posterior Y controls the resting hand height; each hand uses its matching shoulder target X and aims back toward that target.' : 'The points are fixed rig pivots.'} These are not animation keys.</div>
-      ${character ? '<div class="maaRow" style="margin:8px 0">'+'<button id="maaCycleRigCombos" class="secondary grow" title="Steps through every carrier species/gender with every pet species, one second each."></button></div>' : ''}
+      ${character || actor.randomRigShoulderPreview || rigComboCycle.running ? rigComboCycleControlsMarkup() : ''}
       <div class="maaRigConnectionDiagram">
         <div>${character ? 'Posterior' : 'Shoulder grip'}<br><span class="maaMuted">rider alignment</span></div>
         <b>→</b>
@@ -8203,6 +8284,7 @@ function renderAttachmentRigInspector() {
     </section>`;
   $('maaRandomRigShoulderPet')?.addEventListener('click', () => previewRandomRigShoulderPet(actor));
   $('maaCycleRigCombos')?.addEventListener('click', () => cycleRigCarrierPetCombinations());
+  $('maaPauseRigCombos')?.addEventListener('click', toggleRigComboCyclePause);
   refreshRigComboCycleButton();
   $('maaHideRigShoulderPet')?.addEventListener('click', () => {
     if (randomRigShoulderPreviewBusy) return; // A replacement already owns the preview operation.
@@ -8447,6 +8529,7 @@ setAnimationAuthorMode = async function(mode) {
   document.body.dataset.animationAuthorMode = 'rig';
   animationAuthor.editTarget = 'rigAnchor';
   refreshAnimationCreatureFrames(); // Restores the perched default when entering Rig Coordinates from another authoring mode.
+  purgeStrayRigPreviewModels(); // Leftover carriers from an earlier visit never stay on top of the current one.
   for (const actor of animationAuthor.actors) { applyAttachmentRigProfileToActor(actor); updateRigAnchorVisibility(actor); }
   updateAnimationSelectionBox();
   attachAnimationGizmo();
