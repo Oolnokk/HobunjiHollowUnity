@@ -1612,6 +1612,8 @@
       const drinkState = held.npcDrinkInteractions.map(interaction => `${interaction.npcId}:${interaction.itemKey}/${interaction.phase}/${Math.round(interaction.progress * 100)}%`).join(' ');
       lines.push(`NPC drink interactions: ${drinkState}`);
     }
+    const iconEncodes = window.SpriteRecolor?.iconEncodeStats?.(); // Main-thread PNG encode avoidance, shared between Pack and HUD.
+    if (iconEncodes) lines.push(`Icon PNG encodes: started=${iconEncodes.started} reused=${iconEncodes.shared} async=${iconEncodes.async} fallback=${iconEncodes.fallback} failed=${iconEncodes.failed}`);
     const itemIcon = deps.getItemSpriteIconDebug?.();
     if (itemIcon) {
       const iconState = entry => entry ? `${entry.state}/${entry.hasBackground ? 'image' : 'none'}` : 'missing';

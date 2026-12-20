@@ -253,6 +253,39 @@
     return pending;
   }
 
+  const iconEncodes = new WeakMap(); // Immutable resolved icon canvas -> one shared PNG URL promise, weakly owned by the existing canvas cache.
+  const iconEncodeStats = { started: 0, shared: 0, async: 0, fallback: 0, failed: 0 }; // Read only by diagnostics.
+  function iconUrlForCanvas(canvas) {
+    const cached = iconEncodes.get(canvas);
+    if (cached) { iconEncodeStats.shared++; return cached; }
+    iconEncodeStats.started++;
+    const pending = Promise.resolve().then(() => {
+      // Preserve the full PNG and alpha. toBlob encodes asynchronously; FileReader
+      // keeps the existing durable data-URL contract without a blob URL lifetime.
+      if (typeof canvas.toBlob === 'function' && typeof FileReader === 'function') {
+        iconEncodeStats.async++;
+        return new Promise((resolve, reject) => {
+          canvas.toBlob(blob => {
+            if (!blob) { reject(new Error('Icon PNG encoding failed')); return; }
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error || new Error('Icon PNG read failed'));
+            reader.onabort = () => reject(new Error('Icon PNG read aborted'));
+            try { reader.readAsDataURL(blob); } catch (error) { reject(error); }
+          }, 'image/png');
+        });
+      }
+      iconEncodeStats.fallback++;
+      return canvas.toDataURL('image/png'); // Older standalone tools/test hosts; still encode only once per canvas.
+    }).catch(error => {
+      iconEncodeStats.failed++;
+      if (iconEncodes.get(canvas) === pending) iconEncodes.delete(canvas);
+      throw error;
+    });
+    iconEncodes.set(canvas, pending);
+    return pending;
+  }
+
   function parserOrderedScript(filename,datasetKey,version,alreadyLoaded){
     if(typeof document==='undefined'||alreadyLoaded?.()||document.querySelector(`script[data-${datasetKey}]`))return;
     const ownSrc=document.currentScript?.src;
@@ -279,7 +312,7 @@
     parserOrderedScript('fishing-presentation-debug.js','fishing-presentation-debug','20261115fishStyleCounters1',()=>!!window.FishingPresentationDebug);
   }
 
-  window.SpriteRecolor={getRecoloredCanvas,recolorImageData,recolorAsync,directShadeFillPixels,relativeLuminance,shadeFillConfig,DEFAULT_KEY_A,DEFAULT_KEY_B,SECONDARY_KEY_A,SECONDARY_KEY_B,KEY_HUE_TOLERANCE,DUAL_KEY_MODE_PREFIX,MUSHROOM_CAP_KEY};
+  window.SpriteRecolor={getRecoloredCanvas,iconUrlForCanvas,iconEncodeStats:()=>({...iconEncodeStats}),recolorImageData,recolorAsync,directShadeFillPixels,relativeLuminance,shadeFillConfig,DEFAULT_KEY_A,DEFAULT_KEY_B,SECONDARY_KEY_A,SECONDARY_KEY_B,KEY_HUE_TOLERANCE,DUAL_KEY_MODE_PREFIX,MUSHROOM_CAP_KEY};
   loadFishCatalogForGame();
   loadFishingEventsForGame();
   loadAmphibiousFishingForGame();

@@ -30,8 +30,8 @@ vm.runInContext(fs.readFileSync('docs/js/character-spine.js', 'utf8'), ctx);
 vm.runInContext(`const OFFSET_BONE = 7, NECK_BONE = 8, HEAD_BONE = 9;
 const spineNodeWeightsAt = (y, base, height, posterior) => window.HobunjiCharacterSpine.nodeWeightsAt(y, base, height, posterior);`, ctx);
 vm.runInContext(extract('buildSkinnedPlaneGeometry'), ctx);
-for (const name of ['portraitAlphaBounds', 'unionPortraitBounds', 'portraitCoverageBounds', 'portraitFitsBounds', 'findPortraitSurfaceTriangle']) vm.runInContext(extract(name), ctx);
-vm.runInContext('const portraitSpeciesBounds = new Map(); const portraitCoverageStats = {checkedPixels:0};', ctx);
+for (const name of ['portraitAlphaBounds', 'unionPortraitBounds', 'portraitCoverageBounds', 'portraitFitsBounds', 'fitsWithProof', 'findPortraitSurfaceTriangle']) vm.runInContext(extract(name), ctx);
+vm.runInContext('const portraitSpeciesBounds = new Map(); const portraitCoverageStats = {checkedPixels:0,reusedProofs:0};', ctx);
 
 class Attribute {
   constructor(values, itemSize) { this.array = values; this.itemSize = itemSize; this.count = values.length / itemSize; }
@@ -160,6 +160,24 @@ for(const [u,v] of [[.413,.27],[.531,.62],[.643,.4]]){
 }
 assert.equal(ctx.findPortraitSurfaceTriangle(crop,.01,.5),null,'transparent omitted strip never aliases a visible triangle');
 assert.equal(ctx.portraitFitsBounds(front,crop.userData.planeBoundsPx,200,200),true);
+const proofCache = new WeakMap(), key = {}; // Simulates a versioned unchanged texture or immutable cached source.
+let reads = 0;
+const countedFront = { ...front, getContext() { reads++; return front.getContext(); } };
+const bounds = crop.userData.planeBoundsPx;
+assert.equal(ctx.fitsWithProof(countedFront,bounds,200,200,key,proofCache,1),true);
+const initialReads=reads;
+assert.equal(ctx.fitsWithProof(countedFront,bounds,200,200,key,proofCache,1),true);
+assert.equal(reads,initialReads,'same source version and exact envelope skip canvas reads');
+assert.equal(ctx.fitsWithProof(countedFront,bounds,200,200,key,proofCache,2),true);
+assert.ok(reads>initialReads,'version change checks actual alpha');
+const changedReads=reads;
+assert.equal(ctx.fitsWithProof(countedFront,{...bounds,left:bounds.left+1},200,200,key,proofCache,2),true);
+assert.ok(reads>changedReads,'changed envelope checks actual alpha');
+const uncachedReads=reads;
+ctx.fitsWithProof(countedFront,bounds,200,200,null,proofCache);
+ctx.fitsWithProof(countedFront,bounds,200,200,null,proofCache);
+assert.ok(reads>=uncachedReads+2,'mutable canvas never uses identity proof');
+
 assert.equal(ctx.portraitFitsBounds(alphaCanvas(200,200,[[5,50,6,51]]),crop.userData.planeBoundsPx,200,200),false,'a new cosmetic pixel triggers growth');
 const expanded = ctx.portraitCoverageBounds([alphaCanvas(200,200,[[30,30,125,180]])],'test-species','female');
 assert.ok(expanded.left < envelope.left && expanded.bottom > envelope.bottom);

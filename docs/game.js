@@ -184,7 +184,7 @@
         // Historically, opening any tab also refreshed the hidden Pack/Gear controls.
         // Preserve that side effect for other tabs; the Inventory renderer already did it.
         if (targetPanel !== 'inventory') { buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); }
-        auditInventorySizing();
+        if (targetPanel === 'inventory' && window.__HOBUNJI_DEV_MODE) auditInventorySizing(); // Layout reads are diagnostics, not a requirement to open the menu.
         // The furniture placer button sits in the same fixed top-right
         // corner the open menu panel covers — hide it immediately rather
         // than waiting for some other trigger to call refreshActionBar.
@@ -20069,8 +20069,12 @@
         if (!window.SpriteRecolor) { el.dataset.itemSpriteState = 'fallback'; return; }
         window.SpriteRecolor.getRecoloredCanvas(spritePath, targetColor, spriteMode)
           .then(canvas => {
-            if (el.dataset.itemSpriteRequest !== requestKey) return;
-            el.style.backgroundImage = `url(${canvas.toDataURL()})`;
+            if (el.dataset.itemSpriteRequest !== requestKey) return null;
+            return window.SpriteRecolor.iconUrlForCanvas?.(canvas) ?? canvas.toDataURL();
+          })
+          .then(iconUrl => {
+            if (!iconUrl || el.dataset.itemSpriteRequest !== requestKey) return;
+            el.style.backgroundImage = `url(${iconUrl})`;
             el.dataset.itemSpriteState = 'ready';
             if (!_itemSpriteReadyLogged.has(requestKey)) {
               _itemSpriteReadyLogged.add(requestKey);
@@ -33895,7 +33899,7 @@
         currentArea: () => currentArea,
       };
 
-      window.addEventListener('resize', () => { fitToAspect(); resizeCanvas(); updateCameraPosition(); if (menuOpen) auditInventorySizing(); });
+      window.addEventListener('resize', () => { fitToAspect(); resizeCanvas(); updateCameraPosition(); if (menuOpen && window.__HOBUNJI_DEV_MODE) auditInventorySizing(); });
       // Safety net for any inventory/pack change not already covered by an
       // explicit saveMemberWorldData() call above. Also flushes the
       // in-progress time-of-day (onNewDay already saves on its

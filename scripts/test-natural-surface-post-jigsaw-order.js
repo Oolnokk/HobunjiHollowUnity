@@ -531,6 +531,21 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   for(const m of [a,b,changed,disabled])m.material.dispose();
   assert(api.snapshot().sharedChunkTextureRefs===baseline.sharedChunkTextureRefs,'cleanup balances shared leases');
 }
+// Ordinary non-grass mapped chunks also qualify for CPU slicing, even when a texture loads during the job.
+{
+  const T=three,api=window.TerrainJigsawUV,scene=new T.Scene(),group=new T.Group();group.userData.wildernessChunk=true;scene.add(group);
+  const mat=new T.MeshBasicMaterial({map:new T.Texture({width:128,height:256})});mat.userData.hobunjiTerrainTextureStatus='pending';
+  const make=()=>{const m=new T.Mesh(new T.PlaneGeometry(16,16,40,40).rotateX(-Math.PI/2),mat);m.userData.wildernessChunkOwnsGeometry=true;group.add(m);return m;};
+  const a=make(),b=make(),old=a.geometry;
+  const job=api.bakeMeshStaged(a,{shareChunkTexture:true});
+  assert(!job.next().done&&a.geometry===old,'non-grass pending mapped chunk yields before publishing');
+  mat.userData.hobunjiTerrainTextureStatus='ready';mat.map.image={width:256,height:256};mat.map.needsUpdate=true;
+  let step=job.next(),steps=0;while(!step.done){assert(a.geometry===old,'source stays drawable');steps++;step=job.next();}
+  api.bakeMesh(b,{shareChunkTexture:true});
+  assert(steps>10&&a.userData.terrainJigsawBaked&&b.userData.terrainJigsawBaked,'new ready input is fully sliced');
+  for(const name of Object.keys(b.geometry.attributes))assert(JSON.stringify(Array.from(a.geometry.attributes[name].array))===JSON.stringify(Array.from(b.geometry.attributes[name].array)),name+' parity after load');
+  a.material.dispose();b.material.dispose();
+}
 // Detached GPU staging: adapter ownership and source publication are independently checked.
 {
   const T=three,api=window.TerrainJigsawUV,scene=new T.Scene(),group=new T.Group();

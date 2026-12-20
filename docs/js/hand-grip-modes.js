@@ -29,6 +29,7 @@
   let editorMode = null;
   let runtimeOverride = null;
   const listeners = new Set();
+  const runtimeStats = { skipped: 0, deferred: 0, immediate: 0 }; // On-demand Pixel Probe counts, no timing in the attack path.
 
   function normalizeKey(value) {
     return String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -190,10 +191,19 @@
     return effectiveFrameForModel(profiles.modelKeyForSpecies?.(speciesId), currentModeKey());
   }
 
-  function notify() {
+  function notify(runtime = false) {
+    const mode = currentModeKey(); // All subscribers observe the same committed effective mode.
     for (const listener of listeners) {
-      try { listener(currentModeKey()); } catch (_) {}
+      try { listener(mode); } catch (_) {}
     }
+    if (runtime && global.RuntimeFrameScheduler?.register) {
+      // Gameplay solves the visible rigs at the established pre-render checkpoint,
+      // after the swing has actually installed its pose. Never do a second global
+      // diagnostic solve midway through a combat transition.
+      runtimeStats.deferred++;
+      return;
+    }
+    if (runtime) runtimeStats.immediate++;
     global.ProceduralHandFrameDriver?.syncNow?.();
   }
 
@@ -204,9 +214,17 @@
   }
 
   function setRuntimeMode(key) {
-    runtimeOverride = modes[key] ? key : null;
-    notify();
-    return currentModeKey();
+    const next = modes[key] ? key : null; // Null restores the current tool's authored default.
+    if (next === runtimeOverride) {
+      runtimeStats.skipped++;
+      return currentModeKey();
+    }
+    const previous = currentModeKey(); // An override matching the default must still be stored, but doesn't change the visible mode.
+    runtimeOverride = next;
+    const effective = currentModeKey();
+    if (effective !== previous) notify(true);
+    else runtimeStats.skipped++;
+    return effective;
   }
 
   global.HobunjiHandGripModes = {
@@ -221,7 +239,8 @@
     quaternionForRotation: quatFromYXZ,
     setEditorMode,
     setRuntimeMode,
-    clearRuntimeMode() { runtimeOverride = null; notify(); },
+    clearRuntimeMode() { return setRuntimeMode(null); },
+    runtimeStats() { return { ...runtimeStats }; },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     get palmClearance() { return PALM_CLEARANCE; },
   };

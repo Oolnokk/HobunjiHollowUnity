@@ -44,10 +44,12 @@
       }
     }
     const level=(x,y)=>cells[index(x,y)]||0;
-    const walkable=(x,y)=>level(x,y)>0&&!water[index(x,y)];
+    const walkableIndex=i=>i>=0&&cells[i]>0&&!water[i]; // Reuse resolved indexes across the coarse path search.
+    const walkable=(x,y)=>walkableIndex(index(x,y));
     const canStep=(x,y,tx,ty)=>{
-      if(!walkable(x,y)||!walkable(tx,ty))return false;
-      const a=index(x,y),b=index(tx,ty),delta=Math.abs(height[a]-height[b]);
+      const a=index(x,y),b=index(tx,ty);
+      if(!walkableIndex(a)||!walkableIndex(b))return false;
+      const delta=Math.abs(height[a]-height[b]);
       return ramps[a]||ramps[b]?delta<=1:delta*2.5<=.55; // Allow real ramps, never walk straight over plateau walls.
     };
     const result={cols,rows,level,walkable,canStep,waterAt:(x,y)=>water[index(x,y)]===1};

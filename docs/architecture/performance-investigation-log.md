@@ -4260,3 +4260,61 @@ Measured in Node with the same 40×40 farm, 60×50 initially uniform grassy town
 - Town-water checkpoint projects existing representative pools at the existing clock save boundary rather than materializing the town or replaying weather. A 60×50 severe-storm fixture serialized 9,296 bytes; 200 warmed snapshots measured median 1.49 ms and p95 3.58 ms in isolated Node, with zero materializations per save. Maximum depth quantization error is one part in 4,095 of MAX_WATER; the broad water level and flood hysteresis flag are retained directly. Match the authored terrain signature and restore once when a deferred map becomes available. Checkpoints are not an every-frame or every-water-tick operation.
 - The dormant boundary now considers registered guest areas and reconciles once on a guest transfer, while close guest-observed residents run their native social planner. Unknown guest locations conservatively disable parking. In the real-registry four-resident fixture, 120 calls at an unchanged game minute issue no additional dormant schedule decisions. Unobserved flood shelter assignments use the existing door graph and do not request interior scenes or reserve real chairs; observed emergency routines retain native behavior. Adult relationship history advances only on completed observed encounters and belongs to the same world snapshot as the clock/member state; no megabyte metadata write per encounter.
 - Production/compound barn relocation compensates rejected layout/member/attachment writes and restores collision/cleared terrain. Compendium references retain semantic source identity through a rerender, and special ammunition exposes its selected description outside the native tooltip. Regression tests exercise the actual domain owners. Browser GPU frame timing on physical GTX 1060 hardware remains unmeasured.
+
+### 2026-12-20 — pre-/post-audit frame pacing and weapon swing traces
+
+Three Chrome CPU performance recordings on the player's machine, with the game
+callback identified by `runFrame` (not the display compositor's frame count).
+The last recording is explicitly a historical build from the December 16
+hatchet/grip merge #2823 (`f608e7f6d1fdff15414a66865898d6a35712b12f`),
+115 commits behind the post-combat-audit merge
+`e41ff7ee16d128c19dd94843ef91f81d1066640c`. These were not controlled identical
+scenes, weapon actions or inventory interactions; no causal audit attribution
+or measured improvement from this patch follows just from these numbers.
+
+| Capture | Build | Callbacks | Callback interval p50 / p95 | Callback wall p50 / p95 | Render inclusive sample mean |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 080927 | post-audits | 87 | 70.54 / 106.52 ms | 56.37 / 74.70 ms | 35.52 ms |
+| 081224 | post-audits, combat + Pack | 73 | 90.27 / 172.91 ms | 66.99 / 106.92 ms | 40.04 ms |
+| 082749 | pre-audits | 107 | 77.34 / 111.79 ms | 57.39 / 78.77 ms | 32.75 ms |
+
+* The combat trace has nine sampled swing grip transitions; median inclusive
+  12.83 ms, peak 24.18 ms, dominated by a synchronous global hand solve.
+  The pre-audit capture has five such transitions (14.59 ms median, 17.93 ms
+  peak), so the cause predates the recent audits. Unchanged modes no longer
+  notify/solve; actual gameplay changes use the existing scheduler's pose
+  checkpoint, including its usual late-rig sentinel, while standalone tools
+  retain immediate updates.
+* Two terrain UV bakes took about 45–47 ms each on the combat trace; the existing
+  staged entry point fell through to the manual synchronous solver. Extend CPU
+  staging admission to ordinary mapped surfaces, including pending textures
+  with the same input/source revision checks, and pace wall loops. GPU upload
+  admission stays restricted to the previous ready grass case. Unsupported
+  owners, small/unstable/forced cases still have intentional fallback paths;
+  count initial fallbacks too.
+* Portrait alpha checks reached 21.8 ms. Reuse a positive exact-envelope proof
+  only for detached immutable cached expressions and an unchanged versioned
+  rear texture. Keep full checks on changed dimensions/cosmetics/untrusted
+  sources. Do not redraw the unchanged back for front-only cached expressions.
+* Pack open had a separate 2.876 s callback interval with synchronous PNG
+  encoding and UI layout work. Share asynchronous PNG data-URL encoding per
+  immutable icon canvas, retry failures, and retain existing stale-request
+  guard; group controller stepper layout reads before writes and avoid redundant
+  navigation visibility checks. Inventory layout auditing is a Dev Mode action.
+* Prop collection reached 10.88 ms in combat and 11.52 ms in the older trace.
+  Pace owner and member discovery by 128-node checkpoints, 1.5 ms target /
+  16 blocks maximum per invocation, leaving current valid batches and original
+  mesh rendering intact until complete. Scene changes, disable and eviction
+  cancel provisional discovery. Final membership validation/publication remains
+  synchronous; time targets are cooperative, not hard deadlines.
+* The audited off-area herd path spent time repeatedly validating indexes; reuse
+  the exact resolved indexes with no change to its navigation/cadence rules.
+  Sampled combat ring HUD and other new GPU combat JS work were small in these
+  captures. GPU/native queue cost cannot be inferred from JS CPU samples alone.
+* Remaining scene render submission is a substantial cost, including peak
+  105.72 ms in the post-audit combat capture. No claims that all renderer stalls
+  or persistence spikes are eliminated. A same-scene before/after on the user's
+  hardware, including an older known-smooth commit and repeated swings, is
+  required to identify any further audit-specific regression. The Pixel Probe
+  now exposes grip skip/defer counts, icon encoding stats and prop discovery
+  slices/peak/cancellations; portrait mesh snapshot includes reused proofs.

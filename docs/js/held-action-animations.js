@@ -422,7 +422,7 @@
     new URL('js/hand-tool-grips.js?v=20261217h0faa6c1', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
     new URL('js/dual-wield-weapon-visuals.js?v=20261216h9def61e', docsBase).href,
-    new URL('js/hand-grip-modes.js?v=20261214h06a27ff', docsBase).href,
+    new URL('js/hand-grip-modes.js?v=20261220ha7a1594', docsBase).href,
     new URL('js/hand-shoulder-pose-runtime.js?v=20261215stanceAudit2', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
@@ -465,7 +465,7 @@
     handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261115hposelease06', docsBase).href);
     handScripts.push(new URL('js/crossbow-strike-audio-trim.js?v=20260818a', docsBase).href);
     handScripts.push(new URL('js/weapon-png-scale.js?v=20261126fixedWeaponSize1', docsBase).href);
-    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261203step2DirectOwners1', docsBase).href);
+    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261220h2f06722', docsBase).href);
   }
 
   function loadSequentially(urls) {

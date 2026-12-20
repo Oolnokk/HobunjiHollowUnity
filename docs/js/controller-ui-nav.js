@@ -137,8 +137,8 @@
     if (visMemo.size) visMemo.clear();
     if (ancMemo.size) ancMemo.clear();
   }
-  function navClassAdd(node, name) { node.classList.add(name); invalidateVisibility(); } // Every class this module toggles can change layout/visibility of what the memo holds.
-  function navClassRemove(node, name) { node.classList.remove(name); invalidateVisibility(); }
+  function navClassAdd(node, name) { if (!node.classList.contains(name)) { node.classList.add(name); invalidateVisibility(); } } // Every class this module toggles can change layout/visibility of what the memo holds.
+  function navClassRemove(node, name) { if (node.classList.contains(name)) { node.classList.remove(name); invalidateVisibility(); } }
   function noteVisibilityMemoUse() {
     if (visMemoClearQueued) return;
     visMemoClearQueued = true;
@@ -159,12 +159,14 @@
     if (known !== undefined) return known;
     noteVisibilityMemoUse();
     if (el.closest('.ctrl-nav-subtab-hidden')) { visMemo.set(el, false); return false; }
-    const rect = el.getBoundingClientRect();
-    let visible = rect.width > 0 && rect.height > 0;
+    let visible = true;
+    // Reject hidden ancestors before asking the layout engine for geometry.
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      if (nodeHidesSubtree(node)) { visible = false; break; }
+    }
     if (visible) {
-      for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
-        if (nodeHidesSubtree(node)) { visible = false; break; }
-      }
+      const rect = el.getBoundingClientRect();
+      visible = rect.width > 0 && rect.height > 0;
     }
     visMemo.set(el, visible);
     return visible;
@@ -202,11 +204,7 @@
   // disappear with their parents. It is mutation-driven; isActive() stays
   // a constant-time hot-path read during gameplay.
   function panelVisible(el) {
-    if (!el || !el.isConnected || el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
-    const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    return isVisible(el); // Share the ancestor and rectangle memo with focus discovery in this reconcile.
   }
 
   function visiblePanels() {
@@ -216,7 +214,7 @@
         knownPanels.delete(panel);
         continue;
       }
-      if (panelVisible(panel) && isVisible(panel)) visible.push(panel);
+      if (panelVisible(panel)) visible.push(panel);
     }
     return visible;
   }

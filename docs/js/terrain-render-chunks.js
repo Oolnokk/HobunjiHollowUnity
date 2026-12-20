@@ -403,29 +403,30 @@
     }
   }
 
-  function wallUvs(data, sourceFracU, sourceFracV) {
+  function* wallUvs(data, sourceFracU, sourceFracV, paced) {
+    let work=0; // Use the same cooperative budget as planar UV work.
     const {vertices,minY,maxY,settings}=data;
-    let cx=0,cz=0;for(const v of vertices){cx+=v.x;cz+=v.z;}cx/=Math.max(1,vertices.length);cz/=Math.max(1,vertices.length);
-    let xx=0,xz=0,zz=0;for(const v of vertices){const x=v.x-cx,z=v.z-cz;xx+=x*x;xz+=x*z;zz+=z*z;}
+    let cx=0,cz=0;for(const v of vertices){cx+=v.x;cz+=v.z;if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall centroid";}cx/=Math.max(1,vertices.length);cz/=Math.max(1,vertices.length);
+    let xx=0,xz=0,zz=0;for(const v of vertices){const x=v.x-cx,z=v.z-cz;xx+=x*x;xz+=x*z;zz+=z*z;if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall axes";}
     const tr=xx+zz,det=xx*zz-xz*xz,disc=Math.sqrt(Math.max(0,tr*tr/4-det));
     const l1=tr/2+disc,l2=tr/2-disc,roundish=l1>1e-8&&(l2/l1)>0.22;
     const h=Math.max(1e-6,maxY-minY);
     let worldU=1;
     if(roundish){
-      const angles=vertices.map(v=>{let a=Math.atan2(v.z-cz,v.x-cx);if(a<0)a+=Math.PI*2;return a;}).sort((a,b)=>a-b);
-      let gap=-1,seam=0;for(let i=0;i<angles.length;i++){const a=angles[i],b=i+1<angles.length?angles[i+1]:angles[0]+Math.PI*2,g=b-a;if(g>gap){gap=g;seam=(a+b)*0.5;}}
+      const angles=[];for(const v of vertices){let a=Math.atan2(v.z-cz,v.x-cx);if(a<0)a+=Math.PI*2;angles.push(a);if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall angles";}angles.sort((a,b)=>a-b);
+      let gap=-1,seam=0;for(let i=0;i<angles.length;i++){const a=angles[i],b=i+1<angles.length?angles[i+1]:angles[0]+Math.PI*2,g=b-a;if(g>gap){gap=g;seam=(a+b)*0.5;}if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall seam";}
       seam%=Math.PI*2;
-      let radius=0;for(const v of vertices)radius+=Math.hypot(v.x-cx,v.z-cz);radius/=Math.max(1,vertices.length);worldU=Math.max(1e-6,2*Math.PI*radius);
-      for(const v of vertices){let a=Math.atan2(v.z-cz,v.x-cx);if(a<0)a+=Math.PI*2;let d=a-seam;if(d<0)d+=Math.PI*2;v.baseU=d/(Math.PI*2);v.baseV=(v.y-minY)/h;}
+      let radius=0;for(const v of vertices){radius+=Math.hypot(v.x-cx,v.z-cz);if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall radius";}radius/=Math.max(1,vertices.length);worldU=Math.max(1e-6,2*Math.PI*radius);
+      for(const v of vertices){let a=Math.atan2(v.z-cz,v.x-cx);if(a<0)a+=Math.PI*2;let d=a-seam;if(d<0)d+=Math.PI*2;v.baseU=d/(Math.PI*2);v.baseV=(v.y-minY)/h;if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall coordinates";}
     }else{
       let vx, vz;
       if(Math.abs(xz)>1e-9){vx=l1-zz;vz=xz;const len=Math.hypot(vx,vz)||1;vx/=len;vz/=len;}else if(xx>=zz){vx=1;vz=0;}else{vx=0;vz=1;}
-      let minP=Infinity,maxP=-Infinity;for(const v of vertices){const p=(v.x-cx)*vx+(v.z-cz)*vz;v._p=p;minP=Math.min(minP,p);maxP=Math.max(maxP,p);}worldU=Math.max(1e-6,maxP-minP);
-      for(const v of vertices){v.baseU=(v._p-minP)/worldU;v.baseV=(v.y-minY)/h;delete v._p;}
+      let minP=Infinity,maxP=-Infinity;for(const v of vertices){const p=(v.x-cx)*vx+(v.z-cz)*vz;v._p=p;minP=Math.min(minP,p);maxP=Math.max(maxP,p);if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall projection";}worldU=Math.max(1e-6,maxP-minP);
+      for(const v of vertices){v.baseU=(v._p-minP)/worldU;v.baseV=(v.y-minY)/h;delete v._p;if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: wall coordinates";}
     }
     const tu=Math.min(0.49,(Number(settings.edgeWorldWidth)||DEFAULT_EDGE_WORLD)/worldU);
     const tv=Math.min(0.49,(Number(settings.edgeWorldWidth)||DEFAULT_EDGE_WORLD)/h);
-    for(const v of vertices){v.u=remapProtectedCoord(v.baseU,sourceFracU,tu);v.v=remapProtectedCoord(v.baseV,sourceFracV,tv);}
+    for(const v of vertices){v.u=remapProtectedCoord(v.baseU,sourceFracU,tu);v.v=remapProtectedCoord(v.baseV,sourceFracV,tv);if(paced&&++work%UV_SLICE_OPS===0)yield "jigsaw: protected wall UVs";}
     data.wrapU=roundish;
   }
 
@@ -475,7 +476,7 @@
   // Spatial partition wrappers share live source attributes; never upload/dispose those here.
   function* prepareStreamedUvUpload(mesh,geometry) {
     const group=mesh.parent,renderer=window.__hobunjiGameRenderer; // Bind this job to the exact chunk and renderer generation.
-    const canWait=()=>stagedUvGpuUploadEnabled&&window.WildernessChunks?.canWaitForGpu?.(group)===true;
+    const canWait=()=>stagedUvGpuUploadEnabled&&mesh.material?.userData?.hobunjiTerrainTextureStatus==='ready'&&mesh.material?.userData?.hobunjiBaseGrassTerrainMaterial&&window.WildernessChunks?.canWaitForGpu?.(group)===true; // CPU pacing can cover other surfaces without expanding the certified GPU upload path.
     const createUpload=window.HobunjiRenderer?.createPropUpload; // Reuse the audited native r187 geometry/attribute manager adapter.
     if(!canWait()||typeof createUpload!=='function')return 'ordinary';
     let registered=false,outcome='cancelled'; // A detached geometry owns its own GPU buffers until publication.
@@ -549,7 +550,7 @@
       const mat=materialAt(mesh,comp.materialIndex),size=imageSize(mat?.map);
       const fracU=Math.min(0.24,edgePx/Math.max(1,size.width));
       const fracV=Math.min(0.24,edgePx/Math.max(1,size.height));
-      if(data.wallLike){if(paced)yield 'jigsaw: wall solve boundary';wallUvs(data,fracU,fracV);}
+      if(data.wallLike){if(paced)yield 'jigsaw: wall solve boundary';yield* wallUvs(data,fracU,fracV,paced);}
       else yield* planarUvs(data,fracU,fracV,paced);
       const byKey=new Map();for(const v of data.vertices){byKey.set(v.key,[v.u,v.v]);if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: UV lookup';}
       componentUv.set(comp.id,{wrapU:!!data.wrapU,byKey}); // Retain final coordinates only, not the entire solved adjacency graph.
@@ -637,12 +638,10 @@
 
   function captureUvInputs(mesh) {
     const geometry=mesh?.geometry,material=mesh?.material,map=material?.map,parent=mesh?.parent;
-    const size=imageSize(map),image=map?.image||map?.source?.data; // Ready ordinary chunk floor only.
+    const size=imageSize(map),image=map?.image||map?.source?.data; // The existing solver also supports pending textures and ordinary non-grass mapped chunk surfaces.
     if(!stagedUvEnabled||!parent?.userData?.wildernessChunk||!parent.parent?.isScene||!mesh.userData?.wildernessChunkOwnsGeometry||
       mesh.userData.terrainJigsawBaked||mesh.userData.terrainJigsawIgnore||mesh.userData.naturalSurface||mesh.userData.naturalSurfaceCliffSlot!=null||
       mesh.userData.cameraObstacle||isGeometryOwner(mesh)||Array.isArray(material)||!materialEligible(material)||material.userData?.naturalSurface||
-      material.userData?.hobunjiTerrainTextureStatus!=='ready'||!material.userData?.hobunjiBaseGrassTerrainMaterial||
-      !image||!(Number(image.naturalWidth||image.videoWidth||image.width)>0)||!(Number(image.naturalHeight||image.videoHeight||image.height)>0)||
       triangleCount(geometry)<UV_SLICE_OPS||!geometry?.attributes?.position||!geometry.attributes.uv)return null;
     const entries=Object.entries(geometry.attributes); // Certify every copied input, not just position.
     if(entries.some(([,a])=>!a.array||a.isInterleavedBufferAttribute||!Number.isSafeInteger(a.version)))return null;
@@ -651,7 +650,7 @@
     const fields=a=>[a,a.array,a.version,a.count,a.itemSize,a.normalized]; // Captures buffer identity and mutation epochs.
     return {geometry,material,map,parent,scene:parent.parent,attrs:entries.map(([k,a])=>[k,fields(a)]),index:index?fields(index):null,
       groups:geometry.groups.map(g=>[g.start,g.count,g.materialIndex]),start:geometry.drawRange.start,count:geometry.drawRange.count,version:material.version,mapVersion:map.version,
-      source:map.source,sourceVersion:map.source?.version,image,width:size.width,height:size.height,revision:mesh.userData.terrainGeometryRevision};
+      source:map.source,sourceVersion:map.source?.version,image,width:size.width,height:size.height,textureStatus:material.userData?.hobunjiTerrainTextureStatus,revision:mesh.userData.terrainGeometryRevision};
   }
 
   function uvInputsMatch(mesh,c) {
@@ -659,7 +658,7 @@
     const same=(a,v)=>!!a&&a===v[0]&&a.array===v[1]&&a.version===v[2]&&a.count===v[3]&&a.itemSize===v[4]&&a.normalized===v[5]; // No per-attribute allocation at checkpoints.
     return stagedUvEnabled&&mesh.parent===c.parent&&c.parent.parent===c.scene&&c.parent.userData?.wildernessChunk&&mesh.userData?.wildernessChunkOwnsGeometry&&g===c.geometry&&m===c.material&&m.map===c.map&&m.version===c.version&&
       m.map.version===c.mapVersion&&m.map.source===c.source&&m.map.source?.version===c.sourceVersion&&(m.map.image||m.map.source?.data)===c.image&&size.width===c.width&&size.height===c.height&&materialEligible(m)&&
-      m.userData?.hobunjiTerrainTextureStatus==='ready'&&m.userData?.hobunjiBaseGrassTerrainMaterial&&!m.userData?.naturalSurface&&!mesh.userData?.naturalSurface&&
+      m.userData?.hobunjiTerrainTextureStatus===c.textureStatus&&!m.userData?.naturalSurface&&!mesh.userData?.naturalSurface&&
       !mesh.userData?.terrainJigsawIgnore&&!mesh.userData?.terrainJigsawBaked&&!mesh.userData?.cameraObstacle&&!isGeometryOwner(mesh)&&
       mesh.userData?.naturalSurfaceCliffSlot==null&&mesh.userData.terrainGeometryRevision===c.revision&&
       Object.keys(g.attributes).length===c.attrs.length&&c.attrs.every(([k,a])=>same(g.attributes[k],a))&&
@@ -668,7 +667,10 @@
 
   function* bakeMeshStaged(mesh,options={}) {
     let c=captureUvInputs(mesh);
-    if(!c||options.force)return bakeMeshManually(mesh,options);
+    if(!c||options.force){
+      uvStageStats.immediateFallbacks++; // Include initial admission failures, not just unstable in-flight jobs.
+      return bakeMeshManually(mesh,options);
+    }
     preparationStats.manualJigsawCalls++;
     uvStageStats.started++;
     let steps=null,finished=false,retries=0; // Bounded retries preserve eventual progress for continuously changing sources.
