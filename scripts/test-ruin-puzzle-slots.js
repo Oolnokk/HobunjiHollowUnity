@@ -19,6 +19,31 @@ const key=p=>p.x+','+p.z;
   assert.equal(allocator.reserve(site,{id:'overlap',hx:.2}),null);
   assert.equal(allocator.snapshot().length,1,'rejected reservation leaves no residue');
 }
+{
+  const cliff=Slots.create(room,{seed:1,start:{x:2,z:7},heightAt:p=>p.x<7?0:1.5});
+  assert(!cliff.isReached({x:11,z:7}),'different height islands cannot be reached through a sheer cliff');
+  const gentle=Slots.create(room,{seed:1,start:{x:2,z:7},heightAt:p=>p.x*.3});
+  assert(gentle.isReached({x:11,z:7}),'ordinary step-sized height transitions remain traversable');
+}
+{
+  // Native floor-only fire puzzles must also use the shared allocator, not the old
+  // nearest-to-center/farthest-corner selectors. Extract the actual decision seam.
+  const fs=require('node:fs'),vm=require('node:vm');
+  const source=fs.readFileSync(require.resolve('../docs/js/dev-random-ruin-dungeon-fire.js'),'utf8');
+  const window={THREE:{},DevRandomRuinSimplePuzzles:{registerComposer(){}},RuinPuzzleSlots:Slots};
+  vm.runInNewContext(source.replace("  SP.registerComposer({id:'dungeonFire'", "  window.chooseFireSlot=choosePoint;\n  SP.registerComposer({id:'dungeonFire'"),{window});
+  const floorSet=new Set();
+  for(let z=0;z<14;z++)for(let x=0;x<14;x++)if(x!==7)floorSet.add(x+','+z);
+  const kit={roomBounds:()=>({minX:0,maxX:14,minZ:0,maxZ:14}),sampleSupport:(x,z)=>floorSet.has(Math.floor(x)+','+Math.floor(z))?{y:0}:null};
+  const sites=new Set();
+  for(let seed=1;seed<=25;seed++){
+    const context={seed,floorSet,spawn:{x:1.5,z:7.5},meta:{rooms:[room]}};
+    const fire=window.chooseFireSlot(kit,context,room,'center');
+    assert(fire&&fire.x<7,'source stays on the physically reachable entrance bank');
+    sites.add(key(fire));
+  }
+  assert(sites.size>10,'native fire-source position also varies by seed');
+}
 const kinds=['pressurePlate','timedMelody','melodyEcho','dungeonFire','glyphObelisk','ceilingRailTargets','fireSconces','cavePressurePlate'];
 let count=0,raised=0,groundSconces=0;
 for(const kind of kinds){

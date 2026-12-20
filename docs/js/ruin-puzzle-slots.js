@@ -16,14 +16,14 @@
     const a=list.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;
   }
   // Works on integer lattice coordinates, including the one-unit compound room push proof.
-  function flood(start,allowed,blocked=new Set(),limit=Infinity){
+  function flood(start,allowed,blocked=new Set(),limit=Infinity,canMove=()=>true){
     const seen=new Map(),q=[];
     if(allowed(...start)&&!blocked.has(key(...start))){seen.set(key(...start),0);q.push(start);}
     for(let i=0;i<q.length;i++){
       const [x,z]=q[i],d=seen.get(key(x,z));if(d>=limit)continue;
       for(const [dx,dz] of DIRECTIONS){
         const n=[x+dx,z+dz],k=key(...n);
-        if(allowed(...n)&&!blocked.has(k)&&!seen.has(k)){seen.set(k,d+1);q.push(n);}
+        if(allowed(...n)&&!blocked.has(k)&&!seen.has(k)&&canMove(x,z,...n)){seen.set(k,d+1);q.push(n);}
       }
     }return seen;
   }
@@ -56,18 +56,19 @@
     const point=(i,j)=>({x:origin.x+i*step,z:origin.z+j*step});
     const ix=p=>Math.round((p.x-origin.x)/step),iz=p=>Math.round((p.z-origin.z)/step),loc=p=>key(ix(p),iz(p));
     const walkable=options.walkable||(()=>true),fits=options.fits||(()=>true);
-    const grid=[],base=new Set(),records=[],solidCells=new Set();let reachable=null;
+    const grid=[],base=new Set(),records=[],solidCells=new Set(),heights=new Map();let reachable=null;
     const radius=options.playerRadius??.28;
     const bodyClear=p=>inBounds(bounds,p,radius)&&[[0,0],[-radius,-radius],[radius,-radius],[-radius,radius],[radius,radius]].every(([dx,dz])=>walkable({x:p.x+dx,z:p.z+dz}));
     for(let j=Math.ceil((bounds.minZ-origin.z)/step);j<=Math.floor((bounds.maxZ-origin.z)/step);j++)
       for(let i=Math.ceil((bounds.minX-origin.x)/step);i<=Math.floor((bounds.maxX-origin.x)/step);i++){
-        const p=point(i,j);if(bodyClear(p)){grid.push(p);base.add(key(i,j));}
+        const p=point(i,j);if(bodyClear(p)){const h=options.heightAt?.(p);if(options.heightAt&&!Number.isFinite(h))continue;grid.push(p);base.add(key(i,j));if(options.heightAt)heights.set(key(i,j),h);}
       }
     const nearest=p=>grid.reduce((best,q)=>!best||distance(q,p)<distance(best,p)?q:best,null);
     const nearestStart=options.start?nearest(options.start):nearest(center);
     const start=options.start&&nearestStart&&distance(nearestStart,options.start)>step*1.6?null:nearestStart;
     const allowed=(i,j)=>base.has(key(i,j));
-    const getReach=()=>reachable??(reachable=start?flood([ix(start),iz(start)],allowed,solidCells):new Map());
+    const canMove=options.heightAt?(x,z,nx,nz)=>Math.abs(heights.get(key(x,z))-heights.get(key(nx,nz)))<=(options.maxStep??.43):()=>true;
+    const getReach=()=>reachable??(reachable=start?flood([ix(start),iz(start)],allowed,solidCells,Infinity,canMove):new Map());
     const isReached=p=>bodyClear(p)&&getReach().has(loc(p));
     const walkDistance=p=>(getReach().get(loc(p))??Infinity)*step;
     // Passage lanes are not solid; they are protected only against hardware reservation.

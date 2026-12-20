@@ -392,7 +392,8 @@ async function main(){
           id:'puzzle-cave:'+legacyId,col:room.x+4,row:room.z+4,
           kind:'fireSconces',difficulty:5,sconceCount:4,
         },puzzleTreasure:null,mushrooms:[]}; // Modern regenerated interior, even when the saved original was music.
-        const legacyFloorSamples={[`${room.x+1},${room.z+4}`]:.24,[`${room.x+7},${room.z+4}`]:-.11}; // Distinct actual cave-builder support at the reserved ground-cup tiles.
+        const legacyFloorSamples={}; // Every potential slot has an explicit carved-floor elevation, not only the old prescribed cup tiles.
+        for(let row=room.z;row<room.z+room.d;row++)for(let col=room.x;col<room.x+room.w;col++)legacyFloorSamples[`${col},${row}`]=col<room.x+room.w/2?.24:-.11;
         const legacyMap={id:legacyId,mesh:{vaultCeiling:{topY:roofHeight}},floorSurfaceByTile:legacyFloorSamples,
           caveTraps:[],caveMushrooms:[],caveProps:[{id:'puzzle-cave-boundary-exit',key:'cliffGate',
             col:room.x+1,row:room.z+4,rotY:90,offsetX:-.69,scaleX:.65,scaleY:1.5,alwaysOpen:true,
@@ -423,7 +424,7 @@ async function main(){
           if(fireInterior.sconces.length!==4)throw Error('Real cave builder did not create all four fire cups');
           for(const sconce of fireInterior.sconces){
             const bounds=new THREE.Box3().setFromObject(sconce.bracket); // Actual rendered geometry, not a mocked cylinder center.
-            const mounted=sconce.index<2;
+            const mounted=sconce.mounted===true;
             const expected=mounted?1.04:legacyFloorSamples[`${Math.floor(sconce.x)},${Math.floor(sconce.z)}`];
             if(!Number.isFinite(expected)||Math.abs(bounds.min.y-expected)>1e-6)throw Error('Cave cup bottom does not match its intended support: '+sconce.index);
             if(!mounted&&(Math.floor(bounds.min.x)!==Math.floor(bounds.max.x)||Math.floor(bounds.min.z)!==Math.floor(bounds.max.z)))
@@ -443,7 +444,7 @@ async function main(){
             throw Error('Migrated interior lost the permanent stone gate surround');
 
           // Enter through the real game loader with a deterministic carved-floor sample.
-          const floorY=.28, plateRow=legacyPlan.puzzleCave.row-2;
+          const floorY=.28,plateRow=Math.floor(adapted.plate.position.z),plateCol=Math.floor(adapted.plate.position.x),spawnCol=plateCol-1; // Follow the seeded plate rather than the former fixed center.
           const floor=[]; // Clear tiles around the plate, including an adjacent bare tile.
           for(let row=room.z;row<room.z+room.d;row++)
             for(let col=room.x;col<room.x+room.w;col++)floor.push([col,row]);
@@ -454,17 +455,17 @@ async function main(){
             generator.generateCavernFloorAsync=(id,...args)=>id===legacyId?Promise.resolve(null):originalGenerate(id,...args);
             generator.synthesizeCavernMapData=(id,...args)=>id===legacyId?{
               ...legacyMap,schema:'hobunji_building_interior.v1',wallStyle:'cavern',cols:15,rows:17,floor,exits:[],
-              floorSurfaceY:.24,floorSurfaceByTile:{[legacyPlan.puzzleCave.col+','+plateRow]:floorY},
+              floorSurfaceY:.24,floorSurfaceByTile:{[plateCol+','+plateRow]:floorY},
               mesh:{...legacyMap.mesh,positions:[3,.24,5,3,.24,14,12,.24,5,12,.24,14],indices:[0,1,2,2,1,3]},
             }:originalSynthesize(id,...args);
             const debug=window.__hobunjiFurnitureDebug;
             await debug.loadBuildingScene(legacyId);
-            debug.enterBuilding(legacyId,legacyPlan.puzzleCave.col-1,plateRow);
+            debug.enterBuilding(legacyId,spawnCol,plateRow);
             const live=registry.puzzleChallengesByMapId.get(legacyId)?.challenge;
             const actor=window.ActorRegistry.getLocalPlayer();
             const avatar=window.PlayerBodyTransformComposer.getPlayerMesh();
             if(!live?.plate||live===adapted||!actor||!avatar)throw Error('Live cave or local player did not mount');
-            const tileSize=actor.x/(legacyPlan.puzzleCave.col-.5); // Use the live game's actor coordinates to derive its grid scale.
+            const tileSize=actor.x/(spawnCol+.5); // Use the live game's actor coordinates to derive its grid scale.
             await waitFor(()=>Math.abs(actor.physicalFeetY-.24)<.002,'bare cave floor footing');
             actor.x=live.plate.position.x*tileSize;
             actor.y=live.plate.position.z*tileSize;
@@ -475,7 +476,8 @@ async function main(){
               throw Error('Live plate support must rise above its sampled cave floor: floor='+floorY+' support='+support?.y);
             await waitFor(()=>Math.abs(actor.physicalFeetY-expectedTop)<.002
               &&Math.abs(avatar.position.y-expectedTop)<.025,'live feet and avatar on the plate');
-            actor.x=(legacyPlan.puzzleCave.col-.5)*tileSize;
+            actor.x=(spawnCol+.5)*tileSize;
+            actor.y=(plateRow+.5)*tileSize;
             await waitFor(()=>Math.abs(actor.physicalFeetY-.24)<.002,'stepping back down onto the bare cave floor');
           }finally{
             generator.generateCavernFloorAsync=originalGenerate;

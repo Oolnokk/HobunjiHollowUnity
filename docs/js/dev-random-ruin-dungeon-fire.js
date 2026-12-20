@@ -147,12 +147,28 @@
     return points;
   }
 
-  function choosePoint(kit,context,room,mode='center') {
-    const points=floorPoints(kit,context,room);
+  function choosePoint(kit,context,room,mode='center',filter=()=>true) {
+    const points=floorPoints(kit,context,room).filter(filter);
     if(!points.length)return null;
-    if(mode==='edge')return points[points.length-1];
-    if(mode==='alternate')return points[Math.min(points.length-1,Math.floor(points.length*.65))];
-    return points[0];
+    const Slots=window.RuinPuzzleSlots; // Same allocator used by layered and compound fire rooms.
+    if(!Slots){ // Isolated legacy fixture harnesses may load only the native composer.
+      return mode==='edge'?points.at(-1):mode==='alternate'?points[Math.floor(points.length*.65)]:points[0];
+    }
+    const bounds=kit.roomBounds(context.meta,room),cx=(bounds.minX+bounds.maxX)*.5,cz=(bounds.minZ+bounds.maxZ)*.5;
+    const entry=kit.roomDoorways?.(context,room)?.[0];
+    const door=entry&&kit.doorwayWorld?.(context.meta,entry.door,entry.index);
+    const spawn=context.meta?.rooms?.[0]===room&&context.spawn;
+    const approach=spawn&&Number.isFinite(spawn.x)&&Number.isFinite(spawn.z)?spawn:door;
+    const start=approach?{x:Math.min(bounds.maxX-.65,Math.max(bounds.minX+.65,approach.x)),z:Math.min(bounds.maxZ-.65,Math.max(bounds.minZ+.65,approach.z))}:{x:cx,z:cz};
+    const sample=p=>kit.sampleSupport(p.x,p.z);
+    const alloc=Slots.create({bounds},{seed:context.seed,id:room.id+':fire:'+mode,start,
+      walkable:p=>context.floorSet.has(Math.floor(p.x)+','+Math.floor(p.z))&&!!sample(p)
+        &&!window.DevRandomRuinTileOccupancy?.blocksAt?.(p.x,p.z,.12),
+      heightAt:p=>Number(sample(p)?.y),
+      fits:r=>{const h=Number(sample(r)?.y);return Number.isFinite(h)&&[[-.38,-.38],[-.38,.38],[.38,-.38],[.38,.38]].every(([dx,dz])=>Math.abs(Number(sample({x:r.x+dx,z:r.z+dz})?.y)-h)<.14);}});
+    const at=alloc.pick({id:mode,hx:.42,candidates:points,allowDoor:points.length<10,
+      score:mode==='edge'?p=>p.centerDistance:mode==='alternate'?p=>p.centerDistance:null,preferFraction:.65});
+    return at?points.find(p=>p.x===at.x&&p.z===at.z):null;
   }
 
   function addMechanismRecord(record) {
@@ -471,9 +487,7 @@
       const candidates=[room,...rooms.filter(candidate=>candidate!==room)];
       let point=null; // If this room has no sufficiently distant supported site, try another room rather than spawning on the ignition source.
       for(const candidate of candidates){
-        point=floorPoints(kit,context,candidate)
-          .filter(p=>distanceSq(p,sourcePoint)>=25&&netPoints.every(other=>distanceSq(p,other)>=4))
-          .sort((a,b)=>distanceSq(b,sourcePoint)-distanceSq(a,sourcePoint)||a.x-b.x||a.z-b.z)[0]||null;
+        point=choosePoint(kit,context,candidate,'edge',p=>distanceSq(p,sourcePoint)>=25&&netPoints.every(other=>distanceSq(p,other)>=4));
         if(point)break;
       }
       if(point){netPoints.push(point);buildNet(point,world.ceilingY,index);}
@@ -488,7 +502,9 @@
     const rooms=mountWorld(kit,context);
     if(!rooms)return null;
     const source=choosePoint(kit,context,rooms[0],'center'); // An ignition source lets a normal projectile exercise the selected fire target.
-    const target=kind==='ignitionBrazier'?null:choosePoint(kit,context,rooms[0],'edge');
+    const bounds=kit.roomBounds(context.meta,rooms[0]); // Scale the lab distance with the actual room footprint.
+    const separation=Math.min(5,Math.min(bounds.maxX-bounds.minX,bounds.maxZ-bounds.minZ)*.55);
+    const target=kind==='ignitionBrazier'?null:choosePoint(kit,context,rooms[0],'edge',p=>!!source&&distanceSq(p,source)>=separation*separation);
     if(!source||(kind!=='ignitionBrazier'&&!target)){clear();return null;}
     world.isolated=true;
     world.source=buildSourceBrazier(kit,source,0);
