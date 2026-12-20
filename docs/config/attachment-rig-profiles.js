@@ -59,10 +59,10 @@
   // Subsequent portrait/body changes do not modify these independently editable coordinates.
   const characterRecords = [
     ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,0.813706], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [59.09264957264957,108.5], 0.85,0.645,0.85,0.9,1,6],
-    ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.880703], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.005,0.95,1.15,1.275,0],
-    ['mao-ao::male', -47, 25, [-0.28087406205430004,0.6455541403639915,0,0.670800], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], [62.551070840197696,125.5], null,0.95,1,1.1,1.05,0],
-    ['mao-ao::female', -44.50000000000001, 22.5, [-0.23898599170593354,0.646996571654354,0,0.616616], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [76.5545073375262,114.5], 1,0.925,0.8,1,1.025,0],
-    ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.37969897363327487,0,0.299945], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [79.65683229813665,77.5], 0.75,0.51,0.75,1,1,0],
+    ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.8], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.005,0.95,1.15,1.275,0],
+    ['mao-ao::male', -47, 25, [-0.28087406205430004,0.6455541403639915,0,0.75], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], [62.551070840197696,125.5], null,0.95,1,1.1,1.05,0],
+    ['mao-ao::female', -44.50000000000001, 22.5, [-0.23898599170593354,0.646996571654354,0,0.65], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [76.5545073375262,114.5], 1,0.925,0.8,1,1.025,0],
+    ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.37969897363327487,0,0.75], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [79.65683229813665,77.5], 0.75,0.51,0.75,1,1,0],
     ['kenkari::female', -4.0000000000000036, -19, [-0.16564616738866406,0.25011972083640993,0,0.284441], [0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0], [87.90841750841751,82.5], 0.75,0.51,0.75,0.925,1,0],
     ['tletingan::female', -23.00000000000001, -8, [-0.19326419458235525,0.38220450093854685,0,0.587400], [0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0], [67.36241610738254,99.5], 0.85,0.62,0.85,0.925,1.025,5],
     ['mashtzarr::male', -27.499999999999993, 5.5, [-0.3481292844745114,0.5072329547240978,0,0.513543], [0.2938287377558306,0.471474644548211,0], [-0.3481292844745114,0.5072329547240978,0], [63.960809102402024,87.5], 1,0.755,1.18,0.925,1.175,0],
@@ -71,7 +71,7 @@
   ];
 
   const creatureShoulderScales = Object.freeze({"drenkirra": 1.0, "skeeri": 1.532, "skeeri-small": 1.532, "skeeri-large": 0.426, "skeeri-medium": 2.328, "tzatzul": 1.301}); // Shoulder-pet-only size multiplier per species, fitted so each perched Small pet's top reaches (never passes) its carrier's eye line; ground size is untouched.
-  const previousCharacterPerchScales = Object.freeze({"engh-sho::female": 0.755791, "engh-sho::male": 0.810214, "kenkari::female": 0.775888, "kenkari::male": 0.614768, "mao-ao::female": 0.638716, "mao-ao::male": 0.697225, "mashtzarr::female": 0.678086, "mashtzarr::male": 0.411328, "tletingan::female": 0.725544, "tletingan::male": 0.924561}); // Stock perch sizes before the shoulder-pet/head-size retune; migrates only untouched copies (never an explicitly edited scale).
+  const previousCharacterPerchScales = Object.freeze({"engh-sho::female": 0.755791, "engh-sho::male": 0.880703, "kenkari::female": 0.775888, "kenkari::male": 0.299945, "mao-ao::female": 0.616616, "mao-ao::male": 0.6708, "mashtzarr::female": 0.678086, "mashtzarr::male": 0.411328, "tletingan::female": 0.725544, "tletingan::male": 0.924561}); // Stock perch sizes before the shoulder-pet/head-size retune; migrates only untouched copies (never an explicitly edited scale).
   const staleCharacterPerchScales = Object.freeze({"tletingan::male":0.957582,"engh-sho::male":0.896974,"mao-ao::male":1,"mao-ao::female":0.972531,"kenkari::male":1.217687,"kenkari::female":1.093433,"tletingan::female":1.016629,"mashtzarr::male":1.412534,"mashtzarr::female":1.617147,"engh-sho::female":0.950541,"nohuknuk::male":1,
     "nuhongan::male":0.667566,"nuhongan::female":0.708730,"longoran::male":1.776533,"longoran::female":1.996992,
     "harlyao::male":1.242271,"harlyao::female":1.212465,"harlyao-skeleton::male":1.242271,"harlyao-skeleton::female":1.212465,
@@ -179,19 +179,19 @@
   });
   const legacyForcedSmallSizeScales = Object.freeze({ grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }), moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }), pingdort: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }) }); // Old editor-forced Grehlr Small default (V15.22 fallback).
   const previousSmallSizeScales = Object.freeze({ // Small rows before the Drenkirra-anchored shoulder fit; migrates only untouched copies.
-    grehlr: Object.freeze({ small: Object.freeze({ x: 0.28, y: 0.28 }) }),
-    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.33, y: 0.33 }) }),
-    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.46, y: 0.46 }) }),
-    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.3, y: 0.3 }) }),
+    grehlr: Object.freeze({ small: Object.freeze({ x: 0.275, y: 0.275 }) }),
+    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.325, y: 0.325 }) }),
+    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.4, y: 0.4 }) }),
+    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.225, y: 0.225 }) }),
     puktuk: Object.freeze({ small: Object.freeze({ x: 0.34, y: 0.34 }) }),
-    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.44, y: 0.44 }) }),
-    nelk: Object.freeze({ small: Object.freeze({ x: 0.78, y: 0.78 }) }),
-    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.62, y: 0.62 }) }),
+    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.4, y: 0.4 }) }),
+    nelk: Object.freeze({ small: Object.freeze({ x: 0.625, y: 0.625 }) }),
+    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.55, y: 0.55 }) }),
     moot: Object.freeze({ small: Object.freeze({ x: 0.43, y: 0.43 }) }),
     pingdort: Object.freeze({ small: Object.freeze({ x: 1.5, y: 1.5 }) }),
     'tzatzul-hatchling': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }),
     skeeri: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
-    'skeeri-small': Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
+    'skeeri-small': Object.freeze({ small: Object.freeze({ x: 0.525, y: 0.525 }) }),
   });
 
   const staleCreatureGroundOffsets = Object.freeze({
@@ -453,6 +453,15 @@
     const size = round4(profile.sizeScales.small.x * factor);
     profile.sizeScales.small = { x: size, y: size };
     if (Number(profile.groundOffsets?.small) > 0) profile.groundOffsets.small = round4(profile.groundOffsets.small * factor);
+    if (profile.sizeScalePercentages) profile.sizeScalePercentages.small = { x: size * 100, y: size * 100 };
+  }
+  const leafPerchAuthoredAgainst = 0.880703, leafPerchFinal = 0.8; // Animal Small scales were authored while Leaf (engh-sho male) wore 0.880703; Leaf was then scaled to 0.8 for Drenkirra, so each is restored by the ratio to keep its authored look.
+  const userAuthoredSmallScales = Object.freeze({ grehlr: 0.275, 'gar-wolf': 0.325, 'dabinggi-hound': 0.4, uumkaoii: 0.225, 'voorg-ass': 0.4, nelk: 0.625, nazgraku: 0.55, 'skeeri-medium': 0.17, 'skeeri-small': 0.525 });
+  for (const [kind, authored] of Object.entries(userAuthoredSmallScales)) {
+    const profile = masterCreatures[kind];
+    if (!profile) continue;
+    const size = Math.round(authored * leafPerchAuthoredAgainst / leafPerchFinal * 1e4) / 1e4;
+    profile.sizeScales.small = { x: size, y: size };
     if (profile.sizeScalePercentages) profile.sizeScalePercentages.small = { x: size * 100, y: size * 100 };
   }
   for (const [kind, shoulderScale] of Object.entries(creatureShoulderScales)) if (masterCreatures[kind]) masterCreatures[kind].shoulderScale = shoulderScale; // Applied only while perched on a carrier's shoulder.

@@ -25,7 +25,7 @@ for (const kind of ['grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkaoii', 'puktuk'
   assert.equal(profiles[kind].shoulderScale, undefined, `${kind} has no separate shoulderScale`);
   assert.equal(context.CreatureGenetics.creatureShoulderScale(kind), 1, `${kind} helper defaults to 1`);
 }
-assert.equal(profiles.grehlr.sizeScales.small.x, 0.3007, 'Grehlr Small carries the folded shoulder fit');
+assert.equal(profiles.grehlr.sizeScales.small.x, 0.3027, 'Grehlr Small carries the folded shoulder fit');
 assert.equal(context.CreatureGenetics.creatureShoulderScale('unknown-kind'), 1, 'unknown species default to 1');
-assert.equal(context.CreatureGenetics.creatureSizeScale('nelk', 'small').x, 0.5967, 'Nelk Small carries the folded shoulder fit');
+assert.equal(context.CreatureGenetics.creatureSizeScale('nelk', 'small').x, 0.688, 'Nelk Small carries the folded shoulder fit');
 console.log('ok creature shoulder scale');

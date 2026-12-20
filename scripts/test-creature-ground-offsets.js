@@ -70,8 +70,8 @@ for (const kind of ['skeeri', 'skeeri-small', 'skeeri-medium', 'skeeri-large']) 
   const defaultClass = kind === 'skeeri' ? 'small' : kind.slice('skeeri-'.length); // Distinguishes native fixed-size ruin variants from the domestic species.
   assert.equal(context.CreatureGenetics.creatureGroundOffset(kind, null), (kind === 'skeeri-medium' ? mediumSkeeriOffsets : expectedSkeeriOffset)[defaultClass], kind + ' defaults to its authored native floor lift');
   const defaultSize = context.CreatureGenetics.creatureSizeScale(kind, defaultClass); // Uses the real genetics renderer's profile lookup, not just the master table.
-  assert.equal(defaultSize.x, 1, kind + ' native fixed class retains 1x width');
-  assert.equal(defaultSize.y, 1, kind + ' native fixed class retains 1x height');
+  assert.equal(defaultSize.x, kind === 'skeeri-small' ? 0.578 : 1, kind + ' native fixed class retains 1x width');
+  assert.equal(defaultSize.y, kind === 'skeeri-small' ? 0.578 : 1, kind + ' native fixed class retains 1x height');
 }
 for (const sizeClass of ['small', 'medium', 'large']) {
   const scale = context.CreatureGenetics.creatureSizeScale('skeeri', sizeClass); // Domestic Skeeri use one Small native sprite with genetic size multipliers.
