@@ -215,8 +215,8 @@ const pingdort = profiles.creatures.pingdort; // Check the independent bird base
 assert.deepStrictEqual(plainAnimalRig(pingdort.anchors.saddle), { position: { x: 0, y: 0, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }, 'Pingdort uses the authored neutral saddle anchor');
 assert.deepStrictEqual(plainAnimalRig(pingdort.anchors.shoulderGrip.position), suppliedGrips2026_12_19.pingdort, 'Pingdort shoulder grip XYZ matches export');
 assert.deepStrictEqual(plainAnimalRig(pingdort.groundOffsets), { large: 0.14842300556586271, medium: 0.218, small: 0.1768 }, 'Pingdort floor lifts are independently authored by size');
-assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScales), { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 2.526, y: 2.526 } }, 'Pingdort scale table matches new export');
-assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScalePercentages), { large: { x: 350, y: 350 }, medium: { x: 175, y: 175 }, small: { x: 252.59999999999997, y: 252.59999999999997 } }, 'Pingdort percentage controls mirror its authored size classes');
+assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScales), { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } }, 'Pingdort scale table matches new export');
+assert.deepStrictEqual(plainAnimalRig(pingdort.sizeScalePercentages), { large: { x: 350, y: 350 }, medium: { x: 175, y: 175 }, small: { x: 100, y: 100 } }, 'Pingdort percentage controls mirror its authored size classes');
 assert.deepStrictEqual(plainAnimalRig(pingdort.saddleRule), {}, 'Pingdort neutral saddle rule is preserved from export');
 const expectedPingdortChathead = { x: 0.0321, y: 0.25239999999999996, width: 0.21050000000000002, height: 0.34090000000000004, coordinateSpace: 'sprite-normalized-top-left', version: 1 }; // Exact uploaded Pingdort crop.
 assert.deepStrictEqual(plainAnimalRig(pingdort.chatheadFrame), expectedPingdortChathead, 'Pingdort uses the authored chathead crop');

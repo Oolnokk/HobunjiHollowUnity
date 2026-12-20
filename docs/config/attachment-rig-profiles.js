@@ -177,22 +177,18 @@
     moot: Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }), medium: Object.freeze({ x: 0.75, y: 0.75 }) }), // Exact previous Moot Small/Medium stock defaults.
     drenkirra: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
   });
-  const legacyForcedSmallSizeScales = Object.freeze({ grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }), moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }), pingdort: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }) }); // Old editor-forced Grehlr Small default (V15.22 fallback).
-  const previousSmallSizeScales = Object.freeze({ // Small rows before the Drenkirra-anchored shoulder fit; migrates only untouched copies.
-    grehlr: Object.freeze({ small: Object.freeze({ x: 0.275, y: 0.275 }) }),
-    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.325, y: 0.325 }) }),
-    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.4, y: 0.4 }) }),
-    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.225, y: 0.225 }) }),
-    puktuk: Object.freeze({ small: Object.freeze({ x: 0.34, y: 0.34 }) }),
-    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.4, y: 0.4 }) }),
-    nelk: Object.freeze({ small: Object.freeze({ x: 0.625, y: 0.625 }) }),
-    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.55, y: 0.55 }) }),
-    moot: Object.freeze({ small: Object.freeze({ x: 0.43, y: 0.43 }) }),
-    pingdort: Object.freeze({ small: Object.freeze({ x: 1.5, y: 1.5 }) }),
-    'tzatzul-hatchling': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }),
-    skeeri: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
-    'skeeri-small': Object.freeze({ small: Object.freeze({ x: 0.525, y: 0.525 }) }),
+  const legacyForcedSmallSizeScales = Object.freeze({ grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }), moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }) }); // Old editor-forced Grehlr Small default (V15.22 fallback).
+  const previousSmallSizeScales = Object.freeze({ // Master Small rows from the immediately preceding commit (never values an author may have typed on purpose); migrates only untouched copies.
+    grehlr: Object.freeze({ small: Object.freeze({ x: 0.3007, y: 0.3007 }) }),
+    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.4257, y: 0.4257 }) }),
+    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.6067, y: 0.6067 }) }),
+    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.4065, y: 0.4065 }) }),
+    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.4919, y: 0.4919 }) }),
+    nelk: Object.freeze({ small: Object.freeze({ x: 0.5967, y: 0.5967 }) }),
+    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.7229, y: 0.7229 }) }),
+    'skeeri-small': Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
   });
+
 
   const staleCreatureGroundOffsets = Object.freeze({
     pingdort: Object.freeze({ large: 0.14842300556586271, medium: 0.14842300556586271, small: 0.14842300556586271 }), // Exact previous floor table; the newly authored Small offset is 0.07.
@@ -464,6 +460,7 @@
     profile.sizeScales.small = { x: size, y: size };
     if (profile.sizeScalePercentages) profile.sizeScalePercentages.small = { x: size * 100, y: size * 100 };
   }
+  if (masterCreatures.pingdort) { masterCreatures.pingdort.sizeScales.small = { x: 1, y: 1 }; if (masterCreatures.pingdort.sizeScalePercentages) masterCreatures.pingdort.sizeScalePercentages.small = { x: 100, y: 100 }; } // Author-chosen Pingdort Small (about 1.0); the 2.526 shoulder fold was far too large.
   for (const [kind, shoulderScale] of Object.entries(creatureShoulderScales)) if (masterCreatures[kind]) masterCreatures[kind].shoulderScale = shoulderScale; // Applied only while perched on a carrier's shoulder.
   const masterProfiles = { characters: clone(masterCharacters), creatures: clone(masterCreatures), creatureTransformAliases };
   const master = { version: MASTER_VERSION, schema: MASTER_SCHEMA, assembledAt: '2026-09-03', provenance: MASTER_PROVENANCE, transformSpeciesAliases: characterTransformAliases, profiles: masterProfiles };
@@ -681,6 +678,11 @@
       merged.anchors.leftHandShoulder = reconcileAnchor(merged.anchors.leftHandShoulder, canonical.anchors.leftHandShoulder, badV1?.left);
       merged.anchors.rightHandShoulder = reconcileAnchor(merged.anchors.rightHandShoulder, canonical.anchors.rightHandShoulder, badV1?.right);
       merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, v9StaleShoulderPerches[key]);
+      if (canonical.anchors.shoulderPerch?.sourcePixel && !merged.anchors.shoulderPerch.sourcePixel) {
+        // Recovery: the Animation Author once saved its display-only game-resolved perch position over the authored XYZ and dropped the source pixel.
+        merged.anchors.shoulderPerch.position = clone(canonical.anchors.shoulderPerch.position);
+        merged.anchors.shoulderPerch.sourcePixel = clone(canonical.anchors.shoulderPerch.sourcePixel);
+      }
       merged.anchors.shoulderPerch.scale = reconcileShoulderPerchScale(key, candidate, canonical); // Migrate stock sizes without losing custom scales when old XYZ is repaired.
       output.characters[key] = merged;
     }

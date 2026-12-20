@@ -7774,6 +7774,7 @@ function reflectGameFlipOnShoulderPerch(actor) {
   group.parent.updateWorldMatrix(true, false);
   group.position.copy(group.parent.worldToLocal(world.clone()));
   group.updateMatrixWorld(true);
+  actor.perchDisplayPos = { x: group.position.x, y: group.position.y, z: group.position.z }; // Lets the edit handler tell display-only placement from a real user move.
 }
 function mirrorHandShoulderAnchorsForGameFlip(actor, profile) {
   // The game's hands follow the UV-flipped portrait (procedural-hand-shoulder-aim mirrors the stored X), so show the gizmo sockets there too.
@@ -8328,6 +8329,16 @@ handleAnimationTransformChanged = function(source, changedTarget = animationAuth
         ? updateCharacterPosteriorRuleFromGroup(actor, profile, group)
         : null;
       if (!derivedPosterior) {
+        if (actor.source.type === 'npc' && name === 'shoulderPerch') {
+          // The preview shows the game-resolved perch (reflectGameFlipOnShoulderPerch). That display position is NOT authored data:
+          // unless the user actually moved the perch, keep the stored XYZ and the master source pixel (scale/rotation edits still apply).
+          const stored = profile.anchors.shoulderPerch, shown = actor.perchDisplayPos;
+          const unmoved = shown && ['x', 'y', 'z'].every(axis => Math.abs(Number(edited.position?.[axis]) - Number(shown[axis])) < 1e-5);
+          if (unmoved && stored?.position) {
+            edited.position = structuredCloneSafe(stored.position);
+            if (stored.sourcePixel) edited.sourcePixel = structuredCloneSafe(stored.sourcePixel);
+          }
+        }
         profile.anchors[name] = edited;
         if (actor.source.type === 'creature' && name === 'shoulderGrip') {
           profile.shoulderGripRule = { ...(profile.shoulderGripRule || {}), source: 'rig-anchor-gizmo', authoredFixed: true, recalculateOnPreview: false,
