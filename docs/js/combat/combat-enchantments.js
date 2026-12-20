@@ -739,7 +739,8 @@
 
     const handler = FLOURISH_HANDLERS[id];
     if (!handler) return false;
-    const power = (basePower ?? getEnchantmentPowerMultiplier(event.weaponKey))*levelMultiplier(event.weaponKey,id,event.slotId)*(event.headshot === true ? 2 : 1);
+    const rank = event.enchantmentSnapshot ? rankMultiplier(state.levels?.[flourishUnlockKey(id,event.slotId)],id) : levelMultiplier(event.weaponKey,id,event.slotId); // Ranged Headshot Flourish rank belongs to the committed projectile, not the weapon's later equipment state.
+    const power = (basePower ?? getEnchantmentPowerMultiplier(event.weaponKey))*rank*(event.headshot === true ? 2 : 1);
     if (handler(event, def, power * (event.flourishNumericMultiplier || 1)) === false) return false; // No false proc log when a new Flourish cannot apply its effect.
     if (event.attackCategory === 'ranged') logEvent('Headshot Flourish triggered');
     else if (event.attackCategory === 'combo') logEvent('Combo Flourish triggered');

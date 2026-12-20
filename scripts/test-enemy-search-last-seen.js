@@ -75,3 +75,16 @@ console.log('Enemy search last-seen sample checks passed.');
   AI.beginEnemySearch(c, player);
   assert.deepEqual([c._enemySearchLastKnownX,c._enemySearchLastKnownY],[player.x,player.y]);
 }
+
+// A local player's stored area can lag the authoritative area after a map swap.
+{
+  const c=hostile(), local={x:400,y:500,health:10,areaId:'farm'};c.areaId='farm';
+  let actualArea='farm';context.window.ActorRegistry={areaOf:actor=>actor===local?actualArea:actor?.areaId};
+  assert(AI.enemyCanSeeTarget(c,local,2000));
+  actualArea='town';
+  assert.equal(AI.enemyCanSeeTarget(c,local,2000),false,'a cached positive LOS cannot see across maps');
+  AI.beginEnemySearch(c,local);
+  assert.deepEqual([c._enemySearchLastKnownX,c._enemySearchLastKnownY],[c.x,c.y],'never search coordinates belonging to another area');
+  actualArea='farm';assert(AI.enemyCanSeeTarget(c,local,2000),'returning to the same zone obtains a fresh sight decision');
+  delete context.window.ActorRegistry;
+}
