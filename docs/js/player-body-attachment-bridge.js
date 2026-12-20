@@ -30,8 +30,8 @@
     }
   }
   if (window.HobunjiAuthoredAnimalHeadRigs?.version !== '2026-12-15-skeeri-authored2') {
-    if (!parserLoad('js/animal-head-rig-authored.js?v=20261215skeeriHead2', 'animal-head-rig-authored')) {
-      lateLoad('js/animal-head-rig-authored.js?v=20261215skeeriHead2', 'animal-head-rig-authored');
+    if (!parserLoad('js/animal-head-rig-authored.js?v=20261220h85ae170', 'animal-head-rig-authored')) {
+      lateLoad('js/animal-head-rig-authored.js?v=20261220h85ae170', 'animal-head-rig-authored');
     }
   }
   if (!window.HobunjiShoulderSplineProfiles || Number(window.HobunjiShoulderSplineProfiles.version) < 5) {
@@ -40,8 +40,8 @@
     }
   }
   if (!window.AnimalShoulderSpline || Number(window.AnimalShoulderSpline.version) < 10) {
-    if (!parserLoad('js/animal-shoulder-spline.js?v=20261126hc84ce7c', 'animal-shoulder-spline')) {
-      lateLoad('js/animal-shoulder-spline.js?v=20261126hc84ce7c', 'animal-shoulder-spline');
+    if (!parserLoad('js/animal-shoulder-spline.js?v=20261220hdbef6b4', 'animal-shoulder-spline')) {
+      lateLoad('js/animal-shoulder-spline.js?v=20261220hdbef6b4', 'animal-shoulder-spline');
     }
   }
   if (!window.HobunjiShoulderSplitLayerParity || Number(window.HobunjiShoulderSplitLayerParity.version) < 3) {
@@ -129,6 +129,13 @@
     if (typeof directRun === 'string' && directRun) return { url: directRun, genotypeKind };
     const geneticsRun1 = window.CreatureGeneticsRender?.SPECIES?.[genotypeKind]?.base?.run1;
     return { url: geneticsRun1 || null, genotypeKind };
+  }
+
+  function shoulderRun2Frame(companion, combatDeps) {
+    const genotypeKind = genotypeKindFor(companion, combatDeps);
+    const directRun = companion?.def?.sprites?.run;
+    if (Array.isArray(directRun) && directRun[1]) return { url: directRun[1], genotypeKind };
+    return { url: window.CreatureGeneticsRender?.SPECIES?.[genotypeKind]?.base?.run2 || null, genotypeKind }; // Gathered-legs stance for authored useRun2 perches.
   }
 
   function shoulderIdleFrame(companion, combatDeps) {
@@ -279,16 +286,29 @@
   function recordSingleShoulderFrame(companion, url, frameName) {
     companion.__hobunjiShoulderFrame = url; // Exposes the completed grown texture to companion debug and single-frame presentation.
     companion.__hobunjiShoulderIdleFrame = frameName === 'idle' ? url : null;
-    companion.__hobunjiShoulderRestFrame = frameName === 'run1' ? url : null;
+    companion.__hobunjiShoulderRestFrame = frameName !== 'idle' ? url : null;
     companion.__hobunjiShoulderSplitFrame = null;
   }
 
-  function ensureSmallPetHeadFrame(companion, combatDeps, frameName) {
-    if (!needsSmallPetHead(companion, combatDeps)) return false;
+  function toCanvas(source) {
+    if (typeof source?.getContext === 'function') return source;
+    const canvas = document.createElement('canvas'); // Raw-sprite fallbacks arrive as images.
+    canvas.width = Number(source.naturalWidth || source.width);
+    canvas.height = Number(source.naturalHeight || source.height);
+    canvas.getContext('2d').drawImage(source, 0, 0);
+    return canvas;
+  }
+  function shoulderLegSquish(rest) {
+    return window.AnimalShoulderSpline?.normalizeLegSquish?.(rest?.legSquish) || null; // Authored head-rigger box: rows from top down are compressed toward it.
+  }
+  function ensureSmallPetHeadFrame(companion, combatDeps, frameName, legSquish = null) {
+    const wantsHead = needsSmallPetHead(companion, combatDeps);
+    if (!wantsHead && !legSquish) return false;
     const kind = genotypeKindFor(companion, combatDeps);
     const renderer = window.CreatureGeneticsRender;
     if (typeof combatDeps?.setCreatureFrame !== 'function' || !companion.avatarRef) return false; // Raw-asset fallback supports eligible species without a genotype compositor.
-    const key = smallPetVisualKey(companion, combatDeps, frameName);
+    const key = smallPetVisualKey(companion, combatDeps, frameName) + '|head:' + (wantsHead ? 1 : 0)
+      + '|squish:' + (legSquish ? legSquish.top + ',' + legSquish.factor : 'none');
     const existing = smallPetHeadFrameCache.get(companion);
     if (existing?.key === key) {
       if (existing.url) {
@@ -304,7 +324,7 @@
     smallPetHeadFrameCache.set(companion, entry);
     Promise.resolve().then(async () => {
       const warp = window.BabyAnimalHeadWarp;
-      const wantsGrowth = (warp?.scaleForKind?.(kind) ?? 1) > 1 || (warp?.shorteningForKind?.(kind) ?? 0) > 0; // Skips unnecessary alpha-mask work when the user requests original proportions.
+      const wantsGrowth = wantsHead && ((warp?.scaleForKind?.(kind) ?? 1) > 1 || (warp?.shorteningForKind?.(kind) ?? 0) > 0); // Skips unnecessary alpha-mask work when the user requests original proportions.
       const maskWork=(async()=>{
         if (wantsGrowth && headRequiresIdleMask(kind)) {
           let mask = await warp?.ensureIdleMask?.(kind); // Prefer the original idle art, not genotype-specific run/eye overlays.
@@ -327,24 +347,28 @@
       }
       if (composed) return composed; // Final compositor includes eyes, recolors and coat patterns whenever supported.
       if (renderer?.SPECIES?.[kind]) throw new Error(`Incomplete ${kind}/${frameName} pet genotype frame`);
-      const rawUrl = (frameName === 'run1' ? shoulderRun1Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps)).url;
+      const rawUrl = (frameName === 'run1' ? shoulderRun1Frame(companion, combatDeps)
+        : frameName === 'run2' ? shoulderRun2Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps)).url;
       return loadFrameImage(rawUrl); // Unsupported species still get head growth on their uncomposited source PNG.
     }).then(async composed => {
       if (!composed) throw new Error('Neither genotype compositor nor raw sprite supplied this pose');
       entry.stage='head warp';
-      const enlarged = warpSmallPetSource(composed, kind);
-      if (!enlarged || (enlarged === composed && ((window.BabyAnimalHeadWarp?.scaleForKind?.(kind) ?? 1) > 1
+      const enlarged = wantsHead ? warpSmallPetSource(composed, kind) : composed;
+      if (!enlarged || (wantsHead && enlarged === composed && ((window.BabyAnimalHeadWarp?.scaleForKind?.(kind) ?? 1) > 1
         || (window.BabyAnimalHeadWarp?.shorteningForKind?.(kind) ?? 0) > 0))) {
         throw new Error(window.BabyAnimalHeadWarp?.debugSnapshot?.()?.lastError || 'No enlargable painted head frame');
       } // The user's 100%/0% experimental setting intentionally produces unwarped art, not a failed portrait.
+      const spriteWarp = wantsHead ? window.BabyAnimalHeadWarp?.rigWarpForCanvas?.(enlarged) : null; // Read before the leg squish returns a new canvas.
+      entry.stage = 'leg squish';
+      const finalCanvas = legSquish ? window.AnimalShoulderSpline.applyLegSquishToCanvas(toCanvas(enlarged), legSquish) : enlarged;
       entry.stage='PNG encode';
-      const url = await canvasAsSpriteUrl(enlarged);
+      const url = await canvasAsSpriteUrl(finalCanvas);
       if (smallPetHeadFrameCache.get(companion) !== entry) {
         releasePetSpriteUrl(url); // Old pending equip cannot leak its encoded image.
         return;
       }
       entry.url = url;
-      entry.spriteWarp = window.BabyAnimalHeadWarp?.rigWarpForCanvas?.(enlarged); // Preserve the mapping after the temporary canvas is freed.
+      entry.spriteWarp = spriteWarp; // Preserve the mapping after the temporary canvas is freed; rows above the leg squish are unchanged.
       entry.pending = false;
       entry.stage='ready';entry.completedAt=Date.now();
       smallPetHeadDebug.applied++;
@@ -561,22 +585,26 @@
       companion.avatarRef?.setShoulderSplitOverlayEnabled?.(false);
     }
 
-    let selected = authoredRest && rest.useRun1 ? shoulderRun1Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps);
-    let frameName = authoredRest && rest.useRun1 && selected.url ? 'run1' : 'idle';
-    if (frameName === 'run1' && !selected.url) {
+    const wantedFrame = authoredRest && rest.useRun2 ? 'run2' : authoredRest && rest.useRun1 ? 'run1' : 'idle'; // useRun2 wins: whole-sprite gathered stance.
+    let selected = wantedFrame === 'run2' ? shoulderRun2Frame(companion, combatDeps)
+      : wantedFrame === 'run1' ? shoulderRun1Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps);
+    let frameName = wantedFrame !== 'idle' && selected.url ? wantedFrame : 'idle';
+    if (frameName === 'idle' && wantedFrame !== 'idle') {
       selected = shoulderIdleFrame(companion, combatDeps);
       frameName = 'idle';
     }
     const frameUrl = selected.url;
     if (!frameUrl || typeof combatDeps?.setCreatureFrame !== 'function' || !companion.avatarRef) return false;
-    if (needsSmallPetHead(companion, combatDeps)) {
-      // A rare genetically Small pet gets the same head pixels as a baby. Naturally Small adults skip this entire branch.
-      return ensureSmallPetHeadFrame(companion, combatDeps, frameName);
+    const legSquish = authoredRest ? shoulderLegSquish(rest) : null;
+    if (legSquish || needsSmallPetHead(companion, combatDeps)) {
+      // A rare genetically Small pet gets the same head pixels as a baby. Naturally Small adults skip the head warp.
+      // An authored leg squish (head rigger box) also needs this canvas path, with or without the head warp.
+      return ensureSmallPetHeadFrame(companion, combatDeps, frameName, legSquish);
     }
     companion.avatarRef?.setAnimalSpriteWarp?.(null);
     companion.__hobunjiShoulderFrame = frameUrl;
     companion.__hobunjiShoulderIdleFrame = frameName === 'idle' ? frameUrl : null;
-    companion.__hobunjiShoulderRestFrame = frameName === 'run1' ? frameUrl : null;
+    companion.__hobunjiShoulderRestFrame = frameName !== 'idle' ? frameUrl : null;
     companion.__hobunjiShoulderSplitFrame = null;
     const geneticRenderer = window.CreatureGeneticsRender; // Determines whether this shoulder frame needs a composed CanvasTexture, not merely a loaded plain PNG.
     const expectsGenotype = !!(companion.genotype && geneticRenderer?.SPECIES?.[selected.genotypeKind]); // Only species with a registered compositor need a ready check.

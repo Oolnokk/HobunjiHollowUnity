@@ -75,8 +75,9 @@
       sourceFrame: 'currently selected creature frame',
       shoulderFrame: rest?.splitFrame
         ? (rest.splitRightUsesIdle ? 'idle + idle split' : 'idle + run1 split')
-        : rest?.useRun1 ? 'run1' : 'idle',
+        : rest?.useRun2 ? 'run2' : rest?.useRun1 ? 'run1' : 'idle',
       splitFrame: !!rest?.splitFrame,
+      legSquish: window.AnimalShoulderSpline?.normalizeLegSquish?.(rest?.legSquish) || null,
       hasSpline: !!rest,
       babyPose,
     }); // Used by the Rig Coordinates status label without needing console access.
@@ -143,8 +144,10 @@
         posedCanvas = clipShoulderSide(right, width, height, rest, true); // The right half is the deformed background, as in gameplay.
         foreground = clipShoulderSide(left, width, height, rest, false); // The left half stays its separate foreground art.
       } else {
-        posedCanvas = deform(rest?.useRun1 ? await compose('run1') : idle || await compose('idle'));
+        posedCanvas = deform(rest?.useRun2 ? await compose('run2') : rest?.useRun1 ? await compose('run1') : idle || await compose('idle'));
         spriteWarp = babyPose ? warp.rigWarpForCanvas(posedCanvas) : null;
+        const legSquish = window.AnimalShoulderSpline?.normalizeLegSquish?.(rest?.legSquish);
+        if (legSquish) posedCanvas = window.AnimalShoulderSpline.applyLegSquishToCanvas(posedCanvas, legSquish); // Same authored leg squish as gameplay, after the head warp mapping is read.
       }
       if (!posedCanvas?.toDataURL) throw new Error('Could not compose the authored shoulder pose.');
       if (disposed || !isCurrent()) return null;

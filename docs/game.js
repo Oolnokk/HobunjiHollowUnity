@@ -7882,9 +7882,10 @@
         const breathScaleY = kickPoseHeld ? 1 : window.CreatureGenetics.creatureBreathScaleY(c.avatarRef, performance.now()); // Keep the whole held kick silhouette truly still, without idle breathing.
         const authoredPetPerchScale = c.stableRole === 'shoulderPet' && (c.master || player) === player
           ? playerAttachmentAnchor('shoulderPerch')?.scale : null; // Read the already-authored size only for the player's perched companion, not each wild creature.
-        const petScaleX = Number(authoredPetPerchScale?.x) > 0 ? Number(authoredPetPerchScale.x) : 1; // Multiplies the existing genotype/Small width once per frame.
-        const petScaleY = Number(authoredPetPerchScale?.y) > 0 ? Number(authoredPetPerchScale.y) : 1; // Preserves authored squash and breathing after the perch multiplier.
-        const petScaleZ = Number(authoredPetPerchScale?.z) > 0 ? Number(authoredPetPerchScale.z) : 1; // Retains any authored depth/grip factor.
+        const petShoulderScale = authoredPetPerchScale ? window.CreatureGenetics.creatureShoulderScale(c.creatureKey) : 1; // Per-species shoulder-only size (eye-line fit); ground size is untouched.
+        const petScaleX = (Number(authoredPetPerchScale?.x) > 0 ? Number(authoredPetPerchScale.x) : 1) * petShoulderScale; // Multiplies the existing genotype/Small width once per frame.
+        const petScaleY = (Number(authoredPetPerchScale?.y) > 0 ? Number(authoredPetPerchScale.y) : 1) * petShoulderScale; // Preserves authored squash and breathing after the perch multiplier.
+        const petScaleZ = (Number(authoredPetPerchScale?.z) > 0 ? Number(authoredPetPerchScale.z) : 1) * petShoulderScale; // Retains any authored depth/grip factor.
         window.CreatureGenetics.applyCreatureBillboardScale(grp, {
           x: c.visualScaleX * petScaleX, y: c.visualScaleY * petScaleY,
           z: (c.visualScaleZ || 1) * petScaleZ,
@@ -9489,7 +9490,7 @@
       const COMPANION_WATCH_IDLE_MAX_S = 6.4; // Maximum duration of the stationary player-facing idle.
       const SHOULDER_PET_POSE_HOLD_MIN_S = 1.5; // Both local facing poses are sustained, but switch often enough to keep the perched animal lively.
       const SHOULDER_PET_POSE_HOLD_MAX_S = 3.0;
-      const SHOULDER_PET_INWARD_CHANCE = 0.5; // No idle/moving bias: each sustained pose selection is an even 50/50 roll.
+      const SHOULDER_PET_INWARD_CHANCE = 0; // Whole-body observation turns are disabled: the pet always keeps the outward pose, so the carrier covers it from the front and it covers the carrier from behind. Only the head turns.
       const SHOULDER_PET_CURIOUS_PITCH_DEG = 5; // Slight up/down curiosity layered onto the authored head rig where available.
       const SHOULDER_PET_CURIOUS_HEAD_TURN_MIN_DEG = 14; // A separate, clearly visible head turn keeps the body glance from reading as a whole-body pivot.
       const SHOULDER_PET_CURIOUS_HEAD_TURN_MAX_DEG = 24;
@@ -10226,8 +10227,9 @@
             if (perch && grip) {
               const gripYawRad = (grip.rotationDeg?.y || 0) * Math.PI / 180;
               const invGripYaw = -gripYawRad;
-              const gripScaleX = Number(perch.scale?.x) > 0 ? Number(perch.scale.x) : 1; // Pre-pin pet logic uses the same authored width as its final rendered attachment.
-              const gripScaleZ = Number(perch.scale?.z) > 0 ? Number(perch.scale.z) : 1; // Pre-pin root placement follows any authored depth scale.
+              const petShoulderScale = window.CreatureGenetics.creatureShoulderScale(c.creatureKey); // Same per-species factor as the rendered pet.
+              const gripScaleX = petShoulderScale * (Number(perch.scale?.x) > 0 ? Number(perch.scale.x) : 1); // Pre-pin pet logic uses the same authored width as its final rendered attachment.
+              const gripScaleZ = petShoulderScale * (Number(perch.scale?.z) > 0 ? Number(perch.scale.z) : 1); // Pre-pin root placement follows any authored depth scale.
               const gx = grip.x * gripScaleX * Math.cos(invGripYaw) + (grip.z || 0) * gripScaleZ * Math.sin(invGripYaw);
               const gz = -grip.x * gripScaleX * Math.sin(invGripYaw) + (grip.z || 0) * gripScaleZ * Math.cos(invGripYaw);
               const lx = perch.x - gx, lz = (perch.z || 0) - gz;
@@ -10253,7 +10255,7 @@
               // height-above-playerMesh convention playerToolBaseY already
               // uses elsewhere — so no additional half-height lift belongs
               // here either. X/Z are NOT pinned here (see below).
-              const gripScaleY = Number(perch.scale?.y) > 0 ? Number(perch.scale.y) : 1; // Matches the statically authored pet size while its final skinned-world pin runs later.
+              const gripScaleY = window.CreatureGenetics.creatureShoulderScale(c.creatureKey) * (Number(perch.scale?.y) > 0 ? Number(perch.scale.y) : 1); // Matches the statically authored pet size while its final skinned-world pin runs later.
               c.avatarRef.group.position.y = playerMesh.position.y + perch.y - grip.y * gripScaleY;
             } else {
               // No authored rig anchors for this species/creature pairing —

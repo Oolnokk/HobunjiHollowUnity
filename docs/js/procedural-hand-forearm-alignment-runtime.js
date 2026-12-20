@@ -33,11 +33,12 @@
   function profileShoulder(record, side) {
     const rig = record.rig;
     const key = `${rig?.speciesId || record.options.speciesId || ''}::${normalizeGender(rig?.gender || record.options.gender)}`;
-    const anchorName = side === 'left' ? 'leftHandShoulder' : 'rightHandShoulder';
+    const mirror = global.PNGPlaneAvatar?.getPortraitsFlipped?.() === true ? -1 : 1; // Flipped art: each hand reads the opposite authored anchor, X mirrored.
+    const anchorName = (side === 'left') === (mirror === 1) ? 'leftHandShoulder' : 'rightHandShoulder';
     const p = global.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[key]?.anchors?.[anchorName]?.position;
     if ([p?.x, p?.y, p?.z].every(value => Number.isFinite(Number(value)))) {
       record.shoulderSource[side] = 'attachment-rig-profile';
-      return new THREE.Vector3(Number(p.x), Number(p.y), Number(p.z));
+      return new THREE.Vector3(Number(p.x) * mirror, Number(p.y), Number(p.z));
     }
 
     // Legacy authored 200x200 shoulder points use the same conversion as the
