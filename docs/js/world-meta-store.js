@@ -63,7 +63,24 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  // Seed the two traced post-save gameplay reads from the exact committed
+  // snapshot, rather than parsing multi-megabyte metadata on the next frame.
+  // Only the guarded revision which received these bytes may use the seed.
+  let hotReadFields = null;
+  function captureHotReadFields(meta, worldId) {
+    const world = meta?.worlds?.find(entry => entry.id === worldId);
+    return world ? { worldId, values: { ruinProgress: cloneValue(world.ruinProgress), discoveredLocales: cloneValue(world.discoveredLocales) } } : null;
+  }
+  function primeHotReadFields(seed) {
+    const revision = window.HobunjiStorageQuota?.getSaveMetaRevision?.();
+    if (seed && revision !== undefined) hotReadFields = { ...seed, revision, storage: localStorage };
+  }
   function readWorldField(worldId, field) {
+    if (hotReadFields?.worldId === worldId && hotReadFields.storage === localStorage
+      && Object.prototype.hasOwnProperty.call(hotReadFields.values, field)
+      && hotReadFields.revision === window.HobunjiStorageQuota?.getSaveMetaRevision?.()) {
+      return cloneValue(hotReadFields.values[field]);
+    }
     return cloneValue(readWorldCached(worldId)?.[field]);
   }
 
@@ -339,6 +356,8 @@
     loadHerdMigration(worldId) { // World/cycle-scoped animal identities travel with portable world snapshots.
       try { return readWorldField(worldId,'herdMigration') || null; } catch { return null; }
     },
+    captureHotReadFields, primeHotReadFields, // Optional seed after an exact canonical metadata commit.
+    loadDiscoveredLocales: worldId => worldId ? readWorldField(worldId, 'discoveredLocales') : null,
     loadCraftingMastery: worldId => worldId ? readWorldField(worldId, 'craftingMastery') : null, // Shared blueprint/rank reads reuse the guarded save revision.
     loadRuinProgress(worldId) { // Ruin checkpoint/wing state belongs to the shared world and to folder/cloud saves.
       try { return readWorldField(worldId, 'ruinProgress') || null; } catch { return null; }

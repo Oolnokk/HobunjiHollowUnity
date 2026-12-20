@@ -11,6 +11,7 @@
   let captureMemberWorldData = null; // Shared gameplay serializer mutates a snapshot without any browser writes.
   let captureCount = 0; // Direct folder captures shown in mobile Save Diagnostics.
   let scopedMetadataCopies = 0, fullMetadataCopies = 0, reusedCaptureBaselines = 0; // Counts avoided full-save passes.
+  let backgroundCaptures = 0, backgroundCaptureConflicts = 0; // Save Diagnostics for split snapshot capture.
   let liveInventory = null; // Captured inventory object; used to detect livestock-resource inventory changes that need immediate persistence.
   let lastInventoryFingerprint = ''; // Tracks the last inventory state observed at a livestock save so resource collection cannot remain RAM-only.
   let flushCount = 0; // Mobile-visible successful explicit runtime flush count.
@@ -128,51 +129,110 @@
     }
   }
 
+  function readSnapshot() {
+    if (typeof captureMemberWorldData !== 'function' || typeof window.FarmEditor?.captureFarmLayout !== 'function') {
+      throw new Error('The live folder-save serializers are not ready.');
+    }
+    return window.HobunjiSaveSnapshot.capture({ strict: true, includeBrowserBaseline: true });
+  }
+
+  function captureLiveSnapshot(snapshot) {
+    const capturedBaseline = snapshot.browserBaselineParts;
+    const browserBaselineParts = capturedBaseline || window.HobunjiSaveSnapshot.browserCacheParts?.() || null;
+    if (capturedBaseline) reusedCaptureBaselines++;
+    const browserBaseline = browserBaselineParts ? null : window.HobunjiSaveSnapshot.fingerprint(snapshot);
+    const worldId = window.__hobunjiPlayerProfile?.worldId;
+    if (!worldId) throw new Error('The active world is unavailable for folder-save capture.');
+    const originalMeta = snapshot.meta; // Inactive browser records are already private JSON.
+    snapshot.meta = captureMemberWorldData(originalMeta, true);
+    const pendingApi = window.CharacterMetaSave;
+    const noPending = pendingApi?.hasPending?.() === false;
+    const pendingScope = pendingApi?.capturePending?.(snapshot.meta); // Unknown legacy callbacks require full metadata detachment.
+    snapshot.farmLayouts[worldId] = window.FarmEditor.captureFarmLayout(snapshot.farmLayouts[worldId] ?? null);
+    window.HobunjiSaveSnapshot.validate(snapshot);
+
+    // Freeze the live references in one synchronous capture. Only immutable
+    // JSON text survives into later parse slices; no mixed-time live snapshots.
+    const activeIndex = snapshot.meta.worlds.findIndex(world => world?.id === worldId);
+    let records = null, fullRaw = null;
+    const scopedPending = typeof pendingScope?.worlds?.add === 'function' && typeof pendingScope?.characters?.add === 'function';
+    if (captureMemberWorldData.activeWorldOnly === true && snapshot.meta === originalMeta && activeIndex >= 0 && capturedBaseline
+      && ((noPending && pendingApi?.hasPending?.() === false) || scopedPending)) {
+      const scope = scopedPending ? pendingScope : { worlds: new Set(), characters: new Set() };
+      scope.worlds.add(worldId);
+      records = pendingApi?.serializeScopedRecords?.(snapshot.meta, scope);
+      if (!records && noPending) records = { characters: [], worlds: [{ index: activeIndex, raw: JSON.stringify(snapshot.meta.worlds[activeIndex]) }] };
+    }
+    if (records) scopedMetadataCopies++;
+    else { fullRaw = JSON.stringify(snapshot.meta); fullMetadataCopies++; }
+    const layoutRaw = JSON.stringify(snapshot.farmLayouts[worldId]);
+    if (!capturedBaseline) Object.defineProperty(snapshot, 'browserBaselineParts', { value: browserBaselineParts, configurable: true });
+    if (!browserBaselineParts) Object.defineProperty(snapshot, 'browserBaselineFingerprint', { value: browserBaseline, configurable: true });
+    return { snapshot, worldId, records, fullRaw, layoutRaw };
+  }
+
+  function* detachCapture(capture) {
+    // These parses consume immutable bytes, so each may safely run in a separate task.
+    const { snapshot, worldId, records, fullRaw, layoutRaw } = capture;
+    if (records) {
+      for (const field of ['characters', 'worlds']) {
+        for (const { index, raw } of records[field]) {
+          snapshot.meta[field][index] = JSON.parse(raw);
+          yield;
+        }
+      }
+    } else { snapshot.meta = JSON.parse(fullRaw); yield; }
+    snapshot.farmLayouts[worldId] = JSON.parse(layoutRaw);
+  }
+
+  function finishCapture(snapshot, reason) {
+    captureCount++;
+    lastError = '';
+    return { ok: true, captured: true, snapshot, reason };
+  }
+
+  function failedCapture(error, reason) {
+    lastError = String(error?.message || error);
+    return { ok: false, captured: false, reason, error: lastError };
+  }
+
   function captureSnapshot({ reason = 'folder-save' } = {}) {
     lastFlushReason = reason;
     try {
-      if (typeof captureMemberWorldData !== 'function' || typeof window.FarmEditor?.captureFarmLayout !== 'function') {
-        throw new Error('The live folder-save serializers are not ready.');
+      const capture = captureLiveSnapshot(readSnapshot());
+      for (const _ of detachCapture(capture)) { /* Manual/quit must finish synchronously. */ }
+      return finishCapture(capture.snapshot, reason);
+    } catch (error) { return failedCapture(error, reason); }
+  }
+
+  async function captureSnapshotBackground({ reason = 'folder-save', yieldWork } = {}) {
+    lastFlushReason = reason;
+    const profile = window.__hobunjiPlayerProfile;
+    const { characterId, worldId } = profile || {}; // Prevent a prepared baseline migrating to another session.
+    const sameOwner = () => profile === window.__hobunjiPlayerProfile && characterId === window.__hobunjiPlayerProfile?.characterId &&
+      worldId === window.__hobunjiPlayerProfile?.worldId && !window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.();
+    try {
+      if (typeof yieldWork !== 'function') return captureSnapshot({ reason });
+      let snapshot;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        snapshot = readSnapshot(); // Parse browser metadata before taking the live capture.
+        await yieldWork();
+        if (!sameOwner()) throw new Error('The active save owner changed during background capture.');
+        const baseline = snapshot.browserBaselineParts;
+        const current = window.HobunjiSaveSnapshot.browserCacheParts?.();
+        if (Array.isArray(baseline) && Array.isArray(current) && baseline.length === current.length &&
+          baseline.every((value, index) => value === current[index])) break;
+        backgroundCaptureConflicts++;
+        snapshot = null;
       }
-      const snapshot = window.HobunjiSaveSnapshot.capture({ strict: true, includeBrowserBaseline: true }); // Read the exact baseline during the original parse.
-      const capturedBaseline = snapshot.browserBaselineParts;
-      const browserBaselineParts = capturedBaseline || window.HobunjiSaveSnapshot.browserCacheParts?.() || null; // Legacy adapters keep the original fallback.
-      if (capturedBaseline) reusedCaptureBaselines++;
-      const browserBaseline = browserBaselineParts ? null : window.HobunjiSaveSnapshot.fingerprint(snapshot); // Compatibility with older test adapters that expose only fingerprint().
-      const worldId = window.__hobunjiPlayerProfile?.worldId; // Only the active world's physical layout is replaced by live data.
-      if (!worldId) throw new Error('The active world is unavailable for folder-save capture.');
-      const originalMeta = snapshot.meta; // Browser parser owns all inactive records and nested data.
-      snapshot.meta = captureMemberWorldData(originalMeta, true);
-      const pendingApi = window.CharacterMetaSave;
-      const noPending = pendingApi?.hasPending?.() === false; // Arbitrary queued mutators may affect other records.
-      pendingApi?.capturePending?.(snapshot.meta);
-      snapshot.farmLayouts[worldId] = window.FarmEditor.captureFarmLayout();
-      window.HobunjiSaveSnapshot.validate(snapshot);
-      // Browser capture already JSON-parses every inactive layout into private objects.
-      // Only the live member data and active layout may still reference mutable
-      // gameplay arrays. Detach those two rather than cloning every saved world
-      // and all inactive farm layouts a second time.
-      const activeIndex = snapshot.meta.worlds.findIndex(world => world?.id === worldId);
-      if (captureMemberWorldData.activeWorldOnly === true && snapshot.meta === originalMeta && noPending && activeIndex >= 0
-        && pendingApi?.hasPending?.() === false && capturedBaseline) {
-        // Only the live world contains newly inserted gameplay references; inactive records are already detached JSON.
-        snapshot.meta.worlds[activeIndex] = JSON.parse(JSON.stringify(snapshot.meta.worlds[activeIndex]));
-        scopedMetadataCopies++;
-      } else {
-        snapshot.meta = JSON.parse(JSON.stringify(snapshot.meta)); // Legacy callbacks and pending mutations retain full detachment.
-        fullMetadataCopies++;
-      }
-      snapshot.farmLayouts[worldId] = JSON.parse(JSON.stringify(snapshot.farmLayouts[worldId]));
-      const captured = snapshot; // Complete, detached snapshot for asynchronous disk writes.
-      if (!capturedBaseline) Object.defineProperty(captured, 'browserBaselineParts', { value: browserBaselineParts, configurable: true }); // Non-serializable transient guard for the asynchronous browser mirror.
-      if (!browserBaselineParts) Object.defineProperty(captured, 'browserBaselineFingerprint', { value: browserBaseline, configurable: true }); // Legacy adapter fallback.
-      captureCount++;
-      lastError = '';
-      return { ok: true, captured: true, snapshot: captured, reason };
-    } catch (error) {
-      lastError = String(error?.message || error);
-      return { ok: false, captured: false, reason, error: lastError };
-    }
+      if (!snapshot) return captureSnapshot({ reason }); // Bound retries; retain durable save deadline.
+      const captured = captureLiveSnapshot(snapshot);
+      await yieldWork();
+      for (const _ of detachCapture(captured)) await yieldWork();
+      if (!sameOwner()) throw new Error('The active save owner changed during background capture.');
+      backgroundCaptures++;
+      return finishCapture(captured.snapshot, reason);
+    } catch (error) { return failedCapture(error, reason); }
   }
 
   installFarmAnimalsHook();
@@ -180,6 +240,7 @@
   window.HobunjiRuntimeSave = {
     flushNow,
     captureSnapshot,
+    captureSnapshotBackground,
     isReady: () => typeof saveMemberWorldData === 'function',
   };
 
@@ -188,10 +249,10 @@
       ready: typeof saveMemberWorldData === 'function',
       farmLayoutReady: typeof saveFarmLayout === 'function',
       flushCount,
-      captureCount, scopedMetadataCopies, fullMetadataCopies, reusedCaptureBaselines,
+      captureCount, scopedMetadataCopies, fullMetadataCopies, reusedCaptureBaselines, backgroundCaptures, backgroundCaptureConflicts,
       characterMeta: window.CharacterMetaSave?.diagnostics?.() || null, // Exceptional batch and storage failure counters.
       directCaptureReady: typeof captureMemberWorldData === 'function' && typeof window.FarmEditor?.captureFarmLayout === 'function',
-      latestChange: 'Folder saves capture live member and farm-layout data directly; browser backups are no longer required before disk writes.',
+      latestChange: 'Automatic folder captures split baseline parsing, live record freezing and detachment; deferred loot writes merge JSON in the background worker.',
       livestockInventoryFlushCount,
       lastFlushReason,
       lastError: lastError || null,

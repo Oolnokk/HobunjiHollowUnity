@@ -119,6 +119,10 @@
     const previousWorldIds = browserWorldIds(localStorage.getItem(SAVE_META_KEY) || ''); // Includes staged-only layouts without reparsing the captured baseline.
     const nextMetaRaw = JSON.stringify(snapshot.meta); // Reuse the committed bytes for the next change poll.
     localStorage.setItem(SAVE_META_KEY, nextMetaRaw);
+    try { // Seed only the small, exact fields consumed on the first gameplay frame after a mirror write.
+      const store = window.WorldMetaStore;
+      store?.primeHotReadFields?.(store.captureHotReadFields?.(snapshot.meta, window.__hobunjiPlayerProfile?.worldId));
+    } catch (_) {} // Cache bookkeeping cannot invalidate the committed bytes.
     // A full restore must never resurrect post-snapshot relationships from
     // an orphaned pre-migration sidecar, even if the restored save predates the field.
     for (let i = localStorage.length - 1; i >= 0; i--) {

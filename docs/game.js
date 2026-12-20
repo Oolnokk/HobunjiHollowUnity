@@ -2652,7 +2652,7 @@
         // Stage even immediate writes first: if browser quota rejects one,
         // the latest XP must supersede any older queued XP in folder captures.
         const saves = window.CharacterMetaSave; // Shared scoped metadata transaction queue.
-        if (!saves.stageMutation('skill-progress:' + worldId, applyProgress)) return;
+        if (!saves.stageMutation('skill-progress:' + worldId, applyProgress, { worldId })) return;
         if (deferSave || !saves.update(() => {})) saves.schedule({});
       }
 
@@ -2664,7 +2664,7 @@
         const patch = { perkRanks: snapshot, ...(plan ? { perkPlan: plan } : {}) }; // Complete preferred build for browser/folder capture.
         Object.assign(profile, patch);
         const saves = window.CharacterMetaSave; // Stage before attempting synchronous persistence.
-        if (!saves.stageMutation('preferred-perks', character => Object.assign(character, patch))) return;
+        if (!saves.stageMutation('preferred-perks', character => Object.assign(character, patch), 'character')) return;
         if (!saves.update(() => {})) saves.schedule({});
       }
 
@@ -2674,7 +2674,7 @@
       function saveStable(deferSave = false) {
         const saves = window.CharacterMetaSave; // Shared character queue also participates in folder/cloud captures.
         const patch = { stable, activeCompanionId, activeMountId, activeShoulderPetId }; // Owned by the character at the time of the award.
-        if (!saves.stageMutation('stable', ch => Object.assign(ch, patch))) return false;
+        if (!saves.stageMutation('stable', ch => Object.assign(ch, patch), 'character')) return false;
         if (deferSave === true) { saves.schedule({}); return true; } // Passive XP coalesces with the other progression writes.
         const written = saves.update(() => {}); // Explicit stable changes are still immediately persisted.
         if (!written) saves.schedule({}); // A failed write keeps the current stable snapshot pending.
@@ -11002,6 +11002,7 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
+      let lootSaveGeneration = 0, lootBackgroundInFlight = false; // Later pickups must not be acknowledged by a previously captured browser write.
       function saveMemberWorldData(saveClock = false, includeGear = false, storageTransfer = null) { // Optional food transfer commits world storage and member inventory in the same canonical save.
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
@@ -11047,6 +11048,40 @@
         if (pendingVegetationFarmSave && window.FarmEditor.saveFarmLayout()) pendingVegetationFarmSave = false;
         if (pendingLootMemberSave) saveMemberWorldData(); // Only the canonical serializer writes member data.
       }
+      async function flushLootMemberSaveBackground() {
+        if (lootBackgroundInFlight || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;
+        if (saveMemberWorldData.startupPending || !window.CharacterMetaSave?.commitMemberInBackground || !window.HobunjiAutosaveScheduler?.canMergeMetadata?.()) { flushLootMemberSave(); return; }
+        const profile = window.__hobunjiPlayerProfile; // A reload with the same IDs must still cancel a previous session's worker.
+        const worldId = _tothalWorldId(), characterId = window.__hobunjiPlayerProfile?.characterId; // Bind the asynchronous write to its original owner.
+        const isCurrent = () => pendingLootMemberSave && window.__hobunjiGameStarted === true &&
+          !window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.() &&
+          _tothalWorldId() === worldId && window.__hobunjiPlayerProfile === profile && profile?.characterId === characterId;
+        lootBackgroundInFlight = true;
+        try {
+          if (pendingVegetationFarmSave && window.FarmEditor.saveFarmLayout()) pendingVegetationFarmSave = false;
+          if (!isCurrent()) return;
+          const saves = window.CharacterMetaSave;
+          let capturedGeneration = -1, banditReceipt; // Receipts belong to the synchronous live capture, not when the worker finishes.
+          const options = {
+            worldId, capture: meta => captureMemberWorldData(meta), isCurrent,
+            onCaptured() { capturedGeneration = lootSaveGeneration; banditReceipt = window.BanditCamps?.getRetirementRevision?.(); },
+          };
+          let result = await saves.commitMemberInBackground?.(options);
+          if (result === 'conflict' && isCurrent()) result = await saves.commitMemberInBackground(options); // One bounded retry for intervening canonical writes.
+          if (!isCurrent()) return;
+          if (result === 'saved') {
+            if (capturedGeneration === lootSaveGeneration) pendingLootMemberSave = false;
+            if (banditReceipt !== undefined) window.BanditCamps?.memberSaveCommitted?.(worldId, banditReceipt);
+          } else if (result !== 'write-failed' && result !== 'cancelled') {
+            flushLootMemberSave(); // No worker, unknown mutation scope or continued conflicts: retain the original durable deadline.
+          }
+        } catch (error) {
+          window.__farmLog?.('[member-save] Deferred save: ' + String(error?.message || error), 'warn');
+        } finally {
+          lootBackgroundInFlight = false;
+          if (isCurrent() && !queuedLootMemberSave) scheduleLootMemberSave(); // Retry failures/newer pickups; never discard a dirty receipt.
+        }
+      }
       // Each flush rewrites the whole save blob (~100 ms on a large save), and a
       // fight produces a loot or vegetation event every few hits. Wait for a quiet
       // spell after the last one (capped, so steady farming still saves), instead
@@ -11056,13 +11091,14 @@
       function scheduleLootMemberSave(farmLayoutChanged = false) {
         pendingVegetationFarmSave ||= farmLayoutChanged === true;
         pendingLootMemberSave = true; // Inventory and tile changes have already completed synchronously.
+        lootSaveGeneration++;
         const nowMs = Date.now();
         if (!queuedLootMemberSave) { queuedLootMemberSave = true; lootSaveFirstPendingAt = nowMs; }
         if (lootSaveTimer !== null) clearTimeout(lootSaveTimer);
         const delay = Math.max(0, Math.min(LOOT_SAVE_QUIET_MS, lootSaveFirstPendingAt + LOOT_SAVE_MAX_WAIT_MS - nowMs));
         lootSaveTimer = setTimeout(() => {
           lootSaveTimer = null;
-          const flush = () => { queuedLootMemberSave = false; flushLootMemberSave(); };
+          const flush = () => { queuedLootMemberSave = false; void flushLootMemberSaveBackground(); };
           if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flush, { timeout: 1000 });
           else flush();
         }, delay);

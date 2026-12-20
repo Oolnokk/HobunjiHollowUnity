@@ -4358,3 +4358,45 @@ control, rather than changing the already-playtested branch.
   commits, folder integrity serialization and GC are not addressed by
   this pass. There is no claim of a measured post-#2831 frame-time reduction
   until a same-scene trace of the new build is available.
+
+### 2026-12-20 — Deferred save spikes (post-#2833)
+
+Oobmir's `Trace-20261220T142408.json.gz` on #2833 was substantially smoother
+during attacks (inclusive grip median 0.57 ms; prior comparison 12.42 ms).
+The 133 ordinary world callbacks had median 46.57 ms / p95 65.12 ms.
+Two separate main-thread save tasks remained:
+
+* 71 ms automatic folder snapshot capture (43.4 ms self in captureSnapshot,
+  15.5 ms JSON parse and ~8 ms gameplay serializers).
+* 67.3 ms deferred loot/member save (23.9 ms self in saveMemberWorldData,
+  27.9 ms self in commitWithPending, plus storage/guard overhead).
+* Subsequent ruin/discovered-locale readers parsed the full save again
+  (15.3 ms and 19.4 ms sampled). Seed those exact small JSON fields at the
+  revision of the committed browser write; invalidate on any later revision.
+
+The supplied checkpoint contains 4,081,350 characters of canonical metadata,
+including a 2,447,310-character active world and 803,039-character active
+character. On this development host (Node, 25 measured iterations after five
+warmups, synthetic one-field modification of the supplied data), median full
+parse / stringify was 14.31 / 17.65 ms. Serializing only the active world
+took 10.81 ms; the active world plus character 15.63 ms; posting immutable
+baseline and scoped record strings to a worker 1.47 ms (p95 4.77 ms).
+Full active-world clone took 21.23 ms; split stringify and detach-parse
+were 10.81 and 11.76 ms, respectively. Worker output was byte-identical to
+full native JSON serialization on all 30 iterations. These timings are
+not browser frame-time measurements.
+
+Deferred loot commits now parse, yield, freeze exact record JSON, merge on
+the existing autosave worker, then compare the original browser bytes and
+owner again before the canonical write. Newer progression/loot generations
+are not acknowledged by an older capture. Quota failures retain pending
+state. Manual/quit/transaction paths remain synchronous. Automatic folder
+capture freezes the affected records/layout together and yields between
+detachment parses; conflicting baselines retry once before the original
+synchronous path. Unscoped mutation callbacks keep their original full-save
+semantics. Save diagnostics expose worker merges, conflicts and stage timing.
+
+Remaining indivisible work includes large active-record serialization,
+browser storage/locale guard writes, primary-folder mirror serialization and
+recovery history. A same-character/same-scene browser trace is required to
+measure the actual hitch reduction, not extrapolate Node timings.

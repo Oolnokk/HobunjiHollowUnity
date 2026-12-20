@@ -156,6 +156,11 @@
     }
     if (forCompass) { _localeCompassReads++; metaRevision = window.HobunjiStorageQuota?.getSaveMetaRevision?.(); } // A cache miss seeds both revision paths.
     try {
+      if (metaRevision !== undefined && typeof window.WorldMetaStore?.loadDiscoveredLocales === 'function') {
+        const locales = window.WorldMetaStore.loadDiscoveredLocales(worldId) ?? {};
+        _discoveredLocalesCache = { worldId, raw: null, locales, revision, metaRevision };
+        return locales; // Share the canonical guarded reader and its exact post-save seed.
+      }
       const raw = localStorage.getItem('hobunjiSaveMeta') || 'null'; // Explicit map and unguarded discovery reads remain live.
       if (_discoveredLocalesCache.worldId !== worldId || _discoveredLocalesCache.raw !== raw) {
         const meta = JSON.parse(raw);

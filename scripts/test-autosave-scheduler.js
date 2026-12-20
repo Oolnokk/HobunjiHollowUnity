@@ -106,6 +106,11 @@ async function main() {
   const expected = vm.runInNewContext(core.slice(start, end) + '\ncontentFingerprint(raw)', { raw });
   assert.equal(await h.api.hash(raw), expected);
   assert.equal(h.api.getStatus().workerHashes, 1);
+  const baseline = JSON.stringify({characters:[{id:'a',xp:1}],worlds:[{id:'w',inventory:{ore:1}}]});
+  const replaced = await h.api.mergeMetadata(baseline,{characters:[],worlds:[{id:'w',raw:'{"id":"w","inventory":{"ore":2}}'}]});
+  assert.equal(replaced,JSON.stringify({characters:[{id:'a',xp:1}],worlds:[{id:'w',inventory:{ore:2}}]}));
+  assert.equal(h.api.getStatus().workerMerges,1);
+  assert.equal(h.pending(),0,'metadata merge releases worker timeout');
   h = harness({ workerFails: true });
   assert.equal(await h.api.hash(raw), null, 'worker failure requests legacy fallback');
   assert.equal(await h.api.hash(raw), null, 'broken worker stays disabled');

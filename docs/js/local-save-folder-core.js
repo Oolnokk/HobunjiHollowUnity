@@ -1245,7 +1245,11 @@
       if (!snapshot && window.__hobunjiGameStarted === true && runtime?.isReady?.() && typeof runtime.captureSnapshot === 'function') {
         const captureToken=window.GameplayHitchRecorder?.beginActivity?.('save: capture live runtime');
         let captured;
-        try { captured=runtime.captureSnapshot({ reason: reason || 'folder-sync' }); }
+        try {
+          captured = _sliceYielding && typeof runtime.captureSnapshotBackground === 'function'
+            ? await runtime.captureSnapshotBackground({ reason: reason || 'folder-sync', yieldWork: yieldSlice })
+            : runtime.captureSnapshot({ reason: reason || 'folder-sync' });
+        }
         finally { window.GameplayHitchRecorder?.endActivity?.(captureToken); } // Restore/import snapshots remain exact and bypass live capture.
         if (!captured?.ok || !captured.snapshot) throw new Error(captured?.error || 'Could not capture the live folder save.');
         snapshot = captured.snapshot;

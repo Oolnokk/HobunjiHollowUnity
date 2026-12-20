@@ -7,7 +7,7 @@
   const MAX_SLICE_MS = 6; // Upper limit for interruptible main-thread work.
   const SLOW_FRAME_MS = 25; // Avoid opportunistic work during frames slower than ~40 fps.
   const HASH_TIMEOUT_COOLDOWN_MS = 30000; // Avoid repeatedly starting stalled workers while preserving later off-thread hashing.
-  const diagnostics = { requests: 0, deferred: 0, forced: 0, lastFrameMs: null, lastBudgetMs: null, workerHashes: 0, workerFallbacks: 0, workerTimeouts: 0, workerCooldownSkips: 0, workerBusySkips: 0, cancelledWaits: 0, cancelledHashes: 0, lastWorkerPostMs: null, lastWorkerRoundTripMs: null }; // Save Diagnostics counters.
+  const diagnostics = { requests: 0, deferred: 0, forced: 0, lastFrameMs: null, lastBudgetMs: null, workerHashes: 0, workerMerges: 0, workerFallbacks: 0, workerTimeouts: 0, workerCooldownSkips: 0, workerBusySkips: 0, cancelledWaits: 0, cancelledHashes: 0, lastWorkerPostMs: null, lastWorkerRoundTripMs: null }; // Save Diagnostics counters.
   const scriptUrl = document.currentScript?.src; // Resolve worker relative to the loader, including hosted builds.
   let waitId = 0; // Unique temporary subscriptions on the shared frame owner.
   let worker = null, workerDisabled = false, workerBusy = false, jobId = 0; // Lazy, single reusable hashing worker.
@@ -72,7 +72,7 @@
       schedule();
     });
   }
-  function hash(raw, { signal, timeout = 2000 } = {}) {
+  function runWorker(raw, records, { signal, timeout = 2000 } = {}) {
     if (workerDisabled || !scriptUrl || typeof root.Worker !== 'function' || signal?.aborted || timeout <= 0) return Promise.resolve(null);
     if (clock() < workerRetryAt) { diagnostics.workerCooldownSkips++; return Promise.resolve(null); }
     if (workerBusy) { diagnostics.workerBusySkips++; return Promise.resolve(null); } // Never replace another job's handlers.
@@ -82,7 +82,7 @@
       const id = ++jobId; // Reject stale responses from a prior job.
       const started = clock(); // Round-trip includes main-thread string cloning and worker startup.
       const onAbort = () => finish(null, false, true);
-      const finish = (digest, failed = false, cancelled = false, timedOut = false) => {
+      const finish = (result, failed = false, cancelled = false, timedOut = false) => {
         if (settled) return;
         settled = true;
         workerBusy = false;
@@ -96,13 +96,21 @@
           else diagnostics.cancelledHashes++;
           worker?.terminate();
           worker = null;
-        } else diagnostics.workerHashes++;
-        resolve(digest);
+        } else if (result !== null) {
+          if (records) diagnostics.workerMerges++;
+          else diagnostics.workerHashes++;
+        }
+        resolve(result);
       };
       try {
-        if (!worker) worker = new root.Worker(new URL('autosave-hash-worker.js?v=1', scriptUrl));
+        if (!worker) worker = new root.Worker(new URL('autosave-hash-worker.js?v=2', scriptUrl));
         worker.onmessage = ({ data }) => {
           if (data?.id !== id) return;
+          if (records) {
+            // A malformed scope uses the canonical synchronous fallback; do not disable a healthy worker.
+            finish(typeof data.merged === 'string' && data.merged.startsWith('{') ? data.merged : null);
+            return;
+          }
           if (typeof data.digest !== 'string' || !data.digest.startsWith(raw.length + ':') || !/^\d+:[0-9a-z]+:[0-9a-z]+$/.test(data.digest)) finish(null, true);
           else finish(data.digest);
         };
@@ -111,10 +119,12 @@
         signal?.addEventListener('abort', onAbort, { once: true });
         timer = setTimeout(() => finish(null, false, false, true), timeout); // Deadline expiry falls back now; retry the worker after a bounded cooldown.
         const postStarted = clock(); // Measure synchronous transfer cost rather than assuming the worker is free.
-        worker.postMessage({ id, raw });
+        worker.postMessage(records ? { id, raw, records } : { id, raw });
         diagnostics.lastWorkerPostMs = clock() - postStarted;
       } catch { finish(null, true); }
     });
   }
-  root.HobunjiAutosaveScheduler = { wait, hash, getStatus: () => ({ ...diagnostics }) };
+  const hash = (raw, options) => runWorker(raw, null, options);
+  const mergeMetadata = (raw, records, options) => runWorker(raw, records, options);
+  root.HobunjiAutosaveScheduler = { wait, hash, mergeMetadata, isWorkerBusy: () => workerBusy, canMergeMetadata: () => !workerDisabled && clock() >= workerRetryAt && !!scriptUrl && typeof root.Worker === 'function', getStatus: () => ({ ...diagnostics }) };
 })();
