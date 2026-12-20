@@ -110,20 +110,20 @@
     'engh-sho::female': [-0.18678622648700421,0.69825,0],
   });
 
-  const DRENKIRRA_SHOULDER_GRIP_YAW_DEG = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
+  const DRENKIRRA_SHOULDER_GRIP_YAW_DEG_UNUSED = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
   const creatureRecords = [
     ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[-0.0036970156287619823,-0.11914729549653388,0.09707381568917758],[[2,2],[2,2],[0.9,0.9]],null],
-    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.28,0.28]],2],
-    ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.33,0.33]],null],
-    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.46,0.46]],null],
-    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.3,0.3]],null],
-    ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.34,0.34]],null],
-    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[0,-0.27834423457602814,0.051543592657975104],[[1,1],[0.75,0.75],[0.44,0.44]],null], // Shoulder grip only from Rig Coordinates export (31); sizes and saddle unchanged.
+    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.3027,0.3027]],2],
+    ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.3578,0.3578]],null],
+    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.4404,0.4404]],null],
+    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.2477,0.2477]],null],
+    ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.355,0.355]],null],
+    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[0,-0.27834423457602814,0.051543592657975104],[[1,1],[0.75,0.75],[0.4404,0.4404]],null], // Shoulder grip only from Rig Coordinates export (31); sizes and saddle unchanged.
     // Recovered saddle and shoulder-grip authoring from the October 22 exports (19), (20), and (21).
-    ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.05838103969211583,-0.06616055534830413,0.05330590874914502],[[1.75,1.75],[1,1],[0.78,0.78]],null],
-    ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[-0.010120303229480966,-0.112,0.04704726667943677],[[1.5,1.5],[1,1],[0.62,0.62]],null],
+    ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.05838103969211583,-0.06616055534830413,0.05330590874914502],[[1.75,1.75],[1,1],[0.688,0.688]],null],
+    ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[-0.010120303229480966,-0.112,0.04704726667943677],[[1.5,1.5],[1,1],[0.6055,0.6055]],null],
     // New November 16 authoring: independently maintained Moot creature shoulder and size profile.
-    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[-0.025089981086965647,-0.15385265003054222,0.0024621607195501813],[[1,1],[0.67,0.67],[0.43,0.43]],null],
+    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[-0.025089981086965647,-0.15385265003054222,0.0024621607195501813],[[1,1],[0.67,0.67],[0.4657,0.4657]],null],
   ];
   const staleCreatureSaddles = Object.freeze({ // Used by reconcileProfiles and the Animation Author repair bridge to migrate only exact superseded defaults.
     drenkirra: Object.freeze([Object.freeze([0,0.09289353489875796,0.02])]),
@@ -219,14 +219,14 @@
       && ['large','medium','small'].every(size => sameNumber(offsets[size], row[size])));
   const creatureGroundOffsets = Object.freeze({
     drenkirra: Object.freeze({ large: 0.45, medium: 0.4, small: 0.17 }),
-    grehlr: Object.freeze({ large: 0.625, medium: 0.325, small: 0.146 }),
-    'gar-wolf': Object.freeze({ large: 0.525, medium: 0.35, small: 0.131 }),
-    'dabinggi-hound': Object.freeze({ large: 0.7, medium: 0.35, small: 0.118 }),
-    uumkaoii: Object.freeze({ large: 0.75, medium: 0.25, small: 0.0625 }),
-    puktuk: Object.freeze({ large: 0.3, medium: 0.175, small: 0.146 }),
-    'voorg-ass': Object.freeze({ large: 0.39, medium: 0.3, small: 0.142 }), // October 25 Rig Coordinates export.
-    nelk: Object.freeze({ large: 0.45, medium: 0.25, small: 0.115 }),
-    nazgraku: Object.freeze({ large: 0.31, medium: 0.2, small: 0.087 }),
+    grehlr: Object.freeze({ large: 0.625, medium: 0.325, small: 0.1568 }),
+    'gar-wolf': Object.freeze({ large: 0.525, medium: 0.35, small: 0.169 }),
+    'dabinggi-hound': Object.freeze({ large: 0.7, medium: 0.35, small: 0.1556 }),
+    uumkaoii: Object.freeze({ large: 0.75, medium: 0.25, small: 0.0847 }),
+    puktuk: Object.freeze({ large: 0.3, medium: 0.175, small: 0.1524 }),
+    'voorg-ass': Object.freeze({ large: 0.39, medium: 0.3, small: 0.1588 }), // October 25 Rig Coordinates export.
+    nelk: Object.freeze({ large: 0.45, medium: 0.25, small: 0.088 }),
+    nazgraku: Object.freeze({ large: 0.31, medium: 0.2, small: 0.1014 }),
     moot: Object.freeze({ large: -300, medium: -0.3, small: 0 }), // Nonpositive authored values retain Auto-ground fallback.
   });
   const skeeriChatheadFrame = Object.freeze({ x: 0, y: 0.13237000154200135, width: 0.3375181046139375, height: 0.5090111136492306, coordinateSpace: 'sprite-normalized-top-left', version: 1 }); // Shared idle-sprite chathead crop for every Skeeri size variant.
@@ -265,7 +265,7 @@
       },
       anchors: {
         posterior: identityAnchor([0,0,0]),
-        shoulderPerch: { ...identityAnchor(perch), scale: { x: perch[3], y: perch[3], z: perch[3] }, sourcePixel: { ...shoulderPerchRule.sourcePixel } },
+        shoulderPerch: { ...identityAnchor(perch, -61), scale: { x: perch[3], y: perch[3], z: perch[3] }, sourcePixel: { ...shoulderPerchRule.sourcePixel } },
         leftHandShoulder: identityAnchor(left),
         rightHandShoulder: identityAnchor(right),
       },
@@ -289,7 +289,7 @@
   nohuknukCharacterRig.anchors.rightHandShoulder = identityAnchor([-0.35, 0.70, 0]); // Nohuknuk's right-hand socket, adjustable in Rig Coordinates.
   const nohuknukPerchPixel = { x: 100, y: 110 }; // Approximate shoulder reference in the 200px portrait preview; later Rig Coordinates authoring may refine it.
   nohuknukCharacterRig.anchors.shoulderPerch = {
-    ...identityAnchor([-0.35, 0.70, 0]), scale: { x: 1.346719, y: 1.346719, z: 1.346719 }, sourcePixel: { ...nohuknukPerchPixel },
+    ...identityAnchor([-0.35, 0.70, 0], -61), scale: { x: 1.346719, y: 1.346719, z: 1.346719 }, sourcePixel: { ...nohuknukPerchPixel },
   }; // Nohuknuk's own right-hand shoulder location; his bipedal monster's authored attack orbit is 1x, not the Engh-sho donor's 0.7x.
   nohuknukCharacterRig.posteriorRule = {
     ...nohuknukCharacterRig.posteriorRule,
@@ -319,7 +319,7 @@
     };
     masterCreatures[kind] = {
       kind, chatheadFrame: creatureChatheadFrames[kind] ? { ...creatureChatheadFrames[kind] } : null,
-      anchors: { saddle: identityAnchor(saddle), shoulderGrip: identityAnchor(shoulderGrip, kind === 'drenkirra' ? DRENKIRRA_SHOULDER_GRIP_YAW_DEG : (kind === 'uumkaoii' ? 0 : -61)) }, // Reverse Drenkirra's whole-pet Y rotation; Uumkao'ii remains neutral and other authored grips remain unchanged.
+      anchors: { saddle: identityAnchor(saddle), shoulderGrip: identityAnchor(shoulderGrip, 0) }, // Reverse Drenkirra's whole-pet Y rotation; Uumkao'ii remains neutral and other authored grips remain unchanged.
       saddleRule,
       shoulderGripRule: { source: kind === 'moot' ? 'rig-anchor-gizmo' : kind === 'voorg-ass' ? 'animation-author-export-2026-11-24' : creatureAuthoredSource, coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
       sizeScales, groundOffsets: { ...(creatureGroundOffsets[kind] || { large:0, medium:0, small:0 }) },
@@ -353,9 +353,9 @@
     chatheadFrame: { x: 0.0321, y: 0.25239999999999996, width: 0.21050000000000002, height: 0.34090000000000004, coordinateSpace: 'sprite-normalized-top-left', version: 1 }, // Authored dialogue crop from Rig Coordinates export (38).
     anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: identityAnchor([0, -0.05596633162050327, 0.06962064405051654]) },
     shoulderGripRule: { source: 'native-flying-sprite-foot', coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
-    sizeScales: { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1.5, y: 1.5 } },
-    groundOffsets: { large: pingdortFootLift, medium: 0.218, small: 0.105 },
-    sizeScalePercentages: sizeScalePercentages({ large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1.5, y: 1.5 } }),
+    sizeScales: { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } },
+    groundOffsets: { large: pingdortFootLift, medium: 0.218, small: 0.1768 },
+    sizeScalePercentages: sizeScalePercentages({ large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } }),
     saddleRule: {},
     sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds', authoredDefaultVersion: 6, authoredFixed: true },
     shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 4,
@@ -373,14 +373,17 @@
     groundOffsets: { ...skeeriMediumGroundOffsets },
     saddleRule: {},
     shoulderGripRule: {},
-    sizeScales: { large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } },
+    sizeScales: { large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.1871, y: 0.1871 } },
     sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds' },
     shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 6,
-    sizeScalePercentages: sizeScalePercentages({ large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } }),
+    sizeScalePercentages: sizeScalePercentages({ large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.1871, y: 0.1871 } }),
   };
   masterCreatures['skeeri-medium'] = { ...skeeriMediumRig, chatheadFrame: { ...creatureChatheadFrames['skeeri-medium'] } };
   const skeeriUnscaledSizeClasses = { // Native-width ruin varieties must not also apply Medium Skeeri's unrelated size multipliers.
     large: { x: 1, y: 1 }, medium: { x: 1, y: 1 }, small: { x: 1, y: 1 },
+  };
+  const skeeriSmallSizeClasses = { // Authored Small-skeeri variant: only its Small class differs from the neutral ruin sizes.
+    large: { x: 1, y: 1 }, medium: { x: 1, y: 1 }, small: { x: 0.578, y: 0.578 },
   };
   const skeeriDomesticSizeClasses = { // Domestic Skeeri use the Small native .65-width body, so inherited Medium/Large Size must grow with its ground lift.
     large: { x: 2.2 / 0.65, y: 2.2 / 0.65 }, medium: { x: 1.15 / 0.65, y: 1.15 / 0.65 }, small: { x: 1, y: 1 },
@@ -392,10 +395,10 @@
       anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: clone(skeeriShoulderGrip) },
       groundOffsets: { ...skeeriGroundOffsets },
       saddleRule: {}, shoulderGripRule: {},
-      sizeScales: clone(kind === 'skeeri' ? skeeriDomesticSizeClasses : skeeriUnscaledSizeClasses),
+      sizeScales: clone(kind === 'skeeri' ? skeeriDomesticSizeClasses : kind === 'skeeri-small' ? skeeriSmallSizeClasses : skeeriUnscaledSizeClasses),
       sizeScaleRule: { ...skeeriMediumRig.sizeScaleRule },
       shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 4,
-      sizeScalePercentages: sizeScalePercentages(kind === 'skeeri' ? skeeriDomesticSizeClasses : skeeriUnscaledSizeClasses),
+      sizeScalePercentages: sizeScalePercentages(kind === 'skeeri' ? skeeriDomesticSizeClasses : kind === 'skeeri-small' ? skeeriSmallSizeClasses : skeeriUnscaledSizeClasses),
     };
   }
 
@@ -415,16 +418,16 @@
 
 
   // Tzatzul hatchlings have separate authored sockets and a smaller native body; never mirror the adult rig.
-  for (const [kind, saddleY, gripY, mediumLift] of [
-    ['tzatzul', 0.24489795684814464, -0.3129251670837402, 0.5],
-    ['tzatzul-hatchling', 0.1530612230300904, -0.19557822942733763, 0.3],
+  for (const [kind, saddleY, gripY, mediumLift, smallScale] of [
+    ['tzatzul', 0.24489795684814464, -0.3129251670837402, 0.5, 0.35],
+    ['tzatzul-hatchling', 0.1530612230300904, -0.19557822942733763, 0.3, 0.7287],
   ]) {
     masterCreatures[kind] = {
       kind, anchors: { saddle: identityAnchor([0, saddleY, 0.02]), shoulderGrip: identityAnchor([0, gripY, 0]) },
-      sizeScales: { large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: 0.35, y: 0.35 } },
+      sizeScales: { large: { x: 1.5, y: 1.5 }, medium: { x: 1, y: 1 }, small: { x: smallScale, y: smallScale } },
       groundOffsets: { large: 0, medium: mediumLift, small: 0 }, saddleRule: {}, shoulderGripRule: {},
       sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds' },
-      sizeScalePercentages: { large: { x: 150, y: 150 }, medium: { x: 100, y: 100 }, small: { x: 35, y: 35 } },
+      sizeScalePercentages: { large: { x: 150, y: 150 }, medium: { x: 100, y: 100 }, small: { x: smallScale * 100, y: smallScale * 100 } },
     };
   }
   const MASTER_PROVENANCE = Object.freeze({
@@ -439,28 +442,6 @@
 
   const suppliedCreatureShoulderGrips = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.15328485004424916, 0.05005642846433017], "grehlr": [0.01, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0.01, -0.2635035416954669, 0.09330043479846822], "dabinggi-hound": [-0.16036566987282258, -0.28730296598186056, 0.16166085960199394], "uumkaoii": [0, -0.4429208525666603, -0.004605298975405354], "puktuk": [0, -0.26651213068995133, 0.07660480218373375], "voorg-ass": [0, -0.2309058299784625, 0.05843953083730209], "nelk": [0.06204949382557142, -0.14902354273018875, 0.12574166080171223], "nazgraku": [-0.010120303229480966, -0.1393306736764196, 0.03788112709874161], "moot": [-0.01559477578207618, -0.2534061879340175, 0.008574358531148657], "pingdort": [0, -0.10491884728619276, 0.12938182635140583], "skeeri-medium": [0, -0.22812293694092436, 0.0102310515982494], "skeeri": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-small": [0, -0.13113890627159855, 0.013703442604618532], "skeeri-large": [0, -0.05596633162050327, 0.06962064405051654], "omgurku-lower": [0, 0, 0], "tzatzul": [0, -0.3129251670837402, 0], "tzatzul-hatchling": [0, -0.19557822942733763, 0]}); // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export (12); saddles in that export already matched.
   for (const [kind, position] of Object.entries(suppliedCreatureShoulderGrips)) if (masterCreatures[kind]) masterCreatures[kind].anchors.shoulderGrip.position = { x: 0, y: position[1], z: position[2] }; // Grip X is always 0.
-  for (const profile of Object.values(masterCreatures)) profile.anchors.shoulderGrip.rotationDeg = { ...profile.anchors.shoulderGrip.rotationDeg, y: 0 }; // Creature grips are neutral; the facing correction now lives on the character perch.
-  for (const profile of Object.values(masterCharacters)) if (profile.anchors?.shoulderPerch) profile.anchors.shoulderPerch.rotationDeg = { ...profile.anchors.shoulderPerch.rotationDeg, y: -61 }; // Every NPC/character perch carries the -61 degree yaw.
-  const shoulderFitSmallClassFactors = Object.freeze({"grehlr": 1.074, "gar-wolf": 1.29, "dabinggi-hound": 1.319, "uumkaoii": 1.355, "puktuk": 1.044, "voorg-ass": 1.118, "nelk": 0.765, "nazgraku": 1.166, "moot": 1.083, "pingdort": 1.684, "tzatzul-hatchling": 2.082}); // Former shoulder-only multipliers, now folded into each species' Small class (Drenkirra is the unscaled anchor).
-  for (const [kind, factor] of Object.entries(shoulderFitSmallClassFactors)) {
-    const profile = masterCreatures[kind];
-    if (!profile) continue;
-    const round4 = value => Math.round(value * 1e4) / 1e4;
-    const size = round4(profile.sizeScales.small.x * factor);
-    profile.sizeScales.small = { x: size, y: size };
-    if (Number(profile.groundOffsets?.small) > 0) profile.groundOffsets.small = round4(profile.groundOffsets.small * factor);
-    if (profile.sizeScalePercentages) profile.sizeScalePercentages.small = { x: size * 100, y: size * 100 };
-  }
-  const leafPerchAuthoredAgainst = 0.880703, leafPerchFinal = 0.8; // Animal Small scales were authored while Leaf (engh-sho male) wore 0.880703; Leaf was then scaled to 0.8 for Drenkirra, so each is restored by the ratio to keep its authored look.
-  const userAuthoredSmallScales = Object.freeze({ grehlr: 0.275, 'gar-wolf': 0.325, 'dabinggi-hound': 0.4, uumkaoii: 0.225, 'voorg-ass': 0.4, nelk: 0.625, nazgraku: 0.55, 'skeeri-medium': 0.17, 'skeeri-small': 0.525 });
-  for (const [kind, authored] of Object.entries(userAuthoredSmallScales)) {
-    const profile = masterCreatures[kind];
-    if (!profile) continue;
-    const size = Math.round(authored * leafPerchAuthoredAgainst / leafPerchFinal * 1e4) / 1e4;
-    profile.sizeScales.small = { x: size, y: size };
-    if (profile.sizeScalePercentages) profile.sizeScalePercentages.small = { x: size * 100, y: size * 100 };
-  }
-  if (masterCreatures.pingdort) { masterCreatures.pingdort.sizeScales.small = { x: 1, y: 1 }; if (masterCreatures.pingdort.sizeScalePercentages) masterCreatures.pingdort.sizeScalePercentages.small = { x: 100, y: 100 }; } // Author-chosen Pingdort Small (about 1.0); the 2.526 shoulder fold was far too large.
   for (const [kind, shoulderScale] of Object.entries(creatureShoulderScales)) if (masterCreatures[kind]) masterCreatures[kind].shoulderScale = shoulderScale; // Applied only while perched on a carrier's shoulder.
   const masterProfiles = { characters: clone(masterCharacters), creatures: clone(masterCreatures), creatureTransformAliases };
   const master = { version: MASTER_VERSION, schema: MASTER_SCHEMA, assembledAt: '2026-09-03', provenance: MASTER_PROVENANCE, transformSpeciesAliases: characterTransformAliases, profiles: masterProfiles };
