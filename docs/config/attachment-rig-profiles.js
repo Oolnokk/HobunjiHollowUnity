@@ -113,17 +113,17 @@
   const DRENKIRRA_SHOULDER_GRIP_YAW_DEG_UNUSED = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
   const creatureRecords = [
     ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[-0.0036970156287619823,-0.11914729549653388,0.09707381568917758],[[2,2],[2,2],[0.9,0.9]],null],
-    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.3027,0.3027]],2],
-    ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.3578,0.3578]],null],
-    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.4404,0.4404]],null],
-    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.2477,0.2477]],null],
-    ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.355,0.355]],null],
-    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[0,-0.1921,0.051543592657975104],[[1,1],[0.75,0.75],[0.4404,0.4404]],null], // Shoulder grip from Rig Coordinates export (31), Y moved up with the 2026-12-20 leg squish (legs from 62% at 50%); sizes and saddle unchanged.
+    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.3149,0.3149]],2],
+    ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.3781,0.3781]],null],
+    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.4626,0.4626]],null],
+    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.3426,0.3426]],null],
+    ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.2499,0.2499]],null],
+    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[0,-0.1921,0.051543592657975104],[[1,1],[0.75,0.75],[0.4638,0.4638]],null], // Shoulder grip from Rig Coordinates export (31), Y moved up with the 2026-12-20 leg squish (legs from 62% at 50%); sizes and saddle unchanged.
     // Recovered saddle and shoulder-grip authoring from the October 22 exports (19), (20), and (21).
-    ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.05838103969211583,-0.06616055534830413,0.05330590874914502],[[1.75,1.75],[1,1],[0.688,0.688]],null],
-    ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[-0.010120303229480966,-0.112,0.04704726667943677],[[1.5,1.5],[1,1],[0.6055,0.6055]],null],
+    ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.05838103969211583,-0.06616055534830413,0.05330590874914502],[[1.75,1.75],[1,1],[0.6579,0.6579]],null],
+    ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[-0.010120303229480966,-0.112,0.04704726667943677],[[1.5,1.5],[1,1],[0.624,0.624]],null],
     // New November 16 authoring: independently maintained Moot creature shoulder and size profile.
-    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[-0.025089981086965647,-0.1437,0.0024621607195501813],[[1,1],[0.67,0.67],[0.4657,0.4657]],null], // Grip Y moved up with the 2026-12-20 leg squish (legs from 64% at 45%).
+    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[-0.025089981086965647,-0.1437,0.0024621607195501813],[[1,1],[0.67,0.67],[0.3992,0.3992]],null], // Grip Y moved up with the 2026-12-20 leg squish (legs from 64% at 45%).
   ];
   const staleCreatureSaddles = Object.freeze({ // Used by reconcileProfiles and the Animation Author repair bridge to migrate only exact superseded defaults.
     drenkirra: Object.freeze([Object.freeze([0,0.09289353489875796,0.02])]),
@@ -179,13 +179,15 @@
   });
   const legacyForcedSmallSizeScales = Object.freeze({ grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }), moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }) }); // Old editor-forced Grehlr Small default (V15.22 fallback).
   const previousSmallSizeScales = Object.freeze({ // Master Small rows from the immediately preceding commit (never values an author may have typed on purpose); migrates only untouched copies.
-    grehlr: Object.freeze({ small: Object.freeze({ x: 0.3007, y: 0.3007 }) }),
-    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.4257, y: 0.4257 }) }),
-    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.6067, y: 0.6067 }) }),
-    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.4065, y: 0.4065 }) }),
-    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.4919, y: 0.4919 }) }),
-    nelk: Object.freeze({ small: Object.freeze({ x: 0.5967, y: 0.5967 }) }),
-    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.7229, y: 0.7229 }) }),
+    grehlr: Object.freeze({ small: Object.freeze({ x: 0.3027, y: 0.3027 }) }),
+    'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.3578, y: 0.3578 }) }),
+    'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.4404, y: 0.4404 }) }),
+    uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.2477, y: 0.2477 }) }),
+    'voorg-ass': Object.freeze({ small: Object.freeze({ x: 0.4404, y: 0.4404 }) }),
+    nelk: Object.freeze({ small: Object.freeze({ x: 0.688, y: 0.688 }) }),
+    nazgraku: Object.freeze({ small: Object.freeze({ x: 0.6055, y: 0.6055 }) }),
+    puktuk: Object.freeze({ small: Object.freeze({ x: 0.355, y: 0.355 }) }),
+    moot: Object.freeze({ small: Object.freeze({ x: 0.4657, y: 0.4657 }) }),
     'skeeri-small': Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
   });
 
@@ -217,16 +219,20 @@
   const isStaleGroundOffsets = (kind, offsets) => !!offsets
     && [staleCreatureGroundOffsets[kind], supersededCreatureGroundOffsets[kind]].some(row => row
       && ['large','medium','small'].every(size => sameNumber(offsets[size], row[size])));
+  // 2026-12-20: Small sizes compressed from each species' natural size (default class x idle opaque area).
+  // The perched (deformed) opaque size is proportional to natural^0.3 at the previous average level, so natural
+  // order holds with small gaps (uumkao'ii > grehlr > gar-wolf > moot ~ nelk > dabinggi ~ nazgraku ~ voorg-ass > puktuk).
+  // Measured on Rig Coordinates perch renders. Small ground offsets scale with the same factor.
   const creatureGroundOffsets = Object.freeze({
     drenkirra: Object.freeze({ large: 0.45, medium: 0.4, small: 0.17 }),
-    grehlr: Object.freeze({ large: 0.625, medium: 0.325, small: 0.1568 }),
-    'gar-wolf': Object.freeze({ large: 0.525, medium: 0.35, small: 0.169 }),
-    'dabinggi-hound': Object.freeze({ large: 0.7, medium: 0.35, small: 0.1556 }),
-    uumkaoii: Object.freeze({ large: 0.75, medium: 0.25, small: 0.0847 }),
-    puktuk: Object.freeze({ large: 0.3, medium: 0.175, small: 0.1524 }),
-    'voorg-ass': Object.freeze({ large: 0.39, medium: 0.3, small: 0.1588 }), // October 25 Rig Coordinates export.
-    nelk: Object.freeze({ large: 0.45, medium: 0.25, small: 0.088 }),
-    nazgraku: Object.freeze({ large: 0.31, medium: 0.2, small: 0.1014 }),
+    grehlr: Object.freeze({ large: 0.625, medium: 0.325, small: 0.1631 }),
+    'gar-wolf': Object.freeze({ large: 0.525, medium: 0.35, small: 0.1786 }),
+    'dabinggi-hound': Object.freeze({ large: 0.7, medium: 0.35, small: 0.1634 }),
+    uumkaoii: Object.freeze({ large: 0.75, medium: 0.25, small: 0.1172 }),
+    puktuk: Object.freeze({ large: 0.3, medium: 0.175, small: 0.1073 }),
+    'voorg-ass': Object.freeze({ large: 0.39, medium: 0.3, small: 0.1673 }), // October 25 Rig Coordinates export.
+    nelk: Object.freeze({ large: 0.45, medium: 0.25, small: 0.0842 }),
+    nazgraku: Object.freeze({ large: 0.31, medium: 0.2, small: 0.1045 }),
     moot: Object.freeze({ large: -300, medium: -0.3, small: 0 }), // Nonpositive authored values retain Auto-ground fallback.
   });
   const skeeriChatheadFrame = Object.freeze({ x: 0, y: 0.13237000154200135, width: 0.3375181046139375, height: 0.5090111136492306, coordinateSpace: 'sprite-normalized-top-left', version: 1 }); // Shared idle-sprite chathead crop for every Skeeri size variant.
