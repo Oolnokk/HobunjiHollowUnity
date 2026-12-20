@@ -50,7 +50,6 @@
   const _enemySightRaycaster = new THREE.Raycaster(); // Reuses real scene-geometry ray tests for NPC perception without allocating a raycaster per hostile.
   const _enemySightDirection = new THREE.Vector3(); // Reused normalized observer-to-target ray direction.
   const _enemySightHits = []; // Reused ray hit list; the nearest opaque scene mesh is enough to block perception.
-  const PROJECTILE_TRAIL_MAX_POINTS = 14; // Caps each comet ribbon's geometry and per-frame update cost.
   const PROJECTILE_TRAIL_MAX_LANES = 4; // Mirrors the melee trail's readable multi-affliction lane limit.
   const SPECIAL_AMMO_MAX = 8; // Shared character resource cap displayed by the ranged loadout and ammo arch.
   const SPECIAL_AMMO_LOOT_CHANCE = 0.72; // High per-corpse chance requested for creatures and bandits.
@@ -767,9 +766,14 @@
   const projectileGeometryPool = []; // Used by exact-dimension plane/collider acquire/release.
   const projectileGeometryKeys = new WeakMap(); // Ownership and dimensions.
   const pooledProjectileMaterials = new WeakSet(); // Ownership of sprite materials.
-  const projectileTrailPool = []; // Retired trail buffer/material pairs; mesh wrappers are never reused across scenes.
   const PROJECTILE_POOL_LIMIT = 16;
-  const projectilePoolStats = { materialReuses: 0, geometryReuses: 0, trailReuses: 0, overflowDisposals: 0 };
+  const projectilePoolStats = { materialReuses: 0, geometryReuses: 0, overflowDisposals: 0 };
+  function projectilePoolSnapshot() {
+    const trailGpu = window.CombatProjectileTrails?.debugSnapshot(); // Include extracted ribbon pool in the existing mobile report.
+    return { ...projectilePoolStats, overflowDisposals: projectilePoolStats.overflowDisposals + (trailGpu?.overflowDisposals ?? 0),
+      materials: projectileMaterialPool.length, geometries: projectileGeometryPool.length,
+      trails: trailGpu?.pooled ?? 0, trailReuses: trailGpu?.reused ?? 0, trailGpu };
+  }
   function acquireProjectileMaterial(texture) {
     const material = projectileMaterialPool.pop();
     if (material) {
@@ -943,85 +947,14 @@
     });
   }
 
-  function createProjectileTrails(scene, colorEntries, radiusPx) {
-    const laneCount = colorEntries.length; // All lanes of one projectile share one GPU draw and buffer pair.
-    if (!laneCount) return [];
-    const trailWidth = Math.max(0.012, radiusPx / deps.TILE * 0.32);
-    const poolIndex = projectileTrailPool.findIndex(entry => entry.laneCount === laneCount);
-    let geometry, material;
-    if (poolIndex >= 0) {
-      ({ geometry, material } = projectileTrailPool.splice(poolIndex, 1)[0]);
-      projectilePoolStats.trailReuses++;
-    } else {
-      geometry = new THREE.BufferGeometry();
-      const verticesPerSample = laneCount * 2; // Sample-major layout permits a contiguous indexed draw range.
-      const positions = new Float32Array(PROJECTILE_TRAIL_MAX_POINTS * verticesPerSample * 3);
-      const colors = new Float32Array(positions.length);
-      const indices = [];
-      for (let i = 0; i < PROJECTILE_TRAIL_MAX_POINTS - 1; i++) for (let lane = 0; lane < laneCount; lane++) {
-        const a = i * verticesPerSample + lane * 2, b = a + 1, c = a + verticesPerSample, d = c + 1;
-        indices.push(a, b, c, b, d, c);
-      }
-      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geometry.setIndex(indices);
-      material = new THREE.MeshBasicMaterial({
-        transparent: true, opacity: 0.86, depthWrite: false, vertexColors: true,
-        blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
-      });
-    }
-    geometry.setDrawRange(0, 0);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = 'projectileCometTrail:batched';
-    mesh.frustumCulled = false;
-    mesh.renderOrder = (deps.heldObjectRenderOrder || 1.5) - 0.01;
-    scene.add(mesh);
-    return [{ mesh, laneCount, trailWidth, colors: colorEntries.map(entry => new THREE.Color(entry.color)) }];
+  function createProjectileTrails(scene, colorEntries, radiusPx, x, y, z) {
+    const trail = window.CombatProjectileTrails?.create(scene, colorEntries, Math.max(0.012, radiusPx / deps.TILE * 0.32),
+      (deps.heldObjectRenderOrder || 1.5) - 0.01, x, y, z); // Preserve the original trail width, layer and first muzzle point.
+    return trail ? [trail] : [];
   }
 
   function updateProjectileTrails(p) {
-    const batch = p.trailMeshes[0]; // No history work when the projectile has no colored trails.
-    if (!batch) return;
-    const points = p.trailPoints, cap = PROJECTILE_TRAIL_MAX_POINTS;
-    let start = p.trailStart || 0; // Circular buffer start; reuse every sample once full.
-    const prior = points[(start + points.length - 1) % cap];
-    const x = p.x / deps.TILE, y = p.mesh.position.y - 0.01, z = p.y / deps.TILE;
-    if (prior && Math.hypot(x - prior.x, z - prior.z) <= 0.01 && Math.abs(y - prior.y) <= 0.01) return;
-    if (points.length === cap) {
-      const sample = points[start];
-      sample.x = x; sample.y = y; sample.z = z;
-      p.trailStart = start = (start + 1) % cap;
-    } else points.push({ x, y, z });
-    const count = points.length;
-    if (count < 2) return;
-    const positionAttr = batch.mesh.geometry.attributes.position;
-    const colorAttr = batch.mesh.geometry.attributes.color;
-    const laneCount = batch.laneCount;
-    for (let i = 0; i < count; i++) {
-      const sample = points[(start + i) % cap];
-      const before = points[(start + Math.max(0, i - 1)) % cap];
-      const after = points[(start + Math.min(count - 1, i + 1)) % cap];
-      const dx = after.x - before.x, dz = after.z - before.z;
-      const length = Math.hypot(dx, dz) || 1;
-      const px = -dz / length, pz = dx / length;
-      const u = i / Math.max(1, count - 1);
-      const halfWidth = batch.trailWidth * (0.18 + u * 0.82);
-      const intensity = 0.05 + 0.95 * u * u; // Shared tangent and taper once per sample, not per affliction.
-      for (let lane = 0; lane < laneCount; lane++) {
-        const laneOffset = (lane - (laneCount - 1) / 2) * batch.trailWidth * 1.45;
-        const centerX = sample.x + px * laneOffset, centerZ = sample.z + pz * laneOffset;
-        const vertex = (i * laneCount + lane) * 2;
-        const color = batch.colors[lane];
-        positionAttr.setXYZ(vertex, centerX - px * halfWidth, sample.y, centerZ - pz * halfWidth);
-        positionAttr.setXYZ(vertex + 1, centerX + px * halfWidth, sample.y, centerZ + pz * halfWidth);
-        colorAttr.setXYZ(vertex, color.r * intensity, color.g * intensity, color.b * intensity);
-        colorAttr.setXYZ(vertex + 1, color.r * intensity, color.g * intensity, color.b * intensity);
-      }
-    }
-    positionAttr.needsUpdate = true;
-    colorAttr.needsUpdate = true;
-    batch.mesh.geometry.setDrawRange(0, (count - 1) * laneCount * 6);
-    batch.mesh.visible = true;
+    window.CombatProjectileTrails?.update(p.trailMeshes[0], p.x / deps.TILE, p.mesh.position.y - 0.01, p.y / deps.TILE);
   }
 
   function projectileFiniteStat(value, fallback, min = 0) {
@@ -1061,20 +994,8 @@
   }
 
   function disposeProjectileTrails(p) {
-    for (const lane of p.trailMeshes || []) {
-      lane.mesh.parent?.remove(lane.mesh);
-      if (projectileTrailPool.length < PROJECTILE_POOL_LIMIT) {
-        lane.mesh.geometry.setDrawRange(0, 0);
-        lane.mesh.visible = false;
-        projectileTrailPool.push({ geometry: lane.mesh.geometry, material: lane.mesh.material, laneCount: lane.laneCount });
-      } else {
-        lane.mesh.geometry?.dispose?.();
-        lane.mesh.material?.dispose?.();
-        projectilePoolStats.overflowDisposals++;
-      }
-    }
+    for (const trail of p.trailMeshes || []) window.CombatProjectileTrails?.release(trail);
     p.trailMeshes = [];
-    p.trailPoints = [];
   }
 
   function startProjectileFade(p, reason = 'lifetime', durationS = p?.projectileFadeS || DEFAULT_PROJECTILE_EMBED_FADE_S) {
@@ -1320,8 +1241,7 @@
       damageScale: Number.isFinite(Number(shotOptions?.damageScale)) ? Math.max(0, Math.min(1, Number(shotOptions.damageScale))) : 1,
       forceHeadshot: team==='player' && shotOptions?.forceHeadshot===true, // Quick-throw classifies only a physically accepted projectile impact as a headshot.
       stagedTarget: shotOptions?.stagedTarget || null, // NPC-vs-NPC staged duel: only this actor (and the player) can be struck.
-      trailPoints: [{ x: spawnX / deps.TILE, y: worldY, z: spawnY / deps.TILE }],
-      trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
+      trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx, spawnX / deps.TILE, worldY, spawnY / deps.TILE),
     };
     projectiles.push(p);
     if (p.dungeonFire) window.DungeonFire?.attachProjectile?.(p); // Visual and collision zone are owned by this projectile until disposal.
@@ -2047,7 +1967,8 @@
 
   function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null, candidates = deps.hostileObjects) {
     let nearest = null;
-    for (const c of candidates) {
+    const sweepCandidates = candidates.query?.(start, end, projectileRadius) ?? candidates; // Grid rejects only definitely distant actors; exact live narrow phase remains authoritative.
+    for (const c of sweepCandidates) {
       if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || !projectileTargetEligible(c, areaId) || (candidates !== deps.hostileObjects && !deps.hostileObjects.has(c))) continue;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
@@ -2297,32 +2218,35 @@
     disposeProjectileTrails(p);
   }
 
-  const projectileLocalCandidates = []; // Frame-local scratch, retained only during the update.
   function updateProjectiles(dt) {
     if (!projectiles.length) return;
     const area = deps.getCurrentArea(); // All live projectiles below are from this area.
     const roster = deps.hostileObjects;
-    let candidates = roster;
-    const rosterSize = roster?.size; // Structural changes during impact callbacks invalidate the snapshot.
-    let multipleFlights = false; // Avoid allocating a filtered projectile array in the hot path.
-    if (roster?.size > 16) {
+    const broadphase = window.CombatProjectileBroadphase;
+    const rosterSize = roster?.size;
+    let index = null, useGrid = false; // Build lazily only for a populated, multi-shot frame.
+    if (broadphase && rosterSize > 32) {
       let flying = 0;
-      for (const p of projectiles) if (!p.dead && !p.embedded && p.areaId === area && ++flying > 1) { multipleFlights = true; break; }
+      for (const p of projectiles) if (!p.dead && !p.embedded && !p.stagedTarget && p.areaId === area && ++flying >= 4) { useGrid = true; break; }
     }
-    if (multipleFlights) {
-      for (const actor of roster) if (projectileTargetEligible(actor, area)) projectileLocalCandidates.push(actor);
-      candidates = projectileLocalCandidates;
+    function invalidateGrid() {
+      if (index) broadphase.invalidate();
+      index = null;
+      // Any callback can move, spawn, revive or retire an actor; all subsequent
+      // sweeps in this synchronous pass must consult the full current roster.
+      useGrid = false;
     }
-    try {
     for (const p of projectiles) {
       if (p.dead) continue;
-      if (p.areaId !== area) { disposeProjectile(p); continue; }
+      if (p.areaId !== area) { invalidateGrid(); disposeProjectile(p); continue; }
 
       if (p.embedded) {
+        if (p.dungeonFire || p.fading) invalidateGrid(); // Retirement and fire callbacks may change live state.
         window.DungeonFire?.updateProjectile?.(p, dt); // Embedded burning weapons retain a short-lived flame until their normal fade/disposal.
         p.embeddedAgeS += dt;
         const normalFadeDurationS = Math.min(p.projectileFadeS, p.projectilePersistS);
         if (!p.fading && p.embeddedAgeS >= Math.max(0, p.projectilePersistS - normalFadeDurationS)) {
+          invalidateGrid();
           startProjectileFade(p, 'lifetime', normalFadeDurationS);
         }
         if (p.fading) {
@@ -2362,11 +2286,15 @@
 
       p.mesh.position.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
       updateProjectileVisual(p, dt);
+      if (p.dungeonFire) invalidateGrid(); // Fire mechanisms may synchronously affect the roster.
       window.DungeonFire?.updateProjectile?.(p, dt); // Keeps thrown metal-pixel embers and upright arrow flames attached to the live trajectory.
 
       const sweptTerrainImpact = terrainImpactForStep(p); // Uses the same height-aware collision for player and hostile shots.
-      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1, roster?.size !== rosterSize ? roster : candidates); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
+      if (roster?.size !== rosterSize) invalidateGrid();
+      if (useGrid && !index && !p.stagedTarget) index = broadphase.create(roster, actor => projectileTargetEligible(actor, area), actorHitbox);
+      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1, index || roster); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
       if (hit?.kind === 'actor') {
+        invalidateGrid();
         if (hit.shattercask && p.attackOutcomeGroup) p.attackOutcomeGroup.outcome.contact = true; // A struck burden is not empty air.
         settleProjectileAttack(p);
         disposeProjectile(p);
@@ -2374,6 +2302,7 @@
       }
       const terrainImpact = hit?.kind === 'cover' ? hit : sweptTerrainImpact;
       if (terrainImpact) {
+        invalidateGrid();
         settleProjectileAttack(p);
         hit?.coverHit?.onImpact?.(); // A cover target reacts only once the live sweep selects it as the impact.
         const fraction = THREE.MathUtils.clamp(Number(terrainImpact.t) || 0, 0, 1); // Collision fraction identifies the last real terrain impact in world coordinates.
@@ -2395,6 +2324,7 @@
         continue;
       }
       if (p.flightDistancePx >= p.maxDistancePx) {
+        invalidateGrid();
         settleProjectileAttack(p);
         disposeProjectile(p);
         continue;
@@ -2402,7 +2332,6 @@
       updateProjectileTrails(p);
     }
     for (let i = projectiles.length - 1; i >= 0; i--) if (projectiles[i].dead) projectiles.splice(i, 1);
-    } finally { projectileLocalCandidates.length = 0; }
   }
 
   // Real vertical aim for a bandit's shot — targetPlayer.x/y (horizontal)
@@ -3035,7 +2964,7 @@
     get config() { return CONFIG; },
   };
   window.__rangedDebug = {
-    get projectilePool() { return { ...projectilePoolStats, materials: projectileMaterialPool.length, geometries: projectileGeometryPool.length, trails: projectileTrailPool.length }; }, // Read only when mobile diagnostics are opened.
+    get projectilePool() { return projectilePoolSnapshot(); }, // Read only when mobile diagnostics are opened.
     get hitboxWork() { return { builds: actorHitboxBuilds, reuses: actorHitboxReuses }; }, // Shared CPU-work evidence, available without browser devtools.
     get projectiles() { return projectiles.map(p => ({ itemKey: p.itemKey, team: p.team, ammoId: p.ammoId, x: p.x, y: p.y, vx: p.vx, vy: p.vy, worldY: p.worldY, vyWorld: p.vyWorld, distancePx: p.distancePx, flightDistancePx: p.flightDistancePx, projectileSpeedPxS: p.projectileSpeedPxS, projectileSpeedMultiplier: p.projectileSpeedMultiplier, projectileDropStartTiles: p.projectileDropStartTiles, projectileGravityWorldS2: p.projectileGravityWorldS2, lockLaunchAlignment: p.lockLaunchAlignment, embedded: p.embedded, embeddedAgeS: p.embeddedAgeS, impactKind: p.impactKind, fading: p.fading, fadeReason: p.fadeReason, launchTransformMode: p.launchTransformMode, facingSource: p.launchTransformMode === 'held-strike-plane' ? 'sampled-held-plane' : (p.fallbackEndFlip ? 'config-flip-fallback' : 'flight-frame'), spinAxis: p.spinRateRad ? 'png-local-z' : null, collisionRadiusWorld: projectileCollisionRadiusWorld(p), opaqueBounds: p.mesh?.userData?.projectilePlane?.userData?.opaqueBounds || null, trailAfflictionIds: [...p.trailAfflictionIds] })); },
     get playerAction() { return playerAction ? { ...playerAction, def: undefined, releaseAtS: playerAction.durationS * fireReleaseFrac(playerAction.def) } : null; },
@@ -3093,7 +3022,7 @@
       embeddedProjectiles: projectiles.filter(p => p.embedded && !p.dead).length,
       fadingEmbeddedProjectiles: projectiles.filter(p => p.embedded && p.fading && !p.dead).length,
       activeTrailMeshes: projectiles.reduce((sum, p) => sum + (p.trailMeshes?.length || 0), 0),
-      projectilePool: { ...projectilePoolStats, materials: projectileMaterialPool.length, geometries: projectileGeometryPool.length, trails: projectileTrailPool.length },
+      projectilePool: projectilePoolSnapshot(),
       friendlyFireHits, losRepositions, wouldHitCacheHits,
       loaded: Object.fromEntries(playerLoaded),
     }),

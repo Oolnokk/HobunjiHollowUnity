@@ -43,7 +43,7 @@ const coordinator=vm.runInNewContext(
   'return {slots:_banditAttackSlots,claim:claimBanditAttackSlot,angle:banditFacingSlotAngle,' +
   'owner:banditAttackTurnOwner,acquire:claimBanditAttackTurn,release:releaseBanditAttackTurn,' +
   'chargeOwner:banditChargeOwner,prepare:beginBanditPreparedCharge,uncharge:releaseBanditCharge,' +
-  'queue:claimBanditQueueRing,queued:_banditQueueRings,releaseApproach:releaseBanditApproach,' +
+  'queue:claimBanditQueueRing,queued:_banditQueueRings,releaseApproach:releaseBanditApproach,handoff:handoffBanditAttackSlot,' +
   'stage:beginBanditMeleeStage,max:BANDIT_MAX_ATTACK_SLOTS,' +
   'spacePx:banditPersonalSpacePx,strafe:[BANDIT_STRAFE_ANGLE_AMPLITUDE_RAD,BANDIT_STRAFE_HZ,BANDIT_STRAFE_SPEED_PX_S]};})()',context
 ); // Executes production functions unmodified, including the real Fey stage integration wrapper.
@@ -81,6 +81,27 @@ assert.equal(promoted.sector,3,'a true Backstab specialist displaces a non-speci
 assert.equal(coordinator.slots.length,4,'rear upgrade maintains exactly four occupied directions');
 assert.equal(coordinator.slots.some(s=>s.bandit===rear),false,'displaced rear actor returns to ordinary queue');
 assert.strictEqual(coordinator.claim(rear,0,target),null,'rear replacement cannot create a fifth slot');
+// A complete strike in a large gang rotates the oldest eligible waiter into
+// the exact same sector, while a combo or prepared charge must keep its slot.
+const queuedFirst=actor('queuedFirst',120,-80),queuedSecond=actor('queuedSecond',70,70);
+coordinator.queue(queuedFirst,0,target);coordinator.queue(queuedSecond,0,target);
+front._banditComboIndex=1;
+assert.equal(coordinator.handoff(front,target),false,'never break a continuing combo');
+front._banditComboIndex=0;front._banditPreparedCharge={target};
+assert.equal(coordinator.handoff(front,target),false,'never break a charge');
+front._banditPreparedCharge=null;front._banditAction={};
+assert.equal(coordinator.handoff(front,target),false,'never displace an active strike');
+front._banditAction=null;
+assert.equal(coordinator.handoff(front,target),true,'finished melee yields when a real waiter exists');
+assert.equal(coordinator.slots.length,4);
+assert.equal(coordinator.slots.find(s=>s.sector===0).bandit,queuedFirst,'oldest waiter gets the sector rather than whichever actor updates first');
+assert(!coordinator.queued.some(q=>q.bandit===queuedFirst));
+assert.equal(coordinator.claim(front,0,target),null,'previous holder cannot immediately steal the reserved seat');
+assert.equal(coordinator.handoff(queuedFirst,target),true,'next finished holder yields to the next waiter');
+assert.equal(coordinator.slots.find(s=>s.sector===0).bandit,queuedSecond);
+// Restore the earlier holder for the independent original owner/charge assertions.
+coordinator.releaseApproach(queuedSecond);
+assert.equal(coordinator.claim(front,0,target).sector,0);
 // Waiting fighters retain the multi-ring capacity, but repeated frames no longer rescan the entire queue.
 const waitingTarget={x:900,y:500,angle:0,health:100,areaId:'zone'};
 const waiting=[actor('wait-1',900,600),actor('wait-2',930,600),actor('wait-3',870,600),actor('wait-4',930,650)];

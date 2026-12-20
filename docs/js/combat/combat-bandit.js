@@ -2281,7 +2281,7 @@
   const _banditSlotForActor = new WeakMap(); // Constant-time existing-sector lookup; the strong debug collection is still pruned of dead/unloaded actors.
   const banditSlotRetries = new WeakMap(); // Waiting attackers only test sectors at 8 Hz or after target occupancy changes.
   const banditSlotVersions = new WeakMap(); // Incremented when a target's reservation is released.
-  let slotRetrySkips = 0, slotQueries = 0; // On-demand Pixel Probe counters.
+  let slotRetrySkips = 0, slotQueries = 0, slotHandoffs = 0; // On-demand Pixel Probe counters.
   function invalidateBanditSlots(target) {
     if (target) banditSlotVersions.set(target, (banditSlotVersions.get(target) || 0) + 1);
   }
@@ -2392,6 +2392,13 @@
     return true;
   }
 
+  function banditReservationValid(actor, target) {
+    return !!actor && actor.health > 0 && actor.state === 'chase' && !actor._downed && !actor._deathTransitionStarted
+      && !actor.tzatzulCapturedBy && !!actor.avatarRef?.group?.parent && target?.health > 0 && !target._downed
+      && (!target.areaId || !actor.areaId || target.areaId === actor.areaId)
+      && (!actor._chunkCombatTarget || actor._chunkCombatTarget === target);
+  }
+
   function banditFacingSlotAngle(slot, target) {
     return slot?.sector == null ? slot?.angle : banditSectorAngle(target, slot.sector);
   }
@@ -2401,7 +2408,7 @@
       _banditSlotsPrunedAt = now;
       for (let i = _banditAttackSlots.length - 1; i >= 0; i--) {
         const s = _banditAttackSlots[i];
-        if (s.bandit.health <= 0 || s.bandit.state !== 'chase' || !s.bandit.avatarRef?.group?.parent) {
+        if (!banditReservationValid(s.bandit, s.target)) {
           forgetBanditSlot(s, i);
         }
       }
@@ -2499,7 +2506,7 @@
       _banditQueuePrunedAt = now;
       for (let i = _banditQueueRings.length - 1; i >= 0; i--) {
         const q = _banditQueueRings[i];
-        if (q.bandit.health <= 0 || q.bandit.state !== 'chase' || !q.bandit.avatarRef?.group?.parent) {
+        if (!banditReservationValid(q.bandit, q.target)) {
           _banditQueueForActor.delete(q.bandit);
           _banditQueueRings.splice(i, 1);
         }
@@ -2530,6 +2537,44 @@
     _banditQueueRings.push(rec);
     _banditQueueForActor.set(c, rec);
     return rec;
+  }
+
+  // More than four bandits must not leave the same four permanently
+  // monopolizing contact. Transfer a finished attacker's sector directly to
+  // the oldest eligible waiter, not whichever AI happens to update next.
+  // Charge preparation, active strikes, and continuing combos never yield.
+  function handoffBanditAttackSlot(c, target) {
+    const slot = _banditSlotForActor.get(c);
+    if (!banditDirectional(c) || !slot || slot.target !== target || slot.sector == null
+      || c._banditAction || c._banditPreparedCharge || c._banditLunging || c._banditComboIndex > 0
+      || banditAttackTurnOwner(target) === c || banditChargeOwner(target) === c) return false;
+    let waiting = null, specialist = null; // Stable insertion order preserves wait priority.
+    for (const q of _banditQueueRings) {
+      const actor = q.bandit;
+      if (q.target !== target || actor === c || actor.areaId !== c.areaId || !banditDirectional(actor)
+        || !banditReservationValid(actor,target) || actor.prone || actor._battleTrapHeld
+        || actor._banditAction || actor._banditPreparedCharge || actor._banditLunging
+        || window.Combat?.isStaggered?.(actor) || _banditSlotForActor.has(actor)) continue;
+      if (actor.def?.banditAbilityLoadout?.tap2 === 'backstabFlick') {
+        if (!specialist) specialist=q;
+      } else if (!waiting) waiting=q;
+      // Prefer the rear seat for a real backstab specialist; other sectors
+      // normally rotate ordinary fighters, without ever stranding all-specialist crowds.
+      if (slot.sector === 3 ? specialist : waiting) break;
+    }
+    const next = slot.sector === 3 ? (specialist || waiting) : (waiting || specialist);
+    if (!next) return false;
+    const actor = next.bandit;
+    // Keep an idle rear specialist's seat if ordinary queued actors can be
+    // served by the other three sectors. Two rear specialists may alternate.
+    if (slot.sector === 3 && c.def?.banditAbilityLoadout?.tap2 === 'backstabFlick' && !specialist
+        && _banditAttackSlots.some(s=>s.target===target && s.sector!==3 && s.sector!=null)) return false;
+    _banditSlotForActor.delete(c); banditSlotRetries.delete(c);
+    releaseBanditQueueRing(actor);
+    slot.bandit = actor; // Same sector record; transfer, don't duplicate it.
+    _banditSlotForActor.set(actor,slot); banditSlotRetries.delete(actor);
+    invalidateBanditSlots(target);slotHandoffs++;
+    return true;
   }
 
   function releaseBanditApproach(c) {
@@ -2947,6 +2992,7 @@
     if (!actorTarget) enforceBanditPlayerCollision(c, targetPlayer);
     if (updateBanditLunge(c, dt, targetPlayer)) return { aimAngle: c.facing, moving: true };
     if (c.retreatT > 0) {
+      handoffBanditAttackSlot(c, targetPlayer); // Retire the completed actor's sector only after its committed action ends.
       c.retreatT = Math.max(0, c.retreatT - dt);
       const awayAng = towardAngle + Math.PI;
       const moving = deps.moveCreatureToward(c, c.x + Math.cos(awayAng) * deps.TILE, c.y + Math.sin(awayAng) * deps.TILE, deps.JUMP_BACK_SPEED * (c.hachutuTitanTuning?.speed || 1), dt);
@@ -4112,7 +4158,7 @@
     DIRECTION_SECTORS: BANDIT_DIRECTION_SECTORS,
     attackTurnOwner: banditAttackTurnOwner, chargeOwner: banditChargeOwner, // Mobile testing tools inspect the per-target turn and preparation without mutating a reservation.
     get attackSlots() { return _banditAttackSlots; },
-    slotWork: () => ({ spacingReuses, queries: slotQueries, retrySkips: slotRetrySkips, reserved: _banditAttackSlots.length, queued: _banditQueueRings.length }),
+    slotWork: () => ({ spacingReuses, queries: slotQueries, retrySkips: slotRetrySkips, handoffs: slotHandoffs, reserved: _banditAttackSlots.length, queued: _banditQueueRings.length }),
     get queueRings() { return _banditQueueRings; },
   };
 })();

@@ -56,7 +56,8 @@ assert.match(ranged, /PROJECTILE_PERP_DEAD_DEG\s*=\s*15/, 'projectile PNGs must 
 assert.match(ranged, /Math\.abs\(diff\) > PROJECTILE_PERP_DEAD_RAD/, 'projectile rotation must use its dedicated 15-degree deadzone rather than the wider animal threshold');
 assert.match(ranged, /function projectileTrailColors\([\s\S]*ResourceRings\?\.AFFLICTION_COLORS[\s\S]*ResourceRings\?\.neonizeColor/, 'projectile trails must reuse the melee/resource-ring affliction palette');
 assert.match(ranged, /function projectileAfflictionBonuses\([\s\S]*team === 'player'\)[\s\S]*ammoPayload\?\.afflictionBonuses[\s\S]*afflictionBonusesForTag/, 'player arrows must use their ammo loadout while enemy arrows retain their tag affliction');
-assert.match(ranged, /function createProjectileTrails\([\s\S]*vertexColors:\s*true[\s\S]*THREE\.AdditiveBlending/, 'projectiles must create additive vertex-colored comet ribbons');
+assert.match(ranged, /function createProjectileTrails\([\s\S]*CombatProjectileTrails\?\.create/, 'ranged projectiles delegate trail presentation to the GPU renderer');
+assert.match(index, /js\/combat\/projectile-trail-renderer\.js/, 'runtime loads dedicated trail owner');
 // Impacts may scale the strength, but must retain the exact ammo affliction identities
 // that were used to construct the trail. Exercise the shipped resolver for both hit types.
 const impactPowerStart=ranged.indexOf('  function impactPower(');

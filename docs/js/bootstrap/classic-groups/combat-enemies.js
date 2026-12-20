@@ -3,7 +3,9 @@
   // combat-enemies: feature-owned classic scripts in the original parser execution order.
   // Shared presentation teardown precedes its combat consumers.
   const scriptUrls = [
-    "js/combat/ranged-weapons.js?v=20261219he61f76c",
+    "js/combat/projectile-broadphase.js?v=script-97b5faf4d99d309f",
+    "js/combat/projectile-trail-renderer.js?v=script-0171317b442daf22",
+    "js/combat/ranged-weapons.js?v=20261219h0520fcb",
     "js/combat/ranged-hud-reticle.js?v=20261212utilityCircle2",
     "js/combat/melee-hud-reticle.js?v=20261215reticleReach1",
     "js/combat/enemy-loadout-rules.js?v=20261213classFlurry1",
@@ -11,7 +13,7 @@
     "js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1",
     "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
     "js/combat/bandit-equipment-pools.js?v=20261215statueRevival1",
-    "js/combat/combat-bandit.js?v=20261219hc1124fb",
+    "js/combat/combat-bandit.js?v=20261219h7c2a989",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261207quickFinish9",

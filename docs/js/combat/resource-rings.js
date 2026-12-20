@@ -213,6 +213,7 @@
   }
 
   const DASH_COUNT = 9; // Used by both Exhaustion and the Health-risk overlay.
+  let outlineMeshesAvoided = 0, idleHudSkips = 0; // Observe reduced draw submissions and untouched full-resource actors.
   let dashedArcsBuilt = 0; // Pixel Probe counts one batch per constructed dashed arc.
 
   function makeDashedArc(innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset) {
@@ -252,6 +253,19 @@
     return { max: entity.maxStamina, current: entity.stamina };
   }
 
+  let afflictionCatalog = null, afflictionGroups = null, allAfflictionIds = null; // Shared immutable definition order, rebuilt only if the resource registry is replaced.
+  function afflictionIds(resourceKey) {
+    const catalog = window.ResourceSystem.AFFLICTIONS;
+    if (afflictionCatalog !== catalog) {
+      afflictionCatalog = catalog;
+      afflictionGroups = { health: [], stamina: [], footing: [] };
+      allAfflictionIds = Object.keys(catalog);
+      for (const id of allAfflictionIds) afflictionGroups[catalog[id].resource]?.push(id);
+      for (const ids of Object.values(afflictionGroups)) ids.sort((a,b)=>catalog[b].priority-catalog[a].priority);
+    }
+    return resourceKey ? (afflictionGroups[resourceKey] || []) : allAfflictionIds;
+  }
+
   function buildGroundResourceArc(entity, spec, radius) {
     const RS = window.ResourceSystem;
     const group = new THREE.Group();
@@ -288,11 +302,8 @@
       // base fill.
       const claimed = [];
       const afflictionSegments = [];
-      const activeIds = Object.entries(RS.AFFLICTIONS)
-        .filter(([id, def]) => def.resource === spec.resourceKey && RS.getAffliction(entity, id) > 0)
-        .sort((a, b) => b[1].priority - a[1].priority);
-
-      for (const [id] of activeIds) {
+      for (const id of afflictionIds(spec.resourceKey)) {
+        if (!(RS.getAffliction(entity,id)>0)) continue; // Pre-sorted catalog, no per-rebuild filter/sort arrays.
         const box = RS.getSegmentBox(entity, spec.resourceKey, id);
         if (box.widthPoints <= 0 || !max) continue;
         const raw = { start: clamp(box.leftPoints, 0, max), end: clamp(box.leftPoints + box.widthPoints, 0, max) };
@@ -351,9 +362,7 @@
   function afflictionTotalFor(entity, resourceKey) {
     const RS = window.ResourceSystem;
     let total = 0;
-    for (const [id, def] of Object.entries(RS.AFFLICTIONS)) {
-      if (def.resource === resourceKey) total += RS.getAffliction(entity, id);
-    }
+    for (const id of afflictionIds(resourceKey)) total += RS.getAffliction(entity,id);
     return total;
   }
 
@@ -423,15 +432,26 @@
     // by a bit more than that inset closes the gap with real paint instead
     // of relying on the glow halo to visually paper over it.
     const fillOverlap = radius * .03;
-    group.add(makeArcMesh(inner - rim, inner + fillOverlap, spec.start, spec.end, OUTLINE_COLOR, .95, outlineY, 36, false, outlineRenderOrder));
-    group.add(makeArcMesh(outer - fillOverlap, outer + rim, spec.start, spec.end, OUTLINE_COLOR, .95, outlineY, 36, false, outlineRenderOrder));
-
-    const halfWidthDeg = 2.6;
-    for (const pt of boundaryPoints) {
-      const frac = max ? clamp(pt / max, 0, 1) : 0;
-      const angle = spec.start + (spec.end - spec.start) * frac;
-      group.add(makeArcMesh(inner - rim, outer + rim, angle - halfWidthDeg, angle + halfWidthDeg, OUTLINE_COLOR, .95, outlineY, 4, false, outlineRenderOrder + .002));
+    const rimKey = ["rim",inner,outer,rim,fillOverlap,spec.start,spec.end,outlineY].join("|");
+    const rimGeo = acquireArcGeometry(rimKey,()=>{
+      const vertices=[],indices=[];
+      appendFlatArc(vertices,indices,inner-rim,inner+fillOverlap,spec.start,spec.end,outlineY,36);
+      appendFlatArc(vertices,indices,outer-fillOverlap,outer+rim,spec.start,spec.end,outlineY,36);
+      return makeArcGeometry(vertices,indices);
+    });
+    group.add(makeArcMeshFromBuffers(null,null,OUTLINE_COLOR,.95,false,outlineRenderOrder,rimGeo));
+    const halfWidthDeg=2.6;
+    const angles=Array.from(boundaryPoints,pt=>spec.start+(spec.end-spec.start)*(max?clamp(pt/max,0,1):0));
+    if (angles.length) {
+      const seamKey=["seams",inner,outer,rim,outlineY,...angles].join("|");
+      const seamGeo=acquireArcGeometry(seamKey,()=>{
+        const vertices=[],indices=[];
+        for(const angle of angles)appendFlatArc(vertices,indices,inner-rim,outer+rim,angle-halfWidthDeg,angle+halfWidthDeg,outlineY,4);
+        return makeArcGeometry(vertices,indices);
+      });
+      group.add(makeArcMeshFromBuffers(null,null,OUTLINE_COLOR,.95,false,outlineRenderOrder+.002,seamGeo));
     }
+    outlineMeshesAvoided += Math.max(1,angles.length); // Two rim draws + N cuts become one rim and one cut batch.
   }
 
   function addHealthRiskGroundArc(group, entity, spec, radius) {
@@ -463,9 +483,7 @@
     const { max, current } = resourceFields(entity, resourceKey);
     const afflictionParts = []; // Captures only status segments belonging to this resource.
     const RS = window.ResourceSystem;
-    for (const [id, definition] of Object.entries(RS.AFFLICTIONS)) {
-      if (definition.resource === resourceKey) afflictionParts.push(id + ":" + q(RS.getAffliction(entity, id)));
-    }
+    for (const id of afflictionIds(resourceKey)) afflictionParts.push(id + ":" + q(RS.getAffliction(entity,id)));
     // The orange Health-risk dashes depend on *Stamina* afflictions as well.
     const healthRisk = resourceKey === "health"
       ? q(RS.getAffliction(entity, "woundedStamina")) + ":" + q(RS.getAffliction(entity, "infectedStamina")) : "";
@@ -537,8 +555,8 @@
     const { max, current } = resourceFields(entity, resourceKey);
     if (current < max) return false;
     const RS = window.ResourceSystem;
-    return !Object.entries(RS.AFFLICTIONS).some(([id, def]) =>
-      def.resource === resourceKey && RS.getAffliction(entity, id) > 0);
+    for (const id of afflictionIds(resourceKey)) if (RS.getAffliction(entity,id)>0) return false;
+    return true;
   }
 
   function isHomeostatic(entity) {
@@ -586,7 +604,10 @@
   function makeHudKey(entity) {
     const q = v => Math.round(v);
     const blackStamina = entity.exhaustion.active ? q(entity.exhaustion.blackStamina) : ""; // The Black-Stamina arc needs only whole-point changes while exhausted.
-    return `${q(entity.health)}|${entity.maxHealth}|${q(entity.stamina)}|${entity.maxStamina}|${q(entity.footing ?? 0)}|${entity.maxFooting ?? 0}|${entity.exhaustion.active}|${blackStamina}|${Object.values(entity.afflictions).map(q).join(",")}`;
+    let signature = `${q(entity.health)}|${entity.maxHealth}|${q(entity.stamina)}|${entity.maxStamina}|${q(entity.footing ?? 0)}|${entity.maxFooting ?? 0}|${entity.exhaustion.active}|${blackStamina}`;
+    // Read the same authority used by the arcs, including immutable afflictions.
+    for (const id of afflictionIds()) signature += "|" + q(window.ResourceSystem.getAffliction(entity,id));
+    return signature;
   }
 
   // Equipment and trinket providers read mutable state, so registration-time
@@ -610,8 +631,6 @@
     return changed;
   }
 
-  const HOMEOSTASIS_KEY = "homeostasis";
-
   // Creates (once) and updates the ring group parented directly on `scene`
   // — call every frame from the entity's own mesh-sync function, then
   // position the returned group at the entity's ground point yourself
@@ -627,6 +646,14 @@
       return null;
     }
     const isTarget = !!opts.isTarget;
+    // Full, unselected actors do not own even an invisible scene node.
+    if (!isTarget && isHomeostatic(entity)) {
+      if (entity._ringHud) disposeRingHud(entity);
+      if (entity._afflictionPulsePrev) entity._afflictionPulsePrev.health = entity._afflictionPulsePrev.stamina = 0;
+      if (entity._afflictionPulseUntil) entity._afflictionPulseUntil.health = entity._afflictionPulseUntil.stamina = 0;
+      idleHudSkips++;
+      return null;
+    }
     const nowMs = performance.now();
     updateAfflictionPulses(entity, nowMs);
     if (!entity._ringHud) {
@@ -639,15 +666,6 @@
       // reparent instead of leaking a ring into the old scene.
       entity._ringHud.parent?.remove(entity._ringHud);
       scene.add(entity._ringHud);
-    }
-
-    if (isHomeostatic(entity) && !isTarget) {
-      entity._ringHud.visible = false;
-      if (entity._ringHudKey !== HOMEOSTASIS_KEY) {
-        entity._ringHudKey = HOMEOSTASIS_KEY;
-        clearGroup(entity._ringHud);
-      }
-      return entity._ringHud;
     }
 
     entity._ringHud.visible = true;
@@ -692,7 +710,7 @@
   window.ResourceRings = {
     updateRingHud,
     disposeRingHud,
-    debugSnapshot: () => ({ sharedGeometryHits, liveSharedGeometries: liveArcGeometry.size, dashedArcsBuilt, dashMeshesAvoided: dashedArcsBuilt * (DASH_COUNT - 1), resourceArcRebuilds, resourceArcReuses, targetHaloRebuilds, capacityChecks, capacityInvalidations }),
+    debugSnapshot: () => ({ outlineMeshesAvoided, idleHudSkips, sharedGeometryHits, liveSharedGeometries: liveArcGeometry.size, dashedArcsBuilt, dashMeshesAvoided: dashedArcsBuilt * (DASH_COUNT - 1), resourceArcRebuilds, resourceArcReuses, targetHaloRebuilds, capacityChecks, capacityInvalidations }),
     parseCssColor,
     // Exposed so other visual systems (game.js's weapon ghost-trail) can
     // reuse the exact same per-affliction color the resource bars themselves

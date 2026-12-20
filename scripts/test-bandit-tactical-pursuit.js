@@ -154,7 +154,7 @@ const meleeContext={
   banditPersonalSpaceAdjust:noSpacing,banditEngagementReachPx:()=>170,
   compileBanditReach:def=>({openingCost:def.attackStaminaCost*.5}), // Geometry and cost compilation is tested in the NPC executor fixture.
   claimBanditAttackSlot:()=>hasSlot?{angle:0}:null,
-  claimBanditQueueRing:()=>({angle:0,ringIndex:0}),
+  claimBanditQueueRing:()=>({angle:0,ringIndex:0}),handoffBanditAttackSlot:()=>false,
   banditDirectional:()=>true,banditAttackTurnOwner:()=>null,banditChargeOwner:()=>null,
   claimBanditAttackTurn:()=>true,releaseBanditAttackTurn(){},
   releaseBanditCharge(){},releaseBanditApproach(){},beginBanditPreparedCharge:()=>false,

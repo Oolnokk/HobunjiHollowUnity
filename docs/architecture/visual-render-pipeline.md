@@ -598,3 +598,17 @@ Projectile trails combine the existing colored lanes in one indexed mesh;
 their extrusion still uses CPU geometry, with a circular point history.
 Resource ring geometries are shared by identical shape parameters with explicit
 reference ownership; gameplay values and hit admission remain CPU authoritative.
+
+### Projectile comet ribbons and resource outline batching (2026-12-19)
+
+`js/combat/projectile-trail-renderer.js` is the ranged subsystem's only comet
+presentation owner. One mesh per projectile retains the sample-major index order
+and immutable lane/edge attributes. A 14-element centerline position uniform
+array and three scalar settings (oldest index, history count, width) drive the
+same tangent, width and intensities in TSL and GLSL; only one center sample
+changes on a moving step. Reusing a detached buffer resets its draw range and
+tint. The effect has no outline, raycast, CPU collision or GPU readback in the
+game loop. The explicit browser regression reads the render target only in tests.
+Resource HUD outlines batch the two rims at their original draw layer and the
+radial seams at the later layer, with the normal ground-projection hook; full
+unselected resources own no live HUD node.
