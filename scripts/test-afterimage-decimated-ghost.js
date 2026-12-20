@@ -131,6 +131,20 @@ assert(run.debug().textureCopiesAvoided>0,'unchanged versioned texture copies ar
 const latest=run.ghosts().at(-1);const p0=new THREE.Vector3().fromBufferAttribute(latest.geometry.getAttribute('position'),0);skin(latest,0,p0);assert(p0.distanceTo(frozenBefore)>.01,'new ghost has the changed pose');
 for (const ghostMesh of run.ghosts()) assert.equal(ghostMesh.geometry.getAttribute('position').count / 3, 1008, 'reused ghosts stay decimated');
 
+// Changing UV transforms does not increment Texture.version, and must affect only new ghosts.
+const liveMap = mesh.material[0].map, oldMap = latest.material[0].map;
+const oldOffset = oldMap.offset.clone(), liveVersion = liveMap.version;
+liveMap.offset.set(.17,.31);liveMap.repeat.set(.7,.86);liveMap.center.set(.25,.6);liveMap.rotation=.22;
+liveMap.matrixAutoUpdate=false;liveMap.updateMatrix();
+assert.equal(liveMap.version,liveVersion);
+run.step();
+const updatedMap=run.ghosts().at(-1).material[0].map;
+assert(oldMap.offset.equals(oldOffset),'an active ghost keeps its old UV transform');
+assert(updatedMap.offset.equals(liveMap.offset) && updatedMap.repeat.equals(liveMap.repeat) && updatedMap.center.equals(liveMap.center));
+assert.equal(updatedMap.rotation,liveMap.rotation);assert.equal(updatedMap.matrixAutoUpdate,false);assert(updatedMap.matrix.equals(liveMap.matrix));
+assert.equal(liveMap.image.face,'original','UV refresh never replaces the live pixel source');
+
+
 // A segment count that does not divide by 2 still tiles (edge blocks are narrower) and keeps every cell covered.
 const odd = runner(gridPortrait(5, 7)); odd.step();
 assert.equal(odd.ghosts()[0].geometry.getAttribute('position').count / 6, 2 * 3 * 4, 'odd 5x7 grid merges into 3x4 blocks per face');
@@ -138,6 +152,27 @@ assert.equal(odd.ghosts()[0].geometry.getAttribute('position').count / 6, 2 * 3 
 // Not the grid (no segment metadata) -> full clone, old behaviour.
 const plain = runner(gridPortrait(4, 4, false)); plain.step();
 assert.equal(plain.ghosts()[0].geometry.getAttribute('position').count, 4 * 4 * 6 * 2, 'a geometry without grid metadata keeps the full-density clone');
+// A custom interleaved stream is valid in Three but is not supported by the retained GPU copier.
+const custom = gridPortrait(4,4);
+const originalUV = custom.geometry.getAttribute('uv');
+const interleaved = new THREE.InterleavedBuffer(new Float32Array(originalUV.array),2);
+custom.geometry.setAttribute('uv',new THREE.InterleavedBufferAttribute(interleaved,2,0));
+const fallback=runner(custom);fallback.step();
+assert(!fallback.ghosts()[0].isSkinnedMesh,'unsupported custom rig uses the CPU path');
+for(let i=0;i<7;i++)fallback.step();
+assert.equal(fallback.debug().entriesCreated,3,'fallback entries are actually pooled, not recreated every lunge');
+assert(fallback.debug().entriesReused>0);
+// In-place authoring can rebuild the grid without replacing the Geometry object.
+const edited=gridPortrait(4,4), editable=runner(edited);for(let i=0;i<4;i++)editable.step();
+const originalGeometry=edited.geometry, bigger=gridPortrait(6,6).geometry;
+for(const [name,attribute] of Object.entries(bigger.attributes))originalGeometry.setAttribute(name,attribute);
+originalGeometry.userData={...bigger.userData};originalGeometry.clearGroups();
+for(const group of bigger.groups)originalGeometry.addGroup(group.start,group.count,1-group.materialIndex);
+editable.step();
+const rebuilt=editable.ghosts().at(-1).geometry;
+assert.equal(rebuilt.getAttribute('position').count,3*3*6*2,'new topology invalidates the old decimation map even with the same source geometry');
+assert.deepEqual(Array.from(rebuilt.groups,group=>group.materialIndex),[1,0],'new material groups use the updated face assignment');
+
 console.log('OK: '+(nodeMaterials?'WebGPU vendor':'WebGL vendor')+' native GPU ghost palette parity, texture independence, pooling and cap');
 }
 for(const nodeMaterials of [false,true]){

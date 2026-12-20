@@ -100,7 +100,7 @@
     return {mesh,buffer};
   }
   function update(batch,x,y,z){
-    if(!batch)return false;
+    if(!batch?.buffer)return false; // A released handle must never mutate buffers reused by another projectile.
     const {buffer}=batch,{params,samples,geometry,lanes}=buffer;
     const start=params.x,count=params.y,prior=samples[(start+count-1)%CAP];
     if(Math.hypot(x-prior.x,z-prior.z)<=.01 && Math.abs(y-prior.y)<=.01)return false;

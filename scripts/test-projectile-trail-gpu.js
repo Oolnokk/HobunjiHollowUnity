@@ -32,6 +32,8 @@ for(const nodeMaterials of [false,true]){
  const fresh=api.create(scene,[{color:0x0000ff},{color:0x00ff00},{color:0xff0000}],.07,2,6,7,8);
  assert.equal(fresh.buffer.geometry,geometry);assert.equal(params.y,1);assert.equal(params.x,0);assert.equal(params.z,.07);
  assert.equal(samples[0].x,6);assert.equal(geometry.drawRange.count,0);assert.equal(geometry.getAttribute('trailTint').getZ(0),1);
+ assert.equal(api.update(batch,-99,-99,-99),false,'retired handle cannot modify another projectile’s recycled buffer');
+ assert.equal(params.y,1);assert.equal(samples[0].x,6);
  api.update(fresh,7,8,9);assert.equal(geometry.drawRange.count,3*6);
  api.release(fresh);assert.equal(api.debugSnapshot().reused,1);
 }

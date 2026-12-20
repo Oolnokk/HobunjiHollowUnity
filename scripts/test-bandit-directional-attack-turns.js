@@ -152,6 +152,15 @@ const cancelled=coordinator.stage(left,{windupS:.5,strikeS:.2,onCancel(){}},targ
 cancelled.cancel();
 assert.strictEqual(coordinator.owner(target),null,'stagger/cancel releases turn without requiring a strike');
 assert(coordinator.acquire(rear,alternate),'an unrelated target can be attacked independently');
+rear._chunkCombatTarget=target;
+assert.equal(coordinator.owner(alternate),null,'switching opponent immediately retires the previous committed turn');
+rear._chunkCombatTarget=null;
+assert(coordinator.acquire(rear,alternate));
+rear.avatarRef.group.parent=null;
+assert.equal(coordinator.owner(alternate),null,'retiring an attacker cannot block the remaining squad');
+rear.avatarRef.group.parent={};
+assert(coordinator.acquire(rear,alternate));
+
 
 assert(coordinator.acquire(right,target),'an attack may coexist with a separate preparatory charge');
 specialist.x=-130; specialist.y=20; // Move into the ability's actual safe reach, as the full AI's approach does before beginning preparation.

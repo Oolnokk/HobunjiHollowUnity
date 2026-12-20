@@ -6517,17 +6517,14 @@
         let lastName = '';
         const dmgType = currentWeaponDamageType(); // Used by the legacy fallback's damage routing and matching impact family.
         const impactSize = action === 'slash' ? 'huge' : 'medium'; // The legacy wide slash is its heavy attack; the ordinary cut is neutral weight.
-        const dmgOpts = action === 'slash' ? { tag: dmgType, heavy: true, attacker: player } : { tag: dmgType, attacker: player };
+        const dmgOpts = { tag: dmgType, ...(action === 'slash' ? { heavy: true } : {}), attacker: player, meleeContactVerified: true };
+        const geometry = { rangePx: abil.rangePx, halfConeRad: abil.halfConeRad, yaw: player.angle, pitch: currentPlayerMeleeAimPitch() }; // One committed geometry for all candidates, including the legacy empty-slot attack.
+        const probe = window.Combat?.createMeleeStrikeProbe?.(player, geometry) || (target => window.Combat?.meleeHit?.(player, target, geometry));
         for (const c of hostileObjects) {
           if (c.health <= 0) continue;
           if (c.areaId !== currentArea) continue;
           if (c._denHidden) continue; // Tucked out of sight in its den — not actually there to hit.
-          if (!window.Combat?.meleeHit?.(player, c, {
-            rangePx: abil.rangePx,
-            halfConeRad: abil.halfConeRad,
-            yaw: player.angle,
-            pitch: currentPlayerMeleeAimPitch(),
-          })) continue;
+          if (!probe(c)) continue;
           const impactHeight = window.AudioSystem?.captureImpactHeight?.(c); // Snapshot the contact before lethal damage can remove the rig.
           if (damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts) === false) continue;
           window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize, false, impactHeight ?? c);

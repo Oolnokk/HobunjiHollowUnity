@@ -2310,9 +2310,7 @@
     return state;
   }
   function banditTurnValid(holder, target) {
-    return !!holder && holder.target === target && holder.actor?.health > 0
-      && holder.actor.state === 'chase' && !holder.actor.tzatzulCapturedBy && !holder.actor._downed && !holder.actor._deathTransitionStarted && !holder.actor._battleTrapHeld
-      && (!target?.areaId || !holder.actor.areaId || holder.actor.areaId === target.areaId);
+    return !!holder && holder.target === target && banditReservationValid(holder.actor, target) && !holder.actor._battleTrapHeld;
   }
   function banditAttackTurnOwner(target) {
     const state = _banditTargetTurns.get(target);
@@ -2393,9 +2391,10 @@
   }
 
   function banditReservationValid(actor, target) {
+    const targetArea = window.ActorRegistry?.areaOf?.(target) ?? target?.areaId; // Local players can change areas without rewriting their entity record.
     return !!actor && actor.health > 0 && actor.state === 'chase' && !actor._downed && !actor._deathTransitionStarted
       && !actor.tzatzulCapturedBy && !!actor.avatarRef?.group?.parent && target?.health > 0 && !target._downed
-      && (!target.areaId || !actor.areaId || target.areaId === actor.areaId)
+      && (!targetArea || !actor.areaId || targetArea === actor.areaId)
       && (!actor._chunkCombatTarget || actor._chunkCombatTarget === target);
   }
 

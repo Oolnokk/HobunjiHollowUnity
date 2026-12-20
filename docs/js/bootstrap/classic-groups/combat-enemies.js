@@ -4,7 +4,7 @@
   // Shared presentation teardown precedes its combat consumers.
   const scriptUrls = [
     "js/combat/projectile-broadphase.js?v=script-97b5faf4d99d309f",
-    "js/combat/projectile-trail-renderer.js?v=script-0171317b442daf22",
+    "js/combat/projectile-trail-renderer.js?v=script-e7e557a62b13f590",
     "js/combat/ranged-weapons.js?v=20261219h0520fcb",
     "js/combat/ranged-hud-reticle.js?v=20261212utilityCircle2",
     "js/combat/melee-hud-reticle.js?v=20261215reticleReach1",
@@ -13,7 +13,7 @@
     "js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1",
     "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
     "js/combat/bandit-equipment-pools.js?v=20261215statueRevival1",
-    "js/combat/combat-bandit.js?v=20261219h7c2a989",
+    "js/combat/combat-bandit.js?v=20261220h861e885",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261207quickFinish9",

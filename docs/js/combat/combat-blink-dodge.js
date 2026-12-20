@@ -222,17 +222,20 @@
   // NxN block of cells: same UVs and same skinned positions at those corners, a quarter of the triangles (4,032 -> 1,008)
   // and a quarter of the boneTransform calls per snapshot. Returns null for any geometry that is not that grid, and the
   // caller falls back to the old full clone.
-  const decimationPlans = new WeakMap(); // source geometry -> { src: Uint32Array of source vertex per ghost vertex, groups, count } | null
+  const decimationPlans = new WeakMap(); // Identity plus topology signature -> decimated source vertex map.
   function decimationPlanFor(sourceGeometry) {
-    if (decimationPlans.has(sourceGeometry)) return decimationPlans.get(sourceGeometry);
     let plan = null;
     const segX = Number(sourceGeometry?.userData?.segmentsX), segY = Number(sourceGeometry?.userData?.segmentsY);
     const position = sourceGeometry?.getAttribute?.('position');
-    const faceGroups = (sourceGeometry?.groups || []).length;
-    if (AFTERIMAGE_DECIMATE_CELLS > 1 && segX >= 2 && segY >= 2 && position && !sourceGeometry.getIndex?.() && (faceGroups === 1 || faceGroups === 2)) {
+    const groups = sourceGeometry?.groups || []; // Custom or live-edited rigs must never retain an outdated corner map.
+    const faceGroups = groups.length, index = sourceGeometry.getIndex?.();
+    const topology = [segX,segY,position?.count,!!index,sourceGeometry.drawRange?.start,sourceGeometry.drawRange?.count,...groups.flatMap(group=>[group.start,group.count,group.materialIndex])].join('|');
+    const previous = decimationPlans.get(sourceGeometry);
+    if (previous?.topology === topology) return previous.plan;
+    if (AFTERIMAGE_DECIMATE_CELLS > 1 && segX >= 2 && segY >= 2 && position && !index && (faceGroups === 1 || faceGroups === 2) && (sourceGeometry.drawRange?.start ?? 0) === 0 && (sourceGeometry.drawRange?.count ?? Infinity) >= position.count) {
       const cellsPerFace = segX * segY;
       const faces = position.count / (cellsPerFace * 6);
-      if (Number.isInteger(faces) && faces === faceGroups) {
+      if (Number.isInteger(faces) && faces === faceGroups && groups.every((group,i)=>group.start===i*cellsPerFace*6 && group.count===cellsPerFace*6)) {
         const k = AFTERIMAGE_DECIMATE_CELLS;
         const blocks = [];
         for (let r = 0; r < segY; r += k) for (let c = 0; c < segX; c += k) blocks.push([c, r, Math.min(k, segX - c), Math.min(k, segY - r)]);
@@ -252,7 +255,7 @@
         plan = { src, count: src.length, faces, perFace };
       }
     }
-    decimationPlans.set(sourceGeometry, plan);
+    decimationPlans.set(sourceGeometry, {topology,plan});
     return plan;
   }
 
@@ -339,10 +342,15 @@
     const THREE = window.THREE;
     const skeleton = source.skeleton;
     const geometry = source.geometry;
+    const position = geometry?.getAttribute?.('position'); // The retained stream copier supports ordinary typed-array vertex attributes.
+    const supportedAttribute = attribute => !!(attribute?.array && ArrayBuffer.isView(attribute.array) && !attribute.isInterleavedBufferAttribute && !attribute.isFloat16BufferAttribute);
     return !!(source.isSkinnedMesh && THREE?.SkinnedMesh && THREE.Skeleton && THREE.Bone && THREE.Matrix4
       && source.bindMatrix?.isMatrix4 && source.bindMatrixInverse?.isMatrix4
       && skeleton?.bones?.length && skeleton.boneInverses?.length === skeleton.bones.length
-      && geometry?.getAttribute?.('position') && geometry.getAttribute('skinIndex') && geometry.getAttribute('skinWeight'));
+      && skeleton.bones.every(bone => bone?.matrixWorld?.isMatrix4) && skeleton.boneInverses.every(inverse => inverse?.isMatrix4)
+      && position?.itemSize === 3 && geometry.getAttribute('skinIndex')?.itemSize === 4 && geometry.getAttribute('skinWeight')?.itemSize === 4
+      && Object.values(geometry.attributes).every(attribute => supportedAttribute(attribute) && attribute.count === position.count)
+      && (!geometry.getIndex?.() || supportedAttribute(geometry.getIndex())));
   }
 
   function makeFrozenGpuSkeleton(source) {
@@ -381,7 +389,7 @@
     if (!attribute?.array || attribute.isInterleavedBufferAttribute) return null;
     const THREE = window.THREE, size = attribute.itemSize;
     const output = target || new THREE.BufferAttribute(new attribute.array.constructor(plan.count * size), size, attribute.normalized);
-    if (output.count !== plan.count || output.itemSize !== size || output.array.constructor !== attribute.array.constructor) return null;
+    if (output.count !== plan.count || output.itemSize !== size || output.array.constructor !== attribute.array.constructor || output.normalized !== attribute.normalized) return null;
     const src = attribute.array, dst = output.array;
     for (let i = 0; i < plan.count; i++) {
       const offset = plan.src[i] * size;
@@ -400,18 +408,21 @@
     const names = plan ? ['position', 'uv', 'normal', 'skinIndex', 'skinWeight', window.PortraitGpuBreathing?.ATTRIBUTE].filter(name => name && original.getAttribute(name)) : Object.keys(original.attributes);
     if (previous && (previous.plan !== plan || previous.names.length !== names.length || names.some((name,i)=>name!==previous.names[i]))) return null;
     const index = original.getIndex?.(); // Changes to topology are not eligible for the existing pooled entry.
-    if (previous && previous.index !== index) return null;
+    const groups = original.groups || [];
+    const drawRange = original.drawRange;
+    if (previous && (previous.index !== index || previous.drawStart !== drawRange?.start || previous.drawCount !== drawRange?.count
+      || previous.groups.length !== groups.length || groups.some((group,i)=>group.start!==previous.groups[i].start || group.count!==previous.groups[i].count || group.materialIndex!==previous.groups[i].materialIndex))) return null;
     let changed = !previous;
     for (const name of names) {
       const attribute = original.getAttribute(name);
-      if (previous?.attributes[name]?.attribute === attribute && previous.attributes[name].version === attribute.version) continue;
+      if (previous?.attributes[name]?.attribute === attribute && previous.attributes[name].version === attribute.version && previous.attributes[name].array === attribute.array && previous.attributes[name].normalized === attribute.normalized) continue;
       if (plan) {
         const output = copyDecimatedGpuAttribute(attribute, plan, geometry.getAttribute(name));
         if (!output) { if (!reusable) geometry.dispose(); return null; }
         if (!geometry.getAttribute(name)) geometry.setAttribute(name, output);
       } else if (previous) {
         const output=geometry.getAttribute(name); // Full-density custom rigs copy only the revised stream, not every attribute for each change.
-        if(!output?.array?.set || output.array.length!==attribute.array?.length || output.itemSize!==attribute.itemSize)return null;
+        if(!output?.array?.set || output.array.length!==attribute.array?.length || output.itemSize!==attribute.itemSize || output.normalized!==attribute.normalized || output.array.constructor!==attribute.array.constructor)return null;
         output.array.set(attribute.array);output.needsUpdate=true;
       }
       changed = true;
@@ -427,8 +438,8 @@
       geometry.userData = { afterimageDecimated: true, sourceVertexCount: original.getAttribute('position').count };
     }
     if (changed) frozenGpuGeometryState.set(geometry, { plan, names, attributes: Object.fromEntries(names.map(name=>{
-      const attribute=original.getAttribute(name); return [name,{attribute,version:attribute.version}];
-    })), index, indexVersion: index?.version });
+      const attribute=original.getAttribute(name); return [name,{attribute,version:attribute.version,array:attribute.array,normalized:attribute.normalized}];
+    })), index, indexVersion: index?.version, groups: groups.map(group=>({...group})), drawStart: drawRange?.start, drawCount: drawRange?.count });
     else afterimageRuntimeDebug.frozenGeometryReuses++;
     return geometry;
   }
@@ -564,6 +575,24 @@
     return null;
   }
 
+  const AFTERIMAGE_SAMPLER_FIELDS = ['mapping', 'channel', 'wrapS', 'wrapT', 'magFilter', 'minFilter', 'anisotropy', 'format', 'internalFormat', 'type', 'colorSpace', 'encoding', 'generateMipmaps', 'premultiplyAlpha', 'flipY', 'unpackAlignment']; // Texture sampling state may change without changing the pixel revision.
+  function refreshFrozenTextureSettings(frozen, source) {
+    let upload = false;
+    for (const field of AFTERIMAGE_SAMPLER_FIELDS) {
+      if (!(field in source) || frozen[field] === source[field]) continue;
+      frozen[field] = source[field];
+      upload = true;
+    }
+    frozen.offset?.copy?.(source.offset);
+    frozen.repeat?.copy?.(source.repeat);
+    frozen.center?.copy?.(source.center);
+    frozen.rotation = source.rotation;
+    frozen.matrixAutoUpdate = source.matrixAutoUpdate;
+    frozen.matrix?.copy?.(source.matrix);
+    if (upload) frozen.needsUpdate = true; // Upload only the frozen source; never dirty or replace the live texture.
+    return upload;
+  }
+
   function refreshPooledAfterimageTextures(entry, sourceMaterials) {
     // Check all destinations first: a resized/replaced image invalidates the
     // pooled texture rather than silently drawing a stretched or stale portrait.
@@ -587,6 +616,7 @@
           const frozen = entry.materials[m][slot];
           if (refreshed.has(frozen)) continue;
           refreshed.add(frozen);
+          if (refreshFrozenTextureSettings(frozen, sourceTexture)) entry.materials[m].needsUpdate = true;
           if (sameFrozenTextureRevision(frozen, sourceTexture)) { afterimageRuntimeDebug.textureCopiesAvoided++; continue; }
           const canvas = frozen.image;
           const context = canvas.getContext('2d');
