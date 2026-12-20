@@ -11,7 +11,7 @@
 
   const SPECIES_ID = 'harlyao'; // Used as the runtime/config key for every Harlyao-specific override below.
   const BODY_SPECIES_ID = 'engh-sho'; // Used whenever Harlyao must resolve Engh-sho-authored body, wardrobe, extremity, or rig data.
-  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 1.228207, female: 1.220531 }); // Fixed authored perch scale from relative adult portrait width; independently editable.
+  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.8, female: 0.8 }); // 2026-12-20 starting perch scale (0.8, like every carrier) for hand tuning; independently editable.
   const COLOR_SPECIES_ID = 'mao-ao'; // Used to inherit the live Mao-ao body-color ranges after species configs load.
   const GENDERS = Object.freeze(['male', 'female']); // Used to install both NPC gender variants without duplicating bridge logic.
   const EXPECTED_HEAD_SPRITES = Object.freeze({ // Exposed in mobile diagnostics so missing not-yet-authored head art is obvious.

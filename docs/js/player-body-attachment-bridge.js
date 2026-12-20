@@ -131,6 +131,13 @@
     return { url: geneticsRun1 || null, genotypeKind };
   }
 
+  function shoulderRun2Frame(companion, combatDeps) {
+    const genotypeKind = genotypeKindFor(companion, combatDeps);
+    const directRun = companion?.def?.sprites?.run;
+    if (Array.isArray(directRun) && directRun[1]) return { url: directRun[1], genotypeKind };
+    return { url: window.CreatureGeneticsRender?.SPECIES?.[genotypeKind]?.base?.run2 || null, genotypeKind }; // Gathered-legs stance for authored useRun2 perches.
+  }
+
   function shoulderIdleFrame(companion, combatDeps) {
     const genotypeKind = genotypeKindFor(companion, combatDeps);
     return {
@@ -279,7 +286,7 @@
   function recordSingleShoulderFrame(companion, url, frameName) {
     companion.__hobunjiShoulderFrame = url; // Exposes the completed grown texture to companion debug and single-frame presentation.
     companion.__hobunjiShoulderIdleFrame = frameName === 'idle' ? url : null;
-    companion.__hobunjiShoulderRestFrame = frameName === 'run1' ? url : null;
+    companion.__hobunjiShoulderRestFrame = frameName !== 'idle' ? url : null;
     companion.__hobunjiShoulderSplitFrame = null;
   }
 
@@ -340,7 +347,8 @@
       }
       if (composed) return composed; // Final compositor includes eyes, recolors and coat patterns whenever supported.
       if (renderer?.SPECIES?.[kind]) throw new Error(`Incomplete ${kind}/${frameName} pet genotype frame`);
-      const rawUrl = (frameName === 'run1' ? shoulderRun1Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps)).url;
+      const rawUrl = (frameName === 'run1' ? shoulderRun1Frame(companion, combatDeps)
+        : frameName === 'run2' ? shoulderRun2Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps)).url;
       return loadFrameImage(rawUrl); // Unsupported species still get head growth on their uncomposited source PNG.
     }).then(async composed => {
       if (!composed) throw new Error('Neither genotype compositor nor raw sprite supplied this pose');
@@ -577,9 +585,11 @@
       companion.avatarRef?.setShoulderSplitOverlayEnabled?.(false);
     }
 
-    let selected = authoredRest && rest.useRun1 ? shoulderRun1Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps);
-    let frameName = authoredRest && rest.useRun1 && selected.url ? 'run1' : 'idle';
-    if (frameName === 'run1' && !selected.url) {
+    const wantedFrame = authoredRest && rest.useRun2 ? 'run2' : authoredRest && rest.useRun1 ? 'run1' : 'idle'; // useRun2 wins: whole-sprite gathered stance.
+    let selected = wantedFrame === 'run2' ? shoulderRun2Frame(companion, combatDeps)
+      : wantedFrame === 'run1' ? shoulderRun1Frame(companion, combatDeps) : shoulderIdleFrame(companion, combatDeps);
+    let frameName = wantedFrame !== 'idle' && selected.url ? wantedFrame : 'idle';
+    if (frameName === 'idle' && wantedFrame !== 'idle') {
       selected = shoulderIdleFrame(companion, combatDeps);
       frameName = 'idle';
     }
@@ -594,7 +604,7 @@
     companion.avatarRef?.setAnimalSpriteWarp?.(null);
     companion.__hobunjiShoulderFrame = frameUrl;
     companion.__hobunjiShoulderIdleFrame = frameName === 'idle' ? frameUrl : null;
-    companion.__hobunjiShoulderRestFrame = frameName === 'run1' ? frameUrl : null;
+    companion.__hobunjiShoulderRestFrame = frameName !== 'idle' ? frameUrl : null;
     companion.__hobunjiShoulderSplitFrame = null;
     const geneticRenderer = window.CreatureGeneticsRender; // Determines whether this shoulder frame needs a composed CanvasTexture, not merely a loaded plain PNG.
     const expectsGenotype = !!(companion.genotype && geneticRenderer?.SPECIES?.[selected.genotypeKind]); // Only species with a registered compositor need a ready check.

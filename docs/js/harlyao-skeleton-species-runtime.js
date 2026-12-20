@@ -20,7 +20,7 @@
     extremityColor: '#D4D6C9', // Fixed A/B/C descriptor consumed by procedural hand/foot body-material paths.
     genders: ['male', 'female'],
     scaleMultiplier: 1.2,
-    perchScaleByGender: { male: 1.228207, female: 1.220531 }, // Fixed authored perch scale from relative adult portrait width; independently editable.
+    perchScaleByGender: { male: 0.8, female: 0.8 }, // 2026-12-20 starting perch scale (0.8, like every carrier) for hand tuning; independently editable.
     allowedClothingIds: ['fine_hood', 'ragged_hood', 'tankan_tunic', 'bandolier1', 'tankan_bodywrap', 'rugged_poncho', 'fine_poncho', 'rounded_pauldron', 'tangedcirclet'], // Broad species-level clothing support survives while Minion randomization itself is restricted to bodywrap/poncho/bandolier.
     behindHeads: {
       male: 'fightersprites/special_cases/head-behind_hskel_m.png',

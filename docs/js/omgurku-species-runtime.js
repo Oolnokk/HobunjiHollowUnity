@@ -69,7 +69,7 @@
       const next = clone(source); // Independent authored anchors; never rewrite Engh-sho.
       next.species = ID;
       next.gender = 'male';
-      if (next.anchors?.shoulderPerch) next.anchors.shoulderPerch.scale = { x: 1.381818, y: 1.161680, z: 1.161680 }; // Independent authored perch size.
+      if (next.anchors?.shoulderPerch) next.anchors.shoulderPerch.scale = { x: 0.8, y: 0.8, z: 0.8 }; // 2026-12-20 starting perch scale (0.8, like every carrier) for hand tuning.
       if (next.shoulderPerchRule) next.shoulderPerchRule.appearanceSpeciesId = ID;
       if (next.posteriorRule) next.posteriorRule.appearanceSpeciesId = ID;
       if (next.anatomy) {

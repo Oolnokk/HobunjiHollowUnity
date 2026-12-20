@@ -1,6 +1,6 @@
 'use strict';
 
-// Leg squish box for the authored shoulder (perch) pose.
+// Full-run2 stance toggle and leg squish box for the authored shoulder (perch) pose.
 // The box always spans the whole image width, from a chosen top line to the
 // bottom edge. Rows inside it are compressed toward that top line by the
 // squish factor, so long legs tuck up under the body while the head/body above
@@ -16,12 +16,14 @@
   const wrap = document.createElement('div');
   wrap.id = 'shoulderLegSquishWrap';
   wrap.innerHTML = `
+    <label class="row" style="justify-content:flex-start"><input id="shoulderRestUseRun2" type="checkbox"> Use full run2 stance (overrides run1)</label>
     <label class="row" style="justify-content:flex-start"><input id="shoulderLegSquishEnabled" type="checkbox"> Squish legs (box from top line to bottom)</label>
     <div class="row"><button id="shoulderLegSquishDraw" type="button">Draw squish box</button><button id="shoulderLegSquishClear" type="button">Clear squish</button></div>
     <label>Leg squish height <span id="shoulderLegSquishFactorLabel">60%</span><input id="shoulderLegSquishFactor" type="range" min="5" max="100" step="1" value="60"></label>
     <div id="shoulderLegSquishStatus" class="hint">Draw squish box, then tap or drag on the sprite where the legs start. The box covers the whole width from there down.</div>`;
   anchor.insertAdjacentElement('afterend', wrap);
 
+  const run2Toggle = $('shoulderRestUseRun2');
   const enabledToggle = $('shoulderLegSquishEnabled');
   const drawButton = $('shoulderLegSquishDraw');
   const clearButton = $('shoulderLegSquishClear');
@@ -34,12 +36,41 @@
   let picking = false;
   let drag = null;
   let squishCache = null;
+  let useRun2 = false;
+  let run2Image = null, run2Path = '', run2Token = 0;
+
+  function run2PreviewPath() {
+    const run = state.baseRecord?.sprites?.run;
+    if (Array.isArray(run) && run[1]) return run[1];
+    return window.CreatureGeneticsRender?.SPECIES?.[canonicalShoulderSpecies()]?.base?.run2 || '';
+  }
+  function ensureRun2Image() {
+    const path = useRun2 ? run2PreviewPath() : '';
+    if (!path || (run2Image && run2Path === path)) return;
+    const token = ++run2Token, image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (token !== run2Token) return;
+      run2Image = image;
+      run2Path = path;
+      squishCache = null;
+      draw();
+    };
+    image.onerror = () => { if (token === run2Token) setStatus(`Could not load run2 preview frame: ${path}`, false); };
+    image.src = repoSpriteUrl(path);
+  }
+  function wholeFrameSource(image) {
+    if (!useRun2 || shoulderRestSplitFrame?.checked) return image;
+    ensureRun2Image();
+    return run2Image && run2Path === run2PreviewPath() ? run2Image : image; // Same-size frame; the spline and maps still use idle coordinates.
+  }
 
   const factorValue = () => clamp(numberOr(factorSlider.value, 60), 5, 100) / 100;
   const activeSquish = () => squishEnabled && squishTop != null
     ? api.normalizeLegSquish({ enabled: true, top: squishTop, factor: factorValue() }) : null;
 
   function syncControls() {
+    run2Toggle.checked = useRun2;
     enabledToggle.checked = squishEnabled;
     factorLabel.textContent = Math.round(factorValue() * 100) + '%';
     drawButton.classList.toggle('active', picking);
@@ -51,7 +82,8 @@
         : 'Draw squish box, then tap or drag on the sprite where the legs start. The box covers the whole width from there down.';
   }
 
-  function applyRaw(raw) {
+  function applyRaw(raw, keepRun2 = false) {
+    if (!keepRun2) useRun2 = !!(raw?.useRun2 ?? raw?.shoulderRest?.useRun2);
     const squish = raw?.legSquish ?? raw?.shoulderRest?.legSquish;
     const top = Number(squish?.top), factor = Number(squish?.factor);
     squishEnabled = !!squish && squish.enabled !== false && Number.isFinite(top);
@@ -76,12 +108,14 @@
   const drawShoulderLayerBeforeSquish = drawShoulderLayer;
   drawShoulderLayer = function drawShoulderLayerWithLegSquish(image, mesh) {
     const split = !!shoulderRestSplitFrame?.checked;
-    return drawShoulderLayerBeforeSquish(split ? image : squishedSource(image), mesh);
+    return drawShoulderLayerBeforeSquish(split ? image : squishedSource(wholeFrameSource(image)), mesh);
   };
 
   const currentShoulderRestBeforeSquish = currentShoulderRest;
   currentShoulderRest = function currentShoulderRestWithLegSquish() {
     const rest = currentShoulderRestBeforeSquish();
+    if (useRun2) rest.useRun2 = true;
+    else delete rest.useRun2;
     const s = activeSquish();
     if (s) rest.legSquish = { enabled: true, top: +s.top.toFixed(4), factor: +s.factor.toFixed(4) };
     else delete rest.legSquish;
@@ -93,6 +127,7 @@
     const rest = normalizeShoulderRestBeforeSquish(raw);
     const s = api.normalizeLegSquish(raw?.legSquish);
     if (rest && s) rest.legSquish = s;
+    if (rest && raw?.useRun2) rest.useRun2 = true;
     return rest;
   };
 
@@ -136,18 +171,17 @@
   // Undo/redo carries the box with the rest of the shoulder authoring state.
   const captureHistoryStateBeforeSquish = captureHistoryState;
   captureHistoryState = function captureHistoryStateWithLegSquish() {
-    return { ...captureHistoryStateBeforeSquish(), shoulderLegSquish: { enabled: squishEnabled, top: squishTop, factor: factorValue() } };
+    return { ...captureHistoryStateBeforeSquish(), shoulderUseRun2: useRun2, shoulderLegSquish: { enabled: squishEnabled, top: squishTop, factor: factorValue() } };
   };
   const historySignatureBeforeSquish = historySignature;
   historySignature = function historySignatureWithLegSquish(snapshot) {
     const q = snapshot?.shoulderLegSquish;
-    return `${historySignatureBeforeSquish(snapshot)}|lq${q?.enabled ? 1 : 0},${q?.top == null ? '-' : numberOr(q.top, 0).toFixed(4)},${numberOr(q?.factor, .6).toFixed(3)}`;
+    return `${historySignatureBeforeSquish(snapshot)}|r2${snapshot?.shoulderUseRun2 ? 1 : 0}|lq${q?.enabled ? 1 : 0},${q?.top == null ? '-' : numberOr(q.top, 0).toFixed(4)},${numberOr(q?.factor, .6).toFixed(3)}`;
   };
   const restoreHistoryStateBeforeSquish = restoreHistoryState;
   restoreHistoryState = function restoreHistoryStateWithLegSquish(snapshot) {
     const result = restoreHistoryStateBeforeSquish(snapshot);
-    if (snapshot?.shoulderLegSquish) applyRaw({ legSquish: { ...snapshot.shoulderLegSquish } });
-    else applyRaw(null);
+    applyRaw({ useRun2: !!snapshot?.shoulderUseRun2, legSquish: snapshot?.shoulderLegSquish ? { ...snapshot.shoulderLegSquish } : null });
     draw();
     return result;
   };
@@ -207,6 +241,13 @@
     squishEnabled = false;
     squishTop = null;
     picking = false;
+    squishCache = null;
+    syncControls();
+    draw();
+  });
+  run2Toggle.addEventListener('pointerdown', () => checkpointHistory());
+  run2Toggle.addEventListener('change', () => {
+    useRun2 = !!run2Toggle.checked;
     squishCache = null;
     syncControls();
     draw();

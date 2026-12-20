@@ -57,21 +57,23 @@
   // Each character perch stores x, y, z and a fixed authored uniform pet scale.
   // Initial values were baked from adult world portrait width relative to male Mao-ao (1x).
   // Subsequent portrait/body changes do not modify these independently editable coordinates.
+  // 2026-12-20: every perch source pixel sits on its carrier's arm (hand-shoulder) target as the flipped
+  // in-game portrait resolves it, and every perch scale starts at 0.8 for hand tuning in Rig Coordinates.
   const characterRecords = [
-    ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,0.813706], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [59.09264957264957,108.5], 0.85,0.645,0.85,0.9,1,6],
-    ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.8], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.005,0.95,1.15,1.275,0],
-    ['mao-ao::male', -47, 25, [-0.28087406205430004,0.6455541403639915,0,0.75], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], [62.551070840197696,125.5], null,0.95,1,1.1,1.05,0],
-    ['mao-ao::female', -44.50000000000001, 22.5, [-0.23898599170593354,0.646996571654354,0,0.65], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [76.5545073375262,114.5], 1,0.925,0.8,1,1.025,0],
-    ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.37969897363327487,0,0.75], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [79.65683229813665,77.5], 0.75,0.51,0.75,1,1,0],
-    ['kenkari::female', -4.0000000000000036, -19, [-0.16564616738866406,0.25011972083640993,0,0.284441], [0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0], [87.90841750841751,82.5], 0.75,0.51,0.75,0.925,1,0],
-    ['tletingan::female', -23.00000000000001, -8, [-0.19326419458235525,0.38220450093854685,0,0.587400], [0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0], [67.36241610738254,99.5], 0.85,0.62,0.85,0.925,1.025,5],
-    ['mashtzarr::male', -27.499999999999993, 5.5, [-0.3481292844745114,0.5072329547240978,0,0.513543], [0.2938287377558306,0.471474644548211,0], [-0.3481292844745114,0.5072329547240978,0], [63.960809102402024,87.5], 1,0.755,1.18,0.925,1.175,0],
-    ['mashtzarr::female', -31.000000000000007, 9, [-0.2938000697183753,0.37168801102709437,0,0.569592], [0.30553153725919435,0.39823082948935073,0], [-0.2938000697183753,0.37168801102709437,0], [72.13592233009709,97.5], 1,0.79,1.18,0.9,1.125,0],
-    ['engh-sho::female', -49.500000000000014, 27.5, [-0.24815066240089945,0.46042886220274515,0,0.755791], [0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0], [71.9398595258999,112.5], 0.95,0.975,0.95,1.225,1.325,0],
+    ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,0.8], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [32.290,136.655], 0.85,0.645,0.85,0.9,1,6],
+    ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.8], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [40.536,136.030], 0.95,1.005,0.95,1.15,1.275,0],
+    ['mao-ao::male', -47, 25, [-0.28087406205430004,0.6455541403639915,0,0.8], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], [28.654,142.820], null,0.95,1,1.1,1.05,0],
+    ['mao-ao::female', -44.50000000000001, 22.5, [-0.23898599170593354,0.646996571654354,0,0.8], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [23.275,129.816], 1,0.925,0.8,1,1.025,0],
+    ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.37969897363327487,0,0.8], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [35.530,115.811], 0.75,0.51,0.75,1,1,0],
+    ['kenkari::female', -4.0000000000000036, -19, [-0.16564616738866406,0.25011972083640993,0,0.8], [0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0], [51.614,139.209], 0.75,0.51,0.75,0.925,1,0],
+    ['tletingan::female', -23.00000000000001, -8, [-0.19326419458235525,0.38220450093854685,0,0.8], [0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0], [47.569,123.996], 0.85,0.62,0.85,0.925,1.025,5],
+    ['mashtzarr::male', -27.499999999999993, 5.5, [-0.3481292844745114,0.5072329547240978,0,0.8], [0.2938287377558306,0.471474644548211,0], [-0.3481292844745114,0.5072329547240978,0], [31.715,85.596], 1,0.755,1.18,0.925,1.175,0],
+    ['mashtzarr::female', -31.000000000000007, 9, [-0.2938000697183753,0.37168801102709437,0,0.8], [0.30553153725919435,0.39823082948935073,0], [-0.2938000697183753,0.37168801102709437,0], [44.124,114.433], 1,0.79,1.18,0.9,1.125,0],
+    ['engh-sho::female', -49.500000000000014, 27.5, [-0.24815066240089945,0.46042886220274515,0,0.8], [0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0], [46.961,125.296], 0.95,0.975,0.95,1.225,1.325,0],
   ];
 
   const creatureShoulderScales = Object.freeze({"drenkirra": 1.0, "skeeri": 1.532, "skeeri-small": 1.532, "skeeri-large": 0.426, "skeeri-medium": 2.328, "tzatzul": 1.301}); // Shoulder-pet-only size multiplier per species, fitted so each perched Small pet's top reaches (never passes) its carrier's eye line; ground size is untouched.
-  const previousCharacterPerchScales = Object.freeze({"engh-sho::female": 0.755791, "engh-sho::male": 0.880703, "kenkari::female": 0.775888, "kenkari::male": 0.299945, "mao-ao::female": 0.616616, "mao-ao::male": 0.6708, "mashtzarr::female": 0.678086, "mashtzarr::male": 0.411328, "tletingan::female": 0.725544, "tletingan::male": 0.924561}); // Stock perch sizes before the shoulder-pet/head-size retune; migrates only untouched copies (never an explicitly edited scale).
+  const previousCharacterPerchScales = Object.freeze({"engh-sho::female": 0.755791, "engh-sho::male": 0.8, "kenkari::female": 0.284441, "kenkari::male": 0.75, "mao-ao::female": 0.65, "mao-ao::male": 0.75, "mashtzarr::female": 0.569592, "mashtzarr::male": 0.513543, "tletingan::female": 0.5874, "tletingan::male": 0.813706}); // Stock perch sizes before the shoulder-pet/head-size retune; migrates only untouched copies (never an explicitly edited scale).
   const staleCharacterPerchScales = Object.freeze({"tletingan::male":0.957582,"engh-sho::male":0.896974,"mao-ao::male":1,"mao-ao::female":0.972531,"kenkari::male":1.217687,"kenkari::female":1.093433,"tletingan::female":1.016629,"mashtzarr::male":1.412534,"mashtzarr::female":1.617147,"engh-sho::female":0.950541,"nohuknuk::male":1,
     "nuhongan::male":0.667566,"nuhongan::female":0.708730,"longoran::male":1.776533,"longoran::female":1.996992,
     "harlyao::male":1.242271,"harlyao::female":1.212465,"harlyao-skeleton::male":1.242271,"harlyao-skeleton::female":1.212465,
@@ -118,12 +120,12 @@
     ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.4626,0.4626]],null],
     ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.3426,0.3426]],null],
     ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.2499,0.2499]],null],
-    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[0,-0.1921,0.051543592657975104],[[1,1],[0.75,0.75],[0.4638,0.4638]],null], // Shoulder grip from Rig Coordinates export (31), Y moved up with the 2026-12-20 leg squish (legs from 62% at 50%); sizes and saddle unchanged.
+    ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[-0.03,-0.2557,0.051543592657975104],[[1,1],[0.75,0.75],[0.4262,0.4262]],null], // 2026-12-20: grip where the run2 perch hooves meet under the belly (sprite 48%, 79%); sizes and saddle unchanged.
     // Recovered saddle and shoulder-grip authoring from the October 22 exports (19), (20), and (21).
     ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.05838103969211583,-0.06616055534830413,0.05330590874914502],[[1.75,1.75],[1,1],[0.6579,0.6579]],null],
     ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[-0.010120303229480966,-0.112,0.04704726667943677],[[1.5,1.5],[1,1],[0.624,0.624]],null],
     // New November 16 authoring: independently maintained Moot creature shoulder and size profile.
-    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[-0.025089981086965647,-0.1437,0.0024621607195501813],[[1,1],[0.67,0.67],[0.3992,0.3992]],null], // Grip Y moved up with the 2026-12-20 leg squish (legs from 64% at 45%).
+    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[0.0068,-0.2902,0.0024621607195501813],[[1,1],[0.67,0.67],[0.3867,0.3867]],null], // 2026-12-20: grip where the run2 perch hooves meet under the belly (sprite 50.5%, 80%).
   ];
   const staleCreatureSaddles = Object.freeze({ // Used by reconcileProfiles and the Animation Author repair bridge to migrate only exact superseded defaults.
     drenkirra: Object.freeze([Object.freeze([0,0.09289353489875796,0.02])]),
@@ -230,7 +232,7 @@
     'dabinggi-hound': Object.freeze({ large: 0.7, medium: 0.35, small: 0.1634 }),
     uumkaoii: Object.freeze({ large: 0.75, medium: 0.25, small: 0.1172 }),
     puktuk: Object.freeze({ large: 0.3, medium: 0.175, small: 0.1073 }),
-    'voorg-ass': Object.freeze({ large: 0.39, medium: 0.3, small: 0.1673 }), // October 25 Rig Coordinates export.
+    'voorg-ass': Object.freeze({ large: 0.39, medium: 0.3, small: 0.1537 }), // October 25 Rig Coordinates export.
     nelk: Object.freeze({ large: 0.45, medium: 0.25, small: 0.0842 }),
     nazgraku: Object.freeze({ large: 0.31, medium: 0.2, small: 0.1045 }),
     moot: Object.freeze({ large: -300, medium: -0.3, small: 0 }), // Nonpositive authored values retain Auto-ground fallback.
@@ -295,7 +297,7 @@
   nohuknukCharacterRig.anchors.rightHandShoulder = identityAnchor([-0.35, 0.70, 0]); // Nohuknuk's right-hand socket, adjustable in Rig Coordinates.
   const nohuknukPerchPixel = { x: 100, y: 110 }; // Approximate shoulder reference in the 200px portrait preview; later Rig Coordinates authoring may refine it.
   nohuknukCharacterRig.anchors.shoulderPerch = {
-    ...identityAnchor([-0.35, 0.70, 0], -61), scale: { x: 1.346719, y: 1.346719, z: 1.346719 }, sourcePixel: { ...nohuknukPerchPixel },
+    ...identityAnchor([-0.35, 0.70, 0], -61), scale: { x: 0.8, y: 0.8, z: 0.8 }, sourcePixel: { ...nohuknukPerchPixel },
   }; // Nohuknuk's own right-hand shoulder location; his bipedal monster's authored attack orbit is 1x, not the Engh-sho donor's 0.7x.
   nohuknukCharacterRig.posteriorRule = {
     ...nohuknukCharacterRig.posteriorRule,
