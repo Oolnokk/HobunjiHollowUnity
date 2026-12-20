@@ -136,6 +136,13 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(renders.length, 1, 'breathing alone never recomposes');
   assert.equal(uploads.length, 1, 'or re-uploads the texture');
   assert(Number.isFinite(plane.userData.hobunjiBreathAmount), 'the GPU amount is set every tick');
+  const ghost = {geometry:{getAttribute:name=>name===gpu.ATTRIBUTE?plane.geometry.attributes[name]:null},material:[{},{}],userData:{}};
+  gpu.setAmount(plane,.43);assert(gpu.freezePose(THREE,plane,ghost));
+  const frozenShader={uniforms:{},vertexShader:'#include <begin_vertex>'};ghost.material[0].onBeforeCompile(frozenShader);
+  assert.equal(frozenShader.uniforms.hobunjiBreathAmount.value,.43);
+  gpu.setAmount(plane,.91);assert.equal(frozenShader.uniforms.hobunjiBreathAmount.value,.43,'live breathing never changes ghost scalar');
+  assert(gpu.freezePose(THREE,plane,ghost));assert.equal(frozenShader.uniforms.hobunjiBreathAmount.value,.91,'pooled ghost refreshes frozen breathing amount');
+
 
   blinkNow = true; life.tickPlayer(1); await flush();
   blinkNow = false; life.tickPlayer(1); await flush();

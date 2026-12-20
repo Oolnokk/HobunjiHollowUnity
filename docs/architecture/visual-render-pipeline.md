@@ -612,3 +612,24 @@ game loop. The explicit browser regression reads the render target only in tests
 Resource HUD outlines batch the two rims at their original draw layer and the
 radial seams at the later layer, with the normal ground-projection hook; full
 unselected resources own no live HUD node.
+
+### Parametric resource HUDs and frozen portrait afterimages (2026-12-19)
+
+`ResourceRings` still decides the visible resource intervals and exact layer
+order; its native render path retains a fixed strip per draw, instanced by
+start/span, inner/outer radius and height. Both GLSL and TSL compute the same
+annular positions in the vertex stage. The normal surface projection hook,
+blend, fog/depth rules, pulse group, and independent target halo stay intact.
+Steady recovery writes only changed parameters, not replacement mesh trees or
+position buffers. Unsupported runtimes retain the same CPU tessellation.
+
+`combat-blink-dodge.js` owns the opt-in ghost lifetime and frozen portrait
+snapshots. A native detached skeleton stores precomposed local bone matrices
+once per snapshot and uses the existing Three GPU skinning path with immutable
+bind-pose attributes; no live actor bones, deforming matrices or mutable pixels
+are shared. A pooled snapshot refreshes only revised source streams. Torso
+wrap/shrinkwrap and optional breathing freeze the original owners' shader
+parameters. PNG ghosts keep their authored ink and never generate outlines.
+Changed portrait pixels still use independent frozen texture sources; there is
+no per-frame GPU readback. Gameplay trajectory, damage, and resource values
+remain CPU authoritative. Browser readbacks are for regression tests only.

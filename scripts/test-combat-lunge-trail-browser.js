@@ -28,6 +28,11 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
       await page.addScriptTag({ path: path.join(root, 'docs/vendor/three', nodeMaterials ? 'three.webgpu.global.min.js' : 'three.global.min.js') });
       await page.addScriptTag({ path: runtime });
       await page.addScriptTag({ path: path.join(root,'docs/js/combat/projectile-trail-renderer.js') });
+      await page.addScriptTag({ path: path.join(root,'docs/config/config.js') });
+      await page.addScriptTag({ path: path.join(root,'docs/js/combat/resource-system.js') });
+      await page.addScriptTag({ path: path.join(root,'docs/js/combat/resource-rings.js') });
+      await page.evaluate(()=>{window.Combat={abilities:{register(){}},deps:{},update(){},setMovementSpeedMul(){}};});
+      await page.addScriptTag({ path: path.join(root,'docs/js/combat/combat-blink-dodge.js') });
       const result = await page.evaluate(async ({ nodeMaterials, nativeGPU }) => {
         const size = 256; // Aligned row size for GPU readback.
         window.HobunjiRenderer = { nodeMaterials };
@@ -108,12 +113,64 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
           const mat=new THREE.MeshBasicMaterial({transparent:true,opacity:.86,depthWrite:false,vertexColors:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,fog:false});
           const ref=new THREE.Mesh(geo,mat);ref.frustumCulled=false;ref.renderOrder=1.49;scene.add(ref);
           const expected=await readPixels();scene.remove(ref);geo.dispose();mat.dispose();
-          let rendered=0,expectedEnergy=0,errorEnergy=0;
-          for(let i=0;i<expected.length;i+=4){
-            if(Math.max(actual[i],actual[i+1],actual[i+2])>8)rendered++;
-            for(let c=0;c<3;c++){expectedEnergy+=expected[i+c];errorEnergy+=Math.abs(expected[i+c]-actual[i+c]);}
+          function comparePixels(actual,expected){
+            let rendered=0,expectedEnergy=0,errorEnergy=0;
+            for(let i=0;i<expected.length;i+=4){
+              if(Math.max(actual[i],actual[i+1],actual[i+2])>8)rendered++;
+              for(let c=0;c<3;c++){expectedEnergy+=expected[i+c];errorEnergy+=Math.abs(expected[i+c]-actual[i+c]);}
+            }
+            return {rendered,relativeError:errorEnergy/Math.max(1,expectedEnergy)};
           }
-          return { early, middle, gone, trail:{rendered,relativeError:errorEnergy/Math.max(1,expectedEnergy)} };
+          const trail=comparePixels(actual,expected);
+          // Draw exactly the same production health/stamina/footing/affliction
+          // HUD once through each backend, including colored glow, risk dashes,
+          // black seams and the target halo. Disable only the optional GPU
+          // geometry capability during synchronous construction of the reference.
+          const ringActor=()=>({health:67,maxHealth:100,stamina:42,maxStamina:100,footing:52,maxFooting:100,
+            exhaustion:{active:false,blackStamina:100},afflictions:{bleedingHealth:9,woundedStamina:15,infectedStamina:7}});
+          const gpuActor=ringActor(),cpuActor=ringActor();
+          const clearPulses=hud=>{for(const g of hud.children[0].children){g.position.set(0,0,0);g.scale.setScalar(1);}};
+          clearPulses(ResourceRings.updateRingHud(gpuActor,scene,1.1,{isTarget:true}));
+          const gpuRing=await readPixels();ResourceRings.disposeRingHud(gpuActor);
+          const nativeInstancer=THREE.InstancedBufferGeometry;
+          try{THREE.InstancedBufferGeometry=undefined;clearPulses(ResourceRings.updateRingHud(cpuActor,scene,1.1,{isTarget:true}));}
+          finally{THREE.InstancedBufferGeometry=nativeInstancer;}
+          const cpuRing=await readPixels();ResourceRings.disposeRingHud(cpuActor);
+          const rings=comparePixels(gpuRing,cpuRing);
+          // Native GPU portrait skeleton versus the previous CPU-baked pose.
+          // Use real texture alpha and a nontrivial parent transform, then
+          // move the source rig without changing the already captured ghost.
+          camera.position.set(0,0,8);camera.up.set(0,1,0);camera.lookAt(0,0,0);
+          const actorRoot=new THREE.Group();actorRoot.position.x=.17;actorRoot.rotation.z=.09;scene.add(actorRoot);
+          const portraitGeometry=new THREE.PlaneGeometry(1.4,2.2,8,8);
+          const bindPositions=portraitGeometry.getAttribute('position'),weights=[],bones=[];
+          for(let i=0;i<bindPositions.count;i++){const w=THREE.MathUtils.clamp((bindPositions.getY(i)+1.1)/2.2,0,1);weights.push(1-w,w,0,0);bones.push(0,1,0,0);}
+          portraitGeometry.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));portraitGeometry.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(bones,4));
+          const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.fillStyle='#19c8ff';ctx.fillRect(1,1,30,30);ctx.clearRect(4,13,9,8);ctx.fillStyle='#f08320';ctx.fillRect(18,2,9,9);
+          const sourceTexture=new THREE.CanvasTexture(canvas);
+          const sourceMaterial=new THREE.MeshBasicMaterial({map:sourceTexture,transparent:true,alphaTest:.001,side:THREE.DoubleSide});sourceMaterial.name='npc_avatar_skinned_test';sourceMaterial.skinning=true;
+          const portrait=new THREE.SkinnedMesh(portraitGeometry,sourceMaterial);actorRoot.add(portrait);
+          const base=new THREE.Bone(),top=new THREE.Bone();base.add(top);top.position.y=.4;portrait.add(base);scene.updateMatrixWorld(true);portrait.bind(new THREE.Skeleton([base,top]));
+          top.rotation.z=.47;top.position.x=.24;scene.updateMatrixWorld(true);
+          const player={x:0,y:0,lunging:false,dodging:false,stamina:200};
+          Combat.deps={player,playerMesh:actorRoot,TILE:64,hostileObjects:[],getCurrentArea:()=>null};
+          HobunjiDodgeFeedback.setAfterimagesEnabled(true);Combat.update(0);player.x=64;player.lunging=true;Combat.update(0);
+          const ghost=scene.children.find(child=>child.name==='combat_portrait_afterimage');
+          if(!ghost?.isSkinnedMesh)throw Error('GPU ghost did not spawn');
+          if(sourceTexture.image!==canvas)throw Error('source portrait texture overwritten by snapshot');
+          // Build a CPU-baked reference from the original posed source, not
+          // the ghost palette being tested. Source transforms remain in ghost.matrix.
+          const frozenGeometry=portraitGeometry.clone(),baked=frozenGeometry.getAttribute('position'),vertex=new THREE.Vector3();
+          for(let i=0;i<baked.count;i++){vertex.fromBufferAttribute(bindPositions,i);(portrait.applyBoneTransform||portrait.boneTransform).call(portrait,i,vertex);baked.setXYZ(i,vertex.x,vertex.y,vertex.z);}
+          baked.needsUpdate=true;frozenGeometry.deleteAttribute('skinIndex');frozenGeometry.deleteAttribute('skinWeight');
+          top.rotation.z=-.8;scene.updateMatrixWorld(true);scene.remove(actorRoot);
+          const gpuGhost=await readPixels();scene.remove(ghost);
+          const frozenMaterial=ghost.material.clone();frozenMaterial.skinning=false;
+          const cpuGhost=new THREE.Mesh(frozenGeometry,frozenMaterial);cpuGhost.matrixAutoUpdate=false;cpuGhost.matrix.copy(ghost.matrix);cpuGhost.matrixWorldNeedsUpdate=true;cpuGhost.renderOrder=ghost.renderOrder;cpuGhost.frustumCulled=false;scene.add(cpuGhost);
+          const cpuGhostPixels=await readPixels();scene.remove(cpuGhost);
+          const afterimage=comparePixels(gpuGhost,cpuGhostPixels);
+          HobunjiDodgeFeedback.setAfterimagesEnabled(false);frozenGeometry.dispose();frozenMaterial.dispose();portraitGeometry.dispose();sourceMaterial.dispose();sourceTexture.dispose();portrait.skeleton.dispose?.();
+          return { early, middle, gone, trail, rings, afterimage };
         } finally { renderer.setRenderTarget(null); target.dispose(); renderer.dispose(); }
       }, { nodeMaterials, nativeGPU });
       assert.deepEqual(errors, [], backend + ': no shader/page errors');
@@ -128,7 +185,11 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
       assert.equal(result.gone.meshes, 0, backend + ': empty batch detaches');
       assert(result.trail.rendered>100, backend + ': GPU comet trail produces visible pixels');
       assert(result.trail.relativeError<.08, backend + ': GPU comet ribbon matches previous CPU extrusion, error='+result.trail.relativeError);
-      console.log(backend + ' lunge stamps and wrapped GPU comet ribbon passed pixel parity: ' + JSON.stringify(result.trail));
+      assert(result.rings.rendered>100,backend+': resource rings draw visible pixels');
+      assert(result.rings.relativeError<.08,backend+': parametric resource HUD matches CPU tessellation, error='+result.rings.relativeError);
+      assert(result.afterimage.rendered>100,backend+': frozen GPU portrait draws visible pixels');
+      assert(result.afterimage.relativeError<.08,backend+': frozen GPU portrait matches CPU skinning, error='+result.afterimage.relativeError);
+      console.log(backend + ' combat visual pixel parity: '+JSON.stringify({trail:result.trail,rings:result.rings,afterimage:result.afterimage}));
     } finally { await browser.close(); }
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

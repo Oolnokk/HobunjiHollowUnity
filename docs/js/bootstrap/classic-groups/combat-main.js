@@ -32,7 +32,7 @@
     "js/combat/combat-quickattacks.js?v=20261219h0782a01",
     "js/combat/combat-mounted.js?v=20261211attackTiming1",
     "js/combat/combat-counter-shield.js?v=20261219hc1de31c",
-    "js/combat/combat-blink-dodge.js?v=20261210hypedFeyMotion4",
+    "js/combat/combat-blink-dodge.js?v=20261220h60e0292",
     "js/combat/combat-charged-breaker.js?v=20261219h7c4d8f9",
     "js/combat/combat-flurry.js?v=20261219h57af6b1",
     "js/combat/combat-loadout-ui.js?v=20261219contextFinal3",

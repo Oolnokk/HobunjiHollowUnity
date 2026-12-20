@@ -1,20 +1,14 @@
 #!/usr/bin/env node
 'use strict';
 
-// A lunge afterimage used to clone the whole skinned portrait grid (png-plane-avatar.js buildSkinnedPlaneGeometry:
-// segmentsX x segmentsY cells, 6 non-indexed vertices per cell, front face then back face = 4,032 triangles) and run
-// boneTransform on all 12,096 vertices per snapshot. The ghost now merges 2x2 cells into one quad using the block's
-// four corner vertices. This builds a grid with that exact layout on a real three r128 SkinnedMesh and runs the
-// production snapshotter: the ghost must have a quarter of the triangles, UVs and posed positions taken from the right
-// source corners (both faces), the right material groups, and must be reusable from the pool. A geometry that is not
-// that grid keeps the full clone. Needs three.js r128; skips (exit 0) when it is not resolvable from here.
+// Native GPU frozen-pose parity using both shipped Three engines (no optional dependencies).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-let THREE;
-try { THREE = require('three'); } catch (_) { try { THREE = require(require.resolve('three', { paths: [process.env.THREE_DIR || process.cwd()] })); } catch (__) { console.log('SKIP: three not resolvable (set THREE_DIR to a dir with node_modules/three@0.128)'); process.exit(0); } }
 const source = fs.readFileSync('docs/js/combat/combat-blink-dodge.js', 'utf8');
 
+function testVendor(THREE, nodeMaterials) {
+const skin = (mesh,index,vertex) => (mesh.applyBoneTransform || mesh.boneTransform).call(mesh,index,vertex);
 function gridPortrait(segX, segY, withUserData = true) {
   const positions = [], uvs = [], skinIndex = [], skinWeight = [];
   const W = 2, H = 3;
@@ -40,10 +34,15 @@ function gridPortrait(segX, segY, withUserData = true) {
   const root = new THREE.Bone(), top = new THREE.Bone();
   top.position.y = 1; root.add(top);
   const skeleton = new THREE.Skeleton([root, top]);
-  const mesh = new THREE.SkinnedMesh(geometry, [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]);
+  const Material = nodeMaterials ? THREE.MeshBasicNodeMaterial : THREE.MeshBasicMaterial;
+  const mesh = new THREE.SkinnedMesh(geometry, [new Material(), new Material()]);
   mesh.add(root); mesh.bind(skeleton);
   mesh.name = 'portrait_grid';
-  for (const material of mesh.material) material.name = 'npc_avatar_skinned_front_grid';
+  for (const material of mesh.material) {
+    material.name = 'npc_avatar_skinned_front_grid';
+    material.map = new THREE.Texture({width:16,height:16,face:"original"});
+    material.skinning = true;
+  }
   mesh.updateMatrixWorld(true);
   top.rotation.z = 0.4; top.position.x = 0.3; // Pose the upper bone so positions differ from bind.
   mesh.updateMatrixWorld(true);
@@ -52,6 +51,7 @@ function gridPortrait(segX, segY, withUserData = true) {
 
 function runner(mesh) {
   const scene = new THREE.Scene(); const root = new THREE.Group(); scene.add(root); root.add(mesh);
+  root.position.set(4,1,-2);root.rotation.y=.28;root.scale.setScalar(1.15);scene.updateMatrixWorld(true);
   const player = { x: 0, y: 0, lunging: false, dodging: false, stamina: 200 };
   const combat = { abilities: { register() {} }, deps: { player, playerMesh: root, TILE: 64, hostileObjects: [], getCurrentArea: () => null }, update() {}, setMovementSpeedMul() {} };
   const windowStub = { Combat: combat, THREE, BanditCombat: { setCombatExpression() {} }, WorldPortraitLife: { setPlayerCombatExpression() {}, isPlayerCombatExpressionApplied: () => true }, HobunjiSpritePngSurface: { alphaTest: () => 0.001 } };
@@ -60,7 +60,7 @@ function runner(mesh) {
   assert.equal(windowStub.HobunjiDodgeFeedback.getDebug().blink.afterimages.enabled, false, 'runtime defaults off');
   windowStub.HobunjiDodgeFeedback.setAfterimagesEnabled(true); // Geometric correctness is tested with the optional legacy effect explicitly enabled.
   player.lunging = true; combat.update(0.016);
-  const step = () => { player.x += 64; now += 60; combat.update(0.06); };
+  const step = () => { player.x += 64; now += 60; scene.updateMatrixWorld(true); combat.update(0.06); };
   const ghosts = () => scene.children.filter(child => child.name === 'combat_portrait_afterimage');
   return { step, ghosts, debug: () => windowStub.HobunjiDodgeFeedback.getDebug().blink.afterimages };
 }
@@ -75,8 +75,16 @@ const sourceTris = mesh.geometry.getAttribute('position').count / 3;
 assert.equal(sourceTris, 4032, 'the fixture matches the real 28x36 two-sided grid');
 assert.equal(pos.count / 3, sourceTris / 4, 'the ghost has a quarter of the triangles');
 assert.equal(g.groups.length, 2, 'front and back material groups are kept');
-assert.deepEqual(g.groups.map(group => [group.start, group.count, group.materialIndex]), [[0, pos.count / 2, 0], [pos.count / 2, pos.count / 2, 1]]);
-assert.ok(!g.getAttribute('skinIndex') && !g.getAttribute('skinWeight'), 'the ghost is a plain static mesh');
+assert.deepEqual(Array.from(g.groups, group => [group.start, group.count, group.materialIndex]), [[0, pos.count / 2, 0], [pos.count / 2, pos.count / 2, 1]]);
+assert.ok(ghost.isSkinnedMesh && g.getAttribute('skinIndex') && g.getAttribute('skinWeight'), 'native skinning retains immutable bind pose and weights');
+assert.notEqual(ghost.skeleton,mesh.skeleton);
+assert(ghost.skeleton.bones.every(b=>!mesh.skeleton.bones.includes(b)));
+assert.equal(ghost.bindMode,'detached');
+assert.notEqual(ghost.material[0].map.image,mesh.material[0].map.image,'ghost pixel source is independent');
+assert.equal(mesh.material[0].map.image.face,'original','cloning a texture must not overwrite the source image via shared Source');
+assert.equal(run.debug().gpuPoseSamples,1);
+assert.equal(run.debug().gpuBoneMatrices,2);
+assert.equal(run.debug().cpuSkinVerticesAvoided,pos.count);
 
 // Every ghost vertex must equal the stock-skinned source vertex whose UV it carries (corner vertices of a block).
 mesh.skeleton.update();
@@ -85,7 +93,7 @@ const v = new THREE.Vector3();
 const expectedByUv = new Map(); // "face|u|v" -> posed position of that corner (each plane position is a unique grid corner).
 const half = sourcePos.count / 2;
 for (let i = 0; i < sourcePos.count; i += 1) {
-  v.fromBufferAttribute(sourcePos, i); mesh.boneTransform(i, v);
+  v.fromBufferAttribute(sourcePos, i); skin(mesh,i,v);
   expectedByUv.set(`${i < half ? 0 : 1}|${sourceUv.getX(i).toFixed(5)}|${sourceUv.getY(i).toFixed(5)}`, [v.x, v.y, v.z]);
 }
 let worst = 0;
@@ -93,21 +101,34 @@ for (let i = 0; i < pos.count; i += 1) {
   const key = `${i < pos.count / 2 ? 0 : 1}|${uv.getX(i).toFixed(5)}|${uv.getY(i).toFixed(5)}`;
   const want = expectedByUv.get(key);
   assert.ok(want, `ghost vertex ${i} maps to a source corner (${key})`);
-  worst = Math.max(worst, Math.abs(pos.getX(i) - want[0]), Math.abs(pos.getY(i) - want[1]), Math.abs(pos.getZ(i) - want[2]));
+  v.fromBufferAttribute(pos,i);skin(ghost,i,v);
+  worst = Math.max(worst, Math.abs(v.x - want[0]), Math.abs(v.y - want[1]), Math.abs(v.z - want[2]));
 }
 assert.ok(worst < 1e-5, `ghost corners are the posed source vertices (worst error ${worst})`);
 // The ghost covers the same rectangle as the source: min/max of its positions match.
-const bounds = (attribute, count) => { let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity; for (let i = 0; i < count; i += 1) { minX = Math.min(minX, attribute.getX(i)); maxX = Math.max(maxX, attribute.getX(i)); minY = Math.min(minY, attribute.getY(i)); maxY = Math.max(maxY, attribute.getY(i)); } return [minX, maxX, minY, maxY]; };
+const bounds = (attribute, count) => { let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity; for (let i = 0; i < count; i += 1) { v.fromBufferAttribute(attribute,i);skin(ghost,i,v); minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); } return [minX, maxX, minY, maxY]; };
 const gb = bounds(pos, pos.count);
 const sb = [...expectedByUv.values()].reduce((b, p) => [Math.min(b[0], p[0]), Math.max(b[1], p[0]), Math.min(b[2], p[1]), Math.max(b[3], p[1])], [Infinity, -Infinity, Infinity, -Infinity]);
 for (let i = 0; i < 4; i += 1) assert.ok(Math.abs(gb[i] - sb[i]) < 1e-5, 'the ghost spans the same posed silhouette extent');
 
+// Changing the live rig does not move the already frozen ghost, even when
+// the source is translated and its bones animate under a nonidentity parent.
+const frozenBefore = new THREE.Vector3().fromBufferAttribute(pos,0);skin(ghost,0,frozenBefore);
+const vertexVersion = pos.version;
+mesh.skeleton.bones[1].rotation.z=-.6;mesh.skeleton.bones[1].position.x=-.5;
+mesh.updateMatrixWorld(true);mesh.skeleton.update();
+let still=new THREE.Vector3().fromBufferAttribute(pos,0);skin(ghost,0,still);
+assert(still.distanceTo(frozenBefore)<1e-6,'live bone pose cannot mutate a frozen palette');
+assert.equal(pos.version,vertexVersion);
 // Pool reuse keeps the decimated topology and refreshes its pose.
 const createdBefore = run.debug().entriesCreated;
 for (let i = 0; i < 6; i += 1) run.step();
 assert.equal(run.ghosts().length, 3, 'one actor keeps at most three live ghosts');
 assert.ok(run.debug().entriesReused > 0, 'evicted ghosts are reused from the pool');
 assert.equal(run.debug().entriesCreated, createdBefore + 2, 'only the first three ghosts were allocated');
+assert(run.debug().frozenGeometryReuses>0,'steady-state ghost snapshots reuse bind-pose geometry without vertex uploads');
+assert(run.debug().textureCopiesAvoided>0,'unchanged versioned texture copies are skipped during pool reuse');
+const latest=run.ghosts().at(-1);const p0=new THREE.Vector3().fromBufferAttribute(latest.geometry.getAttribute('position'),0);skin(latest,0,p0);assert(p0.distanceTo(frozenBefore)>.01,'new ghost has the changed pose');
 for (const ghostMesh of run.ghosts()) assert.equal(ghostMesh.geometry.getAttribute('position').count / 3, 1008, 'reused ghosts stay decimated');
 
 // A segment count that does not divide by 2 still tiles (edge blocks are narrower) and keeps every cell covered.
@@ -117,4 +138,10 @@ assert.equal(odd.ghosts()[0].geometry.getAttribute('position').count / 6, 2 * 3 
 // Not the grid (no segment metadata) -> full clone, old behaviour.
 const plain = runner(gridPortrait(4, 4, false)); plain.step();
 assert.equal(plain.ghosts()[0].geometry.getAttribute('position').count, 4 * 4 * 6 * 2, 'a geometry without grid metadata keeps the full-density clone');
-console.log('OK: afterimage ghosts are decimated, correct, pooled and capped');
+console.log('OK: '+(nodeMaterials?'WebGPU vendor':'WebGL vendor')+' native GPU ghost palette parity, texture independence, pooling and cap');
+}
+for(const nodeMaterials of [false,true]){
+  const ctx={console,navigator:{},self:{}};ctx.window=ctx;vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync('docs/vendor/three/three.'+(nodeMaterials?'webgpu.':'')+'global.min.js','utf8'),ctx);
+  testVendor(ctx.THREE,nodeMaterials);
+}

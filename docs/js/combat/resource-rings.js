@@ -169,6 +169,120 @@
     return mesh;
   }
 
+  // Parametric HUD geometry. Each retained draw tessellates its authored
+  // annular arcs on the GPU from one static strip and a small range/elevation
+  // record per segment. No per-point CPU sin/cos, normals, or buffer rebuilds.
+  // CPU-only editor/test shims continue to use the exact existing geometry.
+  let gpuArcBatchesCreated = 0, gpuArcBatchesReused = 0, gpuArcRecordWrites = 0, gpuArcVertexWritesAvoided = 0;
+  function supportsParametricArcs() {
+    return !!(THREE.InstancedBufferGeometry && THREE.InstancedBufferAttribute && THREE.Sphere && THREE.Vector3
+      && (!window.HobunjiRenderer?.nodeMaterials || (THREE.MeshBasicNodeMaterial && THREE.TSL?.instancedBufferAttribute)));
+  }
+
+  const sharedParametricGlMaterials = new Map(); // GLSL named attributes do not capture a geometry; reuse programs/materials by visual style.
+  function parametricArcMaterial(range, height, options) {
+    if (window.HobunjiRenderer?.nodeMaterials) {
+      const { instancedBufferAttribute, positionGeometry, vec3 } = THREE.TSL;
+      const data = instancedBufferAttribute(range), y = instancedBufferAttribute(height);
+      const angle = data.x.add(positionGeometry.x.mul(data.y));
+      const radial = data.z.add(positionGeometry.y.mul(data.w.sub(data.z)));
+      const material = new THREE.MeshBasicNodeMaterial(options);
+      material.positionNode = vec3(angle.cos().mul(radial), y, angle.sin().mul(radial));
+      return material;
+    }
+    const key = [options.color,options.opacity,options.blending].join("|");
+    const cached=sharedParametricGlMaterials.get(key); if(cached)return cached;
+    const material = new THREE.MeshBasicMaterial(options);
+    material.onBeforeCompile = shader => {
+      shader.vertexShader = 'attribute vec4 hudArcRange; attribute float hudArcHeight;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+        float arcAngle = hudArcRange.x + position.x * hudArcRange.y;
+        float arcRadius = mix(hudArcRange.z,hudArcRange.w,position.y);
+        vec3 transformed = vec3(cos(arcAngle)*arcRadius,hudArcHeight,sin(arcAngle)*arcRadius);
+      `);
+    };
+    material.customProgramCacheKey = () => 'hobunji-parametric-resource-arc-v1';
+    if(sharedParametricGlMaterials.size<MAX_SHARED_ARC_MATERIALS){sharedParametricGlMaterials.set(key,material);sharedArcMaterialSet.add(material);}
+    return material;
+  }
+
+  function newParametricArcBatch(descriptor, capacity) {
+    const geometry = new THREE.InstancedBufferGeometry();
+    const pos = [], indices = []; // Static strip: sample fraction and outer/inner edge selector.
+    const n = descriptor.segments;
+    for (let i = 0; i <= n; i++) pos.push(i/n,1,0,i/n,0,0);
+    for (let i = 0; i < n; i++) {
+      const a=i*2,b=a+1,c=a+2,d=a+3; indices.push(a,c,b,b,c,d);
+    }
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geometry.setIndex(indices);
+    const range = new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage);
+    const height = new THREE.InstancedBufferAttribute(new Float32Array(capacity),1).setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('hudArcRange',range); geometry.setAttribute('hudArcHeight',height);
+    geometry.instanceCount = 0;
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(),0); // Real conservative extent, updated with authored radii, not dummy strip positions.
+    const material = parametricArcMaterial(range,height,{color:descriptor.color,opacity:descriptor.opacity,transparent:true,
+      side:THREE.DoubleSide,depthWrite:false,depthTest:false,fog:false,...(descriptor.additive?{blending:THREE.AdditiveBlending}:{})});
+    const mesh = new THREE.Mesh(geometry,material);
+    mesh.name = 'parametric-resource-arc'; mesh.userData.noOutline = true; mesh.raycast = () => {};
+    window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(mesh);
+    mesh.renderOrder = RESOURCE_RING_RENDER_ORDER + descriptor.order; // Matches authored shader-independent layering.
+    gpuArcBatchesCreated++;
+    return {mesh,range,height,capacity};
+  }
+
+  function writeParametricArcBatch(batch, arcs) {
+    const {mesh,range,height} = batch;
+    let rangeDirty=false,heightDirty=false,extent=0;
+    for(let i=0;i<arcs.length;i++){
+      const a=arcs[i], offset=i*4;
+      const start=Math.fround(a.start*Math.PI/180), span=Math.fround((a.end-a.start)*Math.PI/180);
+      const inner=Math.fround(a.inner), outer=Math.fround(a.outer), y=Math.fround(a.y);
+      if(range.array[offset]!==start || range.array[offset+1]!==span || range.array[offset+2]!==inner || range.array[offset+3]!==outer){
+        range.setXYZW(i,start,span,inner,outer);rangeDirty=true;gpuArcRecordWrites++;
+        gpuArcVertexWritesAvoided+=(a.segments+1)*2;
+      }
+      if(height.array[i]!==y){height.setX(i,y);heightDirty=true;}
+      extent=Math.max(extent,Math.abs(a.inner)+Math.abs(a.y),Math.abs(a.outer)+Math.abs(a.y));
+    }
+    if(rangeDirty)range.needsUpdate=true;
+    if(heightDirty)height.needsUpdate=true;
+    mesh.geometry.instanceCount=arcs.length;
+    mesh.geometry.boundingSphere.radius=extent;
+  }
+
+  function finishParametricArcs(group) {
+    const descriptors=group.userData.hobunjiArcPlan;
+    delete group.userData.hobunjiArcPlan;
+    if(!descriptors)return;
+    const previous=group.userData.hobunjiArcBatches || new Map(); // Retained by this one resource, released with its HUD.
+    const layers=new Map(); // Separate render-order buckets preserve normal fill, halos, priority, capacity and outlines.
+    for(const arc of descriptors){
+      let runs=layers.get(arc.order);if(!runs)layers.set(arc.order,runs=[]);
+      const style=[arc.segments,arc.color,arc.opacity,arc.additive].join('|');
+      let run=runs[runs.length-1];
+      // Never reorder A/B/A translucent strokes within the same draw priority.
+      if(!run||run.style!==style){run={style,arcs:[]};runs.push(run);}
+      run.arcs.push(arc);
+    }
+    const next=new Map();
+    for(const [order,runs] of layers)for(let i=0;i<runs.length;i++){
+      const {style,arcs}=runs[i],key=order+'|'+i+'|'+style;
+      let batch=previous.get(key);
+      if(batch && batch.capacity<arcs.length){group.remove(batch.mesh);disposeObject(batch.mesh);batch=null;}
+      if(!batch){batch=newParametricArcBatch(arcs[0],2**Math.ceil(Math.log2(Math.max(1,arcs.length))));group.add(batch.mesh);}
+      else gpuArcBatchesReused++;
+      next.set(key,batch);writeParametricArcBatch(batch,arcs);
+    }
+    for(const [key,batch] of previous) if(!next.has(key)){group.remove(batch.mesh);disposeObject(batch.mesh);}
+    group.userData.hobunjiArcBatches=next;
+  }
+
+  function addArc(group,inner,outer,start,end,color,opacity,y,segments=32,additive=false,order=y){
+    const plan=group.userData.hobunjiArcPlan;
+    if(plan){plan.push({inner,outer,start,end,color,opacity,y,segments:Math.max(2,Math.ceil(Math.abs(end-start)/8),segments),additive,order});return;}
+    group.add(makeArcMesh(inner,outer,start,end,color,opacity,y,segments,additive,order));
+  }
+
   // Pushes `hex` to near-maximum HSL saturation (and clamps lightness into
   // a mid-bright band) so the fill reads as a vivid neon hue instead of
   // whatever pastel/muddy tone the source color happened to be — "neon"
@@ -202,31 +316,32 @@
   // brightening it, is what actually reads as neon without any white in it.
   const GLOW_HALO_PAD_FRAC = ringConfig.neon.glowHaloPadFraction;
   const GLOW_HALO_OPACITY_MUL = ringConfig.neon.glowHaloOpacityMultiplier;
-  function makeGlowArcMesh(innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset, segments = 32, renderOrderOffset = yOffset) {
-    const group = new THREE.Group();
+  function addGlowArc(group, innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset, segments = 32, renderOrderOffset = yOffset) {
+    const target = group.userData.hobunjiArcPlan ? group : new THREE.Group(); // The CPU fallback retains the existing halo/fill mesh hierarchy.
     const width = outerRadius - innerRadius;
     const pad = width * GLOW_HALO_PAD_FRAC;
     const neon = neonizeColor(color);
-    group.add(makeArcMesh(innerRadius - pad, outerRadius + pad, startDeg, endDeg, neon, opacity * GLOW_HALO_OPACITY_MUL, yOffset - 0.0006, segments, true, renderOrderOffset - 0.0006));
-    group.add(makeArcMesh(innerRadius, outerRadius, startDeg, endDeg, neon, opacity, yOffset, segments, false, renderOrderOffset));
-    return group;
+    addArc(target, innerRadius - pad, outerRadius + pad, startDeg, endDeg, neon, opacity * GLOW_HALO_OPACITY_MUL, yOffset - 0.0006, segments, true, renderOrderOffset - 0.0006);
+    addArc(target, innerRadius, outerRadius, startDeg, endDeg, neon, opacity, yOffset, segments, false, renderOrderOffset);
+    if(target!==group)group.add(target);
   }
 
   const DASH_COUNT = 9; // Used by both Exhaustion and the Health-risk overlay.
   let outlineMeshesAvoided = 0, idleHudSkips = 0; // Observe reduced draw submissions and untouched full-resource actors.
   let dashedArcsBuilt = 0; // Pixel Probe counts one batch per constructed dashed arc.
 
-  function makeDashedArc(innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset) {
+  function addDashedArc(group, innerRadius, outerRadius, startDeg, endDeg, color, opacity, yOffset) {
     const vertices = []; // Holds all dash positions at their authored individual elevations.
     const indices = []; // Holds nine disconnected sets of triangles in one draw.
     const span = endDeg - startDeg;
     for (let i = 0; i < DASH_COUNT; i++) {
       const dashStart = startDeg + span * (i / DASH_COUNT);
       const dashEnd = startDeg + span * ((i + .48) / DASH_COUNT);
-      appendFlatArc(vertices, indices, innerRadius, outerRadius, dashStart, dashEnd, yOffset + i * .0008, 5);
+      if(group.userData.hobunjiArcPlan) addArc(group,innerRadius,outerRadius,dashStart,dashEnd,color,opacity,yOffset+i*.0008,5,false,yOffset);
+      else appendFlatArc(vertices, indices, innerRadius, outerRadius, dashStart, dashEnd, yOffset + i * .0008, 5);
     }
     dashedArcsBuilt++;
-    return makeArcMeshFromBuffers(vertices, indices, color, opacity, false, yOffset);
+    if(!group.userData.hobunjiArcPlan) group.add(makeArcMeshFromBuffers(vertices, indices, color, opacity, false, yOffset));
   }
 
   // Subtracts every range in `claimed` from every range in `ranges`,
@@ -266,9 +381,10 @@
     return resourceKey ? (afflictionGroups[resourceKey] || []) : allAfflictionIds;
   }
 
-  function buildGroundResourceArc(entity, spec, radius) {
+  function buildGroundResourceArc(entity, spec, radius, previous = null) {
     const RS = window.ResourceSystem;
-    const group = new THREE.Group();
+    const group = previous || new THREE.Group();
+    if(supportsParametricArcs()) group.userData.hobunjiArcPlan = []; // Collect small continuous arc ranges before updating retained draws.
     const { max, current } = resourceFields(entity, spec.resourceKey);
     const displayFraction = RS.getRingFillFraction(entity, spec.resourceKey);
     const effectiveMax = RS.getEffectiveMax(entity, spec.resourceKey);
@@ -279,17 +395,17 @@
     // Background track spans the full arc regardless of fill — the black
     // rim/cut outlines added at the end read against this even where the
     // resource is empty.
-    group.add(makeArcMesh(inner, outer, spec.start, spec.end, 0xffffff, .11, spec.y, 36));
+    addArc(group, inner, outer, spec.start, spec.end, 0xffffff, .11, spec.y, 36);
 
     const boundaryPoints = new Set([0, max]);
 
     if (isExhaustedStamina) {
       if (displayFraction > 0) {
         const fillEnd = spec.start + (spec.end - spec.start) * displayFraction;
-        group.add(makeGlowArcMesh(inner + radius * .02, outer - radius * .02, spec.start, fillEnd, spec.color, .95, spec.y + RESOURCE_FILL_Y_OFFSET, 34));
+        addGlowArc(group, inner + radius * .02, outer - radius * .02, spec.start, fillEnd, spec.color, .95, spec.y + RESOURCE_FILL_Y_OFFSET, 34);
         boundaryPoints.add(displayFraction * max);
       }
-      group.add(makeDashedArc(inner + radius * .04, outer - radius * .04, spec.start, spec.end, 0xffffff, .34, spec.y + .009));
+      addDashedArc(group, inner + radius * .04, outer - radius * .04, spec.start, spec.end, 0xffffff, .34, spec.y + .009);
     } else {
       // Precedence-clipped affliction segments: the most dire (highest
       // priority) affliction claims its full point range first; any less
@@ -318,7 +434,7 @@
       const normalPieces = max ? subtractRanges([{ start: 0, end: clamp(current, 0, max) }], claimed) : [];
       for (const p of normalPieces) {
         const sf = p.start / max, ef = p.end / max;
-        group.add(makeGlowArcMesh(inner + radius * .02, outer - radius * .02, spec.start + (spec.end - spec.start) * sf, spec.start + (spec.end - spec.start) * ef, spec.color, .95, spec.y + RESOURCE_FILL_Y_OFFSET, 34));
+        addGlowArc(group, inner + radius * .02, outer - radius * .02, spec.start + (spec.end - spec.start) * sf, spec.start + (spec.end - spec.start) * ef, spec.color, .95, spec.y + RESOURCE_FILL_Y_OFFSET, 34);
         boundaryPoints.add(p.start); boundaryPoints.add(p.end);
       }
 
@@ -329,13 +445,13 @@
         // Preserve affliction priority in draw order while keeping every
         // colored segment on the same physical plane as the normal fill.
         const fillRenderOrder = spec.y + .006 + def.priority * .00001;
-        group.add(makeGlowArcMesh(inner + radius * .02, outer - radius * .02, spec.start + (spec.end - spec.start) * sf, spec.start + (spec.end - spec.start) * ef, color, .95, spec.y + RESOURCE_FILL_Y_OFFSET, 24, fillRenderOrder));
+        addGlowArc(group, inner + radius * .02, outer - radius * .02, spec.start + (spec.end - spec.start) * sf, spec.start + (spec.end - spec.start) * ef, color, .95, spec.y + RESOURCE_FILL_Y_OFFSET, 24, fillRenderOrder);
         boundaryPoints.add(seg.start); boundaryPoints.add(seg.end);
       }
 
       if (effectiveMax < max) {
         const capAngle = spec.start + (spec.end - spec.start) * capFraction;
-        group.add(makeArcMesh(inner - radius * .025, outer + radius * .025, capAngle - 1.7, capAngle + 1.7, 0xffffff, .9, spec.y + .014, 6));
+        addArc(group, inner - radius * .025, outer + radius * .025, capAngle - 1.7, capAngle + 1.7, 0xffffff, .9, spec.y + .014, 6);
       }
     }
 
@@ -346,6 +462,7 @@
     // updateAfflictionPulses/applyAfflictionPulseTransform below can find it
     // again on later frames without needing a rebuild.
     group.userData.resourceKey = spec.resourceKey;
+    finishParametricArcs(group);
     return group;
   }
 
@@ -432,6 +549,16 @@
     // by a bit more than that inset closes the gap with real paint instead
     // of relying on the glow halo to visually paper over it.
     const fillOverlap = radius * .03;
+    if(group.userData.hobunjiArcPlan){
+      addArc(group,inner-rim,inner+fillOverlap,spec.start,spec.end,OUTLINE_COLOR,.95,outlineY,36,false,outlineRenderOrder);
+      addArc(group,outer-fillOverlap,outer+rim,spec.start,spec.end,OUTLINE_COLOR,.95,outlineY,36,false,outlineRenderOrder);
+      for(const pt of boundaryPoints){
+        const angle=spec.start+(spec.end-spec.start)*(max?clamp(pt/max,0,1):0);
+        addArc(group,inner-rim,outer+rim,angle-2.6,angle+2.6,OUTLINE_COLOR,.95,outlineY,4,false,outlineRenderOrder+.002);
+      }
+      outlineMeshesAvoided+=Math.max(1,boundaryPoints.size);
+      return;
+    }
     const rimKey = ["rim",inner,outer,rim,fillOverlap,spec.start,spec.end,outlineY].join("|");
     const rimGeo = acquireArcGeometry(rimKey,()=>{
       const vertices=[],indices=[];
@@ -465,7 +592,7 @@
     const startFraction = clamp(currentFraction - riskFraction, 0, 1);
     const startAngle = spec.start + (spec.end - spec.start) * startFraction;
     const endAngle = spec.start + (spec.end - spec.start) * currentFraction;
-    group.add(makeDashedArc(inner + radius * .08, outer - radius * .08, startAngle, endAngle, 0xff9b2f, .96, spec.y + .03));
+    addDashedArc(group, inner + radius * .08, outer - radius * .08, startAngle, endAngle, 0xff9b2f, .96, spec.y + .03);
   }
 
   // Geometry keys are intentionally resource-specific. In a crowded fight,
@@ -514,12 +641,17 @@
         resourceArcReuses++;
         continue;
       }
+      keys[id] = signature;
+      if (active && current?.userData.hobunjiArcBatches && supportsParametricArcs()) {
+        buildGroundResourceArc(entity,spec,radius,current); // Preserve scene nodes, static topology and shader programs as the values change.
+        resourceArcRebuilds++;
+        continue;
+      }
       if (current) {
         group.remove(current);
         disposeObject(current);
         orderChanged = true;
       }
-      keys[id] = signature;
       if (!active) continue;
       group.add(buildGroundResourceArc(entity, spec, radius));
       resourceArcRebuilds++;
@@ -710,7 +842,7 @@
   window.ResourceRings = {
     updateRingHud,
     disposeRingHud,
-    debugSnapshot: () => ({ outlineMeshesAvoided, idleHudSkips, sharedGeometryHits, liveSharedGeometries: liveArcGeometry.size, dashedArcsBuilt, dashMeshesAvoided: dashedArcsBuilt * (DASH_COUNT - 1), resourceArcRebuilds, resourceArcReuses, targetHaloRebuilds, capacityChecks, capacityInvalidations }),
+    debugSnapshot: () => ({ gpuArcBatchesCreated, gpuArcBatchesReused, gpuArcRecordWrites, gpuArcVertexWritesAvoided, outlineMeshesAvoided, idleHudSkips, sharedGeometryHits, liveSharedGeometries: liveArcGeometry.size, dashedArcsBuilt, dashMeshesAvoided: dashedArcsBuilt * (DASH_COUNT - 1), resourceArcRebuilds, resourceArcReuses, targetHaloRebuilds, capacityChecks, capacityInvalidations }),
     parseCssColor,
     // Exposed so other visual systems (game.js's weapon ghost-trail) can
     // reuse the exact same per-affliction color the resource bars themselves

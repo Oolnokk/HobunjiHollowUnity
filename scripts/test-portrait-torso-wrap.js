@@ -80,6 +80,13 @@ near(cloneShader.uniforms.hobunjiTorsoWrapB.value.x,height,1e-9,'clones read the
 const values=[new THREE.Vector4(),new THREE.Vector4()];
 assert.equal(W.shaderValues(owner,...values),true);near(values[1].y,-p.depth,1e-9,'shaderValues for other shaders');
 assert.equal(W.shaderValues(new THREE.Mesh(),...values),false);
+assert(W.freezeMaterialPose(THREE,owner,clone));
+const frozenDepth=cloneShader.uniforms.hobunjiTorsoWrapB.value.y;
+look(1);assert.notEqual(shader.uniforms.hobunjiTorsoWrapB.value.y,frozenDepth,'live source still follows camera');
+near(cloneShader.uniforms.hobunjiTorsoWrapB.value.y,frozenDepth,1e-9,'ghost depth remains captured');
+assert(W.freezeMaterialPose(THREE,owner,clone));
+near(cloneShader.uniforms.hobunjiTorsoWrapB.value.y,p.depth,1e-9,'pooled ghost refreshes canonical curve exactly once');
+
 assert.match(W.GLSL,/float hobunjiTorsoWrapZ/);
 
 // --- wiring: every portrait-building page loads the module before png-plane-avatar.js ---
