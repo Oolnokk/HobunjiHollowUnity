@@ -74,7 +74,10 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
       getPlayerMeleeAimPitch() { return 0; },
       getCurrentArea() { return 'test'; },
       damageCreature(creature, damage, x, y, knockbackPxS, options) {
+        if (creature.rejectHit) return false; // Real damage admission rejects before accepted-hit payloads.
+        options.beforeAcceptedHit?.();
         damageCalls.push({ creature, damage, knockbackPxS, options });
+        return true;
       },
       playWeaponHitSfx() {},
       showToast(message) { toasts.push(message); },
@@ -299,3 +302,18 @@ assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.refunded,0)
 assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.masteryEffectProcs,1);
 assert.equal(reservedSecondary.Combat.quickAttackData.lastResolution.conditionScales[0].secondaryStacks,11);
 console.log('Actual Quick Attack impact grace, expiration, late openings, dodge and secondary-only rewards passed.');
+
+// Reject after geometry (e.g. a duel/attachment gate), not merely invulnerability.
+{
+  const rejected = runBackstabScenario(0, () => ({behind:true,exhausted:true}), 'exhausted');
+  rejected.Combat.quickAttackData.resetBonusEffectCooldowns();
+  rejected.target.rejectHit=true;
+  rejected.player.stamina=100;
+  rejected.damageCalls.length=rejected.debuffs.length=rejected.bleedout.length=rejected.slashSounds.length=0;
+  rejected.backstab.onTap();
+  assert.equal(rejected.damageCalls.length,0);
+  assert.equal(rejected.debuffs.length,0);
+  assert.equal(rejected.bleedout.length,0);
+  assert.equal(rejected.slashSounds.length,0);
+  assert.equal(rejected.Combat.quickAttackData.lastResolution.refunded,0);
+}

@@ -827,24 +827,25 @@
           );
           let hits = 0, lastName = '';
           const ordinaryHitTargets = new Set(); // Used by Living Gust after the riposte's real cone decides ordinary hits.
+          const hitGeometry = { rangePx, halfConeRad, yaw: deps.player.angle, pitch: deps.getPlayerMeleeAimPitch?.() || 0 }; // Snapshot once per committed swing.
+          const probe = window.Combat.createMeleeStrikeProbe?.(deps.player, hitGeometry) || (target => (window.Combat.meleeHit ? window.Combat.meleeHit(deps.player, target, hitGeometry) : deps.inCone(deps.player.x, deps.player.y, deps.player.angle, target.x, target.y, rangePx, halfConeRad)));
+          const area = deps.getCurrentArea(); // Reuse the current area for all candidates.
           for (const c of deps.hostileObjects) {
-            if (c.health <= 0 || c.areaId !== deps.getCurrentArea()) continue;
-            if (!deps.inCone(
-              deps.player.x, deps.player.y, deps.player.angle,
-              c.x, c.y, rangePx, halfConeRad
-            )) continue;
+            if (c.health <= 0 || c.areaId !== area) continue;
+            if (!probe(c)) continue;
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used for Mirrored Health's post-mitigation award.
-            deps.damageCreature(
+            const applied = deps.damageCreature(
               c, damage, deps.player.x, deps.player.y, knockbackPxS,
               {
                 attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
-              abilityId: 'counterShield',
+              abilityId: 'counterShield', meleeContactVerified: true,
                 tag: deps.currentWeaponDamageType(),
                 category: 'defensiveHold',
                 footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
                 afflictionBonuses: attackAfflictions,
               }
             );
+            if (applied === false) continue;
             ordinaryHitTargets.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,

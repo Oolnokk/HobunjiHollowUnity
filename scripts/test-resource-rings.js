@@ -108,6 +108,15 @@ fullEntity.afflictions.woundedStamina = 0;
 fullEntity.exhaustion.active = true;
 assert.equal(ResourceRings.isResourceHomeostatic(fullEntity, 'stamina'), false);
 
+// Homeostatic creatures must not retain a hidden group in the scene.
+const idleScene=new Group();
+const idleActor={...fullEntity,exhaustion:{active:false,blackStamina:100},afflictions:{...fullEntity.afflictions}};
+assert.equal(ResourceRings.updateRingHud(idleActor,idleScene),null);
+assert.equal(idleScene.children.length,0);
+assert(ResourceRings.updateRingHud(idleActor,idleScene,.6,{isTarget:true}),'target lock still creates a halo on an otherwise healthy actor');
+assert.equal(ResourceRings.updateRingHud(idleActor,idleScene),null);
+assert.equal(idleScene.children.length,0,'hidden HUD detaches when a full actor loses target lock');
+assert(ResourceRings.debugSnapshot().idleHudSkips>=2);
 const ringScene = new Group(); // Executes the same ring update path as a rendered enemy.
 const ringActor = { ...fullEntity, health: 80, stamina: 0,
   exhaustion: { active: true, blackStamina: 60 }, afflictions: { ...fullEntity.afflictions, woundedStamina: 15 } };
@@ -138,6 +147,13 @@ for (const [ring, color, opacity] of [[staminaRing, 0xffffff, 0.34], [healthRing
   }
 }
 assert.equal(ResourceRings.debugSnapshot().dashMeshesAvoided, 16);
+for(const ring of [healthRing,staminaRing]){
+ const strokes=ring.children.filter(mesh=>mesh.material?.color===0x000000&&mesh.material?.opacity===.95);
+ assert.equal(strokes.length,2,'one paired-rim draw plus one batched radial-seam draw');
+ assert(strokes.every(mesh=>projected.has(mesh)),'batched outlines retain ground projection');
+}
+assert(ResourceRings.debugSnapshot().outlineMeshesAvoided>=4);
+
 testNowMs = 60;
 ResourceRings.updateRingHud(ringActor, ringScene, 0.6, { isTarget: true });
 assert.notEqual(staminaRing.position.x, 0, 'affliction feedback animates on the reused arc without a geometry rebuild');

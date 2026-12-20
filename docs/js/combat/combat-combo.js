@@ -492,6 +492,7 @@
             const actualKnockback = specialProc ? knockbackPxS * Math.max(0, 1 + (finisherStats.knockbackMul || 0)) : knockbackPxS;
             const previousKnockback = c._knockbackCollisionImpact, hitX = c.x, hitY = c.y; // Snapshot only an admitted geometry contact.
             const applied = deps.damageCreature(c, actualDamage, deps.player.x, deps.player.y, actualKnockback, {
+              meleeContactVerified: true, // The committed 3D strike already admitted this geometry.
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
               abilityId: id, // Identifies the committed hit for authored training objectives.
               tag: dmgType,

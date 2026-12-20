@@ -739,7 +739,8 @@
 
     const handler = FLOURISH_HANDLERS[id];
     if (!handler) return false;
-    const power = (basePower ?? getEnchantmentPowerMultiplier(event.weaponKey))*levelMultiplier(event.weaponKey,id,event.slotId)*(event.headshot === true ? 2 : 1);
+    const rank = event.enchantmentSnapshot ? rankMultiplier(state.levels?.[flourishUnlockKey(id,event.slotId)],id) : levelMultiplier(event.weaponKey,id,event.slotId); // Ranged Headshot Flourish rank belongs to the committed projectile, not the weapon's later equipment state.
+    const power = (basePower ?? getEnchantmentPowerMultiplier(event.weaponKey))*rank*(event.headshot === true ? 2 : 1);
     if (handler(event, def, power * (event.flourishNumericMultiplier || 1)) === false) return false; // No false proc log when a new Flourish cannot apply its effect.
     if (event.attackCategory === 'ranged') logEvent('Headshot Flourish triggered');
     else if (event.attackCategory === 'combo') logEvent('Combo Flourish triggered');
@@ -819,7 +820,7 @@
     const target = event.target;
     if (!target || target.health <= 0 && !(event.actualDamage > 0)) return;
     const coffin=event.attacker?.ruinWallCoffin===true; // Read actor-local magic, not player gear sharing a crafted item key.
-    const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:stateFor(key);
+    const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:(event.enchantmentSnapshot || stateFor(key));
     const baseIds=state?.base||emptyState.base;
     if (!baseIds.length && (coffin || !state?.flourishes?.[event.slotId])) return; // Unenchanted impacts avoid all downstream power and grant work.
     const headshotPower = event.headshot === true ? 2 : 1; // Damage-derived heals/shields already inherit doubled damage.
@@ -870,8 +871,8 @@
     const key = rangedKey(itemKey);
     if (!key || !attacker) return null;
     const state = stateFor(key); // Capture source mode at release; no late switch can change which enchantment record is selected.
-    if (!state.base.length && !state.flourishes[HEADSHOT_SLOT]) return null;
-    const context = { attacker, weaponKey: key, attackCategory: 'ranged',
+    const snapshot = { base: [...state.base], flourishes: { ...state.flourishes }, levels: { ...state.levels } }; // Immutable-by-ownership launch state, including an unenchanted shot.
+    const context = { attacker, weaponKey: key, attackCategory: 'ranged', enchantmentSnapshot: snapshot,
       modifiers: { damage: 1, affliction: 1, knockback: 1, lunge: 1, cone: 1 }, metadata: {} };
     if (state.base.includes('livingGust')) {
       prepareLivingGust(context);
@@ -884,9 +885,9 @@
   function applyRangedImpact(attacker, target, itemKey, actualDamage, headshot, context) {
     const key = rangedKey(itemKey);
     if (!key || !attacker || !target) return;
-    const state = stateFor(key);
+    const state = context?.enchantmentSnapshot || stateFor(key); // Older direct callers may not supply a committed shot.
     if (!state.base.length && !state.flourishes[HEADSHOT_SLOT]) return;
-    onHit({ attacker, target, weaponKey: key, actualDamage, headshot: headshot === true,
+    onHit({ attacker, target, weaponKey: key, actualDamage, headshot: headshot === true, enchantmentSnapshot: state,
       attackCategory: 'ranged', slotId: HEADSHOT_SLOT, causedAttackerProne: context?.causedAttackerProne === true });
   }
 

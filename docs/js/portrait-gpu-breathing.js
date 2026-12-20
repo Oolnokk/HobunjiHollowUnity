@@ -253,5 +253,17 @@
     return !!(mesh && amountByMesh.has(mesh) && mesh.geometry?.attributes?.[ATTRIBUTE]);
   }
 
-  window.PortraitGpuBreathing = { ATTRIBUTE, decompose, amountAt, dominantRect, buildField, prepare, setAmount, isPrepared, snapshot: () => ({ ...stats }) };
+  // A combat ghost already copied the bind-space displacement attribute;
+  // install the same shader on its independent material and freeze one scalar.
+  // Never keep a reference to the live breathing uniform or rebuild the field.
+  function freezePose(THREE, source, ghost) {
+    if (!isPrepared(source) || !ghost?.geometry?.getAttribute?.(ATTRIBUTE)) return false;
+    let uniform = amountByMesh.get(ghost);
+    if (!uniform) { uniform = { value: 0 }; amountByMesh.set(ghost, uniform); }
+    for (const material of [].concat(ghost.material || [])) if (!installed.has(material)) patchMaterial(THREE, material, uniform);
+    setAmount(ghost, source.userData?.hobunjiBreathAmount ?? amountByMesh.get(source)?.value ?? 0);
+    return true;
+  }
+
+  window.PortraitGpuBreathing = { ATTRIBUTE, decompose, amountAt, dominantRect, buildField, prepare, setAmount, isPrepared, freezePose, snapshot: () => ({ ...stats }) };
 })();

@@ -54,9 +54,9 @@
   // environmental-impact path of damagePlayer returns { applied, lethal }).
   function hit(target, amount, fromX, fromY, knockbackPxS, opts) {
     const reg = registry();
-    if (!target) return undefined;
+    if (!target) return false;
     if (reg?.isPlayer(target) && !reg.isLocalPlayer(target)) {
-      if (!remoteHandler) { record(target, amount, opts, 'unhandled', 'remote-player'); return undefined; }
+      if (!remoteHandler) { record(target, amount, opts, 'unhandled', 'remote-player'); return false; }
       const mastery = window.AnimalAttackMastery?.modifyHit(opts?.attacker,amount,knockbackPxS,opts); // Remote actors bypass game.js's local damage adapter.
       if(mastery){amount=mastery.amount;knockbackPxS=mastery.knockback;opts=mastery.opts;}
       const result = remoteHandler(target, amount, fromX, fromY, knockbackPxS, opts);

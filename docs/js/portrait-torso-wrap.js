@@ -39,6 +39,7 @@
   const FLIP_BAND=.35; // |facing| below this blends the bend direction through zero.
   const params={...DEFAULTS};
   const stateByMaterial=new WeakMap(); // Portrait material (or clone) -> its portrait's shape state.
+  const frozenByMaterial=new WeakMap(); // Ghost-only copies of the canonical shape uniforms; no references to live actors.
   const stateByMesh=new WeakMap();
   const patched=new WeakSet();
   const stats={portraits:0,materials:0,cpuSamples:0};
@@ -178,12 +179,12 @@
       if(!next)return;
       shader.vertexShader=next;
       // Read on every uniform upload: the bend sign follows the live camera without a per-frame hook.
-      shader.uniforms.hobunjiTorsoWrapA={get value(){return writeA(stateByMaterial.get(owner),A);}};
-      shader.uniforms.hobunjiTorsoWrapB={get value(){return writeB(stateByMaterial.get(owner),B);}};
+      shader.uniforms.hobunjiTorsoWrapA={get value(){return frozenByMaterial.get(owner)?.[0]||writeA(stateByMaterial.get(owner),A);}};
+      shader.uniforms.hobunjiTorsoWrapB={get value(){return frozenByMaterial.get(owner)?.[1]||writeB(stateByMaterial.get(owner),B);}};
       const spheres=()=>{writeSpheres(stateByMaterial.get(owner),S0,S1,SW);};
-      shader.uniforms.hobunjiTorsoWrapS0={get value(){spheres();return S0;}};
-      shader.uniforms.hobunjiTorsoWrapS1={get value(){spheres();return S1;}}; // spheresFor caches, so three calls cost one blend.
-      shader.uniforms.hobunjiTorsoWrapSW={get value(){spheres();return SW;}};
+      shader.uniforms.hobunjiTorsoWrapS0={get value(){const f=frozenByMaterial.get(owner);if(f)return f[2];spheres();return S0;}};
+      shader.uniforms.hobunjiTorsoWrapS1={get value(){const f=frozenByMaterial.get(owner);if(f)return f[3];spheres();return S1;}}; // spheresFor caches, so three calls cost one blend.
+      shader.uniforms.hobunjiTorsoWrapSW={get value(){const f=frozenByMaterial.get(owner);if(f)return f[4];spheres();return SW;}};
     };
     const previousKey=material.customProgramCacheKey;
     material.customProgramCacheKey=function torsoWrapCacheKey(){
@@ -193,10 +194,22 @@
     if(typeof baseClone==='function')material.clone=function torsoWrapClone(){
       const copy=patchMaterial(THREE,baseClone.call(this)),s=stateByMaterial.get(this);
       if(s)stateByMaterial.set(copy,s);
+      const frozen=frozenByMaterial.get(this);if(frozen)frozenByMaterial.set(copy,frozen.map(v=>v.clone()));
       return copy;
     };
     material.needsUpdate=true;
     return material;
+  }
+  // Afterimages freeze the source's current depth curve and sphere blend.
+  // Reuse the exact shader formula, but do not let a detached ghost follow a
+  // later camera turn, shape edit or the live portrait's material state.
+  function freezeMaterialPose(THREE,source,material){
+    if(!stateByMesh.has(source)||!material||!THREE?.Vector4)return false;
+    patchMaterial(THREE,material);
+    let frozen=frozenByMaterial.get(material);
+    if(!frozen){frozen=Array.from({length:5},()=>new THREE.Vector4());frozenByMaterial.set(material,frozen);}
+    shaderValues(source,...frozen);stateByMaterial.delete(material);
+    return true;
   }
   // Called by png-plane-avatar.js for every skinned humanoid portrait it builds.
   // dims: {width, height, neckY, shoulderY, centerX} in the mesh's local units.
@@ -223,7 +236,7 @@
   }
 
   global.HobunjiPortraitTorsoWrap=Object.freeze({
-    DEFAULTS,GLSL,attach,setParams,shaderValues,getParams:()=>({...params}),
+    DEFAULTS,GLSL,attach,setParams,shaderValues,freezeMaterialPose,getParams:()=>({...params}),
     offsetZ,addWorldOffset,bendSign,stateKey,isAttached:mesh=>stateByMesh.has(mesh),
     shapeOf:mesh=>stateByMesh.get(mesh)||null, // Read-only per-portrait dims (lab gizmos).
     debug:()=>({...params,...stats}),

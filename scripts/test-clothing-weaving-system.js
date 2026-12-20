@@ -735,6 +735,15 @@ player.lastAttackAttemptAt = -1e9;
 player.lastAttackReceivedAt = -1e9;
 now = 10000;
 assert.equal(windowStub.Combat.getMovementSpeedMul(), 1, 'movement weight has no out-of-combat slowdown');
+// The host clock can be far ahead of or behind this guest's performance clock.
+windowStub.SimClock={now:()=>now-50000};
+player.lastAttackReceivedAt=windowStub.SimClock.now();
+assert.equal(windowStub.ClothingWeavingSystem.combatActive(player),true,'guest armor uses host combat time');
+windowStub.SimClock={now:()=>now+50000};
+player.lastAttackReceivedAt=now; // A hit well outside the shared grace window, but not its local wall-clock counterpart.
+assert.equal(windowStub.ClothingWeavingSystem.combatActive(player),false,'expired shared combat timestamps do not prolong armor penalties');
+delete windowStub.SimClock;player.lastAttackReceivedAt=-1e9;
+
 
 const source = fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8');
 assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH,\s*active\[overpassIndex\]\?\.pattern,\s*debugLabel,\s*width,\s*height\)/, 'overpass clearance uses the same image-relative animal outline width');

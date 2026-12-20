@@ -516,7 +516,7 @@
   function combatActive(player = currentPlayer()) {
     if (!player) return false;
     const last = Math.max(finite(player.lastAttackAttemptAt, -1e12), finite(player.lastAttackReceivedAt, -1e12));
-    return performance.now() - last < COMBAT_GRACE_MS;
+    return (window.SimClock?.now?.() ?? performance.now()) - last < COMBAT_GRACE_MS; // Attack timestamps use ResourceSystem’s shared co-op clock.
   }
 
   function mounted() {

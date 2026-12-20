@@ -6158,6 +6158,8 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
+        if (!c || !(c.health > 0) || c._denHidden) return false; // Noncombat or retired actors cannot admit direct hits.
+        if ((window.RomanceFamily?.isProtectedFamilyChild?.(c.rec?.id || c.id) ?? window.RomanceFamily?.isBasketBaby?.(c.rec?.id || c.id))) return false;
         const hooked=window.BattleTactics?.hookOwnsMovement?.(c); // A held or airborne enemy is not a second normal melee victim.
         if(hooked && !dmgOpts?.hookCollateral && !dmgOpts?.environmentalImpact && !dmgOpts?.ranged && dmgOpts?.attacker===player)return false;
         const preMitigationDamage=amount; // Preserve the existing battle tactic hit notification's raw payload.
@@ -6181,7 +6183,7 @@
         // the player must not turn them into the player's own swing.
         const actorAttacker = dmgOpts?.attacker && dmgOpts.attacker !== player ? dmgOpts.attacker : null;
         const activeMeleeStrike = activeTool === 'weapon' || (activeTool === 'adventuring' && dmgOpts?.abilityId === 'torch_swing'); // The stationary torch shares the final player melee reach gate.
-        if (!environmentalImpact && !actorAttacker && !dmgOpts?.ranged && !dmgOpts?.hookCollateral && heldMode === 'tool' && activeMeleeStrike && sourceNearPlayer) {
+        if (!environmentalImpact && !actorAttacker && !dmgOpts?.ranged && !dmgOpts?.hookCollateral && !dmgOpts?.meleeContactVerified && heldMode === 'tool' && activeMeleeStrike && sourceNearPlayer) {
           const reach = window.RangedWeapons?.meleeReachCheck?.(player, c, 0.4);
           if (reach && !reach.reachable) {
             lastMeleeHeightBlock = {
@@ -6229,6 +6231,7 @@
         }
         if (!environmentalImpact && !c.isCompanion) window.PlayerDowned?.noteTeamHit?.(c, creditOpts, false);
         const healthBeforeImpact = Math.max(0, Number(c.health) || 0); // Used for both actual participation and collision results.
+        dmgOpts?.beforeAcceptedHit?.(); // Consume existing Bleeding only after admission, before the strike adds new buildup.
         if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, creditOpts);
         else c.health = Math.max(0, c.health - resourceDamage.health);
         const appliedHealth = Math.max(0, healthBeforeImpact - Math.max(0, Number(c.health) || 0)); // Actual Health lost, including clamped lethal damage and compatibility adapters.
@@ -6243,7 +6246,7 @@
           try { spawnCreatureHitSpark(c); } catch (error) { try { window.__farmLog?.('[creature-death] hit spark: ' + (error?.message || error), 'combat'); } catch (_) {} }
           const transitioned = transitionCreatureToDeath(c, fromX, fromY); // Shared with lethal resource ticks so every death reaches the corpse system once.
           if (environmentalImpact) return { applied: appliedImpactHealth, lethal: transitioned || c._deathTransitionStarted === true };
-          return;
+          return true;
         }
         spawnCreatureHitSpark(c);
         if (environmentalImpact) return { applied: appliedImpactHealth, lethal: false };
@@ -6259,7 +6262,7 @@
         // like Pounce) rather than just pausing it through the knockback
         // freeze below and letting it resume where it left off once knockback
         // decays.
-        if (dmgOpts?.noStagger || window.Combat?.attach?.suppressesStagger(c)) { c.lastAttackReceivedAt = performance.now(); return; } // Damage-over-time ticks and an attached rider take the damage without being staggered, knocked back or scared off.
+        if (dmgOpts?.noStagger || window.Combat?.attach?.suppressesStagger(c)) { c.lastAttackReceivedAt = window.SimClock?.now?.() ?? performance.now(); return true; } // Damage-over-time ticks and an attached rider take the damage without being staggered, knocked back or scared off.
         window.Combat?.telegraph?.cancel(c);
         window.Combat?.animalAttacks?.cancel(c);
         // Getting hit breaks a bandit's in-progress ability the same way it
@@ -6278,7 +6281,7 @@
         // fighting even from outside its proximity trigger) — that check
         // has been silently dead since territorial.js shipped, since
         // nothing was ever setting this field.
-        c.lastAttackReceivedAt = performance.now();
+        c.lastAttackReceivedAt = window.SimClock?.now?.() ?? performance.now();
         // A passive creature (drenkirra, uumkaoii-wild, etc. — hostile:false,
         // so it never picks up player aggro at all, see updateHostiles'
         // aggro-pickup check) had no reaction to being attacked whatsoever
@@ -6320,7 +6323,7 @@
         }
         const popupCredit = window.WorldPopupText?.isLocalCombatSource?.(dmgOpts?.attacker) === true; // Explicit attacker only; nearby NPC combat never earns credit.
         const shove=fromX!==undefined?applyKnockback(c, fromX, fromY, knockbackPxS * impactMultiplier * (resourceDamage.knockbackMultiplier ?? 1), popupCredit):null;
-        if(shove==='hip-grip-lethal'||c._deathTransitionStarted||c._downed||c.health<=0)return; // Release conversion can be lethal.
+        if(shove==='hip-grip-lethal'||c._deathTransitionStarted||c._downed||c.health<=0)return true; // Release conversion can be lethal.
         const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
         const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
@@ -6328,19 +6331,20 @@
           Math.max(0, reserveBefore - (window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0));
         if (footingLost > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, footingLost);
         if (!c.prone) c._proneAirFallStartY = null; // A non-knockdown stagger cannot contaminate a later fall.
+        return true;
       }
 
       function damagePlayer(amount, fromX, fromY, knockbackPxS = PLAYER_KNOCKBACK_PX_S, dmgOpts) {
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
         if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
-        if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:undefined; // NPC-only bouts cannot damage the player.
-        if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : undefined; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
+        if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // NPC-only bouts cannot damage the player.
+        if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : false; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Collision Health damage cannot be countered or treated as a second incoming attack.
         if (window.PlayerDowned?.isDowned?.()) { // A downed player takes no Health damage, knockback or stagger; each hit only shortens the bleed-out timer (js/player-downed.js).
           if (!environmentalImpact) { window.Rootledoots?.noteDownedHit?.(dmgOpts?.attacker, amount); window.PlayerDowned.noteHitWhileDowned(); }
-          return environmentalImpact ? { applied: 0, lethal: false } : undefined;
+          return environmentalImpact ? { applied: 0, lethal: false } : false;
         }
-        if (!environmentalImpact && performance.now() < player.invulnUntil) return;
+        if (!environmentalImpact && performance.now() < player.invulnUntil) return false;
         if (!environmentalImpact) {
           const attacker = dmgOpts?.attacker || null; // Enemy modules pass their owning actor when available so Enfeebled follows the source rather than the victim.
           const enemyPerkHit = window.PerkSystem?.scaleEnemyCombatHit?.(attacker, amount, dmgOpts); // Same owner as NPC-versus-NPC hits; no player perk leakage.
@@ -6354,7 +6358,10 @@
         // riposte instead of applying damage normally — only one hold
         // ability can be active at a time, so this is a single settable slot.
         if (!environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.noStagger && dmgOpts?.attacker) window.CompendiumDiscovery?.wildlifeCombat?.(player, dmgOpts.attacker); // A blocked attack also counts as an encounter.
-        if (!environmentalImpact && window.Combat?.tryInterceptPlayerDamage?.(resourceDamage.health, fromX, fromY)) return;
+        if (!environmentalImpact && window.Combat?.tryInterceptPlayerDamage?.(resourceDamage.health, fromX, fromY)) {
+          window.ResourceSystem?.noteStrikeContact?.(dmgOpts?.attacker); // Physically blocked contact is not an empty-air miss.
+          return false; // A successful counter rejects hostile on-hit afflictions and rewards.
+        }
         const staggerless = dmgOpts?.noStagger === true; // Damage-over-time ticks (a Swarm sitting on the player) do not interrupt or stagger.
         if (!environmentalImpact && !staggerless) {
           _nestHoldT = 0; // getting hit interrupts a den-nest egg/baby take
@@ -6375,19 +6382,20 @@
           // attack/charged-breaker strike the player was mid-windup on.
           window.Combat?.cancelAllStaged?.();
           const shove=fromX!==undefined?applyKnockback(player, fromX, fromY, knockbackPxS * (resourceDamage.knockbackMultiplier ?? 1)):null;
-          if(shove==='hip-grip-lethal'||player.health<=0||window.PlayerDowned?.isDowned?.())return;
+          if(shove==='hip-grip-lethal'||player.health<=0||window.PlayerDowned?.isDowned?.())return true;
           applyHitStagger(player, true, player.angle, player.x, player.y, fromX, fromY, resourceDamage.footing);
           if (!player.prone) player._proneAirFallStartY = null; // Normal staggers never retain a stale aerial snapshot.
         }
         window.FestivalDuels?.recordHit?.(dmgOpts?.attacker,player,amount,dmgOpts);
         if (player.health <= 0) {
-          if(window.FestivalDuels?.defeat?.(player))return;
+          if(window.FestivalDuels?.defeat?.(player))return true;
           window.ChestLockpicking?.interruptHit?.(); // Even a lethal non-staggering tick must release the minigame before downing/respawn.
-          if ((!environmentalImpact||dmgOpts?.hipGripRelease) && window.PlayerDowned?.tryDown?.('damage')) return; // Combat damage puts the player down (Second Wind) instead of killing them outright.
+          if ((!environmentalImpact||dmgOpts?.hipGripRelease) && window.PlayerDowned?.tryDown?.('damage')) return true; // Combat damage puts the player down (Second Wind) instead of killing them outright.
           respawnPlayer();
           if (environmentalImpact) return { applied: appliedImpactHealth, lethal: true };
         }
         if (environmentalImpact) return { applied: appliedImpactHealth, lethal: false };
+        return true;
       }
 
       // nearestRootTotemFor (closest zone Root Totem for death recovery) now lives in js/sacred-ground.js as HobunjiSacredGround.nearestRootTotem.
@@ -6509,17 +6517,14 @@
         let lastName = '';
         const dmgType = currentWeaponDamageType(); // Used by the legacy fallback's damage routing and matching impact family.
         const impactSize = action === 'slash' ? 'huge' : 'medium'; // The legacy wide slash is its heavy attack; the ordinary cut is neutral weight.
-        const dmgOpts = action === 'slash' ? { tag: dmgType, heavy: true, attacker: player } : { tag: dmgType, attacker: player };
+        const dmgOpts = { tag: dmgType, ...(action === 'slash' ? { heavy: true } : {}), attacker: player, meleeContactVerified: true };
+        const geometry = { rangePx: abil.rangePx, halfConeRad: abil.halfConeRad, yaw: player.angle, pitch: currentPlayerMeleeAimPitch() }; // One committed geometry for all candidates, including the legacy empty-slot attack.
+        const probe = window.Combat?.createMeleeStrikeProbe?.(player, geometry) || (target => window.Combat?.meleeHit?.(player, target, geometry));
         for (const c of hostileObjects) {
           if (c.health <= 0) continue;
           if (c.areaId !== currentArea) continue;
           if (c._denHidden) continue; // Tucked out of sight in its den — not actually there to hit.
-          if (!window.Combat?.meleeHit?.(player, c, {
-            rangePx: abil.rangePx,
-            halfConeRad: abil.halfConeRad,
-            yaw: player.angle,
-            pitch: currentPlayerMeleeAimPitch(),
-          })) continue;
+          if (!probe(c)) continue;
           const impactHeight = window.AudioSystem?.captureImpactHeight?.(c); // Snapshot the contact before lethal damage can remove the rig.
           if (damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts) === false) continue;
           window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize, false, impactHeight ?? c);
@@ -22970,7 +22975,7 @@
       const LUNGE_TRAIL_LIFETIME_S = 0.55;
       const LUNGE_TRAIL_BASE_OPACITY = 0.8;
       const LUNGE_TRAIL_GROW_SCALE = 0.35; // how much each stamp expands over its lifetime as it fades
-      const _lungeTrailStamps = [];
+      const lungeTrailConfig = { outer: LUNGE_TRAIL_OUTER_RADIUS, inner: LUNGE_TRAIL_OUTER_RADIUS - LUNGE_TRAIL_RING_THICKNESS, life: LUNGE_TRAIL_LIFETIME_S, opacity: LUNGE_TRAIL_BASE_OPACITY, grow: LUNGE_TRAIL_GROW_SCALE }; // Shared authored parameters for the instanced presentation.
 
       // Picks one id from `ids`, weighted by its multiplier in `muls` — an
       // affliction with a 0.35 mul gets picked roughly 3.5x as often as one
@@ -23004,29 +23009,7 @@
 
         const tile = window.AudioSystem?.footstepTileAt(areaId, wx, wy, grid);
         const y = tileSurfaceYInArea(tile, areaId) + characterGroundShadowSurfaceOffset() + 0.02;
-        const group = new THREE.Group();
-        group.position.set(wx / TILE, y, wy / TILE);
-        group.rotation.x = -Math.PI / 2; // lie flat on the ground, same convention as every other ground-projected ring in this file
-
-        const innerR = LUNGE_TRAIL_OUTER_RADIUS - LUNGE_TRAIL_RING_THICKNESS;
-        const outerR = LUNGE_TRAIL_OUTER_RADIUS;
-
-        const geo = new THREE.RingGeometry(innerR, outerR, 24);
-        const mat = new THREE.MeshBasicMaterial({
-          color, transparent: true, opacity: LUNGE_TRAIL_BASE_OPACITY, depthWrite: false,
-          side: THREE.DoubleSide,
-          // Additive, same reasoning as the combat cone trail above — reads
-          // as a clear glowing footprint regardless of what's underneath.
-          blending: THREE.AdditiveBlending,
-          fog: false,
-        });
-        const mesh = new THREE.Mesh(geo, mat);
-        window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(mesh);
-        mesh.userData.baseOpacity = LUNGE_TRAIL_BASE_OPACITY;
-        group.add(mesh);
-
-        sceneObj.add(group);
-        _lungeTrailStamps.push({ group, scene: sceneObj, age: 0 });
+        window.CombatLungeTrails?.emit(sceneObj, wx / TILE, y, wy / TILE, color, lungeTrailConfig);
       }
 
       // Per-entity stride accumulator (see _footstepAdvance) tracking how far
@@ -23064,23 +23047,7 @@
       // regardless of player.lunging so a stamp dropped right before the
       // lunge ends still finishes its fade instead of vanishing or freezing.
       function updateLungeTrailStamps(dt) {
-        for (let i = _lungeTrailStamps.length - 1; i >= 0; i--) {
-          const stamp = _lungeTrailStamps[i];
-          stamp.age += dt;
-          const t = stamp.age / LUNGE_TRAIL_LIFETIME_S;
-          if (t >= 1) {
-            stamp.group.parent?.remove(stamp.group);
-            stamp.group.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-            _lungeTrailStamps.splice(i, 1);
-            continue;
-          }
-          const fade = 1 - t;
-          const scale = 1 + t * LUNGE_TRAIL_GROW_SCALE;
-          stamp.group.scale.set(scale, scale, scale);
-          for (const child of stamp.group.children) {
-            child.material.opacity = (child.userData.baseOpacity ?? LUNGE_TRAIL_BASE_OPACITY) * fade;
-          }
-        }
+        window.CombatLungeTrails?.update(dt);
       }
 
       function drawActionTileEffects() {

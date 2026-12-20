@@ -88,6 +88,11 @@
     entriesReused: 0,
     textureRefreshes: 0,
     poolEvictions: 0,
+    gpuPoseSamples: 0,
+    gpuBoneMatrices: 0,
+    cpuSkinVerticesAvoided: 0,
+    frozenGeometryReuses: 0,
+    textureCopiesAvoided: 0,
   };
 
   function now() { return performance.now() / 1000; }
@@ -217,17 +222,20 @@
   // NxN block of cells: same UVs and same skinned positions at those corners, a quarter of the triangles (4,032 -> 1,008)
   // and a quarter of the boneTransform calls per snapshot. Returns null for any geometry that is not that grid, and the
   // caller falls back to the old full clone.
-  const decimationPlans = new WeakMap(); // source geometry -> { src: Uint32Array of source vertex per ghost vertex, groups, count } | null
+  const decimationPlans = new WeakMap(); // Identity plus topology signature -> decimated source vertex map.
   function decimationPlanFor(sourceGeometry) {
-    if (decimationPlans.has(sourceGeometry)) return decimationPlans.get(sourceGeometry);
     let plan = null;
     const segX = Number(sourceGeometry?.userData?.segmentsX), segY = Number(sourceGeometry?.userData?.segmentsY);
     const position = sourceGeometry?.getAttribute?.('position');
-    const faceGroups = (sourceGeometry?.groups || []).length;
-    if (AFTERIMAGE_DECIMATE_CELLS > 1 && segX >= 2 && segY >= 2 && position && !sourceGeometry.getIndex?.() && (faceGroups === 1 || faceGroups === 2)) {
+    const groups = sourceGeometry?.groups || []; // Custom or live-edited rigs must never retain an outdated corner map.
+    const faceGroups = groups.length, index = sourceGeometry.getIndex?.();
+    const topology = [segX,segY,position?.count,!!index,sourceGeometry.drawRange?.start,sourceGeometry.drawRange?.count,...groups.flatMap(group=>[group.start,group.count,group.materialIndex])].join('|');
+    const previous = decimationPlans.get(sourceGeometry);
+    if (previous?.topology === topology) return previous.plan;
+    if (AFTERIMAGE_DECIMATE_CELLS > 1 && segX >= 2 && segY >= 2 && position && !index && (faceGroups === 1 || faceGroups === 2) && (sourceGeometry.drawRange?.start ?? 0) === 0 && (sourceGeometry.drawRange?.count ?? Infinity) >= position.count) {
       const cellsPerFace = segX * segY;
       const faces = position.count / (cellsPerFace * 6);
-      if (Number.isInteger(faces) && faces === faceGroups) {
+      if (Number.isInteger(faces) && faces === faceGroups && groups.every((group,i)=>group.start===i*cellsPerFace*6 && group.count===cellsPerFace*6)) {
         const k = AFTERIMAGE_DECIMATE_CELLS;
         const blocks = [];
         for (let r = 0; r < segY; r += k) for (let c = 0; c < segX; c += k) blocks.push([c, r, Math.min(k, segX - c), Math.min(k, segY - r)]);
@@ -247,7 +255,7 @@
         plan = { src, count: src.length, faces, perFace };
       }
     }
-    decimationPlans.set(sourceGeometry, plan);
+    decimationPlans.set(sourceGeometry, {topology,plan});
     return plan;
   }
 
@@ -326,6 +334,126 @@
     return geometry;
   }
 
+  // Real portrait rigs can freeze the *pose* rather than baking thousands of
+  // positions. Each ghost has its own detached skeleton, in bind-local space,
+  // with no references to live bones. The native Three skinning shader (both
+  // WebGL and WebGPU) reconstructs the exact same decimated portrait vertices.
+  function supportsFrozenGpuPose(source) {
+    const THREE = window.THREE;
+    const skeleton = source.skeleton;
+    const geometry = source.geometry;
+    const position = geometry?.getAttribute?.('position'); // The retained stream copier supports ordinary typed-array vertex attributes.
+    const supportedAttribute = attribute => !!(attribute?.array && ArrayBuffer.isView(attribute.array) && !attribute.isInterleavedBufferAttribute && !attribute.isFloat16BufferAttribute);
+    return !!(source.isSkinnedMesh && THREE?.SkinnedMesh && THREE.Skeleton && THREE.Bone && THREE.Matrix4
+      && source.bindMatrix?.isMatrix4 && source.bindMatrixInverse?.isMatrix4
+      && skeleton?.bones?.length && skeleton.boneInverses?.length === skeleton.bones.length
+      && skeleton.bones.every(bone => bone?.matrixWorld?.isMatrix4) && skeleton.boneInverses.every(inverse => inverse?.isMatrix4)
+      && position?.itemSize === 3 && geometry.getAttribute('skinIndex')?.itemSize === 4 && geometry.getAttribute('skinWeight')?.itemSize === 4
+      && Object.values(geometry.attributes).every(attribute => supportedAttribute(attribute) && attribute.count === position.count)
+      && (!geometry.getIndex?.() || supportedAttribute(geometry.getIndex())));
+  }
+
+  function makeFrozenGpuSkeleton(source) {
+    const THREE = window.THREE;
+    const bones = source.skeleton.bones.map(() => {
+      const bone = new THREE.Bone(); // Detached, never added to a live actor or the scene graph.
+      bone.matrixAutoUpdate = false;
+      bone.matrixWorldAutoUpdate = false;
+      return bone;
+    });
+    const skeleton = new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4())); // Identity inverses: matrices already include the source inverses.
+    // Native renderers call update on every draw/frame. A detached pose is
+    // immutable until this pooled entry is acquired again, so upload once at capture.
+    skeleton.update = () => {};
+    return skeleton;
+  }
+
+  function refreshFrozenGpuPose(source, skeleton) {
+    if (!skeleton || skeleton.bones.length !== source.skeleton.bones.length) return false;
+    for (let i = 0; i < skeleton.bones.length; i++) {
+      const bone = source.skeleton.bones[i];
+      if (!bone) return false;
+      // Source skinning = inverse bind * boneWorld * boneInverse * bind.
+      // Bake the small local-space palette, NOT the much larger vertex grid.
+      skeleton.bones[i].matrixWorld.copy(source.bindMatrixInverse).multiply(bone.matrixWorld)
+        .multiply(source.skeleton.boneInverses[i]).multiply(source.bindMatrix);
+    }
+    window.THREE.Skeleton.prototype.update.call(skeleton); // Upload only on capture, also valid before the first draw.
+    afterimageRuntimeDebug.gpuPoseSamples++;
+    afterimageRuntimeDebug.gpuBoneMatrices += skeleton.bones.length;
+    return true;
+  }
+
+  function copyDecimatedGpuAttribute(attribute, plan, target = null) {
+    // Real skinned PNG planes use non-interleaved typed-array BufferAttributes.
+    if (!attribute?.array || attribute.isInterleavedBufferAttribute) return null;
+    const THREE = window.THREE, size = attribute.itemSize;
+    const output = target || new THREE.BufferAttribute(new attribute.array.constructor(plan.count * size), size, attribute.normalized);
+    if (output.count !== plan.count || output.itemSize !== size || output.array.constructor !== attribute.array.constructor || output.normalized !== attribute.normalized) return null;
+    const src = attribute.array, dst = output.array;
+    for (let i = 0; i < plan.count; i++) {
+      const offset = plan.src[i] * size;
+      for (let j = 0; j < size; j++) dst[i * size + j] = src[offset + j];
+    }
+    output.needsUpdate = true;
+    return output;
+  }
+
+  const frozenGpuGeometryState = new WeakMap(); // Ghost-local source attribute revisions; no active ghost shares mutable geometry.
+  function refreshFrozenGpuGeometry(source, reusable = null) {
+    const THREE = window.THREE, original = source.geometry;
+    const plan = decimationPlanFor(original);
+    const geometry = reusable || (plan ? new THREE.BufferGeometry() : original.clone());
+    const previous = frozenGpuGeometryState.get(geometry);
+    const names = plan ? ['position', 'uv', 'normal', 'skinIndex', 'skinWeight', window.PortraitGpuBreathing?.ATTRIBUTE].filter(name => name && original.getAttribute(name)) : Object.keys(original.attributes);
+    if (previous && (previous.plan !== plan || previous.names.length !== names.length || names.some((name,i)=>name!==previous.names[i]))) return null;
+    const index = original.getIndex?.(); // Changes to topology are not eligible for the existing pooled entry.
+    const groups = original.groups || [];
+    const drawRange = original.drawRange;
+    if (previous && (previous.index !== index || previous.drawStart !== drawRange?.start || previous.drawCount !== drawRange?.count
+      || previous.groups.length !== groups.length || groups.some((group,i)=>group.start!==previous.groups[i].start || group.count!==previous.groups[i].count || group.materialIndex!==previous.groups[i].materialIndex))) return null;
+    let changed = !previous;
+    for (const name of names) {
+      const attribute = original.getAttribute(name);
+      if (previous?.attributes[name]?.attribute === attribute && previous.attributes[name].version === attribute.version && previous.attributes[name].array === attribute.array && previous.attributes[name].normalized === attribute.normalized) continue;
+      if (plan) {
+        const output = copyDecimatedGpuAttribute(attribute, plan, geometry.getAttribute(name));
+        if (!output) { if (!reusable) geometry.dispose(); return null; }
+        if (!geometry.getAttribute(name)) geometry.setAttribute(name, output);
+      } else if (previous) {
+        const output=geometry.getAttribute(name); // Full-density custom rigs copy only the revised stream, not every attribute for each change.
+        if(!output?.array?.set || output.array.length!==attribute.array?.length || output.itemSize!==attribute.itemSize || output.normalized!==attribute.normalized || output.array.constructor!==attribute.array.constructor)return null;
+        output.array.set(attribute.array);output.needsUpdate=true;
+      }
+      changed = true;
+    }
+    if (previous && index && previous.indexVersion !== index.version) {
+      const output=geometry.getIndex();
+      if(!output?.array?.set || output.array.length!==index.array?.length)return null;
+      output.array.set(index.array);output.needsUpdate=true;
+      changed = true;
+    }
+    if (!previous && plan) {
+      for (let face = 0; face < plan.faces; face++) geometry.addGroup(face * plan.perFace, plan.perFace, original.groups[face]?.materialIndex ?? face);
+      geometry.userData = { afterimageDecimated: true, sourceVertexCount: original.getAttribute('position').count };
+    }
+    if (changed) frozenGpuGeometryState.set(geometry, { plan, names, attributes: Object.fromEntries(names.map(name=>{
+      const attribute=original.getAttribute(name); return [name,{attribute,version:attribute.version,array:attribute.array,normalized:attribute.normalized}];
+    })), index, indexVersion: index?.version, groups: groups.map(group=>({...group})), drawStart: drawRange?.start, drawCount: drawRange?.count });
+    else afterimageRuntimeDebug.frozenGeometryReuses++;
+    return geometry;
+  }
+
+  const frozenTextureRevisions = new WeakMap(); // Snapshot revision for safe no-op refresh on unchanged versioned PNGs.
+  function textureRevision(texture) {
+    return Number.isFinite(texture?.version) ? [texture.image, texture.version, texture.source?.version] : null;
+  }
+  function rememberTextureRevision(frozen, source) { frozenTextureRevisions.set(frozen, textureRevision(source)); }
+  function sameFrozenTextureRevision(frozen, source) {
+    const snapshot = frozenTextureRevisions.get(frozen);
+    return !!snapshot && snapshot[0] === source.image && snapshot[1] === source.version && snapshot[2] === source.source?.version;
+  }
+
   function freezeAfterimageTexture(sourceTexture) {
     if (!sourceTexture?.clone || typeof document === 'undefined') return null;
     const image = sourceTexture.image; // Portrait textures are canvas-backed variant images; copy those pixels so later live face/breathing refreshes cannot mutate this ghost.
@@ -340,12 +468,17 @@
     try { ctx.drawImage(image, 0, 0, width, height); }
     catch (_) { return null; }
     const texture = sourceTexture.clone(); // Retains UV flip/filter/wrap/color-space settings while replacing only the mutable pixel source.
+    // Modern Three Texture.clone() shares its Source object. Replace the Source
+    // before assigning the image, or freezing a ghost changes the live portrait.
+    const TextureSource = window.THREE?.TextureSource || window.THREE?.Source; // Modern vendor renamed Source; retain older editor compatibility.
+    if (TextureSource) texture.source = new TextureSource(canvas);
     texture.image = canvas;
     texture.needsUpdate = true;
+    rememberTextureRevision(texture, sourceTexture);
     return texture;
   }
 
-  function cloneAfterimageMaterial(sourceMaterial, opacityScale = 1) {
+  function cloneAfterimageMaterial(sourceMaterial, opacityScale = 1, gpuSkinning = false) {
     if (!sourceMaterial?.clone) return null;
     const material = sourceMaterial.clone();
     const frozenTextures = [];
@@ -378,7 +511,7 @@
       const softCutoff = Number(window.HobunjiSpritePngSurface?.alphaTest?.()) || 0.001; // Reuses the canonical alpha threshold for translucent sprite-only rendering.
       material.alphaTest = Math.min(material.alphaTest, softCutoff);
     }
-    if ('skinning' in material) material.skinning = false;
+    if (gpuSkinning || 'skinning' in material) material.skinning = gpuSkinning;
     material.needsUpdate = true;
     return { material, frozenTextures };
   }
@@ -388,6 +521,7 @@
     for (const entry of record.entries || []) {
       entry.mesh?.parent?.remove?.(entry.mesh);
       entry.geometry?.dispose?.();
+      entry.mesh?.skeleton?.dispose?.(); // Native skinning owns a bone texture / palette per ghost.
       for (const material of entry.materials || []) material?.dispose?.();
       for (const texture of entry.frozenTextures || []) texture?.dispose?.();
     }
@@ -425,10 +559,10 @@
     afterimageRuntimeDebug.pooled = afterimageEntryPool.length;
   }
 
-  function takePooledAfterimageEntry(source, sourceMaterials) {
+  function takePooledAfterimageEntry(source, sourceMaterials, gpuSkinning) {
     for (let i = afterimageEntryPool.length - 1; i >= 0; i -= 1) {
       const entry = afterimageEntryPool[i];
-      if (entry.sourceGeometry !== source.geometry || entry.sourceSkinned !== !!source.isSkinnedMesh) continue;
+      if (entry.sourceGeometry !== source.geometry || entry.sourceSkinned !== !!source.isSkinnedMesh || entry.gpuSkinning !== gpuSkinning) continue;
       if (entry.sourceMaterials.length !== sourceMaterials.length) continue;
       if (!sourceMaterials.every((material, m) => (
         material === entry.sourceMaterials[m]
@@ -439,6 +573,24 @@
       return entry;
     }
     return null;
+  }
+
+  const AFTERIMAGE_SAMPLER_FIELDS = ['mapping', 'channel', 'wrapS', 'wrapT', 'magFilter', 'minFilter', 'anisotropy', 'format', 'internalFormat', 'type', 'colorSpace', 'encoding', 'generateMipmaps', 'premultiplyAlpha', 'flipY', 'unpackAlignment']; // Texture sampling state may change without changing the pixel revision.
+  function refreshFrozenTextureSettings(frozen, source) {
+    let upload = false;
+    for (const field of AFTERIMAGE_SAMPLER_FIELDS) {
+      if (!(field in source) || frozen[field] === source[field]) continue;
+      frozen[field] = source[field];
+      upload = true;
+    }
+    frozen.offset?.copy?.(source.offset);
+    frozen.repeat?.copy?.(source.repeat);
+    frozen.center?.copy?.(source.center);
+    frozen.rotation = source.rotation;
+    frozen.matrixAutoUpdate = source.matrixAutoUpdate;
+    frozen.matrix?.copy?.(source.matrix);
+    if (upload) frozen.needsUpdate = true; // Upload only the frozen source; never dirty or replace the live texture.
+    return upload;
   }
 
   function refreshPooledAfterimageTextures(entry, sourceMaterials) {
@@ -464,12 +616,15 @@
           const frozen = entry.materials[m][slot];
           if (refreshed.has(frozen)) continue;
           refreshed.add(frozen);
+          if (refreshFrozenTextureSettings(frozen, sourceTexture)) entry.materials[m].needsUpdate = true;
+          if (sameFrozenTextureRevision(frozen, sourceTexture)) { afterimageRuntimeDebug.textureCopiesAvoided++; continue; }
           const canvas = frozen.image;
           const context = canvas.getContext('2d');
           if (!context) return false;
           context.clearRect(0, 0, canvas.width, canvas.height);
           context.drawImage(sourceTexture.image, 0, 0, canvas.width, canvas.height);
           frozen.needsUpdate = true;
+          rememberTextureRevision(frozen, sourceTexture);
           afterimageRuntimeDebug.textureRefreshes += 1;
         }
       }
@@ -507,15 +662,19 @@
     for (const source of sources) {
       source.updateWorldMatrix?.(true, !!source.isSkinnedMesh); // Refresh parent transforms and, for skinned rigs, the child bones before freezing the pose.
       const sourceMaterials = afterimageMaterialsOf(source);
-      let entry = takePooledAfterimageEntry(source, sourceMaterials); // Reuse an exact matching topology; never share live materials or textures.
-      if (entry && (!refreshPooledAfterimageTextures(entry, sourceMaterials) || !bakePortraitGeometry(source, entry.geometry))) {
+      let gpuSkinning = supportsFrozenGpuPose(source); // Keep the old CPU-only path for unsupported/custom rigs and isolated tools.
+      let entry = takePooledAfterimageEntry(source, sourceMaterials, gpuSkinning);
+      if (entry && (!refreshPooledAfterimageTextures(entry, sourceMaterials) || !(gpuSkinning
+        ? refreshFrozenGpuGeometry(source, entry.geometry) && refreshFrozenGpuPose(source, entry.mesh.skeleton)
+        : bakePortraitGeometry(source, entry.geometry)))) {
         disposeAfterimage({ entries: [entry] });
         entry = null;
       }
       if (!entry) {
-        const geometry = bakePortraitGeometry(source);
+        let geometry = gpuSkinning ? refreshFrozenGpuGeometry(source) : null;
+        if (!geometry) { gpuSkinning = false; geometry = bakePortraitGeometry(source); }
         if (!geometry) continue;
-        const clones = sourceMaterials.map(material => cloneAfterimageMaterial(material, opacityScale)); // New entries freeze independent canvases; later samples draw into those same canvases.
+        const clones = sourceMaterials.map(material => cloneAfterimageMaterial(material, opacityScale, gpuSkinning)); // New entries freeze independent canvases; later samples draw into those same canvases.
         if (!clones.length || clones.some(clone => !clone?.material)) {
           geometry.dispose?.();
           for (const clone of clones) {
@@ -527,7 +686,16 @@
         const materials = clones.map(clone => clone.material);
         const frozenTextures = clones.flatMap(clone => clone.frozenTextures || []);
         const assignedMaterial = Array.isArray(source.material) ? materials : materials[0];
-        const mesh = new THREE.Mesh(geometry, assignedMaterial);
+        const mesh = gpuSkinning ? new THREE.SkinnedMesh(geometry, assignedMaterial) : new THREE.Mesh(geometry, assignedMaterial);
+        if (gpuSkinning) {
+          const skeleton = makeFrozenGpuSkeleton(source);
+          mesh.bind(skeleton, new THREE.Matrix4()); // Identity bind with precomposed local-space matrices.
+          mesh.bindMode = 'detached'; // Must not derive inverse bind from the ghost's translated world matrix.
+          if (!refreshFrozenGpuPose(source, skeleton)) {
+            disposeAfterimage({ entries: [{ mesh, geometry, materials, frozenTextures }] });
+            continue;
+          }
+        }
         mesh.name = 'combat_portrait_afterimage';
         mesh.userData.blinkAfterimage = true;
         mesh.userData.noOutline = true;
@@ -542,6 +710,7 @@
           sourceTextures: sourceMaterials.map(material => AFTERIMAGE_TEXTURE_SLOTS.map(slot => material[slot])),
           sourceGeometry: source.geometry,
           sourceSkinned: !!source.isSkinnedMesh,
+          gpuSkinning,
           sourceName: source.name || source.type || null,
         };
         afterimageRuntimeDebug.entriesCreated += 1;
@@ -557,6 +726,11 @@
         entry.baseOpacities[m] = baseOpacity;
         material.color?.copy?.(original.color);
         material.emissive?.copy?.(original.emissive);
+        window.HobunjiPortraitTorsoWrap?.freezeMaterialPose?.(THREE, source, material); // Canonical depth-curve snapshot, independent of live camera/rig state.
+      }
+      if (entry.gpuSkinning) {
+        window.PortraitGpuBreathing?.freezePose?.(THREE,source,entry.mesh);
+        afterimageRuntimeDebug.cpuSkinVerticesAvoided += entry.geometry.getAttribute('position').count;
       }
       entry.mesh.renderOrder = Math.max(Number(source.renderOrder) || 0, 3);
       entry.mesh.matrix.copy(source.matrixWorld); // No extra world-matrix allocations on every portrait sample.

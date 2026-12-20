@@ -14,6 +14,7 @@
   let sightDecisionSerial = 0; // Staggers the first refresh across a spawned crowd without consuming gameplay RNG.
   let sightGeometryChecks = 0; // Pixel Probe exposes perception work performed.
   let sightGeometryReuses = 0; // Pixel Probe exposes full LOS queries avoided.
+  const lastSeenTargets = new WeakMap(); // Identity and zone of the last genuinely visible target.
   const sightDecisions = new WeakMap(); // Per-observer target/area leases never retain despawned creatures.
 
   const LAST_SEEN_MAX_AGE_MS = 4000; // A sighting older than this predates the current pursuit (geometry perception runs at 10 Hz, so a real sample is at most one decision old).
@@ -36,20 +37,23 @@
   function enemyCanSeeTarget(c, target, maxDistancePx = Infinity) {
     const rangedRadiusPx = window.RangedWeapons?.rangedAttackRadiusPx?.(c) || 0; // Ranged actors may acquire targets across their weapon's true projectile reach, independently of their home leash.
     const acquisitionRadiusPx = Math.max(maxDistancePx, rangedRadiusPx);
+    const targetArea = window.ActorRegistry?.areaOf?.(target) ?? target?.areaId; // Compare the actual player's zone, not a stale actor record.
+    if (c.areaId && targetArea && c.areaId !== targetArea) { sightDecisions.delete(c); lastSeenTargets.delete(c); return false; }
     if (!target || target.health <= 0 || Math.hypot(target.x - c.x, target.y - c.y) > acquisitionRadiusPx) return false;
     const insideFacingCone = c.ruinWaveAwareness === true || (window.Combat?.targetInsideAttackCone?.(c, target, c.facing || 0) ?? true); // Wave-only awareness; still requires range and line of sight.
     if (!insideFacingCone) return false;
     const now = performance.now(); // Only geometry perception is leased; the cheap range and cone checks above run on every call.
     const cached = sightDecisions.get(c); // A different opponent or area always receives an immediate fresh query.
-    if (cached && cached.target === target && cached.area === c.areaId && cached.targetArea === target.areaId && now < cached.nextAt) {
+    if (cached && cached.target === target && cached.area === c.areaId && cached.targetArea === targetArea && now < cached.nextAt) {
       sightGeometryReuses++;
       return cached.visible;
     }
     const visible = window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true; // A due perception decision bypasses the inner LOS cache so leases cannot stack.
     sightGeometryChecks++;
     const interval = cached ? SIGHT_DECISION_INTERVAL_MS : 60 + (sightDecisionSerial++ % 5) * 10; // Spread the first refresh, then retain each actor's cadence.
-    sightDecisions.set(c, { target, area: c.areaId, targetArea: target.areaId, nextAt: now + interval, visible });
+    sightDecisions.set(c, { target, area: c.areaId, targetArea, nextAt: now + interval, visible });
     if (visible) {
+      lastSeenTargets.set(c, { target, area: c.areaId, targetArea });
       c._enemyLastSeenX = target.x; // Updated only when the target is actually inside range, facing cone, and clear sight.
       c._enemyLastSeenY = target.y; // The search destination must never follow an unseen player's current position.
       c._enemyLastSeenAt = performance.now(); // Useful for future diagnostics and bounded stale-target policies.
@@ -64,11 +68,14 @@
     // Reuse the last position confirmed visible, but only while that sighting belongs to this pursuit.
     // _enemyLastSeen* is never cleared, so a chase forced by something other than sight (a hit from behind or
     // out of the facing cone) would otherwise send the hostile to where it saw the player in an earlier fight.
-    const seenAgeMs = performance.now() - (Number(c._enemyLastSeenAt) || -Infinity);
-    const freshSighting = Number.isFinite(c._enemyLastSeenX) && Number.isFinite(c._enemyLastSeenY)
+    const seenAgeMs = performance.now() - (c._enemyLastSeenAt ?? -Infinity);
+    const seen = lastSeenTargets.get(c); // Do not reuse a previous opponent or zone.
+    const targetArea = window.ActorRegistry?.areaOf?.(target) ?? target?.areaId;
+    const elsewhere = c.areaId && targetArea && c.areaId !== targetArea; // Never chase coordinates belonging to another scene.
+    const freshSighting = !elsewhere && seen?.target === target && seen.area === c.areaId && seen.targetArea === targetArea && Number.isFinite(c._enemyLastSeenX) && Number.isFinite(c._enemyLastSeenY)
       && seenAgeMs >= 0 && seenAgeMs <= LAST_SEEN_MAX_AGE_MS;
-    c._enemySearchLastKnownX = freshSighting ? c._enemyLastSeenX : target.x; // Forced chases without a recent sight sample head for the attacker's actual position.
-    c._enemySearchLastKnownY = freshSighting ? c._enemyLastSeenY : target.y; // Paired with X for the last-known world position.
+    c._enemySearchLastKnownX = freshSighting ? c._enemyLastSeenX : elsewhere ? c.x : target.x; // Forced chases without a recent sight sample head for the attacker's actual position.
+    c._enemySearchLastKnownY = freshSighting ? c._enemyLastSeenY : elsewhere ? c.y : target.y; // Paired with X for the last-known world position.
     c._enemySearchCenterFacing = c.facing || 0; // Sweep origin remembers the heading where sight was lost.
     c._enemySearchOffset = 0; // Signed scan displacement accumulated around the remembered heading.
     const lostSide = angleDiff(

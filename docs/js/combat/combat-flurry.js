@@ -187,15 +187,16 @@
           const impactYaw = Number.isFinite(aim?.x) && Number.isFinite(aim?.z) && Math.hypot(aim.x, aim.z) > 1e-6
             ? Math.atan2(aim.z, aim.x) + dirSign * SIDE_OFFSET_DEG * Math.PI / 180 : strikeAngle; // Keep the alternating authored sweep offset.
           const hitGeometry = { rangePx, halfConeRad, yaw: impactYaw, pitch: deps.getPlayerMeleeAimPitch?.() || 0 }; // One 3D cone reused for all candidates, including aerial lunges.
+          const probe = window.Combat.createMeleeStrikeProbe?.(deps.player, hitGeometry) || (target => window.Combat.meleeHit(deps.player, target, hitGeometry)); // One strike volume.
           const area = deps.getCurrentArea(); // Snapshot the current area once for this strike.
           for (const c of deps.hostileObjects) {
             if (c.health <= 0 || c.areaId !== area) continue;
-            if (!window.Combat.meleeHit(deps.player, c, hitGeometry)) continue;
+            if (!probe(c)) continue;
 
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used by Mirrored Health to reward only damage that truly landed.
             const applied = deps.damageCreature(c, damage, deps.player.x, deps.player.y, knockbackPxS, { // Explicit false means a dodge or otherwise rejected hit.
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
-              abilityId: 'acceleratingFlurry', // Identifies the committed hit for authored training objectives.
+              meleeContactVerified: true, abilityId: 'acceleratingFlurry', // Identifies the committed hit for authored training objectives.
               tag: dmgType,
               heavy: true,
               footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,

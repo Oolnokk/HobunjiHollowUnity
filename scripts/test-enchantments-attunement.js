@@ -1974,6 +1974,26 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
   console.log('Affliction-specific formula ranks and real hit applications passed');
 }
 
+// A committed projectile carries its Base and Headshot Flourish IDs AND ranks.
+{
+  const previousGear=gear, key=ES.rangedKey('crossbow');
+  gear={weaponEnchantments:{[key]:{base:['burning'],flourishes:{headshot:'bedrock'},levels:{burning:2,'bedrock@headshot':3}}}};
+  const immediate=makeEntity(), delayed=makeEntity(), target1=makeEntity(), target2=makeEntity();
+  const first=ES.prepareRangedAttack(immediate,'crossbow'), second=ES.prepareRangedAttack(delayed,'crossbow');
+  ES.applyRangedImpact(immediate,target1,'crossbow',10,true,first);
+  assert(RS.getAffliction(immediate,'temperedFooting')>0 && RS.getAffliction(target1,'burningHealth')>0);
+  gear.weaponEnchantments[key]={base:[],flourishes:{},levels:{}};
+  ES.applyRangedImpact(delayed,target2,'crossbow',10,true,second);
+  assert.equal(RS.getAffliction(delayed,'temperedFooting'),RS.getAffliction(immediate,'temperedFooting'),'late equipment changes cannot downgrade a committed Headshot Flourish');
+  assert.equal(RS.getAffliction(target2,'burningHealth'),RS.getAffliction(target1,'burningHealth'),'a committed Base retains rank and alignment as well');
+  const unenchanted=makeEntity(), target3=makeEntity(), clean=ES.prepareRangedAttack(unenchanted,'crossbow');
+  gear.weaponEnchantments[key]={base:['burning'],flourishes:{headshot:'bedrock'},levels:{burning:5,'bedrock@headshot':5}};
+  ES.applyRangedImpact(unenchanted,target3,'crossbow',10,true,clean);
+  assert.equal(RS.getAffliction(target3,'burningHealth'),0,'late enchantments cannot imbue an already released unenchanted shot');
+  assert.equal(RS.getAffliction(unenchanted,'temperedFooting'),0);
+  gear=previousGear;
+}
+
 // Menu previews use the proposed weapon alignment and known rank, not its current power.
 {
   const oldGear = gear; // Preserve the existing fixture.
