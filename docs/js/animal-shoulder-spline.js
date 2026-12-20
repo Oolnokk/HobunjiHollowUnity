@@ -221,6 +221,8 @@
       enabled: raw?.enabled !== false,
       useSpline: raw?.useSpline !== undefined ? !!raw.useSpline : raw?.enabled === true,
       useRun1: !!raw?.useRun1,
+      useRun2: !!raw?.useRun2,
+      legSquish: normalizeLegSquish(raw?.legSquish),
       splitFrame: !!raw?.splitFrame,
       splitRightUsesIdle: !!raw?.splitRightUsesIdle,
       frameShiftX,
@@ -233,6 +235,35 @@
     }, raw);
   }
 
+  // Leg squish: every row from `top` (normalized from the top of the frame) to the bottom is compressed
+  // vertically toward `top` by `factor` across the whole image width. Authored in the head rigger's squish box.
+  function normalizeLegSquish(raw) {
+    if (!raw || raw.enabled === false) return null;
+    const top = Number(raw.top), factor = Number(raw.factor);
+    if (!Number.isFinite(top) || !Number.isFinite(factor)) return null;
+    const t = clamp(top, 0, 1), f = clamp(factor, 0.05, 1);
+    return f >= 0.9999 || t >= 0.9999 ? null : { enabled: true, top: t, factor: f };
+  }
+  // Maps a normalized source Y to where the squish puts it (used for grips/pixels authored on the unsquished frame).
+  function legSquishY(squish, y) {
+    const s = normalizeLegSquish(squish);
+    return !s || !(y > s.top) ? y : s.top + (y - s.top) * s.factor;
+  }
+  // Returns a new same-size canvas with the squish applied, or the source unchanged when there is none.
+  function applyLegSquishToCanvas(source, squish) {
+    const s = normalizeLegSquish(squish);
+    const width = Number(source?.width || source?.naturalWidth) || 0, height = Number(source?.height || source?.naturalHeight) || 0;
+    if (!s || !width || !height || typeof document === 'undefined') return source;
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return source;
+    const cut = Math.round(s.top * height), below = height - cut;
+    if (cut > 0) ctx.drawImage(source, 0, 0, width, cut, 0, 0, width, cut);
+    if (below > 0) ctx.drawImage(source, 0, cut, width, below, 0, cut, width, Math.max(1, Math.round(below * s.factor)));
+    return canvas;
+  }
+
   function normalizeRest(rawRig) {
     const raw = rawRig?.shoulderRest ?? rawRig;
     if (!raw || raw.enabled === false) return null;
@@ -242,6 +273,8 @@
       enabled: true,
       useSpline: !!raw.useSpline,
       useRun1: !!raw.useRun1,
+      useRun2: !!raw.useRun2,
+      legSquish: normalizeLegSquish(raw.legSquish),
       splitFrame: !!raw.splitFrame,
       splitRightUsesIdle: !!raw.splitRightUsesIdle,
       frameShiftX: clamp(finite(raw.frameShiftX, DEFAULT_FRAME_SHIFT_X), 0, 1),
@@ -575,6 +608,9 @@
     POINT_COUNT,
     UNSET_WEIGHT,
     normalizeRest,
+    normalizeLegSquish,
+    legSquishY,
+    applyLegSquishToCanvas,
     migrateLegacyRest,
     linearPointsForGuide,
     splinePoint,

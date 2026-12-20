@@ -5,7 +5,7 @@
 
   const ID = 'nuhongan'; // Distinct saved/runtime species id so Nuhongan retain their own whole-rig scale.
   const DONOR = 'tletingan'; // Single appearance/anatomy authority for every non-scale Nuhongan system.
-  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.796095, female: 0.856972 }); // Fixed authored perch scale from relative adult portrait width; independently editable.
+  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.8, female: 0.8 }); // 2026-12-20 starting perch scale (0.8, like every carrier) for hand tuning; independently editable.
   const GENDERS = Object.freeze(['male', 'female']); // Used by all same-gender inheritance passes below.
   const PART_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganPartScaleAxes; // Reads fixed authored axes; this bridge never calculates a donor/body scale ratio.
   const HAND_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganHandScaleAxes || PART_SCALE_AXES; // Hands are authored a little smaller than the feet.

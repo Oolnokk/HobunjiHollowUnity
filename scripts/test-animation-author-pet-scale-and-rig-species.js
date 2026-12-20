@@ -174,7 +174,7 @@ assert.match(author, /carrier\.add\(actor\.root\)/, 'THREE parent transform comp
 const inheritedScale = 0.6 * 0.35; // Example: a 0.6x species shoulder grip multiplies a 0.35x small animal without replacing its genotype scale.
 assert.ok(Math.abs(inheritedScale - 0.21) < 1e-12);
 // Run the actual random preview workflow against small mock actors: no WebGL necessary.
-const previewStart = author.indexOf('let randomRigShoulderPreviewBusy = false;');
+const previewStart = author.indexOf('const RUNTIME_REGISTERED_STABLE_KINDS'); // Includes the Stable-obtainable pet pool.
 const previewEnd = author.indexOf('function renderAttachmentRigInspector()', previewStart);
 assert(previewStart > 0 && previewEnd > previewStart);
 assert.match(author, /id="maaRandomRigShoulderPet"/);
@@ -186,7 +186,8 @@ const scene = { mode: 'rig', rig: {}, actors: [npc], attachmentRigProfiles: { cr
 } } };
 const previewScope = {
   animationAuthor: scene,
-  window: { CreatureGeneticsRender: { SPECIES: { grehlr: {}, drenkirra: {}, invalid: {} } } },
+  window: { CreatureGeneticsRender: { SPECIES: { grehlr: {}, drenkirra: {}, invalid: {} } },
+    SCRATCHBONES_CONFIG: { game: { livestock: { itemKinds: { grehlrBaby: 'grehlr', fertileDrenkirraEgg: 'drenkirra', invalidEgg: 'invalid' } } } } },
   $: () => null, setStatus() {}, setAnimationRecentChange() {}, frameAllAnimationActors() {},
   addCreatureAnimationActor: async (kind, frame, options) => {
     assert.equal(options.randomRigShoulderPreview, true);

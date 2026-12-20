@@ -4430,3 +4430,11 @@ unobservable cross-process race inside the final synchronous setItem.
 Large JSON record serialization, synchronous storage and folder/recovery
 publication remain measurable operations. Runtime trace comparison on Benjam's
 hardware remains necessary.
+
+The consolidation branch was integrated with main at f473f586 (PR #2832's
+animation-author and authored shoulder/pet work). All 14 conflict hunks were
+cache references; both functional changes to procedural-hand-shoulder-aim
+auto-merged: opposite/mirrored authored anchors when the portrait is flipped,
+and reuse of the body-local coordinate already computed by the live-skin
+sampler. Existing definitions and author assets from main were retained.
+The cache reference check was run against this new main parent.

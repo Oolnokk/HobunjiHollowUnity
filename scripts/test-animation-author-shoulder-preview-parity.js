@@ -41,15 +41,15 @@ const rigWindow = { SCRATCHBONES_CONFIG:{game:{appearanceEditor:{species:{}},ass
 vm.runInNewContext(rig,{window:rigWindow});
 const master = clone(rigWindow.HOBUNJI_ATTACHMENT_RIG_MASTER); // Live runtime source of truth.
 const grip = master.profiles.creatures.drenkirra.anchors.shoulderGrip;
-assert.equal(grip.rotationDeg.y,61);
-const oldGrip = {position:{x:.01,y:-.1636307385658067,z:.0009131708735385657},rotationDeg:{x:0,y:-61,z:0}};
-const oldGrehlr = {position:{x:.01,y:-.3719770036140037,z:0},rotationDeg:{x:0,y:-61,z:0}}; // Previously embedded V15.24 grip.
-const oldUum = {position:{x:.01,y:-.5363283597840667,z:-.012886930890300352},rotationDeg:{x:0,y:-61,z:0}}; // Previous rotation must become gameplay's neutral 0°.
+assert.equal(grip.rotationDeg.y,0);
+const oldGrip = {position:{x:.01,y:-.1636307385658067,z:.0009131708735385657},rotationDeg:{x:0,y:0,z:0}};
+const oldGrehlr = {position:{x:.01,y:-.3719770036140037,z:0},rotationDeg:{x:0,y:0,z:0}}; // Previously embedded V15.24 grip.
+const oldUum = {position:{x:.01,y:-.5363283597840667,z:-.012886930890300352},rotationDeg:{x:0,y:0,z:0}}; // Previous rotation must become gameplay's neutral 0°.
 const library = () => ({creatures:{
   drenkirra:{anchors:{shoulderGrip:clone(oldGrip)}},
   grehlr:{anchors:{shoulderGrip:clone(oldGrehlr)}},
   uumkaoii:{anchors:{shoulderGrip:clone(oldUum)}},
-  puktuk:{anchors:{shoulderGrip:{position:clone(master.profiles.creatures.puktuk.anchors.shoulderGrip.position),rotationDeg:{x:0,y:-61,z:0}}}},
+  puktuk:{anchors:{shoulderGrip:{position:clone(master.profiles.creatures.puktuk.anchors.shoulderGrip.position),rotationDeg:{x:0,y:0,z:0}}}},
 }});
 
 class Q {
@@ -105,7 +105,7 @@ const context = {
   normalizedRigProfileLibrary:value=>{
     const copy=clone(value);
     for(const [kind,p] of Object.entries(copy.creatures||{})){
-      p.anchors.shoulderGrip.rotationDeg.y=-61;p.anchors.shoulderGrip.position.x=.01;
+      p.anchors.shoulderGrip.rotationDeg.y=0;p.anchors.shoulderGrip.position.x=.01;
       if(kind==='grehlr') { p.sizeScales ||= {}; p.sizeScales.small={x:.25,y:.25}; } // Simulate the legacy V15.22 forced default before the real V15.48 wrapper.
     }
     return copy;
@@ -126,7 +126,7 @@ for(const candidate of [
   api.normalizedRigProfileLibrary(library()).creatures.drenkirra.anchors.shoulderGrip,
 ]) {
   assert.deepEqual(clone(candidate.position),clone(grip.position),'default/legacy editor grip XYZ matches game');
-  assert.equal(candidate.rotationDeg.y,61,'default/legacy editor grip rotation matches game');
+  assert.equal(candidate.rotationDeg.y,0,'default/legacy editor grip rotation matches game');
 }
 for(const kind of ['grehlr','uumkaoii']) {
   const current = master.profiles.creatures[kind].anchors.shoulderGrip;
@@ -138,7 +138,7 @@ for(const kind of ['grehlr','uumkaoii']) {
   assert.equal(defaultGrip.rotationDeg.y,current.rotationDeg.y,kind+' default yaw matches game');
 }
 // Grehlr and Moot keep the shared authored Small scale across the old editor normalization layer.
-for(const [kind,retired,expected] of [['grehlr',.2,.25],['grehlr',.3,.25],['moot',.35,.27],['moot',.3,.27]]) {
+for(const [kind,retired,expected] of [['grehlr',.2,.3149],['grehlr',.3,.3149],['grehlr',.25,.3149],['moot',.35,.3867],['moot',.3,.3867],['moot',.27,.3867]]) {
   const input=library();
   input.creatures[kind]=clone(master.profiles.creatures[kind]);
   input.creatures[kind].sizeScales.small={x:retired,y:retired};

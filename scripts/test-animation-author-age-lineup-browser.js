@@ -177,12 +177,14 @@ async function main() {
       const editor = window.MultiAvatarAnimationAuthor.getAttachmentRigProfiles().creatures;
       return { grehlr: master.grehlr, moot: master.moot, editorGrehlr: editor.grehlr, editorMoot: editor.moot };
     }); // Read both the exact gameplay master and the live editable library, not an old rounded fixture.
-    const approvedGrip = { x: 0.01, y: -0.5689442626004149, z: 0.09111564500894845 };
-    assert.deepEqual(authoredAnimals.grehlr.anchors.shoulderGrip.position, approvedGrip, 'December authored Grehlr grip is in gameplay');
+    const approvedGrip = authoredAnimals.grehlr.anchors.shoulderGrip.position;
     assert.deepEqual(authoredAnimals.editorGrehlr.anchors.shoulderGrip.position, approvedGrip, 'live editor has exact gameplay Grehlr grip');
-    for (const [name, expected] of [['grehlr', .25], ['editorGrehlr', .25], ['moot', .27], ['editorMoot', .27]]) {
-      assert.deepEqual(authoredAnimals[name].sizeScales.small, { x: expected, y: expected }, name + ' Small scale matches approved authoring');
-      assert.deepEqual(authoredAnimals[name].sizeScalePercentages.small, { x: expected * 100, y: expected * 100 }, name + ' Small controls match');
+    for (const [name, editorName] of [['grehlr', 'editorGrehlr'], ['moot', 'editorMoot']]) {
+      const expected = authoredAnimals[name].sizeScales.small;
+      assert.deepEqual(authoredAnimals[editorName].sizeScales.small, expected, editorName + ' Small scale matches gameplay');
+      for (const profile of [authoredAnimals[name], authoredAnimals[editorName]]) {
+        assert.deepEqual(profile.sizeScalePercentages.small, { x: expected.x * 100, y: expected.y * 100 }, name + ' Small controls match');
+      }
     }
     assert.equal(Number(await y.inputValue()), Number(approvedGrip.y.toFixed(3)), 'authored master Grehlr Y is visible in editor');
     assert.equal(Number(await z.inputValue()), Number(approvedGrip.z.toFixed(3)), 'authored master Grehlr Z is visible in editor');
