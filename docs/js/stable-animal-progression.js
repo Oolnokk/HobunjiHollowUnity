@@ -73,11 +73,12 @@
     return currentDeps()?.getStable?.() || [];
   }
 
-  // The scheduler's synchronous XP batch used to run a full-character save on the frame that
-  // earned XP (measured ~64 ms each). Those saves are now coalesced into one trailing save;
-  // any other full save cancels the pending one because it already writes the same state.
-  const DEFERRED_XP_SAVE_MS = 30000; // Each full save measured ~135 ms of hitching on a real device (save, folder write, menu relayout), so passive XP coalesces for 30 s. Flushed on page hide.
+  // Game sessions stage passive XP into the shared character queue, so a combat XP
+  // save or a portable snapshot also captures the stable. Older fixtures retain their
+  // existing trailing save fallback, rather than writing on the award frame.
+  const DEFERRED_XP_SAVE_MS = 30000; // Legacy hosts coalesce for 30 s and flush on page hide.
   let deferredXpSave = null;
+  let sharedXpQueued = false; // Explicit flushes can also drain the canonical character queue.
   function cancelDeferredXpSave() {
     if (deferredXpSave === null) return;
     clearTimeout(deferredXpSave);
@@ -85,14 +86,21 @@
   }
   function saveStable() {
     cancelDeferredXpSave();
-    currentDeps()?.saveStable?.();
+    const written = currentDeps()?.saveStable?.(); // Production returns false if persistence failed.
+    if (written !== false) sharedXpQueued = false;
   }
   function deferXpSave() {
+    if (currentDeps()?.deferStableSave?.() === true) {
+      cancelDeferredXpSave();
+      sharedXpQueued = true;
+      return;
+    }
     if (deferredXpSave !== null) return;
     deferredXpSave = setTimeout(() => { deferredXpSave = null; saveStable(); }, DEFERRED_XP_SAVE_MS);
   }
   function flushDeferredXpSave() {
     if (deferredXpSave !== null) saveStable();
+    if (sharedXpQueued && currentDeps()?.flushDeferredStableSave?.() === true) sharedXpQueued = false;
   }
 
   function roleForEntry(entry) {

@@ -91,4 +91,25 @@ function buildFixture(three = null) {
   run(10003);api.awardXp(entries[0],1,'public');api.flushDeferredXpSave();assert.equal(saves,3,'a full save cancels any pending deferred save instead of writing twice');
 }
 
+// The shipped game supplies the shared character save queue, while older hosts
+// above retain the compatibility timer.
+{
+  const {windowObject:w,registered,api}=buildFixture();
+  const player={x:0,y:0}, entry={id:'companion',role:'companion',level:0,stableXp:0,animalPerks:{}};
+  let stages=0,writes=0,flushes=0;
+  w.Combat={deps:{player,companionObjects:[{health:100,stableRole:'companion',master:player}],hostileObjects:[]}};
+  api.install();
+  w.FarmAnimals.init({getStable:()=>[entry],getActiveCompanionId:()=>entry.id,
+    saveStable(){writes++;return true;},deferStableSave(){stages++;return true;},flushDeferredStableSave(){flushes++;return true;}});
+  const run=timestamp=>registered.get('stable-animal-progression-alert').fn({timestamp});
+  stages=0;writes=0;
+  run(10000);run(20000);
+  assert.equal(entry.stableXp,4);assert.equal(stages,2,'each passive award is captured immediately in the shared queue');
+  assert.equal(writes,0,'passive XP never writes synchronously');
+  api.flushDeferredXpSave();api.flushDeferredXpSave();
+  assert.equal(flushes,1,'explicit shared flush drains once');
+  run(30000);api.awardXp(entry,1,'public');api.flushDeferredXpSave();
+  assert.equal(writes,1,'public award remains an immediate save');
+  assert.equal(flushes,1,'immediate saves acknowledge pending passive XP');
+}
 console.log('stable animal progression scheduler migration and batched XP passed');

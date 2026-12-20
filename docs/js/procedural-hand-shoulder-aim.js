@@ -380,9 +380,12 @@
       // Rebind when the undeformed anchor itself moves (rig gizmo, instance anchors), not when the skin does.
       if (pixel.raw && (!readRestShoulder(side, skinShoulderRest) || skinShoulderRest.distanceToSquared(pixel.raw) > 1e-12)) pixel.owner = null;
       if (rig.shoulderRestWorldPoints(side === 'left' ? 0 : 1, skinShoulderNeutral, skinShoulderLive, pixel)) {
-        parent.updateWorldMatrix?.(true, false);
         const point = rawShoulderInParent(side); // Keeps shoulderSource current; the skin sample replaces its position.
-        if (point) return parent.worldToLocal(point.copy(skinShoulderLive));
+        if (point) {
+          // The live sampler already computed this exact body-local point.
+          if (pixel.lastLocal && (pixel.source==='skinned-shoulder-pixel' || pixel.source==='held-last-skin-sample')) return point.copy(pixel.lastLocal);
+          return parent.worldToLocal(point.copy(skinShoulderLive)); // Rigid fallback still resolves its own world point.
+        }
       }
       const point = rawShoulderInParent(side);
       return point ? spineLowered(point) : null;

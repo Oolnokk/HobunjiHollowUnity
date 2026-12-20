@@ -102,4 +102,28 @@ for(let i=0;i<200;i++) guardedApi.loadStorage('w1');
 assert.equal(guardedReads, readsAfterSave, 'repeated post-write reads reuse the new world metadata');
 guardedStorage.removeItem('hobunjiSaveMeta');
 assert.equal(plain(guardedApi.loadLivestock('w1')), '[]', 'guarded deletion discards stale livestock');
-console.log('world meta store cache: ok');
+// Exercise the actual blueprint reader, not merely the new store method.
+guardedContext.document = {getElementById:()=>null};
+vm.runInContext(fs.readFileSync('docs/js/crafting-mastery-system.js','utf8'),guardedContext);
+const mastery=guardedWindow.CraftingMasterySystem;
+let activeWorld='w1';
+mastery.setWorldIdGetter(()=>activeWorld);
+guardedStorage.setItem('hobunjiSaveMeta',JSON.stringify({worlds:[
+  {id:'w1',craftingMastery:{motes:14,ranks:{efficientJoinery:2},unlocks:['legacy']}},
+  {id:'w2',craftingMastery:{motes:7,ranks:{efficientJoinery:1}}},
+]}));
+assert.equal(mastery.rank('efficientJoinery'),2);
+const readsAtMastery=guardedReads;
+for(let i=0;i<200;i++)assert(mastery.hasUnlock('efficientJoinery'));
+assert.equal(guardedReads,readsAtMastery,'200 blueprint checks never read the full storage blob again');
+assert.equal(mastery.rank('legacy'),1,'legacy one-shot unlocks retain their migration');
+const mutable=guardedApi.loadCraftingMastery('w1');mutable.ranks.efficientJoinery=99;
+assert.equal(mastery.rank('efficientJoinery'),2,'store field is a private copy');
+assert.equal(mastery.saveState({motes:3,ranks:{efficientJoinery:3}}),true);
+assert.equal(mastery.rank('efficientJoinery'),3,'direct mastery writes invalidate the same guarded cache');
+activeWorld='w2';assert.equal(mastery.rank('efficientJoinery'),1,'world switch does not share rank state');
+activeWorld='missing';assert.equal(mastery.rank('efficientJoinery'),0);
+guardedStorage.setItem('hobunjiSaveMeta','{invalid');
+assert.equal(mastery.rank('efficientJoinery'),0,'malformed saves preserve the conservative default');
+assert.match(mastery.debugSnapshot().lastError,/world-read/);
+console.log('world meta store cache and crafting mastery guarded reads: ok');

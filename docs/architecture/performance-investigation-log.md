@@ -4318,3 +4318,43 @@ or measured improvement from this patch follows just from these numbers.
   required to identify any further audit-specific regression. The Pixel Probe
   now exposes grip skip/defer counts, icon encoding stats and prop discovery
   slices/peak/cancellations; portrait mesh snapshot includes reused proofs.
+
+### 2026-12-20 — Historical smooth-build comparison and second targeted pass
+
+Benjam reported the #2831 build (4b26907b4b05aa626776fa9f73f6e155b49f7f60) felt
+substantially smoother, possibly smoother than the originally smooth build.
+No follow-up trace has been captured yet. Preserve that exact commit as the
+control, rather than changing the already-playtested branch.
+
+* December 14 PR #2786 (f75989dae553fd494c934b846602114f74250591)
+  had 159 pre-menu world callbacks, median 47.58 ms / p95 67.79 ms; 15 swing
+  callbacks median 56.96 ms, inclusive grip median 6.88 ms (max 8.79).
+  December 17 #2823, December 19 #2825 and December 20 #2829 captures had
+  grip medians of 14.59, 13.54, 12.43 and 12.83 ms respectively (different
+  capture sizes, scenes and background activity). Inclusive
+  shoulderAimUseIdlePose rose from 4.02 to roughly 9.28–11.61 ms per swing.
+  PR #2804 introduced live skin-following shoulders: preserve this visual
+  requirement, but remove duplicate shared ancestor updates in one pixel
+  sample and reuse the already-computed body-local shoulder coordinate.
+  Never cache bone transforms across poses/draws. Custom matrix methods
+  retain the recursive refresh path. The native Three.js fixture compares
+  current skin positions with the original per-bone walk across animated,
+  mirrored, reparented, manually matrix-authored and detached skins.
+* Prior traces included a passive stable XP timer with ~84 ms synchronous
+  character metadata persistence. Stage passive XP in the canonical shared
+  character queue instead of a separate 30-second write timer. Direct
+  stable operations remain immediate; failed writes retain their pending
+  receipts. Portable captures include unflushed XP; character IDs retain
+  separate receipts. Standalone hosts retain the legacy trailing timer.
+* Pack inventory blueprint checks repeatedly parsed the entire metadata
+  (approximately 18 ms of sampled CraftingMasterySystem.hasUnlock work in
+  083545). Reuse WorldMetaStore's revision-aware field reader, retaining
+  migration, world isolation, and read-error diagnostics. Tests show 200
+  repeated queries at a stable revision require zero new storage reads.
+* Controller reconciliation had ~225–232 ms initial stalls in earlier
+  traces. Reject explicit hidden ancestors before CSS/geometry queries.
+  Do not change focus eligibility or the CSS-based visibility fallback.
+* Remaining synchronous first-time wilderness discoveries, loot/member
+  commits, folder integrity serialization and GC are not addressed by
+  this pass. There is no claim of a measured post-#2831 frame-time reduction
+  until a same-scene trace of the new build is available.

@@ -147,8 +147,11 @@
   function nodeHidesSubtree(node) {
     let hides = ancMemo.get(node);
     if (hides === undefined) {
-      const cs = getComputedStyle(node);
-      hides = !!(node.hidden || node.getAttribute('aria-hidden') === 'true' || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0');
+      hides = !!(node.hidden || node.getAttribute('aria-hidden') === 'true');
+      if (!hides) {
+        const cs = getComputedStyle(node); // Only consult layout for nodes not explicitly hidden by the UI.
+        hides = cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0';
+      }
       ancMemo.set(node, hides);
     }
     return hides;
@@ -160,7 +163,9 @@
     noteVisibilityMemoUse();
     if (el.closest('.ctrl-nav-subtab-hidden')) { visMemo.set(el, false); return false; }
     let visible = true;
-    // Reject hidden ancestors before asking the layout engine for geometry.
+    // An explicitly hidden ancestor can reject the entire branch without a style/layout query.
+    if (el.closest('[hidden], [aria-hidden="true"]')) { visMemo.set(el, false); return false; }
+    // Reject CSS-hidden ancestors before asking the layout engine for geometry.
     for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
       if (nodeHidesSubtree(node)) { visible = false; break; }
     }

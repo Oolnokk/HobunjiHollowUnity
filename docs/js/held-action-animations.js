@@ -437,7 +437,7 @@
     new URL('js/procedural-hand-scale-free-world.js?v=20261213h0746dc8', docsBase).href,
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/arm-elbow-limits.js?v=1', docsBase).href, // Elbow joint limits + automatic elbow placement, read by the shoulder aim below.
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261219h22f9593', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261220hef49750', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261215bowShoulderAudit3', docsBase).href,
   ];
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {

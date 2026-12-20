@@ -21,6 +21,27 @@
   function createPerchSampler(THREE) {
     const point = new THREE.Vector3(); // Scratch for one weighted bone contribution.
     let cached = null; // One fixed pixel per owner; rebuild on a mirror, rig or density change.
+    const nativeWorldUpdate = THREE.Object3D?.prototype.updateWorldMatrix; // Only collapse the standard Three.js ancestor walk.
+    const nativeLocalUpdate = THREE.Object3D?.prototype.updateMatrix; // Custom local matrix solvers must keep their original call order.
+    const refreshed = new Set(), chain = []; // Scratch for one synchronous sample; no live transform survives a call.
+    function refreshBoneWorld(bone) {
+      chain.length = 0;
+      for(let node=bone;node && !refreshed.has(node);node=node.parent){
+        if(!nativeWorldUpdate || node.updateWorldMatrix!==nativeWorldUpdate || node.updateMatrix!==nativeLocalUpdate){
+          refreshed.clear(); // Overrides may alter other matrices; don't trust any earlier refresh after invoking one.
+          bone.updateWorldMatrix(true,false);
+          chain.length=0;
+          return;
+        }
+        chain.push(node);
+      }
+      for(let i=chain.length-1;i>=0;i--){
+        const node=chain[i]; // All of this node's ancestors have already been refreshed.
+        node.updateWorldMatrix(false,false);
+        refreshed.add(node);
+      }
+      chain.length=0;
+    }
     function compile(mesh,u,v,pos,uv,indices,weights) {
       const geo=mesh.geometry,grid=geo.userData,rows=grid?.portraitGridRows;
       const sx=grid?.segmentsX,sy=grid?.segmentsY;
@@ -75,13 +96,17 @@
         if(cached.terms?.length){
           out.set(0,0,0);
           const wrap=window.HobunjiPortraitTorsoWrap;
-          for(const t of cached.terms){
-            const bone=skeleton.bones[t.index],inverse=skeleton.boneInverses?.[t.index];
-            if(!bone || !inverse){out.set(0,0,0);return null;}
-            bone.updateWorldMatrix(true,false); // Only contributing bones and their ancestors, never the portrait subtree.
-            const wrapZ=wrap?wrap.offsetZ(mesh,t.x,t.y):0; // Same depth-only torso curve as the portrait shader (js/portrait-torso-wrap.js).
-            point.set(t.x,t.y,t.z+wrapZ).applyMatrix4(mesh.bindMatrix).applyMatrix4(inverse).applyMatrix4(bone.matrixWorld);
-            out.x+=point.x*t.w;out.y+=point.y*t.w;out.z+=point.z*t.w;
+          try {
+            for(const t of cached.terms){
+              const bone=skeleton.bones[t.index],inverse=skeleton.boneInverses?.[t.index];
+              if(!bone || !inverse){out.set(0,0,0);return null;}
+              refreshBoneWorld(bone); // Shared ancestors update once, never the entire avatar subtree.
+              const wrapZ=wrap?wrap.offsetZ(mesh,t.x,t.y):0; // Same depth-only torso curve as the portrait shader (js/portrait-torso-wrap.js).
+              point.set(t.x,t.y,t.z+wrapZ).applyMatrix4(mesh.bindMatrix).applyMatrix4(inverse).applyMatrix4(bone.matrixWorld);
+              out.x+=point.x*t.w;out.y+=point.y*t.w;out.z+=point.z*t.w;
+            }
+          } finally {
+            refreshed.clear();chain.length=0; // Render composition can change the pose between any two samples.
           }
           // In attached mode the final mesh world matrix cancels bindMatrixInverse.
           // Detached skins instead retain their explicit inverse bind and mesh frame.

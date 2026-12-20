@@ -110,7 +110,16 @@
   }
 
   function getState() {
-    const raw = readWorld().world?.[MASTERY_FIELD] || {}; // Fresh read keeps characters in the same world synchronized.
+    let raw; // Canonical revision-aware reader avoids repeatedly parsing the entire save for inventory blueprint checks.
+    try {
+      const store = window.WorldMetaStore;
+      raw = (typeof store?.loadCraftingMastery === 'function'
+        ? store.loadCraftingMastery(currentWorldId())
+        : readWorld().world?.[MASTERY_FIELD]) || {}; // Standalone editors retain the fresh-read compatibility path.
+    } catch (error) {
+      lastError = `world-read: ${String(error?.message || error)}`;
+      raw = {};
+    }
     const ranks = {};
     for (const [id, value] of Object.entries(raw.ranks || {})) ranks[String(id)] = Math.max(0, Math.floor(finite(value, 0)));
     // Migration from the first prototype, which stored one-shot `unlocks`.

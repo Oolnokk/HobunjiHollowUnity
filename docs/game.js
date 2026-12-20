@@ -2671,13 +2671,14 @@
       // Persists the personal stable (companions) — mirrors saveGearInventory()'s
       // pattern exactly, since both are character-scoped and touch hobunjiSaveMeta
       // directly rather than round-tripping through onboarding.js.
-      function saveStable() {
-        window.CharacterMetaSave.update(ch => {
-          ch.stable = stable;
-          ch.activeCompanionId = activeCompanionId;
-          ch.activeMountId = activeMountId;
-          ch.activeShoulderPetId = activeShoulderPetId;
-        });
+      function saveStable(deferSave = false) {
+        const saves = window.CharacterMetaSave; // Shared character queue also participates in folder/cloud captures.
+        const patch = { stable, activeCompanionId, activeMountId, activeShoulderPetId }; // Owned by the character at the time of the award.
+        if (!saves.stageMutation('stable', ch => Object.assign(ch, patch))) return false;
+        if (deferSave === true) { saves.schedule({}); return true; } // Passive XP coalesces with the other progression writes.
+        const written = saves.update(() => {}); // Explicit stable changes are still immediately persisted.
+        if (!written) saves.schedule({}); // A failed write keeps the current stable snapshot pending.
+        return written;
       }
 
       // Persists which literal tool/weapon/whistle instance is equipped in
@@ -35297,6 +35298,8 @@
         companionAiTypeForKind,
         _autoAssignStableRole,
         saveStable,
+        deferStableSave: () => saveStable(true), // Passive service XP uses the character-wide idle save queue.
+        flushDeferredStableSave: () => window.CharacterMetaSave.flush(), // Explicit checkpoint/exit flush for queued XP.
         _tothalWorldId,
         defaultWorldMemberState,
         spGold,
@@ -37215,6 +37218,8 @@
         resolveCreatureGroundAnchorRatio,
         rnd,
         saveStable,
+        deferStableSave: () => saveStable(true), // Passive service XP uses the character-wide idle save queue.
+        flushDeferredStableSave: () => window.CharacterMetaSave.flush(), // Explicit checkpoint/exit flush for queued XP.
         showToast,
         tileSurfaceY,
         _autoAssignStableRole,
