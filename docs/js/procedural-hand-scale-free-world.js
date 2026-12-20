@@ -414,7 +414,8 @@
         const name=side==='left'?'leftHandShoulder':'rightHandShoulder';
         if(!profile?.anchors?.[name])return null;
         const p=resolveAnchor(profile,name,metricsForAvatarRoot(rig.avatarRoot,profile));
-        return out.set(p.x,p.y,p.z);
+        const mirror=global.PNGPlaneAvatar?.getPortraitsFlipped?.()===true?-1:1; // Hand shoulder targets are authored on the unmirrored art; the default UV-flipped portrait (and the shoulder perch's source pixel) sit on the other side.
+        return out.set(p.x*mirror,p.y,p.z);
       };
       const originalDebug = rig.getDebug?.bind(rig);
       rig.getDebug = function portraitBoundShoulderDebug() {

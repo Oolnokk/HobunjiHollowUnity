@@ -309,7 +309,8 @@
       const position = attachmentRigProfile()?.anchors?.[anchorName]?.position; // Reads live so dragging the author gizmo updates the rendered idle hand immediately.
       if (![position?.x, position?.y, position?.z].every(value => Number.isFinite(Number(value)))) return null;
       shoulderSource[side] = 'attachment-rig-profile';
-      return new THREE.Vector3(Number(position.x), Number(position.y), Number(position.z));
+      const mirror = global.PNGPlaneAvatar?.getPortraitsFlipped?.() === true ? -1 : 1; // Same mirror as the portrait-bound resolver: targets follow the flipped art, like the shoulder perch.
+      return new THREE.Vector3(Number(position.x) * mirror, Number(position.y), Number(position.z));
     }
 
     function installManualPoints() {

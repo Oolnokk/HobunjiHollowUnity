@@ -7775,6 +7775,15 @@ function reflectGameFlipOnShoulderPerch(actor) {
   group.position.copy(group.parent.worldToLocal(world.clone()));
   group.updateMatrixWorld(true);
 }
+function mirrorHandShoulderAnchorsForGameFlip(actor, profile) {
+  // The game's hands follow the UV-flipped portrait (procedural-hand-shoulder-aim mirrors the stored X), so show the gizmo sockets there too.
+  if (actor?.source?.type !== 'npc' || window.PNGPlaneAvatar?.getPortraitsFlipped?.() !== true) return;
+  for (const name of ['leftHandShoulder', 'rightHandShoulder']) {
+    const group = actor.rigAnchors?.[name];
+    const stored = profile?.anchors?.[name]?.position;
+    if (group && stored && Number.isFinite(Number(stored.x))) { group.position.x = -Number(stored.x); group.updateMatrixWorld(true); }
+  }
+}
 function applyAttachmentRigProfileToActor(actor) {
   const profile = attachmentRigProfileForActor(actor);
   if (!profile || !actor?.rigAnchors) return;
@@ -7786,6 +7795,7 @@ function applyAttachmentRigProfileToActor(actor) {
       : profile.anchors[name];
     applyTransformSnapshot(group, snapshot);
   }
+  if (!animationAuthor.transformControls?.dragging) mirrorHandShoulderAnchorsForGameFlip(actor, profile);
   reflectGameFlipOnShoulderPerch(actor);
   updateActorAttachmentAlignment(actor);
   updateRigAnchorVisibility(actor);
@@ -13120,7 +13130,10 @@ const baseHandleAnimationTransformChangedV1525 = handleAnimationTransformChanged
 handleAnimationTransformChanged = function(source, changedTarget = animationAuthor.editTarget) {
   const actor = selectedAnimationActor();
   const anchorName = actor ? selectedRigAnchorName(actor) : null;
+  const mirroredHand = actor && HAND_SHOULDER_ANCHORS_V1525.includes(anchorName) && changedTarget === 'rigAnchor' && window.PNGPlaneAvatar?.getPortraitsFlipped?.() === true;
+  if (mirroredHand && actor.rigAnchors?.[anchorName]) actor.rigAnchors[anchorName].position.x *= -1; // Store the unmirrored authored coordinate.
   const result = baseHandleAnimationTransformChangedV1525(source, changedTarget);
+  if (mirroredHand) mirrorHandShoulderAnchorsForGameFlip(actor, attachmentRigProfileForActor(actor));
   if (actor?.model?.userData?.rigGameplayNativePreview && changedTarget === 'rigAnchor' && anchorName) {
     const profile = attachmentRigProfileForActor(actor);
     markNativeCharacterRigDraft(profile, 'anchors', anchorName);
