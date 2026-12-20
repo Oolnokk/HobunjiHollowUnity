@@ -448,7 +448,7 @@
   'use strict';
   if (window.LivestockNursery) return;
   const nurserySrc = 'js/livestock-nursery.js?v=20261207barnrot2';
-  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261219hf48595d';
+  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261220h6238332';
 
   if (document.readyState === 'loading') {
     document.write(`<script src="${nurserySrc}"><\/script>`);

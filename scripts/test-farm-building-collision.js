@@ -118,3 +118,53 @@ for (const tier of Object.keys(window.BARN_INCUBATOR_CONFIG.tiers)) {
   assert.equal(worldObjects.size, 0);
 }
 console.log('Real production and incubator lifecycle collision regressions passed.');
+
+// Rejected layout, rejected member, and rejected incubator writes must leave
+// exactly the original terrain, collision registration and durable positions.
+Object.assign(fixture.TileType,{ROCK:'rock',SHRUB:'shrub',WEEDS:'weeds'});
+const millKey = 'windmillSmall';
+assert(catalog[millKey]);
+production.load([{id:'rollback-mill',key:millKey,col:2,row:2,water:2}]);
+let savedLayout, rejectLayout = false, rejectMember = false;
+fixture.saveFarmLayout = () => { if(rejectLayout)return false; savedLayout=JSON.stringify(production.serialize());return true; };
+fixture.saveMemberWorldData = () => !rejectMember;
+fixture.saveFarmLayout();
+const beforeMill = savedLayout;
+grid[9][2].type='weeds';
+rejectLayout=true;
+assert.equal(production.move('rollback-mill',2,9).ok,false);
+assert.equal(JSON.stringify(production.serialize()),beforeMill);
+assert.equal(grid[9][2].type,'weeds');
+assert.equal(worldObjects.get('2,2').id,'rollback-mill'); assert.equal(worldObjects.has('2,9'),false);
+rejectLayout=false;rejectMember=true;
+assert.equal(production.move('rollback-mill',2,9).ok,false);
+assert.equal(savedLayout,beforeMill,'member failure compensates committed layout');
+assert.equal(grid[9][2].type,'weeds');
+rejectMember=false;production.clear();
+
+// Exercise the actual barn and incubator owners together, including rotations.
+window.FarmBuildings.spawnEntry(barn);
+const attached = incubator.ensureStarterIncubator(barn.id,'small');
+assert(attached.ok);
+const geometry = () => JSON.stringify({barn:[barn.col,barn.row,barn.w,barn.h,barn.rot||0],addition:incubator.rotationParts([barn.id]),side:attached.addition.side});
+const beforeBarn=geometry();
+fixture.saveFarmLayout=()=>{if(rejectLayout)return false;savedLayout=geometry();return true;};
+fixture.saveFarmLayout();
+rejectLayout=true;
+assert.equal(window.FarmBuildings.moveGroup([barn.id],4,0).ok,false);
+assert.equal(geometry(),beforeBarn);
+assert.equal(window.FarmBuildings.rotateGroup(barn.id).ok,false);
+assert.equal(geometry(),beforeBarn);
+rejectLayout=false;rejectMember=true;
+assert.equal(window.FarmBuildings.rotateGroup(barn.id).ok,false);
+assert.equal(geometry(),beforeBarn);
+assert.equal(savedLayout,beforeBarn);
+rejectMember=false;
+window.WorldMetaStore={saveIncubators:()=>false};
+assert.equal(window.FarmBuildings.rotateGroup(barn.id).ok,false,'canonical attachment write rejection rolls back the whole rotation');
+assert.equal(geometry(),beforeBarn);
+assert.equal(savedLayout,beforeBarn);
+delete window.WorldMetaStore;
+assert.equal(window.FarmBuildings.rotateGroup(barn.id).ok,true);
+assert.notEqual(geometry(),beforeBarn);
+console.log('Production and compound barn relocation rollback regressions passed.');

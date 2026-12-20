@@ -280,6 +280,23 @@
         return true;
       } catch { return false; }
     },
+    loadNpcFamiliarity(worldId) {
+      if (!worldId) return [];
+      const key = 'hobunjiNpcFamiliarity.v1:' + worldId; // One-time migration of the old browser-only ledger.
+      try {
+        const canonical = readWorldField(worldId, 'npcFamiliarity');
+        if (Array.isArray(canonical)) {
+          try { localStorage.removeItem(key); } catch (_) {}
+          return canonical;
+        }
+        const legacy = JSON.parse(localStorage.getItem(key) || '[]');
+        const value = Array.isArray(legacy) ? legacy.slice(-512) : [];
+        if (localStorage.getItem(key) != null && writeField(worldId, 'npcFamiliarity', value)) {
+          try { localStorage.removeItem(key); } catch (_) {}
+        }
+        return value;
+      } catch (_) { return []; }
+    },
     loadCalendar(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'calendar') ?? null; } catch { return null; } },
     saveCalendar(worldId, calendar, captureRegional = null) {
       if (!captureRegional) return writeField(worldId, 'calendar', calendar);

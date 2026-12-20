@@ -309,6 +309,14 @@
       }
       select.addEventListener('change', () => { ranged.setSpecialSlot(itemKey, rank, select.value); render(select.id); });
       card.appendChild(select);
+      const selectedAmmo = Object.values(ranged.SPECIAL_AMMO_TYPES).find(ammo => ammo.id === select.value) || ranged.SPECIAL_AMMO_TYPES[view.loadout.specialSlots[rank]];
+      if (selectedAmmo?.desc) {
+        const ammoDescription = document.createElement('div'); // Native option tooltips are not touch or controller accessible.
+        ammoDescription.className = 'settings-desc';
+        ammoDescription.dataset.compendiumOrigin = `ammo:${itemKey}:${rank}:${selectedAmmo.id}`;
+        ammoDescription.textContent = selectedAmmo.desc;
+        card.appendChild(ammoDescription);
+      }
       pane.appendChild(card);
     }
     const es = window.EnchantmentSystem;
@@ -1127,7 +1135,7 @@
   if (window.CompendiumUI?.install) { window.CompendiumUI.install(); return; }
   if (document.querySelector('script[data-hobunji-compendium]')) return;
   const script = document.createElement('script'); // Used to load the isolated player-facing Compendium module once.
-  script.src = 'js/compendium-ui.js?v=20261219contextFinal3';
+  script.src = 'js/compendium-ui.js?v=20261220h427bcbf';
   script.async = false;
   script.dataset.hobunjiCompendium = 'true';
   script.onload = () => window.CompendiumUI?.install?.();

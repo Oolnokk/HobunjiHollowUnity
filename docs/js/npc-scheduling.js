@@ -283,10 +283,10 @@
     targetRevision++;
   }
   function logicalStationAvailable(station) {
-    return station && station.area !== deps.getCurrentArea?.() && !deps.buildingScenes?.get?.(station.area);
+    return station && shouldDeferUnoccupiedLoad(station.area) && !deps.buildingScenes?.get?.(station.area);
   }
   function shouldDeferUnoccupiedLoad(area) {
-    return !!area && area !== deps.getCurrentArea?.() && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
+    return !!area && area !== deps.getCurrentArea?.() && !(window.ActorRegistry?.isAnyPlayerInArea?.(area));
   }
   function resolveNpcStationTarget(stationId, { deferUnoccupied = false } = {}) {
     const candidate = deferUnoccupied ? logicalStationsById.get(stationId) || chairOnTile(stationId,logicalStationsById) : null;
@@ -351,6 +351,7 @@
     if (links.length) floodShelterTownBuildingLinks = links.map(link => ({
       toArea: link.toArea,
       exit: { c: link.exit.c, r: link.exit.r },
+      spawn: link.spawn ? { c: link.spawn.c, r: link.spawn.r } : null, // Preserve the door graph's indoor arrival without warming it.
     }));
     return floodShelterTownBuildingLinks || [];
   }
@@ -425,10 +426,18 @@
     return chosen;
   }
 
-  function _floodShelterTarget(rec, assignment) {
+  function _floodShelterTarget(rec, assignment, logical = false) {
     const storm = (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01; // Only changes human-facing labels; uses identical real building/seat logic.
     const seeking = storm ? 'Seeking blizzard shelter' : 'Seeking flood shelter';
     const sheltered = storm ? 'Sheltering from Tothal blizzard' : 'Sheltering from flood';
+    if (logical && !(window.OffAreaNpcTick?.isMapObserved?.('town') ?? (deps.getCurrentArea?.() === 'town' || window.ActorRegistry?.isAnyPlayerInArea?.('town')))) {
+      // A doorway's authored indoor spawn is enough to represent sheltering.
+      // Do not warm the interior, reserve chairs, or pathfind while unobserved.
+      const c = assignment.stayC ?? assignment.spawnC;
+      const r = assignment.stayR ?? assignment.spawnR;
+      if (Number.isFinite(c) && Number.isFinite(r)) return { area: assignment.buildingArea, c, r, pose: 'stand', activity: sheltered, logicalShelter: true };
+      return { area: 'town', c: assignment.entranceC, r: assignment.entranceR, pose: 'stand', activity: seeking, logicalShelter: true };
+    }
     const scene = deps.buildingScenes?.get?.(assignment.buildingArea);
     if (!scene) {
       // buildingScenes holds a null sentinel while a load is in flight; loadBuildingScene
@@ -458,7 +467,7 @@
     return { area: assignment.buildingArea, c: fallback.c, r: fallback.r, pose: 'stand', activity: sheltered };
   }
 
-  function applyTownFloodShelter(rec, normalTarget) {
+  function applyTownFloodShelter(rec, normalTarget, options = {}) {
     if (!normalTarget && (window.TothalBlizzard?.currentState?.()?.storm || 0) > 0.01) {
       const walker = walkerForNpcId(rec?.id); // Shared indexed lookup also serves unscheduled residents.
       if (walker?.area === 'town' && Number.isFinite(walker.root?.position?.x) && Number.isFinite(walker.root?.position?.z))
@@ -489,7 +498,7 @@
         ? _firstTownHopToArea(walkerArea) : null;
       let closest = null;
       if (walkerHop && Number.isFinite(walkerHop.exit?.c) && Number.isFinite(walkerHop.exit?.r)) {
-        closest = { toArea: walkerArea, exit: { c: walkerHop.exit.c, r: walkerHop.exit.r } };
+        closest = { toArea: walkerArea, exit: walkerHop.exit, spawn: walkerHop.spawn };
       } else {
         const anchor = _scheduledTownAnchor(normalTarget, walker);
         if (!anchor) return normalTarget;
@@ -504,6 +513,7 @@
         buildingArea: closest.toArea,
         entranceC: closest.exit.c,
         entranceR: closest.exit.r,
+        spawnC: closest.spawn?.c, spawnR: closest.spawn?.r, // Authored indoor anchor for the unobserved simulation.
         stayC: staysInPlace ? walker.root.position.x - 0.5 : null, // Seatless in-place shelter keeps the NPC where they already stand indoors.
         stayR: staysInPlace ? walker.root.position.z - 0.5 : null,
         scheduledArea: targetArea,
@@ -514,7 +524,7 @@
       floodShelterAssignmentsByNpcId.set(rec.id, assignment);
     }
 
-    const shelter = _floodShelterTarget(rec, assignment);
+    const shelter = _floodShelterTarget(rec, assignment, options.logical || options.deferUnoccupied);
     return {
       ...shelter,
       semanticActivity: 'floodShelter',
@@ -708,7 +718,7 @@
   }
 
   const tothalShelterAssignments = new Map(); // Stable per-NPC nearest doorway; avoids retargeting every 160ms during the storm.
-  function applyTothalWildernessShelter(rec, target) {
+  function applyTothalWildernessShelter(rec, target, options = {}) {
     const storm = window.TothalBlizzard?.currentState?.()?.storm || 0; // Shared calendar event, not the daily rain forecast.
     if (storm <= 0.01) {
       if (tothalShelterAssignments.size) tothalShelterAssignments.clear();
@@ -723,7 +733,8 @@
     if (walkerArea?.startsWith('map_i_') && Number.isFinite(walker?.root?.position?.x) && Number.isFinite(walker?.root?.position?.z)) {
       return { area: walkerArea, c: walker.root.position.x - 0.5, r: walker.root.position.z - 0.5,
         pose: 'stand', activity: 'Sheltering from Tothal blizzard', obligation: 'critical',
-        plannerSource: 'tothal-blizzard', tothalBlizzardShelter: true }; // Already inside: never send anyone back into the snow.
+        plannerSource: 'tothal-blizzard', tothalBlizzardShelter: true,
+        logicalShelter: !!options.logical && !(window.OffAreaNpcTick?.isMapObserved?.(walkerArea) ?? walkerArea===deps.getCurrentArea?.()) }; // Already inside: never send anyone back into the snow.
     }
     const area = walkerArea || deps.normalizeNpcArea(target.area || '');
     if (area === 'town' || (area !== 'farm' && !window.TothalBlizzard?.wilderness?.(area))) return target;
@@ -749,7 +760,8 @@
     const link = assignment.link; // NpcPathfinding owns transitions and routes to the indoor spawn.
     return { area: link.toArea, c: link.spawn.c, r: link.spawn.r, pose: 'stand',
       activity: 'Sheltering from Tothal blizzard', obligation: 'critical',
-      plannerSource: 'tothal-blizzard', tothalBlizzardShelter: true };
+      plannerSource: 'tothal-blizzard', tothalBlizzardShelter: true,
+      logicalShelter: !!options.logical && !(window.OffAreaNpcTick?.isMapObserved?.(area) ?? area===deps.getCurrentArea?.()) };
   }
 
   function resolveNpcScheduleTarget(rec, options = {}) {
@@ -760,7 +772,7 @@
     if (overrideTarget) {
       // Preserve main's normal override precedence outside the Tothal event.
       if ((window.TothalBlizzard?.currentState?.()?.storm || 0) <= 0.01) return overrideTarget;
-      return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, overrideTarget));
+      return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, overrideTarget, options), options);
     }
     const visitor = getVisitorPresence(rec); // Used to make visitor absence override agenda/free-time fallbacks.
     if (visitor) {
@@ -772,14 +784,14 @@
       };
       if (!visitor.active) {
         const departureTarget = hasWalker ? { ...entrance, activity: 'departing town', visitorDeparture: true } : null; // Used as the normal visitor lifecycle target before flood sheltering gets a chance to suspend departure.
-        return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, departureTarget));
+        return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, departureTarget, options), options);
       }
       if (!hasWalker) {
         const arrivalTarget = { ...entrance, activity: 'arriving in town', visitorArrival: true }; // Used as the normal visitor arrival target before a severe flood redirects them indoors.
-        return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, arrivalTarget));
+        return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, arrivalTarget, options), options);
       }
     }
-    const resolveOptions = { deferUnoccupied: !!(options.logical || options.deferUnoccupied) && (window.ActorRegistry?.playerCount?.() || 1) <= 1 };
+    const resolveOptions = { deferUnoccupied: !!(options.logical || options.deferUnoccupied) };
     const legacyResolve = record => resolveLegacyNpcScheduleTarget(record, resolveOptions);
     const normalTarget = !window.NpcActivityPlanner
       ? legacyResolve(rec)
@@ -788,7 +800,7 @@
           hasExistingWalker: !options.logical && hasExistingNpcWalker(rec), // Unobserved residents use authored destinations without live reactive free-time decisions.
         }) || null; // Used to preserve the NPC's intended schedule location as the anchor for choosing the nearest flood shelter.
     const socialTarget = !options.logical ? window.NpcActivityPlanner?.childPlayTarget?.(rec,normalTarget) || normalTarget : normalTarget;
-    return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, socialTarget));
+    return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, socialTarget, options), options);
   }
 
   function resolveNpcScheduleTargetCached(walker, visibleArea = true) {

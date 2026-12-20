@@ -43,8 +43,7 @@
   // True only for walkers nobody can see AND that need no per-frame control from another system.
   function eligible(w) {
     const area = w.area, current = deps.getCurrentArea?.();
-    if (typeof area !== 'string' || !area || sameSimulationMap(area, current)) return false;
-    if (window.ActorRegistry?.playerCount() > 1 && window.ActorRegistry.isAnyPlayerInArea(area)) return false; // Another player is there: not off-area for them.
+    if (typeof area !== 'string' || !area || observed(area)) return false; // Every player's simulation map is protected.
     if (w.animalDef || w._familyBabyFollowing || w._npcCliffClimb || w.pause === Infinity) return false;
     if (w._wildlifeThreatUntil > (deps.now ? deps.now() : performance.now())) return false;
     if (deps.isDialogueOrCutsceneWalker?.(w)) return false;
@@ -56,19 +55,18 @@
   let lightweight = new WeakMap(); // Per-walker schedule commitment and hysteresis for residents of the active town map.
   const lightStats = { skippedTicks: 0, scheduleDecisions: 0, placements: 0, promotions: 0 };
   function lightweightStep(w) {
-    if (!logicalEnabled || enabled || (window.ActorRegistry?.playerCount?.() || 1) > 1
-        || !w?.root?.position || !sameSimulationMap(w.area, deps.getCurrentArea?.())) {
+    if (!batchActive() || !w?.root?.position || !observed(w.area)) {
       if (lightweight.has(w)) { lightweight.delete(w); lightStats.promotions++; }
       return false;
     }
-    const current = deps.getCurrentArea?.();
-    const p = deps.getPlayerPosition?.();
-    const sameScene = w.area === current;
-    if (sameScene && (!Number.isFinite(p?.x) || !Number.isFinite(p?.z))) return false;
-    const distSquared = sameScene ? (w.root.position.x-p.x)**2 + (w.root.position.z-p.z)**2 : Infinity;
+    if (w.area === deps.getCurrentArea?.()) {
+      const p = deps.getPlayerPosition?.();
+      if (!Number.isFinite(p?.x) || !Number.isFinite(p?.z)) return false;
+    }
+    const distSquared = nearestObservationSquared(w.area, w.root.position.x, w.root.position.z, true);
     const prior = lightweight.get(w);
     const limit = prior ? FAR_EXIT_TILES : FAR_ENTER_TILES;
-    if (distSquared <= limit*limit || !ordinary(w) || !supportedTarget(w.currentScheduleTarget)) {
+    if (distSquared <= limit*limit || !ordinary(w) || !supportedTarget(w.currentScheduleTarget) || isShelter(w.currentScheduleTarget)) {
       if (prior) { lightweight.delete(w); lightStats.promotions++; }
       return false;
     }
@@ -85,16 +83,15 @@
         deps.reportError?.(w,error); return false; // Broken schedules do not strand a visible NPC.
       }
       lightStats.scheduleDecisions++;
-      if (!supportedTarget(target)) {
+      if (!supportedTarget(target) || isShelter(target)) {
         lightweight.delete(w);
         return false; // Quest, visitor and emergency owners retain native updates.
       }
       const destination = deps.normalizeArea?.(target.area) || target.area;
-      if (sameSimulationMap(destination,current)) {
+      if (observed(destination)) {
         // Never snap a scheduled target into the player's surroundings; let
         // the real walker approach that visible location on foot instead.
-        const targetNearPlayer = destination === current && Number.isFinite(p?.x) && Number.isFinite(p?.z)
-          && (target.c + .5 - p.x)**2 + (target.r + .5 - p.z)**2 < FAR_ENTER_TILES**2;
+        const targetNearPlayer = nearestObservationSquared(destination, target.c + .5, target.r + .5, true) < FAR_ENTER_TILES**2;
         if (targetNearPlayer) {
           lightweight.delete(w);
           return false;
@@ -102,11 +99,10 @@
         // A resident can change rooms cheaply while unobserved; crossing into
         // the player's actual scene instead uses the authored entrance.
         let landing = target;
-        if (w.area !== destination && destination === current) {
+        if (w.area !== destination && isSceneObserved(destination)) {
           landing = arrivalDoor(w.area,destination);
           if (!Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
-          if (Number.isFinite(p?.x) && Number.isFinite(p?.z)
-              && (landing.c + .5 - p.x)**2 + (landing.r + .5 - p.z)**2 < FAR_ENTER_TILES**2) {
+          if (nearestObservationSquared(destination, landing.c + .5, landing.r + .5, true) < FAR_ENTER_TILES**2) {
             lightweight.delete(w);
             return false; // A nearby doorway must be entered through normal locomotion.
           }
@@ -118,7 +114,7 @@
         const old = w.currentScheduleTarget;
         const changed = w.area !== destination || old?.c !== target.c || old?.r !== target.r
           || old?.pose !== target.pose || old?.stationId !== target.stationId || old?.activity !== target.activity;
-        if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:destination!==current})) return false;
+        if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:!isSceneObserved(destination)})) return false;
         if (!changed) w.currentScheduleTarget = target;
         if (changed) lightStats.placements++;
       } else {
@@ -156,15 +152,45 @@
   // movement experiment remains available as an explicit A/B mode.
   let logicalEnabled = true;
   const logicalStats = { skippedMovement:0, decisions:0, relocated:0, fallback:0 };
+  function remotePlayers() { return window.ActorRegistry?.getPlayers?.() || []; } // Live registry; no duplicated actor roster.
+  function unknownObservation() {
+    const reg = window.ActorRegistry;
+    if ((reg?.playerCount?.() || 1) <= 1) return false;
+    const players = remotePlayers();
+    return !players.length || players.some(p => !reg.isLocalPlayer?.(p) && !reg.areaOf?.(p));
+  }
   function observed(area) {
-    return sameSimulationMap(area, deps.getCurrentArea?.()) || (window.ActorRegistry?.playerCount?.()>1 && window.ActorRegistry.isAnyPlayerInArea?.(area));
+    if (!area) return false;
+    if (sameSimulationMap(area, deps.getCurrentArea?.()) || unknownObservation()) return true;
+    return remotePlayers().some(p => sameSimulationMap(area, window.ActorRegistry?.areaOf?.(p)));
+  }
+  function isSceneObserved(area) {
+    return area === deps.getCurrentArea?.() || window.ActorRegistry?.isAnyPlayerInArea?.(area) === true
+      || remotePlayers().some(p => window.ActorRegistry?.areaOf?.(p) === area);
+  }
+  function nearestObservationSquared(area, x, z, conservative = false) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return Infinity;
+    let best = Infinity;
+    if (area === deps.getCurrentArea?.()) {
+      const p = deps.getPlayerPosition?.();
+      if (Number.isFinite(p?.x) && Number.isFinite(p?.z)) best = (x-p.x)**2 + (z-p.z)**2;
+    }
+    const tile = deps.TILE; // Registry positions are gameplay pixels; walkers use world tiles.
+    if (tile > 0) for (const p of remotePlayers()) {
+      if (window.ActorRegistry?.areaOf?.(p) !== area) continue;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) { if (conservative) return 0; continue; }
+      best = Math.min(best, (x-p.x/tile)**2 + (z-p.y/tile)**2);
+    }
+    return best;
   }
   function isFullDetail(w) {
-    const current = deps.getCurrentArea?.();
-    const p = deps.getPlayerPosition?.();
-    if (!w?.root?.position || w.area !== current || lightweight.has(w)
-        || !Number.isFinite(p?.x) || !Number.isFinite(p?.z)) return false;
-    return (w.root.position.x-p.x)**2 + (w.root.position.z-p.z)**2 <= FAR_ENTER_TILES**2;
+    return !!w?.root?.position && !lightweight.has(w) && !dormant.has(w)
+      && nearestObservationSquared(w.area, w.root.position.x, w.root.position.z) <= FAR_ENTER_TILES**2;
+  }
+  function observationKey() {
+    let key = String(deps.getCurrentArea?.()); // At most four area IDs; a guest transition invalidates the shared batch.
+    for (const p of remotePlayers()) key += '|' + String(window.ActorRegistry?.areaOf?.(p));
+    return key;
   }
   function arrivalDoor(from, destination) {
     const visited=new Set();
@@ -207,7 +233,7 @@
       renew(false); logicalStats.skippedMovement++; return true;
     }
     if ((target.overrideOwner && target.overrideOwner!=='weekend-cliques') || target.visitorArrival || target.visitorDeparture
-        || target.floodShelter || target.tothalBlizzardShelter || typeof target.area!=='string' || !target.area || !Number.isFinite(target.c) || !Number.isFinite(target.r)) {
+        || (isShelter(target) && !target.logicalShelter) || typeof target.area!=='string' || !target.area || !Number.isFinite(target.c) || !Number.isFinite(target.r)) {
       renew(true); logicalStats.fallback++; return false;
     }
     const targetArea=target.area;
@@ -230,9 +256,10 @@
     return true;
   }
 
-  // Single-player: one shared schedule boundary, not a timer/lease per dormant walker.
+  // One shared schedule boundary for all known player areas, not a timer/lease per dormant walker.
   // Keep the existing roster for quest/social owners; never run its dormant locomotion.
   let dormant = new WeakSet(); // Rebuilt only at a schedule boundary or roster/area change.
+  let batchObservation = null; // Guest area transitions invalidate dormant placement just like host transitions.
   let batchArea = null, batchMinute = null, batchDay = null, batchCount = -1;
   let batchEmergency = null, batchRevision = null, batchReady = false;
   let batchLockRevision = null, batchSpouse = null, batchDirty = true; // Shared ownership invalidation, not one lock scan per dormant walker.
@@ -242,7 +269,7 @@
   // an unseen conversation, friendship, rapport or participation reward.
   function resetBatch() {
     lightweight = new WeakMap(); // World reload discards stale nearby/distant commitments.
-    dormant = new WeakSet(); batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
+    dormant = new WeakSet(); batchObservation = null; batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
   }
   function canParkRecord(rec) {
     return batchActive() && !window.DevTestingSwitchbox?.flags?.noNpcBehavior && !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
@@ -260,25 +287,26 @@
         || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) return false;
     return !w.currentScheduleTarget?.overrideOwner || w.currentScheduleTarget.overrideOwner === 'weekend-cliques';
   }
+  function isShelter(target) { return !!(target?.floodShelter || target?.tothalBlizzardShelter); }
   function supportedTarget(target) {
     return target && (!target.overrideOwner || target.overrideOwner === 'weekend-cliques')
-      && !target.visitorArrival && !target.visitorDeparture && !target.floodShelter && !target.tothalBlizzardShelter
+      && !target.visitorArrival && !target.visitorDeparture && (!isShelter(target) || target.logicalShelter === true)
       && typeof target.area === 'string' && !!target.area && Number.isFinite(target.c) && Number.isFinite(target.r);
   }
   function batchActive() {
-    return logicalEnabled && !enabled && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
+    return logicalEnabled && !enabled && !unknownObservation();
   }
   function canPark(w) {
     return ordinary(w) && (!w.currentScheduleTarget || supportedTarget(w.currentScheduleTarget));
   }
   function noteDeparture(w) {
-    if (!canPark(w) || sameSimulationMap(w.area, deps.getCurrentArea?.())) return;
+    if (!canPark(w) || observed(w.area)) return;
     dormant.add(w); batchDirty = true;
   }
   function reconcileBatch(walkers, { covered = false, ready = true } = {}) {
     if (!batchActive() || !Array.isArray(walkers) || window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
       if (batchArea !== null || batchReady) resetBatch();
-      return false; // Co-op and the explicit legacy A/B path keep their existing behavior.
+      return false; // Unknown guest locations and the explicit legacy A/B path keep native behavior.
     }
     const area = deps.getCurrentArea?.();
     if (batchArea !== area || batchDirty) refreshTownMap(); // Rebuild town membership at scene or graph boundaries, never per frame.
@@ -289,11 +317,12 @@
     const revision = window.NpcScheduling?.getTargetRevision?.();
     const lockRevision = window.CharacterActionLocks?.getRevision?.();
     const spouse = window.RomanceSystem?.getSpouse?.()?.npcId;
+    const observation = observationKey();
     const entering = batchArea !== area;
     const enteringMap = !sameSimulationMap(batchArea, area); // Doorways within town are scene changes, not a new simulation map.
     const newlyReady = ready && !batchReady;
     if (!ready) { batchReady = false; return true; } // Destination geometry must exist before placing actors.
-    if (!batchDirty && !entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
+    if (!batchDirty && !entering && batchObservation === observation && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
         && batchEmergency === emergency && batchRevision === revision && batchLockRevision === lockRevision && batchSpouse === spouse) return true;
     const oldDormant = dormant;
     const nextDormant = new WeakSet();
@@ -301,7 +330,7 @@
     for (const w of walkers) {
       if (typeof w?.area !== 'string' || !w.area) continue;
       const wasDormant = oldDormant.has(w);
-      const unseen = !sameSimulationMap(w.area, area);
+      const unseen = !observed(w.area);
       const coveredEntry = covered && ((enteringMap && (unseen || wasDormant || batchArea !== null))
         || (newlyReady && (unseen || wasDormant)));
       if (!unseen && !coveredEntry) continue;
@@ -317,8 +346,8 @@
       if (!supportedTarget(target)) { batchStats.fallbacks++; continue; }
       const destination = deps.normalizeArea?.(target.area) || target.area;
       const prior = w.currentScheduleTarget;
-      if (sameSimulationMap(destination, area)) {
-        if (coveredEntry) {
+      if (observed(destination)) {
+        if (coveredEntry && sameSimulationMap(destination, area)) {
           if (deps.relocateLogical?.(w,target,target,{deferLoad:true})) batchStats.coveredPlacements++;
           else batchStats.fallbacks++;
         } else if (unseen) {
@@ -333,7 +362,7 @@
       // A logical record may move between areas without loading either scene or walking a route.
       const changed = w.area !== destination || !prior || prior.c !== target.c || prior.r !== target.r
         || prior.pose !== target.pose || prior.stationId !== target.stationId || prior.activity !== target.activity;
-      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; if (!sameSimulationMap(w.area, area)) nextDormant.add(w); continue; }
+      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; if (!observed(w.area)) nextDormant.add(w); continue; }
       w.currentScheduleTarget = target;
       w._offAreaCoarseDt = 0;
       w._offAreaLogicalLease = null;
@@ -346,13 +375,13 @@
       }
     }
     dormant = nextDormant;
-    batchArea = area; batchMinute = minute; batchDay = day; batchCount = walkers.length;
+    batchArea = area; batchObservation = observation; batchMinute = minute; batchDay = day; batchCount = walkers.length;
     batchEmergency = emergency; batchRevision = revision; batchLockRevision = lockRevision; batchSpouse = spouse; batchReady = true; batchDirty = false;
     return true;
   }
   function skipDormant(w) {
     // Recheck only cheap explicit ownership flags between shared boundaries.
-    if (!dormant.has(w) || (batchReady && sameSimulationMap(w.area, deps.getCurrentArea?.()))) return false;
+    if (!dormant.has(w) || (batchReady && observed(w.area))) return false;
     if (w.rec?.dead || w.rec?.deceased || w.rec?.visitorPresence || w._doorstepVisitor || w.pause === Infinity
         || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
         || (w.currentScheduleTarget && !supportedTarget(w.currentScheduleTarget))
@@ -366,7 +395,7 @@
   }
 
   window.OffAreaNpcTick = {
-    init, step, eligible, sameSimulationMap, isFullDetail, lightweightStep, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
+    init, step, eligible, sameSimulationMap, isMapObserved: observed, isSceneObserved, isFullDetail, lightweightStep, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
     isLogicallyParked: w => !!w && !observed(w.area) && (dormant.has(w) || (!!w._offAreaLogicalLease && !w._offAreaLogicalLease.fallback)),
     invalidateBatch() { batchDirty = true; },
     setLogicalEnabled(on) { logicalEnabled=!!on; return logicalEnabled; },

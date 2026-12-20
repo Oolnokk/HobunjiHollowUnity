@@ -255,3 +255,30 @@ const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Checks shared hum
 assert.match(gameSource, /this\._npcRunMode !== 'flood' \|\| this\.area === 'town'/, 'flood evacuees sprint outdoors and stop running once safely inside the building');
 
 console.log('Town flood drainage + shelter regression: PASS');
+
+// Logical off-map flood sheltering uses an authored indoor spawn and never
+// loads the interior, while a visible shelter still goes through native seating.
+{
+  const w={WaterSystem:{isTownFloodEmergency:()=>true},NpcPathfinding:{
+    areaLinksFrom:area=>area==='town'?[{toArea:'map_i_shelter',exit:{c:9,r:10},spawn:{c:1,r:4}}]:[],
+    findNpcAreaLink:()=>null},NpcActivityPlanner:{resolveNpcTarget:()=>({area:'town',c:9,r:11,activity:'shopping'})},
+    SCRATCHBONES_CONFIG:{game:{movement:{npc:{}}}}};
+  const ctx=vm.createContext({window:w,console,Math,Map,Set,Float32Array,performance});
+  for(const file of ['npc-scheduling','offarea-npc-tick'])vm.runInContext(fs.readFileSync('docs/js/'+file+'.js','utf8'),ctx);
+  const rec={id:'npc',agenda:[{}]}, walker={rec,area:'town',root:{position:{x:9.5,z:10.5}},currentScheduleTarget:null};
+  let loads=0; const scenes=new Map();
+  w.NpcScheduling.init({npcWalkers:[walker],calendar:{day:1,time01:.5},getCurrentArea:()=> 'farm',getWorldNpcPaths:()=>[],getSharedSchedules:()=>[],
+    isBuildingArea:a=>/^map_i_/.test(a||''),buildingScenes:scenes,loadBuildingScene(id){loads++;scenes.set(id,null);},
+    normalizeNpcArea:a=>a||'farm',getDecorativeFurnitureKeyByItemKey:()=>'',decorativeFurnitureDefs:{}});
+  w.OffAreaNpcTick.init({getCurrentArea:()=> 'farm',isBuildingArea:a=>/^map_i_/.test(a||''),
+    resolveLogicalTarget:r=>w.NpcScheduling.resolveNpcScheduleTarget(r,{logical:true}),
+    relocateLogical:(npc,target)=>{npc.area=target.area;npc.currentScheduleTarget=target;return true;}});
+  w.OffAreaNpcTick.reconcileBatch([walker]);
+  assert.equal(walker.area,'map_i_shelter');
+  assert.equal(walker.currentScheduleTarget.logicalShelter,true);
+  assert.equal(w.OffAreaNpcTick.skipDormant(walker),true);
+  assert.equal(loads,0,'unobserved emergency does not load an interior');
+  const native=w.NpcScheduling.resolveNpcScheduleTarget(rec);
+  assert.equal(native.floodShelterWaitingForInterior,true);
+  assert.equal(loads,1,'native observed routine retains real interior/seat loading');
+}

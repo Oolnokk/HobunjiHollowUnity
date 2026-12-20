@@ -323,11 +323,17 @@
     if (additionHasBaby(addition)) return { ok: false, message: 'Finish every maturing baby before moving the incubator.' };
     const valid = validatePlacement(barn, placement, additionId); // Reuses the same farm collision rules as first placement.
     if (!valid.ok) return valid;
+    const { localCol, localRow, w, h, side, rotY } = addition; // Only placement mutates; stored babies and slots keep their identities.
+    const previous = { localCol, localRow, w, h, side, rotY };
     Object.assign(addition, {
       localCol: placement.localCol, localRow: placement.localRow, w: placement.w, h: placement.h,
       side: placement.side, rotY: placement.rotY,
     });
-    saveState(`Moved ${CONFIG.addition.label} on ${barn.id}.`);
+    if (!persistPlacement()) {
+      Object.assign(addition,previous);
+      return { ok: false, message: 'Could not save the incubator move; original placement restored.' };
+    }
+    lastDebugChange = `Moved ${CONFIG.addition.label} on ${barn.id}.`;
     rebuildExteriorAll();
     refreshAllUi();
     return { ok: true, message: `Moved ${CONFIG.addition.label}.` };
@@ -442,17 +448,40 @@
     });
   }
 
-  function applyRotatedParts(plans) {
+  // The barn transaction owns both room and addition geometry. Capture just
+  // the changed placement fields; incubation slots remain the same live objects.
+  function applyRotatedParts(plans, { persist = true } = {}) {
     if (!plans.length) return;
+    const previous = []; // Undo record for a failed layout/member commit.
     for (const plan of plans) {
-      const barn = barnById(plan.barnId), addition = additionById(plan.id); // Domain already validated the group's destination rectangles.
+      const barn = barnById(plan.barnId), addition = additionById(plan.id);
       if (!barn || !addition) continue;
-      const side = window.FarmBuildings.rotateSide(addition.side);
+      const { localCol, localRow, w, h, side, rotY } = addition;
+      previous.push({ addition, placement: { localCol, localRow, w, h, side, rotY } });
+      const nextSide = window.FarmBuildings.rotateSide(side);
       Object.assign(addition, { localCol: plan.col - barn.col, localRow: plan.row - barn.row, w: plan.w, h: plan.h,
-        side, rotY: { north: 0, west: 90, south: 180, east: 270 }[side] });
+        side: nextSide, rotY: { north: 0, west: 90, south: 180, east: 270 }[nextSide] });
     }
     rebuildExteriorAll();
-    saveState('Rotated attached barn incubators.', false);
+    if (persist) saveState('Rotated attached barn incubators.', false);
+    return () => {
+      for (const saved of previous) Object.assign(saved.addition, saved.placement);
+      rebuildExteriorAll();
+    };
+  }
+
+  function persistPlacement() {
+    try {
+      // If the canonical owner exists, a rejected canonical write is a failure,
+      // not permission to leave an obsolete canonical record ahead of a sidecar.
+      if (window.WorldMetaStore?.saveIncubators) {
+        if (!window.WorldMetaStore.saveIncubators(worldId(), state)) return false;
+        try { localStorage.removeItem(storageKey()); } catch (_) {}
+        return true;
+      }
+      localStorage.setItem(storageKey(), JSON.stringify(state));
+      return true;
+    } catch (_) { return false; }
   }
 
   function rebuildExteriorAll() {
@@ -753,23 +782,8 @@
       };
     }
 
-    original.moveBarn = api.move; // Barn moves need to validate and carry their local-coordinate additions too.
-    if (typeof original.moveBarn === 'function') {
-      api.move = function incubatorAwareBarnMove(barnId, col, row, ...args) {
-        const barn = barnById(barnId); // Current base position used to test every addition at the candidate base position.
-        if (!barn || !additionsForBarn(barnId).length) return original.moveBarn.call(this, barnId, col, row, ...args);
-        if (!canMoveBarnTo(barnId, col, row)) return { ok: false, message: 'That barn move would put the barn or an attached incubator on blocked ground.' };
-        unregisterAllAdditionObjects();
-        const old = { col: barn.col, row: barn.row }; // Restores coordinates if the core move fails.
-        const result = original.moveBarn.call(this, barnId, col, row, ...args);
-        if (!result?.ok) {
-          barn.col = old.col; barn.row = old.row;
-        }
-        rebuildExteriorAll();
-        return result;
-      };
-    }
-
+    // FarmBuildings.move/moveGroup now validate, commit and roll back
+    // attached additions in their own rigid relocation transaction.
     original.demolishBarn = api.demolish; // Demolition is blocked while babies are physically inside an addition.
     if (typeof original.demolishBarn === 'function') {
       api.demolish = function incubatorAwareBarnDemolish(barnId, ...args) {
@@ -1510,7 +1524,7 @@
     cancelMaturation,
     advanceMaturationDay,
     extendBarnInterior,
-    rebuildExteriorAll, rotationParts, applyRotatedParts,
+    rebuildExteriorAll, rotationParts, applyRotatedParts, persistPlacement,
     syncSleepingBabies,
     debugSnapshot,
     setInteriorRoomOffsets: (mapId, offsets) => { interiorRoomMapId = mapId; interiorRoomOffsets = offsets || {}; },

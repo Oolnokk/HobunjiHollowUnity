@@ -1092,6 +1092,7 @@
   function readOnlyValue(id,key,slotId) {
     const el = document.createElement('div');
     el.className = 'settings-desc';
+    el.dataset.compendiumOrigin = 'effect:' + (id || 'empty');
     const def = DEFINITIONS[id];
     el.textContent = def ? `${def.icon || ''} ${def.displayName} · Lv ${appliedLevel(key,id,slotId)} · ${def.alignment}` : '— Empty —';
     if (def) {
@@ -1149,6 +1150,7 @@
     for (let i = 0; i < BASE_LIMIT; i++) {
       const row = document.createElement('div');
       row.className = 'loadout-slot';
+      row.dataset.compendiumOrigin = 'enchantment:' + key + ':base:' + i;
       const label = document.createElement('div');
       label.className = 'settings-label';
       label.innerHTML = `<div class="settings-name">Base Enchantment ${i + 1}</div><div class="settings-desc">Applies to every qualifying hit made with this weapon.</div>`;
@@ -1159,6 +1161,7 @@
     for (const slotId of slotsFor(key)) {
       const row = document.createElement('div');
       row.className = 'loadout-slot';
+      row.dataset.compendiumOrigin = 'enchantment:' + key + ':' + slotId;
       const label = document.createElement('div');
       label.className = 'settings-label';
       const ability = window.Combat?.abilities?.get?.(window.Combat?.loadout?.getSlot?.(slotId));

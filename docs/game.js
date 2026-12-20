@@ -10851,6 +10851,7 @@
           day: calendar.day, time01: calendar.time01, weather: calendar.weather,
           isRaining: calendar.isRaining, rainStrength: calendar.rainStrength,
           nextRainWindows: calendar.nextRainWindows, lastRainDay: calendar.lastRainDay,
+          townHydrology: window.WaterSystem.snapshotTownHydrology(), // Compact logical water checkpoint shares the clock save.
           tothalSchedule: window.CalendarSystem.snapshotTothalSchedule(), // Preserve wilderness seed identity through cadence changes and reloads.
         };
       }
@@ -10858,6 +10859,7 @@
       function _saveWorldCalendar(capturePopulation = false) {
         const capture=world=>{
           window.WildlifeSpawn?.captureRegionalEcology?.(world);
+          window.NpcActivityPlanner?.captureFamiliarity?.(world); // Canonical observed social progress shares the world checkpoint.
           if(capturePopulation)window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1); // Birth/age and day rollover commit atomically.
         };
         if (window.WorldMetaStore.saveCalendar(_tothalWorldId(), snapshotWorldCalendar(),capture)) _lastWorldClockPersistAt = Date.now();
@@ -10937,6 +10939,7 @@
         }
         if (window.FarmExpansion) world.farmExpansion = window.FarmExpansion.serialize(); // Shares the wallet's transaction.
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
+        window.NpcActivityPlanner?.captureFamiliarity?.(world); // Browser and direct-folder captures include the same social ledger.
         if (window.FarmCrates?.serializeShipping) world.shippingStock = window.FarmCrates.serializeShipping(); // Counts, cutoff and provenance share the member save.
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
         const member = world.members[charId] || (world.members[charId] = defaultWorldMemberState());
@@ -14651,7 +14654,7 @@
       }
       function resolveScheduledNpcSpawnTarget(rec) {
         if (rec?.id === 'garanki_gabu' && !garankiCampReady()) return null;
-        const deferUnoccupied = (window.ActorRegistry?.playerCount?.() || 1) <= 1 && window.OffAreaNpcTick?.canParkRecord?.(rec);
+        const deferUnoccupied = window.OffAreaNpcTick?.canParkRecord?.(rec);
         return resolveNpcScheduleTarget(rec, { deferUnoccupied });
       }
 
@@ -14971,6 +14974,7 @@
       window.OffAreaNpcTick.init({
         getCurrentArea: () => currentArea,
         getPlayerPosition: () => playerMesh?.position, // Nearby/far NPC presentation tiers use the existing player rig position.
+        TILE, // Convert registered guest gameplay coordinates into walker tile coordinates.
         isBuildingArea: _isBuildingArea, // Shared town map discovery uses authored building classification.
         isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
         resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
@@ -14980,9 +14984,10 @@
           const area = normalizeNpcArea(target.area); // Unseen source actors use logical targets; visible arrivals use the real entry tile.
           if (!w.root?.position || !Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
           w._exitSpot = null; w._entrySpot = null; w._exitToArea = null;
-          if (w.area !== area) w.transferToArea(area, landing, options);
+          const deferLoad = options.deferLoad && !window.OffAreaNpcTick.isSceneObserved(area);
+          if (w.area !== area) w.transferToArea(area, landing, { ...options, deferLoad });
           if (w.area !== area) return false;
-          const unseen = options.deferLoad && area !== currentArea;
+          const unseen = deferLoad; // Guest-observed destinations require real floor/door placement too.
           const tile = unseen ? landing : window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
           w.resetRouteState?.();
           if (w._bedLieActive) {
@@ -15289,8 +15294,8 @@
           transferToArea(nextArea, spawnPos, { deferLoad = false } = {}) {
             const area = nextArea; // caller passes pre-normalized area
             if (area === this.area) return;
-            const parkOnDeparture = !deferLoad && area !== currentArea && window.OffAreaNpcTick?.canPark?.(this) === true;
-            deferLoad ||= parkOnDeparture;
+            const parkOnDeparture = !deferLoad && !window.OffAreaNpcTick?.isMapObserved?.(area) && window.OffAreaNpcTick?.canPark?.(this) === true;
+            deferLoad = (deferLoad || parkOnDeparture) && !window.OffAreaNpcTick?.isSceneObserved?.(area);
             if (root._npcScene) root._npcScene.remove(root);
             else { scene.remove(root); interiorScene?.remove(root); townScene?.remove(root); }
             _buildingScenes.forEach(bi => bi?.scene?.remove(root));
@@ -15306,7 +15311,7 @@
             } else { scene.add(root); root._npcScene = scene; }
             this.area = area;
             this.resetRouteState();
-            const unseen = deferLoad && area !== currentArea; // Unoccupied tiles are logical until the destination is actually entered.
+            const unseen = deferLoad && !window.OffAreaNpcTick?.isSceneObserved?.(area); // Unoccupied tiles are logical until the destination is actually entered.
             const arrival = unseen ? spawnPos : window.NpcPathfinding.nearestWalkableTile(area, spawnPos.c, spawnPos.r);
             root.position.set(arrival.c + 0.5, unseen ? 0 : npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5);
             if (parkOnDeparture) window.OffAreaNpcTick.noteDeparture(this); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
@@ -15528,7 +15533,7 @@
               const breathScaleY = window.CreatureGenetics.creatureBreathScaleY(this.animalAvatarRef, performance.now()); // Named animals keep the same subtle alive-at-rest scale cycle as ordinary creatures.
               window.CreatureGenetics.applyCreatureBillboardScale(this.avatarGroup, this.animalSizeScale, breathScaleY);
             }
-            const scheduledTarget = window.NpcScheduling.resolveNpcScheduleTargetCached(this, this.area === currentArea); // Schedule decisions use short leases while movement/pose remain per-frame.
+            const scheduledTarget = window.NpcScheduling.resolveNpcScheduleTargetCached(this, window.OffAreaNpcTick.isSceneObserved(this.area)); // Schedule decisions use short leases while movement/pose remain per-frame.
             let target = scheduledTarget && scheduledTarget.pose !== 'lie' && /sleep/i.test(String(scheduledTarget.activity || ''))
               ? { ...scheduledTarget, pose: 'lie' } : scheduledTarget; // Unifies all humanoid sleepers with existing authored pose:'lie' stations.
             const targetArea = target ? normalizeNpcArea(target.area) : null;
@@ -20300,7 +20305,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl) { emptyEl.style.display = ''; emptyEl.textContent = message; }
-        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; delete detailEl.dataset.itemStars; } // Clear preview/action identity when no Pack item is shown.
+        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; delete detailEl.dataset.itemStars; delete detailEl.dataset.itemStack; } // Clear preview/action identity when no Pack item is shown.
       }
 
       function buildInventoryGrid() {
@@ -20487,7 +20492,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl)  emptyEl.style.display  = 'none';
-        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; detailEl.dataset.itemStars = stack?.stars || ''; } // Item identity and kind keep preview actions attached to the displayed stack.
+        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; detailEl.dataset.itemStars = stack?.stars || ''; detailEl.dataset.itemStack = stack?.stackId || ''; } // Item identity and kind keep preview actions attached to the displayed stack.
 
         const set = (id, val) => { const el = document.getElementById(id); if (el) el[typeof val === 'string' ? 'textContent' : 'innerHTML'] = val; };
         set('iiIcon',  itemIconForKey(key));
@@ -37525,11 +37530,13 @@
         // runs against the just-reset "Day 1" default instead of wherever
         // the world actually left off.
         const _savedCalendar = _loadWorldCalendar();
+        window.NpcActivityPlanner?.restoreFamiliarity?.(_tothalWorldId()); // Discard live relationship history before hydrating this world.
         if (_savedCalendar) {
-          const { day: savedDay, time01: savedTime01, tothalSchedule: _savedTothalSchedule, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
+          const { day: savedDay, time01: savedTime01, tothalSchedule: _savedTothalSchedule, townHydrology: _savedTownHydrology, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
           Object.assign(calendar, savedWeather);
           window.CalendarSystem.restoreClock({ day: savedDay, time01: savedTime01, source: 'load' }); // Loading is not time passing: no hour/day effects run.
         }
+        window.WaterSystem.restoreTownHydrology(_savedCalendar?.townHydrology); // Restore water and flood hysteresis without replaying rain.
         window.CalendarSystem.restoreTothalSchedule(_savedCalendar?.tothalSchedule, _loadTothalYear()); // Migrate before generation and cycle-scoped state restoration.
         _saveWorldCalendar(); // Persist migration before another shift can change the seed.
         restoreFarmExpansion();

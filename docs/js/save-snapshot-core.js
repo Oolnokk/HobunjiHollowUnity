@@ -119,6 +119,13 @@
     const previousWorldIds = browserWorldIds(localStorage.getItem(SAVE_META_KEY) || ''); // Includes staged-only layouts without reparsing the captured baseline.
     const nextMetaRaw = JSON.stringify(snapshot.meta); // Reuse the committed bytes for the next change poll.
     localStorage.setItem(SAVE_META_KEY, nextMetaRaw);
+    // A full restore must never resurrect post-snapshot relationships from
+    // an orphaned pre-migration sidecar, even if the restored save predates the field.
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith('hobunjiNpcFamiliarity.v1:')) localStorage.removeItem(key);
+    }
+
     cachedBrowserMeta = nextMetaRaw;
     cachedBrowserWorldIds = [...validWorldIds].sort();
     for (const worldId of previousWorldIds) {
