@@ -22,13 +22,21 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
     try {
       const page = await browser.newPage();
       const errors = []; // Collect renderer and shader errors even if the draw silently returns.
-      page.on('pageerror', error => errors.push(error.message));
+      page.on('pageerror', error => errors.push(error.stack || error.message));
       page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-      await page.setContent('<!doctype html><body></body>');
+      // Reproduce the production config script's absolute URL without any network access.
+      const fixture = 'http://combat-fixture.test/docs/';
+      await page.route('http://combat-fixture.test/**', route => {
+        const url = route.request().url();
+        if (url === fixture + 'index.html') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' });
+        if (url === fixture + 'config/config.js') return route.fulfill({ contentType: 'application/javascript', path: path.join(root, 'docs/config/config.js') });
+        return route.abort();
+      });
+      await page.goto(fixture + 'index.html');
       await page.addScriptTag({ path: path.join(root, 'docs/vendor/three', nodeMaterials ? 'three.webgpu.global.min.js' : 'three.global.min.js') });
       await page.addScriptTag({ path: runtime });
       await page.addScriptTag({ path: path.join(root,'docs/js/combat/projectile-trail-renderer.js') });
-      await page.addScriptTag({ path: path.join(root,'docs/config/config.js') });
+      await page.addScriptTag({ url: fixture + 'config/config.js' });
       await page.addScriptTag({ path: path.join(root,'docs/js/combat/resource-system.js') });
       await page.addScriptTag({ path: path.join(root,'docs/js/combat/resource-rings.js') });
       await page.evaluate(()=>{window.Combat={abilities:{register(){}},deps:{},update(){},setMovementSpeedMul(){}};});
@@ -173,6 +181,7 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
           return { early, middle, gone, trail, rings, afterimage };
         } finally { renderer.setRenderTarget(null); target.dispose(); renderer.dispose(); }
       }, { nodeMaterials, nativeGPU });
+      console.log(backend + ' combat visual pixel parity: '+JSON.stringify({trail:result.trail,rings:result.rings,afterimage:result.afterimage}));
       assert.deepEqual(errors, [], backend + ': no shader/page errors');
       assert.equal(result.early.meshes, 1, backend + ': one batched mesh');
       assert.equal(result.early.debug.activeStamps, 4);
@@ -189,7 +198,6 @@ const backends = process.env.REQUIRE_COMBAT_WEBGPU === '1' ? ['glsl', 'tsl-gl', 
       assert(result.rings.relativeError<.08,backend+': parametric resource HUD matches CPU tessellation, error='+result.rings.relativeError);
       assert(result.afterimage.rendered>100,backend+': frozen GPU portrait draws visible pixels');
       assert(result.afterimage.relativeError<.08,backend+': frozen GPU portrait matches CPU skinning, error='+result.afterimage.relativeError);
-      console.log(backend + ' combat visual pixel parity: '+JSON.stringify({trail:result.trail,rings:result.rings,afterimage:result.afterimage}));
     } finally { await browser.close(); }
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
