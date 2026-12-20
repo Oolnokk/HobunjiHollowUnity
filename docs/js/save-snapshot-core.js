@@ -33,6 +33,7 @@
   }
 
   function capture({ strict = true, includeBrowserBaseline = false } = {}) {
+    const revision = includeBrowserBaseline ? window.HobunjiStorageQuota?.getSaveMetaRevision?.() : undefined; // Same-byte intervening writes also invalidate a pinned snapshot.
     const metaRaw = localStorage.getItem(SAVE_META_KEY);
     if (metaRaw == null) throw new Error('No browser save is available.');
     const meta = parseJson(metaRaw, 'Browser save metadata');
@@ -64,6 +65,7 @@
       const parts = [metaRaw]; // Exact format of browserCacheParts(), without rereading or reparsing saves.
       for (const id of cachedBrowserWorldIds) parts.push(id, layoutRaws.get(id) || '');
       Object.defineProperty(snapshot, 'browserBaselineParts', { value: parts, configurable: true });
+      if (revision !== undefined) Object.defineProperty(snapshot, 'browserBaselineRevision', { value: revision, configurable: true });
     }
     return snapshot;
   }

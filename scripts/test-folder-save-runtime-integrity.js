@@ -166,6 +166,16 @@ async function main() {
     assert.equal(diagnostics.backgroundCaptures,1);
     assert.equal(diagnostics.scopedMetadataCopies,2);
     assert(context.window.CharacterMetaSave.hasPending(),'folder capture cannot acknowledge browser queue receipts');
+    let saveRevision=0; // Simulate the canonical storage guard, including a same-byte browser rewrite.
+    context.window.HobunjiStorageQuota={getSaveMetaRevision:()=>saveRevision};
+    let revisionYields=0;
+    const sameBytes=await context.window.HobunjiRuntimeSave.captureSnapshotBackground({yieldWork:async()=>{
+      if (++revisionYields===1) saveRevision++;
+    }});
+    assert.equal(sameBytes.ok,true,sameBytes.error);
+    assert.equal(context.window.__hobunjiRuntimeSaveDebug.snapshot().backgroundCaptureConflicts,2,'same-byte revision changes retry the folder capture');
+    assert.equal(sameBytes.snapshot.browserBaselineRevision,1);
+    assert.equal(Object.keys(sameBytes.snapshot).includes('browserBaselineRevision'),false,'revision guard is never portable');
     const switched=await context.window.HobunjiRuntimeSave.captureSnapshotBackground({yieldWork:async()=>{
       context.window.__hobunjiPlayerProfile={worldId:'world-test',characterId:'hero'};
     }});

@@ -13,7 +13,9 @@
   const pendingMutations = new Map(); // Keyed character-field mutations for already-folder-backed events, merged into later full captures without a huge synchronous localStorage write.
   let queued = false; // One idle callback serves all pending character updates.
   let recoveredBatches = 0, rejectedCharacters = 0, failedFlushes = 0; // Save Diagnostics counters for exceptional metadata paths.
-  let backgroundCommits = 0, backgroundConflicts = 0, backgroundFallbacks = 0;
+  let backgroundCommits = 0, backgroundConflicts = 0, backgroundFallbacks = 0; // Deferred-save diagnostics.
+  let canonicalWriteRevision = 0; // Also invalidates same-byte writes in hosts without the guarded Storage revision.
+  const storageRevision = () => window.HobunjiStorageQuota?.getSaveMetaRevision?.();
   const backgroundTiming = { parseMs: 0, captureMs: 0, writeMs: 0, maxStageMs: 0 }; // Mobile Save Diagnostics report main-thread stages, not worker round-trip time.
   const now = () => typeof performance === 'undefined' ? Date.now() : performance.now();
   function recordStage(key, start) { const elapsed = now() - start; backgroundTiming[key] = elapsed; backgroundTiming.maxStageMs = Math.max(backgroundTiming.maxStageMs, elapsed); } // Save Diagnostics: split background member writes.
@@ -29,6 +31,7 @@
       for (const change of pendingMutations.get(characterId)?.values() || []) change.mutate(character, meta); // Apply narrow pending lock-progress deltas without replacing sibling lock records.
       mutator?.(character, meta);
       localStorage.setItem(META_KEY, JSON.stringify(meta));
+      canonicalWriteRevision++;
       pending.delete(characterId);
       pendingMutations.delete(characterId); // Browser now contains each staged character change.
       return true;
@@ -145,8 +148,17 @@
     const prepared = prepareWithPending(meta, capture, options);
     if (!prepared) return true;
     localStorage.setItem(META_KEY, JSON.stringify(prepared.captured)); // On failure no receipts are acknowledged.
+    canonicalWriteRevision++;
     acknowledge(prepared.receipts);
     return true;
+  }
+
+  function hasUnscopedPending() {
+    // Reject legacy arbitrary mutations before any expensive speculative capture.
+    for (const changes of pendingMutations.values()) {
+      for (const change of changes.values()) if (change.scope === null) return true;
+    }
+    return false;
   }
 
   async function commitMemberInBackground({ worldId, capture, isCurrent, onCaptured }) {
@@ -156,13 +168,18 @@
       // Parsing and live capture cannot share one long task. Recheck the exact
       // baseline before applying live state; concurrent edits must win.
       const parseStarted = now();
+      if (!isCurrent()) return 'cancelled';
+      if (hasUnscopedPending()) { backgroundFallbacks++; return 'fallback'; }
+      const revision = storageRevision(), writeRevision = canonicalWriteRevision; // Detect intervening writes even when the bytes return to their original value.
       const raw = localStorage.getItem(META_KEY);
+      const baselineIsCurrent = () => canonicalWriteRevision === writeRevision && storageRevision() === revision && localStorage.getItem(META_KEY) === raw;
       const meta = JSON.parse(raw || 'null');
       recordStage('parseMs', parseStarted);
       if (!meta) return 'fallback';
       await scheduler.wait(120);
       if (!isCurrent()) return 'cancelled';
-      if (localStorage.getItem(META_KEY) !== raw) { backgroundConflicts++; return 'conflict'; }
+      if (!baselineIsCurrent()) { backgroundConflicts++; return 'conflict'; }
+      if (hasUnscopedPending()) { backgroundFallbacks++; return 'fallback'; }
       const captureStarted = now();
       const prepared = prepareWithPending(meta, capture, { baselineRaw: raw });
       const scope = receiptScope(prepared.receipts);
@@ -173,17 +190,18 @@
       onCaptured?.();
       recordStage('captureMs', captureStarted);
       let merged = await scheduler.mergeMetadata(raw, records, { timeout: 1200 });
-      if (merged === null && scheduler.isWorkerBusy?.() && isCurrent() && localStorage.getItem(META_KEY) === raw) {
+      if (merged === null && scheduler.isWorkerBusy?.() && isCurrent() && baselineIsCurrent()) {
         await scheduler.wait(120); // One bounded opportunity for a folder hash already using the shared worker to finish.
-        if (isCurrent() && localStorage.getItem(META_KEY) === raw) merged = await scheduler.mergeMetadata(raw, records, { timeout: 1200 });
+        if (isCurrent() && baselineIsCurrent()) merged = await scheduler.mergeMetadata(raw, records, { timeout: 1200 });
       }
       if (!isCurrent()) return 'cancelled';
-      if (localStorage.getItem(META_KEY) !== raw) { backgroundConflicts++; return 'conflict'; }
+      if (!baselineIsCurrent()) { backgroundConflicts++; return 'conflict'; }
       if (typeof merged !== 'string') { backgroundFallbacks++; return 'fallback'; }
       const writeStarted = now();
       try { localStorage.setItem(META_KEY, merged); }
       catch (_) { failedFlushes++; return 'write-failed'; }
       finally { recordStage('writeMs', writeStarted); } // Keep every receipt and dirty flag for the normal retry.
+      canonicalWriteRevision++;
       acknowledge(prepared.receipts);
       try { window.WorldMetaStore?.primeHotReadFields?.(readSeed); } catch (_) {} // Cache bookkeeping cannot invalidate a committed save.
       backgroundCommits++;

@@ -829,7 +829,15 @@
     }
   }
 
+  function browserChangedSinceCapture(snapshot) {
+    // A revision mismatch is meaningful even when bytes were restored (ABA).
+    if (snapshot.browserBaselineRevision !== undefined && snapshot.browserBaselineRevision !== window.HobunjiStorageQuota?.getSaveMetaRevision?.()) return true;
+    if (Array.isArray(snapshot.browserBaselineParts)) return !browserFingerprintMatches(window.HobunjiSaveSnapshot?.browserCacheParts?.(), snapshot.browserBaselineParts);
+    return snapshot.browserBaselineFingerprint !== undefined && window.HobunjiSaveSnapshot?.fingerprint?.() !== snapshot.browserBaselineFingerprint;
+  }
+
   function snapshotFromBrowser() {
+    const revision = window.HobunjiStorageQuota?.getSaveMetaRevision?.(); // Fallback browser snapshot gets the same transient revision guard.
     const meta = readBrowserMeta(); // Canonical browser metadata captured once so guards and writes operate on the same object.
     if (!meta) throw new Error('No browser save is available to write.');
     const farmLayouts = readBrowserFarmLayouts(meta, true); // Matching layout capture keeps the folder write atomic at the snapshot boundary.
@@ -837,6 +845,7 @@
     const browserBaselineParts = window.HobunjiSaveSnapshot?.browserCacheParts?.();
     if (Array.isArray(browserBaselineParts)) {
       Object.defineProperty(snapshot, 'browserBaselineParts', { value: browserBaselineParts, configurable: true }); // Protect browser edits made during a fallback folder write, without serializing the guard.
+      if (revision !== undefined) Object.defineProperty(snapshot, 'browserBaselineRevision', { value: revision, configurable: true });
     }
     return snapshot;
   }
@@ -1281,10 +1290,7 @@
         _lastAction = 'autosync-skipped-unchanged';
         // Browser edits can arrive while the disk metadata checks await I/O.
         // Don't hide them by replacing the change poll baseline silently.
-        const browserChangedWhileChecking = Array.isArray(saveSnapshot.browserBaselineParts)
-          ? !browserFingerprintMatches(window.HobunjiSaveSnapshot?.browserCacheParts?.(), saveSnapshot.browserBaselineParts)
-          : saveSnapshot.browserBaselineFingerprint !== undefined
-            && window.HobunjiSaveSnapshot?.fingerprint?.() !== saveSnapshot.browserBaselineFingerprint;
+        const browserChangedWhileChecking = browserChangedSinceCapture(saveSnapshot);
         _lastObservedFingerprint = observeBrowserFingerprint(_folderSupportsFarmLayouts);
         if (browserChangedWhileChecking && _autoSyncArmed) {
           _lastBrowserMirrorWarning = 'Primary folder unchanged; newer browser changes made during the disk check were queued for saving.';
@@ -1410,10 +1416,7 @@
       if (!automatic) startAutoSync();
       try {
         await yieldSlice(); // Wait BEFORE reading the live browser baseline; no async gap between comparison and mirror write.
-        const browserChangedWhileWriting = Array.isArray(saveSnapshot.browserBaselineParts)
-          ? !browserFingerprintMatches(window.HobunjiSaveSnapshot.browserCacheParts?.(), saveSnapshot.browserBaselineParts)
-          : saveSnapshot.browserBaselineFingerprint !== undefined
-            && window.HobunjiSaveSnapshot.fingerprint() !== saveSnapshot.browserBaselineFingerprint;
+        const browserChangedWhileWriting = browserChangedSinceCapture(saveSnapshot);
         if (browserChangedWhileWriting) {
           _lastBrowserMirrorWarning = 'Primary folder saved; newer browser changes made during the disk write were preserved.';
           if (_autoSyncArmed) scheduleChangeSync(); // The poll's new baseline below must not hide edits made during the disk write.
@@ -1427,6 +1430,7 @@
       }
       delete saveSnapshot.browserBaselineFingerprint; // Release legacy adapter guard before recording recovery history.
       delete saveSnapshot.browserBaselineParts; // Transient raw baseline must never remain pinned in a recovery checkpoint.
+      delete saveSnapshot.browserBaselineRevision;
       _lastObservedFingerprint = observeBrowserFingerprint(true); // Optional browser bookkeeping cannot change the success of the completed disk commit.
 
       const checkpointWriter = window.HobunjiSaveCheckpoints?.onFolderSnapshotWritten; // Recovery history advances only after the canonical folder write succeeds.

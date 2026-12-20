@@ -4400,3 +4400,33 @@ Remaining indivisible work includes large active-record serialization,
 browser storage/locale guard writes, primary-folder mirror serialization and
 recovery history. A same-character/same-scene browser trace is required to
 measure the actual hitch reduction, not extrapolate Node timings.
+
+### 2026-12-20 — Consolidation review of #2830, #2831, #2833, #2834
+
+Rechecked the combined save/optimization sequence against the exact published
+parent trees before opening a single PR against main. A raw-byte equality
+check alone cannot detect an intervening browser write followed by restoration
+of identical bytes. Deferred member workers now compare the guarded storage
+revision and the character save owner's own write generation as well as the
+exact bytes. Folder capture and mirror guards carry a transient revision,
+including the startup/fallback browser snapshot. No change to on-disk format.
+Unscoped pending mutations fall back before a speculative capture; duplicate
+worker replacements are rejected. Explicit wilderness map reads retain the
+live raw-string freshness check, while gameplay/compass queries still reuse
+the guarded post-save seed.
+
+Retry handling must treat the separately persisted farm layout and member
+metadata as independent dirty receipts. A failed layout write with a successful
+member write now schedules a layout-only retry; it cannot rewrite the member
+again or fabricate another loot generation. Tests drive the actual quiet timer
+and retry as well as same-byte ABA conflicts before and after the worker,
+unguarded same-byte canonical commits, and a same-byte write during the
+folder mirror wait. The combined cache-bust check was rerun against the actual
+main ancestor rather than just the previous performance PR.
+
+Residual risks: browser storage still has no cross-tab atomic compare-and-swap;
+the guard detects observed revisions and exact changed bytes, not an
+unobservable cross-process race inside the final synchronous setItem.
+Large JSON record serialization, synchronous storage and folder/recovery
+publication remain measurable operations. Runtime trace comparison on Benjam's
+hardware remains necessary.

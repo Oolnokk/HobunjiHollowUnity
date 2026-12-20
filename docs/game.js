@@ -11049,13 +11049,18 @@
         if (pendingLootMemberSave) saveMemberWorldData(); // Only the canonical serializer writes member data.
       }
       async function flushLootMemberSaveBackground() {
-        if (lootBackgroundInFlight || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;
-        if (saveMemberWorldData.startupPending || !window.CharacterMetaSave?.commitMemberInBackground || !window.HobunjiAutosaveScheduler?.canMergeMetadata?.()) { flushLootMemberSave(); return; }
+        if (lootBackgroundInFlight || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.() || (!pendingLootMemberSave && !pendingVegetationFarmSave)) return;
+        if (saveMemberWorldData.startupPending || !window.CharacterMetaSave?.commitMemberInBackground || !window.HobunjiAutosaveScheduler?.canMergeMetadata?.()) {
+          flushLootMemberSave();
+          if (window.__hobunjiGameStarted === true && (pendingLootMemberSave || pendingVegetationFarmSave) && !queuedLootMemberSave) queueLootMemberSave();
+          return;
+        }
         const profile = window.__hobunjiPlayerProfile; // A reload with the same IDs must still cancel a previous session's worker.
         const worldId = _tothalWorldId(), characterId = window.__hobunjiPlayerProfile?.characterId; // Bind the asynchronous write to its original owner.
-        const isCurrent = () => pendingLootMemberSave && window.__hobunjiGameStarted === true &&
+        const isOwner = () => window.__hobunjiGameStarted === true &&
           !window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.() &&
           _tothalWorldId() === worldId && window.__hobunjiPlayerProfile === profile && profile?.characterId === characterId;
+        const isCurrent = () => pendingLootMemberSave && isOwner();
         lootBackgroundInFlight = true;
         try {
           if (pendingVegetationFarmSave && window.FarmEditor.saveFarmLayout()) pendingVegetationFarmSave = false;
@@ -11073,13 +11078,13 @@
             if (capturedGeneration === lootSaveGeneration) pendingLootMemberSave = false;
             if (banditReceipt !== undefined) window.BanditCamps?.memberSaveCommitted?.(worldId, banditReceipt);
           } else if (result !== 'write-failed' && result !== 'cancelled') {
-            flushLootMemberSave(); // No worker, unknown mutation scope or continued conflicts: retain the original durable deadline.
+            saveMemberWorldData(); // No worker, unknown mutation scope or continued conflicts: retain the original durable deadline. Do not retry a failed farm write twice in one task.
           }
         } catch (error) {
           window.__farmLog?.('[member-save] Deferred save: ' + String(error?.message || error), 'warn');
         } finally {
           lootBackgroundInFlight = false;
-          if (isCurrent() && !queuedLootMemberSave) scheduleLootMemberSave(); // Retry failures/newer pickups; never discard a dirty receipt.
+          if (isOwner() && (pendingLootMemberSave || pendingVegetationFarmSave) && !queuedLootMemberSave) queueLootMemberSave(); // Retry each dirty save independently without inventing a new loot receipt.
         }
       }
       // Each flush rewrites the whole save blob (~100 ms on a large save), and a
@@ -11092,6 +11097,9 @@
         pendingVegetationFarmSave ||= farmLayoutChanged === true;
         pendingLootMemberSave = true; // Inventory and tile changes have already completed synchronously.
         lootSaveGeneration++;
+        queueLootMemberSave();
+      }
+      function queueLootMemberSave() {
         const nowMs = Date.now();
         if (!queuedLootMemberSave) { queuedLootMemberSave = true; lootSaveFirstPendingAt = nowMs; }
         if (lootSaveTimer !== null) clearTimeout(lootSaveTimer);

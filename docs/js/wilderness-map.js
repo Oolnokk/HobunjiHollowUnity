@@ -156,7 +156,7 @@
     }
     if (forCompass) { _localeCompassReads++; metaRevision = window.HobunjiStorageQuota?.getSaveMetaRevision?.(); } // A cache miss seeds both revision paths.
     try {
-      if (metaRevision !== undefined && typeof window.WorldMetaStore?.loadDiscoveredLocales === 'function') {
+      if (allowRevision && metaRevision !== undefined && typeof window.WorldMetaStore?.loadDiscoveredLocales === 'function') {
         const locales = window.WorldMetaStore.loadDiscoveredLocales(worldId) ?? {};
         _discoveredLocalesCache = { worldId, raw: null, locales, revision, metaRevision };
         return locales; // Share the canonical guarded reader and its exact post-save seed.

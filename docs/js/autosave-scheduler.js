@@ -103,12 +103,12 @@
         resolve(result);
       };
       try {
-        if (!worker) worker = new root.Worker(new URL('autosave-hash-worker.js?v=2', scriptUrl));
+        if (!worker) worker = new root.Worker(new URL('autosave-hash-worker.js?v=3', scriptUrl));
         worker.onmessage = ({ data }) => {
           if (data?.id !== id) return;
           if (records) {
             // A malformed scope uses the canonical synchronous fallback; do not disable a healthy worker.
-            finish(typeof data.merged === 'string' && data.merged.startsWith('{') ? data.merged : null);
+            finish(typeof data.merged === 'string' && data.merged.startsWith('{') && data.merged.endsWith('}') ? data.merged : null);
             return;
           }
           if (typeof data.digest !== 'string' || !data.digest.startsWith(raw.length + ':') || !/^\d+:[0-9a-z]+:[0-9a-z]+$/.test(data.digest)) finish(null, true);

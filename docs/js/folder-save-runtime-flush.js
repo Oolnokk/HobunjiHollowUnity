@@ -219,7 +219,9 @@
         await yieldWork();
         if (!sameOwner()) throw new Error('The active save owner changed during background capture.');
         const baseline = snapshot.browserBaselineParts;
-        const current = window.HobunjiSaveSnapshot.browserCacheParts?.();
+        const revision = snapshot.browserBaselineRevision; // Guard same-byte writes before accessing the full raw baseline.
+        const current = revision !== undefined && revision !== window.HobunjiStorageQuota?.getSaveMetaRevision?.()
+          ? null : window.HobunjiSaveSnapshot.browserCacheParts?.();
         if (Array.isArray(baseline) && Array.isArray(current) && baseline.length === current.length &&
           baseline.every((value, index) => value === current[index])) break;
         backgroundCaptureConflicts++;

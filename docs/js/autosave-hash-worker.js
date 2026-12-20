@@ -7,6 +7,7 @@ self.onmessage = ({ data: { id, raw, records } }) => {
       const meta = JSON.parse(raw);
       for (const field of ['characters', 'worlds']) {
         const replacements = new Map(records[field].map(record => [record.id, JSON.parse(record.raw)]));
+        if (replacements.size !== records[field].length) throw new Error('Duplicate replacement owner');
         for (let i = 0; i < meta[field].length; i++) {
           const entity = meta[field][i];
           if (!replacements.has(entity.id)) continue;
