@@ -1723,7 +1723,7 @@
   function startObjectSfxCrossfadeLoop(key,source=null) {
     const cfg=objectSfxConfig()[key],audioCfg=gameAudioConfig();
     if(!cfg?.url||audioCfg.enabled===false||objectSfxConfig().enabled===false||areaAudioSleeping())return null;
-    const volume=Math.max(0,Math.min(1,Number(cfg.volume)??0.8))*Math.max(0,Number(audioCfg.sfxVolume??1));
+    const volume=Math.max(0,Math.min(1,Number(cfg.volume??0.8)))*Math.max(0,Number(audioCfg.sfxVolume??1));
     if(volume<=0.002||source?.areaId&&source.areaId!==deps?.getCurrentArea?.())return null;
     const url=cfg.url;
     let stopped=false,started=false,bufferSource=null,gainNode=null,route=null,native=null,waitingEntry=null,notifyReady=null;
