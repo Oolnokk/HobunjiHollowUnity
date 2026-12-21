@@ -15,9 +15,9 @@
       new URL('../config/romance-config.js?v=20261127infantHead65', base).href, // Authoring stage defaults precede lineup registration.
       new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
     ] : []),
-    new URL('mammakhbuur-species-runtime.js?v=20261219h30a9a2d', base).href,
+    new URL('mammakhbuur-species-runtime.js?v=20261221hcc60c37', base).href,
     new URL('nuhongan-species-runtime.js?v=20261221h488a347', base).href,
-    new URL('longoran-species-runtime.js?v=20261219h7e1a75e', base).href,
+    new URL('longoran-species-runtime.js?v=20261221h8268569', base).href,
     new URL('harlyao-species-runtime.js?v=20261219hcd1bdd0', base).href,
     new URL('omgurku-connector-rig.js?v=20261022pantsFallback1', base).href,
     ...(window.CreatureRunTiming ? [] : [new URL('creature-run-timing.js?v=20261204runTiming3', base).href]), // Shared pose timing is also available in standalone rig editors.

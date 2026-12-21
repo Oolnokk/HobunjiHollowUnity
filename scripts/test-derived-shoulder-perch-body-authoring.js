@@ -37,6 +37,12 @@ run('docs/config/character-rig-scale-defaults.js');
 for (const path of ['docs/js/nuhongan-species-runtime.js', 'docs/js/longoran-species-runtime.js',
   'docs/js/harlyao-species-runtime.js', 'docs/js/mammakhbuur-species-runtime.js',
   'docs/js/skeleton-species-runtime.js', 'docs/js/harlyao-skeleton-species-runtime.js']) run(path);
+const handPlacedPerches = {
+  'nuhongan::male': { x: 0.21299553516188824, y: 0.38774130569742155, z: -0.04904755668457925 },
+  'nuhongan::female': { x: 0.1440962635181909, y: 0.34293283412973796, z: -0.05460055330129362 },
+  'longoran::male': { x: 0.17336209596738314, y: 0.3466814658838975, z: 0.00029091118441779834 },
+  'mammakhbuur::male': { x: 0.32194209257565054, y: 0.49431561773995825, z: -0.0262008863433445 },
+};
 const expected = { // Constant values supplied by species installers, not derived by gameplay.
   'nuhongan': ['tletingan', 0.54, 0.54], // 0.8 × Nuhongan/Tletingan body height (0.675).
   'longoran': ['tletingan', 0.8, 0.8],
@@ -49,8 +55,10 @@ for (const [species, [donorSpecies, male, female]] of Object.entries(expected)) 
     const profile = host.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[`${species}::${gender}`]; // Resolved authored attachment profile.
     const donor = host.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[`${donorSpecies}::${gender}`]; // Independent same-gender donor position.
     assert(profile && donor, `Missing profile for ${species}::${gender}`);
+    const authoredPosition = handPlacedPerches[`${species}::${gender}`]; // Rig export (41): literal hand-placed perches replace the donor's.
     assert.deepEqual(JSON.parse(JSON.stringify(profile.anchors.shoulderPerch.position)),
-      JSON.parse(JSON.stringify(donor.anchors.shoulderPerch.position)), 'Perch position must not move');
+      authoredPosition || JSON.parse(JSON.stringify(donor.anchors.shoulderPerch.position)), 'Perch position is the donor\'s unless hand-placed');
+    if (authoredPosition) assert.strictEqual(profile.shoulderPerchRule.positionAuthored, true);
     for (const axis of ['x', 'y', 'z']) assert.equal(profile.anchors.shoulderPerch.scale[axis], size);
 
   }

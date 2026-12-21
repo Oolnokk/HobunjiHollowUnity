@@ -4,6 +4,7 @@
   const ID = 'mammakhbuur'; // Shared species identity for player/NPC appearance, scale and attachment registries.
   const DONOR = 'mashtzarr'; // Authored cosmetic, palette, hand/foot and anatomy authority.
   const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.8, female: 0.8 }); // 2026-12-20 starting perch scale (0.8, like every carrier) for hand tuning; independently editable.
+  const AUTHORED_PERCH_POSITIONS = Object.freeze({ male: Object.freeze({ x: 0.32194209257565054, y: 0.49431561773995825, z: -0.0262008863433445 }) }); // 2026-12-21 rig export (41): hand-placed literal XYZ; the game uses it as-is (no portrait pixel).
   const clone = value => JSON.parse(JSON.stringify(value)); // Copies donor data so edits never mutate Mashtzarr definitions.
   const withoutFrontHair = genderData => { // Mammakhbuur do not expose or retain any front-hair cosmetic, while every other Mashtzarr cosmetic remains inherited.
     const data = clone(genderData || {});
@@ -37,6 +38,12 @@
     if (profile.anchors?.shoulderPerch) {
       const perchScale = AUTHORED_PERCH_SCALES[gender]; // Used only to author this gender's cloned anchor; the character parent still scales the pet normally.
       profile.anchors.shoulderPerch.scale = { x: perchScale, y: perchScale, z: perchScale };
+        const authoredPosition = AUTHORED_PERCH_POSITIONS[gender];
+        if (authoredPosition) {
+          profile.anchors.shoulderPerch.position = { ...authoredPosition };
+          delete profile.anchors.shoulderPerch.sourcePixel;
+          profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), positionAuthored: true };
+        }
     }
     if (profile.shoulderPerchRule) profile.shoulderPerchRule.appearanceSpeciesId = ID;
     if (profile.posteriorRule) profile.posteriorRule.appearanceSpeciesId = ID;
