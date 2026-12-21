@@ -1700,20 +1700,21 @@
     if (cfgEntry?.generatedStoneKchunk && gameAudioConfig().enabled !== false && objectSfxConfig().enabled !== false && Number(gameAudioConfig().sfxVolume ?? 1) > 0) playGeneratedStoneKchunk(Math.max(0,Number(gameAudioConfig().sfxVolume ?? 1))*Math.max(0,Number(cfgEntry.volume ?? .8))*volumeScale,origin);
   }
 
-  // A single seamless loop equals two copies of the same recorded mechanism slide, offset by
-  // half its duration with complementary crossfades. Bake once when the shared object-SFX
-  // decoder finishes, instead of creating overlapping voices or per-frame audio scheduling.
+  // Play the original attack once; halfway through it, blend in the second copy.
+  // After the intro, the final blended half repeats forever: the result matches two
+  // overlapping half-offset recordings but uses one audio source and no timers.
   function crossfadedObjectLoopBuffer(url, original, ctx) {
     const cached=objectCrossfadeBuffers.get(url);
     if(cached?.original===original)return cached.buffer;
-    const half=Math.floor(original.length/2);
+    const half=Math.floor(original.length/2),overlap=original.length-half;
     if(half<128)return null;
-    const result=ctx.createBuffer(original.numberOfChannels,half,original.sampleRate);
+    const result=ctx.createBuffer(original.numberOfChannels,original.length,original.sampleRate);
     for(let channel=0;channel<original.numberOfChannels;channel++){
       const input=original.getChannelData(channel),output=result.getChannelData(channel);
-      for(let i=0;i<half;i++){
-        const t=i/half,fade=t*t*(3-2*t); // Smoothstep crossfade: zero derivative at both loop boundaries.
-        output[i]=input[i]*fade+input[i+half]*(1-fade);
+      output.set(input); // Natural stone scrape onset is heard exactly once, before the first crossfade.
+      for(let i=0;i<overlap;i++){
+        const t=i/overlap,fade=t*t*(3-2*t); // Smoothstep fade starts at midpoint and joins seamlessly at the loop seam.
+        output[half+i]=input[half+i]*(1-fade)+input[i]*fade;
       }
     }
     objectCrossfadeBuffers.set(url,{original,buffer:result});
@@ -1774,6 +1775,8 @@
         resumeCombatPositionalContext();
         const spatial=objectSfxSpatial(source,cfg),factor=spatial?.gain??1;
         bufferSource=ctx.createBufferSource();bufferSource.buffer=loop;bufferSource.loop=true;
+        bufferSource.loopStart=Math.floor(buffer.length/2)/buffer.sampleRate; // Skip the opening scrape on repeats, but keep it on the first play.
+        bufferSource.loopEnd=buffer.length/buffer.sampleRate;
         gainNode=ctx.createGain();gainNode.gain.value=0;bufferSource.connect(gainNode);
         route=spatial?connectCombatSpatialDry(ctx,gainNode,{...spatial,
           followGain:{param:gainNode.gain,initialGain:Math.max(.001,factor),
@@ -1963,7 +1966,7 @@
   function objectSfxDebugSnapshot() {
     return {
       last: lastObjectSfxKeyDebug ? { ...lastObjectSfxKeyDebug } : null,
-      crossfadeLoops:{active:activeObjectCrossfadeLoops.size,cached:objectCrossfadeBuffers.size,backend:'single-baked-half-offset-buffer'},
+      crossfadeLoops:{active:activeObjectCrossfadeLoops.size,cached:objectCrossfadeBuffers.size,backend:'single-source-baked-crossfade-with-intro'},
       preloads: [...objectSfxPreloads.entries()].map(([url, snd]) => ({
         key: snd.dataset.objectSfxKey || '?',
         url,
