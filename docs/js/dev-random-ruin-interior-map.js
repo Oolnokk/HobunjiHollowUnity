@@ -1679,28 +1679,41 @@
           const authored=((await response.json()).surfaceGrowth||[]).filter(item=>item.kind==='roots');
           if(!authored.length)throw new Error('Life Temple root recipe is missing.');
           const CR=window.CorruptedRoots,rootColor=CR?.COLOR||'#24211d'; // Shared Hachutu corrupted-root look (js/root-materials.js).
-          // The temple's own root layers, thinned: fewer and slimmer strands so the stone still reads underneath.
-          const base=authored.filter(item=>item.target!=='floors').map(({rootMaterial:_t,...item})=>({...item,target:'walls',color:rootColor,
-            radius:item.radius*.4,count:Math.min(80,Math.round(item.count*1.2)),strandLimit:Math.min(80,Math.round(item.strandLimit*1.2)),
-            density:item.density*.6,radiusScaleMin:.6,radiusScaleMax:1})); // Slim strands; the count now covers both walls too.
-          const recipes=CR?.recipes?CR.recipes(base):base.map(item=>({...item,rootMaterial:'corrupted'}));
-          const target=new THREE.Group(); // Root-space clones: the growth lands exactly on the visible stone.
-          for(const [minX,maxX] of [[4.6,5],[8,8.4]]){ // Hidden proxies of the two hallway walls, inner face at x=5 / x=8.
-            const proxy=new THREE.Mesh(new THREE.BoxGeometry(maxX-minX,wallHeight,28-doorZ),new THREE.MeshBasicMaterial({color:0x363733}));
-            proxy.position.set((minX+maxX)/2,wallHeight/2,(doorZ+28)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};target.add(proxy);
-          }
-          for(const source of [doorFrame,...breachMeshes]){
+          // The temple's own root layers, slimmed (40% radius) and laid ON the stone: the temple's negative inset
+          // would bury strands this thin. `amount` scales each cover's strand budget.
+          const recipesFor=amount=>{
+            const base=authored.filter(item=>item.target!=='floors').map(({rootMaterial:_t,...item})=>({...item,target:'walls',color:rootColor,
+              radius:item.radius*.4,count:Math.max(3,Math.min(80,Math.round(item.count*amount))),strandLimit:Math.max(3,Math.min(80,Math.round(item.strandLimit*amount))),
+              density:item.density*.6,radiusScaleMin:.6,radiusScaleMax:1,inset:0}));
+            return CR?.recipes?CR.recipes(base):base.map(item=>({...item,rootMaterial:'corrupted'}));
+          };
+          const cloneAsWall=(target,source)=>{
             const copy=source.clone(true);
             copy.traverse(node=>{if(node.isMesh)node.userData={...node.userData,surfaceFoliageRole:'walls'};});
             target.add(copy);
+          };
+          // The strand budget is not shared out by area, so the walls and the door each get their own cover:
+          // 1) the approach walls, with the cracked pillars that lean on them, 2) the door frame and torn halves.
+          const wallTarget=new THREE.Group(),doorTarget=new THREE.Group(); // Root-space clones: growth lands on the visible stone.
+          for(const [x,facing] of [[5,1],[8,-1]]){ // Hidden one-sided stand-ins for the walls' VISIBLE faces only.
+            const proxy=new THREE.Mesh(new THREE.PlaneGeometry(28-doorZ,wallHeight,24,6),new THREE.MeshBasicMaterial({color:0x363733}));
+            proxy.rotation.y=facing>0?Math.PI/2:-Math.PI/2; // Plane normal +Z turned to face into the hall.
+            proxy.position.set(x,wallHeight/2,(doorZ+28)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};wallTarget.add(proxy);
           }
-          const cover=await LRG.createCoverAsync({THREE,foliage:FG,target,recipes,seed:'harlyao-vault-door-roots',floorY:0});
-          for(const proxy of target.children)if(proxy.userData?.vaultWallProxy){proxy.geometry.dispose();proxy.material.dispose();} // Only the hidden wall stand-ins.
-          if(ruin?.localeRoot!==root){cover.dispose();return;} // Exited or rerolled while growing.
-          root.add(cover.targetGrowth);
-          cover.targetGrowth.name='story_vault_door_roots';
-          cover.targetGrowth.traverse(node=>{node.userData.devRuinFootprintIgnore=true;node.userData.ruinNoPattern=true;});
-          breach.roots={state:'ready',strands:cover.getDiagnostics().shapeStrands||0,error:null};
+          for(const mesh of breachMeshes)cloneAsWall(/cracked_pillar/.test(mesh.name)?wallTarget:doorTarget,mesh);
+          cloneAsWall(doorTarget,doorFrame);
+          const group=new THREE.Group();group.name='story_vault_door_roots';
+          let strands=0;
+          for(const [target,amount,seed] of [[wallTarget,1.5,'walls'],[doorTarget,.4,'door']]){
+            const cover=await LRG.createCoverAsync({THREE,foliage:FG,target,recipes:recipesFor(amount),seed:'harlyao-vault-roots-'+seed,floorY:0});
+            for(const proxy of target.children)if(proxy.userData?.vaultWallProxy){proxy.geometry.dispose();proxy.material.dispose();} // Only the hidden wall stand-ins.
+            if(ruin?.localeRoot!==root){cover.dispose();disposeStoryVaultRoot(group);return;} // Exited or rerolled while growing.
+            cover.targetGrowth.name='story_vault_'+seed+'_roots';
+            group.add(cover.targetGrowth);strands+=cover.getDiagnostics().shapeStrands||0;
+          }
+          group.traverse(node=>{node.userData.devRuinFootprintIgnore=true;node.userData.ruinNoPattern=true;});
+          root.add(group);
+          breach.roots={state:'ready',strands,error:null};
         }catch(error){
           breach.roots={state:'failed',strands:0,error:String(error?.message||error)};
           window.__farmLog?.('[Harlyao story vault] Door roots failed: '+breach.roots.error,'warn');
@@ -1832,7 +1845,6 @@
         lastSafePx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE}};
       pendingRoot=null; // The completed runtime now owns the static geometry.
       for(const side of footSides)loadFootprint(side);
-      growDoorRoots(); // Async; the vault is playable before the roots finish.
       // Deliberately NOT a dungeon: no shaft hub, wings, puzzles or enemies are attached. The vault is only
       // Harlyao ruin architecture: a hall, the shattered Great Door, Hachutu footprints and the empty pedestal.
       generationMark('story-vault-entering');
@@ -1840,6 +1852,7 @@
         ['search','report'].includes(window.DelversGuild?.vaultPhase?.())&&(!options.canEnter||options.canEnter()));
       generationMark('entered');updateBadge();
       deps.showToast?.('A ruined entrance leads to a silent, empty Harlyao vault.', true);
+      growDoorRoots(); // Last: every stone piece, footprint and entry pass is final before the roots grow over them.
       return true;
     } catch(error) {
       console.error('[Harlyao story vault]',error);
