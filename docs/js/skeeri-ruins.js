@@ -539,7 +539,8 @@
       const applyDiveContact=()=>{
         const before=deps.player.health;
         const hit=combat.damagePlayer(damage,state.actor.x,state.actor.y,75,{attacker:state.actor,tag:'sharp',aerialSwoop:true,impactCollider:'body'});
-        if(hit!==false && before>0) {
+        const rejected=hit===false||(hit&&typeof hit==='object'&&Number.isFinite(hit.applied)&&hit.applied<=0); // A blocked/iframe-missed dive must not bypass damage authority to apply an affliction.
+        if(!rejected && before>0) {
           const condition=session.theme===NATURAL?'infectedStamina':({tothal:'windblownStamina',hronal:'burningHealth',kanthic:'soulweightedHealth'}[session.theme]||null);
           if(condition)window.ResourceSystem?.addAffliction?.(deps.player,condition,session.theme===NATURAL?8:6); // Only the completed dive applies its tradition's real resource affliction.
         }
