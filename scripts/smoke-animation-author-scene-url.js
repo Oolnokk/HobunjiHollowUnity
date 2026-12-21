@@ -448,9 +448,9 @@ async function main() {
             !near(actual.groundLift, expected.groundLift) ||
             !near(plane.x, plane.nativeX * expected.widthScale) ||
             !near(plane.y, plane.nativeY * expected.heightScale) ||
-            !near(anchor.x, expected.widthScale) ||
+            !near(anchor.x, 1) ||
             !near(anchor.y, expected.heightScale) ||
-            !near(anchor.z, 1) ||
+            !near(anchor.z, expected.widthScale) ||
             !near(report.previewOriginY, expected.groundLift)) {
           throw Error('Live Grehlr PNG/rig/floor mismatch for ' + cls + ': ' + JSON.stringify(report));
         }
