@@ -36,6 +36,8 @@
     BRAKE_DAMPING: 9,       // exponential straighten-to-vertical rate (per second) while adjusting; momentum is cleared
     BRAKE_YAW_RATE: 1.6,    // side input rotates the swing plane while braking
     BRAKE_LENGTH_RATE: 0.9, // forward/back input shortens/lengthens while braking
+    STEER_TURN_RATE: 1.5,  // Maximum continuous yaw change in radians/second while swinging; no instant axis snap.
+    STEER_EASE: 4.0,       // Response of the swing plane to world-space movement intent, slowed near the target.
     LIMIT_BOUNCE: 0.72,     // omega kept after reaching MAX_ANGLE
     BLOCK_BOUNCE: -0.18,    // omega kept (reversed) after hitting something
   });
@@ -51,7 +53,7 @@
   // Movement intent relative to the swing plane. input: { strength, x, z } already camera-resolved
   // (x/z are the published movement vector); with `velocityFallback` ({ vx, vz }, world units/s) the
   // approach momentum is used on the one frame an auto-grab happens before input is published.
-  function intent(rope, input = {}, velocityFallback = null) {
+  function intent(rope, input = {}, velocityFallback = null, includeSteering = false) {
     const strength = clamp(Number(input.strength) || 0, 0, 1);
     const rawX = Number(input.x) || 0, rawZ = Number(input.z) || 0, rawLength = Math.hypot(rawX, rawZ);
     let ix = rawLength > 0.001 ? rawX / rawLength * strength : 0;
@@ -61,12 +63,15 @@
       if (speed > 0.001) { ix = vx / Math.max(3, speed); iz = vz / Math.max(3, speed); }
     }
     const dx = Math.cos(rope.yaw), dz = Math.sin(rope.yaw), sx = -dz, sz = dx;
-    return { forward: clamp(ix * dx + iz * dz, -1, 1), side: clamp(ix * sx + iz * sz, -1, 1), strength: Math.min(1, Math.hypot(ix, iz)) };
+    const movement = { forward: clamp(ix * dx + iz * dz, -1, 1), side: clamp(ix * sx + iz * sz, -1, 1), strength: Math.min(1, Math.hypot(ix, iz)) };
+    if (includeSteering) { movement.steerX = ix; movement.steerZ = iz; } // Only rider controllers opt in; reference/predictor callers retain the old intent shape.
+    return movement;
   }
 
   // One step of an unoccupied rope. Returns the (safe) bob.
   function stepIdle(rope, dt, blocked) {
     const priorAngle = rope.angle;
+    rope.steerYawRate = 0; // The rider's lateral turning velocity cannot persist once the rope swings empty.
     rope.omega += (-C.GRAVITY / Math.max(0.4, rope.length)) * Math.sin(rope.angle) * dt;
     rope.omega *= Math.exp(-C.IDLE_DAMPING * dt);
     rope.angle += rope.omega * dt;
@@ -78,6 +83,7 @@
   // One step of a rope someone is hanging on. `intent` from intent(). Returns { bob, blocked }.
   function stepAttached(rope, move, dt, blocked) {
     const priorAngle = rope.angle, priorYaw = rope.yaw, priorLength = rope.length;
+    rope.steerYawRate = 0; // Reset each step; only accepted rider steering contributes lateral release velocity.
     if (rope.braking) {
       rope.omega = 0; // Holding Adjust cancels existing swing momentum instead of merely slowing it.
       rope.angle *= Math.exp(-C.BRAKE_DAMPING * dt); // Frame-rate-independent lerp back to a vertical rope.
@@ -85,6 +91,16 @@
       rope.yaw = Number.isFinite(move.cameraYaw) ? move.cameraYaw : rope.yaw + move.side * C.BRAKE_YAW_RATE * dt; // Collision-checked camera bearing.
       rope.length = Math.max(C.MIN_LENGTH, Math.min(rope.maxLength, rope.length - move.forward * C.BRAKE_LENGTH_RATE * dt));
     } else {
+      const ix = Number(move.steerX), iz = Number(move.steerZ);
+      const steeringStrength = Number.isFinite(ix) && Number.isFinite(iz) ? Math.min(1, Math.hypot(ix, iz)) : 0;
+      if (steeringStrength > 0.08 && dt > 0) {
+        const desiredYaw = Math.atan2(iz, ix); // Player movement was already resolved relative to the camera.
+        const turn = Math.atan2(Math.sin(desiredYaw - rope.yaw), Math.cos(desiredYaw - rope.yaw));
+        const maxTurn = C.STEER_TURN_RATE * dt * steeringStrength;
+        const yawStep = clamp(turn * (1 - Math.exp(-C.STEER_EASE * dt)), -maxTurn, maxTurn);
+        rope.yaw += yawStep;
+        rope.steerYawRate = yawStep / dt; // Lateral tangent impulse retained when the rider releases mid-turn.
+      }
       // A straightened rope has no gravity torque or momentum to pump; movement must be able to start it.
       const atRest = Math.abs(rope.angle) < 0.001 && Math.abs(rope.omega) < 0.001; // Only seed a near-vertical, stationary swing, not a turning point at height.
       if (move.forward * rope.omega > 0 || (atRest && Math.abs(move.forward) > 0.001)) {
@@ -97,7 +113,7 @@
     }
     const candidate = bobAt(rope), from = rope.lastSafeBob || bobAt({ ...rope, angle: priorAngle, yaw: priorYaw, length: priorLength });
     const isBlocked = !!blocked?.(from, candidate);
-    if (isBlocked) { rope.angle = priorAngle; rope.yaw = priorYaw; rope.length = priorLength; rope.omega *= C.BLOCK_BOUNCE; rope.collisionStops = (rope.collisionStops || 0) + 1; }
+    if (isBlocked) { rope.angle = priorAngle; rope.yaw = priorYaw; rope.length = priorLength; rope.steerYawRate = 0; rope.omega *= C.BLOCK_BOUNCE; rope.collisionStops = (rope.collisionStops || 0) + 1; }
     return { bob: (rope.bob = bobAt(rope)), blocked: isBlocked };
   }
 
@@ -106,7 +122,10 @@
     const dirX = Math.cos(rope.yaw), dirZ = Math.sin(rope.yaw);
     const tangentSpeed = Math.cos(rope.angle) * rope.length * rope.omega;
     const verticalSpeed = Math.sin(rope.angle) * rope.length * rope.omega;
-    return { x: bob.x, y: bob.y, z: bob.z, vx: dirX * tangentSpeed, vz: dirZ * tangentSpeed, vy: verticalSpeed + kick };
+    const sidewaysSpeed = Math.sin(rope.angle) * rope.length * (Number(rope.steerYawRate) || 0); // Preserve the smooth sideways arc when letting go while turning.
+    return { x: bob.x, y: bob.y, z: bob.z,
+      vx: dirX * tangentSpeed - dirZ * sidewaysSpeed,
+      vz: dirZ * tangentSpeed + dirX * sidewaysSpeed, vy: verticalSpeed + kick };
   }
 
   // One geometric airborne catch rule shared by ruins and outdoor ropes. Shaft routes
@@ -132,6 +151,7 @@
     const along = f.vx * dirX + f.vz * dirZ;
     rope.omega = (along * Math.cos(rope.angle) + f.vy * Math.sin(rope.angle)) / rope.length;
     rope.braking = false;
+    rope.steerYawRate = 0; // Auto-catching a rope starts with inherited swing velocity, never stale steering velocity.
     return rope;
   }
 
@@ -155,7 +175,7 @@
   function create({ anchor, yaw = 0, length = 3, maxLength = length, angle = 0 } = {}) {
     const L = Math.max(0.4, Number(length) || 3);
     return { anchor: { x: Number(anchor?.x) || 0, y: Number(anchor?.y) || 0, z: Number(anchor?.z) || 0 }, yaw: Number(yaw) || 0, length: L, maxLength: Math.max(L, Number(maxLength) || L),
-      angle: Number(angle) || 0, omega: 0, braking: false, bob: null, lastSafeBob: null, collisionStops: 0 };
+      angle: Number(angle) || 0, omega: 0, braking: false, steerYawRate: 0, bob: null, lastSafeBob: null, collisionStops: 0 };
   }
 
   return Object.freeze({ C, ...C, bobAt, catchesAirborne, intent, stepIdle, stepAttached, releaseFlight, catchFromFlight, reachAmplitude, create, clonePoint });
