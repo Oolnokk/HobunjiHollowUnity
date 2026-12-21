@@ -580,6 +580,9 @@
   function alive(session,state) {
     if(state.dead)return false;
     if(!(state.actor.health>0) || !deps?.hostileObjects?.has?.(state.actor)){
+      if(state.size==='large'&&state.bomb&&!state.bomb.exploded&&!dropBomb(session,state,true)){
+        window.Shattercasks?.discardBurden?.(state.bomb);state.bomb=null; // If its body vanished before the death tick, never leave a hidden live fuse in the scene registry.
+      }
       state.dead=true;window.PerchSupport?.release?.(state.actor,'skeeri defeated');
       return false;
     }
@@ -709,6 +712,9 @@
     session.dispose=()=>{
       if(session.disposed)return;session.disposed=true;
       for(const state of session.actors){
+        if(state.bomb&&!state.bomb.exploded&&state.bomb.enemyCarrier===state.actor){
+          window.Shattercasks?.discardBurden?.(state.bomb);state.bomb=null; // Generated maps must not leak a fuse attached to a discarded avatar.
+        }
         window.TzatzulLiveVisuals?.release?.(state.actor,'ruin removed');
         window.PerchSupport?.forget?.(state.actor);
         state.actor.onBranch=null;state.actor.branchSurfaceY=0;
@@ -760,16 +766,21 @@
     const bombs=window.HronalWitchBombs,body=state.actor.avatarRef?.group;
     if(!bombs?.spawn||!body?.parent)return;
     state.armPending=true;
+    let spawnedBomb=null; // If the portrait mesh changes during its awaited build, the newly registered Burden still needs explicit disposal.
     try {
       const bird=actorLocation(state.actor,session);
-      const bomb=await bombs.spawn({mapId:session.mapId,scene:session.scene,variant:session.theme,
+      const bomb=spawnedBomb=await bombs.spawn({mapId:session.mapId,scene:session.scene,variant:session.theme,
         x:bird.x,y:bird.y-.5,z:bird.z,fuseSeconds:bombs.ENEMY_FUSE_SECONDS??14,hanging:false});
       if(!bomb)return;
       if(!isActive(session)||state.dead||!(state.actor.health>0)||!body.parent){
         window.Shattercasks?.discardBurden?.(bomb);return;
       }
       const oldLost=bomb.onLost,oldPickup=bomb.onPickup;
-      const forget=()=>{if(state.bomb===bomb)state.bomb=null;};
+      const forget=()=>{
+        if(bomb.combatAttackOutcome&&!bomb.combatAttackOutcome.finished)
+          window.ResourceSystem?.finishAttackOutcome?.(bomb.combatAttackOutcome,true); // A stolen/discarded bomb is a cancelled attack, not an unexplained missed hit.
+        if(state.bomb===bomb)state.bomb=null;
+      };
       bomb.onLost=(rec,why)=>{try{oldLost?.(rec,why);}finally{forget();}};
       bomb.onPickup=rec=>{try{oldPickup?.(rec);}finally{forget();}};
       bomb.combatAttackOutcome=window.ResourceSystem?.createAttackOutcome?.(state.actor);
@@ -780,24 +791,29 @@
       window.Shattercasks?.refreshBurdenBounds?.(bomb);
       state.bomb=bomb;
       window.__farmLog?.('[skeeri] bomber armed with live witch-bomb','combat');
-    }catch(error){snapshot.lastError=String(error);}
+    }catch(error){
+      if(spawnedBomb&&!spawnedBomb.exploded&&state.bomb!==spawnedBomb)window.Shattercasks?.discardBurden?.(spawnedBomb);
+      snapshot.lastError=String(error); // Even an unexpected avatar-mount exception cannot strand an armed, untracked bomb.
+    }
     finally{state.armPending=false;}
   }
-  function dropBomb(session,state) {
+  function dropBomb(session,state,forced=false) {
     const bomb=state.bomb;
-    if(!bomb||bomb.exploded||!isActive(session)||state.dead)return false;
-    const player=currentPlayer(),bird=actorLocation(state.actor,session);
-    if(!player||distance(player,bird)>5)return false;
-    if(window.DevRandomRuin?.isPlayerInShaft&&window.DevRandomRuin.isPlayerInShaft()!==true)return false;
-    if(Number(session.getPlayerY?.())>bird.y-.4)return false;
-    if(overheadBlocked(player.x,player.z,Number(session.getPlayerY?.())||0,bird.y))return false;
-    if(bomberFuseRemaining(state)>BOMBER_RELEASE_REMAINING_S)return false;
+    if(!bomb||bomb.exploded||!isActive(session)||(!forced&&state.dead))return false;
+    if(!forced){
+      const player=currentPlayer(),bird=actorLocation(state.actor,session);
+      if(!player||distance(player,bird)>5)return false;
+      if(window.DevRandomRuin?.isPlayerInShaft&&window.DevRandomRuin.isPlayerInShaft()!==true)return false;
+      if(Number(session.getPlayerY?.())>bird.y-.4)return false;
+      if(overheadBlocked(player.x,player.z,Number(session.getPlayerY?.())||0,bird.y))return false;
+      if(bomberFuseRemaining(state)>BOMBER_RELEASE_REMAINING_S)return false;
+    } // A shot-down carrier drops its still-live projectile immediately; ordinary flight keeps the 7s approach rule.
     const group=bomb.group;
     if(!session.scene||!group?.parent||!window.Shattercasks?.releaseBurdenDownward)return false;
     const world=group.getWorldPosition(new window.THREE.Vector3());
     session.scene.add(group);group.position.copy(world);group.quaternion.identity();group.scale.setScalar(1);
     bomb.carried=false;bomb.enemyCarrier=null;
-    if(window.Shattercasks.releaseBurdenDownward(bomb,'skeeri-bomber')){
+    if(window.Shattercasks.releaseBurdenDownward(bomb,forced?'skeeri-carrier-defeated':'skeeri-bomber')){
       state.bomb=null;snapshot.bombsDropped++;
       window.__farmLog?.('[skeeri] dropped bomb with '+((bomb.fuseSeconds||14)-(performance.now()-bomb.spawnedAtMs)/1000).toFixed(1)+'s fuse','combat');
       return true;
