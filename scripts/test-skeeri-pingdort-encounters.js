@@ -540,6 +540,31 @@ async function check(){
     assert.equal(geneticsHost.CreatureGenetics.stableEntryRole({kind,genotype:{sizeClass:'large'}}),
       'companion',`${kind} Large variants must remain companions, never mounts`);
   } // Assert real Stable behavior instead of an obsolete source-text spelling.
+  // Exercise the production contact callback against each *actual* tradition's resource ID.
+  // A rejected or fully negated dive must not apply a condition through the damage-authority bypass.
+  const skeeriSource=read('docs/js/skeeri-ruins.js'); // Test uses the shipped touchPlayer implementation, not an independently copied mapping.
+  const diveStart=skeeriSource.indexOf('  function touchPlayer('),diveEnd=skeeriSource.indexOf('  function advance(',diveStart);
+  assert(diveStart>=0&&diveEnd>diveStart,'Skeeri dive contact is available for condition regression');
+  const afflictions=[]; // Per-hit receipt used to verify the current natural/planar attack specification.
+  const divePlayer={health:100},diveState={struck:false,spec:{damage:7},tier:0,actor:{x:0,y:0,def:{modelWidth:.65}},segment:{}};
+  let damageResponse=null; // Set to false/zero-applied to simulate iframe and fully resisted hits.
+  const diveWindow={TzatzulFlightRuntime:{sweptBodyHit:()=>0},Combat:{deps:{damagePlayer(){
+    if(damageResponse===false||damageResponse?.applied===0)return damageResponse;
+    divePlayer.health-=7;return damageResponse||{applied:7};
+  }}},ResourceSystem:{addAffliction:(target,id,amount)=>{afflictions.push({target,id,amount});return amount;}}};
+  const liveTouch=new Function('deps','window','targetBox','NATURAL','snapshot',skeeriSource.slice(diveStart,diveEnd)+'\nreturn touchPlayer;')(
+    {player:divePlayer},diveWindow,()=>({min:{x:-1,y:-1,z:-1},max:{x:1,y:1,z:1}}),'natural',{hits:0});
+  for(const [theme,id] of [['natural','infectedStamina'],['tothal','windblownStamina'],['hronal','burningHealth'],['kanthic','soulweightedHealth']]){
+    divePlayer.health=100;diveState.struck=false;damageResponse=null;afflictions.length=0;
+    liveTouch({theme},diveState,{x:0,y:0,z:0},{x:0,y:0,z:0});
+    assert.deepEqual(afflictions.map(effect=>effect.id),[id],theme+' diving Skeeri apply their own tradition condition on contact');
+    assert.equal(afflictions[0].amount,theme==='natural'?8:6,'natural infection and planar buildup have their intended strengths');
+  }
+  for(const response of [false,{applied:0,lethal:false}]){
+    divePlayer.health=100;diveState.struck=false;damageResponse=response;afflictions.length=0;
+    liveTouch({theme:'kanthic'},diveState,{x:0,y:0,z:0},{x:0,y:0,z:0});
+    assert.equal(afflictions.length,0,'a rejected or shielded dive must not apply Soulweight');
+  }
   console.log('Skeeri/Pingdort encounters, inherited flight colors and Nelk light-coat genetics PASS');
 }
 check().catch(error=>{console.error(error);process.exitCode=1;});
