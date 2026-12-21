@@ -11,6 +11,8 @@
   const MELODY_PERCUSSION_VOLUME=1; // A scored +9-semitone hit is distinct and substantially louder than the numbered stonebeat meter.
   const movement=new WeakMap(); // Per physical mechanism: previous progress/direction, to play once per motion or reversal.
   const plateStates=new WeakMap(); // Per physical pressure plate: last pressed state, to suppress continuous audio.
+  const pedestalSlides=new WeakMap(); // Per key-statue plinth: the single owned playback handle stops on completion, retrieval or map teardown.
+  let pedestalSlideStarts=0,pedestalSlideStops=0; // Mobile diagnostics confirm a 60-second press never restarts its grind on each simulation tick.
   const debug={lastCue:null,lastPitch:1,lastSpan:null,lastTempo:1,lastPitchMode:'neutral',plays:0,metronomeBeats:0,percussionHits:0,lastPercussionVolume:0,lastPercussionPitchSemitones:null,lastPercussionScheduledAtMs:null,lastMetronomeDownbeat:false,metronomeSource:null,metronomePreloaded:null,metronomeReadyState:null,metronomeVolume:0,metronomeError:null}; // Mobile diagnostics prove which recorded pick cue was dispatched and whether its preload is ready. // Mobile-friendly pitch-versus-tempo playback diagnostics.
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   function spanFor(object,explicitSize){
@@ -67,6 +69,21 @@
   function mechanism(object=null,options={}){
     try{root.GameFeel?.mechanismMoved?.(object,options);}catch(_){} // Moving stone rumbles the camera and, right after a solve, earns the reveal shot.
     return play('stoneMechanism',pitchFor('mechanism',object,options),spanFor(object,options.size),object,options);
+  }
+  function startPedestalSlide(object){
+    if(!object)return false;
+    if(pedestalSlides.has(object))return true; // A reread of encounter progress never starts a second layer.
+    const handle=root.AudioSystem?.startObjectSfxCrossfadeLoop?.('stoneMechanism',sourceFor(object));
+    if(!handle)return false;
+    pedestalSlides.set(object,handle);pedestalSlideStarts++;
+    debug.lastCue='stoneMechanism-loop';debug.plays++;
+    return true;
+  }
+  function stopPedestalSlide(object){
+    const handle=object&&pedestalSlides.get(object);
+    if(!handle)return false;
+    pedestalSlides.delete(object);handle.stop?.();pedestalSlideStops++;
+    return true;
   }
   function progress(step,total){ // Partial success on a multi-part puzzle: rising bell rung (the final step plays puzzleComplete instead).
     try{return !!root.GameFeel?.progressNote?.(step,total);}catch(_){return false;}
@@ -151,6 +168,6 @@
     if(options.silent||previous===undefined&&!next)return false; // An initial unpressed plate is silent.
     return activator(object,options); // A newly seated or released stone plate clicks only on its state edge.
   }
-  return Object.freeze({pitchFor,spanFor,activator,mechanism,puzzleComplete,progress,igniteTorch,igniteAmmo,metronomeTick,melodyPercussionTick,metronomeStop,watchMovement,watchPlate,
-    debugSnapshot:()=>({...debug,trackedMotion:'per-object',trackedPlates:'per-object'})});
+  return Object.freeze({pitchFor,spanFor,activator,mechanism,startPedestalSlide,stopPedestalSlide,puzzleComplete,progress,igniteTorch,igniteAmmo,metronomeTick,melodyPercussionTick,metronomeStop,watchMovement,watchPlate,
+    debugSnapshot:()=>({...debug,trackedMotion:'per-object',trackedPlates:'per-object',pedestalSlideStarts,pedestalSlideStops,activePedestalSlides:pedestalSlideStarts-pedestalSlideStops})});
 });
