@@ -2554,9 +2554,11 @@
     const intent=rope.braking?adjustmentIntent(rope):ropeIntent(rope);
     if(!rope.braking && intent.strength>0.08 && Number.isFinite(intent.steerX)&&Number.isFinite(intent.steerZ)){
       const facingYaw=Math.atan2(intent.steerZ,intent.steerX); // Rotate the rider toward camera-relative left-stick intention independently of the slower rope swing plane.
-      deps.player.angle=facingYaw;
-      const facing=deps.setFacingAngle?deps:window.Combat?.deps;
-      facing?.setFacingAngle?.(facingYaw);
+      if(deps.player.angle!==facingYaw){
+        deps.player.angle=facingYaw; // Only publish a changed facing direction; repeated stick samples do not dirty the portrait.
+        const facing=deps.setFacingAngle?deps:window.Combat?.deps;
+        facing?.setFacingAngle?.(facingYaw);
+      }
     }
     const step=RopeCore.stepAttached(rope,rope.shaftRopeId&&rope.braking?fixedBrakeIntent:intent,dt,ropeSweepBlocked);
     const bob=updateRopeVisual(rope); // Blocked or not, the rider sits at the (safe) bob.
