@@ -1552,15 +1552,16 @@
       const doorScale={x:.95,y:wallHeight/3.74,z:1}; // Frame fitted to the vault's ceiling datum.
       const doorFrame=buildProp({...greatDoorData,parts:greatDoorData.parts.filter(part=>part.id!=='leaf')},
         'story_vault_shattered_great_door',6.5,doorZ,doorScale.x,doorScale.y,doorScale.z);
-      // The leaf was torn in two by corrupted root magic: two debrisified halves, each at 50% scale,
-      // stand against their own jamb with the fractured edge facing the opening. Nothing else is rubble.
+      // The leaf was torn in two by corrupted root magic: two full-height debrisified halves stand against
+      // their own jamb with the fractured edge facing the opening. Nothing else is rubble.
       const breach={generator:'DebrisifierV50',clusters:0,triangles:0,blockers:0,fallback:false,error:null}; // Mobile vault diagnostics.
       const breachMeshes=[]; // Stage all geometry before mounting, so a failed pass can fall back atomically.
       const leaf=greatDoorData.parts.find(part=>part.id==='leaf')?.transform;
       const post=greatDoorData.parts.find(part=>part.id==='post_left')?.transform;
-      const HALF_SCALE=.5;
       const jambX=post?Math.abs(post.x)-post.sx/2:1.6; // Inner face of each post, in door-local units.
-      const halfSize=leaf?[leaf.sx/2*doorScale.x*HALF_SCALE,leaf.sy*doorScale.y*HALF_SCALE,leaf.sz*doorScale.z*HALF_SCALE]:null;
+      const LANE_CLEAR=.68; // World X from the door centre that stays open: footprint lanes (6.04/6.95) plus decal half-width.
+      const halfWidth=jambX*doorScale.x-LANE_CLEAR; // As wide as each half can be while the ancient trail stays visible.
+      const halfSize=leaf?[halfWidth,leaf.sy*doorScale.y,leaf.sz*doorScale.z]:null; // Full door height and thickness.
       const halves=[{side:'left',sign:-1},{side:'right',sign:1}];
       const mirrorX=geometry=>{ // Reflect in X and swap each triangle's 2nd/3rd vertex so faces stay front-facing.
         geometry.scale(-1,1,1);
@@ -1576,6 +1577,21 @@
         const jamb=6.5+sign*jambX*doorScale.x;
         mesh.position.set(sign<0?jamb-box.min.x:jamb-box.max.x,0,doorZ+(leaf?.z||0)*doorScale.z);
       };
+      // Hallway pillars, cracked down the middle: each half leans away from the trail until its top rests on
+      // its side wall, as if the same roots dragged them apart. Sized from the authored ruin pillar shaft.
+      const PILLAR_ZS=[16,21]; // Between the open passage frames at 18.5/23.5.
+      const PILLAR_LEAN=9*Math.PI/180;
+      const shaft=pillarData?.parts?.find(part=>part.id==='shaft')?.transform;
+      const pillarHalf=[(shaft?.sx||.62)/2,3,shaft?.sz||.62]; // Half a shaft, tall enough to reach a lean against the wall.
+      const placePillarHalf=(mesh,sign,z)=>{ // Pivot on the inner foot, lean outward, slide until the top touches the wall.
+        const g=mesh.geometry;g.computeBoundingBox();
+        g.translate(sign<0?-g.boundingBox.max.x:-g.boundingBox.min.x,0,0);g.computeBoundingBox();g.computeBoundingSphere();
+        mesh.rotation.z=sign<0?PILLAR_LEAN:-PILLAR_LEAN;mesh.position.set(0,0,z);mesh.updateMatrixWorld(true);
+        const box=new THREE.Box3().setFromObject(mesh),wall=sign<0?5.02:7.98;
+        mesh.position.x=sign<0?wall-box.min.x:wall-box.max.x;mesh.updateMatrixWorld(true);
+        mesh.userData.worldBounds=new THREE.Box3().setFromObject(mesh); // Leaning: blockers use world bounds, not local.
+      };
+      const pillarSites=PILLAR_ZS.flatMap(z=>halves.map(h=>({...h,z})));
       try {
         if(!leaf||!halfSize)throw new Error('Authored Great Door leaf missing');
         generationMark('story-vault-fracturing-breach');
@@ -1591,10 +1607,28 @@
             const box=geometry.boundingBox,dx=box.max.x-box.min.x,dy=box.max.y,dz=box.max.z-box.min.z;
             if(![dx,dy,dz].every(Number.isFinite)||dx<=0||dy<=0||dz<=0)throw new Error('Invalid torn half bounds');
             geometry.translate(0,0,-(box.min.z+box.max.z)/2);
-            geometry.scale(halfSize[0]/(leaf.sx/2),halfSize[1]/leaf.sy,halfSize[2]/leaf.sz);
+            geometry.scale(halfSize[0]/dx,halfSize[1]/dy,halfSize[2]/dz); // Fit the fractured bounds, jagged edge included.
             geometry.computeBoundingBox();geometry.computeBoundingSphere();
             const mesh=new THREE.Mesh(geometry,stone);
             mesh.name='story_vault_torn_door_'+side;placeHalf(mesh,sign);
+            Object.assign(mesh.userData,{ruinNoPattern:true,devRuinFootprintIgnore:true,ancientBreach:true});
+            mesh.castShadow=false;mesh.receiveShadow=false;mesh.layers?.disable(1);
+            breachMeshes.push(mesh);
+            breach.triangles+=geometry.attributes.position.count/3;
+          }catch(error){geometry.dispose?.();throw error;}
+        }
+        for(const {side,sign,z} of pillarSites){
+          const geometry=api.damageStaticSlab({size:[pillarHalf[0]*2,pillarHalf[1],pillarHalf[2]],seed:'harlyao-vault-cracked-pillar-'+z+'-'+side,
+            recipe:{axis:'x',cut:50,tiltX:6,tiltZ:-4,jagged:40,crumble:75,upperMode:'discard',rubble:0,groundRubble:false}});
+          try{
+            if(sign>0)mirrorX(geometry);
+            geometry.computeBoundingBox();
+            const box=geometry.boundingBox,dx=box.max.x-box.min.x,dy=box.max.y,dz=box.max.z-box.min.z;
+            if(![dx,dy,dz].every(Number.isFinite)||dx<=0||dy<=0||dz<=0)throw new Error('Invalid cracked pillar bounds');
+            geometry.translate(0,0,-(box.min.z+box.max.z)/2);
+            geometry.scale(pillarHalf[0]/dx,pillarHalf[1]/dy,pillarHalf[2]/dz);
+            const mesh=new THREE.Mesh(geometry,stone);
+            mesh.name='story_vault_cracked_pillar_'+z+'_'+side;placePillarHalf(mesh,sign,z);
             Object.assign(mesh.userData,{ruinNoPattern:true,devRuinFootprintIgnore:true,ancientBreach:true});
             mesh.castShadow=false;mesh.receiveShadow=false;mesh.layers?.disable(1);
             breachMeshes.push(mesh);
@@ -1612,12 +1646,18 @@
           Object.assign(mesh.userData,{ruinNoPattern:true,devRuinFootprintIgnore:true,ancientBreach:true});
           breachMeshes.push(mesh);
         }
+        for(const {side,sign,z} of pillarSites){
+          const geometry=new THREE.BoxGeometry(...pillarHalf);geometry.translate(0,pillarHalf[1]/2,0);
+          const mesh=new THREE.Mesh(geometry,stone);mesh.name='story_vault_cracked_pillar_'+z+'_'+side;placePillarHalf(mesh,sign,z);
+          Object.assign(mesh.userData,{ruinNoPattern:true,devRuinFootprintIgnore:true,ancientBreach:true});
+          breachMeshes.push(mesh);
+        }
       }
       for(const mesh of breachMeshes){
         root.add(mesh);
-        const b=mesh.geometry.boundingBox,p=mesh.position,top=b.max.y; // Fixed bounds: the halves are solid stone.
+        const w=mesh.userData.worldBounds,b=mesh.geometry.boundingBox,p=mesh.position,top=w?w.max.y:b.max.y; // Fixed bounds: solid stone.
         DS.registerBlocker({id:mesh.name,scope:SCOPE,
-          bounds:{minX:p.x+b.min.x,maxX:p.x+b.max.x,minZ:p.z+b.min.z,maxZ:p.z+b.max.z},
+          bounds:w?{minX:w.min.x,maxX:w.max.x,minZ:w.min.z,maxZ:w.max.z}:{minX:p.x+b.min.x,maxX:p.x+b.max.x,minZ:p.z+b.min.z,maxZ:p.z+b.max.z},
           blocksAt:(_x,_z,height,_record,_radius,options)=>{
             const feet=Number(options.worldY??options.y??0);
             return feet<top-1e-5&&feet+height>1e-5;
@@ -1625,11 +1665,13 @@
         breach.blockers++;
       }
       breach.clusters=breachMeshes.length;
-      // Black corrupted roots wrap the frame and both halves. Grown after entry by the Root Growth Author's
-      // own cover solver (LiveRootGrowth.createCoverAsync + the Life Temple root recipes); never blocks entry.
+      // Corrupted roots emerge from the approach walls and spread over the cracked pillars (which rest against
+      // those walls), the door frame and both torn halves: ONE cover over all of it, so strands run continuously
+      // from wall onto stone. Grown after entry by the Root Growth Author's own cover solver
+      // (LiveRootGrowth.createCoverAsync + the Life Temple root recipes); never blocks entry.
       breach.roots={state:'pending',strands:0,error:null};
       const growDoorRoots=async()=>{
-        const LRG=window.LiveRootGrowth,FG=window.FoliageGenerator,SA=window.StoneAgeRuinScenery;
+        const LRG=window.LiveRootGrowth,FG=window.FoliageGenerator;
         try{
           if(!LRG?.createCoverAsync||!FG?.normalizeSurfaceGrowth)throw new Error('Root Growth Author cover is unavailable.');
           const response=await fetch(new URL('config/pieces/temple.json',document.baseURI));
@@ -1637,16 +1679,23 @@
           const authored=((await response.json()).surfaceGrowth||[]).filter(item=>item.kind==='roots');
           if(!authored.length)throw new Error('Life Temple root recipe is missing.');
           const CR=window.CorruptedRoots,rootColor=CR?.COLOR||'#24211d'; // Shared Hachutu corrupted-root look (js/root-materials.js).
-          const base=(SA?.coverRecipes?SA.coverRecipes(authored,rootColor):authored.map(item=>({...item,color:rootColor})))
-            .filter(item=>item.kind==='roots'&&item.target!=='floors').map(item=>({...item,target:'walls'}));
+          // The temple's own root layers, thinned: fewer and slimmer strands so the stone still reads underneath.
+          const base=authored.filter(item=>item.target!=='floors').map(({rootMaterial:_t,...item})=>({...item,target:'walls',color:rootColor,
+            radius:item.radius*.4,count:Math.min(80,Math.round(item.count*1.2)),strandLimit:Math.min(80,Math.round(item.strandLimit*1.2)),
+            density:item.density*.6,radiusScaleMin:.6,radiusScaleMax:1})); // Slim strands; the count now covers both walls too.
           const recipes=CR?.recipes?CR.recipes(base):base.map(item=>({...item,rootMaterial:'corrupted'}));
           const target=new THREE.Group(); // Root-space clones: the growth lands exactly on the visible stone.
+          for(const [minX,maxX] of [[4.6,5],[8,8.4]]){ // Hidden proxies of the two hallway walls, inner face at x=5 / x=8.
+            const proxy=new THREE.Mesh(new THREE.BoxGeometry(maxX-minX,wallHeight,28-doorZ),new THREE.MeshBasicMaterial({color:0x363733}));
+            proxy.position.set((minX+maxX)/2,wallHeight/2,(doorZ+28)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};target.add(proxy);
+          }
           for(const source of [doorFrame,...breachMeshes]){
             const copy=source.clone(true);
             copy.traverse(node=>{if(node.isMesh)node.userData={...node.userData,surfaceFoliageRole:'walls'};});
             target.add(copy);
           }
           const cover=await LRG.createCoverAsync({THREE,foliage:FG,target,recipes,seed:'harlyao-vault-door-roots',floorY:0});
+          for(const proxy of target.children)if(proxy.userData?.vaultWallProxy){proxy.geometry.dispose();proxy.material.dispose();} // Only the hidden wall stand-ins.
           if(ruin?.localeRoot!==root){cover.dispose();return;} // Exited or rerolled while growing.
           root.add(cover.targetGrowth);
           cover.targetGrowth.name='story_vault_door_roots';
@@ -1744,18 +1793,9 @@
         decalImage.onload=()=>{
           if(ruin?.localeRoot!==root)return; // Exited/rerolled vaults must never receive stale textures.
           try{
-            const canvas=document.createElement('canvas');
-            canvas.width=decalImage.naturalWidth;canvas.height=decalImage.naturalHeight;
-            const ctx=canvas.getContext('2d',{willReadFrequently:true});
-            ctx.drawImage(decalImage,0,0);
-            const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
-            for(let i=0;i<pixels.data.length;i+=4){
-              const gray=(pixels.data[i]+pixels.data[i+1]+pixels.data[i+2])/765;
-              pixels.data[i]=0;pixels.data[i+1]=0;pixels.data[i+2]=0;
-              pixels.data[i+3]=Math.round(pixels.data[i+3]*Math.max(0,Math.min(1,(.90-gray)*3)));
-            } // Preserve authored transparency, including antialiased edges.
-            ctx.putImageData(pixels,0,0);
-            const texture=new THREE.CanvasTexture(canvas);
+            // The authored PNGs are already dark ink on transparency: use them directly. No canvas pixel
+            // read (getImageData), which a cross-origin or file:// page refuses, leaving the prints invisible.
+            const texture=new THREE.Texture(decalImage);
             texture.colorSpace=THREE.SRGBColorSpace;texture.needsUpdate=true;
             material.map=texture;material.opacity=.92;material.needsUpdate=true;
             asset.ready=true;
