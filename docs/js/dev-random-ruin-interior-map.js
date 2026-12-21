@@ -1708,16 +1708,8 @@
             const proxy=new THREE.Mesh(new THREE.PlaneGeometry(z1-z0,BAND,8,3),new THREE.MeshBasicMaterial({color:0x363733})); // Visible face only.
             proxy.rotation.y=facing>0?Math.PI/2:-Math.PI/2; // Plane normal +Z turned to face into the hall.
             proxy.position.set(x,BAND/2,(z0+z1)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};target.add(proxy);
-            for(const mesh of breachMeshes){
-              const w=mesh.userData.worldBounds;
-              if(/cracked_pillar/.test(mesh.name)&&w&&(w.min.x+w.max.x)/2<6.5===facing>0&&mesh.position.z>=z0&&mesh.position.z<z1)cloneAsWall(target,mesh);
-            }
             jobs.push([target,amount,true,'wall-'+(facing>0?'w':'e')+'-'+Math.round(z0)]);
           }
-          const doorTarget=new THREE.Group();
-          for(const mesh of breachMeshes)if(!/cracked_pillar/.test(mesh.name))cloneAsWall(doorTarget,mesh);
-          cloneAsWall(doorTarget,doorFrame);
-          jobs.push([doorTarget,1.2,false,'door']);
           const group=new THREE.Group();group.name='story_vault_door_roots';
           const SA=window.StoneAgeRuinScenery;
           let strands=0;
@@ -1729,6 +1721,45 @@
             cover.targetGrowth.name='story_vault_'+seed+'_roots';
             group.add(cover.targetGrowth);strands+=cover.getDiagnostics().shapeStrands||0;
           }
+          // The door frame, both torn halves and all four cracked pillar halves are gripped by roots that come OUT
+          // of those wall roots: LiveRootGrowth samples the grown wall vegetation as its source (growthSource),
+          // grows bridging branches from it to each piece and wraps them. The real stone stays visible.
+          // LiveRootGrowth wraps its targets from the inside (it was built for roots that replace hidden furniture),
+          // so it gets stand-ins inflated by GRIP_PAD on every side: the wrap then lands on the visible stone face.
+          const GRIP_PAD=.12,worldScale=new THREE.Vector3();
+          const inflate=copy=>{copy.updateMatrixWorld(true);copy.traverse(mesh=>{
+            if(!mesh.isMesh)return;
+            const g=mesh.geometry.clone();g.computeBoundingBox();
+            const b=g.boundingBox,c=b.getCenter(new THREE.Vector3()),size=b.getSize(new THREE.Vector3());mesh.getWorldScale(worldScale);
+            const pad=axis=>(size[axis]+2*GRIP_PAD/Math.abs(worldScale[axis]||1))/Math.max(1e-4,size[axis]);
+            g.translate(-c.x,-c.y,-c.z);g.scale(pad('x'),pad('y'),pad('z'));g.translate(c.x,c.y,c.z);
+            mesh.geometry=g;
+          });return copy;};
+          const gripTarget=new THREE.Group();
+          for(const mesh of breachMeshes)gripTarget.add(inflate(mesh.clone()));
+          gripTarget.add(inflate(doorFrame.clone(true)));
+          const wallRoots=new THREE.Group(); // Sampling view of the wall covers (shared geometry, root-space transforms).
+          group.updateMatrixWorld(true);
+          group.traverse(mesh=>{if(mesh.isMesh){const copy=new THREE.Mesh(mesh.geometry,mesh.material);mesh.matrixWorld.decompose(copy.position,copy.quaternion,copy.scale);wallRoots.add(copy);}});
+          wallRoots.userData.generatedStrands=strands;
+          const grip=await LRG.createAsync({THREE,foliage:FG,target:gripTarget,growthSource:wallRoots,
+            rootFinish:CR?.FINISH||{color:rootColor,texture:'assets/textures/wibbly_surface.png'},
+            recipe:{seed:'harlyao-vault-grip',floorY:0,branchCount:28,branchRadius:.09,bend:.9,arcConcavity:.5,
+              targetDensity:2,strandLimit:80,targetLength:6,radius:.1,curl:1.4,shapeInset:0,volumeFillDepth:0,showGuide:false}});
+          if(ruin?.localeRoot!==root){grip.dispose();disposeStoryVaultRoot(group);return;}
+          grip.setProgress(1); // Fully grown: the break-in happened long ago.
+          grip.group.name='story_vault_grip_roots';
+          CR?.adopt?.(grip.targetGrowth);for(const branch of [...grip.branches,...grip.connectors])CR?.adopt?.(branch); // Shared material; never the hidden stone clones.
+          group.add(grip.group);strands+=grip.getDiagnostics().branchCount||0;
+          // The grip's own wrap stays inside the stone, so the pieces also get a visible surface wrap; the grip's
+          // branches arrive from the walls into it.
+          const pieceTarget=new THREE.Group();
+          for(const mesh of breachMeshes)cloneAsWall(pieceTarget,mesh);
+          cloneAsWall(pieceTarget,doorFrame);
+          const pieces=await LRG.createCoverAsync({THREE,foliage:FG,target:pieceTarget,recipes:recipesFor(1.1,false),seed:'harlyao-vault-roots-pieces',floorY:0});
+          if(ruin?.localeRoot!==root){pieces.dispose();disposeStoryVaultRoot(group);return;}
+          try{SA?.compactFloorCover?.(pieces.targetGrowth,1);}catch(_){}
+          pieces.targetGrowth.name='story_vault_piece_roots';group.add(pieces.targetGrowth);strands+=pieces.getDiagnostics().shapeStrands||0;
           group.traverse(node=>{node.userData.devRuinFootprintIgnore=true;node.userData.ruinNoPattern=true;});
           root.add(group);
           breach.roots={state:'ready',strands,error:null};
