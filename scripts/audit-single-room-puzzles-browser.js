@@ -140,8 +140,11 @@ async function main(){
             &&(kind!=='nativeBrazier'||(s.counts.requiresCarriedTorch||0)>0)
             &&(kind!=='statueDefense'||s.controls>=2)
             &&(kind!=='findBlocks'||(s.trial.findBlocks?.blocks?.length===4
-              &&s.trial.findBlocks?.weighted===0&&s.trial.findBlocks?.blocks?.[2]?.available===true
-              &&s.trial.findBlocks?.fireReady===true&&s.trial.findBlocks?.witchBombReady===true));
+              &&s.trial.findBlocks?.weighted===0&&s.trial.findBlocks?.layout?.version===2
+              &&s.trial.findBlocks?.layout?.slots?.length===4&&s.trial.findBlocks?.layout?.verifiedPushes>0
+              &&s.trial.findBlocks.blocks.every(b=>b.available===(b.kind==='climb'))
+              &&(!s.trial.findBlocks.layout.fire||s.trial.findBlocks.sourceFireHazard===true)
+              &&(!s.trial.findBlocks.layout.bomb||s.trial.findBlocks.bombTarget?.present===true)));
           if(row.ok||(!row.ready&&row.error&&!/Rope controller declined/.test(row.error)))break;
           await page.waitForTimeout(350);
         }

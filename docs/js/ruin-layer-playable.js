@@ -451,7 +451,9 @@
           challenge=Challenges.compose({
             THREE,parent:activeRoot,room,y:floor.y,id:room.id,kind:room.challenge,side:wing.side,
             ruinTier:ruin.tier??plan.options?.tier??null, // The original cave/hole/lich rarity is shared by every wing's song.
-            theme:ruin.theme||null,layeredWing:true,DynamicSurfaces:DS,pitClearance:pitDepths.get(floor.floor),
+            slotStart:{x:wing.side==='E'?room.x+.65:wing.side==='W'?room.x+room.w-.65:cx,
+              z:wing.side==='S'?room.z+.65:wing.side==='N'?room.z+room.d-.65:cz},
+            theme:ruin.theme||null,ruinSeed:ruin.seed??plan.options?.seed??0,layeredWing:true,DynamicSurfaces:DS,pitClearance:pitDepths.get(floor.floor),
             RuinLayerDefense:Defense,mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),
             isActive:()=>record.solved===i&&!owner.disposed
               &&(room.challenge!=='findBlocks'||Math.abs(Number(getPlayerY?.())-floor.y)<4.5), // Stacked block barriers must not project onto a lower floor.
@@ -485,8 +487,8 @@
               if(delay>0&&typeof setTimeout==='function')setTimeout(openGate,delay);else openGate();
             }
           });
-          challenge.x=cx;challenge.z=cz;challenge.floorY=floor.y;challenge.gate=null;
-          challenge.restoreSolved=()=>{roomLight.active=true;if(gateLight)gateLight.active=true;setGate(challenge,false,true);}; // A reload opens the same real voxel gate without repeating puzzle audio.
+          challenge.x=challenge.plate?.position?.x??cx;challenge.z=challenge.plate?.position?.z??cz;challenge.floorY=floor.y;challenge.gate=null;
+          challenge.restoreSolved=()=>{challenge.restorePuzzle?.();challenge.solved=true;roomLight.active=true;if(gateLight)gateLight.active=true;setGate(challenge,false,true);}; // A reload opens the same real voxel gate without repeating puzzle audio.
           const next=wing.corridors[i+1];
           if(next){
             const nextRoom=wing.rooms[i+1],door=roomDoors.get(nextRoom?.id);
@@ -504,11 +506,12 @@
             const pending={challenge,room,floorY:floor.y}; // Shared descriptor for initial linking and native-session recovery.
             ropeRooms.push(pending);pendingRopes.add(pending);
           }
-          broodCandidates.push({room,parent:activeRoot});
-          if(secrets.length<6){ // Optional rewards have a bounded per-ruin footprint; even dense five-floor layouts stay mobile-safe.
+          if(room.challenge!=='findBlocks')broodCandidates.push({room,parent:activeRoot}); // Deferred compound plans own the chamber; optional furniture may not invade its reserved slots.
+          if(room.challenge!=='findBlocks'&&secrets.length<6){ // Optional rewards have a bounded per-ruin footprint; even dense five-floor layouts stay mobile-safe.
             const secret=root.RuinHiddenSecrets?.create?.({room,seed:ruin.seed??plan.options?.seed??0,
               theme:ruin.theme,skeeriPalette:options.skeeriPalette,ruinTier:ruin.tier??plan.options?.tier,THREE,parent:activeRoot,DynamicSurfaces:DS,
               mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
+              slotReservations:challenge.slotLayout?.reservations,
               allowBrood:secrets.filter(entry=>entry.babies>0).length<2, // At most two independent hatchling shelves in the entire layered ruin.
               addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange});
             if(secret)secrets.push(secret); // No existing challenge or objective ownership is changed.
@@ -680,8 +683,9 @@
         doorCount:roomDoors.size}, // Mobile debug includes room ID, structural audit and suspended NPC totals.
       defenseErrors:states.flatMap(r=>r.challenges.filter(c=>c.kind==='statueDefense'&&c.error)
         .map(c=>({id:c.id,error:c.error,attempts:c.attempts}))),
+      puzzleSlots:states.flatMap(r=>r.challenges.filter(c=>c.slotLayout).map(c=>({id:c.id,...c.slotLayout}))), // Generation-time mobile placement diagnostics.
       findBlocks:states.flatMap(r=>r.challenges.filter(c=>c.kind==='findBlocks')
-        .map(c=>({id:c.id,ready:c.ready,linked:c.linked,error:c.error,variant:c.variant,netVariant:c.netVariant,progress:c.snapshot?.()?.weighted??0}))), // In-game mobile diagnostics show each compound chamber's progress and installed variants.
+        .map(c=>{const state=c.snapshot?.();return {id:c.id,ready:c.ready,linked:c.linked,error:c.error,variant:c.variant,netVariant:c.netVariant,progress:state?.weighted??0,layout:state?.layout??null};})), // In-game mobile diagnostics show each compound chamber's progress and installed variants.
       pendingRuntimeLinks:states.flatMap(record=>{
         const stage=record.challenges[record.solved];
         if(!stage)return [];
@@ -701,3 +705,4 @@
   }
   return Object.freeze({mount,planWingPitClearances,projectedExtent,collect,selectGrid,selectWingFeatures,roomLights:()=>liveOwner&&!liveOwner.disposed?liveOwner.roomLights():[]});
 });
+

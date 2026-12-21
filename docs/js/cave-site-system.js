@@ -1471,7 +1471,7 @@
     if (!['timedMelody','fireSconces','cavePressurePlate'].includes(kind)) kind = 'cavePressurePlate';
     try {
       const compose = challengeKind => creator({
-        THREE:window.THREE,parent:scene,room,id:puzzle.id,kind:challengeKind,y:0,area:key,authoredCliffDoor:true,
+        THREE:window.THREE,parent:scene,room,id:puzzle.id,kind:challengeKind,y:0,area:key,authoredCliffDoor:true,ruinSeed:0,
         sampleCaveFloorY:(x,z)=>{
           const tileY=Number(mapData.floorSurfaceByTile?.[tileKey(Math.floor(x),Math.floor(z))]); // Same carved tile elevation used by the movement grid.
           const caveFloorY=Number(mapData.floorSurfaceY); // Legacy caves can supply only a map-wide ground height.

@@ -167,7 +167,7 @@
             throw new Error('Witch-bomb dispenser did not register.');
           const candidates=[{x:record.x+1.3,z:record.z},{x:record.x-1.3,z:record.z},
             {x:record.x,z:record.z+1.3},{x:record.x,z:record.z-1.3}]; // Pick an adjacent walkable bank, never a chasm or the outside wall.
-          const spot=candidates.find(p=>p.x>1&&p.x<room.bounds.maxX-1&&p.z>1&&p.z<room.bounds.maxZ-1
+          const spot=record.params?.switchSite||candidates.find(p=>p.x>1&&p.x<room.bounds.maxX-1&&p.z>1&&p.z<room.bounds.maxZ-1
             &&!(room.gaps||[]).some(g=>g.axis==='x'?p.x>=g.start&&p.x<g.end:p.z>=g.start&&p.z<g.end));
           if(!spot)throw new Error('No walkable position for the witch-bomb projectile switch.');
           const material=G.ProceduralFurniture?.makePartMaterial?.({
@@ -177,6 +177,7 @@
           const stand=new THREE.Mesh(new THREE.BoxGeometry(.68,.93,.68),material);
           stand.name='composed_witch_bomb_target_stand_'+record.id;
           stand.position.set(origin.x+spot.x,.465,origin.z+spot.z);
+          if(Number.isFinite(spot.faceX)&&Number.isFinite(spot.faceZ))stand.rotation.y=Math.atan2(-spot.faceX,-spot.faceZ); // Match the validated approach from the dispenser.
           stand.userData.devRuinFootprintIgnore=true;owner.root.add(stand);owner.generated.push(stand);
           const marker=new THREE.Mesh(new THREE.BoxGeometry(.56,.56,.12),material);
           marker.name='composed_witch_bomb_projectile_target_'+record.id;
@@ -317,3 +318,4 @@
 
   return Object.freeze({ SIZE, plan, mount });
 });
+

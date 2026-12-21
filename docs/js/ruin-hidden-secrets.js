@@ -65,12 +65,23 @@
       ?[[1.55,1.55],[2.6,2.55],[3.3,1.95],[4.6,3.4]]
       :spec.kind==='suspended'?[[1.55,1.55],[2.6,2.55],[2.50,2.35]]
       :[[1.55,1.55],[2.6,2.55]];
+    // Mandatory puzzle allocations include future motion and standing/aiming space;
+    // do not construct an optional cache over that space, even if its floor is walkable.
+    const reservedSites=options.slotReservations||[];
+    const clearCorner=corner=>{
+      if(!spec.kind)return true;
+      const dx=spec.kind==='closet'?5:4,dz=spec.kind==='closet'?4.6:4;
+      const a={minX:(corner&1)?room.x+room.w-dx:room.x,maxX:(corner&1)?room.x+room.w:room.x+dx,
+        minZ:(corner&2)?room.z+room.d-dz:room.z,maxZ:(corner&2)?room.z+room.d:room.z+dz};
+      const intersects=(x,z,hx,hz)=>x+hx>a.minX&&x-hx<a.maxX&&z+hz>a.minZ&&z-hz<a.maxZ;
+      return reservedSites.every(r=>!intersects(r.x,r.z,r.hx+.45,r.hz+.45)&&(!r.approach||!intersects(r.approach.x,r.approach.z,.5,.5)));
+    };
     let chosenCorner=-1; // Try all four authored corner orientations before giving up rather than leaving a floating plate.
     for(let offset=0;offset<4;offset++){
       const corner=(spec.corner+offset)%4;
-      if(requiredSites.every(([x,z])=>supportedSite(corner,x,z))){chosenCorner=corner;break;}
+      if(clearCorner(corner)&&requiredSites.every(([x,z])=>supportedSite(corner,x,z))){chosenCorner=corner;break;}
     }
-    if(spec.kind&&chosenCorner<0)return null;
+    if(spec.kind&&chosenCorner<0){if(!spec.babies)return null;spec.kind=null;spec.trigger=null;}
     if(chosenCorner>=0)spec.corner=chosenCorner;
     // Validate a specific two-stone staircase, not just a collection of empty spawn points.
     const worldAt=(corner,dx,dz)=>({x:(corner&1)===0?room.x+dx:room.x+room.w-dx,
@@ -367,20 +378,22 @@
         const minDistance=Math.max(5,Math.min(room.w,room.d)*.4); // Scale the minimum with the room, measured center to center.
         const placementRoot=options.placementRoot||(parent.parent?.isScene?parent.parent:parent);
         const clear=placement?.reservations?.(placementRoot,THREE,[],{bounds:room}); // Include the existing challenge, the cache and the reserved brood course.
-        const candidates=[]; // Coarse interior grid; no per-frame search or shared RNG consumption.
-        for(let dz=1.5;dz<=room.d-1.5;dz+=2)for(let dx=1.5;dx<=room.w-1.5;dx+=2){
-          const point=at(dx,dz),distance=Math.hypot(point.x-switchAt.x,point.z-switchAt.z);
-          if(distance>=minDistance)candidates.push({dx,dz,point,distance});
-        }
-        candidates.sort((a,b)=>b.distance-a.distance||hash(rec.id+':fire:'+a.dx+':'+a.dz)-hash(rec.id+':fire:'+b.dx+':'+b.dz));
-        for(const {dx,dz,point} of candidates){
-          if(broodReservation&&point.x+.8>broodReservation.minX&&point.x-.8<broodReservation.maxX&&point.z+.8>broodReservation.minZ&&point.z-.8<broodReservation.maxZ)continue;
-          if(clear?.(point.x,point.z,floor,.8,1.15)===false)continue;
-          if(![[0,0],[-.65,0],[.65,0],[0,-.65],[0,.65]].every(([x,z])=>supportedSite(spec.corner,dx+x,dz+z)))continue;
-          if(DS?.blockerAt?.(point.x,point.z,{radius:.8,actorHeight:1.15,y:floor,worldY:floor+.1}))continue;
-          group.userData.ruinPlacementReservations??=[];
-          group.userData.ruinPlacementReservations.push({minX:point.x-.8,maxX:point.x+.8,minZ:point.z-.8,maxZ:point.z+.8,minY:floor,maxY:floor+1.15}); // Later room furniture must leave the ignition approach open.
-          source=point;break;
+        const Slots=root.RuinPuzzleSlots||(typeof require==='function'?require('./ruin-puzzle-slots.js'):null);
+        const walkable=p=>supportedSite(spec.corner,(p.x-edgeX)*sx,(p.z-edgeZ)*sz,0,.1)
+          &&!DS?.blockerAt?.(p.x,p.z,{radius:.1,actorHeight:1.15,y:floor,worldY:floor+.1});
+        if(Slots){
+          const alloc=Slots.create(room,{seed,id:rec.id+':hidden-fire',walkable,start:switchAt});
+          const site=alloc.pick({id:'hidden-fire-source',hx:.8,
+            filter:p=>Math.hypot(p.x-switchAt.x,p.z-switchAt.z)>=minDistance
+              &&!(broodReservation&&p.x+.8>broodReservation.minX&&p.x-.8<broodReservation.maxX&&p.z+.8>broodReservation.minZ&&p.z-.8<broodReservation.maxZ)
+              &&clear?.(p.x,p.z,floor,.8,1.15)!==false
+              &&!DS?.blockerAt?.(p.x,p.z,{radius:.8,actorHeight:1.15,y:floor,worldY:floor+.1}),
+            score:p=>Math.hypot(p.x-switchAt.x,p.z-switchAt.z),preferFraction:.5});
+          if(site){
+            group.userData.ruinPlacementReservations??=[];
+            group.userData.ruinPlacementReservations.push({minX:site.x-.8,maxX:site.x+.8,minZ:site.z-.8,maxZ:site.z+.8,minY:floor,maxY:floor+1.15});
+            source=site;
+          }
         }
       }
       if(source)fireAt(switchAt.x,switchAt.z,source);

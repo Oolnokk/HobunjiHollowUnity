@@ -21,10 +21,10 @@
 // Pure logic; runs under node and in the browser.
 (function (root, factory) {
   const isCjs = typeof module === 'object' && module.exports;
-  const api = factory(isCjs ? require('./rope-launch.js') : root.RopeLaunch, isCjs ? require('./rope-core.js') : root.RopeCore);
+  const api = factory(isCjs ? require('./rope-launch.js') : root.RopeLaunch, isCjs ? require('./rope-core.js') : root.RopeCore, isCjs ? require('./ruin-puzzle-slots.js') : root.RuinPuzzleSlots);
   if (isCjs) module.exports = api;
   else root.RuinSolver = api;
-})(typeof self !== 'undefined' ? self : globalThis, function (RL, RC0) {
+})(typeof self !== 'undefined' ? self : globalThis, function (RL, RC0, Slots) {
   'use strict';
 
   // ---------------------------------------------------------------- constants shared with the game
@@ -168,15 +168,23 @@
     build(goal, room, ctx) {
       const near = room.zones[ctx.nearZone || 'near'], c = goal.near || near;
       if (!c || goal.item !== 'bomb') return [];
-      const candidates = [];
-      for (let a = 0; a < 8; a++) for (const r of [1.6, 2.4]) {
-        const p = { x: c.x + Math.cos(a * Math.PI / 4) * r, z: c.z + Math.sin(a * Math.PI / 4) * r };
-        if (!inBounds(room.bounds, p, 0.6) || isSolid(room, p.x, p.z) || (near && !inZone(near, p))) continue;
-        candidates.push(p);
+      // Flood once from the use position. The whole reachable bank is eligible,
+      // not just a 3-unit ring; the 10-second fuse still needs pickup/throw/retreat time.
+      const step=.5,maxWalk=(BOMB.fuseSeconds-4)*2,ground=groundOf(room),startY=ground(c.x,c.z);
+      const walkable=p=>inBounds(room.bounds,p,.6)&&!isSolid(room,p.x,p.z)&&Math.abs(ground(p.x,p.z)-startY)<.42
+        &&!(room.gaps||[]).some(g=>g.axis==='x'?p.x>g.start-.35&&p.x<g.end+.35&&p.z>=g.crossMin-.35&&p.z<=g.crossMax+.35:p.z>g.start-.35&&p.z<g.end+.35&&p.x>=g.crossMin-.35&&p.x<=g.crossMax+.35);
+      const alloc=Slots.create(room,{rng:ctx.rng,step,origin:c,start:c,protectDoors:false,walkable});
+      const candidates=[];
+      for(const p of alloc.grid()){
+        const d=alloc.walkDistance(p);
+        if(d<1.5||d>maxWalk)continue;
+        const direction=Slots.shuffle(Slots.DIRECTIONS,ctx.rng).find(([dx,dz])=>[.5,1,1.3].every(t=>walkable({x:p.x+dx*t,z:p.z+dz*t})));
+        if(direction)candidates.push({...p,walk:d,switchSite:{x:p.x+direction[0]*1.3,z:p.z+direction[1]*1.3,faceX:-direction[0],faceZ:-direction[1]}}); // The marker faces the usable pickup bank.
       }
-      if (!candidates.length) return [];
-      const p = candidates[Math.floor(ctx.rng() * candidates.length)];
-      return [{ rule: 'bombDispenser', score: 1, placements: [{ piece: 'bombDispenser', x: p.x, y: room.ceilingY ?? (room.floorY || 0) + 3, z: p.z, facing: { x: 0, z: 1 }, params: { fuseSeconds: BOMB.fuseSeconds, trigger: 'interact' } }], subgoals: [], checks: [check('dispenserReachable', dist(p, c) <= 3, 'within a few steps of where the bomb is used')] }];
+      if(!candidates.length)return [];
+      const distant=candidates.filter(p=>p.walk>=4),pool=distant.length&&ctx.rng()<.8?distant:candidates;
+      const p=pool[Math.floor(ctx.rng()*pool.length)];
+      return [{rule:'bombDispenser',score:1,placements:[{piece:'bombDispenser',x:p.x,y:room.ceilingY??(room.floorY||0)+3,z:p.z,facing:{x:0,z:1},params:{fuseSeconds:BOMB.fuseSeconds,switchSite:p.switchSite,trigger:'projectile'}}],subgoals:[],checks:[check('dispenserReachable',true,'same walkable bank as the bomb use position'),check('fuseRoute',p.walk<=maxWalk,`${p.walk.toFixed(1)} tiles vs ${maxWalk} tile delivery budget`)]}];
     },
   });
 
@@ -200,6 +208,15 @@
         }
         if (placed) spots.push(placed);
       }
+      const terrain=groundOf(room),height=terrain(goal.at.x,goal.at.z);
+      const walkable=p=>inBounds(room.bounds,p,.45)&&!isSolid(room,p.x,p.z)&&Math.abs(terrain(p.x,p.z)-height)<.42
+        &&!(room.gaps||[]).some(g=>g.axis==='x'?p.x>g.start-.35&&p.x<g.end+.35&&p.z>=g.crossMin-.35&&p.z<=g.crossMax+.35:p.z>g.start-.35&&p.z<g.end+.35&&p.x>=g.crossMin-.35&&p.x<=g.crossMax+.35);
+      const alloc=Slots.create(room,{rng:ctx.rng,start:goal.at,walkable,protectDoors:false});
+      alloc.reserve(goal.at,{id:'plinth',hx:.8,margin:.1});
+      for(let i=0;i<spots.length;i++)alloc.reserve(spots[i],{id:'spawner-'+i,hx:.9,margin:0,approach:false});
+      const dispenser=alloc.pick({id:'statue-dispenser',hx:.6,solid:true,filter:p=>dist(p,goal.at)>=2.2&&dist(p,goal.at)<=7.5
+        &&spots.every(s=>dist(s,p)>2.2)&&(!room.reachable||room.reachable(p,goal.at)),
+        score:p=>dist(p,goal.at),preferFraction:.8});
       const leads = spots.map(p => (typeof room.pathLength === 'function' ? room.pathLength(p, goal.at) : dist(p, goal.at)) / speed);
       const interval = Math.max(3, Math.min(10, goal.pressSeconds / (3 + difficulty)));
       const schedule = [];
@@ -220,12 +237,13 @@
         check('leadTime', leads.length > 0 && Math.min(...leads) >= minLead, `nearest spawner is ${leads.length ? Math.min(...leads).toFixed(1) : 'n/a'}s from the statue (needs ${minLead}s)`),
         check('hasDemolitionists', difficulty < 2 || schedule.some(s => s.kind === 'demolitionist'), 'the statue is actually threatened'),
         check('spawnersHaveRoom', spots.every(p => clearLine(room, p, goal.at)), 'every spawner has a clear line of approach'),
+        check('statueSupplyReachable',!!dispenser,'the statue supply is reachable from the plinth bank'),
       ];
       return [{
         rule: 'plinthDefense', score: 1 + difficulty * 0.2 + ctx.rng() * 0.1, difficulty: difficulty / 3,
         placements: [
           { piece: 'plinth', x: goal.at.x, y: room.floorY || 0, z: goal.at.z, facing: { x: 0, z: 1 }, params: { requiredBurden: 'keyStatue', pressSeconds: goal.pressSeconds } },
-          { piece: 'statueDispenser', x: goal.at.x + 2.2, y: room.floorY || 0, z: goal.at.z, facing: { x: -1, z: 0 }, params: { kind: 'keyStatue' } },
+          { piece: 'statueDispenser', x: dispenser?.x??goal.at.x, y: room.floorY || 0, z: dispenser?.z??goal.at.z, facing: {x:dispenser?.approach?.faceX??-1,z:dispenser?.approach?.faceZ??0}, params: { kind: 'keyStatue' } },
           ...spots.map((p, i) => ({ piece: 'spawnerPillar', x: p.x, y: room.floorY || 0, z: p.z, facing: norm(goal.at.x - p.x, goal.at.z - p.z), params: { index: i } })),
         ],
         subgoals: [], checks, schedule,
@@ -290,3 +308,4 @@
 
   return Object.freeze({ BOMB, PILLAR, ROPE, ENEMY, rngFor, registerRule, unregisterRule, solve, flatten, allChecks, describe, validate, rules: () => Object.fromEntries([...rules].map(([k, v]) => [k, v.map(r => r.id)])) });
 });
+

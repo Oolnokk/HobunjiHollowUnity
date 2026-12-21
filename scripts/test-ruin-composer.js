@@ -62,7 +62,7 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   for (const s of enc.spawners) assert(dist(s, plinth) / speed >= 4 - 1e-9, 'every spawner gives the player 4s of lead');
   assert(enc.schedule.every(e => e.t < deadline), 'nothing is scheduled after the press ends');
   assert(demolitionists.every(e => e.plantFuseSeconds === undefined), 'planting never specifies a replacement fuse');
-  const dispenser = by(r, 'statueDispenser')[0]; assert(dist(dispenser, plinth) < 3, 'the statue is dispensed next to the plinth');
+  const dispenser = by(r, 'statueDispenser')[0]; assert(dist(dispenser, plinth)>=2.2&&dist(dispenser,plinth)<=7.5,'statue supply uses a validated site within the same bank');
 }
 
 // ---- scenario 2: a rope-thrown bomb topples the bridge pillar
@@ -83,7 +83,7 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   assert(authored.puzzle.standingSurface?.partId === 'part_mvzye4ag_g0i3g', 'the actual fallen upper shaft is the walking support');
   assert.equal(authored.puzzle.channel, 'PillarBridge', 'bridge activation is isolated from channel A');
   assert(mount.x < 9.5 && stand.x < 9.5 && dispenser.x < 9.5, 'the tools are on the near side');
-  assert(dist(dispenser, mount) < 4, 'the bomb dispenser is near the rope');
+  assert(dist(dispenser, mount) <= (S.BOMB.fuseSeconds-4)*2, 'the bomb dispenser is on a reachable delivery route within the fuse budget');
   // physics: sweep every lunge strength along the rope's strike line
   const dir = mount.params.strikeDir, opts = { anchor: { x: mount.x, y: 3.5 - 0.035, z: mount.z }, length: mount.params.length, dirX: dir.x, dirZ: dir.z, groundAt: room.groundAt, restHeight: S.BOMB.restHeight };
   const sweep = RL.sweep(opts, { steps: 24 });
@@ -149,3 +149,4 @@ for (const [name, room] of [['vaultHall', C.rooms.hall()], ['chasmHall', C.rooms
   await assert.rejects(() => C.apply({ ok: false }), /did not succeed/);
   console.log('ok test-ruin-composer');
 })().catch(e => { console.error(e); process.exit(1); });
+

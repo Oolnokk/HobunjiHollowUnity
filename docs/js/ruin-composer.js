@@ -88,6 +88,10 @@
     });
     placements.forEach((p, i) => {
       const spec = PIECES[p.piece] || {}, owner = `${goalId}:${p.piece}:${i}`;
+      if(p.piece==='bombDispenser'&&p.params?.switchSite){
+        const site=p.params.switchSite;
+        tryClaim(owner+':projectile-switch',RoomPlan.circle(site.x,site.z,.42),'clear','bomb switch clearance',owner);
+      }
       if (spec.clearRadius) tryClaim(owner + ':clear', RoomPlan.circle(p.x, p.z, spec.clearRadius), 'clear', `${p.piece} clearance`, owner);
       if (p.piece === 'crackedPillar') { // the path it topples along
         const f = p.facing, len = (p.params && p.params.length) || Solver.PILLAR.length;

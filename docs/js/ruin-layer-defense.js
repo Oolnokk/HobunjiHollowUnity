@@ -34,7 +34,7 @@
     const origin={x:room.x+1,z:room.z+1}; // Leave a one-cell border for both actual wing doorway thresholds.
     const inner=composer.rooms.hall({width:room.w-2,depth:room.d-2,ceilingY:3.5});
     const composition=composer.compose(inner,{
-      archetype:'vaultHall',seed:seedFor(id),pressSeconds:PRESS_SECONDS,
+      archetype:'vaultHall',seed:seedFor(String(options.ruinSeed??0)+':'+id),pressSeconds:PRESS_SECONDS,
     });
     if(!composition.ok||!composition.encounter)
       throw new Error('Unsolvable authored Key Statue chamber '+id+': '+composition.reason);
@@ -47,7 +47,7 @@
     const group=new THREE.Group();group.name='ruin-layer-defence-'+id;
     parent.add(group);
     const placedIds=[],placements=[],controlHandles=[]; // Owned authored scene pieces and per-instance puzzle registrations.
-    let encounter=null,loading=null,clock=0,retryAt=0,failures=0; // Async asset state, retried safely after a recoverable loading failure.
+    let encounter=null,loading=null,clock=0,retryAt=0,failures=0,restored=false; // Async asset state, retried safely after a recoverable loading failure.
     const record={
       id,kind:'statueDefense',solved:false,ready:false,loading:false,disposed:false,
       error:null,attempts:0,plinthId,dispenserId:prefix+dispenser.id,
@@ -135,17 +135,28 @@
             if(!puzzles.registerNode(mapId,{id:uid,key:entry.key,puzzle:override,encounterDrivenPress:entry.piece==='plinth'},node))
               throw new Error('Could not register authored '+entry.piece+' instance '+uid);
             placedIds.push(uid);
+            if(restored){ // Pose the completed authored hardware, then retire its interactive registration.
+              puzzles.applyMechanism?.(node,1);
+              puzzles.unregisterNode(mapId,uid);
+              placedIds.pop();
+              node.userData.furniturePuzzle=null;
+            }
           }
-          if(entry.piece==='statueDispenser'){
+          if(!restored&&entry.piece==='statueDispenser'){
             if(!node.isObject3D)throw new Error('Key Statue dispenser must be a live Three.js scene object: '+uid);
             if(!statues.registerDispenser(mapId,uid,node,node.userData.furniturePuzzle,{
               feedPlinthId:plinthId,statueVisual:'harlyaoGhostArmy', // Only the skeleton-defence Key Statue replaces its abstract carved primitive.
             }))throw new Error('Cannot replenish the Key Statue on retry: '+uid);
           }
-          if(['plinth','statueDispenser'].includes(entry.piece))
+          if(!restored&&['plinth','statueDispenser'].includes(entry.piece))
             onPressFor(entry.piece,uid,node);
         }
         if(record.disposed)return;
+        if(restored){
+          record.ready=true;record.error=null;
+          options.onLink?.(record);
+          return; // Reloading an already cleared chamber must not rearm combat or spawn payloads.
+        }
         const source=composition.encounter;
         encounter=encounters.create({
           ...source,id:prefix+'combat',mapId,roomId:id,noLoot:options.noLoot===true, // Single-room puzzle lab encounters may fight, but never create lootable kills.
@@ -174,6 +185,16 @@
         record.solved=true;
         onSolved(record); // The parent wing opens its real local 3D gate only after the actual plinth finishes.
       }
+    };
+    record.restorePuzzle=()=>{
+      if(record.disposed||record.solved)return;
+      restored=true;record.solved=true;
+      if(record.ready){releaseInstances();record.ready=false;}
+    };
+    record.animate=dt=>{
+      if(!restored||record.disposed||record.ready||record.loading)return;
+      clock+=Math.min(.1,Math.max(0,Number(dt)||0));
+      if(clock>=retryAt)loading=mount(); // Load only when the restored room is visible, just like an unsolved chamber.
     };
     record.dispose=()=>{
       if(record.disposed)return;

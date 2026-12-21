@@ -41,6 +41,23 @@ assert.equal(fp.blocksBox(cx + 5, cz + 5, .2, null), false, 'open floor stays op
 rec.dispose();
 assert.equal(footprints.size, 0, 'dispose removes the footprint');
 assert.equal(blockers.size, 0, 'dispose clears the pillar blockers');
+// Completing an ordinary hall (or loading it already complete) must not make
+// the still-visible pillars intangible, while its projectile targets stay inert.
+for(const fromSave of [false,true]){
+  let active=!fromSave,completions=0;
+  const hall=composeHall('completed-'+fromSave,8,{isActive:()=>active,onSolved:()=>completions++});
+  if(fromSave)hall.restorePuzzle();else for(let i=0;i<hall.targetCount;i++)hall.simulateHit(i);
+  active=false;hall.restorePuzzle(); // Repeat restoration is idempotent.
+  assert(hall.solved&&hall.hits===hall.targetCount);
+  assert.equal(completions,fromSave?0:1,'loading completed state never fires the unlock callback');
+  const cover=[...footprints.values()][0],pillar=[...blockers.values()][0],{x,z}=hall.targets[0].origin;
+  assert(cover.enabled()&&pillar.enabled(),'both movement registries retain solved hall stone');
+  assert(cover.blocksBox(x,z,.2,null));
+  assert(!cover.blocksBox(x,z,.2,0),'completed upper story does not block a lower one');
+  assert(hall.targets.every(t=>t.active&&!t.hittable()));
+  hall.dispose();
+  assert.equal(blockers.size,0);assert.equal(footprints.size,0);
+}
 // Check the actual collision provider at the visible opening and on all closed faces.
 const sides = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 const openings = new Set();
