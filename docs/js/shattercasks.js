@@ -2828,8 +2828,7 @@
     if(!candidate?.vase||candidate.vase===backCarried||candidate.vase.invulnerable)return false; // An old raycast result must not independently hit a Burden after it is stowed.
     const burden=candidate.vase;
     if(window.HronalWitchBombs?.isWitchBombKind?.(burden.kind)) {
-      if(weaponImpact)window.HronalWitchBombs.knockFromWeapon?.(burden,weaponImpact.knockbackPxS,weaponImpact.direction);
-      return true; // A projectile or another flying Burden cannot detonate a fuse bomb.
+      return window.HronalWitchBombs.detonateFromProjectile?.(burden,sourceActor||null)===true; // The projectile sweep already chose this physical bomb ahead of actors/cover.
     }
     if(burden.kind==='soursap'&&burden.hanging)return startFruitFall(burden,'projectile'); // Shot branch fruit falls before exploding at terrain contact.
     const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind)||burden.data?.carryable?.impactHandler;
