@@ -286,6 +286,27 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
    assert.equal(runtimeWindow.HronalWitchBombs.knockFromWeapon(loose,640,{x:1,z:0}),false,'no double impulse while already flying');
    runtimeWindow.Shattercasks.discardBurden(loose);
  }
+ // A live carried Witch-bomb must be separately targetable: the projectile detonates it
+ // immediately and guarantees the carrier's death, regardless of ordinary blast armor.
+ const projectileKills=[]; // Real damage adapter calls, distinct from the normal area-blast fixture.
+ runtimeWindow.Combat={deps:{damageCreature(actor,amount,x,y,knockback,opts){
+   projectileKills.push({actor,amount,x,y,opts});actor.health=Math.max(0,actor.health-amount);return {applied:amount};
+ }}};
+ const shotBomb=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:3,y:1,z:4,fuseSeconds:14,variant:'kanthic'});
+ const shooter={id:'test-archer',x:3*64,y:4*64},shotCarrier={id:'live-skeeri',health:125,maxHealth:125};
+ shotBomb.carried=true;shotBomb.enemyCarrier=shotCarrier;
+ const blastsBeforeShot=appliedBlasts.length,soundsBeforeShot=playedSfx.length;
+ assert(runtimeWindow.HronalWitchBombs.detonateFromProjectile(shotBomb,shooter),'shooting the exposed carried bomb immediately detonates it');
+ assert(shotBomb.exploded,'direct projectile impact consumes the held physical sphere');
+ assert.equal(shotCarrier.health,0,'a direct carried-bomb hit kills even a large armored carrier');
+ assert.equal(projectileKills.length,1,'only one direct carrier-kill transaction is dispatched');
+ assert.equal(projectileKills[0].opts.attacker,shooter,'the actual shooter receives projectile kill attribution');
+ assert.equal(appliedBlasts.length,blastsBeforeShot+1,'the ordinary blast still damages targets around the shot bomb');
+ assert.equal(playedSfx.length,soundsBeforeShot+1,'the physical detonation plays its dedicated effect once');
+ assert.equal(runtimeWindow.HronalWitchBombs.detonateFromProjectile(shotBomb,shooter),false,'spent bombs cannot be shot or killed twice');
+ const looseShot=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:4,y:1,z:5,fuseSeconds:14,variant:'tothal'});
+ assert(runtimeWindow.HronalWitchBombs.detonateFromProjectile(looseShot,shooter),'projectiles prematurely detonate loose Witch-bombs too');
+ assert.equal(projectileKills.length,1,'shooting a ground bomb never kills an unrelated bird');
  const sixth=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:1});
  const seventh=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:3});
  runtimeWindow.Shattercasks.triggerBurdenBlastAt=(_map,_x,_z,_radius,sourceId)=>{
