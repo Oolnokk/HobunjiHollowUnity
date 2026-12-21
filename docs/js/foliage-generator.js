@@ -2162,6 +2162,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       shrinkwrapHidden: value.shrinkwrapHidden === true, // Only purpose-built invisible geometry opts into final-surface ray targets.
       shrinkwrapInside: value.shrinkwrapInside === true, // Move tube centerlines INTO the source volume, never outward from its skin.
       targetMeshId: typeof value.targetMeshId === 'string' ? value.targetMeshId.slice(0,128) : '', // Transient per-piece root staging scope.
+      rootMaterial: ['blessed','corrupted'].includes(value.rootMaterial) ? value.rootMaterial : '', // Shared js/root-materials.js preset, if any.
       inset: finite('inset',0,-.5,.5), // Signed placement relative to the simplified surface, independent of positive clearance.
       length: finite('length', 3, .05, 30),
       radiusScaleMin,radiusScaleMax,
@@ -3273,6 +3274,8 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
         mesh.material = sprite?.makeMaterial ? sprite.makeMaterial(T,null,'surface_growth_solid',{color:parseInt(settings.color.slice(1),16)}) : new T.MeshBasicMaterial({color:parseInt(settings.color.slice(1),16)});
       }
       originalMaterial.dispose();
+      const sharedRoots=settings.rootMaterial?window.RootMaterials?.get?.(settings.rootMaterial):null; // e.g. the Life Temple's Blessed Roots.
+      if(sharedRoots?.adopt)sharedRoots.adopt(mesh);
       mesh.userData.surfaceGrowthTexture=settings.texture;mesh.userData.surfaceGrowthColor=settings.color;
       mesh.geometry.computeVertexNormals();
       mesh.layers.enable(1); // The shared inverted-hull pass outlines these volumetric strands only when Shell Outlines is on.

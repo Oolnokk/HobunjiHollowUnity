@@ -4047,6 +4047,7 @@
   "surfaceGrowth": [
     {
       "kind": "roots",
+      "rootMaterial": "blessed",
       "seed": "surface-2",
       "style": "cornerFill",
       "density": 0.45,
@@ -4093,6 +4094,7 @@
     },
     {
       "kind": "roots",
+      "rootMaterial": "blessed",
       "seed": "surface-9",
       "style": "wrap",
       "density": 0.4,

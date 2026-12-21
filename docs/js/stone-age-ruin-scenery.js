@@ -200,7 +200,7 @@
 
   function coverRecipes(templeRecipes,rootColor='#24211d'){
     if(!Array.isArray(templeRecipes)||!templeRecipes.length)throw new Error('Temple vegetation layers are required.');
-    const recipes=templeRecipes.map(recipe=>({...recipe,...(recipe.kind==='roots'?{color:rootColor}:{}),
+    const recipes=templeRecipes.map(({rootMaterial:_templeOnly,...recipe})=>({...recipe,...(recipe.kind==='roots'?{color:rootColor}:{}), // The Life Temple's Blessed Roots never leak into ruins.
       count:Math.min(80,recipe.count*3),strandLimit:Math.min(80,recipe.strandLimit*3),density:Math.max(.75,recipe.density*2),shrinkwrapFinal:true,
       radiusScaleMin:recipe.kind==='roots'?.6:1,radiusScaleMax:1.5}));
     const wallVines=recipes.find(recipe=>recipe.kind==='vines'&&recipe.target==='walls');

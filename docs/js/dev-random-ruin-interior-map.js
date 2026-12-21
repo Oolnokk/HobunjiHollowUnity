@@ -1636,9 +1636,10 @@
           if(!response.ok)throw new Error('temple.json HTTP '+response.status);
           const authored=((await response.json()).surfaceGrowth||[]).filter(item=>item.kind==='roots');
           if(!authored.length)throw new Error('Life Temple root recipe is missing.');
-          const ROOT_BLACK='#0b0a09';
-          const recipes=(SA?.coverRecipes?SA.coverRecipes(authored,ROOT_BLACK):authored.map(item=>({...item,color:ROOT_BLACK})))
+          const CR=window.CorruptedRoots,rootColor=CR?.COLOR||'#24211d'; // Shared Hachutu corrupted-root look (js/root-materials.js).
+          const base=(SA?.coverRecipes?SA.coverRecipes(authored,rootColor):authored.map(item=>({...item,color:rootColor})))
             .filter(item=>item.kind==='roots'&&item.target!=='floors').map(item=>({...item,target:'walls'}));
+          const recipes=CR?.recipes?CR.recipes(base):base.map(item=>({...item,rootMaterial:'corrupted'}));
           const target=new THREE.Group(); // Root-space clones: the growth lands exactly on the visible stone.
           for(const source of [doorFrame,...breachMeshes]){
             const copy=source.clone(true);
