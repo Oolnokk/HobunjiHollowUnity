@@ -72,7 +72,9 @@
   }
   function startPedestalSlide(object){
     if(!object)return false;
-    if(pedestalSlides.has(object))return true; // A reread of encounter progress never starts a second layer.
+    const previous=pedestalSlides.get(object);
+    if(previous?.state==='stopped'){pedestalSlides.delete(object);pedestalSlideStops++;} // Loading screens can stop the audio owner without rerolling the puzzle node.
+    else if(previous)return true; // A reread of encounter progress never starts a second layer.
     const handle=root.AudioSystem?.startObjectSfxCrossfadeLoop?.('stoneActivator',sourceFor(object));
     if(!handle)return false;
     pedestalSlides.set(object,handle);pedestalSlideStarts++;
