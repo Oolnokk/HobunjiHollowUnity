@@ -7759,8 +7759,11 @@ function gameResolvedShoulderPerchWorld(actor) {
   const aliases = master.transformSpeciesAliases || {};
   const live = attachmentRigProfileForActor(actor); // The edited profile decides: a hand-placed perch (positionAuthored) has no pixel and uses its XYZ, as in game.
   if (live?.shoulderPerchRule?.positionAuthored === true && !live?.anchors?.shoulderPerch?.sourcePixel) return null;
+  const parentSpecies = window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species?.[species]?.parentSpecies; // Nuhongan/Longoran clone Tletingan's rig at runtime and have no master row of their own.
   const sourcePixel = live?.anchors?.shoulderPerch?.sourcePixel
-    || (master.profiles?.characters?.[carrierKey] || master.profiles?.characters?.[(aliases[species] || species) + '::' + gender])?.anchors?.shoulderPerch?.sourcePixel; // Legacy saves that lost the pixel.
+    || window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[carrierKey]?.anchors?.shoulderPerch?.sourcePixel // The runtime profile the game itself reads.
+    || [carrierKey, (aliases[species] || species) + '::' + gender, parentSpecies ? parentSpecies + '::' + gender : null]
+      .map(key => key && master.profiles?.characters?.[key]?.anchors?.shoulderPerch?.sourcePixel).find(Boolean); // Legacy saves that lost the pixel.
   if (!sourcePixel) return null;
   actor.model.updateWorldMatrix(true, true);
   const candidates = [];
