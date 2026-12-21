@@ -1751,11 +1751,12 @@
       bufferSource=null;gainNode=null;route=null;
     }
     function fallback(){
-      if(stopped||started||typeof Audio!=='function')return;
+      if(stopped||started)return;
+      if(typeof Audio!=='function'){handle.stop();return;}
       try{
         native=createObjectSfxAudio(url);native.loop=true;native.volume=Math.min(1,volume*(objectSfxSpatial(source,cfg)?.gain??1));
-        native.play?.().catch?.(()=>{});started=true; // Old browsers still hear the original recording, without an extra JS scheduler.
-      }catch(error){combatSpatialLastError='stone loop native: '+String(error);}
+        native.play?.().catch?.(()=>{});started=true;activePositionalCombat.add(handle); // Native loop is still owned by world-audio loading/introduction cleanup.
+      }catch(error){combatSpatialLastError='stone loop native: '+String(error);handle.stop();}
     }
     function begin(buffer){
       waitingEntry=null;notifyReady=null;
