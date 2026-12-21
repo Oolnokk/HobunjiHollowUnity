@@ -122,13 +122,16 @@ const bufferContext={createBuffer(channels,length,rate){
   return {length,sampleRate:rate,getChannelData:()=>data};
 }};
 const baked=bake('stone-mechanism',decoded,bufferContext);
-assert.equal(baked.length,500,'output loops every half recording duration, exactly as the two staggered copies would');
+assert.equal(baked.length,1000,'retain the recording onset so the first loop begins with the real stone push scrape');
 const output=baked.getChannelData(0);
+for(const at of [0,1,125,250,375,499])
+  assert.equal(output[at],samples[at],'the natural first half of the original recording is not crossfaded');
 for(const at of [0,1,125,250,375,499]){
   const t=at/500,fade=t*t*(3-2*t);
-  const expected=samples[at]*fade+samples[at+500]*(1-fade);
-  assert(Math.abs(output[at]-expected)<1e-6,'preblended output is the complementary two-voice crossfade at '+at);
+  const expected=samples[500+at]*(1-fade)+samples[at]*fade;
+  assert(Math.abs(output[500+at]-expected)<1e-6,'the final half is the equivalent two-voice offset crossfade at '+at);
 }
+assert(Math.abs(output[999]-output[500])<.02,'the last blended sample joins the loop-start sample continuously');
 assert.equal(bake('stone-mechanism',decoded,bufferContext),baked,'subsequent starts reuse the baked audio');
 assert.equal(cachedLoops.size,1,'one backing audio buffer regardless of repeated plinth uses');
 const index=read('docs/index.html');
