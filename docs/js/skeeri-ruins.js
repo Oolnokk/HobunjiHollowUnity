@@ -1148,6 +1148,7 @@
     flock:mineFlock?flockSnapshot(mineFlock):null,genotypeCache:genotypeCacheSnapshot(),
     actors:[...(owner?.actors||[])].map(s=>({id:s.id,size:s.size,phase:s.phase,
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette,
+      bombId:s.bomb?.id||null,bombRemainingS:s.bomb?+bomberFuseRemaining(s).toFixed(2):null,bombArming:!!s.armPending, // Mobile inspection of live carried payloads without scanning the scene.
       facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
   window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,EYES,loadEyeLayers,prepareEyeLayers,loadPerchSpline,register,init,prewarm,createRig,composeNestSleepFrame,createReadyRig,mount,update,
