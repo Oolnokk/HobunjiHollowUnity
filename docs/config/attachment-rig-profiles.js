@@ -118,7 +118,7 @@
     ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.3149,0.3149]],2],
     ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.3781,0.3781]],null],
     ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.4626,0.4626]],null],
-    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.3426,0.3426]],null],
+    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.3,0.3]],null],
     ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.2499,0.2499]],null],
     ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[-0.03,-0.2557,0.051543592657975104],[[1,1],[0.75,0.75],[0.4262,0.4262]],null], // 2026-12-20: grip where the run2 perch hooves meet under the belly (sprite 48%, 79%); sizes and saddle unchanged.
     // Recovered saddle and shoulder-grip authoring from the October 22 exports (19), (20), and (21).
@@ -181,6 +181,7 @@
     drenkirra: Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }),
   });
   const legacyForcedSmallSizeScales = Object.freeze({ grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }), moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }) }); // Old editor-forced Grehlr Small default (V15.22 fallback).
+  const preExport39SmallSizeScales = Object.freeze({ uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.3426, y: 0.3426 }) }) }); // Replaced by Rig Coordinates export (39); only untouched copies migrate.
   const previousSmallSizeScales = Object.freeze({ // Master Small rows from the immediately preceding commit (never values an author may have typed on purpose); migrates only untouched copies.
     grehlr: Object.freeze({ small: Object.freeze({ x: 0.3027, y: 0.3027 }) }),
     'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.3578, y: 0.3578 }) }),
@@ -630,7 +631,7 @@
     return source;
   }
   function repairKnownCreatureSizeScale(kind, merged, canonical) {
-    const staleRows = [staleCreatureSizeScales[kind], supersededCreatureSizeScales[kind], previousSmallSizeScales[kind], legacyForcedSmallSizeScales[kind]].filter(Boolean); // Preserve custom class edits while upgrading old stock values.
+    const staleRows = [staleCreatureSizeScales[kind], supersededCreatureSizeScales[kind], previousSmallSizeScales[kind], preExport39SmallSizeScales[kind], legacyForcedSmallSizeScales[kind]].filter(Boolean); // Preserve custom class edits while upgrading old stock values.
     if (!staleRows.length) return false;
     let repaired = false;
     merged.sizeScales ||= clone(canonical.sizeScales || {});
@@ -905,7 +906,7 @@
         if (isStaleGroundOffsets(kind, candidate.groundOffsets)) stale.push(`${kind}.groundOffsets`);
         if (isStaleCreatureFrame(kind, candidate.chatheadFrame)) stale.push(`${kind}.chatheadFrame`);
       }
-      for (const [kind, staleByClass] of [...Object.entries(staleCreatureSizeScales), ...Object.entries(supersededCreatureSizeScales), ...Object.entries(previousSmallSizeScales), ...Object.entries(legacyForcedSmallSizeScales)]) {
+      for (const [kind, staleByClass] of [...Object.entries(staleCreatureSizeScales), ...Object.entries(supersededCreatureSizeScales), ...Object.entries(previousSmallSizeScales), ...Object.entries(preExport39SmallSizeScales), ...Object.entries(legacyForcedSmallSizeScales)]) {
         for (const [sizeClass, staleScale] of Object.entries(staleByClass)) {
           const liveScale = live?.creatures?.[kind]?.sizeScales?.[sizeClass];
           if (sameNumber(liveScale?.x, staleScale.x) && sameNumber(liveScale?.y, staleScale.y)) stale.push(`${kind}.sizeScales.${sizeClass}`);
