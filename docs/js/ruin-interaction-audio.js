@@ -73,10 +73,10 @@
   function startPedestalSlide(object){
     if(!object)return false;
     if(pedestalSlides.has(object))return true; // A reread of encounter progress never starts a second layer.
-    const handle=root.AudioSystem?.startObjectSfxCrossfadeLoop?.('stoneMechanism',sourceFor(object));
+    const handle=root.AudioSystem?.startObjectSfxCrossfadeLoop?.('stoneActivator',sourceFor(object));
     if(!handle)return false;
     pedestalSlides.set(object,handle);pedestalSlideStarts++;
-    debug.lastCue='stoneMechanism-loop';debug.plays++;
+    debug.lastCue='stoneActivator-loop';debug.plays++;
     return true;
   }
   function stopPedestalSlide(object){
