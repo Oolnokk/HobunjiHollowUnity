@@ -208,7 +208,7 @@
     ensureBlastListener();
     return enc;
   }
-  function remove(id) { const enc = typeof id === 'string' ? encounters.get(id) : id; if (!enc) return false; clearEnemies(enc, 'removed'); clearAttemptBombs(enc); encounters.delete(enc.id); return true; }
+  function remove(id) { const enc = typeof id === 'string' ? encounters.get(id) : id; if (!enc) return false; window.RuinInteractionAudio?.stopPedestalSlide?.(plinthNode(enc)); clearEnemies(enc, 'removed'); clearAttemptBombs(enc); encounters.delete(enc.id); return true; }
   const clearScope = mapId => { let n = 0; for (const enc of [...encounters.values()]) if (enc.mapId === String(mapId) && remove(enc)) n++; return n; };
 
   function removeEnemy(enc, enemy, reason) {
@@ -225,11 +225,13 @@
   }
 
   function start(enc) {
+    window.RuinInteractionAudio?.startPedestalSlide?.(plinthNode(enc)); // A room-exit retry resumes its one continuous press recording.
     enc.attempt++;
     enc.state = 'running'; enc.clock = 0; enc.next = 0; enc.pending = 0; enc.statueDestroyed = false;
     emit('encounter:start', { scope: enc.mapId, encounterId: enc.id, waves: enc.schedule.length });
   }
   function stop(enc, reason) {
+    window.RuinInteractionAudio?.stopPedestalSlide?.(plinthNode(enc)); // Paused/abandoned rooms must not leave a 60-second grind playing unattended.
     clearEnemies(enc, reason);
     if (reason !== 'success') clearAttemptBombs(enc); // A completed defense preserves physical bombs already planted.
     enc.state = reason === 'success' ? 'success' : (enc.retry ? 'waiting' : 'failed');
