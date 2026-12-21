@@ -19,7 +19,7 @@
     natural:'assets/creaturesprites/skeeri_eye.png',
   });
   const SPECIES = Object.freeze({
-    small: {key:'skeeri-small',label:'Small Skeeri',size:'small',width:.65,health:18,damage:5,speed:7.5},
+    small: {key:'skeeri-small',label:'Small Skeeri',size:'small',width:.65,health:18,damage:7,speed:7.5},
     medium:{key:'skeeri-medium',label:'Skeeri',size:'medium',width:1.15,health:54,damage:13,speed:6.8},
     large: {key:'skeeri-large',label:'Large Skeeri',size:'large',width:2.2,health:125,damage:17,speed:12},
   }); // A single flight engine applies size-specific combat tuning.
@@ -536,7 +536,15 @@
     const damage=Math.max(1,Math.round(state.spec.damage*(1+.12*state.tier)));
     const combat=window.Combat?.deps;
     if(typeof combat?.damagePlayer==='function'){
-      const applyDiveContact=()=>combat.damagePlayer(damage,state.actor.x,state.actor.y,75,{attacker:state.actor,tag:'sharp',aerialSwoop:true,impactCollider:'body'});
+      const applyDiveContact=()=>{
+        const before=deps.player.health;
+        const hit=combat.damagePlayer(damage,state.actor.x,state.actor.y,75,{attacker:state.actor,tag:'sharp',aerialSwoop:true,impactCollider:'body'});
+        if(hit!==false && before>0) {
+          const condition=session.theme===NATURAL?'infectedStamina':({tothal:'windblownStamina',hronal:'burningHealth',kanthic:'dementedStamina'}[session.theme]||null);
+          if(condition)window.ResourceSystem?.addAffliction?.(deps.player,condition,session.theme===NATURAL?8:6); // Only the completed dive applies its tradition's real resource affliction.
+        }
+        return hit;
+      };
       if(window.FlyingAnimalFlight?.resolveAttackContact)window.FlyingAnimalFlight.resolveAttackContact(state.segment,applyDiveContact);else applyDiveContact();
       snapshot.hits++;
     }
@@ -742,33 +750,59 @@
     if(!DS?.sampleSupport)return false;
     return !!DS.sampleSupport(x,z,{minY:fromY+2.3,maxY:toY-.3,pad:.45});
   }
-  async function dropBomb(session,state) {
-    if(!isActive(session)||state.dead||state.pendingBomb)return;
-    const player=currentPlayer(),bird=actorLocation(state.actor,session);
-    if(!player||distance(player,bird)>5)return;
-    if(window.DevRandomRuin?.isPlayerInShaft&&window.DevRandomRuin.isPlayerInShaft()!==true)return; // Never bomb someone standing in a hallway or wing: only inside the shaft footprint.
-    if(Number(session.getPlayerY?.())>bird.y-.4)return; // The bird must actually be above its target.
-    if(overheadBlocked(player.x,player.z,Number(session.getPlayerY?.())||0,bird.y))return; // Never drop through a higher balcony or platform.
-    const bombs=window.HronalWitchBombs;
-    if(!bombs?.spawn||!window.Shattercasks?.releaseBurdenDownward)return;
-    state.pendingBomb=true;
-    try{
+  const BOMBER_RELEASE_REMAINING_S=7; // Visible carried-fuse countdown threshold before the diving drop.
+  function bomberFuseRemaining(state) {
+    const bomb=state.bomb;
+    return bomb&&!bomb.exploded?Math.max(0,(Number(bomb.fuseSeconds)||14)-(performance.now()-bomb.spawnedAtMs)/1000):0;
+  }
+  async function armBomber(session,state) {
+    if(state.armPending||state.bomb||!isActive(session)||state.dead)return;
+    const bombs=window.HronalWitchBombs,body=state.actor.avatarRef?.group;
+    if(!bombs?.spawn||!body?.parent)return;
+    state.armPending=true;
+    try {
+      const bird=actorLocation(state.actor,session);
       const bomb=await bombs.spawn({mapId:session.mapId,scene:session.scene,variant:session.theme,
-        x:bird.x,y:bird.y-.6,z:bird.z,fuseSeconds:bombs.ENEMY_FUSE_SECONDS??14,hanging:false}); // The dropped sphere is an ordinary pickable/throwable witch-bomb of THIS ruin's tradition (frost in Tothal, plasm in Kanthic).
+        x:bird.x,y:bird.y-.5,z:bird.z,fuseSeconds:bombs.ENEMY_FUSE_SECONDS??14,hanging:false});
       if(!bomb)return;
-      if(!isActive(session)||!(state.actor.health>0)){window.Shattercasks.discardBurden?.(bomb);return;}
-      bomb.combatAttackOutcome=window.ResourceSystem?.createAttackOutcome?.(state.actor); // Fuse/impact owns the bombing result, not the return flight.
+      if(!isActive(session)||state.dead||!(state.actor.health>0)||!body.parent){
+        window.Shattercasks?.discardBurden?.(bomb);return;
+      }
+      const oldLost=bomb.onLost,oldPickup=bomb.onPickup;
+      const forget=()=>{if(state.bomb===bomb)state.bomb=null;};
+      bomb.onLost=(rec,why)=>{try{oldLost?.(rec,why);}finally{forget();}};
+      bomb.onPickup=rec=>{try{oldPickup?.(rec);}finally{forget();}};
+      bomb.combatAttackOutcome=window.ResourceSystem?.createAttackOutcome?.(state.actor);
       bomb.combatResponsibleActor=state.actor;
-      const previousPickup=bomb.onPickup,previousLost=bomb.onLost; // Pickup transfers responsibility; unrelated disposal cancels the attack.
-      const cancelBombAttack=()=>{window.ResourceSystem?.finishAttackOutcome?.(bomb.combatAttackOutcome,true);bomb.combatAttackOutcome=null;bomb.combatResponsibleActor=null;};
-      bomb.onPickup=record=>{try{previousPickup?.(record);}finally{cancelBombAttack();}};
-      bomb.onLost=(record,reason)=>{try{previousLost?.(record,reason);}finally{cancelBombAttack();}};
-      if(window.Shattercasks.releaseBurdenDownward(bomb,'skeeri-bomber')){
-        snapshot.bombsDropped++;
-        window.__farmLog?.('[skeeri] bomber dropped pickable witch-bomb','combat');
-      }else window.Shattercasks.discardBurden?.(bomb);
+      body.add(bomb.group);bomb.group.position.set(0,-.45,.3); // Exposed beneath the flying bird for swept projectile hits.
+      bomb.group.scale.setScalar(1);bomb.carried=true;bomb.enemyCarrier=state.actor;
+      bomb.group.updateWorldMatrix?.(true,true);
+      window.Shattercasks?.refreshBurdenBounds?.(bomb);
+      state.bomb=bomb;
+      window.__farmLog?.('[skeeri] bomber armed with live witch-bomb','combat');
     }catch(error){snapshot.lastError=String(error);}
-    finally{state.pendingBomb=false;}
+    finally{state.armPending=false;}
+  }
+  function dropBomb(session,state) {
+    const bomb=state.bomb;
+    if(!bomb||bomb.exploded||!isActive(session)||state.dead)return false;
+    const player=currentPlayer(),bird=actorLocation(state.actor,session);
+    if(!player||distance(player,bird)>5)return false;
+    if(window.DevRandomRuin?.isPlayerInShaft&&window.DevRandomRuin.isPlayerInShaft()!==true)return false;
+    if(Number(session.getPlayerY?.())>bird.y-.4)return false;
+    if(overheadBlocked(player.x,player.z,Number(session.getPlayerY?.())||0,bird.y))return false;
+    if(bomberFuseRemaining(state)>BOMBER_RELEASE_REMAINING_S)return false;
+    const group=bomb.group;
+    if(!session.scene||!group?.parent||!window.Shattercasks?.releaseBurdenDownward)return false;
+    const world=group.getWorldPosition(new window.THREE.Vector3());
+    session.scene.add(group);group.position.copy(world);group.quaternion.identity();group.scale.setScalar(1);
+    bomb.carried=false;bomb.enemyCarrier=null;
+    if(window.Shattercasks.releaseBurdenDownward(bomb,'skeeri-bomber')){
+      state.bomb=null;snapshot.bombsDropped++;
+      window.__farmLog?.('[skeeri] dropped bomb with '+((bomb.fuseSeconds||14)-(performance.now()-bomb.spawnedAtMs)/1000).toFixed(1)+'s fuse','combat');
+      return true;
+    }
+    window.Shattercasks.discardBurden?.(bomb);state.bomb=null;return false;
   }
   function updateHatch(session,hatch,dt,player,playerY){
     if(!hatch.opened && hatch.trigger==='proximity' && player
@@ -866,30 +900,37 @@
     diverLeg(session,state,player,playerY);
   }
   function updateBomber(session,state,dt,player,playerY) {
-    state.orbitAttackCooldown=Math.max(0,(state.orbitAttackCooldown||0)-dt); // The original bomber rest still applies during no-perch flight.
+    state.orbitAttackCooldown=Math.max(0,(state.orbitAttackCooldown||0)-dt);
+    if(state.bomb?.exploded)state.bomb=null;
     if(state.segment){
-      const finished=advance(session,state,dt);
-      if(finished && state.phase==='approach'){
-        dropBomb(session,state);
-        snapshot.bombRuns++;
-        state.orbitAttackCooldown=7+hash(state.id+snapshot.bombRuns)%6; // Never machine-gun bombs from a circle.
-        returnOrOrbit(session,state,player,playerY,'return');
-      }else if(finished && (state.phase==='return'||state.phase==='orbit')){
-        if(state.phase==='return'&&isAtRoost(session,state)){
-          state.phase='nest';state.cooldown=7+hash(state.id+snapshot.bombRuns)%6;
-          state.orbitLegs=0;state.actor.skeeriFlightPose='perched';state.actor.skeeriDivePitchRad=0;
-        }else{
-          const canBomb=state.phase==='orbit' && state.orbitAttackCooldown===0 &&
-            deps?.player?.health>0 && player &&
-            distance(player,{x:session.nest.x,z:session.nest.z+session.nestSetback})<=session.shaftRadius;
-          if(canBomb){
-            const to={x:player.x+(state.home.x-session.nest.x)*.15,z:player.z,y:playerY+5};
-            if(!overheadBlocked(to.x,to.z,playerY,to.y+.5) &&
-                flightTo(session,state,to,'approach',state.spec.speed))return; // The real bomber run still drops the burden, not the evasive orbit itself.
-          }
-          returnOrOrbit(session,state,player,playerY,'return');
-        }
+      if(!advance(session,state,dt))return;
+      if(state.phase==='approach'&&dropBomb(session,state)){
+        snapshot.bombRuns++;state.orbitAttackCooldown=7+hash(state.id+snapshot.bombRuns)%6;
+        returnOrOrbit(session,state,player,playerY,'return');return;
       }
+      if(state.bomb){
+        if(bomberFuseRemaining(state)<=BOMBER_RELEASE_REMAINING_S&&player&&
+          distance(player,{x:session.nest.x,z:session.nest.z+session.nestSetback})<=session.shaftRadius){
+          const to={x:player.x+(state.home.x-session.nest.x)*.15,z:player.z,y:playerY+5};
+          if(!overheadBlocked(to.x,to.z,playerY,to.y+.5)&&flightTo(session,state,to,'approach',state.spec.speed))return;
+        }
+        if(startCombatOrbit(session,state,player,playerY))return; // Keep circling with the live projectile target until release.
+        state.phase='orbit';state.orbitRetryS=.65;return;
+      }
+      if(state.phase==='return'&&isAtRoost(session,state)){
+        state.phase='nest';state.cooldown=7+hash(state.id+snapshot.bombRuns)%6;
+        state.actor.skeeriFlightPose='perched';state.actor.skeeriDivePitchRad=0;
+      }else returnOrOrbit(session,state,player,playerY,'return');
+      return;
+    }
+    if(state.bomb){
+      state.orbitRetryS=Math.max(0,(state.orbitRetryS||0)-dt);
+      if(state.orbitRetryS>0)return;
+      if(bomberFuseRemaining(state)<=BOMBER_RELEASE_REMAINING_S&&player){
+        const to={x:player.x+(state.home.x-session.nest.x)*.15,z:player.z,y:playerY+5};
+        if(!overheadBlocked(to.x,to.z,playerY,to.y+.5)&&flightTo(session,state,to,'approach',state.spec.speed))return;
+      }
+      if(!startCombatOrbit(session,state,player,playerY))state.orbitRetryS=.65;
       return;
     }
     if(state.phase==='orbit'){
@@ -898,12 +939,11 @@
       return;
     }
     if(state.phase!=='nest'||!player)return;
-    state.cooldown-=dt;
-    if(state.cooldown>0||distance(player,{x:session.nest.x,z:session.nest.z+session.nestSetback})>session.shaftRadius)return;
-    const to={x:player.x+(state.home.x-session.nest.x)*.15,
-      z:player.z,y:playerY+5};
-    if(overheadBlocked(to.x,to.z,playerY,to.y+.5)||overheadBlocked(player.x,player.z,playerY,session.nest.y)){state.cooldown=1.5;return;} // Roofed over by a balcony: hold at the nest and retry shortly. // A fast attack pass descends to player height, then immediately retreats to the inaccessible balcony.
-    if(!flightTo(session,state,to,'approach',state.spec.speed))state.cooldown=1.2; // Walls in the way: hold at the nest.
+    state.cooldown=Math.max(0,state.cooldown-dt);
+    if(state.cooldown>0||state.orbitAttackCooldown>0||state.armPending||
+      distance(player,{x:session.nest.x,z:session.nest.z+session.nestSetback})>session.shaftRadius)return;
+    if(overheadBlocked(player.x,player.z,playerY,session.nest.y)){state.cooldown=1.5;return;}
+    armBomber(session,state); // One async authored-bomb load per bombing run, never per frame.
   }
   // ── Planebent Town Mine flocks (floors 61..90) ─────────────────────────
   // Same session/flight engine as the ruin encounter, but the collision
