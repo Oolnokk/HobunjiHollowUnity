@@ -2778,7 +2778,7 @@
       })),
       ropes:state.ropes.map(rope=>({
         id:rope.id,roomId:rope.roomId,attached:rope.attached,braking:rope.braking,
-        length:+rope.length.toFixed(3),restLength:rope.restLength,restYaw:rope.restYaw,angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
+        length:+rope.length.toFixed(3),restLength:rope.restLength,restYaw:rope.restYaw,angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), steerYawRate:+(rope.steerYawRate||0).toFixed(3), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
         ceilingY:+rope.ceilingY.toFixed(3),ceilingMounted:rope.mount?.parent===state.group,weaponStowed:!!state.ropeHeldToolSnapshot,
         anchor:clonePoint(rope.anchor),bob:clonePoint(rope.bob),grabPoint:clonePoint(rope.grabPoint),
         bottomY:+(rope.anchor.y-rope.length).toFixed(3),minBobY:+(rope.minBobY||0).toFixed(3),
