@@ -645,7 +645,7 @@
     "function": "animate",
     "reason": "A smoothstep requestAnimationFrame loop runs only while one mechanism moves toward its target and stops at t=1; its revision token cancels superseded re-toggle animations.",
     "migrationStage": "not-planned",
-    "line": 363
+    "line": 441
   },
   {
     "file": "docs/js/opening-story-cutscene.js",
