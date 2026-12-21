@@ -4708,7 +4708,7 @@ function renderAnimationNpcLibrary() {
   if (!container) return;
   maaNpcThumbnailObserver?.disconnect(); // A search or mode redraw must stop observing detached canvases.
   const query = $('maaNpcSearch')?.value.trim().toLowerCase() || '';
-  const matches = state.npcs.filter(npc => matchesNpc(npc, query)).slice(0, 40);
+  const matches = state.npcs.filter(npc => !npc.rigCarrierStandIn && matchesNpc(npc, query)).slice(0, 40); // Rig carrier stand-ins are preview-only.
   if (!matches.length) {
     container.innerHTML = `<div class="maaSmall maaMuted">${state.npcs.length ? 'No NPCs match.' : 'Repository is loading.'}</div>`;
     return;
@@ -8040,6 +8040,75 @@ function rigComboCycleControlsMarkup() {
     + '<button id="maaCycleRigCombos" class="secondary grow" title="Steps through every carrier species/gender with every pet species, one second each."></button>'
     + '<button id="maaPauseRigCombos" class="secondary" title="Holds the current pairing so the carrier and pet can be selected and edited."' + (rigComboCycle.running ? '' : ' hidden') + '>Pause</button></div>';
 }
+// Carrier dropdown: swap the carrier species/gender directly, keeping the current shoulder pet perched.
+let rigCarrierSwapBusy = false;
+function currentRigCarrierActor() {
+  const actor = selectedAnimationActor();
+  if (actor?.source?.type === 'npc') return actor;
+  const target = actor?.targetId ? actorById(actor.targetId) : null;
+  return target?.source?.type === 'npc' ? target : animationAuthor.actors.find(candidate => candidate.source?.type === 'npc') || null;
+}
+// Every character rig profile, with a repository NPC where one exists. Species with no
+// repository NPC (Nuhongan, Longoran, Harlyao, skeletons...) get a plain stand-in built on demand.
+function rigCarrierOptions() {
+  const real = new Map(rigComboCarrierNpcs().filter(([, npc]) => !npc.rigCarrierStandIn));
+  return Object.keys(animationAuthor.attachmentRigProfiles.characters || {})
+    .filter(key => /^[^<]+::(male|female)$/.test(key))
+    .sort((a, b) => a.localeCompare(b))
+    .map(key => [key, real.get(key) || null]);
+}
+function ensureRigCarrierStandIn(key) {
+  const id = 'rig-carrier-stand-in::' + key;
+  const existing = state.npcs.find(npc => npc.id === id);
+  if (existing) return existing;
+  const [speciesId, gender] = key.split('::');
+  const npc = {
+    id, name: speciesId + ' ' + gender + ' (stand-in)', species: speciesId, gender, role: 'rig carrier stand-in',
+    rigCarrierStandIn: true, // Hidden from the NPC library; exists only so the Rig tab can preview this species/gender.
+    appearance: { speciesId, gender, cosmetics: {}, bodyColors: {} },
+    equippedCosmetics: {}, appliedDyes: {},
+  };
+  state.npcs.push(npc);
+  return npc;
+}
+function rigCarrierSelectMarkup() {
+  const carriers = rigCarrierOptions();
+  if (!carriers.length) return '';
+  const owner = currentRigCarrierActor();
+  const current = owner ? characterRigProfileKey({ appearance: owner.source.appearance, species: owner.source.species, gender: owner.source.gender }) : '';
+  const options = carriers.map(([key, npc]) => {
+    const [species, gender] = key.split('::');
+    const name = npc ? (npc.name || npc.id || '') : 'stand-in';
+    return `<option value="${escapeHtml(key)}"${key === current ? ' selected' : ''}>${escapeHtml(species + ' · ' + gender + (name ? ' (' + name + ')' : ''))}</option>`;
+  }).join('');
+  return `<div class="maaField" style="margin:8px 0"><label for="maaRigCarrierSelect">Carrier species</label><select id="maaRigCarrierSelect"${rigCarrierSwapBusy ? ' disabled' : ''}>${current ? '' : '<option value="" selected>Choose a carrier…</option>'}${options}</select></div>`;
+}
+async function swapRigCarrierSpecies(key) {
+  if (rigCarrierSwapBusy || animationAuthor.mode !== 'rig' || !key) return null;
+  const entry = rigCarrierOptions().find(([candidate]) => candidate === key);
+  if (!entry) return null;
+  if (!entry[1]) entry[1] = ensureRigCarrierStandIn(key);
+  if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.paused = false; rigComboCycle.token++; refreshRigComboCycleButton(); } // A manual pick ends the automatic cycle.
+  const petKind = animationAuthor.actors.find(candidate => candidate.randomRigShoulderPreview)?.source?.kind || null; // Same pet species rides the new carrier.
+  rigCarrierSwapBusy = true;
+  try {
+    while (randomRigShoulderPreviewBusy) await new Promise(resolve => setTimeout(resolve, 50)); // Never overlap an async animal build.
+    const owner = await addNpcAnimationActor(entry[1].id || entry[1].name);
+    rigReferenceBuildGenerationV1531++; // Cancels a reference build still in flight.
+    disposeRigReferenceNpcV1531({ render: false });
+    purgeStrayRigPreviewModels();
+    if (owner && petKind && animationAuthor.actors.includes(owner)) await previewRandomRigShoulderPet(owner, petKind, { keepCamera: true });
+    setStatus('Carrier: ' + key.replace('::', ' · ') + (petKind ? ' + ' + petKind : ''), 'good');
+    return owner;
+  } catch (error) {
+    setStatus('Carrier swap failed: ' + error.message, 'bad');
+    log(error.stack || error.message, 'error');
+    return null;
+  } finally {
+    rigCarrierSwapBusy = false;
+    renderAllAnimationUi();
+  }
+}
 function toggleRigComboCyclePause() {
   if (!rigComboCycle.running) return;
   rigComboCycle.paused = !rigComboCycle.paused; // While paused the loop never swaps actors or changes the selection.
@@ -8263,6 +8332,7 @@ function renderAttachmentRigInspector() {
     <section class="maaSection">
       <div class="maaSectionTitle"><b>${character ? 'Character species + gender rig' : 'Creature species rig'}</b><span class="maaBatchBadge">${escapeHtml(profileLabel)}</span></div>
       <div class="maaSmall maaMuted">This profile is shared by every matching ${character ? 'character species/gender combination' : 'creature species'}. ${character ? 'Posterior Y controls the resting hand height; each hand uses its matching shoulder target X and aims back toward that target.' : 'The points are fixed rig pivots.'} These are not animation keys.</div>
+      ${character || actor.randomRigShoulderPreview ? rigCarrierSelectMarkup() : ''}
       ${character || actor.randomRigShoulderPreview || rigComboCycle.running ? rigComboCycleControlsMarkup() : ''}
       <div class="maaRigConnectionDiagram">
         <div>${character ? 'Posterior' : 'Shoulder grip'}<br><span class="maaMuted">rider alignment</span></div>
@@ -8292,6 +8362,7 @@ function renderAttachmentRigInspector() {
   $('maaRandomRigShoulderPet')?.addEventListener('click', () => previewRandomRigShoulderPet(actor));
   $('maaCycleRigCombos')?.addEventListener('click', () => cycleRigCarrierPetCombinations());
   $('maaPauseRigCombos')?.addEventListener('click', toggleRigComboCyclePause);
+  $('maaRigCarrierSelect')?.addEventListener('change', event => swapRigCarrierSpecies(event.currentTarget.value));
   refreshRigComboCycleButton();
   $('maaHideRigShoulderPet')?.addEventListener('click', () => {
     if (randomRigShoulderPreviewBusy) return; // A replacement already owns the preview operation.
