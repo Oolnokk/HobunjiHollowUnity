@@ -60,9 +60,9 @@ const expected = {
   },
   'voorg-ass': {
     saddle: { x: -0.0016655977917167481, y: 0.18328943170147868, z: 0.043832914384796626 },
-    grip: { x: 0, y: -0.20620648776443043, z: 0.01631239740929384 },
-    scales: { large: { x: 1, y: 1 }, medium: { x: 0.75, y: 0.75 }, small: { x: 0.4638, y: 0.4638 } }, // Run2 re-measure reverted 2026-12-21.
-    ground: { large: 0.39, medium: 0.3, small: 0.1673 },
+    grip: { x: 0, y: -0.2309058299784625, z: 0.05843953083730209 }, // Pre-run2 grip (2026-12-21).
+    scales: { large: { x: 1, y: 1 }, medium: { x: 0.75, y: 0.75 }, small: { x: 0.4262, y: 0.4262 } },
+    ground: { large: 0.39, medium: 0.3, small: 0.1537 },
     chathead: { x: 0.1235, y: 0.14, width: 0.3074, height: 0.3325, coordinateSpace: 'sprite-normalized-top-left', version: 1 },
   },
 };
