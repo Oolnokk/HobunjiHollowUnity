@@ -60,6 +60,8 @@
   let lastCombatSpatialDebug = null; // Retains source distance/elevation/gain for the mobile-copyable combat audio report.
   const combatDecodedByUrl = new Map(); // Cache shares decoded one-shot weapons, impacts and blocks without allocating a new media source per hit.
   const reversedObjectBuffers = new Map(); // One decoded/reversed buffer per special object recording; Kanthic blasts reuse the combat HRTF context and ruin wet bus.
+  const objectCrossfadeBuffers = new Map(); // One half-duration baked overlap per recording; continuous stone grinds use ONE looping audio voice.
+  const activeObjectCrossfadeLoops = new Set(); // Only currently playing or pending pedestal grinds; exposes voice count to mobile audio diagnostics.
   const combatDecodeQueue = []; // Bounded preloads prevent large simultaneous decode spikes during wilderness startup.
   const activePositionalCombat = new Set(); // Stops positional Web Audio sources when the introduction takes sole ownership of the soundscape.
   const activeDirectionalRoutes = new Set(); // Retains HRTF routes only for the duration of their active audio source.
@@ -989,11 +991,13 @@
         .then(buffer => {
           if (!buffer?.duration) throw new Error('combat audio decoded an empty clip');
           entry.buffer = buffer; entry.state = 'ready';
+          if (entry.readyCallbacks) { const callbacks=entry.readyCallbacks;entry.readyCallbacks=null;for(const notify of callbacks)notify(buffer); } // Wakes one-time puzzle audio without polling each frame.
           if (entry.url === combatSfxConfig().soursapSplat?.url) prepareSoursapIndependentClip(entry); // Render the splat's independent -12 st / 80% tempo waveform once, ahead of the first impact.
           if (entry.url === combatSfxConfig().quickAttackBonusSlash?.url) prepareComboFinisherSlashClips(entry); // Pre-render the two pitch-shifted, triple-speed finisher cues before an impact.
         })
         .catch(error => {
           entry.state = 'failed';
+          if (entry.readyCallbacks) { const callbacks=entry.readyCallbacks;entry.readyCallbacks=null;for(const notify of callbacks)notify(null); } // A failed decoder releases waiting loop handles into native fallback.
           entry.nextRetryAt = Date.now() + Math.min(60000, 4000 * Math.pow(2, Math.min(4, entry.attempts - 1)));
           combatSpatialLastError = `${entry.url}: ${error?.message || error}`;
         })
@@ -1696,6 +1700,100 @@
     if (cfgEntry?.generatedStoneKchunk && gameAudioConfig().enabled !== false && objectSfxConfig().enabled !== false && Number(gameAudioConfig().sfxVolume ?? 1) > 0) playGeneratedStoneKchunk(Math.max(0,Number(gameAudioConfig().sfxVolume ?? 1))*Math.max(0,Number(cfgEntry.volume ?? .8))*volumeScale,origin);
   }
 
+  // A single seamless loop equals two copies of the same recorded mechanism slide, offset by
+  // half its duration with complementary crossfades. Bake once when the shared object-SFX
+  // decoder finishes, instead of creating overlapping voices or per-frame audio scheduling.
+  function crossfadedObjectLoopBuffer(url, original, ctx) {
+    const cached=objectCrossfadeBuffers.get(url);
+    if(cached?.original===original)return cached.buffer;
+    const half=Math.floor(original.length/2);
+    if(half<128)return null;
+    const result=ctx.createBuffer(original.numberOfChannels,half,original.sampleRate);
+    for(let channel=0;channel<original.numberOfChannels;channel++){
+      const input=original.getChannelData(channel),output=result.getChannelData(channel);
+      for(let i=0;i<half;i++){
+        const t=i/half,fade=t*t*(3-2*t); // Smoothstep crossfade: zero derivative at both loop boundaries.
+        output[i]=input[i]*fade+input[i+half]*(1-fade);
+      }
+    }
+    objectCrossfadeBuffers.set(url,{original,buffer:result});
+    return result;
+  }
+
+  function startObjectSfxCrossfadeLoop(key,source=null) {
+    const cfg=objectSfxConfig()[key],audioCfg=gameAudioConfig();
+    if(!cfg?.url||audioCfg.enabled===false||objectSfxConfig().enabled===false||areaAudioSleeping())return null;
+    const volume=Math.max(0,Math.min(1,Number(cfg.volume)??0.8))*Math.max(0,Number(audioCfg.sfxVolume??1));
+    if(volume<=0.002||source?.areaId&&source.areaId!==deps?.getCurrentArea?.())return null;
+    const url=cfg.url;
+    let stopped=false,started=false,bufferSource=null,gainNode=null,route=null,native=null,waitingEntry=null,notifyReady=null;
+    const handle={
+      get state(){return stopped?'stopped':started?'playing':'loading';},
+      stop(){
+        if(stopped)return;
+        stopped=true;activeObjectCrossfadeLoops.delete(handle);activePositionalCombat.delete(handle);
+        waitingEntry?.readyCallbacks?.delete(notifyReady);waitingEntry=null;
+        if(native){native.pause?.();activeSfx.delete(native);native=null;}
+        if(bufferSource){
+          const ctx=combatPositionalContext,at=ctx?.currentTime||0;
+          try{
+            gainNode?.gain?.cancelScheduledValues?.(at);
+            gainNode?.gain?.setTargetAtTime?.(0,at,.035); // Short, click-free end when the statue is lifted or pressure completes.
+            bufferSource.stop(at+.18);
+          }catch(_){cleanup();}
+        }
+      },
+      pause(){this.stop();}
+    };
+    function cleanup(){
+      activeObjectCrossfadeLoops.delete(handle);activePositionalCombat.delete(handle);
+      try{bufferSource?.disconnect?.();gainNode?.disconnect?.();route?.dispose?.();}catch(_){}
+      bufferSource=null;gainNode=null;route=null;
+    }
+    function fallback(){
+      if(stopped||started||typeof Audio!=='function')return;
+      try{
+        native=createObjectSfxAudio(url);native.loop=true;native.volume=Math.min(1,volume*(objectSfxSpatial(source,cfg)?.gain??1));
+        native.play?.().catch?.(()=>{});started=true; // Old browsers still hear the original recording, without an extra JS scheduler.
+      }catch(error){combatSpatialLastError='stone loop native: '+String(error);}
+    }
+    function begin(buffer){
+      waitingEntry=null;notifyReady=null;
+      if(stopped||started)return;
+      const ctx=ensureCombatPositionalContext();
+      if(!buffer||!ctx){fallback();return;}
+      try{
+        const loop=crossfadedObjectLoopBuffer(url,buffer,ctx);
+        if(!loop){fallback();return;}
+        resumeCombatPositionalContext();
+        const spatial=objectSfxSpatial(source,cfg),factor=spatial?.gain??1;
+        bufferSource=ctx.createBufferSource();bufferSource.buffer=loop;bufferSource.loop=true;
+        gainNode=ctx.createGain();gainNode.gain.value=0;bufferSource.connect(gainNode);
+        route=spatial?connectCombatSpatialDry(ctx,gainNode,{...spatial,
+          followGain:{param:gainNode.gain,initialGain:Math.max(.001,factor),
+            earshotPx:spatial.earshotPx,attenuationPower:spatial.attenuationPower,unattenuatedVolume:volume}}):null;
+        if(!route)gainNode.connect(ctx.destination);
+        const at=ctx.currentTime;
+        gainNode.gain.setTargetAtTime(volume*factor,at,.035);
+        bufferSource.onended=cleanup;
+        bufferSource.start(at);started=true;activePositionalCombat.add(handle);
+      }catch(error){
+        combatSpatialLastError='stone loop: '+String(error);
+        try{bufferSource?.stop?.();}catch(_){}
+        cleanup();fallback();
+      }
+    }
+    activeObjectCrossfadeLoops.add(handle);
+    const cached=combatDecodedByUrl.get(url);
+    if(cached?.buffer){begin(cached.buffer);return handle;}
+    prepareCombatPositionalClip(url,true); // Shared bounded decode queue; no duplicate fetch or recurring frame poll.
+    const entry=combatDecodedByUrl.get(url);
+    if(!entry||entry.state==='failed'||entry.state==='unsupported'){fallback();return handle;}
+    waitingEntry=entry;notifyReady=begin;
+    (entry.readyCallbacks||=new Set()).add(begin); // One asynchronous notification when the clip is ready.
+    return handle;
+  }
+
   function stoneBeatAudioContext() {
     if (stoneBeatContext && stoneBeatContext.state !== 'closed') return stoneBeatContext;
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -1859,6 +1957,7 @@
   function objectSfxDebugSnapshot() {
     return {
       last: lastObjectSfxKeyDebug ? { ...lastObjectSfxKeyDebug } : null,
+      crossfadeLoops:{active:activeObjectCrossfadeLoops.size,cached:objectCrossfadeBuffers.size,backend:'single-baked-half-offset-buffer'},
       preloads: [...objectSfxPreloads.entries()].map(([url, snd]) => ({
         key: snd.dataset.objectSfxKey || '?',
         url,
@@ -2494,6 +2593,7 @@
     objectSfxConfig,
     playObjectSfx,
     playObjectSfxKey,
+    startObjectSfxCrossfadeLoop, // One cached half-overlap buffer and one persistent native audio-thread source per moving key-statue pedestal.
     objectSfxSourceAt, // Converts world objects to combat-compatible actor coordinates, including multi-story shaft height.
     playObjectSfxKeyAt(key, worldX, worldZ, areaId, worldY = null, opts = {}) {
       const source = objectSfxSourceAt(worldX, worldZ, areaId, worldY); // Required: no source means the legacy non-positional call remains available.
