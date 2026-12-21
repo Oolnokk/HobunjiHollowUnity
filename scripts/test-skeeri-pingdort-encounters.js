@@ -124,7 +124,7 @@ class Root {
     this.rotation={y:0};this.scale={x:1,y:1,z:1,setScalar:v=>Object.assign(this.scale,{x:v,y:v,z:v})};
     this.quaternion={identity(){}};this.visible=true;this.userData={};
   }
-  add(child){this.children.push(child);child.parent=this;}
+  add(child){if(child.parent&&child.parent!==this)child.parent.remove(child);this.children.push(child);child.parent=this;} // Three.js reparents carried burdens rather than leaving duplicate owners.
   remove(child){this.children=this.children.filter(c=>c!==child);child.parent=null;}
   traverse(fn){fn(this);this.children.forEach(c=>c.traverse?.(fn));}
   updateWorldMatrix(){} // Native scene nodes implement this; the bomber refreshes its swept projectile hitbox before a shot.
