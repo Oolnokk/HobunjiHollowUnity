@@ -63,7 +63,24 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  // Seed the two traced post-save gameplay reads from the exact committed
+  // snapshot, rather than parsing multi-megabyte metadata on the next frame.
+  // Only the guarded revision which received these bytes may use the seed.
+  let hotReadFields = null;
+  function captureHotReadFields(meta, worldId) {
+    const world = meta?.worlds?.find(entry => entry.id === worldId);
+    return world ? { worldId, values: { ruinProgress: cloneValue(world.ruinProgress), discoveredLocales: cloneValue(world.discoveredLocales) } } : null;
+  }
+  function primeHotReadFields(seed) {
+    const revision = window.HobunjiStorageQuota?.getSaveMetaRevision?.();
+    if (seed && revision !== undefined) hotReadFields = { ...seed, revision, storage: localStorage };
+  }
   function readWorldField(worldId, field) {
+    if (hotReadFields?.worldId === worldId && hotReadFields.storage === localStorage
+      && Object.prototype.hasOwnProperty.call(hotReadFields.values, field)
+      && hotReadFields.revision === window.HobunjiStorageQuota?.getSaveMetaRevision?.()) {
+      return cloneValue(hotReadFields.values[field]);
+    }
     return cloneValue(readWorldCached(worldId)?.[field]);
   }
 
@@ -280,6 +297,31 @@
         return true;
       } catch { return false; }
     },
+    loadNpcFamiliarity(worldId) {
+      if (!worldId) return [];
+      const key = 'hobunjiNpcFamiliarity.v1:' + worldId; // One-time migration of the old browser-only ledger.
+      try {
+        const discardDurableLegacy = () => {
+          // A successful Storage.setItem may mean transient quota staging,
+          // not a disk commit. Keep the original receipt until a durable
+          // metadata write or a completed folder mirror includes it.
+          if (!window.HobunjiStorageQuota?.hasStagedValues?.()) {
+            try { localStorage.removeItem(key); } catch (_) {}
+          }
+        };
+        const canonical = readWorldField(worldId, 'npcFamiliarity');
+        if (Array.isArray(canonical)) {
+          discardDurableLegacy();
+          return canonical;
+        }
+        const raw = localStorage.getItem(key);
+        if (raw == null) return [];
+        const value = window.HobunjiSaveSnapshot?.readLegacyNpcFamiliarity?.(worldId, raw);
+        if (!Array.isArray(value)) return [];
+        if (writeField(worldId, 'npcFamiliarity', value)) discardDurableLegacy();
+        return value;
+      } catch (_) { return []; }
+    },
     loadCalendar(worldId) { if (!worldId) return null; try { return readWorldField(worldId, 'calendar') ?? null; } catch { return null; } },
     saveCalendar(worldId, calendar, captureRegional = null) {
       if (!captureRegional) return writeField(worldId, 'calendar', calendar);
@@ -322,6 +364,9 @@
     loadHerdMigration(worldId) { // World/cycle-scoped animal identities travel with portable world snapshots.
       try { return readWorldField(worldId,'herdMigration') || null; } catch { return null; }
     },
+    captureHotReadFields, primeHotReadFields, // Optional seed after an exact canonical metadata commit.
+    loadDiscoveredLocales: worldId => worldId ? readWorldField(worldId, 'discoveredLocales') : null,
+    loadCraftingMastery: worldId => worldId ? readWorldField(worldId, 'craftingMastery') : null, // Shared blueprint/rank reads reuse the guarded save revision.
     loadRuinProgress(worldId) { // Ruin checkpoint/wing state belongs to the shared world and to folder/cloud saves.
       try { return readWorldField(worldId, 'ruinProgress') || null; } catch { return null; }
     },

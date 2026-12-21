@@ -68,9 +68,10 @@ async function main() {
   const counters = { clock: 0, writes: [], reads: [], fail: false };
   const folder = directory('primary', counters);
   const native = new Map();
+  let saveRevision = 0; // Canonical metadata writes invalidate pinned snapshots, even with identical bytes.
   const localStorage = {
     getItem: key => native.get(key) ?? null,
-    setItem: (key, value) => native.set(key, String(value)),
+    setItem: (key, value) => { native.set(key, String(value)); if (key === 'hobunjiSaveMeta') saveRevision++; },
     removeItem: key => native.delete(key),
   };
   const indexedDB = {
@@ -91,6 +92,7 @@ async function main() {
     __hobunjiPlayerProfile: { characterId: 'char', worldId: 'world' },
     showDirectoryPicker: async () => folder,
     FolderSaveDeviceProvenance: { getDeviceId: () => 'slice-test-device' },
+    HobunjiStorageQuota: { getSaveMetaRevision: () => saveRevision },
     HobunjiSaveSnapshot: {
       browserCacheParts: () => [localStorage.getItem('hobunjiSaveMeta'), 'world', localStorage.getItem('hobunji_farm_layout_v3:world')],
       apply() {},
@@ -211,6 +213,27 @@ async function main() {
   assert.equal(JSON.parse(localStorage.getItem('hobunjiSaveMeta')).characters[0].bag.coins, 15);
   assert.equal(JSON.parse(await characterFile()).bag.coins, 14, 'disk describes exactly the captured snapshot');
   assert.equal(race.changeSyncPending, true, 'newer browser edit remains queued for the next save');
+  // Same-byte explicit write in the post-publication yield must not be overtaken by a pinned snapshot.
+  window.HobunjiAutosaveScheduler.wait = ordinaryWait;
+  await window.LocalSaveFolder.syncNow({automatic:true,reason:'folder-timer'});
+  const noOp=await window.LocalSaveFolder.syncNow({automatic:true,reason:'folder-timer'});
+  assert.equal(noOp.lastAction,'autosync-skipped-unchanged','start from a known no-op status');
+  meta.characters[0].bag.coins=16;
+  localStorage.setItem('hobunjiSaveMeta',JSON.stringify(meta));
+  let sameByteWrite=false;
+  const beforeMirrorWrites=mirrorWrites;
+  window.HobunjiAutosaveScheduler.wait=(timeout,signal)=>{
+    if (!sameByteWrite && window.LocalSaveFolder.getStatus().lastAction==='autosaved-browser-to-folder') {
+      sameByteWrite=true;
+      localStorage.setItem('hobunjiSaveMeta',localStorage.getItem('hobunjiSaveMeta'));
+    }
+    return ordinaryWait(timeout,signal);
+  };
+  const sameByteRace=await window.LocalSaveFolder.syncNow({automatic:true,reason:'folder-timer'});
+  assert.equal(sameByteRace.lastError,null);
+  assert.equal(JSON.parse(await characterFile()).bag.coins,16);
+  assert(sameByteWrite,'same-byte mirror race injected');
+  assert.equal(mirrorWrites,beforeMirrorWrites,'same-byte write revision supersedes the pinned mirror');
   console.log('folder save background slicing: ok');
 }
 

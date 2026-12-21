@@ -108,3 +108,24 @@ assert.equal(api.openEffect('exposed',link),true);
 assert.match(back.textContent,/Return to Garanki Enchanter/,'return button identifies the contextual service rather than a stale top-level tab');
 api.close();
 console.log('Contextual Compendium regression passed.');
+
+// A mastery pane can rebuild while the contextual overlay is open. Two
+// distinct options mention the same affliction: return to the exact option,
+// not the first matching effect ID in the replacement markup.
+function option(id){
+  const button=new Element('button');button.id=id;button.className='loadout-option-btn';
+  const desc=new Element();desc.className='loadout-option-desc';button.append(desc);
+  const ref=new Element('span');ref.className='compendium-effect-link';ref.dataset.compendiumEffectId='exposed';ref.textContent='Exposed';desc.append(ref);
+  ref.closest=selector=>selector==='.mp-pane'?pane:selector.includes('.loadout-option-desc')?desc:null;
+  desc.querySelectorAll=()=>[ref];return {button,desc,ref};
+}
+const first=option('mastery-sword-1-option-0'), second=option('mastery-sword-1-option-1');
+pane.append(first.button,second.button);
+pane.querySelectorAll=selector=>selector.startsWith('.compendium-effect-link')?[first.ref,second.ref]:[];
+assert(api.openEffect('exposed',second.ref));
+const replacement=option(second.button.id);second.ref.isConnected=false;second.desc.isConnected=false;second.button.isConnected=false;
+pane.appendChild(replacement.button);
+pane.querySelectorAll=selector=>selector.startsWith('.compendium-effect-link')?[first.ref,replacement.ref]:[];
+api.close();
+assert.equal(document.activeElement,replacement.ref,'return recovers the correct rebuilt mastery option');
+assert.equal(first.ref.focusCount,0,'same-effect unrelated option is never focused');

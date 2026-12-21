@@ -161,7 +161,7 @@
   function applyVariant(state, key, group, liveCanvas) {
     const canvas = state.map.get(key);
     if (!canvas || !copyPortraitCanvas(liveCanvas, canvas)) return false;
-    if (!window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(group, liveCanvas)) return false;
+    if (!window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(group, liveCanvas, { frontOnly: true, immutableFrontSource: canvas })) return false;
     state.applied = key;
     stats.variantApplies++;
     return true;
@@ -342,7 +342,7 @@
   function applyCachedPlayerCombatFrown(avatar) {
     if (!playerCombatFrown || !avatar || avatar.group?.userData?.maskboundHeadHidden || avatar.generation !== playerCombatFrownCacheGeneration || !playerCombatFrownCache) return false;
     if (!copyPortraitCanvas(avatar.frontCanvas, playerCombatFrownCache)) return false;
-    if (!window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(avatar.group, avatar.frontCanvas)) return false;
+    if (!window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(avatar.group, avatar.frontCanvas, { frontOnly: true, immutableFrontSource: playerCombatFrownCache })) return false;
     playerCombatExpressionApplied = true;
     stats.playerCombatCacheApplies++;
     return true;

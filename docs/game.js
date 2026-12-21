@@ -184,7 +184,7 @@
         // Historically, opening any tab also refreshed the hidden Pack/Gear controls.
         // Preserve that side effect for other tabs; the Inventory renderer already did it.
         if (targetPanel !== 'inventory') { buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); }
-        auditInventorySizing();
+        if (targetPanel === 'inventory' && window.__HOBUNJI_DEV_MODE) auditInventorySizing(); // Layout reads are diagnostics, not a requirement to open the menu.
         // The furniture placer button sits in the same fixed top-right
         // corner the open menu panel covers — hide it immediately rather
         // than waiting for some other trigger to call refreshActionBar.
@@ -2652,7 +2652,7 @@
         // Stage even immediate writes first: if browser quota rejects one,
         // the latest XP must supersede any older queued XP in folder captures.
         const saves = window.CharacterMetaSave; // Shared scoped metadata transaction queue.
-        if (!saves.stageMutation('skill-progress:' + worldId, applyProgress)) return;
+        if (!saves.stageMutation('skill-progress:' + worldId, applyProgress, { worldId })) return;
         if (deferSave || !saves.update(() => {})) saves.schedule({});
       }
 
@@ -2664,20 +2664,21 @@
         const patch = { perkRanks: snapshot, ...(plan ? { perkPlan: plan } : {}) }; // Complete preferred build for browser/folder capture.
         Object.assign(profile, patch);
         const saves = window.CharacterMetaSave; // Stage before attempting synchronous persistence.
-        if (!saves.stageMutation('preferred-perks', character => Object.assign(character, patch))) return;
+        if (!saves.stageMutation('preferred-perks', character => Object.assign(character, patch), 'character')) return;
         if (!saves.update(() => {})) saves.schedule({});
       }
 
       // Persists the personal stable (companions) — mirrors saveGearInventory()'s
       // pattern exactly, since both are character-scoped and touch hobunjiSaveMeta
       // directly rather than round-tripping through onboarding.js.
-      function saveStable() {
-        window.CharacterMetaSave.update(ch => {
-          ch.stable = stable;
-          ch.activeCompanionId = activeCompanionId;
-          ch.activeMountId = activeMountId;
-          ch.activeShoulderPetId = activeShoulderPetId;
-        });
+      function saveStable(deferSave = false) {
+        const saves = window.CharacterMetaSave; // Shared character queue also participates in folder/cloud captures.
+        const patch = { stable, activeCompanionId, activeMountId, activeShoulderPetId }; // Owned by the character at the time of the award.
+        if (!saves.stageMutation('stable', ch => Object.assign(ch, patch), 'character')) return false;
+        if (deferSave === true) { saves.schedule({}); return true; } // Passive XP coalesces with the other progression writes.
+        const written = saves.update(() => {}); // Explicit stable changes are still immediately persisted.
+        if (!written) saves.schedule({}); // A failed write keeps the current stable snapshot pending.
+        return written;
       }
 
       // Persists which literal tool/weapon/whistle instance is equipped in
@@ -10853,6 +10854,7 @@
           day: calendar.day, time01: calendar.time01, weather: calendar.weather,
           isRaining: calendar.isRaining, rainStrength: calendar.rainStrength,
           nextRainWindows: calendar.nextRainWindows, lastRainDay: calendar.lastRainDay,
+          townHydrology: window.WaterSystem.snapshotTownHydrology(), // Compact logical water checkpoint shares the clock save.
           tothalSchedule: window.CalendarSystem.snapshotTothalSchedule(), // Preserve wilderness seed identity through cadence changes and reloads.
         };
       }
@@ -10860,6 +10862,7 @@
       function _saveWorldCalendar(capturePopulation = false) {
         const capture=world=>{
           window.WildlifeSpawn?.captureRegionalEcology?.(world);
+          window.NpcActivityPlanner?.captureFamiliarity?.(world); // Canonical observed social progress shares the world checkpoint.
           if(capturePopulation)window.HerdMigration?.captureWorld?.(world,window.CalendarSystem?.tothalCycle?.()||1); // Birth/age and day rollover commit atomically.
         };
         if (window.WorldMetaStore.saveCalendar(_tothalWorldId(), snapshotWorldCalendar(),capture)) _lastWorldClockPersistAt = Date.now();
@@ -10939,6 +10942,7 @@
         }
         if (window.FarmExpansion) world.farmExpansion = window.FarmExpansion.serialize(); // Shares the wallet's transaction.
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
+        window.NpcActivityPlanner?.captureFamiliarity?.(world); // Browser and direct-folder captures include the same social ledger.
         if (window.FarmCrates?.serializeShipping) world.shippingStock = window.FarmCrates.serializeShipping(); // Counts, cutoff and provenance share the member save.
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
         const member = world.members[charId] || (world.members[charId] = defaultWorldMemberState());
@@ -11000,6 +11004,7 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
+      let lootSaveGeneration = 0, lootBackgroundInFlight = false; // Later pickups must not be acknowledged by a previously captured browser write.
       function saveMemberWorldData(saveClock = false, includeGear = false, storageTransfer = null) { // Optional food transfer commits world storage and member inventory in the same canonical save.
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return false;
         if (window.__hobunjiGameStarted !== true) {
@@ -11045,6 +11050,45 @@
         if (pendingVegetationFarmSave && window.FarmEditor.saveFarmLayout()) pendingVegetationFarmSave = false;
         if (pendingLootMemberSave) saveMemberWorldData(); // Only the canonical serializer writes member data.
       }
+      async function flushLootMemberSaveBackground() {
+        if (lootBackgroundInFlight || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.() || (!pendingLootMemberSave && !pendingVegetationFarmSave)) return;
+        if (saveMemberWorldData.startupPending || !window.CharacterMetaSave?.commitMemberInBackground || !window.HobunjiAutosaveScheduler?.canMergeMetadata?.()) {
+          flushLootMemberSave();
+          if (window.__hobunjiGameStarted === true && (pendingLootMemberSave || pendingVegetationFarmSave) && !queuedLootMemberSave) queueLootMemberSave();
+          return;
+        }
+        const profile = window.__hobunjiPlayerProfile; // A reload with the same IDs must still cancel a previous session's worker.
+        const worldId = _tothalWorldId(), characterId = window.__hobunjiPlayerProfile?.characterId; // Bind the asynchronous write to its original owner.
+        const isOwner = () => window.__hobunjiGameStarted === true &&
+          !window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.() &&
+          _tothalWorldId() === worldId && window.__hobunjiPlayerProfile === profile && profile?.characterId === characterId;
+        const isCurrent = () => pendingLootMemberSave && isOwner();
+        lootBackgroundInFlight = true;
+        try {
+          if (pendingVegetationFarmSave && window.FarmEditor.saveFarmLayout()) pendingVegetationFarmSave = false;
+          if (!isCurrent()) return;
+          const saves = window.CharacterMetaSave;
+          let capturedGeneration = -1, banditReceipt; // Receipts belong to the synchronous live capture, not when the worker finishes.
+          const options = {
+            worldId, capture: meta => captureMemberWorldData(meta), isCurrent,
+            onCaptured() { capturedGeneration = lootSaveGeneration; banditReceipt = window.BanditCamps?.getRetirementRevision?.(); },
+          };
+          let result = await saves.commitMemberInBackground?.(options);
+          if (result === 'conflict' && isCurrent()) result = await saves.commitMemberInBackground(options); // One bounded retry for intervening canonical writes.
+          if (!isCurrent()) return;
+          if (result === 'saved') {
+            if (capturedGeneration === lootSaveGeneration) pendingLootMemberSave = false;
+            if (banditReceipt !== undefined) window.BanditCamps?.memberSaveCommitted?.(worldId, banditReceipt);
+          } else if (result !== 'write-failed' && result !== 'cancelled') {
+            saveMemberWorldData(); // No worker, unknown mutation scope or continued conflicts: retain the original durable deadline. Do not retry a failed farm write twice in one task.
+          }
+        } catch (error) {
+          window.__farmLog?.('[member-save] Deferred save: ' + String(error?.message || error), 'warn');
+        } finally {
+          lootBackgroundInFlight = false;
+          if (isOwner() && (pendingLootMemberSave || pendingVegetationFarmSave) && !queuedLootMemberSave) queueLootMemberSave(); // Retry each dirty save independently without inventing a new loot receipt.
+        }
+      }
       // Each flush rewrites the whole save blob (~100 ms on a large save), and a
       // fight produces a loot or vegetation event every few hits. Wait for a quiet
       // spell after the last one (capped, so steady farming still saves), instead
@@ -11054,13 +11098,17 @@
       function scheduleLootMemberSave(farmLayoutChanged = false) {
         pendingVegetationFarmSave ||= farmLayoutChanged === true;
         pendingLootMemberSave = true; // Inventory and tile changes have already completed synchronously.
+        lootSaveGeneration++;
+        queueLootMemberSave();
+      }
+      function queueLootMemberSave() {
         const nowMs = Date.now();
         if (!queuedLootMemberSave) { queuedLootMemberSave = true; lootSaveFirstPendingAt = nowMs; }
         if (lootSaveTimer !== null) clearTimeout(lootSaveTimer);
         const delay = Math.max(0, Math.min(LOOT_SAVE_QUIET_MS, lootSaveFirstPendingAt + LOOT_SAVE_MAX_WAIT_MS - nowMs));
         lootSaveTimer = setTimeout(() => {
           lootSaveTimer = null;
-          const flush = () => { queuedLootMemberSave = false; flushLootMemberSave(); };
+          const flush = () => { queuedLootMemberSave = false; void flushLootMemberSaveBackground(); };
           if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flush, { timeout: 1000 });
           else flush();
         }, delay);
@@ -14653,7 +14701,7 @@
       }
       function resolveScheduledNpcSpawnTarget(rec) {
         if (rec?.id === 'garanki_gabu' && !garankiCampReady()) return null;
-        const deferUnoccupied = (window.ActorRegistry?.playerCount?.() || 1) <= 1 && window.OffAreaNpcTick?.canParkRecord?.(rec);
+        const deferUnoccupied = window.OffAreaNpcTick?.canParkRecord?.(rec);
         return resolveNpcScheduleTarget(rec, { deferUnoccupied });
       }
 
@@ -14973,6 +15021,7 @@
       window.OffAreaNpcTick.init({
         getCurrentArea: () => currentArea,
         getPlayerPosition: () => playerMesh?.position, // Nearby/far NPC presentation tiers use the existing player rig position.
+        TILE, // Convert registered guest gameplay coordinates into walker tile coordinates.
         isBuildingArea: _isBuildingArea, // Shared town map discovery uses authored building classification.
         isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
         resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
@@ -14982,9 +15031,10 @@
           const area = normalizeNpcArea(target.area); // Unseen source actors use logical targets; visible arrivals use the real entry tile.
           if (!w.root?.position || !Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
           w._exitSpot = null; w._entrySpot = null; w._exitToArea = null;
-          if (w.area !== area) w.transferToArea(area, landing, options);
+          const deferLoad = options.deferLoad && !window.OffAreaNpcTick.isSceneObserved(area);
+          if (w.area !== area) w.transferToArea(area, landing, { ...options, deferLoad });
           if (w.area !== area) return false;
-          const unseen = options.deferLoad && area !== currentArea;
+          const unseen = deferLoad; // Guest-observed destinations require real floor/door placement too.
           const tile = unseen ? landing : window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
           w.resetRouteState?.();
           if (w._bedLieActive) {
@@ -15291,8 +15341,8 @@
           transferToArea(nextArea, spawnPos, { deferLoad = false } = {}) {
             const area = nextArea; // caller passes pre-normalized area
             if (area === this.area) return;
-            const parkOnDeparture = !deferLoad && area !== currentArea && window.OffAreaNpcTick?.canPark?.(this) === true;
-            deferLoad ||= parkOnDeparture;
+            const parkOnDeparture = !deferLoad && !window.OffAreaNpcTick?.isMapObserved?.(area) && window.OffAreaNpcTick?.canPark?.(this) === true;
+            deferLoad = (deferLoad || parkOnDeparture) && !window.OffAreaNpcTick?.isSceneObserved?.(area);
             if (root._npcScene) root._npcScene.remove(root);
             else { scene.remove(root); interiorScene?.remove(root); townScene?.remove(root); }
             _buildingScenes.forEach(bi => bi?.scene?.remove(root));
@@ -15308,7 +15358,7 @@
             } else { scene.add(root); root._npcScene = scene; }
             this.area = area;
             this.resetRouteState();
-            const unseen = deferLoad && area !== currentArea; // Unoccupied tiles are logical until the destination is actually entered.
+            const unseen = deferLoad && !window.OffAreaNpcTick?.isSceneObserved?.(area); // Unoccupied tiles are logical until the destination is actually entered.
             const arrival = unseen ? spawnPos : window.NpcPathfinding.nearestWalkableTile(area, spawnPos.c, spawnPos.r);
             root.position.set(arrival.c + 0.5, unseen ? 0 : npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5);
             if (parkOnDeparture) window.OffAreaNpcTick.noteDeparture(this); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
@@ -15530,7 +15580,7 @@
               const breathScaleY = window.CreatureGenetics.creatureBreathScaleY(this.animalAvatarRef, performance.now()); // Named animals keep the same subtle alive-at-rest scale cycle as ordinary creatures.
               window.CreatureGenetics.applyCreatureBillboardScale(this.avatarGroup, this.animalSizeScale, breathScaleY);
             }
-            const scheduledTarget = window.NpcScheduling.resolveNpcScheduleTargetCached(this, this.area === currentArea); // Schedule decisions use short leases while movement/pose remain per-frame.
+            const scheduledTarget = window.NpcScheduling.resolveNpcScheduleTargetCached(this, window.OffAreaNpcTick.isSceneObserved(this.area)); // Schedule decisions use short leases while movement/pose remain per-frame.
             let target = scheduledTarget && scheduledTarget.pose !== 'lie' && /sleep/i.test(String(scheduledTarget.activity || ''))
               ? { ...scheduledTarget, pose: 'lie' } : scheduledTarget; // Unifies all humanoid sleepers with existing authored pose:'lie' stations.
             const targetArea = target ? normalizeNpcArea(target.area) : null;
@@ -20066,8 +20116,12 @@
         if (!window.SpriteRecolor) { el.dataset.itemSpriteState = 'fallback'; return; }
         window.SpriteRecolor.getRecoloredCanvas(spritePath, targetColor, spriteMode)
           .then(canvas => {
-            if (el.dataset.itemSpriteRequest !== requestKey) return;
-            el.style.backgroundImage = `url(${canvas.toDataURL()})`;
+            if (el.dataset.itemSpriteRequest !== requestKey) return null;
+            return window.SpriteRecolor.iconUrlForCanvas?.(canvas) ?? canvas.toDataURL();
+          })
+          .then(iconUrl => {
+            if (!iconUrl || el.dataset.itemSpriteRequest !== requestKey) return;
+            el.style.backgroundImage = `url(${iconUrl})`;
             el.dataset.itemSpriteState = 'ready';
             if (!_itemSpriteReadyLogged.has(requestKey)) {
               _itemSpriteReadyLogged.add(requestKey);
@@ -20302,7 +20356,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl) { emptyEl.style.display = ''; emptyEl.textContent = message; }
-        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; delete detailEl.dataset.itemStars; } // Clear preview/action identity when no Pack item is shown.
+        if (detailEl) { detailEl.style.display = 'none'; delete detailEl.dataset.itemKey; delete detailEl.dataset.itemKind; delete detailEl.dataset.itemStars; delete detailEl.dataset.itemStack; } // Clear preview/action identity when no Pack item is shown.
       }
 
       function buildInventoryGrid() {
@@ -20489,7 +20543,7 @@
         const emptyEl  = document.getElementById('iiEmpty');
         const detailEl = document.getElementById('iiDetail');
         if (emptyEl)  emptyEl.style.display  = 'none';
-        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; detailEl.dataset.itemStars = stack?.stars || ''; } // Item identity and kind keep preview actions attached to the displayed stack.
+        if (detailEl) { detailEl.style.display = ''; detailEl.dataset.itemKey = key; detailEl.dataset.itemKind = 'pack'; detailEl.dataset.itemStars = stack?.stars || ''; detailEl.dataset.itemStack = stack?.stackId || ''; } // Item identity and kind keep preview actions attached to the displayed stack.
 
         const set = (id, val) => { const el = document.getElementById(id); if (el) el[typeof val === 'string' ? 'textContent' : 'innerHTML'] = val; };
         set('iiIcon',  itemIconForKey(key));
@@ -33892,7 +33946,7 @@
         currentArea: () => currentArea,
       };
 
-      window.addEventListener('resize', () => { fitToAspect(); resizeCanvas(); updateCameraPosition(); if (menuOpen) auditInventorySizing(); });
+      window.addEventListener('resize', () => { fitToAspect(); resizeCanvas(); updateCameraPosition(); if (menuOpen && window.__HOBUNJI_DEV_MODE) auditInventorySizing(); });
       // Safety net for any inventory/pack change not already covered by an
       // explicit saveMemberWorldData() call above. Also flushes the
       // in-progress time-of-day (onNewDay already saves on its
@@ -35290,6 +35344,8 @@
         companionAiTypeForKind,
         _autoAssignStableRole,
         saveStable,
+        deferStableSave: () => saveStable(true), // Passive service XP uses the character-wide idle save queue.
+        flushDeferredStableSave: () => window.CharacterMetaSave.flush(), // Explicit checkpoint/exit flush for queued XP.
         _tothalWorldId,
         defaultWorldMemberState,
         spGold,
@@ -37208,6 +37264,8 @@
         resolveCreatureGroundAnchorRatio,
         rnd,
         saveStable,
+        deferStableSave: () => saveStable(true), // Passive service XP uses the character-wide idle save queue.
+        flushDeferredStableSave: () => window.CharacterMetaSave.flush(), // Explicit checkpoint/exit flush for queued XP.
         showToast,
         tileSurfaceY,
         _autoAssignStableRole,
@@ -37527,11 +37585,13 @@
         // runs against the just-reset "Day 1" default instead of wherever
         // the world actually left off.
         const _savedCalendar = _loadWorldCalendar();
+        window.NpcActivityPlanner?.restoreFamiliarity?.(_tothalWorldId()); // Discard live relationship history before hydrating this world.
         if (_savedCalendar) {
-          const { day: savedDay, time01: savedTime01, tothalSchedule: _savedTothalSchedule, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
+          const { day: savedDay, time01: savedTime01, tothalSchedule: _savedTothalSchedule, townHydrology: _savedTownHydrology, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
           Object.assign(calendar, savedWeather);
           window.CalendarSystem.restoreClock({ day: savedDay, time01: savedTime01, source: 'load' }); // Loading is not time passing: no hour/day effects run.
         }
+        window.WaterSystem.restoreTownHydrology(_savedCalendar?.townHydrology); // Restore water and flood hysteresis without replaying rain.
         window.CalendarSystem.restoreTothalSchedule(_savedCalendar?.tothalSchedule, _loadTothalYear()); // Migrate before generation and cycle-scoped state restoration.
         _saveWorldCalendar(); // Persist migration before another shift can change the seed.
         restoreFarmExpansion();

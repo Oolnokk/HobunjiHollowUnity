@@ -143,6 +143,44 @@ async function main() {
     live.items.push(3);
     assert.deepEqual(Array.from(pendingCapture.snapshot.meta.worlds[1].live.items),[1,2],'pending cross-world changes still receive full detachment');
     assert.equal(context.window.__hobunjiRuntimeSaveDebug.snapshot().fullMetadataCopies,2);
+    context.window.CharacterMetaSave.stageMutation('cross-world-test',(_character,meta)=>{meta.worlds[1].live=live;},{worldId:'inactive'});
+    context.window.CharacterMetaSave.stageMutation('hero-stable',character=>{character.stable=live;},'character');
+    let yields = 0; // Force a baseline race, then mutate the live objects after they were frozen.
+    const background = await context.window.HobunjiRuntimeSave.captureSnapshotBackground({reason:'test-background',yieldWork:async()=>{
+      yields++;
+      if (yields===1) {
+        const newer=JSON.parse(scopedStorage.getItem('hobunjiSaveMeta'));
+        newer.worlds[1].history.push(4);
+        scopedStorage.setItem('hobunjiSaveMeta',JSON.stringify(newer));
+      }
+      if (yields===3) live.items.push(4);
+    }});
+    assert.equal(background.ok,true,background.error);
+    assert(yields>=5,'scoped record detachment yields between records');
+    assert.deepEqual(Array.from(background.snapshot.meta.worlds[1].history),[1,2,3,4],'external browser update is captured after baseline retry');
+    for (const value of [background.snapshot.meta.worlds[1].live,background.snapshot.meta.worlds[0].member,background.snapshot.meta.characters[0].stable]) {
+      assert.deepEqual(Array.from(value.items),[1,2,3],'all live record bytes represent the same capture point');
+    }
+    const diagnostics=context.window.__hobunjiRuntimeSaveDebug.snapshot();
+    assert.equal(diagnostics.backgroundCaptureConflicts,1);
+    assert.equal(diagnostics.backgroundCaptures,1);
+    assert.equal(diagnostics.scopedMetadataCopies,2);
+    assert(context.window.CharacterMetaSave.hasPending(),'folder capture cannot acknowledge browser queue receipts');
+    let saveRevision=0; // Simulate the canonical storage guard, including a same-byte browser rewrite.
+    context.window.HobunjiStorageQuota={getSaveMetaRevision:()=>saveRevision};
+    let revisionYields=0;
+    const sameBytes=await context.window.HobunjiRuntimeSave.captureSnapshotBackground({yieldWork:async()=>{
+      if (++revisionYields===1) saveRevision++;
+    }});
+    assert.equal(sameBytes.ok,true,sameBytes.error);
+    assert.equal(context.window.__hobunjiRuntimeSaveDebug.snapshot().backgroundCaptureConflicts,2,'same-byte revision changes retry the folder capture');
+    assert.equal(sameBytes.snapshot.browserBaselineRevision,1);
+    assert.equal(Object.keys(sameBytes.snapshot).includes('browserBaselineRevision'),false,'revision guard is never portable');
+    const switched=await context.window.HobunjiRuntimeSave.captureSnapshotBackground({yieldWork:async()=>{
+      context.window.__hobunjiPlayerProfile={worldId:'world-test',characterId:'hero'};
+    }});
+    assert.equal(switched.ok,false,'even identical IDs in a replaced profile cannot inherit an old capture');
+    assert.match(switched.error,/owner changed/);
     console.log('OK  live Grehlr resource inventory is persisted before folder mirroring');
   }
 

@@ -405,6 +405,25 @@ childUndo();
   assert.strictEqual(Batches.snapshot().stagedEnabled,false,'legacy A/B rollback');
   Batches.setStagedEnabled(true);
 }
+// A large scene's discovery cannot consume an entire frame or publish partial membership.
+{
+  const s=new THREE.Scene(),other=new THREE.Scene();
+  const root=new THREE.Group();root.userData.projectileCoverKind='tent';
+  const mat=new THREE.MeshLambertMaterial();for(let i=0;i<2;i++){const m=new THREE.Mesh(new THREE.PlaneGeometry(1,1),mat);m.position.x=i;root.add(m);}
+  s.add(root);
+  for(let i=0;i<5000;i++)s.add(new THREE.Object3D());
+  const step=()=>{s.updateMatrixWorld(true);return Batches.suspendForRender(s,{isZone:true});};
+  const before=Batches.snapshot();
+  assert.strictEqual(step(),null,'large discovery yields with originals visible');
+  assert(root.children.every(m=>m.visible));
+  assert.strictEqual(Batches.snapshot().discoverySlices,before.discoverySlices+1);
+  Batches.suspendForRender(other,{isZone:true})?.();
+  assert.strictEqual(Batches.snapshot().discoveryCancelled,before.discoveryCancelled+1,'scene switch cancels provisional traversal');
+  for(let i=0;i<25;i++){clock+=1100;step()?.();}
+  const h=s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  assert(h.children.length===1&&root.children.every(m=>m.visible),'eventual complete discovery creates one proxy and restores sources');
+  Batches.releaseScene(s);Batches.releaseScene(other);
+}
 // Audit: stale owner roots can become nested between timed rescans.
 {
   const s=new THREE.Scene(), material=new THREE.MeshLambertMaterial();

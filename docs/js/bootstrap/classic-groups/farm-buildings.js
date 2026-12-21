@@ -3,9 +3,9 @@
 
   // Farm construction, troughs and the house bootstrap retain their parser order.
   const scriptUrls = [
-    "js/farm-buildings.js?v=20261218h11a6809",
-    "js/farm-troughs.js?v=20261219h2c06e67",
-    "js/house-pieces.js?v=20261219hd2264fc&surfaceUv=uv-22aa9f255685858e"
+    "js/farm-buildings.js?v=20261220h666b8a1",
+    "js/farm-troughs.js?v=20261220h8ff37af",
+    "js/house-pieces.js?v=20261220hc1e116f&surfaceUv=uv-22aa9f255685858e"
   ]; // Farm building scripts and their independent cache versions.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   document.write(scriptUrls.map(src => '<script src="' + src.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"><\/script>').join('\n'));

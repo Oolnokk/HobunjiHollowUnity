@@ -31,7 +31,8 @@
   let originalMenu = null; // Retained live pane, not a reconstructed tab.
   let originalScroll = []; // Saved scroll offsets for the source menu's existing containers.
   let originLabel = 'menu'; // Used by the contextual return control.
-  let originEffect = null; // Stable fallback link ID, even after following nested statuses.
+  let originEffect = null; // Stable effect ID, even after following nested statuses.
+  let originIdentity = null; // Semantic owner and occurrence survive a source pane rerender.
   let sourceAccessibility = []; // Original inert/aria-hidden states of the underlying menu sections.
   const history = []; // Nested status links pop to the prior page before returning to source.
 
@@ -140,6 +141,7 @@
     const row = document.createElement('div'); // Focusable sibling controls remain accessible while the mastery option stays disabled.
     row.className = 'compendium-option-status-links';
     row.dataset.statusIds = ids;
+    if (choice.id) row.dataset.compendiumOrigin = choice.id; // The controller reference belongs to this exact mastery option.
     for (const [id, label] of unique) {
       const link = makeLink('Read ' + label, id);
       link.classList.add('compendium-option-status-link');
@@ -176,11 +178,54 @@
     for (const host of pending) linkHost(host);
   }
 
-  function saveScroll(origin) {
+  const LINK_SELECTOR = '.compendium-effect-link[data-compendium-effect-id]';
+  function originDescriptor(link, pane, id) {
+    if (!link) return null;
+    const host = link.closest?.('.compendium-option-status-links') || link.closest?.(HOST_SELECTOR) || link.parentElement;
+    if (!host) return null;
+    const anchors = []; // Stable item identity (including stack), mastery control ID, or authored reference owner.
+    for (let node = host; node && node !== pane; node = node.parentElement) {
+      const data = node.dataset || {};
+      if (data.compendiumOrigin) anchors.push('origin:' + data.compendiumOrigin);
+      if (data.itemKey) anchors.push('item:' + JSON.stringify([data.itemKind || '',data.itemKey,data.itemStars || '',data.itemStack || '']));
+      if (node.id) anchors.push('id:' + node.id);
+      const label = node.querySelector?.(':scope > .settings-name, :scope > .loadout-option-name');
+      if (label?.textContent && !node.id) anchors.push('label:' + label.textContent.trim());
+    }
+    const matches = [...(host.querySelectorAll?.(LINK_SELECTOR) || [])].filter(candidate => candidate.dataset.compendiumEffectId === id);
+    return { owner: anchors.join('|'), description: anchors.length ? '' : String(host.textContent || '').trim(),
+      hostClass: String(host.className || ''), occurrence: Math.max(0,matches.indexOf(link)) };
+  }
+  function sameOrigin(a,b) {
+    return !!a && !!b && a.owner === b.owner && a.description === b.description && a.hostClass === b.hostClass && a.occurrence === b.occurrence;
+  }
+  function recoverSourceLink(pane, descriptor, id) {
+    if (!pane || !descriptor) return null;
+    // The mutation observer may not yet have processed a synchronous menu rebuild.
+    pane.querySelectorAll?.(HOST_SELECTOR).forEach(linkHost);
+    for (const candidate of pane.querySelectorAll?.(LINK_SELECTOR) || []) {
+      if (candidate.dataset.compendiumEffectId === id && sameOrigin(descriptor,originDescriptor(candidate,pane,id))) return candidate;
+    }
+    return null; // Do not navigate to a different item just because it mentions the same status.
+  }
+  function structuralPath(node, ancestor) {
+    const path = [];
+    while (node && node !== ancestor && node.parentElement) {
+      path.unshift(Array.prototype.indexOf.call(node.parentElement.children || [],node));
+      node = node.parentElement;
+    }
+    return node === ancestor ? path : null;
+  }
+  function resolvePath(root,path) {
+    if (!path) return null;
+    for (const index of path) root = root?.children?.[index];
+    return root;
+  }
+  function saveScroll(origin, pane) {
     const offsets = [];
     for (let node = origin; node && node !== document.documentElement; node = node.parentElement) {
       if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
-        offsets.push({ node, top: node.scrollTop, left: node.scrollLeft });
+        offsets.push({ node, id:node.id, path:structuralPath(node,pane), top:node.scrollTop, left:node.scrollLeft });
       }
     }
     return offsets;
@@ -214,23 +259,26 @@
     if (document.getElementById('menuPanel')?.classList?.contains('open')) window.ControllerUI?.focusPanel?.(document.getElementById('menuPanel')); // Return ownership to the exact existing menu.
     history.length = 0;
     diagnostics.returns++;
-    const focusTarget = originalFocus?.isConnected ? originalFocus
-      : originalMenu?.querySelector?.('.compendium-effect-link[data-compendium-effect-id="' + originEffect + '"]')
-      || originalMenu?.querySelector?.('[aria-selected="true"], [aria-pressed="true"]')
-      || originalMenu;
+    const menu = document.getElementById('menuPanel');
+    const pane = originalMenu?.isConnected ? originalMenu
+      : originalMenu?.id && document.getElementById(originalMenu.id) || menu?.querySelector('.mp-pane.active') || menu;
+    const focusTarget = originalFocus?.isConnected && (!originIdentity || sameOrigin(originIdentity,originDescriptor(originalFocus,pane,originEffect)))
+      ? originalFocus : recoverSourceLink(pane,originIdentity,originEffect)
+      || pane?.querySelector?.('[aria-selected="true"], [aria-pressed="true"], .selected') || pane;
     const offsets = originalScroll;
     originalFocus = null;
     originalMenu = null;
     originalScroll = [];
     originEffect = null;
-    // The source DOM was never torn down; reapplying offsets protects against focus-driven scrolling.
+    originIdentity = null;
+    // Restore exact controls and scroll containers, including newly rendered replacements.
     const finish = () => {
       if (document.getElementById('menuPanel')?.classList?.contains('open')) {
         try { focusTarget?.focus?.({ preventScroll: true }); } catch (_) {}
       }
-      for (const saved of offsets) if (saved.node.isConnected) {
-        saved.node.scrollTop = saved.top;
-        saved.node.scrollLeft = saved.left;
+      for (const saved of offsets) {
+        const node = saved.node.isConnected ? saved.node : saved.id && document.getElementById(saved.id) || resolvePath(pane,saved.path);
+        if (node?.isConnected) { node.scrollTop = saved.top; node.scrollLeft = saved.left; }
       }
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(finish);
@@ -265,7 +313,8 @@
       if (!menu?.classList?.contains('open')) return false;
       originalFocus = link || document.activeElement;
       originalMenu = link?.closest?.('.mp-pane') || menu.querySelector('.mp-pane.active') || menu;
-      originalScroll = saveScroll(link || originalMenu);
+      originalScroll = saveScroll(link || originalMenu,originalMenu);
+      originIdentity = originDescriptor(originalFocus, originalMenu, id);
       const activeTab = menu.querySelector('.mp-tab.active'); // Icons can replace tab text; stable IDs still identify ordinary pages.
       const tabKey = activeTab?.dataset?.mpanel || 'menu';
       const paneKey = originalMenu?.id?.startsWith('mp') ? originalMenu.id.slice(2) : ''; // Contextual service panes have no matching top-level tab.

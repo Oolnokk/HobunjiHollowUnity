@@ -2130,7 +2130,7 @@
           metalItem: hybrid ? item : null, // Metal finish is sourced from the actual helmet, never a generic alloy default.
         }).then(({ canvas }) => {
           if (!canvas) return null;
-          try { return canvas.toDataURL('image/png'); } catch (_) { return null; }
+          return window.SpriteRecolor?.iconUrlForCanvas?.(canvas) ?? canvas.toDataURL('image/png');
         }).catch(error => {
           lastError = String(error?.message || error);
           return null;
@@ -2141,7 +2141,7 @@
     }
     if (id) {
       const canvas = await compositeClothingIcon(id);
-      if (canvas) { try { return canvas.toDataURL('image/png'); } catch (_) {} }
+      if (canvas) { try { return await (window.SpriteRecolor?.iconUrlForCanvas?.(canvas) ?? canvas.toDataURL('image/png')); } catch (_) {} }
     }
     return fallbackSprite || null;
   }

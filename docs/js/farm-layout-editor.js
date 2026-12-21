@@ -99,7 +99,6 @@
     if (piece.kind === 'barn') {
       if (!canMove(piece, col, row)) return { ok: false, message: 'Cannot move the barn there — every room and incubator needs clear ground.' };
       const result = window.FarmBuildings.moveGroup(piece.roomIds, col - piece.col, row - piece.row, piece.rects.map(rect => rect.id));
-      if (result.ok) window.BarnIncubator?.rebuildExteriorAll?.(); // Incubators are stored relative to their barn; re-seat their meshes and tiles.
       return result;
     }
     if (piece.kind === 'production') return window.FarmProduction.move(piece.id, col, row);

@@ -169,14 +169,14 @@
     })
     : null;
 
-  function decorate(select) {
+  function decorate(select, measuredFullWidth) {
     if (!eligible(select)) return false;
     const parent = select.parentNode;
     if (!parent) return false;
-    const cs = getComputedStyle(select);
+    const fullWidth = measuredFullWidth ?? isFullWidth(select, getComputedStyle(select)); // Individual public calls still measure their own layout.
     const wrap = document.createElement('span');
     wrap.className = 'select-stepper';
-    if (isFullWidth(select, cs)) wrap.classList.add('select-stepper-block');
+    if (fullWidth) wrap.classList.add('select-stepper-block');
     for (const prop of LAYOUT_PROPS) {
       const value = select.style.getPropertyValue(prop);
       if (!value) continue;
@@ -197,11 +197,22 @@
     return true;
   }
 
-  function decorateWithin(node) {
+  function collectWithin(node, controls) {
     if (!node || node.nodeType !== 1) return;
-    if (node.matches?.(CONTROL_SELECTOR)) { decorate(node); return; }
-    if (!node.querySelectorAll) return;
-    for (const select of node.querySelectorAll(CONTROL_SELECTOR)) decorate(select);
+    if (node.matches?.(CONTROL_SELECTOR)) { controls.add(node); return; }
+    for (const select of node.querySelectorAll?.(CONTROL_SELECTOR) || []) controls.add(select);
+  }
+  function decorateBatch(controls) {
+    const measured = []; // Read all original control geometry before any wrappers mutate layout.
+    for (const select of controls) if (eligible(select) && select.parentNode) {
+      measured.push([select, isFullWidth(select, getComputedStyle(select))]);
+    }
+    for (const [select, fullWidth] of measured) decorate(select, fullWidth);
+  }
+  function decorateWithin(node) {
+    const controls = new Set(); // De-duplicate nested mutation roots.
+    collectWithin(node, controls);
+    decorateBatch(controls);
   }
 
   // ── focus hand-off across owner rerenders ───────────────────────────
@@ -263,11 +274,13 @@
     injectStyles();
     decorateWithin(document.body);
     structuralObserver = new MutationObserver((records) => {
+      const controls = new Set(); // One read phase and one write phase for the entire delivered mutation batch.
       for (const record of records) {
         for (const node of record.addedNodes) {
-          if (node.nodeType === 1 && !node.classList?.contains('select-stepper')) decorateWithin(node);
+          if (node.nodeType === 1 && !node.classList?.contains('select-stepper')) collectWithin(node, controls);
         }
       }
+      decorateBatch(controls);
     });
     structuralObserver.observe(document.body, { childList: true, subtree: true });
   }

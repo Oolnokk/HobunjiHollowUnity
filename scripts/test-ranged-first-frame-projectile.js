@@ -119,3 +119,19 @@ assert.equal(verticalShot.flightDistancePx, verticalShot.maxDistancePx, 'vertica
 assert.equal(verticalShot.worldY, 1 + verticalShot.maxDistancePx / deps.TILE, 'collision sweep ends at the maximum range rather than overshooting');
 
 console.log('Player ranged firing spawns and advances projectiles in the first update frame.');
+
+// Damage and knockback falloff share the exact clipped 3D distance, even for
+// vertical shots or impacts partway through a large step.
+vm.runInContext(functionSource('projectileFalloffMultiplier','playProjectileImpactSfx')+'\nglobalThis.falloff=projectileFalloffMultiplier;',sandbox);
+sandbox.RANGE_FALLOFF_MIN_FRACTION=.15;
+for(const angle of [0,Math.PI/4,Math.PI/2]){
+  const p={...verticalShot,dead:false,embedded:false,x:0,y:0,worldY:1,prevWorldY:1,
+    vx:3000*Math.cos(angle),vy:0,vyWorld:3000*Math.sin(angle)/deps.TILE,
+    distancePx:0,flightDistancePx:0,maxDistancePx:40,effectiveRangePx:20};
+  projectiles.push(p);sim.update(1/30);
+  assert.equal(p.flightDistancePx,40);
+  assert(Math.abs(p.stepFlightDistancePx-40)<1e-9,'clipped 3D displacement is retained');
+  assert(Math.abs(sandbox.falloff(p,1)-.15)<1e-9,'range-cap damage is angle-independent');
+  assert.equal(sandbox.falloff(p,.5),1,'contact at effective range retains full power');
+  assert(Math.abs(sandbox.falloff(p,.75)-.575)<1e-9,'contact within the sweep uses its own distance');
+}

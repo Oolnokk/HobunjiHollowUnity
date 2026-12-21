@@ -120,7 +120,7 @@
     if (barn.col + barn.w <= STARTER_ENTRANCE_WEST_COL) return result;
     const location = findStarterLocation(barn.w, barn.h, barn.id); // Relocates legacy east-biased starter placement using the normal collision authority.
     if (!location) return { ok: false, message: 'No clear ground west of the farm entrance for the starter barn.' };
-    const moved = window.FarmBuildings.move(barn.id, location.col, location.row); // Normal move path keeps footprints, meshes, connections and saves coherent.
+    const moved = window.FarmBuildings.move(barn.id, location.col, location.row, { starterGrant: true }); // Normal move path keeps footprints, meshes, connections and saves coherent.
     return moved.ok ? { ok: true, entry: barn } : moved;
   }
   function ensureStarters() {
@@ -155,10 +155,21 @@
     if (!entry) return { ok: false, message: 'Building no longer exists.' };
     rot = rot == null ? (entry.rot || 0) : ((rot % 4) + 4) % 4;
     if (!canPlace(entry.key, col, row, id, rot)) return { ok: false, message: 'Needs clear ground over the entire building footprint.' };
-    removeVisual(entry); entry.col = col; entry.row = row; entry.rot = rot; spawn(entry);
+    const previous = { col: entry.col, row: entry.row, rot: entry.rot }; // Layout/occupancy rollback retains the existing queue and tank.
+    const apply = position => { removeVisual(entry); Object.assign(entry, position); spawn(entry); };
+    apply({ col, row, rot });
     const size = footprint(entry.key, rot);
-    window.FarmBuildings.clearFootprint(col, row, size.w, size.h);
-    deps.saveFarmLayout(); deps.saveMemberWorldData();
+    const cleared = window.FarmBuildings.clearFootprint(col, row, size.w, size.h);
+    let layoutSaved = false, committed = false; // A rejected or throwing save must not publish a successful move.
+    try { layoutSaved = deps.saveFarmLayout() !== false; committed = layoutSaved && deps.saveMemberWorldData() !== false; } catch (_) {}
+    if (!committed) {
+      apply(previous);
+      window.FarmBuildings.restoreFootprint?.(cleared);
+      // Even an exceptional write may have persisted part of the new layout.
+      if (!saveDeliveryLayout()) deps.debugLog?.('Production relocation rollback save failed. Check farm data.', 'error');
+      lastError = 'Could not save building relocation; original placement restored.';
+      return { ok: false, message: lastError };
+    }
     return { ok: true, message: catalog[entry.key].label + ' moved.' };
   }
   function move(id, col, row) { return relocate(id, col, row, null); }

@@ -128,3 +128,23 @@ parentPose.matrixAutoUpdate = true;
 poseNode.parent = { ...parentPose, position: { x: 0, y: 6, z: 0 } };
 assert.equal(geometryScope.actorHitbox(actor).center.y, 9, 'reparenting receives a fresh world-space center');
 console.log('combat hotpath budgets passed');
+
+// Alternating blocked targets must not thrash the LOS lease. Run the actual
+// target chooser rather than artificially presenting only one target per actor.
+{
+  let t=0, count=0;
+  const w={Combat:{targetInsideAttackCone:()=>true}, RangedWeapons:{hasLineOfSight:()=>{count++;return false;}},SimClock:{now:()=>t}};
+  const ctx=vm.createContext({window:w,performance:{now:()=>999999},THREE:{MathUtils:{degToRad:x=>x*Math.PI/180}}});
+  for(const name of ['enemy-search-ai','enemy-pet-targeting'])vm.runInContext(read('docs/js/combat/'+name+'.js'),ctx);
+  const actors=Array.from({length:30},()=>({x:0,y:0,areaId:'arena'}));
+  const targets=Array.from({length:4},(_,i)=>({x:10+i,y:0,areaId:'arena',health:100}));
+  for(let frame=0;frame<60;frame++){
+    t=frame*1000/60;
+    for(const actor of actors)assert.equal(w.EnemyPetTargeting.chooseAggroTarget(actor,targets,[],'arena',100,w.EnemySearchAI.enemyCanSeeTarget),null);
+  }
+  assert(count<=1320,`multi-target query budget: ${count} instead of 7200`);
+  const before=count;
+  for(let i=0;i<60;i++)w.EnemySearchAI.enemyCanSeeTarget(actors[0],targets[0],100);
+  assert.equal(count,before,'wall time alone cannot expire simulation perception leases');
+  console.log('Four-target LOS queries:',count,'vs 7200');
+}

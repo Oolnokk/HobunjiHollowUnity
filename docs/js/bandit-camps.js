@@ -388,6 +388,7 @@
   const retirementLedger = new Map(); // World/cycle-scoped receipts for defeated outdoor camps, including unloaded ones.
   let retirementIdentity = null; // Read world metadata once per world/terrain cycle, never on each camp tick.
   let retirementWorld = null, retirementCycle = null, retirementDirty = false, nextRetirementWrite = 0;
+  let retirementRevision = 0; // Deferred member writes can acknowledge only the retirement state captured before worker serialization.
   let retirementNeedsMemberSave = false; // Tent rewards and their consumption must be captured together. // Retry a failed save at the existing camp cadence.
 
   function loadRetirements() {
@@ -398,7 +399,7 @@
     const identity = world + '|' + cycle;
     if (identity === retirementIdentity) return true;
     retirementIdentity = identity; retirementWorld = world; retirementCycle = cycle;
-    retirementLedger.clear(); retirementDirty = false; retirementNeedsMemberSave = false; nextRetirementWrite = 0;
+    retirementLedger.clear(); retirementRevision++; retirementDirty = false; retirementNeedsMemberSave = false; nextRetirementWrite = 0;
     const saved = window.WorldMetaStore.loadBanditRetirements(world);
     if (saved?.version === 1 && saved.cycle === cycle && Array.isArray(saved.camps)) {
       for (const entry of saved.camps) {
@@ -434,8 +435,8 @@
     return true;
   }
 
-  function memberSaveCommitted(worldId) {
-    if (worldId !== retirementWorld || !retirementDirty) return;
+  function memberSaveCommitted(worldId, expectedRevision = retirementRevision) {
+    if (worldId !== retirementWorld || !retirementDirty || expectedRevision !== retirementRevision) return;
     retirementDirty = false;
     retirementNeedsMemberSave = false;
     nextRetirementWrite = 0;
@@ -476,7 +477,7 @@
         lootable: prop.interactable?.lootable, burnable: prop.interactable?.burnable, crateCount: prop.crateCount, chestRevealed: !!prop.chestRevealed, chestOpened: !!prop.chestOpened,
       })),
     });
-    retirementDirty = true;
+    retirementRevision++; retirementDirty = true;
     retirementNeedsMemberSave ||= includeMember;
     if (!includeMember || !deps?.captureMemberWorldData) flushRetirements(true); // Reward events use the existing deferred member save; the half-second tick is a fallback.
   }
@@ -492,10 +493,10 @@
     if (!removed.length) return true; // Legacy isolated runtime tests and unsaved camps still retire normally.
     if (Date.now() < nextRetirementWrite) return false;
     for (const receipt of removed) retirementLedger.delete(receipt.id);
-    retirementDirty = true;
+    retirementRevision++; retirementDirty = true;
     if (flushRetirements()) return true;
     for (const receipt of removed) retirementLedger.set(receipt.id, receipt);
-    retirementDirty = true; // A subsequent retry can persist the current receipts before attempting removal again.
+    retirementRevision++; retirementDirty = true; // A subsequent retry can persist the current receipts before attempting removal again.
     return false;
   }
 
@@ -2424,7 +2425,7 @@
   }
 
   window.BanditCamps = {
-    init, captureRetirements, memberSaveCommitted,
+    init, captureRetirements, memberSaveCommitted, getRetirementRevision: () => retirementRevision,
     campMemberCapture: () => deps?.captureMemberWorldData || null, // Shared camp destruction/reward transaction serializer.
     allowsTentExitStep, advanceTentExit, // Shared native creature movement, not a separate teleport or AI scheduler.
     _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews, tentExitPlan, simpleHydraPoint, updatePreparedCamp, clearPreparedCamp },

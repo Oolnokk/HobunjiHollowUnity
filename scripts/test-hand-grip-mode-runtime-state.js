@@ -7,17 +7,18 @@ const assert = require('assert');
 
 const source = fs.readFileSync('docs/js/hand-grip-modes.js', 'utf8');
 
-function load(pathname, stances, stored = {}) {
+function load(pathname, stances, stored = {}, extra = {}) {
   let pathReads = 0;
   const location = { get pathname() { pathReads++; return pathname; } };
   const global = {
+    ...extra,
     HobunjiHandModelProfiles: {},
     WeaponToolStances: stances,
     HobunjiHandToolGrips: { currentGripContext: () => 'melee', gripModeForTool: key => stored[key] || null },
   };
   const context = vm.createContext({ window: global, location, document: { getElementById: () => ({ value: 'hoe' }) }, console, Math, Object, Number, String, JSON });
   vm.runInContext(source, context, { filename: 'hand-grip-modes.js' });
-  return { api: global.HobunjiHandGripModes, reads: () => pathReads };
+  return { api: global.HobunjiHandGripModes, reads: () => pathReads, global, context };
 }
 
 // 1. Game page: the runtime view decides; debugSnapshot is never built.
@@ -46,4 +47,52 @@ assert.equal(editor.api.currentModeKey(), 'palm-perpendicular', 'editor reads it
 editor.api.currentModeKey();
 assert.equal(editor.reads(), 1);
 
-console.log('hand grip mode runtime state: OK');
+// Actual combat bridge: ordinary swing start/hold/release must not synchronize
+// all of the rigs. An authored override is visible synchronously to the
+// scheduled solver; stale expiry callbacks cannot erase its replacement.
+{
+  let syncs = 0, swings = 0;
+  const changes = [], timers = [];
+  const deps = {
+    __weaponToolStanceVisualHooks: true,
+    triggerWeaponSwingVisual() { swings++; },
+    triggerWeaponHoldVisual() {}, releaseWeaponSwingHold() {}, cancelWeaponSwingHold() {},
+  };
+  const f = load('/index.html', stances, {}, {
+    Combat: { deps },
+    RuntimeFrameScheduler: { register() {} },
+    ProceduralHandFrameDriver: { syncNow() { syncs++; } },
+  });
+  f.context.setTimeout = fn => { timers.push(fn); };
+  f.global.setTimeout = f.context.setTimeout;
+  f.api.subscribe(key => changes.push(key));
+  vm.runInContext(fs.readFileSync('docs/js/procedural-hand-grip-runtime.js', 'utf8'), f.context);
+  for (let i = 0; i < 100; i++) deps.triggerWeaponSwingVisual(.4, {});
+  assert.equal(swings, 100);
+  assert.equal(syncs, 0, 'unchanged ordinary swings bypass all-rig synchronization');
+  assert.equal(changes.length, 0);
+  deps.triggerWeaponSwingVisual(.4, { gripMode: 'palm-perpendicular' });
+  assert.equal(f.api.currentModeKey(), 'palm-perpendicular', 'authored special mode visible immediately');
+  deps.triggerWeaponSwingVisual(.4, { gripMode: 'palm-perpendicular' });
+  timers[0]();
+  assert.equal(f.api.currentModeKey(), 'palm-perpendicular', 'old expiry cannot clear the newer swing');
+  timers[1]();
+  assert.equal(f.api.currentModeKey(), 'palm-parallel');
+  assert.deepEqual(changes, ['palm-perpendicular', 'palm-parallel']);
+  assert.equal(syncs, 0, 'changed grip is deferred to existing pre-render solver');
+  assert.equal(f.api.runtimeStats().deferred, 2);
+  assert.equal(f.api.runtimeStats().skipped, 101);
+  deps.triggerWeaponHoldVisual(.4, { gripMode: 'palm-perpendicular' });
+  deps.cancelWeaponSwingHold();
+  assert.equal(f.api.currentModeKey(), 'palm-parallel');
+  assert.equal(syncs, 0);
+}
+{
+  let syncs = 0;
+  const f = load('/index.html', stances, {}, { ProceduralHandFrameDriver: { syncNow() { syncs++; } } });
+  f.api.setRuntimeMode('palm-perpendicular');
+  f.api.clearRuntimeMode(); f.api.clearRuntimeMode();
+  assert.equal(syncs, 2, 'standalone contexts keep immediate synchronization on genuine changes');
+}
+
+console.log('hand grip mode runtime state and attack synchronization: OK');

@@ -106,3 +106,25 @@ direct.water.resetFarmClock(1);
 assert.equal(direct.water.farmClockDebug().townMode,'detailed','reset preserves already-computed state, not elapsed debt');
 assert(direct.town[5][5].water>0);
 console.log('Town hydrology: ordinary/severe rain, shelter hysteresis, weighted upstream water, no absent-grid tick, coherent arrival, guest occupancy, runoff, reload, reset and dev disable passed.');
+
+{
+  const storm=fixture();
+  storm.water.invalidateTownHydrology();
+  storm.calendar.rainStrength=3;storm.water.advanceFarmClock(100);
+  const prior=storm.water.farmClockDebug();assert(storm.water.isTownFloodEmergency());
+  const snapshot=JSON.parse(JSON.stringify(storm.water.snapshotTownHydrology()));
+  assert(snapshot.packed.length===9000,'bounded three-character-per-tile checkpoint');
+  assert.equal(storm.water.farmClockDebug().townMaterializations,prior.townMaterializations,'save does not materialize logical pools');
+  assert.equal(storm.town[20][20].water,0,'save leaves the unobserved grid untouched');
+  const loaded=fixture();loaded.water.invalidateTownHydrology();
+  assert.equal(loaded.water.restoreTownHydrology(snapshot),true);
+  loaded.water.resetFarmClock(100);
+  assert.equal(loaded.water.isTownFloodEmergency(),true,'same-hour reload retains flood hysteresis');
+  assert.equal(loaded.water.farmClockDebug().townWaterLevel,prior.townWaterLevel);
+  assert.equal(loaded.water.farmClockDebug().steps,0,'load does not replay weather');
+  storm.water.materializeTownWater();
+  assert(Math.abs(storm.town[20][20].water-loaded.town[20][20].water)<=3/4095,'restored grid agrees with arrival projection to quantization precision');
+  loaded.reload('river');
+  assert.equal(loaded.water.restoreTownHydrology(snapshot),false,'unrelated authored terrain rejects the checkpoint');
+  assert.equal(loaded.water.isTownFloodEmergency(),false);
+}

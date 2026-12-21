@@ -52,6 +52,9 @@
 
   function nowMs() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
   function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+  function sceneObserved(area) {
+    return window.OffAreaNpcTick?.isSceneObserved?.(area) ?? (area === deps?.getCurrentArea?.());
+  }
   function currentGameMinutes() { return Math.round(window.CalendarSystem.getHour() * 60); }
 
   // A no-agenda NPC's one and only beat: "whatever the legacy resolver
@@ -189,21 +192,26 @@
   }
   let familiarityOwner = null;
   function historyKey(a, b) { return JSON.stringify([String(a), String(b)].sort()); }
+  function restoreFamiliarity(worldId) {
+    familiarityOwner = worldId ? String(worldId) : null; // Explicit reset even when restoring the same world's earlier save.
+    invitationsByNpc.clear(); childPlayByNpc.clear(); memoryByNpcId.clear();
+    familiarity.clear();
+    const data = window.WorldMetaStore?.loadNpcFamiliarity?.(familiarityOwner) || [];
+    for (const pair of Array.isArray(data) ? data.slice(-512) : []) {
+      if (!Array.isArray(pair)) continue;
+      const [key, value] = pair;
+      if (typeof key === 'string' && Number.isFinite(value)) familiarity.set(key, Math.max(0, Math.min(8, value)));
+    }
+    indexFamiliarity();
+  }
   function ensureHistory() {
     const owner = String(window.__hobunjiPlayerProfile?.worldId || 'local');
-    if (owner === familiarityOwner) return;
-    if (familiarityOwner !== null) {
-      invitationsByNpc.clear(); childPlayByNpc.clear(); memoryByNpcId.clear();
-    }
-    familiarityOwner = owner;
-    familiarity.clear();
-    try {
-      const data = JSON.parse(window.localStorage?.getItem('hobunjiNpcFamiliarity.v1:' + owner) || '[]');
-      for (const [key, value] of Array.isArray(data) ? data.slice(-512) : []) {
-        if (typeof key === 'string' && Number.isFinite(value)) familiarity.set(key, Math.max(0, Math.min(8, value)));
-      }
-    } catch (_) {}
-    indexFamiliarity();
+    if (owner !== familiarityOwner) restoreFamiliarity(owner);
+  }
+  function captureFamiliarity(world) {
+    // The existing clock/member/folder capture owns the durable write; a
+    // completed conversation must not synchronously rewrite megabytes of save data.
+    if (world?.id && String(world.id) === familiarityOwner) world.npcFamiliarity = [...familiarity];
   }
   function recordEncounter(a, b) {
     if (!a || !b || a===b) return;
@@ -220,7 +228,6 @@
     familiarity.set(key, value);
     if (familiarity.size > 512) familiarity.delete(familiarity.keys().next().value);
     indexFamiliarity();
-    try { window.localStorage?.setItem('hobunjiNpcFamiliarity.v1:' + familiarityOwner, JSON.stringify([...familiarity])); } catch (_) {}
   }
   function familiarityFor(a, b) { ensureHistory(); return familiarity.get(historyKey(a, b)) || 0; }
   function relationshipBonus(rec, otherId) {
@@ -281,9 +288,9 @@
     session.lastObservedAt=t;
     const walkers = session.ids.map(npc => deps.findNpcWalker(npc));
     const invalid = elapsedSincePoll>2500 || walkers.some(w => !available(w) || w.area !== session.area)
-      || session.area !== deps.getCurrentArea()
+      || !sceneObserved(session.area)
       || t >= session.untilMs;
-    if (invalid) { endSession(session, elapsedSincePoll<=2500 && !walkers.some(w => !available(w) || w.area !== session.area) && session.phase === 'farewell' && session.area === deps.getCurrentArea() && t >= session.untilMs); return null; }
+    if (invalid) { endSession(session, elapsedSincePoll<=2500 && !walkers.some(w => !available(w) || w.area !== session.area) && session.phase === 'farewell' && sceneObserved(session.area) && t >= session.untilMs); return null; }
     if (session.phase === 'approaching' && walkers.every(w => arrived(w, session))) {
       session.phase = 'talking';
       session.startedAt = t;
@@ -377,7 +384,7 @@
     if (!childLike(rec)) return target;
     const walker=deps?.findNpcWalker?.(id);
     let session=childPlayByNpc.get(id);
-    if (!playEligible(walker,target) || deps.getCurrentArea()!=='town') {
+    if (!playEligible(walker,target) || !sceneObserved('town')) {
       endPlay(session,false);
       return target;
     }
@@ -450,7 +457,7 @@
     const incoming = liveSession(npcId);
     const mayHearInvitation = incoming?.phase==='invited' && incoming.ids[1]===npcId && ['wander','visit'].includes(hold?.key);
     const beatId = ctx.beat?.id || 'free';
-    if (!opts.preferOpportunity && !mayHearInvitation && hold && hold.visible === (walker.area === deps.getCurrentArea()) && zoneHoldValid(hold, { ...ctx, beat: {id:beatId} }, walker.area)) {
+    if (!opts.preferOpportunity && !mayHearInvitation && hold && hold.visible === (sceneObserved(walker.area)) && zoneHoldValid(hold, { ...ctx, beat: {id:beatId} }, walker.area)) {
       return window.NpcActivities.ready({...hold.target}, 'still ' + hold.key);
     }
     const candidates = [{ key: 'wander', score: FREE_TIME_BASE.wander + seedNoise(npcId, day, 'wander') }];
@@ -459,7 +466,7 @@
     // evaluation entirely — nobody can see the result, so it's pure cost
     // with no payoff (design doc §3/§54). They still always get a valid
     // wander fallback from the line above.
-    const isVisible = !!walker && walker.area === deps.getCurrentArea();
+    const isVisible = !!walker && sceneObserved(walker.area);
     if (isVisible) {
       const pos = walker.root.position;
       const found = ctx.opportunityStimulus ? { stimulus: ctx.opportunityStimulus, proximity: 1 } : window.NpcSocialStimuli?.strongestNear?.(walker.area, pos.x, pos.z,['music','dance','performance']);
@@ -521,7 +528,7 @@
           res.target.semanticActivity=chosen.key;
           endSession(liveSession(npcId));
           const range = ZONE_HOLD_MS[chosen.key] || ZONE_HOLD_MS.wander;
-          memory.freeHold = {beatId, area:walker.area, visible:walker.area === deps.getCurrentArea(), key:chosen.key, stationId:res.target.stationId,
+          memory.freeHold = {beatId, area:walker.area, visible:sceneObserved(walker.area), key:chosen.key, stationId:res.target.stationId,
             stimulusId:chosen.stimulus?.id, target:{...res.target}, durationMs:range[0], arrivedAt:chosen.key==='wander'?nowMs():null, untilMs:nowMs()+(chosen.key==='wander'?range[0]:45000)};
         } else memory.freeHold = null;
         return res;
@@ -589,7 +596,7 @@
     const preferRoles = Array.isArray(beat.preferRoles) ? beat.preferRoles : [];
     const personality = ctx.rec?.personality || {};
     const pos = walker.root.position;
-    const visible = walker.area === deps.getCurrentArea();
+    const visible = sceneObserved(walker.area);
     const decision = (memory.zoneDecisions = (memory.zoneDecisions || 0) + 1);
     const noise = salt => seedNoise(npcId, day, `zone:${beat.id}:${salt}:${decision}`);
     const repeat = key => (hold && hold.key === key ? -4 : 0); // A fresh decision leans toward something different.
@@ -675,7 +682,7 @@
     // Always refreshed, whether or not this NPC is currently visible — so
     // the off-screen throttle above has an up-to-date answer ready the
     // instant this NPC drops out of view.
-    memory.offscreenCache = { target: target ? { ...target } : null, area: walker?.area ?? null, visible: walker?.area === deps.getCurrentArea(), at: nowMs() };
+    memory.offscreenCache = { target: target ? { ...target } : null, area: walker?.area ?? null, visible: sceneObserved(walker?.area), at: nowMs() };
     memory.lastStatus = result?.status || null;
     memory.lastSource = source;
     memory.lastReason = result?.reason || '';
@@ -713,7 +720,7 @@
     // shallow clone, never the cached object itself, so this stays
     // consistent with every other branch here always handing back a target
     // nothing downstream should assume it can safely mutate long-term.
-    if (hasExistingWalker && walker.area !== deps.getCurrentArea()) {
+    if (hasExistingWalker && !sceneObserved(walker.area)) {
       const memory = getMemory(npcId);
       const cache = memory.offscreenCache;
       if (cache && cache.area === walker.area && (nowMs() - cache.at) < OFFSCREEN_RECHECK_INTERVAL_MS) {
@@ -763,7 +770,7 @@
     liveSession(npcId);
     const topBeat = eligible[0] || null;
 
-    if (topBeat && topBeat.obligation !== 'critical' && topBeat.interruptibility !== 0 && walker.area === deps.getCurrentArea()) {
+    if (topBeat && topBeat.obligation !== 'critical' && topBeat.interruptibility !== 0 && sceneObserved(walker.area)) {
       const interrupt = checkStimulusInterruption(rec, walker, topBeat, memory);
       if (interrupt) {
         memory.suspendedBeatId = topBeat.id;
@@ -776,7 +783,7 @@
     let attempts = 0;
     for (const beat of eligible) {
       if (attempts >= 4) break; // Bounded — this loop can never spin unboundedly even with a pathological agenda.
-      if (isOnCooldown(memory, beat.id, nowMs()) && memory.offscreenCache?.area === walker.area && memory.offscreenCache?.visible === (walker.area === deps.getCurrentArea())) continue;
+      if (isOnCooldown(memory, beat.id, nowMs()) && memory.offscreenCache?.area === walker.area && memory.offscreenCache?.visible === (sceneObserved(walker.area))) continue;
       attempts++;
       const res = window.NpcActivities.resolveDestination(beat, { ...ctx0, legacyResolve });
       if (res.status === window.NpcActivities.STATUS.READY) return finalize(memory, res, beat === topBeat ? 'agenda' : 'agenda-fallback', beat, walker);
@@ -821,7 +828,7 @@
 
   window.NpcActivityPlanner = { init, resolveNpcTarget, runFreeTime, runZoneLife, debugSnapshot,
     socialSessionFor: id => liveSession(id),
-    sociallyAvailable: available, familiarityFor, recordEncounter, relationshipBonus,
+    sociallyAvailable: available, familiarityFor, recordEncounter, relationshipBonus, restoreFamiliarity, captureFamiliarity,
     learnedFriends: id=>{ensureHistory();return [...(matureFriends.get(id)||[])];},
     childPlayTarget, playSessionFor: id => childPlayByNpc.get(id)||null,
     walkerFor: id => deps?.findNpcWalker?.(id), currentArea: () => deps?.getCurrentArea?.(),

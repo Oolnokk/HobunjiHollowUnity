@@ -13,6 +13,8 @@
     const mist = window.CloudForestAvatarDepthOccluder?.snapshot?.() || null;
     const lines = ['', SECTION];
     if (stance) lines.push(`Equipped stance: slot=${stance.activeSlot || '-'} item=${stance.itemKey || '-'} owner=${stance.holderPoseOwner || '-'} idleApplied=${stance.stanceApplied ? 1 : 0} config=${stance.stanceConfigSource || '-'}`); // Copyable ownership trace makes walking/action conflicts inspectable on mobile.
+    const gripRuntime = window.HobunjiHandGripModes?.runtimeStats?.(); // Attack-triggered synchronization savings.
+    if (gripRuntime) lines.push(`Grip transitions: unchanged=${gripRuntime.skipped} deferred=${gripRuntime.deferred} immediate=${gripRuntime.immediate}`);
     if (handPerf) lines.push(`Hand sync budget: skippedNonSweep=${handPerf.nonSweepSearchesAvoided || 0} visualPlaneSearches=${handPerf.visualPlaneSearches || 0} sharedSocketUses=${handPerf.sharedSocketUses || 0}`); // Lets mobile players compare the fast-path savings without DevTools.
     const authoredGrips = window.HobunjiAuthoredGripOverrides?.debugSnapshot?.(); // Reports the loaded migration and fixed spear grip in mobile-copyable Pixel Probe output.
     lines.push(authoredGrips

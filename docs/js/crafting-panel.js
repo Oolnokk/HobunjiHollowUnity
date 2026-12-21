@@ -309,7 +309,7 @@
   'use strict';
   if (typeof document === 'undefined' || typeof document.createElement !== 'function') return; // Headless regression VMs intentionally execute CraftingPanel without a browser loader.
   const modules = [
-    ['js/crafting-mastery-system.js?v=20261005craft2', () => Number(window.CraftingMasterySystem?.version) >= 2],
+    ['js/crafting-mastery-system.js?v=20261220h46e3235', () => Number(window.CraftingMasterySystem?.version) >= 2],
     ['js/advanced-loom-system.js?v=20261005loom1', () => Number(window.AdvancedLoomSystem?.version) >= 1],
     ['js/dye-trait-labels.js?v=20261005craft1', () => Number(window.DyeTraitLabels?.version) >= 1],
     ['js/npc-crafting-commission-generator.js?v=20261213materialAudit5', () => Number(window.NpcCraftingCommissionGenerator?.version) >= 2],

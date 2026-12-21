@@ -77,6 +77,8 @@
   const MERGE_MAX_BYTES = 32 * 1024 * 1024; // At most one incomplete batch; leave exceptional oversized groups as originals.
   const preparedBounds = new WeakMap(); // Exact full-geometry bounds certificates for the downstream distance culler.
   let activeMerge = null; // One partial CPU-only merge across all scenes, released on scene switch or toggle.
+  let activeDiscovery = null; // One partial owner/group discovery across all scenes; native originals stay visible until validated publication.
+  const DISCOVERY_SLICE_MS = 1.5, DISCOVERY_BLOCK = 128, DISCOVERY_MAX_BLOCKS = 16; // Limit both elapsed time and traversal nodes per render invocation.
   let stagingEpoch = 0; // Invalidates dormant scene queues on either toggle without retaining the scenes.
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
   const motion = new WeakMap(); // mesh -> last matrix, geometry/attribute references, versions and stillSince.
@@ -85,6 +87,7 @@
   Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0,slicedBudgetDeferrals:0 }); // Existing mobile snapshot and hitch recording.
   Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadRejectedSkips:0,gpuUploadPendingBytes:0,gpuUploadBudgetDeferrals:0}); // Copyable Pixel Probe/hitch snapshot.
   Object.assign(stats,{proxyReuses:0,proxyRetires:0,proxyReleaseErrors:0,proxySceneReleases:0}); // Native render-object lifecycle diagnostics in Pixel Probe.
+  Object.assign(stats, { discoverySlices:0, discoveryPeakMs:0, discoveryCancelled:0 }); // On-device hitch diagnosis for incremental owner/group discovery.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -569,11 +572,13 @@
   }
 
   // Outermost owner roots in the scene (an owner nested inside another owner is walked as part of it).
-  function scanOwnerRoots(scene) {
+  function* scanOwnerRootsSteps(scene, paced) {
+    let work = 0; // Number of scene nodes examined between yields.
     const roots = [];
     const stack = scene.children.slice();
     while (stack.length) {
       const object = stack.pop();
+      if (paced && ++work % DISCOVERY_BLOCK === 0) yield;
       if (object.userData?.hobunjiZonePropBatchHolder || object.isMesh && !object.children.length && !ownerKindOf(object)) continue;
       if (ownerKindOf(object)) { roots.push(object); continue; }
       const children = object.children;
@@ -582,13 +587,18 @@
     return roots;
   }
 
-  function collect(scene, record, t, groups) {
-    if (!record.roots || t - record.scannedAt >= RESCAN_MS) { record.roots = scanOwnerRoots(scene); record.scannedAt = t; }
+  function* collectSteps(scene, record, t, groups, paced) {
+    let work = 0; // Owner descendants and root admission are sliced too, not just initial scene traversal.
+    if (!record.roots || t - record.scannedAt >= RESCAN_MS) {
+      record.roots = yield* scanOwnerRootsSteps(scene, paced);
+      record.scannedAt = t;
+    }
     let sources = 0;
     const owners = new Map(); // Shared nearest-owner lookups during this collection.
     const stack = [];
     const cachedRoots = new Set(record.roots); // Cached owner roots may become nested before the next timed root rescan.
     for (const root of record.roots) {
+      if (paced && ++work % DISCOVERY_BLOCK === 0) yield;
       if (!visibleInScene(root, scene)) continue;
       let covered = false;
       for (let parent = root.parent; parent && parent !== scene; parent = parent.parent) {
@@ -596,8 +606,11 @@
       }
       if (!covered) stack.push(root);
     }
+    const seen = paced ? new Set() : null; // A reparented mesh may appear in two snapshots; never duplicate it.
     while (stack.length) {
       const object = stack.pop();
+      if (paced && ++work % DISCOVERY_BLOCK === 0) yield;
+      if (seen) { if (seen.has(object)) continue; seen.add(object); }
       if (object.visible === false) continue; // A hidden subtree draws nothing.
       if (object.isMesh) {
         const owner = ownerOf(object, owners);
@@ -617,6 +630,10 @@
       for (let i = 0; i < children.length; i++) stack.push(children[i]);
     }
     return sources;
+  }
+
+  function collect(scene, record, t, groups) {
+    return collectSteps(scene, record, t, groups, false).next().value; // Legacy A/B path remains synchronous.
   }
 
   // A material or geometry can become unbatchable without changing its
@@ -740,6 +757,7 @@
     const record=records.get(scene); // Explicit zone eviction; never leave a partial GPU job or strong render-object owner behind.
     if(!record)return false;
     if(activeMerge?.record===record){cancelActiveMerge(false);stats.stagedPending=0;}
+    if(activeDiscovery?.record===record)cancelDiscovery();
     records.delete(scene);
     record.pending.clear();record.oversize.clear();record.gpuUploadFailed.clear();
     for(const [key,batch] of record.batches)retireStagedBatch(scene,record,key,batch);
@@ -778,12 +796,47 @@
     return !!a && a.length === b.length && a.every((member,i)=>member===b[i]);
   }
 
-  function refreshStagedGroups(scene, record, t) {
+  function cancelDiscovery() {
+    if (!activeDiscovery) return;
+    const job = activeDiscovery;
+    activeDiscovery = null;
+    job.steps.return(); // Discard unfinished membership and traversal state; published batches remain authoritative.
+    job.record.collectedAt = -Infinity;
+    stats.discoveryCancelled++;
+  }
+
+  function advanceDiscovery(scene, record, t) {
+    if (!activeDiscovery) {
+      const groups = new Map(); // Only the active traversal holds its provisional membership.
+      activeDiscovery = { record, groups, steps: collectSteps(scene, record, t, groups, true) };
+      stats.fullCollects++;
+    }
+    const job = activeDiscovery;
+    const started = now(); // The existing renderer clock is also the merge budget clock.
+    let blocks = 0;
+    try {
+      do {
+        if (job.steps.next().done) {
+          activeDiscovery = null;
+          refreshStagedGroups(scene, record, t, job.groups);
+          return true;
+        }
+      } while (++blocks < DISCOVERY_MAX_BLOCKS && now() - started < DISCOVERY_SLICE_MS);
+      return false;
+    } catch (error) {
+      cancelDiscovery();
+      record.collectedAt = -Infinity; // Retry after a failure during completed membership publication, too.
+      console.warn('[zone prop batches] discovery failed; retaining originals', error);
+      return false;
+    } finally {
+      stats.discoverySlices++;
+      stats.discoveryPeakMs = Math.max(stats.discoveryPeakMs, now() - started);
+    }
+  }
+
+  function refreshStagedGroups(scene, record, t, groups) {
     record.collectedAt = t;
     record.framesSinceCollect = 0;
-    stats.fullCollects++;
-    const groups = new Map(); // Refresh the desired membership without rebuilding any geometry.
-    collect(scene, record, t, groups);
     if (activeMerge?.record === record && !sameMembers(groups.get(activeMerge.key)?.members, activeMerge.members)) cancelActiveMerge(false); // Membership changed; never publish an obsolete group.
     for (const [key, batch] of record.batches) {
       const desired = groups.get(key)?.members;
@@ -1043,11 +1096,11 @@
       for (let i = 0; i < dirty.length; i += 2) repairSettledBatch(scene, record, dirty[i], dirty[i + 1], t, true);
       stats.partialRepairFrames++;
     }
-    if (due) refreshStagedGroups(scene, record, t);
-    else if (!dirty) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
+    const discoveryPending = (due || activeDiscovery?.record === record) && !advanceDiscovery(scene, record, t); // Spread scene scans over real render frames.
+    if (!due && !discoveryPending && !dirty) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
     stats.stagedPendingPeak = Math.max(stats.stagedPendingPeak, record.pending.size + (activeMerge?.record===record ? 1 : 0));
     const buildsBefore = stats.rebuilds; // Measure actual successful constructions, rather than a configured allowance.
-    advanceStagedGroup(scene, record, t);
+    if (!discoveryPending) advanceStagedGroup(scene, record, t); // Don't also spend the merge slice on a full discovery slice.
     stats.stagedBuildsPerFramePeak = Math.max(stats.stagedBuildsPerFramePeak, stats.rebuilds - buildsBefore);
     stats.stagedPending = record.pending.size + (activeMerge?.record===record ? 1 : 0);
     if (!record.batches.size) return null;
@@ -1073,6 +1126,7 @@
 
   // Returns a restore function, or null when nothing was swapped.
   function suspendForRender(scene, { isZone = false } = {}) {
+    if (activeDiscovery && (!enabled || !stagedEnabled || !isZone || activeDiscovery.record.holder.parent !== scene)) cancelDiscovery();
     if (activeMerge && (!enabled || !stagedEnabled || !slicedEnabled || !isZone || activeMerge.record.holder.parent !== scene)) { cancelActiveMerge(); stats.stagedPending=0; } // Never retain partial geometry across a different active scene or disabled mode.
     if (!enabled || !isZone || !scene?.isScene || window.THREE == null) return null;
     stats.frames++;
@@ -1137,13 +1191,13 @@
 
   function setEnabled(value) {
     const next = value !== false;
-    if (next !== enabled) { cancelActiveMerge(); enabled = next; stagingEpoch++; stats.stagedPending = 0; }
+    if (next !== enabled) { cancelDiscovery(); cancelActiveMerge(); enabled = next; stagingEpoch++; stats.stagedPending = 0; }
     return enabled;
   }
 
   function setStagedEnabled(value) {
     const next = value !== false;
-    if (next !== stagedEnabled) { cancelActiveMerge(); stagedEnabled = next; stagingEpoch++; stats.stagedPending = 0; }
+    if (next !== stagedEnabled) { cancelDiscovery(); cancelActiveMerge(); stagedEnabled = next; stagingEpoch++; stats.stagedPending = 0; }
     return stagedEnabled;
   }
 

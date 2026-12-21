@@ -4254,3 +4254,202 @@ Measured in Node with the same 40×40 farm, 60×50 initially uniform grassy town
 - Actual shipped Three vendors: compare every triangle of the GPU range plan versus CPU tessellation, multiple afflictions, exhaustion, health risk, changing radius/target, repeated recovery and disposal. Stable recovery performed zero new GPU batch creations or position attribute writes. Isolated 40-HUD/40-frame recovery benchmark in this container: 11.671 to 6.360 ms legacy, 7.631 to 5.798 ms TSL CPU-side mesh preparation (not renderer/FPS; sample-to-sample timings vary). Pixel Probe exposes created/reused draws, parameter writes and avoided CPU tessellation vertices.
 - Blink/ordinary dodge/lunge afterimages now use the ordinary Three SkinnedMesh GPU skinning path on their independently frozen local-space bone palettes. Compose inverse bind * bone world * bone inverse * bind into ghost bones once per snapshot; identity ghost bind matrices prevent the translated ghost transform from re-skinning it. The detached skeleton never follows the live actor, and the renderer does not recompute or re-upload its unchanged bone palette on subsequent frames. Decimated bind-pose position, UV, normal, skin weights/indices and optional breathing field copy only on creation or actual source attribute revision. Keep unsupported CPU rigs on the previous bake path, opt-in preference, both faces, opacity, sampling, per-root/global caps, and idle/disposal lifecycle. Canonical torso wrap/shrinkwrap shader values and GPU breathing amount are captured through their existing owners, not alternative deformation formulas.
 - Both actual vendors: every posed corner of a 3,024-vertex, two-sided decimated ghost matches the old CPU skin calculation, including mixed weights, source parent transform, source motion independence and pooled renewal. Fixture snapshots update two bone matrices rather than 3,024 skinned positions; real rigs vary in bone count. Frozen PNG TextureSource is independently owned (modern Texture.clone shares Source); skip pool texture redraw when image identity and version are unchanged. This avoids mutating the live expression and unnecessary unchanged canvas copies. New pixel tests extend the existing Chromium combat shader check to compare GPU resource rings and frozen skinned ghosts against CPU references. Native WebGPU on a physical GPU and gameplay frame timings remain unverified locally; afterimage raster work moves to GPU but changed portrait pixels still need a frozen copy/upload.
+
+### 2026-12-20 — Cross-system audit regression corrections
+- Real enemy target acquisition with 30 observers, four occluded targets and 60 frames: 7,200 LOS probes before (alternating candidates evicted the single-target lease), 1,200 after (83.3% avoided); 1-target crowd budget and cross-map invalidation still pass. The leases are weakly keyed by observer and target, use simulation time, and never defer range/cone rejection. These are query counts rather than a device FPS measurement.
+- Town-water checkpoint projects existing representative pools at the existing clock save boundary rather than materializing the town or replaying weather. A 60×50 severe-storm fixture serialized 9,296 bytes; 200 warmed snapshots measured median 1.49 ms and p95 3.58 ms in isolated Node, with zero materializations per save. Maximum depth quantization error is one part in 4,095 of MAX_WATER; the broad water level and flood hysteresis flag are retained directly. Match the authored terrain signature and restore once when a deferred map becomes available. Checkpoints are not an every-frame or every-water-tick operation.
+- The dormant boundary now considers registered guest areas and reconciles once on a guest transfer, while close guest-observed residents run their native social planner. Unknown guest locations conservatively disable parking. In the real-registry four-resident fixture, 120 calls at an unchanged game minute issue no additional dormant schedule decisions. Unobserved flood shelter assignments use the existing door graph and do not request interior scenes or reserve real chairs; observed emergency routines retain native behavior. Adult relationship history advances only on completed observed encounters and belongs to the same world snapshot as the clock/member state; no megabyte metadata write per encounter.
+- Production/compound barn relocation compensates rejected layout/member/attachment writes and restores collision/cleared terrain. Compendium references retain semantic source identity through a rerender, and special ammunition exposes its selected description outside the native tooltip. Regression tests exercise the actual domain owners. Browser GPU frame timing on physical GTX 1060 hardware remains unmeasured.
+
+### 2026-12-20 — pre-/post-audit frame pacing and weapon swing traces
+
+Three Chrome CPU performance recordings on the player's machine, with the game
+callback identified by `runFrame` (not the display compositor's frame count).
+The last recording is explicitly a historical build from the December 16
+hatchet/grip merge #2823 (`f608e7f6d1fdff15414a66865898d6a35712b12f`),
+115 commits behind the post-combat-audit merge
+`e41ff7ee16d128c19dd94843ef91f81d1066640c`. These were not controlled identical
+scenes, weapon actions or inventory interactions; no causal audit attribution
+or measured improvement from this patch follows just from these numbers.
+
+| Capture | Build | Callbacks | Callback interval p50 / p95 | Callback wall p50 / p95 | Render inclusive sample mean |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 080927 | post-audits | 87 | 70.54 / 106.52 ms | 56.37 / 74.70 ms | 35.52 ms |
+| 081224 | post-audits, combat + Pack | 73 | 90.27 / 172.91 ms | 66.99 / 106.92 ms | 40.04 ms |
+| 082749 | pre-audits | 107 | 77.34 / 111.79 ms | 57.39 / 78.77 ms | 32.75 ms |
+
+* The combat trace has nine sampled swing grip transitions; median inclusive
+  12.83 ms, peak 24.18 ms, dominated by a synchronous global hand solve.
+  The pre-audit capture has five such transitions (14.59 ms median, 17.93 ms
+  peak), so the cause predates the recent audits. Unchanged modes no longer
+  notify/solve; actual gameplay changes use the existing scheduler's pose
+  checkpoint, including its usual late-rig sentinel, while standalone tools
+  retain immediate updates.
+* Two terrain UV bakes took about 45–47 ms each on the combat trace; the existing
+  staged entry point fell through to the manual synchronous solver. Extend CPU
+  staging admission to ordinary mapped surfaces, including pending textures
+  with the same input/source revision checks, and pace wall loops. GPU upload
+  admission stays restricted to the previous ready grass case. Unsupported
+  owners, small/unstable/forced cases still have intentional fallback paths;
+  count initial fallbacks too.
+* Portrait alpha checks reached 21.8 ms. Reuse a positive exact-envelope proof
+  only for detached immutable cached expressions and an unchanged versioned
+  rear texture. Keep full checks on changed dimensions/cosmetics/untrusted
+  sources. Do not redraw the unchanged back for front-only cached expressions.
+* Pack open had a separate 2.876 s callback interval with synchronous PNG
+  encoding and UI layout work. Share asynchronous PNG data-URL encoding per
+  immutable icon canvas, retry failures, and retain existing stale-request
+  guard; group controller stepper layout reads before writes and avoid redundant
+  navigation visibility checks. Inventory layout auditing is a Dev Mode action.
+* Prop collection reached 10.88 ms in combat and 11.52 ms in the older trace.
+  Pace owner and member discovery by 128-node checkpoints, 1.5 ms target /
+  16 blocks maximum per invocation, leaving current valid batches and original
+  mesh rendering intact until complete. Scene changes, disable and eviction
+  cancel provisional discovery. Final membership validation/publication remains
+  synchronous; time targets are cooperative, not hard deadlines.
+* The audited off-area herd path spent time repeatedly validating indexes; reuse
+  the exact resolved indexes with no change to its navigation/cadence rules.
+  Sampled combat ring HUD and other new GPU combat JS work were small in these
+  captures. GPU/native queue cost cannot be inferred from JS CPU samples alone.
+* Remaining scene render submission is a substantial cost, including peak
+  105.72 ms in the post-audit combat capture. No claims that all renderer stalls
+  or persistence spikes are eliminated. A same-scene before/after on the user's
+  hardware, including an older known-smooth commit and repeated swings, is
+  required to identify any further audit-specific regression. The Pixel Probe
+  now exposes grip skip/defer counts, icon encoding stats and prop discovery
+  slices/peak/cancellations; portrait mesh snapshot includes reused proofs.
+
+### 2026-12-20 — Historical smooth-build comparison and second targeted pass
+
+Benjam reported the #2831 build (4b26907b4b05aa626776fa9f73f6e155b49f7f60) felt
+substantially smoother, possibly smoother than the originally smooth build.
+No follow-up trace has been captured yet. Preserve that exact commit as the
+control, rather than changing the already-playtested branch.
+
+* December 14 PR #2786 (f75989dae553fd494c934b846602114f74250591)
+  had 159 pre-menu world callbacks, median 47.58 ms / p95 67.79 ms; 15 swing
+  callbacks median 56.96 ms, inclusive grip median 6.88 ms (max 8.79).
+  December 17 #2823, December 19 #2825 and December 20 #2829 captures had
+  grip medians of 14.59, 13.54, 12.43 and 12.83 ms respectively (different
+  capture sizes, scenes and background activity). Inclusive
+  shoulderAimUseIdlePose rose from 4.02 to roughly 9.28–11.61 ms per swing.
+  PR #2804 introduced live skin-following shoulders: preserve this visual
+  requirement, but remove duplicate shared ancestor updates in one pixel
+  sample and reuse the already-computed body-local shoulder coordinate.
+  Never cache bone transforms across poses/draws. Custom matrix methods
+  retain the recursive refresh path. The native Three.js fixture compares
+  current skin positions with the original per-bone walk across animated,
+  mirrored, reparented, manually matrix-authored and detached skins.
+* Prior traces included a passive stable XP timer with ~84 ms synchronous
+  character metadata persistence. Stage passive XP in the canonical shared
+  character queue instead of a separate 30-second write timer. Direct
+  stable operations remain immediate; failed writes retain their pending
+  receipts. Portable captures include unflushed XP; character IDs retain
+  separate receipts. Standalone hosts retain the legacy trailing timer.
+* Pack inventory blueprint checks repeatedly parsed the entire metadata
+  (approximately 18 ms of sampled CraftingMasterySystem.hasUnlock work in
+  083545). Reuse WorldMetaStore's revision-aware field reader, retaining
+  migration, world isolation, and read-error diagnostics. Tests show 200
+  repeated queries at a stable revision require zero new storage reads.
+* Controller reconciliation had ~225–232 ms initial stalls in earlier
+  traces. Reject explicit hidden ancestors before CSS/geometry queries.
+  Do not change focus eligibility or the CSS-based visibility fallback.
+* Remaining synchronous first-time wilderness discoveries, loot/member
+  commits, folder integrity serialization and GC are not addressed by
+  this pass. There is no claim of a measured post-#2831 frame-time reduction
+  until a same-scene trace of the new build is available.
+
+### 2026-12-20 — Deferred save spikes (post-#2833)
+
+Oobmir's `Trace-20261220T142408.json.gz` on #2833 was substantially smoother
+during attacks (inclusive grip median 0.57 ms; prior comparison 12.42 ms).
+The 133 ordinary world callbacks had median 46.57 ms / p95 65.12 ms.
+Two separate main-thread save tasks remained:
+
+* 71 ms automatic folder snapshot capture (43.4 ms self in captureSnapshot,
+  15.5 ms JSON parse and ~8 ms gameplay serializers).
+* 67.3 ms deferred loot/member save (23.9 ms self in saveMemberWorldData,
+  27.9 ms self in commitWithPending, plus storage/guard overhead).
+* Subsequent ruin/discovered-locale readers parsed the full save again
+  (15.3 ms and 19.4 ms sampled). Seed those exact small JSON fields at the
+  revision of the committed browser write; invalidate on any later revision.
+
+The supplied checkpoint contains 4,081,350 characters of canonical metadata,
+including a 2,447,310-character active world and 803,039-character active
+character. On this development host (Node, 25 measured iterations after five
+warmups, synthetic one-field modification of the supplied data), median full
+parse / stringify was 14.31 / 17.65 ms. Serializing only the active world
+took 10.81 ms; the active world plus character 15.63 ms; posting immutable
+baseline and scoped record strings to a worker 1.47 ms (p95 4.77 ms).
+Full active-world clone took 21.23 ms; split stringify and detach-parse
+were 10.81 and 11.76 ms, respectively. Worker output was byte-identical to
+full native JSON serialization on all 30 iterations. These timings are
+not browser frame-time measurements.
+
+Deferred loot commits now parse, yield, freeze exact record JSON, merge on
+the existing autosave worker, then compare the original browser bytes and
+owner again before the canonical write. Newer progression/loot generations
+are not acknowledged by an older capture. Quota failures retain pending
+state. Manual/quit/transaction paths remain synchronous. Automatic folder
+capture freezes the affected records/layout together and yields between
+detachment parses; conflicting baselines retry once before the original
+synchronous path. Unscoped mutation callbacks keep their original full-save
+semantics. Save diagnostics expose worker merges, conflicts and stage timing.
+
+Remaining indivisible work includes large active-record serialization,
+browser storage/locale guard writes, primary-folder mirror serialization and
+recovery history. A same-character/same-scene browser trace is required to
+measure the actual hitch reduction, not extrapolate Node timings.
+
+### 2026-12-20 — Consolidation review of #2830, #2831, #2833, #2834
+
+Rechecked the combined save/optimization sequence against the exact published
+parent trees before opening a single PR against main. A raw-byte equality
+check alone cannot detect an intervening browser write followed by restoration
+of identical bytes. Deferred member workers now compare the guarded storage
+revision and the character save owner's own write generation as well as the
+exact bytes. Folder capture and mirror guards carry a transient revision,
+including the startup/fallback browser snapshot. No change to on-disk format.
+Unscoped pending mutations fall back before a speculative capture; duplicate
+worker replacements are rejected. Explicit wilderness map reads retain the
+live raw-string freshness check, while gameplay/compass queries still reuse
+the guarded post-save seed.
+
+Retry handling must treat the separately persisted farm layout and member
+metadata as independent dirty receipts. A failed layout write with a successful
+member write now schedules a layout-only retry; it cannot rewrite the member
+again or fabricate another loot generation. Tests drive the actual quiet timer
+and retry as well as same-byte ABA conflicts before and after the worker,
+unguarded same-byte canonical commits, and a same-byte write during the
+folder mirror wait. The combined cache-bust check was rerun against the actual
+main ancestor rather than just the previous performance PR.
+
+Residual risks: browser storage still has no cross-tab atomic compare-and-swap;
+the guard detects observed revisions and exact changed bytes, not an
+unobservable cross-process race inside the final synchronous setItem.
+Large JSON record serialization, synchronous storage and folder/recovery
+publication remain measurable operations. Runtime trace comparison on Benjam's
+hardware remains necessary.
+
+The consolidation branch was integrated with main at f473f586 (PR #2832's
+animation-author and authored shoulder/pet work). All 14 conflict hunks were
+cache references; both functional changes to procedural-hand-shoulder-aim
+auto-merged: opposite/mirrored authored anchors when the portrait is flipped,
+and reuse of the body-local coordinate already computed by the live-skin
+sampler. Existing definitions and author assets from main were retained.
+The cache reference check was run against this new main parent.
+
+### 2026-12-20 — Second combined-branch verification
+
+All 13 GitHub Actions workflows at f6024936 succeeded, including the
+regression workflow's real Three.js, WebGL, browser and render-budget checks.
+A further save migration review found a legacy-only NPC familiarity receipt
+could be deleted by a normal folder mirror before that world had ever been
+opened. Portable browser capture now folds those bounded ledgers into each
+world without mutating storage, and the exact legacy bytes participate in
+the normal asynchronous mirror guard. Startup folder saves use the same
+capture adapter. Native legacy data is retained if migration merely stages
+metadata under quota pressure; the durable folder publication can consume
+the receipt. Canonical saved histories take priority over stale legacy ones;
+full checkpoint restores remain authoritative. This is save-boundary work
+and adds no per-frame checks.

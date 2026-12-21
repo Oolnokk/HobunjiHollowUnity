@@ -31,6 +31,7 @@
     _farmClockStep = null;
     _farmClockStats = newClockStats(null);
     _townOffscreen = null;
+    townSaveGrid = null; townSaveSignature = null; pendingTownHydrology = null;
     _townWaterLevel = .5;
     _townFloodEmergency = false;
   }
@@ -560,12 +561,111 @@
     _farmClockStats.townPoolUpdates+=state.pools.length;
   }
 
-  // A replacement map starts from its own authored terrain, not the old pools.
+  // Compact checkpoint, not a replay or a second simulation. Use the same
+  // projected pool values as arrival, without mutating the grid or draining
+  // the offscreen cache just because an autosave ran.
+  const SAVE_WATER_PRECISION = 4095; // Three base-36 chars per cell; depth resolution is finer than the flood thresholds.
+  let townSaveGrid = null, townSaveSignature = null, pendingTownHydrology = null;
+  let townAuthoredTrenches = new Set(); // Authored cells that may silt to grass before a later save.
+  const encodeWater = fraction => Math.round(deps.clamp(fraction,0,1)*SAVE_WATER_PRECISION).toString(36).padStart(3,'0');
+  const decodeWater = (encoded, offset) => parseInt(encoded.slice(offset,offset+3),36)/SAVE_WATER_PRECISION;
+  function townSignature(grid) {
+    if (townSaveGrid === grid) return townSaveSignature;
+    // Authored terrain identity captured before rain/siltation mutates it.
+    let hash = 2166136261, index = 0;
+    townAuthoredTrenches = new Set();
+    for (const row of grid) for (const tile of row) {
+      if (tile?.type === deps.TileType.TRENCH) townAuthoredTrenches.add(index);
+      index++;
+      for (const char of String(tile?.type ?? 'void')+'|') hash = Math.imul(hash ^ char.charCodeAt(0),16777619);
+    }
+    townSaveGrid = grid; townSaveSignature = grid.length+':'+(grid[0]?.length||0)+':'+(hash>>>0).toString(36);
+    return townSaveSignature;
+  }
+  function projectedTownTile(tile, pool, projected) {
+    if (!pool || tile.type!==pool.sourceType) return tile;
+    projected.type=pool.type;projected.depth=tile.depth;projected.water=tile.water;
+    if (pool.sourceType===deps.TileType.TRENCH) projected.depth=pool.type===deps.TileType.TRENCH
+      ?deps.clamp((tile.depth??1)+pool.depth-pool.startDepth,0,1):0;
+    if (projected.type===deps.TileType.TRENCH && projected.depth<=0) projected.type=deps.TileType.GRASS;
+    projected.water=deps.clamp(pool.uniform?pool.water:(Number(tile.water)||0)+pool.water-pool.startWater,0,tileWaterCapacity(projected));
+    return projected;
+  }
+  function snapshotTownHydrology() {
+    const grid = deps?.getTownGrid?.();
+    if (!grid?.length) return pendingTownHydrology; // Map fetch may still be in flight at the first clock checkpoint.
+    const identity = townSignature(grid), max = deps.MAX_WATER;
+    const poolByTile = new Map(); // Save-edge-only projection of the existing logical pools.
+    const coarse = _townOffscreen?.grid === grid ? _townOffscreen : null;
+    if(coarse?.steps)for(const pool of coarse.pools)for(const tile of pool.members)poolByTile.set(tile,pool);
+    let packed = ''; const scratch = {}; const trenches = []; // Sparse depth records preserve silted authored trenches.
+    let cell = 0;
+    for (const row of grid) for (const tile of row) {
+      const next = tile ? projectedTownTile(tile,poolByTile.get(tile),scratch) : null;
+      const water = next && (next.type===deps.TileType.RIVER||next.type===deps.TileType.STREAM) ? max : Number(next?.water)||0;
+      packed += encodeWater(water/max);
+      if (townAuthoredTrenches.has(cell)) trenches.push([cell,next?.type===deps.TileType.TRENCH ? Math.round((next.depth??1)*SAVE_WATER_PRECISION) : 0]);
+      cell++;
+    }
+    const south = deps.getTownSouthLevel?.();
+    let edge = '';
+    for(let col=0;col<(grid[0]?.length||0);col++){
+      const tile=grid[grid.length-1]?.[col];
+      const projected=tile?projectedTownTile(tile,poolByTile.get(tile),scratch):null;
+      const fraction=deps.clamp((projected?.water||0)/max,0,1);
+      edge+=encodeWater(coarse?.steps?fraction+((south?.[col]??.5)-fraction)*Math.pow(1-FAR_SOUTH_TRACK_RATE,coarse.steps):(south?.[col]??.5));
+    }
+    return { version:1, identity, packed, trenches, edge, level:_townWaterLevel, flood:_townFloodEmergency };
+  }
+  function applyTownHydrology(snapshot, grid) {
+    if (!snapshot || snapshot.version!==1 || snapshot.identity!==townSignature(grid)) return false;
+    const rows=grid.length,cols=grid[0]?.length||0;
+    const valid = (value, count) => typeof value==='string' && value.length===count*3 && /^[0-9a-z]*$/.test(value);
+    if(!valid(snapshot.packed,rows*cols) || !valid(snapshot.edge,cols) || !Number.isFinite(snapshot.level) || typeof snapshot.flood!=='boolean') return false;
+    const depths = new Map(); // Validate all sparse records before touching live water.
+    for(const record of Array.isArray(snapshot.trenches)?snapshot.trenches:[]){
+      if(!Array.isArray(record)||!Number.isInteger(record[0])||record[0]<0||record[0]>=rows*cols||!Number.isInteger(record[1])||record[1]<0||record[1]>SAVE_WATER_PRECISION)return false;
+      depths.set(record[0],record[1]);
+    }
+    for(let cell=0;cell<rows*cols;cell++) {
+      const tile=grid[Math.floor(cell/cols)]?.[cell%cols];
+      if(!tile)continue;
+      if(tile.type===deps.TileType.TRENCH && depths.has(cell)){
+        tile.depth=depths.get(cell)/SAVE_WATER_PRECISION;
+        if(tile.depth<=0)tile.type=deps.TileType.GRASS;
+      }
+      tile.water=deps.clamp(decodeWater(snapshot.packed,cell*3)*deps.MAX_WATER,0,tileWaterCapacity(tile));
+      tile.flow=false;
+    }
+    const south=deps.getTownSouthLevel?.();
+    if(south)for(let col=0;col<Math.min(cols,south.length);col++)south[col]=deps.clamp(decodeWater(snapshot.edge,col*3),0,1);
+    _townWaterLevel=deps.clamp(snapshot.level,0,1);
+    _townFloodEmergency=snapshot.flood; // Preserve hysteresis, including the same-hour emergency state.
+    _townWaterSimDirty=true;
+    return true;
+  }
+  function restoreTownHydrology(snapshot) {
+    _townOffscreen=null;
+    _townWaterLevel=.5; _townFloodEmergency=false; _townWaterSimDirty=true;
+    const grid=deps?.getTownGrid?.();
+    pendingTownHydrology=grid?.length?null:snapshot||null;
+    if(grid?.length && snapshot) return applyTownHydrology(snapshot,grid);
+    return false;
+  }
+
+  // A replacement map starts from authored terrain. The only exception is a
+  // not-yet-consumed world-load checkpoint matching that exact terrain identity.
   function invalidateTownHydrology() {
     _townOffscreen=null;
     _townWaterLevel=.5;
     _townFloodEmergency=false;
     _townWaterSimDirty=true;
+    townSaveGrid=null; townSaveSignature=null;
+    const grid=deps?.getTownGrid?.();
+    if(grid?.length){
+      townSignature(grid);
+      if(pendingTownHydrology){const saved=pendingTownHydrology;pendingTownHydrology=null;applyTownHydrology(saved,grid);}
+    }
   }
 
   function materializeTownWater() {
@@ -574,7 +674,7 @@
     _townOffscreen=null; // Idempotent even when rendering and entry request the same grid.
     if(state.grid!==deps.getTownGrid()||!state.steps)return; // Never write old-world water to a replacement grid.
     const max=deps.MAX_WATER,types=deps.TileType;
-    let sum=0,count=0,wet=0; // Restore exact grid-derived upstream level and flood eligibility at handoff.
+    let sum=0,count=0,wet=0; const scratch={}; // Restore exact grid-derived upstream level and flood eligibility at handoff.
     for(const pool of state.pools)for(const tile of pool.members){
       if(tile.type!==pool.sourceType){ // Respect terrain edits made by another owner.
         if(!deps.isSolid(tile.type)){
@@ -583,12 +683,8 @@
         }
         continue;
       }
-      tile.type=pool.type;
-      if(pool.sourceType===types.TRENCH)tile.depth=pool.type===types.TRENCH
-        ?deps.clamp((tile.depth??1)+pool.depth-pool.startDepth,0,1):0;
-      if(tile.type===types.TRENCH&&tile.depth<=0)tile.type=types.GRASS;
-      // Preserve small local variation unless the representative dried or saturated.
-      tile.water=deps.clamp(pool.uniform?pool.water:(Number(tile.water)||0)+pool.water-pool.startWater,0,tileWaterCapacity(tile));
+      const next=projectedTownTile(tile,pool,scratch); // Exactly the same projected values as a compact checkpoint.
+      tile.type=next.type;tile.depth=next.depth;tile.water=next.water;
       tile.flow=false;
       count++;sum+=tile.water;if(tile.water>=.003)wet++;
     }
@@ -964,7 +1060,7 @@
   window.WaterSystem = {
     init,
     recomputeWater,
-    tickSimulation, advanceFarmClock, resetFarmClock, materializeTownWater, invalidateTownHydrology,
+    tickSimulation, advanceFarmClock, resetFarmClock, materializeTownWater, invalidateTownHydrology, snapshotTownHydrology, restoreTownHydrology,
     farmClockDebug: () => ({ ..._farmClockStats, step:_farmClockStep, townPools:_townOffscreen?.pools.length||0,
       townMode:_townOffscreen?'coarse':'detailed', townWaterLevel:_townWaterLevel }),
     updateWaterMeshes,

@@ -2000,7 +2000,7 @@
   // hits within its intended range always deals full damage; one that
   // outran it lands weaker the further past that point it's traveled.
   function projectileFalloffMultiplier(p, t = 1) {
-    const distancePx = p.distancePx - (p.stepDistancePx || 0) * (1 - t); // Use the actual contact along this clipped sweep.
+    const distancePx = p.flightDistancePx - (p.stepFlightDistancePx || 0) * (1 - t); // Use the same 3D distance as the range cap, sampled at the actual contact.
     if (distancePx <= p.effectiveRangePx) return 1;
     const tailPx = Math.max(1, p.maxDistancePx - p.effectiveRangePx);
     const beyondPx = Math.min(tailPx, distancePx - p.effectiveRangePx);
@@ -2280,9 +2280,10 @@
         p.y = p.prevY + dy * stepFraction;
         p.worldY = THREE.MathUtils.lerp(p.prevWorldY, p.worldY, stepFraction);
       }
-      p.stepDistancePx = horizontalStepPx * stepFraction; // Falloff must sample the winning swept contact.
+      p.stepDistancePx = horizontalStepPx * stepFraction; // Horizontal distance still controls the authored gravity/drop onset.
+      p.stepFlightDistancePx = stepLength * stepFraction; // Actual clipped 3D sweep used by contact falloff.
       p.distancePx = priorDistancePx + p.stepDistancePx;
-      p.flightDistancePx = Math.min(p.maxDistancePx, p.flightDistancePx + stepLength);
+      p.flightDistancePx = Math.min(p.maxDistancePx, p.flightDistancePx + p.stepFlightDistancePx);
 
       p.mesh.position.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
       updateProjectileVisual(p, dt);

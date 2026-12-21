@@ -698,7 +698,9 @@
   const portraitSpeciesBounds = new Map(); // Growing species/gender envelopes in original source pixels.
   const portraitCoverageRoots = new WeakMap(); // Texture owner -> extracted hostile meshes.
   const hostileCoverageRecipes = new WeakMap(); // Both converted faces share one variant-array scan, discarded with that build.
-  const portraitCoverageStats = { checks: 0, expansions: 0, checkedPixels: 0, checkMs: 0 }; // Developer diagnostics.
+  const portraitCoverageStats = { checks: 0, expansions: 0, checkedPixels: 0, checkMs: 0, reusedProofs: 0 }; // Developer diagnostics.
+  const immutableCoverageProofs = new WeakMap(); // Cached expression canvas -> one proven crop envelope. Never cache mutable live portrait pixels by identity.
+  const rearCoverageProofs = new WeakMap(); // Rear texture -> coverage proof at its exact update version.
   // Fixed pants grids approximate twice the default 40%-density two-sided portrait budget, with even left/right halves.
   const MESH_BUDGETS = Object.freeze({
     full: Object.freeze({ planeSegmentsX: 28, planeSegmentsY: 36, hostileMaskX: 48, hostileMaskY: 60, animalSegments: 72, pantsSegments: 24 }),
@@ -1160,7 +1162,7 @@
     return { percent: portraitDensityPercent, player: portraitGrid(playerBudgetMode), npc: portraitGrid('npc'),
       hostileMask: portraitGrid('npc', true), tracked, animalFaces, triangles, croppedMeshes, savedTriangles,
       coverageChecks: portraitCoverageStats.checks, coverageExpansions: portraitCoverageStats.expansions,
-      coverageCheckedPixels: portraitCoverageStats.checkedPixels, coverageCheckMs: portraitCoverageStats.checkMs, lastRebuilt: lastPortraitRebuilds,
+      coverageReusedProofs: portraitCoverageStats.reusedProofs, coverageCheckedPixels: portraitCoverageStats.checkedPixels, coverageCheckMs: portraitCoverageStats.checkMs, lastRebuilt: lastPortraitRebuilds,
       wireframe: portraitWireframeEnabled };
   }
 
@@ -1432,7 +1434,20 @@
     if (root && meshes?.length) portraitCoverageRoots.set(root, meshes.filter(Boolean));
   }
 
-  function ensurePortraitCoverage(root) {
+  function fitsWithProof(canvas, bounds, width, height, key, cache, revision = null) {
+    const proof = key && cache.get(key); // Only trusted immutable sources or a versioned unchanged rear texture carry a proof.
+    if (proof && proof.revision === revision && canvas.width === width && canvas.height === height &&
+        proof.width === width && proof.height === height && proof.left === bounds.left && proof.right === bounds.right &&
+        proof.top === bounds.top && proof.bottom === bounds.bottom) {
+      portraitCoverageStats.reusedProofs++;
+      return true;
+    }
+    const fits = portraitFitsBounds(canvas, bounds, width, height);
+    if (fits && key) cache.set(key, { ...bounds, width, height, revision });
+    return fits;
+  }
+
+  function ensurePortraitCoverage(root, immutableFront = null) {
     const rig = root.userData.neckRig;
     const meshes = portraitCoverageRoots.get(root) || (rig?.skinnedPlane ? [rig.skinnedPlane] : []);
     const front = root.userData.frontTexture?.image, rear = root.userData.backTexture?.image;
@@ -1456,7 +1471,10 @@
         return front.width === options.pixelWidth && front.height === options.pixelHeight
           && canvases.every(canvas => canvas.width === options.pixelWidth && canvas.height === options.pixelHeight);
       }); // Unknown or resized sources must never use the previous pixel-space envelope.
-      if (sourceSizeMatches && canvases.every(canvas => portraitFitsBounds(canvas, common, front.width, front.height))) return;
+      if (sourceSizeMatches &&
+          fitsWithProof(front, common, front.width, front.height, immutableFront, immutableCoverageProofs) &&
+          (canvases.length === 1 || fitsWithProof(rear, common, front.width, front.height,
+            Number.isSafeInteger(root.userData.backTexture.version) ? root.userData.backTexture : null, rearCoverageProofs, root.userData.backTexture.version))) return;
       const discovered = sourceSizeMatches ? portraitCoverageBounds(canvases, root.userData.speciesId, root.userData.gender) : null;
       for (const mesh of bounded) expandPortraitCoverage(mesh, discovered);
       if (rig?.skinnedPlane) {
@@ -2537,7 +2555,7 @@
     syncPortraitGlow(portraitThreeByRoot.get(root), root, nextSource);
 
     const nextBack = options.backCanvas || options.backImage || root.userData.backCanvas;
-    if (nextBack && root.userData.backTexture) {
+    if (!options.frontOnly && nextBack && root.userData.backTexture) {
       root.userData.backCanvas = nextBack;
       drawVariantCanvas(root.userData.backTexture.image, nextBack, { flipX: true });
       root.userData.backTexture.needsUpdate = true;
@@ -2546,7 +2564,9 @@
       drawVariantCanvas(root.userData.backTexture.image, nextSource, { blackSilhouette: true });
       root.userData.backTexture.needsUpdate = true;
     }
-    ensurePortraitCoverage(root); // New cosmetics, expressions or other alpha cannot be clipped by an outdated recipe.
+    const immutableFront = options.immutableFrontSource; // WorldPortraitLife owns detached, never-mutated cached faces at identical dimensions.
+    const proofKey = immutableFront && immutableFront.width === nextSource.width && immutableFront.height === nextSource.height ? immutableFront : null;
+    ensurePortraitCoverage(root, proofKey); // New cosmetics, expressions or other alpha cannot be clipped by an outdated recipe.
     return true;
   }
 

@@ -13,6 +13,12 @@
   const pendingMutations = new Map(); // Keyed character-field mutations for already-folder-backed events, merged into later full captures without a huge synchronous localStorage write.
   let queued = false; // One idle callback serves all pending character updates.
   let recoveredBatches = 0, rejectedCharacters = 0, failedFlushes = 0; // Save Diagnostics counters for exceptional metadata paths.
+  let backgroundCommits = 0, backgroundConflicts = 0, backgroundFallbacks = 0; // Deferred-save diagnostics.
+  let canonicalWriteRevision = 0; // Also invalidates same-byte writes in hosts without the guarded Storage revision.
+  const storageRevision = () => window.HobunjiStorageQuota?.getSaveMetaRevision?.();
+  const backgroundTiming = { parseMs: 0, captureMs: 0, writeMs: 0, maxStageMs: 0 }; // Mobile Save Diagnostics report main-thread stages, not worker round-trip time.
+  const now = () => typeof performance === 'undefined' ? Date.now() : performance.now();
+  function recordStage(key, start) { const elapsed = now() - start; backgroundTiming[key] = elapsed; backgroundTiming.maxStageMs = Math.max(backgroundTiming.maxStageMs, elapsed); } // Save Diagnostics: split background member writes.
 
   function write(characterId, mutator) {
     try {
@@ -22,9 +28,10 @@
       if (!character) return false;
       const patch = pending.get(characterId); // An immediate save can include this character's queued progression.
       if (patch) Object.assign(character, patch);
-      for (const change of pendingMutations.get(characterId)?.values() || []) change(character, meta); // Apply narrow pending lock-progress deltas without replacing sibling lock records.
+      for (const change of pendingMutations.get(characterId)?.values() || []) change.mutate(character, meta); // Apply narrow pending lock-progress deltas without replacing sibling lock records.
       mutator?.(character, meta);
       localStorage.setItem(META_KEY, JSON.stringify(meta));
+      canonicalWriteRevision++;
       pending.delete(characterId);
       pendingMutations.delete(characterId); // Browser now contains each staged character change.
       return true;
@@ -51,23 +58,50 @@
   }
 
   function capturePending(meta) {
-    // Folder and cloud snapshots can include live progression without writing browser storage.
+    // Folder and cloud snapshots include live progression without consuming receipts.
+    const receipts = [];
     for (const character of (meta?.characters || [])) {
-      const patch = pending.get(character.id); // The queue stays intact for a later browser write.
-      if (patch) Object.assign(character, patch);
-      for (const change of pendingMutations.get(character.id)?.values() || []) change(character, meta); // Folder snapshots always include staged, not-yet-browser-mirrored lock progress.
+      const receipt = applyCharacterPending(character, meta);
+      if (receipt) receipts.push(receipt);
     }
+    return receiptScope(receipts);
+  }
+
+  function receiptScope(receipts) {
+    const scope = { characters: new Set(), worlds: new Set() }; // Only explicitly scoped callbacks authorize record-only serialization.
+    for (const { id, patch, changes } of receipts) {
+      if (patch && Object.keys(patch).length) scope.characters.add(id);
+      for (const [, change] of changes) {
+        if (change.scope === 'character') scope.characters.add(id);
+        else if (change.scope?.worldId) scope.worlds.add(change.scope.worldId);
+        else return null; // Legacy/arbitrary callbacks may change any metadata; retain full serialization.
+      }
+    }
+    return scope;
+  }
+
+  function serializeScopedRecords(meta, scope) {
+    const records = { characters: [], worlds: [] }; // Immutable strings from the live capture; also usable by the folder snapshot detacher.
+    for (const field of ['characters', 'worlds']) {
+      for (const id of scope[field]) {
+        const index = meta[field].findIndex(entry => entry.id === id);
+        if (index < 0) continue; // A queued mutation for a removed world can be a no-op.
+        if (meta[field].some((entry, i) => i !== index && entry.id === id)) throw new Error('Duplicate save record identity');
+        records[field].push({ id, index, raw: JSON.stringify(meta[field][index]) });
+      }
+    }
+    return records;
   }
 
   function applyCharacterPending(character, meta) {
     const id = character.id, patch = pending.get(id);
     const changes = [...(pendingMutations.get(id)?.entries() || [])];
     if (patch) Object.assign(character, patch);
-    for (const [, change] of changes) change(character, meta);
+    for (const [, change] of changes) change.mutate(character, meta);
     return patch || changes.length ? { id, patch, changes } : null;
   }
 
-  function commitWithPending(meta, capture, { baselineRaw = null, skipEmpty = false } = {}) {
+  function prepareWithPending(meta, capture, { baselineRaw = null, skipEmpty = false } = {}) {
     let receipts = []; // Only acknowledge mutations demonstrably included in the successful write.
     if (!window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
       try {
@@ -96,24 +130,91 @@
         }
       }
     }
-    if (skipEmpty && !receipts.length) return true;
+    if (skipEmpty && !receipts.length) return null;
     const captured = capture(meta);
-    localStorage.setItem(META_KEY, JSON.stringify(captured)); // On failure, the complete queue remains pending.
+    return { captured, receipts };
+  }
+
+  function acknowledge(receipts) {
     for (const { id, patch, changes } of receipts) {
       if (patch && pending.get(id) === patch) pending.delete(id);
       const live = pendingMutations.get(id);
       for (const [key, change] of changes) if (live?.get(key) === change) live.delete(key);
       if (live && !live.size) pendingMutations.delete(id);
     }
+  }
+
+  function commitWithPending(meta, capture, options) {
+    const prepared = prepareWithPending(meta, capture, options);
+    if (!prepared) return true;
+    localStorage.setItem(META_KEY, JSON.stringify(prepared.captured)); // On failure no receipts are acknowledged.
+    canonicalWriteRevision++;
+    acknowledge(prepared.receipts);
     return true;
   }
 
-  function stageMutation(key, mutate) {
+  function hasUnscopedPending() {
+    // Reject legacy arbitrary mutations before any expensive speculative capture.
+    for (const changes of pendingMutations.values()) {
+      for (const change of changes.values()) if (change.scope === null) return true;
+    }
+    return false;
+  }
+
+  async function commitMemberInBackground({ worldId, capture, isCurrent, onCaptured }) {
+    const scheduler = window.HobunjiAutosaveScheduler;
+    if (!scheduler?.canMergeMetadata?.() || !worldId) return 'fallback';
+    try {
+      // Parsing and live capture cannot share one long task. Recheck the exact
+      // baseline before applying live state; concurrent edits must win.
+      const parseStarted = now();
+      if (!isCurrent()) return 'cancelled';
+      if (hasUnscopedPending()) { backgroundFallbacks++; return 'fallback'; }
+      const revision = storageRevision(), writeRevision = canonicalWriteRevision; // Detect intervening writes even when the bytes return to their original value.
+      const raw = localStorage.getItem(META_KEY);
+      const baselineIsCurrent = () => canonicalWriteRevision === writeRevision && storageRevision() === revision && localStorage.getItem(META_KEY) === raw;
+      const meta = JSON.parse(raw || 'null');
+      recordStage('parseMs', parseStarted);
+      if (!meta) return 'fallback';
+      await scheduler.wait(120);
+      if (!isCurrent()) return 'cancelled';
+      if (!baselineIsCurrent()) { backgroundConflicts++; return 'conflict'; }
+      if (hasUnscopedPending()) { backgroundFallbacks++; return 'fallback'; }
+      const captureStarted = now();
+      const prepared = prepareWithPending(meta, capture, { baselineRaw: raw });
+      const scope = receiptScope(prepared.receipts);
+      if (!scope || prepared.captured !== meta) { backgroundFallbacks++; return 'fallback'; }
+      scope.worlds.add(worldId);
+      const records = serializeScopedRecords(meta, scope); // Only the touched world/character payloads are stringified synchronously.
+      const readSeed = window.WorldMetaStore?.captureHotReadFields?.(meta, worldId); // Exact small fields from the same capture, detached before yielding.
+      onCaptured?.();
+      recordStage('captureMs', captureStarted);
+      let merged = await scheduler.mergeMetadata(raw, records, { timeout: 1200 });
+      if (merged === null && scheduler.isWorkerBusy?.() && isCurrent() && baselineIsCurrent()) {
+        await scheduler.wait(120); // One bounded opportunity for a folder hash already using the shared worker to finish.
+        if (isCurrent() && baselineIsCurrent()) merged = await scheduler.mergeMetadata(raw, records, { timeout: 1200 });
+      }
+      if (!isCurrent()) return 'cancelled';
+      if (!baselineIsCurrent()) { backgroundConflicts++; return 'conflict'; }
+      if (typeof merged !== 'string') { backgroundFallbacks++; return 'fallback'; }
+      const writeStarted = now();
+      try { localStorage.setItem(META_KEY, merged); }
+      catch (_) { failedFlushes++; return 'write-failed'; }
+      finally { recordStage('writeMs', writeStarted); } // Keep every receipt and dirty flag for the normal retry.
+      canonicalWriteRevision++;
+      acknowledge(prepared.receipts);
+      try { window.WorldMetaStore?.primeHotReadFields?.(readSeed); } catch (_) {} // Cache bookkeeping cannot invalidate a committed save.
+      backgroundCommits++;
+      return 'saved';
+    } catch (_) { backgroundFallbacks++; return 'fallback'; }
+  }
+
+  function stageMutation(key, mutate, scope = null) {
     const characterId = window.__hobunjiPlayerProfile?.characterId; // The current character owns the in-memory delta until a verified folder commit or later browser flush.
     if (!characterId || typeof key !== 'string' || !key || typeof mutate !== 'function') return false;
     let changes = pendingMutations.get(characterId); // Stable keys collapse repeated attempts at one lock rather than retaining every mutation closure.
     if (!changes) pendingMutations.set(characterId, changes = new Map());
-    changes.set(key, mutate);
+    changes.set(key, { mutate, scope: scope === 'character' ? scope : scope?.worldId ? { worldId: scope.worldId } : null }); // Unscoped callers remain fully supported.
     return true;
   }
 
@@ -151,5 +252,5 @@
     return !!characterId && typeof mutator === 'function' && write(characterId, mutator);
   }
 
-  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending, commitWithPending, hasPending, diagnostics: () => ({ recoveredBatches, rejectedCharacters, failedFlushes, pendingCharacters: new Set([...pending.keys(), ...pendingMutations.keys()]).size }) });
+  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending, commitWithPending, commitMemberInBackground, serializeScopedRecords, hasPending, diagnostics: () => ({ recoveredBatches, rejectedCharacters, failedFlushes, backgroundCommits, backgroundConflicts, backgroundFallbacks, backgroundTiming: { ...backgroundTiming }, pendingCharacters: new Set([...pending.keys(), ...pendingMutations.keys()]).size }) });
 })();

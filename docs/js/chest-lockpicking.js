@@ -115,7 +115,7 @@
       character[PROGRESS_FIELD] ||= {};
       character[PROGRESS_FIELD][scope.worldId] ||= {};
       character[PROGRESS_FIELD][scope.worldId][state.id] = record;
-    }); // Repeated misses replace a single pending mutation; regular capture/flush merges it.
+    }, 'character'); // Repeated misses replace a single pending mutation; regular capture/flush merges it.
     if (staged) {
       deferredProgress.delete(key);
       state.persistedSignature = fingerprint;

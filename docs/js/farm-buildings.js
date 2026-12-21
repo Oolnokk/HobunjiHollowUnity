@@ -600,52 +600,77 @@
     return { ok: true, message: 'Barn demolished — its livestock are back in stasis.' };
   }
 
-  function move(id, newCol, newRow) {
-    if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can move buildings." };
-    const entry = deps.getFarmBuildings().find(b => b.id === id);
-    if (!entry) return { ok: false, message: 'Building not found.' };
-    if (!canPlaceAt(newCol, newRow, entry.w, entry.h, entry.id)) {
-      return { ok: false, message: 'Cannot move there — needs clear, untilled, un-trenched ground.' };
-    }
-    _unregisterFootprint(entry);
-    entry.col = newCol; entry.row = newRow;
-    _registerFootprint(entry);
-    if (entry.stage === 'foundation' && entry._mesh) {
-      entry._mesh.position.set(newCol + entry.w / 2, 0.07, newRow + entry.h / 2);
-    } else if (entry.stage === 'built') {
-      _disposeMesh(entry._mesh); entry._mesh = null;
+  // Transaction boundary for rigid barn moves/rotations. The existing mesh and
+  // footprint authorities do the same work on commit and on rollback.
+  function relocateRooms(entries, plans, additions, { starterGrant = false, rotate = false } = {}) {
+    const old = entries.map(({ col, row, w, h, rot }) => ({ col, row, w, h, rot })); // Exact geometry of each original room.
+    function apply(positions) {
+      entries.forEach(_unregisterFootprint);
+      entries.forEach((entry, i) => {
+        const resized = entry.w !== positions[i].w || entry.h !== positions[i].h;
+        Object.assign(entry, positions[i]);
+        if (entry.stage === 'foundation' && entry._mesh && !resized) entry._mesh.position.set(entry.col + entry.w / 2, 0.07, entry.row + entry.h / 2);
+        else {
+          _disposeMesh(entry._mesh);
+          entry._mesh = entry.stage === 'built' ? null : _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h);
+        }
+        _registerFootprint(entry);
+      });
       window.FarmBuildings.refreshConnections();
     }
-    clearFootprint(newCol, newRow, entry.w, entry.h);
-    deps.saveFarmLayout();
-    deps.saveMemberWorldData();
-    return { ok: true, message: `Moved the ${label(entry)}.` };
+    const next = entries.map((entry, i) => ({ col: plans[i].col, row: plans[i].row, w: plans[i].w, h: plans[i].h, rot: rotate ? (rotationOf(entry) + 1) % 4 : entry.rot }));
+    apply(next);
+    const undoAdditions = rotate ? window.BarnIncubator?.applyRotatedParts?.(plans.slice(entries.length), { persist: false }) : null;
+    if (!rotate) window.BarnIncubator?.rebuildExteriorAll?.(); // Barn-local additions follow the new room coordinates.
+    const cleared = plans.flatMap(plan => clearFootprint(plan.col, plan.row, plan.w, plan.h)); // Includes attached incubator rectangles.
+    if (rotate) deps.invalidateBarnInteriors?.();
+    let layoutSaved = false, additionSaveAttempted = false, committed = false;
+    const saveLayout = () => deps.saveFarmLayout(starterGrant ? { allowStartupStarterGrant: true } : undefined) !== false;
+    try {
+      layoutSaved = saveLayout();
+      const saveAdditions = layoutSaved && rotate && additions.length > 0;
+      if (saveAdditions) additionSaveAttempted = true;
+      committed = layoutSaved && (!saveAdditions || window.BarnIncubator?.persistPlacement?.() !== false)
+        && (starterGrant || deps.saveMemberWorldData() !== false);
+    } catch (_) {}
+    if (committed) return true;
+    apply(old);
+    if (typeof undoAdditions === 'function') undoAdditions();
+    else window.BarnIncubator?.rebuildExteriorAll?.();
+    restoreFootprint(cleared);
+    if (rotate) deps.invalidateBarnInteriors?.();
+    // Independently compensate each persistence owner. One failed rollback
+    // must never prevent the other authoritative record from being restored.
+    try {
+      if (additionSaveAttempted && window.BarnIncubator?.persistPlacement?.() === false) throw new Error('incubator rollback rejected');
+    } catch (error) { deps.debugLog?.('Barn relocation rollback save failed: ' + error.message, 'error'); }
+    try {
+      if (!saveLayout()) throw new Error('layout rollback rejected');
+    } catch (error) { deps.debugLog?.('Barn relocation rollback save failed: ' + error.message, 'error'); }
+    return false;
   }
 
-  // Moves several barn rooms (a connected barn) by one rigid delta. excludeIds names
-  // everything travelling with them (e.g. attached incubators) so the group never
-  // collides with its own current tiles; callers rebuild attachments afterwards.
-  function moveGroup(ids, dCol, dRow, excludeIds = ids) {
+  function move(id, newCol, newRow, options = {}) {
+    const entry = deps.getFarmBuildings().find(b => b.id === id);
+    if (!entry) return { ok: false, message: 'Building not found.' };
+    const additions = window.BarnIncubator?.rotationParts?.([id]) || [];
+    return moveGroup([id], newCol - entry.col, newRow - entry.row, [id, ...additions.map(part => part.id)], options);
+  }
+
+  // Moves several rooms and their attached additions by one rigid delta.
+  function moveGroup(ids, dCol, dRow, excludeIds = ids, options = {}) {
     if (!deps.hasFarmPermission('alterFarm')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can move buildings." };
-    const entries = ids.map(id => deps.getFarmBuildings().find(b => b.id === id));
+    const entries = [...new Set(ids)].map(id => deps.getFarmBuildings().find(b => b.id === id));
     if (!entries.length || entries.some(entry => !entry)) return { ok: false, message: 'Building not found.' };
     if (!Number.isInteger(dCol) || !Number.isInteger(dRow)) return { ok: false, message: 'Invalid move.' };
     if (!dCol && !dRow) return { ok: false, message: 'Already there.' };
-    const excluded = new Set(excludeIds);
-    if (!entries.every(entry => window.FarmBuildings.canPlaceAt(entry.col + dCol, entry.row + dRow, entry.w, entry.h, excluded))) {
+    const additions = window.BarnIncubator?.rotationParts?.(ids) || [];
+    const excluded = new Set([...excludeIds, ...additions.map(part => part.id)]);
+    const plans = [...entries, ...additions].map(part => ({ id: part.id, col: part.col + dCol, row: part.row + dRow, w: part.w, h: part.h }));
+    if (!plans.every(plan => window.FarmBuildings.canPlaceAt(plan.col, plan.row, plan.w, plan.h, excluded))) {
       return { ok: false, message: 'Cannot move there — needs clear, untilled, un-trenched ground.' };
     }
-    entries.forEach(_unregisterFootprint);
-    for (const entry of entries) {
-      entry.col += dCol; entry.row += dRow;
-      _registerFootprint(entry);
-      if (entry.stage === 'foundation' && entry._mesh) entry._mesh.position.set(entry.col + entry.w / 2, 0.07, entry.row + entry.h / 2);
-      else if (entry.stage === 'built') { _disposeMesh(entry._mesh); entry._mesh = null; }
-      clearFootprint(entry.col, entry.row, entry.w, entry.h);
-    }
-    window.FarmBuildings.refreshConnections();
-    deps.saveFarmLayout();
-    deps.saveMemberWorldData();
+    if (!relocateRooms(entries, plans, additions, options)) return { ok: false, message: 'Could not save the barn move; original placement restored.' };
     return { ok: true, message: entries.length > 1 ? 'Moved the barn.' : `Moved the ${label(entries[0])}.` };
   }
 
@@ -663,20 +688,7 @@
     if (!plans.every(plan => window.FarmBuildings.canPlaceAt(plan.col, plan.row, plan.w, plan.h, excluded))) {
       return { ok: false, message: 'Not enough clear ground to rotate the entire barn and its additions.' };
     }
-    entries.forEach(_unregisterFootprint);
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i], plan = plans[i]; // One plan per room, with incubator plans following.
-      Object.assign(entry, { col: plan.col, row: plan.row, w: plan.w, h: plan.h, rot: (rotationOf(entry) + 1) % 4 });
-      _disposeMesh(entry._mesh);
-      entry._mesh = entry.stage === 'built' ? null : _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h);
-      _registerFootprint(entry);
-    }
-    window.BarnIncubator?.applyRotatedParts?.(plans.slice(entries.length));
-    for (const plan of plans) clearFootprint(plan.col, plan.row, plan.w, plan.h);
-    window.FarmBuildings.refreshConnections();
-    deps.invalidateBarnInteriors?.(); // Connected topology and door direction may have changed for neighboring barns as well.
-    deps.saveFarmLayout();
-    deps.saveMemberWorldData();
+    if (!relocateRooms(entries, plans, additions, { rotate: true })) return { ok: false, message: 'Could not save the barn rotation; original placement restored.' };
     deps.debugLog?.('Farm layout: rotated barn group ' + id + ' (rooms: ' + entries.length + ', additions: ' + additions.length + ').');
     return { ok: true, message: 'Rotated the barn 90°.' };
   }

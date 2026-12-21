@@ -3,7 +3,7 @@
 'use strict';
 self.window=self;
 self.__hobunjiPixelWorker=true;
-importScripts('color-fill.js?v=20261215statueRevival1','sprite-recolor.js?v=20261219hea472a3','fish-catalog.js?v=20261210sw01d1');
+importScripts('color-fill.js?v=20261215statueRevival1','sprite-recolor.js?v=20261220hf022f0e','fish-catalog.js?v=20261210sw01d1');
 self.onmessage=async event=>{
   const {id,kind,args,buffer,bitmap,width,height}=event.data;
   try{
@@ -35,10 +35,10 @@ self.onmessage=async event=>{
       self.ColorFill.shadeFillPixels(data,args.targetRgb,{applyMask:mask,sampleMask:mask,shadeReference:args.shadeReference||null,debugLabel:args.debugLabel||null});
       shadeFill=self.ColorFill.debugSnapshot().lastShadeFill;
     }else if(kind==='weaving-motif'){
-      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261220hbd997eb');
+      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261220h682fe2c');
       self.WeavingPixelMath.prepareWeavingMotifBuffer(data,args);
     }else if(kind==='weaving-compose'){
-      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261220hbd997eb');
+      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261220h682fe2c');
       const sequence=self.ColorFill.debugSnapshot().shadeFillSequence;
       await self.WeavingPixelMath.composeWeavingPixels(data,args);
       const debug=self.ColorFill.debugSnapshot();

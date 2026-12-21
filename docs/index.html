@@ -221,7 +221,7 @@
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
-  <script src="js/format-utils.js?v=20261219h0097276"></script>
+  <script src="js/format-utils.js?v=20261220h6a896c8"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -339,7 +339,7 @@
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261220hbaa599b"></script>
+  <script src="js/pixel-work-yield.js?v=20261220h1a00be8"></script>
   <script src="js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
   <script src="js/metal-armor-system.js?v=20261215statueRevival1"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
@@ -365,7 +365,7 @@
   <script src="js/hat-overflow-plane.js?v=20261212rearCoordinate1"></script>
   <script src="js/portrait-torso-wrap.js?v=20261220hbabd18e"></script>
   <script src="js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
-  <script src="js/png-plane-avatar.js?v=20261216hdd5aff3"></script>
+  <script src="js/png-plane-avatar.js?v=20261220h2bad299"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261216h9eb4234"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -376,7 +376,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261219hd77a9e0"></script>
+  <script src="js/held-action-animations.js?v=20261220h9da3ef3"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261219h5de4b8d"></script>
@@ -386,7 +386,7 @@
   <script src="js/character-action-locks.js?v=20261220h546dd5b"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
-  <script src="js/offarea-npc-tick.js?v=20261219npcTier1"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
+  <script src="js/offarea-npc-tick.js?v=20261220h7110bef"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
   <!-- Accepted alcohol handoff + NPC playback; game.js supplies private-state adapters. -->
   <script src="js/npc-drink-interaction.js?v=20261119komaRigIdle5"></script>
   <script src="js/player-yawn-stretch-presentation.js?v=20261206h4aabe44"></script> <!-- Final-render player yawn stretch; temporarily hides held visuals without unequipping them. -->
@@ -571,7 +571,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261219h41b8c65"></script>
+  <script src="js/bandit-camps.js?v=20261220h32f67bf"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -644,10 +644,10 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.FarmAnimals.init(...) during its own setup. -->
-  <script src="js/farm-production.js?v=20261219h4050805"></script>
+  <script src="js/farm-production.js?v=20261220hc18a1d5"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
-  <script src="js/farm-layout-editor.js?v=20261218h3594544"></script>
-  <script src="js/world-meta-store.js?v=20261219hd7b8366"></script>
+  <script src="js/farm-layout-editor.js?v=20261220h333c248"></script>
+  <script src="js/world-meta-store.js?v=20261220ha4e293e"></script>
   <script src="js/farm-animals.js?v=20261218he247bd8"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
@@ -886,7 +886,7 @@
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
   <script src="js/shared-herd-combat.js?v=20261219h52a5c45"></script>
-  <script src="js/herd-offarea-simulation.js?v=20261219hd6d7b93"></script>
+  <script src="js/herd-offarea-simulation.js?v=20261220haa58e03"></script>
   <script src="js/herd-migration.js?v=20261219h935d230"></script>
   <script src="js/regional-ecology.js?v=20261219regional1"></script>
   <script src="js/wildlife-spawn.js?v=20261219h2868907"></script>
@@ -948,7 +948,7 @@
        createInitialGrid() call (which itself calls recomputeWater()
        synchronously to settle day-one water levels), well before most of
        the other window.<Namespace>.init(...) calls below. -->
-  <script src="js/water-system.js?v=20261219hcd116dc"></script>
+  <script src="js/water-system.js?v=20261220h1763a4d"></script>
   <!-- Weather rolling, day/night + weather lighting overlay, and trench
        water particle/paddy ripple FX (window.WeatherFX) — reads
        window.CalendarSystem at call time (already global by then), so load
@@ -1009,7 +1009,7 @@
   <!-- Crafting tab (Inventory panel's Crafting sub-tab, window.CraftingPanel)
        — furniture blueprints plus discovered ore-to-bar recipes; pure DOM/state,
        must load before game.js, which injects inventory and metallurgy data. -->
-  <script src="js/crafting-panel.js?v=20261213materialAudit5"></script>
+  <script src="js/crafting-panel.js?v=20261220h3d3bfce"></script>
   <!-- Tool/weapon equipment-slot assignment and gear clothing (collection,
        equip/de-equip, redye panel — window.EquipmentPanel) — its
        buildEquipmentSlots() calls window.WhistleEquip.build() at render
@@ -1155,7 +1155,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261210tileCadence1"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
-  <script src="js/world-portrait-life.js?v=20261214breathOptions1"></script>
+  <script src="js/world-portrait-life.js?v=20261220h4bb17bd"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -3203,7 +3203,7 @@
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
   <script src="js/full-preload-runtime.js?v=20261210stableCache1"></script>
-  <script src="js/loading-screen-runtime.js?v=20261219contextFinal3"></script>
+  <script src="js/loading-screen-runtime.js?v=20261220h0ae5eaa"></script>
   <script id="hobunjiBootHandoff">
     // If the lore loader is late or failed, keep the diagnostic splash only
     // until another real foreground (save menu, recovery gate, game) exists.
@@ -3307,7 +3307,7 @@
   <!-- Shoulder Cam / Character View Pointer Lock (window.ShoulderCamPointerLock); game.js calls init(...) during setup. -->
   <script src="js/shoulder-cam-pointer-lock.js?v=20261106hed5723a"></script>
   <!-- Shared character-scoped hobunjiSaveMeta update step used by game.js's save* helpers. -->
-  <script src="js/character-meta-save.js?v=20261208perfIntegration1"></script>
+  <script src="js/character-meta-save.js?v=20261220h2025623"></script>
   <!-- Dating / marriage / children + the hold-Action-1 NPC command wheel.
        romance-family.js must load before romance-system.js (whose init()
        wires the family module in); game.js calls both init()s. -->
@@ -3343,16 +3343,16 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261220h896044f"></script>
+  <script src="game.js?v=20261220h400cea5"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261215loreRebase1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
   <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261219h3d1aa79"></script>
+  <script src="js/controller-ui-nav.js?v=20261220h01bc051"></script>
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
-  <script src="js/controller-select-steppers.js?v=20261014h3e0bf66"></script>
+  <script src="js/controller-select-steppers.js?v=20261220hc0049bf"></script>
   <script>
     // Inventory Gear / Pack sub-tab toggle
     (function () {
