@@ -1679,12 +1679,15 @@
           const authored=((await response.json()).surfaceGrowth||[]).filter(item=>item.kind==='roots');
           if(!authored.length)throw new Error('Life Temple root recipe is missing.');
           const CR=window.CorruptedRoots,rootColor=CR?.COLOR||'#24211d'; // Shared Hachutu corrupted-root look (js/root-materials.js).
-          // The temple's own root layers, slimmed (40% radius) and laid ON the stone: the temple's negative inset
-          // would bury strands this thin. `amount` scales each cover's strand budget.
-          const recipesFor=amount=>{
+          // The temple's own root layers at 80% radius, laid ON the stone (inset 0: the temple's negative inset
+          // buries anything thinner than its own roots). `amount` scales each cover's strand budget; `natural`
+          // adds a free-spreading layer, because cornerFill/wrap cling to edges and leave flat wall faces bare.
+          const recipesFor=(amount,natural)=>{
             const base=authored.filter(item=>item.target!=='floors').map(({rootMaterial:_t,...item})=>({...item,target:'walls',color:rootColor,
-              radius:item.radius*.4,count:Math.max(3,Math.min(80,Math.round(item.count*amount))),strandLimit:Math.max(3,Math.min(80,Math.round(item.strandLimit*amount))),
-              density:item.density*.6,radiusScaleMin:.6,radiusScaleMax:1,inset:0}));
+              radius:item.radius*.8,count:Math.max(3,Math.min(80,Math.round(item.count*amount))),strandLimit:Math.max(3,Math.min(80,Math.round(item.strandLimit*amount))),
+              density:Math.min(1,item.density*amount),radiusScaleMin:.6,radiusScaleMax:1.2,inset:0}));
+            const wrap=base.find(item=>item.style==='wrap')||base[0];
+            if(natural&&wrap)base.push({...wrap,seed:wrap.seed+':wall-spread',style:'natural',count:80,strandLimit:80,density:1,length:6,curl:1.6});
             return CR?.recipes?CR.recipes(base):base.map(item=>({...item,rootMaterial:'corrupted'}));
           };
           const cloneAsWall=(target,source)=>{
@@ -1692,20 +1695,32 @@
             copy.traverse(node=>{if(node.isMesh)node.userData={...node.userData,surfaceFoliageRole:'walls'};});
             target.add(copy);
           };
-          // The strand budget is not shared out by area, so the walls and the door each get their own cover:
-          // 1) the approach walls, with the cracked pillars that lean on them, 2) the door frame and torn halves.
-          const wallTarget=new THREE.Group(),doorTarget=new THREE.Group(); // Root-space clones: growth lands on the visible stone.
-          for(const [x,facing] of [[5,1],[8,-1]]){ // Hidden one-sided stand-ins for the walls' VISIBLE faces only.
-            const proxy=new THREE.Mesh(new THREE.PlaneGeometry(28-doorZ,wallHeight,24,6),new THREE.MeshBasicMaterial({color:0x363733}));
+          // A cover caps each layer at 80 strands and does not share its budget out by area, so the approach walls are
+          // split into three sections per side, each its own cover (with any cracked pillar leaning there), plus
+          // one cover for the door frame and torn halves. Every section reaches the full strand budget.
+          const SECTIONS=[[doorZ,17.95],[17.95,22.95],[22.95,28]];
+          const jobs=[];
+          for(const [x,facing] of [[5,1],[8,-1]])for(const [z0,z1] of SECTIONS){
+            const target=new THREE.Group(); // Root-space clones: growth lands on the visible stone.
+            const proxy=new THREE.Mesh(new THREE.PlaneGeometry(z1-z0,wallHeight,8,6),new THREE.MeshBasicMaterial({color:0x363733})); // Visible face only.
             proxy.rotation.y=facing>0?Math.PI/2:-Math.PI/2; // Plane normal +Z turned to face into the hall.
-            proxy.position.set(x,wallHeight/2,(doorZ+28)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};wallTarget.add(proxy);
+            proxy.position.set(x,wallHeight/2,(z0+z1)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};target.add(proxy);
+            for(const mesh of breachMeshes){
+              const w=mesh.userData.worldBounds;
+              if(/cracked_pillar/.test(mesh.name)&&w&&(w.min.x+w.max.x)/2<6.5===facing>0&&mesh.position.z>=z0&&mesh.position.z<z1)cloneAsWall(target,mesh);
+            }
+            jobs.push([target,2,true,'wall-'+(facing>0?'w':'e')+'-'+Math.round(z0)]);
           }
-          for(const mesh of breachMeshes)cloneAsWall(/cracked_pillar/.test(mesh.name)?wallTarget:doorTarget,mesh);
+          const doorTarget=new THREE.Group();
+          for(const mesh of breachMeshes)if(!/cracked_pillar/.test(mesh.name))cloneAsWall(doorTarget,mesh);
           cloneAsWall(doorTarget,doorFrame);
+          jobs.push([doorTarget,1.2,false,'door']);
           const group=new THREE.Group();group.name='story_vault_door_roots';
+          const SA=window.StoneAgeRuinScenery;
           let strands=0;
-          for(const [target,amount,seed] of [[wallTarget,1.5,'walls'],[doorTarget,.4,'door']]){
-            const cover=await LRG.createCoverAsync({THREE,foliage:FG,target,recipes:recipesFor(amount),seed:'harlyao-vault-roots-'+seed,floorY:0});
+          for(const [target,amount,natural,seed] of jobs){
+            const cover=await LRG.createCoverAsync({THREE,foliage:FG,target,recipes:recipesFor(amount,natural),seed:'harlyao-vault-roots-'+seed,floorY:0});
+            try{SA?.compactFloorCover?.(cover.targetGrowth,1);}catch(_){} // Same ring simplification as the Hachutu temple's dense cover.
             for(const proxy of target.children)if(proxy.userData?.vaultWallProxy){proxy.geometry.dispose();proxy.material.dispose();} // Only the hidden wall stand-ins.
             if(ruin?.localeRoot!==root){cover.dispose();disposeStoryVaultRoot(group);return;} // Exited or rerolled while growing.
             cover.targetGrowth.name='story_vault_'+seed+'_roots';
