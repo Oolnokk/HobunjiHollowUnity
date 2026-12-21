@@ -57,19 +57,22 @@
   // Each character perch stores x, y, z and a fixed authored uniform pet scale.
   // Initial values were baked from adult world portrait width relative to male Mao-ao (1x).
   // Subsequent portrait/body changes do not modify these independently editable coordinates.
+  // 2026-12-21: rows hold exactly what the game showed once the retired 2026-09-04 snapshot overlay and
+  // 2026-09-05 Mao-ao shoulder overlay had run (posterior, arm targets, placement, portrait scale, arm length).
+  // Hand/foot sizes are the Full Character Scale values (character-rig-scale-defaults.js), which own them.
   // 2026-12-20: every perch source pixel sits on its carrier's arm (hand-shoulder) target as the flipped
   // in-game portrait resolves it, and every perch scale starts at 0.8 for hand tuning in Rig Coordinates.
   const characterRecords = [
-    ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,0.8], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [32.290,136.655], 0.85,0.645,0.85,0.9,1,6],
-    ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.8], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [40.536,136.030], 0.95,1.005,0.95,1.15,1.275,0],
-    ['mao-ao::male', -47, 25, [0.184,0.6455541403639915,0,0.8], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], null, null,0.95,1,1.1,1.05,0],
-    ['mao-ao::female', -44.50000000000001, 22.5, [-0.23898599170593354,0.646996571654354,0,0.8], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [23.275,129.816], 1,0.925,0.8,1,1.025,0],
-    ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.37969897363327487,0,0.8], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [35.530,115.811], 0.75,0.51,0.75,1,1,0],
-    ['kenkari::female', -4.0000000000000036, -19, [-0.16564616738866406,0.25011972083640993,0,0.8], [0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0], [51.614,139.209], 0.75,0.51,0.75,0.925,1,0],
-    ['tletingan::female', -23.00000000000001, -8, [-0.19326419458235525,0.38220450093854685,0,0.8], [0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0], [47.569,123.996], 0.85,0.62,0.85,0.925,1.025,5],
-    ['mashtzarr::male', -27.499999999999993, 5.5, [-0.3481292844745114,0.5072329547240978,0,0.8], [0.2938287377558306,0.471474644548211,0], [-0.3481292844745114,0.5072329547240978,0], [31.715,85.596], 1,0.755,1.18,0.925,1.175,0],
-    ['mashtzarr::female', -31.000000000000007, 9, [-0.2938000697183753,0.37168801102709437,0,0.8], [0.30553153725919435,0.39823082948935073,0], [-0.2938000697183753,0.37168801102709437,0], [44.124,114.433], 1,0.79,1.18,0.9,1.125,0],
-    ['engh-sho::female', -49.500000000000014, 27.5, [-0.24815066240089945,0.46042886220274515,0,0.8], [0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0], [46.961,125.296], 0.95,0.975,0.95,1.225,1.325,0],
+    ['tletingan::male', 8.937643126516525, 28.437643126516516, [-0.2448354156580218,0.38762174012713624,0,0.8], [0.22446044985888036,0.3793571379113177,0], [-0.2448354156580218,0.38762174012713624,0], [32.290,136.655], 0.85,0.69,0.85,0.8075,0.8075,6],
+    ['engh-sho::male', -22.925114784416632, 37.574885215583386, [-0.28930388062923146,0.7000103424366998,0,0.8], [0.2446796266991158,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [40.536,136.030], 0.95,1.1,0.95,1.033125,1.1364375,0],
+    ['mao-ao::male', -12.906132973935925, 47.59386702606408, [0.184,0.6455541403639915,0,0.8], [0.1525554542608865,0.6292184955362587,0], [-0.22929652083051758,0.6455541403639915,0], null, null,1.1,0.8,1.153009,1.375749375,0],
+    ['mao-ao::female', -6.86685977205737, 48.63314022794264, [-0.23898599170593354,0.646996571654354,0,0.8], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [23.275,129.816], 1,1.05,0.8,1.00925,1.293152025,5],
+    ['kenkari::male', 8.13373809954061, 13.133738099540613, [-0.18055321970300925,0.2806045705813891,0,0.8], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.2806045705813891,0], [35.530,115.811], 0.75,0.51,0.75,1.225,1.225,0],
+    ['kenkari::female', 16.99675435046502, 18.49675435046502, [-0.152092307435453,0.21357246118307222,0,0.8], [0.16936315183698947,0.21736535606615187,0], [-0.152092307435453,0.21357246118307222,0], [51.614,139.209], 0.75,0.51,0.75,1.023,1.1,2.5],
+    ['tletingan::female', -0.8735593215106686, 21.62644067848934, [-0.19326419458235525,0.38220450093854685,0,0.8], [0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0], [47.569,123.996], 0.85,0.62,0.85,0.8348125,0.9250625,5],
+    ['mashtzarr::male', 2.6880202107561746, 28.18802021075617, [-0.38790571007816155,0.5709160879627874,0,0.8], [0.3574141798122501,0.5621839806716179,0], [-0.38790571007816155,0.5709160879627874,0], [31.715,85.596], 1,0.75,1.18,1.1954956896551723,1.4047074353448277,4],
+    ['mashtzarr::female', 5.393267764969498, 28.893267764969494, [-0.23738814386776136,0.5741088067402718,0,0.8], [0.2980599709989775,0.5776632143882874,0], [-0.23738814386776136,0.5741088067402718,0], [44.124,114.433], 1,0.73,1.18,1.027801724137931,1.081896551724138,0],
+    ['engh-sho::female', -5.570190604064765, 40.92980939593523, [-0.24108869039640451,0.6495198023830328,0,0.8], [0.18369683796485248,0.6467456179064074,0], [-0.24108869039640451,0.6495198023830328,0], [46.961,125.296], 0.95,0.96,0.95,0.9815,1.07965,2],
   ];
 
   const creatureShoulderScales = Object.freeze({"drenkirra": 1.0, "skeeri": 1.532, "skeeri-small": 1.532, "skeeri-large": 0.426, "skeeri-medium": 2.328, "tzatzul": 1.301}); // Shoulder-pet-only size multiplier per species, fitted so each perched Small pet's top reaches (never passes) its carrier's eye line; ground size is untouched.
@@ -93,10 +96,22 @@
     'engh-sho::female': 41.16182006615896,
   });
 
-  const badV1HandShoulders = Object.freeze(Object.fromEntries(characterRecords.map(record => {
-    const key = record[0];
-    const left = record[4].map(value => value * BAD_V1_SHOULDER_SCALE);
-    const right = record[5].map(value => value * BAD_V1_SHOULDER_SCALE);
+  // Pre-2026-12-21 arm targets: the double-scaled v1 corruption fingerprints were made from these, not the baked rows.
+  const preBakeHandShoulders = Object.freeze({
+    'tletingan::male': [[0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0]],
+    'engh-sho::male': [[0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0]],
+    'mao-ao::male': [[0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0]],
+    'mao-ao::female': [[0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0]],
+    'kenkari::male': [[0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0]],
+    'kenkari::female': [[0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0]],
+    'tletingan::female': [[0.19339659287777322,0.38426858848533485,0], [-0.19326419458235525,0.38220450093854685,0]],
+    'mashtzarr::male': [[0.2938287377558306,0.471474644548211,0], [-0.3481292844745114,0.5072329547240978,0]],
+    'mashtzarr::female': [[0.30553153725919435,0.39823082948935073,0], [-0.2938000697183753,0.37168801102709437,0]],
+    'engh-sho::female': [[0.20505349784094706,0.4967497459859368,0], [-0.24815066240089945,0.46042886220274515,0]],
+  });
+  const badV1HandShoulders = Object.freeze(Object.fromEntries(Object.entries(preBakeHandShoulders).map(([key, [preLeft, preRight]]) => {
+    const left = preLeft.map(value => value * BAD_V1_SHOULDER_SCALE);
+    const right = preRight.map(value => value * BAD_V1_SHOULDER_SCALE);
     return [key, { left, right }];
   })));
   const v9StaleShoulderPerches = Object.freeze({
@@ -560,6 +575,18 @@
     exporterGuard: 'master-reconcile-and-versioned-rig-autosave', animationAuthorCreatureSync: { state: 'not-needed-yet', repairs: 0, lastReason: null },
   };
 
+  // Full Character Scale (character-rig-scale-defaults.js) owns every species' hand and foot size.
+  // Each profile object takes them once, so later live edits in the editors are never overwritten.
+  const limbScaleLinkedProfiles = new WeakSet();
+  const linkAuthoredLimbScales = (profile, key) => {
+    if (limbScaleLinkedProfiles.has(profile)) return;
+    const authored = window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues?.[key];
+    if (!authored) return; // Defaults load after this file; a later corrections call links them.
+    limbScaleLinkedProfiles.add(profile);
+    profile.anatomy ||= {};
+    if (Number(authored.handScale) > 0) profile.anatomy.handScale = Number(authored.handScale);
+    if (Number(authored.footScale) > 0) profile.anatomy.footScale = Number(authored.footScale);
+  };
   const applyAttachmentRigProfileCorrections = () => {
     const pngAvatarConfig = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar;
     if (!pngAvatarConfig?.portraitScaleBySpecies || !pngAvatarConfig?.portraitVerticalPlacement) return false;
@@ -578,8 +605,9 @@
       appliedProfiles.add(profile);
       const species = String(profile.species || '').trim().toLowerCase();
       const gender = String(profile.gender || '').trim().toLowerCase();
-      const anatomy = profile.anatomy || {};
       if (!species || !gender) continue;
+      linkAuthoredLimbScales(profile, `${species}::${gender}`);
+      const anatomy = profile.anatomy || {};
       const placement = Number(anatomy.portraitVerticalPlacementRatio);
       const portraitScale = Number(anatomy.portraitScale);
       const handScale = Number(anatomy.handScale);

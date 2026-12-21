@@ -72,6 +72,7 @@
   };
   const canonicalSpecies = value => {
     const species = normalizeSpecies(value);
+    if (window.HobunjiCharacterRigScaleDefaults?.values?.[`${species}::male`] || window.HobunjiCharacterRigScaleDefaults?.values?.[`${species}::female`]) return species; // Own authored scale (Mammakhbuur): never folded into its transform species.
     if (typeof window.hobunjiTransformSpeciesId === 'function') return normalizeSpecies(window.hobunjiTransformSpeciesId(species));
     return species === 'rakakoan' ? 'kenkari' : species === 'ghoul' ? 'mao-ao' : species;
   };

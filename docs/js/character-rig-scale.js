@@ -81,8 +81,15 @@
     return 0;
   }
 
+  // A species with its own Full Character Scale entry (e.g. Mammakhbuur, which otherwise
+  // transforms to Mashtzarr) keeps it; only species without one borrow their transform's.
+  function scaleSpeciesFor(species, gender) {
+    const own = normalizeKey(species);
+    return window.HobunjiCharacterRigScaleDefaults?.values?.[`${own}::${normalizeGender(gender)}`] ? own : transformSpecies(species);
+  }
+
   function defaultScaleFor(species, gender) {
-    const transformed = transformSpecies(species); // Used so Rakakoan/Ghoul inherit their transform-equivalent Kenkari/Mao-ao authored defaults.
+    const transformed = scaleSpeciesFor(species, gender); // Rakakoan/Ghoul inherit their transform-equivalent Kenkari/Mao-ao authored defaults.
     const normalizedGender = normalizeGender(gender);
     const configured = window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(transformed, normalizedGender); // Preferred canonical default source loaded by attachment-rig bootstrap.
     if (configured && Number.isFinite(Number(configured.x)) && Number(configured.x) > 0) {
@@ -97,7 +104,7 @@
   }
 
   function profileFor(species, gender) {
-    const transformed = transformSpecies(species);
+    const transformed = scaleSpeciesFor(species, gender);
     const normalizedGender = normalizeGender(gender);
     const characters = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {};
     return characters[`${transformed}::${normalizedGender}`]

@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const read = path => fs.readFileSync(path, 'utf8'); // Reads the shipping registry modules, not duplicate species fixtures.
 const window = {HobunjiHandModelProfiles: {data: {speciesModels: {mashtzarr: 'mashtzarr'}}, mutate(fn) {fn(this.data);}}}; // Models the shared hand registry used by the authored rig bootstrap.
 const context = {window, console, setInterval() {return 0;}, clearInterval() {}}; // All anatomy/placement corrections below execute against the actual configured profiles.
-for (const file of ['docs/config/scratchbones-config.js', 'docs/config/attachment-rig-profiles.js', 'docs/js/attachment-rig-latest-authored-snapshot-core.js', 'docs/config/character-rig-scale-defaults.js']) vm.runInNewContext(read(file), context, {filename: file});
+for (const file of ['docs/config/scratchbones-config.js', 'docs/config/attachment-rig-profiles.js', 'docs/config/character-rig-scale-defaults.js']) vm.runInNewContext(read(file), context, {filename: file});
 const donors = JSON.parse(JSON.stringify(window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters)); // Proves installing Mammakhbuur never changes existing Mashtzarr anatomy.
 const mashtzarrAppearanceBefore = JSON.parse(JSON.stringify(window.SCRATCHBONES_CONFIG.game.appearanceEditor.species.mashtzarr)); // Front-hair removal must stay isolated to Mammakhbuur.
 vm.runInNewContext(read('docs/js/mammakhbuur-species-runtime.js'), context);
@@ -14,7 +14,7 @@ const expectedScale = {
   female: { x: 1.0153, y: 1.3331, legLength: 1.3331, head: 0.8402, offsetY: -0.02 },
 };
 for (const gender of ['male','female']) {
-  const donor = donors['mashtzarr::' + gender]; // Compares against the fully authored donor including snapshot corrections.
+  const donor = donors['mashtzarr::' + gender]; // Compares against the fully authored donor.
   const mamm = window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['mammakhbuur::' + gender];
   assert(mamm, gender + ' rig is installed');
   assert.equal(mamm.anatomy.portraitVerticalPlacementRatio, donor.anatomy.portraitVerticalPlacementRatio);

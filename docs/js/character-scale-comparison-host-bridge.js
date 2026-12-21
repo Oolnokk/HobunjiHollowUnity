@@ -21,6 +21,9 @@
   };
   const canonicalSpecies = value => {
     const species = normalizeSpecies(value);
+    // A species with its own authored scale (Mammakhbuur) is never folded into its transform
+    // species (Mashtzarr): folding made the two overwrite each other on save and export.
+    if (window.HobunjiCharacterRigScaleDefaults?.values?.[`${species}::male`] || window.HobunjiCharacterRigScaleDefaults?.values?.[`${species}::female`]) return species;
     if (typeof window.hobunjiTransformSpeciesId === 'function') return normalizeSpecies(window.hobunjiTransformSpeciesId(species));
     return species === 'rakakoan' ? 'kenkari' : species === 'ghoul' ? 'mao-ao' : species;
   };
