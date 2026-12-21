@@ -277,7 +277,12 @@
     const input = { strength: player.inputStrength, x: player.inputX, z: player.inputY };
     for (let remaining = dt; remaining > 1e-6;) {
       const step = Math.min(remaining, CONFIG.maxStep);
-      RC.stepAttached(rope, RC.intent(rope, input), step, blocked);
+      const move=RC.intent(rope,input,null,true); // Same world-space steering contract as generated ruin ropes.
+      if(!rope.braking && move.strength>0.08){
+        const yaw=Math.atan2(move.steerZ,move.steerX);
+        if(player.angle!==yaw){player.angle=yaw;window.Combat?.deps?.setFacingAngle?.(yaw);} // Only reorient when the camera-relative stick bearing changes.
+      }
+      RC.stepAttached(rope,move,step,blocked);
       remaining -= step;
     }
     rope.lastSafeBob = RC.clonePoint(rope.bob);
@@ -367,7 +372,7 @@
   const configure = overrides => { Object.assign(CONFIG, overrides || {}); return { ...CONFIG }; };
   const debugSnapshot = () => ({
     config: { ...CONFIG }, activePlayerRope: playerRope?.id || null,
-    ropes: [...ropes.values()].map(r => ({ id: r.id, mapId: r.mapId, external: !!r.external, burden: r.burden?.id || null, armed: r.armed, angle: +r.angle.toFixed(3), omega: +r.omega.toFixed(3) })),
+    ropes: [...ropes.values()].map(r => ({ id: r.id, mapId: r.mapId, external: !!r.external, burden: r.burden?.id || null, armed: r.armed, angle: +r.angle.toFixed(3), omega: +r.omega.toFixed(3), yaw:+r.yaw.toFixed(3), steerYawRate:+(r.steerYawRate||0).toFixed(3), braking:!!r.braking })),
   });
 
   window.HangingRopes = Object.freeze({ installed: true, CONFIG, strikeSpeed, registerRope, adoptRope, removeRope, clearScope, attach, detach, canAttach, findHook, tryHang, onStruck, applyStrike, catchAirborneRope, releaseActiveRope, getRidingRope, setRiderBrake, tick, configure, debugSnapshot, get ropes() { return [...ropes.values()]; } });

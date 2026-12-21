@@ -121,7 +121,7 @@
   }
   function impact(bomb,cause='impact') {
     if (!bomb || bomb.exploded) return false;
-    if (['witch-bomb-chain','melee','weapon','projectile','carrier-hit'].includes(String(cause))) return false; // External strikes and blasts never advance the fuse.
+    if (['witch-bomb-chain','melee','weapon','carrier-hit'].includes(String(cause))) return false; // Only projectiles can prematurely detonate a live fuse; melee still knocks loose bombs away.
     const world=bomb.group?.getWorldPosition?.(new THREE.Vector3()) || bomb.group?.position;
     if (landingHazard(bomb,world)) {
       window.Shattercasks?.discardBurden?.(bomb);
@@ -129,6 +129,21 @@
     }
     if(String(cause).includes('ground-impact')) playGroundHit(bomb,world); // One physical landing sound; water, lava and unsupported voids make no stone thud.
     return false; // Solid ordinary surfaces catch the bomb intact; its spawn-time fuse keeps running.
+  }
+  function detonateFromProjectile(bomb,attacker=null) {
+    if (!bomb || !KINDS.has(bomb.kind) || bomb.exploded) return false;
+    const carrier=bomb.enemyCarrier; // Used only for a direct hit on an exposed enemy-held bomb, not a ground bomb.
+    const detonated=explode(bomb,'projectile');
+    if (detonated && carrier && Number(carrier.health)>0) {
+      const damage=Number(carrier.health)+Math.max(1000,Number(carrier.maxHealth)||0)*10;
+      const fromX=Number.isFinite(attacker?.x)?attacker.x:carrier.x;
+      const fromY=Number.isFinite(attacker?.y)?attacker.y:carrier.y; // Environmental projectiles may have no actor; normal creature knockback/death code still needs finite source coordinates.
+      window.Combat?.deps?.damageCreature?.(carrier,damage,fromX,fromY,0,{
+        attacker:attacker||null,tag:'blast',damageSource:'skeeriBombProjectile',ignoreArmor:true,
+      }); // Route the guaranteed carrier kill through normal creature death/loot/kill credit.
+      if(Number(carrier.health)>0)carrier.health=0; // Last-resort for immune/absent damage authority; never leave a living carrier after the counter.
+    }
+    return detonated;
   }
   function knockFromWeapon(bomb,knockbackPxS,direction) {
     if (!bomb || !KINDS.has(bomb.kind) || bomb.exploded || bomb.carried || bomb.flying || bomb.hanging || bomb.plinthAttached) return false;
@@ -569,7 +584,7 @@
   }
   function debugSnapshot() {
     return {
-      latestChange:'Witch-bombs use a 2.4-tile blast radius, detonate only on fuse expiry and launch loose bombs on weapon hits.',
+      latestChange:'Witch-bombs detonate early on projectile hits (including carried bombs); loose melee hits still knock them away.',
       blastRadius:BLAST_RADIUS,plasmRadius:VARIANTS.kanthic.plasm.radius, // Current area-effect tuning for mobile inspection.
       blastSfxKey:BLAST_SFX_KEY,groundHitSfxKey:GROUND_HIT_SFX_KEY,groundHitPitchSemitones:-9,
       dispensers:[...dispensers.values()].map(item=>({id:item.id,mapId:item.mapId,activeBombId:item.activeBombId,dispensing:item.dispensing,fuseSeconds:item.fuseSeconds})),
@@ -588,6 +603,6 @@
   window.HronalWitchBombs=Object.freeze({
     installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,ENEMY_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
-    registerBreakable,dropEnemyBomb,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
+    registerBreakable,dropEnemyBomb,detonateFromProjectile,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
   });
 })();

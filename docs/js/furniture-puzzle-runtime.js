@@ -103,6 +103,7 @@
   }
 
   function initializeNode(mapId, record, object, options = {}) {
+    window.RuinInteractionAudio?.stopPedestalSlide?.(object); // Re-registering a moving plinth never leaves the previous challenge's audio alive.
     const inheritedPuzzle = object?.userData?.furniturePuzzle;
     const instancePuzzle = record?.puzzle;
     const mergedPuzzle = inheritedPuzzle && instancePuzzle
@@ -170,6 +171,7 @@
     const graph = graphFor(key);
     for (const id of graph.bulkRegisteredIds) {
       const old = graph.nodes.get(id);
+      window.RuinInteractionAudio?.stopPedestalSlide?.(old); // Bulk-replaced nodes must release the old continuous stone recording.
       releaseInputs(old);
       releaseStandingSurface(old);
       if (old?.userData) old.userData.puzzleAnimationRevision = (old.userData.puzzleAnimationRevision || 0) + 1;
@@ -182,6 +184,7 @@
       const object = objectById.get(id);
       const previous = graph.nodes.get(id); // Bulk registration can replace a separately registered instance as well.
       if (previous && previous !== object) {
+        window.RuinInteractionAudio?.stopPedestalSlide?.(previous);
         releaseInputs(previous);
         releaseStandingSurface(previous);
         previous.userData.puzzleAnimationRevision = (previous.userData.puzzleAnimationRevision || 0) + 1;
@@ -207,6 +210,7 @@
     if (!id) return false;
     const previous = graph.nodes.get(id); // A replacement node must not retain the old object's event subscriptions.
     if (previous && previous !== object) {
+      window.RuinInteractionAudio?.stopPedestalSlide?.(previous);
       releaseInputs(previous);
       releaseStandingSurface(previous);
       previous.userData.puzzleAnimationRevision = (previous.userData.puzzleAnimationRevision || 0) + 1;
@@ -232,6 +236,7 @@
     for (const [id, object] of graph.nodes) {
       if (id !== String(idOrObject) && object !== idOrObject) continue;
       if (object.userData.furniturePuzzle?.behavior === 'burdenPlate') {
+        window.RuinInteractionAudio?.stopPedestalSlide?.(object); // Unregister and map clear immediately cancel active mechanism loops.
         const puzzle = object.userData.furniturePuzzle;
         setChannelSource(mapId, puzzle.channel, 'burden:' + id + ':placement', false);
         setChannelSource(mapId, puzzle.completionChannel, 'burden:' + id + ':completion', false);
@@ -535,6 +540,7 @@
     const puzzle = object?.userData?.furniturePuzzle;
     if (puzzle?.behavior !== 'burdenPlate') return false;
     const progress = Math.max(0, Math.min(1, Number(object.userData.puzzleProgress) || 0));
+    window.RuinInteractionAudio?.stopPedestalSlide?.(object); // Even if the plinth visibly rises again, its key statue is no longer depressing it.
     setBurdenPlateOutputs(mapId, id, puzzle, false, false);
     object.userData.burdenPlatePayload = null;
     object.userData.encounterPress = null; // Cancel the simulation-driven press as well as the ordinary animation.
@@ -583,9 +589,12 @@
       const stillAttached = object.userData.burdenPlatePayload === payload
         && !payload.exploded && payload.group?.parent === attachment;
       if (!stillAttached) { cancelBurdenPlate(mapId, id); return; }
+      window.RuinInteractionAudio?.stopPedestalSlide?.(object); // The 60-second slide ends exactly when the encounter simulation finishes.
       object.userData.burdenPlateComplete = true;
       setBurdenPlateOutputs(mapId, id, puzzle, true, true);
     };
+    if (puzzle.requiredBurdenKind === 'keyStatue' && puzzle.motion.durationSeconds > 0)
+      window.RuinInteractionAudio?.startPedestalSlide?.(object); // Starts once on seating; the audio thread runs its single pre-crossfaded loop without frame work.
     if (object.userData.encounterDrivenPress) {
       object.userData.puzzleAnimationRevision = (object.userData.puzzleAnimationRevision || 0) + 1; // Invalidate a previous retrieval's reversal animation.
       object.userData.encounterPress = { from:0, duration:puzzle.motion.durationSeconds, finish:finishPress }; // Always a fresh full defense, even after a quick retry.

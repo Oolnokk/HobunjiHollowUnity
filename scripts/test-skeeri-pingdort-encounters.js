@@ -120,13 +120,19 @@ assert(authorApp.includes("pingdort: '../../config/creatures/pingdort-flying-rig
 class Root {
   constructor(geo=null,mat=null){
     this.geometry=geo;this.material=mat;this.children=[];this.parent=null;this.isObject3D=true;
-    this.position={x:0,y:0,z:0,set:(x,y,z)=>Object.assign(this.position,{x,y,z})};
-    this.rotation={y:0};this.scale={y:1};this.visible=true;this.userData={};
+    this.position={x:0,y:0,z:0,set:(x,y,z)=>Object.assign(this.position,{x,y,z}),copy:other=>Object.assign(this.position,{x:other.x,y:other.y,z:other.z})};
+    this.rotation={y:0};this.scale={x:1,y:1,z:1,setScalar:v=>Object.assign(this.scale,{x:v,y:v,z:v})};
+    this.quaternion={identity(){}};this.visible=true;this.userData={};
   }
-  add(child){this.children.push(child);child.parent=this;}
+  add(child){if(child.parent&&child.parent!==this)child.parent.remove(child);this.children.push(child);child.parent=this;} // Three.js reparents carried burdens rather than leaving duplicate owners.
   remove(child){this.children=this.children.filter(c=>c!==child);child.parent=null;}
   traverse(fn){fn(this);this.children.forEach(c=>c.traverse?.(fn));}
-  getWorldPosition(v){return Object.assign(v,this.position);}
+  updateWorldMatrix(){} // Native scene nodes implement this; the bomber refreshes its swept projectile hitbox before a shot.
+  getWorldPosition(v){
+    let x=this.position.x,y=this.position.y,z=this.position.z;
+    for(let node=this.parent;node;node=node.parent){x+=node.position?.x||0;y+=node.position?.y||0;z+=node.position?.z||0;}
+    return Object.assign(v,{x,y,z});
+  }
 }
 class Mesh extends Root {constructor(g,m){super(g,m);this.isMesh=true;}}
 class Geometry {dispose(){}}
@@ -156,6 +162,8 @@ const sweep=(start,end,half,box)=>{
   return entry<=1&&exit>=0?entry:null;
 };
 let area='map_i_dev_random_ruin',scene=new Root(),serial=0,bombs=0,drops=0,rocks=0;
+let testClockMs=1000; // Advances during the bomber test so the live 14-second fuse, not a frozen performance.now mock, owns the release threshold.
+const releasedFuses=[]; // Drop observations prove a physical carried bomb was released with seven seconds or less remaining.
 let lastBoulder=null,stoneSurfaces=0;const rockSounds=[],hits=[]; // Actual registered impact, texture, and damage callbacks.
 const hostileObjects=new Set(),companionObjects=new Set(),attacks=new Map(),factories=new Map();
 const inventory={},player={x:0,y:0,health:100},storage=new Map();
@@ -166,7 +174,7 @@ const Shattercasks={
   registerBurdenFactory(kind,fn){factories.set(kind,fn);return true;},
   async createHangingBurden(o){const built=await factories.get(o.kind)(o);o.scene.add(built.group);
     built.group.position.set(o.x,o.y,o.z);rocks++;return lastBoulder={id:o.id,mapId:o.mapId,group:built.group,kind:o.kind,impact:built.onImpact};},
-  releaseBurdenDownward(b){if(!b?.group?.parent)return false;drops++;b.flying=true;return true;},
+  releaseBurdenDownward(b){if(!b?.group?.parent)return false;drops++;b.flying=true;releasedFuses.push(b.fuseSeconds-(testClockMs-b.spawnedAtMs)/1000);return true;},
   discardBurden(b){b.group?.parent?.remove?.(b.group);b.exploded=true;return true;},
 };
 const sourcePixels=Uint8ClampedArray.from([159,191,159,255,255,255,255,255,0,0,0,255,110,139,110,255]); // Green coat, white eye, black outline and shadow from authored PNG art.
@@ -207,13 +215,13 @@ const w={THREE,PerchSupport,Shattercasks,CreatureGeneticsRender:renderColors,
     }]}:null, // The only cap tile lies on a painted rock boundary, not a parent-plateau footprint.
     shelfContains:(s,x,z)=>Math.abs(s.x-x)<2.1&&Math.abs(s.z-z)<.75,
   },
-  HronalWitchBombs:{async spawn(o){const group=new Root();o.scene.add(group);
-    group.position.set(o.x,o.y,o.z);return {...o,id:'bomb'+(++bombs),group};}},
+  HronalWitchBombs:{ENEMY_FUSE_SECONDS:14,async spawn(o){const group=new Root();o.scene.add(group);
+    group.position.set(o.x,o.y,o.z);return {...o,id:'bomb'+(++bombs),group,fuseSeconds:o.fuseSeconds,spawnedAtMs:testClockMs};}},
   InventoryStacks:{MAX_TOTAL:99},FarmAnimals:{queueItemGenotype(){}},
   __hobunjiPlayerProfile:{worldId:'unit'},__farmLog(){}};
 vm.runInNewContext(read('docs/js/flying-combat-orbit.js'),{window:w,Math});
 for(const name of ['flying-animal-flight','skeeri-ruins','flying-shoulder-rest','pingdort-registration','skeeri-livestock-registration','pingdort-flocks'])
-  vm.runInNewContext(read('docs/js/'+name+'.js'),{window:w,Image:TestImage,document:fakeDocument,fetch:testFetch,performance:{now:()=>1000},
+  vm.runInNewContext(read('docs/js/'+name+'.js'),{window:w,Image:TestImage,document:fakeDocument,fetch:testFetch,performance:{now:()=>testClockMs},
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,val)=>storage.set(key,String(val))},
     console,Promise},{filename:name+'.js'});
 const deps={TILE:64,CREATURE_DB:db,hostileObjects,companionObjects,zoneScenes,inventory,
@@ -221,8 +229,9 @@ const deps={TILE:64,CREATURE_DB:db,hostileObjects,companionObjects,zoneScenes,in
   getCurrentArea:()=>area,getActiveScene:()=>scene,
   makeCreatureEntity(key,x,y,opts={}){
     const def=db[key];if(!def)return null;
+    const group=new Root();scene.add(group);group.position.set(x/64,0,y/64); // A live parented avatar lets a held witch-bomb inherit its carrier transform.
     return {id:'actor'+(++serial),creatureKey:key,def,x,y,areaId:area,health:def.maxHealth||70,
-      maxHealth:def.maxHealth||70,avatarRef:{group:{parent:{remove(){}},visible:true},dispose(){}},...opts};
+      maxHealth:def.maxHealth||70,avatarRef:{group,dispose(){}},...opts};
   },saveMemberWorldData(){},refreshItemScroll(){},refreshActionBar(){}};
 async function check(){
   assert(w.SkeeriRuins.register(deps));assert(w.SkeeriRuins.init(deps));
@@ -395,8 +404,25 @@ async function check(){
   assert.equal(w.SkeeriRuins.signalMechanism(),1,'mechanism opens inside nine tiles');
   playerFloorY=0;
   player.x=110*64;player.y=110*64;
-  for(let i=0;i<430;i++){w.SkeeriRuins.update(.1);if(i%80===0)await Promise.resolve();}
-  assert(bombs>=1&&drops>=1,'large Skeeri drop ordinary Hronal witch-bombs');
+  let sawLiveCarry=false; // A genuinely attached world Burden must exist well before the seven-second approach.
+  for(let i=0;i<430;i++){
+    testClockMs+=100;w.SkeeriRuins.update(.1);
+    if(i%10===0)await Promise.resolve(); // Model the real asynchronous furniture asset load instead of waiting eight simulated seconds between event-loop turns.
+    if(ruin.bombers.some(state=>state.bomb?.carried&&state.bomb.group.parent===state.actor.avatarRef.group))sawLiveCarry=true;
+  }
+  assert(sawLiveCarry,'large Skeeri carry a live world Burden attached to their own avatar during flight');
+  assert(bombs>=1&&drops>=1,'large Skeeri release genuine carried witch-bombs');
+  assert(releasedFuses.some(seconds=>seconds<=7),'ordinary release waits until the live bomb fuse has at most seven seconds remaining');
+  // A direct hit on the carrier must detach its live bomb, not leave a hidden, parented ticking fuse behind.
+  const carrier=ruin.bombers.find(state=>state.bomb?.carried);
+  if(carrier){
+    const bomb=carrier.bomb,prevDrops=drops;
+    carrier.actor.health=0;
+    w.SkeeriRuins.update(.1);
+    assert.equal(drops,prevDrops+1,'defeated bomber releases its still-live bomb without waiting for the seven-second approach');
+    assert.equal(bomb.carried,false,'the released bomb is independently physical');
+    assert.equal(carrier.bomb,null,'no live payload stays owned by the dead avatar');
+  }
   // Open any remaining hatch to prove every actual size shares this exact palette, even if earlier proximity tests chose only small birds.
   for(const remainingHatch of ruin.hatches.filter(h=>!h.opened))w.SkeeriRuins.activateCompartment(remainingHatch.id);
   for(let i=0;i<10;i++)w.SkeeriRuins.update(.1);
@@ -514,6 +540,31 @@ async function check(){
     assert.equal(geneticsHost.CreatureGenetics.stableEntryRole({kind,genotype:{sizeClass:'large'}}),
       'companion',`${kind} Large variants must remain companions, never mounts`);
   } // Assert real Stable behavior instead of an obsolete source-text spelling.
+  // Exercise the production contact callback against each *actual* tradition's resource ID.
+  // A rejected or fully negated dive must not apply a condition through the damage-authority bypass.
+  const skeeriSource=read('docs/js/skeeri-ruins.js'); // Test uses the shipped touchPlayer implementation, not an independently copied mapping.
+  const diveStart=skeeriSource.indexOf('  function touchPlayer('),diveEnd=skeeriSource.indexOf('  function advance(',diveStart);
+  assert(diveStart>=0&&diveEnd>diveStart,'Skeeri dive contact is available for condition regression');
+  const afflictions=[]; // Per-hit receipt used to verify the current natural/planar attack specification.
+  const divePlayer={health:100},diveState={struck:false,spec:{damage:7},tier:0,actor:{x:0,y:0,def:{modelWidth:.65}},segment:{}};
+  let damageResponse=null; // Set to false/zero-applied to simulate iframe and fully resisted hits.
+  const diveWindow={TzatzulFlightRuntime:{sweptBodyHit:()=>0},Combat:{deps:{damagePlayer(){
+    if(damageResponse===false||damageResponse?.applied===0)return damageResponse;
+    divePlayer.health-=7;return damageResponse||{applied:7};
+  }}},ResourceSystem:{addAffliction:(target,id,amount)=>{afflictions.push({target,id,amount});return amount;}}};
+  const liveTouch=new Function('deps','window','targetBox','NATURAL','snapshot',skeeriSource.slice(diveStart,diveEnd)+'\nreturn touchPlayer;')(
+    {player:divePlayer},diveWindow,()=>({min:{x:-1,y:-1,z:-1},max:{x:1,y:1,z:1}}),'natural',{hits:0});
+  for(const [theme,id] of [['natural','infectedStamina'],['tothal','windblownStamina'],['hronal','burningHealth'],['kanthic','soulweightedHealth']]){
+    divePlayer.health=100;diveState.struck=false;damageResponse=null;afflictions.length=0;
+    liveTouch({theme},diveState,{x:0,y:0,z:0},{x:0,y:0,z:0});
+    assert.deepEqual(afflictions.map(effect=>effect.id),[id],theme+' diving Skeeri apply their own tradition condition on contact');
+    assert.equal(afflictions[0].amount,theme==='natural'?8:6,'natural infection and planar buildup have their intended strengths');
+  }
+  for(const response of [false,{applied:0,lethal:false}]){
+    divePlayer.health=100;diveState.struck=false;damageResponse=response;afflictions.length=0;
+    liveTouch({theme:'kanthic'},diveState,{x:0,y:0,z:0},{x:0,y:0,z:0});
+    assert.equal(afflictions.length,0,'a rejected or shielded dive must not apply Soulweight');
+  }
   console.log('Skeeri/Pingdort encounters, inherited flight colors and Nelk light-coat genetics PASS');
 }
 check().catch(error=>{console.error(error);process.exitCode=1;});

@@ -2531,7 +2531,7 @@
     // Game-published, camera-resolved movement intent stays live while the rope runtime owns physical motion; the approach
     // velocity is only a fallback for the one frame an auto-grab happens before movement input has been published.
     return RopeCore.intent(rope,{strength:player?.inputStrength,x:player?.inputX,z:player?.inputY},
-      allowVelocityFallback?{vx:(Number(player?.vx)||0)/tile,vz:(Number(player?.vy)||0)/tile}:null);
+      allowVelocityFallback?{vx:(Number(player?.vx)||0)/tile,vz:(Number(player?.vy)||0)/tile}:null,true); // Include world-space stick for steering while preserving the legacy pumping components.
   }
 
   const fixedBrakeIntent=Object.freeze({forward:0,side:0}); // The shaft brake stops the swing without moving it out of the generated route.
@@ -2552,6 +2552,14 @@
   }
   function updateAttachedRope(rope,dt) {
     const intent=rope.braking?adjustmentIntent(rope):ropeIntent(rope);
+    if(!rope.braking && intent.strength>0.08 && Number.isFinite(intent.steerX)&&Number.isFinite(intent.steerZ)){
+      const facingYaw=Math.atan2(intent.steerZ,intent.steerX); // Rotate the rider toward camera-relative left-stick intention independently of the slower rope swing plane.
+      if(deps.player.angle!==facingYaw){
+        deps.player.angle=facingYaw; // Only publish a changed facing direction; repeated stick samples do not dirty the portrait.
+        const facing=deps.setFacingAngle?deps:window.Combat?.deps;
+        facing?.setFacingAngle?.(facingYaw);
+      }
+    }
     const step=RopeCore.stepAttached(rope,rope.shaftRopeId&&rope.braking?fixedBrakeIntent:intent,dt,ropeSweepBlocked);
     const bob=updateRopeVisual(rope); // Blocked or not, the rider sits at the (safe) bob.
     rope.lastSafeBob=clonePoint(bob);
@@ -2772,7 +2780,7 @@
       })),
       ropes:state.ropes.map(rope=>({
         id:rope.id,roomId:rope.roomId,attached:rope.attached,braking:rope.braking,
-        length:+rope.length.toFixed(3),restLength:rope.restLength,restYaw:rope.restYaw,angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
+        length:+rope.length.toFixed(3),restLength:rope.restLength,restYaw:rope.restYaw,angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), steerYawRate:+(rope.steerYawRate||0).toFixed(3), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
         ceilingY:+rope.ceilingY.toFixed(3),ceilingMounted:rope.mount?.parent===state.group,weaponStowed:!!state.ropeHeldToolSnapshot,
         anchor:clonePoint(rope.anchor),bob:clonePoint(rope.bob),grabPoint:clonePoint(rope.grabPoint),
         bottomY:+(rope.anchor.y-rope.length).toFixed(3),minBobY:+(rope.minBobY||0).toFixed(3),

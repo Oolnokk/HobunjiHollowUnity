@@ -222,4 +222,44 @@ RC.stepAttached(r2, { forward: -1, side: 0 }, 1, gentle); assert.equal(r2.length
 RC.stepAttached(r2, { forward: 1, side: 0 }, 10, gentle); assert.equal(r2.length, RC.MIN_LENGTH, 'and shortens down to the minimum');
 const blocked = RC.create({ anchor: { x: 0, y: 4, z: 0 }, length: 3 }); blocked.omega = 2;
 RC.stepIdle(blocked, 1 / 60, () => true); assert.equal(blocked.angle, 0, 'a blocked step is undone'); assert(blocked.omega < 0, 'and bounces back'); assert.equal(blocked.collisionStops, 1);
+// ----- Opt-in camera-relative plane steering; legacy unsteered rope parity above stays exact.
+const steerBase=()=>{const r=RC.create({anchor:{x:0,y:5,z:0},length:3,angle:-.7});r.omega=1.7;return r;};
+const steered=steerBase();
+const swingOmega=steered.omega;
+const stickZ=RC.intent(steered,{x:0,z:1,strength:1},null,true); // Published world-relative left-stick forward after camera rotation.
+assert.equal(stickZ.steerX,0);assert.equal(stickZ.steerZ,1);
+RC.stepAttached(steered,stickZ,1/60,gentle);
+assert(steered.yaw>0 && steered.yaw<.08,'side steering starts gradual turning; it never snaps to the Z axis');
+assert(steered.omega!==0 && Math.sign(steered.omega)===Math.sign(swingOmega),'turning preserves nonzero pendulum momentum');
+for(let i=0;i<90;i++){
+  const move=RC.intent(steered,{x:0,z:1,strength:1},null,true);
+  RC.stepAttached(steered,move,1/60,gentle);
+}
+assert(Math.abs(steered.yaw-Math.PI/2)<.08,'held world-Z movement eases the active swing plane toward Z');
+const heldYaw=steered.yaw;
+for(let i=0;i<40;i++)RC.stepAttached(steered,RC.intent(steered,{x:0,z:0,strength:0},null,true),1/60,gentle);
+assert.equal(steered.yaw,heldYaw,'neutral stick leaves the selected swing plane in place');
+assert.equal(steered.steerYawRate,0,'neutral stick generates no residual lateral release velocity');
+const turnRelease=steerBase();
+const sideways=RC.intent(turnRelease,{x:0,z:1,strength:1},null,true);
+RC.stepAttached(turnRelease,sideways,1/60,gentle);
+const released=RC.releaseFlight(turnRelease);
+const forward= Math.cos(turnRelease.yaw)*Math.cos(turnRelease.angle)*turnRelease.length*turnRelease.omega;
+assert(Math.abs(released.vx-forward)>1e-4,'mid-turn release includes the lateral tangent of the turning rope');
+const beforeTurn=RC.bobAt(turnRelease),beforeYaw=turnRelease.yaw;
+const reject=RC.stepAttached(turnRelease,RC.intent(turnRelease,{x:0,z:1,strength:1},null,true),1/60,()=>true);
+assert(reject.blocked,'steered bobs obey the original solid sweep');
+assert.equal(turnRelease.yaw,beforeYaw,'blocked steering rolls back the swing plane');
+assert.equal(turnRelease.steerYawRate,0,'blocked steering cannot create phantom lateral launch momentum');
+assert.deepEqual(RC.bobAt(turnRelease),beforeTurn,'blocked steering leaves the rider on the safe side');
+for(const hz of [30,60,120]){
+  const r=steerBase();
+  for(let i=0;i<hz;i++)RC.stepAttached(r,RC.intent(r,{x:0,z:1,strength:1},null,true),1/hz,gentle);
+  assert(Math.abs(r.yaw-1.4041867974)<.04,'stick turn rate remains effectively frame-rate independent at '+hz+' Hz: '+r.yaw);
+}
+const stationary=RC.create({anchor:{x:0,y:5,z:0},length:3});
+for(let i=0;i<90;i++)RC.stepAttached(stationary,RC.intent(stationary,{x:0,z:1,strength:1},null,true),1/60,gentle);
+assert(stationary.yaw>1.45,'a neutral, vertical rope can steer sideways without an Adjust hold');
+assert(RC.bobAt(stationary).z>.1,'side-only steering seeds a meaningful swing in the requested direction');
+
 console.log('rope-core: ok (' + 'parity with the original rope arithmetic across randomized states and long sequences' + ')');

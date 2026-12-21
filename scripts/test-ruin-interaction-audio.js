@@ -88,6 +88,52 @@ assert.equal(melodyCalls[0][0],0.72,'original four-beat meter is not amplified')
 assert.equal(melodyCalls[1][0],1,'+9 semitone melody percussion is substantially louder');
 assert.equal(melodyCalls[1][3],9,'melody pitch remains +9 semitones');
 assert.equal(audio.debugSnapshot().lastPercussionVolume,1,'mobile debug reports the new percussion level');
+// A 60-second key-statue pedestal owns one continuous slide handle, never an SFX start per progress tick.
+const slideHandles=[]; // Captures the idempotent start/stop lifecycle without requiring an audio device.
+sandbox.AudioSystem.startObjectSfxCrossfadeLoop=(key,source)=>{
+  const h={key,source,stops:0,stop(){this.stops++;}};slideHandles.push(h);return h;
+};
+const pedestal=stone(2);
+assert(audio.startPedestalSlide(pedestal),'placing a statue requests the overlapping stone mechanism recording');
+assert(audio.startPedestalSlide(pedestal),'repeated encounter-start observation reuses the same sound handle');
+assert.equal(slideHandles.length,1,'one continuous pedestal grind is owned at a time');
+assert.equal(slideHandles[0].key,'stoneActivator','the same recording used on a successful stone push is reused');
+assert(audio.stopPedestalSlide(pedestal),'removing the statue stops its sound');
+assert.equal(slideHandles[0].stops,1,'the audio source is stopped exactly once');
+assert(!audio.stopPedestalSlide(pedestal),'extra teardown is idempotent');
+assert(audio.startPedestalSlide(pedestal),'a new attempt starts a fresh loop');
+assert.equal(slideHandles.length,2);
+assert(audio.stopPedestalSlide(pedestal));
+assert.equal(audio.debugSnapshot().activePedestalSlides,0,'mobile diagnostics expose active pedestal loop ownership');
+
+// DSP math is the exact audio-system function, rather than a reimplemented mixer:
+// two copies offset by half the source recording become one seamless, half-duration buffer.
+const audioSource=read('docs/js/audio-system.js');
+const begin=audioSource.indexOf('  function crossfadedObjectLoopBuffer(');
+const end=audioSource.indexOf('  function startObjectSfxCrossfadeLoop(',begin);
+assert(begin>0&&end>begin,'audio system contains the cached single-source pedestal mixer');
+const cachedLoops=new Map(); // Proves a second challenge reuses the same blended audio instead of recomputing waveforms.
+const bake=new Function('objectCrossfadeBuffers',audioSource.slice(begin,end)+';return crossfadedObjectLoopBuffer;')(cachedLoops);
+const samples=Float32Array.from({length:1000},(_,i)=>Math.sin(i*.012));
+const decoded={length:1000,sampleRate:1000,numberOfChannels:1,getChannelData:()=>samples};
+const bufferContext={createBuffer(channels,length,rate){
+  assert.equal(channels,1);assert.equal(rate,1000);
+  const data=new Float32Array(length);
+  return {length,sampleRate:rate,getChannelData:()=>data};
+}};
+const baked=bake('stone-mechanism',decoded,bufferContext);
+assert.equal(baked.length,1000,'retain the recording onset so the first loop begins with the real stone push scrape');
+const output=baked.getChannelData(0);
+for(const at of [0,1,125,250,375,499])
+  assert.equal(output[at],samples[at],'the natural first half of the original recording is not crossfaded');
+for(const at of [0,1,125,250,375,499]){
+  const t=at/500,fade=t*t*(3-2*t);
+  const expected=samples[500+at]*(1-fade)+samples[at]*fade;
+  assert(Math.abs(output[500+at]-expected)<1e-6,'the final half is the equivalent two-voice offset crossfade at '+at);
+}
+assert(Math.abs(output[999]-output[500])<.02,'the last blended sample joins the loop-start sample continuously');
+assert.equal(bake('stone-mechanism',decoded,bufferContext),baked,'subsequent starts reuse the baked audio');
+assert.equal(cachedLoops.size,1,'one backing audio buffer regardless of repeated plinth uses');
 const index=read('docs/index.html');
 assert(index.indexOf('js/ruin-interaction-audio.js')>0,'the shared audio adapter is loaded by the game');
 assert(index.indexOf('js/ruin-interaction-audio.js')<index.indexOf('js/furniture-puzzle-runtime.js'),

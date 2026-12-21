@@ -94,6 +94,13 @@ function world() {
   assert(t.window.HangingRopes.setRiderBrake(rope,false));
   assert.equal(rope.braking,false);
   const before=t.player.physicalFeetY;
+  const oldYaw=rope.yaw; // The same camera-resolved left-stick signal should turn an outdoor furniture rope in motion.
+  t.input.x=0;t.input.y=1;
+  for(let i=0;i<12;i++)t.step();
+  assert(rope.yaw>oldYaw+.1 && rope.yaw<Math.PI/2,'outdoor rider eases the rope toward stick-Z without stopping');
+  assert.equal(t.player.angle,Math.PI/2,'outdoor rider faces the requested direction');
+  assert.notEqual(rope.omega,0,'outdoor turning keeps the physical pendulum moving');
+  t.input.x=1;t.input.y=0;
   for(let i=0;i<8;i++)t.step();
   assert(Number.isFinite(t.player.physicalFeetY)&&t.player._freeJump?.phase==='rope');
   assert(t.window.HangingRopes.releaseActiveRope(),'releasing a rope produces a normal ballistic jump');
@@ -237,6 +244,9 @@ function world() {
   for(let i=0;i<20;i++)updateAttachedRope(rope,.016);
   assert(rope.angle<-.1,'the normal rope pendulum continues to pump after automatic catch');
   const swingBeforeBrake=Math.abs(rope.angle); // The authored shaft rider and ordinary ropes use the same held straightener.
+  const directedYaw=rope.yaw; // A normal unbraked shaft swing now turns toward the stick without requiring Adjust.
+  assert(Math.abs(directedYaw)>0.1,'shaft rope steers while preserving its existing pendulum velocity');
+  assert.equal(bodyYaw,Math.PI,'unbraked left-stick movement turns the rider toward the intended direction');
   const controlsStart=ruinSource.indexOf('  function getRidingRope() {');
   const controlsEnd=ruinSource.indexOf('  function getInteractionControls() {',controlsStart);
   assert(controlsStart>=0&&controlsEnd>controlsStart,'rope adjust exposes its real control-state owner');
@@ -250,7 +260,7 @@ function world() {
   updateAttachedRope(rope,.05);
   assert.equal(rope.omega,0,'shaft Adjust immediately cancels its inherited swing momentum');
   assert(Math.abs(rope.angle)<swingBeforeBrake,'shaft Adjust lerps its rope back toward straight down');
-  assert.equal(rope.yaw,0,'braking keeps the shaft rope on its intended swing plane');
+  assert.equal(rope.yaw,directedYaw,'braking leaves a shaft rope on its current steered swing plane');
   player.inputX=1;player.inputY=0;
   updateAttachedRope(rope,.05);
   assert.equal(rope.length,4.14,'braking must not shorten the authored shaft rope');
@@ -264,9 +274,10 @@ function world() {
   assert.equal(rope.angle,0,'the former momentum must not restart the swing when the hold ends');
   assert.equal(rope.omega,0,'neutral input leaves the rider stationary');
   player.inputX=1;
-  updateAttachedRope(rope,.05);
-  assert(rope.angle>0&&rope.omega>0,'movement after a complete held adjustment starts a new swing');
-  assert.equal(rope.yaw,0,'restarting preserves the authored shaft swing plane');
+  for(let i=0;i<16;i++)updateAttachedRope(rope,.05);
+  assert(Math.abs(rope.angle)>0.01&&Math.abs(rope.omega)>0.01,'camera-relative movement after Adjust restarts the swing without a new brake');
+  assert(Math.abs(rope.yaw-directedYaw)>0.1,'shaft steering keeps turning toward the opposite stick heading after rest');
+  assert(rope.bob.x>0,'a direction change restarts the swing toward the commanded world-X destination');
   assert.equal(rope.length,4.14,'restarting preserves the authored shaft rope length');
   assert.deepEqual(riderPoint,rope.bob);
   rope.shaftRopeId=null;rope.angle=0;rope.omega=0;

@@ -33,17 +33,20 @@ class Node {
   remove(o) { this.children = this.children.filter(c => c !== o); o.parent = null; }
   traverse(cb) { cb(this); for (const c of this.children) c.traverse(cb); }
   updateWorldMatrix() {}
+  updateMatrix() {this.matrix={};} // Witch-bomb particle instances use the real Three.js updateMatrix contract.
+  setMatrixAt() {}
   getWorldPosition(target) { return target.copy(this.position); }
   getWorldQuaternion(target) { return target; }
   getWorldScale(target) { return target.set(1, 1, 1); }
 }
 class Mesh extends Node { constructor(g, m) { super(); this.geometry = g; this.material = m; this.isMesh = true; } }
+class InstancedMesh extends Mesh {constructor(geometry,material,count){super(geometry,material);this.count=count;this.instanceMatrix={needsUpdate:false};}} // Explosion now uses the real instanced particle path.
 class Geometry { dispose() {} }
 class Material { constructor(o) { Object.assign(this, o); } clone() { return new Material({ ...this }); } dispose() {} }
 class Raycaster { constructor() { this.near = 0; this.far = Infinity; this.ray = { origin: new Vector3(), direction: new Vector3() }; } intersectObjects() { return []; } }
 const THREE = { MathUtils: { lerp: (a, b, t) => a + (b - a) * t },
-  Euler: class {}, Color: class { lerp() { return this; } }, Quaternion, Group: Node, Mesh, SkinnedMesh: Mesh, InstancedMesh: Mesh, Object3D: Node, Vector3, Raycaster, RingGeometry: Geometry,
-  TetrahedronGeometry: Geometry, SphereGeometry: Geometry, CylinderGeometry: Geometry, DodecahedronGeometry: Geometry,
+  Euler: class {}, Color: class { lerp() { return this; } }, Quaternion, Group: Node, Mesh, SkinnedMesh: Mesh, InstancedMesh, Object3D: Node, Vector3, Raycaster, RingGeometry: Geometry,
+  TetrahedronGeometry: Geometry, SphereGeometry: Geometry, ConeGeometry: Geometry, CylinderGeometry: Geometry, DodecahedronGeometry: Geometry,
   MeshBasicMaterial: Material, MeshLambertMaterial: Material, DoubleSide: 2, AdditiveBlending: 3, TextureLoader: class { load() { return { dispose() {} }; } } };
 
 
@@ -262,20 +265,22 @@ assert.equal(looseBomb.spawnedAtMs,originalFuse);
 assert.equal(looseBomb.exploded,false);
 assert.equal(Sh.triggerBurdenBlastAt(area,looseBomb.group.position.x,2.5,.25),0,'neighbor blasts cannot detonate loose bomb');
 assert.equal(Sh.hitProjectile({vase:looseBomb},true,player,{knockbackPxS:128,direction:{x:0,z:1}}),true);
-tick(1,1/60);
-assert(looseBomb.group.position.z>3.5,'projectile uses its flight bearing and knockback');
-assert.equal(looseBomb.spawnedAtMs,originalFuse);
-// A wall contact ends horizontal motion, not gravity or the original fuse.
-const wallStart=looseBomb.group.position.x;
+assert.equal(looseBomb.exploded,true,'an actual projectile now detonates any Witch-bomb immediately, rather than knocking it sideways');
+assert.equal(Sh.hitProjectile({vase:looseBomb},true,player),false,'a spent Witch-bomb cannot detonate twice');
+// A *melee* impulse still launches a separate live Witch-bomb, obeying walls without resetting its fuse.
+const wallBomb=burden('wall-weapon-bomb',{x:looseBomb.group.position.x,y:.45,z:2.5},
+  {kind:game.HronalWitchBombs.KIND,fallGroundY:()=>.45});
+wallBomb.fuseSeconds=10;wallBomb.spawnedAtMs=performance.now();
+const wallFuse=wallBomb.spawnedAtMs,wallStart=wallBomb.group.position.x;
 game.NearbyVolumeCollision={segmentHit:(from,end)=>end.x>wallStart+.4?{t:.5}:null};
-assert(game.HronalWitchBombs.knockFromWeapon(looseBomb,640,{x:1,z:0}));
+assert(game.HronalWitchBombs.knockFromWeapon(wallBomb,640,{x:1,z:0}));
 tick(1,1/60);
-assert(looseBomb.group.position.x<wallStart+.7,'weapon-launched bomb stops at cover');
-assert.equal(looseBomb.group.position.y,.45,'cover contact settles to the floor rather than hovering');
-assert.equal(looseBomb.flying,false);
-assert.equal(looseBomb.spawnedAtMs,originalFuse);
+assert(wallBomb.group.position.x<wallStart+.7,'melee-launched Witch-bomb stops at cover');
+assert.equal(wallBomb.group.position.y,.45,'cover contact settles to the floor rather than hovering');
+assert.equal(wallBomb.flying,false);
+assert.equal(wallBomb.spawnedAtMs,wallFuse);
 delete game.NearbyVolumeCollision;
-Sh.discardBurden(looseBomb);
+Sh.discardBurden(wallBomb);
 // The actual flyer factory and shared falling-burden integrator must agree on first contact.
 async function checkFlyingBoulder(){
   game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
