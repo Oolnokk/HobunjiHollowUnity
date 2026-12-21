@@ -37,8 +37,9 @@ run('docs/config/character-rig-scale-defaults.js');
 for (const path of ['docs/js/nuhongan-species-runtime.js', 'docs/js/longoran-species-runtime.js',
   'docs/js/harlyao-species-runtime.js', 'docs/js/mammakhbuur-species-runtime.js',
   'docs/js/skeleton-species-runtime.js', 'docs/js/harlyao-skeleton-species-runtime.js']) run(path);
+const handPlacedPerches = {}; // None: 2026-12-21 derived species inherit the donor's portrait-pixel perch again.
 const expected = { // Constant values supplied by species installers, not derived by gameplay.
-  'nuhongan': ['tletingan', 0.8, 0.8],
+  'nuhongan': ['tletingan', 0.54, 0.54], // 0.8 × Nuhongan/Tletingan body height (0.675).
   'longoran': ['tletingan', 0.8, 0.8],
   'harlyao': ['engh-sho', 0.8, 0.8],
   'mammakhbuur': ['mashtzarr', 0.8, 0.8],
@@ -49,8 +50,10 @@ for (const [species, [donorSpecies, male, female]] of Object.entries(expected)) 
     const profile = host.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[`${species}::${gender}`]; // Resolved authored attachment profile.
     const donor = host.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[`${donorSpecies}::${gender}`]; // Independent same-gender donor position.
     assert(profile && donor, `Missing profile for ${species}::${gender}`);
+    const authoredPosition = handPlacedPerches[`${species}::${gender}`]; // Rig export (41): literal hand-placed perches replace the donor's.
     assert.deepEqual(JSON.parse(JSON.stringify(profile.anchors.shoulderPerch.position)),
-      JSON.parse(JSON.stringify(donor.anchors.shoulderPerch.position)), 'Perch position must not move');
+      authoredPosition || JSON.parse(JSON.stringify(donor.anchors.shoulderPerch.position)), 'Perch position is the donor\'s unless hand-placed');
+    if (authoredPosition) assert.strictEqual(profile.shoulderPerchRule.positionAuthored, true);
     for (const axis of ['x', 'y', 'z']) assert.equal(profile.anchors.shoulderPerch.scale[axis], size);
 
   }

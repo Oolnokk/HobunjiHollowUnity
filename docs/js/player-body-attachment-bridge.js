@@ -30,8 +30,8 @@
     }
   }
   if (window.HobunjiAuthoredAnimalHeadRigs?.version !== '2026-12-15-skeeri-authored2') {
-    if (!parserLoad('js/animal-head-rig-authored.js?v=20261220h85ae170', 'animal-head-rig-authored')) {
-      lateLoad('js/animal-head-rig-authored.js?v=20261220h85ae170', 'animal-head-rig-authored');
+    if (!parserLoad('js/animal-head-rig-authored.js?v=20261221h9bf069c', 'animal-head-rig-authored')) {
+      lateLoad('js/animal-head-rig-authored.js?v=20261221h9bf069c', 'animal-head-rig-authored');
     }
   }
   if (!window.HobunjiShoulderSplineProfiles || Number(window.HobunjiShoulderSplineProfiles.version) < 5) {

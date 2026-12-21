@@ -46,7 +46,7 @@ vm.runInNewContext(read('js/statue-rig-snapshot.js'),{window:global});
 const api=global.HobunjiStatueRigSnapshot;
 assert.equal(api?.version,1);
 const npc={name:'Rig Test',appearance:{speciesId:'mao-ao',gender:'male',aging:{age:50}}};
-const frame={speciesId:'mao-ao',modelWidth:.9,modelHeight:.9,placementRatio:.95,handAttachX:-.22,handAttachY:.37,childHeadFactor:1.1};
+const frame={speciesId:'mao-ao',modelWidth:.9,modelHeight:.9,placementRatio:1.1,handAttachX:-.22,handAttachY:.37,childHeadFactor:1.1};
 const results=api.resolve({THREE:fakeThree,npc,profile:{bodyColors:{}},frame});
 assert.equal(results.profileKey,'mao-ao::male');
 assert.equal(results.rigProfileFound,true);
@@ -69,10 +69,10 @@ assert.equal(legCalls[0].configuredFootScale,shared.characters['mao-ao::male'].a
   'Leg sampler uses authored species/gender foot scale while sampling');
 assert.equal(global.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale,undefined,
   'Sampling must restore the global foot scale table after creating a disposable solver');
-assert.equal(results.placement.authored,.95);
+assert.equal(results.placement.authored,1.1);
 const shifted=api.resolve({THREE:fakeThree,npc,profile:{bodyColors:{}},
   frame:{...frame,placementRatio:.5}});
-assert.ok(Math.abs(shifted.placement.handAttachY-(frame.handAttachY+(.95-.5)*frame.modelHeight))<1e-9,
+assert.ok(Math.abs(shifted.placement.handAttachY-(frame.handAttachY+(1.1-.5)*frame.modelHeight))<1e-9,
   'Author portrait-Y offset must shift the measured hand attachment exactly as Multi-Avatar does');
 
 const tla=api.resolve({THREE:fakeThree,npc:{appearance:{speciesId:'tletingan',gender:'male'}},profile:{bodyColors:{}},

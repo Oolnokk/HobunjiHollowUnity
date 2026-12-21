@@ -27,19 +27,15 @@ vm.runInNewContext(fs.readFileSync('docs/js/animal-head-rig-authored.js', 'utf8'
 const rigs = authoredSandbox.window.CreatureGeneticsRender.headRigForKind;
 assert.equal(typeof rigs, 'function');
 const restFor = kind => rigs(kind)?.shoulderRest;
-for (const kind of ['moot', 'voorg-ass']) {
-  assert.equal(restFor(kind).useRun2, true, kind + ' perches on its whole run2 frame (legs gathered under the belly)');
-  assert.equal(restFor(kind).legSquish, undefined, kind + ' run2 needs no leg squish');
-  assert.equal(!!restFor(kind).splitFrame, false, kind + ' is not a split frame');
-}
-for (const kind of ['puktuk', 'nelk', 'nazgraku', 'uumkaoii', 'gar-wolf', 'dabinggi-hound', 'grehlr']) {
+// 2026-12-21: the moot/voorg-ass run2 perch deformation was reverted; the squish and run2 systems remain available.
+for (const kind of ['moot', 'voorg-ass', 'puktuk', 'nelk', 'nazgraku', 'uumkaoii', 'gar-wolf', 'dabinggi-hound', 'grehlr']) {
   assert.equal(restFor(kind)?.legSquish, undefined, kind + ' has no leg squish');
   assert.equal(!!restFor(kind)?.useRun2, false, kind + ' keeps its authored frame');
 }
 
 const profiles = fs.readFileSync('docs/config/attachment-rig-profiles.js', 'utf8');
-assert.match(profiles, /\['voorg-ass',[^\n]*null,\[-0\.03,-0\.2557,0\.051543592657975104\]/, 'voorg-ass grip sits where the run2 hooves meet');
-assert.match(profiles, /\['moot',[^\n]*null,\[0\.0068,-0\.2902,0\.0024621607195501813\]/, 'moot grip sits where the run2 hooves meet');
+assert.match(profiles, /\['voorg-ass',[^\n]*null,\[0,-0\.27834423457602814,0\.051543592657975104\]/, 'voorg-ass grip is back to its pre-deformation value');
+assert.match(profiles, /\['moot',[^\n]*null,\[-0\.025089981086965647,-0\.15385265003054222,0\.0024621607195501813\]/, 'moot grip is back to its pre-deformation value');
 
 const bridge = fs.readFileSync('docs/js/player-body-attachment-bridge.js', 'utf8');
 assert.match(bridge, /applyLegSquishToCanvas\(toCanvas\(enlarged\), legSquish\)/, 'gameplay squishes the perch texture');

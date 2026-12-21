@@ -207,29 +207,24 @@ for (const record of [JSON.parse(store.get(savedScales))['engh-sho::male'], JSON
 store.set(savedScales, JSON.stringify({ 'engh-sho::male': { footScaleAxes: staleAxes } }));
 migrationContext.migrateStoredPartAxesOnce();
 assert.deepEqual(JSON.parse(store.get(savedScales))['engh-sho::male'].footScaleAxes, staleAxes, 'a later deliberate edit must survive the one-time migration');
-const snapshotSource = fs.readFileSync('docs/js/attachment-rig-latest-authored-snapshot-core.js', 'utf8');
-const snapshotWindow = { HobunjiCharacterRigScaleDefaults: defaults, HOBUNJI_ATTACHMENT_RIG_PROFILES: { characters: {} } };
-for (const key of Object.keys(defaults.uploadedScaleRestoreValues)) {
-  const [species, gender] = key.split('::');
-  snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[key] = { species, gender, anatomy: {} };
+// Full Character Scale owns hand/foot sizes: the shared rig corrections link them into every
+// character profile once (the retired 2026-09-04 snapshot overlay used to do this on a timer).
+const rigLinkWindow = {
+  HobunjiCharacterRigScaleDefaults: defaults,
+  SCRATCHBONES_CONFIG: { game: { assets: { pngPlaneAvatar: { portraitScaleBySpecies: {}, portraitVerticalPlacement: {}, proceduralFeet: {} } } } },
+};
+vm.runInNewContext(fs.readFileSync('docs/config/attachment-rig-profiles.js', 'utf8'), { window: rigLinkWindow, console });
+const linkedCharacters = rigLinkWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters;
+for (const [key, authored] of Object.entries(defaults.uploadedScaleRestoreValues)) {
+  if (!linkedCharacters[key] || linkedCharacters[key].species !== key.split('::')[0]) continue; // Derived species (and aliases still sharing a donor object) get their own profile from their runtimes.
+  assert.equal(linkedCharacters[key].anatomy.footScale, authored.footScale, key + ' foot size comes from Full Character Scale');
+  assert.equal(linkedCharacters[key].anatomy.handScale, authored.handScale, key + ' hand size comes from Full Character Scale');
 }
-let publications = 0; // Snapshot application must update the shared runtime tables, but not republish every timer tick.
-snapshotWindow.applyHobunjiAttachmentRigProfileCorrections = () => { publications++; };
-vm.runInNewContext(snapshotSource, { window: snapshotWindow, setInterval: () => 1 });
-for (const [key, profile] of Object.entries(snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters)) {
-  assert.equal(profile.anatomy.footScale, defaults.uploadedScaleRestoreValues[key].footScale);
-  assert.equal(profile.anatomy.handScale, defaults.uploadedScaleRestoreValues[key].handScale);
-}
-assert.equal(publications, 1);
-snapshotWindow.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED.apply();
-assert.equal(publications, 1, 'steady-state snapshot polling must not reapply anatomy');
-const lateProfileKey = 'longoran::male';
-const retainedProfile = snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['engh-sho::male'];
-retainedProfile.anatomy.handScale = 1.21; // A custom edit made after the first application is not a new profile.
-snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[lateProfileKey] = { species: 'longoran', gender: 'male', anatomy: { handScale: .95, footScale: .95 } };
-snapshotWindow.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED.apply();
-assert.equal(publications, 2);
+const retainedProfile = linkedCharacters['engh-sho::male'];
+retainedProfile.anatomy.handScale = 1.21; // A live edit made after linking is not overwritten by a later corrections pass.
+linkedCharacters['longoran::male'] = { species: 'longoran', gender: 'male', anatomy: { handScale: .95, footScale: .95 } };
+rigLinkWindow.applyHobunjiAttachmentRigProfileCorrections();
 assert.equal(retainedProfile.anatomy.handScale, 1.21);
-assert.equal(snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[lateProfileKey].anatomy.handScale, defaults.uploadedScaleRestoreValues[lateProfileKey].handScale);
+assert.equal(linkedCharacters['longoran::male'].anatomy.handScale, defaults.uploadedScaleRestoreValues['longoran::male'].handScale, 'a later-installed species is linked too');
 const comparisonSource = fs.readFileSync('docs/js/character-scale-comparison.js', 'utf8');
 assert.ok(comparisonSource.includes('applyUploadedAdultScales({ resetPartAxes: false })'), 'automatic adult migration must not reset explicitly authored limb axes');

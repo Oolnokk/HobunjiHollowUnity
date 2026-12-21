@@ -19040,7 +19040,6 @@
         "shoulderRest": {
           "enabled": true,
           "useSpline": true,
-          "useRun2": true,
           "useRun1": false,
           "splitFrame": false,
           "splitRightUsesIdle": false,
@@ -20292,7 +20291,6 @@
         "shoulderRest": {
           "enabled": true,
           "useSpline": true,
-          "useRun2": true,
           "useRun1": false,
           "splitFrame": false,
           "splitRightUsesIdle": false,

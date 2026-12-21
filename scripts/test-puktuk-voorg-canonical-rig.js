@@ -53,14 +53,14 @@ assert.ok(master?.profiles?.creatures?.puktuk && master?.profiles?.creatures?.['
 const expected = {
   puktuk: {
     saddle: { x: 0, y: 0.1830394938019193, z: -0.012420318741466083 },
-    grip: { x: 0, y: -0.26651213068995133, z: 0.07660480218373375 },
+    grip: { x: 0, y: -0.257, z: 0.034273761545456985 }, // Session-start grip (restored 2026-12-21).
     scales: { large: { x: 0.75, y: 0.75 }, medium: { x: 0.45, y: 0.45 }, small: { x: 0.2499, y: 0.2499 } },
     ground: { large: 0.3, medium: 0.175, small: 0.1073 },
     chathead: { x: 0.17142091899942474, y: 0.11029044613093768, width: 0.27636019798104444, height: 0.601013493102534, coordinateSpace: 'sprite-normalized-top-left', version: 1 },
   },
   'voorg-ass': {
     saddle: { x: -0.0016655977917167481, y: 0.18328943170147868, z: 0.043832914384796626 },
-    grip: { x: 0, y: -0.2309058299784625, z: 0.05843953083730209 },
+    grip: { x: 0, y: -0.27834423457602814, z: 0.051543592657975104 }, // Session-start grip (restored 2026-12-21).
     scales: { large: { x: 1, y: 1 }, medium: { x: 0.75, y: 0.75 }, small: { x: 0.4262, y: 0.4262 } },
     ground: { large: 0.39, medium: 0.3, small: 0.1537 },
     chathead: { x: 0.1235, y: 0.14, width: 0.3074, height: 0.3325, coordinateSpace: 'sprite-normalized-top-left', version: 1 },

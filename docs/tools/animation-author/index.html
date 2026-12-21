@@ -1209,7 +1209,7 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
      Only resolves when this tool is served from its real docs/tools/
      animation-author/ location; the inline default below still applies
      when it isn't (e.g. fetched standalone from a different docs root). -->
-<script src="../../config/attachment-rig-profiles.js?v=20261219h7e6c8ef"></script>
+<script src="../../config/attachment-rig-profiles.js?v=20261221h94ba7f1"></script>
 <script>window.__hobunjiCharacterDimensionsNoAutoMeasure = true;</script> <!-- Full Character Scale starts exact bare-PNG measurement only after finishing its own portrait queue. -->
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script> <!-- Shared pixel-accurate floor-to-crown measurements, already used by gameplay. -->
 <script src="../../js/local-db-overrides.js?v=20261216h151805a"></script> <!-- Reuses the gameplay NPC species composer. -->
@@ -1234,7 +1234,7 @@ let nativeCharacterRepositoryProfiles = null; // Immutable-by-convention snapsho
 const KURRAYA_STORAGE_KEY = 'hobunjiNpcPlaneAvatarRepoViewer.kurrayaProfiles.v1';
 const CREATURE_STORAGE_KEY = 'hobunjiGameplayBackdropRepoViewer.creatureProfiles.v1';
 const CREATURE_RENDER_SCRIPT = 'js/creature-genetics-render.js';
-const AUTHOR_HAND_RUNTIME_SCRIPT = new URL('../../js/held-action-animations.js?v=20261220h9da3ef3', location.href).href; // Keeps the hand preview paired with this exact Animation Author build instead of an older selected repository ref.
+const AUTHOR_HAND_RUNTIME_SCRIPT = new URL('../../js/held-action-animations.js?v=20261221hdcdb321', location.href).href; // Keeps the hand preview paired with this exact Animation Author build instead of an older selected repository ref.
 const AUTHOR_PORTRAIT_RUNTIME_SCRIPT = new URL('../../js/png-plane-avatar.js?v=20261220h2bad299', location.href).href; // Always pair the editor controls with the local portrait-density/wireframe API, even when previewing older repository art.
 const AUTHOR_SPINE_RUNTIME_SCRIPT = new URL('../../js/character-spine.js?v=20261202rigSpine1', location.href).href; // The paired Longoran preview must load the same real spline solver as gameplay before it builds a skinned portrait.
 const AUTHOR_LEG_BONES_SCRIPT = new URL('../../js/leg-bones.js?v=20261013hb53d07e', location.href).href; // Supplies the exact invisible two-bone solver used by the paired feet preview.
@@ -4569,7 +4569,10 @@ async function onAnimationRepositoryReady() {
   // Nested gameplay bootstrap installs derived species and scale fields asynchronously.
   // Refresh canonical library now, before any autosaved actors are built.
   nativeCharacterRepositoryProfiles = structuredCloneSafe(window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {});
+  const draftedCharacters = Object.fromEntries(Object.entries(animationAuthor.attachmentRigProfiles?.characters || {})
+    .filter(([, profile]) => profile?.nativeRigDraft?.version === 1).map(([key, profile]) => [key, structuredCloneSafe(profile)]));
   installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles);
+  for (const [key, saved] of Object.entries(draftedCharacters)) restoreNativeCharacterRigDraft(animationAuthor.attachmentRigProfiles.characters?.[key], saved); // Hand-placed edits outlive the late canonical refresh.
   installCanonicalCharacterRigProfilesV1537(DEFAULT_ATTACHMENT_RIG_PROFILE_LIBRARY_V1516);
   loadViewportDeadzoneDefaultsFromRepository();
   populateAnimationCreatureSpecies();
@@ -4705,7 +4708,7 @@ function renderAnimationNpcLibrary() {
   if (!container) return;
   maaNpcThumbnailObserver?.disconnect(); // A search or mode redraw must stop observing detached canvases.
   const query = $('maaNpcSearch')?.value.trim().toLowerCase() || '';
-  const matches = state.npcs.filter(npc => matchesNpc(npc, query)).slice(0, 40);
+  const matches = state.npcs.filter(npc => !npc.rigCarrierStandIn && matchesNpc(npc, query)).slice(0, 40); // Rig carrier stand-ins are preview-only.
   if (!matches.length) {
     container.innerHTML = `<div class="maaSmall maaMuted">${state.npcs.length ? 'No NPCs match.' : 'Repository is loading.'}</div>`;
     return;
@@ -7754,7 +7757,13 @@ function gameResolvedShoulderPerchWorld(actor) {
   const carrierKey = characterRigProfileKey({ appearance: actor.source.appearance, species: actor.source.species, gender: actor.source.gender });
   const [species, gender] = String(carrierKey).split('::');
   const aliases = master.transformSpeciesAliases || {};
-  const sourcePixel = (master.profiles?.characters?.[carrierKey] || master.profiles?.characters?.[(aliases[species] || species) + '::' + gender])?.anchors?.shoulderPerch?.sourcePixel;
+  const live = attachmentRigProfileForActor(actor); // The edited profile decides: a hand-placed perch (positionAuthored) has no pixel and uses its XYZ, as in game.
+  if (live?.shoulderPerchRule?.positionAuthored === true && !live?.anchors?.shoulderPerch?.sourcePixel) return null;
+  const parentSpecies = window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species?.[species]?.parentSpecies; // Nuhongan/Longoran clone Tletingan's rig at runtime and have no master row of their own.
+  const sourcePixel = live?.anchors?.shoulderPerch?.sourcePixel
+    || window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[carrierKey]?.anchors?.shoulderPerch?.sourcePixel // The runtime profile the game itself reads.
+    || [carrierKey, (aliases[species] || species) + '::' + gender, parentSpecies ? parentSpecies + '::' + gender : null]
+      .map(key => key && master.profiles?.characters?.[key]?.anchors?.shoulderPerch?.sourcePixel).find(Boolean); // Legacy saves that lost the pixel.
   if (!sourcePixel) return null;
   actor.model.updateWorldMatrix(true, true);
   const candidates = [];
@@ -7775,6 +7784,7 @@ function reflectGameFlipOnShoulderPerch(actor) {
   if (animationAuthor.transformControls?.dragging) return; // Never fight an in-progress gizmo drag.
   const world = gameResolvedShoulderPerchWorld(actor);
   const group = actor.rigAnchors.shoulderPerch;
+  if (!world) actor.perchDisplayPos = null; // Stored XYZ is shown as-is; every move is a real edit.
   if (!world || !group.parent) return;
   group.parent.updateWorldMatrix(true, false);
   group.position.copy(group.parent.worldToLocal(world.clone()));
@@ -8033,6 +8043,75 @@ function rigComboCycleControlsMarkup() {
     + '<button id="maaCycleRigCombos" class="secondary grow" title="Steps through every carrier species/gender with every pet species, one second each."></button>'
     + '<button id="maaPauseRigCombos" class="secondary" title="Holds the current pairing so the carrier and pet can be selected and edited."' + (rigComboCycle.running ? '' : ' hidden') + '>Pause</button></div>';
 }
+// Carrier dropdown: swap the carrier species/gender directly, keeping the current shoulder pet perched.
+let rigCarrierSwapBusy = false;
+function currentRigCarrierActor() {
+  const actor = selectedAnimationActor();
+  if (actor?.source?.type === 'npc') return actor;
+  const target = actor?.targetId ? actorById(actor.targetId) : null;
+  return target?.source?.type === 'npc' ? target : animationAuthor.actors.find(candidate => candidate.source?.type === 'npc') || null;
+}
+// Every character rig profile, with a repository NPC where one exists. Species with no
+// repository NPC (Nuhongan, Longoran, Harlyao, skeletons...) get a plain stand-in built on demand.
+function rigCarrierOptions() {
+  const real = new Map(rigComboCarrierNpcs().filter(([, npc]) => !npc.rigCarrierStandIn));
+  return Object.keys(animationAuthor.attachmentRigProfiles.characters || {})
+    .filter(key => /^[^<]+::(male|female)$/.test(key))
+    .sort((a, b) => a.localeCompare(b))
+    .map(key => [key, real.get(key) || null]);
+}
+function ensureRigCarrierStandIn(key) {
+  const id = 'rig-carrier-stand-in::' + key;
+  const existing = state.npcs.find(npc => npc.id === id);
+  if (existing) return existing;
+  const [speciesId, gender] = key.split('::');
+  const npc = {
+    id, name: speciesId + ' ' + gender + ' (stand-in)', species: speciesId, gender, role: 'rig carrier stand-in',
+    rigCarrierStandIn: true, // Hidden from the NPC library; exists only so the Rig tab can preview this species/gender.
+    appearance: { speciesId, gender, cosmetics: {}, bodyColors: {} },
+    equippedCosmetics: {}, appliedDyes: {},
+  };
+  state.npcs.push(npc);
+  return npc;
+}
+function rigCarrierSelectMarkup() {
+  const carriers = rigCarrierOptions();
+  if (!carriers.length) return '';
+  const owner = currentRigCarrierActor();
+  const current = owner ? characterRigProfileKey({ appearance: owner.source.appearance, species: owner.source.species, gender: owner.source.gender }) : '';
+  const options = carriers.map(([key, npc]) => {
+    const [species, gender] = key.split('::');
+    const name = npc ? (npc.name || npc.id || '') : 'stand-in';
+    return `<option value="${escapeHtml(key)}"${key === current ? ' selected' : ''}>${escapeHtml(species + ' · ' + gender + (name ? ' (' + name + ')' : ''))}</option>`;
+  }).join('');
+  return `<div class="maaField" style="margin:8px 0"><label for="maaRigCarrierSelect">Carrier species</label><select id="maaRigCarrierSelect"${rigCarrierSwapBusy ? ' disabled' : ''}>${current ? '' : '<option value="" selected>Choose a carrier…</option>'}${options}</select></div>`;
+}
+async function swapRigCarrierSpecies(key) {
+  if (rigCarrierSwapBusy || animationAuthor.mode !== 'rig' || !key) return null;
+  const entry = rigCarrierOptions().find(([candidate]) => candidate === key);
+  if (!entry) return null;
+  if (!entry[1]) entry[1] = ensureRigCarrierStandIn(key);
+  if (rigComboCycle.running) { rigComboCycle.running = false; rigComboCycle.paused = false; rigComboCycle.token++; refreshRigComboCycleButton(); } // A manual pick ends the automatic cycle.
+  const petKind = animationAuthor.actors.find(candidate => candidate.randomRigShoulderPreview)?.source?.kind || null; // Same pet species rides the new carrier.
+  rigCarrierSwapBusy = true;
+  try {
+    while (randomRigShoulderPreviewBusy) await new Promise(resolve => setTimeout(resolve, 50)); // Never overlap an async animal build.
+    const owner = await addNpcAnimationActor(entry[1].id || entry[1].name);
+    rigReferenceBuildGenerationV1531++; // Cancels a reference build still in flight.
+    disposeRigReferenceNpcV1531({ render: false });
+    purgeStrayRigPreviewModels();
+    if (owner && petKind && animationAuthor.actors.includes(owner)) await previewRandomRigShoulderPet(owner, petKind, { keepCamera: true });
+    setStatus('Carrier: ' + key.replace('::', ' · ') + (petKind ? ' + ' + petKind : ''), 'good');
+    return owner;
+  } catch (error) {
+    setStatus('Carrier swap failed: ' + error.message, 'bad');
+    log(error.stack || error.message, 'error');
+    return null;
+  } finally {
+    rigCarrierSwapBusy = false;
+    renderAllAnimationUi();
+  }
+}
 function toggleRigComboCyclePause() {
   if (!rigComboCycle.running) return;
   rigComboCycle.paused = !rigComboCycle.paused; // While paused the loop never swaps actors or changes the selection.
@@ -8256,6 +8335,7 @@ function renderAttachmentRigInspector() {
     <section class="maaSection">
       <div class="maaSectionTitle"><b>${character ? 'Character species + gender rig' : 'Creature species rig'}</b><span class="maaBatchBadge">${escapeHtml(profileLabel)}</span></div>
       <div class="maaSmall maaMuted">This profile is shared by every matching ${character ? 'character species/gender combination' : 'creature species'}. ${character ? 'Posterior Y controls the resting hand height; each hand uses its matching shoulder target X and aims back toward that target.' : 'The points are fixed rig pivots.'} These are not animation keys.</div>
+      ${character || actor.randomRigShoulderPreview ? rigCarrierSelectMarkup() : ''}
       ${character || actor.randomRigShoulderPreview || rigComboCycle.running ? rigComboCycleControlsMarkup() : ''}
       <div class="maaRigConnectionDiagram">
         <div>${character ? 'Posterior' : 'Shoulder grip'}<br><span class="maaMuted">rider alignment</span></div>
@@ -8285,6 +8365,7 @@ function renderAttachmentRigInspector() {
   $('maaRandomRigShoulderPet')?.addEventListener('click', () => previewRandomRigShoulderPet(actor));
   $('maaCycleRigCombos')?.addEventListener('click', () => cycleRigCarrierPetCombinations());
   $('maaPauseRigCombos')?.addEventListener('click', toggleRigComboCyclePause);
+  $('maaRigCarrierSelect')?.addEventListener('change', event => swapRigCarrierSpecies(event.currentTarget.value));
   refreshRigComboCycleButton();
   $('maaHideRigShoulderPet')?.addEventListener('click', () => {
     if (randomRigShoulderPreviewBusy) return; // A replacement already owns the preview operation.
@@ -8419,6 +8500,10 @@ handleAnimationTransformChanged = function(source, changedTarget = animationAuth
           if (unmoved && stored?.position) {
             edited.position = structuredCloneSafe(stored.position);
             if (stored.sourcePixel) edited.sourcePixel = structuredCloneSafe(stored.sourcePixel);
+          } else {
+            // A real move: the hand-placed XYZ becomes the perch. Drop the pixel so neither the preview nor the game snaps it back.
+            profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), sourcePixel: null, positionAuthored: true };
+            actor.perchDisplayPos = null;
           }
         }
         profile.anchors[name] = edited;
@@ -8816,10 +8901,8 @@ importAnimationProjectFile = async function(file) {
   } finally { if ($('maaImportInput')) $('maaImportInput').value=''; }
 };
 
-// Every file import (including the built-in latest-authored rig snapshot,
-// which attachment-rig-latest-authored-snapshot-core.js feeds through the
-// file input on a startup timer) is tracked, so code that must not race a
-// mode switch, such as a URL scene, can wait for it to settle first.
+// Every file import is tracked, so code that must not race a mode switch,
+// such as a URL scene, can wait for it to settle first.
 const untrackedImportAnimationProjectFileV1547 = importAnimationProjectFile;
 importAnimationProjectFile = function(file) {
   const pending = Promise.resolve(untrackedImportAnimationProjectFileV1547(file));
@@ -14131,6 +14214,9 @@ function restoreNativeCharacterRigDraft(profile, source) {
           && ['x', 'y', 'z'].every(axis => Number.isFinite(value?.[axis]) && value[axis] > 0))) continue;
       profile[section][key] = structuredCloneSafe(value);
       markNativeCharacterRigDraft(profile, section, key);
+      if (section === 'anchors' && key === 'shoulderPerch' && !value.sourcePixel) {
+        profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), sourcePixel: null, positionAuthored: true }; // A hand-placed perch stays on its XYZ after reopening.
+      }
     }
   }
 }
@@ -15467,14 +15553,9 @@ function parseAnimationUrlSceneV1547(search) {
   return { actorIds, preset: appliedPreset, name, time };
 }
 
-// The startup rig-snapshot import switches the author into Rig mode when it
-// completes. If that lands while a URL scene is adding actors, Rig mode's
-// one-actor rule clears the first NPC (CI: the Pahu/Leaf kiss lost Pahu and
-// failed with no kiss pair). Wait for that import to be dispatched and finish.
-async function waitForStartupRigImportV1547(timeoutMs = 5000) {
-  const deadline = performance.now() + timeoutMs;
-  const snapshotPending = () => !!window.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED && !window.__hobunjiLatestAuthoredSnapshotImported;
-  while (snapshotPending() && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+// A file import still in flight (it may switch the author into Rig mode) must
+// finish before a URL scene adds actors; Rig mode's one-actor rule would clear one.
+async function waitForStartupRigImportV1547() {
   try { await animationAuthor.importInFlightV1547; } catch (_) { /* a failed import already reported itself */ }
 }
 
