@@ -115,17 +115,17 @@
   const DRENKIRRA_SHOULDER_GRIP_YAW_DEG_UNUSED = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
   const creatureRecords = [
     ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[-0.0036970156287619823,-0.11914729549653388,0.09707381568917758],[[2,2],[2,2],[0.9,0.9]],null],
-    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.3149,0.3149]],2],
+    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.5689442626004149,0.09111564500894845],[[1,1],[0.5,0.5],[0.275,0.275]],2],
     ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.3781,0.3781]],null],
-    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.4626,0.4626]],null],
-    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.3,0.3]],null],
+    ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.44,0.44]],null],
+    ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.25,0.25]],null],
     ['puktuk',[0,0.1830394938019193,-0.012420318741466083],'animation-author-export-2026-09-15',null,null,null,[0,-0.257,0.034273761545456985],[[0.75,0.75],[0.45,0.45],[0.2499,0.2499]],null],
     ['voorg-ass',[-0.0016655977917167481,0.18328943170147868,0.043832914384796626],'animation-author-export-2026-09-15',null,null,null,[-0.03,-0.2557,0.051543592657975104],[[1,1],[0.75,0.75],[0.4262,0.4262]],null], // 2026-12-20: grip where the run2 perch hooves meet under the belly (sprite 48%, 79%); sizes and saddle unchanged.
     // Recovered saddle and shoulder-grip authoring from the October 22 exports (19), (20), and (21).
     ['nelk',[0,0.12365496943656872,0.09343178888117182],'animation-author-export-2026-10-22',null,null,null,[0.05838103969211583,-0.06616055534830413,0.05330590874914502],[[1.75,1.75],[1,1],[0.6579,0.6579]],null],
     ['nazgraku',[0,0.07886458733711826,-0.0022188537422596633],'animation-author-export-2026-10-22',null,null,null,[-0.010120303229480966,-0.112,0.04704726667943677],[[1.5,1.5],[1,1],[0.624,0.624]],null],
     // New November 16 authoring: independently maintained Moot creature shoulder and size profile.
-    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[0.0068,-0.2902,0.0024621607195501813],[[1,1],[0.67,0.67],[0.3867,0.3867]],null], // 2026-12-20: grip where the run2 perch hooves meet under the belly (sprite 50.5%, 80%).
+    ['moot',[0,0.1892393302917481,0.02],'animation-author-export-2026-11-16',null,null,null,[0.0068,-0.2902,0.0024621607195501813],[[1,1],[0.67,0.67],[0.345,0.345]],null], // 2026-12-20: grip where the run2 perch hooves meet under the belly (sprite 50.5%, 80%).
   ];
   const staleCreatureSaddles = Object.freeze({ // Used by reconcileProfiles and the Animation Author repair bridge to migrate only exact superseded defaults.
     drenkirra: Object.freeze([Object.freeze([0,0.09289353489875796,0.02])]),
@@ -164,10 +164,11 @@
     moot: [-0.025089981086965647,-0.15385265003054222,0.0024621607195501813], pingdort: [0,-0.05596633162050327,0.06962064405051654],
     'skeeri-medium': [0,-0.05596633162050327,0.06962064405051654], 'skeeri-small': [0,-0.05596633162050327,0.06962064405051654],
   });
-  const preExport39ShoulderGrips = Object.freeze({"dabinggi-hound": [-0.16036566987282258, -0.28730296598186056, 0.16166085960199394], "puktuk": [0, -0.26651213068995133, 0.07660480218373375], "voorg-ass": [0, -0.2309058299784625, 0.05843953083730209], "moot": [-0.01559477578207618, -0.2534061879340175, 0.008574358531148657], "pingdort": [0, -0.10491884728619276, 0.12938182635140583], "skeeri-small": [0, -0.13113890627159855, 0.013703442604618532]}); // Master grips replaced by Rig Coordinates export (39); exact saved copies migrate.
+  const preExport39ShoulderGrips = Object.freeze({"dabinggi-hound": [0, -0.28730296598186056, 0.16166085960199394], "puktuk": [0, -0.26651213068995133, 0.07660480218373375], "voorg-ass": [0, -0.2309058299784625, 0.05843953083730209], "moot": [0, -0.2534061879340175, 0.008574358531148657], "pingdort": [0, -0.10491884728619276, 0.12938182635140583], "skeeri-small": [0, -0.13113890627159855, 0.013703442604618532]}); // Master grips replaced by Rig Coordinates export (39); exact saved copies migrate.
+  const preExport40ShoulderGrips = Object.freeze({"grehlr": [0, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0, -0.2635035416954669, 0.09330043479846822], "dabinggi-hound": [0, -0.28730296598186056, 0.1849500226135331], "puktuk": [0, -0.2757613906986577, 0.022522636044902483], "voorg-ass": [0, -0.2309058299784625, 0.017864988233347492], "nelk": [0, -0.14902354273018875, 0.12574166080171223], "nazgraku": [0, -0.1393306736764196, 0.03788112709874161], "moot": [0, -0.19615427613653827, -0.011761333884074132]}); // Master grips replaced by Rig Coordinates export (40); exact saved copies migrate.
   const suppliedGripsWithX = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.15328485004424916, 0.05005642846433017], "grehlr": [0.01, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0.01, -0.2635035416954669, 0.09330043479846822], "dabinggi-hound": [-0.16036566987282258, -0.28730296598186056, 0.16166085960199394], "nelk": [0.06204949382557142, -0.14902354273018875, 0.12574166080171223], "nazgraku": [-0.010120303229480966, -0.1393306736764196, 0.03788112709874161], "moot": [-0.01559477578207618, -0.2534061879340175, 0.008574358531148657]}); // First 2026-12-19 pass kept the export's non-zero grip X; it is now always 0, so exact copies migrate.
-  const staleCreatureShoulderGrips = Object.freeze(Object.fromEntries([...new Set([...Object.keys(staleCreatureShoulderGripsBase), ...Object.keys(previousMasterShoulderGrips), ...Object.keys(preExport39ShoulderGrips), ...Object.keys(suppliedGripsWithX)])]
-    .map(kind => [kind, Object.freeze([...(staleCreatureShoulderGripsBase[kind] || []), ...(previousMasterShoulderGrips[kind] ? [Object.freeze(previousMasterShoulderGrips[kind])] : []), ...(preExport39ShoulderGrips[kind] ? [Object.freeze(preExport39ShoulderGrips[kind])] : []), ...(suppliedGripsWithX[kind] ? [Object.freeze(suppliedGripsWithX[kind])] : [])])])));
+  const staleCreatureShoulderGrips = Object.freeze(Object.fromEntries([...new Set([...Object.keys(staleCreatureShoulderGripsBase), ...Object.keys(previousMasterShoulderGrips), ...Object.keys(preExport39ShoulderGrips), ...Object.keys(preExport40ShoulderGrips), ...Object.keys(suppliedGripsWithX)])]
+    .map(kind => [kind, Object.freeze([...(staleCreatureShoulderGripsBase[kind] || []), ...(previousMasterShoulderGrips[kind] ? [Object.freeze(previousMasterShoulderGrips[kind])] : []), ...(preExport39ShoulderGrips[kind] ? [Object.freeze(preExport39ShoulderGrips[kind])] : []), ...(preExport40ShoulderGrips[kind] ? [Object.freeze(preExport40ShoulderGrips[kind])] : []), ...(suppliedGripsWithX[kind] ? [Object.freeze(suppliedGripsWithX[kind])] : [])])])));
   const staleCreatureSizeScales = Object.freeze({
     pingdort: Object.freeze({ large: Object.freeze({ x: 1, y: 1 }), medium: Object.freeze({ x: 1, y: 1 }) }), // November 16 Pingdort export replaces only the two older 1x size rows.
     'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.35, y: 0.35 }) }), // Migrate only the previous default Small-scale tuple.
@@ -182,6 +183,7 @@
   });
   const legacyForcedSmallSizeScales = Object.freeze({ grehlr: Object.freeze({ small: Object.freeze({ x: 0.25, y: 0.25 }) }), moot: Object.freeze({ small: Object.freeze({ x: 0.27, y: 0.27 }) }) }); // Old editor-forced Grehlr Small default (V15.22 fallback).
   const preExport39SmallSizeScales = Object.freeze({ uumkaoii: Object.freeze({ small: Object.freeze({ x: 0.3426, y: 0.3426 }) }) }); // Replaced by Rig Coordinates export (39); only untouched copies migrate.
+  const preExport40SmallSizeScales = Object.freeze({ 'grehlr': Object.freeze({ small: Object.freeze({ x: 0.3149, y: 0.3149 }) }), 'dabinggi-hound': Object.freeze({ small: Object.freeze({ x: 0.4626, y: 0.4626 }) }), 'uumkaoii': Object.freeze({ small: Object.freeze({ x: 0.3, y: 0.3 }) }), 'moot': Object.freeze({ small: Object.freeze({ x: 0.3867, y: 0.3867 }) }), 'pingdort': Object.freeze({ small: Object.freeze({ x: 1, y: 1 }) }) }); // Replaced by Rig Coordinates export (40); only untouched copies migrate.
   const previousSmallSizeScales = Object.freeze({ // Master Small rows from the immediately preceding commit (never values an author may have typed on purpose); migrates only untouched copies.
     grehlr: Object.freeze({ small: Object.freeze({ x: 0.3027, y: 0.3027 }) }),
     'gar-wolf': Object.freeze({ small: Object.freeze({ x: 0.3578, y: 0.3578 }) }),
@@ -365,9 +367,9 @@
     chatheadFrame: { x: 0.0321, y: 0.25239999999999996, width: 0.21050000000000002, height: 0.34090000000000004, coordinateSpace: 'sprite-normalized-top-left', version: 1 }, // Authored dialogue crop from Rig Coordinates export (38).
     anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: identityAnchor([0, -0.05596633162050327, 0.06962064405051654]) },
     shoulderGripRule: { source: 'native-flying-sprite-foot', coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
-    sizeScales: { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } },
+    sizeScales: { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1.4, y: 1.4 } },
     groundOffsets: { large: pingdortFootLift, medium: 0.218, small: 0.1768 },
-    sizeScalePercentages: sizeScalePercentages({ large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1, y: 1 } }),
+    sizeScalePercentages: sizeScalePercentages({ large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1.4, y: 1.4 } }),
     saddleRule: {},
     sizeScaleRule: { version: 1, axes: 'png-plane-local-x-y', zScale: 1, applicationOrder: 'before-outer-prism-and-world-bounds', authoredDefaultVersion: 6, authoredFixed: true },
     shoulderGripRotationDefaultVersion: 2, creatureShoulderGripDefaultVersion: 4,
@@ -452,7 +454,7 @@
     saddle: Object.freeze({ source: '2026-10-17 Rig Coordinates export', authoredAt: '2026-10-17T01:03:29.187Z', replacesBaselineCommit: 'bbd8c0ed2934b8f76e0e85986cd191ab548f9945' }),
   });
 
-  const suppliedCreatureShoulderGrips = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.15328485004424916, 0.05005642846433017], "grehlr": [0.01, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0.01, -0.2635035416954669, 0.09330043479846822], "dabinggi-hound": [0, -0.28730296598186056, 0.1849500226135331], "uumkaoii": [0, -0.4429208525666603, -0.004605298975405354], "puktuk": [0, -0.2757613906986577, 0.022522636044902483], "voorg-ass": [0, -0.2309058299784625, 0.017864988233347492], "nelk": [0.06204949382557142, -0.14902354273018875, 0.12574166080171223], "nazgraku": [-0.010120303229480966, -0.1393306736764196, 0.03788112709874161], "moot": [0, -0.19615427613653827, -0.011761333884074132], "pingdort": [0, -0.10491884728619276, 0.074599059873448], "skeeri-medium": [0, -0.22812293694092436, 0.0102310515982494], "skeeri": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-small": [0, -0.13113890627159855, 0.007484785033113409], "skeeri-large": [0, -0.05596633162050327, 0.06962064405051654], "omgurku-lower": [0, 0, 0], "tzatzul": [0, -0.3129251670837402, 0], "tzatzul-hatchling": [0, -0.19557822942733763, 0]}); // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export (12), with dabinggi-hound, puktuk, voorg-ass, moot, pingdort and skeeri-small from export (39); saddles in that export already matched.
+  const suppliedCreatureShoulderGrips = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.15328485004424916, 0.05005642846433017], "grehlr": [0, -0.5229007487252625, 0.08829555320145989], "gar-wolf": [0, -0.21573270766536282, 0.09837996504085855], "dabinggi-hound": [0, -0.20810670641028975, 0.142383166375338], "uumkaoii": [0, -0.4429208525666603, -0.004605298975405354], "puktuk": [0, -0.2757613906986577, 0.0009581070534894903], "voorg-ass": [0, -0.20620648776443043, 0.01631239740929384], "nelk": [0, -0.14902354273018875, 0.07099644848483318], "nazgraku": [0, -0.1393306736764196, 0.02743128889145282], "moot": [0, -0.1507729919686138, 0.0188525187205344], "pingdort": [0, -0.10491884728619276, 0.074599059873448], "skeeri-medium": [0, -0.22812293694092436, 0.0102310515982494], "skeeri": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-small": [0, -0.13113890627159855, 0.007484785033113409], "skeeri-large": [0, -0.05596633162050327, 0.06962064405051654], "omgurku-lower": [0, 0, 0], "tzatzul": [0, -0.3129251670837402, 0], "tzatzul-hatchling": [0, -0.19557822942733763, 0]}); // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export (12), with dabinggi-hound, puktuk, voorg-ass, moot, pingdort and skeeri-small from export (39), and grehlr, gar-wolf, dabinggi-hound, puktuk, voorg-ass, nelk, nazgraku and moot from export (40); saddles in that export already matched.
   for (const [kind, position] of Object.entries(suppliedCreatureShoulderGrips)) if (masterCreatures[kind]) masterCreatures[kind].anchors.shoulderGrip.position = { x: 0, y: position[1], z: position[2] }; // Grip X is always 0.
   for (const [kind, shoulderScale] of Object.entries(creatureShoulderScales)) if (masterCreatures[kind]) masterCreatures[kind].shoulderScale = shoulderScale; // Applied only while perched on a carrier's shoulder.
   const masterProfiles = { characters: clone(masterCharacters), creatures: clone(masterCreatures), creatureTransformAliases };
@@ -633,7 +635,7 @@
     return source;
   }
   function repairKnownCreatureSizeScale(kind, merged, canonical) {
-    const staleRows = [staleCreatureSizeScales[kind], supersededCreatureSizeScales[kind], previousSmallSizeScales[kind], preExport39SmallSizeScales[kind], legacyForcedSmallSizeScales[kind]].filter(Boolean); // Preserve custom class edits while upgrading old stock values.
+    const staleRows = [staleCreatureSizeScales[kind], supersededCreatureSizeScales[kind], previousSmallSizeScales[kind], preExport39SmallSizeScales[kind], preExport40SmallSizeScales[kind], legacyForcedSmallSizeScales[kind]].filter(Boolean); // Preserve custom class edits while upgrading old stock values.
     if (!staleRows.length) return false;
     let repaired = false;
     merged.sizeScales ||= clone(canonical.sizeScales || {});
@@ -912,7 +914,7 @@
         if (isStaleGroundOffsets(kind, candidate.groundOffsets)) stale.push(`${kind}.groundOffsets`);
         if (isStaleCreatureFrame(kind, candidate.chatheadFrame)) stale.push(`${kind}.chatheadFrame`);
       }
-      for (const [kind, staleByClass] of [...Object.entries(staleCreatureSizeScales), ...Object.entries(supersededCreatureSizeScales), ...Object.entries(previousSmallSizeScales), ...Object.entries(preExport39SmallSizeScales), ...Object.entries(legacyForcedSmallSizeScales)]) {
+      for (const [kind, staleByClass] of [...Object.entries(staleCreatureSizeScales), ...Object.entries(supersededCreatureSizeScales), ...Object.entries(previousSmallSizeScales), ...Object.entries(preExport39SmallSizeScales), ...Object.entries(preExport40SmallSizeScales), ...Object.entries(legacyForcedSmallSizeScales)]) {
         for (const [sizeClass, staleScale] of Object.entries(staleByClass)) {
           const liveScale = live?.creatures?.[kind]?.sizeScales?.[sizeClass];
           if (sameNumber(liveScale?.x, staleScale.x) && sameNumber(liveScale?.y, staleScale.y)) stale.push(`${kind}.sizeScales.${sizeClass}`);
