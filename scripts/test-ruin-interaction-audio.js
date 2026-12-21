@@ -97,7 +97,7 @@ const pedestal=stone(2);
 assert(audio.startPedestalSlide(pedestal),'placing a statue requests the overlapping stone mechanism recording');
 assert(audio.startPedestalSlide(pedestal),'repeated encounter-start observation reuses the same sound handle');
 assert.equal(slideHandles.length,1,'one continuous pedestal grind is owned at a time');
-assert.equal(slideHandles[0].key,'stoneMechanism','the existing block-slide recording is reused');
+assert.equal(slideHandles[0].key,'stoneActivator','the same recording used on a successful stone push is reused');
 assert(audio.stopPedestalSlide(pedestal),'removing the statue stops its sound');
 assert.equal(slideHandles[0].stops,1,'the audio source is stopped exactly once');
 assert(!audio.stopPedestalSlide(pedestal),'extra teardown is idempotent');
