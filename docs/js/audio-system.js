@@ -1735,6 +1735,7 @@
         waitingEntry?.readyCallbacks?.delete(notifyReady);waitingEntry=null;
         if(native){native.pause?.();activeSfx.delete(native);native=null;}
         if(bufferSource){
+          if(route)route.followGain=null; // The spatial 80ms updater must not raise the gain again during the final fade-out.
           const ctx=combatPositionalContext,at=ctx?.currentTime||0;
           try{
             gainNode?.gain?.cancelScheduledValues?.(at);
@@ -1752,6 +1753,8 @@
     }
     function fallback(){
       if(stopped||started)return;
+      if(areaAudioSleeping()||introductionMix||gameAudioConfig().enabled===false
+        ||objectSfxConfig().enabled===false||(source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;} // Do not start a late fallback after a scene transition.
       if(typeof Audio!=='function'){handle.stop();return;}
       try{
         native=createObjectSfxAudio(url);native.loop=true;native.volume=Math.min(1,volume*(objectSfxSpatial(source,cfg)?.gain??1));
@@ -1761,6 +1764,8 @@
     function begin(buffer){
       waitingEntry=null;notifyReady=null;
       if(stopped||started)return;
+      if(areaAudioSleeping()||introductionMix||gameAudioConfig().enabled===false
+        ||objectSfxConfig().enabled===false||(source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;} // Shared decoder may finish after the player left the challenge.
       const ctx=ensureCombatPositionalContext();
       if(!buffer||!ctx){fallback();return;}
       try{
