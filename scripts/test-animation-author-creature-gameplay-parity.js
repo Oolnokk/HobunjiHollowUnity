@@ -112,7 +112,7 @@ assert.equal(parity.opaqueIdleBottomRatio({ width: 0, height: 0 }), 1, 'missing 
 
 const index = fs.readFileSync('docs/tools/animation-author/index.html', 'utf8');
 assert.match(index, /src="\.\.\/\.\.\/js\/animation-author-creature-gameplay-parity\.js\?v=/, 'editor loads the helper');
-assert.match(index, /anchorScaleRoot\.scale\.set\(scale\.x, scale\.y, 1\)/, 'gameplay-authored rig anchors keep PNG-local X/Y size');
+assert.match(index, /anchorScaleRoot\.scale\.set\(1, scale\.y, scale\.x\)/, 'saddle/grip anchors scale on the gameplay group axes (depth X, height Y, width Z)');
 assert.match(index, /record\.object\.scale\.set\(record\.baseScale\.x \* scale\.x, record\.baseScale\.y \* scale\.y, record\.baseScale\.z\)/,
   'visible animal faces receive size directly on their own PNG-local X/Y');
 assert.doesNotMatch(index, /creaturePlaneScaleRoot\.scale\.set\(1, layout\.heightScale, layout\.widthScale\)/,

@@ -9832,7 +9832,7 @@ function applyCreaturePlaneScaleV1513(actor, sizeClass = actor?.creatureSizeClas
   if (!scaleRoot) return false;
   const normalizedClass = normalizeCreatureSizeClass(sizeClass);
   const scale = creaturePlaneScaleForActorV1513(actor, normalizedClass);
-  scaleRoot.scale.set(scale.x, scale.y, 1);
+  scaleRoot.scale.set(1, scale.y, scale.x); // Gameplay group axes: depth X, height Y, visible width Z.
   scaleRoot.updateMatrixWorld(true);
   updateActorRigAttachmentSocketsV1513(actor);
   actor.model.userData.creaturePlaneSizeClass = normalizedClass;
@@ -10422,7 +10422,9 @@ applyCreaturePlaneScaleV1513 = function(actor, sizeClass = actor?.creatureSizeCl
   const scale = creaturePlaneScaleForActorV1513(actor, normalizedClass);
   const anchorScaleRoot = ensureDirectCreaturePlaneHierarchyV1514(actor);
   if (!anchorScaleRoot) return false;
-  anchorScaleRoot.scale.set(scale.x, scale.y, 1); // Moves the simple plane-local saddle/grip coordinates before socket calculation.
+  // Same axes as gameplay's applyCreatureBillboardScale (js/creature-genetics.js): each animal plane is rotated ±90° inside the group,
+  // so visible width lies on actor Z and actor X is the depth axis. Saddle/grip XYZ therefore scale as (1, height, width), as in game.
+  anchorScaleRoot.scale.set(1, scale.y, scale.x);
   for (const record of directCreaturePlaneMeshesV1514(actor)) {
     record.object.scale.set(record.baseScale.x * scale.x, record.baseScale.y * scale.y, record.baseScale.z);
     record.object.updateMatrix();
@@ -16636,7 +16638,7 @@ setAnimationAuthorMode = async function(mode, ...args) {
       if (actor.creaturePlaneScaleRoot) {
         const anchor = actor.creaturePlaneScaleRoot.scale;
         const actual = directCreaturePlaneMeshesV1514(actor)[0];
-        detail.textContent += '\nAnchor-only scale X=' + anchor.x.toFixed(3) + ', Y=' + anchor.y.toFixed(3)
+        detail.textContent += '\nAnchor-only scale width(Z)=' + anchor.z.toFixed(3) + ', Y=' + anchor.y.toFixed(3)
           + ' · PNG-local first plane X=' + (actual?.object?.scale?.x ?? 0).toFixed(3)
           + ', Y=' + (actual?.object?.scale?.y ?? 0).toFixed(3);
       } // Display the real direct-mesh and anchor-only scales without mutating either one.
