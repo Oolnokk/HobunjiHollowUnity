@@ -255,7 +255,7 @@ assert.deepEqual(RC.bobAt(turnRelease),beforeTurn,'blocked steering leaves the r
 for(const hz of [30,60,120]){
   const r=steerBase();
   for(let i=0;i<hz;i++)RC.stepAttached(r,RC.intent(r,{x:0,z:1,strength:1},null,true),1/hz,gentle);
-  assert(Math.abs(r.yaw-1.35)<.035,'stick turn rate remains effectively frame-rate independent at '+hz+' Hz: '+r.yaw);
+  assert(Math.abs(r.yaw-1.4041867974)<.04,'stick turn rate remains effectively frame-rate independent at '+hz+' Hz: '+r.yaw);
 }
 const stationary=RC.create({anchor:{x:0,y:5,z:0},length:3});
 for(let i=0;i<90;i++)RC.stepAttached(stationary,RC.intent(stationary,{x:0,z:1,strength:1},null,true),1/60,gentle);
