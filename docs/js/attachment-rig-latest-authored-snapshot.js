@@ -16,7 +16,7 @@
       new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
     ] : []),
     new URL('mammakhbuur-species-runtime.js?v=20261219h30a9a2d', base).href,
-    new URL('nuhongan-species-runtime.js?v=20261219h954838e', base).href,
+    new URL('nuhongan-species-runtime.js?v=20261221h488a347', base).href,
     new URL('longoran-species-runtime.js?v=20261219h7e1a75e', base).href,
     new URL('harlyao-species-runtime.js?v=20261219hcd1bdd0', base).href,
     new URL('omgurku-connector-rig.js?v=20261022pantsFallback1', base).href,

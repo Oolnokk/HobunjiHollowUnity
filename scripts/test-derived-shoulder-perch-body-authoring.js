@@ -38,7 +38,7 @@ for (const path of ['docs/js/nuhongan-species-runtime.js', 'docs/js/longoran-spe
   'docs/js/harlyao-species-runtime.js', 'docs/js/mammakhbuur-species-runtime.js',
   'docs/js/skeleton-species-runtime.js', 'docs/js/harlyao-skeleton-species-runtime.js']) run(path);
 const expected = { // Constant values supplied by species installers, not derived by gameplay.
-  'nuhongan': ['tletingan', 0.8, 0.8],
+  'nuhongan': ['tletingan', 0.54, 0.54], // 0.8 × Nuhongan/Tletingan body height (0.675).
   'longoran': ['tletingan', 0.8, 0.8],
   'harlyao': ['engh-sho', 0.8, 0.8],
   'mammakhbuur': ['mashtzarr', 0.8, 0.8],

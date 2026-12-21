@@ -5,7 +5,7 @@
 
   const ID = 'nuhongan'; // Distinct saved/runtime species id so Nuhongan retain their own whole-rig scale.
   const DONOR = 'tletingan'; // Single appearance/anatomy authority for every non-scale Nuhongan system.
-  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.8, female: 0.8 }); // 2026-12-20 starting perch scale (0.8, like every carrier) for hand tuning; independently editable.
+  const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.54, female: 0.54 }); // 2026-12-21: Tletingan's 0.8 × 0.675 (Nuhongan body height ÷ Tletingan, both genders). The pet is not parented to the carrier's body scale, so the perch carries the size difference.
   const GENDERS = Object.freeze(['male', 'female']); // Used by all same-gender inheritance passes below.
   const PART_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganPartScaleAxes; // Reads fixed authored axes; this bridge never calculates a donor/body scale ratio.
   const HAND_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganHandScaleAxes || PART_SCALE_AXES; // Hands are authored a little smaller than the feet.
@@ -66,7 +66,7 @@
       profile.species = ID;
       profile.gender = gender;
       if (profile.anchors?.shoulderPerch) {
-        const perchScale = AUTHORED_PERCH_SCALES[gender]; // Used only to author this gender's cloned anchor; the character parent still scales the pet normally.
+        const perchScale = AUTHORED_PERCH_SCALES[gender]; // Authored per gender on the cloned anchor; the game sizes the pet from this, not from the carrier's body scale.
         profile.anchors.shoulderPerch.scale = { x: perchScale, y: perchScale, z: perchScale };
       }
       if (profile.shoulderPerchRule) profile.shoulderPerchRule.appearanceSpeciesId = ID;
