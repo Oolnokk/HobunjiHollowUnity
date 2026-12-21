@@ -53,6 +53,8 @@ assert.strictEqual(profiles.characters['mao-ao::female'].anatomy.portraitScale, 
 assert.strictEqual(profiles.characters['mashtzarr::male'].anatomy.portraitScale, 1.18, 'latest authored Mashtzarr male body scale must remain authoritative');
 assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position.y, 0.7000103424366998, 'November 14 authored Engh-sho perch matches the right-hand shoulder target');
 
+assert.strictEqual(profiles.characters['mao-ao::male'].shoulderPerchRule.positionAuthored, true, 'Garanki perch is hand-placed XYZ, not pixel-resolved');
+assert.strictEqual(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sourcePixel, undefined, 'hand-placed perch carries no source pixel');
 // Fixed authored perch sizes: every carrier starts at 0.8 (2026-12-20) for hand tuning.
 const authoredPerchScales = {
   'tletingan::male': 0.8, 'tletingan::female': 0.8,
@@ -63,8 +65,9 @@ const authoredPerchScales = {
 };
 for (const [key, authored] of Object.entries(authoredPerchScales)) {
   const profile = profiles.characters[key];
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(profile.anchors.shoulderPerch.position)),
-    JSON.parse(JSON.stringify(profile.anchors.rightHandShoulder.position)), key + ' preserves perch XYZ');
+  const expectedPerch = key === 'mao-ao::male' ? { x: 0.184, y: 0.6455541403639915, z: 0 } // Hand-placed 2026-12-21 (no source pixel).
+    : JSON.parse(JSON.stringify(profile.anchors.rightHandShoulder.position));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(profile.anchors.shoulderPerch.position)), expectedPerch, key + ' preserves perch XYZ');
   for (const axis of ['x', 'y', 'z']) assert.strictEqual(profile.anchors.shoulderPerch.scale[axis], authored);
 }
 const customPerch = JSON.parse(JSON.stringify(profiles.characters['engh-sho::male']));
@@ -181,7 +184,7 @@ old.creatures['voorg-ass'].anchors.saddle.position = { x: -0.0016655977917167481
 const repaired = guard.reconcileProfiles(old);
 assert.strictEqual(repaired.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor, 25, 'zero v9 posterior must repair to the 20%-below-portrait calibration');
 assert(Math.abs(repaired.characters['mao-ao::male'].anchors.leftHandShoulder.position.x - 0.19067248465844266) < 1e-12, 'double-scaled v1 shoulder must be repaired to exact v9 authoring');
-assert.strictEqual(repaired.characters['mao-ao::male'].anchors.shoulderPerch.position.x, -0.28087406205430004, 'stale v9 perch must be repaired to the master right-hand shoulder target');
+assert.strictEqual(repaired.characters['mao-ao::male'].anchors.shoulderPerch.position.x, 0.184, 'stale v9 perch must be repaired to the master (hand-placed) perch');
 assert.strictEqual(repaired.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.15328485004424916, 'stale v9 grip must be repaired');
 for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkaoii', 'puktuk', 'voorg-ass']) {
   assert.deepStrictEqual(repaired.creatures[kind].anchors.saddle.position, profiles.creatures[kind].anchors.saddle.position, `${kind} superseded default saddle must migrate to the October 17 authoring`);

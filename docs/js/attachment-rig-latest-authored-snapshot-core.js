@@ -18,12 +18,14 @@
     target.posteriorRule ||= {};
     Object.assign(target.posteriorRule, clone(authored.posteriorRule));
     target.anchors ||= {};
+    const handPlacedPerch = target.shoulderPerchRule?.positionAuthored === true; // A perch placed by hand in Rig Coordinates is newer than this 2026-09-04 snapshot.
     for (const name of ['shoulderPerch', 'leftHandShoulder', 'rightHandShoulder']) {
+      if (name === 'shoulderPerch' && handPlacedPerch) continue;
       target.anchors[name] ||= { position: { x: 0, y: 0, z: 0 }, rotationDeg: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } };
       target.anchors[name].position = clone(authored.anchors[name]);
     }
     target.anatomy = { ...(target.anatomy || {}), ...clone(authored.anatomy) };
-    target.shoulderPerchRule = { ...(target.shoulderPerchRule || {}), ...clone(authored.shoulderPerchRule), recalculateOnPreview: false, authoredFixed: true };
+    if (!handPlacedPerch) target.shoulderPerchRule = { ...(target.shoulderPerchRule || {}), ...clone(authored.shoulderPerchRule), recalculateOnPreview: false, authoredFixed: true };
     target.handShoulderRule = { source: 'user-export-2026-09-04', coordinateSpace: 'character-visual-local', version: 1 };
   }
 

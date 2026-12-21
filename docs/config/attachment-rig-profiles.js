@@ -62,7 +62,7 @@
   const characterRecords = [
     ['tletingan::male', -17.000000000000004, -5.5, [-0.2448354156580218,0.4465232083661127,0,0.8], [0.22770354382724423,0.42663710735156957,0], [-0.2448354156580218,0.4465232083661127,0], [32.290,136.655], 0.85,0.645,0.85,0.9,1,6],
     ['engh-sho::male', -52.49999999999999, 30.5, [-0.28930388062923146,0.7000103424366998,0,0.8], [0.2721813782445264,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [40.536,136.030], 0.95,1.005,0.95,1.15,1.275,0],
-    ['mao-ao::male', -47, 25, [-0.28087406205430004,0.6455541403639915,0,0.8], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], [28.654,142.820], null,0.95,1,1.1,1.05,0],
+    ['mao-ao::male', -47, 25, [0.184,0.6455541403639915,0,0.8], [0.19067248465844266,0.6947557240731601,0], [-0.28087406205430004,0.6455541403639915,0], null, null,0.95,1,1.1,1.05,0],
     ['mao-ao::female', -44.50000000000001, 22.5, [-0.23898599170593354,0.646996571654354,0,0.8], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [23.275,129.816], 1,0.925,0.8,1,1.025,0],
     ['kenkari::male', -5.500000000000004, -19, [-0.18055321970300925,0.37969897363327487,0,0.8], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.37969897363327487,0], [35.530,115.811], 0.75,0.51,0.75,1,1,0],
     ['kenkari::female', -4.0000000000000036, -19, [-0.16564616738866406,0.25011972083640993,0,0.8], [0.1629792650553279,0.29929878500014695,0], [-0.16564616738866406,0.25011972083640993,0], [51.614,139.209], 0.75,0.51,0.75,0.925,1,0],
@@ -102,7 +102,7 @@
   const v9StaleShoulderPerches = Object.freeze({
     'tletingan::male': [-0.1843306031478747,0.40261734325974574,0],
     'engh-sho::male': [-0.2312125102618596,0.7572702600778939,0],
-    'mao-ao::male': [-0.29650716367602115,0.6473130571424927,0],
+    'mao-ao::male': [[-0.29650716367602115,0.6473130571424927,0], [-0.28087406205430004,0.6455541403639915,0]], // Second entry: the pixel-pinned stock replaced by the hand-placed XYZ perch.
     'mao-ao::female': [-0.15362033651500306,0.5560865301833835,0],
     'kenkari::male': [-0.18055321970300925,0.27150559815116515,0],
     'kenkari::female': [-0.13819980616286182,0.2567143592120438,0],
@@ -263,7 +263,8 @@
     const [species, gender] = key.split('::');
     const shoulderPerchRule = {
       source: 'authored-2026-08-28-rig-export', heightPercentOffset: 0,
-      defaultRuleVersion: 4, sourcePixel: { x: pixel[0], y: pixel[1] },
+      defaultRuleVersion: 4, sourcePixel: pixel ? { x: pixel[0], y: pixel[1] } : null,
+      ...(pixel ? {} : { positionAuthored: true }), // No pixel: the authored XYZ is the perch, in game and editor alike.
       ...(portraitModelHeight == null ? {} : { portraitModelHeight }),
       portraitVerticalPlacementRatio: placement, recalculateOnPreview: false,
       authoredDefaultVersion: 7, authoredFixed: true,
@@ -279,7 +280,7 @@
       },
       anchors: {
         posterior: identityAnchor([0,0,0]),
-        shoulderPerch: { ...identityAnchor(perch, CHARACTER_PERCH_YAW), scale: { x: perch[3], y: perch[3], z: perch[3] }, sourcePixel: { ...shoulderPerchRule.sourcePixel } },
+        shoulderPerch: { ...identityAnchor(perch, CHARACTER_PERCH_YAW), scale: { x: perch[3], y: perch[3], z: perch[3] }, ...(pixel ? { sourcePixel: { ...shoulderPerchRule.sourcePixel } } : {}) },
         leftHandShoulder: identityAnchor(left),
         rightHandShoulder: identityAnchor(right),
       },
@@ -673,7 +674,7 @@
       merged.anchors.leftHandShoulder = reconcileAnchor(merged.anchors.leftHandShoulder, canonical.anchors.leftHandShoulder, badV1?.left);
       merged.anchors.rightHandShoulder = reconcileAnchor(merged.anchors.rightHandShoulder, canonical.anchors.rightHandShoulder, badV1?.right);
       merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, v9StaleShoulderPerches[key]);
-      if (canonical.anchors.shoulderPerch?.sourcePixel && !merged.anchors.shoulderPerch.sourcePixel) {
+      if (canonical.anchors.shoulderPerch?.sourcePixel && !merged.anchors.shoulderPerch.sourcePixel && merged.shoulderPerchRule?.positionAuthored !== true) {
         // Recovery: the Animation Author once saved its display-only game-resolved perch position over the authored XYZ and dropped the source pixel.
         merged.anchors.shoulderPerch.position = clone(canonical.anchors.shoulderPerch.position);
         merged.anchors.shoulderPerch.sourcePixel = clone(canonical.anchors.shoulderPerch.sourcePixel);

@@ -1234,7 +1234,7 @@ let nativeCharacterRepositoryProfiles = null; // Immutable-by-convention snapsho
 const KURRAYA_STORAGE_KEY = 'hobunjiNpcPlaneAvatarRepoViewer.kurrayaProfiles.v1';
 const CREATURE_STORAGE_KEY = 'hobunjiGameplayBackdropRepoViewer.creatureProfiles.v1';
 const CREATURE_RENDER_SCRIPT = 'js/creature-genetics-render.js';
-const AUTHOR_HAND_RUNTIME_SCRIPT = new URL('../../js/held-action-animations.js?v=20261220h9da3ef3', location.href).href; // Keeps the hand preview paired with this exact Animation Author build instead of an older selected repository ref.
+const AUTHOR_HAND_RUNTIME_SCRIPT = new URL('../../js/held-action-animations.js?v=20261221hdcdb321', location.href).href; // Keeps the hand preview paired with this exact Animation Author build instead of an older selected repository ref.
 const AUTHOR_PORTRAIT_RUNTIME_SCRIPT = new URL('../../js/png-plane-avatar.js?v=20261220h2bad299', location.href).href; // Always pair the editor controls with the local portrait-density/wireframe API, even when previewing older repository art.
 const AUTHOR_SPINE_RUNTIME_SCRIPT = new URL('../../js/character-spine.js?v=20261202rigSpine1', location.href).href; // The paired Longoran preview must load the same real spline solver as gameplay before it builds a skinned portrait.
 const AUTHOR_LEG_BONES_SCRIPT = new URL('../../js/leg-bones.js?v=20261013hb53d07e', location.href).href; // Supplies the exact invisible two-bone solver used by the paired feet preview.
@@ -4569,7 +4569,10 @@ async function onAnimationRepositoryReady() {
   // Nested gameplay bootstrap installs derived species and scale fields asynchronously.
   // Refresh canonical library now, before any autosaved actors are built.
   nativeCharacterRepositoryProfiles = structuredCloneSafe(window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {});
+  const draftedCharacters = Object.fromEntries(Object.entries(animationAuthor.attachmentRigProfiles?.characters || {})
+    .filter(([, profile]) => profile?.nativeRigDraft?.version === 1).map(([key, profile]) => [key, structuredCloneSafe(profile)]));
   installCanonicalCharacterRigProfilesV1537(animationAuthor.attachmentRigProfiles);
+  for (const [key, saved] of Object.entries(draftedCharacters)) restoreNativeCharacterRigDraft(animationAuthor.attachmentRigProfiles.characters?.[key], saved); // Hand-placed edits outlive the late canonical refresh.
   installCanonicalCharacterRigProfilesV1537(DEFAULT_ATTACHMENT_RIG_PROFILE_LIBRARY_V1516);
   loadViewportDeadzoneDefaultsFromRepository();
   populateAnimationCreatureSpecies();
@@ -7754,7 +7757,10 @@ function gameResolvedShoulderPerchWorld(actor) {
   const carrierKey = characterRigProfileKey({ appearance: actor.source.appearance, species: actor.source.species, gender: actor.source.gender });
   const [species, gender] = String(carrierKey).split('::');
   const aliases = master.transformSpeciesAliases || {};
-  const sourcePixel = (master.profiles?.characters?.[carrierKey] || master.profiles?.characters?.[(aliases[species] || species) + '::' + gender])?.anchors?.shoulderPerch?.sourcePixel;
+  const live = attachmentRigProfileForActor(actor); // The edited profile decides: a hand-placed perch (positionAuthored) has no pixel and uses its XYZ, as in game.
+  if (live?.shoulderPerchRule?.positionAuthored === true && !live?.anchors?.shoulderPerch?.sourcePixel) return null;
+  const sourcePixel = live?.anchors?.shoulderPerch?.sourcePixel
+    || (master.profiles?.characters?.[carrierKey] || master.profiles?.characters?.[(aliases[species] || species) + '::' + gender])?.anchors?.shoulderPerch?.sourcePixel; // Legacy saves that lost the pixel.
   if (!sourcePixel) return null;
   actor.model.updateWorldMatrix(true, true);
   const candidates = [];
@@ -7775,6 +7781,7 @@ function reflectGameFlipOnShoulderPerch(actor) {
   if (animationAuthor.transformControls?.dragging) return; // Never fight an in-progress gizmo drag.
   const world = gameResolvedShoulderPerchWorld(actor);
   const group = actor.rigAnchors.shoulderPerch;
+  if (!world) actor.perchDisplayPos = null; // Stored XYZ is shown as-is; every move is a real edit.
   if (!world || !group.parent) return;
   group.parent.updateWorldMatrix(true, false);
   group.position.copy(group.parent.worldToLocal(world.clone()));
@@ -8419,6 +8426,10 @@ handleAnimationTransformChanged = function(source, changedTarget = animationAuth
           if (unmoved && stored?.position) {
             edited.position = structuredCloneSafe(stored.position);
             if (stored.sourcePixel) edited.sourcePixel = structuredCloneSafe(stored.sourcePixel);
+          } else {
+            // A real move: the hand-placed XYZ becomes the perch. Drop the pixel so neither the preview nor the game snaps it back.
+            profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), sourcePixel: null, positionAuthored: true };
+            actor.perchDisplayPos = null;
           }
         }
         profile.anchors[name] = edited;
@@ -14131,6 +14142,9 @@ function restoreNativeCharacterRigDraft(profile, source) {
           && ['x', 'y', 'z'].every(axis => Number.isFinite(value?.[axis]) && value[axis] > 0))) continue;
       profile[section][key] = structuredCloneSafe(value);
       markNativeCharacterRigDraft(profile, section, key);
+      if (section === 'anchors' && key === 'shoulderPerch' && !value.sourcePixel) {
+        profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), sourcePixel: null, positionAuthored: true }; // A hand-placed perch stays on its XYZ after reopening.
+      }
     }
   }
 }
@@ -14665,6 +14679,29 @@ importAttachmentRigLibrary = function(data) {
   for (const actor of animationAuthor.actors) {
     if (actor.source?.type === 'creature') applyCreatureSizeClass(actor, actor.creatureSizeClass, { announce: false, render: false });
   }
+  renderAllAnimationUi();
+  scheduleAnimationProjectSave();
+  return serializeAttachmentRigLibrary();
+};
+
+// The startup latest-authored snapshot (js/attachment-rig-latest-authored-snapshot-core.js)
+// replays through this import on every page load. It must not wipe what the
+// author placed by hand: carry each character's native draft fields forward.
+const baseImportAttachmentRigLibraryKeepDrafts = importAttachmentRigLibrary;
+importAttachmentRigLibrary = function(data) {
+  const startupSnapshot = !!data?.importedFrom && data.importedFrom === window.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED?.version;
+  const pending = animationAuthor.rig?.pendingProject?.profiles?.characters;
+  const before = startupSnapshot ? structuredCloneSafe(pending || animationAuthor.attachmentRigProfiles?.characters || {}) : null;
+  const result = baseImportAttachmentRigLibraryKeepDrafts(data);
+  if (!before) return result;
+  let restored = 0;
+  for (const [key, profile] of Object.entries(animationAuthor.attachmentRigProfiles?.characters || {})) {
+    if (before[key]?.nativeRigDraft?.version !== 1) continue;
+    restoreNativeCharacterRigDraft(profile, before[key]);
+    restored++;
+  }
+  if (!restored) return result;
+  for (const actor of animationAuthor.actors) applyAttachmentRigProfileToActor(actor);
   renderAllAnimationUi();
   scheduleAnimationProjectSave();
   return serializeAttachmentRigLibrary();
