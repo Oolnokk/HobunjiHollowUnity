@@ -58,6 +58,15 @@ stone.mechanism(null, { size: 4 });
 assert.equal(independentCalls.length, 2, 'the reference-size recording needs no DSP');
 assert.equal(audioCalls.at(-1).playbackRate, 1, 'neutral mechanism cue plays at original speed');
 
+// Browsers without Web Audio still get an efficient, single native loop instead of an interval of new SFX.
+const oldBrowserLoop=windowStub.AudioSystem.startObjectSfxCrossfadeLoop('stoneActivator');
+assert(oldBrowserLoop,'native-only devices can play the existing push-block recording continuously');
+assert.equal(oldBrowserLoop.state,'playing');
+assert.equal(audioCalls.at(-1).src,'stone-activator.m4a');
+assert.equal(audioCalls.at(-1).loop,true,'fallback reuses one looping audio element rather than replaying it every frame');
+oldBrowserLoop.stop();
+assert.equal(oldBrowserLoop.state,'stopped','stopping the plinth cancels its native audio loop');
+
 windowStub.AnimalVoiceIndependentPlayback = null;
 stone.activator(null, { size: 0.2 });
 assert.equal(audioCalls.at(-1).playbackRate, 1, 'missing DSP must not speed up stone effects');
