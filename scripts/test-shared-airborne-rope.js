@@ -94,6 +94,13 @@ function world() {
   assert(t.window.HangingRopes.setRiderBrake(rope,false));
   assert.equal(rope.braking,false);
   const before=t.player.physicalFeetY;
+  const oldYaw=rope.yaw; // The same camera-resolved left-stick signal should turn an outdoor furniture rope in motion.
+  t.input.x=0;t.input.y=1;
+  for(let i=0;i<12;i++)t.step();
+  assert(rope.yaw>oldYaw+.1 && rope.yaw<Math.PI/2,'outdoor rider eases the rope toward stick-Z without stopping');
+  assert.equal(t.player.angle,Math.PI/2,'outdoor rider faces the requested direction');
+  assert.notEqual(rope.omega,0,'outdoor turning keeps the physical pendulum moving');
+  t.input.x=1;t.input.y=0;
   for(let i=0;i<8;i++)t.step();
   assert(Number.isFinite(t.player.physicalFeetY)&&t.player._freeJump?.phase==='rope');
   assert(t.window.HangingRopes.releaseActiveRope(),'releasing a rope produces a normal ballistic jump');
