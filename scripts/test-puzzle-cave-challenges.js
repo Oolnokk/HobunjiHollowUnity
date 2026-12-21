@@ -333,3 +333,19 @@ console.log('Puzzle Cave chambers: manual instrument notes, plate-only score rev
   allocated.tick(.05);assert.equal(solves,2);
   hot.clear();allocated.dispose();assert.equal(blockers.size,0);assert.equal(registeredFireTargets.size,0);
 }
+
+// Restoring a completed fire cave is silent, removes its gate obstruction,
+// and immediately reflects the already-lit sconces without registering heat targets.
+{
+  let solves=0;
+  const loaded=compose({THREE,parent,room,id:'saved-fire-cave',kind:'fireSconces',authoredCliffDoor:true,y:0,area,
+    isActive:()=>true,getPlayerPosition:()=>({x:0,z:0}),getPlayerY:()=>0,onSolved:()=>solves++,
+    DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints});
+  loaded.restorePuzzle();loaded.restorePuzzle();
+  assert(loaded.solved&&loaded.doorRise===1&&loaded.sconces.every(s=>s.lit&&s.flame.visible));
+  assert(!blockers.get(loaded.colliderId).enabled(),'the saved gate is physically open');
+  assert(blockers.get(loaded.stoneColliderId).enabled(),'permanent stone flanks stay solid');
+  loaded.tick(.05);assert.equal(registeredFireTargets.size,0);
+  assert.equal(solves,0,'no duplicate reward or progress callback');
+  loaded.dispose();assert.equal(blockers.size,0);
+}

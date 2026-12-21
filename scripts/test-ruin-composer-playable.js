@@ -231,5 +231,29 @@ const mkTile=walkable=>({type:walkable?'grass':'rock'});
   assert.equal(before.rows,20,'an asset failure leaves the existing room untouched');
   assert.equal(before.scene.children.length,0);
   AuthoredFurniture.load=nativeLoad;
+  // A saved completed defence chamber still has its authored hardware but
+  // must not re-register a dispenser, controls, or a second enemy encounter.
+  const LayerDefense=require('../docs/js/ruin-layer-defense.js');
+  const completedParent=new Group(),beforeNodes=nodes.size,beforeEncounters=encounters.size,beforeStatues=statuary.size;
+  let completionCalls=0,controlCalls=0;
+  const runtime={...FurniturePuzzleRuntime,applyMechanism(node,progress){node.userData.puzzleProgress=progress;}};
+  const restored=LayerDefense.create({THREE,parent:completedParent,room:{x:0,z:0,w:18,d:18},id:'restored-defence',y:8,
+    isActive:()=>false,getPlayerY:()=>8,onSolved:()=>completionCalls++,addControl:()=>controlCalls++,
+    FurniturePuzzleRuntime:runtime,RuinComposer:C});
+  restored.restorePuzzle();restored.restorePuzzle();
+  restored.tick(.05);
+  assert.equal(restored.ready,false,'inactive completed defence does not allocate furniture every frame');
+  restored.animate(.05);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert(restored.solved&&restored.ready,restored.error);
+  assert(completedParent.children[0].children.length>0,'the cleared room restores physical authored furniture');
+  assert(completedParent.children[0].children.some(node=>node.userData.puzzleProgress===1),'the restored plinth is posed completed');
+  assert.equal(nodes.size,beforeNodes,'completed furniture has no live puzzle registration');
+  assert.equal(encounters.size,beforeEncounters,'a saved defence must not spawn combat again');
+  assert.equal(statuary.size,beforeStatues,'a saved defence must not register a replenishing payload');
+  assert.equal(completionCalls,0);assert.equal(controlCalls,0);
+  restored.dispose();
+  assert.equal(completedParent.children.length,0,'restored visual assets are released on exit');
   console.log('ok test-ruin-composer-playable');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+

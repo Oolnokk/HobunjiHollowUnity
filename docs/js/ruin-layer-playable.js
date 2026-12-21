@@ -488,7 +488,7 @@
             }
           });
           challenge.x=challenge.plate?.position?.x??cx;challenge.z=challenge.plate?.position?.z??cz;challenge.floorY=floor.y;challenge.gate=null;
-          challenge.restoreSolved=()=>{challenge.restorePuzzle?.();roomLight.active=true;if(gateLight)gateLight.active=true;setGate(challenge,false,true);}; // A reload opens the same real voxel gate without repeating puzzle audio.
+          challenge.restoreSolved=()=>{challenge.restorePuzzle?.();challenge.solved=true;roomLight.active=true;if(gateLight)gateLight.active=true;setGate(challenge,false,true);}; // A reload opens the same real voxel gate without repeating puzzle audio.
           const next=wing.corridors[i+1];
           if(next){
             const nextRoom=wing.rooms[i+1],door=roomDoors.get(nextRoom?.id);

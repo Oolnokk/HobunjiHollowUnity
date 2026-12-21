@@ -507,7 +507,8 @@ const Defense={create:options=>({
   const fire={
     armNextProjectile:()=>true,
     registerTarget:t=>{targets.set(t.id,t);return t.id;},
-    unregisterTarget:id=>{removed.push(id);return targets.delete(id);}
+    unregisterTarget:id=>{removed.push(id);return targets.delete(id);},
+    hasTarget:id=>targets.has(id)
   };
   let currentY=4,solved=0;
   const challenge=Challenges.compose({THREE,parent:new Group(),room:{x:20,z:22,w:14,d:14},
@@ -518,6 +519,9 @@ const Defense={create:options=>({
     onSolved:()=>solved++});
   challenge.tick(.05);
   assert(challenge.fireLinked&&targets.has('layer-fire-target-ice-test'));
+  targets.clear(); // Native registry reset during a cached ruin revisit.
+  challenge.tick(.05);
+  assert(targets.has('layer-fire-target-ice-test'),'cached ice seal re-registers its real heat receiver');
   assert.equal(controls.length,0,'short fire-source braziers must not claim an action input');
   assert.equal(challenge.fireSource.children.filter(child=>child.userData?.fireHazard===true).length,1,
     'the low bowl has one precise flame-height torch contact rather than an overbroad particle bounding box');
@@ -537,6 +541,16 @@ const Defense={create:options=>({
     'the DungeonFire ice target reverses its growth to fully disappear after contact');
   challenge.dispose();assert.equal(targets.size,0,'fire contact target must unregister on reroll');
   assert.equal(controls.length,0,'no projectile ignition controls may be added during teardown');
+  const loaded=Challenges.compose({THREE,parent:new Group(),room:{x:20,z:22,w:14,d:14},
+    id:'ice-restored',kind:'dungeonFire',y:4,isActive:()=>false,getPlayerY:()=>4,
+    projectileBus:bus,dungeonFire:fire,onSolved:()=>solved++});
+  loaded.restorePuzzle();loaded.restorePuzzle();
+  assert(loaded.solved&&loaded.meltProgress===1&&!loaded.fireSeal.visible&&!loaded.fireRecord.active);
+  loaded.tick(.05);
+  assert.equal(targets.size,0,'a melted saved seal cannot re-register as a live fire target');
+  assert.equal(solved,1,'save restoration does not dispatch a second completion');
+  loaded.dispose();
+
 }
 
 // Timed Scratchbone scores reject wrong maps, other floors and off-plate notes.

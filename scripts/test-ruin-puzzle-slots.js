@@ -26,6 +26,26 @@ const key=p=>p.x+','+p.z;
   assert(gentle.isReached({x:11,z:7}),'ordinary step-sized height transitions remain traversable');
 }
 {
+  // Endpoints on both sides are standable, but the traversed segment hits a
+  // narrow unsupported seam that never intersects a half-grid node.
+  const seam=Slots.create(room,{seed:2,playerRadius:.05,start:{x:2,z:7},
+    walkable:p=>Math.abs(p.x-7)>.035});
+  assert(!seam.isReached({x:11,z:7}),'the flood cannot step across a thin unsupported seam');
+  const ridge=Slots.create(room,{seed:2,playerRadius:.05,start:{x:2,z:7},
+    heightAt:p=>Math.abs(p.x-7)<.035?1.5:0});
+  assert(!ridge.isReached({x:11,z:7}),'a sheer ridge between nodes cannot be stepped over');
+  const offGrid=Slots.create(room,{seed:2,playerRadius:.05,start:{x:2,z:7},
+    heightAt:p=>Math.hypot(p.x-5,p.z-5)<.08?1.5:0});
+  assert(!offGrid.isReached({x:5,z:5}),'off-grid mechanism on an isolated raised patch is unreachable');
+  assert.equal(offGrid.walkDistance({x:5,z:5}),Infinity);
+  // A solid thinner than lattice spacing still obstructs a swept connection.
+  const pillar=Slots.create({x:0,z:0,w:5,d:3},{seed:2,playerRadius:.05,protectDoors:false,
+    start:{x:.75,z:1.5},walkable:p=>p.z>1.19&&p.z<1.81});
+  assert(pillar.isReached({x:4.25,z:1.5}));
+  assert(pillar.reserve({x:2,z:1.5},{hx:.025,hz:.26,solid:true,approach:false,margin:0}));
+  assert(!pillar.isReached({x:4.25,z:1.5}),'solid fixture between nodes blocks the route');
+}
+{
   // Native floor-only fire puzzles must also use the shared allocator, not the old
   // nearest-to-center/farthest-corner selectors. Extract the actual decision seam.
   const fs=require('node:fs'),vm=require('node:vm');

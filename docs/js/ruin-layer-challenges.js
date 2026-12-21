@@ -72,7 +72,7 @@
     const walkable=p=>(!cave||p.z<gateZ-.3)&&(!options.slotWalkable||options.slotWalkable(p.x,p.z));
     const rng=api.randomFor(seed,id+':'+kind);
     // Cavern hardware sits on whole carved tiles; ordinary chambers can use half-tile sites.
-    const make=()=>api.create(room,{seed,id,rng,walkable,start:entry,step:cave?1:.5,
+    const make=()=>api.create(room,{seed,id,rng,walkable:cave||options.slotWalkable?walkable:undefined,start:entry,step:cave?1:.5,
       fits:options.slotFits,protectDoors:!cave});
     const need=(p,label)=>{if(!p)throw new Error('No reachable '+label+' slot in '+id);return p;};
     for(let attempt=0;attempt<12;attempt++){
@@ -209,7 +209,7 @@
         if(rec.disposed||!isActive())return;
         setup();
         if(!puzzle)return;
-        if(targets.length&&!rec.linked){
+        if(targets.length&&!rec.solved&&!rec.linked){
           const next=[];
           for(const target of targets){
             const release=bus?.registerExternalProjectileTarget?.(target);
@@ -386,14 +386,18 @@
       }):null; // Keep the target plaque stone constant and light only its PNG rune.
       const state={
         id:name,object:visualRoot||rune,hitMesh,active:false,
-        hittable:()=>!rec.disposed&&!state.active&&isActive()&&(visualRoot||rune).visible
+        hittable:()=>!rec.disposed&&!rec.solved&&!state.active&&isActive()&&(visualRoot||rune).visible
           &&Number.isFinite(Number(getPlayerY?.()))&&Math.abs(Number(getPlayerY())-y)<.9,
-        onHit:()=>{
-          if(state.active||rec.disposed||!isActive()
-            ||!Number.isFinite(Number(getPlayerY?.()))||Math.abs(Number(getPlayerY())-y)>=.9)return;
+        markActive:()=>{ // Same visuals for a real hit and a silent save restoration.
+          if(state.active)return;
           state.active=true;rec.hits++;
           if(hanging)hanging.setActive(true);
           else if(!plaque)signal?.setActive(true);
+        },
+        onHit:()=>{
+          if(state.active||rec.disposed||rec.solved||!isActive()
+            ||!Number.isFinite(Number(getPlayerY?.()))||Math.abs(Number(getPlayerY())-y)>=.9)return;
+          state.markActive();
           options.onHit?.(rec,state);
           if(rec.hits===rec.targetCount)complete();
         },
@@ -523,15 +527,19 @@
       }
       rec.fireSource=source;rec.fireSeal=ice;
       rec.meltProgress=0;rec.melting=false;
-      rec.animate=dt=>{
-        if(!rec.melting||rec.disposed||rec.meltProgress>=1)return;
-        rec.meltProgress=Math.min(1,rec.meltProgress+Math.max(0,Math.min(.05,Number(dt)||0))/.85);
-        const t=rec.meltProgress*rec.meltProgress*(3-2*rec.meltProgress); // Reverse the ice growth over a smooth .85s lerp.
+      const setMeltProgress=progress=>{
+        rec.meltProgress=progress;
+        const t=progress*progress*(3-2*progress); // Reverse the ice growth over a smooth .85s lerp.
         ice.scale.y=Math.max(.02,1-t);
         ice.position.y=y+1.18-1.04*t; // Fallback target bounds contract as the ice disappears.
         if(icePlacement)root.DungeonDoorIceCoverage?.setGrowth?.(icePlacement,1-t);
         if(t>=1)ice.visible=false;
       };
+      rec.animate=dt=>{
+        if(!rec.melting||rec.disposed||rec.meltProgress>=1)return;
+        setMeltProgress(Math.min(1,rec.meltProgress+Math.max(0,Math.min(.05,Number(dt)||0))/.85));
+      };
+      rec.restoreFireSeal=()=>{rec.fireRecord.active=false;rec.melting=false;setMeltProgress(1);};
       rec.fireRecord={
         id:'layer-fire-target-'+id,object:ice,active:true,contactPadding:.16,
         isActive:()=>!rec.disposed&&!rec.solved&&isActive()
@@ -702,7 +710,7 @@
       if(!layout?.pillars)for(let i=slots.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[slots[i],slots[j]]=[slots[j],slots[i]];}
       const hidden=Math.min(3,Math.max(1,slots.length-1));
       const clearance=options.glyphClearance; // Compound chambers supply their real outer room and pre-existing solid columns.
-      const solidActive=()=>!rec.disposed&&(!!clearance||isActive()); // Nested pillars remain physical after the compound room is completed.
+      const solidActive=()=>!rec.disposed&&(!!clearance||rec.solved||isActive()); // Completed halls retain the same physical stone on their own story.
       const directions=[[0,1],[1,0],[0,-1],[-1,0]]; // Same cardinal order as target().
       const approachClear=(slot,side)=>{
         if(!clearance)return true;
@@ -956,6 +964,16 @@
       }); // One grouped view includes both of an interior cave's distant note columns.
     }
     rec.targetCount=targets.length;
+    rec.restorePuzzle=()=>{
+      if(rec.disposed||rec.solved)return;
+      rec.solved=true;
+      rec.plateSignal?.setActive(true);
+      if(kind==='pressurePlate'){rec.elapsed=rec.requiredSeconds;rec.plate.material=hit;}
+      for(const t of targets)t.markActive();
+      rec.restoreFireSeal?.();
+      for(const sconce of rec.sconces||[]){sconce.lit=true;sconce.flame.visible=true;}
+      if(rec.door)rec.animate?.(1); // Snap the visual and physical open slab on the saved cave.
+    };
     if(kind==='ropeChain')rec.ensureRopes=()=>{
       if(rec.disposed)return false;
       const session=bus?.externalRopeSession?.()??null; // Compare only identity; never scan rope meshes.
@@ -1064,6 +1082,9 @@
           if(beyond&&cross<1.6)complete(); // The ACTUAL opposite bank, not a decorative activator, opens the gate.
         }
       }
+      if(kind==='dungeonFire'&&!rec.solved&&fireTargetId&&typeof fire?.hasTarget==='function'&&!fire.hasTarget(fireTargetId)){
+        fireTargetId=null;rec.fireLinked=false; // Native ruin reset cleared the global contact registry.
+      }
       if(kind==='dungeonFire'&&!rec.solved&&!fireTargetId
         &&bus?.hasActiveRuinState?.()===true){
         fireTargetId=fire?.registerTarget?.(rec.fireRecord)||null;
@@ -1073,7 +1094,7 @@
       // External target registration may precede this module (the V50
       // puzzle runtime initializes on its first *in-map* frame). Retry until
       // the canonical projectile registry becomes available.
-      if(targets.length&&!rec.linked){
+      if(targets.length&&!rec.solved&&!rec.linked){
         const registered=[];
         for(const t of targets){
           const disposer=bus?.registerExternalProjectileTarget?.(t);
