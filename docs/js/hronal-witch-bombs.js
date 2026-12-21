@@ -136,7 +136,9 @@
     const detonated=explode(bomb,'projectile');
     if (detonated && carrier && Number(carrier.health)>0) {
       const damage=Number(carrier.health)+Math.max(1000,Number(carrier.maxHealth)||0)*10;
-      window.Combat?.deps?.damageCreature?.(carrier,damage,attacker?.x,attacker?.y,0,{
+      const fromX=Number.isFinite(attacker?.x)?attacker.x:carrier.x;
+      const fromY=Number.isFinite(attacker?.y)?attacker.y:carrier.y; // Environmental projectiles may have no actor; normal creature knockback/death code still needs finite source coordinates.
+      window.Combat?.deps?.damageCreature?.(carrier,damage,fromX,fromY,0,{
         attacker:attacker||null,tag:'blast',damageSource:'skeeriBombProjectile',ignoreArmor:true,
       }); // Route the guaranteed carrier kill through normal creature death/loot/kill credit.
       if(Number(carrier.health)>0)carrier.health=0; // Last-resort for immune/absent damage authority; never leave a living carrier after the counter.
