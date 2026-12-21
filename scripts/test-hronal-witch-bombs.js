@@ -307,6 +307,13 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  const looseShot=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:4,y:1,z:5,fuseSeconds:14,variant:'tothal'});
  assert(runtimeWindow.HronalWitchBombs.detonateFromProjectile(looseShot,shooter),'projectiles prematurely detonate loose Witch-bombs too');
  assert.equal(projectileKills.length,1,'shooting a ground bomb never kills an unrelated bird');
+ const unowned=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:1,z:3,fuseSeconds:14});
+ const unownedCarrier={id:'environmental-victim',x:320,y:192,health:80,maxHealth:80}; // A neutral turret may have no owning actor.
+ unowned.enemyCarrier=unownedCarrier;unowned.carried=true;
+ assert(runtimeWindow.HronalWitchBombs.detonateFromProjectile(unowned,null),'unowned projectiles still detonate a carried bomb');
+ assert.equal(unownedCarrier.health,0,'environmental projectile kills the bomb carrier');
+ assert.equal(projectileKills.at(-1).x,320,'the fallback uses finite carrier X when no shooter exists');
+ assert.equal(projectileKills.at(-1).y,192,'the fallback uses finite carrier Y when no shooter exists');
  const sixth=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:1});
  const seventh=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:2,y:.45,z:4,fuseSeconds:3});
  runtimeWindow.Shattercasks.triggerBurdenBlastAt=(_map,_x,_z,_radius,sourceId)=>{
