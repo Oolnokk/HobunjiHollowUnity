@@ -5,7 +5,7 @@
   const scripts=[
   "js/GLTFLoader.js",
   "config/attachment-rig-profiles.js?v=20261221h94ba7f1",
-  "config/character-rig-scale-defaults.js?v=20261214h20a6f9c",
+  "config/character-rig-scale-defaults.js?v=20261221h798d033",
   "js/character-rig-scale.js?v=20261221h4ee5f20",
   "js/portrait-breathing.js?v=20261214hed78731",
   "js/character-spine.js?v=20261202rigSpine1",
