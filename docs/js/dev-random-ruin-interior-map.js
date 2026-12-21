@@ -1685,9 +1685,9 @@
           const recipesFor=(amount,natural)=>{
             const base=authored.filter(item=>item.target!=='floors').map(({rootMaterial:_t,...item})=>({...item,target:'walls',color:rootColor,
               radius:item.radius*.8,count:Math.max(3,Math.min(80,Math.round(item.count*amount))),strandLimit:Math.max(3,Math.min(80,Math.round(item.strandLimit*amount))),
-              density:Math.min(1,item.density*amount),radiusScaleMin:.6,radiusScaleMax:1.2,inset:0}));
+              density:Math.min(1,item.density*amount),radiusScaleMin:.45,radiusScaleMax:1.6,curl:Math.min(2,item.curl*1.4),inset:0})); // Wide thickness spread and extra curl: chaotic, not combed.
             const wrap=base.find(item=>item.style==='wrap')||base[0];
-            if(natural&&wrap)base.push({...wrap,seed:wrap.seed+':wall-spread',style:'natural',count:80,strandLimit:80,density:1,length:6,curl:1.6});
+            if(natural&&wrap)base.push({...wrap,seed:wrap.seed+':wall-trail',style:'natural',count:Math.round(28*amount),strandLimit:80,density:1,length:9,curl:1.8}); // Long, writhing runs that trail along the wall.
             return CR?.recipes?CR.recipes(base):base.map(item=>({...item,rootMaterial:'corrupted'}));
           };
           const cloneAsWall=(target,source)=>{
@@ -1695,21 +1695,24 @@
             copy.traverse(node=>{if(node.isMesh)node.userData={...node.userData,surfaceFoliageRole:'walls'};});
             target.add(copy);
           };
-          // A cover caps each layer at 80 strands and does not share its budget out by area, so the approach walls are
-          // split into three sections per side, each its own cover (with any cracked pillar leaning there), plus
-          // one cover for the door frame and torn halves. Every section reaches the full strand budget.
-          const SECTIONS=[[doorZ,17.95],[17.95,22.95],[22.95,28]];
+          // The roots followed the thieves in: a band along the lower walls, thickening toward the door where they
+          // anchored to pull it apart. A cover caps each layer at 80 strands and does not share its budget out by
+          // area, so each wall is three sections (entry -> door: more roots), each its own cover with any cracked
+          // pillar leaning there, plus one cover for the door frame and torn halves.
+          const SECTIONS=[[doorZ,17.95,1.3],[17.95,22.95,1],[22.95,28,.7]]; // [z0, z1, strand amount]
+          const BANDS={w:[2.5,1.5,1.9],e:[1.7,2.3,1.3]}; // Root band height per section (from the floor): a ragged, uneven top edge.
           const jobs=[];
-          for(const [x,facing] of [[5,1],[8,-1]])for(const [z0,z1] of SECTIONS){
+          for(const [x,facing] of [[5,1],[8,-1]])for(const [index,[z0,z1,amount]] of SECTIONS.entries()){
+            const BAND=BANDS[facing>0?'w':'e'][index];
             const target=new THREE.Group(); // Root-space clones: growth lands on the visible stone.
-            const proxy=new THREE.Mesh(new THREE.PlaneGeometry(z1-z0,wallHeight,8,6),new THREE.MeshBasicMaterial({color:0x363733})); // Visible face only.
+            const proxy=new THREE.Mesh(new THREE.PlaneGeometry(z1-z0,BAND,8,3),new THREE.MeshBasicMaterial({color:0x363733})); // Visible face only.
             proxy.rotation.y=facing>0?Math.PI/2:-Math.PI/2; // Plane normal +Z turned to face into the hall.
-            proxy.position.set(x,wallHeight/2,(z0+z1)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};target.add(proxy);
+            proxy.position.set(x,BAND/2,(z0+z1)/2);proxy.userData={surfaceFoliageRole:'walls',vaultWallProxy:true};target.add(proxy);
             for(const mesh of breachMeshes){
               const w=mesh.userData.worldBounds;
               if(/cracked_pillar/.test(mesh.name)&&w&&(w.min.x+w.max.x)/2<6.5===facing>0&&mesh.position.z>=z0&&mesh.position.z<z1)cloneAsWall(target,mesh);
             }
-            jobs.push([target,2,true,'wall-'+(facing>0?'w':'e')+'-'+Math.round(z0)]);
+            jobs.push([target,amount,true,'wall-'+(facing>0?'w':'e')+'-'+Math.round(z0)]);
           }
           const doorTarget=new THREE.Group();
           for(const mesh of breachMeshes)if(!/cracked_pillar/.test(mesh.name))cloneAsWall(doorTarget,mesh);
