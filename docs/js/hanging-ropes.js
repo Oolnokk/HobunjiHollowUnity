@@ -277,7 +277,12 @@
     const input = { strength: player.inputStrength, x: player.inputX, z: player.inputY };
     for (let remaining = dt; remaining > 1e-6;) {
       const step = Math.min(remaining, CONFIG.maxStep);
-      RC.stepAttached(rope, RC.intent(rope, input), step, blocked);
+      const move=RC.intent(rope,input,null,true); // Same world-space steering contract as generated ruin ropes.
+      if(!rope.braking && move.strength>0.08){
+        const yaw=Math.atan2(move.steerZ,move.steerX);
+        player.angle=yaw;window.Combat?.deps?.setFacingAngle?.(yaw); // Outdoor rider faces the chosen direction while the rope catches up smoothly.
+      }
+      RC.stepAttached(rope,move,step,blocked);
       remaining -= step;
     }
     rope.lastSafeBob = RC.clonePoint(rope.bob);
