@@ -254,6 +254,8 @@
     nazgraku: Object.freeze({ x: 0.23705208817610238, y: 0.0587346014031421, width: 0.22574006332431554, height: 0.5112796374724654, coordinateSpace: 'sprite-normalized-top-left', version: 1 }), // New authored crop from export (23).
   });
 
+  const CHARACTER_PERCH_YAW = 61; // Carrier shoulder-perch yaw, in the game's (unmirrored) portrait frame.
+  const STALE_MIRRORED_PERCH_YAW = -61; // Same yaw authored while the editor preview was mirrored; saved copies are migrated.
   const masterCharacters = {};
   for (const [key, heightPercentOffset, heightPercentFromFloor, perch, left, right, pixel, portraitModelHeight, placement, portraitScale, handScale, footScale, armLength] of characterRecords) {
     const [species, gender] = key.split('::');
@@ -275,7 +277,7 @@
       },
       anchors: {
         posterior: identityAnchor([0,0,0]),
-        shoulderPerch: { ...identityAnchor(perch, -61), scale: { x: perch[3], y: perch[3], z: perch[3] }, sourcePixel: { ...shoulderPerchRule.sourcePixel } },
+        shoulderPerch: { ...identityAnchor(perch, CHARACTER_PERCH_YAW), scale: { x: perch[3], y: perch[3], z: perch[3] }, sourcePixel: { ...shoulderPerchRule.sourcePixel } },
         leftHandShoulder: identityAnchor(left),
         rightHandShoulder: identityAnchor(right),
       },
@@ -299,7 +301,7 @@
   nohuknukCharacterRig.anchors.rightHandShoulder = identityAnchor([-0.35, 0.70, 0]); // Nohuknuk's right-hand socket, adjustable in Rig Coordinates.
   const nohuknukPerchPixel = { x: 100, y: 110 }; // Approximate shoulder reference in the 200px portrait preview; later Rig Coordinates authoring may refine it.
   nohuknukCharacterRig.anchors.shoulderPerch = {
-    ...identityAnchor([-0.35, 0.70, 0], -61), scale: { x: 0.8, y: 0.8, z: 0.8 }, sourcePixel: { ...nohuknukPerchPixel },
+    ...identityAnchor([-0.35, 0.70, 0], CHARACTER_PERCH_YAW), scale: { x: 0.8, y: 0.8, z: 0.8 }, sourcePixel: { ...nohuknukPerchPixel },
   }; // Nohuknuk's own right-hand shoulder location; his bipedal monster's authored attack orbit is 1x, not the Engh-sho donor's 0.7x.
   nohuknukCharacterRig.posteriorRule = {
     ...nohuknukCharacterRig.posteriorRule,
@@ -696,6 +698,10 @@
         }
         if (output.characters[sourceKey]) output.characters[aliasKey] = output.characters[sourceKey];
       }
+    }
+    for (const profile of Object.values(output.characters)) {
+      const rotation = profile?.anchors?.shoulderPerch?.rotationDeg; // -61 was authored while the preview was mirrored; flip only that exact stale sign.
+      if (rotation && sameNumber(rotation.y, STALE_MIRRORED_PERCH_YAW)) profile.anchors.shoulderPerch.rotationDeg = { ...rotation, y: CHARACTER_PERCH_YAW };
     }
     for (const kind of Object.keys(masterCreatures)) {
       const canonical = masterCreature(kind);
