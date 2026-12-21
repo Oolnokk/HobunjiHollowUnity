@@ -6,7 +6,7 @@
   const ID = 'longoran'; // Distinct saved/runtime species id so Longoran retain their own whole-rig scale.
   const DONOR = 'tletingan'; // Single appearance/anatomy authority for every non-scale Longoran system.
   const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.8, female: 0.8 }); // 2026-12-20 starting perch scale (0.8, like every carrier) for hand tuning; independently editable.
-  const AUTHORED_PERCH_POSITIONS = Object.freeze({ male: Object.freeze({ x: 0.17336209596738314, y: 0.3466814658838975, z: 0.00029091118441779834 }) }); // 2026-12-21 rig export (41): hand-placed literal XYZ; the game uses it as-is (no portrait pixel).
+  const AUTHORED_PERCH_POSITIONS = Object.freeze({}); // Optional hand-placed literal perch XYZ per gender (no portrait pixel). Empty: inherit the donor's portrait-pixel perch (2026-12-21).
   const GENDERS = Object.freeze(['male', 'female']); // Used by all same-gender inheritance passes below.
   const DEFAULT_GAIT_PROFILE = Object.freeze({ style: 'maskbound-lurch', dragSide: 'right', cadence: 0.66, stance: 0.74, dragLift: 0.09, lurchDegrees: 19 }); // Bulwark's strongest existing forward lurch.
   const DEFAULT_SPINE_PROFILE = Object.freeze({ hunch: 0.15, sway: 0, kyphosis: 1 }); // Slightly worse, lurching posture (Nov 22 pass; was 0.07); independent of walking gait.

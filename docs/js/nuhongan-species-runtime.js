@@ -6,7 +6,7 @@
   const ID = 'nuhongan'; // Distinct saved/runtime species id so Nuhongan retain their own whole-rig scale.
   const DONOR = 'tletingan'; // Single appearance/anatomy authority for every non-scale Nuhongan system.
   const AUTHORED_PERCH_SCALES = Object.freeze({ male: 0.54, female: 0.54 }); // 2026-12-21: Tletingan's 0.8 × 0.675 (Nuhongan body height ÷ Tletingan, both genders). The pet is not parented to the carrier's body scale, so the perch carries the size difference.
-  const AUTHORED_PERCH_POSITIONS = Object.freeze({ male: Object.freeze({ x: 0.21299553516188824, y: 0.38774130569742155, z: -0.04904755668457925 }), female: Object.freeze({ x: 0.1440962635181909, y: 0.34293283412973796, z: -0.05460055330129362 }) }); // 2026-12-21 rig export (41): hand-placed literal XYZ; the game uses it as-is (no portrait pixel).
+  const AUTHORED_PERCH_POSITIONS = Object.freeze({}); // Optional hand-placed literal perch XYZ per gender (no portrait pixel). Empty: inherit the donor's portrait-pixel perch (2026-12-21).
   const GENDERS = Object.freeze(['male', 'female']); // Used by all same-gender inheritance passes below.
   const PART_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganPartScaleAxes; // Reads fixed authored axes; this bridge never calculates a donor/body scale ratio.
   const HAND_SCALE_AXES = window.HobunjiCharacterRigScaleDefaults?.nuhonganHandScaleAxes || PART_SCALE_AXES; // Hands are authored a little smaller than the feet.

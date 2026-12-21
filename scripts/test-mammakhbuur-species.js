@@ -41,7 +41,6 @@ for (const gender of ['male','female']) {
   const expectedAnchors = JSON.parse(JSON.stringify(donors['mashtzarr::' + gender].anchors)); // Preserve every donor anchor except the independently authored perch size.
   const expectedPerchScale = 0.8; // Fixed world-space portrait-plane authoring, uniform across X/Y/Z.
   expectedAnchors.shoulderPerch.scale = { x: expectedPerchScale, y: expectedPerchScale, z: expectedPerchScale };
-  if (gender === 'male') { expectedAnchors.shoulderPerch.position = { x: 0.32194209257565054, y: 0.49431561773995825, z: -0.0262008863433445 }; delete expectedAnchors.shoulderPerch.sourcePixel; } // Rig export (41): hand-placed literal perch.
   assert.deepEqual(JSON.parse(JSON.stringify(window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['mammakhbuur::' + gender].anchors)), expectedAnchors);
 }
 // Execute the actual portrait image-load branch to prove a configured fallback still fills a missing primary image without changing composition identity.

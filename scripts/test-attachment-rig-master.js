@@ -51,23 +51,13 @@ assert.strictEqual(profiles.characters['mao-ao::male'].handShoulderRule.position
 assert.strictEqual(profiles.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor, 47.59386702606408, 'Mao-ao male posterior is the baked in-game value');
 assert.strictEqual(profiles.characters['mao-ao::female'].anatomy.portraitScale, 0.8, 'latest authored Mao-ao female body scale must remain authoritative');
 assert.strictEqual(profiles.characters['mashtzarr::male'].anatomy.portraitScale, 1.18, 'latest authored Mashtzarr male body scale must remain authoritative');
-assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position.y, 0.6596733790404877, 'Engh-sho male perch is the hand-placed rig export (41) value');
-assert.strictEqual(profiles.characters['engh-sho::male'].shoulderPerchRule.positionAuthored, true, 'rig export (41) perches are hand-placed XYZ');
+assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position.y, 0.7000103424366998, 'Engh-sho male perch XYZ fallback is its right-hand shoulder target');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['engh-sho::male'].anchors.shoulderPerch.sourcePixel)), { x: 53.60656565656566, y: 128.5 }, 'Engh-sho male perch is back on its session-start portrait pixel');
 
-assert.strictEqual(profiles.characters['mao-ao::male'].shoulderPerchRule.positionAuthored, true, 'Garanki perch is hand-placed XYZ, not pixel-resolved');
-assert.strictEqual(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sourcePixel, undefined, 'hand-placed perch carries no source pixel');
+assert.notStrictEqual(profiles.characters['mao-ao::male'].shoulderPerchRule.positionAuthored, true, 'Garanki perch is pixel-resolved again');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sourcePixel)), { x: 62.551070840197696, y: 125.5 }, 'Garanki perch is back on its session-start portrait pixel');
 // Fixed authored perch sizes: every carrier starts at 0.8 (2026-12-20) for hand tuning.
-const handPlacedPerches = { // Rig export (41): literal hand-placed XYZ, no source pixel.
-  'tletingan::male': {x: 0.21206975249274782, y: 0.4022838998600134, z: -0.018158081649829183},
-  'engh-sho::male': {x: 0.24798364224363986, y: 0.6596733790404877, z: 0.03180514887990561},
-  'mao-ao::male': {x: 0.142998368362257, y: 0.6149548193959946, z: -0.02272757554113318},
-  'mao-ao::female': {x: 0.1432948093736952, y: 0.6197618094747444, z: -0.05303397372210622},
-  'kenkari::male': {x: 0.11587081835264086, y: 0.241, z: -0.013929332842731972},
-  'tletingan::female': {x: 0.16670222131294954, y: 0.3458727871829904, z: -0.014719539031494285},
-  'mashtzarr::male': {x: 0.29987055810145974, y: 0.4080496479227292, z: -0.048807537276530866},
-  'mashtzarr::female': {x: 0.2092019099457426, y: 0.47626736371480344, z: -0.015604946723374483},
-  'engh-sho::female': {x: 0.18726054478023305, y: 0.6085400144148424, z: 0.0009368562458009228},
-};
+const handPlacedPerches = {}; // None: 2026-12-21 perches are back on their session-start portrait pixels.
 const authoredPerchScales = {
   'tletingan::male': 0.8, 'tletingan::female': 0.8,
   'engh-sho::male': 0.8, 'engh-sho::female': 0.8,
@@ -194,7 +184,7 @@ old.creatures['voorg-ass'].anchors.saddle.position = { x: -0.0016655977917167481
 const repaired = guard.reconcileProfiles(old);
 assert.strictEqual(repaired.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor, 47.59386702606408, 'zero v9 posterior must repair to the master value');
 assert(Math.abs(repaired.characters['mao-ao::male'].anchors.leftHandShoulder.position.x - 0.1525554542608865) < 1e-12, 'double-scaled v1 shoulder must be repaired to the master value');
-assert.strictEqual(repaired.characters['mao-ao::male'].anchors.shoulderPerch.position.x, 0.142998368362257, 'stale v9 perch must be repaired to the master (hand-placed) perch');
+assert.strictEqual(repaired.characters['mao-ao::male'].anchors.shoulderPerch.position.x, -0.22929652083051758, 'stale v9 perch must be repaired to the master perch');
 assert.strictEqual(repaired.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.15328485004424916, 'stale v9 grip must be repaired');
 for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkaoii', 'puktuk', 'voorg-ass']) {
   assert.deepStrictEqual(repaired.creatures[kind].anchors.saddle.position, profiles.creatures[kind].anchors.saddle.position, `${kind} superseded default saddle must migrate to the October 17 authoring`);
@@ -202,7 +192,7 @@ for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkao
 
 
 // November 16 export and November 24 Voorg-ass grip-only update: animal-only updates. Character/NPC anatomy and posterior data from the same export are deliberately excluded.
-const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.3781,"y":0.3781}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.44,"y":0.44}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.15328485004424916,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.2499,"y":0.2499}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.4262,"y":0.4262}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.6579,"y":0.6579}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.624,"y":0.624}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.25,"y":0.25}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.345,"y":0.345},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
+const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.3781,"y":0.3781}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.44,"y":0.44}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.15328485004424916,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.2499,"y":0.2499}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.4638,"y":0.4638}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.6579,"y":0.6579}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.624,"y":0.624}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.25,"y":0.25}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.345,"y":0.345},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
 const suppliedGrips2026_12_19 = {"drenkirra": {"x": 0, "y": -0.15328485004424916, "z": 0.05005642846433017}, "grehlr": {"x": 0, "y": -0.5229007487252625, "z": 0.08829555320145989}, "gar-wolf": {"x": 0, "y": -0.21573270766536282, "z": 0.09837996504085855}, "dabinggi-hound": {"x": 0, "y": -0.20810670641028975, "z": 0.142383166375338}, "uumkaoii": {"x": 0, "y": -0.4429208525666603, "z": -0.004605298975405354}, "puktuk": {"x": 0, "y": -0.2757613906986577, "z": 0.0009581070534894903}, "voorg-ass": {"x": 0, "y": -0.20620648776443043, "z": 0.01631239740929384}, "nelk": {"x": 0, "y": -0.14902354273018875, "z": 0.07099644848483318}, "nazgraku": {"x": 0, "y": -0.1393306736764196, "z": 0.02743128889145282}, "moot": {"x": 0, "y": -0.1507729919686138, "z": 0.0188525187205344}, "pingdort": {"x": 0, "y": -0.10491884728619276, "z": 0.074599059873448}, "skeeri-medium": {"x": 0, "y": -0.22812293694092436, "z": 0.0102310515982494}, "skeeri": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri-small": {"x": 0, "y": -0.13113890627159855, "z": 0.007484785033113409}, "skeeri-large": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "omgurku-lower": {"x": 0, "y": 0, "z": 0}, "tzatzul": {"x": 0, "y": -0.3129251670837402, "z": 0}, "tzatzul-hatchling": {"x": 0, "y": -0.19557822942733763, "z": 0}}; // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export; supersedes earlier per-kind grips.
 for (const [kind, expected0] of Object.entries(novemberAnimalAuthoring)) {
   const expected = { ...expected0, grip: suppliedGrips2026_12_19[kind] };

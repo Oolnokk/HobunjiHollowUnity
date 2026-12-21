@@ -81,7 +81,7 @@
     ['js/text-entry-keybind-guard.js?v=20260901a', () => !!window.HobunjiTextInputGuard],
     ['js/controller-modern-flow-bridge.js?v=20261204seatControl1', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
     ['js/player-body-transform-composer.js?v=20261215windPronePitch2', () => !!window.PlayerBodyTransformComposer],
-    ['js/player-body-attachment-bridge.js?v=20261220hcb5db34', () => !!window.PlayerBodyAttachmentBridge],
+    ['js/player-body-attachment-bridge.js?v=20261221h2011705', () => !!window.PlayerBodyAttachmentBridge],
     ['js/front-hat-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiFrontHatHeadFacing],
     ['js/hat-xray-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiHatXrayHeadFacing],
     ['js/town-player-body-elevation-bridge.js?v=20261119h0403352', () => !!window.HobunjiTownBodyElevationBridge],
