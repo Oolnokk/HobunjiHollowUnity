@@ -20,10 +20,10 @@ const THREE={Vector3:Vec,Quaternion:Quat,Euler:class {},Color,MathUtils:{lerp:(a
 let wallTime=0;
 const frames=[]; // Deliberately independent of the encounter's simulation clock.
 const window={};
-const slideStarts=[],slideStops=[]; // In-process sound handles prove there is one continuous grind per accepted statue, never one per encounter tick.
+const slideStarts=[],slideStops=[],activeSlides=new Set(); // The real audio adapter is idempotent per pedestal across encounter start and stop.
 window.RuinInteractionAudio={
-  startPedestalSlide(object){slideStarts.push(object);return true;},
-  stopPedestalSlide(object){slideStops.push(object);return true;},
+  startPedestalSlide(object){if(!object||activeSlides.has(object))return false;activeSlides.add(object);slideStarts.push(object);return true;},
+  stopPedestalSlide(object){if(!activeSlides.has(object))return false;activeSlides.delete(object);slideStops.push(object);return true;},
 };
 const context={window,THREE,performance:{now:()=>wallTime},requestAnimationFrame:fn=>frames.push(fn)};
 vm.createContext(context);
@@ -60,21 +60,22 @@ assert(enc.clock<30.2,'hitch time is bounded by the same encounter simulation st
 window.RuinRoomSystem={isRoomActive:()=>false};
 RE.tick(.1);
 assert.equal(node.userData.puzzleProgress,0);
-assert.equal(slideStops.length,0,'an unseated statue is not silently removed by an encounter pause');
+assert.equal(slideStops.length,1,'leaving the challenge room stops the otherwise endless grinding');
 assert.equal(enc.state,'waiting');
 delete window.RuinRoomSystem;
 RE.tick(.1);run(599);
 assert(!node.userData.burdenPlateComplete,'re-entry requires the full new defense');
 run(2);
 assert(node.userData.burdenPlateComplete,'the authored completion flag is emitted only when simulation reaches 60 seconds');
-assert.equal(slideStops.length,1,'success stops the slide exactly once, even after waiting through a suspended tab');
+assert.equal(slideStarts.length,2,'re-entry starts exactly one new grind for the fresh encounter attempt');
+assert.equal(slideStops.length,2,'success stops the second slide exactly once, even after waiting through a suspended tab');
 assert.equal(enc.state,'success');
 assert(P.interactBurdenPlate(map,'plinth').ok,'retrieval cancels the completed payload');
 insert(); // A quick re-seat during reversal must not reuse the previous progress.
-assert.equal(slideStarts.length,2,'reseating starts one new loop rather than reusing a completed handle');
+assert.equal(slideStarts.length,3,'reseating starts one new loop rather than reusing a completed handle');
 assert.equal(node.userData.puzzleProgress,0);
 P.cancelBurdenPlate(map,'plinth');
-assert.equal(slideStops.length,3,'retrieval and explicit cancel each stop their owned audio handle');
+assert.equal(slideStops.length,3,'retrieval and explicit cancel stop the active re-seated handle once');
 assert.equal(P.advanceEncounterPress(map,'plinth',60),false,'canceled payload cannot complete later');
 const ordinary={userData:{},position:new Vec(),quaternion:new Quat(),scale:new Vec(1,1,1)};
 assert(P.registerNode(map,{id:'ordinary',puzzle:{...puzzle,motion:{durationSeconds:1}}},ordinary));
@@ -83,7 +84,7 @@ assert(P.interactBurdenPlate(map,'ordinary').ok);
 wallTime+=1500;
 for(const fn of frames.splice(0))fn(wallTime);
 assert(ordinary.userData.burdenPlateComplete,'ordinary plinths still use the authored animation');
-assert.equal(slideStarts.length,3,'ordinary key-statue plinths get the same continuous recording');
+assert.equal(slideStarts.length,4,'ordinary key-statue plinths get the same continuous recording');
 assert.equal(slideStops.length,4,'ordinary authored animation ends its loop exactly when it completes');
 P.unregisterNode(map,'ordinary');
 P.clearMap(map);
