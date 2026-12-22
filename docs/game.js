@@ -25357,7 +25357,7 @@
         // Very short ground-limited booms need a smaller near plane to keep
         // the nearby character visible; other modes retain the normal plane.
         camera.near = _cameraBoomDebug ? Math.min(0.1, Math.max(0.01, _cameraBoomDebug.solvedDistance * 0.2)) : 0.1;
-        camera.fov = (modeCfg.fovDeg ?? 42)+(melodyFrame?.fovExtra||0); // Preserve every non-melody camera mode's authored FOV exactly.
+        camera.fov = (modeCfg.fovDeg ?? 42)+(melodyFrame?.fovExtra||0)+(window.Mounts?.cameraFovKickDeg||0); // Authored mode FOV, plus melody framing and the galloping mount's rush.
         camera.aspect = cameraContainerAspect();
         camera.updateProjectionMatrix();
         window.DialogueCameraFraming?.apply(camera, !!portraitAim);

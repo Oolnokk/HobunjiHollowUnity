@@ -128,7 +128,9 @@ win.WorldActionInputClaims={
   clearClaims(owner){delete claims[owner];return inputRouter.clearClaims(owner);},
 };
 win.PlayerAirMotionConfig = require('../docs/js/player-air-motion-config.js'); // Exercise the same gravity source as ordinary player jumping.
-vm.runInContext(read('docs/js/mount-system.js'), ctx);
+// Test-only seam: full charges and no inherited speed, so repeated vaults launch identically.
+vm.runInContext(read('docs/js/mount-system.js').replace('  window.Mounts = {',
+  '  window.__resetRiding = () => { resetMountRidingResource(); mountCurrentSpeedPxS = 0; };\n  window.Mounts = {'), ctx);
 const input = { x: 0, y: 0 };
 const deps = {
   player, input, scene: {}, companionObjects: new Set(),
@@ -263,7 +265,9 @@ assert(Math.abs(apexFrame - baseDuration*30) <= 2, 'apex occurs halfway through 
 assert(vaultFrames > apexFrame && fallStartHeight > 0.3 && mount.x > fallStartX, 'mount travels forward on both sides of the apex');
 assert.equal(player.physicalFeetY, 0, 'gravity resolves a real flat-ground touchdown');
 const airborneTravel = mount.x - levelStartX; // Unboosted vault length, used for comparison against earned gallop speed.
-assert(airborneTravel > 1.2 * T && airborneTravel < 3.1 * T, 'unboosted running jump is a modest horse vault');
+assert(airborneTravel > 3 * T && airborneTravel < 7 * T, 'a vault adds its wheat speed on top of the running momentum');
+assert(ordinaryRelease.releaseForwardTilesS * T > ordinaryRelease.takeoffSpeedPxS * 1.3, 'vaulting adds substantial speed');
+assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'a manual vault costs one wheat');
 assert(ordinaryRelease.releaseForwardTilesS*T >= ordinaryRelease.takeoffSpeedPxS - 1e-8, 'level launch preserves running momentum');
 assert(manualPeak > 0.3, 'manual jump retains a visible airborne elevation arc');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'jump finishes without leaving stale airborne state');
@@ -289,6 +293,11 @@ for (let i = 0; i < 24; i++) {
   win.Mounts.updateMountedMovement(1 / 60);
 }
 input.x = 0; input.y = 0;
+function refillWheat() { // Cruise until every charge regrows and the earned surge has coasted off.
+  for (let i = 0; i < 1800; i++) { now += 1000 / 60; mount.x = player.x = 12 * T; win.Mounts.updateMountedMovement(1 / 60); }
+  assert.equal(win.Mounts.ridingDebug.wheatRemaining, 6);
+}
+refillWheat();
 
 const boost = claims['mount-riding'].find(x => x.actionId === 'dodge');
 const jump = claims['mount-riding'].find(x => x.actionId === 'jump');
@@ -303,9 +312,10 @@ assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'duplicate press is debou
 mountedEdge('dodge','release');
 for(let i=0;i<3;i++){ now+=300; mountedEdge('dodge','press'); mountedEdge('dodge','release'); }
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 2, 'each genuine additional press uses exactly one charge');
-const speedBeforeRamp = win.Mounts.ridingDebug.speedPxS; // Wheat starts a gradual real-speed gain, not an instantaneous dash.
+assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.5, 'a wheat kicks the speed up on the press itself');
 for (let i = 0; i < 6; i++) win.Mounts.updateMountedMovement(1 / 60);
-assert(win.Mounts.ridingDebug.speedPxS - speedBeforeRamp < 35, 'wheat gallop ramps gradually during its first tenth of a second');
+assert(win.Mounts.cameraFovKickDeg > 3, 'the surge visibly widens the camera');
+assert(win.Mounts.ridingDebug.gaitRateMul > 1.4, 'the legs quicken with the surge');
 for (let i = 0; i < 55; i++) win.Mounts.updateMountedMovement(1 / 60);
 assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.25, 'wheat reaches a sustained gallop before the jump');
 const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press must add one hop regardless of earlier regression jumps.
@@ -325,15 +335,16 @@ assert(win.Mounts.ridingDebug.lastVault.releaseForwardTilesS > ordinaryRelease.r
 assert.equal(win.Mounts.ridingDebug.lastVault.releaseUpTilesS, ordinaryRelease.releaseUpTilesS, 'wheat increases horizontal velocity without changing level jump height');
 assert(Math.hypot(mount.x - boostedStartX, mount.y - boostedStartY) > airborneTravel,
   'earned wheat speed makes the vault visibly longer and faster than the unboosted one');
-for (let i = boostedFrames; i < 395; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
+for (let i = boostedFrames; i < 480; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
 assert(breaths > 0, 'partially spent wheat produces periodic species exertion calls');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'manual hop finishes and clears its visual arc');
-assert(win.Mounts.ridingDebug.wheatRemaining > 2, 'wheat charges regenerate after the surge ends');
+assert(win.Mounts.ridingDebug.wheatRemaining > 1, 'wheat charges regenerate after the surge ends');
 
 // Mounted input must be consumed by the shared input owner, not an extra device observer.
 assert.equal(desktopListeners.has('keydown'),false,'mount owns no parallel keyboard dispatcher');
 assert.equal(pointerListeners.has('pointerdown'),false,'mount owns no parallel touch dispatcher');
 assert.equal(controllerCallback,null,'mount owns no parallel controller subscriber');
+refillWheat();
 const beforeKeyboard=win.Mounts.ridingDebug.wheatRemaining;
 assert.equal(inputRouter.routeClaimInput('dodge','press',{source:'keyboard:KeyX'}),true);
 assert.equal(inputRouter.routeClaimInput('dodge','press',{source:'keyboard:KeyX'}),true,'duplicate key repeat is consumed');
@@ -480,7 +491,7 @@ const wheatBeforeExpiryCheck = win.Mounts.ridingDebug.wheatRemaining; // Wheat t
 assert.equal(win.Mounts.accelerateMount(), true);
 for (let i = 0; i < 120; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
 assert(win.Mounts.ridingDebug.boostSeconds > 0.9, 'wheat gallop still has sustained duration after two seconds');
-for (let i = 0; i < 74; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
+for (let i = 0; i < 98; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
 assert.equal(win.Mounts.ridingDebug.boostSeconds, 0, 'wheat surge ends normally rather than lingering after its duration');
 const wheatReleaseSpeed = win.Mounts.ridingDebug.speedPxS; // Surviving physical forward momentum when the wheat timer expires.
 for (let i = 0; i < 30; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
@@ -559,7 +570,9 @@ input.x = 0; input.y = 0;
   assert.equal(player.x,mount.x); assert.equal(player.y,mount.y);
   assert.equal(player.footing,100); assert.equal(mount.footing,100);
   win.FeyIllusions = { movementRotationRad: actor => actor === player ? Math.PI/2 : 0 };
+  refillWheat();
   input.x=1; input.y=0;
+  mount.x = player.x = 30*T;
   assert(win.Mounts.jumpMount());
   composed = null;
   win.Mounts.updateMountedMovement(.05);
@@ -575,6 +588,8 @@ input.x = 0; input.y = 0;
   for(let i=0;i<40 && win.Mounts.ridingDebug.jumping;i++) win.Mounts.updateMountedMovement(1/60);
   input.x=0;input.y=0;
 }
+
+refillWheat();
 
 // Real world-Y vault planning: use the same ground/air API that PlayerJump exports.
 {
@@ -601,6 +616,7 @@ input.x = 0; input.y = 0;
   // A sufficiently close, reachable plateau must be crossed rather than merely hopped against.
   assert(mount.x >= 42*T && player.physicalFeetY === 1.15, 'pitched jump lands on the higher plateau');
   win.Combat = { deps: { getPlayerMeleeAimDirection: () => ({x: -1, y: -0.15, z: 0}) } };
+  mount.x = player.x = 42.5*T; // A faster vault carries far past the lip; return to it for the descent.
   assert(win.Mounts.jumpMount(), 'downward aim launches toward the lower plateau');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
   assert(mount.x < 42*T && player.physicalFeetY === 0, 'downward vault lands at the lower real elevation');
@@ -630,17 +646,18 @@ input.x = 0; input.y = 0;
   advance(480);
   const ordinaryCap = win.Mounts.mountedTopSpeedPxS();
   assert(Math.abs(ordinaryCap - deps.MOVE_SPEED*1.1) < 1e-6);
-  assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS() - ordinaryCap*1.42) < 1e-6);
+  assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS() - ordinaryCap*1.85) < 1e-6);
   assert(win.Mounts.accelerateMount());
   advance(120);
   const unbuffedPeak = win.Mounts.ridingDebug.speedPxS;
-  assert(Math.abs(unbuffedPeak - ordinaryCap*1.42) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
+  assert(Math.abs(unbuffedPeak - ordinaryCap*1.85) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
   mount.x = player.x = 32*T; mount.y = player.y = 10*T;
   assert(win.Mounts.jumpMount());
   const unbuffedVault = win.Mounts.ridingDebug.lastVault;
   for (let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
   assert.equal(win.Mounts.ridingDebug.jumping,false,'unbuffed gallop vault lands');
   advance(480);
+  refillWheat();
   cooking = 1.2; alchemy = 1.15; rested = 1.08;
   const playerBuff = cooking*alchemy*rested; // The same multiplicative player-run pipeline, not an additional mounted-only copy.
   advance(120);
@@ -686,6 +703,7 @@ input.x = 0; input.y = 0;
   assert.equal(player.physicalFeetY,3,'full-tier vault actually reaches upper surface');
   assert(mount.x>=42*T,'full-tier vault crosses the cliff face');
   win.Combat.deps.getPlayerMeleeAimDirection = () => ({x:-1,y:-.18,z:0});
+  mount.x = player.x = 42.5*T;
   assert(win.Mounts.jumpMount(),'downhill vault starts from the upper tier');
   for(let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
   assert.equal(win.Mounts.ridingDebug.jumping,false,'downhill vault lands');
@@ -787,7 +805,7 @@ input.x = 0; input.y = 0;
   win.Mounts.updateMountedMovement(1/60);
   win.Mounts.updateMountRide(1/60);
   assert(Math.abs(nativeX-mount.x/T)<1e-9 && Math.abs(nativeYaw-Math.PI/2)<1e-9, 'native rig sees vault XZ and yaw before its own update');
-  assert.equal(win.Mounts.mountedMeleeDamageMultiplier(), 1, 'standing vault cannot manufacture gallop damage');
+  assert(Math.abs(win.Mounts.mountedMeleeDamageMultiplier() - (1 + 0.6 * 0.65)) < 1e-6, 'a standing vault carries exactly the momentum its wheat paid for');
   assert.equal(mount.groundShadow.position.y, 0, 'airborne mount shadow stays on support');
   assert.equal(mount._ringHud.position.y, 0, 'airborne mount resource rings stay on support');
   assert(group.quaternion.angle > 0, 'animal root is actually pitched upward');
@@ -801,7 +819,7 @@ input.x = 0; input.y = 0;
   assert(Math.hypot(riderMesh.position.x-group.position.x,riderMesh.position.z-group.position.z)>0, 'rider follows the tilted seat instead of floating above the old center');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
   assert(Math.abs(group.position.x-mount.x/T)<1e-9 && Math.abs(group.position.y-player.physicalFeetY)<1e-9, 'render reaches endpoint on touchdown rather than trailing');
-  assert.equal(win.Mounts.mountedMeleeDamageMultiplier(), 1, 'touchdown cannot grant standing-vault momentum damage either');
+  assert(win.Mounts.ridingDebug.speedPxS >= win.Mounts.mountedTopSpeedPxS() * 0.6 - 1e-6, 'the earned speed carries through touchdown');
   const landedRenderY = group.position.y;
   win.Mounts.updateMountRide(1/60);
   assert.equal(group.position.y, landedRenderY, 'repeated render cannot lose exact landing height');
@@ -887,6 +905,7 @@ input.x = 0; input.y = 0;
   const landings = []; // Compare the gravity phase independently of the launch clock.
   for (const fps of [30,60,120]) {
     mount.x = player.x = launchX; mount.y = player.y = launchY;
+    win.__resetRiding();
     assert(win.Mounts.jumpMount());
     const vault = win.Mounts.ridingDebug.lastVault;
     let elapsed = 0;
@@ -918,6 +937,7 @@ input.x = 0; input.y = 0;
   const windResults = [];
   for (const fps of [30,60,120,0]) {
     mount.x = player.x = launchX; mount.y = player.y = launchY;
+    win.__resetRiding();
     let chargedSeconds = 0; // Observe the real mounted commit's accepted duration, not requested frame time.
     win.ResourceSystem = {
       ...resourceSystem,
