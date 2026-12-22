@@ -301,18 +301,19 @@
       reason:'Examining the emptied Harlyao vault',
       participants:[{id:'player',channels:['movement','tools','actions','camera']}],
     }) || null; // Real game input gating; the overlay alone does not block mobile combat and movement.
-    document.exitPointerLock?.(); // Restore ordinary pointer behavior for the investigation's Continue button.
-    const overlay = document.createElement('div'); // Accessible investigation dialogue after movement and combat are locked.
-    overlay.id = 'delversVaultInvestigation';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:99990;display:flex;align-items:flex-end;justify-content:center;padding:0 14px 7vh;background:rgba(0,0,0,.08);pointer-events:auto';
-    const panel = document.createElement('div'); // Accessible mobile-readable dialogue in place of a console-only investigative toast.
-    panel.style.cssText = 'box-sizing:border-box;width:min(95vw,580px);padding:16px 20px;border:1px solid #827c68;border-radius:12px;background:rgba(21,19,17,.93);color:#f4efe3;font:16px/1.5 serif;box-shadow:0 8px 24px #0009';
-    const label = document.createElement('p');
-    label.style.cssText = 'margin:0 0 16px';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.style.cssText = 'display:block;margin-left:auto;border:1px solid #b1a58e;border-radius:8px;background:#443a2e;color:white;font:600 15px sans-serif;padding:10px 19px;min-height:44px';
-    panel.append(label,button);overlay.append(panel);
+    document.exitPointerLock?.(); // Restore ordinary pointer behavior for the dialogue window's buttons.
+    // The game's standard dialogue window (#npcDialogue) narrates the investigation, like livestock-dialogue.js
+    // borrows it: same styling, and it is already a data-ctrl-panel, so a controller focuses Continue (A) and
+    // Leave (B, data-ctrl-cancel) with no extra wiring. No speaker, so no portrait, hearts or voice ticks.
+    const shell = document.getElementById('npcDialogue');
+    const nameEl = document.getElementById('npcDialogueName'), heartsEl = document.getElementById('npcDialogueHearts');
+    const textEl = document.getElementById('npcDialogueText');
+    const continueBtn = document.getElementById('npcDialogueContinue'), leaveBtn = document.getElementById('npcDialogueLeave');
+    if (!shell || !textEl || !continueBtn || !leaveBtn || shell.classList.contains('open')) {
+      actionLock?.release?.();progress.running = false;progress.phase = 'vault-investigation-blocked';return false;
+    }
+    const portrait = document.getElementById('npcPortraitCanvas'), arc = document.getElementById('arcContainer');
+    const shellBefore = {continueDisplay:continueBtn.style.display,leaveDisplay:leaveBtn.style.display};
     const shots = [
       { id:'empty_pedestal',position:{x:7.3,y:2.02,z:8.2},target:{x:6.5,y:.83,z:5.4},fovDeg:32,blendSeconds:.65,
         text:'The pedestal is empty. Someone has already been here — and taken whatever was hidden in the vault.' },
@@ -323,8 +324,13 @@
     const close = (finished) => {
       if (closed) return;
       closed = true;
-      document.removeEventListener('keydown',onKey);
-      overlay.remove();
+      document.removeEventListener('click',onClick,true);
+      window.removeEventListener('keydown',onKey,true);
+      shell.classList.remove('open');
+      shell.setAttribute('aria-hidden','true');
+      textEl.textContent = '';
+      continueBtn.style.display = shellBefore.continueDisplay;leaveBtn.style.display = shellBefore.leaveDisplay;
+      arc?.classList.remove('arc-hidden');
       camera.deactivate();
       actionLock?.release?.();
       progress.running = false;
@@ -335,24 +341,43 @@
     };
     const draw = () => {
       const shot = shots[stage];
-      label.textContent = shot.text;
-      button.textContent = stage === shots.length - 1 ? 'Finish investigation' : 'Continue';
+      if (window.DialogueRichText) window.DialogueRichText.render(textEl, window.DialogueRichText.parse(shot.text));
+      else textEl.textContent = shot.text;
+      continueBtn.setAttribute('aria-label', stage === shots.length - 1 ? 'Finish investigation' : 'Continue');
       camera.activate('map_i_dev_random_ruin', {
         id:'story_vault_'+shot.id,
         label:'Forgotten Harlyao Vault — '+shot.id,
         position:shot.position,target:shot.target,fovDeg:shot.fovDeg,blendSeconds:shot.blendSeconds,
         stagePlayer:false,fadePets:true,horizontalCameraCollision:false,
       },{reason:'story-vault-investigation'});
-      button.focus();
     };
-    const advance = () => { if (++stage >= shots.length) close(true); else draw(); };
-    const onKey = event => {
-      if (event.key === 'Escape') {event.preventDefault();close(false);}
-      else if (event.key === 'Enter' && event.target !== button) {event.preventDefault();advance();}
-    }; // Controller/keyboard fallback uses the focused button's native Activate action.
-    button.addEventListener('click',advance);
-    document.addEventListener('keydown',onKey);
-    document.body.appendChild(overlay);
+    const advance = () => { if (closed) return; if (++stage >= shots.length) close(true); else draw(); };
+    // Capture phase, like livestock-dialogue.js: these buttons belong to this narration while it is open, and
+    // game.js's own handlers stay idle because no NPC conversation is open.
+    const onClick = event => {
+      const id = event.target?.closest?.('#npcDialogueContinue,#npcDialogueLeave')?.id;
+      if (!id) return;
+      event.preventDefault();event.stopImmediatePropagation();
+      if (id === 'npcDialogueLeave') close(false); else advance();
+    };
+    const onKey = event => { // Keyboard matches NPC dialogue: E / Enter / Space continue, Escape leaves.
+      const key = String(event.key || '').toLowerCase();
+      if (!['e','enter',' ','escape'].includes(key)) return;
+      event.preventDefault();event.stopImmediatePropagation();
+      if (event.repeat) return;
+      if (key === 'escape') close(false); else advance();
+    };
+    window.WorldPopupText?.clearInteractionPrompts?.();
+    window.DialogueContent?.hideChoiceButtons?.();
+    if (nameEl) nameEl.textContent = 'Forgotten Harlyao Vault';
+    if (heartsEl) heartsEl.textContent = '';
+    portrait?.getContext?.('2d')?.clearRect(0,0,portrait.width,portrait.height);
+    arc?.classList.add('arc-hidden');
+    continueBtn.style.display = '';leaveBtn.style.display = '';
+    document.addEventListener('click',onClick,true);
+    window.addEventListener('keydown',onKey,true);
+    shell.classList.add('open');
+    shell.setAttribute('aria-hidden','false');
     draw();
     return true;
   }
