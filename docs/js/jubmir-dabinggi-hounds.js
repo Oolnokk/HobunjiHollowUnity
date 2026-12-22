@@ -7,8 +7,8 @@
   const CREATURE_KIND = 'dabinggi-hound'; // Used for both runtime companions and the rescue-cutscene coat override.
   const TWO_HOUND_THRESHOLD = 0x40000000; // One quarter of the unsigned hash range; used for ordinary caravan escort counts.
   const POLL_MS = 100; // Used to follow scheduler/area transitions without touching the main render loop.
-  const BASE_COLOR = '#4f3f36'; // Existing Black-Brown fur swatch; used as the pair's shared near-black base coat.
-  const STRIPE_COLOR = '#ae8430'; // Existing Golden fur swatch; used for the pair's shared goldish stripe layer.
+  const BASE_COLOR = '#29262a'; // Black fur swatch; the pair's shared base coat.
+  const SECONDARY_COLOR = '#a47650'; // Fawn fur swatch; the pair's shared secondary coat, shown by the stripe layer.
   const status = { // Mobile-readable diagnostics exposed through debugSnapshot().
     installed: false,
     ownerPresent: false,
@@ -33,9 +33,10 @@
   function makeJubmirHoundGenotype() {
     return {
       base: { color: BASE_COLOR, copies: 2, inheritance: 'dominant' },
+      secondary: { color: SECONDARY_COLOR, copies: 2, inheritance: 'dominant' }, // Without this, CreatureGenetics reads mitts.color as body color B and repaints the stripes with it.
       mitts: { color: BASE_COLOR, copies: 0, inheritance: 'dominant', enabled: false },
       spectacles: { color: BASE_COLOR, copies: 0, inheritance: 'dominant', enabled: false },
-      stripes: { color: STRIPE_COLOR, copies: 2, inheritance: 'dominant', enabled: true },
+      stripes: { color: SECONDARY_COLOR, copies: 2, inheritance: 'dominant', enabled: true },
       sizeClass: 'medium',
     };
   }
@@ -479,7 +480,7 @@
   function debugSnapshot() {
     return {
       ...status,
-      coat: { base: BASE_COLOR, stripes: STRIPE_COLOR, pattern: 'stripes' },
+      coat: { base: BASE_COLOR, stripes: SECONDARY_COLOR, pattern: 'stripes' },
       traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, targetHounds: entry.houndCount, lostSlots: entry.lostSlots, bag: !!entry.bag, bagNodes: entry.bag?.parent?.children?.filter(child => child.userData?.npcOnlyBurden && child.userData?.authoredFurnitureKey === BAG_KEY).length || 0, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height, width: entry.mount.width, rigAxes: [entry.mount.rigX, entry.mount.rigY], medianScale: entry.mount.medianScale, compensated: entry.mount.compensated, centroid: [entry.mount.cx, entry.mount.cy, entry.mount.cz], planeY: entry.mount.planeY } : null, area: entry.master.areaId })),
       trackedHounds: [...owners.values()].flatMap(entry => [...entry.hounds]).map(hound => ({
         owner: hound.npcCompanionOwnerId,
