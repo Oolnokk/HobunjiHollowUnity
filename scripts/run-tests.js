@@ -28,6 +28,7 @@ const SLOW = new Set([
 
 // Need Playwright; run by their dedicated browser workflow steps.
 const BROWSER = new Set([
+  'test-windblown-audio-browser.js', // Real PCM/HRTF readback runs after Chromium installation.
   'test-combat-lunge-trail-browser.js', // Real shader readback runs after Chromium installation.
   'test-particle-compositor-browser.js', // Real browser regression runs after Chromium installation.
   'test-depth-outline-experiments-browser.js', // Real Three r128 / WebGL depth textures, run by regression-suite after installing Chromium.

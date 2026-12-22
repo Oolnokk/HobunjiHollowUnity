@@ -112,6 +112,9 @@ jobs:
       - name: Clothing species fit runtime portrait browser smoke
         if: steps.select.outputs.clothing == 'true'
         run: node scripts/test-clothing-fit-runtime-browser.js
+      - name: Windblown actor SFX real PCM and HRTF output
+        if: steps.select.outputs.windblown_audio == 'true'
+        run: node scripts/test-windblown-audio-browser.js
       - name: Kurraya Music Lab mobile arpeggio and meter browser smoke
         if: steps.select.outputs.music == 'true'
         run: node scripts/music-lab-arpeggio-meter-browser.js

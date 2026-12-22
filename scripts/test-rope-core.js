@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // Pins RopeCore to the original rope arithmetic from js/dev-random-ruin-simple-puzzles.js,
-// except for intentional held-adjust straightening and movement-driven restart from rest.
+// except for intentional held-adjust straightening, restart from rest and the shared physical stop on empty ropes.
 // The reference paths still check the same collision handling and ordinary swing math bit-for-bit.
 const assert = require('assert');
 const RC = require('../docs/js/rope-core.js');
@@ -57,6 +57,7 @@ const ref = {
     rope.omega += (-ROPE_GRAVITY / Math.max(.4, rope.length)) * Math.sin(rope.angle) * dt;
     rope.omega *= Math.exp(-.28 * dt);
     rope.angle += rope.omega * dt;
+    if (Math.abs(rope.angle) > ROPE_MAX_ANGLE) { rope.angle = Math.sign(rope.angle) * ROPE_MAX_ANGLE; rope.omega *= .72; } // Empty ropes respect the same physical stop.
     const candidate = ref.ropeBobAt(rope), from = rope.lastSafeBob || ref.ropeBobAt(rope, priorAngle);
     if (blocked(from, candidate)) { rope.angle = priorAngle; rope.omega *= -.18; rope.collisionStops++; }
     return ref.ropeBobAt(rope);
@@ -222,44 +223,107 @@ RC.stepAttached(r2, { forward: -1, side: 0 }, 1, gentle); assert.equal(r2.length
 RC.stepAttached(r2, { forward: 1, side: 0 }, 10, gentle); assert.equal(r2.length, RC.MIN_LENGTH, 'and shortens down to the minimum');
 const blocked = RC.create({ anchor: { x: 0, y: 4, z: 0 }, length: 3 }); blocked.omega = 2;
 RC.stepIdle(blocked, 1 / 60, () => true); assert.equal(blocked.angle, 0, 'a blocked step is undone'); assert(blocked.omega < 0, 'and bounces back'); assert.equal(blocked.collisionStops, 1);
-// ----- Opt-in camera-relative plane steering; legacy unsteered rope parity above stays exact.
+// ----- Camera-relative steering: a bidirectional plane, gated to the apex,
+// at most 30 degrees per half-swing. Unsteered parity above stays exact.
 const steerBase=()=>{const r=RC.create({anchor:{x:0,y:5,z:0},length:3,angle:-.7});r.omega=1.7;return r;};
+const sideInput = r => RC.intent(r,{x:0,z:1,strength:1},null,true); // A camera-relative right-angle movement request.
 const steered=steerBase();
-const swingOmega=steered.omega;
-const stickZ=RC.intent(steered,{x:0,z:1,strength:1},null,true); // Published world-relative left-stick forward after camera rotation.
+const stickZ=sideInput(steered);
 assert.equal(stickZ.steerX,0);assert.equal(stickZ.steerZ,1);
 RC.stepAttached(steered,stickZ,1/60,gentle);
-assert(steered.yaw>0 && steered.yaw<.08,'side steering starts gradual turning; it never snaps to the Z axis');
-assert(steered.omega!==0 && Math.sign(steered.omega)===Math.sign(swingOmega),'turning preserves nonzero pendulum momentum');
-for(let i=0;i<90;i++){
-  const move=RC.intent(steered,{x:0,z:1,strength:1},null,true);
-  RC.stepAttached(steered,move,1/60,gentle);
+assert.equal(steered.yaw,0,'a fast center-of-arc swing cannot turn');
+assert(steered.omega>0,'steering does not stop existing motion');
+let apexTurns=0; // Count actual steering frames rather than assuming a particular timestep reaches an apex.
+for(let i=0;i<600;i++){
+  const priorYaw=steered.yaw;
+  const priorAngle=steered.angle;
+  const gate= Math.sqrt(RC.GRAVITY/steered.length)*Math.abs(priorAngle)*RC.STEER_APEX_WINDOW;
+  const inWindow=Math.abs(priorAngle)>=RC.MAX_ANGLE-1e-6 || Math.abs(steered.omega)<gate;
+  RC.stepAttached(steered,sideInput(steered),1/60,gentle);
+  if(Math.abs(steered.yaw-priorYaw)>1e-10) { assert(inWindow,'only near the top of an arc may the rope turn');apexTurns++; }
+  assert(steered.steerApexUsed<=RC.STEER_APEX_LIMIT+1e-9,'accepted rotation is capped at 30 degrees on each side');
+  if(i===119)assert(steered.yaw<=RC.STEER_APEX_LIMIT+1e-9,'one apex cannot redirect a rope by 90 degrees');
 }
-assert(Math.abs(steered.yaw-Math.PI/2)<.08,'held world-Z movement eases the active swing plane toward Z');
+assert(apexTurns>10 && Math.abs(steered.yaw-Math.PI/2)<.08,'successive apices can gradually redirect a rope toward the camera-relative input');
 const heldYaw=steered.yaw;
 for(let i=0;i<40;i++)RC.stepAttached(steered,RC.intent(steered,{x:0,z:0,strength:0},null,true),1/60,gentle);
 assert.equal(steered.yaw,heldYaw,'neutral stick leaves the selected swing plane in place');
 assert.equal(steered.steerYawRate,0,'neutral stick generates no residual lateral release velocity');
-const turnRelease=steerBase();
-const sideways=RC.intent(turnRelease,{x:0,z:1,strength:1},null,true);
-RC.stepAttached(turnRelease,sideways,1/60,gentle);
+
+// Reversing forward/back must pump the same line, not reverse its bearing.
+for(const yaw of [0,.77,2.8,-2.4]){
+  const r=RC.create({anchor:{x:0,y:5,z:0},length:3,yaw}); r.omega=.4;
+  let peak=0; // Compare signed pumping and lateral drift under a rotated camera.
+  for(let i=0;i<60*20;i++){
+    const dir=Math.sign(r.omega)||1;
+    RC.stepAttached(r,RC.intent(r,{x:dir*Math.cos(yaw),z:dir*Math.sin(yaw),strength:1},null,true),1/60,gentle);
+    assert(Math.abs(r.yaw-yaw)<1e-10,'alternating forward/back never rotates the swing plane');
+    assert(Math.abs(r.bob.x*Math.sin(yaw)-r.bob.z*Math.cos(yaw))<1e-9,'bob stays on the intended forward/back line');
+    peak=Math.max(peak,Math.abs(r.angle));
+  }
+  assert(peak>.9,'signed pumping still builds amplitude');
+}
+const positive=steerBase(),negative=steerBase();
+positive.omega=negative.omega=0; // At the same apex, exactly opposite camera movement selects the same perpendicular plane.
+RC.stepAttached(positive,sideInput(positive),1/60,gentle);
+RC.stepAttached(negative,RC.intent(negative,{x:0,z:-1,strength:1},null,true),1/60,gentle);
+assert(positive.yaw>0&&positive.yaw<.08,'direction changes gradually at the apex');
+assert.equal(negative.yaw,positive.yaw,'opposite side vectors do not choose opposite yaw directions');
+
+const turnRelease=steerBase();turnRelease.omega=0;
+RC.stepAttached(turnRelease,sideInput(turnRelease),1/60,gentle);
 const released=RC.releaseFlight(turnRelease);
-const forward= Math.cos(turnRelease.yaw)*Math.cos(turnRelease.angle)*turnRelease.length*turnRelease.omega;
-assert(Math.abs(released.vx-forward)>1e-4,'mid-turn release includes the lateral tangent of the turning rope');
-const beforeTurn=RC.bobAt(turnRelease),beforeYaw=turnRelease.yaw;
-const reject=RC.stepAttached(turnRelease,RC.intent(turnRelease,{x:0,z:1,strength:1},null,true),1/60,()=>true);
+const forward=Math.cos(turnRelease.yaw)*Math.cos(turnRelease.angle)*turnRelease.length*turnRelease.omega;
+assert(Math.abs(released.vx-forward)>1e-4,'mid-apex release includes the actual lateral tangent');
+const beforeTurn=RC.bobAt(turnRelease),beforeYaw=turnRelease.yaw,beforeUsed=turnRelease.steerApexUsed;
+const reject=RC.stepAttached(turnRelease,sideInput(turnRelease),1/60,()=>true);
 assert(reject.blocked,'steered bobs obey the original solid sweep');
 assert.equal(turnRelease.yaw,beforeYaw,'blocked steering rolls back the swing plane');
+assert.equal(turnRelease.steerApexUsed,beforeUsed,'blocked steering does not consume the turn budget');
 assert.equal(turnRelease.steerYawRate,0,'blocked steering cannot create phantom lateral launch momentum');
 assert.deepEqual(RC.bobAt(turnRelease),beforeTurn,'blocked steering leaves the rider on the safe side');
 for(const hz of [30,60,120]){
   const r=steerBase();
-  for(let i=0;i<hz;i++)RC.stepAttached(r,RC.intent(r,{x:0,z:1,strength:1},null,true),1/hz,gentle);
-  assert(Math.abs(r.yaw-1.4041867974)<.04,'stick turn rate remains effectively frame-rate independent at '+hz+' Hz: '+r.yaw);
+  for(let i=0;i<hz*4;i++)RC.stepAttached(r,sideInput(r),1/hz,gentle);
+  assert(Math.abs(r.yaw-2*RC.STEER_APEX_LIMIT)<.04,'apex turn rate stays effectively frame-rate independent at '+hz+' Hz: '+r.yaw);
 }
 const stationary=RC.create({anchor:{x:0,y:5,z:0},length:3});
-for(let i=0;i<90;i++)RC.stepAttached(stationary,RC.intent(stationary,{x:0,z:1,strength:1},null,true),1/60,gentle);
-assert(stationary.yaw>1.45,'a neutral, vertical rope can steer sideways without an Adjust hold');
-assert(RC.bobAt(stationary).z>.1,'side-only steering seeds a meaningful swing in the requested direction');
-
-console.log('rope-core: ok (' + 'parity with the original rope arithmetic across randomized states and long sequences' + ')');
+for(let i=0;i<90;i++)RC.stepAttached(stationary,sideInput(stationary),1/60,gentle);
+assert(stationary.yaw>1.45,'a motionless, vertical rope can select its initial swing plane without an Adjust hold');
+assert(RC.bobAt(stationary).z>.1,'side-only input seeds a swing in the requested direction');
+// Payload and rider are mutually exclusive and use the same occupied
+// pendulum, including its maximum angle. The only difference is input/release.
+{
+  const load=RC.create({anchor:{x:0,y:4,z:0},length:2.4});
+  const rider=RC.create({anchor:load.anchor,length:load.length});
+  load.burden={id:'test'}; rider.attached=true;
+  load.omega=rider.omega=9.5/load.length;
+  for(let i=0;i<180;i++){
+    RC.stepIdle(load,1/60,gentle);
+    RC.stepAttached(rider,{forward:0,side:0},1/60,gentle);
+    sameState(load,rider,'payload follows rider without manual pump');
+    assert(Math.abs(load.angle)<=RC.MAX_ANGLE);
+    load.lastSafeBob=RC.clonePoint(load.bob); rider.lastSafeBob=RC.clonePoint(rider.bob);
+  }
+  for(const occupied of [load,rider]){
+    assert.equal(RC.catchesAirborne(occupied,occupied.bob),false);
+    assert.equal(RC.catchesAirborne(occupied,occupied.bob,{endOnly:true}),false);
+    assert.equal(RC.catchFromFlight(occupied,{...occupied.bob,vx:2,vy:0,vz:0}),null);
+  }
+}
+// A short cave rope previously spun past the ceiling after a max-strength
+// release. Use the actual occupied/released equations, not a separate model.
+for(const length of [.4,.9,1.7,2.4,3.2]){
+  const r=RC.create({anchor:{x:0,y:4,z:0},length});
+  r.burden={};r.omega=9.5/length;r.outSign=1;r.prevOut=r.omega;r.detachAngleRad=RC.MAX_ANGLE;
+  let mode;
+  for(let i=0;i<500&&!mode;i++){RC.stepBurden(r,1/60);mode=RC.burdenReleaseMode(r);}
+  assert(mode,'a struck rope releases');
+  r.burden=null;
+  for(let i=0;i<200;i++){
+    RC.stepIdle(r,1/60,gentle);
+    assert(Math.abs(r.angle)<=RC.MAX_ANGLE+1e-9,'empty rope cannot spin above its authored swing limit');
+    assert(r.bob.y<=r.anchor.y,'empty rope cannot swing through its ceiling');
+  }
+}
+console.log('rope-core: ok (' + 'reference parity with the documented physical and control changes across randomized states and long sequences' + ')');

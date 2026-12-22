@@ -208,12 +208,12 @@
     return false;
   }
 
-  function sweptRopePoint(from,to,radius=ROPE_COLLISION_RADIUS) {
+  function sweptRopePoint(from,to,radius=ROPE_COLLISION_RADIUS,motion=null) {
     const dx=Number(to.x)-Number(from.x),dz=Number(to.z)-Number(from.z),distance=Math.hypot(dx,dz);
     const steps=Math.max(1,Math.ceil(distance/.18));
     let last={x:Number(from.x),y:Number(from.y),z:Number(from.z)};
-    const shaftMotion=state?.activeRope?.shaftRopeId||state?.flight?.shaftRopeId; // Shaft ropes sweep the same solid voxels as other player movement.
-    const layeredMotion=state?.activeRope?.externalRopeChain||state?.flight?.layerRopeChain; // Layered wing ropes also sweep across narrow progression gates.
+    const shaftMotion=motion ? motion.shaftRopeId : state?.activeRope?.shaftRopeId||state?.flight?.shaftRopeId; // Shaft ropes sweep the same solid voxels as other player movement.
+    const layeredMotion=motion ? motion.externalRopeChain||motion.layerRopeChain : state?.activeRope?.externalRopeChain||state?.flight?.layerRopeChain; // Layered wing ropes also sweep across narrow progression gates.
     const ruin=window.DevRandomRuin; // Voxel collision authority for both layered routes.
     for(let step=1;step<=steps;step++){
       const t=step/steps;
@@ -899,8 +899,8 @@
 
   function releaseRope(rope) {
     if (!rope?.attached) return false;
-    const bob = updateRopeVisual(rope);
-    const flight = { ...RopeCore.releaseFlight(rope, bob), ropeId:rope.id,
+    updateRopeVisual(rope);
+    const flight = { ...RopeCore.releaseFlight(rope,rope.bob), ropeId:rope.id,
       layerRopeChain:rope.externalRopeChain===true,shaftRopeId:rope.shaftRopeId }; // Preserve 3D gate collision authority after rope release.
     state.flight = window.PlayerJump?.beginFlight?.(flight, { external:true, source:'ruin rope swing', ropeId:rope.id }) || flight; // Shared physical airborne state; the ruin retains the layered collision integrator.
     rope.attached = false;
@@ -1046,7 +1046,7 @@
   // with their velocity turned into swing so rope-to-rope chains keep momentum.
   function catchRopeInFlight(rope,f) {
     const contact=rope.shaftRopeId?{...f,...rope.bob}:f; // Keep the proven shaft rope at its full deployed length.
-    RopeCore.catchFromFlight(rope,contact);
+    if (!RopeCore.catchFromFlight(rope,contact)) return false;
     rope.attached=true;rope.braking=false;rope.airCatchCount++;
     rope.rideEpoch=(rope.rideEpoch||0)+1; // A fresh attachment invalidates brake presses from the previous ride.
     state.flight=null;
@@ -1054,7 +1054,7 @@
     state.activeRope=rope;
     holsterRopeEquipment();
     rope.lastSafeBob=clonePoint(updateRopeVisual(rope));
-    setPlayerWorld(rope.lastSafeBob,true,false);
+    setPlayerWorld(rope.bob,true,false);
     deps?.showToast?.('Caught the next rope!',true);
     return true;
   }
@@ -1072,7 +1072,7 @@
         y: from.y + (f.y - from.y) * i / samples,
         z: from.z + (f.z - from.z) * i / samples };
       for (const rope of state.ropes) {
-        if (rope.attached || rope.burden || rope.id === f.ropeId || !ropeCatchPoint(rope, point)) continue;
+        if (!RopeCore.isFree(rope) || rope.id === f.ropeId || !ropeCatchPoint(rope, point)) continue;
         return catchRopeInFlight(rope, point);
       }
     }
@@ -2535,7 +2535,7 @@
   }
 
   const fixedBrakeIntent=Object.freeze({forward:0,side:0}); // The shaft brake stops the swing without moving it out of the generated route.
-  const ropeSweepBlocked=(from,to)=>sweptRopePoint(from,to).blocked;
+  const ropeSweepBlocked=(from,to,rope)=>sweptRopePoint(from,to,ROPE_COLLISION_RADIUS,rope).blocked; // Each rope determines its story collisions, not another player flight.
   function adjustmentIntent(rope) {
     const camera=deps?.getActiveCamera?.()||window.Combat?.deps?.getActiveCamera?.();
     if(!camera?.getWorldDirection)return ropeIntent(rope);
@@ -2569,7 +2569,7 @@
   }
 
   function updateIdleRope(rope,dt) {
-    RopeCore.stepIdle(rope,dt,ropeSweepBlocked);
+    if (!rope.burden || !window.HangingRopes?.stepAdoptedBurden?.(rope,dt,ropeSweepBlocked)) RopeCore.stepIdle(rope,dt,ropeSweepBlocked);
     const bob=updateRopeVisual(rope);
     rope.lastSafeBob=clonePoint(bob);
   }
@@ -2675,13 +2675,11 @@
     if(state.lavaMaterial?.uniforms?.uTime)state.lavaMaterial.uniforms.uTime.value=now/1000; // Same animated water shader as ordinary water, recolored for lava.
     updateFlight(dt);
     resetDepartedRopes();
-    if(!state.flight){
-      for(const rope of state.ropes){
-        if(rope.attached)updateAttachedRope(rope,dt);
-        else updateIdleRope(rope,dt);
-      }
-      updateRopeHazards(now); // Ground proximity never grabs; only PlayerJump or a release flight calls catchAirborneRope.
+    for(const rope of state.ropes){
+      if(rope.attached)updateAttachedRope(rope,dt);
+      else if(!state.flight || (rope.burden&&(rope.armed||Math.abs(rope.angle)>.001||Math.abs(rope.omega)>.001)))updateIdleRope(rope,dt); // A struck burden continues its own swing even during the player's airborne flight.
     }
+    if(!state.flight)updateRopeHazards(now); // Ground proximity never grabs; only PlayerJump or a release flight calls catchAirborneRope.
     const ropeCamera=deps?.getActiveCamera?.()||null; // One camera lookup updates fire while airborne without affecting rope flight ownership.
     for(const rope of state.ropes)window.RuinRopeTorch?.tick?.(rope.torch,dt,ropeCamera);
   }
@@ -2780,7 +2778,7 @@
       })),
       ropes:state.ropes.map(rope=>({
         id:rope.id,roomId:rope.roomId,attached:rope.attached,braking:rope.braking,
-        length:+rope.length.toFixed(3),restLength:rope.restLength,restYaw:rope.restYaw,angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), steerYawRate:+(rope.steerYawRate||0).toFixed(3), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
+        length:+rope.length.toFixed(3),restLength:rope.restLength,restYaw:rope.restYaw,angle:+rope.angle.toFixed(3),omega:+rope.omega.toFixed(3),yaw:+rope.yaw.toFixed(3), steerYawRate:+(rope.steerYawRate||0).toFixed(3), apexSteerDegrees:+((rope.steerApexUsed||0)*180/Math.PI).toFixed(1), // Mobile/browser diagnostics prove movement input changes the live pendulum rather than a canned traversal.
         ceilingY:+rope.ceilingY.toFixed(3),ceilingMounted:rope.mount?.parent===state.group,weaponStowed:!!state.ropeHeldToolSnapshot,
         anchor:clonePoint(rope.anchor),bob:clonePoint(rope.bob),grabPoint:clonePoint(rope.grabPoint),
         bottomY:+(rope.anchor.y-rope.length).toFixed(3),minBobY:+(rope.minBobY||0).toFixed(3),

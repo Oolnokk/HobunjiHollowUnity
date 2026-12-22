@@ -2621,6 +2621,7 @@
     playCreatureBark,
     hasAnimalVoice,
     creatureAudioSpatial,
+    acousticDistancePx: animalVoiceAcousticDistancePx, // Shared elevation-aware distance without constructing a directional route or diagnostic snapshot.
     combatAudioSpatial,
     connectCombatSpatialDry, // Shared camera-relative HRTF path reused by vocal DSP and weapon cues.
     playAnimalVoiceUtterance,

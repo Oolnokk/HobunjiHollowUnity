@@ -94,10 +94,11 @@ function world() {
   assert(t.window.HangingRopes.setRiderBrake(rope,false));
   assert.equal(rope.braking,false);
   const before=t.player.physicalFeetY;
-  const oldYaw=rope.yaw; // The same camera-resolved left-stick signal should turn an outdoor furniture rope in motion.
+  const oldYaw=rope.yaw; // The same camera-resolved left-stick signal steers near the apex.
+  rope.angle=.65;rope.omega=0;rope.bob=t.window.RopeCore.bobAt(rope);rope.lastSafeBob={...rope.bob}; // Place the real runtime at a swing apex.
   t.input.x=0;t.input.y=1;
   for(let i=0;i<12;i++)t.step();
-  assert(rope.yaw>oldYaw+.1 && rope.yaw<Math.PI/2,'outdoor rider eases the rope toward stick-Z without stopping');
+  assert(rope.yaw>oldYaw+.1 && rope.yaw<=oldYaw+t.window.RopeCore.STEER_APEX_LIMIT+1e-9,'outdoor rider turns gradually at the top, capped at 30 degrees');
   assert.equal(t.player.angle,Math.PI/2,'outdoor rider faces the requested direction');
   assert.notEqual(rope.omega,0,'outdoor turning keeps the physical pendulum moving');
   t.input.x=1;t.input.y=0;
@@ -113,6 +114,49 @@ function world() {
   t.step();
   assert(t.player._freeJump?.phase!=='rope','release cannot auto-catch the same rope in the next frame');
   assert(Number.isFinite(before));
+}
+// A burden occupies the same exclusive slot as a player; the jump remains
+// airborne and cannot mutate the payload's position or momentum.
+{
+  const t=world(), core=t.window.RopeCore, HR=t.window.HangingRopes;
+  const scene={add(o){o.parent=this;}};
+  const rope=HR.registerRope({id:'loaded-cave-rope',mapId:'zone-test',scene,x:3.1,y:2.1,z:3.5,length:1.7,yaw:0});
+  const burden={id:'cask',mapId:'zone-test',group:{position:{set(x,y,z){Object.assign(this,{x,y,z});}}}};
+  assert(HR.attach(rope,burden));
+  const contact={...rope.bob,vx:3,vy:1,vz:0}; // Exact contact with the occupied rope, not a near miss.
+  assert(t.window.PlayerJump.beginFlight(contact,{source:'test approach'}));
+  assert.equal(HR.catchAirborneRope(contact),false,'loaded cave rope refuses a rider even at exact contact');
+  assert.equal(t.window.PlayerJump.beginRopeRide(rope),false,'direct flight transfer is also guarded');
+  assert.equal(core.catchFromFlight(rope,contact),null,'shared physics rejects occupied catches');
+  assert.equal(t.player._freeJump.phase,'air');
+  assert.equal(rope.omega,0,'a passing rider cannot pump the burden');
+  assert.equal(rope.burden,burden);
+  assert.equal(rope.length,1.7);
+  assert.deepEqual([burden.group.position.x,burden.group.position.y,burden.group.position.z],[rope.bob.x,rope.bob.y,rope.bob.z]);
+  t.window.Shattercasks={releaseBurdenWithVelocity(b){b.flying=true; return true;}};
+  assert(HR.applyStrike(rope,1,0,9.5));
+  for(let i=0;i<200 && rope.burden;i++)HR.tick(1/60);
+  assert.equal(rope.burden,null,'attack momentum leads to automatic release and frees the slot');
+  const nextContact={...rope.bob,vx:1,vy:0,vz:0}; // Same rope immediately after the payload has left.
+  assert(t.window.PlayerJump.beginFlight(nextContact,{source:'test approach after payload release'}));
+  assert(HR.catchAirborneRope(nextContact),'the unloaded rope is now catchable');
+  assert.equal(t.player._freeJump.phase,'rope');
+  const second={...burden,id:'second',flying:false,rope:null}; // A new burden cannot be attached while occupied by the rider.
+  assert.equal(HR.attach(rope,second),false);
+  assert(HR.releaseActiveRope());
+  assert.equal(t.player._freeJump.phase,'air');
+  assert(HR.canAttach(rope,second),'rider dismount frees the same slot');
+}
+{
+  const RC=require('../docs/js/rope-core.js');
+  const short=RC.create({anchor:{x:2,y:1.55,z:3},length:.9});
+  short.bob=RC.bobAt(short);
+  assert(RC.catchesAirborne(short,short.bob),'a low-ceiling rope shorter than ordinary minimum is catchable');
+  RC.catchFromFlight(short,{...short.bob,vx:1,vy:0,vz:0});
+  assert.equal(short.length,.9,'short ropes never extend through their authored maximum on catch');
+  short.braking=true;
+  RC.stepAttached(short,{forward:-1,side:0},.05,()=>false);
+  assert.equal(short.length,.9,'adjust cannot extend a short cave rope past its mount');
 }
 // Dodge is a normal rope-release input in ruins; it must not cancel the
 // resultant flight, and outdoors it should dismount instead of dropping the
@@ -169,9 +213,9 @@ function world() {
   const rope={id:'another-ordinary-rope',attached:false,burden:null};
   let catches=0; // Confirms both owner-controlled releases and ordinary airborne approaches reach the real catch path.
   const state={activeRope:null,flight:null,ropes:[rope]};
-  const catcher=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight',
+  const catcher=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight','RopeCore',
     ruinSource.slice(start,end)+'\nreturn catchAirborneRope;')(
-      state,()=>true,()=>true,()=>{catches++;return true});
+      state,()=>true,()=>true,()=>{catches++;return true},require('../docs/js/rope-core.js'));
   const released={x:1,y:2,z:3,ropeId:'previous-rope'};
   state.flight=released;
   assert.equal(catcher(released),true,'a released swing can catch an ordinary ruin rope');
@@ -182,13 +226,17 @@ function world() {
   state.flight=null;
   released.ropeId='different-rope';
   assert.equal(catcher(released),true,'ordinary mid-jump entry may grab the same rope');
+  rope.burden={id:'loaded'};
+  assert.equal(catcher(released),false,'the ruin air-catch refuses loaded ropes');
+  rope.burden=null; // The same rope can be caught again once its burden leaves.
+  assert.equal(catcher(released),true);
   const fast={x:3.75,y:.4,z:3.5,ropeId:'previous-rope'}; // A one-frame flight spanning both sides of a grip.
   state.flight=fast;
   let caughtAt=null; // Captures the actual swept sample at which the catch occurs.
-  const swept=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight',
+  const swept=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight','RopeCore',
     ruinSource.slice(start,end)+'\nreturn catchAirborneRope;')(
       state,()=>true,(_r,p)=>Math.abs(p.x-3.2)<=.15,
-      (_r,p)=>{caughtAt=p.x;return true});
+      (_r,p)=>{caughtAt=p.x;return true},require('../docs/js/rope-core.js'));
   assert.equal(swept(fast,{x:2.5,y:.4,z:3.5}),true,
     'a fast ruin rope release catches a grip even when both frame endpoints miss');
   assert(caughtAt>=3.05&&caughtAt<=3.35,'the catch happens on the swept path');
@@ -223,9 +271,9 @@ function world() {
       p=>{riderPoint=p;},deps);
   const pickStart=ruinSource.indexOf('  function catchAirborneRope(f, from = null) {');
   const pickEnd=ruinSource.indexOf('\n  // Lava material and world-UV lava geometry now live in js/planar-surfaces.js',pickStart);
-  const catchAirborne=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight',
+  const catchAirborne=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight','RopeCore',
     ruinSource.slice(pickStart,pickEnd)+'\nreturn catchAirborneRope;')(
-      state,()=>true,(r,p)=>core.catchesAirborne(r,p,{endOnly:!!r.shaftRopeId}),catchRopeInFlight);
+      state,()=>true,(r,p)=>core.catchesAirborne(r,p,{endOnly:!!r.shaftRopeId}),catchRopeInFlight,core);
   assert.equal(catchAirborne({x:0,y:0,z:0,vx:2,vy:0,vz:0}),false,'wrong-floor contact never attaches');
   assert.equal(catchAirborne({...rope.bob,vx:-2,vy:1,vz:0}),true,'an airborne approach catches the brush tip');
   assert.equal(state.activeRope,rope);
@@ -237,16 +285,20 @@ function world() {
 
   const updateStart=ruinSource.indexOf('  function ropeIntent(');
   const updateEnd=ruinSource.indexOf('  function updateIdleRope(',updateStart);
-  const updateAttachedRope=new Function('RopeCore','deps','updateRopeVisual','clonePoint','setPlayerWorld','sweptRopePoint','ropeDirection','window',
+  const updateAttachedRope=new Function('RopeCore','deps','updateRopeVisual','clonePoint','setPlayerWorld','sweptRopePoint','ropeDirection','window','ROPE_COLLISION_RADIUS',
     ruinSource.slice(updateStart,updateEnd)+'\nreturn updateAttachedRope;')(
     core,deps,r=>(r.bob=core.bobAt(r)),p=>({...p}),
-    p=>{riderPoint=p;},()=>({blocked:false}),{},window);
+    p=>{riderPoint=p;},()=>({blocked:false}),{},window,core.COLLISION_RADIUS);
   for(let i=0;i<20;i++)updateAttachedRope(rope,.016);
   assert(rope.angle<-.1,'the normal rope pendulum continues to pump after automatic catch');
+  assert.equal(rope.yaw,0,'backward pumping on the shaft rope does not reverse its plane');
+  rope.angle=-.7;rope.omega=0;rope.bob=core.bobAt(rope);rope.lastSafeBob={...rope.bob}; // Exercise a camera change at the apex itself.
+  player.inputX=0;player.inputY=1;
+  for(let i=0;i<12;i++)updateAttachedRope(rope,.016);
+  const directedYaw=rope.yaw; // Actual ruin driver, now at the end of its swing.
   const swingBeforeBrake=Math.abs(rope.angle); // The authored shaft rider and ordinary ropes use the same held straightener.
-  const directedYaw=rope.yaw; // A normal unbraked shaft swing now turns toward the stick without requiring Adjust.
-  assert(Math.abs(directedYaw)>0.1,'shaft rope steers while preserving its existing pendulum velocity');
-  assert.equal(bodyYaw,Math.PI,'unbraked left-stick movement turns the rider toward the intended direction');
+  assert(directedYaw>.1&&directedYaw<=core.STEER_APEX_LIMIT,'shaft rope can steer at the apex without snapping');
+  assert.equal(bodyYaw,Math.PI/2,'unbraked left-stick movement turns the rider toward the intended direction');
   const controlsStart=ruinSource.indexOf('  function getRidingRope() {');
   const controlsEnd=ruinSource.indexOf('  function getInteractionControls() {',controlsStart);
   assert(controlsStart>=0&&controlsEnd>controlsStart,'rope adjust exposes its real control-state owner');
@@ -276,7 +328,7 @@ function world() {
   player.inputX=1;
   for(let i=0;i<16;i++)updateAttachedRope(rope,.05);
   assert(Math.abs(rope.angle)>0.01&&Math.abs(rope.omega)>0.01,'camera-relative movement after Adjust restarts the swing without a new brake');
-  assert(Math.abs(rope.yaw-directedYaw)>0.1,'shaft steering keeps turning toward the opposite stick heading after rest');
+  assert(Math.abs(rope.yaw-directedYaw)>0.1,'a stationary shaft can choose a new initial plane after rest');
   assert(rope.bob.x>0,'a direction change restarts the swing toward the commanded world-X destination');
   assert.equal(rope.length,4.14,'restarting preserves the authored shaft rope length');
   assert.deepEqual(riderPoint,rope.bob);
@@ -295,6 +347,23 @@ function world() {
   core.stepAttached(rope,{forward:1,side:0,cameraYaw:Math.PI},.05,()=>true);
   assert.equal(rope.yaw,Math.PI/2,'blocked adjustment rolls back camera yaw');
   assert.equal(rope.length,4.14,'blocked adjustment rolls back length');
+}
+// An adopted pendulum uses its own shaft / layered collision context even
+// when a player is currently hanging or flying elsewhere.
+{
+  const from=ruinSource.indexOf('  function sweptRopePoint(');
+  const to=ruinSource.indexOf('  function seededRng(',from);
+  const state={activeRope:null,flight:{shaftRopeId:'other-route',layerRopeChain:true}};
+  let shaftQueries=0;
+  const window={DevRandomRuin:{shaftSegmentHit(){shaftQueries++;return {}},shaftBodyBlocksAtFeet(){return false}}};
+  const sweep=new Function('state','window','ROPE_COLLISION_RADIUS','ropeBlockedAt','segmentBoxInterval',
+    ruinSource.slice(from,to)+'\nreturn sweptRopePoint;')(state,window,.24,()=>false,()=>null);
+  const a={x:0,y:1,z:0},b={x:.4,y:1,z:0};
+  assert.equal(sweep(a,b,.24,{id:'ordinary'}).blocked,false,'an ordinary loaded rope must not inherit the player’s layered collision context');
+  assert.equal(shaftQueries,0);
+  assert.equal(sweep(a,b,.24,{externalRopeChain:true}).blocked,true,'a layered payload respects its own gate');
+  state.flight=null;
+  assert.equal(sweep(a,b,.24,{externalRopeChain:true}).blocked,true,'a layered payload still checks gates when the player is not on its route');
 }
 // Every generated ruin rope is also the SAME object consumed by the burden
 // attachment system; registering one does not create a second pendulum.
@@ -322,7 +391,23 @@ function world() {
   assert.strictEqual(rope.burden,burden);
   assert.strictEqual(burden.rope,rope);
   assert.equal(t.window.HangingRopes.catchAirborneRope({...rope.bob,vx:0,vy:0,vz:0}),false,
-    'a burden-occupied rope is never a competing player grab');
+    'an adopted rope is only caught by its owning ruin runtime');
+  // Drive the actual ruin update function with the real adopted rope graph;
+  // visual and payload motion must be synchronized before the next combat tick.
+  const nativeStart=ruinSource.indexOf('  function updateIdleRope(rope,dt) {');
+  const nativeEnd=ruinSource.indexOf('  function updateFlight(',nativeStart);
+  const nativeStep=new Function('window','RopeCore','ropeSweepBlocked','updateRopeVisual','clonePoint',
+    ruinSource.slice(nativeStart,nativeEnd)+'\nreturn updateIdleRope;')(
+      t.window,core,()=>false,r=>(r.bob=core.bobAt(r)),core.clonePoint);
+  burden.group.parent=sharedScene;
+  burden.group.position={set(x,y,z){Object.assign(this,{x,y,z});}};
+  assert(t.window.HangingRopes.applyStrike(rope,1,0,3));
+  nativeStep(rope,.05);
+  assert(rope.angle>0);
+  assert.deepEqual([burden.group.position.x,burden.group.position.y,burden.group.position.z],[rope.bob.x,rope.bob.y,rope.bob.z]);
+  const afterNative=rope.angle;
+  t.window.HangingRopes.tick(.05);
+  assert.equal(rope.angle,afterNative,'the global combat tick cannot step the native adopted rope a second time');
   assert(t.window.HangingRopes.removeRope(rope));
   assert.equal(burden.rope,null,'removing a ruin rope releases the burden registry reference');
   assert.equal(t.window.HangingRopes.ropes.length,0,'a reroll cannot leave a stale burden hook');
