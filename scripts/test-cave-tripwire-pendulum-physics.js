@@ -30,15 +30,16 @@ class Mesh {
   }
 }
 const scene = {
-  add(mesh) { mesh.parent = this; },
-  remove(mesh) { mesh.parent = null; },
+  children: [],
+  add(mesh) { if (mesh.parent !== this) this.children.push(mesh); mesh.parent = this; },
+  remove(mesh) { this.children = this.children.filter(child => child !== mesh); mesh.parent = null; },
 };
 const THREE = { Vector3: V3, Mesh, CylinderGeometry: class {},
   MeshLambertMaterial: class {}, MeshBasicMaterial: class { constructor(options) { Object.assign(this, options); this.type = 'MeshBasicMaterial'; } } };
 const mapId = 'map_i_physical_trap_test';
 const impactFlights = []; // Captures the real HangingRopes.releaseBurdenWithVelocity call for assertions.
 let actualBurden = null; // Last registered physical Burden, whose position the genuine pendulum updates.
-const context = { THREE, console, Promise, performance };
+const context = { THREE, console, Promise, performance, Map };
 context.window = context;
 context.GridTileAccessors = { getCurrentArea: () => mapId, getActiveScene: () => scene };
 context.Combat = { deps: { TILE: 32, getCurrentArea: () => mapId,
@@ -48,6 +49,9 @@ context.Shattercasks = {
   createHangingShattercask: async options => {
     actualBurden = { id: options.id, mapId, group: new Mesh(), exploded: false,
       carried: false, flying: false };
+    // Model the real authored cask envelope using the production cover recognizer.
+    actualBurden.group.userData.authoredFurnitureKey = 'shattercaskBlasting';
+    actualBurden.group.userData.partById = new Map([['cask', {transform: { x:0, y:.2, z:0, sx:.35, sy:.4, sz:.35 }}]]);
     scene.add(actualBurden.group);
     actualBurden.group.position.set(options.x, options.y, options.z);
     return actualBurden;
@@ -67,6 +71,8 @@ const runScript = name => vm.runInContext(
   context, { filename: name });
 runScript('rope-core.js');
 runScript('hanging-ropes.js');
+runScript('nearby-volume-collision.js');
+context.NearbyVolumeCollision.init({getActiveScene:()=>scene,getCurrentArea:()=>mapId,isCombatActive:()=>true,player:{x:0,y:0}});
 runScript('cave-tripwire-traps.js');
 assert(context.RopeCore && context.HangingRopes && context.CaveTripwireTraps,
   'real pendulum and trap module loaded');
@@ -97,10 +103,17 @@ const save = () => {};
   assert.equal(materials.ropeMaterial.noOutline, true);
   assert.equal(materials.ropeTipMaterial, null, 'the fallback has no sprite brush tip');
   assert(Math.abs(rope.anchor.y - 4) < 1e-6, 'actual sampled floor and cave-vault heights determine anchor');
+  const still = new V3(rope.bob.x, rope.bob.y, rope.bob.z);
+  const forward = still.clone().add(new V3(0,0,.05));
+  assert.equal(context.NearbyVolumeCollision.segmentHit(still, forward, .22)?.object, actualBurden.group,
+    'the cask really is its own first solid cover hit without an owner exclusion');
   T.tick(mapId, state, crossed, 32, .12, save);
   assert.deepEqual(Array.from(state.triggeredTraps), [trap.id], 'true crossing persisted');
   assert(rope.armed, 'the full pendulum integrator is now active');
 
+  for (let frame = 0; frame < 8; frame++) context.HangingRopes.tick(1 / 60);
+  assert(rope.burden === actualBurden && rope.angle > .1, 'a triggered rope visibly swings before releasing, even during combat cover checks');
+  assert.equal(rope.collisionStops, 0, 'the rope does not bounce off its own cask');
   for (let frame = 0; frame < 200 && impactFlights.length === 0; frame++)
     context.HangingRopes.tick(1 / 60);
   assert.equal(impactFlights.length, 1, 'real pendulum releases the Shattercask exactly once');
@@ -110,5 +123,24 @@ const save = () => {};
   assert(Number.isFinite(velocity.x) && Number.isFinite(velocity.y)
     && Number.isFinite(velocity.z), 'shared rope supplies a valid ballistic release velocity');
   assert(impactFlights[0].burden === actualBurden, 'the original physical Burden reaches impact owner');
+  assert(Math.abs(rope.angle) > .5, 'the empty rope stays in the release pose rather than snapping vertical');
+  assert(impactFlights[0].z > still.z + 1, 'the cask releases well away from the original hanging point');
+
+  // A manual strike must take the same path, not simply detonate or dislodge the cask.
+  T.dispose(mapId);
+  context.NearbyVolumeCollision.invalidate();
+  state.triggeredTraps = [];
+  T.build(mapId, cave, scene, state);
+  T.tick(mapId, state, enter, 32, .12, save);
+  for (let i=0;i<8;i++) await Promise.resolve();
+  const manual = context.HangingRopes.ropes.find(r=>r.id===trap.id+'_rope');
+  const attacker = { x:32, y:2.5*32, lungeOriginX:-1.6*32+32, lungeOriginY:2.5*32,lungeOriginMs:performance.now() };
+  assert(actualBurden.strikeHandler(actualBurden,{attacker}));
+  context.HangingRopes.tick(1/60);
+  assert(manual.burden && manual.angle>0, 'a sword hit initiates a real swing, not an instant drop');
+  for (let frame=0;frame<200 && impactFlights.length<2;frame++) context.HangingRopes.tick(1/60);
+  assert.equal(impactFlights.length,2);
+  assert(Math.abs(manual.angle) >= context.RopeCore.MAX_ANGLE-.1, 'strong cave strike reaches the normal rider swing limit before letting go');
+  assert(impactFlights[1].x > still.x + 1, 'manual strike launches away from attacker');
   console.log('PASS cave-tripwire-pendulum-physics: real RopeCore and HangingRopes launch actual Shattercask');
 })().catch(error => { console.error(error); process.exitCode = 1; });

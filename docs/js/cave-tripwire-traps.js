@@ -171,6 +171,7 @@
         id: trap.id + '_rope', mapId: record.mapId, scene: record.scene,
         x, y: entry.anchorY, z, length,
         yaw: trap.span.axis === 'x' ? Math.PI / 2 : 0,
+        detachAngleRad: window.RopeCore?.MAX_ANGLE, // Carry the cask to the rider's farthest allowed swing before a strong launch.
       });
       if (!ropes.attach(rope, burden)) {
         ropes.removeRope(rope);
@@ -243,10 +244,11 @@
 
   function debugSnapshot(mapId) {
     const record = records.get(String(mapId));
-    return record ? { mapId: record.mapId, latestChange: 'Cave trap wires and ropes retain their base colors without generated shell ink.', wires: record.entries.map(entry => ({
+    return record ? { mapId: record.mapId, latestChange: 'Cache ropes are rideable while loaded; struck casks swing without colliding with themselves.', wires: record.entries.map(entry => ({
       id: entry.trap.id, drawn: !!entry.wire?.parent, pending: entry.pending,
       queued: !!entry.queuedDirection, cask: !!entry.burden && !entry.burden.exploded,
-      swinging: !!entry.rope?.armed, anchorY: entry.anchorY, floorY: entry.groundY,
+      swinging: !!entry.rope?.armed, riding: !!entry.rope?.attached, angle: entry.rope?.angle ?? null,
+      omega: entry.rope?.omega ?? null, collisionStops: entry.rope?.collisionStops ?? 0, anchorY: entry.anchorY, floorY: entry.groundY,
       span: entry.trap.span,
       wireMaterial: materialSnapshot(entry.wire),
       ropeMaterial: materialSnapshot(entry.rope?.mesh),

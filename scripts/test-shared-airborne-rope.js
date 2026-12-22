@@ -114,6 +114,40 @@ function world() {
   assert(t.player._freeJump?.phase!=='rope','release cannot auto-catch the same rope in the next frame');
   assert(Number.isFinite(before));
 }
+// A loaded rope is still the very same rider rope; the cask stays on its
+// physical end while the player takes the higher grip, swings, and jumps off.
+{
+  const t=world(), core=t.window.RopeCore, HR=t.window.HangingRopes;
+  const scene={add(o){o.parent=this;}};
+  const rope=HR.registerRope({id:'loaded-cave-rope',mapId:'zone-test',scene,x:3.1,y:2.1,z:3.5,length:1.7,yaw:0});
+  const burden={id:'cask',mapId:'zone-test',group:{position:{set(x,y,z){Object.assign(this,{x,y,z});}}}};
+  assert(HR.attach(rope,burden));
+  t.input.x=1; assert(t.window.PlayerJump.start());
+  for(let i=0;i<35 && t.player._freeJump?.phase!=='rope';i++)t.step();
+  assert.equal(t.player._freeJump?.phase,'rope','airborne auto-grab works on a loaded cave rope');
+  assert(rope.riderGripRatio<1 && rope.burden===burden);
+  assert.equal(rope.length,1.7,'grabbing above the cask does not reel the cask up');
+  for(let i=0;i<6;i++)t.step();
+  assert(Math.abs(rope.angle)>0);
+  assert.equal(t.player.physicalFeetY,core.riderPoint(rope).y);
+  assert.deepEqual([burden.group.position.x,burden.group.position.y,burden.group.position.z],[rope.bob.x,rope.bob.y,rope.bob.z]);
+  const flight=core.riderReleaseFlight(rope);
+  assert(HR.releaseActiveRope());
+  assert.equal(t.player._freeJump.feetY,flight.y,'dismount launches from actual grip, not the cask');
+  assert.equal(t.player._freeJump.vx,flight.vx);
+  assert.equal(rope.burden,burden,'dismount does not pick up or drop the trap payload');
+}
+{
+  const RC=require('../docs/js/rope-core.js');
+  const short=RC.create({anchor:{x:2,y:1.55,z:3},length:.9});
+  short.bob=RC.bobAt(short);
+  assert(RC.catchesAirborne(short,short.bob),'a low-ceiling rope shorter than ordinary minimum is catchable');
+  RC.catchRiderFromFlight(short,{...short.bob,vx:1,vy:0,vz:0});
+  assert.equal(short.length,.9,'short ropes never extend through their authored maximum on catch');
+  short.braking=true;
+  RC.stepAttached(short,{forward:-1,side:0},.05,()=>false);
+  assert.equal(short.length,.9,'adjust cannot extend a short cave rope past its mount');
+}
 // Dodge is a normal rope-release input in ruins; it must not cancel the
 // resultant flight, and outdoors it should dismount instead of dropping the
 // rider's physical elevation state with no landing.
@@ -182,6 +216,8 @@ function world() {
   state.flight=null;
   released.ropeId='different-rope';
   assert.equal(catcher(released),true,'ordinary mid-jump entry may grab the same rope');
+  rope.burden={id:'loaded'};
+  assert.equal(catcher(released),true,'the ruin air-catch also offers loaded ropes');
   const fast={x:3.75,y:.4,z:3.5,ropeId:'previous-rope'}; // A one-frame flight spanning both sides of a grip.
   state.flight=fast;
   let caughtAt=null; // Captures the actual swept sample at which the catch occurs.
@@ -322,7 +358,7 @@ function world() {
   assert.strictEqual(rope.burden,burden);
   assert.strictEqual(burden.rope,rope);
   assert.equal(t.window.HangingRopes.catchAirborneRope({...rope.bob,vx:0,vy:0,vz:0}),false,
-    'a burden-occupied rope is never a competing player grab');
+    'an adopted rope is only caught by its owning ruin runtime');
   assert(t.window.HangingRopes.removeRope(rope));
   assert.equal(burden.rope,null,'removing a ruin rope releases the burden registry reference');
   assert.equal(t.window.HangingRopes.ropes.length,0,'a reroll cannot leave a stale burden hook');

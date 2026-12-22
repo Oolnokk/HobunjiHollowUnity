@@ -113,7 +113,7 @@
     return deps?.player?._freeJump?.phase === 'supported'; // Only grounded elevated movement needs full-body railing contact.
   }
 
-  function blockingReason(x, z, feetY, actor = null) {
+  function blockingReason(x, z, feetY, actor = null, ignoreOwner = null) {
     // NPC callers supply a conservative compound-body footprint. Local-player
     // jump behavior retains exactly the original constants and state checks.
     const radius = actor?.radius ?? CONFIG.radius, actorHeight = actor?.height ?? 1.25;
@@ -135,6 +135,7 @@
     if (Number.isFinite(terrainTop) && terrainTop > feetY + CONFIG.landingTolerance) return 'terrain geometry';
     const near = coverCandidates(x, z, radius);
     for (const obstacle of near) {
+      if (ignoreOwner) { let node = obstacle.node; while (node && node !== ignoreOwner) node = node.parent; if (node) continue; } // A rider shares a pendulum with this payload, not a static obstacle.
       if (!touchesCover(obstacle, x, z, radius) || obstacle.bottomY > feetY + actorHeight || obstacle.topY <= feetY + CONFIG.landingTolerance) continue;
       return obstacle.kind || 'furniture';
     }
@@ -260,7 +261,7 @@
   }
 
   function beginRopeRide(rope) {
-    const player = deps?.player, bob = rope?.bob;
+    const player = deps?.player, bob = rope && (window.RopeCore?.riderPoint?.(rope) || rope.bob);
     if (!player || !bob || !Number.isFinite(bob.y)) return false;
     if (player._freeJump) reset(player, 'caught rope');
     const x = bob.x, z = bob.z;
@@ -722,7 +723,7 @@
     init(injected) { deps = injected; },
     start, startVault, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
-    canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
+    canOccupyAir: (x, z, feetY, ignoreOwner) => blockingReason(x, z, feetY, null, ignoreOwner) === null,
     // Independent of the local player's grounded/airborne state; always
     // honor railings for the compound NPC footprint. The native player-sized
     // final collision probe remains a conservative additional check.

@@ -89,7 +89,7 @@
       rope.angle *= Math.exp(-C.BRAKE_DAMPING * dt); // Frame-rate-independent lerp back to a vertical rope.
       if (Math.abs(rope.angle) < 0.001) rope.angle = 0; // Finish precisely straight; no residual gravity when released.
       rope.yaw = Number.isFinite(move.cameraYaw) ? move.cameraYaw : rope.yaw + move.side * C.BRAKE_YAW_RATE * dt; // Collision-checked camera bearing.
-      rope.length = Math.max(C.MIN_LENGTH, Math.min(rope.maxLength, rope.length - move.forward * C.BRAKE_LENGTH_RATE * dt));
+      rope.length = clamp(rope.length - move.forward * C.BRAKE_LENGTH_RATE * dt, Math.min(C.MIN_LENGTH, rope.maxLength), rope.maxLength);
     } else {
       const ix = Number(move.steerX), iz = Number(move.steerZ);
       const steeringStrength = Number.isFinite(ix) && Number.isFinite(iz) ? Math.min(1, Math.hypot(ix, iz)) : 0;
@@ -138,7 +138,7 @@
     const len2 = dx * dx + dy * dy + dz * dz;
     if (len2 < 1e-6) return false;
     const t = clamp(((point.x - a.x) * dx + (point.y - a.y) * dy + (point.z - a.z) * dz) / len2, 0, 1);
-    if (t * Math.sqrt(len2) < C.MIN_LENGTH - 0.05) return false;
+    if (t * Math.sqrt(len2) < Math.min(C.MIN_LENGTH, rope.length) - 0.05) return false; // Short authored ropes still have a reachable end.
     return Math.hypot(point.x - a.x - dx * t, point.y - a.y - dy * t, point.z - a.z - dz * t) <= C.AIR_CATCH_RADIUS;
   }
 
@@ -146,13 +146,46 @@
   function catchFromFlight(rope, f) {
     const dirX = Math.cos(rope.yaw), dirZ = Math.sin(rope.yaw);
     const horizontal = (f.x - rope.anchor.x) * dirX + (f.z - rope.anchor.z) * dirZ, drop = Math.max(0.05, rope.anchor.y - f.y);
-    rope.length = Math.max(C.MIN_LENGTH, Math.min(rope.maxLength, Math.hypot(horizontal, drop)));
+    rope.length = clamp(Math.hypot(horizontal, drop), Math.min(C.MIN_LENGTH, rope.maxLength), rope.maxLength);
     rope.angle = Math.max(-C.MAX_ANGLE, Math.min(C.MAX_ANGLE, Math.atan2(horizontal, drop)));
     const along = f.vx * dirX + f.vz * dirZ;
     rope.omega = (along * Math.cos(rope.angle) + f.vy * Math.sin(rope.angle)) / rope.length;
     rope.braking = false;
     rope.steerYawRate = 0; // Auto-catching a rope starts with inherited swing velocity, never stale steering velocity.
     return rope;
+  }
+
+  // A loaded rope has one pendulum, but the rider grips above the payload
+  // instead of shortening the rope (which would teleport the attached object).
+  function riderPoint(rope, bob = rope.bob || bobAt(rope)) {
+    const ratio = rope.riderGripRatio; // Only loaded-rope catches use a separate grip.
+    if (!Number.isFinite(ratio) || ratio === 1) return bob;
+    const a = rope.anchor;
+    return { x: a.x + (bob.x - a.x) * ratio, y: a.y + (bob.y - a.y) * ratio, z: a.z + (bob.z - a.z) * ratio };
+  }
+
+  function catchRiderFromFlight(rope, f) {
+    rope.riderGripRatio = 1;
+    if (!rope.burden) return catchFromFlight(rope, f);
+    const bob = rope.bob || bobAt(rope), a = rope.anchor;
+    const dx = bob.x - a.x, dy = bob.y - a.y, dz = bob.z - a.z;
+    const projected = ((f.x - a.x) * dx + (f.y - a.y) * dy + (f.z - a.z) * dz) / Math.max(.01, rope.length);
+    const maxGrip = Math.max(rope.length * .5, rope.length - .45); // Keep the rider's feet clear of the cask at the physical rope end.
+    const grip = clamp(projected, Math.min(C.MIN_LENGTH, maxGrip), maxGrip);
+    rope.riderGripRatio = grip / rope.length;
+    if (!rope.armed) {
+      const along = f.vx * Math.cos(rope.yaw) + f.vz * Math.sin(rope.yaw);
+      rope.omega = (along * Math.cos(rope.angle) + f.vy * Math.sin(rope.angle)) / Math.max(.4, grip);
+    }
+    rope.braking = false;
+    rope.steerYawRate = 0;
+    return rope;
+  }
+
+  function riderReleaseFlight(rope) {
+    const grip = riderPoint(rope); // Launch from the actual grip with its own tangential speed.
+    const ratio = rope.riderGripRatio ?? 1;
+    return releaseFlight(ratio === 1 ? rope : { ...rope, length: rope.length * ratio }, grip);
   }
 
   // Smallest swing amplitude (radians) whose forward release reaches `reaches(point)`; used to validate layouts.
@@ -178,5 +211,5 @@
       angle: Number(angle) || 0, omega: 0, braking: false, steerYawRate: 0, bob: null, lastSafeBob: null, collisionStops: 0 };
   }
 
-  return Object.freeze({ C, ...C, bobAt, catchesAirborne, intent, stepIdle, stepAttached, releaseFlight, catchFromFlight, reachAmplitude, create, clonePoint });
+  return Object.freeze({ C, ...C, bobAt, catchesAirborne, intent, stepIdle, stepAttached, releaseFlight, catchFromFlight, riderPoint, catchRiderFromFlight, riderReleaseFlight, reachAmplitude, create, clonePoint });
 });

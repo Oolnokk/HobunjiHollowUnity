@@ -926,6 +926,14 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
   assert.equal(chest.onAction('obj_pick_cave_cache').ok, false, 'starting Ring Tumblers does not immediately grant loot');
   assert.equal(started.length, 1);
   assert.equal(started[0].tier, 2, 'cave caches use the three-ring tier');
+  assert.equal(started[0].id, chestTile.id + ':site:' + cacheProfile.signature, 'lock progress belongs to the exact saved cave incarnation, not a reusable map ID');
+  assert.equal(started[0].resumeCompleted,false,'a physically sealed cache never plays a reward-ready animation');
+  const activeArea=deps.getCurrentArea;
+  deps.getCurrentArea=()=> 'other_area';
+  assert.equal(started[0].valid(),false);
+  started[0].onSuccess();
+  assert.equal(lootGranted.length,0,'stale callbacks cannot award cache loot outside the original area');
+  deps.getCurrentArea=activeArea;
   assert.equal(lootGranted.length, 0, 'mere presence or a pending lock cannot award cave loot');
   started[0].onCancel?.('cancelled');
   assert.equal(lootGranted.length, 0, 'cancelling cannot loot cave treasure');

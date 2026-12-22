@@ -899,12 +899,13 @@
 
   function releaseRope(rope) {
     if (!rope?.attached) return false;
-    const bob = updateRopeVisual(rope);
-    const flight = { ...RopeCore.releaseFlight(rope, bob), ropeId:rope.id,
+    updateRopeVisual(rope);
+    const flight = { ...RopeCore.riderReleaseFlight(rope), ropeId:rope.id,
       layerRopeChain:rope.externalRopeChain===true,shaftRopeId:rope.shaftRopeId }; // Preserve 3D gate collision authority after rope release.
     state.flight = window.PlayerJump?.beginFlight?.(flight, { external:true, source:'ruin rope swing', ropeId:rope.id }) || flight; // Shared physical airborne state; the ruin retains the layered collision integrator.
     rope.attached = false;
     rope.braking = false;
+    rope.riderGripRatio = 1;
     state.activeRope = null;
     restoreRopeEquipment();
     return true;
@@ -1046,7 +1047,7 @@
   // with their velocity turned into swing so rope-to-rope chains keep momentum.
   function catchRopeInFlight(rope,f) {
     const contact=rope.shaftRopeId?{...f,...rope.bob}:f; // Keep the proven shaft rope at its full deployed length.
-    RopeCore.catchFromFlight(rope,contact);
+    RopeCore.catchRiderFromFlight(rope,contact);
     rope.attached=true;rope.braking=false;rope.airCatchCount++;
     rope.rideEpoch=(rope.rideEpoch||0)+1; // A fresh attachment invalidates brake presses from the previous ride.
     state.flight=null;
@@ -1054,7 +1055,7 @@
     state.activeRope=rope;
     holsterRopeEquipment();
     rope.lastSafeBob=clonePoint(updateRopeVisual(rope));
-    setPlayerWorld(rope.lastSafeBob,true,false);
+    setPlayerWorld(RopeCore.riderPoint(rope),true,false);
     deps?.showToast?.('Caught the next rope!',true);
     return true;
   }
@@ -1072,7 +1073,7 @@
         y: from.y + (f.y - from.y) * i / samples,
         z: from.z + (f.z - from.z) * i / samples };
       for (const rope of state.ropes) {
-        if (rope.attached || rope.burden || rope.id === f.ropeId || !ropeCatchPoint(rope, point)) continue;
+        if (rope.attached || rope.id === f.ropeId || !ropeCatchPoint(rope, point)) continue;
         return catchRopeInFlight(rope, point);
       }
     }
@@ -1931,7 +1932,7 @@
     if(landing)checkpoint={...checkpoint,point:landing};
     if(!landing){
       state.flight=null;
-      if(state.activeRope){state.activeRope.attached=false;state.activeRope.braking=false;}
+      if(state.activeRope){state.activeRope.attached=false;state.activeRope.braking=false;state.activeRope.riderGripRatio=1;}
       state.activeRope=null;
       for(const rope of state.ropes)restoreRopeGeometry(rope);
       restoreRopeEquipment();
@@ -1940,7 +1941,7 @@
     }
     setPlayerWorld(checkpoint.point,true,true);
     state.flight=null;
-    if(state.activeRope){state.activeRope.attached=false;state.activeRope.braking=false;}
+    if(state.activeRope){state.activeRope.attached=false;state.activeRope.braking=false;state.activeRope.riderGripRatio=1;}
     state.activeRope=null;
     for(const rope of state.ropes)restoreRopeGeometry(rope); // Restore unoccupied traversal ropes on death.
     restoreRopeEquipment();
@@ -2560,10 +2561,11 @@
         facing?.setFacingAngle?.(facingYaw);
       }
     }
-    const step=RopeCore.stepAttached(rope,rope.shaftRopeId&&rope.braking?fixedBrakeIntent:intent,dt,ropeSweepBlocked);
+    const blocked=rope.riderGripRatio<1 ? (from,to)=>ropeSweepBlocked(from,to)||ropeSweepBlocked(RopeCore.riderPoint(rope,from),RopeCore.riderPoint(rope,to)) : ropeSweepBlocked; // Loaded ropes sweep both payload and rider.
+    const step=RopeCore.stepAttached(rope,rope.shaftRopeId&&rope.braking?fixedBrakeIntent:intent,dt,blocked);
     const bob=updateRopeVisual(rope); // Blocked or not, the rider sits at the (safe) bob.
     rope.lastSafeBob=clonePoint(bob);
-    setPlayerWorld(bob,true,false);
+    setPlayerWorld(RopeCore.riderPoint(rope,bob),true,false);
     deps.player.vx=0;deps.player.vy=0;
     return step;
   }

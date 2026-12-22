@@ -96,6 +96,30 @@ for (const ground of [() => 0, (x, z) => (x > 14 ? 0.6 : 0), (x, z) => 0.2 * Mat
 }
 assert(compared >= 200 && launches > 40 && drops > 40, `exercised both regimes: ${compared} cases, ${launches} launches, ${drops} drops`);
 
+// A real authored cover envelope is still present during the ballistic release.
+// The swing and fall integrators must ignore that very object, not all cover.
+{
+  vm.runInContext(read('js/nearby-volume-collision.js'),game,{filename:'nearby-volume-collision.js'});
+  const cover=game.NearbyVolumeCollision;
+  cover.init({...deps,isCombatActive:()=>true});
+  groundFn=()=>0;
+  const rope=HR.registerRope({id:'self-cover-rope',mapId:area,scene,x:10,y:4.2,z:10,length:2.4});
+  const group=new Node();
+  group.userData.projectileCoverHeightTiles=.4; group.userData.projectileCoverRadiusTiles=.2;
+  const burden=Sh.registerHangingBurden({id:'self-cover-burden',mapId:area,scene,group,kind:'launchTest',data:{}});
+  assert(HR.attach(rope,burden));
+  const start=group.position.clone();
+  assert.equal(cover.segmentHit(start,start.clone().add(new Vector3(.05,0,0)),.22)?.object,group);
+  HR.applyStrike(rope,1,0,9.5);
+  let ticks=0;
+  while(ticks++<300&&(burden.rope||burden.flying)) Sh.tick(.05);
+  assert(group.position.x>start.x+5,'the live ballistic payload flies across the room, not into its own cached cover');
+  assert.equal(rope.collisionStops,0);
+  HR.removeRope(rope); Sh.discardBurden(burden);
+  cover.invalidate();
+  delete game.NearbyVolumeCollision;
+}
+
 // ---- behaviours a layout solver relies on
 groundFn = () => 0;
 const base = { anchor: { x: 0, y: 4, z: 0 }, length: 2.4, dirX: 1, dirZ: 0, groundAt: 0 };

@@ -1279,7 +1279,7 @@
       const end=new THREE.Vector3(endX,Math.max(state.groundY,nextY),endZ);
       const radius=Math.max(.08,Number(burden.impactRadius)||.2);
       const otherHit=state.settlingAfterWeaponImpact?null:projectileHit(from,end,radius,1,burden.mapId);
-      const volumeHit=state.settlingAfterWeaponImpact?null:(window.NearbyVolumeCollision?.segmentHit?.(from,end,radius)||null); // After a horizontal bomb impact, settle vertically at the last clear point using the support sampler.
+      const volumeHit=state.settlingAfterWeaponImpact?null:(window.NearbyVolumeCollision?.segmentHit?.(from,end,radius,false,burden.group)||null); // After a horizontal bomb impact, settle vertically at the last clear point using the support sampler.
       if(otherHit||volumeHit){
         const burdenHitFirst=!!otherHit&&(!volumeHit||otherHit.t<=volumeHit.t); // Never impact a farther Burden through a nearer environmental blocker.
         const t=Math.max(0,Math.min(1,burdenHitFirst?Number(otherHit.t):Number(volumeHit.t)));

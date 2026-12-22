@@ -286,6 +286,21 @@ function makeElement() {
   assert.equal(capturedRecord('flawless').stage,2);
   flushMicrotasks();
 
+  // A still-closed physical cache may have a legacy completed lock but must
+  // stay open and require the player to complete a new final set.
+  let sealedAward=null;
+  assert(api.open({id:'flawless',tier:1,resumeCompleted:false,onSuccess:a=>{sealedAward=a;}}));
+  assert.equal(api.snapshot().phase,'playing');
+  assert.equal(api.snapshot().stage,1,'earlier authentic sets remain secured');
+  assert.equal(api.snapshot().bestScore,0,'historical reward score is not reused');
+  nextFrameTick();
+  assert.equal(sealedAward,null,'a RAF cannot auto-award a physically sealed cache');
+  assert.equal(api.isActive(),true);
+  press('Button4');press('Button5');
+  assert(sealedAward,'the real final set delivers the reward');
+  assert.equal(api.isActive(),false);
+  flushMicrotasks();
+
   // A target can disappear between RAF and either a successful catch or a miss.
   let liveTarget=true;
   api.open({id:'invalid-mid-set',tier:1,valid:()=>liveTarget,onSuccess(){throw Error('stale reward');}});

@@ -2318,13 +2318,14 @@
         onAction(action) {
           if (action !== 'obj_pick_cave_cache') return { ok: false, message: 'Unknown action.' };
           const valid = () => String(wildlifeDeps?.getCurrentArea?.() || '') === id
-            && plansByMapId.get(id) === plan && !stateFor(profile).cacheOpened
+            && plansByMapId.get(id) === plan && sitesByMapId.get(id) === profile && !stateFor(profile).cacheOpened
             && caveDistanceTiles(cache) <= CACHE_OPEN_RADIUS_TILES;
           if (!valid()) return { ok: false, message: 'The cache is out of reach.' };
           const started = window.ChestLockpicking?.open?.({
-            id: cache.id, title: 'Hidden Cave Cache', tier: cache.tier || 2,
+            id: cache.id + ':site:' + profile.signature, title: 'Hidden Cave Cache', tier: cache.tier || 2,
+            resumeCompleted: false, // A still-sealed cache always requires a real final set, even if a past save recorded a completed lock.
             valid,
-            onSuccess: () => grantCacheLoot(profile, plan, stateFor(profile)), // Keep the original saved cave loot path.
+            onSuccess: () => valid() && grantCacheLoot(profile, plan, stateFor(profile)), // Keep the original saved cave loot path.
           });
           return { ok: false, message: started ? '' : 'Lockpicking unavailable.', deferMemberSave: true };
         },
