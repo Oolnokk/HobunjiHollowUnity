@@ -16,7 +16,7 @@
       "materialTexture": "carved_smooth.png",
       "transform": {
         "x": 0,
-        "y": 1.045,
+        "y": 1.345,
         "z": -0.0748,
         "rx": -11.0,
         "ry": 0,
@@ -39,7 +39,7 @@
       "bannerWindOutwardOnly": true,
       "transform": {
         "x": 0,
-        "y": 0.66,
+        "y": 0.96,
         "z": 0.0,
         "rx": -11.0,
         "ry": 0,
@@ -53,10 +53,18 @@
           "slot": "banner",
           "mode": "cloth",
           "patternId": "white_bronze_sun_overpass",
-          "scale": 1.4,
+          "scale": 0.74,
           "palette": [
             "#2f3d63",
             "#d8cda8"
+          ],
+          "backdrop": "canvas.png",
+          "tilePx": 768,
+          "layerTransforms": [
+            {
+              "tiling": false,
+              "scale": 2.8
+            }
           ]
         }
       ]

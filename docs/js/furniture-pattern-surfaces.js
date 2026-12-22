@@ -205,6 +205,24 @@
     };
   }
 
+  const ASSET_BASE = document.currentScript?.src ? new URL('../', document.currentScript.src).href : ''; // docs/, from any page that loads this module.
+  const backdrops = new Map(); // Texture file name -> promise of its image.
+  function loadBackdrop(name) {
+    if (!/^[\w-]+\.png$/.test(name)) return Promise.resolve(null);
+    if (!backdrops.has(name)) backdrops.set(name, new Promise(resolve => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => { backdrops.delete(name); resolve(null); }; // Falls back to the plain dyed base; a later render retries.
+      image.src = `${ASSET_BASE}assets/textures/${name}`;
+    }));
+    return backdrops.get(name);
+  }
+  function dyedBackdrop(image, name, color) {
+    const rgb = [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16));
+    if (typeof window.getShadeFillCanvas !== 'function') return image;
+    return window.getShadeFillCanvas(image, `furniture-backdrop:${name}`, { mode: 'shadeFill', rgb, options: window.getPortraitTintingConfig?.() }); // Same recolor as building textures.
+  }
+
   async function renderTile(raw, patternOverride, size = [TILE_PX, TILE_PX]) {
     const record = normalize(raw); // Validation is shared by the author preview and runtime.
     if(record.solid){const canvas=document.createElement('canvas');canvas.width=size[0];canvas.height=size[1];const ctx=canvas.getContext('2d');ctx.fillStyle=record.palette[0];ctx.fillRect(0,0,canvas.width,canvas.height);return canvas;} // Solid glass shares the same pane and projected-light path without inventing a motif.
@@ -222,10 +240,14 @@
       canvas.width = size[0]; canvas.height = size[1];
       const ctx = canvas.getContext('2d'); // Neutral gray is eligible for shade-fill; authored white is intentionally protected by ColorFill.
       ctx.fillStyle = '#c0c0c0'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const backdrop = record.backdrop && record.mode === 'cloth' ? await loadBackdrop(record.backdrop) : null; // Cloth weave behind the pattern.
+      const area = [0, 0, canvas.width, canvas.height]; // Backed atlases are never padded, so this is exactly the surface.
+      if (backdrop) ctx.drawImage(backdrop, ...area);
       const shading = document.createElement('canvas'); // Separate pre-tint reference required by the canonical compositor.
       shading.width = canvas.width; shading.height = canvas.height;
       shading.getContext('2d').drawImage(canvas, 0, 0);
       ctx.fillStyle = record.palette[0]; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (backdrop) ctx.drawImage(dyedBackdrop(backdrop, record.backdrop, record.palette[0]), ...area);
       const result = await compositor(canvas, patterns, record.palette[1], `furniture:${key}`, shading, 'woven-motif', {inkOnly: record.mode === 'engraving', cache:false}); // Use authored settings without an extra purpose-specific magnification.
       if (record.mode !== 'engraving') return result;
       const engraving = document.createElement('canvas'); // Never mutate the compositor's cached mask.
@@ -687,7 +709,7 @@
       const width=Math.max(.001,maxU-minU),height=Math.max(.001,maxV-minV); // World dimensions determine pixel extent while authored meshScale determines motif density.
       if (record.minSurfaceTiles > 0 && Math.min(width,height) < record.minSurfaceTiles) { mesh.visible = false; mesh.userData.furniturePattern.status = 'skipped'; return; } // Ruin-only: a strip thinner than a fraction of one tile cannot show a motif.
       const density=Math.min(Number(record.tilePx) > 0 ? Number(record.tilePx) : TILE_PX,(Number(record.maxAtlasPx) > 0 ? Number(record.maxAtlasPx) : MAX_ATLAS_PX)/Math.max(width,height)); // Bound mobile GPU allocation while preserving aspect and pattern size.
-      const quantize=px=>px>ATLAS_QUANTUM_PX?Math.ceil(px/ATLAS_QUANTUM_PX)*ATLAS_QUANTUM_PX:Math.max(1,Math.ceil(px)); // Shared atlas sizes let repeated pieces reuse one tile.
+      const quantize=px=>px>ATLAS_QUANTUM_PX && !record.backdrop?Math.ceil(px/ATLAS_QUANTUM_PX)*ATLAS_QUANTUM_PX:Math.max(1,Math.ceil(px)); // Shared atlas sizes let repeated pieces reuse one tile; a stretched backing and centred motif need the exact surface instead.
       const size=[quantize(width*density),quantize(height*density),density/TILE_PX]; // The surface uses the lower-left part of its (possibly padded) atlas at the exact density.
       const fillU=width*density/size[0],fillV=height*density/size[1];
       for(let i=0;i<base.length;i+=2) {uv.array[i]=(uv.array[i]-minU)/width*fillU;uv.array[i+1]=(uv.array[i+1]-minV)/height*fillV;}
