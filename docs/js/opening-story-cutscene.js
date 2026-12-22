@@ -309,7 +309,7 @@
       ] },
       { id: 'meeting_spearhead_family', type: 'talk', speakerId: 'spearhead', text: 'Family? A village? A trade? Anything we can use to work backward?', next: '__next__' },
       { id: 'meeting_player_nothing', type: 'choice', speakerId: 'player', text: 'Can you recall anything?', options: [{ text: 'Only my name.', next: '__next__' }, { text: 'Nothing else.', next: '__next__' }] },
-      { id: 'meeting_jubmir_belongings', type: 'talk', speakerId: 'jubmir', text: "You weren't carrying anything that told us much, either. Nothing with a name, a crest, or a place on it.", next: '__next__' },
+      { id: 'meeting_jubmir_belongings', type: 'talk', speakerId: 'jubmir', text: "Your belongings didn't tell us much, either. No surname, no crest, no home. Nothing else about who you are.", next: '__next__' },
       { id: 'meeting_hunundi_kind', type: 'talk', speakerId: 'hunundi', text: "Then we won't force an answer your mind isn't ready to give. What you need first is somewhere safe to recover.", next: '__next__' },
       { id: 'meeting_hunundi_farm', type: 'talk', speakerId: 'hunundi', text: "Nanjiri Farmstead is abandoned, but the house still stands and the land is good. You could live there.", next: '__next__' },
       { id: 'meeting_player_farm', type: 'choice', speakerId: 'player', text: 'How do you answer?', options: [
