@@ -265,8 +265,12 @@ async function run() {
   music.updateFurnitureSfxSources();
   assert.equal(loop.volume, 0, 'the seek is silent');
   assert.equal(loop.currentTime, 0, 'the same media transport restarts from its beginning');
-  windy.live.now += 100;
-  music.updateFurnitureSfxSources();
+  for (let i = 0; i < 5; i++) {
+    music.restartWindblownSource(enemy); // Flurry reapplications during fade-in must not mute the voice.
+    windy.live.now += 20;
+    music.updateFurnitureSfxSources();
+    assert(loop.volume > 0, 'fade-in cannot be interrupted into sustained silence');
+  }
   assert(loop.volume > fadingVolume, 'the restarted loop fades back in');
   assert.equal(windy.live.media.length, initialMedia + 1, 'reapplication never creates a second media element');
   assert.equal(music.getMusicDebugState().windblownSources.length, 1, 'mobile report exposes the active source');
@@ -379,10 +383,33 @@ async function run() {
     w.Music.updateFurnitureSfxSources();
     assert.equal(panner.positionX.value, -2, 'moving across the listener moves the actual directional emitter');
     assert(gain.gain.value > report.volume, 'moving nearer increases the actual routed gain');
-    w.ResourceSystem.removeAffliction(target, 'windblownStamina', 100);
+    target.x = player.x;
+    target.worldY = 12; // Directly above the listener on a different shaft floor.
+    live.now += 100;
+    w.Music.updateFurnitureSfxSources();
+    assert.equal(w.Music.getMusicDebugState().windblownSources.length, 0, 'vertical separation alone retires far-away wind');
     assert.equal(gain.gain.value, 0);
-    assert.equal(mediaNode.targets.length, 0);
-    assert.equal(panner.targets.length, 0);
+    target.worldY = 0;
+    live.now += 100;
+    w.Music.updateFurnitureSfxSources(); // No ResourceSystem tick or fresh hit.
+    live.now += 100;
+    w.Music.updateFurnitureSfxSources();
+    assert.equal(w.Music.getMusicDebugState().windblownSources.length, 1, 'already afflicted actor reacquires when it returns within 3D range');
+    const reacquired = nodes.filter(n => n.kind === 'media').at(-1);
+    assert.notEqual(reacquired, mediaNode, 'retired media cannot be resurrected');
+    assert(reacquired.targets[0].gain.value > .65);
+    const finishLoad = w.Music.beginQuietLoading({ areaLoad: true });
+    assert.equal(w.Music.getMusicDebugState().windblownSources.length, 0);
+    finishLoad();
+    w.Music.updateFurnitureSfxSources();
+    assert.equal(w.Music.getMusicDebugState().windblownSources.length, 1, 'loading completion reacquires even with no resource tick');
+    const finalMedia = nodes.filter(n => n.kind === 'media').at(-1);
+    const finalGain = finalMedia.targets[0];
+    const finalPanner = finalGain.targets[0];
+    w.ResourceSystem.removeAffliction(target, 'windblownStamina', 100);
+    assert.equal(finalGain.gain.value, 0);
+    assert.equal(finalMedia.targets.length, 0);
+    assert.equal(finalPanner.targets.length, 0);
     assert.equal(w.Music.getMusicDebugState().windblownSources.length, 0, 'cleanse releases the interior sound and panner');
   }
 

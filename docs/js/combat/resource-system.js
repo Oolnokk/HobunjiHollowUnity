@@ -610,6 +610,16 @@
     windDirections.delete(entity);
   }
 
+  // Expose the existing weak direction registry to presentation owners. No
+  // second actor roster, and no strong references to despawned combatants.
+  function forEachWindblownActor(visit) {
+    for (const direction of windDirectionEntries) {
+      const entity = direction.ref.deref();
+      if (!entity) { windDirectionEntries.delete(direction); continue; }
+      if (entity.health > 0 && hasWindblown(entity)) visit(entity);
+    }
+  }
+
   function hasOtherWindblown(area) {
     if (typeof WeakRef !== "function") return true; // Older hosts keep the original enumeration without retaining actors.
     const localPlayer = window.Combat?.deps?.player;
@@ -2289,7 +2299,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
-    sampleWindblown, hasOtherWindblown, beginWindblownProne, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
+    sampleWindblown, hasOtherWindblown, forEachWindblownActor, beginWindblownProne, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
     clearWindblownProne: entity => windProneStates.delete(entity), // Native get-up transitions retire the unique prone state.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
