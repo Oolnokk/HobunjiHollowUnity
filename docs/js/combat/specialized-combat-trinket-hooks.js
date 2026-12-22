@@ -1,11 +1,8 @@
-// Player-only combat-movement trinket hooks. Installed over Combat before game.js initializes.
+// Player-only dodge trinket hooks. Incoming knockback is owned by ResourceSystem and the impulse handler.
 (() => {
   'use strict';
   if (window.SpecializedCombatTrinketHooks) return;
-  const EPSILON = 1e-5; // Used to detect a new knockback impulse without reapplying resistance every frame.
   let lastDodge = false; // Tracks the player dodge's leading edge across Combat.update calls.
-  let lastKnockback = null; // Snapshot of last movement impulse, used for direct-game damage fallback.
-  let protectedFromCombatDamage = false; // Prevents double-scaling when the Combat.deps damage adapter already reduced the impulse.
   let lastEvent = null; // Exposed through mobile diagnostics for movement tests.
 
   function modifier(key) {
@@ -28,37 +25,8 @@
     lastEvent = { kind: 'dodge', travelMultiplier: travelMul, iframeMultiplier: iframeMul };
   }
 
-  function onNewUnwrappedKnockback(player) {
-    if (!player || protectedFromCombatDamage) return;
-    const mul = modifier('knockbackDistance'); // Applied only to the impulse, never damage, Footing, or stagger.
-    if (mul === 1) return;
-    const vx = Number(player.knockbackVX), vy = Number(player.knockbackVY);
-    if (Number.isFinite(vx)) player.knockbackVX = vx * mul;
-    if (Number.isFinite(vy)) player.knockbackVY = vy * mul;
-    lastEvent = { kind: 'knockback-fallback', multiplier: mul };
-  }
-
   const combat = window.Combat; // Existing Combat instance is established before this script loads.
-  if (!combat?.update || !combat?.init) return;
-  const originalInit = combat.init.bind(combat); // Preserves all earlier Combat initialization extensions.
-  combat.init = function specializedCombatTrinketInit(injected) {
-    if (injected && typeof injected.damagePlayer === 'function' && !injected.damagePlayer.__specializedTrinketKnockback) {
-      const originalDamage = injected.damagePlayer; // Original hit handler still owns Health, Footing and stagger.
-      const wrappedDamage = function specializedCombatTrinketDamagePlayer(amount, fromX, fromY, knockbackPxS, ...rest) {
-        const mul = modifier('knockbackDistance'); // Knockback only; incoming damage and Footing are unchanged.
-        if (mul !== 1 && Number.isFinite(Number(knockbackPxS)) && Number(knockbackPxS) > 0) {
-          protectedFromCombatDamage = true; // Skips post-update fallback for this same hit.
-          lastEvent = { kind: 'knockback', multiplier: mul };
-          return originalDamage.call(this, amount, fromX, fromY, knockbackPxS * mul, ...rest);
-        }
-        return originalDamage.call(this, amount, fromX, fromY, knockbackPxS, ...rest);
-      };
-      wrappedDamage.__specializedTrinketKnockback = true;
-      injected.damagePlayer = wrappedDamage;
-    }
-    return originalInit(injected);
-  };
-  combat.init.__specializedCombatTrinkets = true;
+  if (!combat?.update) return;
 
   const originalUpdate = combat.update.bind(combat); // Other systems may wrap this later; all see the same player state.
   combat.update = function specializedCombatTrinketUpdate(dt) {
@@ -68,19 +36,11 @@
     if (dodging && !lastDodge) onDodge(player);
     lastDodge = dodging;
 
-    const t = Math.max(0, Number(player?.knockbackT) || 0);
-    const vx = Number(player?.knockbackVX) || 0, vy = Number(player?.knockbackVY) || 0;
-    const previous = lastKnockback;
-    const changedImpulse = t > 0 && (previous?.t <= 0 || (!previous && t > 0) ||
-      (Math.hypot(vx, vy) > Math.hypot(previous?.vx || 0, previous?.vy || 0) + EPSILON));
-    if (changedImpulse) onNewUnwrappedKnockback(player); // Covers direct game.js hits not routed through Combat.deps.
-    lastKnockback = player ? { t, vx: Number(player.knockbackVX) || 0, vy: Number(player.knockbackVY) || 0 } : null;
-    protectedFromCombatDamage = false;
     return result;
   };
   combat.update.__specializedCombatTrinkets = true;
   window.SpecializedCombatTrinketHooks = Object.freeze({
-    debugSnapshot: () => ({ lastDodge, lastKnockback, lastEvent, dodgeMultiplier: modifier('dodgeEfficacy'), dodgeTravelMultiplier: modifier('dodgeTravel'), dodgeIframeMultiplier: modifier('dodgeIframe'), knockbackMultiplier: modifier('knockbackDistance') }),
+    debugSnapshot: () => ({ lastDodge, lastEvent, dodgeMultiplier: modifier('dodgeEfficacy'), dodgeTravelMultiplier: modifier('dodgeTravel'), dodgeIframeMultiplier: modifier('dodgeIframe'), knockbackMultiplier: window.ResourceSystem?.getKnockbackTakenMultiplier?.(combat.deps?.player) ?? 1 }),
   });
   window.__specializedCombatTrinketDebug = () => window.SpecializedCombatTrinketHooks.debugSnapshot(); // Mobile diagnostics without DevTools.
 })();

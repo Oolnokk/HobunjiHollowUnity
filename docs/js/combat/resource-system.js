@@ -1179,6 +1179,15 @@
     return mul;
   }
 
+  // The incoming displacement stat is sampled only when an impulse is accepted.
+  // Authored species resistance is independent of health, Footing, level and mastery.
+  function getKnockbackTakenMultiplier(entity) {
+    const speciesResistance = Number(entity?.def?.knockbackResistance); // Authored species definition, not a level-scaled stat.
+    const speciesMul = Number.isFinite(speciesResistance) ? 1 - Math.max(0, Math.min(0.95, speciesResistance)) : 1;
+    const outfitMul = window.ClothingWeavingSystem?.armorStatsForEntity?.(entity)?.knockbackTakenMul ?? 1; // Shared wearer/roster weight authority.
+    return speciesMul * outfitMul * statModifier(entity, 'knockbackDistance');
+  }
+
   // Group conditional trinket channels additively, but preserve multiplication
   // between distinct systems (clothing, spouse buffs, companion training, etc.).
   function combinedStatModifier(entity, keys, sampled) {
@@ -2302,6 +2311,7 @@
     planarAmountMultiplier,
     registerStatModifierProvider,
     statModifier,
+    getKnockbackTakenMultiplier,
     combinedStatModifier,
     playerStaminaCostMultiplier,
     afflictionBonusesForTag,

@@ -63,6 +63,7 @@
     db[KIND] = {
       ...baseline, ...previousAdult, label: 'Tzatzul',
       hostile: true, diet: 'carnivore', defaultSizeClass: 'large',
+      knockbackResistance: 0.35, // Adult species' natural displacement resistance.
       modelWidth: Number(previousAdult.modelWidth) || 2.2,
       spriteAspect: 1000 / 1617, // Both authored body sprites use this canvas; native hitboxes and the articulated rig must match.
       attackRangePx: tile * 1.4, attackHalfConeRad: Math.PI / 3,
@@ -77,6 +78,7 @@
     const existingHatchling = db[HATCHLING_KIND] || {};
     db[HATCHLING_KIND] = {
       ...adult, ...existingHatchling, label: 'Tzatzul Hatchling',
+      knockbackResistance: 0, // Hatchlings retain unresisted knockback.
       defaultSizeClass: 'small', modelWidth: adult.modelWidth * HATCHLING_SCALE.x,
       spriteAspect: (adult.spriteAspect || 600 / 1375) * HATCHLING_SCALE.y / HATCHLING_SCALE.x, // Native planes must preserve the requested independent X/Y ratios.
       attackDamage: 6, attackRangePx: tile * 0.72, attackCooldownS: 1.8,

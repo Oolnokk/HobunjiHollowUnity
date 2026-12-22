@@ -65,11 +65,14 @@
     footingResistancePerUnit: 0.035,
     dodgePenaltyPerUnit: 0.025,
     combatMovePenaltyPerUnit: 0.018,
+    knockbackFreeWeightUnits: 4, // Light outfits retain the original displacement.
+    knockbackResistancePerUnit: 0.16, // Heavy class coverage reaches 80% resistance at 9 units.
+    minKnockbackTakenMul: 0.12, // No weight alone makes a combatant entirely immovable.
     minDamageTakenMul: 0.45,
     minFootingTakenMul: 0.35,
     minDodgeEfficacy: 0.50,
     minCombatMoveMul: 0.65,
-  }); // Central outfit-weight tuning; all four tradeoffs derive from total equipped clothing/armor weight, regardless of material.
+  }); // Central outfit-weight tuning; all weight tradeoffs derive from total equipped clothing/armor weight, regardless of material.
   const CLOTHING_MARKER_KEY = '__hobunjiWovenClothing'; // Temporary bodyColors metadata passed only through avatar render data.
   const CRAFT_ID_MARKER = '#loom:'; // Makes each crafted article unique to legacy duplicate-collapsing logic.
   const CLOTHING_SLOTS = Object.freeze(['hat', 'hood', 'mask', 'torso', 'overwear', 'pants']);
@@ -481,6 +484,8 @@
   function outfitItemsFromRoster(roster) {
     const slots = roster?.cosmeticSlots || {}; // Maps each NPC cosmetic id back to the same clothing slot used by player gear.
     return (roster?.equippedCosmetics || []).map(cosmeticId => {
+      const metal = roster?.metalArmorItems?.find(item => item.baseCosmeticId === cosmeticId || item.cosmeticId === cosmeticId); // Use the actual worn forged item's mass, not its cosmetic placeholder.
+      if (metal) return metal;
       const item={cosmeticId,slot:slots[cosmeticId]||''};
       return {...item,...rosterWoolProperties(roster,item)};
     });
@@ -492,8 +497,11 @@
 
   function armorStats(weight = totalEquippedWeight()) {
     const units = Math.max(0, Number(weight) || 0);
+    const knockbackResistance = clamp((units - TUNING.knockbackFreeWeightUnits) * TUNING.knockbackResistancePerUnit, 0, 1 - TUNING.minKnockbackTakenMul); // Incoming physical displacement only.
     return {
       weightUnits: Math.round(units * 100) / 100,
+      knockbackResistance,
+      knockbackTakenMul: 1 - knockbackResistance,
       defense: clamp(units * TUNING.defensePerUnit, 0, 1 - TUNING.minDamageTakenMul),
       footingResistance: clamp(units * TUNING.footingResistancePerUnit, 0, 1 - TUNING.minFootingTakenMul),
       dodgePenalty: clamp(units * TUNING.dodgePenaltyPerUnit, 0, 1 - TUNING.minDodgeEfficacy),
@@ -506,7 +514,7 @@
   }
 
   function armorStatsForEntity(entity) {
-    if (entity === currentPlayer()) return armorStats();
+    if (entity && entity === currentPlayer()) return armorStats();
     const explicitWeight = Number(entity?.outfitWeightUnits); // Spawn-time NPC total avoids rebuilding its immutable roster every damage frame.
     if (Number.isFinite(explicitWeight) && explicitWeight >= 0) return armorStats(explicitWeight);
     return armorStats(totalOutfitWeight(outfitItemsFromRoster(entity?.rosterRecord)));

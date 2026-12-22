@@ -331,7 +331,7 @@
        blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
-  <script src="debug.js?v=20261213holsterAudit1"></script>
+  <script src="debug.js?v=20261222h79ded7a"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261214constitutionAudit2"></script>
   <script src="config/scratchbones-config.js?v=20261215reactableStagger1"></script>
@@ -339,7 +339,7 @@
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261220h1a00be8"></script>
+  <script src="js/pixel-work-yield.js?v=20261222h6ecae96"></script>
   <script src="js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
   <script src="js/metal-armor-system.js?v=20261215statueRevival1"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
@@ -383,7 +383,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261220h546dd5b"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261222h79040f7"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261220h7110bef"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -412,12 +412,12 @@
        before its rendering sibling below since creature-genetics-render.js
        doesn't itself depend on it (each reads genotype data, not each
        other), but they're a matched pair. -->
-  <script src="js/voorg-ass-registration.js?v=20261122herdPanic1"></script> <!-- Shared Voorg-Ass creature/renderer/herd registration used by the three scripts below. -->
+  <script src="js/voorg-ass-registration.js?v=20261222h002b64b"></script> <!-- Shared Voorg-Ass creature/renderer/herd registration used by the three scripts below. -->
   <script src="js/flying-shoulder-rest.js?v=20261202shoulder1"></script> <!-- Shared Pingdort/Skeeri shoulder-pet perch curl; registrations below register into it. -->
-  <script src="js/pingdort-registration.js?v=20261202ha4d57de"></script> <!-- Early hatchable egg and livestock config, before the game snapshots item kinds. -->
-  <script src="js/skeeri-livestock-registration.js?v=20261210skeeriNestAudit1"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
-  <script src="js/moot-registration.js?v=20261215animalBalanceAudit2"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
-  <script src="js/creature-genetics.js?v=20261220hdc447bc"></script>
+  <script src="js/pingdort-registration.js?v=20261222hc5c137d"></script> <!-- Early hatchable egg and livestock config, before the game snapshots item kinds. -->
+  <script src="js/skeeri-livestock-registration.js?v=20261222ha5e5c07"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
+  <script src="js/moot-registration.js?v=20261222ha4339b9"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
+  <script src="js/creature-genetics.js?v=20261222h14a1047"></script>
   <script src="js/animal-attack-mastery.js?v=20261215animalBalanceAudit2"></script>
   <script src="js/veteran-wildlife.js?v=20261214wildlifePhase1"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
@@ -528,14 +528,14 @@
   <script src="js/time-consensus-hud.js?v=20261125mp3"></script> <!-- Countdown panel for the co-op revive window and sleep votes (needs TimeConsensus + RuntimeFrameScheduler at load). -->
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
-  <script src="js/remote-player-state.js?v=20261214wildlifeMerge15"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
+  <script src="js/remote-player-state.js?v=20261222hf9e706d"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
   <script src="js/remote-player-avatar.js?v=20261126mp4"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261215loreRebase1"></script>
-  <script src="js/combat/resource-system.js?v=20261219h18e8183"></script>
+  <script src="js/combat/resource-system.js?v=20261222h081d1e3"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261213trapLunge3"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -595,7 +595,7 @@
   <script src="js/status-vfx-recipes.js?v=20261210statusVfxAudit4"></script> <!-- Seven tiny canonical recipes; no combat-time network requests. -->
   <script src="js/status-vfx.js?v=20261210h01e2077"></script> <!-- Only active blood/puffs and punishment bursts. -->
   <!-- Wearer-only trinket hooks: imported from PR #1421 and child #1426, before Combat.init in game.js. -->
-  <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261209additiveTrinkets1"></script>
+  <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261222h47643f4"></script>
   <script src="js/combat/double-edged-combat-trinkets.js?v=20261209additivePerkTrinkets2"></script>
   <script src="js/cooking-data.js?v=20261124rootledoot1"></script>
   <script src="js/food-processing.js?v=20261115terminalFood3"></script>
@@ -812,8 +812,8 @@
   <script src="js/perp-rotation.js?v=20261129perchedAudit1"></script>
   <script src="js/animal-shoulder-spline.js?v=20261220hdbef6b4"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
   <script src="js/flying-animal-rig.js?v=20261206sharedImpact2"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
-  <script src="js/tzatzul-registration.js?v=20261213tzatzulAppearance2"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
-  <script src="js/skeeri-ruins.js?v=20261221skeeriFuse3"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
+  <script src="js/tzatzul-registration.js?v=20261222ha7453df"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
+  <script src="js/skeeri-ruins.js?v=20261222haa04bee"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20261213tzatzulAppearance2"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
   <script src="js/tzatzul-flight-runtime.js?v=20261213tzatzulAppearance2"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
@@ -3205,7 +3205,7 @@
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
   <script src="js/full-preload-runtime.js?v=20261210stableCache1"></script>
-  <script src="js/loading-screen-runtime.js?v=20261220h0ae5eaa"></script>
+  <script src="js/loading-screen-runtime.js?v=20261222hd547d8e"></script>
   <script id="hobunjiBootHandoff">
     // If the lore loader is late or failed, keep the diagnostic splash only
     // until another real foreground (save menu, recovery gate, game) exists.
@@ -3345,7 +3345,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261220h400cea5"></script>
+  <script src="game.js?v=20261222h09dba0b"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261215loreRebase1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

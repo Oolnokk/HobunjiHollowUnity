@@ -35,7 +35,7 @@
     "js/combat/combat-blink-dodge.js?v=20261220hf36351b",
     "js/combat/combat-charged-breaker.js?v=20261219h7c4d8f9",
     "js/combat/combat-flurry.js?v=20261219h57af6b1",
-    "js/combat/combat-loadout-ui.js?v=20261220hb44573a",
+    "js/combat/combat-loadout-ui.js?v=20261222h38c618c",
     "js/combat/combat-enchantments.js?v=20261220h146bc1b",
     "js/combat/player-attack-reach.js?v=20261215reticleAudit4",
     "js/combat/fey-illusions.js?v=20261213comboEnchant1",

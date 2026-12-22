@@ -45,6 +45,7 @@
       ...baseline,
       ...existing,
       label: 'Moot',
+      knockbackResistance: 0.8, // Heavy-bodied species resists incoming displacement.
       hostile: false,
       diet: 'herbivore',
       moveSpeed: Math.max(Number(existing.moveSpeed) || 0, tile * 3.3),
