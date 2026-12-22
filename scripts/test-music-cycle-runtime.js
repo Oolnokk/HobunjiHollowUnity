@@ -11,7 +11,7 @@ async function createRuntime(area = 'map_northern_cliffs') {
   class Media extends EventTarget {
     constructor(url) {
       super();
-      Object.assign(this, { src: url, currentTime: 0, duration: 180, paused: true, ended: false, volume: 1, muted: false, readyState: 4 });
+      Object.assign(this, { src: url, dataset: {}, currentTime: 0, duration: 180, paused: true, ended: false, volume: 1, muted: false, readyState: 4 });
       live.media.push(this);
     }
     load() {}
@@ -56,7 +56,7 @@ async function createRuntime(area = 'map_northern_cliffs') {
     clamp: (v, min, max) => Math.min(max, Math.max(min, v)),
     debugLog: message => live.logs.push(message),
   });
-  return { live, window, statusButton, statusOutput, player };
+  return { live, window, statusButton, statusOutput, player, context };
 }
 
 async function run() {
@@ -250,16 +250,16 @@ async function run() {
   assert(halfVolume > 0 && !loop.paused, 'nearby afflicted enemy plays the existing wind recording');
   enemy.wind = 100;
   music.updateFurnitureSfxSources();
-  assert(Math.abs(halfVolume - .665) < .001 && Math.abs(loop.volume - .78) < .001, 'body wind is loud even at partial severity and grows with buildup');
+  assert(Math.abs(halfVolume - .775) < .001 && Math.abs(loop.volume - .9) < .001, 'body wind is loud even at partial severity and grows with buildup');
   enemy.x = 128;
   music.updateFurnitureSfxSources();
-  assert(loop.volume < .78 && loop.volume > 0, 'wind follows the actor and attenuates with distance');
-  loop.currentTime = 12;
+  assert(loop.volume < .9 && loop.volume > 0, 'wind follows the actor and attenuates with distance');
+  loop.currentTime = 7;
   music.restartWindblownSource(enemy);
   windy.live.now += 32;
   music.updateFurnitureSfxSources();
   const fadingVolume = loop.volume;
-  assert(fadingVolume > 0 && fadingVolume < .78 && loop.currentTime === 12, 'fade begins before the seek');
+  assert(fadingVolume > 0 && fadingVolume < .9 && loop.currentTime === 7, 'fade begins before the seek');
   music.restartWindblownSource(enemy); // A second hit during the short fade cannot indefinitely postpone the pending restart.
   windy.live.now += 33;
   music.updateFurnitureSfxSources();
@@ -270,7 +270,7 @@ async function run() {
   assert(loop.volume > fadingVolume, 'the restarted loop fades back in');
   assert.equal(windy.live.media.length, initialMedia + 1, 'reapplication never creates a second media element');
   assert.equal(music.getMusicDebugState().windblownSources.length, 1, 'mobile report exposes the active source');
-  enemy.x = 64 * 8;
+  enemy.x = 64 * 11;
   music.updateFurnitureSfxSources();
   assert(loop.paused && music.getMusicDebugState().windblownSources.length === 0, 'leaving the audible radius releases the transport');
   enemy.x = 64;
@@ -287,11 +287,11 @@ async function run() {
   windy.live.now += 100;
   music.updateFurnitureSfxSources();
   assert(resumedLoop._musicTarget > 0, 'autoplay unlock can see the desired audible target');
-  resumedLoop.currentTime = 12;
+  resumedLoop.currentTime = 7;
   music.restartWindblownSource(enemy);
   windy.live.now += 150;
   music.updateFurnitureSfxSources();
-  assert(resumedLoop.volume > 0 && resumedLoop.currentTime === 12, 'a low-FPS frame cannot skip directly to the silent seek');
+  assert(resumedLoop.volume > 0 && resumedLoop.currentTime === 7, 'a low-FPS frame cannot skip directly to the silent seek');
   windy.live.now += 150;
   music.updateFurnitureSfxSources();
   assert.equal(resumedLoop.currentTime, 0, 'second slow frame completes the fade before the seek');
@@ -310,8 +310,8 @@ async function run() {
   const playerLoop = windy.live.media.at(-1);
   windy.live.now += 100;
   music.updateFurnitureSfxSources();
-  assert.match(playerLoop.src, /bgs_wind2\.mp3$/);
-  assert(playerLoop.volume >= .55 && !playerLoop.paused, 'even a single Windblown point makes the local body audibly windy');
+  assert.match(playerLoop.src, /sfx_windblown_body\.ogg$/);
+  assert(playerLoop.volume >= .65 && !playerLoop.paused, 'even a single Windblown point makes the local body audibly windy');
   assert.equal(music.getMusicDebugState().windblownSources[0].localPlayer, true);
   music.syncWindblownSource(local);
   assert.equal(windy.live.media.at(-1), playerLoop, 'the local player reuses one transport');
@@ -333,6 +333,58 @@ async function run() {
   music.syncWindblownSource(local);
   assert.equal(music.getMusicDebugState().windblownSources[0].area, windy.live.area, 'local wind can reacquire in the new area');
 
+
+  // Actual ResourceSystem -> Music -> AudioSystem pipeline, in a cave and a ruin.
+  for (const area of ['map_i_dev_random_ruin', 'map_i_town_mine_f_1', 'map_i_den_banubu']) {
+    const interior = await createRuntime(area);
+    const { window: w, live, player, context } = interior;
+    const nodes = []; // Fake only browser audio nodes; production panner routing and resource application run unchanged.
+    const node = (kind, props = {}) => {
+      const n = { kind, targets: [], connect(target) { this.targets.push(target); return target; },
+        disconnect() { this.targets.length = 0; }, ...props };
+      nodes.push(n);
+      return n;
+    };
+    const param = () => ({ value: 0, setTargetAtTime(value) { this.value = value; } });
+    const ctx = { state: 'running', currentTime: 0, destination: node('destination'),
+      createGain: () => node('gain', { gain: param() }),
+      createMediaElementSource: media => node('media', { media }),
+      createPanner: () => node('panner', { positionX: param(), positionY: param(), positionZ: param() }) };
+    w._footstepAudioCtx = ctx;
+    let updateDirections;
+    w.RuntimeFrameScheduler = { register(name, fn) { if (name === 'combat-spatial-listener') updateDirections = fn; } };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/js/audio-system.js'), 'utf8'), context);
+    w.AudioSystem.init({ player, TILE: 64, getCurrentArea: () => live.area, worldSurfaceY: () => 0 });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/js/combat/resource-system.js'), 'utf8'), context);
+    const target = { x: player.x + 4 * 64, y: player.y, areaId: area, health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100 };
+    w.Combat = { deps: { player, hostileObjects: new Set([target]) } };
+    w.ResourceSystem.initEntity(target);
+    w.ResourceSystem.addAffliction(target, 'windblownStamina', 50);
+    assert.equal(w.Music.getMusicDebugState().windblownSources.length, 1, 'application creates the interior loop even before the first resource tick');
+    live.now += 100;
+    w.Music.updateFurnitureSfxSources();
+    const report = w.Music.getMusicDebugState().windblownSources[0];
+    assert.equal(report.backend, 'hrtf');
+    assert.match(report.url, /sfx_windblown_body\.ogg$/);
+    assert(report.volume > .35 && !report.paused, 'wind is audible four tiles away in a quiet interior');
+    const panner = nodes.find(n => n.kind === 'panner');
+    const mediaNode = nodes.find(n => n.kind === 'media');
+    const gain = mediaNode.targets[0]; // Media is routed through controlled gain and then the actual shared directional panner.
+    assert.equal(gain.targets[0], panner);
+    assert.equal(panner.positionX.value, 4);
+    assert.equal(gain.gain.value, report.volume);
+    target.x = player.x - 2 * 64;
+    live.now += 100;
+    updateDirections(live.now);
+    w.Music.updateFurnitureSfxSources();
+    assert.equal(panner.positionX.value, -2, 'moving across the listener moves the actual directional emitter');
+    assert(gain.gain.value > report.volume, 'moving nearer increases the actual routed gain');
+    w.ResourceSystem.removeAffliction(target, 'windblownStamina', 100);
+    assert.equal(gain.gain.value, 0);
+    assert.equal(mediaNode.targets.length, 0);
+    assert.equal(panner.targets.length, 0);
+    assert.equal(w.Music.getMusicDebugState().windblownSources.length, 0, 'cleanse releases the interior sound and panner');
+  }
 
   console.log('music-cycle-runtime: event ordering, real config/manifests, HTTP recovery, playback reporting, ruin vault BGM handoff, and Western Slope day/night passed');
 }

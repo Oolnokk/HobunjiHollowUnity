@@ -43,7 +43,7 @@
   let _ambientCueState = { area: '', indexId: '', mode: 'bgm', nextAt: 0, currentCue: null, currentBgm: null, combatOverrideActive: false, combatSchedulerPausedAt: 0, currentCombatBgm: null, blockUntil: 0, cuePhaseEndsAt: 0, lastCueId: '' }; // Alternates full songs with a two-minute stage of standalone regional cues.
   const _furnitureSfxSources = [];
   const _windblownSources = new Map(); // Only audible nearby afflicted actors own an ambient-wind transport.
-  const WINDBLOWN_AUDIO = Object.freeze({ range: 3.5, releaseRange: 4.25, minVolume: .55, maxVolume: .78, fadeOutMs: 65, fadeInMs: 100 }); // Shared proximity transport and rapid anti-click restart envelope.
+  const WINDBLOWN_AUDIO = Object.freeze({ range: 8, releaseRange: 9, minVolume: .65, maxVolume: .9, fadeOutMs: 65, fadeInMs: 100 }); // Shared proximity transport and rapid anti-click restart envelope.
   const _loopingBgs = new Map();
   const WEATHER_BGS_IDS = new Set(['wind1', 'wind2', 'raingentle', 'rainmid', 'rainheavy']); // Restricts indoor filtering to weather, never birds, nighttime wildlife, furniture, or music.
   const INDOOR_WEATHER_VOLUME_SCALE = 0.32; // Lets outdoor weather remain audible at a distance through building walls.
@@ -1917,6 +1917,9 @@
     const i = _furnitureSfxSources.indexOf(source);
     if (i >= 0) _furnitureSfxSources.splice(i, 1);
     if (source.windEntity) {
+      source.windRoute?.route?.dispose?.();
+      setWindBodyVolume(source, 0); // Mute the owned gain before disconnecting its graph.
+      try { source.windRoute?.input?.disconnect(); source.windRoute?.gain?.disconnect(); } catch (_) {}
       source.audio._musicRetired = true; // A quiet-loading resume snapshot must never resurrect a disposed actor.
       source.audio._musicTarget = 0;
       source.audio.volume = 0;
@@ -1973,16 +1976,56 @@
     if (!windActorEligible(entity, area) || !(windEntityDistanceSquared(entity) < WINDBLOWN_AUDIO.range ** 2)) return;
     const cfg = window.AudioSystem?.gameAudioConfig?.();
     const strength = Math.min(1, Math.max(0, (window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0) / 100));
-    const url = cfg?.bgs?.wind2 || cfg?.bgs?.wind1;
-    if (!url || cfg.enabled === false || !strength) return;
+    const url = cfg?.bgs?.windblownBody || 'assets/audio/sfx/bgs/sfx_windblown_body.ogg'; // Short, immediately loud excerpt of the existing wind2 recording; never weather's quiet intro.
+    if (!cfg || cfg.enabled === false || !strength) return;
     const source = registerFurnitureSfxSource(area, entity.x / deps.TILE, entity.y / deps.TILE, {
       url, rangeTiles: WINDBLOWN_AUDIO.range, volume: windBodyVolume(strength), debugKey: 'windblown',
-    }); // Same moving proximity-loop transport as Tothal lich projectiles.
+    }); // Reuse the area-scoped loop lifecycle; wind additionally gets a directional audio route.
     if (!source) return;
     source.windEntity = entity;
     source.windStrength = strength;
+    source.windVolume = 0; // Actual logical gain, independent of the media element's volume when routed.
     source.windFade = { phase: 'in', at: performance.now(), from: 0 }; // First audible sample also eases in.
     _windblownSources.set(entity, source);
+  }
+
+  // The native loop remains the fallback until the shared, gesture-unlocked
+  // audio context is running. Capture each media element at most once.
+  function attachWindSpatialRoute(source) {
+    if (source.windRoute || source.windRouteFailed) return;
+    const system = window.AudioSystem;
+    if (!system?.combatAudioSpatial || !system?.connectCombatSpatialDry) return;
+    const ctx = getMusicAudioCtx();
+    if (ctx?.state !== 'running' || !ctx.createMediaElementSource || !ctx.createGain) return;
+    let input, gain, route;
+    try {
+      gain = ctx.createGain();
+      gain.gain.value = source.windVolume;
+      const local = source.windEntity === deps.player;
+      if (local) gain.connect(ctx.destination); // Own-body wind is centered at the listener.
+      else route = system.connectCombatSpatialDry(ctx, gain, system.combatAudioSpatial(source.windEntity, { earshotTiles: WINDBLOWN_AUDIO.range, power: 1 }));
+      input = ctx.createMediaElementSource(source.audio);
+      input.connect(gain);
+      source.windRoute = { input, gain, route, backend: local ? 'centered' : route?.backend || 'mono-fallback' };
+      source.audio.volume = 1; // GainNode owns distance/fades; also works on devices that ignore HTML volume.
+    } catch (error) {
+      route?.dispose?.();
+      try { gain?.disconnect(); } catch (_) {}
+      if (input) {
+        // A captured element cannot go back to native output; keep a direct connection.
+        try { input.disconnect(); input.connect(ctx.destination); } catch (_) {}
+        source.windRoute = { input, backend: 'direct-fallback' };
+      }
+      source.windRouteFailed = true;
+      audioDebug('wind body spatial fallback: ' + (error?.message || error), 'wind-body-route', 5000);
+    }
+  }
+
+  function setWindBodyVolume(source, volume) {
+    source.windVolume = volume;
+    if (source.windRoute?.gain) {
+      if (source.windRoute.gain.gain.value !== volume) source.windRoute.gain.gain.value = volume;
+    } else if (source.audio.volume !== volume) source.audio.volume = volume;
   }
 
   function clearWindblownSource(entity) {
@@ -1995,7 +2038,7 @@
     if (!source) return; // A distant/new actor starts at the beginning when its source becomes audible.
     if (source.windFade?.phase === 'out') return; // Same-frame/mid-fade hits share the pending silent seek; do not prolong the fade.
     const now = performance.now();
-    source.windFade = { phase: 'out', at: now, lastAt: now, elapsed: 0, from: source.audio.volume };
+    source.windFade = { phase: 'out', at: now, lastAt: now, elapsed: 0, from: source.windVolume };
   }
 
   function windRestartVolume(source, target, now) {
@@ -2006,7 +2049,7 @@
       fade.lastAt = now;
       const t = Math.min(1, fade.elapsed / WINDBLOWN_AUDIO.fadeOutMs);
       if (t < 1) return Math.min(target, fade.from * (1 - t));
-      source.audio.volume = 0; // Silence before seeking, even if a long frame skipped part of the fade.
+      setWindBodyVolume(source, 0); // Silence before seeking, even if a long frame skipped part of the fade.
       try { source.audio.currentTime = 0; } catch (_) {} // Media not yet seekable will still start from zero.
       source.windFade = { phase: 'in', at: now, from: 0 };
       return 0;
@@ -2053,12 +2096,14 @@
       const v = active ? src.maxVolume * (src.volumeAt ? Math.max(0, Math.min(1, Number(src.volumeAt(dist))||0)) : Math.max(0, 1 - dist / src.range)) : 0;
       let mixVolume = v;
       if (src.windEntity) {
+        attachWindSpatialRoute(src);
         src.audio._musicTarget = v > .01 ? v : 0; // The existing trusted-gesture unlock checks this target; otherwise blocked moving loops could stay silent forever.
         updateWindDoppler("wind2", src.audio, windNow, v > .01 ? src.windStrength : 0, 0, false);
         mixVolume = windRestartVolume(src, v * (src.audio._windDopplerGain ?? 1), windNow);
       }
       const volume = Math.max(0, Math.min(1, mixVolume));
-      if (src.audio.volume !== volume) src.audio.volume = volume;
+      if (src.windEntity) setWindBodyVolume(src, volume);
+      else if (src.audio.volume !== volume) src.audio.volume = volume;
       if (v > 0.01 && src.audio.paused && !src.audio._gameAutoplayBlocked) {
         audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000);
         requestGameAudioPlay(src.audio).catch(err => audioDebug('furniture sfx play blocked/failed area=' + src.area + ': ' + (err?.name || err), 'furn-fail-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000));
@@ -2178,7 +2223,7 @@
     const sound = _ambientCueState.currentCombatBgm || _ambientCueState.currentBgm || _ambientCueState.currentCue; // Identifies the actual scheduler-owned transport.
     return {
       revision: 'cue-load-retry-2', area, stage: _ambientCueState.mode, cueIndex: indexId, audioContext: _musicAudioCtx?.state || 'none',
-      windblownSources: [..._windblownSources.values()].map(src => ({ area: src.area, x: src.x, z: src.z, strength: src.windStrength, volume: src.audio.volume, targetVolume: src.audio._musicTarget || 0, localPlayer: src.windEntity === deps?.player, fade: src.windFade?.phase || null, paused: src.audio.paused, readyState: src.audio.readyState, autoplayBlocked: !!src.audio._gameAutoplayBlocked, mediaError: src.audio.error?.code || null })), // Mobile-copyable proximity audio diagnostics.
+      windblownSources: [..._windblownSources.values()].map(src => ({ area: src.area, x: src.x, z: src.z, strength: src.windStrength, volume: src.windVolume, backend: src.windRoute?.backend || 'native-distance', url: src.audio.src, currentTime: src.audio.currentTime, targetVolume: src.audio._musicTarget || 0, localPlayer: src.windEntity === deps?.player, fade: src.windFade?.phase || null, paused: src.audio.paused, readyState: src.audio.readyState, autoplayBlocked: !!src.audio._gameAutoplayBlocked, mediaError: src.audio.error?.code || null })), // Mobile-copyable proximity audio diagnostics.
       lichFightMusic: lichFightMusicRequested(area), // Mobile audio diagnostics show the encounter override.
       ruinVaultSilenced: ruinVaultSilencesAmbient(area), // Great Door sound ownership remains separately inspectable.
       ruinShaftSilenced: ruinShaftSilencesAmbient(area), // Mobile audio report identifies the automatic-pillar music fade.

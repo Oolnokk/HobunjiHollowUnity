@@ -3737,6 +3737,7 @@ window.SCRATCHBONES_CONFIG = {
           "wind1Volume": 0.24,
           "wind2": "assets/audio/sfx/bgs/bgs_wind2.mp3",
           "wind2Volume": 0.18,
+          "windblownBody": "assets/audio/sfx/bgs/sfx_windblown_body.ogg",
           "gentlerain": "assets/audio/sfx/bgs/bgs_gentlerain1.mp3",
           "gentlerainVolume": 0.45,
           "midrain": "assets/audio/sfx/bgs/bgs_midrain1.mp3",

@@ -989,7 +989,10 @@
       if (entity.afflictions[id] <= 0) { clearWindblownDirection(entity); windFootingRemainders.delete(entity); window.Music?.clearWindblownSource?.(entity); } // All depletion paths reset the same state.
       else {
         windblownDirection(entity, refreshWindDirection); // Direct grants and recovery reuse a direction; a new gust renews it even at cap.
-        if (refreshWindDirection || previousAmount <= 0) window.Music?.restartWindblownSource?.(entity); // One restart per application, not per buildup increment.
+        if (refreshWindDirection || previousAmount <= 0) {
+          window.Music?.restartWindblownSource?.(entity); // Existing sources restart; newly afflicted actors acquire immediately.
+          window.Music?.syncWindblownSource?.(entity); // Do not wait for a creature's next AI/resource tick (airborne and scripted actors may skip it).
+        }
       }
     }
   }
