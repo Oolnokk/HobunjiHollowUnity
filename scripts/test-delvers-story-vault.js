@@ -415,6 +415,15 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
 
   for(const side of ['left','right'])assert(fs.existsSync('docs/assets/textures/decals/footprint_hachutu-'+side+'.png'),
     'the authored toe-up '+side+' bird footprint asset must be present on the branch');
+  { // The pedestal investigation narrates in the game's standard, controller-navigable dialogue window.
+    const story=source('delvers-guild-story');
+    const investigation=story.slice(story.indexOf('function playVaultInvestigation()'),story.indexOf('function handoffScene('));
+    assert(investigation.includes("getElementById('npcDialogue')"),'investigation must use the standard #npcDialogue window');
+    assert(!investigation.includes("createElement('div')")&&!investigation.includes('delversVaultInvestigation'),'no custom-styled investigation overlay');
+    assert(investigation.includes("'#npcDialogueContinue,#npcDialogueLeave'"),'Continue and Leave (controller A/B) drive the investigation');
+    const html=fs.readFileSync('docs/index.html','utf8');
+    assert(/id="npcDialogue"[^>]*data-ctrl-panel/.test(html)&&/id="npcDialogueLeave"[^>]*data-ctrl-cancel/.test(html),'the standard window stays controller-registered');
+  }
   const index=require('./classic-script-group-index.js').expandClassicScriptGroups();
   assert(index.includes('js/delvers-vault-signal.js'));
   assert(index.includes('js/delvers-guild-story.js'));
