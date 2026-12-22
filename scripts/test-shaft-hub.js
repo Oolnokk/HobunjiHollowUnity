@@ -70,7 +70,7 @@ assert(runtime.includes('const planned=singleRoomTrial?null:placement?.plan||win
   'the entrance-specific shaft reservation must be composed from the generated one-room doorway orientation');
 assert(runtime.includes('entryPadX=placement?.padX??PAD;entryPadZ=placement?.padZ??PAD;'),
   'the same aligned V50 projection must be used for room geometry and collision');
-assert(runtime.includes('attachShaftHub(rec,0);'),'story vault retains the shaft');
+assert(!runtime.includes('attachShaftHub(rec,0);'),'the story vault is one sealed hall and must not mount a shaft');
 assert(runtime.includes('window.RuinShaftConnector'),'runtime must use physical hallway module');
 assert(!runtime.includes("passage('Enter Shaft Hub'"),'no gameplay teleporter into the shaft');
 assert(!runtime.includes("passage('Return to Ruin'"),'no gameplay teleporter out of the shaft');

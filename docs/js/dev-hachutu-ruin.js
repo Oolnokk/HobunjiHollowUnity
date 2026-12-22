@@ -946,7 +946,9 @@
       if(!authored.some(item=>item.kind==='roots'))throw new Error('Life Temple root recipe is missing.');
       // The ruin preview's own vegetation recipes: wall roots/vines plus the floor-cover variants (natural roots and
       // wrap vines across the floor, 80 strands each). That is the substrate the author's preview shows.
-      const all=SA?.coverRecipes?SA.coverRecipes(authored,'#24211d'):authored.map(item=>({...item,color:item.kind==='roots'?'#24211d':item.color}));
+      const CR=window.CorruptedRoots,rootColor=CR?.COLOR||'#24211d'; // Hachutu roots are the shared Corrupted Roots (js/root-materials.js).
+      const base=SA?.coverRecipes?SA.coverRecipes(authored,rootColor):authored.map(({rootMaterial:_t,...item})=>({...item,color:item.kind==='roots'?rootColor:item.color}));
+      const all=CR?.recipes?CR.recipes(base):base;
       const floorRecipes=all.filter(item=>item.target==='floors'||item.target==='all').map(item=>({...item,target:'floors'}));
       const wallRecipes=all.filter(item=>item.target!=='floors').map(item=>item.target==='all'?{...item,target:'walls'}:item);
       if(!floorRecipes.length)throw new Error('Preview floor recipes are missing.');
