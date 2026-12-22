@@ -329,9 +329,9 @@
   const REQUIRED_KINDS = Object.freeze(['puktuk', 'voorg-ass', 'moot']); // Verifies that all late-registered livestock species reach the renderer and Animation Author picker.
   const DISPLAY_LABELS = Object.freeze({ puktuk: 'Puktuk', 'voorg-ass': 'Vorg-Ass', moot: 'Moot' }); // Used only when the picker needs an option appended before its ordinary population pass.
   const EXTENSION_SCRIPTS = Object.freeze([ // Loaded in dependency order so gameplay genetics can delegate Voorg-Ass registration to its canonical owner.
-    Object.freeze({ name: 'voorg-ass-registration', path: '../../js/voorg-ass-registration.js?v=20261027h7e25ded' }),
-    Object.freeze({ name: 'moot-registration', path: '../../js/moot-registration.js?v=20261215animalBalanceAudit2' }), // Register Moot's authored base/run/eye layers in the same picker as all other animals.
-    Object.freeze({ name: 'creature-genetics', path: '../../js/creature-genetics.js?v=20261220hdc447bc' }),
+    Object.freeze({ name: 'voorg-ass-registration', path: '../../js/voorg-ass-registration.js?v=20261222h002b64b' }),
+    Object.freeze({ name: 'moot-registration', path: '../../js/moot-registration.js?v=20261222ha4339b9' }), // Register Moot's authored base/run/eye layers in the same picker as all other animals.
+    Object.freeze({ name: 'creature-genetics', path: '../../js/creature-genetics.js?v=20261222h14a1047' }),
   ]);
   const STATUS_KEY = 'animationAuthorCreatureRegistrySync'; // Used by the mobile-safe debug object exposed below.
   const statusRoot = global.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS ||= {}; // Stores picker diagnostics beside the existing Rig Coordinates diagnostics.

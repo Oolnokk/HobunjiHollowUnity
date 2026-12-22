@@ -40,6 +40,7 @@
         ...predatorBaseline,
         ...existing,
         label: 'Puktuk',
+        knockbackResistance: 0.2, // Natural species resistance. Must be set here too, or the Gar-wolf baseline's value is inherited.
         hostile: false,
         diet: 'herbivore', // Puktuk digs for underground food; Nelk hunts Puktuk, not vice versa.
         defaultSizeClass: 'medium',

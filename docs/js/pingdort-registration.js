@@ -37,6 +37,7 @@
     const previous=db[KIND]||{};
     db[KIND]={...baseline,...previous,...PRESENTATION,
       defaultSizeClass:'small',
+      knockbackResistance:0, // Small birds retain ordinary knockback.
       attackDamage:6,attackTag:'sharp',attackCooldownS:2.4,
       attackRangePx:(Number(injected.TILE)||64)*3.5,
       isFlyingSpecies:true,attacks:['pingdortBoulderBomb'],

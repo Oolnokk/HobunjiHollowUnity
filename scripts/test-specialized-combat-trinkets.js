@@ -64,13 +64,39 @@ env.Combat.update(.016);
 assert(Math.abs(player.dodgeT-.253)<1e-9,'no double-application mid-dodge');
 restore(dodge);player.dodging=false;env.Combat.update(.016);
 const weight=equip('counterweight');
-const hits=[]; // Collects the unchanged gameplay damage and Footing payload.
-env.Combat.init({...env.Combat.deps,damagePlayer:(damage,x,y,knockback,opts)=>hits.push({damage,knockback,opts})});
-const opts={footingDamageMultiplier:1.5};
-env.Combat.deps.damagePlayer(20,0,0,300,opts);
-assert.equal(hits[0].damage,20);assert.equal(hits[0].knockback,210);assert.equal(hits[0].opts,opts);
+// Execute the real impulse implementation; Combat's adapter must no longer pre-scale it.
+const game=read('docs/game.js');
+const hitStart=game.indexOf('function applyKnockback(');
+const hitEnd=game.indexOf('// Classifies where a hit landed',hitStart);
+const applyKnockback=new Function('window','player','hitDirectionRelativeToFacing','KNOCKBACK_DUR_S','PRONE_THROW_DUR_S','PRONE_THROW_PLAYER_MIN_PX_S','PRONE_THROW_CREATURE_MIN_PX_S',game.slice(hitStart,hitEnd)+'\nreturn applyKnockback;')(env,player,()=> 'front',.18,.34,600,480);
+player.x=100;player.y=0;
+applyKnockback(player,0,0,300);
+assert(Math.abs(player.knockbackVX-210)<1e-9,'trinket scales the authoritative impulse');
+env.Combat.update(.016);
+assert(Math.abs(player.knockbackVX-210)<1e-9,'no second scaling during movement update');
 restore(weight);
-env.Combat.deps.damagePlayer(20,0,0,300,opts);assert.equal(hits[1].knockback,300);
+applyKnockback(player,0,0,300);
+assert.equal(player.knockbackVX,300);
+// Exercise the same ResourceSystem composition with representative outfit and species profiles.
+env.ClothingWeavingSystem={armorStatsForEntity:actor=>({knockbackTakenMul:actor.outfitWeightUnits===9?.2:1})};
+const heavy={x:100,y:0,outfitWeightUnits:9,level:1};
+const light={x:100,y:0,outfitWeightUnits:3.6,level:99};
+const moot={x:100,y:0,def:{knockbackResistance:.8}};
+applyKnockback(heavy,0,0,300); applyKnockback(light,0,0,300); applyKnockback(moot,0,0,300);
+assert(Math.abs(heavy.knockbackVX-60)<1e-9);
+assert.equal(light.knockbackVX,300);
+assert(Math.abs(moot.knockbackVX-60)<1e-9);
+heavy.level=99;applyKnockback(heavy,0,0,300);
+assert(Math.abs(heavy.knockbackVX-60)<1e-9,'level does not change resistance');
+heavy.prone=true;applyKnockback(heavy,0,0,300);
+assert(Math.abs(heavy.proneThrowVX-96)<1e-9,'prone throw minimum does not erase resistance');
+heavy.prone=false;heavy.def={knockbackResistance:.5};heavy._enemyTrinketStats={knockbackDistance:.7};
+applyKnockback(heavy,0,0,300);
+assert(Math.abs(heavy.knockbackVX-21)<1e-9,'species, outfit and trinket multiply once');
+player.outfitWeightUnits=9;const wornWeight=equip('counterweight');applyKnockback(player,0,0,300);
+assert(Math.abs(player.knockbackVX-42)<1e-9);
+restore(wornWeight);delete player.outfitWeightUnits;delete env.ClothingWeavingSystem;
+
 const master=equip('flaskmaster');
 for(const [k,mul] of [['flaskPower',1.25],['flaskRadius',1.15],['shatterPower',1.25],['shatterRadius',1.15]])assert.equal(ts.combatMultiplier(k),mul);
 assert.equal(rs.statModifier({},'shatterPower'),1);

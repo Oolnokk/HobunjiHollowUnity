@@ -241,6 +241,7 @@
       `cache: hits=${p.cacheHits || 0} misses=${p.cacheMisses || 0} retryRenders=${p.retryRenders || 0} size=${p.cacheSize || 0} pending=${p.pending || 0}`,
       `hooks: repairAttempts=${p.hookRepairAttempts || 0} repairs=${p.hookRepairs || 0} gateReaders=${p.gateReaders || 0} writer=${p.gateWriterActive ? 'yes' : 'no'} waitingWriters=${p.gateWaitingWriters || 0}`,
       `equipped: ${equipped}`,
+      `knockback: outfit=${Math.round((snapshot.stats?.knockbackResistance || 0)*100)}% total=${Math.round((1-(window.ResourceSystem?.getKnockbackTakenMultiplier?.(window.Combat?.deps?.player) ?? 1))*100)}% resistance`,
       (() => {
         const a = window.__playerAvatarRefreshDebug?.();
         return a

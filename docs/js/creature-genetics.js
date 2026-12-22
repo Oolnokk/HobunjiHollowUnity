@@ -740,6 +740,7 @@
           ...predatorBaseline,
           ...existing,
           label: 'Puktuk',
+          knockbackResistance: 0.2, // Natural species resistance.
           hostile: false,
           diet: 'herbivore', // Ecology's selective protein forage is not general carnivore aggression.
           defaultSizeClass: 'medium',

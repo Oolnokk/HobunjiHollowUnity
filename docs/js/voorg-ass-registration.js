@@ -53,6 +53,7 @@
       ...preyBaseline,
       ...existing,
       label: 'Voorg-Ass',
+      knockbackResistance: 0.6, // Natural species resistance.
       hostile: false,
       diet: 'herbivore',
       moveSpeed: Math.max(Number(existing.moveSpeed) || 0, tile * 3.4),

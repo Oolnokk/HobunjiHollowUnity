@@ -138,7 +138,7 @@ const directWildlifeWindow = { __farmLog() {} };
 const directWildlifeContext = vm.createContext({ window: directWildlifeWindow, console, Math, Set, Map });
 vm.runInContext(wildlifeSource, directWildlifeContext);
 const directCreatureDb = {
-  'gar-wolf': { label: 'Gar-wolf', modelWidth: 2, spriteAspect: 0.45, defaultSizeClass: 'medium', hostile: true },
+  'gar-wolf': { label: 'Gar-wolf', modelWidth: 2, spriteAspect: 0.45, defaultSizeClass: 'medium', hostile: true, knockbackResistance: 0.15 },
 };
 const directWildlifeDeps = {
   CREATURE_DB: directCreatureDb,
@@ -152,6 +152,7 @@ const directWildlifeDeps = {
   },
 };
 directWildlifeWindow.WildlifeSpawn.init(directWildlifeDeps);
+assert.equal(directCreatureDb.puktuk?.knockbackResistance, 0.2, 'Puktuk keeps its own knockback resistance instead of inheriting the Gar-wolf baseline');
 assert.equal(directCreatureDb.puktuk?.hostile, false, 'direct WildlifeSpawn.init creates the defensive forager Puktuk before DOMContentLoaded');
 assert.equal(directCreatureDb.puktuk?.defaultSizeClass, 'medium');
 assert.deepEqual(JSON.parse(JSON.stringify(directWildlifeDeps.EXTERIOR_ZONES.map_western_slope.herbivoreSpecies)), ['uumkaoii-wild', 'puktuk']);

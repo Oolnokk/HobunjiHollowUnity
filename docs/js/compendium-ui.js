@@ -144,9 +144,15 @@
         },
         {
           title: 'Footing', icon: '⬡', iconColor: ringColors.footing, kicker: 'Balance · Light blue',
-          text: 'Footing measures how stable you are against stagger, knockback, and knockdown instead of how tired or injured you are.',
+          text: 'Footing measures how stable you are against stagger and knockdown instead of how tired or injured you are.',
           notes: ['Taking Footing damage can stagger you.', 'Reaching 0 Footing puts you prone; Footing begins recovering after the knockdown delay.'],
           keywords: ['light blue silver-blue ring balance stagger prone knockdown poise'],
+        },
+        {
+          title: 'Knockback Resistance', icon: '⬡', kicker: 'Physical displacement',
+          text: 'Heavy outfits and naturally sturdy animals travel less distance when knocked back. Light outfits retain ordinary knockback. Resistance is independent of level and does not itself reduce damage or Footing loss.',
+          notes: ['Knockback-specific trinkets further reduce displacement.', 'Your current resistance is shown in the Gear effects panel.'],
+          keywords: ['armor weight knockback resistance shove launch displacement'],
         },
         {
           title: 'Exhaustion / Black Stamina', icon: '◐', kicker: 'Overexertion',
