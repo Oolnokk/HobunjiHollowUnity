@@ -205,7 +205,7 @@
     };
   }
 
-  const ASSET_BASE = document.currentScript?.src ? new URL('../', document.currentScript.src).href : ''; // docs/, from any page that loads this module.
+  const ASSET_BASE = globalThis.document?.currentScript?.src ? new URL('../', document.currentScript.src).href : ''; // docs/, from any page that loads this module.
   const backdrops = new Map(); // Texture file name -> promise of its image.
   function loadBackdrop(name) {
     if (!/^[\w-]+\.png$/.test(name)) return Promise.resolve(null);
