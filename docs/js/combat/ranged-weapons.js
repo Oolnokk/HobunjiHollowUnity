@@ -264,12 +264,27 @@
   }
 
   function gear() { return window.CombatTutorial?.loanAmmo?.() || deps?.getGearInventory?.() || null; }
+  // Shrapnel and Concussive used to be given to everyone; they are pouch finds now. Runs once per character,
+  // so a pouch opened afterwards sticks. A tutorial's loaned kit is left alone.
+  function revokeFormerFreeAmmo(g) {
+    if (g.specialAmmoPouchMigrated || window.CombatTutorial?.loanAmmo?.()) return;
+    g.specialAmmoPouchMigrated = true;
+    const removed = ['shrapnel', 'concussive'];
+    g.unlockedSpecialAmmo = g.unlockedSpecialAmmo.filter(id => !removed.includes(id));
+    const freeSlots = { 2: 'tar', 4: 'cracking' };
+    for (const loadout of Object.values(g.rangedAmmoLoadouts)) {
+      for (const rank of [2, 4]) if (removed.includes(loadout?.specialSlots?.[rank])) loadout.specialSlots[rank] = freeSlots[rank];
+      if (removed.includes(loadout?.activeAmmo)) loadout.activeAmmo = 'basic';
+    }
+  }
+
   function ensureAmmoState() {
     const g = gear();
     if (!g) return null;
     g.specialAmmo = Math.max(0, Math.min(SPECIAL_AMMO_MAX, Math.floor(Number(g.specialAmmo) || 0)));
     if (!g.rangedAmmoLoadouts || typeof g.rangedAmmoLoadouts !== 'object') g.rangedAmmoLoadouts = {};
     if (!Array.isArray(g.unlockedSpecialAmmo)) g.unlockedSpecialAmmo = [];
+    revokeFormerFreeAmmo(g);
     for (const [id, def] of Object.entries(SPECIAL_AMMO_TYPES)) if (!def.requiresPouch && !g.unlockedSpecialAmmo.includes(id)) g.unlockedSpecialAmmo.push(id);
     return g;
   }

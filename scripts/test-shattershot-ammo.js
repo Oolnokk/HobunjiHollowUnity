@@ -69,4 +69,12 @@ assert.ok(Math.abs(R.timedDebuffModifier(target, 'footingDamageTaken') - before 
 assert.strictEqual(R.timedDebuffModifier(target, 'knockbackTaken'), 1.2);
 assert.strictEqual(R.timedDebuffModifier(target, 'moveSpeed'), 0.65);
 assert.strictEqual(W.movementSpeedMultiplier(target), 0.2, 'Sticky stays its own multiplier beside Tarred');
+// Old saves lose the formerly free ammo exactly once; a later find sticks.
+for (const key of Object.keys(gear)) delete gear[key];
+Object.assign(gear, { unlockedSpecialAmmo: ['shrapnel', 'concussive', 'venom'], rangedAmmoLoadouts: { crossbow: { specialSlots: { 2: 'shrapnel', 4: 'concussive' }, activeAmmo: 'concussive' } } });
+assert.ok(!W.isSpecialAmmoUnlocked('shrapnel') && !W.isSpecialAmmoUnlocked('concussive'));
+assert.ok(W.isSpecialAmmoUnlocked('venom'), 'other unlocks are kept');
+assert.deepStrictEqual(gear.rangedAmmoLoadouts.crossbow, { specialSlots: { 2: 'tar', 4: 'cracking' }, activeAmmo: 'basic' });
+assert.ok(W.unlockSpecialAmmo('shrapnel'));
+assert.ok(W.isSpecialAmmoUnlocked('shrapnel'), 'a found pouch is not stripped again');
 console.log('shattershot ammo tests passed');
