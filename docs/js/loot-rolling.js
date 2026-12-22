@@ -255,6 +255,12 @@
         for (const [key, qty] of Object.entries(bars)) if (qty > 0) gained[key] = (gained[key] || 0) + qty;
         continue;
       }
+      if (entry.kind === 'generator' && entry.generatorKey === 'venomAmmoPouch') {
+        // Lockpick bonus draws soften chances with a square root, which would undo this drop's rarity.
+        const key = context.bonusReward ? null : window.AlchemySystem?.pickAmmoPouch?.(['venom', 'enervatingVenom', 'unbalancingVenom']);
+        if (key) gained[key] = (gained[key] || 0) + 1;
+        continue;
+      }
       if (!entry.itemKey) continue; // generator-only entries (see treasureChest) are rolled by name, not through this generic path
       const min = entry.min || 0, max = entry.max != null ? entry.max : min;
       let qty;

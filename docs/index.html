@@ -254,7 +254,7 @@
        window.LootRolling.init(...) and .loadLootShopConfig() during its
        own setup, and before every other module whose init(deps) is handed
        window.LootRolling.rollItemStars/starRatingText/etc. -->
-  <script src="js/loot-rolling.js?v=20261210trinketPackAudit3"></script>
+  <script src="js/loot-rolling.js?v=20261222h64287df"></script>
   <!-- Seed planting/crop harvesting, extracted out of game.js. Must load
        before game.js, which calls window.CropPlanting.init(...). -->
   <script src="js/item-acquisition-rarity.js?v=20261114queenPerf1"></script> <!-- Acquisition odds, crop value premiums, and festival ingredient-source rarity. -->
@@ -535,7 +535,7 @@
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261215loreRebase1"></script>
-  <script src="js/combat/resource-system.js?v=20261222h64229c4"></script>
+  <script src="js/combat/resource-system.js?v=20261222h6748497"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261213trapLunge3"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -612,7 +612,7 @@
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
   <script src="js/persistent-ground-fire.js?v=20261213tribalAudit4"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
-  <script src="js/alchemy-flasks.js?v=20261215holsterDouble2"></script>
+  <script src="js/alchemy-flasks.js?v=20261222he46aa78"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
        redye panel, General Store clothing stock, and treasure loot all
        draw from it. Self-contained aside from deps injected via init(), so
@@ -1105,7 +1105,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261222h831650c"></script>
+  <script src="js/shattercasks.js?v=20261222h19b92b8"></script>
   <script src="js/crate-piles.js?v=20261213cookieAudit3"></script>
   <script src="js/hronal-witch-bombs.js?v=20261221skeeriFuse2"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -3345,7 +3345,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261222h055d55c"></script>
+  <script src="game.js?v=20261222h6bb3a6e"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

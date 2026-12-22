@@ -2618,7 +2618,7 @@
           // specific rank picks and active ammo live beside it below.
           specialAmmo: 0,
           rangedAmmoLoadouts: {},
-          unlockedSpecialAmmo: ['shrapnel', 'concussive'],
+          unlockedSpecialAmmo: [],
           // toolPlating[itemKey] = { mode: 'cosmetic'|'resistant'|'pattern', metalKey, pattern? } —
           // Sloomi/Kzubug's cosmetic plating service (see setToolPlating) and
           // authored verdigris-removal pattern service (see
@@ -37794,10 +37794,7 @@
         if (!gearInventory.toolMastery || typeof gearInventory.toolMastery !== 'object') gearInventory.toolMastery = {};
         if (typeof gearInventory.motesOfProwess !== 'number') gearInventory.motesOfProwess = 0;
         migrateToolReinforcementRecords(gearInventory); // Pre-v2 { metalKey, grade } records -> { version: 2, rank } at no less than their old power.
-        gearInventory.specialAmmo = Math.max(0, Math.min(8, Math.floor(Number(gearInventory.specialAmmo) || 0)));
-        if (!gearInventory.rangedAmmoLoadouts || typeof gearInventory.rangedAmmoLoadouts !== 'object') gearInventory.rangedAmmoLoadouts = {};
-        if (!Array.isArray(gearInventory.unlockedSpecialAmmo)) gearInventory.unlockedSpecialAmmo = [];
-        for (const ammoId of ['shrapnel', 'concussive']) if (!gearInventory.unlockedSpecialAmmo.includes(ammoId)) gearInventory.unlockedSpecialAmmo.push(ammoId);
+        // Special-ammo field normalization now lives in js/combat/ranged-weapons.js (ensureAmmoState).
         window.EquipmentPanel.ensureGearClothingCollection();
         let clearedArchivedGarment = false; // Saved on boot if a legacy outfit still wears a garment now in long-term storage.
         for (const [slot, article] of Object.entries(gearInventory.clothing || {})) {

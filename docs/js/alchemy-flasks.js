@@ -864,6 +864,13 @@
     return true;
   }
 
+  // Flask splash visuals for other shattering sources (Shattershot ammo).
+  function shatterBurst(recipeId, { area, x, y, z, radiusTiles } = {}) {
+    const definition = window.AlchemySystem?.RECIPE_DEFS?.[recipeId];
+    if (!definition || !deps?.THREE || area !== deps.getCurrentArea?.()) return false;
+    return spawnImpactEffect({ definition, area, target: { x, y, z } }, radiusTiles);
+  }
+
   function disposeImpactEffect(effect) {
     effect?.group?.parent?.remove?.(effect.group);
     effect?.clouds?.forEach(cloud => { cloud.geometry?.dispose?.(); cloud.material?.dispose?.(); });
@@ -1013,7 +1020,7 @@
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, shatterBurst, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both

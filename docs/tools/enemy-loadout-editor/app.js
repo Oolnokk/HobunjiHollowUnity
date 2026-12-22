@@ -1,4 +1,4 @@
-import { EnemyPreview } from './preview.js?v=20261222hd269f47';
+import { EnemyPreview } from './preview.js?v=20261222he0c1c12';
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {

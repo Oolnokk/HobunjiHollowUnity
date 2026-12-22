@@ -552,6 +552,24 @@
       "gameplayCycle": false
     },
     {
+      "id": "tarred",
+      "name": "Tarred",
+      "category": "debuff",
+      "recipe": "status-tarred",
+      "path": "afflictions/tarred.json",
+      "metaphor": "Slow dark tar drips from both feet",
+      "gameplayCycle": false
+    },
+    {
+      "id": "cracked",
+      "name": "Cracked",
+      "category": "debuff",
+      "recipe": "status-cracked",
+      "path": "afflictions/cracked.json",
+      "metaphor": "Rare tan stone chips off both shoulders",
+      "gameplayCycle": false
+    },
+    {
       "id": "scentMarkedHealth",
       "name": "Scent-marked Health",
       "category": "affliction",
