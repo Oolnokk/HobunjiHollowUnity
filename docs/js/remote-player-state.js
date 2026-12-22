@@ -152,6 +152,7 @@
     else player.health = Math.max(0, before - amount);
     let after = Math.max(0, Number(player.health) || 0);
     if(after>0&&!env&&!opts?.noStagger&&fromX!==undefined&&knockbackPxS>0){
+      knockbackPxS *= window.ResourceSystem?.getKnockbackTakenMultiplier?.(player) ?? 1; // Apply the same displacement stat on the remote victim.
       const release=window.HipGrip?.releaseForKnockback(player,knockbackPxS,.18,window.Combat?.deps?.TILE||64);
       if(release){knockbackPxS=release.speed;window.ResourceSystem?.applyDamage?.(player,release.damage,release.opts);after=Math.max(0,Number(player.health)||0);}
     }

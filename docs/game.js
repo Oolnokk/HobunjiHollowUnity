@@ -847,7 +847,7 @@
         // Public movement callers may supply source metadata instead of the direct hit's precomputed credit.
         popupCredit = popupCredit === true || window.WorldPopupText?.isLocalCombatSource?.(popupCredit?.attacker) === true;
         const reelingMul = window.ResourceSystem?.timedDebuffModifier?.(target, 'knockbackTaken') ?? 1; // Reeling scales the shared impulse before branch/free-plane collision handling diverges.
-        speedPxS *= reelingMul;
+        speedPxS *= reelingMul * (window.ResourceSystem?.getKnockbackTakenMultiplier?.(target) ?? 1); // One resistance sample before all displacement paths.
         if (!(speedPxS > 0)) return; // Zero-knockback hits still damage/stagger but must not launch a prone target.
         if(window.BattleTactics?.preventKnockback?.(target,speedPxS,target.prone?PRONE_THROW_DUR_S:KNOCKBACK_DUR_S,fromX,fromY,popupCredit))return;
         if (target.tzatzulCapturedBy) return; // Talons own displacement until a genuine prone transition detaches the captive and starts a height-aware fall.
@@ -966,7 +966,7 @@
         let vx = Number(entity.knockbackVX) || 0;
         let vy = Number(entity.knockbackVY) || 0;
         const speedScale = window.Combat?.deps?.combatBurstSpeedScale ?? 1; // Existing knockback velocities already carry this scale; the throw floor must match.
-        const minSpeed = (isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S) * speedScale;
+        const minSpeed = (isPlayer ? PRONE_THROW_PLAYER_MIN_PX_S : PRONE_THROW_CREATURE_MIN_PX_S) * speedScale * (window.ResourceSystem?.getKnockbackTakenMultiplier?.(entity) ?? 1); // Only scale the throw floor: inherited velocity was already mitigated.
         const throwDurationS = PRONE_THROW_DUR_S / speedScale; // Keeps the original minimum and inherited throw distances.
         const existingSpeed = Math.hypot(vx, vy);
         if (existingSpeed > 1e-6) {
@@ -1436,6 +1436,7 @@
       // moveCreatureToward/isCreatureClimbing/isCreatureSwimming.
       const CREATURE_DB = {
         'dabinggi-hound': {
+          knockbackResistance: 0.15, // Natural species resistance; independent of tier.
           label: 'Dabinggi-hound', hostile: false,
           maxHealth: 50, maxStamina: 40,
           moveSpeed: 165, chaseSpeed: 220,
@@ -1486,6 +1487,7 @@
         // Uumkao'ii now uses a 641x451 idle/run canvas, not the legacy 1375x600 sheet.
         // The actual height/width ratio must survive all size-class scales.
         uumkaoii: {
+          knockbackResistance: 0.65, // Natural species resistance; independent of tier.
           label: "Uumkao'ii", hostile: false,
           maxHealth: 40, maxStamina: 30,
           moveSpeed: 130, chaseSpeed: 165,
@@ -1511,6 +1513,7 @@
         },
         // New creature art registered alongside Gar-wolf; biome ecology and rewards remain to be authored.
         nelk: {
+          knockbackResistance: 0.35, // Natural species resistance; independent of tier.
           label: 'Nelk', hostile: false, diet: 'carnivore', liveBirth: false, // Prey selected by the food-web graph, not the old blanket role.
           aggroRangePx: TILE * 5, leashRangePx: TILE * 14,
           maxHealth: 42, maxStamina: 36, moveSpeed: 135, chaseSpeed: 195,
@@ -1522,6 +1525,7 @@
           sprites: { idle: 'assets/creaturesprites/nelk_idle.png', run: ['assets/creaturesprites/nelk_run1.png', 'assets/creaturesprites/nelk_run2.png'] },
         },
         nazgraku: {
+          knockbackResistance: 0.5, // Natural species resistance; independent of tier.
           label: 'Nazgraku', hostile: false, diet: 'herbivore', liveBirth: false,
           aggroRangePx: TILE * 3, leashRangePx: TILE * 8, // Food-site combat leash; no proactive aggression elsewhere.
           maxHealth: 52, maxStamina: 40, moveSpeed: 130, chaseSpeed: 185,
@@ -1540,6 +1544,7 @@
         // names the wing frames for UI/icon consumers — the swarm renderer owns
         // its own atlas and ignores idle/run switching.
         honeyfuzzle: {
+          knockbackResistance: 0, // Natural species resistance; independent of tier.
           label: 'Honeyfuzzle Swarm', hostile: false, diet: 'herbivore', liveBirth: false, swarm: { members: 24, memberWidth: 0.26, hoverY: 0.12 },
           aggroRangePx: TILE * 3, leashRangePx: TILE * 8,
           maxHealth: 30, maxStamina: 30, moveSpeed: 150, chaseSpeed: 210,
@@ -1551,6 +1556,7 @@
           sprites: { idle: 'assets/creaturesprites/honeyfuzzle_wings-mid.png', run: ['assets/creaturesprites/honeyfuzzle_wings-up.png', 'assets/creaturesprites/honeyfuzzle_wings-down.png'] },
         },
         'gar-wolf': {
+          knockbackResistance: 0.15, // Natural species resistance; independent of tier.
           label: 'Gar-wolf', hostile: true, liveBirth: true,
           maxHealth: 38, maxStamina: 30,
           moveSpeed: 130, chaseSpeed: 195,
@@ -1581,6 +1587,7 @@
           lootPool: 'creature_gar-wolf',
         },
         grehlr: {
+          knockbackResistance: 0.45, // Natural species resistance; independent of tier.
           label: 'Grehlr', hostile: true, liveBirth: true,
           maxHealth: 52, maxStamina: 38, moveSpeed: 135, chaseSpeed: 205,
           attackDamage: 14, attackRangePx: TILE * 0.9, attackHalfConeRad: 44 * Math.PI / 180,
@@ -1596,6 +1603,7 @@
           lootPool: 'creature_grehlr',
         },
         drenkirra: {
+          knockbackResistance: 0, // Natural species resistance; independent of tier.
           label: 'Drenkirra', hostile: false, diet: 'herbivore', liveBirth: false,
           maxHealth: 44, maxStamina: 36, moveSpeed: 145, chaseSpeed: 210,
           attackDamage: 13, attackRangePx: TILE * 0.85, attackHalfConeRad: 43 * Math.PI / 180,
@@ -1610,6 +1618,7 @@
           lootPool: 'creature_drenkirra',
         },
         'gar-wolf-alpha': {
+          knockbackResistance: 0.15, // Natural species resistance; independent of tier.
           label: 'Gar-wolf Alpha', hostile: true, liveBirth: true,
           maxHealth: 78, maxStamina: 46,
           moveSpeed: 140, chaseSpeed: 205,
@@ -1637,6 +1646,7 @@
         // never chases the player (see updateHostiles' aggro check). Not
         // connected to the farm-livestock breeding/genotype system.
         'uumkaoii-wild': {
+          knockbackResistance: 0.65, // Natural species resistance; independent of tier.
           label: "Wild Uumkao'ii", hostile: false, diet: 'herbivore', liveBirth: false,
           maxHealth: 30, maxStamina: 20,
           moveSpeed: 110, chaseSpeed: 110,
@@ -1657,6 +1667,7 @@
         // tint read as "bigger/tougher". `liveBirth` drives the nest's
         // "Taking Egg"/"Taking Baby" wording (see updateNestInteraction).
         'gar-wolf-den-mother': {
+          knockbackResistance: 0.15, // Natural species resistance; independent of tier.
           label: 'Den-Mother', hostile: true, liveBirth: true,
           maxHealth: 240, maxStamina: 90,
           moveSpeed: 120, chaseSpeed: 175,
@@ -1675,6 +1686,7 @@
           lootPool: 'creature_gar-wolf-den-mother',
         },
         'uumkaoii-wild-den-mother': {
+          knockbackResistance: 0.65, // Natural species resistance; independent of tier.
           label: 'Den-Mother', hostile: true, liveBirth: false,
           maxHealth: 170, maxStamina: 70,
           moveSpeed: 95, chaseSpeed: 140,
@@ -1692,6 +1704,7 @@
           lootPool: 'creature_uumkaoii-wild-den-mother',
         },
         'grehlr-den-mother': {
+          knockbackResistance: 0.45, // Natural species resistance; independent of tier.
           label: 'Grehlr Den-Mother', hostile: true, liveBirth: true,
           maxHealth: 260, maxStamina: 95, moveSpeed: 120, chaseSpeed: 180,
           attackDamage: 26, attackRangePx: TILE, attackHalfConeRad: 46 * Math.PI / 180,
@@ -1703,6 +1716,7 @@
           lootPool: 'creature_grehlr-den-mother',
         },
         'drenkirra-den-mother': {
+          knockbackResistance: 0, // Natural species resistance; independent of tier.
           label: 'Drenkirra Den-Mother', hostile: true, diet: 'herbivore', liveBirth: false,
           maxHealth: 220, maxStamina: 85, moveSpeed: 125, chaseSpeed: 185,
           attackDamage: 22, attackRangePx: TILE * 0.95, attackHalfConeRad: 45 * Math.PI / 180,

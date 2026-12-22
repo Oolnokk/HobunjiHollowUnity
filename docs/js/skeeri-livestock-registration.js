@@ -42,6 +42,7 @@
     const baseline = db['gar-wolf'] || db.grehlr || {};
     const previous = db[KIND] || {};
     db[KIND] = {...baseline,...previous,label:'Skeeri',hostile:false,diet:'carnivore',
+      knockbackResistance:0, // Small companion species retains ordinary knockback.
       defaultSizeClass:'small',modelWidth:.65,spriteAspect:1000/1617,isFlyingSpecies:true,
       attackDamage:5,attackTag:'sharp',attackCooldownS:2.5,attacks:[],
       lootPool:'creature_skeeri-small',
