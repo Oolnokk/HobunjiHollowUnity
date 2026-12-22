@@ -161,6 +161,7 @@
     const ownerLateral = new THREE.Vector3(); // World-space lateral ray including the owner's actual reflection.
     const perchInOwnerSpace = new THREE.Vector3(); // Reads the live perch side after the source pixel follows the portrait flip.
     const ownerOrigin = new THREE.Vector3(); // Subtracted from the lateral point to obtain a direction.
+    const ownerForward = new THREE.Vector3(); // The carrier's facing, which pitch and roll leave on its heading.
     const renderedHeading = new THREE.Quaternion(), renderedLocalRotation = new THREE.Quaternion(); // Render-only world and parent-local rotations.
     function keepHeadingUpright(rotation) {
       petHeading.set(0, 0, 1).applyQuaternion(rotation);
@@ -204,6 +205,14 @@
       owner.localToWorld(ownerLateral.set(1, 0, 0));
       owner.localToWorld(ownerOrigin.set(0, 0, 0));
       ownerLateral.sub(ownerOrigin);
+      // Square the side ray to the carrier's horizontal facing: compound pitch + roll
+      // skews it far enough to swap the poses at a 30 degree perch yaw. The raw ray
+      // still supplies the sign, so a mirrored body keeps its side.
+      owner.localToWorld(ownerForward.set(0, 0, 1)).sub(ownerOrigin);
+      if (Math.hypot(ownerForward.x, ownerForward.z) > 1e-6) {
+        const side = ownerLateral.x * ownerForward.z - ownerLateral.z * ownerForward.x < 0 ? -1 : 1;
+        ownerLateral.set(ownerForward.z * side, 0, -ownerForward.x * side);
+      }
       petHeading.set(0, 0, 1).applyQuaternion(rotation);
       return (petHeading.x * ownerLateral.x + petHeading.z * ownerLateral.z)
         / (Math.hypot(ownerLateral.x, ownerLateral.z) || 1);
