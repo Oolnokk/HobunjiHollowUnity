@@ -1,7 +1,7 @@
 // RopeLaunch — predicts what a struck rope does to a burden hanging on it: whether it is dropped or
 // launched, and where it lands. It is the same sequence the game runs, in the same arithmetic:
 //   1. the strike sets the rope swinging (HangingRopes.applyStrike),
-//   2. the rope is stepped by RopeCore.stepIdle at the original rope's frame granularity,
+//   2. the rope is stepped by RopeCore.stepBurden at the original rope's frame granularity,
 //   3. the burden is released at the forward apex (drop) or past the detach angle (launch)
 //      with RopeCore.releaseFlight (HangingRopes.advance / release),
 //   4. it flies on Shattercasks' shared fall arc (gravity 13, ground re-resolved each step).
@@ -42,13 +42,12 @@
     const rope = RC.create({ anchor: o.anchor, yaw: Math.atan2(o.dirZ, o.dirX), length: o.length });
     rope.bob = RC.bobAt(rope); rope.lastSafeBob = RC.clonePoint(rope.bob);
     rope.omega = o.speed / rope.length; // a rope at rest takes the strike direction as its plane (HangingRopes.applyStrike)
-    let prevOut = rope.omega, release = null, mode = null;
+    rope.outSign = 1; rope.prevOut = rope.omega; rope.detachAngleRad = o.detachAngleRad; // Match a real struck burden on the positive swing side.
+    let release = null, mode = null;
     for (let t = 0; t < o.maxSwingSeconds && !release; t += o.maxStep) {
-      RC.stepIdle(rope, o.maxStep, o.blocked); rope.lastSafeBob = RC.clonePoint(rope.bob);
-      const out = rope.omega; // outSign is +1: the plane points along the strike
-      if (out > 0 && Math.abs(rope.angle) >= o.detachAngleRad) mode = 'launch';
-      else if (prevOut > 0 && out <= 0) mode = 'drop';
-      else { prevOut = out; continue; }
+      RC.stepBurden(rope, o.maxStep, o.blocked); rope.lastSafeBob = RC.clonePoint(rope.bob);
+      mode = RC.burdenReleaseMode(rope);
+      if (!mode) continue;
       const f = RC.releaseFlight(rope, rope.bob, o.releaseKick);
       release = { ...f, angle: rope.angle, omega: rope.omega, swingSeconds: +t.toFixed(3) };
     }

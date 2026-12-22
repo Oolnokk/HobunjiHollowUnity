@@ -38,6 +38,8 @@
     BRAKE_LENGTH_RATE: 0.9, // forward/back input shortens/lengthens while braking
     STEER_TURN_RATE: 1.5,  // Maximum continuous yaw change in radians/second while swinging; no instant axis snap.
     STEER_EASE: 4.0,       // Response of the swing plane to world-space movement intent, slowed near the target.
+    STEER_APEX_LIMIT: Math.PI / 6, // At most 30 degrees of accepted turning per half-swing.
+    STEER_APEX_WINDOW: 0.85, // Near-apex gate: angular speed relative to the local pendulum's angle and frequency.
     LIMIT_BOUNCE: 0.72,     // omega kept after reaching MAX_ANGLE
     BLOCK_BOUNCE: -0.18,    // omega kept (reversed) after hitting something
   });
@@ -68,8 +70,10 @@
     return movement;
   }
 
-  // One step of an unoccupied rope. Returns the (safe) bob.
+  // One step of a riderless rope. Burdens occupy the rider slot and use occupied physics.
+  const noPump = Object.freeze({ forward: 0, side: 0 }); // Payload motion is driven by strikes, not controls.
   function stepIdle(rope, dt, blocked) {
+    if (rope.burden) return stepBurden(rope, dt, blocked);
     const priorAngle = rope.angle;
     rope.steerYawRate = 0; // The rider's lateral turning velocity cannot persist once the rope swings empty.
     rope.omega += (-C.GRAVITY / Math.max(0.4, rope.length)) * Math.sin(rope.angle) * dt;
@@ -80,11 +84,22 @@
     return (rope.bob = bobAt(rope));
   }
 
+  // A pendulum plane has no forward-facing end. Opposite stick vectors request the
+  // same plane; they only change the sign of pumping. At an exact right angle use
+  // the same tie direction for both stick signs.
+  function axisTurn(yaw, target) {
+    const half = Math.PI / 2; // Wrap the difference modulo pi, not 2*pi.
+    const delta = ((target - yaw + half) % Math.PI + Math.PI) % Math.PI - half;
+    return Math.abs(delta + half) < 1e-10 ? half : delta;
+  }
+
   // One step of a rope someone is hanging on. `intent` from intent(). Returns { bob, blocked }.
   function stepAttached(rope, move, dt, blocked) {
     const priorAngle = rope.angle, priorYaw = rope.yaw, priorLength = rope.length;
     rope.steerYawRate = 0; // Reset each step; only accepted rider steering contributes lateral release velocity.
+    let apexSide = rope.steerApexSide || 0, apexUsed = rope.steerApexUsed || 0; // Commit turning budget only with a collision-safe pose.
     if (rope.braking) {
+      apexSide = 0; apexUsed = 0; // Adjust is a distinct, deliberate stationary alignment control.
       rope.omega = 0; // Holding Adjust cancels existing swing momentum instead of merely slowing it.
       rope.angle *= Math.exp(-C.BRAKE_DAMPING * dt); // Frame-rate-independent lerp back to a vertical rope.
       if (Math.abs(rope.angle) < 0.001) rope.angle = 0; // Finish precisely straight; no residual gravity when released.
@@ -93,18 +108,30 @@
     } else {
       const ix = Number(move.steerX), iz = Number(move.steerZ);
       const steeringStrength = Number.isFinite(ix) && Number.isFinite(iz) ? Math.min(1, Math.hypot(ix, iz)) : 0;
+      const atRest = Math.abs(rope.angle) < 0.001 && Math.abs(rope.omega) < 0.001; // A stationary vertical rope has no visible swing plane.
+      const side = Math.sign(rope.angle); // Reset on crossing center even if the stick was neutral.
+      if (atRest) { apexSide = 0; apexUsed = 0; }
+      else if (side && side !== apexSide) { apexSide = side; apexUsed = 0; }
+      let pump = move.forward; // Predictors and non-steering clients still provide signed, plane-relative input.
       if (steeringStrength > 0.08 && dt > 0) {
-        const desiredYaw = Math.atan2(iz, ix); // Player movement was already resolved relative to the camera.
-        const turn = Math.atan2(Math.sin(desiredYaw - rope.yaw), Math.cos(desiredYaw - rope.yaw));
-        const maxTurn = C.STEER_TURN_RATE * dt * steeringStrength;
-        const yawStep = clamp(turn * (1 - Math.exp(-C.STEER_EASE * dt)), -maxTurn, maxTurn);
-        rope.yaw += yawStep;
-        rope.steerYawRate = yawStep / dt; // Lateral tangent impulse retained when the rider releases mid-turn.
+        const turn = axisTurn(rope.yaw, Math.atan2(iz, ix)); // Published input already uses the camera-relative movement transform.
+        if (atRest) {
+          rope.yaw += turn; // Choose the initial plane without rotating an existing arc or injecting lateral momentum.
+        } else {
+          const height = Math.abs(rope.angle);
+          const frequency = Math.sqrt(C.GRAVITY / Math.max(0.4, rope.length)); // Natural angular frequency for this rope length.
+          const apexSpeed = frequency * height * C.STEER_APEX_WINDOW; // Little or no motion through the fast center of each arc.
+          const weight = height >= C.MAX_ANGLE - 1e-6 ? 1 : apexSpeed > 0 && height > .001 ? clamp(1 - Math.abs(rope.omega) / apexSpeed, 0, 1) : 0;
+          const maxTurn = Math.min(Math.max(0, C.STEER_APEX_LIMIT - apexUsed), C.STEER_TURN_RATE * dt * steeringStrength * weight);
+          const yawStep = clamp(turn * (1 - Math.exp(-C.STEER_EASE * dt)), -maxTurn, maxTurn);
+          rope.yaw += yawStep;
+          apexUsed += Math.abs(yawStep);
+          rope.steerYawRate = yawStep / dt; // The actual limited turn contributes its tangent on release.
+        }
+        pump = clamp(ix * Math.cos(rope.yaw) + iz * Math.sin(rope.yaw), -1, 1); // Reproject the signed pump onto the accepted candidate plane.
       }
-      // A straightened rope has no gravity torque or momentum to pump; movement must be able to start it.
-      const atRest = Math.abs(rope.angle) < 0.001 && Math.abs(rope.omega) < 0.001; // Only seed a near-vertical, stationary swing, not a turning point at height.
-      if (move.forward * rope.omega > 0 || (atRest && Math.abs(move.forward) > 0.001)) {
-        rope.omega += move.forward * C.PUMP * dt; // Same acceleration when starting or pumping; never inject a release kick.
+      if (pump * rope.omega > 0 || (atRest && Math.abs(pump) > 0.001)) {
+        rope.omega += pump * C.PUMP * dt; // At rest, input starts a swing; otherwise it pumps only along existing travel.
       }
       rope.omega += (-C.GRAVITY / Math.max(0.4, rope.length)) * Math.sin(rope.angle) * dt;
       rope.omega *= Math.exp(-C.ATTACHED_DAMPING * dt);
@@ -114,8 +141,27 @@
     const candidate = bobAt(rope), from = rope.lastSafeBob || bobAt({ ...rope, angle: priorAngle, yaw: priorYaw, length: priorLength });
     const isBlocked = !!blocked?.(from, candidate);
     if (isBlocked) { rope.angle = priorAngle; rope.yaw = priorYaw; rope.length = priorLength; rope.steerYawRate = 0; rope.omega *= C.BLOCK_BOUNCE; rope.collisionStops = (rope.collisionStops || 0) + 1; }
+    else { rope.steerApexSide = apexSide; rope.steerApexUsed = apexUsed; } // A blocked turn never consumes apex steering allowance.
     return { bob: (rope.bob = bobAt(rope)), blocked: isBlocked };
   }
+
+  // Occupied pendulum without a rider's control input. The predictor uses this too.
+  function stepBurden(rope, dt, blocked) {
+    rope.braking = false;
+    return stepAttached(rope, noPump, dt, blocked).bob;
+  }
+
+  // Automatic release decision shared by runtime and launch prediction.
+  function burdenReleaseMode(rope) {
+    const outward = rope.outSign * rope.omega; // Signed angular velocity toward the struck side.
+    if (outward > 0 && rope.outSign * rope.angle >= rope.detachAngleRad) return 'launch';
+    if (rope.prevOut > 0 && outward <= 0) return 'drop';
+    rope.prevOut = outward;
+    return null;
+  }
+
+  // A rope has exactly one occupant: either a rider or a single payload.
+  const isFree = rope => !!rope && !rope.disposed && !rope.attached && !rope.burden;
 
   // Where and how fast a rider leaves the rope: tangent velocity along the swing plane plus the release kick.
   function releaseFlight(rope, bob = bobAt(rope), kick = C.RELEASE_KICK) {
@@ -131,7 +177,7 @@
   // One geometric airborne catch rule shared by ruins and outdoor ropes. Shaft routes
   // restrict catching to their visible end so their fixed-length launch geometry remains intact.
   function catchesAirborne(rope, point, { endOnly = false } = {}) {
-    if (!rope?.anchor || !point) return false;
+    if (!isFree(rope) || !rope.anchor || !point) return false;
     const bob = rope.bob || bobAt(rope);
     if (endOnly) return Math.hypot(point.x - bob.x, point.y - bob.y, point.z - bob.z) <= C.AIR_CATCH_RADIUS;
     const a = rope.anchor, dx = bob.x - a.x, dy = bob.y - a.y, dz = bob.z - a.z;
@@ -144,6 +190,7 @@
 
   // A flyer at f ({x,y,z,vx,vy,vz}) takes hold of the rope where they are, their velocity turned into swing.
   function catchFromFlight(rope, f) {
+    if (!isFree(rope)) return null;
     const dirX = Math.cos(rope.yaw), dirZ = Math.sin(rope.yaw);
     const horizontal = (f.x - rope.anchor.x) * dirX + (f.z - rope.anchor.z) * dirZ, drop = Math.max(0.05, rope.anchor.y - f.y);
     rope.length = clamp(Math.hypot(horizontal, drop), Math.min(C.MIN_LENGTH, rope.maxLength), rope.maxLength);
@@ -152,40 +199,8 @@
     rope.omega = (along * Math.cos(rope.angle) + f.vy * Math.sin(rope.angle)) / rope.length;
     rope.braking = false;
     rope.steerYawRate = 0; // Auto-catching a rope starts with inherited swing velocity, never stale steering velocity.
+    rope.steerApexSide = 0; rope.steerApexUsed = 0;
     return rope;
-  }
-
-  // A loaded rope has one pendulum, but the rider grips above the payload
-  // instead of shortening the rope (which would teleport the attached object).
-  function riderPoint(rope, bob = rope.bob || bobAt(rope)) {
-    const ratio = rope.riderGripRatio; // Only loaded-rope catches use a separate grip.
-    if (!Number.isFinite(ratio) || ratio === 1) return bob;
-    const a = rope.anchor;
-    return { x: a.x + (bob.x - a.x) * ratio, y: a.y + (bob.y - a.y) * ratio, z: a.z + (bob.z - a.z) * ratio };
-  }
-
-  function catchRiderFromFlight(rope, f) {
-    rope.riderGripRatio = 1;
-    if (!rope.burden) return catchFromFlight(rope, f);
-    const bob = rope.bob || bobAt(rope), a = rope.anchor;
-    const dx = bob.x - a.x, dy = bob.y - a.y, dz = bob.z - a.z;
-    const projected = ((f.x - a.x) * dx + (f.y - a.y) * dy + (f.z - a.z) * dz) / Math.max(.01, rope.length);
-    const maxGrip = Math.max(rope.length * .5, rope.length - .45); // Keep the rider's feet clear of the cask at the physical rope end.
-    const grip = clamp(projected, Math.min(C.MIN_LENGTH, maxGrip), maxGrip);
-    rope.riderGripRatio = grip / rope.length;
-    if (!rope.armed) {
-      const along = f.vx * Math.cos(rope.yaw) + f.vz * Math.sin(rope.yaw);
-      rope.omega = (along * Math.cos(rope.angle) + f.vy * Math.sin(rope.angle)) / Math.max(.4, grip);
-    }
-    rope.braking = false;
-    rope.steerYawRate = 0;
-    return rope;
-  }
-
-  function riderReleaseFlight(rope) {
-    const grip = riderPoint(rope); // Launch from the actual grip with its own tangential speed.
-    const ratio = rope.riderGripRatio ?? 1;
-    return releaseFlight(ratio === 1 ? rope : { ...rope, length: rope.length * ratio }, grip);
   }
 
   // Smallest swing amplitude (radians) whose forward release reaches `reaches(point)`; used to validate layouts.
@@ -208,8 +223,8 @@
   function create({ anchor, yaw = 0, length = 3, maxLength = length, angle = 0 } = {}) {
     const L = Math.max(0.4, Number(length) || 3);
     return { anchor: { x: Number(anchor?.x) || 0, y: Number(anchor?.y) || 0, z: Number(anchor?.z) || 0 }, yaw: Number(yaw) || 0, length: L, maxLength: Math.max(L, Number(maxLength) || L),
-      angle: Number(angle) || 0, omega: 0, braking: false, steerYawRate: 0, bob: null, lastSafeBob: null, collisionStops: 0 };
+      angle: Number(angle) || 0, omega: 0, braking: false, steerYawRate: 0, steerApexSide: 0, steerApexUsed: 0, bob: null, lastSafeBob: null, collisionStops: 0 };
   }
 
-  return Object.freeze({ C, ...C, bobAt, catchesAirborne, intent, stepIdle, stepAttached, releaseFlight, catchFromFlight, riderPoint, catchRiderFromFlight, riderReleaseFlight, reachAmplitude, create, clonePoint });
+  return Object.freeze({ C, ...C, bobAt, catchesAirborne, intent, stepIdle, stepAttached, releaseFlight, catchFromFlight, isFree, stepBurden, burdenReleaseMode, reachAmplitude, create, clonePoint });
 });

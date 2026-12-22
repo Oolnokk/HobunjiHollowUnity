@@ -153,7 +153,7 @@
 
   // ---------------------------------------------------------------- attach / detach
   function canAttach(rope, burden, { fromHand = false } = {}) {
-    return !!rope && !rope.disposed && !rope.burden && !rope.attached && !!burden && !burden.exploded && !burden.flying && !burden.rope
+    return RC.isFree(rope) && !!burden && !burden.exploded && !burden.flying && !burden.rope
       && (fromHand || !burden.carried) && String(burden.mapId) === rope.mapId && !!rope.scene && !!burden.group;
   }
   function attach(rope, burden, options = {}) {
@@ -170,7 +170,7 @@
     const onLost = (record, cause) => { try { restore.onLost?.(record, cause); } finally { detachInternal(rope, 'lost'); } };
     burden.onPickup = onPickup; burden.onLost = onLost;
     rope.restore = { onPickup: restore.onPickup, onLost: restore.onLost, wrappers: { onPickup, onLost } };
-    rope.burden = burden; rope.armed = false;
+    rope.burden = burden; rope.armed = false; rope.braking = false; rope.steerYawRate = 0;
     burden.col = Math.floor(bob.x); burden.row = Math.floor(bob.z);
     window.Shattercasks?.refreshBurdenBounds?.(burden);
     emit('rope:attach', { scope: rope.mapId, ropeId: rope.id, burdenId: burden.id });
@@ -186,7 +186,7 @@
     if (w && burden.onPickup === w.onPickup) burden.onPickup = rope.restore.onPickup; // Only unwrap what is still ours.
     if (w && burden.onLost === w.onLost) burden.onLost = rope.restore.onLost;
     rope.burden = null; rope.restore = null; rope.armed = false;
-    // A released payload leaves the rope swinging just like a rider dismount; never reset an occupied rider.
+    // A released payload leaves the rope swinging just like a rider dismount.
     if (!rope.attached && !reason.startsWith('release-')) {
       rope.omega = 0; rope.angle = 0;
       rope.bob = RC.bobAt(rope); rope.lastSafeBob = RC.clonePoint(rope.bob);
@@ -233,9 +233,9 @@
     const player = window.Combat?.deps?.player;
     if (!player?._freeJump || player._freeJump.phase !== 'air') return false;
     for (const rope of ropes.values()) {
-      if (rope.mapId !== area() || rope.external || rope.disposed || rope.attached ||
+      if (rope.mapId !== area() || rope.external || !RC.isFree(rope) ||
           rope.id === f.ropeId || !ropeCatches(rope, f)) continue;
-      RC.catchRiderFromFlight(rope, f); // Velocity is converted to the same pendulum angular momentum as a ruin rope catch.
+      if (!RC.catchFromFlight(rope, f)) continue; // Same exclusive catch and momentum conversion as ruin ropes.
       rope.bob = RC.bobAt(rope);
       rope.lastSafeBob = RC.clonePoint(rope.bob);
       if (!window.PlayerJump.beginRopeRide(rope)) return false;
@@ -252,12 +252,11 @@
   function releaseActiveRope() {
     const rope = playerRope;
     if (!rope) return false;
-    const flight = RC.riderReleaseFlight(rope);
+    const flight = RC.releaseFlight(rope, rope.bob);
     const airborne = window.PlayerJump?.beginFlight?.(flight, { source: 'rope swing', ropeId: rope.id });
     if (!airborne) return false;
     rope.attached = false;
     rope.braking = false;
-    rope.riderGripRatio = 1;
     playerRope = null;
     return true;
   }
@@ -276,15 +275,13 @@
         player._freeJump.ropeId !== rope.id) {
       rope.attached = false;
       rope.braking = false;
-      rope.riderGripRatio = 1;
       playerRope = null;
       return;
     }
     const nativeHit = sweepBlocked(rope); // Shared world obstacle sweep; never swing through buildings or furniture.
     const blocked = (from, to) => {
       if (nativeHit?.(from, to)) return true;
-      const grip = RC.riderPoint(rope, to); // Sweep the payload and test the actual rider's feet separately.
-      return window.PlayerJump?.canOccupyAir?.(grip.x, grip.z, grip.y, rope.burden?.group) === false;
+      return window.PlayerJump?.canOccupyAir?.(to.x, to.z, to.y) === false;
     };
     const input = { strength: player.inputStrength, x: player.inputX, z: player.inputY };
     for (let remaining = dt; remaining > 1e-6;) {
@@ -299,8 +296,7 @@
       remaining -= step;
     }
     updateVisual(rope);
-    window.PlayerJump?.setRopeRidePoint?.(RC.riderPoint(rope));
-    if (rope.burden) advance(rope, 0, true); // The rider already integrated this pendulum; only synchronize/release its payload.
+    window.PlayerJump?.setRopeRidePoint?.(rope.bob);
   }
 
   // ---------------------------------------------------------------- strike
@@ -308,6 +304,7 @@
   // rest takes the strike direction as its swing plane; a rope already swinging keeps its plane and gains the
   // component of the strike along it (the same single-plane model a rider's rope has).
   function applyStrike(rope, dirX, dirZ, speed) {
+    if (!rope?.burden || rope.attached || rope.disposed) return false;
     const cosA = Math.max(0.2, Math.cos(rope.angle)), ux = Math.cos(rope.yaw), uz = Math.sin(rope.yaw);
     const atRest = Math.abs(rope.angle) < 0.05 && Math.abs(rope.omega) < 0.2;
     if (atRest) { rope.yaw = Math.atan2(dirZ, dirX); rope.angle = 0; rope.omega = speed / rope.length; }
@@ -315,6 +312,7 @@
     rope.outSign = Math.sign(rope.omega) || 1;
     rope.prevOut = rope.outSign * rope.omega;
     rope.armed = true;
+    return true;
   }
   // burden.strikeHandler, called by Shattercasks.sweepMelee for a melee hit. Returns true when handled.
   function onStruck(burden, info = {}) {
@@ -328,7 +326,7 @@
     let dx = attacker ? bob.x - attacker.x / t : 1, dz = attacker ? bob.z - attacker.y / t : 0; // away from the attacker
     const len = Math.hypot(dx, dz);
     if (len < 1e-6) { dx = 1; dz = 0; } else { dx /= len; dz /= len; }
-    applyStrike(rope, dx, dz, speed);
+    if (!applyStrike(rope, dx, dz, speed)) return false;
     emit('rope:swing', { scope: rope.mapId, ropeId: rope.id, burdenId: burden.id, speed, lungeTraveled: traveled });
     return true;
   }
@@ -345,13 +343,22 @@
     emit('rope:release', { scope: rope.mapId, ropeId: rope.id, burdenId: burden.id, mode, speed, x: bob.x, y: bob.y, z: bob.z });
     return ok;
   }
-  function advance(rope, dt, alreadyStepped = false) {
+  function advance(rope, dt) {
     const burden = rope.burden;
     if (!burden.group?.parent || burden.exploded) { detachInternal(rope, 'lost'); return; }
-    if (!rope.external && !alreadyStepped && (rope.armed || Math.abs(rope.angle) > .001 || Math.abs(rope.omega) > .001)) { // Owned ropes are stepped here at the original rope's frame granularity; adopted ones by their owner.
+    let mode = null; // Evaluate automatic release at each actual physics step, not after overshooting the apex.
+    if (!rope.external && (rope.armed || Math.abs(rope.angle) > .001 || Math.abs(rope.omega) > .001)) {
       const blocked = sweepBlocked(rope);
-      for (let left = dt; left > 1e-6;) { const h = Math.min(left, CONFIG.maxStep); RC.stepIdle(rope, h, blocked); rope.lastSafeBob = RC.clonePoint(rope.bob); left -= h; }
+      for (let left = dt; left > 1e-6;) {
+        const h = Math.min(left, CONFIG.maxStep); // Preserve the host's bounded physics timestep.
+        RC.stepBurden(rope, h, blocked);
+        rope.lastSafeBob = RC.clonePoint(rope.bob);
+        if (rope.armed && (mode = RC.burdenReleaseMode(rope))) break;
+        left -= h;
+      }
       updateVisual(rope);
+    } else if (rope.external && rope.armed) {
+      mode = RC.burdenReleaseMode(rope); // The ruin owns this same rope's physics step.
     }
     const bob = rope.bob || RC.bobAt(rope);
     if (burden.group.position.x !== bob.x || burden.group.position.y !== bob.y || burden.group.position.z !== bob.z) { // Avoid refreshing static payload bounds every frame.
@@ -359,11 +366,7 @@
       window.Shattercasks?.refreshBurdenBounds?.(burden);
     }
     burden.col = Math.floor(bob.x); burden.row = Math.floor(bob.z);
-    if (!rope.armed) return;
-    const out = rope.outSign * rope.omega; // positive while swinging outward (away from the attacker)
-    if (out > 0 && Math.abs(rope.angle) >= rope.detachAngleRad) release(rope, 'launch');
-    else if (rope.prevOut > 0 && out <= 0) release(rope, 'drop'); // forward apex: let go just before it swings back
-    else rope.prevOut = out;
+    if (mode) release(rope, mode);
   }
   function tick(dt = 0) {
     if (!ropes.size) return;
@@ -380,14 +383,14 @@
       }
     }
     if (playerRope && playerRope.mapId !== mapId) {
-      playerRope.attached = false; playerRope.braking = false; playerRope.riderGripRatio = 1; playerRope = null;
+      playerRope.attached = false; playerRope.braking = false; playerRope = null;
     }
   }
 
   const configure = overrides => { Object.assign(CONFIG, overrides || {}); return { ...CONFIG }; };
   const debugSnapshot = () => ({
     config: { ...CONFIG }, activePlayerRope: playerRope?.id || null,
-    ropes: [...ropes.values()].map(r => ({ id: r.id, mapId: r.mapId, external: !!r.external, burden: r.burden?.id || null, armed: r.armed, angle: +r.angle.toFixed(3), omega: +r.omega.toFixed(3), yaw:+r.yaw.toFixed(3), steerYawRate:+(r.steerYawRate||0).toFixed(3), braking:!!r.braking, rider:!!r.attached, riderGripRatio:r.riderGripRatio??1, collisionStops:r.collisionStops||0 })),
+    ropes: [...ropes.values()].map(r => ({ id: r.id, mapId: r.mapId, external: !!r.external, burden: r.burden?.id || null, armed: r.armed, angle: +r.angle.toFixed(3), omega: +r.omega.toFixed(3), yaw:+r.yaw.toFixed(3), steerYawRate:+(r.steerYawRate||0).toFixed(3), apexSteerDegrees:+((r.steerApexUsed||0)*180/Math.PI).toFixed(1), braking:!!r.braking, rider:!!r.attached, collisionStops:r.collisionStops||0 })),
   });
 
   window.HangingRopes = Object.freeze({ installed: true, CONFIG, strikeSpeed, registerRope, adoptRope, removeRope, clearScope, attach, detach, canAttach, findHook, tryHang, onStruck, applyStrike, catchAirborneRope, releaseActiveRope, getRidingRope, setRiderBrake, tick, configure, debugSnapshot, get ropes() { return [...ropes.values()]; } });

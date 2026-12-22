@@ -128,19 +128,19 @@ assert.equal(HR.strikeSpeed(0), HR.CONFIG.minSpeed); assert.equal(HR.strikeSpeed
 { let last = -1; for (const d of [0, 0.2, 0.5, 0.8, 1.2, 1.6]) { const v = HR.strikeSpeed(d); assert(v >= last); last = v; } }
 assert.equal(HR.strikeSpeed(undefined), HR.CONFIG.minSpeed); assert.equal(HR.strikeSpeed(-3), HR.CONFIG.minSpeed);
 
-// ---- the burden swings with the ORIGINAL rope behavior: an owned rope steps exactly like RopeCore.stepIdle
+// ---- the burden swings with the ORIGINAL rope behavior: an owned loaded rope steps exactly like a rider with neutral input
 reset(); r = rope(); b = burden('twin'); HR.attach(r, b);
 HR.applyStrike(r, 1, 0, 4);   // sets the swing; then compare the owned rope's motion to a bare core rope given the same state
 const twin = RopeCore.create({ anchor: r.anchor, yaw: r.yaw, length: r.length, maxLength: r.maxLength }); twin.omega = r.omega; twin.angle = r.angle; twin.bob = RopeCore.bobAt(twin); twin.lastSafeBob = RopeCore.clonePoint(twin.bob);
 r.detachAngleRad = 99; r.armed = false; // keep it swinging: no release rules in this comparison
-for (let i = 0; i < 40; i++) { HR.tick(0.05); RopeCore.stepIdle(twin, 0.05, null); twin.lastSafeBob = RopeCore.clonePoint(twin.bob); }
-assert.strictEqual(r.angle, twin.angle, 'angle matches the original rope step for step'); assert.strictEqual(r.omega, twin.omega, 'and so does omega');
+for (let i = 0; i < 40; i++) { HR.tick(0.05); RopeCore.stepAttached(twin, {forward:0,side:0}, 0.05, null); twin.lastSafeBob = RopeCore.clonePoint(twin.bob); }
+assert.strictEqual(r.angle, twin.angle, 'angle matches the rider step for step'); assert.strictEqual(r.omega, twin.omega, 'and so does omega');
 assert.deepEqual([b.group.position.x, b.group.position.y, b.group.position.z], [twin.bob.x, twin.bob.y, twin.bob.z], 'the burden hangs at the rope bob');
 
 // ---- a long frame is split so it behaves like the original's frame-rate-bounded steps
 reset(); r = rope(); b = burden('long'); HR.attach(r, b); HR.applyStrike(r, 1, 0, 3); r.detachAngleRad = 99; r.armed = false;
 const split = RopeCore.create({ anchor: r.anchor, yaw: r.yaw, length: r.length, maxLength: r.maxLength }); split.omega = r.omega; split.bob = RopeCore.bobAt(split); split.lastSafeBob = RopeCore.clonePoint(split.bob);
-HR.tick(0.1); RopeCore.stepIdle(split, 0.05, null); split.lastSafeBob = RopeCore.clonePoint(split.bob); RopeCore.stepIdle(split, 0.05, null);
+HR.tick(0.1); RopeCore.stepAttached(split, {forward:0,side:0}, 0.05, null); split.lastSafeBob = RopeCore.clonePoint(split.bob); RopeCore.stepAttached(split, {forward:0,side:0}, 0.05, null);
 assert.strictEqual(r.angle, split.angle, 'a 0.1 s frame is two 0.05 s steps');
 
 // ---- a rope already swinging keeps its plane and gains the strike's component along it
