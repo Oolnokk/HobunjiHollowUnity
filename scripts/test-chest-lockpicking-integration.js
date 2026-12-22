@@ -296,6 +296,10 @@ function makeElement() {
   nextFrameTick();
   assert.equal(sealedAward,null,'a RAF cannot auto-award a physically sealed cache');
   assert.equal(api.isActive(),true);
+  press('Button1');flushMicrotasks();
+  assert.equal(sealedAward,null,'cancel cannot pay a replayed sealed lock');
+  assert(api.open({id:'flawless',tier:1,resumeCompleted:false,onSuccess:a=>{sealedAward=a;}}));
+  assert.equal(api.snapshot().phase,'playing','cancelling and reopening stays in the playable final set');
   press('Button4');press('Button5');
   assert(sealedAward,'the real final set delivers the reward');
   assert.equal(api.isActive(),false);

@@ -208,12 +208,12 @@
     return false;
   }
 
-  function sweptRopePoint(from,to,radius=ROPE_COLLISION_RADIUS) {
+  function sweptRopePoint(from,to,radius=ROPE_COLLISION_RADIUS,motion=null) {
     const dx=Number(to.x)-Number(from.x),dz=Number(to.z)-Number(from.z),distance=Math.hypot(dx,dz);
     const steps=Math.max(1,Math.ceil(distance/.18));
     let last={x:Number(from.x),y:Number(from.y),z:Number(from.z)};
-    const shaftMotion=state?.activeRope?.shaftRopeId||state?.flight?.shaftRopeId; // Shaft ropes sweep the same solid voxels as other player movement.
-    const layeredMotion=state?.activeRope?.externalRopeChain||state?.flight?.layerRopeChain; // Layered wing ropes also sweep across narrow progression gates.
+    const shaftMotion=motion ? motion.shaftRopeId : state?.activeRope?.shaftRopeId||state?.flight?.shaftRopeId; // Shaft ropes sweep the same solid voxels as other player movement.
+    const layeredMotion=motion ? motion.externalRopeChain||motion.layerRopeChain : state?.activeRope?.externalRopeChain||state?.flight?.layerRopeChain; // Layered wing ropes also sweep across narrow progression gates.
     const ruin=window.DevRandomRuin; // Voxel collision authority for both layered routes.
     for(let step=1;step<=steps;step++){
       const t=step/steps;
@@ -2535,7 +2535,7 @@
   }
 
   const fixedBrakeIntent=Object.freeze({forward:0,side:0}); // The shaft brake stops the swing without moving it out of the generated route.
-  const ropeSweepBlocked=(from,to)=>sweptRopePoint(from,to).blocked;
+  const ropeSweepBlocked=(from,to,rope)=>sweptRopePoint(from,to,ROPE_COLLISION_RADIUS,rope).blocked; // Each rope determines its story collisions, not another player flight.
   function adjustmentIntent(rope) {
     const camera=deps?.getActiveCamera?.()||window.Combat?.deps?.getActiveCamera?.();
     if(!camera?.getWorldDirection)return ropeIntent(rope);
@@ -2569,7 +2569,7 @@
   }
 
   function updateIdleRope(rope,dt) {
-    RopeCore.stepIdle(rope,dt,ropeSweepBlocked);
+    if (!rope.burden || !window.HangingRopes?.stepAdoptedBurden?.(rope,dt,ropeSweepBlocked)) RopeCore.stepIdle(rope,dt,ropeSweepBlocked);
     const bob=updateRopeVisual(rope);
     rope.lastSafeBob=clonePoint(bob);
   }

@@ -70,6 +70,14 @@
     return movement;
   }
 
+  // Shared physical swing stop, including the still-moving empty rope after release.
+  function limitSwing(rope) {
+    if (Math.abs(rope.angle) > C.MAX_ANGLE) {
+      rope.angle = Math.sign(rope.angle) * C.MAX_ANGLE;
+      rope.omega *= C.LIMIT_BOUNCE;
+    }
+  }
+
   // One step of a riderless rope. Burdens occupy the rider slot and use occupied physics.
   const noPump = Object.freeze({ forward: 0, side: 0 }); // Payload motion is driven by strikes, not controls.
   function stepIdle(rope, dt, blocked) {
@@ -79,8 +87,9 @@
     rope.omega += (-C.GRAVITY / Math.max(0.4, rope.length)) * Math.sin(rope.angle) * dt;
     rope.omega *= Math.exp(-C.IDLE_DAMPING * dt);
     rope.angle += rope.omega * dt;
+    limitSwing(rope); // A hard release cannot flip a short empty rope through its ceiling.
     const candidate = bobAt(rope), from = rope.lastSafeBob || bobAt(rope, priorAngle);
-    if (blocked?.(from, candidate)) { rope.angle = priorAngle; rope.omega *= C.BLOCK_BOUNCE; rope.collisionStops = (rope.collisionStops || 0) + 1; }
+    if (blocked?.(from, candidate, rope)) { rope.angle = priorAngle; rope.omega *= C.BLOCK_BOUNCE; rope.collisionStops = (rope.collisionStops || 0) + 1; }
     return (rope.bob = bobAt(rope));
   }
 
@@ -136,10 +145,10 @@
       rope.omega += (-C.GRAVITY / Math.max(0.4, rope.length)) * Math.sin(rope.angle) * dt;
       rope.omega *= Math.exp(-C.ATTACHED_DAMPING * dt);
       rope.angle += rope.omega * dt;
-      if (Math.abs(rope.angle) > C.MAX_ANGLE) { rope.angle = Math.sign(rope.angle) * C.MAX_ANGLE; rope.omega *= C.LIMIT_BOUNCE; }
+      limitSwing(rope);
     }
     const candidate = bobAt(rope), from = rope.lastSafeBob || bobAt({ ...rope, angle: priorAngle, yaw: priorYaw, length: priorLength });
-    const isBlocked = !!blocked?.(from, candidate);
+    const isBlocked = !!blocked?.(from, candidate, rope);
     if (isBlocked) { rope.angle = priorAngle; rope.yaw = priorYaw; rope.length = priorLength; rope.steerYawRate = 0; rope.omega *= C.BLOCK_BOUNCE; rope.collisionStops = (rope.collisionStops || 0) + 1; }
     else { rope.steerApexSide = apexSide; rope.steerApexUsed = apexUsed; } // A blocked turn never consumes apex steering allowance.
     return { bob: (rope.bob = bobAt(rope)), blocked: isBlocked };
@@ -172,6 +181,13 @@
     return { x: bob.x, y: bob.y, z: bob.z,
       vx: dirX * tangentSpeed - dirZ * sidewaysSpeed,
       vz: dirZ * tangentSpeed + dirX * sidewaysSpeed, vy: verticalSpeed + kick };
+  }
+
+  // A natural or collision-forced apex drop releases as soon as outward motion
+  // stops. Do not turn the next integration step's inward velocity into a
+  // backward projectile. The rope itself retains its continuing momentum.
+  function burdenReleaseFlight(rope, mode, bob = rope.bob || bobAt(rope), kick = C.RELEASE_KICK) {
+    return releaseFlight(mode === 'drop' ? { ...rope, omega: 0, steerYawRate: 0 } : rope, bob, kick);
   }
 
   // One geometric airborne catch rule shared by ruins and outdoor ropes. Shaft routes
@@ -226,5 +242,5 @@
       angle: Number(angle) || 0, omega: 0, braking: false, steerYawRate: 0, steerApexSide: 0, steerApexUsed: 0, bob: null, lastSafeBob: null, collisionStops: 0 };
   }
 
-  return Object.freeze({ C, ...C, bobAt, catchesAirborne, intent, stepIdle, stepAttached, releaseFlight, catchFromFlight, isFree, stepBurden, burdenReleaseMode, reachAmplitude, create, clonePoint });
+  return Object.freeze({ C, ...C, bobAt, catchesAirborne, intent, stepIdle, stepAttached, releaseFlight, catchFromFlight, isFree, stepBurden, burdenReleaseMode, burdenReleaseFlight, reachAmplitude, create, clonePoint });
 });

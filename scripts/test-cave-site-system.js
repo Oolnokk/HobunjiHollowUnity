@@ -926,7 +926,17 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
   assert.equal(chest.onAction('obj_pick_cave_cache').ok, false, 'starting Ring Tumblers does not immediately grant loot');
   assert.equal(started.length, 1);
   assert.equal(started[0].tier, 2, 'cave caches use the three-ring tier');
-  assert.equal(started[0].id, chestTile.id + ':site:' + cacheProfile.signature, 'lock progress belongs to the exact saved cave incarnation, not a reusable map ID');
+  const initialLockIdentity=JSON.parse(started[0].id.slice((chestTile.id+':site:').length));
+  assert.equal(initialLockIdentity[0],cacheProfile.signature,'lock progress belongs to the exact saved cave incarnation');
+  assert(initialLockIdentity[1].endsWith('|1'),'progress includes the Tothal cycle, not just the reusable map coordinates');
+  const previousCalendar=context.CalendarSystem; // The same live model may remain mounted briefly at a shift.
+  context.CalendarSystem={...previousCalendar,tothalCycle:()=>2};
+  assert.equal(started[0].valid(),false,'an identical old scene cannot pay after the world cycle changes');
+  assert.equal(chest.onAction('obj_pick_cave_cache').ok,false);
+  assert.equal(started.length,1,'a stale prompt cannot even start a new lock in the next cycle');
+  started[0].onSuccess();
+  assert.equal(lootGranted.length,0);
+  context.CalendarSystem=previousCalendar;
   assert.equal(started[0].resumeCompleted,false,'a physically sealed cache never plays a reward-ready animation');
   const activeArea=deps.getCurrentArea;
   deps.getCurrentArea=()=> 'other_area';
@@ -939,6 +949,13 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
   assert.equal(lootGranted.length, 0, 'cancelling cannot loot cave treasure');
   assert.equal(chest.onAction('obj_pick_cave_cache').ok, false, 'cancelled attempt can be retried');
   assert.equal(started.length, 2);
+  assert.equal(started[1].id,started[0].id,'reopening the same incarnation keeps its earned progress');
+  const previousWildlife=context.WildlifeSpawn; // Turnover can reuse the map and coordinates.
+  context.WildlifeSpawn={...previousWildlife,denTurnoverStateForCavern:()=>({generation:9})};
+  assert.equal(chest.onAction('obj_pick_cave_cache').ok,false);
+  assert.equal(started.length,3);
+  assert.notEqual(started[2].id,started[1].id,'a renewed cave cannot inherit an earlier generation’s lock sets');
+  context.WildlifeSpawn=previousWildlife;
   started[1].onSuccess();
   assert.equal(Cave.__test.runtimeStateBySignature.get(cacheProfile.signature).cacheOpened, true, 'successful lock updates canonical cacheOpened state');
   assert.equal(lootGranted.length, 1, 'successful lock grants precisely one original cache reward');

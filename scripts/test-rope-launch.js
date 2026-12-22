@@ -103,19 +103,31 @@ assert(compared >= 200 && launches > 40 && drops > 40, `exercised both regimes: 
   const cover=game.NearbyVolumeCollision;
   cover.init({...deps,isCombatActive:()=>true});
   groundFn=()=>0;
-  const rope=HR.registerRope({id:'self-cover-rope',mapId:area,scene,x:10,y:4.2,z:10,length:2.4});
+  for(const external of [false,true]){
+  const rope=external
+    ? HR.adoptRope({...game.RopeCore.create({anchor:{x:10,y:4.2,z:10},length:2.4}),id:'self-cover-adopted'},{mapId:area,scene})
+    : HR.registerRope({id:'self-cover-rope',mapId:area,scene,x:10,y:4.2,z:10,length:2.4});
+  if(external){rope.bob=game.RopeCore.bobAt(rope);rope.lastSafeBob={...rope.bob};}
   const group=new Node();
   group.userData.projectileCoverHeightTiles=.4; group.userData.projectileCoverRadiusTiles=.2;
-  const burden=Sh.registerHangingBurden({id:'self-cover-burden',mapId:area,scene,group,kind:'launchTest',data:{}});
+  const burden=Sh.registerHangingBurden({id:'self-cover-burden-'+external,mapId:area,scene,group,kind:'launchTest',data:{}});
   assert(HR.attach(rope,burden));
   const start=group.position.clone();
   assert.equal(cover.segmentHit(start,start.clone().add(new Vector3(.05,0,0)),.22)?.object,group);
   HR.applyStrike(rope,1,0,9.5);
   let ticks=0;
-  while(ticks++<300&&(burden.rope||burden.flying)) Sh.tick(.05);
+  while(ticks++<300&&burden.rope) {
+    if(external)HR.stepAdoptedBurden(rope,.05,()=>false);
+    Sh.tick(.05);
+    assert.equal(rope.collisionStops,0,'the occupied swing ignores its own payload cover');
+  }
+  assert.equal(burden.rope,null,'the payload has released');
+  while(ticks++<300&&burden.flying) Sh.tick(.05);
   assert(group.position.x>start.x+5,'the live ballistic payload flies across the room, not into its own cached cover');
-  assert.equal(rope.collisionStops,0);
-  HR.removeRope(rope); Sh.discardBurden(burden);
+  // The empty rope may collide with the now-independent moving cask. That is
+  // not a self-collision during the attached swing.
+  HR.removeRope(rope); Sh.discardBurden(burden); cover.invalidate();
+  }
   cover.invalidate();
   delete game.NearbyVolumeCollision;
 }

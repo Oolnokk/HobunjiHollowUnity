@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // Pins RopeCore to the original rope arithmetic from js/dev-random-ruin-simple-puzzles.js,
-// except for intentional held-adjust straightening and movement-driven restart from rest.
+// except for intentional held-adjust straightening, restart from rest and the shared physical stop on empty ropes.
 // The reference paths still check the same collision handling and ordinary swing math bit-for-bit.
 const assert = require('assert');
 const RC = require('../docs/js/rope-core.js');
@@ -57,6 +57,7 @@ const ref = {
     rope.omega += (-ROPE_GRAVITY / Math.max(.4, rope.length)) * Math.sin(rope.angle) * dt;
     rope.omega *= Math.exp(-.28 * dt);
     rope.angle += rope.omega * dt;
+    if (Math.abs(rope.angle) > ROPE_MAX_ANGLE) { rope.angle = Math.sign(rope.angle) * ROPE_MAX_ANGLE; rope.omega *= .72; } // Empty ropes respect the same physical stop.
     const candidate = ref.ropeBobAt(rope), from = rope.lastSafeBob || ref.ropeBobAt(rope, priorAngle);
     if (blocked(from, candidate)) { rope.angle = priorAngle; rope.omega *= -.18; rope.collisionStops++; }
     return ref.ropeBobAt(rope);
@@ -310,4 +311,19 @@ assert(RC.bobAt(stationary).z>.1,'side-only input seeds a swing in the requested
     assert.equal(RC.catchFromFlight(occupied,{...occupied.bob,vx:2,vy:0,vz:0}),null);
   }
 }
-console.log('rope-core: ok (' + 'parity with the original rope arithmetic across randomized states and long sequences' + ')');
+// A short cave rope previously spun past the ceiling after a max-strength
+// release. Use the actual occupied/released equations, not a separate model.
+for(const length of [.4,.9,1.7,2.4,3.2]){
+  const r=RC.create({anchor:{x:0,y:4,z:0},length});
+  r.burden={};r.omega=9.5/length;r.outSign=1;r.prevOut=r.omega;r.detachAngleRad=RC.MAX_ANGLE;
+  let mode;
+  for(let i=0;i<500&&!mode;i++){RC.stepBurden(r,1/60);mode=RC.burdenReleaseMode(r);}
+  assert(mode,'a struck rope releases');
+  r.burden=null;
+  for(let i=0;i<200;i++){
+    RC.stepIdle(r,1/60,gentle);
+    assert(Math.abs(r.angle)<=RC.MAX_ANGLE+1e-9,'empty rope cannot spin above its authored swing limit');
+    assert(r.bob.y<=r.anchor.y,'empty rope cannot swing through its ceiling');
+  }
+}
+console.log('rope-core: ok (' + 'reference parity with the documented physical and control changes across randomized states and long sequences' + ')');

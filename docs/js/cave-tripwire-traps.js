@@ -244,7 +244,7 @@
 
   function debugSnapshot(mapId) {
     const record = records.get(String(mapId));
-    return record ? { mapId: record.mapId, latestChange: 'Cache ropes are rideable while loaded; struck casks swing without colliding with themselves.', wires: record.entries.map(entry => ({
+    return record ? { mapId: record.mapId, latestChange: 'Casks occupy the rope until automatically released; unloaded ropes are rideable. The swing ignores the cask’s own cover.', wires: record.entries.map(entry => ({
       id: entry.trap.id, drawn: !!entry.wire?.parent, pending: entry.pending,
       queued: !!entry.queuedDirection, cask: !!entry.burden && !entry.burden.exploded,
       swinging: !!entry.rope?.armed, riding: !!entry.rope?.attached, angle: entry.rope?.angle ?? null,

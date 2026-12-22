@@ -3,7 +3,7 @@
 //   1. the strike sets the rope swinging (HangingRopes.applyStrike),
 //   2. the rope is stepped by RopeCore.stepBurden at the original rope's frame granularity,
 //   3. the burden is released at the forward apex (drop) or past the detach angle (launch)
-//      with RopeCore.releaseFlight (HangingRopes.advance / release),
+//      with RopeCore.burdenReleaseFlight (HangingRopes.advance / release),
 //   4. it flies on Shattercasks' shared fall arc (gravity 13, ground re-resolved each step).
 // Layout solvers use it to decide, before anything is placed, whether a rope can put a bomb where a
 // goal needs it, and how forgiving that is. test-rope-launch.js checks it against the real modules.
@@ -48,7 +48,7 @@
       RC.stepBurden(rope, o.maxStep, o.blocked); rope.lastSafeBob = RC.clonePoint(rope.bob);
       mode = RC.burdenReleaseMode(rope);
       if (!mode) continue;
-      const f = RC.releaseFlight(rope, rope.bob, o.releaseKick);
+      const f = RC.burdenReleaseFlight(rope, mode, rope.bob, o.releaseKick);
       release = { ...f, angle: rope.angle, omega: rope.omega, swingSeconds: +t.toFixed(3) };
     }
     if (!release) return { mode: null, release: null, landing: null };

@@ -285,10 +285,10 @@ function world() {
 
   const updateStart=ruinSource.indexOf('  function ropeIntent(');
   const updateEnd=ruinSource.indexOf('  function updateIdleRope(',updateStart);
-  const updateAttachedRope=new Function('RopeCore','deps','updateRopeVisual','clonePoint','setPlayerWorld','sweptRopePoint','ropeDirection','window',
+  const updateAttachedRope=new Function('RopeCore','deps','updateRopeVisual','clonePoint','setPlayerWorld','sweptRopePoint','ropeDirection','window','ROPE_COLLISION_RADIUS',
     ruinSource.slice(updateStart,updateEnd)+'\nreturn updateAttachedRope;')(
     core,deps,r=>(r.bob=core.bobAt(r)),p=>({...p}),
-    p=>{riderPoint=p;},()=>({blocked:false}),{},window);
+    p=>{riderPoint=p;},()=>({blocked:false}),{},window,core.COLLISION_RADIUS);
   for(let i=0;i<20;i++)updateAttachedRope(rope,.016);
   assert(rope.angle<-.1,'the normal rope pendulum continues to pump after automatic catch');
   assert.equal(rope.yaw,0,'backward pumping on the shaft rope does not reverse its plane');
@@ -348,6 +348,23 @@ function world() {
   assert.equal(rope.yaw,Math.PI/2,'blocked adjustment rolls back camera yaw');
   assert.equal(rope.length,4.14,'blocked adjustment rolls back length');
 }
+// An adopted pendulum uses its own shaft / layered collision context even
+// when a player is currently hanging or flying elsewhere.
+{
+  const from=ruinSource.indexOf('  function sweptRopePoint(');
+  const to=ruinSource.indexOf('  function seededRng(',from);
+  const state={activeRope:null,flight:{shaftRopeId:'other-route',layerRopeChain:true}};
+  let shaftQueries=0;
+  const window={DevRandomRuin:{shaftSegmentHit(){shaftQueries++;return {}},shaftBodyBlocksAtFeet(){return false}}};
+  const sweep=new Function('state','window','ROPE_COLLISION_RADIUS','ropeBlockedAt','segmentBoxInterval',
+    ruinSource.slice(from,to)+'\nreturn sweptRopePoint;')(state,window,.24,()=>false,()=>null);
+  const a={x:0,y:1,z:0},b={x:.4,y:1,z:0};
+  assert.equal(sweep(a,b,.24,{id:'ordinary'}).blocked,false,'an ordinary loaded rope must not inherit the player’s layered collision context');
+  assert.equal(shaftQueries,0);
+  assert.equal(sweep(a,b,.24,{externalRopeChain:true}).blocked,true,'a layered payload respects its own gate');
+  state.flight=null;
+  assert.equal(sweep(a,b,.24,{externalRopeChain:true}).blocked,true,'a layered payload still checks gates when the player is not on its route');
+}
 // Every generated ruin rope is also the SAME object consumed by the burden
 // attachment system; registering one does not create a second pendulum.
 {
@@ -375,6 +392,22 @@ function world() {
   assert.strictEqual(burden.rope,rope);
   assert.equal(t.window.HangingRopes.catchAirborneRope({...rope.bob,vx:0,vy:0,vz:0}),false,
     'an adopted rope is only caught by its owning ruin runtime');
+  // Drive the actual ruin update function with the real adopted rope graph;
+  // visual and payload motion must be synchronized before the next combat tick.
+  const nativeStart=ruinSource.indexOf('  function updateIdleRope(rope,dt) {');
+  const nativeEnd=ruinSource.indexOf('  function updateFlight(',nativeStart);
+  const nativeStep=new Function('window','RopeCore','ropeSweepBlocked','updateRopeVisual','clonePoint',
+    ruinSource.slice(nativeStart,nativeEnd)+'\nreturn updateIdleRope;')(
+      t.window,core,()=>false,r=>(r.bob=core.bobAt(r)),core.clonePoint);
+  burden.group.parent=sharedScene;
+  burden.group.position={set(x,y,z){Object.assign(this,{x,y,z});}};
+  assert(t.window.HangingRopes.applyStrike(rope,1,0,3));
+  nativeStep(rope,.05);
+  assert(rope.angle>0);
+  assert.deepEqual([burden.group.position.x,burden.group.position.y,burden.group.position.z],[rope.bob.x,rope.bob.y,rope.bob.z]);
+  const afterNative=rope.angle;
+  t.window.HangingRopes.tick(.05);
+  assert.equal(rope.angle,afterNative,'the global combat tick cannot step the native adopted rope a second time');
   assert(t.window.HangingRopes.removeRope(rope));
   assert.equal(burden.rope,null,'removing a ruin rope releases the burden registry reference');
   assert.equal(t.window.HangingRopes.ropes.length,0,'a reroll cannot leave a stale burden hook');
