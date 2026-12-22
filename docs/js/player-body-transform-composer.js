@@ -575,6 +575,7 @@
       mode: contribution.mode === 'override' ? 'override' : 'additive',
       translationMode: contribution.translationMode === 'override' ? 'override' : 'additive',
       enabled: contribution.enabled !== false,
+      persistent: contribution.persistent === true,
       absoluteYaw: Number.isFinite(contribution.absoluteYaw) ? contribution.absoluteYaw : undefined, // Final world yaw (rotation.y convention) of the body; the composer derives the delta from the live base yaw each render.
       freeSpinPitch: Number.isFinite(contribution.freeSpinPitch) ? contribution.freeSpinPitch : undefined, // Additional local pitch for already-authored absolute leg poses.
       absoluteLegs: contribution.absoluteLegs === true, // Recorded/authored leg poses are avatar-local: the leg group ignores this channel's rotation and keeps only its translation (see resolveAbsoluteLegsTranslation).
@@ -597,6 +598,11 @@
 
   function clearAllChannels() {
     channels.clear();
+  }
+
+  // Map changes drop every frame-authored channel; its owner republishes. `persistent` marks set-once channels.
+  function clearTransientChannels() {
+    for (const [name, channel] of channels) if (!channel.persistent) channels.delete(name);
   }
 
   const leaseRecovery = { expired: 0, lastExpired: null }; // Visible in the existing mobile composer debug snapshot.
@@ -1048,6 +1054,7 @@
     addPostHeadAimHook,
     clearChannel,
     clearAllChannels,
+    clearTransientChannels,
     registerExternalRootProvider,
     captureNextRenderTransforms,
     resolvedYawDeltaRad,
