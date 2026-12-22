@@ -21,8 +21,8 @@ A.init({ ITEM_DEFS, inventory, getPlayer: () => player, random: () => roll,
   showToast: () => {}, saveMemberWorldData: () => {} });
 W.init({ getGearInventory: () => gear, saveGearInventory: () => {}, player, hostileObjects: new Set(), debugLog: () => {}, getEquippedRangedKey: () => 'crossbow', toolMasteryLevel: () => 5 });
 
-assert.ok(!W.isSpecialAmmoUnlocked('blastShattershot'), 'Shattershot starts locked');
-assert.ok(W.isSpecialAmmoUnlocked('tar') && W.isSpecialAmmoUnlocked('cracking'), 'debuff ammos are free');
+for (const id of Object.keys(A.AMMO_POUCHES)) assert.ok(!W.isSpecialAmmoUnlocked(id), id + ' starts locked');
+assert.ok(W.isSpecialAmmoUnlocked('tar') && W.isSpecialAmmoUnlocked('cracking'), 'Tar and Cracking are free');
 assert.ok(!W.setSpecialSlot('crossbow', 2, 'flameShattershot'), 'a locked ammo cannot be slotted');
 
 function brew(recipeId) {
@@ -31,20 +31,32 @@ function brew(recipeId) {
   const draws = A.enumerateRecipes(keys).length > 1 ? [0, roll] : [roll]; // Targeting succeeds first, then the pouch roll.
   return A.brewFrom(keys, { targetRecipeId: recipeId, random: () => draws.shift() });
 }
-for (const [recipeId, pouch] of Object.entries(A.SHATTERSHOT_POUCHES)) {
+const PAIRS = [['blastingFlask', 'blastShattershot'], ['fireFlask', 'flameShattershot'], ['venomFlask', 'venom'], ['enervatingVenomFlask', 'enervatingVenom'], ['unbalancingVenomFlask', 'unbalancingVenom']];
+for (const [recipeId, ammoId] of PAIRS) {
+  const pouch = A.AMMO_POUCHES[ammoId];
   roll = 0.5;
   assert.strictEqual(brew(recipeId).itemKey, A.itemKeyForRecipe(recipeId, 0), 'an ordinary roll brews the flask');
-  roll = 0.01;
-  const rare = brew(recipeId);
-  assert.strictEqual(rare.itemKey, pouch.itemKey, 'a low roll yields the pouch instead');
-  assert.strictEqual(inventory[pouch.itemKey], 1);
+  roll = 0.05; // Above Tri-Venom's share, inside both single-pouch chances.
+  assert.strictEqual(brew(recipeId).itemKey, pouch.itemKey, 'a low roll yields the pouch instead');
   assert.strictEqual(ITEM_DEFS[pouch.itemKey].label, pouch.label);
   assert.notStrictEqual(brew(recipeId).itemKey, pouch.itemKey, 'no second pouch while one is carried');
-  assert.ok(A.openShattershotPouch(pouch.itemKey).ok);
-  assert.ok(W.isSpecialAmmoUnlocked(pouch.ammoId) && !inventory[pouch.itemKey]);
+  assert.ok(A.openAmmoPouch(pouch.itemKey).ok);
+  assert.ok(W.isSpecialAmmoUnlocked(ammoId) && !inventory[pouch.itemKey]);
   assert.notStrictEqual(brew(recipeId).itemKey, pouch.itemKey, 'no pouch once unlocked');
-  assert.ok(W.setSpecialSlot('crossbow', 2, pouch.ammoId));
+  assert.ok(W.setSpecialSlot('crossbow', 2, ammoId));
 }
+roll = 0.01;
+assert.strictEqual(brew('venomFlask').itemKey, A.AMMO_POUCHES.triVenom.itemKey, 'the rarest roll yields Tri-Venom');
+assert.strictEqual(A.pickAmmoPouch(['venom']), null, 'loot never offers an unlocked ammo');
+const found = A.pickAmmoPouch(['shrapnel', 'concussive'], () => 0);
+assert.strictEqual(found, A.AMMO_POUCHES.shrapnel.itemKey);
+
+const dosed = { health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 };
+R.initEntity(dosed);
+W.applySpecialAmmoDebuff(dosed, 'triVenom', 1);
+for (const id of ['poisonedHealth', 'poisonedStamina', 'poisonedFooting']) assert.strictEqual(R.getAffliction(dosed, id), 8, id);
+W.applySpecialAmmoDebuff(dosed, 'venom', 1, 1 / 6);
+assert.strictEqual(R.getAffliction(dosed, 'poisonedHealth'), 12, 'a volley pellet carries its share of the dose');
 
 const target = { health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 };
 R.initEntity(target);

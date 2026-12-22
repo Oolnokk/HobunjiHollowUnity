@@ -100,12 +100,12 @@
   ]);
   const SPECIAL_AMMO_TYPES = Object.freeze({
     shrapnel: Object.freeze({
-      id: 'shrapnel', label: 'Shrapnel Ammo', icon: '🩸',
+      id: 'shrapnel', label: 'Shrapnel Ammo', icon: '🩸', requiresPouch: true,
       desc: 'For 5 seconds, the target’s own movement adds heavy Bleeding Health and Wounded Stamina.',
       trailColors: [{ id: 'bleedingHealth' }, { id: 'woundedStamina' }],
     }),
     concussive: Object.freeze({
-      id: 'concussive', label: 'Concussive Ammo', icon: '💥',
+      id: 'concussive', label: 'Concussive Ammo', icon: '💥', requiresPouch: true,
       desc: 'High knockback and Footing damage, plus 3 seconds of reversed movement.',
       knockbackMul: 2.5, footingDamageMultiplier: 2.25,
       trailColors: [{ id: 'disorient', color: 0x55ddff }, { id: 'footing', color: 0xffd45a }],
@@ -120,6 +120,27 @@
       id: 'cracking', label: 'Cracking Ammo', icon: '🪨', timedDebuff: 'cracked', durationS: 6,
       desc: 'Cracks the target’s guard for 6 seconds: 25% more Footing damage and 20% more knockback. Stacks on top of Brittle and Reeling.',
       trailColors: [{ id: 'cracked', color: 0xc9a06a }],
+    }),
+    // Venom: poison buildup on an accepted hit, split between a volley's projectiles.
+    venom: Object.freeze({
+      id: 'venom', label: 'Venom Ammo', icon: '☠️', requiresPouch: true, afflictions: Object.freeze({ poisonedHealth: 24 }),
+      desc: 'Each hit builds Poisoned Health.',
+      trailColors: [{ id: 'poisonedHealth' }],
+    }),
+    enervatingVenom: Object.freeze({
+      id: 'enervatingVenom', label: 'Enervating Venom Ammo', icon: '🐍', requiresPouch: true, afflictions: Object.freeze({ poisonedStamina: 24 }),
+      desc: 'Each hit builds Poisoned Stamina.',
+      trailColors: [{ id: 'poisonedStamina' }],
+    }),
+    unbalancingVenom: Object.freeze({
+      id: 'unbalancingVenom', label: 'Unbalancing Venom Ammo', icon: '🦂', requiresPouch: true, afflictions: Object.freeze({ poisonedFooting: 24 }),
+      desc: 'Each hit builds Poisoned Footing.',
+      trailColors: [{ id: 'poisonedFooting' }],
+    }),
+    triVenom: Object.freeze({
+      id: 'triVenom', label: 'Tri-Venom Ammo', icon: '🧫', requiresPouch: true, afflictions: Object.freeze({ poisonedHealth: 8, poisonedStamina: 8, poisonedFooting: 8 }),
+      desc: 'Each hit splits one dose of venom between Poisoned Health, Stamina and Footing.',
+      trailColors: [{ id: 'poisonedHealth' }, { id: 'poisonedStamina' }, { id: 'poisonedFooting' }],
     }),
     // Shattershot: the projectile bursts where it lands and is never left wedged. Unlocked by its pouch.
     blastShattershot: Object.freeze({
@@ -254,7 +275,7 @@
   }
 
   function defaultAmmoLoadout() {
-    return { basicEffects: { 1: null, 3: null, 5: null }, specialSlots: { 2: 'shrapnel', 4: 'concussive' }, activeAmmo: 'basic' };
+    return { basicEffects: { 1: null, 3: null, 5: null }, specialSlots: { 2: 'tar', 4: 'cracking' }, activeAmmo: 'basic' };
   }
 
   function ammoLoadout(itemKey) {
@@ -264,7 +285,7 @@
     if (!current || typeof current !== 'object') g.rangedAmmoLoadouts[itemKey] = defaultAmmoLoadout();
     const out = g.rangedAmmoLoadouts[itemKey];
     out.basicEffects = { 1: null, 3: null, 5: null, ...(out.basicEffects || {}) };
-    out.specialSlots = { 2: 'shrapnel', 4: 'concussive', ...(out.specialSlots || {}) };
+    out.specialSlots = { 2: 'tar', 4: 'cracking', ...(out.specialSlots || {}) };
     if (typeof out.activeAmmo !== 'string') out.activeAmmo = 'basic';
     return out;
   }
@@ -294,7 +315,7 @@
   }
 
   function isSpecialAmmoUnlocked(ammoId) { return !!ensureAmmoState()?.unlockedSpecialAmmo.includes(ammoId); }
-  function unlockSpecialAmmo(ammoId) { // Permanent per-character unlock, used by the Shattershot pouches.
+  function unlockSpecialAmmo(ammoId) { // Permanent per-character unlock, used by the ammo pouches.
     const g = ensureAmmoState();
     // A tutorial loan is a throwaway kit; unlocking into it would lose the pouch.
     if (!g || window.CombatTutorial?.loanAmmo?.() || !SPECIAL_AMMO_TYPES[ammoId] || g.unlockedSpecialAmmo.includes(ammoId)) return false;
@@ -1255,6 +1276,7 @@
       embedOnTerrain: flightStats.embedOnTerrain && !SPECIAL_AMMO_TYPES[ammoPayload?.specialAmmoId]?.shatter, // Shattershot leaves nothing wedged.
       shatter: SPECIAL_AMMO_TYPES[ammoPayload?.specialAmmoId]?.shatter || null, // Bursts on impact; see shatterProjectile().
       shatterGroup: shotOptions?.shatterGroup || null,
+      ammoShare: 1 / Math.max(1, Math.round(Number(def.projectileCount) || 1)), // Venom dose per projectile.
       projectilePersistS: flightStats.persistS,
       projectileMaxEmbedded: flightStats.maxEmbedded,
       projectileFadeS: flightStats.fadeS,
@@ -1918,7 +1940,7 @@
 
   const activeAmmoDebuffActors = new Set(); // Only afflicted actors need per-frame movement-sensitive shrapnel and expiry updates.
   let nextAmmoDebuffDiscoveryAt = 0; // Low-frequency recovery for effects loaded from saves/legacy writers.
-  function applySpecialAmmoDebuff(entity, ammoId, multiplier = 1) {
+  function applySpecialAmmoDebuff(entity, ammoId, multiplier = 1, share = 1) {
     if (!entity || !ammoId) return;
     const now = performance.now();
     if (!entity._rangedAmmoDebuffs) entity._rangedAmmoDebuffs = {};
@@ -1930,6 +1952,7 @@
       extendAmmoDebuff(entity._rangedAmmoDebuffs, 'disorient', now, DISORIENT_DURATION_MS * multiplier);
     }
     const timed = SPECIAL_AMMO_TYPES[ammoId];
+    for (const [id, amount] of Object.entries(timed?.afflictions || {})) window.ResourceSystem?.addAffliction?.(entity, id, amount * multiplier * share);
     if (timed?.timedDebuff) window.ResourceSystem?.applyTimedDebuff?.(entity, timed.timedDebuff, timed.durationS * multiplier, { source: timed.label });
     if (Object.keys(entity._rangedAmmoDebuffs).length) activeAmmoDebuffActors.add(entity); // Activation is event-driven.
   }
@@ -2158,7 +2181,7 @@
       const es = window.EnchantmentSystem;
       if (p.itemKey !== 'torch' && es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
       else if (p.itemKey !== 'torch') es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
-      applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
+      applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier, p.ammoShare);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
       if (killed && typeof masteryPolicy?.recordRangedKill === 'function') masteryPolicy.recordRangedKill(p.itemKey, c, healthBefore);
@@ -2214,7 +2237,7 @@
       if (applied === false) return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor, rejected: true };
       playProjectileImpactSfx(p, nearest.interval.enter);
       if (friendlyFire) friendlyFireHits++;
-      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
+      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier, p.ammoShare);
       if (friendlyFire) lastEvent = `friendly-fire:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'hostile'}`; // Preserve the established friendly-fire diagnostic format.
       else lastEvent = `enemy-pet-hit:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'creature'}`; // Separate mobile-readable proof of hits on the player's ground pet.
       return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
@@ -2225,7 +2248,7 @@
       ? window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit) : applyRangedPlayerHit();
     if (applied === false) return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor, rejected: true };
     playProjectileImpactSfx(p, nearest.interval.enter);
-    applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
+    applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier, p.ammoShare);
     return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
   }
 

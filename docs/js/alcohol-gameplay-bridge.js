@@ -584,7 +584,7 @@
     if (window.AlchemySystem?.REAGENT_DEFS?.[key]) return { key, def, inventory, kind: 'rawReagent' };
     const recipeScrollId = recipeScrollIdForHeld(key, def); // Used to keep physical recipes out of drink/food fallbacks even if their wheel metadata is stale.
     if (recipeScrollId) return { key, def, inventory, kind: 'recipe', recipeScrollId };
-    if (def.shattershotAmmoId) return { key, def, inventory, kind: 'ammoPouch' };
+    if (def.ammoPouchId) return { key, def, inventory, kind: 'ammoPouch' };
     const kind = foodActionKind(key, def); // One semantic decision for inventory and held actions.
     return kind ? { key, def, inventory, kind } : null;
   }
@@ -778,7 +778,7 @@
       const result = window.AlchemySystem?.consumeRawReagent?.(held.key);
       itemDeps.showToast?.(result?.message || 'Could not eat that reagent.', result?.ok !== false);
     } else if (held.kind === 'ammoPouch') {
-      const result = window.AlchemySystem?.openShattershotPouch?.(held.key);
+      const result = window.AlchemySystem?.openAmmoPouch?.(held.key);
       itemDeps.showToast?.(result?.message || 'Could not open that pouch.', result?.ok !== false);
     } else if (held.kind === 'recipe') {
       const result = window.AlchemySystem?.readRecipeItem?.(held.key);

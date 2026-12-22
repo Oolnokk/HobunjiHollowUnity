@@ -95,11 +95,21 @@
     rushNarcotic: recipe('rushNarcotic', 'bones', 'afflict', 'wind', { label: 'Rush Narcotic', icon: '🌀', useMode: 'drink', application: 'narcotic', stat: 'movementSpeed', magnitude: 0.75, durationS: 52, drawback: { type: 'footing', amount: 35 }, desc: 'Greatly increases speed while sacrificing Footing.' }),
     frenzyNarcotic: recipe('frenzyNarcotic', 'flesh', 'afflict', 'wind', { label: 'Frenzy Narcotic', icon: '😈', useMode: 'drink', application: 'narcotic', stat: 'attackSpeed', magnitude: 0.72, durationS: 52, drawback: { type: 'affliction', id: 'bruisedHealth', amount: 24 }, desc: 'Greatly increases attack speed while applying Bruised Health.' }),
   });
-  // A rare alternate brew result: instead of the flask batch, the reaction yields the pouch that unlocks Shattershot.
-  const SHATTERSHOT_POUCH_CHANCE = 0.08;
-  const SHATTERSHOT_POUCHES = Object.freeze({
-    blastingFlask: Object.freeze({ itemKey: 'shattershot_pouch_blasting', ammoId: 'blastShattershot', label: 'Blasting Shattershot Pouch' }),
-    fireFlask: Object.freeze({ itemKey: 'shattershot_pouch_fire', ammoId: 'flameShattershot', label: 'Fire Shattershot Pouch' }),
+  // Pouches permanently unlock a special ammo. Alchemy owns the registry and opening; treasure and bandit loot ask pickAmmoPouch().
+  const AMMO_POUCHES = Object.freeze(Object.fromEntries([
+    ['shrapnel', 'Shrapnel Ammo Pouch', 80], ['concussive', 'Concussive Ammo Pouch', 80],
+    ['venom', 'Venom Ammo Pouch', 100], ['enervatingVenom', 'Enervating Venom Ammo Pouch', 100], ['unbalancingVenom', 'Unbalancing Venom Ammo Pouch', 100],
+    ['triVenom', 'Tri-Venom Ammo Pouch', 180],
+    ['blastShattershot', 'Blasting Shattershot Pouch', 120, 'shattershot_pouch_blasting'], ['flameShattershot', 'Fire Shattershot Pouch', 120, 'shattershot_pouch_fire'],
+  ].map(([ammoId, label, sellPrice, itemKey = `ammo_pouch_${ammoId}`]) => [ammoId, Object.freeze({ ammoId, label, sellPrice, itemKey })])));
+  // Rare alternate brew results: the pouch replaces the flask batch. Rolls are cumulative, rarest first.
+  const venomBrew = ammoId => Object.freeze([{ ammoId: 'triVenom', chance: 0.03 }, { ammoId, chance: 0.15 }]);
+  const BREW_POUCHES = Object.freeze({
+    blastingFlask: Object.freeze([{ ammoId: 'blastShattershot', chance: 0.08 }]),
+    fireFlask: Object.freeze([{ ammoId: 'flameShattershot', chance: 0.08 }]),
+    venomFlask: venomBrew('venom'),
+    enervatingVenomFlask: venomBrew('enervatingVenom'),
+    unbalancingVenomFlask: venomBrew('unbalancingVenom'),
   });
   const RECIPE_BY_TRAITS = Object.freeze(Object.fromEntries(Object.values(RECIPE_DEFS).map(definition => [definition.traitKey, definition]))); // Enumerator lookup.
 
@@ -227,7 +237,7 @@
       return entries;
     });
     registerReagentItemDefs();
-    registerShattershotPouchDefs();
+    registerAmmoPouchDefs();
   }
   function reagentsForZone(mapId) { return Object.keys(REAGENT_DEFS).filter(key => REAGENT_DEFS[key].zone === mapId); }
   function validateTraits(traits) { return !!traits && HUMOURS.includes(traits.humour) && DRIVES.includes(traits.drive) && MAGNETISMS.includes(traits.magnetism); }
@@ -670,24 +680,38 @@
     });
   }
 
-  function registerShattershotPouchDefs() {
-    for (const pouch of Object.values(SHATTERSHOT_POUCHES)) {
-      if (deps?.ITEM_DEFS) deps.ITEM_DEFS[pouch.itemKey] ||= { icon: '👝', label: pouch.label, cat: 'processed', sellPrice: 120, tags: ['Alchemy', 'Ammo'], shattershotAmmoId: pouch.ammoId, desc: 'Open to permanently unlock this Shattershot special ammo. Pick it in a ranged weapon’s Special Ammo slot.' };
+  function registerAmmoPouchDefs() {
+    for (const pouch of Object.values(AMMO_POUCHES)) {
+      if (deps?.ITEM_DEFS) deps.ITEM_DEFS[pouch.itemKey] ||= { icon: '👝', label: pouch.label, cat: 'processed', sellPrice: pouch.sellPrice, tags: ['Alchemy', 'Ammo'], ammoPouchId: pouch.ammoId, desc: 'Open to permanently unlock this special ammo. Pick it in a ranged weapon’s Special Ammo slot.' };
     }
   }
   // No pouch once this character has the ammo or is already carrying the pouch.
-  function rollShattershotPouch(recipeId, random) {
-    const pouch = SHATTERSHOT_POUCHES[recipeId];
+  function wantsAmmoPouch(ammoId) {
+    const pouch = AMMO_POUCHES[ammoId];
     const ranged = window.RangedWeapons;
-    if (!pouch || !ranged?.isSpecialAmmoUnlocked || ranged.isSpecialAmmoUnlocked(pouch.ammoId) || (deps?.inventory?.[pouch.itemKey] || 0) > 0) return null;
-    return random() < SHATTERSHOT_POUCH_CHANCE ? pouch : null;
+    return !!pouch && !!ranged?.isSpecialAmmoUnlocked && !ranged.isSpecialAmmoUnlocked(ammoId) && !(deps?.inventory?.[pouch.itemKey] > 0);
   }
-  function openShattershotPouch(itemKey) {
-    const pouch = Object.values(SHATTERSHOT_POUCHES).find(entry => entry.itemKey === itemKey);
+  // Loot sources: one still-needed pouch item key from this list, or null.
+  function pickAmmoPouch(ammoIds, random = deps?.random || window.GameRandom?.random || Math.random) {
+    const wanted = ammoIds.filter(wantsAmmoPouch);
+    return wanted.length ? AMMO_POUCHES[wanted[Math.min(wanted.length - 1, Math.floor(random() * wanted.length))]].itemKey : null;
+  }
+  function rollBrewPouch(recipeId, random) {
+    const options = (BREW_POUCHES[recipeId] || []).filter(option => wantsAmmoPouch(option.ammoId));
+    if (!options.length) return null;
+    let roll = random();
+    for (const option of options) {
+      if (roll < option.chance) return AMMO_POUCHES[option.ammoId];
+      roll -= option.chance;
+    }
+    return null;
+  }
+  function openAmmoPouch(itemKey) {
+    const pouch = Object.values(AMMO_POUCHES).find(entry => entry.itemKey === itemKey);
     if (!pouch || (deps?.inventory?.[itemKey] || 0) < 1) return { ok: false, message: 'No pouch to open.' };
-    if (!window.RangedWeapons?.unlockSpecialAmmo?.(pouch.ammoId)) return { ok: false, message: window.RangedWeapons?.isSpecialAmmoUnlocked?.(pouch.ammoId) ? 'You already know this Shattershot.' : 'You cannot open that right now.' };
+    if (!window.RangedWeapons?.unlockSpecialAmmo?.(pouch.ammoId)) return { ok: false, message: window.RangedWeapons?.isSpecialAmmoUnlocked?.(pouch.ammoId) ? 'You already have this ammo.' : 'You cannot open that right now.' };
     deps.inventory[itemKey]--; deps.clampInventoryStack?.(itemKey);
-    return { ok: true, ammoId: pouch.ammoId, message: `👝 Unlocked ${pouch.label.replace(' Pouch', '')} ammo. Slot it from a ranged weapon’s loadout.` };
+    return { ok: true, ammoId: pouch.ammoId, message: `👝 Unlocked ${pouch.label.replace(' Pouch', '')}. Slot it from a ranged weapon’s loadout.` };
   }
 
   function brewFrom(reagentKeys, options = {}) {
@@ -708,7 +732,7 @@
       if (stars != null) selectedQuality[key] = stars;
       else { deps.inventory[key]--; deps.clampInventoryStack?.(key); }
     });
-    const pouch = rollShattershotPouch(chosen.recipeId, options.random || deps?.random || window.GameRandom?.random || Math.random); // Replaces the whole flask batch.
+    const pouch = rollBrewPouch(chosen.recipeId, options.random || deps?.random || window.GameRandom?.random || Math.random); // Replaces the whole flask batch.
     const itemKey = pouch ? pouch.itemKey : ensureRecipeItemDef(chosen.recipeId, tier, keys); // One recipe per result.
     const batch = pouch ? 1 : batchCountFor(chosen.recipeId); // Base batch (see recipe.baseBatch), scaled by Empower Flasks/Healing & Cures.
     const previousCount = Math.max(0, Number(deps.inventory[itemKey]) || 0); // Existing bottles, so we account only for new ones that fit.
@@ -1055,7 +1079,7 @@
     init,reagentsForZone,validateTraits,nativeRecipeForReagent,enumerateRecipes,canCompleteSelection,canAddReagent,outcomeWeight,weightedOutcome,targetingProbability,potencyTierForLevel,potencyMultiplier,empowerFactor,setTargetRecipe,chooseOutcome,
     brewFrom,brew,setCampfireBrewing,herbalistPrecisionFraction,batchCountFor,discoverRecipe,isRecipeKnown,discoveryCount,serializeKnownRecipes,restoreKnownRecipes,serializeKnownEffects,restoreKnownEffects,
     serializeFavorites,restoreFavorites,loadFavorite,toggleFavorite,
-    openShattershotPouch,SHATTERSHOT_POUCHES,itemKeyForRecipe,parseBrewedItemKey,getPerfumeEffect,perfumeFromItemKey,isResourceKissStat,throwingFlaskColors,ensureRecipeItemDef,recordPotionAcquisition,syncPotionStack,movePotionProvenance,reconcilePotionContainer,serializePotionBatches,restorePotionBatches,potionStackDiagnostics,recipeScrollKey,ensureRecipeScrollItemDef,readRecipeItem,ensurePotionItemDef,getPotionEffectsFromKey,migrateLegacyPotionInventory,consumeRawReagent,drinkPotion,consumeBrewedItem:drinkPotion,applyRecipeToEntity,
+    openAmmoPouch,pickAmmoPouch,AMMO_POUCHES,itemKeyForRecipe,parseBrewedItemKey,getPerfumeEffect,perfumeFromItemKey,isResourceKissStat,throwingFlaskColors,ensureRecipeItemDef,recordPotionAcquisition,syncPotionStack,movePotionProvenance,reconcilePotionContainer,serializePotionBatches,restorePotionBatches,potionStackDiagnostics,recipeScrollKey,ensureRecipeScrollItemDef,readRecipeItem,ensurePotionItemDef,getPotionEffectsFromKey,migrateLegacyPotionInventory,consumeRawReagent,drinkPotion,consumeBrewedItem:drinkPotion,applyRecipeToEntity,
     serializeActiveEffects,restoreActiveEffects,update,getActiveStatMagnitude:statMagnitude,getMovementSpeedMultiplier,getSpeedMul,getAttackSpeedMultiplier,getOutgoingDamageMultiplier,getStaminaSpendMultiplier,getHealthRegenMultiplier,getStaminaRegenMultiplier,getMaxFootingMultiplier,getMaxStaminaMultiplier,getIncomingDamageAfflictionMultiplier,getPositiveFavorMultiplier,getPerceptionMultiplier,getFootingDamageMultiplier,getWorkSpeedMultiplier,
     afflictionTotals,restorativeScore,contextualRestoratives,cureCoverage,potionCategoryState,toggleReagent,renderPanel,diagnosticsSnapshot,diagnosticsText,
     get selectedReagents(){return [...selectedReagents];}, get targetedRecipeId(){return targetedRecipeId;}, get activeEffects(){return activeEffects.map(effect=>({...effect}));},

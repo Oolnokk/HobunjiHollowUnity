@@ -230,6 +230,8 @@
     if(includeBattleTactic&&quickThrowKey&&deps.ITEM_DEFS?.[quickThrowKey]&&_rollTreasureChance('battleTacticQuickThrow',.08))bundle.battleTacticKey=quickThrowKey;
     const hookKey=window.BattleTactics?.UNLOCK_ITEMS?.hook?.key; // Independent Gullet-only roll; never replaces a Quick-throw reward.
     if(includeBattleTactic&&source==='gulletFish'&&hookKey&&deps.ITEM_DEFS?.[hookKey]&&_rollTreasureChance('battleTacticHook',.08))bundle.hookTacticKey=hookKey;
+    // Same buried-treasure/Gullet-only gate. Which pouch is chosen when granted, so an old placement never repeats an unlock.
+    if(includeBattleTactic&&_rollTreasureChance('ammoPouch',.12))bundle.ammoPouch=true;
     return bundle;
   }
 
@@ -758,6 +760,7 @@
     addStack(comboManualKey, 'Combo Manual', '📕');
     addStack(loot.battleTacticKey, 'Technique: Quick-throw', '📜');
     if(source==='gulletFish'&&loot.hookTacticKey===window.BattleTactics?.UNLOCK_ITEMS?.hook?.key)addStack(loot.hookTacticKey, 'Technique: Hook', '📜');
+    if (loot.ammoPouch) addStack(window.AlchemySystem?.pickAmmoPouch?.(['shrapnel', 'concussive'], deps.rnd), 'Ammo Pouch', '👝');
     if (loot.clothing) {
       const pack = deps.getPackClothing?.(); // Do not claim clothing that the current inventory cannot store.
       if (Array.isArray(pack)) {
