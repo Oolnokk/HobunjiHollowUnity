@@ -222,7 +222,7 @@ assert.match(
 
 assert.match(
   source,
-  /function scheduleSuccessfulPreviewContinuation\([\s\S]*?state\.game\.quarterBeatMs \|\| state\.game\.beatMs[\s\S]*?definition\.division/,
+  /function scheduleSuccessfulPreviewContinuation\([\s\S]*?state\.game\.quarterBeatMs \|\| state\.game\.beatMs[\s\S]*?autoPickDivision\(mode\)/,
   'successful-preview arpeggio note values must remain quarter-BPM based while the metronome changes meter'
 );
 

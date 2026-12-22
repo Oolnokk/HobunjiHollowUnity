@@ -28,7 +28,7 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261214tapBeatFill2&overworld=1';
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261222labFigures1&overworld=1';
   const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
@@ -135,19 +135,17 @@
   }
   const AUTO_PICK_PATTERNS = [
     ['direct', 'Single Note'],
-    ['arp-forward-8', 'Forward Roll · eighths'],
-    ['arp-reverse-8', 'Reverse Roll · eighths'],
-    ['arp-forward-reverse-16', 'Forward–Reverse Roll · sixteenths'],
-    ['arp-alternating-8', 'Alternating Roll · eighths'],
-    ['arp-alberti-16', 'Melody-Led Alberti Figure'],
+    ['arp-forward-8', 'Rise'],
+    ['arp-reverse-8', 'Fall'],
+    ['arp-forward-reverse-16', 'Wave'],
+    ['arp-alternating-8', 'Alternate'],
     ['arp-baroque-16', 'Baroque Broken-Chord Cycle'],
     ['arp-romantic-triplet', 'Romantic Harp Sweep · triplets'],
-    ['tremolo-8', 'Measured Tremolo · eighths'],
+    ['tremolo-8', 'Pulse'],
     ['tremolo-16', 'Rapid Tremolo · sixteenths'],
     ['tremolo-triplet', 'Triplet Tremolo'],
     ['tremolo-burst-16', 'Three-Stroke Tremolo Burst'],
     ['strum-down-4', 'Steady Downstrokes'],
-    ['strum-alternating-8', 'Alternating Down–Up'],
     ['strum-pop-8', 'Down–Down–Up–Up–Down–Up'],
     ['strum-reggae-8', 'Reggae Offbeat Skank'],
     ['strum-bossa-16', 'Bossa Nova Syncopation'],

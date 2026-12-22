@@ -34,7 +34,7 @@ function mixedPhase(quarter) {
 } // Predictable seam for the already-covered fixed mixed-meter helper, not a replacement for bridge methods.
 const context={
   state,nowMs:()=>clockMs,Date:{now:()=>epochMs},clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),
-  FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}}, // Used by the actual automatic-subdivision scheduler.
+  autoPickDivision:mode=>mode.endsWith('-16')?4:2,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}}, // Used by the actual automatic-subdivision scheduler.
   automaticPlaybackFretData:()=>activeFret,canUseCompatibilitySampler:()=>false,PULSE_LOOKAHEAD_MS:90,
   armAutomaticPulseAt:target=>{armedTarget=target;state.pluckNextPulseAt=target;},
   stopRootPad:()=>{stoppedRootPads++;state.rootPadVoices=[];},

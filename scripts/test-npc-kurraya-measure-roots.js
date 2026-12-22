@@ -33,6 +33,7 @@ const library = {
 for (let i = 0; i <= 100; i++) {
   const selected = vm.runInNewContext(patterns + '\nrandomNpcAutoPickPattern();', {
     AUTO_PICK_PATTERN_LIBRARY: library,
+    GAME_OVERWORLD_MUSIC: false,
     Math: {random: () => i / 101, floor: Math.floor},
   });
   assert.ok(['arp','strum'].includes(library[selected]?.kind), 'NPC picked forbidden pattern: ' + selected);
