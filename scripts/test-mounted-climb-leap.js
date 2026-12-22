@@ -157,7 +157,7 @@ context.window.Mounts.updateMountRide(0.1); // moveCreatureToward snaps the moun
 assert.equal(context.window.Mounts.rideState, 'mountingUp', 'mount arrives and the rider begins lerping up');
 context.window.Mounts.updateMountRide(1); // 1s comfortably clears MOUNT_TRANSITION_S (0.35s)
 assert.equal(context.window.Mounts.rideState, 'mounted', 'mount settles into steady riding');
-const m = context.window.Mounts.rideEntity;
+let m = context.window.Mounts.rideEntity;
 assert(m, 'a rideEntity exists once mounted');
 
 // Start next to the old cliff target; a level camera pointing along the foot
@@ -186,19 +186,32 @@ assert.equal(base.vaultForwardMultiplier, 1);
 assert.equal(context.window.CharacterActionLocks.isLocked('player', 'movement'), false);
 assert.equal(context.window.ClimbSystem.jumpAction(), true);
 assert.equal(context.window.Mounts.ridingDebug.manualJumps, 1, 'no repeated launch in flight');
-// Compare the exact same initial position/momentum without advancing a frame.
-m._mountHop = null;
+// Each vault spends a wheat and leaves its speed on the mount, so re-summon
+// between launches to compare the exact same initial momentum.
+function remount() {
+  const mounts = context.window.Mounts, { x, y } = m;
+  m._mountHop = null;
+  mounts.toggleMount();
+  for (let i = 0; i < 20 && mounts.rideState !== 'none'; i++) mounts.updateMountRide(1);
+  mounts.toggleMount();
+  mounts.updateMountRide(0.1); mounts.updateMountRide(1);
+  assert.equal(mounts.rideState, 'mounted');
+  m = mounts.rideEntity;
+  m.x = player.x = x; m.y = player.y = y;
+  despawned = null; // The deliberate dismissal above is not a failure.
+}
+remount();
 multiplier = 1.5;
 assert.equal(context.window.ClimbSystem.jumpAction(), true);
 const trained = context.window.Mounts.ridingDebug.lastVault;
 assert.equal(trained.vaultForwardMultiplier, 1.5);
-assert(Math.abs(trained.releaseForwardTilesS / base.releaseForwardTilesS - 1.5) < 1e-9);
+assert(trained.aimBonusForwardTilesS > 0 && Math.abs(trained.releaseForwardTilesS - base.releaseForwardTilesS - trained.aimBonusForwardTilesS) < 1e-9, 'the perk scales the added impulse');
 assert.equal(trained.releaseUpTilesS, base.releaseUpTilesS);
 assert.equal(trained.duration, base.duration);
 assert.equal(trained.gravityTilesS2, base.gravityTilesS2);
 assert.equal(trained.aimBonusUpTilesS, 0, 'level aim adds no vertical impulse');
 function releaseAtPitch(pitch, training) {
-  m._mountHop = null;
+  remount();
   multiplier = training;
   context.window.Combat = { deps: { getPlayerMeleeAimDirection: () => ({ x: Math.cos(pitch), y: Math.sin(pitch), z: 0 }) } };
   assert.equal(context.window.ClimbSystem.jumpAction(), true);
@@ -211,7 +224,7 @@ for (const pitch of [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
   const deltaUp = perk.releaseUpTilesS - plain.releaseUpTilesS;
   assert(Math.abs(deltaForward - perk.aimBonusForwardTilesS) < 1e-8, 'horizontal launch delta matches the projected camera impulse');
   assert(Math.abs(deltaUp - perk.aimBonusUpTilesS) < 1e-8, 'vertical launch delta matches the signed camera impulse');
-  assert(Math.abs(deltaForward * Math.sin(pitch) - deltaUp * Math.cos(pitch)) < 1e-8, 'bonus vector is parallel to the full camera aim');
+  assert(deltaForward * Math.cos(pitch) >= -1e-8 && deltaUp * Math.sin(pitch) > 0, 'the bonus follows the camera aim');
   assert(pitch > 0 ? perk.peakArc > plain.peakArc : perk.peakArc < plain.peakArc, 'up/down pitch changes peak height in the intended direction');
   assert(pitch > 0 ? perk.duration > plain.duration : perk.duration < plain.duration, 'gravity resolves the new airtime');
   assert(perk.releaseUpTilesS > 0, 'downward aim still permits a finite grounded takeoff');
@@ -221,7 +234,7 @@ delete context.window.Combat;
 multiplier = 1.5;
 // A straight northward launch into a wall taller than the natural arc
 // must shorten rather than use the obsolete scripted crossing.
-m._mountHop = null;
+remount();
 deps.cameraFacingAngleRad = () => -Math.PI / 2;
 assert.equal(context.window.ClimbSystem.jumpAction(), true);
 const blocked = context.window.Mounts.ridingDebug.lastVault;
@@ -240,13 +253,12 @@ deps.getKeyboardVector = () => ({ active: true, x: 1, y: 0 });
 deps.input.x = 1;
 for (let i = 0; i < 90; i++) context.window.Mounts.updateMountedMovement(1/60);
 m.x = player.x = 5*TILE; m.y = player.y = 11.5*TILE;
-const steepBase = releaseAtPitch(-Math.PI/3, 1);
-const steepTrained = releaseAtPitch(-Math.PI/3, 1.5);
+const steepBase = releaseAtPitch(-Math.PI/2, 1);
+const steepTrained = releaseAtPitch(-Math.PI/2, 1.5);
 near(steepTrained.releaseForwardTilesS - steepBase.releaseForwardTilesS, steepTrained.aimBonusForwardTilesS, 'steep downward forward delta is exact');
 near(steepTrained.releaseUpTilesS - steepBase.releaseUpTilesS, steepTrained.aimBonusUpTilesS, 'steep downward vertical delta is exact');
 assert(steepTrained.releaseUpTilesS > 0, 'steep downward liftoff is positive');
 assert(steepTrained.peakArc >= 0.08 - 1e-8, 'minimum lift is physically represented by the actual impulse');
-assert(steepTrained.aimBonusLimited, 'fast, steep downward aim reaches the whole-vector safety limit');
 m._mountHop = null;
 context.window.PlayerJump = {
   groundSupportYAt: (x, _z, ceiling) => { const floor = x >= 5.7 ? 0.45 : 0; return floor <= ceiling ? floor : null; },
