@@ -155,16 +155,18 @@ function load(file, window, extra = {}) {
   class FakeParam { constructor(v) { this.value = v; } setTargetAtTime(v) { this.value = v; } }
   class FakeGain { constructor() { this.gain = new FakeParam(1); this.out = []; } connect(n) { this.out.push(n); return n; } }
   const realDest = { real: true };
-  class FakeCtx {
+  class FakeBaseCtx {
     constructor() { this.currentTime = 0; }
     get destination() { return realDest; }
     createGain() { return new FakeGain(); }
-    createMediaElementSource(el) { return { el }; }
+  }
+  class FakeCtx extends FakeBaseCtx {
+    createMediaElementSource(el) { return { el }; } // Browser API lives on AudioContext, not BaseAudioContext.
   }
   const window = makeEnv();
   window.HTMLMediaElement = FakeMedia;
   window.AudioContext = FakeCtx;
-  window.BaseAudioContext = FakeCtx;
+  window.BaseAudioContext = FakeBaseCtx;
   load('docs/js/audio-mix.js', window, { HTMLMediaElement: FakeMedia });
   const mix = window.HobunjiAudioMix;
 

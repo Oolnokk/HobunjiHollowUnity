@@ -130,24 +130,24 @@
         return super.resume();
       }
     }
+    // Media capture is defined on AudioContext, not BaseAudioContext, in
+    // Chromium and other modern browsers. Wrap the actual constructor method
+    // or captured loops will be scaled by both HTML volume and the effects bus.
+    if (typeof Original.prototype.createMediaElementSource === 'function') {
+      MixedAudioContext.prototype.createMediaElementSource = function (element) {
+        const node = Original.prototype.createMediaElementSource.call(this, element);
+        if (element && this.__hobunjiMix) {
+          routedElements.add(element);
+          applyElementVolume(element);
+        }
+        return node;
+      };
+    }
     MixedAudioContext.__hobunjiMixWrapped = true;
     try { window[name] = MixedAudioContext; } catch (_) {}
   }
   wrapContextCtor('AudioContext');
   wrapContextCtor('webkitAudioContext');
-
-  const BaseCtx = window.BaseAudioContext || window.AudioContext;
-  const originalCreateMediaElementSource = BaseCtx?.prototype?.createMediaElementSource;
-  if (typeof originalCreateMediaElementSource === 'function') {
-    BaseCtx.prototype.createMediaElementSource = function (element) {
-      const node = originalCreateMediaElementSource.call(this, element);
-      if (element && this.__hobunjiMix) {
-        routedElements.add(element);
-        applyElementVolume(element); // Drop the element-level scaling; the bus now owns it.
-      }
-      return node;
-    };
-  }
 
   // ── HTMLMediaElement volume ────────────────────────────────────────────
   function elementScale(element) {

@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const THREE = { ...ThreeModule };
 window.THREE = THREE;
 const files = [
-  'config/scratchbones-config.js?v=20261215reactableStagger1',
+  'config/scratchbones-config.js?v=20261222h3167068',
   'config/attachment-rig-profiles.js?v=20261221h94ba7f1',
   'config/character-rig-scale-defaults.js?v=20261221h798d033',
   'js/character-rig-scale.js?v=20261221h4ee5f20',
@@ -62,7 +62,7 @@ const files = [
   'js/combat/shared-attack-pose.js?v=20261217h15aa353',
   'js/combat/attack-pose-templates.js?v=20261210quickAimAudit1',
   'js/combat/melee-pose-spacing.js?v=20261028a',
-  'js/combat/resource-system.js?v=20261219h18e8183',
+  'js/combat/resource-system.js?v=20261222hce44414',
   'js/perk-system.js?v=20261215reticleAudit4', // Preview builds must use the same combat class allocation as the game.
   'js/trinket-system.js?v=20261215reticleAudit4', // Enemy Workshop spawns use the same equipment definitions and additive stat provider as gameplay.
   'js/combat/weapon-shape-stats.js?v=20261202hd045e53',

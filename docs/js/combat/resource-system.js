@@ -610,6 +610,16 @@
     windDirections.delete(entity);
   }
 
+  // Expose the existing weak direction registry to presentation owners. No
+  // second actor roster, and no strong references to despawned combatants.
+  function forEachWindblownActor(visit) {
+    for (const direction of windDirectionEntries) {
+      const entity = direction.ref.deref();
+      if (!entity) { windDirectionEntries.delete(direction); continue; }
+      if (entity.health > 0 && hasWindblown(entity)) visit(entity);
+    }
+  }
+
   function hasOtherWindblown(area) {
     if (typeof WeakRef !== "function") return true; // Older hosts keep the original enumeration without retaining actors.
     const localPlayer = window.Combat?.deps?.player;
@@ -989,7 +999,10 @@
       if (entity.afflictions[id] <= 0) { clearWindblownDirection(entity); windFootingRemainders.delete(entity); window.Music?.clearWindblownSource?.(entity); } // All depletion paths reset the same state.
       else {
         windblownDirection(entity, refreshWindDirection); // Direct grants and recovery reuse a direction; a new gust renews it even at cap.
-        if (refreshWindDirection || previousAmount <= 0) window.Music?.restartWindblownSource?.(entity); // One restart per application, not per buildup increment.
+        if (refreshWindDirection || previousAmount <= 0) {
+          window.Music?.restartWindblownSource?.(entity); // Existing sources restart; newly afflicted actors acquire immediately.
+          window.Music?.syncWindblownSource?.(entity); // Do not wait for a creature's next AI/resource tick (airborne and scripted actors may skip it).
+        }
       }
     }
   }
@@ -2286,7 +2299,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
-    sampleWindblown, hasOtherWindblown, beginWindblownProne, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
+    sampleWindblown, hasOtherWindblown, forEachWindblownActor, beginWindblownProne, isWindblownProne, sampleWindblownProne, recordWindblownProneTravel,
     clearWindblownProne: entity => windProneStates.delete(entity), // Native get-up transitions retire the unique prone state.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),

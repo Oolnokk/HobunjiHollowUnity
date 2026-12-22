@@ -13,6 +13,7 @@ const TESTS = Object.freeze({
     substance: { file: 'scripts/test-substance-cover-shell.js', tags: ['substance', 'ruin', 'foliage'] },
     fire: { file: 'scripts/verify-dungeon-fire-three.js', tags: ['fire', 'ruin'] },
     clothing: { file: 'scripts/test-clothing-fit-runtime-browser.js', tags: ['appearance'] },
+    windblown_audio: { file: 'scripts/test-windblown-audio-browser.js', tags: ['music'] },
     music: { file: 'scripts/music-lab-arpeggio-meter-browser.js', tags: ['music'] },
     camera: { file: 'scripts/test-camera-occlusion-bounded-rays.js', tags: ['camera'] },
     particle_compositor: { file: 'scripts/test-particle-compositor-browser.js', tags: [] },
