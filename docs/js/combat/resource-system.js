@@ -399,6 +399,16 @@
       modifiers: Object.freeze({ potionEfficacy: 0.8 }),
       desc: "Every potion drunk adds a stack and refreshes a 30-second timer. Each existing stack multiplies the next potion’s effect by 80%. All stacks expire together."
     }),
+    tarred: Object.freeze({
+      name: "Tarred", maxStacks: 1, minModifier: 0.65,
+      modifiers: Object.freeze({ moveSpeed: 0.65, dodgeLungeDistance: 0.65 }),
+      desc: "Caked in tar: moves and dodges 35% shorter. Stacks with Heavy and Sticky."
+    }),
+    cracked: Object.freeze({
+      name: "Cracked", maxStacks: 1, maxModifier: 1.25,
+      modifiers: Object.freeze({ footingDamageTaken: 1.25, knockbackTaken: 1.2 }),
+      desc: "Guard split open: more Footing damage and knockback. Stacks with Brittle and Reeling."
+    }),
     knockdown: Object.freeze({
       name: "Knockdown", maxStacks: 1, durationStacksInstead: true,
       modifiers: Object.freeze({}),

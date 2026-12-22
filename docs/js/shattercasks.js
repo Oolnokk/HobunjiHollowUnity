@@ -2524,8 +2524,10 @@
     // The active grid belongs to the current area only; never cut a departed map's tiles.
     if(String(mapId)!==area()||![x,z,options.y,options.radius,options.terrainRadius,options.damage].every(Number.isFinite)||options.radius<=0||options.terrainRadius<=0||options.damage<0)return 0;
     // The shared flask shatter cue has already fired; request the blast layer before terrain work.
-    if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,mapId,options.y,{earshotTiles:12,volumeScale:.65,pitch:1.2});
-    else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',.65,1.2);
+    if(!options.silent){ // Shattershot brings its own quieter cue.
+      if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,mapId,options.y,{earshotTiles:12,volumeScale:.65,pitch:1.2});
+      else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast',.65,1.2);
+    }
     loadPersistence(); // A first impact can precede the ordinary 140ms area poll.
     const targetScene=scene(); // Never reuse an evicted scene's rubble record.
     const rec=targetScene?recordFor(String(mapId),targetScene):null;
