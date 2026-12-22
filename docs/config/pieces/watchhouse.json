@@ -1,0 +1,3430 @@
+{
+ "id": "6f0c2d1e-watchhouse-south-door",
+ "name": "Watchhouse (South Door)",
+ "type": "room",
+ "preset": "highland",
+ "gridSize": 18,
+ "tileSize": 1,
+ "footprint": {
+  "cells": [
+   {
+    "x": 5,
+    "y": 7
+   },
+   {
+    "x": 6,
+    "y": 7
+   },
+   {
+    "x": 7,
+    "y": 7
+   },
+   {
+    "x": 8,
+    "y": 7
+   },
+   {
+    "x": 9,
+    "y": 7
+   },
+   {
+    "x": 10,
+    "y": 7
+   },
+   {
+    "x": 11,
+    "y": 7
+   },
+   {
+    "x": 5,
+    "y": 8
+   },
+   {
+    "x": 6,
+    "y": 8
+   },
+   {
+    "x": 7,
+    "y": 8
+   },
+   {
+    "x": 8,
+    "y": 8
+   },
+   {
+    "x": 9,
+    "y": 8
+   },
+   {
+    "x": 10,
+    "y": 8
+   },
+   {
+    "x": 11,
+    "y": 8
+   },
+   {
+    "x": 5,
+    "y": 9
+   },
+   {
+    "x": 6,
+    "y": 9
+   },
+   {
+    "x": 7,
+    "y": 9
+   },
+   {
+    "x": 8,
+    "y": 9
+   },
+   {
+    "x": 9,
+    "y": 9
+   },
+   {
+    "x": 10,
+    "y": 9
+   },
+   {
+    "x": 11,
+    "y": 9
+   },
+   {
+    "x": 5,
+    "y": 10
+   },
+   {
+    "x": 6,
+    "y": 10
+   },
+   {
+    "x": 7,
+    "y": 10
+   },
+   {
+    "x": 8,
+    "y": 10
+   },
+   {
+    "x": 9,
+    "y": 10
+   },
+   {
+    "x": 10,
+    "y": 10
+   },
+   {
+    "x": 11,
+    "y": 10
+   }
+  ],
+  "connectors": [],
+  "door": {
+   "x": 8,
+   "y": 10
+  },
+  "extensions": {
+   "entryTunnels": [
+    {
+     "x": 8,
+     "y": 10
+    }
+   ],
+   "chimneys": [
+    {
+     "x": 5,
+     "y": 8
+    }
+   ],
+   "porches": [],
+   "porchStairs": [],
+   "railings": [],
+   "tallEntryTunnels": []
+  }
+ },
+ "base": {
+  "height": 1.4,
+  "wallThickness": 0.15,
+  "groundY": 0,
+  "faces": [
+   {
+    "id": 12,
+    "v": [
+     [
+      -4,
+      0,
+      -2
+     ],
+     [
+      3,
+      0,
+      -2
+     ],
+     [
+      3,
+      0,
+      2
+     ],
+     [
+      -4,
+      0,
+      2
+     ]
+    ],
+    "tag": "floor",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumBottom": true
+   },
+   {
+    "id": 13,
+    "v": [
+     [
+      -3.475,
+      1.4,
+      1.7
+     ],
+     [
+      2.475,
+      1.4,
+      1.7
+     ],
+     [
+      2.475,
+      1.4,
+      -1.7
+     ],
+     [
+      -3.475,
+      1.4,
+      -1.7
+     ]
+    ],
+    "tag": "ceiling",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumTop": true,
+    "highlandTopScale": 0.85
+   },
+   {
+    "id": 14,
+    "v": [
+     [
+      -4,
+      0,
+      -2
+     ],
+     [
+      -3.475,
+      1.4,
+      -1.7
+     ],
+     [
+      2.475,
+      1.4,
+      -1.7
+     ],
+     [
+      3,
+      0,
+      -2
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumWall": true,
+    "highlandTopScale": 0.85,
+    "entryPortalCut": false,
+    "entryPortalPart": "",
+    "entryPortalHeightScale": 1
+   },
+   {
+    "id": 15,
+    "v": [
+     [
+      3,
+      0,
+      -2
+     ],
+     [
+      2.475,
+      1.4,
+      -1.7
+     ],
+     [
+      2.475,
+      1.4,
+      1.7
+     ],
+     [
+      3,
+      0,
+      2
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumWall": true,
+    "highlandTopScale": 0.85,
+    "entryPortalCut": false,
+    "entryPortalPart": "",
+    "entryPortalHeightScale": 1
+   },
+   {
+    "id": 17,
+    "v": [
+     [
+      -4,
+      0,
+      2
+     ],
+     [
+      -3.475,
+      1.4,
+      1.7
+     ],
+     [
+      -3.475,
+      1.4,
+      -1.7
+     ],
+     [
+      -4,
+      0,
+      -2
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumWall": true,
+    "highlandTopScale": 0.85,
+    "entryPortalCut": false,
+    "entryPortalPart": "",
+    "entryPortalHeightScale": 1
+   },
+   {
+    "id": 18,
+    "v": [
+     [
+      -3.02875,
+      2.59,
+      0.04
+     ],
+     [
+      2.02875,
+      2.59,
+      0.04
+     ],
+     [
+      2.02875,
+      2.59,
+      -0.04
+     ],
+     [
+      -3.02875,
+      2.59,
+      -0.04
+     ]
+    ],
+    "tag": "ceiling",
+    "color": null,
+    "roofSectionRole": "single_rectangle",
+    "roofRidgeCap": true,
+    "resolvedRoofHeight": 1.19,
+    "continuousFrustumSlope": true,
+    "triangularPrismRidge": true,
+    "highlandRidgeLongScale": 0.85
+   },
+   {
+    "id": 19,
+    "v": [
+     [
+      -3.475,
+      1.4,
+      -1.7
+     ],
+     [
+      -3.02875,
+      2.59,
+      -0.04
+     ],
+     [
+      2.02875,
+      2.59,
+      -0.04
+     ],
+     [
+      2.475,
+      1.4,
+      -1.7
+     ]
+    ],
+    "tag": "roof",
+    "color": null,
+    "roofAcrossOffset": -0.25,
+    "roofOffsetRole": "cross_gable_edgeward",
+    "roofSectionRole": "single_rectangle",
+    "continuousFrustumSlope": true,
+    "triangularPrismRidge": true,
+    "highlandRidgeLongScale": 0.85
+   },
+   {
+    "id": 20,
+    "v": [
+     [
+      2.475,
+      1.4,
+      -1.7
+     ],
+     [
+      2.02875,
+      2.59,
+      -0.04
+     ],
+     [
+      2.02875,
+      2.59,
+      0.04
+     ],
+     [
+      2.475,
+      1.4,
+      1.7
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "roofSectionRole": "single_rectangle",
+    "gableEnd": true,
+    "continuousFrustumSlope": true,
+    "triangularPrismRidge": true,
+    "highlandRidgeLongScale": 0.85
+   },
+   {
+    "id": 21,
+    "v": [
+     [
+      2.475,
+      1.4,
+      1.7
+     ],
+     [
+      2.02875,
+      2.59,
+      0.04
+     ],
+     [
+      -3.02875,
+      2.59,
+      0.04
+     ],
+     [
+      -3.475,
+      1.4,
+      1.7
+     ]
+    ],
+    "tag": "roof",
+    "color": null,
+    "roofAcrossOffset": 0,
+    "roofOffsetRole": "cross_gable_reference",
+    "roofSectionRole": "single_rectangle",
+    "continuousFrustumSlope": true,
+    "triangularPrismRidge": true,
+    "highlandRidgeLongScale": 0.85
+   },
+   {
+    "id": 22,
+    "v": [
+     [
+      -3.475,
+      1.4,
+      1.7
+     ],
+     [
+      -3.02875,
+      2.59,
+      0.04
+     ],
+     [
+      -3.02875,
+      2.59,
+      -0.04
+     ],
+     [
+      -3.475,
+      1.4,
+      -1.7
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "roofSectionRole": "single_rectangle",
+    "gableEnd": true,
+    "continuousFrustumSlope": true,
+    "triangularPrismRidge": true,
+    "highlandRidgeLongScale": 0.85
+   },
+   {
+    "id": 23,
+    "v": [
+     [
+      0.0,
+      0.006,
+      1.0
+     ],
+     [
+      0.0,
+      0.006,
+      2.0
+     ],
+     [
+      -1.0,
+      0.006,
+      2.0
+     ],
+     [
+      -1.0,
+      0.006,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "floor",
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "generatedConnectionRun": false,
+    "continuesIntoStructure": true,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": false
+   },
+   {
+    "id": 24,
+    "v": [
+     [
+      -1.0,
+      1.156,
+      1.0
+     ],
+     [
+      -1.0,
+      1.156,
+      2.0
+     ],
+     [
+      0.0,
+      1.156,
+      2.0
+     ],
+     [
+      0.0,
+      1.156,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "ceiling",
+    "tunnelSkywardCap": true,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "generatedConnectionRun": false,
+    "continuesIntoStructure": true,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "skywardFaceClosed": true,
+    "horizontalOpeningsRemainOpen": true,
+    "openTop": false
+   },
+   {
+    "id": 25,
+    "v": [
+     [
+      0.0,
+      0,
+      1.87
+     ],
+     [
+      0.0,
+      0,
+      2.0
+     ],
+     [
+      -0.09,
+      0,
+      2.0
+     ],
+     [
+      -0.09,
+      0,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "leftJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 26,
+    "v": [
+     [
+      -0.09,
+      1.148,
+      1.87
+     ],
+     [
+      -0.09,
+      1.148,
+      2.0
+     ],
+     [
+      0.0,
+      1.148,
+      2.0
+     ],
+     [
+      0.0,
+      1.148,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "leftJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 27,
+    "v": [
+     [
+      0.0,
+      0,
+      1.87
+     ],
+     [
+      0.0,
+      1.148,
+      1.87
+     ],
+     [
+      0.0,
+      1.148,
+      2.0
+     ],
+     [
+      0.0,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "leftJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 28,
+    "v": [
+     [
+      0.0,
+      0,
+      2.0
+     ],
+     [
+      0.0,
+      1.148,
+      2.0
+     ],
+     [
+      -0.09,
+      1.148,
+      2.0
+     ],
+     [
+      -0.09,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "leftJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 29,
+    "v": [
+     [
+      -0.09,
+      0,
+      2.0
+     ],
+     [
+      -0.09,
+      1.148,
+      2.0
+     ],
+     [
+      -0.09,
+      1.148,
+      1.87
+     ],
+     [
+      -0.09,
+      0,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "leftJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 30,
+    "v": [
+     [
+      -0.09,
+      0,
+      1.87
+     ],
+     [
+      -0.09,
+      1.148,
+      1.87
+     ],
+     [
+      0.0,
+      1.148,
+      1.87
+     ],
+     [
+      0.0,
+      0,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "leftJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 31,
+    "v": [
+     [
+      -0.91,
+      0,
+      1.87
+     ],
+     [
+      -0.91,
+      0,
+      2.0
+     ],
+     [
+      -1.0,
+      0,
+      2.0
+     ],
+     [
+      -1.0,
+      0,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "rightJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 32,
+    "v": [
+     [
+      -1.0,
+      1.148,
+      1.87
+     ],
+     [
+      -1.0,
+      1.148,
+      2.0
+     ],
+     [
+      -0.91,
+      1.148,
+      2.0
+     ],
+     [
+      -0.91,
+      1.148,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "rightJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 33,
+    "v": [
+     [
+      -0.91,
+      0,
+      1.87
+     ],
+     [
+      -0.91,
+      1.148,
+      1.87
+     ],
+     [
+      -0.91,
+      1.148,
+      2.0
+     ],
+     [
+      -0.91,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "rightJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 34,
+    "v": [
+     [
+      -0.91,
+      0,
+      2.0
+     ],
+     [
+      -0.91,
+      1.148,
+      2.0
+     ],
+     [
+      -1.0,
+      1.148,
+      2.0
+     ],
+     [
+      -1.0,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "rightJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 35,
+    "v": [
+     [
+      -1.0,
+      0,
+      2.0
+     ],
+     [
+      -1.0,
+      1.148,
+      2.0
+     ],
+     [
+      -1.0,
+      1.148,
+      1.87
+     ],
+     [
+      -1.0,
+      0,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "rightJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 36,
+    "v": [
+     [
+      -1.0,
+      0,
+      1.87
+     ],
+     [
+      -1.0,
+      1.148,
+      1.87
+     ],
+     [
+      -0.91,
+      1.148,
+      1.87
+     ],
+     [
+      -0.91,
+      0,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "rightJamb",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 37,
+    "v": [
+     [
+      -0.09,
+      1.05616,
+      1.87
+     ],
+     [
+      -0.09,
+      1.05616,
+      2.0
+     ],
+     [
+      -0.91,
+      1.05616,
+      2.0
+     ],
+     [
+      -0.91,
+      1.05616,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "lowLintel",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 38,
+    "v": [
+     [
+      -0.91,
+      1.148,
+      1.87
+     ],
+     [
+      -0.91,
+      1.148,
+      2.0
+     ],
+     [
+      -0.09,
+      1.148,
+      2.0
+     ],
+     [
+      -0.09,
+      1.148,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "lowLintel",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 39,
+    "v": [
+     [
+      -0.09,
+      1.05616,
+      1.87
+     ],
+     [
+      -0.09,
+      1.148,
+      1.87
+     ],
+     [
+      -0.09,
+      1.148,
+      2.0
+     ],
+     [
+      -0.09,
+      1.05616,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "lowLintel",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 40,
+    "v": [
+     [
+      -0.09,
+      1.05616,
+      2.0
+     ],
+     [
+      -0.09,
+      1.148,
+      2.0
+     ],
+     [
+      -0.91,
+      1.148,
+      2.0
+     ],
+     [
+      -0.91,
+      1.05616,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "lowLintel",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 41,
+    "v": [
+     [
+      -0.91,
+      1.05616,
+      2.0
+     ],
+     [
+      -0.91,
+      1.148,
+      2.0
+     ],
+     [
+      -0.91,
+      1.148,
+      1.87
+     ],
+     [
+      -0.91,
+      1.05616,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "lowLintel",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 42,
+    "v": [
+     [
+      -0.91,
+      1.05616,
+      1.87
+     ],
+     [
+      -0.91,
+      1.148,
+      1.87
+     ],
+     [
+      -0.09,
+      1.148,
+      1.87
+     ],
+     [
+      -0.09,
+      1.05616,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "doorwayFrame": true,
+    "doorwayFramePart": "lowLintel",
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "openingFacesAwayFromAdjacentWall": true,
+    "nearFullHeightOpening": true,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 43,
+    "v": [
+     [
+      -1.0,
+      1.154,
+      1.87
+     ],
+     [
+      -1.0,
+      1.154,
+      2.0
+     ],
+     [
+      0.0,
+      1.154,
+      2.0
+     ],
+     [
+      0.0,
+      1.154,
+      1.87
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "topRimCap",
+    "rimSide": "south",
+    "explicitSkywardCap": true,
+    "rooflessCenterStillOpen": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "exteriorEntryOpening": true,
+    "continuousMultiTileOpening": false,
+    "openingRunTiles": 1,
+    "explicitOpeningTopCap": true,
+    "fusedHollow": true,
+    "continuousWhenAdjacent": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 44,
+    "v": [
+     [
+      0.0,
+      0,
+      1.0
+     ],
+     [
+      0.0,
+      0,
+      2.0
+     ],
+     [
+      -0.13,
+      0,
+      2.0
+     ],
+     [
+      -0.13,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 45,
+    "v": [
+     [
+      -0.13,
+      1.148,
+      1.0
+     ],
+     [
+      -0.13,
+      1.148,
+      2.0
+     ],
+     [
+      0.0,
+      1.148,
+      2.0
+     ],
+     [
+      0.0,
+      1.148,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 46,
+    "v": [
+     [
+      0.0,
+      0,
+      1.0
+     ],
+     [
+      0.0,
+      1.148,
+      1.0
+     ],
+     [
+      0.0,
+      1.148,
+      2.0
+     ],
+     [
+      0.0,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 47,
+    "v": [
+     [
+      0.0,
+      0,
+      2.0
+     ],
+     [
+      0.0,
+      1.148,
+      2.0
+     ],
+     [
+      -0.13,
+      1.148,
+      2.0
+     ],
+     [
+      -0.13,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 48,
+    "v": [
+     [
+      -0.13,
+      0,
+      2.0
+     ],
+     [
+      -0.13,
+      1.148,
+      2.0
+     ],
+     [
+      -0.13,
+      1.148,
+      1.0
+     ],
+     [
+      -0.13,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 49,
+    "v": [
+     [
+      -0.13,
+      0,
+      1.0
+     ],
+     [
+      -0.13,
+      1.148,
+      1.0
+     ],
+     [
+      0.0,
+      1.148,
+      1.0
+     ],
+     [
+      0.0,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 50,
+    "v": [
+     [
+      -0.13,
+      1.15,
+      1.0
+     ],
+     [
+      -0.13,
+      1.15,
+      2.0
+     ],
+     [
+      0.0,
+      1.15,
+      2.0
+     ],
+     [
+      0.0,
+      1.15,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "topRimCap",
+    "rimSide": "west",
+    "explicitSkywardCap": true,
+    "rooflessCenterStillOpen": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true,
+    "duplicateSafeTopRim": true
+   },
+   {
+    "id": 51,
+    "v": [
+     [
+      -0.87,
+      0,
+      1.0
+     ],
+     [
+      -0.87,
+      0,
+      2.0
+     ],
+     [
+      -1.0,
+      0,
+      2.0
+     ],
+     [
+      -1.0,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 52,
+    "v": [
+     [
+      -1.0,
+      1.148,
+      1.0
+     ],
+     [
+      -1.0,
+      1.148,
+      2.0
+     ],
+     [
+      -0.87,
+      1.148,
+      2.0
+     ],
+     [
+      -0.87,
+      1.148,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 53,
+    "v": [
+     [
+      -0.87,
+      0,
+      1.0
+     ],
+     [
+      -0.87,
+      1.148,
+      1.0
+     ],
+     [
+      -0.87,
+      1.148,
+      2.0
+     ],
+     [
+      -0.87,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 54,
+    "v": [
+     [
+      -0.87,
+      0,
+      2.0
+     ],
+     [
+      -0.87,
+      1.148,
+      2.0
+     ],
+     [
+      -1.0,
+      1.148,
+      2.0
+     ],
+     [
+      -1.0,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 55,
+    "v": [
+     [
+      -1.0,
+      0,
+      2.0
+     ],
+     [
+      -1.0,
+      1.148,
+      2.0
+     ],
+     [
+      -1.0,
+      1.148,
+      1.0
+     ],
+     [
+      -1.0,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 56,
+    "v": [
+     [
+      -1.0,
+      0,
+      1.0
+     ],
+     [
+      -1.0,
+      1.148,
+      1.0
+     ],
+     [
+      -0.87,
+      1.148,
+      1.0
+     ],
+     [
+      -0.87,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 57,
+    "v": [
+     [
+      -1.0,
+      1.15,
+      1.0
+     ],
+     [
+      -1.0,
+      1.15,
+      2.0
+     ],
+     [
+      -0.87,
+      1.15,
+      2.0
+     ],
+     [
+      -0.87,
+      1.15,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "topRimCap",
+    "rimSide": "east",
+    "explicitSkywardCap": true,
+    "rooflessCenterStillOpen": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true,
+    "duplicateSafeTopRim": true
+   },
+   {
+    "id": 58,
+    "v": [
+     [
+      0.0,
+      0,
+      1.0
+     ],
+     [
+      0.0,
+      0,
+      1.13
+     ],
+     [
+      -1.0,
+      0,
+      1.13
+     ],
+     [
+      -1.0,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 59,
+    "v": [
+     [
+      -1.0,
+      1.148,
+      1.0
+     ],
+     [
+      -1.0,
+      1.148,
+      1.13
+     ],
+     [
+      0.0,
+      1.148,
+      1.13
+     ],
+     [
+      0.0,
+      1.148,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 60,
+    "v": [
+     [
+      0.0,
+      0,
+      1.0
+     ],
+     [
+      0.0,
+      1.148,
+      1.0
+     ],
+     [
+      0.0,
+      1.148,
+      1.13
+     ],
+     [
+      0.0,
+      0,
+      1.13
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 61,
+    "v": [
+     [
+      0.0,
+      0,
+      1.13
+     ],
+     [
+      0.0,
+      1.148,
+      1.13
+     ],
+     [
+      -1.0,
+      1.148,
+      1.13
+     ],
+     [
+      -1.0,
+      0,
+      1.13
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 62,
+    "v": [
+     [
+      -1.0,
+      0,
+      1.13
+     ],
+     [
+      -1.0,
+      1.148,
+      1.13
+     ],
+     [
+      -1.0,
+      1.148,
+      1.0
+     ],
+     [
+      -1.0,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 63,
+    "v": [
+     [
+      -1.0,
+      0,
+      1.0
+     ],
+     [
+      -1.0,
+      1.148,
+      1.0
+     ],
+     [
+      0.0,
+      1.148,
+      1.0
+     ],
+     [
+      0.0,
+      0,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true
+   },
+   {
+    "id": 64,
+    "v": [
+     [
+      -1.0,
+      1.15,
+      1.0
+     ],
+     [
+      -1.0,
+      1.15,
+      1.13
+     ],
+     [
+      0.0,
+      1.15,
+      1.13
+     ],
+     [
+      0.0,
+      1.15,
+      1.0
+     ]
+    ],
+    "tag": "entryTunnel",
+    "color": null,
+    "extensionFace": "topRimCap",
+    "rimSide": "north",
+    "explicitSkywardCap": true,
+    "rooflessCenterStillOpen": true,
+    "wallThickness": 0.13,
+    "extensionType": "entryTunnel",
+    "sourceTile": {
+     "x": 11,
+     "y": 9
+    },
+    "wallRunTiles": 1,
+    "continuousWhenAdjacent": false,
+    "generatedConnectionRun": false,
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "openTop": true,
+    "duplicateSafeTopRim": true
+   },
+   {
+    "id": 65,
+    "v": [
+     [
+      -3.98883,
+      0,
+      -1.01905
+     ],
+     [
+      -2.97109,
+      0,
+      -1.01905
+     ],
+     [
+      -2.97109,
+      0,
+      -0.87556
+     ],
+     [
+      -3.98883,
+      0,
+      -0.87556
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 66,
+    "v": [
+     [
+      -3.98883,
+      3.52747,
+      -0.87556
+     ],
+     [
+      -2.97109,
+      3.52747,
+      -0.87556
+     ],
+     [
+      -2.97109,
+      3.52747,
+      -1.01905
+     ],
+     [
+      -3.98883,
+      3.52747,
+      -1.01905
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 67,
+    "v": [
+     [
+      -3.98883,
+      0,
+      -1.01905
+     ],
+     [
+      -3.98883,
+      3.52747,
+      -1.01905
+     ],
+     [
+      -2.97109,
+      3.52747,
+      -1.01905
+     ],
+     [
+      -2.97109,
+      0,
+      -1.01905
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 68,
+    "v": [
+     [
+      -2.97109,
+      0,
+      -1.01905
+     ],
+     [
+      -2.97109,
+      3.52747,
+      -1.01905
+     ],
+     [
+      -2.97109,
+      3.52747,
+      -0.87556
+     ],
+     [
+      -2.97109,
+      0,
+      -0.87556
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 69,
+    "v": [
+     [
+      -2.97109,
+      0,
+      -0.87556
+     ],
+     [
+      -2.97109,
+      3.52747,
+      -0.87556
+     ],
+     [
+      -3.98883,
+      3.52747,
+      -0.87556
+     ],
+     [
+      -3.98883,
+      0,
+      -0.87556
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 70,
+    "v": [
+     [
+      -3.98883,
+      0,
+      -0.87556
+     ],
+     [
+      -3.98883,
+      3.52747,
+      -0.87556
+     ],
+     [
+      -3.98883,
+      3.52747,
+      -1.01905
+     ],
+     [
+      -3.98883,
+      0,
+      -1.01905
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "north",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 71,
+    "v": [
+     [
+      -3.18997,
+      0,
+      -0.99281
+     ],
+     [
+      -3.0316,
+      0,
+      -0.99281
+     ],
+     [
+      -3.0316,
+      0,
+      0.00965
+     ],
+     [
+      -3.18997,
+      0,
+      0.00965
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 72,
+    "v": [
+     [
+      -3.18997,
+      3.49562,
+      0.00965
+     ],
+     [
+      -3.0316,
+      3.49562,
+      0.00965
+     ],
+     [
+      -3.0316,
+      3.49562,
+      -0.99281
+     ],
+     [
+      -3.18997,
+      3.49562,
+      -0.99281
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 73,
+    "v": [
+     [
+      -3.18997,
+      0,
+      -0.99281
+     ],
+     [
+      -3.18997,
+      3.49562,
+      -0.99281
+     ],
+     [
+      -3.0316,
+      3.49562,
+      -0.99281
+     ],
+     [
+      -3.0316,
+      0,
+      -0.99281
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 74,
+    "v": [
+     [
+      -3.0316,
+      0,
+      -0.99281
+     ],
+     [
+      -3.0316,
+      3.49562,
+      -0.99281
+     ],
+     [
+      -3.0316,
+      3.49562,
+      0.00965
+     ],
+     [
+      -3.0316,
+      0,
+      0.00965
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 75,
+    "v": [
+     [
+      -3.0316,
+      0,
+      0.00965
+     ],
+     [
+      -3.0316,
+      3.49562,
+      0.00965
+     ],
+     [
+      -3.18997,
+      3.49562,
+      0.00965
+     ],
+     [
+      -3.18997,
+      0,
+      0.00965
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 76,
+    "v": [
+     [
+      -3.18997,
+      0,
+      0.00965
+     ],
+     [
+      -3.18997,
+      3.49562,
+      0.00965
+     ],
+     [
+      -3.18997,
+      3.49562,
+      -0.99281
+     ],
+     [
+      -3.18997,
+      0,
+      -0.99281
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "east",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 77,
+    "v": [
+     [
+      -4.04167,
+      0,
+      -0.18391
+     ],
+     [
+      -2.98767,
+      0,
+      -0.18391
+     ],
+     [
+      -2.98767,
+      0,
+      -0.00251
+     ],
+     [
+      -4.04167,
+      0,
+      -0.00251
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 78,
+    "v": [
+     [
+      -4.04167,
+      3.47251,
+      -0.00251
+     ],
+     [
+      -2.98767,
+      3.47251,
+      -0.00251
+     ],
+     [
+      -2.98767,
+      3.47251,
+      -0.18391
+     ],
+     [
+      -4.04167,
+      3.47251,
+      -0.18391
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 79,
+    "v": [
+     [
+      -4.04167,
+      0,
+      -0.18391
+     ],
+     [
+      -4.04167,
+      3.47251,
+      -0.18391
+     ],
+     [
+      -2.98767,
+      3.47251,
+      -0.18391
+     ],
+     [
+      -2.98767,
+      0,
+      -0.18391
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 80,
+    "v": [
+     [
+      -2.98767,
+      0,
+      -0.18391
+     ],
+     [
+      -2.98767,
+      3.47251,
+      -0.18391
+     ],
+     [
+      -2.98767,
+      3.47251,
+      -0.00251
+     ],
+     [
+      -2.98767,
+      0,
+      -0.00251
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 81,
+    "v": [
+     [
+      -2.98767,
+      0,
+      -0.00251
+     ],
+     [
+      -2.98767,
+      3.47251,
+      -0.00251
+     ],
+     [
+      -4.04167,
+      3.47251,
+      -0.00251
+     ],
+     [
+      -4.04167,
+      0,
+      -0.00251
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 82,
+    "v": [
+     [
+      -4.04167,
+      0,
+      -0.00251
+     ],
+     [
+      -4.04167,
+      3.47251,
+      -0.00251
+     ],
+     [
+      -4.04167,
+      3.47251,
+      -0.18391
+     ],
+     [
+      -4.04167,
+      0,
+      -0.18391
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "south",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 83,
+    "v": [
+     [
+      -4.01103,
+      0,
+      -0.98405
+     ],
+     [
+      -3.82542,
+      0,
+      -0.98405
+     ],
+     [
+      -3.82542,
+      0,
+      0.00266
+     ],
+     [
+      -4.01103,
+      0,
+      0.00266
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 84,
+    "v": [
+     [
+      -4.01103,
+      3.48829,
+      0.00266
+     ],
+     [
+      -3.82542,
+      3.48829,
+      0.00266
+     ],
+     [
+      -3.82542,
+      3.48829,
+      -0.98405
+     ],
+     [
+      -4.01103,
+      3.48829,
+      -0.98405
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 85,
+    "v": [
+     [
+      -4.01103,
+      0,
+      -0.98405
+     ],
+     [
+      -4.01103,
+      3.48829,
+      -0.98405
+     ],
+     [
+      -3.82542,
+      3.48829,
+      -0.98405
+     ],
+     [
+      -3.82542,
+      0,
+      -0.98405
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 86,
+    "v": [
+     [
+      -3.82542,
+      0,
+      -0.98405
+     ],
+     [
+      -3.82542,
+      3.48829,
+      -0.98405
+     ],
+     [
+      -3.82542,
+      3.48829,
+      0.00266
+     ],
+     [
+      -3.82542,
+      0,
+      0.00266
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 87,
+    "v": [
+     [
+      -3.82542,
+      0,
+      0.00266
+     ],
+     [
+      -3.82542,
+      3.48829,
+      0.00266
+     ],
+     [
+      -4.01103,
+      3.48829,
+      0.00266
+     ],
+     [
+      -4.01103,
+      0,
+      0.00266
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 88,
+    "v": [
+     [
+      -4.01103,
+      0,
+      0.00266
+     ],
+     [
+      -4.01103,
+      3.48829,
+      0.00266
+     ],
+     [
+      -4.01103,
+      3.48829,
+      -0.98405
+     ],
+     [
+      -4.01103,
+      0,
+      -0.98405
+     ]
+    ],
+    "tag": "chimney",
+    "color": null,
+    "extensionFace": "west",
+    "solidifiedWall": true,
+    "wallThickness": 0.15,
+    "extensionType": "chimney",
+    "sourceTile": {
+     "x": 7,
+     "y": 8
+    },
+    "fusedHollow": true,
+    "solidifiedWalls": true,
+    "flueContinuesToGround": true,
+    "openTop": true,
+    "wonkySeed": "chimney:7,8"
+   },
+   {
+    "id": 89,
+    "v": [
+     [
+      3,
+      0,
+      2
+     ],
+     [
+      2.475,
+      1.4,
+      1.7
+     ],
+     [
+      0.0,
+      1.4,
+      1.7
+     ],
+     [
+      0.0,
+      0,
+      2.0
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumWall": true,
+    "highlandTopScale": 0.85,
+    "entryPortalCut": true,
+    "entryPortalPart": "east",
+    "entryPortalHeightScale": 1
+   },
+   {
+    "id": 90,
+    "v": [
+     [
+      -1.0,
+      0,
+      2.0
+     ],
+     [
+      -1.0,
+      1.4,
+      1.7
+     ],
+     [
+      -3.475,
+      1.4,
+      1.7
+     ],
+     [
+      -4,
+      0,
+      2
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumWall": true,
+    "highlandTopScale": 0.85,
+    "entryPortalCut": true,
+    "entryPortalPart": "west",
+    "entryPortalHeightScale": 1
+   },
+   {
+    "id": 91,
+    "v": [
+     [
+      0.0,
+      1.16,
+      1.75143
+     ],
+     [
+      0.0,
+      1.4,
+      1.7
+     ],
+     [
+      -1.0,
+      1.4,
+      1.7
+     ],
+     [
+      -1.0,
+      1.16,
+      1.75143
+     ]
+    ],
+    "tag": "wall",
+    "color": null,
+    "highlandSectionRole": "single_rectangle",
+    "highlandFrustumWall": true,
+    "highlandTopScale": 0.85,
+    "entryPortalCut": true,
+    "entryPortalPart": "lintel",
+    "entryPortalHeightScale": 1
+   }
+  ]
+ },
+ "roof": {
+  "tubeRadius": 0.08,
+  "tubeSpacing": 0.5,
+  "overhang": 1.25,
+  "wallOriginReach": true,
+  "direction": "u",
+  "lift": 0.04,
+  "flipX": true,
+  "flipY": false,
+  "flipZ": false,
+  "highlandInterlockOffset": 0.25,
+  "shingleScaleX": 1.2,
+  "shingleScaleY": 1.2,
+  "shingleScaleZ": 2,
+  "shingleRotX": -10,
+  "shingleRotZ": 0,
+  "peakRotateAway": true,
+  "secondLayer": true,
+  "secondLayerAcross": 0.25,
+  "secondLayerLift": 0,
+  "secondLayerOverhang": 1,
+  "secondLayerWallOriginReach": false,
+  "secondLayerShingleScaleX": 1.5,
+  "secondLayerShingleScaleY": 1.2,
+  "secondLayerShingleScaleZ": 2,
+  "secondLayerShingleRotX": 0,
+  "secondLayerPeakRotateAway": false,
+  "secondLayerFlipX": true,
+  "secondLayerFlipY": false,
+  "secondLayerFlipZ": false,
+  "peakRotate": true,
+  "peakRotateStrength": 0.05,
+  "peakRotateFalloff": 0,
+  "shingleSource": "",
+  "crossGableSections": [
+   {
+    "axis": "x",
+    "x0": 5,
+    "x1": 12,
+    "y0": 7,
+    "y1": 11,
+    "role": "single_rectangle",
+    "roofSpan": 4,
+    "roofHeight": 1.19,
+    "highlandBodyTopScale": 0.85,
+    "roofBaseAlignedToCeiling": true,
+    "continuousFrustumSlope": true,
+    "triangularPrismRidge": true,
+    "clipToPrimaryRidge": false,
+    "clipSide": ""
+   }
+  ]
+ },
+ "assets": []
+}

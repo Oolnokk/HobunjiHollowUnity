@@ -1,0 +1,65 @@
+{
+  "schema": "hobunji_furniture_authored_runtime.v1",
+  "key": "watchhouseWallBanner",
+  "name": "Watchhouse Wall Banner",
+  "footprint": {
+    "w": 1,
+    "d": 1
+  },
+  "parts": [
+    {
+      "id": "rod",
+      "kind": "beam",
+      "name": "Hanging rod",
+      "color": "#60452c",
+      "materialRole": "wood",
+      "materialTexture": "carved_smooth.png",
+      "transform": {
+        "x": 0,
+        "y": 1.045,
+        "z": -0.0748,
+        "rx": -11.0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.48,
+        "sy": 0.05,
+        "sz": 0.05
+      },
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 1,
+      "wonkiness": 0.01
+    },
+    {
+      "id": "banner-cloth",
+      "kind": "banner",
+      "name": "Wall banner",
+      "bannerWindStrength": 0.06,
+      "bannerWindOutwardOnly": true,
+      "transform": {
+        "x": 0,
+        "y": 0.66,
+        "z": 0.0,
+        "rx": -11.0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.4,
+        "sy": 0.72,
+        "sz": 0.01
+      },
+      "patternSurfaces": [
+        {
+          "slot": "banner",
+          "mode": "cloth",
+          "patternId": "white_bronze_sun_overpass",
+          "scale": 1.4,
+          "palette": [
+            "#2f3d63",
+            "#d8cda8"
+          ]
+        }
+      ]
+    }
+  ]
+}

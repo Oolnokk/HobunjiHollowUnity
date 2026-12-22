@@ -257,7 +257,7 @@
             1
           ]
         ],
-        "tag": "wall",
+        "tag": "openPane",
         "color": null,
         "highlandSectionRole": "single_rectangle",
         "highlandFrustumWall": true,
@@ -419,7 +419,7 @@
             0.8887604911664708
           ]
         ],
-        "tag": "roof",
+        "tag": "openPane",
         "color": null,
         "roofAcrossOffset": 0,
         "roofOffsetRole": "cross_gable_reference",

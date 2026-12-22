@@ -700,20 +700,24 @@
   function installBannerWind(mesh, part) {
     const uniforms = { time: { value: 0 }, strength: { value: Math.max(0, Math.min(.5, finite(part.bannerWindStrength, .1))) } }; // Shared by this banner's shader and render hook.
     const height = Math.max(.01, finite(part.transform?.sy, 1)); // Top edge remains pinned; movement grows toward the bottom.
+    const outward = part.bannerWindOutwardOnly === true; // Wall banners: cloth swings out of its +Z face or sideways, never back into the wall behind it.
+    const key = `furniture-banner:${height}${outward ? ':outward' : ''}`;
     mesh.material.onBeforeCompile = shader => {
       shader.uniforms.bannerTime = uniforms.time; shader.uniforms.bannerStrength = uniforms.strength;
-      shader.vertexShader = `uniform float bannerTime; uniform float bannerStrength;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat hanging = clamp(0.5 - position.y / ${height.toFixed(6)}, 0.0, 1.0);\ntransformed.z += sin(bannerTime * 2.0 + position.x * 4.0 + hanging * 3.0) * bannerStrength * hanging;`);
+      shader.vertexShader = `uniform float bannerTime; uniform float bannerStrength;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat hanging = clamp(0.5 - position.y / ${height.toFixed(6)}, 0.0, 1.0);\nfloat bannerWave = sin(bannerTime * 2.0 + position.x * 4.0 + hanging * 3.0);\n${outward ? 'transformed.z += (0.5 + 0.5 * bannerWave) * bannerStrength * hanging;\ntransformed.x += sin(bannerTime * 1.3 + hanging * 2.0) * bannerStrength * 0.5 * hanging;' : 'transformed.z += bannerWave * bannerStrength * hanging;'}`);
     };
-    mesh.material.customProgramCacheKey = () => `furniture-banner:${height}`;
+    mesh.material.customProgramCacheKey = () => key;
     // WebGPURenderer: the same hanging sway in positionNode (js/node-material-ports.js).
     bannerWindUniforms.set(mesh.material, uniforms);
     delete mesh.material.setupDiffuseColor; delete mesh.material.setupPosition; // Like the GLSL hook above, replace (not chain) earlier patches.
     const ports = window.HobunjiNodePorts;
-    ports?.extend(mesh.material, 'setupPosition', `furniture-banner:${height}`, function bannerWindNode(builder, base) {
+    ports?.extend(mesh.material, 'setupPosition', key, function bannerWindNode(builder, base) {
       const { positionGeometry, clamp, sin, vec3 } = window.THREE.TSL, U = ({ material }) => ports.lookup(bannerWindUniforms, material);
       const time = ports.fromDrawn(0, frame => U(frame)?.time.value), strength = ports.fromDrawn(0, frame => U(frame)?.strength.value);
       const hanging = clamp(positionGeometry.y.div(height).negate().add(0.5), 0, 1);
-      this.positionNode = positionGeometry.add(vec3(0, 0, sin(time.mul(2).add(positionGeometry.x.mul(4)).add(hanging.mul(3))).mul(strength).mul(hanging)));
+      const wave = sin(time.mul(2).add(positionGeometry.x.mul(4)).add(hanging.mul(3)));
+      const side = outward ? sin(time.mul(1.3).add(hanging.mul(2))).mul(strength).mul(0.5).mul(hanging) : 0;
+      this.positionNode = positionGeometry.add(vec3(side, 0, (outward ? wave.mul(0.5).add(0.5) : wave).mul(strength).mul(hanging)));
       return base();
     });
     mesh.onBeforeRender = () => { uniforms.time.value = performance.now() / 1000; }; // Render-order owner: no extra RAF or scene traversal.

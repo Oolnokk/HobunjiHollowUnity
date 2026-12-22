@@ -210,6 +210,10 @@
       "file": "config/furniture-authored/hangingBanner.json"
     },
     {
+      "key": "watchhouseWallBanner",
+      "file": "config/furniture-authored/watchhouseWallBanner.json"
+    },
+    {
       "key": "hangingSign",
       "file": "config/furniture-authored/hangingSign.json"
     },
