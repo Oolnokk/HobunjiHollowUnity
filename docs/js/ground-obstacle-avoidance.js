@@ -3,15 +3,18 @@
 
   // Local, input-led ground steering only. Collision still belongs to the
   // caller; this helper never moves actors or weakens their occupancy rules.
-  // Mounts use real tile paths. On foot, only a physical-contact-like probe
-  // permits a very short lateral slide; interaction and jump targets win.
+  // Mounts use real tile paths while forward is released. On foot, and on a
+  // mount with forward held ('mountedForward'), only a physical-contact-like
+  // probe permits a very short lateral slide; interaction and jump targets win.
   const PROFILES = Object.freeze({
     foot: { contactTiles: 0.055, lateralTiles: 0.20, maxTurn: Math.PI / 9 }, // Minimum imminent contact probe; widen only to match a real movement step.
     mounted: { lookTiles: 3.7, goalTiles: 4.6, maxSide: 3, maxTurn: Math.PI, maxNodes: 225 },
+    mountedForward: { contactTiles: 0.055, lateralTiles: 0.20, maxTurn: Math.PI / 9 }, // Held forward reins get exactly the walking nudge.
   }); // Shared tuning for both player and rider steering.
   const states = {
     foot: makeState(),
     mounted: makeState(),
+    mountedForward: makeState(),
   }; // Caches short local routes so neither movement loop runs A* every frame.
   const SCAN_INTERVAL_S = 0.12;
   const REPLAN_INTERVAL_S = 0.55;
@@ -85,7 +88,7 @@
     st.index = 0;
     st.stallS=0;st.bestWaypointDist=Infinity;st.forceScan=false;st.contact=false;st.failures=0;
     st.footSide = 0;
-    if (mode === 'foot') {
+    if (mode !== 'mounted') {
       st.lastX = st.lastY = NaN; // Forget stale walking position after teleport or input release.
       st.dirX = st.dirY = 0; // Mounted turn history keeps its established reset behavior.
     }
@@ -300,7 +303,7 @@
   }
 
   // Returns null for untouched direct movement, otherwise a unit direction.
-  // mode: 'foot' or 'mounted'; area prevents routes surviving region changes.
+  // mode: 'foot', 'mounted' or 'mountedForward'; area prevents routes surviving region changes.
   function steer(mode, area, x, y, inputX, inputY, tile, canOccupy, dt) {
     const profile = PROFILES[mode], st = states[mode];
     if (!profile || typeof canOccupy !== 'function' || !(tile > 0)) return null;
@@ -320,7 +323,7 @@
     st.dirX = dx; st.dirY = dy;
     st.scanAge += Math.max(0, dt || 0);
     st.routeAge += Math.max(0, dt || 0);
-    if (mode === 'foot') {
+    if (mode !== 'mounted') {
       if (!restarted && Number.isFinite(priorX) && Number.isFinite(priorY)) {
         const advance = (x - priorX) * dx + (y - priorY) * dy; // Real progress along the held movement direction.
         if (advance > tile * 0.007) {
@@ -371,8 +374,8 @@
       out[mode] = {
         status: st.status, area: st.area, blocked: st.blocked,
         waypoint: st.path?.[st.index] || null, plans: st.plans, probes: st.probes,
-        side: mode === 'foot' ? st.footSide : null,
-        contactTiles: mode === 'foot' ? st.contactTiles : null,
+        side: mode !== 'mounted' ? st.footSide : null,
+        contactTiles: mode !== 'mounted' ? st.contactTiles : null,
       };
     }
     out.shared={...stats,cachedChunks:chunks.size,fieldScope:'terrain only; native collision retained',latestChange:'Shared terrain clearance; exact-target approaches verified; cache and sweep work counted.'};
