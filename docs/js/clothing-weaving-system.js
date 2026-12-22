@@ -60,7 +60,7 @@
     light: Object.freeze({ id: 'light', label: 'Light Wool', itemKey: LIGHT_WOOL_KEY, weightMul: 0.60 }),
     heavy: Object.freeze({ id: 'heavy', label: 'Heavy Wool', itemKey: HEAVY_WOOL_KEY, weightMul: 1.50 }),
   });
-  // Weight-resistance cap: the hardest innate player combo hit must still move a fully resistant wearer one tile.
+  // Weight-resistance cap: the hardest innate Harlyao-sword combo hit must still move a fully resistant wearer one tile.
   // Reference = no knockback mastery, perk, trinket, enchantment or potion. Metal, reforge rank and Combat level add no knockback.
   // test-knockback-resistance-cap.js recomputes every factor from its real owner and fails when one drifts.
   const KNOCKBACK_CAP = Object.freeze({
@@ -70,7 +70,7 @@
     basePxS: 360,          // 'cut' weapon ability, shared by every combo.
     finisherMul: 2.4,      // Cleave (sweep-weapon finisher).
     maneuverMul: 1.25,     // Cyclone, the hardest-shoving custom finisher.
-    weaponPower: 1.95,     // Hardest sharp weapon: Foundry warhammer haft + Porakaneki spiked-club head (blunt would add x1.25).
+    weaponPower: 1.25,     // Reference sharp weapon: Harlyao Broadsword (harder-shoving of the two Harlyao swords). Stronger builds exceed one tile.
   });
   const TUNING = Object.freeze({
     defensePerUnit: 0.025,
@@ -78,9 +78,9 @@
     dodgePenaltyPerUnit: 0.025,
     combatMovePenaltyPerUnit: 0.018,
     knockbackFreeWeightUnits: 4, // Light outfits retain the original displacement.
-    knockbackResistancePerUnit: 0.16, // Heavy class coverage reaches 80% resistance at 9 units.
+    knockbackResistancePerUnit: 0.16, // Heavy class coverage reaches the cap just under 9 units.
     minKnockbackTakenMul: (KNOCKBACK_CAP.travelTiles * KNOCKBACK_CAP.tilePx) /
-      (KNOCKBACK_CAP.basePxS * KNOCKBACK_CAP.finisherMul * KNOCKBACK_CAP.maneuverMul * KNOCKBACK_CAP.weaponPower * KNOCKBACK_CAP.impulseS), // About 0.145 (85.5% resistance), reached near 9.34 units.
+      (KNOCKBACK_CAP.basePxS * KNOCKBACK_CAP.finisherMul * KNOCKBACK_CAP.maneuverMul * KNOCKBACK_CAP.weaponPower * KNOCKBACK_CAP.impulseS), // About 0.226 (77.4% resistance), reached near 8.84 units.
     minDamageTakenMul: 0.45,
     minFootingTakenMul: 0.35,
     minDodgeEfficacy: 0.50,
