@@ -556,14 +556,16 @@ assert.deepStrictEqual(['large','medium','small'].map(size => bespokeUum.groundO
 assert.strictEqual(bespokeUum.chatheadFrame.x,0.12);
 console.log('attachment rig master tests passed');
 
-// Carrier perch yaw: +61 in the game's frame; saved copies of the mirrored -61 migrate, other yaws stay.
+// Carrier perch yaw: +30 in the game's frame; saved copies of the retired +/-61 migrate, other yaws stay.
 {
   const yawProfiles = w.HOBUNJI_ATTACHMENT_RIG_MASTER.profiles.characters;
-  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, 61, key + ' perch yaw is +61');
+  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, 30, key + ' perch yaw is +30');
   const savedYaw = JSON.parse(JSON.stringify(profiles));
   savedYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y = -61;
+  savedYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y = 61;
   savedYaw.characters['kenkari::male'].anchors.shoulderPerch.rotationDeg.y = 40;
   const migratedPerchYaw = guard.reconcileProfiles(savedYaw);
-  assert.strictEqual(migratedPerchYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y, 61, 'mirrored -61 perch yaw migrates to +61');
+  assert.strictEqual(migratedPerchYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y, 30, 'mirrored -61 perch yaw migrates to +30');
+  assert.strictEqual(migratedPerchYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y, 30, 'retired +61 perch yaw migrates to +30');
   assert.strictEqual(migratedPerchYaw.characters['kenkari::male'].anchors.shoulderPerch.rotationDeg.y, 40, 'other authored perch yaws are kept');
 }

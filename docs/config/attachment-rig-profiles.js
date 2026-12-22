@@ -58,7 +58,7 @@
   // Initial values were baked from adult world portrait width relative to male Mao-ao (1x).
   // Subsequent portrait/body changes do not modify these independently editable coordinates.
   // 2026-12-21 (latest): shoulder perches restored to their session-start (e41ff7e) portrait pixels, so each sits on the same
-  // spot of its image as before; XYZ is the matching fallback. Perch yaw (+61) and scales are kept.
+  // spot of its image as before; XYZ is the matching fallback. Scales are kept.
   // 2026-12-21: rows hold exactly what the game showed once the retired 2026-09-04 snapshot overlay and
   // 2026-09-05 Mao-ao shoulder overlay had run (posterior, arm targets, placement, portrait scale, arm length).
   // Hand/foot sizes are the Full Character Scale values (character-rig-scale-defaults.js), which own them.
@@ -276,8 +276,8 @@
     nazgraku: Object.freeze({ x: 0.23705208817610238, y: 0.0587346014031421, width: 0.22574006332431554, height: 0.5112796374724654, coordinateSpace: 'sprite-normalized-top-left', version: 1 }), // New authored crop from export (23).
   });
 
-  const CHARACTER_PERCH_YAW = 61; // Carrier shoulder-perch yaw, in the game's (unmirrored) portrait frame.
-  const STALE_MIRRORED_PERCH_YAW = -61; // Same yaw authored while the editor preview was mirrored; saved copies are migrated.
+  const CHARACTER_PERCH_YAW = 30; // Carrier shoulder-perch yaw, in the game's (unmirrored) portrait frame.
+  const STALE_PERCH_YAWS = Object.freeze([61, -61]); // Retired stock yaw (and its mirrored-preview form); saved copies are migrated.
   const masterCharacters = {};
   for (const [key, heightPercentOffset, heightPercentFromFloor, perch, left, right, pixel, portraitModelHeight, placement, portraitScale, handScale, footScale, armLength] of characterRecords) {
     const [species, gender] = key.split('::');
@@ -735,8 +735,8 @@
       }
     }
     for (const profile of Object.values(output.characters)) {
-      const rotation = profile?.anchors?.shoulderPerch?.rotationDeg; // -61 was authored while the preview was mirrored; flip only that exact stale sign.
-      if (rotation && sameNumber(rotation.y, STALE_MIRRORED_PERCH_YAW)) profile.anchors.shoulderPerch.rotationDeg = { ...rotation, y: CHARACTER_PERCH_YAW };
+      const rotation = profile?.anchors?.shoulderPerch?.rotationDeg; // Migrate only the exact retired stock yaws; other authored values stay.
+      if (rotation && STALE_PERCH_YAWS.some(stale => sameNumber(rotation.y, stale))) profile.anchors.shoulderPerch.rotationDeg = { ...rotation, y: CHARACTER_PERCH_YAW };
     }
     for (const kind of Object.keys(masterCreatures)) {
       const canonical = masterCreature(kind);
