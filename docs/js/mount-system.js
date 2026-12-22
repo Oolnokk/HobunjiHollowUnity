@@ -1438,6 +1438,7 @@
     const rs = window.ResourceSystem; // The carrier collision owner consumes a single composed rider+mount vector.
     let steeringTravelLimit = Infinity; // Only active, aligned ground detours cap the step at a waypoint.
     let assistedGroundTravel = false; // Sweep long detour steps even while still turning.
+    let forwardNudgeRad = 0; // Travel-only deflection with forward held; never rotates the mount.
     const keyboardVector = deps.getKeyboardVector();
     const usingKeyboard = keyboardVector.active;
     let ix = usingKeyboard ? keyboardVector.x : deps.input.x;
@@ -1446,6 +1447,7 @@
     const forwardReins = iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // W or the north octant only; the existing input-strength threshold gates actual steering.
     const ignoredForwardDiagonal = !usingKeyboard && iy < 0 && !forwardReins && Math.abs(ix) > -iy * MOUNT_FORWARD_SECTOR_SLOPE && -iy >= Math.abs(ix) * MOUNT_FORWARD_SECTOR_SLOPE; // NW/NE act like released reins, not a steering or throttle command.
     if (ignoredForwardDiagonal) { ix = 0; iy = 0; }
+    const forwardPressed = forwardReins || (usingKeyboard && iy < 0 && !backReins); // W alone or with A/D; picks the walking-style nudge over mount pathing.
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1;
     ix *= reverse; iy *= reverse;
     const inputLen = Math.hypot(ix, iy);
@@ -1563,7 +1565,13 @@
         const steerX = orbit?.x ?? Math.cos(mountCruiseHeading);
         const steerY = orbit?.y ?? Math.sin(mountCruiseHeading);
         // The existing planner throttles scans/replans; feed it the requested bearing, not its own detour output.
-        const assisted = autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
+        const forwardHeld = forwardPressed && manualSteering;
+        // Forward held: the player's walking nudge along the current facing. Released: full mount pathing.
+        if (forwardHeld !== !!ridingDebug.forwardHeld) window.GroundObstacleAvoidance?.reset(forwardHeld ? 'mounted' : 'mountedForward'); // On switching only: neither mode resumes the other's stale state.
+        ridingDebug.forwardHeld = forwardHeld;
+        const nudge = forwardHeld && !autoHopped ? window.GroundObstacleAvoidance?.steer('mountedForward', currentArea, m.x, m.y, Math.cos(mountAngle), Math.sin(mountAngle), deps.TILE, deps.canPlayerOccupy, dt) : null;
+        forwardNudgeRad = nudge?.turnRad || 0;
+        const assisted = forwardHeld || autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -turnRate * dt, turnRate * dt);
@@ -1584,7 +1592,8 @@
     let motion = manualHop ? updateManualVault(m, dt, rs, braking ? 0 : inputStrength) : null; // One composed, collision-tested movement owner per frame.
     if (!manualHop && !crossingRocks && (mountCurrentSpeedPxS > 0.01 || windy)) {
       const travel = Math.min(mountCurrentSpeedPxS * dt, steeringTravelLimit); // Normal unassisted travel is unchanged.
-      const dx = Math.cos(mountAngle) * travel, dy = Math.sin(mountAngle) * travel;
+      const travelAngle = mountAngle + forwardNudgeRad; // Facing stays mountAngle.
+      const dx = Math.cos(travelAngle) * travel, dy = Math.sin(travelAngle) * travel;
       motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, { reference: Math.max(topSpeed, mountCurrentSpeedPxS) * dt, dt, airborne: airborneTravel, voluntary: inputStrength > .01 && !braking }) : null;
       const desiredX = m.x + (motion?.x ?? dx);
       const desiredY = m.y + (motion?.y ?? dy);
@@ -1605,8 +1614,16 @@
         let accepted = true;
         for(let i=1;i<=samples;i++)if(!deps.canPlayerOccupy(m.x+(travelX-m.x)*i/samples,m.y+(travelY-m.y)*i/samples)){accepted=false;break;}
         if (accepted) { m.x = travelX; m.y = travelY; }
-        if (!accepted || fraction < 1) mountCurrentSpeedPxS *= collisionBleedRate;
-        if (!accepted && fraction > 0) window.GroundObstacleAvoidance?.noteMountCollision?.(); // Actual collision invalidates optimistic terrain lookahead.
+        // Walking slides because its axes collide separately; give a blocked nudge the same sideways-only step.
+        let slid = false;
+        if (!accepted && forwardNudgeRad) {
+          const side = travel * Math.sin(forwardNudgeRad);
+          const slideX = deps.clamp(m.x - Math.sin(mountAngle) * side, minX, maxX), slideY = deps.clamp(m.y + Math.cos(mountAngle) * side, minY, maxY);
+          slid = deps.canPlayerOccupy(slideX, slideY);
+          if (slid) { m.x = slideX; m.y = slideY; }
+        }
+        if (!slid && (!accepted || fraction < 1)) mountCurrentSpeedPxS *= collisionBleedRate; // A slide keeps momentum so it can clear the edge.
+        if (!slid && !accepted && fraction > 0) window.GroundObstacleAvoidance?.noteMountCollision?.(); // Actual collision invalidates optimistic terrain lookahead.
       } else {
         // External wind is allowed to displace the carrier sideways.
         if (deps.canPlayerOccupy(nextX, m.y)) m.x = nextX; else mountCurrentSpeedPxS *= collisionBleedRate;
@@ -1620,6 +1637,7 @@
     const movedDx = m.x - stepStartX;
     const movedDy = m.y - stepStartY;
     const movedPx = Math.hypot(movedDx, movedDy);
+    ridingDebug.forwardNudgeDeg = forwardNudgeRad * 180 / Math.PI; // Pixel Probe: walking-style nudge while forward is held.
     ridingDebug.reinsRelative = relativeReins; // Preserve the actual current steering mode in Pixel Probe.
     ridingDebug.cameraAlignForward = cameraAligned; // Mobile diagnostic for the forward camera command.
     ridingDebug.ignoredForwardDiagonal = ignoredForwardDiagonal;
