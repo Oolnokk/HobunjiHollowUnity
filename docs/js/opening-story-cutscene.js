@@ -252,7 +252,7 @@
       { id: 'rescue_jubmir_question', type: 'talk', speakerId: 'jubmir', text: 'Are you alright? Are you hurt?', next: '__next__' },
       { id: 'rescue_player_choice', type: 'choice', speakerId: 'player', text: 'How do you answer?', options: [
         { text: "I'm fine.", next: 'rescue_fine_reply' },
-        { text: 'Who in the void are you?', next: 'rescue_who_reply' },
+        { text: 'Who are you?', next: 'rescue_who_reply' },
       ] },
       { id: 'rescue_fine_reply', type: 'talk', speakerId: 'jubmir', text: 'Well, your wounds say otherwise.', next: 'rescue_healer_line' },
       { id: 'rescue_who_reply', type: 'talk', speakerId: 'jubmir', text: "My name's Jubmir. I'm a trader — but my primary interest right now is making sure you don't bleed out and die.", next: 'rescue_healer_line' },
@@ -313,10 +313,12 @@
       { id: 'meeting_hunundi_kind', type: 'talk', speakerId: 'hunundi', text: "Then we won't force an answer your mind isn't ready to give. What you need first is somewhere safe to recover.", next: '__next__' },
       { id: 'meeting_hunundi_farm', type: 'talk', speakerId: 'hunundi', text: "Nanjiri Farmstead is abandoned, but the house still stands and the land is good. You could live there.", next: '__next__' },
       { id: 'meeting_player_farm', type: 'choice', speakerId: 'player', text: 'How do you answer?', options: [
-        { text: 'You would let a stranger have a farm?', next: 'meeting_hunundi_answer' },
+        { text: 'You would let a stranger have a farm?', next: 'meeting_hunundi_stranger' },
         { text: "I don't know how to repay you.", next: 'meeting_hunundi_answer' },
       ] },
-      { id: 'meeting_hunundi_answer', type: 'talk', speakerId: 'hunundi', text: "By getting well. We can worry about the rest after you've had a roof over your head for a few nights.", next: '__next__' },
+      { id: 'meeting_hunundi_stranger', type: 'talk', speakerId: 'hunundi', text: "An empty farm does nobody any good. I'd sooner see someone living there, stranger or not.", next: 'meeting_jubmir_hound' },
+      { id: 'meeting_hunundi_answer', type: 'talk', speakerId: 'hunundi', text: "By getting well. We can worry about the rest after you've had a roof over your head for a few nights.", next: 'meeting_jubmir_hound' },
+      { id: 'meeting_jubmir_hound', type: 'talk', speakerId: 'jubmir', text: "And you shouldn't be out there alone. I'm going to give you one of the younger hounds that's been looked after in the town stable.", next: '__next__' },
       { id: 'meeting_knock', type: 'caption', speakerName: '', text: 'Knock. Knock.', next: '__next__' },
       { id: 'meeting_hunundi_rise', type: 'animation', actorId: 'hunundi', animKind: 'none', resultPose: 'standing', duration: 0.35, next: '__next__' },
       { id: 'meeting_hunundi_face_door', type: 'turn', actorId: 'hunundi', mode: 'actor', targetActorId: 'harkharash', duration: 0.4, next: '__next__' },

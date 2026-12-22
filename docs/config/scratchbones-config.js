@@ -61,6 +61,7 @@ window.SCRATCHBONES_CONFIG = {
           {id:'auburn',name:'Auburn',hex:'#874438',weight:1},{id:'copper',name:'Copper',hex:'#a85e3a',weight:2},
           {id:'fox-red',name:'Fox Red',hex:'#b15d30',weight:1},{id:'rosy-beige',name:'Rosy Beige',hex:'#997267',weight:4},
           {id:'lilac-grey',name:'Lilac Grey',hex:'#746775',weight:4},{id:'black-brown',name:'Black-Brown',hex:'#4f3f36',weight:4},
+          {id:'black',name:'Black',hex:'#29262a',weight:1},
         ],
         // Small forest/mire hunters: deep, muted yellow, green and blue marsh pigments lead,
         // while brown/grey coats remain possible. Weights feed wild nests, fertile eggs and breeding.
