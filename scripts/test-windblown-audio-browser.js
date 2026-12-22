@@ -68,9 +68,20 @@ async function run() {
         const ctx = window._footstepAudioCtx || new AudioContext();
         window._footstepAudioCtx = ctx;
         await ctx.resume();
-        // Tap the mixed signal after the real directional panner and effects/master buses.
+        // Measure what stereo speakers receive, not the master's raw channel layout.
+        // A splitter uses discrete channels: a mono master would otherwise read
+        // as left-only even though the native destination duplicates mono to both ears.
+        const { master, realDestination } = ctx.__hobunjiMix;
+        const speakerMix = ctx.createGain(); // Test-only mirror of destination channel conversion.
+        speakerMix.channelCount = realDestination.channelCount;
+        speakerMix.channelCountMode = 'explicit';
+        speakerMix.channelInterpretation = realDestination.channelInterpretation;
+        if (speakerMix.channelCount !== 2 || speakerMix.channelInterpretation !== 'speakers') {
+          throw new Error('Stereo speaker output required for directional audio test');
+        }
         const split = ctx.createChannelSplitter(2);
-        ctx.__hobunjiMix.master.connect(split);
+        master.connect(speakerMix);
+        speakerMix.connect(split);
         const analysers = [ctx.createAnalyser(), ctx.createAnalyser()];
         analysers.forEach((analyser, i) => { analyser.fftSize = 2048; split.connect(analyser, i); });
         window.sample = () => analysers.map(analyser => {
