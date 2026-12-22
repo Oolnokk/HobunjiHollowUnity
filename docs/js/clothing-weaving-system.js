@@ -60,6 +60,18 @@
     light: Object.freeze({ id: 'light', label: 'Light Wool', itemKey: LIGHT_WOOL_KEY, weightMul: 0.60 }),
     heavy: Object.freeze({ id: 'heavy', label: 'Heavy Wool', itemKey: HEAVY_WOOL_KEY, weightMul: 1.50 }),
   });
+  // Weight-resistance cap: the hardest innate player combo hit must still move a fully resistant wearer one tile.
+  // Reference = no knockback mastery, perk, trinket, enchantment or potion. Metal, reforge rank and Combat level add no knockback.
+  // test-knockback-resistance-cap.js recomputes every factor from its real owner and fails when one drifts.
+  const KNOCKBACK_CAP = Object.freeze({
+    travelTiles: 1,
+    tilePx: 55,            // game.js TILE.
+    impulseS: 0.18,        // game.js KNOCKBACK_DUR_S; travel = speed x this.
+    basePxS: 360,          // 'cut' weapon ability, shared by every combo.
+    finisherMul: 2.4,      // Cleave (sweep-weapon finisher).
+    maneuverMul: 1.25,     // Cyclone, the hardest-shoving custom finisher.
+    weaponPower: 1.95,     // Hardest sharp weapon: Foundry warhammer haft + Porakaneki spiked-club head (blunt would add x1.25).
+  });
   const TUNING = Object.freeze({
     defensePerUnit: 0.025,
     footingResistancePerUnit: 0.035,
@@ -67,7 +79,8 @@
     combatMovePenaltyPerUnit: 0.018,
     knockbackFreeWeightUnits: 4, // Light outfits retain the original displacement.
     knockbackResistancePerUnit: 0.16, // Heavy class coverage reaches 80% resistance at 9 units.
-    minKnockbackTakenMul: 0.12, // No weight alone makes a combatant entirely immovable.
+    minKnockbackTakenMul: (KNOCKBACK_CAP.travelTiles * KNOCKBACK_CAP.tilePx) /
+      (KNOCKBACK_CAP.basePxS * KNOCKBACK_CAP.finisherMul * KNOCKBACK_CAP.maneuverMul * KNOCKBACK_CAP.weaponPower * KNOCKBACK_CAP.impulseS), // About 0.145 (85.5% resistance), reached near 9.34 units.
     minDamageTakenMul: 0.45,
     minFootingTakenMul: 0.35,
     minDodgeEfficacy: 0.50,

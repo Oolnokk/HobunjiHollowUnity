@@ -714,7 +714,7 @@ assert.equal(heavyClassItems.find(item=>item.cosmeticId==='tankan_bodywrap').wea
 assert.equal(heavyClassItems.find(item=>item.cosmeticId==='bandolier1').weaveMaterial,undefined,'leather bandolier is not turned into wool');
 assert.equal(api.armorStats(3.6).knockbackTakenMul,1,'light class has original knockback');
 assert(Math.abs(api.armorStats(9).knockbackTakenMul-.2)<1e-9,'heavy class travels only 20% as far');
-assert(Math.abs(api.armorStats(100).knockbackTakenMul-.12)<1e-9,'armor never grants immunity');
+assert(api.armorStats(100).knockbackTakenMul>.1,'armor never grants immunity'); // Exact cap: test-knockback-resistance-cap.js.
 const forgedRoster={...banditRoster,equippedCosmetics:[...banditRoster.equippedCosmetics,'rounded_pauldron'],cosmeticSlots:{...banditRoster.cosmeticSlots,rounded_pauldron:'pauldron'},metalArmorItems:[{baseCosmeticId:'rounded_pauldron',slot:'pauldron',weightUnits:4}]};
 assert.equal(api.totalOutfitWeight(api.outfitItemsFromRoster(forgedRoster)),10,'NPC forged armor uses its actual equipped mass');
 assert(api.armorStats(9).damageTakenMul<api.armorStats(3.6).damageTakenMul,'Heavy Wool offers real defense');
