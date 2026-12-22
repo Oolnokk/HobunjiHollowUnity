@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Real story-vault smoke: no mocked Three.js, fracture solver, image decoder or shaft connector.
+// Real story-vault smoke: no mocked Three.js, fracture solver, image decoder or root growth.
 const assert=require('node:assert/strict'),fs=require('node:fs');
 let chromium;try{({chromium}=require('playwright'));}catch(error){if(error.code==='MODULE_NOT_FOUND'){console.log('skip: playwright unavailable');process.exit(0);}throw error;}
 const URL=process.env.HOBUNJI_TEST_URL||'http://127.0.0.1:8000/index.html?skipIntro=1';
@@ -46,6 +46,8 @@ const URL=process.env.HOBUNJI_TEST_URL||'http://127.0.0.1:8000/index.html?skipIn
     });
     assert.equal(entered,true,'actual story vault failed to enter');
     await page.waitForFunction(()=>window.DevRandomRuin.getState()?.storyVault?.decalReady===true,null,{timeout:30000});
+    // Corrupted roots grow last, after entry; the vault is already playable while they do.
+    await page.waitForFunction(()=>window.DevRandomRuin.getState()?.storyVault?.visuals?.breach?.roots?.state!=='pending',null,{timeout:300000});
     const actual=await page.evaluate(()=>{
       const api=window.DevRandomRuin,state=api.getState(),context=api.getRuntimeContext();
       const prints=[],heaps=[],materials=new Map();
@@ -55,26 +57,32 @@ const URL=process.env.HOBUNJI_TEST_URL||'http://127.0.0.1:8000/index.html?skipIn
           materials.set(side,material);
           prints.push({side,x:node.position.x,z:node.position.z,yaw:node.rotation.y});
         }
-        if(node.userData.ancientBreach){
-          const b=node.geometry.boundingBox,p=node.position;
-          heaps.push({minX:p.x+b.min.x,maxX:p.x+b.max.x,minY:b.min.y,maxY:b.max.y,
+        if(node.userData.ancientBreach&&node.parent===context.root){ // The real torn halves, not root-growth stand-ins; world space (pillars lean).
+          const b=new THREE.Box3().setFromObject(node);
+          heaps.push({name:node.name,minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,
             count:node.geometry.attributes.position.count,finite:Array.from(node.geometry.attributes.position.array).every(Number.isFinite)});
         }
       });
       const masks=Object.fromEntries([...materials].map(([side,material])=>{
-        const canvas=material.map.image,pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+        const image=material.map.image,canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height; // Same-origin here, so readable.
+        const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
         let opaque=0,clear=0;for(let i=3;i<pixels.length;i+=4){if(pixels[i]>0)opaque++;else clear++;}
         return [side,{width:canvas.width,height:canvas.height,opaque,clear,opacity:material.opacity}];
       }));
-      const blocked=[];for(let z=6.45;z<=26.9;z+=.1)for(const x of [5.9,6.18,6.5,6.81,7.09])
+      const blocked=[];for(let z=6.45;z<=26.9;z+=.1)for(const x of [6.18,6.5,6.81]) // The torn door narrows the way to the trail itself.
         if(window.DynamicSurfaces.blockerAt(x,z,{scope:context.floorScope,worldY:0,radius:.28,actorHeight:1.25}))blocked.push([x,z]);
-      return {vault:state.storyVault,shaft:state.shaftConnection,prints,heaps,masks,blocked,
-        area:window.GridTileAccessors.getCurrentArea(),controls:api.getInteractionControls().filter(c=>c.kind==='story-vault-pedestal').length};
+      let rootMeshes=0,rootMaterials=new Set();
+      context.root.getObjectByName('story_vault_door_roots')?.traverse(node=>{if(node.isMesh&&node.visible){rootMeshes++;rootMaterials.add(node.material?.name);}});
+      return {vault:state.storyVault,shaft:state.shaftConnection,prints,heaps,masks,blocked,rootMeshes,rootMaterials:[...rootMaterials],
+        area:window.GridTileAccessors.getCurrentArea(),controls:api.getInteractionControls().map(c=>c.kind)};
     });
     assert.equal(actual.area,'map_i_dev_random_ruin');
     assert.equal(actual.vault.visuals.breach.fallback,false,JSON.stringify(actual.vault.visuals.breach));
-    assert.equal(actual.heaps.length,4);
-    assert(actual.heaps.every(h=>h.finite&&h.count>36&&h.maxY<=.70001&&(h.maxX<5.62||h.minX>7.37)),JSON.stringify(actual.heaps));
+    assert.equal(actual.heaps.length,6,'two torn door halves and four cracked pillar halves');
+    assert(actual.heaps.every(h=>h.finite&&h.count>36&&h.maxY>2.8&&(h.maxX<=5.83||h.minX>=7.17)),JSON.stringify(actual.heaps));
+    for(const p of actual.prints)assert(actual.heaps.every(h=>p.x<h.minX-.05||p.x>h.maxX+.05),'footprints stay visible beside the torn stone');
+    assert.equal(actual.vault.visuals.breach.roots.state,'ready',JSON.stringify(actual.vault.visuals.breach.roots));
+    assert(actual.rootMeshes>0&&actual.rootMaterials.every(name=>name==='corrupted_roots_shared'),JSON.stringify(actual.rootMaterials));
     assert.equal(actual.prints.length,66);
     for(const [i,p] of actual.prints.entries())assert.equal(p.side,i%2===0?'left':'right');
     for(const side of ['left','right']){
@@ -82,12 +90,12 @@ const URL=process.env.HOBUNJI_TEST_URL||'http://127.0.0.1:8000/index.html?skipIn
       assert(m.width===100&&m.height===100&&m.opaque>0&&m.clear>0&&m.opacity>0,JSON.stringify(m));
     }
     assert.equal(actual.vault.visuals.wallPatterns,false);
-    assert.equal(actual.controls,1);assert(actual.shaft?.physical);
+    assert.equal(actual.controls.join(),'story-vault-pedestal,exit');assert(!actual.shaft,'the vault is one sealed hall');
     assert.deepEqual(actual.blocked,[],'real movement blockers must leave the entire approach open');
     await page.evaluate(()=>window.DevRandomRuin.leave());
     await page.waitForFunction(()=>!window.DevRandomRuin.getRuntimeContext(),null,{timeout:30000});
     assert.equal(await page.locator('#devRandomRuinGeneratorFrame').count(),0,'exit must release the hidden fracture generator');
-    console.log('Story vault: real V50 breach geometry, both PNG masks, physical shaft, clear approach and teardown passed.');
+    console.log('Story vault: real V50 torn door and cracked pillars, both PNG masks, corrupted roots, clear aisle and teardown passed.');
   }catch(error){
     console.error('Vault diagnostics:',await page.evaluate(()=>({state:window.DevRandomRuin?.getState?.()?.storyVault,
       progress:window.DevRandomRuin?.getGenerationProgress?.()})).catch(()=>null));
