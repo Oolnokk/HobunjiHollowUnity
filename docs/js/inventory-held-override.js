@@ -200,6 +200,7 @@
     if (def.combatManualAbilityId) return window.TechniqueScrolls?.isUnlocked?.(def.combatManualAbilityId) === false;
     const tier = techniqueScrollTier(key, def); // Randomized scrolls glow only if their roll can still teach something.
     if (tier > 0) return window.TechniqueScrolls?.hasUnlearnedTechniqueForTier?.(tier) === true;
+    if (def.ammoPouchId) return window.RangedWeapons?.isSpecialAmmoUnlocked?.(def.ammoPouchId) === false;
     const recipe = recipeScrollId(key, def); // A known recipe can still be read but should not advertise new knowledge.
     return !!recipe && window.AlchemySystem?.isRecipeKnown?.(recipe) === false;
   }
@@ -231,6 +232,10 @@
     }
     if (techniqueScrollTier(key, def) > 0) return { key, kind: 'techniqueScroll', verb: 'Read', icon: def.icon || '📜', itemLabel: def.label || key, allowed: true };
     if (def.mysteryDyePoolId) return { key, kind: 'mysteryDye', verb: 'Use', icon: def.icon || '🎨', itemLabel: def.label || key, allowed: true };
+    if (def.ammoPouchId) {
+      const learned = !!window.RangedWeapons?.isSpecialAmmoUnlocked?.(def.ammoPouchId);
+      return { key, kind: 'ammoPouch', verb: learned ? 'Already learned' : 'Open', icon: def.icon || '👝', itemLabel: def.label || key, allowed: !learned };
+    }
     if (def.isCookedFood) {
       const kind = window.CookingSystem?.foodUseKind?.(def); // Cooked tea shares the food owner but displays Drink.
       if (!kind) return null; // Match held classification, including preparation and use-mode restrictions.
@@ -314,6 +319,8 @@
       result = window.CookingSystem?.consumeFood?.(key, selectedStars, { refresh: false }) || { ok: false, message: 'That meal cannot be eaten.' };
     } else if (action.kind === 'rawReagent') {
       result = window.AlchemySystem?.consumeRawReagent?.(key) || { ok: false, message: 'That reagent cannot be eaten.' };
+    } else if (action.kind === 'ammoPouch') {
+      result = window.AlchemySystem?.openAmmoPouch?.(key) || { ok: false, message: 'That pouch cannot be opened.' };
     } else if (action.kind === 'recipe') {
       result = window.AlchemySystem?.readRecipeItem?.(key) || { ok: false, message: 'That recipe cannot be read.' };
     } else if (action.kind === 'drink') {

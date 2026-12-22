@@ -100,17 +100,66 @@
   ]);
   const SPECIAL_AMMO_TYPES = Object.freeze({
     shrapnel: Object.freeze({
-      id: 'shrapnel', label: 'Shrapnel Ammo', icon: '🩸',
+      id: 'shrapnel', label: 'Shrapnel Ammo', icon: '🩸', requiresPouch: true,
       desc: 'For 5 seconds, the target’s own movement adds heavy Bleeding Health and Wounded Stamina.',
       trailColors: [{ id: 'bleedingHealth' }, { id: 'woundedStamina' }],
     }),
     concussive: Object.freeze({
-      id: 'concussive', label: 'Concussive Ammo', icon: '💥',
+      id: 'concussive', label: 'Concussive Ammo', icon: '💥', requiresPouch: true,
       desc: 'High knockback and Footing damage, plus 3 seconds of reversed movement.',
       knockbackMul: 2.5, footingDamageMultiplier: 2.25,
       trailColors: [{ id: 'disorient', color: 0x55ddff }, { id: 'footing', color: 0xffd45a }],
     }),
+    // Timed debuffs come from ResourceSystem, so they multiply with the other sources of the same stat.
+    tar: Object.freeze({
+      id: 'tar', label: 'Tar Ammo', icon: '🛢️', timedDebuff: 'tarred', durationS: 5,
+      desc: 'Tars the target for 5 seconds: 35% slower. Stacks on top of Sticky and Heavy.',
+      trailColors: [{ id: 'tar', color: 0x6b5340 }],
+    }),
+    cracking: Object.freeze({
+      id: 'cracking', label: 'Cracking Ammo', icon: '🪨', timedDebuff: 'cracked', durationS: 6,
+      desc: 'Cracks the target’s guard for 6 seconds: 25% more Footing damage and 20% more knockback. Stacks on top of Brittle and Reeling.',
+      trailColors: [{ id: 'cracked', color: 0xc9a06a }],
+    }),
+    // Venom: poison buildup on an accepted hit, split between a volley's projectiles.
+    venom: Object.freeze({
+      id: 'venom', label: 'Venom Ammo', icon: '☠️', requiresPouch: true, afflictions: Object.freeze({ poisonedHealth: 24 }),
+      desc: 'Each hit builds Poisoned Health.',
+      trailColors: [{ id: 'poisonedHealth' }],
+    }),
+    enervatingVenom: Object.freeze({
+      id: 'enervatingVenom', label: 'Enervating Venom Ammo', icon: '🐍', requiresPouch: true, afflictions: Object.freeze({ poisonedStamina: 24 }),
+      desc: 'Each hit builds Poisoned Stamina.',
+      trailColors: [{ id: 'poisonedStamina' }],
+    }),
+    unbalancingVenom: Object.freeze({
+      id: 'unbalancingVenom', label: 'Unbalancing Venom Ammo', icon: '🦂', requiresPouch: true, afflictions: Object.freeze({ poisonedFooting: 24 }),
+      desc: 'Each hit builds Poisoned Footing.',
+      trailColors: [{ id: 'poisonedFooting' }],
+    }),
+    triVenom: Object.freeze({
+      id: 'triVenom', label: 'Tri-Venom Ammo', icon: '🧫', requiresPouch: true, afflictions: Object.freeze({ poisonedHealth: 8, poisonedStamina: 8, poisonedFooting: 8 }),
+      desc: 'Each hit splits one dose of venom between Poisoned Health, Stamina and Footing.',
+      trailColors: [{ id: 'poisonedHealth' }, { id: 'poisonedStamina' }, { id: 'poisonedFooting' }],
+    }),
+    // Shattershot: the projectile bursts where it lands and is never left wedged. Unlocked by its pouch.
+    blastShattershot: Object.freeze({
+      id: 'blastShattershot', label: 'Blast Shattershot', icon: '💣', shatter: 'blast', requiresPouch: true,
+      flaskRecipeId: 'blastingFlask', radiusTiles: 0.9,
+      desc: 'Shatters on impact in a tiny blast. Thrown weapons leave nothing wedged behind. A volley shares one burst’s strength.',
+      trailColors: [{ id: 'blast', color: 0xd8b783 }],
+    }),
+    flameShattershot: Object.freeze({
+      id: 'flameShattershot', label: 'Flame Shattershot', icon: '🎇', shatter: 'groundFire', requiresPouch: true,
+      flaskRecipeId: 'fireFlask', radiusTiles: 0.8, fireSeconds: 4,
+      desc: 'Shatters on impact into a tiny, short-lived fire patch. Thrown weapons leave nothing wedged behind.',
+      trailColors: [{ id: 'fire', color: 0xff7a28 }],
+    }),
   });
+  const SHATTER_SFX = Object.freeze({ volumeScale: 0.5, pitch: 1.45, earshotTiles: 14 }); // The throwing-flask shatter, quieter and higher.
+  const SHATTER_SFX_GAP_MS = 60; // A scatterbow volley should not stack six copies of the cue.
+  let lastShatterSfxAt = -Infinity;
+  let lastShatter = null; // Mobile diagnostics: the latest Shattershot burst.
 
   // Fire starts loaded in the forward-facing aim stance; Load starts empty in the twisted resting stance.
   // Only the neutral endpoints are paired; each action retains its own authored windup and strike.
@@ -215,18 +264,33 @@
   }
 
   function gear() { return window.CombatTutorial?.loanAmmo?.() || deps?.getGearInventory?.() || null; }
+  // Shrapnel and Concussive used to be given to everyone; they are pouch finds now. Runs once per character,
+  // so a pouch opened afterwards sticks. A tutorial's loaned kit is left alone.
+  function revokeFormerFreeAmmo(g) {
+    if (g.specialAmmoPouchMigrated || window.CombatTutorial?.loanAmmo?.()) return;
+    g.specialAmmoPouchMigrated = true;
+    const removed = ['shrapnel', 'concussive'];
+    g.unlockedSpecialAmmo = g.unlockedSpecialAmmo.filter(id => !removed.includes(id));
+    const freeSlots = { 2: 'tar', 4: 'cracking' };
+    for (const loadout of Object.values(g.rangedAmmoLoadouts)) {
+      for (const rank of [2, 4]) if (removed.includes(loadout?.specialSlots?.[rank])) loadout.specialSlots[rank] = freeSlots[rank];
+      if (removed.includes(loadout?.activeAmmo)) loadout.activeAmmo = 'basic';
+    }
+  }
+
   function ensureAmmoState() {
     const g = gear();
     if (!g) return null;
     g.specialAmmo = Math.max(0, Math.min(SPECIAL_AMMO_MAX, Math.floor(Number(g.specialAmmo) || 0)));
     if (!g.rangedAmmoLoadouts || typeof g.rangedAmmoLoadouts !== 'object') g.rangedAmmoLoadouts = {};
     if (!Array.isArray(g.unlockedSpecialAmmo)) g.unlockedSpecialAmmo = [];
-    for (const id of Object.keys(SPECIAL_AMMO_TYPES)) if (!g.unlockedSpecialAmmo.includes(id)) g.unlockedSpecialAmmo.push(id);
+    revokeFormerFreeAmmo(g);
+    for (const [id, def] of Object.entries(SPECIAL_AMMO_TYPES)) if (!def.requiresPouch && !g.unlockedSpecialAmmo.includes(id)) g.unlockedSpecialAmmo.push(id);
     return g;
   }
 
   function defaultAmmoLoadout() {
-    return { basicEffects: { 1: null, 3: null, 5: null }, specialSlots: { 2: 'shrapnel', 4: 'concussive' }, activeAmmo: 'basic' };
+    return { basicEffects: { 1: null, 3: null, 5: null }, specialSlots: { 2: 'tar', 4: 'cracking' }, activeAmmo: 'basic' };
   }
 
   function ammoLoadout(itemKey) {
@@ -236,7 +300,7 @@
     if (!current || typeof current !== 'object') g.rangedAmmoLoadouts[itemKey] = defaultAmmoLoadout();
     const out = g.rangedAmmoLoadouts[itemKey];
     out.basicEffects = { 1: null, 3: null, 5: null, ...(out.basicEffects || {}) };
-    out.specialSlots = { 2: 'shrapnel', 4: 'concussive', ...(out.specialSlots || {}) };
+    out.specialSlots = { 2: 'tar', 4: 'cracking', ...(out.specialSlots || {}) };
     if (typeof out.activeAmmo !== 'string') out.activeAmmo = 'basic';
     return out;
   }
@@ -261,6 +325,16 @@
     const g = ensureAmmoState();
     if (!SPECIAL_AMMO_TYPES[ammoId] || !g?.unlockedSpecialAmmo.includes(ammoId)) return false;
     ammoLoadout(itemKey).specialSlots[rank] = ammoId;
+    notifyAmmoChanged();
+    return true;
+  }
+
+  function isSpecialAmmoUnlocked(ammoId) { return !!ensureAmmoState()?.unlockedSpecialAmmo.includes(ammoId); }
+  function unlockSpecialAmmo(ammoId) { // Permanent per-character unlock, used by the ammo pouches.
+    const g = ensureAmmoState();
+    // A tutorial loan is a throwaway kit; unlocking into it would lose the pouch.
+    if (!g || window.CombatTutorial?.loanAmmo?.() || !SPECIAL_AMMO_TYPES[ammoId] || g.unlockedSpecialAmmo.includes(ammoId)) return false;
+    g.unlockedSpecialAmmo.push(ammoId);
     notifyAmmoChanged();
     return true;
   }
@@ -1214,7 +1288,10 @@
       dropStartPx: Number.isFinite(flightStats.dropStartTiles) ? flightStats.dropStartTiles * deps.TILE : Infinity,
       projectileDropStartTiles: flightStats.dropStartTiles,
       projectileGravityWorldS2: flightStats.gravityWorldS2,
-      embedOnTerrain: flightStats.embedOnTerrain,
+      embedOnTerrain: flightStats.embedOnTerrain && !SPECIAL_AMMO_TYPES[ammoPayload?.specialAmmoId]?.shatter, // Shattershot leaves nothing wedged.
+      shatter: SPECIAL_AMMO_TYPES[ammoPayload?.specialAmmoId]?.shatter || null, // Bursts on impact; see shatterProjectile().
+      shatterGroup: shotOptions?.shatterGroup || null,
+      ammoShare: 1 / Math.max(1, Math.round(Number(def.projectileCount) || 1)), // Venom dose per projectile.
       projectilePersistS: flightStats.persistS,
       projectileMaxEmbedded: flightStats.maxEmbedded,
       projectileFadeS: flightStats.fadeS,
@@ -1289,6 +1366,7 @@
     const count = Math.max(1, Math.round(def.projectileCount));
     const spread = THREE.MathUtils.degToRad(def.spreadDeg || 0);
     const made = [];
+    if (SPECIAL_AMMO_TYPES[ammoPayload?.specialAmmoId]?.shatter === 'groundFire') shotOptions = { ...shotOptions, shatterGroup: { firePoints: [] } }; // Lets one volley share its fire patches.
     for (let i = 0; i < count; i++) {
       const u = count === 1 ? 0.5 : i / (count - 1);
       const projectileOptions = shotOptions?.dungeonFire === true && i > 0
@@ -1877,7 +1955,7 @@
 
   const activeAmmoDebuffActors = new Set(); // Only afflicted actors need per-frame movement-sensitive shrapnel and expiry updates.
   let nextAmmoDebuffDiscoveryAt = 0; // Low-frequency recovery for effects loaded from saves/legacy writers.
-  function applySpecialAmmoDebuff(entity, ammoId, multiplier = 1) {
+  function applySpecialAmmoDebuff(entity, ammoId, multiplier = 1, share = 1) {
     if (!entity || !ammoId) return;
     const now = performance.now();
     if (!entity._rangedAmmoDebuffs) entity._rangedAmmoDebuffs = {};
@@ -1888,6 +1966,9 @@
     } else if (ammoId === 'concussive') {
       extendAmmoDebuff(entity._rangedAmmoDebuffs, 'disorient', now, DISORIENT_DURATION_MS * multiplier);
     }
+    const timed = SPECIAL_AMMO_TYPES[ammoId];
+    for (const [id, amount] of Object.entries(timed?.afflictions || {})) window.ResourceSystem?.addAffliction?.(entity, id, amount * multiplier * share);
+    if (timed?.timedDebuff) window.ResourceSystem?.applyTimedDebuff?.(entity, timed.timedDebuff, timed.durationS * multiplier, { source: timed.label });
     if (Object.keys(entity._rangedAmmoDebuffs).length) activeAmmoDebuffActors.add(entity); // Activation is event-driven.
   }
 
@@ -2012,16 +2093,55 @@
     const x = p.prevX + (p.x - p.prevX) * t;
     const y = p.prevY + (p.y - p.prevY) * t;
     const worldY = p.prevWorldY + (p.worldY - p.prevWorldY) * t; // Swept contact height, not the ground below the projectile.
-    if (hitCover && p.def?.rangedType === 'thrown' && p.def?.dmgType === 'sharp') {
+    if (hitCover && p.def?.rangedType === 'thrown' && p.def?.dmgType === 'sharp' && !p.shatter) {
       window.AudioSystem?.playThrownCoverChopSfx?.(x, y, p.areaId, worldY); // Sharp thrown blades striking cover use the wood-chop recording with world-space falloff.
       return;
     }
+    if (p.shatter) return; // The shatter cue replaces the arrow/blade hit.
     if (p.def?.rangedType === 'thrown') {
       // Thrown weapons reuse the melee impact family (sharp/blunt) of the same weapon instead of the arrow-hit cue.
       window.AudioSystem?.playWeaponHitSfx?.(p.def.dmgType, x, y, p.areaId, undefined, 'medium', false, worldY);
       return;
     }
     window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1, worldY); // Same arrow hit, twice the pitch for darts only.
+  }
+
+  // Bursts a Shattershot projectile at its swept contact point. Direct impact damage has already been applied.
+  function shatterProjectile(p, segmentT = 1) {
+    const ammo = SPECIAL_AMMO_TYPES[p.specialAmmoId];
+    if (!ammo?.shatter) return false;
+    const t = Math.max(0, Math.min(1, Number(segmentT) || 0));
+    const x = (p.prevX + (p.x - p.prevX) * t) / deps.TILE;
+    const z = (p.prevY + (p.y - p.prevY) * t) / deps.TILE;
+    const y = p.prevWorldY + (p.worldY - p.prevWorldY) * t;
+    const area = p.areaId;
+    const share = 1 / Math.max(1, Math.round(Number(p.def.projectileCount) || 1)); // One charge buys one burst's worth across a volley.
+    const attacker = p.owner || deps.player;
+    const now = performance.now();
+    if (now - lastShatterSfxAt >= SHATTER_SFX_GAP_MS) {
+      lastShatterSfxAt = now;
+      window.AudioSystem?.playObjectSfxKeyAt?.('flaskImpact', x, z, area, y, SHATTER_SFX);
+    }
+    const flask = window.AlchemySystem?.RECIPE_DEFS?.[ammo.flaskRecipeId];
+    if (ammo.shatter === 'blast') {
+      const amount = Number(flask?.amount) || 18;
+      window.Shattercasks?.blastFromFlask?.(area, x, z, {
+        y, radius: ammo.radiusTiles, terrainRadius: ammo.radiusTiles, silent: true, // The quieter shatter cue above replaces the flask boom.
+        damage: amount * share, minimumDamage: 4 * share, knockbackPxS: 140 * share, footingDamage: 14 * share, afflictionScale: 0.55 * share,
+        reason: ammo.label, responsibleActor: attacker, killCreditAttacker: attacker, sourceId: p.itemKey,
+        extraTargets: deps.companionObjects || window.Combat?.deps?.companionObjects,
+      });
+    } else {
+      // Overlapping patches each burn on their own timer, so volley pellets landing together light only one.
+      const lit = p.shatterGroup?.firePoints;
+      if (!lit?.some(point => point.area === area && Math.hypot(point.x - x, point.y - y, point.z - z) < 1)) {
+        lit?.push({ area, x, y, z });
+        window.PersistentGroundFire?.ignite?.({ area, x, z, y, radius: ammo.radiusTiles, seconds: ammo.fireSeconds, projectDown: true, source: 'fireFlask', killCreditAttacker: attacker });
+      }
+    }
+    window.AlchemyFlasks?.shatterBurst?.(ammo.flaskRecipeId, { area, x, y, z, radiusTiles: ammo.radiusTiles });
+    lastShatter = { ammoId: ammo.id, area, x, y, z, share };
+    return true;
   }
 
   function projectileHit(p, maxSegmentT = 1, candidates = deps.hostileObjects) {
@@ -2076,7 +2196,7 @@
       const es = window.EnchantmentSystem;
       if (p.itemKey !== 'torch' && es?.applyRangedImpact) es.applyRangedImpact(p.owner || deps.player, c, p.itemKey, actualDamage, power.headshot, p.rangedEnchantment);
       else if (p.itemKey !== 'torch') es?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, actualDamage); // Compatibility with older standalone combat fixtures.
-      applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier);
+      applySpecialAmmoDebuff(c, p.specialAmmoId, power.multiplier, p.ammoShare);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
       const masteryPolicy = window.HobunjiMasteryPolicy; // Used to bypass the absent production awardRangedMastery callback while retaining it as a compatibility fallback.
       if (killed && typeof masteryPolicy?.recordRangedKill === 'function') masteryPolicy.recordRangedKill(p.itemKey, c, healthBefore);
@@ -2132,7 +2252,7 @@
       if (applied === false) return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor, rejected: true };
       playProjectileImpactSfx(p, nearest.interval.enter);
       if (friendlyFire) friendlyFireHits++;
-      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
+      applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier, p.ammoShare);
       if (friendlyFire) lastEvent = `friendly-fire:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'hostile'}`; // Preserve the established friendly-fire diagnostic format.
       else lastEvent = `enemy-pet-hit:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'creature'}`; // Separate mobile-readable proof of hits on the player's ground pet.
       return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
@@ -2143,7 +2263,7 @@
       ? window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit) : applyRangedPlayerHit();
     if (applied === false) return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor, rejected: true };
     playProjectileImpactSfx(p, nearest.interval.enter);
-    applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier);
+    applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId, power.multiplier, p.ammoShare);
     return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
   }
 
@@ -2298,6 +2418,7 @@
         invalidateGrid();
         if (hit.shattercask && p.attackOutcomeGroup) p.attackOutcomeGroup.outcome.contact = true; // A struck burden is not empty air.
         settleProjectileAttack(p);
+        if (p.shatter) shatterProjectile(p, hit.t);
         disposeProjectile(p);
         continue;
       }
@@ -2321,6 +2442,7 @@
           if(Number.isFinite(floorY))window.PersistentGroundFire?.ignite?.({area:p.areaId,x:point.x,z:point.z,y:floorY,square3x3:true,source:'adventuringTorch',killCreditAttacker:p.owner||deps.player});
         }
         if (hit?.kind !== 'cover') playProjectileImpactSfx(p, terrainImpact.t, true);
+        if (p.shatter) shatterProjectile(p, terrainImpact.t);
         if (!embedProjectile(p, terrainImpact)) disposeProjectile(p);
         continue;
       }
@@ -2955,7 +3077,7 @@
     focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,
-    setBasicEffect, setSpecialSlot, specialAmmoCount, grantSpecialAmmo, rollSpecialAmmoLoot,
+    setBasicEffect, setSpecialSlot, isSpecialAmmoUnlocked, unlockSpecialAmmo, specialAmmoCount, grantSpecialAmmo, rollSpecialAmmoLoot,
     applySpecialAmmoDebuff,applySticky,movementSpeedMultiplier,movementDirectionMultiplier,
     equippedRangedKey: () => deps?.getEquippedRangedKey?.() || null,
     devBumpMastery: itemKey => deps?.devBumpToolMasteryLevel?.(itemKey),
@@ -3016,7 +3138,7 @@
       staminaCosts: { loadFraction: DEFAULT_RANGED_LOAD_STAMINA_FRACTION, thrownChargeReady: chargeStaminaCostForPose(window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE), thrownChargeFull: chargeStaminaCostForPose(1), thrownChargeReadyPose: window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE },
       lastEvent, lastAudioEvent, lastTerrainImpact: lastTerrainImpact ? { ...lastTerrainImpact } : null, lastTorchThrow, fireTriggerToProjectileMaxMs: MAX_FIRE_TRIGGER_TO_PROJECTILE_S * 1000, projectileDeadzoneDeg: PROJECTILE_PERP_DEAD_DEG, defaultProjectileSpeedMultiplier: DEFAULT_PROJECTILE_SPEED_MULTIPLIER,
       equippedRanged: deps?.getEquippedRangedKey?.() || null,
-      activeAmmo: activeAmmoId(), specialAmmo: specialAmmoCount(), specialAmmoMax: SPECIAL_AMMO_MAX,
+      activeAmmo: activeAmmoId(), lastShatter, specialAmmo: specialAmmoCount(), specialAmmoMax: SPECIAL_AMMO_MAX,
       playerDebuffs: { ...(deps?.player?._rangedAmmoDebuffs || {}) },
       playerStickySpeedMultiplier: movementSpeedMultiplier(deps?.player),
       activeProjectiles: projectiles.length,

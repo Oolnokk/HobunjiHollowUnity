@@ -303,6 +303,7 @@
     "banditChest": {
       "label": "Bandit Chest",
       "entries": [
+        { "id": "venomAmmoPouch", "kind": "generator", "generatorKey": "venomAmmoPouch", "chance": 0.04, "conditions": {} },
         {
           "id": "gold",
           "itemKey": "gold",
@@ -539,6 +540,7 @@
       "label": "Treasure Chest",
       "note": "metalBars/mysteryDye are generator entries (rollTreasureMetalKeys/rollTreasureDyeItemKeys in game.js) always rolled; gold is a plain ranged item roll in steps of 8; potion/combatManual/clothing are generator entries with their own internal randomization gated by this pool's chance.",
       "entries": [
+        { "id": "ammoPouch", "kind": "generator", "generatorKey": "treasureAmmoPouch", "chance": 0.12, "conditions": {} },
         {
           "id": "metalBars",
           "kind": "generator",
