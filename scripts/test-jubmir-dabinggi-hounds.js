@@ -62,9 +62,10 @@ assert.match(loaderSource, /JubmirDabinggiHounds.*jubmir-dabinggi-hounds\.js/, '
 assert.match(loaderSource, /window\.JubmirDabinggiHounds\?\.install\?\.\(\)/, 'feature bootstrap should install the entourage module');
 
 const coat = api.makeJubmirHoundGenotype(); // Shared authored coat used by roaming and rescue hounds.
-assert.equal(coat.base.color, '#4f3f36');
-assert.equal(coat.stripes.color, '#ae8430');
+assert.equal(coat.base.color, '#29262a');
+assert.equal(coat.stripes.color, '#a47650');
 assert.equal(coat.stripes.enabled, true);
+assert.equal(coat.secondary.color, '#a47650', 'fawn must be body color B or the genetics sync repaints the stripes');
 assert.equal(coat.stripes.copies, 2);
 assert.equal(coat.mitts.enabled, false);
 assert.equal(coat.spectacles.enabled, false);
@@ -86,8 +87,8 @@ const spawned = [...companionObjects]; // Stable snapshot used for identity/owne
 assert(spawned.every(hound => hound.isCompanion));
 assert(spawned.every(hound => hound.npcCompanionOwnerId === 'jubmir'));
 assert(spawned.every(hound => hound.master === spawned[0].master));
-assert(spawned.every(hound => hound.genotype.base.color === '#4f3f36'));
-assert(spawned.every(hound => hound.genotype.stripes.color === '#ae8430'));
+assert(spawned.every(hound => hound.genotype.base.color === '#29262a'));
+assert(spawned.every(hound => hound.genotype.stripes.color === '#a47650'));
 assert.equal(spawned[0].master.x, 320);
 assert.equal(spawned[0].master.y, 640);
 assert.deepEqual(spawned.map(hound => hound.npcCompanionSlot).sort(), [0, 1]);

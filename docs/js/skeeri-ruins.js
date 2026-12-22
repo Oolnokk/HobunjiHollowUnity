@@ -289,6 +289,7 @@
     for(const [size,entry] of Object.entries(SPECIES)){
       const previous=db[entry.key] || {};
       db[entry.key]={...baseline,...previous,label:entry.label,hostile:true,diet:'carnivore',
+        knockbackResistance: size === 'large' ? 0.35 : size === 'medium' ? 0.15 : 0, // Physical flight forms, not combat levels.
         defaultSizeClass:entry.size,modelWidth:entry.width,maxHealth:entry.health,
         spriteAspect:1000/1617,isFlyingSpecies:true,attacks:[],
         attackDamage:entry.damage,attackTag:'sharp',attackCooldownS:2.5,

@@ -148,6 +148,7 @@ window.Mounts.updateMountedMovement(1/60);
   assert(Math.abs(deps.angleDiff(intent0, 0)) < 0.3, 'the ride is heading toward the rock');
   const az0 = azimuthOffsetDeg;
   let maxDeflection = 0;
+  input.y = 0; // Release forward: full mount pathing only runs hands-free or on side reins.
   for (let frame = 0; frame < 240 && mount.x < 9 * TILE; frame++) {
     window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60);
     maxDeflection = Math.max(maxDeflection, Math.abs(deps.angleDiff(window.Mounts.heading, intent0)));
@@ -158,6 +159,20 @@ window.Mounts.updateMountedMovement(1/60);
   assert(mount.x > 8 * TILE, 'and got past it');
   for (let frame = 0; frame < 120; frame++) window.Mounts.updateMountedMovement(1 / 60);
   assert(Math.abs(deps.angleDiff(window.Mounts.heading, intent0)) < 0.05, 'the body returns to the intent once clear');
+  // Forward held: only the walking nudge. It slides past a clipped corner without rotating the mount or planning a route.
+  player.x = mount.x = 4.5 * TILE; player.y = mount.y = 6 * TILE - footRadius + 4; // 4px into the rock's row.
+  const plansBeforeForward = window.GroundObstacleAvoidance.debugSnapshot().mounted.plans;
+  const facingBeforeForward = window.Mounts.heading;
+  const startY = mount.y;
+  input.y = -1;
+  for (let frame = 0; frame < 240 && mount.x < 8 * TILE; frame++) {
+    window.Mounts.updateMountedMovement(1 / 60);
+    assert(free(mount.x, mount.y), 'the nudged carrier never overlaps the rock');
+    assert(Math.abs(deps.angleDiff(window.Mounts.heading, facingBeforeForward)) < 0.05, 'the nudge never rotates the mount');
+  }
+  assert(mount.x > 8 * TILE, 'and slid past the corner');
+  assert(mount.y < startY, 'by shifting sideways');
+  assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.plans, plansBeforeForward, 'forward held never runs the route planner');
   // Now a right rein: the intent turns and the view follows it.
   input.x = 1; input.y = 0;
   for (let frame = 0; frame < 20; frame++) { window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60); }

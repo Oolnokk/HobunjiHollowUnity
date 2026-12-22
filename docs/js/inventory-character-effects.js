@@ -37,6 +37,7 @@
       weightUnits: 0,
       damageTakenMul: 1,
       footingTakenMul: 1,
+      knockbackTakenMul: 1,
       dodgeEfficacy: 1,
       combatMoveMul: 1,
     };
@@ -184,6 +185,7 @@
         weightUnits: Math.max(0, finite(outfit.weightUnits, 0)),
         damageTakenMul: clamp(outfit.damageTakenMul ?? 1, 0, 99),
         footingTakenMul: clamp(outfit.footingTakenMul ?? 1, 0, 99),
+        knockbackTakenMul: clamp(outfit.knockbackTakenMul ?? 1, 0, 99),
         dodgeEfficacy: clamp(outfit.dodgeEfficacy ?? 1, 0, 99),
         combatMoveMul: clamp(outfit.combatMoveMul ?? 1, 0, 99),
       },
@@ -192,6 +194,7 @@
         damageTakenMul: skillDamageTakenMul * finite(outfit.damageTakenMul, 1),
         footingDamageMul: safeNumber(() => alchemy?.getFootingDamageMultiplier?.(), 1),
         footingTakenMul: finite(outfit.footingTakenMul, 1) * footingPerkTakenMul * gearMultiplier(['incomingFootingDamage', 'perk:increaseFootingResistance']),
+        knockbackTakenMul: safeNumber(() => resources?.getKnockbackTakenMultiplier?.(player), finite(outfit.knockbackTakenMul, 1) * gearMultiplier(['knockbackDistance'])), // Same incoming displacement stat as accepted hits.
         moveSpeedMul: cookingMoveMul * alchemyMoveMul * combatMoveMul,
         attackSpeedMul,
         staminaCostMul: safeNumber(() => alchemy?.getStaminaSpendMultiplier?.(), 1),
@@ -491,9 +494,10 @@
       renderRows(ui.trinketCard.querySelector('.gear-effects-list'), snapshot.trinkets.rows);
 
       renderRows(ui.outfitCard.querySelector('.gear-effects-list'), [
-        rowSpec('Total weight', `${formatNumber(outfit.weightUnits)} u`, 'Total weight of equipped craftable cloth.', true),
+        rowSpec('Total weight', `${formatNumber(outfit.weightUnits)} u`, 'Total weight of equipped clothing and armor.', true),
         rowSpec('Damage taken', `×${formatMultiplier(outfit.damageTakenMul)}`, 'Outfit-only incoming Health damage multiplier.'),
         rowSpec('Footing taken', `×${formatMultiplier(outfit.footingTakenMul)}`, 'Outfit-only incoming Footing damage multiplier.'),
+        rowSpec('Knockback resistance', `${Math.round((1 - outfit.knockbackTakenMul) * 100)}%`, 'Resistance to physical displacement from outfit weight.'),
         rowSpec('Dodge efficacy', `×${formatMultiplier(outfit.dodgeEfficacy)}`, 'Scales ordinary dodge travel/duration and i-frames.'),
         rowSpec('Combat move', `×${formatMultiplier(outfit.combatMoveMul)}`, 'Applied from outfit weight while actively in combat and not mounted.'),
       ]);
@@ -503,6 +507,7 @@
         rowSpec('Damage taken', `×${formatMultiplier(final.damageTakenMul)}`, 'Current general Health-damage result from Fortitude-style stats and outfit defense.'),
         rowSpec('Footing dealt', `×${formatMultiplier(final.footingDamageMul)}`, 'Current outgoing Footing-damage multiplier.'),
         rowSpec('Footing taken', `×${formatMultiplier(final.footingTakenMul)}`, 'Current outfit + Footing Resistance perk result.'),
+        rowSpec('Knockback resistance', `${Math.round((1 - final.knockbackTakenMul) * 100)}%`, 'Combined species, outfit and equipped trinket resistance; does not reduce Health or Footing damage.'),
         rowSpec('Move speed', `×${formatMultiplier(final.moveSpeedMul)}`, 'Current food, buff, Combat, and active-combat outfit movement result.'),
         rowSpec('Attack speed', `×${formatMultiplier(final.attackSpeedMul)}`, 'Current attack timing after active buffs and exhaustion.'),
         rowSpec('Stamina cost', `×${formatMultiplier(final.staminaCostMul)}`, 'Current general Stamina-spend multiplier.'),

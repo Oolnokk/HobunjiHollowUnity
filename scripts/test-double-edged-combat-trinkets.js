@@ -242,7 +242,8 @@ u=wear('ironAnchor');assert.equal(R.statModifier(player,'knockbackDistance'),.4)
 w.Combat.update(.016);player.dodging=true;player.dodgeT=.4;player.invulnUntil=10380;
 w.Combat.update(.016);assert(Math.abs(player.dodgeT-.24)<1e-8);assert.equal(player.invulnUntil,10380);
 calls.length=0;w.Combat.deps.damagePlayer(15,0,0,300,{footingDamageMultiplier:1.5});
-assert.equal(calls[0].knockback,120);
+assert.equal(calls[0].knockback,300,'attack adapter forwards the raw impulse');
+assert.equal(R.getKnockbackTakenMultiplier(player)*calls[0].knockback,120,'the shared impulse owner applies Iron Anchor once');
 player.dodging=false;w.Combat.update(.016);unwear(u);
 u=wear('hollowLungs');assert.equal(R.getEffectiveMax(player,'stamina'),75);
 assert.equal(R.statModifier(player,'exhaustionRecovery'),1.75);unwear(u);

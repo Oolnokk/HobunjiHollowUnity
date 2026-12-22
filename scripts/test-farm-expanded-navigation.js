@@ -30,7 +30,7 @@ let blockingX = null; // A thin obstruction with a clear endpoint for sweep fixt
 const rideContext = vm.createContext({ window, deps: { ...deps, canPlayerOccupy: x => {
   occupancyCalls++;
   return blockingX === null || Math.abs(x - blockingX) > 6;
-} }, m: rider, relativeReins: true, windy: false, dt: 1/60, mountCurrentSpeedPxS: 100 });
+} }, m: rider, relativeReins: true, windy: false, forwardNudgeRad: 0, dt: 1/60, mountCurrentSpeedPxS: 100 });
 function rideStep(dx, dy = 0, assistedGroundTravel = false) {
   // The fixture starts after the live tick's travel/direction calculation.
   Object.assign(rideContext, { dx, dy, travel: Math.hypot(dx, dy), assistedGroundTravel,

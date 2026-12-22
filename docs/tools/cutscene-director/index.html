@@ -610,7 +610,7 @@
     .add-stage-grid { grid-template-columns: repeat(2,1fr); }
   }
 </style>
-<script src="../../js/panel-ui.js?v=20261217ha611710"></script>
+<script src="../../js/panel-ui.js?v=20261222h55d6bd1"></script>
 </head>
 <body>
 <dialog id="sceneExportDialog" aria-labelledby="sceneExportTitle" style="width:min(90vw,700px);max-height:85vh;overflow:auto;background:var(--panel);color:var(--text);border:2px solid var(--line)">
@@ -910,7 +910,7 @@
 <script src="../../js/interior-door-tiles.js?v=20261213guardCustodyMerge1"></script>
 
 <!-- ── NPC avatar rendering (portrait rig → two-plane 3D avatar) ───────── -->
-<script src="../../config/scratchbones-config.js?v=20261222h3167068"></script>
+<script src="../../config/scratchbones-config.js?v=20261222h8a89f02"></script>
 <script>
   // scratchbones-config.js's asset paths are authored repo-root-relative
   // (docs/assets/, docs/config/) for the top-level game page; this tool
@@ -928,7 +928,7 @@
 <script src="../../js/local-db-overrides.js"></script>
 <script src="../../js/sprite-recolor.js?v=20261220hf022f0e"></script>
 <script src="../../js/repo-pattern-library.js?v=20261111h873ccf1"></script>
-<script src="../../js/clothing-weaving-system.js?v=20261220h682fe2c"></script>
+<script src="../../js/clothing-weaving-system.js?v=20261222hd8684c2"></script>
 <script src="../../config/npcs/clothing-patterns.js?v=npcappearance1"></script>
 <script src="../../js/npc-wardrobe.js?v=20261213materialColors2"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
@@ -1147,7 +1147,7 @@
       addStage("jubmirFacePlayer",{ type:"turn", actorId:actors.jubmir.id, mode:"actor", targetActorId:actors.player.id, angle:0, duration:.3, next:"__next__" }),
       addStage("jubmirQuestion",{ type:"talk", speakerId:actors.jubmir.id, text:"Are you alright? Are you hurt?", next:"__next__" }),
       addStage("playerChoice",{ type:"choice", speakerId:actors.player.id, text:"How do you answer?",
-        options:[ { text:"I'm fine", next:"" }, { text:"Who in the void are you?", next:"" } ] }),
+        options:[ { text:"I'm fine", next:"" }, { text:"Who are you?", next:"" } ] }),
       addStage("fineReply",{ type:"talk", speakerId:actors.jubmir.id, text:"Well your wounds say otherwise.", next:"" }),
       addStage("whoReply",{ type:"talk", speakerId:actors.jubmir.id, text:"My name's Jubmir, I'm a trader — but my primary interest right now is making sure you don't bleed out and die.", next:"" }),
       addStage("healerLine",{ type:"talk", speakerId:actors.jubmir.id, text:"We need to get you to a healer. Can you walk?", next:"__next__" }),
