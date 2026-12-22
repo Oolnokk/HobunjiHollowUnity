@@ -271,7 +271,14 @@ assert(simplePuzzles.includes('safePathCells') && simplePuzzles.includes('GRID_R
 assert(simplePuzzles.includes('devRandomRuinMandatoryTraversal') && simplePuzzles.includes('usedHallways.add(hall.id)'), 'safe-path grids must occupy a required hallway crossing rather than a bypassable room-center square');
 assert(simplePuzzles.includes('updateAttachedRope') && simplePuzzles.includes('ROPE_GRAVITY') && ropeCore.includes('rope.omega'), 'rope traversal must use a real pendulum state rather than teleporting between platforms');
 assert(inputClaims.includes("'Hold to Stop / Adjust Rope'"), 'shared rope control projection labels the held brake/adjust action');
-assert(ropeCore.includes('Number.isFinite(move.cameraYaw)') && simplePuzzles.includes('adjustmentIntent(rope)') && ropeCore.includes('rope.length = Math.max'), 'held rope braking must allow reorientation and rope-length adjustment');
+assert(simplePuzzles.includes('adjustmentIntent(rope)'), 'the ruin routes held adjustment into RopeCore');
+{
+  const RC=require('../docs/js/rope-core.js'); // Exercise the real adjustment math instead of pinning its clamp implementation.
+  const rope=RC.create({anchor:{x:2,y:4,z:2},length:2.2,maxLength:2.5,angle:.4});
+  rope.braking=true;rope.omega=1;
+  RC.stepAttached(rope,{forward:1,side:0,cameraYaw:1},.05);
+  assert(rope.yaw===1 && rope.length<2.2 && rope.omega===0,'held rope braking allows camera reorientation and length adjustment while clearing momentum');
+}
 assert(simplePuzzles.includes('player?.inputX') && simplePuzzles.includes('player?.inputY') && simplePuzzles.includes('player?.inputStrength'), 'rope pumping/reorientation must consume the game-published movement intent rather than velocity the rope runtime zeroes');
 assert(simplePuzzles.includes('doorwayCrossing') && simplePuzzles.includes("activateCheckpoint('ruin-entry'"), 'ruin entry and every doorway must feed session checkpoint tracking');
 assert(game.includes("function respawnPlayer(reason = 'death')") && game.includes("window.DevRandomRuinSimplePuzzles?.respawnAtCheckpoint?.(reason)"), 'canonical respawnPlayer must offer every death source to the active ruin checkpoint before mine/totem/farm recovery while preserving its diagnostic reason');

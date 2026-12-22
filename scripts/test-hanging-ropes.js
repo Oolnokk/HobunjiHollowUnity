@@ -52,7 +52,7 @@ function strikeAndRun(travelled, seconds = 6) {
 }
 const weak = strikeAndRun(0.1);
 assert(weak.rel, 'a weak strike still ends with the burden let go'); assert.equal(weak.rel.cause, 'rope-drop', 'let go at the forward apex');
-assert(Math.hypot(weak.rel.v.x, weak.rel.v.y, weak.rel.v.z) < 1.2, 'at the apex it is nearly still, so it simply drops');
+assert(Math.hypot(weak.rel.v.x, weak.rel.v.z) < 1e-9, 'a drop at the apex cannot launch backward');
 assert(weak.evs.includes('rope:swing') && weak.evs.includes('rope:release'));
 const strong = strikeAndRun(1.6);
 assert(strong.rel, 'a full-lunge strike releases'); assert.equal(strong.rel.cause, 'rope-launch', 'past the steep-angle limit it is flung, not dropped');
@@ -128,19 +128,19 @@ assert.equal(HR.strikeSpeed(0), HR.CONFIG.minSpeed); assert.equal(HR.strikeSpeed
 { let last = -1; for (const d of [0, 0.2, 0.5, 0.8, 1.2, 1.6]) { const v = HR.strikeSpeed(d); assert(v >= last); last = v; } }
 assert.equal(HR.strikeSpeed(undefined), HR.CONFIG.minSpeed); assert.equal(HR.strikeSpeed(-3), HR.CONFIG.minSpeed);
 
-// ---- the burden swings with the ORIGINAL rope behavior: an owned rope steps exactly like RopeCore.stepIdle
+// ---- the burden swings with the ORIGINAL rope behavior: an owned loaded rope steps exactly like a rider with neutral input
 reset(); r = rope(); b = burden('twin'); HR.attach(r, b);
 HR.applyStrike(r, 1, 0, 4);   // sets the swing; then compare the owned rope's motion to a bare core rope given the same state
 const twin = RopeCore.create({ anchor: r.anchor, yaw: r.yaw, length: r.length, maxLength: r.maxLength }); twin.omega = r.omega; twin.angle = r.angle; twin.bob = RopeCore.bobAt(twin); twin.lastSafeBob = RopeCore.clonePoint(twin.bob);
 r.detachAngleRad = 99; r.armed = false; // keep it swinging: no release rules in this comparison
-for (let i = 0; i < 40; i++) { HR.tick(0.05); RopeCore.stepIdle(twin, 0.05, null); twin.lastSafeBob = RopeCore.clonePoint(twin.bob); }
-assert.strictEqual(r.angle, twin.angle, 'angle matches the original rope step for step'); assert.strictEqual(r.omega, twin.omega, 'and so does omega');
+for (let i = 0; i < 40; i++) { HR.tick(0.05); RopeCore.stepAttached(twin, {forward:0,side:0}, 0.05, null); twin.lastSafeBob = RopeCore.clonePoint(twin.bob); }
+assert.strictEqual(r.angle, twin.angle, 'angle matches the rider step for step'); assert.strictEqual(r.omega, twin.omega, 'and so does omega');
 assert.deepEqual([b.group.position.x, b.group.position.y, b.group.position.z], [twin.bob.x, twin.bob.y, twin.bob.z], 'the burden hangs at the rope bob');
 
 // ---- a long frame is split so it behaves like the original's frame-rate-bounded steps
 reset(); r = rope(); b = burden('long'); HR.attach(r, b); HR.applyStrike(r, 1, 0, 3); r.detachAngleRad = 99; r.armed = false;
 const split = RopeCore.create({ anchor: r.anchor, yaw: r.yaw, length: r.length, maxLength: r.maxLength }); split.omega = r.omega; split.bob = RopeCore.bobAt(split); split.lastSafeBob = RopeCore.clonePoint(split.bob);
-HR.tick(0.1); RopeCore.stepIdle(split, 0.05, null); split.lastSafeBob = RopeCore.clonePoint(split.bob); RopeCore.stepIdle(split, 0.05, null);
+HR.tick(0.1); RopeCore.stepAttached(split, {forward:0,side:0}, 0.05, null); split.lastSafeBob = RopeCore.clonePoint(split.bob); RopeCore.stepAttached(split, {forward:0,side:0}, 0.05, null);
 assert.strictEqual(r.angle, split.angle, 'a 0.1 s frame is two 0.05 s steps');
 
 // ---- a rope already swinging keeps its plane and gains the strike's component along it
@@ -157,8 +157,12 @@ const ext = RopeCore.create({ anchor: { x: 20, y: 4, z: 20 }, yaw: 0, length: 2.
 assert(HR.adoptRope(ext, { mapId: MAP, scene }) === ext); assert.equal(ext.external, true);
 const eb = burden('eb'); assert.equal(HR.attach(ext, eb), true);
 HR.tick(0.05); assert.strictEqual(ext.angle, 0, 'the rope is not stepped by HangingRopes: its owner steps it');
-HR.applyStrike(ext, 1, 0, 4); const owner = () => { RopeCore.stepIdle(ext, 0.05, null); ext.lastSafeBob = RopeCore.clonePoint(ext.bob); };
-let guard = 0; while (!released.length && guard++ < 400) { owner(); HR.tick(0.05); }
+HR.applyStrike(ext, 1, 0, 4);
+let guard = 0; while (!released.length && guard++ < 400) {
+  HR.stepAdoptedBurden(ext,.05,(_from,_to,owner)=>{assert.equal(owner,ext,'the host sweep gets the actual rope, not the player flight');return false;});
+  assert.deepEqual([eb.group.position.x,eb.group.position.y,eb.group.position.z],[ext.bob.x,ext.bob.y,ext.bob.z],'payload synchronizes in the same native physics step');
+  const angle=ext.angle; HR.tick(.05); assert.equal(ext.angle,angle,'combat tick never integrates the adopted rope a second time');
+}
 assert(released.length === 1 && /rope-/.test(released[0].cause), 'an adopted rope releases by the same rules');
 assert.equal(ext.burden, null, 'and is free again'); assert.equal(ext.mesh.parent, scene, 'its owner keeps its mesh');
 assert.equal(HR.removeRope(ext), true); assert.equal(ext.mesh.parent, scene, 'removing an adopted rope never disposes the owner\'s mesh');
@@ -166,4 +170,39 @@ reset(); const ridden = RopeCore.create({ anchor: { x: 20, y: 4, z: 20 }, length
 assert.equal(HR.canAttach(ridden, burden('nope')), false, 'a rope a rider is on cannot take a burden');
 assert.equal(HR.adoptRope({}, {}), null, 'something that is not a rope is refused');
 
+// Opposing impulses that exactly cancel at equilibrium cannot leave an armed,
+// permanently stationary trap. A subsequent real strike restarts motion.
+reset(); r=rope(); b=burden('cancelled-impulse'); HR.attach(r,b);
+assert(HR.applyStrike(r,1,0,3)); assert(HR.applyStrike(r,-1,0,3));
+assert.equal(r.omega,0);assert.equal(r.armed,false);
+assert.equal(HR.applyStrike(r,NaN,0,3),false,'reject non-finite attack vectors');
+run(.5);assert.equal(released.length,0);
+assert(HR.applyStrike(r,1,0,3));run(3);assert.equal(released.length,1);
+
+// In a ruin, a host collision stops and releases the payload in that same
+// native update, even when the combat tick has not run.
+reset();
+const stopped=RopeCore.create({anchor:{x:4,y:4,z:4},length:2.4});stopped.id='blocked-adopted';
+stopped.bob=RopeCore.bobAt(stopped);stopped.lastSafeBob=RopeCore.clonePoint(stopped.bob);
+HR.adoptRope(stopped,{mapId:MAP,scene});const blockedBurden=burden('blocked-burden');
+assert(HR.attach(stopped,blockedBurden));assert(HR.applyStrike(stopped,1,0,4));
+assert(HR.stepAdoptedBurden(stopped,.05,()=>true));
+assert.equal(released.length,1);assert.equal(released[0].cause,'rope-drop');
+assert.equal(stopped.burden,null);assert.equal(stopped.collisionStops,1);
+assert(Math.hypot(released[0].v.x,released[0].v.z)<1e-9,'an obstacle stops the launch rather than bouncing the cask backwards');
+HR.tick(.05);assert.equal(released.length,1);
+// A failed flight handoff cannot free the rope or strand its payload in the
+// air; retry exactly once successfully when the shared flight receiver returns.
+reset(); r=rope(); b=burden('retry-flight'); assert(HR.attach(r,b));
+const receiver=Shattercasks.releaseBurdenWithVelocity;
+Shattercasks.releaseBurdenWithVelocity=()=>false;
+assert(HR.applyStrike(r,1,0,9.5));
+for(let i=0;i<200&&!r.pendingRelease;i++)HR.tick(.05);
+assert(r.pendingRelease);assert.equal(r.burden,b);assert.equal(released.length,0);
+assert.equal(RopeCore.isFree(r),false);
+const pendingAngle=r.angle;HR.tick(.05);assert.equal(r.angle,pendingAngle);
+assert.equal(events.filter(e=>e[0]==='rope:release').length,0);
+Shattercasks.releaseBurdenWithVelocity=receiver;HR.tick(.05);
+assert.equal(r.burden,null);assert.equal(r.pendingRelease,null);assert.equal(released.length,1);
+assert.equal(events.filter(e=>e[0]==='rope:release').length,1);
 console.log('hanging-ropes: ok');

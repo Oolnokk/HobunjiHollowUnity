@@ -261,6 +261,7 @@
 
   function beginRopeRide(rope) {
     const player = deps?.player, bob = rope?.bob;
+    if (!window.RopeCore?.isFree?.(rope)) return false; // A loaded or already-ridden rope cannot transfer airborne ownership.
     if (!player || !bob || !Number.isFinite(bob.y)) return false;
     if (player._freeJump) reset(player, 'caught rope');
     const x = bob.x, z = bob.z;

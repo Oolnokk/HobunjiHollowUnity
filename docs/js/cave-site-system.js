@@ -2312,19 +2312,24 @@
     const cache = plan.cache; // The authored chest now requires an explicit press instead of proximity auto-loot.
     if (profile && cache && cache.col === col && cache.row === row && !stateFor(profile).cacheOpened
       && caveDistanceTiles(cache) <= CACHE_OPEN_RADIUS_TILES) {
+      const identity = stateIdentity; // Already resolved by stateFor above; snapshot the prompt's world/cycle.
+      const restoreGeneration = deferredSaveGeneration; // A restored save invalidates even an old prompt from the same scene.
       return {
         id: cache.id, type: 'treasure_chest', col, row, label: '🗝️ Hidden Cave Cache',
         getButtons: () => [{ icon: '🗝️', label: 'Pick Cave Cache Lock', action: 'obj_pick_cave_cache', style: 'primary', allowed: true }],
         onAction(action) {
           if (action !== 'obj_pick_cave_cache') return { ok: false, message: 'Unknown action.' };
           const valid = () => String(wildlifeDeps?.getCurrentArea?.() || '') === id
-            && plansByMapId.get(id) === plan && !stateFor(profile).cacheOpened
+            && currentStateIdentity() === identity && deferredSaveGeneration === restoreGeneration
+            && plansByMapId.get(id) === plan && sitesByMapId.get(id) === profile && !stateFor(profile).cacheOpened
             && caveDistanceTiles(cache) <= CACHE_OPEN_RADIUS_TILES;
           if (!valid()) return { ok: false, message: 'The cache is out of reach.' };
+          const generation = window.WildlifeSpawn?.denTurnoverStateForCavern?.(id)?.generation || 0; // Read at the press only, not each animation frame.
           const started = window.ChestLockpicking?.open?.({
-            id: cache.id, title: 'Hidden Cave Cache', tier: cache.tier || 2,
+            id: cache.id + ':site:' + JSON.stringify([profile.signature, identity, generation]), title: 'Hidden Cave Cache', tier: cache.tier || 2,
+            resumeCompleted: false, // A still-sealed cache always requires a real final set, even if a past save recorded a completed lock.
             valid,
-            onSuccess: () => grantCacheLoot(profile, plan, stateFor(profile)), // Keep the original saved cave loot path.
+            onSuccess: () => valid() && grantCacheLoot(profile, plan, stateFor(profile)), // Keep the original saved cave loot path.
           });
           return { ok: false, message: started ? '' : 'Lockpicking unavailable.', deferMemberSave: true };
         },

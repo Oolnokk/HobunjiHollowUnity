@@ -464,12 +464,20 @@
     const id = String(options.id || 'chest');
     const scope = profileScope(); // Scope all progress and validate character switches.
     const saved = readProgress(id, tier, cfg.stages); // Re-entry uses canonical character/world lock state instead of a fresh run.
+    const replayFinal = options.resumeCompleted === false && saved?.stage === cfg.stages; // A still-closed physical cache cannot auto-award a historical completion.
+    if (replayFinal) {
+      saved.stage = cfg.stages - 1; // Keep secured partial sets but require one actual successful set.
+      saved.streak = 0; saved.streakScore = 0;
+      saved.bestStreak = 0; saved.bestScore = 0; // Historical completion can't contribute bonus rewards to the still-locked chest.
+      saved.failedStage = false; saved.persistedSignature = null;
+    }
     session={id,tier,cfg,scope,valid:options.valid,onSuccess:options.onSuccess,onCancel:options.onCancel,
       phase:saved?.stage===cfg.stages?'reward-ready':'playing',stage:saved?.stage||0,misses:saved?.misses||0,elapsed:0,rings:[],firstCatch:-1,transitionMs:0,lastInput:'',
       streak:saved?.streak||0,streakScore:saved?.streakScore||0,bestStreak:saved?.bestStreak||0,bestScore:saved?.bestScore||0,
       failedStage:saved?.failedStage||false,persistedSignature:saved?.persistedSignature||null,
       stutters:0,graceUntil:0,lastStallMs:0};
-    if (scope && deferredProgress.has(progressKey(scope,id))) saveProgress(session, 'retry queued progress');
+    if (replayFinal) saveProgress(session, 'revalidate sealed chest');
+    else if (scope && deferredProgress.has(progressKey(scope,id))) saveProgress(session, 'retry queued progress');
     root.querySelector('#chestLockTitle').textContent=String(options.title||'Chest Lock');
     root.setAttribute('aria-hidden','false');
     makeRings();announce(session.phase==='reward-ready' ? 'Lock already picked. Opening…' : saved?.stage ? 'Previously secured sets remain complete. Catch the next set.' : 'Catch every rotating notch before the first ring slips.');
