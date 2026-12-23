@@ -352,6 +352,7 @@
     }
   }
 
+  const STATUE_BREAK_PITCH = 1.6; // A small sculpture cracks higher than a mined boulder.
   // Any blast that reaches the statue destroys it (an explosion near a plinth is what the demolitionists are for).
   let blastUnsub = null;
   function ensureBlastListener() {
@@ -365,6 +366,7 @@
         if (distance > Number(p.radius || 0)) continue;
         enc.statueDestroyed = true; // the plinth empties either way; this tells a destroyed statue from one the player took back
         emit('encounter:statue-destroyed', { scope: enc.mapId, encounterId: enc.id, sourceId: p.sourceId || null });
+        window.AudioSystem?.playObjectSfxKeyAt?.('breakRock', statue.x, statue.z, enc.mapId, statue.y, { pitch: STATUE_BREAK_PITCH, volumeScale: 1.2, earshotTiles: 18 }); // The stone break, pitched up so it reads through the blast that caused it.
         window.Shattercasks?.discardBurden?.(plinth.payload); // the plinth's own payload watch then reverses the press; the dispenser returns a statue
       }
     });

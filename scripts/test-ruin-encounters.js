@@ -143,10 +143,12 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
 
   // ---- a blast reaching the statue destroys it; the press reverses (plinth's own watch) and the run fails then re-arms
   events.length = 0;
+  const cues = []; window.AudioSystem = { playObjectSfxKeyAt: (key, x, z, mapId, y, opts) => cues.push({ key, pitch: opts.pitch }) };
   window.WorldEvents.emit('blast', { scope: MAP, x: 8, z: 5, radius: 1.5, sourceId: 'bomb' });
   assert(!types().includes('encounter:statue-destroyed'), 'out of the blast radius: the statue is fine');
   window.WorldEvents.emit('blast', { scope: MAP, x: 5.5, z: 5, radius: 2, sourceId: 'bomb' });
   assert(types().includes('encounter:statue-destroyed')); assert.equal(discarded.at(-1)?.id, 'statue');
+  assert.equal(cues.length, 1, 'only the blast that reaches the statue cracks it'); assert.equal(cues[0].key, 'breakRock'); assert(cues[0].pitch > 1, 'the statue break is the stone break pitched up');
   await run(0.2);
   assert(types().includes('encounter:failed'), 'the lost statue fails the attempt');
   assert.equal(enc.state, 'waiting', 'retry re-arms');
