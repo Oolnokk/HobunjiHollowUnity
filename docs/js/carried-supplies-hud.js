@@ -39,6 +39,8 @@
     const jugCanvas = make('canvas', 'cs-jug-art', jug);
     jugCanvas.width = 141; jugCanvas.height = 160; // Source jar frame: no layout jump while the recolor renders.
     const jugCount = make('span', 'cs-jug-count', jug);
+    const jugLeft = make('span', 'cs-jug-left', jugCount); // Colored by how much is left.
+    const jugMax = make('span', 'cs-jug-max', jugCount);
     const torch = make('div', 'cs-torch', root);
     torch.setAttribute('role', 'img');
     torch.hidden = true;
@@ -46,7 +48,7 @@
     const fresh = make('canvas', 'cs-torch-art cs-torch-fresh', torch);
     const flame = make('canvas', 'cs-flame', torch);
     flame.width = FLAME.width; flame.height = FLAME.height;
-    nodes = { root, jug, jugCanvas, jugCount, torch, spent, fresh, flame };
+    nodes = { root, jug, jugCanvas, jugLeft, jugMax, torch, spent, fresh, flame };
     return nodes;
   }
 
@@ -213,7 +215,11 @@
     if (!nodes) return;
     nodes.jug.hidden = !filled;
     if (!filled) return;
-    nodes.jugCount.textContent = `${state.units}/${state.capacity}`;
+    nodes.jugLeft.textContent = String(state.units);
+    nodes.jugMax.textContent = `/${state.capacity}`;
+    // Hue 120 (green) when full down to 0 (red) on the last unit; an empty jug is hidden.
+    const left = Math.max(0, Math.min(1, (state.units - 1) / Math.max(1, state.capacity - 1)));
+    nodes.jugLeft.style.color = `hsl(${Math.round(120 * left)}, 90%, 55%)`;
     nodes.jug.setAttribute('aria-label', `${state.label}: ${state.units} of ${state.capacity} units`);
   }
 

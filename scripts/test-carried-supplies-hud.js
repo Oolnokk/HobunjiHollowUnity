@@ -45,7 +45,14 @@ contents = { liquid: 'water', units: 7, capacity: 12, color: 0x89c9ff, label: 'W
 sync();
 assert(flame.motes.length < halfMotes && Math.min(...flame.motes.map(m => m.y)) > halfTop, 'the flame shrinks');
 assert.strictEqual(jug.hidden, false);
-assert.strictEqual(jug.children[1].textContent, '7/12');
+const [left, max] = jug.children[1].children;
+assert.strictEqual(left.textContent + max.textContent, '7/12');
+const hue = () => Number(left.style.color.match(/hsl\((\d+)/)[1]);
+const sevenHue = hue();
+contents = { ...contents, units: 12 }; sync();
+assert.strictEqual(hue(), 120, 'full is green');
+contents = { ...contents, units: 1 }; sync();
+assert(hue() === 0 && sevenHue > 0 && sevenHue < 120, 'the last unit is red, part-full in between');
 
 remaining = 0;
 contents = { liquid: null, units: 0, capacity: 0, color: null };
