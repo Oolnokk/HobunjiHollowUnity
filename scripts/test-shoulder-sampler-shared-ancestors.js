@@ -59,4 +59,29 @@ compare('custom matrix updater',false);
 assert.equal(counts.get(root),2,'custom update falls back to the original recursive walk');
 delete right.updateWorldMatrix;
 mesh.bindMode='detached';mesh.position.set(10,5,1);compare('detached skin',false);
+
+// A hand-placed XYZ socket (no portrait pixel) sits on its authored point at rest and then rides the skin.
+{
+  const owner=new T.Group(), art=new T.Group(), boneA=new T.Bone();
+  owner.add(art); art.add(boneA);
+  const plane=geo.clone(); Object.assign(plane.userData,geo.userData);
+  plane.setAttribute('position',new T.Float32BufferAttribute(coords.flatMap((v,i)=>i%2?[]:[v-.5,.5-coords[i+1],0]),3)); // Centered 1x1 portrait.
+  plane.setAttribute('skinIndex',new T.Uint16BufferAttribute(Array.from({length:6},()=>[0,0,0,0]).flat(),4));
+  plane.setAttribute('skinWeight',new T.Float32BufferAttribute(Array.from({length:6},()=>[1,0,0,0]).flat(),4));
+  const skin=new T.SkinnedMesh(plane); art.add(skin); skin.position.z=.02;
+  owner.position.set(3,1,-2); owner.rotation.y=.7; owner.updateMatrixWorld(true);
+  skin.bind(new T.Skeleton([boneA]));
+  art.userData.neckRig={skinnedPlane:skin}; art.userData.sourceCanvas={width:100,height:100};
+  context.PNGPlaneAvatar={resolveSkinnedPortraitRoot:()=>art,getPortraitsFlipped:()=>true}; // Literal XYZ must ignore the mirror.
+  const literal=context.ShoulderPetAttachmentRuntime.createPerchSampler(T), out=new T.Vector3();
+  for(const local of [{x:.2,y:.1,z:.05},{x:.9,y:.8,z:-.01}]){ // Second socket lies outside the portrait grid.
+    const authored=owner.localToWorld(new T.Vector3(local.x,local.y,local.z));
+    assert(literal(owner,null,out,local),'literal socket resolves against the skin');
+    assert(out.distanceTo(authored)<1e-6,'literal socket keeps its authored point at rest');
+    boneA.position.y+=.25; owner.updateMatrixWorld(true);
+    literal(owner,null,out,local);
+    assert(Math.abs(out.y-authored.y-.25)<1e-6,'literal socket follows the deforming skin');
+    boneA.position.y-=.25; owner.updateMatrixWorld(true);
+  }
+}
 console.log('shoulder skin sampler: live pose parity, shared ancestors, manual matrices and compatibility fallback passed');

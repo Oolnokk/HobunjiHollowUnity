@@ -72,8 +72,30 @@
       }
       return null;
     }
-    function sample(owner,pixel,out) {
-      if(!pixel || !Number.isFinite(Number(pixel.x)) || !Number.isFinite(Number(pixel.y)))return null;
+    const restMesh = new THREE.Vector3(), restWorld = new THREE.Vector3(), restOffset = new THREE.Vector3(); // Literal-XYZ sockets only.
+    // A hand-placed socket (no portrait pixel) is a point in the owner's rest frame.
+    // Find the portrait surface under it, so it rides the skin like a pixel does;
+    // the returned u/v use the mesh's geometric X (literal XYZ is never mirrored),
+    // and restOffset keeps whatever the authored point sits off that surface.
+    function restSurfaceUv(owner,mesh,local) {
+      const geo=mesh.geometry,rows=geo?.userData?.portraitGridRows,box=geo?.boundingBox||(geo?.computeBoundingBox?.(),geo?.boundingBox);
+      if(!rows?.length || !box || !owner.localToWorld || !mesh.worldToLocal || !mesh.localToWorld)return null;
+      const u0=geo.userData.portraitGridU0??0,u1=geo.userData.portraitGridU1??1;
+      const width=(box.max.x-box.min.x)/(u1-u0),height=(box.max.y-box.min.y)/(rows[rows.length-1]-rows[0]); // The grid may be cropped; recover the uncropped portrait size.
+      if(!(width>0 && height>0))return null;
+      owner.updateWorldMatrix?.(true,false);mesh.updateWorldMatrix?.(true,false);
+      owner.localToWorld(restWorld.set(Number(local.x)||0,Number(local.y)||0,Number(local.z)||0));
+      mesh.worldToLocal(restMesh.copy(restWorld));
+      const clampTo=(value,low,high)=>Math.min(high,Math.max(low,value));
+      const round=value=>Math.round(value*1e5)/1e5; // Matrix round-trip noise must not recompile the cached triangle every frame.
+      const u=clampTo(round(restMesh.x/width+.5),u0,u1),v=clampTo(round(.5-restMesh.y/height),rows[0],rows[rows.length-1]);
+      mesh.localToWorld(restOffset.set((u-.5)*width,(.5-v)*height,0));
+      restOffset.subVectors(restWorld,restOffset);
+      return {u,v};
+    }
+    function sample(owner,pixel,out,local) {
+      const fromPixel=!!pixel && Number.isFinite(Number(pixel.x)) && Number.isFinite(Number(pixel.y));
+      if(!fromPixel && !(local && Number.isFinite(Number(local.y))))return null;
       const api=window.PNGPlaneAvatar;
       let root=api?.resolveSkinnedPortraitRoot?.(owner);
       // A cached descendant can still have a parent after its entire avatar
@@ -85,7 +107,9 @@
       const mesh=root?.userData?.neckRig?.skinnedPlane,geo=mesh?.geometry,skeleton=mesh?.skeleton;
       const canvas=root?.userData?.sourceCanvas,w=Number(canvas?.naturalWidth||canvas?.width),h=Number(canvas?.naturalHeight||canvas?.height);
       if(mesh && skeleton?.bones?.length && mesh.bindMatrix && w>0 && h>0 && point.applyMatrix4){
-        const u=(api.getPortraitsFlipped?.()?w-Number(pixel.x):Number(pixel.x))/w,v=Number(pixel.y)/h;
+        const rest=fromPixel?null:restSurfaceUv(owner,mesh,local);
+        if(!fromPixel && !rest)return null;
+        const u=fromPixel?(api.getPortraitsFlipped?.()?w-Number(pixel.x):Number(pixel.x))/w:rest.u,v=fromPixel?Number(pixel.y)/h:rest.v;
         const pos=geo?.getAttribute?.('position'),uv=geo?.getAttribute?.('uv'),indices=geo?.getAttribute?.('skinIndex'),weights=geo?.getAttribute?.('skinWeight');
         if(!cached || cached.mesh!==mesh || cached.geo!==geo || cached.u!==u || cached.v!==v
           || cached.pos!==pos || cached.uv!==uv || cached.indices!==indices || cached.weights!==weights
@@ -111,9 +135,11 @@
           // In attached mode the final mesh world matrix cancels bindMatrixInverse.
           // Detached skins instead retain their explicit inverse bind and mesh frame.
           if(mesh.bindMode==='detached'){mesh.updateWorldMatrix(true,false);out.applyMatrix4(mesh.bindMatrixInverse).applyMatrix4(mesh.matrixWorld);}
+          if(!fromPixel)out.add(restOffset);
           return out;
         }
       }
+      if(!fromPixel)return null; // A literal socket on a portrait without a skinned grid stays rigid.
       // Legacy/irregular portrait builders retain the shared authoritative resolver.
       // The frame API is a compatibility fallback for old standalone editor fixtures.
       if(typeof api?.resolveSkinnedPixelWorldPosition==='function')return api.resolveSkinnedPixelWorldPosition(owner,pixel,out);
@@ -259,7 +285,7 @@
       // five samples and a tangent frame. A degenerate tangent must not discard a valid center.
       const needsSurfaceFrame = s_shoulderPetRotationSource!=='head' && s_shoulderPetRotationSource!=='body' && s_shoulderPetRotationSource!=='bodyNeckMidpoint' && s_shoulderPetRotationSource!=='world';
       const perchFrame = needsSurfaceFrame ? window.PNGPlaneAvatar?.resolveSkinnedPixelWorldFrame?.(playerMesh, perch.sourcePixel) : null;
-      const livePerch = perchFrame?.position || samplePerch(playerMesh,perch.sourcePixel,sampledPerch);
+      const livePerch = perchFrame?.position || samplePerch(playerMesh,perch.sourcePixel,sampledPerch,perch);
       const perchWorldPosition = livePerch
         || playerMesh.localToWorld(new THREE.Vector3(perch.x || 0, perch.y || 0, perch.z || 0));
       const renderedPerchX = livePerch ? playerMesh.worldToLocal(perchInOwnerSpace.copy(perchWorldPosition)).x : perch.x; // Use the side the pet is actually perched on after portrait UV mirroring.
@@ -347,7 +373,7 @@
         gripLocalPosition: useRenderedGrip ? rawGrip : null, // Final transform uses this to measure the real world grip from the pet's updated THREE matrix.
         gripSource: grip.source || 'authored-shoulder-grip', // Reports whether the foot socket is authored or derived from a flying sprite.
         rotationFrameWorldQuaternion: selectedRotationQuaternion,
-        perchPositionSource: livePerch ? 'player-authored-skinned-pixel' : 'player-body-local-fallback',
+        perchPositionSource: !livePerch ? 'player-body-local-fallback' : perch.sourcePixel ? 'player-authored-skinned-pixel' : 'player-authored-skinned-point',
         perchSourcePixel: perch.sourcePixel || null, // Used for one render-boundary correction against the final composed pose.
         perchLocalPosition: perch, // Rigid avatar fallback uses the same authored local socket.
         rotationSource: resolvedRotationSource,
@@ -418,7 +444,7 @@
         ? alignedGripWorldPosition.distanceTo(finalTransform.perchWorldPosition)
         : null; // Pixel Probe now measures real world transform drift, including genotype scaling and breathing.
       group.userData.hobunjiShoulderPetAttachment = { // Mobile-visible Pixel Probe diagnostics for this final authoritative pin.
-        recentChange: fallbackPlayerMesh ? 'Legacy shoulder pet uses the upright owner heading.' : 'Upright observation poses and independent head glances use the authored grip.',
+        recentChange: fallbackPlayerMesh ? 'Legacy shoulder pet uses the upright owner heading.' : 'Hand-placed XYZ perches ride the portrait skin; inward/outward idle swaps are back on.',
         rotationSource: finalTransform.rotationSource || finalTransform.faceRotationSource,
         positionSource: finalTransform.perchPositionSource,
         expectedWorldPosition: finalTransform.worldPosition.toArray(),
@@ -452,7 +478,7 @@
           const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),source:null,inverted:false,followYaw:0,referenceYaw:0,followReady:false};
           pin=(undo,renderDebug)=>{
             if(group.visible===false || !group.parent || record.owner!==getPlayerMesh())return false;
-            const target=samplePerch(record.owner,record.pixel,renderPerch);
+            const target=samplePerch(record.owner,record.pixel,renderPerch,record.local);
             if(!target){
               if(!record.owner?.localToWorld)return false;
               record.owner.updateWorldMatrix?.(true,false);
@@ -515,7 +541,7 @@
             }
             const debug=group.userData.hobunjiShoulderPetAttachment;
             if(debug){
-              debug.renderPin={source:target?'live-skinned-pixel':'local-fallback',beforeError:before,afterError:renderGrip.distanceTo(renderPerch),
+              debug.renderPin={source:target?(record.pixel?'live-skinned-pixel':'live-skinned-point'):'local-fallback',beforeError:before,afterError:renderGrip.distanceTo(renderPerch),
                 perch:renderPerch.toArray(),grip:renderGrip.toArray(),corrected:changed || rotationChanged,
                 finalFollowSource:record.source,finalFollowYawDeg:2*Math.atan2(heading.y,heading.w)/radiansPerDegree};
               if(renderDebug)renderDebug.shoulderPerchPin=debug.renderPin;
