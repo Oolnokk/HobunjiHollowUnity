@@ -704,8 +704,25 @@
     const elsewhere = pickSpacedTiles(rng, candidates, needed - behind.length, localBlocked, 1.45);
     const extra = [...behind, ...elsewhere];
     mapData.oreRocks = [...(mapData.oreRocks || []), ...extra.map(tile => ({ col: tile.col, row: tile.row, oreKind: mineOreKind(rng) }))];
+    addLowerUpgradeOre(mapData, makeRng(`${plan.profile.signature}:lower-upgrade-ore`)); // Own stream: cave layout and ordinary ores are unchanged.
     plan.mineRocks = mapData.oreRocks.filter(rock => !rock.caveSeparator).map(rock => ({ col: rock.col, row: rock.row, oreKind: rock.oreKind })); // Excavatable stone walls do not count as ore deposits.
     for (const rock of mapData.oreRocks) blockedKeys.add(tileKey(rock.col, rock.row));
+  }
+
+  // Turns a few deposits into upgrade ore from below the unlocked mine tier.
+  function addLowerUpgradeOre(mapData, rng) {
+    const reforge = window.MetalReinforcement;
+    if (!reforge?.rollLowerTierOreKey) return;
+    const [min, max] = reforge.LOWER_ORE_DROPS.caveRocks;
+    const rocks = mapData.oreRocks.filter(rock => !rock.caveSeparator);
+    let want = min + Math.floor(rng() * (max - min + 1));
+    while (want-- > 0 && rocks.length) {
+      const rock = rocks.splice(Math.floor(rng() * rocks.length), 1)[0];
+      const oreKey = reforge.rollLowerTierOreKey(rng);
+      if (!oreKey) return;
+      rock.oreKind = oreKey;
+      if (rock.oreKey !== undefined) rock.oreKey = oreKey;
+    }
   }
 
   function addBanditLayer(mapData, rng, candidates, blockedKeys, plan) {
