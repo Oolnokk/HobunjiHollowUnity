@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   if (window.PickingPatternGameUI) return;
-  const EDITOR_SRC = 'tools/kurraya-music-lab/index.html?player=1&v=2';
+  const EDITOR_SRC = 'tools/kurraya-music-lab/index.html?player=1&v=3';
 
   function button(text,onClick) {
     const node = document.createElement('button');

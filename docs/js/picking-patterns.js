@@ -68,7 +68,7 @@
 
   // Figures shipped with the game that were written in the editor.
   const BEAT_GALLOP = [0,2,3]; // Sixteenths struck in every beat; the second one rests.
-  const BUILTINS = Object.freeze([Object.freeze({id:'strum-1',name:'Strum 1',division:DIVISION,cycle:'bar',
+  const BUILTINS = Object.freeze([Object.freeze({id:'strum-1',name:'Gallop',division:DIVISION,cycle:'bar',
     steps:Array.from({length:12},(_,slot) => ({voices:BEAT_GALLOP.includes(slot % DIVISION) ? ['f0','f-1','r-1'] : [],accent:'auto'}))})]);
 
   // The player's library, shared by the editor, the game's loadout and the instrument (same browser and origin).
