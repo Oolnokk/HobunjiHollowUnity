@@ -3576,11 +3576,29 @@
     updateDebugState();
   }
 
+  const pluckAttackStarts = new WeakMap(); // Decoded buffer to the time its pluck really strikes.
+  // Pitching a sample down stretches any quiet lead-in, so low notes land after the beat unless playback starts at the strike.
+  function pluckAttackSeconds(buffer) {
+    if (!buffer?.getChannelData) return 0;
+    let seconds = pluckAttackStarts.get(buffer);
+    if (seconds !== undefined) return seconds;
+    const data = buffer.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) peak = Math.max(peak,Math.abs(data[i]));
+    let first = 0;
+    while (first < data.length && Math.abs(data[first]) < peak * 0.2) first++;
+    seconds = Math.max(0,first / buffer.sampleRate - 0.003);
+    if (!peak || seconds > 0.25) seconds = 0; // A sound that swells this slowly is not a pluck; leave it whole.
+    pluckAttackStarts.set(buffer,seconds);
+    return seconds;
+  }
+
   function validatedMarkers() {
     if (!state.buffer) throw new Error('No sample buffer is loaded.');
     const duration = state.buffer.duration;
     const epsilon = Math.min(0.01, duration / 20);
-    let trimStart = clamp(Number(state.markers.trimStart) || 0, 0, Math.max(0, duration - epsilon));
+    const attack = HOSTED_FLUTE_PERFORMANCE ? 0 : pluckAttackSeconds(state.buffer); // Also repairs trim points saved by earlier sessions.
+    let trimStart = clamp(Math.max(attack,Number(state.markers.trimStart) || 0), 0, Math.max(0, duration - epsilon));
     let trimEnd = clamp(Number(state.markers.trimEnd) || duration, trimStart + epsilon, duration);
     let loopIn = clamp(Number(state.markers.loopIn) || trimStart, trimStart, trimEnd - epsilon);
     let loopOut = clamp(Number(state.markers.loopOut) || trimEnd, loopIn + epsilon, trimEnd);
