@@ -708,7 +708,7 @@
     opts = opts || {};
     var tile  = opts.tileSize || 1;
     var y0    = opts.groundY  || 0;
-    var baseH = 1.4 * tile;
+    var baseH = opts.bodyHeight || 1.4 * tile;
     var roofH = opts.roofHeight || 1.18 * tile;
     var yEave = y0 + baseH;
     var topScale = opts.topScale || HIGHLAND_BODY_TOP_SCALE; // 1: untapered walls and a full-footprint roof.
@@ -829,7 +829,7 @@
   // with shared-room cuts applied, for builders that dress them differently
   // (the timber frames in js/ruined-fort-canopy.js).
   function bodyFaces(minC, maxC, minR, maxR, opts) {
-    var y0 = opts.groundY || 0, baseH = 1.4;
+    var y0 = opts.groundY || 0, baseH = opts.bodyHeight || 1.4;
     var bottomRect = { minX: minC, maxX: maxC + 1, minZ: minR, maxZ: maxR + 1 };
     var topScale = opts.topScale || HIGHLAND_BODY_TOP_SCALE;
     var eaveRect = _scaleRect(bottomRect, topScale, topScale);

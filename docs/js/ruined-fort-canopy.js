@@ -10,6 +10,7 @@
   const SHINGLE_TEXTURE = 'assets/textures/carved_smooth.png', SHINGLE_FILL = '#0e0d06'; // Village (town) roof colour.
   const TIMBER_W = 0.32, STUD_SPACING = 2; // Square, two thirds of a wall brick's long side.
   const SHINGLE_LENGTH = 1.35; // Longer than a house's, for deep eaves.
+  const POST_HEIGHT = 2.9; // Deep eaves still hang above an archer's head (about 2 tiles of clear view).
 
   // `sections` are { id, col, row, w, h, top, tilt } in world tiles; `top` is
   // the flat-roof height they stand on and `tilt` the plane {sx, sz, cx, cz}
@@ -82,7 +83,7 @@
     for (const level of levels.values()) {
       // Upright walls, and a shallower ridge where one-tile runs would spike.
       const span = s => (axisOf(s) === 'x' ? s.h : s.w); // Tiles the slopes cross.
-      const shape = { topScale: 1, roofHeight: level.some(s => span(s) < 2) ? 0.8 : 1.19 };
+      const shape = { topScale: 1, bodyHeight: POST_HEIGHT, roofHeight: level.some(s => span(s) < 2) ? 0.8 : 1.19 };
       const plan = root.HousePieces.roofPlan(level.map(s => ({ ...s, roofAxis: axisOf(s) })), shape);
       // Sections that touch share one tilt, so their joins stay closed.
       const addRoof = (mesh, section) => {

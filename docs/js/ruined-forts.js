@@ -113,8 +113,11 @@
       }
     }
     // One crossbowman or thrower per side, so every approach is watched.
-    const sentries = [['wall_w', 0.5, 0.5], ['wall_e', 0.5, 0.5], ['keep', 0.5, 0.12], ['gate_e', 0.5, 0.5]].map(([id, u, v]) => {
+    // Along a section they stand mid-bay, clear of the canopy's posts (one every two tiles or less).
+    const midBay = length => { const bays = Math.ceil(length / 2); return (Math.floor(bays / 2) + 0.5) / bays; };
+    const sentries = [['wall_w', 0.5, null], ['wall_e', 0.5, null], ['keep', null, 0.12], ['gate_e', 0.5, 0.5]].map(([id, fixedU, fixedV]) => {
       const piece = pieces.find(q => q.id === id);
+      const u = fixedU ?? midBay(piece.w), v = fixedV ?? midBay(piece.h);
       return { piece, x: piece.x + piece.w * u, z: piece.y + piece.h * v };
     });
     return { variant: 'fort', seed, size, W, H, pieces, sections, solid, door, courtyard, sentries, gate: { x: gx - 1, y: H - 1, w: 3 } };

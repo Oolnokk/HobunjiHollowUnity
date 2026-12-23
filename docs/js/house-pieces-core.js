@@ -518,7 +518,7 @@
     const source = all.find(p => p.id === join.sourceId);
     if (!source) return null;
     const BODY_TOP_SCALE = options.topScale || 0.85;
-    const Y_EAVE = 1.4;
+    const Y_EAVE = options.bodyHeight || 1.4;
     const Y_RIDGE = Y_EAVE + (options.roofHeight || 1.19);
     const EPSILON = 0.04;
     const cx = source.col + source.w / 2, cz = source.row + source.h / 2;
