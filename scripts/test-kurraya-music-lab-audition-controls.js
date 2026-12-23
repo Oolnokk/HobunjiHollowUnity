@@ -90,6 +90,7 @@ assert.ok(choiceStart > 0 && choiceEnd > choiceStart,'the Lab must own a separat
 const patternState = {game:{labAdaptiveAutoPick:true}};
 const patternScope = {
   state:patternState,
+  GAME_OVERWORLD_MUSIC:false,
   smartArpeggioMidis:(midi,direction) => direction === 'reverse' ? [midi,midi-3,midi-5,midi-7] : [midi,midi+2,midi+4,midi+7],
   melodyTopStrumMidis:midi => [midi-12,midi-8,midi-5,midi-1,midi],
   automaticPatternDefinition:mode => ({
@@ -102,7 +103,7 @@ const patternScope = {
   }
 };
 vm.runInNewContext(engine.slice(choiceStart,choiceEnd) + '\n' + sourceOf('automaticPatternSteps')
-  + '\nthis.figures=KURRAYA_LAB_PATTERN_CHOICES;this.pattern=automaticPatternSteps;',patternScope);
+  + '\n' + sourceOf('usesAdaptiveFigure') + '\nthis.figures=KURRAYA_LAB_PATTERN_CHOICES;this.pattern=automaticPatternSteps;',patternScope);
 assert.equal(patternScope.figures.length,8,'the Lab should offer a small set of eight broad figures');
 assert.equal(patternScope.figures.map(figure=>figure.label).join('|'),
   'Single Note|Rise|Fall|Wave|Alternate|Weave|Pulse|Chord Strokes',
@@ -137,13 +138,19 @@ patternState.game.labAdaptiveAutoPick=false;
 const legacyPattern=patternScope.pattern(60,{},'arp-forward-8',{meter:meterContext.meter([7,8])});
 assert.equal(legacyPattern.steps.length,4,'the existing gameplay figure must remain unchanged when the Lab is not active');
 
+patternScope.GAME_OVERWORLD_MUSIC=true;
+assert.equal(patternScope.pattern(60,{},'arp-forward-8',{meter:meterContext.meter([3,4])}).steps.length,6,
+  'the shipped game must play the Lab\'s meter-adaptive figures');
+patternScope.GAME_OVERWORLD_MUSIC=false;
+
 const labelsState = {game:{labAdaptiveAutoPick:true}};
 const labelsScope = {
   state:labelsState,
+  GAME_OVERWORLD_MUSIC:false,
   KURRAYA_LAB_PATTERN_CHOICES:patternScope.figures,
   automaticPatternDefinition:mode=>({label:'historical: '+mode})
 };
-vm.runInNewContext(sourceOf('automaticPluckLabel') + '\nthis.label=automaticPluckLabel;',labelsScope);
+vm.runInNewContext(sourceOf('usesAdaptiveFigure') + '\n' + sourceOf('automaticPluckLabel') + '\nthis.label=automaticPluckLabel;',labelsScope);
 assert.equal(labelsScope.label('arp-alberti-16'),'Weave','Lab playback banners should use the neutral figure name');
 assert.equal(labelsScope.label('strum-alternating-8'),'Chord Strokes','Lab chord-stroke banners should also use the neutral name');
 labelsState.game.labAdaptiveAutoPick=false;
@@ -163,6 +170,8 @@ let previewElapsedMs = 0; // Simulated song elapsed time controls late timer exe
 let previewStrum = false; // Reuses the same actual callback for both single notes and multi-string chord strokes.
 const previewScope = {
   state:previewState,
+  autoPickDivision:()=>2, // Lab figures' eighth-note grid.
+  ACCOMPANIMENT_GAIN:0.8,
   STRUM_NOTE_DELAY_MS:9, // Inject the shared strum brush spacing into the isolated preview scheduler.
   FRETTED_PLUCK_MODES:{'arp-forward-reverse-16':{kind:'arp',division:4}},
   demoAutomaticPattern:()=>({melodyMidi:60,fret:{},steps:[{type:'note',midi:60}],label:'wave'}),

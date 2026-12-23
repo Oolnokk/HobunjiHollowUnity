@@ -1285,6 +1285,8 @@
 <div class="toast" id="toast">Saved</div>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
+<script src="../../js/picking-patterns.js?v=8"></script>
+<script src="../../js/kurraya-hidden-songs.js?v=3"></script>
 <script>
 (() => {
   'use strict';
@@ -1344,6 +1346,7 @@
   const NOTE_GLYPHS = ['X','A','B','Y'];
   const ROMAN_DEGREES = ['I','II','III','IV','V','VI','VII'];
   const STRUM_NOTE_DELAY_MS = 9; // Close-spaced string attacks imitate a fast classical-guitar brush.
+  const ACCOMPANIMENT_GAIN = 0.8; // Automatic notes other than the melody pitch sit slightly under it.
   const FLUTE_NOTE_DURATION_S = 4.5; // Length of the loopable fallback *sample*; actual note releases are quantized to the transport.
   const AUTO_PICK_COMPAT_VOICES = 8; // Eight primed mobile media channels keep successive automatic plucks from stealing the same sample tail.
   const PULSE_LOOKAHEAD_MS = 90; // Fires automatic pluck-continuation timers this much early so the precise Web Audio start() call (not the jitter-prone JS timer) governs exactly when each pulse actually sounds.
@@ -1402,26 +1405,29 @@
   };
   const AUTO_PICK_PATTERN_LIBRARY = { // V80: real-world-inspired automatic picking and strumming figures available to the four editable directional slots.
     direct:{label:'Single Note',short:'SINGLE',ringLabel:'SINGLE',kind:'direct',division:1,category:'Direct',tradition:'Universal',description:'One human melody attack with no automatic continuation.'},
-    'arp-forward-8':{label:'Forward Roll · eighths',short:'FWD ROLL',ringLabel:'FWD<br>ROLL',kind:'arp',division:2,arpStyle:'forward',category:'Arpeggio',tradition:'Folk / harp',description:'Melody first, then a compact ascending broken chord.'},
-    'arp-reverse-8':{label:'Reverse Roll · eighths',short:'REV ROLL',ringLabel:'REV<br>ROLL',kind:'arp',division:2,arpStyle:'reverse',category:'Arpeggio',tradition:'Classical / harp',description:'Melody first, then a compact descending broken chord.'},
-    'arp-forward-reverse-16':{label:'Forward–Reverse Roll · sixteenths',short:'F↔R ROLL',ringLabel:'F↔R<br>ROLL',kind:'arp',division:4,arpStyle:'forwardReverse',category:'Arpeggio',tradition:'Bluegrass banjo',description:'A melody-led rising roll followed by a melody-led falling roll.'},
-    'arp-alternating-8':{label:'Alternating Roll · eighths',short:'ALT ROLL',ringLabel:'ALT<br>ROLL',kind:'arp',division:2,arpStyle:'alternating',category:'Arpeggio',tradition:'Folk fingerpicking',description:'Each new melody input alternates between forward and reverse rolls.'},
-    'arp-alberti-16':{label:'Melody-Led Alberti Figure',short:'ALBERTI',ringLabel:'ALBERTI',kind:'arp',division:4,arpStyle:'alberti',category:'Arpeggio',tradition:'Classical era',description:'Adapts the low–high–middle–high Alberti figure while preserving melody first.'},
-    'arp-baroque-16':{label:'Baroque Broken-Chord Cycle',short:'BAROQUE',ringLabel:'BAROQUE',kind:'arp',division:4,arpStyle:'baroque',category:'Arpeggio',tradition:'Baroque keyboard / lute',description:'A symmetrical broken-chord cycle that returns through the inner voices.'},
-    'arp-romantic-triplet':{label:'Romantic Harp Sweep · triplets',short:'HARP 3',ringLabel:'HARP<br>3',kind:'arp',division:3,arpStyle:'romantic',category:'Arpeggio',tradition:'19th-century Romantic',description:'A wide melody-led sweep through low and high registers.'},
-    'tremolo-8':{label:'Measured Tremolo · eighths',short:'TREM 8',ringLabel:'TREM<br>8',kind:'tremolo',division:2,tremStyle:'steady',category:'Tremolo',tradition:'Classical strings / guitar',description:'Even repeated melody attacks twice per beat.'},
-    'tremolo-16':{label:'Rapid Tremolo · sixteenths',short:'TREM 16',ringLabel:'TREM<br>16',kind:'tremolo',division:4,tremStyle:'steady',category:'Tremolo',tradition:'Mandolin / guitar',description:'Even repeated melody attacks four times per beat.'},
-    'tremolo-triplet':{label:'Triplet Tremolo',short:'TREM 3',ringLabel:'TREM<br>3',kind:'tremolo',division:3,tremStyle:'steady',category:'Tremolo',tradition:'Mandolin dance music',description:'Three repeated melody attacks per beat.'},
-    'tremolo-burst-16':{label:'Three-Stroke Tremolo Burst',short:'3+REST',ringLabel:'3 +<br>REST',kind:'tremolo',division:4,tremStyle:'burst',category:'Tremolo',tradition:'Orchestral / rock gesture',description:'Three rapid melody attacks followed by one subdivision of space.'},
-    'strum-down-4':{label:'Steady Downstrokes',short:'DOWN',ringLabel:'DOWN',kind:'strum',division:1,strumStyle:'down',category:'Strum',tradition:'Folk',description:'Melody first, then one downstroke each beat.'},
-    'strum-alternating-8':{label:'Alternating Down–Up',short:'DOWN UP',ringLabel:'D / U',kind:'strum',division:2,strumStyle:'alternating',category:'Strum',tradition:'Folk / pop',description:'Melody first, then alternating eighth-note downstrokes and upstrokes.'},
-    'strum-pop-8':{label:'Down–Down–Up–Up–Down–Up',short:'POP',ringLabel:'POP',kind:'strum',division:2,strumStyle:'pop',category:'Strum',tradition:'Folk / pop',description:'A four-beat syncopated strum with two deliberate gaps.'},
-    'strum-reggae-8':{label:'Reggae Offbeat Skank',short:'SKANK',ringLabel:'SKANK',kind:'strum',division:2,strumStyle:'reggae',category:'Strum',tradition:'Jamaican reggae',description:'A short melody-top chord on each offbeat.'},
-    'strum-bossa-16':{label:'Bossa Nova Syncopation',short:'BOSSA',ringLabel:'BOSSA',kind:'strum',division:4,strumStyle:'bossa',category:'Strum',tradition:'Brazilian bossa nova',description:'A two-beat syncopated melody-top chord pattern.'},
-    'strum-rasgueado-16':{label:'Rasgueado Burst',short:'RASG',ringLabel:'RASG',kind:'strum',division:4,strumStyle:'rasgueado',category:'Strum',tradition:'Andalusian flamenco',description:'A rapid down–down–up finger-strum burst after the melody.'},
-    'strum-waltz':{label:'Waltz Down–Up–Up',short:'WALTZ',ringLabel:'WALTZ',kind:'strum',division:1,strumStyle:'waltz',category:'Strum',tradition:'European ballroom',description:'A three-beat melody-led down–up–up cycle.'},
-    'strum-bluegrass-8':{label:'Bluegrass Boom–Chuck',short:'BOOM CHK',ringLabel:'BOOM<br>CHK',kind:'strum',division:2,strumStyle:'bluegrass',category:'Strum',tradition:'Appalachian bluegrass',description:'Alternates a low-plus-melody boom with a crisp melody-top chord.'}
+    'arp-forward-8':{label:'Climb',short:'CLIMB',ringLabel:'CLIMB',kind:'arp',division:2,arpStyle:'forward',category:'Arpeggio',tradition:'Built-in',description:'Melody first, then a compact ascending broken chord.'},
+    'arp-reverse-8':{label:'Tumble',short:'TUMBLE',ringLabel:'TUMBLE',kind:'arp',division:2,arpStyle:'reverse',category:'Arpeggio',tradition:'Built-in',description:'Melody first, then a compact descending broken chord.'},
+    'arp-forward-reverse-16':{label:'Swell',short:'SWELL',ringLabel:'SWELL',kind:'arp',division:4,arpStyle:'forwardReverse',category:'Arpeggio',tradition:'Built-in',description:'A melody-led rising roll followed by a melody-led falling roll.'},
+    'arp-alternating-8':{label:'Seesaw',short:'SEESAW',ringLabel:'SEESAW',kind:'arp',division:2,arpStyle:'alternating',category:'Arpeggio',tradition:'Built-in',description:'Each new melody input alternates between forward and reverse rolls.'},
+    'arp-alberti-16':{label:'Braid',short:'BRAID',ringLabel:'BRAID',kind:'arp',division:4,arpStyle:'alberti',category:'Arpeggio',tradition:'Built-in',description:'Low, high, middle, high, with the melody first.'},
+    'arp-baroque-16':{label:'Lattice',short:'LATTICE',ringLabel:'LATTICE',kind:'arp',division:4,arpStyle:'baroque',category:'Arpeggio',tradition:'Built-in',description:'A symmetrical broken-chord cycle that returns through the inner voices.'},
+    'arp-romantic-triplet':{label:'Cascade',short:'CASCADE',ringLabel:'CASCADE',kind:'arp',division:3,arpStyle:'romantic',category:'Arpeggio',tradition:'Built-in',description:'A wide melody-led sweep through low and high registers.'},
+    'tremolo-8':{label:'Flutter',short:'FLUTTER',ringLabel:'FLUTTER',kind:'tremolo',division:2,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Even repeated melody attacks twice per beat.'},
+    'tremolo-16':{label:'Shimmer',short:'SHIMMER',ringLabel:'SHIMMER',kind:'tremolo',division:4,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Even repeated melody attacks four times per beat.'},
+    'tremolo-triplet':{label:'Ripple',short:'RIPPLE',ringLabel:'RIPPLE',kind:'tremolo',division:3,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Three repeated melody attacks per beat.'},
+    'tremolo-burst-16':{label:'Stutter',short:'STUTTER',ringLabel:'STUTTER',kind:'tremolo',division:4,tremStyle:'burst',category:'Tremolo',tradition:'Built-in',description:'Three rapid melody attacks followed by one subdivision of space.'},
+    'strum-down-4':{label:'Tread',short:'TREAD',ringLabel:'TREAD',kind:'strum',division:1,strumStyle:'down',category:'Strum',tradition:'Built-in',description:'Melody first, then one downstroke each beat.'},
+    'strum-alternating-8':{label:'Swing',short:'SWING',ringLabel:'SWING',kind:'strum',division:2,strumStyle:'alternating',category:'Strum',tradition:'Built-in',description:'Melody first, then alternating eighth-note downstrokes and upstrokes.'},
+    'strum-pop-8':{label:'Skip',short:'SKIP',ringLabel:'SKIP',kind:'strum',division:2,strumStyle:'pop',category:'Strum',tradition:'Built-in',description:'A four-beat syncopated strum with two deliberate gaps.'},
+    'strum-reggae-8':{label:'Backstep',short:'BACKSTEP',ringLabel:'BACKSTEP',kind:'strum',division:2,strumStyle:'reggae',category:'Strum',tradition:'Built-in',description:'A short melody-top chord on each offbeat.'},
+    'strum-bossa-16':{label:'Sidle',short:'SIDLE',ringLabel:'SIDLE',kind:'strum',division:4,strumStyle:'bossa',category:'Strum',tradition:'Built-in',description:'A two-beat syncopated melody-top chord pattern.'},
+    'strum-rasgueado-16':{label:'Flurry',short:'FLURRY',ringLabel:'FLURRY',kind:'strum',division:4,strumStyle:'rasgueado',category:'Strum',tradition:'Built-in',description:'A rapid down–down–up finger-strum burst after the melody.'},
+    'strum-waltz':{label:'Sway',short:'SWAY',ringLabel:'SWAY',kind:'strum',division:1,strumStyle:'waltz',category:'Strum',tradition:'Built-in',description:'A three-beat melody-led down–up–up cycle.'},
+    'strum-bluegrass-8':{label:'Trot',short:'TROT',ringLabel:'TROT',kind:'strum',division:2,strumStyle:'bluegrass',category:'Strum',tradition:'Built-in',description:'Alternates a low-plus-melody hit with a crisp melody-top chord.'}
   };
+  // The game keeps both versions of these, so the classic one needs its own identifier.
+  for (const id of ['arp-forward-8','arp-alternating-8','tremolo-8']) AUTO_PICK_PATTERN_LIBRARY[`${id}-classic`] = AUTO_PICK_PATTERN_LIBRARY[id];
+  for (const figure of window.PickingPatterns?.BUILTINS || []) AUTO_PICK_PATTERN_LIBRARY[figure.id] = {...figure,kind:'custom',label:figure.name,short:figure.name.toUpperCase(),ringLabel:figure.name.toUpperCase(),category:'Strum',description:'A galloping open strum on every beat.'};
   const KURRAYA_LAB_PATTERN_CHOICES = Object.freeze([
     {id:'direct',label:'Single Note',category:'Melody',description:'Only the written melody sounds; no automatic notes are added.'},
     {id:'arp-forward-8',label:'Rise',category:'Arpeggio',description:'A broken chord climbs through the bar, expanding or compressing to its length.'},
@@ -1439,9 +1445,11 @@
   const FRETTED_PLUCK_MODES = AUTO_PICK_PATTERN_LIBRARY; // Compatibility alias used by the existing automatic-pick scheduler and preview system.
   const NPC_AUTO_PICK_PATTERNS = Object.keys(AUTO_PICK_PATTERN_LIBRARY).filter(id => ['arp','strum'].includes(AUTO_PICK_PATTERN_LIBRARY[id].kind)); // NPC performance selection only; player loadouts still offer Single Note and every tremolo.
   function randomNpcAutoPickPattern() {
-    return NPC_AUTO_PICK_PATTERNS[Math.floor(Math.random() * NPC_AUTO_PICK_PATTERNS.length)] || 'arp-forward-8';
+    const approved = ['arp-forward-8','arp-forward-reverse-16','arp-alternating-8','arp-forward-8-classic','arp-reverse-8','arp-alternating-8-classic','strum-1','strum-rasgueado-16','strum-waltz']; // Marked Keep in the workshop.
+    const pool = GAME_OVERWORLD_MUSIC ? approved : NPC_AUTO_PICK_PATTERNS;
+    return pool[Math.floor(Math.random() * pool.length)] || 'arp-forward-8';
   }
-  const DEFAULT_AUTO_PICK_SLOTS = ['direct','arp-forward-reverse-16','tremolo-16','strum-reggae-8']; // Up, Right, Down, Left defaults for the four-way slottable Auto Pick cross.
+  const DEFAULT_AUTO_PICK_SLOTS = ['direct','arp-forward-reverse-16','tremolo-16','strum-1']; // Up, Right, Down, Left defaults for the four-way slottable Auto Pick cross.
   // Hobunji's own authored songbook — replaces the earlier public-domain
   // placeholder tunes with the one real song, transcribed from Foroji's
   // theme MIDI (When the Kirrinji Bloom) at 100 quarter-BPM, C major with
@@ -1468,6 +1476,12 @@
     }
   };
 
+  for (const [id,song] of Object.entries(window.HobunjiHiddenSongs || {})) { // Songs with no song-list card (js/kurraya-hidden-songs.js).
+    SONGBOOK[id] = {...song,timeSignature:[6,8],beatGrouping:[3,3],chords:null,notes:song.notes.map(note => note.slice())};
+  }
+  // Songs laid out as the authored 4-bar 6/8 intro and 16-bar 3/4 body, each with its own chord bars.
+  function isArrangedSong(id) { return id === 'when-the-kininjis-bloom' || Boolean(window.HobunjiHiddenSongs?.[id]); }
+
   const GAME_OVERWORLD_MUSIC = new URLSearchParams(location.search).has('overworld'); // Game iframe and standalone Music Lab intentionally use different tuning/persistence rules.
   const GAME_INSTRUMENT_KEY = GAME_OVERWORLD_MUSIC ? new URLSearchParams(location.search).get('instrument-key') : null; // Player iframe only; NPC performances have no instrument slot.
   function gameMusicDevMode() {
@@ -1479,9 +1493,20 @@
     state.tonicMidi = 48; // C3 is the fixed gameplay tonic in all normal player and NPC performances.
     state.scaleName = 'Pentatonic Minor'; // Gameplay's five pitch classes are C, Eb, F, G, Bb.
   }
+  // Figures from the player's own library (or the Lab's editor), keyed by id.
+  function setCustomFigureList(list) {
+    state.customFigures = {};
+    const hidden = Object.values(window.HobunjiHiddenSongs || {}).map(song => song.pattern); // Always playable, never listed.
+    for (const source of [...hidden,...(Array.isArray(list) ? list : [])]) {
+      const pattern = window.PickingPatterns?.normalize(source);
+      if (pattern) state.customFigures[pattern.id] = {...pattern,kind:'custom',label:pattern.name,short:pattern.name.slice(0,9).toUpperCase(),ringLabel:pattern.name.slice(0,9)};
+    }
+  }
+
   function applyGameInstrumentSlots() {
     if (!GAME_INSTRUMENT_KEY) return;
     try {
+      setCustomFigureList(window.PickingPatterns?.storedPatterns());
       const slots = window.parent.InstrumentPatternLoadout?.getSlots?.(GAME_INSTRUMENT_KEY); // Pulls this character's saved patterns for the currently equipped instrument.
       if (!Array.isArray(slots)) return;
       normalizeAutoPickSlots(slots);
@@ -1624,6 +1649,7 @@
     customSongs:{}, // Persistent user-authored songs keyed by custom:<id>; loaded separately from sampler settings.
     midiStudio:{parsed:null,project:null,fileName:'',status:'idle',lastError:''}, // Holds the in-memory MIDI parser/editor state without serializing the raw file.
     selectedSong:'when-the-kininjis-bloom',
+    songAuditionVariant:'lab',customFigures:{}, // Picking Pattern Workshop session state.
     songAuditionPattern:'direct', // Lab-only successful-preview picking style, separate from the player's four saved auto-pick slots.
     songAuditionMeter:'original', // Lab-only meter choice; original mixed 6/8→3/4 remains the default for gameplay.
     gameplaySelection:'freeplay', // V86: the song selector doubles as the Free Play/song mode switch.
@@ -1713,7 +1739,11 @@
 
   async function ensureAudio() {
     if (state.audioContext?.state === 'running') return state.audioContext;
-    if (state.audioPromise) return state.audioPromise;
+    if (state.audioPromise) {
+      // A request made before any tap stays pending in the browser; asking again from a tap releases it.
+      if (state.audioContext && state.audioContext.state !== 'running') void state.audioContext.resume().catch(() => {});
+      return state.audioPromise;
+    }
     state.audioPromise = (async () => {
       try {
         if (!state.audioContext) {
@@ -1833,7 +1863,7 @@
   }
 
   function normalizeAutoPickSlots(slots = state.autoPickSlots) {
-    const validIds = Object.keys(AUTO_PICK_PATTERN_LIBRARY); // All four directions are fully slottable, including Single Note.
+    const validIds = [...Object.keys(AUTO_PICK_PATTERN_LIBRARY),...Object.keys(state.customFigures || {})]; // All four directions are fully slottable, including Single Note.
     const normalized = Array.from({length:4}, (_, index) => {
       const candidate = Array.isArray(slots) ? slots[index] : null;
       return candidate && validIds.includes(candidate) ? candidate : DEFAULT_AUTO_PICK_SLOTS[index];
@@ -1847,13 +1877,24 @@
   }
 
   function automaticPatternDefinition(mode = state.pluckInputMode) {
-    return AUTO_PICK_PATTERN_LIBRARY[mode] || AUTO_PICK_PATTERN_LIBRARY.direct;
+    return AUTO_PICK_PATTERN_LIBRARY[mode] || state.customFigures?.[mode] || AUTO_PICK_PATTERN_LIBRARY.direct; // Custom figures exist only in the Music Lab session.
+  }
+
+  // True when a figure plays the Music Lab way: in the game and Lab auditions, unless the Lab asks for the classic version.
+  function usesAdaptiveFigure(mode) {
+    return mode !== 'direct' && !state.game?.classicFigures && (state.game?.labAdaptiveAutoPick === true || (GAME_OVERWORLD_MUSIC && mode !== 'arp-reverse-8')) // In game, Fall keeps its classic version.
+     
+      && KURRAYA_LAB_PATTERN_CHOICES.some(choice => choice.id === mode);
+  }
+
+  function autoPickDivision(mode) {
+    return usesAdaptiveFigure(mode) ? 2 : automaticPatternDefinition(mode).division; // Adaptive figures run on one eighth-note grid.
   }
 
   function automaticPluckLabel(mode = state.pluckInputMode) {
-    const labChoice = state.game?.labAdaptiveAutoPick
+    const labChoice = usesAdaptiveFigure(mode)
       ? KURRAYA_LAB_PATTERN_CHOICES.find(choice => choice.id === mode)
-      : null; // Only the Music Lab's session preview needs its neutral figure name; saved gameplay labels stay untouched.
+      : null; // Name the figure that is actually sounding.
     return labChoice?.label || automaticPatternDefinition(mode).label;
   }
 
@@ -2213,16 +2254,19 @@
   let kurrayaArrangementCache = null; // Keyed on the step-array identities: every writer replaces these arrays rather than mutating them, and the per-frame chord-boundary search reads this ~17×/frame.
   function activeKurrayaSongArrangement() {
     const cache = kurrayaArrangementCache;
-    if (cache && cache.introSource === state.kurrayaSongIntroSteps && cache.bodySource === state.kurrayaSongBodySteps) return cache.value;
-    const introSteps = normalizeKurrayaArrangementSteps(state.kurrayaSongIntroSteps,FIXED_HARMONY_SIX_EIGHT_CHORDS,KURRAYA_DEFAULT_INTRO_STEPS); // Four editable 6/8 bars before the melody.
-    const bodySteps = normalizeKurrayaArrangementSteps(state.kurrayaSongBodySteps,FIXED_HARMONY_THREE_FOUR_CHORDS,KURRAYA_DEFAULT_BODY_STEPS); // Sixteen editable 3/4 bars underneath the melody.
+    const hidden = state.game?.active ? window.HobunjiHiddenSongs?.[state.game.songType]?.arrangement : null; // A hidden song brings its own chord bars.
+    const introSource = hidden?.introSteps || state.kurrayaSongIntroSteps;
+    const bodySource = hidden?.bodySteps || state.kurrayaSongBodySteps;
+    if (cache && cache.introSource === introSource && cache.bodySource === bodySource) return cache.value;
+    const introSteps = normalizeKurrayaArrangementSteps(introSource,FIXED_HARMONY_SIX_EIGHT_CHORDS,KURRAYA_DEFAULT_INTRO_STEPS); // Four editable 6/8 bars before the melody.
+    const bodySteps = normalizeKurrayaArrangementSteps(bodySource,FIXED_HARMONY_THREE_FOUR_CHORDS,KURRAYA_DEFAULT_BODY_STEPS); // Sixteen editable 3/4 bars underneath the melody.
     const value = {
       introSteps,
       bodySteps,
       introSegments:kurrayaHarmonySegments(introSteps,'6/8',0),
       bodySegments:kurrayaHarmonySegments(bodySteps,'3/4',FIXED_HARMONY_SIX_EIGHT_CHORDS)
     };
-    kurrayaArrangementCache = {introSource:state.kurrayaSongIntroSteps,bodySource:state.kurrayaSongBodySteps,value};
+    kurrayaArrangementCache = {introSource,bodySource,value};
     return value;
   }
 
@@ -2311,12 +2355,12 @@
 
   function usesFixedKurrayaHarmony() {
     if (!state.game.active) return true; // Free-play improvisation always uses the authored Kurraya cadence.
-    return (state.game.songType || state.selectedSong) === 'when-the-kininjis-bloom'; // The one authored song shares the exact same cadence instead of maintaining a separate chord timeline.
+    return isArrangedSong(state.game.songType || state.selectedSong); // Authored songs share the exact same cadence instead of maintaining a separate chord timeline.
   }
 
   function fixedKurrayaHarmonyCadence(clock = sharedTransportData()) {
     const phase = clock.mixedPhase || fixedKurrayaMixedMeterPhase(clock.performanceBeatFloat);
-    const authoredSongActive = (state.game.active && (state.game.songType || state.selectedSong) === 'when-the-kininjis-bloom')
+    const authoredSongActive = (state.game.active && isArrangedSong(state.game.songType || state.selectedSong))
       || (!state.game.active && jamLeaderSync?.songId === 'when-the-kininjis-bloom'); // A jam reuses the NPC's authored bars instead of the solo four-chord loop.
     if (authoredSongActive) {
       const arrangement = activeKurrayaSongArrangement();
@@ -2382,7 +2426,7 @@
     const progression = HARMONY_PATTERNS[state.harmonyPattern] || HARMONY_PATTERNS[FIXED_HARMONY_PATTERN_ID];
     const step = fixedCadence ? fixedCadence.eventSerial : songSegment ? songSegment.index : currentHarmonyStep(clock);
     const fixedStep = fixedCadence
-      ? ((state.game.active && (state.game.songType || state.selectedSong) === 'when-the-kininjis-bloom') || (!state.game.active && jamLeaderSync?.songId === 'when-the-kininjis-bloom')
+      ? ((state.game.active && isArrangedSong(state.game.songType || state.selectedSong)) || (!state.game.active && jamLeaderSync?.songId === 'when-the-kininjis-bloom')
           ? KURRAYA_AUTHORING_STEPS[fixedCadence.progressionStep]
           : FIXED_HARMONY_STEPS[fixedCadence.progressionStep])
       : songSegment
@@ -2661,7 +2705,11 @@
     const strumStep = (direction = 'down', velocity = .82, gate = .42, voicing = 'full') => ({type:'strum',direction,velocity,gate,voicing});
     const boomStep = (velocity = .82, gate = .55) => ({type:'boom',velocity,gate});
     if (definition.kind === 'direct') return {steps:[noteStep(fretMidi)],label:'single note'}; // Single Note never generates a bar-long repetition, regardless of Lab meter.
-    if (state.game.labAdaptiveAutoPick && KURRAYA_LAB_PATTERN_CHOICES.some(choice => choice.id === mode)) {
+    if (definition.kind === 'custom') {
+      const harmonyClock = clock || sharedTransportData();
+      return {steps:window.PickingPatterns.compile(definition,pickingVoiceTable(fretMidi,harmonyClock),harmonyClock.meter),label:definition.label};
+    }
+    if (usesAdaptiveFigure(mode)) {
       const harmonyClock = clock || sharedTransportData(); // Lab figures follow the sounding meter instead of a fixed number of notes per pattern.
       const meter = harmonyClock.meter;
       const barSlots = Math.max(2,Math.round(meter.measureQuarterBeats * 2)); // One eighth-note step each: e.g. 3/4 = 6, 5/4 = 10, 7/8 = 7.
@@ -2728,15 +2776,28 @@
       forward:{steps:ascending.map(midi => noteStep(midi)),label:'forward roll'},
       reverse:{steps:descending.map(midi => noteStep(midi)),label:'reverse roll'},
       forwardReverse:{steps:[...ascending,...descending].map(midi => noteStep(midi)),label:'forward–reverse roll'},
-      alberti:{steps:[fretMidi,low,high,mid,high].map(midi => noteStep(midi)),label:'melody-led Alberti figure'},
-      baroque:{steps:[fretMidi,low,mid,high,mid,low].map(midi => noteStep(midi)),label:'Baroque broken-chord cycle'},
-      romantic:{steps:[fretMidi,low - 12,low,mid,high,fretMidi + 12].map((midi,index) => noteStep(midi,index === 1 ? .72 : .84)),label:'Romantic harp sweep'}
+      alberti:{steps:[fretMidi,low,high,mid,high].map(midi => noteStep(midi)),label:'braid'},
+      baroque:{steps:[fretMidi,low,mid,high,mid,low].map(midi => noteStep(midi)),label:'lattice'},
+      romantic:{steps:[fretMidi,low - 12,low,mid,high,fretMidi + 12].map((midi,index) => noteStep(midi,index === 1 ? .72 : .84)),label:'cascade'}
     };
     if (definition.arpStyle === 'alternating') {
       const direction = assignSlowArpDirection(fret);
       return direction === 'reverse' ? styles.reverse : styles.forward;
     }
     return styles[definition.arpStyle] || styles.forward;
+  }
+
+  // The pitches behind each row of the workshop's piano roll, for the chord sounding at one moment.
+  function workshopMeter() {
+    return kurrayaLabMeterData(state.songAuditionMeter) || timeSignatureData(KURRAYA_THREE_FOUR_TIME_SIGNATURE,KURRAYA_THREE_FOUR_BEAT_GROUPING);
+  }
+
+  function pickingVoiceTable(fretMidi,clock) {
+    const offsets = currentHarmonyData(clock).bankOffsets;
+    const root = state.tonicMidi + ((offsets[0] % 12) + 12) % 12; // Octave 0 starts at the tonic, so rows keep their register across chord changes.
+    const tones = {r:0,t:((offsets[1] - offsets[0]) % 12 + 12) % 12,f:((offsets[2] - offsets[0]) % 12 + 12) % 12};
+    return Object.fromEntries(window.PickingPatterns.VOICES.map(([id,,octave]) => [id,
+      (id.startsWith('mel') ? fretMidi : root + tones[id[0]]) + octave * 12]));
   }
 
   function automaticTapTiming(inputAt = nowMs()) {
@@ -2836,7 +2897,7 @@
     if (automaticPatternDefinition().arpStyle === 'alternating') assignSlowArpDirection(fret); // Each new alternating-roll input consumes the next direction.
     const timing = Number.isFinite(fret.beatAnchorAt) ? {beatAnchorAt:fret.beatAnchorAt,errorMs:fret.tapErrorMs || 0,beatMs:Number.isFinite(fret.beatMs) ? fret.beatMs : automaticTapTiming(fret.pressedAt || nowMs()).beatMs} : automaticTapTiming(fret.pressedAt || nowMs());
     const pressedAt = Number.isFinite(fret.pressedAt) ? fret.pressedAt : nowMs();
-    const division = Math.max(1,FRETTED_PLUCK_MODES[state.pluckInputMode]?.division || Math.round(timing.beatMs / interval));
+    const division = Math.max(1,autoPickDivision(state.pluckInputMode) || Math.round(timing.beatMs / interval));
     fret.beatStopAt = timing.beatAnchorAt + timing.beatMs; // The boundary is exclusive after release: no extra attack is added on the following beat.
     let gridStep = Math.max(1,Math.floor((pressedAt - timing.beatAnchorAt + 1.5) / interval) + 1); // The immediate attack occupies the current slot; elapsed eighth/sixteenth slots are omitted rather than replayed late.
     let nextTarget = timing.beatAnchorAt + interval * gridStep;
@@ -3542,11 +3603,29 @@
     updateDebugState();
   }
 
+  const pluckAttackStarts = new WeakMap(); // Decoded buffer to the time its pluck really strikes.
+  // Pitching a sample down stretches any quiet lead-in, so low notes land after the beat unless playback starts at the strike.
+  function pluckAttackSeconds(buffer) {
+    if (!buffer?.getChannelData) return 0;
+    let seconds = pluckAttackStarts.get(buffer);
+    if (seconds !== undefined) return seconds;
+    const data = buffer.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) peak = Math.max(peak,Math.abs(data[i]));
+    let first = 0;
+    while (first < data.length && Math.abs(data[first]) < peak * 0.2) first++;
+    seconds = Math.max(0,first / buffer.sampleRate - 0.003);
+    if (!peak || seconds > 0.25) seconds = 0; // A sound that swells this slowly is not a pluck; leave it whole.
+    pluckAttackStarts.set(buffer,seconds);
+    return seconds;
+  }
+
   function validatedMarkers() {
     if (!state.buffer) throw new Error('No sample buffer is loaded.');
     const duration = state.buffer.duration;
     const epsilon = Math.min(0.01, duration / 20);
-    let trimStart = clamp(Number(state.markers.trimStart) || 0, 0, Math.max(0, duration - epsilon));
+    const attack = HOSTED_FLUTE_PERFORMANCE ? 0 : pluckAttackSeconds(state.buffer); // Also repairs trim points saved by earlier sessions.
+    let trimStart = clamp(Math.max(attack,Number(state.markers.trimStart) || 0), 0, Math.max(0, duration - epsilon));
     let trimEnd = clamp(Number(state.markers.trimEnd) || duration, trimStart + epsilon, duration);
     let loopIn = clamp(Number(state.markers.loopIn) || trimStart, trimStart, trimEnd - epsilon);
     let loopOut = clamp(Number(state.markers.loopOut) || trimEnd, loopIn + epsilon, trimEnd);
@@ -4126,9 +4205,9 @@
   }
 
   function pluckIntervalMs(mode) {
-    const definition = FRETTED_PLUCK_MODES[mode];
+    const definition = FRETTED_PLUCK_MODES[mode] || state.customFigures?.[mode];
     const bpm = activeClockBpm(); // Auto Pick subdivisions use the same tempo as the audible transport, including an NPC leader.
-    return definition ? (60000 / bpm) / definition.division : 0;
+    return definition ? (60000 / bpm) / autoPickDivision(mode) : 0;
   }
 
 
@@ -4177,7 +4256,8 @@
     const fretMidi = noteMidi(fret.noteIndex, fret.modeOffset);
     const pulseClock = sharedTransportData(pulseTarget); // Use the harmony that will sound at the scheduled subdivision, not the previous chord from audio look-ahead.
     const pattern = automaticPatternSteps(fretMidi,fret,state.pluckInputMode,pulseClock);
-    const patternIndex = state.pluckStep % pattern.steps.length;
+    const songStep = Math.round((pulseClock.transportElapsedMs - (state.game.active ? pulseClock.countInMs : 0)) / pluckIntervalMs(state.pluckInputMode));
+    const patternIndex = definition.kind === 'custom' || usesAdaptiveFigure(state.pluckInputMode) ? modulo(songStep,pattern.steps.length) : state.pluckStep % pattern.steps.length; // Lab figures keep their place in the bar across taps.
     const step = pattern.steps[patternIndex];
     state.pluckStep += 1;
     fret.autoPulseCount = (fret.autoPulseCount || 0) + 1;
@@ -4203,9 +4283,14 @@
           if (!HOSTED_FLUTE_PERFORMANCE && voice && Number(step?.gate) > 0) setTimeout(() => stopVoice(voice,.035),Math.max(24,interval * Number(step.gate))); // A flute holds until a new pitch rather than a pluck's short gate.
           return voice;
         };
-        if (step?.type === 'note') {
+        if (step?.type === 'chord') {
+          for (const [index,midi] of step.midis.entries()) {
+            const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null;
+            void playAuditoryOnlyMidi(midi,`${voiceKey}:n${index}`,0.78 * step.velocity * (midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN) / Math.sqrt(step.midis.length),gestureChannel,true,pulseTarget);
+          }
+        } else if (step?.type === 'note') {
           const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null; // A fresh prepared voice leaves the previous pluck ringing.
-          const voice = gateVoice(await playAuditoryOnlyMidi(step.midi,voiceKey,0.78 * (step.velocity || 1),gestureChannel,true,pulseTarget));
+          const voice = gateVoice(await playAuditoryOnlyMidi(step.midi,voiceKey,0.78 * (step.velocity || 1) * (step.midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN),gestureChannel,true,pulseTarget));
           if (voice) refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()} · ${pattern.label}:</strong> ${patternIndex === 0 ? 'auditory melody return' : 'auditory chord voice'} ${midiName(step.midi)} · automatic continuation only · ${currentHarmonyData().chordName}`;
         } else if (step?.type === 'strum' || step?.type === 'boom') {
           const voicing = step.type === 'boom' ? melodyTopStrumMidis(fretMidi,'boom',pulseClock) : melodyTopStrumMidis(fretMidi,step.voicing || 'full',pulseClock);
@@ -4216,7 +4301,7 @@
             setTimeout(async () => {
               if (generation !== state.pluckGeneration || state.paused) return;
               const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null;
-              const voice = await playAuditoryOnlyMidi(midi,`${voiceKey}:${stringIndex}`,0.42 * (step.velocity || 1),gestureChannel,true,stringWhenMs);
+              const voice = await playAuditoryOnlyMidi(midi,`${voiceKey}:${stringIndex}`,0.42 * (step.velocity || 1) * (midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN),gestureChannel,true,stringWhenMs);
               gateVoice(voice);
             },stringDelay);
           });
@@ -4242,7 +4327,7 @@
   }
 
   function startFrettedPluckMode(mode, source = 'left stick') {
-    if (!AUTO_PICK_PATTERN_LIBRARY[mode]) return;
+    if (!AUTO_PICK_PATTERN_LIBRARY[mode] && !state.customFigures?.[mode]) return;
     interruptSuccessfulPreviewForPlayer(source);
     if (state.pluckInputMode !== mode) interruptAutoReleaseTail(`mode changed by ${source}`);
     if (state.pluckInputMode === mode && (isLatchedAutoBankLayout() || state.pluckTimer)) return; // A latched Auto Pick direction remains selected without being repeatedly re-armed at center.
@@ -6120,7 +6205,7 @@
       state.timingPromptBeats = clamp(Math.round(Number(state.timingPromptBeats) || 4),1,8);
       state.latchedMiddleOffset = [4,8].includes(Number(state.latchedMiddleOffset)) ? Number(state.latchedMiddleOffset) : 4;
       normalizeAutoPickSlots(state.autoPickSlots);
-      if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode]) state.pluckInputMode = 'direct';
+      if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode] && !state.customFigures?.[state.pluckInputMode]) state.pluckInputMode = 'direct';
       state.leftStickSector = clamp(Math.round(Number(state.leftStickSector) || leftStickModeIds().indexOf(state.pluckInputMode)),0,3);
     } catch (error) {
       log('Settings load failed', error.message);
@@ -6129,7 +6214,7 @@
 
   function syncControlsFromState() {
     normalizeAutoPickSlots(state.autoPickSlots);
-    if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode]) state.pluckInputMode = 'direct';
+    if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode] && !state.customFigures?.[state.pluckInputMode]) state.pluckInputMode = 'direct';
     state.layoutPreset = 'five-bank-auto';
     state.leftStickSector = clamp(Math.round(Number(state.leftStickSector) || leftStickModeIds().indexOf(state.pluckInputMode)),0,3);
     refs.visualPresetSelect.value = state.visualPreset;
@@ -6978,12 +7063,12 @@
 
   function generateSong(type, bpm, options = {}) {
     const melodyDefinition = getSongDefinition(type);
-    const labMeter = type === 'when-the-kininjis-bloom' ? kurrayaLabMeterData(options.labMeterOverride) : null;
+    const labMeter = (type === 'when-the-kininjis-bloom' || window.HobunjiHiddenSongs?.[type]) ? kurrayaLabMeterData(options.labMeterOverride) : null;
     const meter = labMeter || timeSignatureData(melodyDefinition?.timeSignature || [4,4],melodyDefinition?.beatGrouping);
     const melodyDurationScale = labMeter ? meter.measureQuarterBeats / FIXED_HARMONY_CHORD_QUARTER_BEATS : 1; // Fits all sixteen melody bars to the experimental denominator and numerator.
     const quarterBeatMs = 60000 / bpm; // MIDI note positions and saved chord lengths remain quarter-note based.
     const beatMs = quarterBeatMs * meter.quarterUnitsPerBeat; // Metronome, count-in, prompt horizon, and Auto Pick follow the selected denominator beat.
-    const countInBeats = type === 'when-the-kininjis-bloom'
+    const countInBeats = type === 'when-the-kininjis-bloom' || window.HobunjiHiddenSongs?.[type]
       ? FIXED_HARMONY_SIX_EIGHT_CHORDS * meter.numerator
       : meter.numerator; // Kininjis reserves four full 6/8 accompaniment bars before its 16-bar 3/4 melody body; other songs keep the ordinary one-measure count-in.
     const countInMs = beatMs * countInBeats;
@@ -7054,26 +7139,33 @@
     return {melodyMidi,fret,steps:pattern.steps,label:pattern.label}; // Keep the preview's chosen alternating-roll direction while letting later pulses follow new chords.
   }
 
-  function scheduleSuccessfulPreviewContinuation(event,eventIndex,queueAttack = null) {
+  function scheduleSuccessfulPreviewContinuation(event,eventIndex,queueAttack = null,fromGameTime = null) {
     const mode = state.game.demoMode;
-    const definition = FRETTED_PLUCK_MODES[mode];
+    const definition = FRETTED_PLUCK_MODES[mode] || state.customFigures?.[mode];
     if (!definition || definition.kind === 'direct' || event.inputType === 'strum') return; // Single Note never acquires an automatic tail.
     const beatMs = Math.max(1,state.game.quarterBeatMs || state.game.beatMs); // Keep preview arpeggio note values unchanged under the 6/8 eighth-note metronome.
-    const division = state.game.labAdaptiveAutoPick ? 2 : definition.division; // Lab-only figures run on one eighth-note grid and reshape to each selected meter.
+    const division = autoPickDivision(mode);
     const interval = beatMs / Math.max(1,division);
     const performanceAt = Math.max(0,event.time - state.game.countInMs);
     // Use one song-wide pulse phase so the figure does not restart with each new preview melody.
-    let gridStep = Math.max(1,Math.floor((performanceAt + 2) / interval) + 1);
+    const resumeAt = fromGameTime === null ? performanceAt : Math.max(performanceAt,fromGameTime - state.game.countInMs); // A live A/B swap rejoins the grid here.
+    let gridStep = Math.max(1,Math.floor((resumeAt + 2) / interval) + 1);
     let nextPerformanceAt = interval * gridStep;
     const nextEvent = queueAttack ? state.game.events[eventIndex + 1] : state.game.events.slice(eventIndex + 1).find(candidate => candidate.state === 'pending');
     const stopAt = Math.min(state.game.endAt,nextEvent?.time ?? Infinity); // A phrase continues to the next melody (or song end), not just the next beat.
     const pattern = demoAutomaticPattern(event,mode);
+    // Authored figures keep their other notes on a beat where the melody attacks; built-in figures skip that step.
+    const onsetStep = Math.round(performanceAt / interval);
+    const underMelody = definition.kind === 'custom' && resumeAt === performanceAt && Math.abs(onsetStep * interval - performanceAt) <= 2;
+    if (underMelody) { gridStep = onsetStep; nextPerformanceAt = interval * gridStep; }
     const generation = state.demoGeneration;
     while (state.game.countInMs + nextPerformanceAt < stopAt - 2) {
       const targetGameTime = state.game.countInMs + nextPerformanceAt;
       const pulseStep = gridStep; // Immutable song-wide subdivision index for this queued callback.
       const playPulse = scheduledAt => {
         const play = (midi,voiceKey,gain,stringIndex = null) => {
+          if (midi !== pattern.melodyMidi) gain *= ACCOMPANIMENT_GAIN;
+          else if (underMelody && pulseStep === onsetStep) return; // The melody attack itself is already sounding.
           const delay = stringIndex === null ? 0 : stringIndex * STRUM_NOTE_DELAY_MS;
           if (queueAttack) queueAttack(targetGameTime + delay,midi,gain,true);
           else if (stringIndex === null) void playAuditoryOnlyMidi(midi,voiceKey,gain,null,true,scheduledAt);
@@ -7087,6 +7179,9 @@
         const step = voicedPattern.steps[pulseStep % voicedPattern.steps.length];
         const voiceKey = queueAttack ? null : `demo-auto:${generation}:${eventIndex}:${pulseStep}:${++state.previewCounter}`;
         if (step?.type === 'note') play(step.midi,voiceKey,0.76 * (step.velocity || 1));
+        else if (step?.type === 'chord') {
+          step.midis.forEach((midi,index) => play(midi,`${voiceKey}:n${index}`,0.76 * step.velocity / Math.sqrt(step.midis.length)));
+        }
         else if (step?.type === 'strum' || step?.type === 'boom') {
           const voicing = step.type === 'boom'
             ? melodyTopStrumMidis(pattern.melodyMidi,'boom',pulseClock)
@@ -7357,7 +7452,7 @@
   async function startSuccessfulPlaythroughPreview() {
     try {
       await ensureAudio();
-      const mode = AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode] ? state.pluckInputMode : 'direct';
+      const mode = automaticPatternDefinition(state.pluckInputMode) === AUTO_PICK_PATTERN_LIBRARY.direct ? 'direct' : state.pluckInputMode;
       startSong(state.selectedSong,{demoMode:mode});
       refs.previewPlaythroughBtn?.classList.add('active');
       toast(`Previewing with ${automaticPluckLabel(mode)}`,2200);
@@ -7372,7 +7467,7 @@
     clearSuccessfulPreviewTimers('new song start',options.ambientCarry);
     state.postSongSilence = false; // A deliberate restart exits the completed-song silent state without changing the selected song.
 
-    const demoMode = AUTO_PICK_PATTERN_LIBRARY[options.demoMode] ? options.demoMode : null;
+    const demoMode = AUTO_PICK_PATTERN_LIBRARY[options.demoMode] || state.customFigures?.[options.demoMode] ? options.demoMode : null;
     const requestedDefinition = getSongDefinition(type);
     if (requestedDefinition?.bpm && type.startsWith?.('custom:')) $('#bpmInput').value = String(requestedDefinition.bpm);
     if (isDualArpLayout() || isFrettedPluckLayout()) {
@@ -7396,7 +7491,7 @@
     state.hitWindow = Number($('#difficultySelect').value) || 170;
     const song = generateSong(type, state.bpm, options);
     clearNoteElements();
-    state.game = {active:true,startTime:nowMs(),pausedAt:0,pauseAccum:0,events:song.events,score:0,combo:0,hits:0,attempts:0,total:song.events.length,travelMs:3000,endAt:song.endAt,songType:type,beatMs:song.beatMs,quarterBeatMs:song.quarterBeatMs,timeSignature:song.timeSignature,beatGrouping:song.beatGrouping,countInBeats:song.countInBeats,countInMs:song.countInMs,totalSongBeats:song.totalSongBeats,demoActive:!!demoMode,demoMode,demoNextSlowArpDirection:'forward',labMeterOverride:options.labMeterOverride || null,labAdaptiveAutoPick:options.labAdaptiveAutoPick === true,backupAccompaniment:!!options.backupAccompaniment,loopDemo:!!options.loopDemo,proceduralAmbient:!!options.proceduralAmbient};
+    state.game = {active:true,startTime:nowMs(),pausedAt:0,pauseAccum:0,events:song.events,score:0,combo:0,hits:0,attempts:0,total:song.events.length,travelMs:3000,endAt:song.endAt,songType:type,beatMs:song.beatMs,quarterBeatMs:song.quarterBeatMs,timeSignature:song.timeSignature,beatGrouping:song.beatGrouping,countInBeats:song.countInBeats,countInMs:song.countInMs,totalSongBeats:song.totalSongBeats,demoActive:!!demoMode,demoMode,demoNextSlowArpDirection:'forward',labMeterOverride:options.labMeterOverride || null,labAdaptiveAutoPick:options.labAdaptiveAutoPick === true,classicFigures:options.classicFigures === true,backupAccompaniment:!!options.backupAccompaniment,loopDemo:!!options.loopDemo,proceduralAmbient:!!options.proceduralAmbient};
     document.body.classList.toggle('backup-accompaniment',!!state.game.backupAccompaniment);
     state.visibilityPauseStarted = 0;
     state.lastHarmonyStep = -1;
@@ -7406,7 +7501,7 @@
     state.paused = false;
     updateHUD();
     closeAllModals();
-    const introStatus = type === 'when-the-kininjis-bloom'
+    const introStatus = isArrangedSong(type)
       ? options.labMeterOverride ? `4-bar ${options.labMeterOverride} intro → 16-bar ${options.labMeterOverride} melody (experimental re-metering)` : '4-bar 6/8 accompaniment intro → 16-bar 3/4 melody'
       : `${song.countInBeats}-beat shared count-in`; // Makes the authored pre-melody harmony offset visible without requiring Mobile Debug.
     refs.transportStatus.innerHTML = `<strong>${demoMode ? 'Successful preview' : songTitle(type)}</strong> · ${songTitle(type)} · ${state.bpm} quarter-BPM · ${song.timeSignature[0]}/${song.timeSignature[1]} · ${introStatus}${song.beatGrouping.length>1 ? ` · accents ${song.beatGrouping.join('+')}` : ''}${demoMode ? ` · ${automaticPluckLabel(demoMode)} selected` : ''}${melody?.chords ? ' · silent song chords active' : ''}`;
@@ -8198,6 +8293,9 @@
     autoPickAuditionState() {
       return {
         selectedMode:state.songAuditionPattern,
+        selectedLabel:state.songAuditionVariant === 'custom' ? state.customFigures?.[state.songAuditionPattern]?.label
+          : state.songAuditionVariant === 'classic' ? AUTO_PICK_PATTERN_LIBRARY[state.songAuditionPattern]?.label
+          : KURRAYA_LAB_PATTERN_CHOICES.find(choice => choice.id === state.songAuditionPattern)?.label,
         selectedMeter:state.songAuditionMeter,
         patterns:KURRAYA_LAB_PATTERN_CHOICES.map(choice => ({
           ...choice,kind:AUTO_PICK_PATTERN_LIBRARY[choice.id].kind,division:choice.id === 'direct' ? 1 : 2
@@ -8207,9 +8305,62 @@
     },
     setAutoPickAuditionPattern(mode) {
       if (!KURRAYA_LAB_PATTERN_CHOICES.some(choice => choice.id === mode)) throw new RangeError('Unknown Music Lab figure.');
-      if (state.game.active) stopSong('Audition picking pattern changed.');
+      return this.auditionFigure(mode,'lab');
+    },
+    // Picking Pattern Workshop: swaps the figure without restarting the song, melody or chord progression.
+    auditionFigure(mode,variant = 'lab') {
+      const known = variant === 'custom' ? state.customFigures?.[mode]
+        : variant === 'classic' ? AUTO_PICK_PATTERN_LIBRARY[mode]
+        : KURRAYA_LAB_PATTERN_CHOICES.some(choice => choice.id === mode);
+      if (!known) throw new RangeError('Unknown picking figure.');
       state.songAuditionPattern = mode;
+      state.songAuditionVariant = variant;
+      if (state.game.active && state.game.demoActive) {
+        clearSuccessfulPreviewTimers('audition figure swapped');
+        Object.assign(state.game,{demoMode:mode,labAdaptiveAutoPick:variant !== 'classic',classicFigures:variant === 'classic'});
+        for (let index = state.game.events.length - 1; index >= 0; index--) {
+          if (!state.game.events[index].demoTriggered) continue;
+          scheduleSuccessfulPreviewContinuation(state.game.events[index],index,null,gameTime());
+          break;
+        }
+      }
       return this.autoPickAuditionState();
+    },
+    setCustomFigures(list) { setCustomFigureList(list); },
+    classicFigureList() {
+      return Object.entries(AUTO_PICK_PATTERN_LIBRARY).filter(([id]) => !id.endsWith('-classic')).map(([id,entry]) => ({id,label:entry.label,category:entry.category,description:entry.description}));
+    },
+    // Draws any figure on the sixteenth-note piano roll, using the selected audition meter and the current chord.
+    describeFigure(mode,variant = 'lab') {
+      if (variant === 'custom') return state.customFigures?.[mode] ? window.PickingPatterns.normalize(state.customFigures[mode]) : null;
+      const meter = workshopMeter();
+      const clock = {...sharedTransportData(),meter};
+      const fretMidi = state.tonicMidi + 12;
+      const previous = state.game;
+      state.game = {...previous,classicFigures:variant === 'classic',labAdaptiveAutoPick:variant === 'lab'};
+      try {
+        const steps = automaticPatternSteps(fretMidi,{slowRollDirection:'forward'},mode,clock).steps.map(step => {
+          if (step.type === 'note') return [step.midi];
+          if (step.type === 'chord') return step.midis;
+          if (step.type !== 'strum' && step.type !== 'boom') return [];
+          return melodyTopStrumMidis(fretMidi,step.type === 'boom' ? 'boom' : step.voicing || 'full',clock);
+        });
+        const adaptive = usesAdaptiveFigure(mode);
+        const described = window.PickingPatterns.describe(steps,autoPickDivision(mode),pickingVoiceTable(fretMidi,clock),this.workshopBarSlots());
+        return {cycle:adaptive || described.steps.length === this.workshopBarSlots() ? 'bar' : 'pattern',steps:described.steps,missed:described.missed};
+      } finally { state.game = previous; }
+    },
+    workshopBarSlots(division = window.PickingPatterns.DIVISION) { return Math.round(workshopMeter().measureQuarterBeats * division); },
+    // Grid-step position of the song, counted from the melody's first bar; null when nothing is playing.
+    workshopPlayhead(division = window.PickingPatterns.DIVISION) {
+      if (!state.game.active || !state.game.demoActive) return null;
+      const elapsed = gameTime() - state.game.countInMs;
+      return elapsed < 0 ? null : elapsed / (state.game.quarterBeatMs / division);
+    },
+    async previewRole(role) {
+      await ensureAudio();
+      const midi = pickingVoiceTable(state.tonicMidi + 12,sharedTransportData())[role];
+      if (Number.isFinite(midi)) await playAuditoryOnlyMidi(midi,`workshop-preview:${++state.previewCounter}`,0.6,null,false);
     },
     setSongAuditionMeter(mode) {
       if (!KURRAYA_LAB_METERS.some(entry => entry.id === mode)) throw new RangeError('Unknown audition time signature.');
@@ -8217,13 +8368,25 @@
       state.songAuditionMeter = mode;
       return this.autoPickAuditionState();
     },
+    // Plays an unlisted song with its own picking figure underneath.
+    async playHiddenSong(id) {
+      const song = window.HobunjiHiddenSongs?.[id];
+      if (!song) return false;
+      await ensureAudio();
+      if (!state.customFigures?.[song.pattern.id]) setCustomFigureList(Object.values(state.customFigures || {}));
+      const bpmInput = document.getElementById('bpmInput');
+      if (bpmInput) bpmInput.value = String(song.defaultBpm);
+      state.selectedSong = id;
+      startSong(id,{demoMode:song.pattern.id,scaleOverride:song.scaleName,persistScale:false});
+      return !!state.game.active;
+    },
     async startSongAudition(scaleName = state.scaleName, tonicMidi = state.tonicMidi) {
       await ensureAudio();
       applyPerformanceTonic(tonicMidi,{persist:false});
       const auditionScaleName = applyPerformanceScale(scaleName,{persist:false}); // An audition never persists a different scale to gameplay.
       state.selectedSong = 'when-the-kininjis-bloom';
       const labMeterOverride = state.songAuditionMeter === 'original' ? null : state.songAuditionMeter;
-      startSong(state.selectedSong,{demoMode:state.songAuditionPattern,labMeterOverride,labAdaptiveAutoPick:true,scaleOverride:auditionScaleName,persistScale:false});
+      startSong(state.selectedSong,{demoMode:state.songAuditionPattern,labMeterOverride,labAdaptiveAutoPick:state.songAuditionVariant !== 'classic',classicFigures:state.songAuditionVariant === 'classic',scaleOverride:auditionScaleName,persistScale:false});
       return this.scaleAuditionState();
     },
     stopSongAudition() {
@@ -8290,7 +8453,7 @@
     },
     setAutoPickSlot(sector, mode) {
       if (GAME_OVERWORLD_MUSIC) return false; // Slot assignments belong to the equipped instrument in the game's Loadout tab.
-      if (!Number.isInteger(sector) || sector < 0 || sector > 3 || !AUTO_PICK_PATTERN_LIBRARY[mode]) return false;
+      if (!Number.isInteger(sector) || sector < 0 || sector > 3 || !(AUTO_PICK_PATTERN_LIBRARY[mode] || state.customFigures?.[mode])) return false;
       normalizeAutoPickSlots();
       state.autoPickSlots[sector] = mode;
       setLeftStickSector(sector, 'host-pattern-selector');
@@ -8331,7 +8494,7 @@
         {id:'octaves',title:songTitle('octaves'),group:'Practice'},
         {id:'etude',title:songTitle('etude'),group:'Practice'},
       ]; // Keeps the existing exercises available without exposing the full setup UI.
-      const songbookSongs = Object.entries(SONGBOOK).map(([id,definition]) => ({
+      const songbookSongs = Object.entries(SONGBOOK).filter(([id]) => !window.HobunjiHiddenSongs?.[id]).map(([id,definition]) => ({
         id,
         title:definition.title || songTitle(id),
         group:'Songs',

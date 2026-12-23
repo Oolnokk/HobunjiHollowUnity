@@ -596,6 +596,7 @@
       card.appendChild(controls);
       pane.appendChild(card);
     }
+    window.PickingPatternGameUI?.mount(pane, () => render()); // Player-authored patterns: editor and JSON import.
     if (document.getElementById('settingDevMode')?.checked) {
       const debug = document.createElement('button'); // Mobile developer diagnostic uses the existing copy action; no console required.
       debug.type = 'button';

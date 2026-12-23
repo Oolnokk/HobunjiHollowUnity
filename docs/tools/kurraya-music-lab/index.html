@@ -100,6 +100,25 @@
   @media(max-width:700px){.mix-grid,.sample-grid{grid-template-columns:1fr}}
   @media(max-width:600px){.tool-tabs{position:static}}
 
+  .workshop-row{display:grid;grid-template-columns:minmax(0,1fr) 130px 76px;gap:6px;margin-top:6px}
+  .workshop-play{text-align:left}
+  .workshop-play.active{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:#1e4c68}
+  #workshopLibrary{max-height:420px;overflow-y:auto}
+  #workshopLibrary h4{margin:12px 0 0;color:var(--muted);font-size:12px}
+  .workshop-scroll{overflow-x:auto;margin-top:12px}
+  #workshopName{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);color:var(--text);padding:8px 10px}
+  #workshopGrid{border-collapse:collapse;font-size:11px}
+  #workshopGrid td{border:1px solid #243047;text-align:center;padding:0}
+  #workshopGrid td.beat{border-left:2px solid var(--line)}
+  #workshopGrid td.bar{border-left:2px solid var(--accent)}
+  #workshopGrid tr.octave-end td{border-bottom:2px solid var(--line)}
+  #workshopGrid td:first-child{position:sticky;left:0;z-index:1;background:var(--panel);text-align:left;padding:0 6px;white-space:nowrap}
+  #workshopGrid button{display:block;width:24px;min-height:24px;padding:0;border:0;border-radius:3px}
+  #workshopGrid button.on{background:#76cfff;color:#06131c}
+  #workshopGrid td.now{background:#3a5a45}
+  #workshopGrid td.now button:not(.on){background:#3a5a45}
+  #workshopJson{width:100%;margin-top:10px;background:#0b1421;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 monospace}
+  body.player-mode header,body.player-mode .tool-tabs,body.player-mode #songPane>:not(#pickingWorkshop),body.player-mode #puzzlePane,body.player-mode #sfxPane,body.player-mode #workshopFilter,body.player-mode label:has(>#workshopFilter){display:none}
   .arrangement-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
   .arrangement-palette{display:flex;flex-wrap:wrap;gap:7px}
   .arrangement-palette button{min-width:72px}
@@ -169,6 +188,40 @@
     </div>
     <div id="status" class="status" aria-live="polite">Loading the shared Kurraya song engine…</div>
     <p class="note">Audition choices are temporary: this tool does not overwrite gameplay's tonic, scale, or four Auto Pick slots. Its time signature and arpeggio selection change actual note timing and accents, not just labels.</p>
+  </section>
+
+  <section id="pickingWorkshop" class="panel">
+    <strong>Picking Pattern Workshop</strong>
+    <p class="note">Same melody, chords, tempo and instrument for every figure. Switching while the song plays keeps its place. Uses the scale, tonic and time signature chosen above.</p>
+    <div id="workshopStatus" class="status" role="status" aria-live="polite">Loading…</div>
+    <label>Show
+      <select id="workshopFilter"><option value="all">All figures</option><option value="keep">Keep</option><option value="reject">Reject</option><option value="undecided">Undecided</option></select>
+    </label>
+    <div id="workshopLibrary"></div>
+    <h3>Pattern editor</h3>
+    <div class="grid">
+      <label>Name <input id="workshopName" type="text" maxlength="48"></label>
+      <label>Length
+        <select id="workshopBars"><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option><option value="" disabled>Copied loop</option></select>
+      </label>
+      <label>Step
+        <select id="workshopStep"><option value="4">16th notes</option><option value="8">32nd notes</option></select>
+      </label>
+    </div>
+    <div class="workshop-scroll"><table id="workshopGrid" aria-label="Pattern piano roll"></table></div>
+    <p class="note">Steps are 16th notes, or 32nd notes if chosen above. Rows are the current chord's notes in each octave: tone 1 is its root, tones 2 and 3 are the next ones up. The gaps between them depend on the chord and scale, and the same pattern follows every chord change. Notes in one column sound together. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own. Copy any figure above to see where its notes fall.</p>
+    <div class="actions">
+      <button id="workshopHear" class="primary" type="button">▶ Play pattern</button>
+      <button id="workshopStop" class="stop" type="button">■ Stop</button>
+      <button id="workshopSave" class="good" type="button">Save</button>
+      <button id="workshopNew" type="button">New</button>
+      <button id="workshopDelete" class="stop" type="button">Delete</button>
+      <button id="workshopExport" type="button">⬇ Export JSON</button>
+      <button id="workshopImport" type="button">Import JSON below</button>
+      <button id="workshopImportFile" type="button">Import JSON file</button>
+      <input id="workshopFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <textarea id="workshopJson" rows="4" spellcheck="false" aria-label="Workshop JSON" placeholder="Export writes your patterns and classifications here; paste JSON and press Import to merge it."></textarea>
   </section>
 
   <section class="panel">
@@ -247,7 +300,7 @@
     <pre id="diagnostics">engine=loading</pre>
   </details>
 
-  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261214tapBeatFill2" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
+  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223injirri2" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
 
   </section>
 
@@ -355,6 +408,8 @@
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
 <script src="../../js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
+<script src="../../js/picking-patterns.js?v=8"></script>
+<script src="pattern-workshop.js?v=7" defer></script>
 <script>
 (() => {
   'use strict';
@@ -952,7 +1007,7 @@
       renderChords(snapshot);
       renderArrangement(snapshot);
       renderDiagnostics(snapshot);
-      setStatus(`Playing ${snapshot.songTitle} in ${snapshot.scaleName} from ${snapshot.tonicName} · ${auditionPatterns.find(pattern => pattern.id === selectedAuditionPattern)?.label || selectedAuditionPattern} · ${selectedAuditionMeter === 'original' ? '6/8 → 3/4' : selectedAuditionMeter}.`, 'good');
+      setStatus(`Playing ${snapshot.songTitle} in ${snapshot.scaleName} from ${snapshot.tonicName} · ${bridge.autoPickAuditionState().selectedLabel} · ${selectedAuditionMeter === 'original' ? '6/8 → 3/4' : selectedAuditionMeter}.`, 'good');
       stopBtn.disabled = false;
     } catch (error) {
       setStatus(`Could not start audition: ${error.message}`, 'warn');
