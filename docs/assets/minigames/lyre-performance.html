@@ -8240,6 +8240,9 @@
     autoPickAuditionState() {
       return {
         selectedMode:state.songAuditionPattern,
+        selectedLabel:state.songAuditionVariant === 'custom' ? state.customFigures?.[state.songAuditionPattern]?.label
+          : state.songAuditionVariant === 'classic' ? AUTO_PICK_PATTERN_LIBRARY[state.songAuditionPattern]?.label
+          : KURRAYA_LAB_PATTERN_CHOICES.find(choice => choice.id === state.songAuditionPattern)?.label,
         selectedMeter:state.songAuditionMeter,
         patterns:KURRAYA_LAB_PATTERN_CHOICES.map(choice => ({
           ...choice,kind:AUTO_PICK_PATTERN_LIBRARY[choice.id].kind,division:choice.id === 'direct' ? 1 : 2

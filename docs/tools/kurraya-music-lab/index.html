@@ -100,6 +100,20 @@
   @media(max-width:700px){.mix-grid,.sample-grid{grid-template-columns:1fr}}
   @media(max-width:600px){.tool-tabs{position:static}}
 
+  .workshop-row{display:grid;grid-template-columns:minmax(0,1fr) 130px 76px;gap:6px;margin-top:6px}
+  .workshop-play{text-align:left}
+  .workshop-play.active{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:#1e4c68}
+  #workshopLibrary{max-height:420px;overflow-y:auto}
+  #workshopLibrary h4{margin:12px 0 0;color:var(--muted);font-size:12px}
+  .workshop-scroll{overflow-x:auto;margin-top:12px}
+  #workshopName{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);color:var(--text);padding:8px 10px}
+  #workshopGrid{border-collapse:collapse;font-size:11px}
+  #workshopGrid td{border:1px solid var(--line);text-align:center;padding:1px}
+  #workshopGrid td.beat{border-left:2px solid var(--accent)}
+  #workshopGrid td:first-child{position:sticky;left:0;background:var(--panel);text-align:left;padding:0 6px;white-space:nowrap;border-left:1px solid var(--line)}
+  #workshopGrid button{display:block;width:34px;min-height:32px;padding:0;border:0;border-radius:4px}
+  #workshopGrid button.on{background:#2f7aa6}
+  #workshopJson{width:100%;margin-top:10px;background:#0b1421;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 monospace}
   .arrangement-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
   .arrangement-palette{display:flex;flex-wrap:wrap;gap:7px}
   .arrangement-palette button{min-width:72px}
@@ -169,6 +183,38 @@
     </div>
     <div id="status" class="status" aria-live="polite">Loading the shared Kurraya song engine…</div>
     <p class="note">Audition choices are temporary: this tool does not overwrite gameplay's tonic, scale, or four Auto Pick slots. Its time signature and arpeggio selection change actual note timing and accents, not just labels.</p>
+  </section>
+
+  <section id="pickingWorkshop" class="panel">
+    <strong>Picking Pattern Workshop</strong>
+    <p class="note">Same melody, chords, tempo and instrument for every figure. Switching while the song plays keeps its place. Uses the scale, tonic and time signature chosen above.</p>
+    <div id="workshopStatus" class="status" role="status" aria-live="polite">Loading…</div>
+    <label>Show
+      <select id="workshopFilter"><option value="all">All figures</option><option value="keep">Keep</option><option value="reject">Reject</option><option value="undecided">Undecided</option></select>
+    </label>
+    <div id="workshopLibrary"></div>
+    <h3>Pattern composer</h3>
+    <div class="grid">
+      <label>Name <input id="workshopName" type="text" maxlength="48"></label>
+      <label>Note length
+        <select id="workshopDivision"><option value="1">Quarter</option><option value="2">Eighth (lab grid)</option><option value="3">Triplet</option><option value="4">Sixteenth</option></select>
+      </label>
+      <label>Cycle
+        <select id="workshopCycle"><option value="bar">Restart each bar (lab method)</option><option value="pattern">Loop by its own length</option></select>
+      </label>
+      <label>Steps <input id="workshopLength" type="number" min="1" max="48"></label>
+    </div>
+    <div class="workshop-scroll"><table id="workshopGrid" aria-label="Pattern steps"></table></div>
+    <p class="note">Rows are roles against the current melody and chord, not fixed pitches. Several marks in one column sound together; an empty column is a rest. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own, so there is no sustain control. A step that lands exactly on a new melody note is replaced by that melody attack, as in the lab's other figures.</p>
+    <div class="actions">
+      <button id="workshopHear" class="primary" type="button">▶ Save and hear</button>
+      <button id="workshopSave" class="good" type="button">Save</button>
+      <button id="workshopNew" type="button">New</button>
+      <button id="workshopDelete" class="stop" type="button">Delete</button>
+      <button id="workshopExport" type="button">⬇ Export JSON</button>
+      <button id="workshopImport" type="button">Import JSON below</button>
+    </div>
+    <textarea id="workshopJson" rows="4" spellcheck="false" aria-label="Workshop JSON" placeholder="Export writes your patterns and classifications here; paste JSON and press Import to merge it."></textarea>
   </section>
 
   <section class="panel">
@@ -247,7 +293,7 @@
     <pre id="diagnostics">engine=loading</pre>
   </details>
 
-  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261222labFigures1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
+  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223workshop1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
 
   </section>
 
@@ -355,6 +401,8 @@
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
 <script src="../../js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
+<script src="../../js/picking-patterns.js?v=1"></script>
+<script src="pattern-workshop.js?v=1" defer></script>
 <script>
 (() => {
   'use strict';
@@ -952,7 +1000,7 @@
       renderChords(snapshot);
       renderArrangement(snapshot);
       renderDiagnostics(snapshot);
-      setStatus(`Playing ${snapshot.songTitle} in ${snapshot.scaleName} from ${snapshot.tonicName} · ${auditionPatterns.find(pattern => pattern.id === selectedAuditionPattern)?.label || selectedAuditionPattern} · ${selectedAuditionMeter === 'original' ? '6/8 → 3/4' : selectedAuditionMeter}.`, 'good');
+      setStatus(`Playing ${snapshot.songTitle} in ${snapshot.scaleName} from ${snapshot.tonicName} · ${bridge.autoPickAuditionState().selectedLabel} · ${selectedAuditionMeter === 'original' ? '6/8 → 3/4' : selectedAuditionMeter}.`, 'good');
       stopBtn.disabled = false;
     } catch (error) {
       setStatus(`Could not start audition: ${error.message}`, 'warn');
