@@ -28,7 +28,7 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261223pluckAttack1&overworld=1';
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261223keptFigures1&overworld=1';
   const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
@@ -134,26 +134,22 @@
     return `${tonic}|${scale}`;
   }
   const AUTO_PICK_PATTERNS = [
-    ['direct', 'Single Note'],
+    ['direct', 'Single Note'], // The rest are the figures marked Keep in the Music Lab's Picking Pattern Workshop.
     ['arp-forward-8', 'Rise'],
-    ['arp-reverse-8', 'Fall'],
     ['arp-forward-reverse-16', 'Wave'],
     ['arp-alternating-8', 'Alternate'],
-    ['arp-baroque-16', 'Baroque Broken-Chord Cycle'],
-    ['arp-romantic-triplet', 'Romantic Harp Sweep · triplets'],
     ['tremolo-8', 'Pulse'],
+    ['arp-forward-8-classic', 'Forward Roll · eighths'],
+    ['arp-reverse-8', 'Reverse Roll · eighths'],
+    ['arp-alternating-8-classic', 'Alternating Roll · eighths'],
+    ['tremolo-8-classic', 'Measured Tremolo · eighths'],
     ['tremolo-16', 'Rapid Tremolo · sixteenths'],
     ['tremolo-triplet', 'Triplet Tremolo'],
     ['tremolo-burst-16', 'Three-Stroke Tremolo Burst'],
-    ['strum-down-4', 'Steady Downstrokes'],
-    ['strum-pop-8', 'Down–Down–Up–Up–Down–Up'],
-    ['strum-reggae-8', 'Reggae Offbeat Skank'],
-    ['strum-bossa-16', 'Bossa Nova Syncopation'],
     ['strum-rasgueado-16', 'Rasgueado Burst'],
     ['strum-waltz', 'Waltz Down–Up–Up'],
-    ['strum-bluegrass-8', 'Bluegrass Boom–Chuck'],
   ];
-  const DEFAULT_AUTO_PICK_SLOTS = ['direct', 'arp-forward-reverse-16', 'tremolo-16', 'strum-reggae-8']; // Up, Right, Down, Left — matches lyre-performance.html's own default.
+  const DEFAULT_AUTO_PICK_SLOTS = ['direct', 'arp-forward-reverse-16', 'tremolo-16', 'strum-waltz']; // Up, Right, Down, Left — matches lyre-performance.html's own default.
   const AUTO_PICK_SLOT_LABELS = ['Up', 'Right', 'Down', 'Left'];
   function renderPatternLoadoutSettings() {
     // Legacy game.js settings-render call: directional patterns now live in Loadout → Instrument.
