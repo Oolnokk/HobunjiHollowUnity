@@ -19,6 +19,8 @@
   const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
   const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
+  const PULSE_BASE_HZ=220; // The projectile-target hum's middle tone; each fuse pulse climbs from here.
+  const pulsePoint=new THREE.Vector3(); // Reused by the per-pulse sound emitter.
   const GROUND_HIT_SFX_KEY = 'witchBombGroundHit'; // Landing thud for any tradition's physical bomb, separate from the fuse blast.
   const GROUND_HIT_PITCH = Math.pow(2, -9 / 12); // Nine semitones below the recorded large blunt impact.
   const RUIN_MAP_ID = 'map_i_dev_random_ruin';
@@ -518,6 +520,10 @@
     breakables.set(id,{id,object,mapId:String(options.mapId||currentArea()),radius:options.radius,onBreak:options.onBreak});
     return ()=>breakables.delete(id);
   }
+  function playPulse(bomb,urgency) {
+    const p=window.Shattercasks?.backCarrierPosition?.(bomb)||bomb.group.getWorldPosition(pulsePoint);
+    window.DevRandomRuinTargetHum?.pulse?.(p,PULSE_BASE_HZ*Math.pow(2,urgency)); // One octave up across the fuse.
+  }
   function tick(dt=0) {
     const step=clamp(dt,0,.1),mapId=currentArea(),records=window.Shattercasks.activeBurdenRecords?.(mapId)||[];
     for (const bomb of records) {
@@ -547,7 +553,9 @@
         color:variantOfKind(bomb.kind).glow,
       });
       bomb.group.userData.hronalFuse={remainingSeconds:remaining,totalSeconds:fuse,progress:1-remaining/fuse};
-      if (remaining<=0) explode(bomb,'fuse');
+      if (remaining<=0) {explode(bomb,'fuse');continue;}
+      const pulse=Math.floor((phase-Math.PI/2)/(2*Math.PI)); // Advances exactly at each glow peak; a long frame still beeps only once.
+      if (pulse>(bomb.hronalPulse??-1)) {bomb.hronalPulse=pulse;playPulse(bomb,urgency);}
     }
     tickDissolve(step);
     for(let i=bursts.length-1;i>=0;i--) {

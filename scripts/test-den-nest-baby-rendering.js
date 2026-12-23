@@ -96,7 +96,7 @@ async function checkSpecies(kind, external = false) {
   }
   assert.equal(scene.children[0].scale.z, genotypeScale, 'rotated billboard width retains the inherited scale');
   assert.equal(scene.children[0].scale.y, genotypeScale * (external ? .75 : .5), 'normal inherited scale and sleeping flattening are both applied');
-  assert(scene.children[0].children.every(plane => plane.userData.nestContentAlphaCanvas === canvas), 'both targetable sprite planes use the inherited-genotype canvas');
+  assert(scene.children[0].children.every(plane => plane.material.map.image === canvas), 'both sprite planes use the inherited-genotype canvas');
   if (external) { controller.dispose(); unregister(); assert.equal(scene.children.length, 0); assert.equal(nest.loaded, 0); assert.equal(disposedMaps,2,'both owned maps disposed once'); }
 }
 

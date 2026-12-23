@@ -150,7 +150,8 @@
   // children whose count mirrors that number.
   const NEST_TAKE_HOLD_S = 5;
   const NEST_CONTENT_ALPHA_THRESHOLD = 16;
-  const NEST_CONTENT_MAX_RAY_DISTANCE = 24;
+  const NEST_FOCUS_MAX_RAY_DISTANCE = 24;
+  const NEST_FOCUS_PADDING = 0.12;
   const NEST_CONTENT_SPACING = 0.22;
   const NEST_EGG_HEIGHT = 0.34;
   const NEST_BABY_BASKET_LIFT = 0.10;
@@ -158,15 +159,14 @@
   const NEST_CONTENT_OFFSETS = [
     [0, -0.10], [-0.22, 0.10], [0.22, 0.10], [0, 0.25],
   ];
-  const _nestContentStates = new WeakMap(); // Nest -> session-only rendered clutch records used by per-item raycast interaction.
+  const _nestContentStates = new WeakMap(); // Nest -> session-only rendered clutch records used by the whole-nest interaction.
   const _externalNestStates = new Set(); // Room-owned nests provide their native rendered babies and share the normal hold controller.
   const _activeNestContentStates = new Set(); // Enumerable companion to the WeakMap, used to clean scene-local visuals on map/chunk changes.
-  const _alphaCanvasCache = new WeakMap(); // Canvas -> cached ImageData used by opaque-pixel ray hits without repeated readback.
   let _nestContentSerial = 0; // Used to give every visible egg/baby a stable session id for hold-target tracking and debug output.
   let _nestTakeHudEl = null, _nestTakeLabelEl = null, _nestTakeFillEl = null;
   let _nestPress = null; // Exact routed world press owning collection progress.
   let _blockedNestPress = null; // Damage, invalid aim or completion cancels this gesture until release.
-  let _activeNestContentHoldId = null; // Used to reset the hold if the reticle moves from one clutch member to another.
+  let _activeNestContentHoldId = null; // Used to reset the hold if the reticle moves from one nest to another.
   let _lastFocusedNestContent = null; // Used by mobile-visible diagnostics and the interaction-ray overlay.
   const _nestContentDebug = {
     furnitureBuilds: 0,
@@ -178,8 +178,6 @@
     babyContents: 0,
     pngEggs: 0,
     emojiEggs: 0,
-    alphaAccepts: 0,
-    alphaRejects: 0,
     babyBuildAttempts: 0,
     babyBuildFailures: 0,
     lastBabyBuildStage: null,
@@ -187,7 +185,6 @@
     lastBabyRecordId: null,
     lastFocusedId: null,
     lastFocusedType: null,
-    lastFocusedAlpha: null,
     lastError: null,
     lastCollectionItemKey: null, // Last targeted inventory item; shown in Pixel Probe even when its catalog mapping is missing.
     lastCollectionSaveOk: null, // True only after both bag and inherited lineage have been durably committed.
@@ -323,12 +320,6 @@
     return texture;
   }
 
-  function _tagAlphaPlane(mesh, canvas, mirrorX = false) {
-    if (!mesh?.userData || !canvas) return;
-    mesh.userData.nestContentAlphaCanvas = canvas;
-    mesh.userData.nestContentAlphaMirrorX = !!mirrorX;
-  }
-
   function _disposeTextureMaterial(material) {
     if (!material) return;
     const materials = Array.isArray(material) ? material : [material];
@@ -430,7 +421,6 @@
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `nest_${record.id}_egg`;
     mesh.castShadow = false; mesh.receiveShadow = false;
-    _tagAlphaPlane(mesh, art.canvas, false);
     record.root = mesh;
     record.hitPlanes = [mesh];
     record.alphaSource = art.canvas;
@@ -465,12 +455,10 @@
         // The avatar owns its shared source textures; never dispose them during a frame swap.
         child.material.map = front;
         child.material.needsUpdate = true;
-        _tagAlphaPlane(child, canvas, false);
         hitPlanes.push(child);
       } else if (name.endsWith('_back_plane')) {
         child.material.map = window.PNGPlaneAvatar?.backMapFor?.(child.material, { front, back }) || back;
         child.material.needsUpdate = true;
-        _tagAlphaPlane(child, canvas, true);
         hitPlanes.push(child);
       }
     });
@@ -786,112 +774,40 @@
     Object.assign(_nestContentDebug, { renderedNests, renderedContents, eggContents, babyContents, pngEggs, emojiEggs });
   }
 
-  function _alphaDataForCanvas(canvas) {
-    if (!canvas || typeof canvas !== 'object') return null;
-    const cached = _alphaCanvasCache.get(canvas);
-    if (cached && cached.width === canvas.width && cached.height === canvas.height) return cached;
-    try {
-      const ctx = canvas.getContext?.('2d', { willReadFrequently: true });
-      if (!ctx) return null;
-      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const record = { width: canvas.width, height: canvas.height, data: image.data };
-      _alphaCanvasCache.set(canvas, record);
-      return record;
-    } catch (error) {
-      _nestContentDebug.lastError = String(error?.message || error);
-      return null;
+  // The whole nest is one interaction: its woven furniture plus whatever is
+  // rendered in it, padded so a shallow cup or tiny hatchlings stay easy to aim at.
+  function _nestFocusBox(state, ready) {
+    const box = new THREE.Box3();
+    const mesh = state.nest.mesh;
+    if (mesh?.parent) {
+      mesh.updateWorldMatrix?.(true, true);
+      box.setFromObject(mesh);
     }
-  }
-
-  function _alphaAtIntersection(hit) {
-    const object = hit?.object;
-    const canvas = object?.userData?.nestContentAlphaCanvas;
-    const uv = hit?.uv;
-    if (!canvas || !uv) return null;
-    const image = _alphaDataForCanvas(canvas);
-    if (!image?.data?.length) return null;
-    let u = Math.max(0, Math.min(1, Number(uv.x) || 0));
-    const v = Math.max(0, Math.min(1, Number(uv.y) || 0));
-    if (object.userData.nestContentAlphaMirrorX) u = 1 - u;
-    const x = Math.min(image.width - 1, Math.max(0, Math.floor(u * image.width)));
-    const y = Math.min(image.height - 1, Math.max(0, Math.floor((1 - v) * image.height)));
-    return image.data[(y * image.width + x) * 4 + 3];
-  }
-
-  let nestContentRaycaster = null; // Reuse a normalized camera ray across eligible individual nest contents.
-  function _interactionRaycaster() {
-    const ray = window.InteractionTargeting.geometryReady()
-      ? window.InteractionTargeting.getRay()
-      : (deps.currentPlayerInteractionRay?.() || deps.getPlayerInteractionRay?.() || deps.getPlayerAimRay?.());
-    nestContentRaycaster = window.InteractionTargeting.raycasterFor(ray, NEST_CONTENT_MAX_RAY_DISTANCE, nestContentRaycaster);
-    return nestContentRaycaster;
-  }
-
-  function _nearestOpaqueContent(state) {
-    if (!state?.records?.length) return null;
-    const raycaster = _interactionRaycaster();
-    if (!raycaster) return null;
-    const targeting = window.InteractionTargeting;
-    const focused = targeting.nearestMeshHit(state.records, record => {
-      if (!record.root || record.disposed || (record.type === 'baby' && !record.alphaReady)) return null;
-      const hitPlanes = (record.hitPlanes || []).filter(plane => plane?.parent && plane.visible !== false);
-      if (!hitPlanes.length) return null;
+    for (const record of ready) {
       record.root.updateWorldMatrix?.(true, true);
-      try {
-        return raycaster.intersectObjects(hitPlanes, false);
-      } catch (error) {
-        _nestContentDebug.lastError = `Nest ${record.type} raycast failed (${record.id}): ${String(error?.message || error)}`;
-        window.__farmLog?.(`[nest-content] ${_nestContentDebug.lastError}`, 'error');
-        return null;
-      }
-    }, hit => {
-      const alpha = _alphaAtIntersection(hit);
-      if (alpha == null) return false;
-      if (alpha < NEST_CONTENT_ALPHA_THRESHOLD) {
-        _nestContentDebug.alphaRejects++;
-        return false;
-      }
-      _nestContentDebug.alphaAccepts++;
-      hit.nestAlpha = alpha; // Preserve the accepted PNG pixel for the existing mobile debug snapshot.
-      return true;
-    });
-    let best = focused ? {record:focused.candidate,hit:focused.hit,alpha:focused.hit.nestAlpha} : null;
-    if (!best && state.mode === 'exterior' && raycaster.ray) {
-      // Small Pingdort egg pixels can miss the reticle even while the player aims at the nest cup.
-      // Only extend exterior egg aiming; nearby/same-elevation checks still run before this method.
-      const origin=raycaster.ray.origin,direction=raycaster.ray.direction;
-      for (const record of state.records) {
-        if (record.type !== 'egg' || !record.root || record.disposed || !record.alphaReady) continue;
-        const center=record.root.position;
-        const dx=center.x-origin.x,dy=center.y-origin.y,dz=center.z-origin.z;
-        const distance=dx*direction.x+dy*direction.y+dz*direction.z;
-        if (distance<.5 || distance>NEST_CONTENT_MAX_RAY_DISTANCE) continue;
-        const missSq=dx*dx+dy*dy+dz*dz-distance*distance;
-        if (missSq>.42*.42) continue;
-        if (!best || distance<best.hit.distance) best={record,hit:{distance,point:center},alpha:255,assisted:true};
-      }
+      const content = new THREE.Box3().setFromObject(record.root);
+      if (box.isEmpty()) box.copy(content);
+      else box.union(content);
     }
-    if (!best) return null;
-    if (state.mode === 'external' && !targeting.meshSightClear(raycaster,best.hit,best.record.root)) return null;
-    if (targeting.hostilePrecedes({distanceWorld:best.hit.distance},NEST_CONTENT_MAX_RAY_DISTANCE)) return null;
-    return best;
+    return box.expandByScalar(NEST_FOCUS_PADDING);
   }
+
+  function _nestFocusId(nest) { return 'nest:' + (nest.id || deps.getCurrentArea()); }
 
   function _focusNestState(state) {
-    const opaque = _nearestOpaqueContent(state);
-    if (!opaque) return null;
-    const { record, hit, alpha } = opaque;
-    const candidate = {
-      type: 'nest-content', id: record.id, data: state.nest,
-      box: new THREE.Box3().setFromObject(record.root),
-    };
-    const focus = { candidate, point: hit.point, distanceWorld: hit.distance };
+    // Only rendered contents are collectible; a hold takes the newest one.
+    const ready = state?.records?.filter(record => record.root && !record.disposed && record.alphaReady) || [];
+    if (!ready.length) return null;
+    const record = ready[ready.length - 1];
+    const targeting = window.InteractionTargeting;
+    const candidate = { type: 'nest-content', id: _nestFocusId(state.nest), data: state.nest, box: _nestFocusBox(state, ready) };
+    const focus = targeting.focusCandidates([candidate], NEST_FOCUS_MAX_RAY_DISTANCE,
+      state.mode === 'external' ? { sightOwner: () => state.nest.mesh || record.root } : null);
+    if (!focus || targeting.hostilePrecedes(focus, NEST_FOCUS_MAX_RAY_DISTANCE)) return null;
     window.DebugHitboxes?.noteInteractionFocus?.(focus);
-    _lastFocusedNestContent = { nest: state.nest, state, record, hit };
-    _nestContentDebug.lastFocusedId = record.id;
+    _lastFocusedNestContent = { nest: state.nest, state, record, focusId: candidate.id };
+    _nestContentDebug.lastFocusedId = candidate.id;
     _nestContentDebug.lastFocusedType = record.type;
-    _nestContentDebug.lastFocusedAlpha = alpha;
-    _nestContentDebug.lastFocusedAssisted = !!opaque.assisted; // Existing mobile debug snapshot exposes fallback selections.
     return _lastFocusedNestContent;
   }
 
@@ -914,8 +830,6 @@
     _lastFocusedNestContent = null;
     _nestContentDebug.lastFocusedId = null;
     _nestContentDebug.lastFocusedType = null;
-    _nestContentDebug.lastFocusedAlpha = null;
-    _nestContentDebug.lastFocusedAssisted = false;
 
     for(const state of _externalNestStates){
       if(state.nest.areaId!==deps.getCurrentArea()||state.nest.remaining<=0||!state.nest.available())continue;
@@ -929,6 +843,14 @@
       && Math.hypot(deps.player.x - branchNest.x, deps.player.y - branchNest.y) <= deps.TILE * 1.6) {
       const branchState = _nestContentStates.get(branchNest);
       const focused = _focusNestState(branchState);
+      if (focused) return focused;
+    }
+
+    // Nests knocked down with their tree are collected from the ground.
+    for (const { nest } of window.ClimbSystem?.debugBranchesFor?.(deps.getCurrentArea()) || []) {
+      if (!nest?.fallen || nest.falling || nest.remaining <= 0 || nest.areaId !== deps.getCurrentArea()) continue;
+      if (Math.hypot(deps.player.x - nest.x, deps.player.y - nest.y) > deps.TILE * 1.6) continue;
+      const focused = _focusNestState(_nestContentStates.get(nest));
       if (focused) return focused;
     }
 
@@ -958,7 +880,7 @@
     return _currentAimedNestContent()?.nest || null;
   }
 
-  function getFocusedContentId() { return _lastFocusedNestContent?.record?.id || null; } // The prompt already resolved the precise egg/baby; no second raycast.
+  function getFocusedContentId() { return _lastFocusedNestContent?.focusId || null; } // One stable hold target per nest; no second raycast.
 
   function interruptNestHold() {
     const press = window.GameplayInputRouter?.getWorldContextPress?.('nest_take');
@@ -968,9 +890,8 @@
 
   function refreshInteractionFocusDebug() {
     if (!deps.getShowInteractionRaycast()) return;
-    // Match computeActionButtons priority: an opaque egg/baby pixel owns the
-    // shared input before branch climbing is considered. The decorative nest
-    // itself is never an interaction target now.
+    // Match computeActionButtons priority: an aimed nest owns the shared input
+    // before branch climbing is considered.
     if (currentAimedNest()) return;
     if (deps._isZoneArea(deps.getCurrentArea()) && !deps.player.climbing) window.ClimbSystem?.getClimbTarget?.();
   }
@@ -984,7 +905,7 @@
     const focused = _currentAimedNestContent();
     const nest = focused?.nest || null;
     const content = focused?.record || null;
-    const contentId = content?.id || null;
+    const contentId = focused?.focusId || null; // The hold belongs to the nest, not to one member of its clutch.
     const router = window.GameplayInputRouter; // The existing input authority owns the physical press independently of the arch.
     const routed = typeof router?.getWorldContextPress === 'function';
     const press = routed ? router.getWorldContextPress('nest_take') : null;
@@ -1128,12 +1049,11 @@
         return nest ? { itemKey: nest.itemKey || null, itemRegistered: !!deps?.ITEM_DEFS?.[nest.itemKey], mappedSpecies: window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[nest.itemKey] || null, remaining: nest.remaining, liveBirth: nest.liveBirth, hasGenotype: !!nest.genotype, mesh: nest.mesh?.name || null, meshAttached: !!nest.mesh?.parent } : null;
       })(),
       area: deps?.getCurrentArea?.() || null,
-      alphaThreshold: NEST_CONTENT_ALPHA_THRESHOLD,
       holdSeconds: NEST_TAKE_HOLD_S,
       activeHoldContentId: _activeNestContentHoldId,
       capturedHoldContentId: _nestPress?.holdTargetId || null,
       holdInterrupted: !!_nestPress && _blockedNestPress === _nestPress,
-      focusedContentId: _lastFocusedNestContent?.record?.id || null,
+      focusedContentId: _lastFocusedNestContent?.focusId || null,
       focusedItemKey: _lastFocusedNestContent?.nest?.itemKey || null,
       babyRecords,
       nurseryBabyScale: Number(window.LivestockNursery?.constants?.BABY_SCALE)

@@ -31,6 +31,9 @@
     carrierFuseSeconds: window.HronalWitchBombs?.ENEMY_FUSE_SECONDS ?? 14, // Same live fuse as Skeeri; starts at bomb creation.
     emergeSeconds: 0.9,        // a spawned enemy is held (no AI) for this long while it comes out of its pillar
     maxAlive: 8,               // enemies alive at once, across the encounter
+    plantRingTiles: 1.35,     // Bombs are set down around the statue, inside plantRangeTiles, never all on one spot.
+    plantArriveTiles: 0.3,
+    plantStallSeconds: 1,     // A carrier that cannot reach its spot plants from wherever it is in range.
     returnRangeTiles: 1.6, // Rearm beside the solid rubble footprint, not inside its collision.
     rearmRetrySeconds: .5, // Bound retries when an asset or spawn is temporarily unavailable.
     proxyFacing: 0,
@@ -101,6 +104,7 @@
       enemy.bomb = bomb;
       enemy.phase = 'delivery';
       enemy.planted = false;
+      enemy.plantSpot = null;
       enc.stats.rearmed += enemy.hasArmed ? 1 : 0;
       enemy.hasArmed = true;
     }).catch(error => console.warn('[RuinEncounters] demolitionist rearm failed', error)).finally(() => {
@@ -110,6 +114,26 @@
   }
   function demolitionistCanAct(e) {
     return !e.prone && !e._downed && !e.tzatzulCapturedBy && !(e.knockbackT > 0) && !e.dodging && !e._enemyDodge && !window.Combat?.isStaggered?.(e);
+  }
+  // Pick the side of the statue farthest from every bomb already down and every other carrier's target.
+  function pickPlantSpot(enc, enemy, statue) {
+    const t = TILE(), canOccupy = deps()?.canOccupyAt;
+    const taken = enc.enemies.filter(other => other !== enemy && other.phase === 'delivery' && other.plantSpot).map(other => other.plantSpot);
+    for (const bomb of enc.liveBombs) {
+      const p = !bomb.exploded && !bomb.carried && !bomb.enemyCarrier && bomb.group?.position;
+      if (p) taken.push({ x: p.x, z: p.z });
+    }
+    if (enemy.lastPlant) taken.push(enemy.lastPlant);
+    const turn = Math.random() * Math.PI * 2;
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < 10; i++) {
+      const a = turn + i / 10 * Math.PI * 2;
+      const spot = { x: statue.x + Math.cos(a) * CONFIG.plantRingTiles, z: statue.z + Math.sin(a) * CONFIG.plantRingTiles };
+      if (canOccupy && !canOccupy(spot.x * t, spot.z * t, t * .3)) continue;
+      const score = Math.min(9, ...taken.map(p => dist(spot.x, spot.z, p.x, p.z))) + Math.random() * .3;
+      if (score > bestScore) { best = spot; bestScore = score; }
+    }
+    return best || { x: statue.x, z: statue.z };
   }
   function atRubble(enemy) {
     const e = enemy.entity, home = enemy.homeProxy; // Arrival radius is shared with asynchronous rearm validation.
@@ -134,7 +158,7 @@
       rearmDemolitionist(enc, enemy);
       return false;
     },
-    update(enc, enemy) {
+    update(enc, enemy, dt) {
       const e = enemy.entity, statue = enc.statuePoint();
       if (!statue) return;
       const t = TILE(), bomb = enemy.bomb; // Avoid scanning all active Burdens every frame.
@@ -152,14 +176,24 @@
         }
         return;
       }
-      e._chunkCombatTarget = enc.proxy;
+      const spot = enemy.plantSpot ||= pickPlantSpot(enc, enemy, statue);
+      const target = enemy.plantProxy ||= { ...enc.proxy, id: enc.id + '_plant_' + e.id, creatureKey: 'encounterPlantProxy', arriveTiles: CONFIG.plantArriveTiles };
+      target.x = spot.x * t; target.y = spot.z * t;
+      e._chunkCombatTarget = target;
+      const moved = enemy.lastAt ? dist(e.x, e.y, enemy.lastAt.x, enemy.lastAt.y) / t : Infinity;
+      enemy.lastAt = { x: e.x, y: e.y };
+      enemy.stalledS = demolitionistCanAct(e) && moved < .2 * (dt || 0) ? (enemy.stalledS || 0) + (dt || 0) : 0;
+      const arrived = dist(e.x / t, e.y / t, spot.x, spot.z) <= CONFIG.plantArriveTiles + .05 || enemy.stalledS >= CONFIG.plantStallSeconds;
       const fuseExpired = performance.now() - bomb.spawnedAtMs >= bomb.fuseSeconds * 1000; // Encounter updates can run before the shared Burden tick.
-      if (!fuseExpired && demolitionistCanAct(e) && dist(e.x / t, e.y / t, statue.x, statue.z) <= CONFIG.plantRangeTiles) {
+      if (!fuseExpired && demolitionistCanAct(e) && arrived && dist(e.x / t, e.y / t, statue.x, statue.z) <= CONFIG.plantRangeTiles) {
         if (window.HronalWitchBombs?.dropEnemyBomb?.(bomb)) {
           // Preserve spawnedAtMs and fuseSeconds: the original live fuse keeps running.
           enemy.bomb = null;
           enemy.phase = 'return';
           enemy.planted = true;
+          enemy.lastPlant = spot;
+          enemy.plantSpot = enemy.lastAt = null;
+          enemy.stalledS = 0;
           e._chunkCombatTarget = enemy.homeProxy;
           e.vx = e.vy = 0;
           enc.stats.planted++;
@@ -318,6 +352,7 @@
     }
   }
 
+  const STATUE_BREAK_PITCH = 1.6; // A small sculpture cracks higher than a mined boulder.
   // Any blast that reaches the statue destroys it (an explosion near a plinth is what the demolitionists are for).
   let blastUnsub = null;
   function ensureBlastListener() {
@@ -331,6 +366,7 @@
         if (distance > Number(p.radius || 0)) continue;
         enc.statueDestroyed = true; // the plinth empties either way; this tells a destroyed statue from one the player took back
         emit('encounter:statue-destroyed', { scope: enc.mapId, encounterId: enc.id, sourceId: p.sourceId || null });
+        window.AudioSystem?.playObjectSfxKeyAt?.('breakRock', statue.x, statue.z, enc.mapId, statue.y, { pitch: STATUE_BREAK_PITCH, volumeScale: 1.2, earshotTiles: 18 }); // The stone break, pitched up so it reads through the blast that caused it.
         window.Shattercasks?.discardBurden?.(plinth.payload); // the plinth's own payload watch then reverses the press; the dispenser returns a statue
       }
     });

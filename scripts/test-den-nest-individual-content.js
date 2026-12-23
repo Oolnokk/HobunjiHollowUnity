@@ -29,16 +29,10 @@ assert.doesNotThrow(() => new Function(puktukRegistration), 'Puktuk registration
 
 assert.match(source, /const _nestContentStates = new WeakMap\(\)/,
   'individual clutch visuals are session-only and do not replace the persisted remaining count');
-assert.match(source, /const NEST_CONTENT_ALPHA_THRESHOLD = 16/,
-  'nest interaction has an explicit opaque-pixel alpha threshold');
 assert.match(source, /record\.hitPlanes = hitPlanes[\s\S]*?record\.alphaReady = hitPlanes\.length > 0/,
-  'baby interaction is enabled only after the actual front/back sprite planes are tagged');
-assert.match(source, /raycaster\.intersectObjects\(hitPlanes, false\)[\s\S]*?_alphaAtIntersection\(hit\)[\s\S]*?alpha < NEST_CONTENT_ALPHA_THRESHOLD/,
-  'raycast candidates test only tagged sprite planes and accept only opaque pixels');
-assert.doesNotMatch(source, /raycaster\.intersectObject\(record\.root, true\)/,
-  'nest targeting no longer recursively raycasts bones/helpers in a baby avatar rig');
-assert.doesNotMatch(source, /focusCandidates\(\[\{ type: 'nest'/,
-  'the old broad whole-nest focus box is no longer used by DenNestSystem');
+  'baby interaction is enabled only after the actual front/back sprite planes exist');
+assert.match(source, /function _focusNestState[\s\S]*?box: _nestFocusBox\(state, ready\)[\s\S]*?targeting\.focusCandidates\(\[candidate\]/,
+  'the whole nest is one interaction target; individual contents never need to be aimed at');
 assert.match(source, /const spritePath = _itemSpritePath\(def\)[\s\S]*?source: 'png'[\s\S]*?_makeEmojiCanvas/,
   'egg visuals prefer the authored PNG item sprite and retain an emoji fallback');
 assert.match(source, /new THREE\.PlaneGeometry\(width, NEST_EGG_HEIGHT\)/,
@@ -57,13 +51,10 @@ assert.match(source, /function _queueBabyBuild[\s\S]*?Promise\.resolve\(_buildBa
   'live-birth baby build failures cannot escape as unhandled promise rejections');
 assert.match(source, /baby build failed stage=\$\{stage\}/,
   'baby build failures are recorded with an explicit stage for in-game diagnostics');
-assert.match(source, /currentPlayerInteractionRay\?\.\(\) \|\| deps\.getPlayerInteractionRay\?\.\(\) \|\| deps\.getPlayerAimRay\?\.\(\)/,
-  'nest raycasts retain legacy dependency names for isolated previews');
-assert(source.includes('targeting.nearestMeshHit(state.records'), 'nest contents use shared nearest-hit selection');
 assert.match(source, /_activeNestContentStates\.add\(state\); \/\/ A previously disposed session state can be revisited/,
   'revisiting the same nest object re-registers its session state for rendering and cleanup');
 assert.match(source, /_activeNestContentHoldId !== contentId[\s\S]*?setNestHoldT\(0\)/,
-  'moving the reticle to a different egg/baby resets the take hold');
+  'moving the reticle to a different nest resets the take hold');
 assert.match(source, /acquireNestItem\(itemKey, nest\.genotype[\s\S]*?_removeContentRecord\(state, content\)[\s\S]*?nest\.remaining = remainingAfterPickup/,
   'taking one focused clutch member saves its exact bloodline before removing that visual and decrementing the clutch once');
 assert.match(source, /window\.LivestockItemGenotypePersistence\.acquireNestItem\(itemKey, nest\.genotype, deps\.inventory/,

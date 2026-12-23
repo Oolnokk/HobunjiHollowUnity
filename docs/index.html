@@ -264,7 +264,7 @@
        extracted out of game.js. Must load before game.js, which calls
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
        wildlifeDenList listeners) during its own setup. -->
-  <script src="js/den-nest-system.js?v=20261213combatLoot2"></script>
+  <script src="js/den-nest-system.js?v=20261223hf427389"></script>
   <script src="js/corpse-hold-loot.js?v=20261214reviveClock3"></script>
   <script src="js/companion-downed.js?v=20261214reviveClock3"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261215herdSecondWind1"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
@@ -334,7 +334,7 @@
   <script src="debug.js?v=20261222h79ded7a"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261214constitutionAudit2"></script>
-  <script src="config/scratchbones-config.js?v=20261223hd2c1446"></script>
+  <script src="config/scratchbones-config.js?v=20261223h7d59c88"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -451,7 +451,7 @@
   <script src="js/game-feel.js?v=20261211attackTimingAudit4"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261214directionalHudMerge3"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261221pedestalLoop2"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
-  <script src="js/furniture-puzzle-runtime.js?v=20261221pedestalLoop1"></script>
+  <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
   <script src="js/interior-door-tiles.js?v=20261213guardCustodyMerge1"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
@@ -557,7 +557,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
-  <script src="js/nearby-volume-collision.js?v=20261207clearance2"></script>
+  <script src="js/nearby-volume-collision.js?v=20261223hce251d9"></script>
   <!-- Finite projectile cover heights for rock/tree/cavern tiles (extracted from game.js; init(deps) from game.js). -->
   <script src="js/projectile-tile-cover.js?v=20261015a"></script>
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
@@ -791,12 +791,12 @@
   <script src="js/ruin-jump-shaft.js?v=20261130wingPitClearance2"></script> <!-- Free-jump platform staircase shaft traversal (replaces the reaching obelisks for generated ruins); before shaft-hub.js. -->
   <script src="js/ruin-rope-shaft.js?v=20261122h3c9a090"></script> <!-- Default central-shaft puzzle: spaced-out slabs + swing ropes (window.RuinRopeShaft); after ruin-jump-shaft.js, before shaft-hub.js. -->
   <script src="js/shaft-hub.js?v=20261122h7fb6f80"></script>
-  <script src="js/ruin-layer-plan.js?v=20261122hdf993f1"></script>
+  <script src="js/ruin-layer-plan.js?v=20261223h070ee67"></script>
   <script src="js/dev-ruin-single-room-trial.js?v=20261122airrope2"></script> <!-- One-room developer puzzle chooser and normal-plan weighted odds. -->
   <script src="js/ruin-puzzle-slots.js?v=20261220slotAudit4"></script> <!-- Shared generation-only puzzle placement. -->
   <script src="js/dev-ruin-find-blocks.js?v=20261220sharedSlots2"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
   <script src="js/ruin-shaft-corridor.js?v=20261104directVestibule1"></script>
-  <script src="js/ruin-layer-defense.js?v=20261220slotAudit4"></script>
+  <script src="js/ruin-layer-defense.js?v=20261223h3d64aaa"></script>
   <!-- Timed melodies, ruin challenges, V50 floors, shaft connections and checkpoint travel. Edit js/bootstrap/classic-groups/ruin-puzzles.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="ruin-puzzles"></script> <!-- Automatically lit white shaft and checkpoint braziers; teleports through the shared action claims. -->
   <!-- Wilderness fog-of-war, discovered-locale tracking, and map rendering
@@ -1106,9 +1106,9 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261222h19b92b8"></script>
+  <script src="js/shattercasks.js?v=20261223h28b90bc"></script>
   <script src="js/crate-piles.js?v=20261213cookieAudit3"></script>
-  <script src="js/hronal-witch-bombs.js?v=20261221skeeriFuse2"></script>
+  <script src="js/hronal-witch-bombs.js?v=20261223h24e02a5"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
@@ -1121,8 +1121,8 @@
   <script src="js/rope-launch.js?v=20261222h12ed7b2"></script>
   <script src="js/ruin-solver.js?v=20261220sharedSlots2"></script> <!-- Goal solver: composes modules into layouts that satisfy goals (defend a statue, blast a pillar...) -->
   <script src="js/room-plan.js?v=1"></script>
-  <script src="js/ruin-composer.js?v=20261220sharedSlots2"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
-  <script src="js/ruin-encounters.js?v=20261221pedestalLoop1"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
+  <script src="js/ruin-composer.js?v=20261223h49c950d"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
+  <script src="js/ruin-encounters.js?v=20261223h5cbbb68"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
   <script src="js/ruin-composer-playable.js?v=20261220slotPlanner1"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
   <script src="js/key-statue-figures.js?v=20261215sharedCarving1"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261215ruinArmyStatues1"></script>

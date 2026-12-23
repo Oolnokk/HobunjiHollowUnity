@@ -2750,7 +2750,10 @@
         if(handled){if(!opts.lungeContact)break;continue;} // One lunge AOE can swing more than one rope burden.
       }
       if(witchBomb) {
-        const strength=opts.knockbackPxS ?? (opts.actor===deps()?.player?deps()?.weaponAbility?.('cut')?.knockbackPxS:opts.actor?.def?.knockbackPxS); // Legacy strike callers fall back to the equipped weapon's normal knockback.
+        // Golf-ball rule: combo steps carry tiny knockback (to keep enemies in reach), which barely nudged a bomb.
+        // Every strike launches it at least as hard as the weapon's base swing; heavier strikes still send it farther.
+        const base=opts.actor===deps()?.player?deps()?.weaponAbility?.('cut')?.knockbackPxS:opts.actor?.def?.knockbackPxS;
+        const strength=Math.max(Number(opts.knockbackPxS)||0,Number(base)||0);
         const moved=window.HronalWitchBombs.knockFromWeapon?.(vase,strength,collider.direction||{x:Math.cos(collider.yaw),z:Math.sin(collider.yaw)});
         if(moved&&!opts.lungeContact)break;
         continue;

@@ -3777,6 +3777,7 @@ window.SCRATCHBONES_CONFIG = {
           "witchBombBlast": { // Used by HronalWitchBombs for the dedicated lowblast detonation sound.
             "url": "assets/audio/sfx/sfx_lowblast.mp3",
             "volume": 0.95,
+            "reverseTailSeconds": 0.6,
             "preload": true
           },
           "igniteLarge": { "url": "assets/audio/sfx/sfx_ignite_big.m4a", "volume": 0.85, "preload": true },

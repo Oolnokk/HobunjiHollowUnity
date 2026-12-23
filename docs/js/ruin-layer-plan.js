@@ -52,6 +52,7 @@
     };
   }
   const PLAYABLE_PUZZLES=Object.freeze(['pressurePlate','glyphObelisk','ceilingRailTargets','timedMelody','dungeonFire','ropeChain','statueDefense','findBlocks']); // Shared by composer and acceptance proof.
+  const DEFENSE_ROOM=28; // Statue defence needs space to read several bomb carriers and reach their bombs.
   const RANGED_PUZZLES=Object.freeze(['glyphObelisk','ceilingRailTargets']); // Every wing includes at least one actual ranged stage.
   const DEFAULTS=Object.freeze({
     spacing:64, // World cells between invisible multi-floor anchor slots; normal rooms fit between them.
@@ -183,9 +184,9 @@
           const roll=isGoal||tutorial?1:rng();
           const findBlocks=!isGoal&&!tutorial&&roll<.18&&prevKind!=='findBlocks'&&rooms.filter(r=>r.challenge==='findBlocks').length<2; // Needs a full 18x18 footprint.
           const defence=!isGoal&&!tutorial&&!findBlocks&&roll<.3&&prevKind!=='statueDefense'&&prevKind!=='findBlocks'; // Authored enemy pillars also need 18x18.
-          const large=defence||findBlocks;
-          let rw=large?18:(dir.dx?integer(rng,11,19):integer(rng,9,15));
-          let rd=large?18:(dir.dz?integer(rng,11,19):integer(rng,9,15));
+          const large=defence?DEFENSE_ROOM:findBlocks?18:0; // Fixed square footprints for the compound rooms.
+          let rw=large?large:(dir.dx?integer(rng,11,19):integer(rng,9,15));
+          let rd=large?large:(dir.dz?integer(rng,11,19):integer(rng,9,15));
           const gap=stage===1?integer(rng,6,7):integer(rng,3,6); // Keep the first puzzle clear of its five-cell shaft anteroom.
           const offset=integer(rng,-2,2); // Lateral hallway variation stays independent of rope room sizing.
           const id=`${wingId}-room${stage}`;
@@ -202,7 +203,7 @@
           const rx=previous.x+dir.dx*(gap+depth+1)+lateral.dx*offset;
           const rz=previous.z+dir.dz*(gap+depth+1)+lateral.dz*offset;
           const plinthTrial=id===trialRoomId;
-          const area=plinthTrial?rect(rx+dir.dx*(9-depth),rz+dir.dz*(9-depth),18,18):rect(rx,rz,rw,rd); // Keep the planned approach gap while reserving room for the authored spawners.
+          const area=plinthTrial?rect(rx+dir.dx*(DEFENSE_ROOM/2-depth),rz+dir.dz*(DEFENSE_ROOM/2-depth),DEFENSE_ROOM,DEFENSE_ROOM):rect(rx,rz,rw,rd); // Keep the planned approach gap while reserving room for the authored spawners.
           const room={id,kind:isGoal?'brazier-chamber':'challenge-room',...area,y,wingId,
             challenge:plinthTrial?'statueDefense':challenge};
           nodes.push(room);rooms.push(room);

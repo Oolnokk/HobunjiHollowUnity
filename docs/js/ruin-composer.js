@@ -60,7 +60,7 @@
   const archetypes = {
     vaultHall: {
       describe: 'A chamber about one thing: a statue pressed into a plinth while the walls disgorge enemies.',
-      goals: (room, o) => [{ id: 'defend', focal: true, goal: { type: 'defend', at: { x: (room.bounds.minX + room.bounds.maxX) / 2, z: (room.bounds.minZ + room.bounds.maxZ) / 2 }, pressSeconds: o.pressSeconds ?? 60, difficulty: o.difficulty ?? 2 } }],
+      goals: (room, o) => [{ id: 'defend', focal: true, goal: { type: 'defend', at: { x: (room.bounds.minX + room.bounds.maxX) / 2, z: (room.bounds.minZ + room.bounds.maxZ) / 2 }, pressSeconds: o.pressSeconds ?? 60, difficulty: o.difficulty ?? 2, minLeadSeconds: o.minLeadSeconds } }],
     },
     chasmHall: {
       describe: 'A room divided by a chasm, crossed with a tool found on the near side.',

@@ -1433,8 +1433,11 @@
     return { x:player.x+Math.cos(radians)*distance,y:player.y+Math.sin(radians)*distance,areaId };
   }
 
-  function reversedObjectBuffer(url) {
-    if (reversedObjectBuffers.has(url)) return reversedObjectBuffers.get(url);
+  // tailSeconds keeps only the end of the reversed waveform (the source's loud onset), so a
+  // reversed one-shot lands with its event instead of after the recording's silent decay.
+  function reversedObjectBuffer(url, tailSeconds = 0) {
+    const cacheKey = url + '|' + (Number(tailSeconds) || 0);
+    if (reversedObjectBuffers.has(cacheKey)) return reversedObjectBuffers.get(cacheKey);
     const context = ensureCombatPositionalContext(); // Reverse playback uses the same HRTF listener and environmental wet bus as forward object sounds.
     if (!context || typeof fetch !== 'function') return null;
     const decoded = combatDecodedByUrl.get(url)?.buffer; // A preloaded original saves an extra network/decode request.
@@ -1442,18 +1445,20 @@
       if (!response.ok) throw new Error('reversed object audio HTTP ' + response.status);
       return response.arrayBuffer();
     }).then(bytes => context.decodeAudioData(bytes))).then(buffer => {
-      const reversed = context.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate); // Never reverse the shared forward source in place.
+      const frames = Number(tailSeconds) > 0 ? Math.min(buffer.length, Math.round(tailSeconds * buffer.sampleRate)) : buffer.length;
+      const reversed = context.createBuffer(buffer.numberOfChannels, frames, buffer.sampleRate); // Never reverse the shared forward source in place.
+      const fadeFrames = frames < buffer.length ? Math.min(frames, Math.round(.015 * buffer.sampleRate)) : 0; // No click where the trimmed swell starts.
       for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-        reversed.getChannelData(channel).set(buffer.getChannelData(channel));
-        reversed.getChannelData(channel).reverse();
+        const input = buffer.getChannelData(channel), output = reversed.getChannelData(channel);
+        for (let i = 0; i < frames; i++) output[i] = input[frames - 1 - i] * (i < fadeFrames ? i / fadeFrames : 1);
       }
       return reversed;
     }).catch(error => {
-      reversedObjectBuffers.delete(url); // Retry transient decoding errors at the next blast rather than permanently muting the cue.
+      reversedObjectBuffers.delete(cacheKey); // Retry transient decoding errors at the next blast rather than permanently muting the cue.
       combatSpatialLastError = 'reversed object SFX ' + url + ': ' + (error?.message || error);
       return null;
     });
-    reversedObjectBuffers.set(url, promise);
+    reversedObjectBuffers.set(cacheKey, promise);
     return promise;
   }
 
@@ -1551,7 +1556,7 @@
     const rate = Math.max(0.3, pitch * (Number(cfgEntry.pitch) || 1) * (1 + (Math.random() * 2 - 1) * pitchVariance));
     if (spatial?.position3d) {
       if (source?.reverse) {
-        const reversed = reversedObjectBuffer(url); // Kanthic keeps its authored reverse waveform, including the first (possibly loading) blast.
+        const reversed = reversedObjectBuffer(url, cfgEntry.reverseTailSeconds); // Kanthic keeps its authored reverse waveform, including the first (possibly loading) blast.
         if (reversed) {
           reversed.then(buffer => {
             if (introductionMix || gameAudioConfig().enabled === false || objectSfxConfig().enabled === false) return;

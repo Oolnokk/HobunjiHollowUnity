@@ -523,6 +523,9 @@
     const payload = object.userData.burdenPlatePayload;
     const anchor = object.userData.burdenPlateAnchor;
     const inserted = !!payload && !payload.exploded && !!payload.group && payload.group.parent === anchor;
+    // A seated Key Statue stays put: the press is the challenge, and the same button that placed it must not lift it back off.
+    if (inserted && puzzle.requiredBurdenKind === 'keyStatue')
+      return [{ icon:'🗿', label:'Key Statue Locked In', action:'obj_burden_plate_' + id, style:'primary', allowed:false }];
     const held = window.Shattercasks?.heldBurdenInfo?.() || null;
     const label = inserted ? 'Retrieve Burden'
       : held?.kind === puzzle.requiredBurdenKind ? 'Insert ' + held.displayName
@@ -561,6 +564,7 @@
     const existing = object.userData.burdenPlatePayload;
     const anchor = object.userData.burdenPlateAnchor;
     if (existing && !existing.exploded && existing.group?.parent === anchor) {
+      if (puzzle.requiredBurdenKind === 'keyStatue') return { ok:false, message:'The Key Statue is locked into the plinth.' };
       if (!window.Shattercasks?.retrievePlacedBurden?.(existing, anchor))
         return { ok:false, message:'Stow the item you are carrying before retrieving this Burden.' };
       cancelBurdenPlate(mapId, id);

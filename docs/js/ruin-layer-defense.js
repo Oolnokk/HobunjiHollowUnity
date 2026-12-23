@@ -35,6 +35,8 @@
     const inner=composer.rooms.hall({width:room.w-2,depth:room.d-2,ceilingY:3.5});
     const composition=composer.compose(inner,{
       archetype:'vaultHall',seed:seedFor(String(options.ruinSeed??0)+':'+id),pressSeconds:PRESS_SECONDS,
+      // Spread the spawner pillars with the chamber instead of leaving them huddled round the plinth.
+      minLeadSeconds:Math.max(4,Math.min(5.25,(Math.min(room.w,room.d)/2-3.5)/2)),
     });
     if(!composition.ok||!composition.encounter)
       throw new Error('Unsolvable authored Key Statue chamber '+id+': '+composition.reason);
