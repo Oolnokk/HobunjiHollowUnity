@@ -65,6 +65,22 @@
   // in the reference mockup picks exactly this axis for this exact fit.
   const KURRAYA_REST_ROTATION = { x: 0, y: 5.212597280558908 * Math.PI / 180, z: -72.398815421906 * Math.PI / 180 };
   const KURRAYA_TWITCH_AXIS = 'z';
+  // In game the whole authored hold is mirrored across the performer's midline: right hand on the neck,
+  // left hand plucking. The Attack Editor keeps authoring in the original (unmirrored) space.
+  const KURRAYA_NECK_GRIP_HEIGHT = 0.23; // Fraction of the front plane's height above its centre where the fretting hand holds the neck.
+
+  function mirroredRestRotation() { return { x: KURRAYA_REST_ROTATION.x, y: -KURRAYA_REST_ROTATION.y, z: -KURRAYA_REST_ROTATION.z }; }
+  function mirrorFreeHand(pose) {
+    return pose && { ...pose, x: -(Number(pose.x) || 0), yaw: -(Number(pose.yaw) || 0), roll: -(Number(pose.roll) || 0) };
+  }
+  // World position of the neck grip on a live assembly (or on a holder wrapping one).
+  function neckGripWorld(holder, target) {
+    let assembly = null;
+    holder?.traverse?.(node => { if (!assembly && node.userData?.kurrayaNeckY) assembly = node; });
+    if (!assembly) return null;
+    assembly.updateWorldMatrix(true, false);
+    return assembly.localToWorld(target.set(0, assembly.userData.kurrayaNeckY, 0));
+  }
 
   let _hostedSampleHookInstalled = false; // Ensures init() registers the document-level iframe load hook only once.
   let _minimalPerformanceUiHookInstalled = false; // Ensures the host DOM observer for the temporary minimal Kurraya presentation is registered only once.
@@ -335,7 +351,12 @@
     );
     group.add(top);
 
-    group.rotation.set(KURRAYA_REST_ROTATION.x, KURRAYA_REST_ROTATION.y, KURRAYA_REST_ROTATION.z);
+    const rest = preview ? KURRAYA_REST_ROTATION : mirroredRestRotation(); // Editor previews pass `preview` and stay unmirrored.
+    group.rotation.set(rest.x, rest.y, rest.z);
+    if (!preview) {
+      group.scale.x = -1; // With the negated y/z rest tilt this is an exact reflection across the midline.
+      group.userData.kurrayaNeckY = frontH * KURRAYA_NECK_GRIP_HEIGHT;
+    }
     group.userData.kurrayaAssembly = true;
     return group;
   }
@@ -391,7 +412,7 @@
     }
     const axis=twitchState.axis; // Compatible fallback for pages not yet loading the new held-animation asset.
     if(twitchState.active)group.rotation[axis]=twitchState.base;
-    else twitchState.base=KURRAYA_REST_ROTATION[axis];
+    else twitchState.base=mirroredRestRotation()[axis];
     twitchState.active=true;
     twitchState.amplitude=Math.min(0.22,(Number(twitchState.amplitude)||0.04)+0.06+Math.random()*0.025);
     twitchState.startedAt=performance.now();
@@ -508,10 +529,10 @@
   function applyPlayerHeldPose(holder, pose, baseX, baseY, speciesPose = null, grip = null) {
     if (!holder?.position?.set || !holder?.rotation?.set || !holder?.scale?.setScalar || !pose) return false;
     const value = key => Number.isFinite(Number(pose[key])) ? Number(pose[key]) : 0; // All editor channels stay finite before reaching a Three.js transform.
-    holder.position.set((Number(baseX) || 0) + value('x'), (Number(baseY) || 0) + value('y'), value('z'));
+    holder.position.set(-((Number(baseX) || 0) + value('x')), (Number(baseY) || 0) + value('y'), value('z')); // Mirrored: see KURRAYA_NECK_GRIP_HEIGHT.
     if (speciesPose) window.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position, speciesPose); // Same authored species/height/orbit mapping as the editor preview.
     const deg = Math.PI / 180;
-    holder.rotation.set(value('pitch') * deg, value('yaw') * deg, value('roll') * deg, 'YXZ'); // Yaw × Pitch × Roll, identical to the editor's qYaw*qPitch*qRoll.
+    holder.rotation.set(value('pitch') * deg, -value('yaw') * deg, -value('roll') * deg, 'YXZ'); // Yaw × Pitch × Roll, identical to the editor's qYaw*qPitch*qRoll.
     const scale = Number(pose.scale);
     const effectiveScale = Number.isFinite(scale) && scale > 0 ? scale : 1; // Neutral owns instrument size throughout a note.
     holder.scale.setScalar(effectiveScale);
@@ -728,7 +749,7 @@
   }
 
   window.KurrayaInstrument = { init, buildAssembly, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,

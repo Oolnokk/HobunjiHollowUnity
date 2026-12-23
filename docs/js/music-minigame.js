@@ -125,12 +125,19 @@
     try { localStorage.setItem(LYRE_APP_SETTINGS_KEY, JSON.stringify({ ...loadLyreAppSettings(), ...patch })); }
     catch {}
   }
+  // In-game scale choices (engine id → in-world name), default first. lyre-performance.html's PLAYER_SCALE_NAMES mirrors the ids.
+  const PLAYER_SCALES = Object.freeze({
+    'Pentatonic Minor': 'Lesser Northern (Pent Minor)',
+    'Pentatonic Major': 'Greater Northern (Pent Major)',
+    'Major': 'Greater Iki\'ami (Major)',
+    'Phrygian': 'Mashtzo-Mammakhi (Phrygian)',
+  });
+  function playerScaleName(name) { return Object.prototype.hasOwnProperty.call(PLAYER_SCALES, name) ? name : 'Pentatonic Minor'; }
   function gameMusicDevMode() { return document.getElementById('settingDevMode')?.checked === true; } // Game's real Dev Mode setting gates any tuning override.
   function sharedPerformanceTuningSignature() {
-    if (!gameMusicDevMode()) return '48|Pentatonic Minor'; // Ordinary gameplay never inherits an older saved non-C tuning.
     const saved = loadLyreAppSettings(); // In Dev Mode the saved Root note / Scale pair remains shared by musicians and player.
-    const tonic = Number.isFinite(saved.tonicMidi) ? saved.tonicMidi : 48; // Same C3 default as the performance engine.
-    const scale = FREEPLAY_SCALE_NAMES.includes(saved.scaleName) ? saved.scaleName : 'Pentatonic Minor'; // Single shared default.
+    const tonic = gameMusicDevMode() && Number.isFinite(saved.tonicMidi) ? saved.tonicMidi : 48; // Ordinary gameplay stays on C3.
+    const scale = playerScaleName(saved.scaleName); // Single shared default.
     return `${tonic}|${scale}`;
   }
   const AUTO_PICK_PATTERNS = [
@@ -158,39 +165,32 @@
 
   const FREEPLAY_TONIC_NOTES = [['C',0],['C#',1],['D',2],['D#',3],['E',4],['F',5],['F#',6],['G',7],['G#',8],['A',9],['A#',10],['B',11]];
   const FREEPLAY_TONIC_BASE_MIDI = 48; // C3 — matches lyre-performance.html's own default tonicMidi.
-  const FREEPLAY_SCALE_NAMES = ['Pentatonic Minor', 'Pentatonic Major', 'Chromatic', 'Hexatonic', 'Major', 'Minor', 'Hirajoshi', 'Phrygian', 'Yo'];
   function renderFreeplayKeySettings() {
     const container = document.getElementById('lyreFreeplayKeySettings');
     if (!container) return;
     container.innerHTML = '';
-    if (!gameMusicDevMode()) {
-      const row = document.createElement('div'); // Read-only confirmation for players; the instrument iframe also enforces the same lock.
-      row.className = 'input-binding-row';
-      row.textContent = 'C · Pentatonic Minor — locked (enable Dev Mode to edit)';
-      container.appendChild(row);
-      return;
-    }
     const saved = loadLyreAppSettings();
-    const savedTonicMidi = Number.isFinite(saved.tonicMidi) ? saved.tonicMidi : FREEPLAY_TONIC_BASE_MIDI;
-    const currentOffset = ((savedTonicMidi - FREEPLAY_TONIC_BASE_MIDI) % 12 + 12) % 12;
-    const currentScale = FREEPLAY_SCALE_NAMES.includes(saved.scaleName) ? saved.scaleName : 'Pentatonic Minor';
+    const currentScale = playerScaleName(saved.scaleName);
 
     const keyRow = document.createElement('div');
     keyRow.className = 'input-binding-row';
-    keyRow.innerHTML = `<span class="settings-name">Shared root note (player + NPCs)</span><select class="settings-select">${FREEPLAY_TONIC_NOTES.map(([name, offset]) => `<option value="${offset}"${offset === currentOffset ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
-    keyRow.querySelector('select').addEventListener('change', event => {
-      if (!gameMusicDevMode()) { renderFreeplayKeySettings(); return; }
-      saveLyreAppSettings({ tonicMidi: FREEPLAY_TONIC_BASE_MIDI + Number(event.target.value) });
-    });
+    if (gameMusicDevMode()) {
+      const savedTonicMidi = Number.isFinite(saved.tonicMidi) ? saved.tonicMidi : FREEPLAY_TONIC_BASE_MIDI;
+      const currentOffset = ((savedTonicMidi - FREEPLAY_TONIC_BASE_MIDI) % 12 + 12) % 12;
+      keyRow.innerHTML = `<span class="settings-name">Shared root note (player + NPCs)</span><select class="settings-select">${FREEPLAY_TONIC_NOTES.map(([name, offset]) => `<option value="${offset}"${offset === currentOffset ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
+      keyRow.querySelector('select').addEventListener('change', event => {
+        if (!gameMusicDevMode()) { renderFreeplayKeySettings(); return; }
+        saveLyreAppSettings({ tonicMidi: FREEPLAY_TONIC_BASE_MIDI + Number(event.target.value) });
+      });
+    } else {
+      keyRow.textContent = 'Root note: C — locked (enable Dev Mode to edit)'; // The instrument iframe enforces the same lock.
+    }
     container.appendChild(keyRow);
 
     const scaleRow = document.createElement('div');
     scaleRow.className = 'input-binding-row';
-    scaleRow.innerHTML = `<span class="settings-name">Shared scale (player + NPCs)</span><select class="settings-select">${FREEPLAY_SCALE_NAMES.map(name => `<option value="${name}"${name === currentScale ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
-    scaleRow.querySelector('select').addEventListener('change', event => {
-      if (!gameMusicDevMode()) { renderFreeplayKeySettings(); return; }
-      saveLyreAppSettings({ scaleName: event.target.value });
-    });
+    scaleRow.innerHTML = `<span class="settings-name">Shared scale (player + NPCs)</span><select class="settings-select">${Object.entries(PLAYER_SCALES).map(([id, label]) => `<option value="${id}"${id === currentScale ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
+    scaleRow.querySelector('select').addEventListener('change', event => saveLyreAppSettings({ scaleName: event.target.value }));
     container.appendChild(scaleRow);
   }
 
@@ -798,6 +798,7 @@
             <div class="fiveGroupColorCap" aria-hidden="true"></div>
             <div class="fiveGroupButtons">${noteDefinitions.map(note => `<button class="edgeControllerBtn fiveGroupNoteBtn" type="button" data-direct-bank="${group.slot}" data-direct-note="${note.noteIndex}" style="--group-color:${group.color}"><span class="noteOrdinal"></span></button>`).join('')}</div>
           </section>`).join('')}</div>
+        <div class="fiveGroupScaleReadout" aria-live="polite"><strong></strong><small></small></div>
         <div class="fiveGroupBottomBar">
           <div class="fiveGroupScaleRow" aria-label="Scale controls">
             <button class="edgeControllerBtn system" type="button" data-bridge-action="scale-prev"><span class="glyph">◀</span><span class="action-label">Prev scale</span></button>
@@ -940,6 +941,7 @@
       if (event.source !== frame.contentWindow) return;
       const data = event.data;
       if (!data || data.source !== 'hobunji-music-minigame' || data.type !== 'status') return;
+      updateScaleReadout(bridge.getState?.()?.scaleName); // Jam following and settings can change the scale without a button press.
       if (perfHudNodes.score) perfHudNodes.score.textContent = data.score;
       if (perfHudNodes.combo) perfHudNodes.combo.textContent = data.combo;
       if (perfHudNodes.accuracy) perfHudNodes.accuracy.textContent = data.accuracy && data.accuracy !== '—' ? `· ${data.accuracy}` : '';
@@ -1131,7 +1133,7 @@
     });
 
     [...leftMount.querySelectorAll('[data-bridge-action]'), ...rightMount.querySelectorAll('[data-bridge-action]')].forEach(button => {
-      bindHeldButton(button, () => bridge.wakeAudio().catch(() => {}), () => bridge.tap(button.dataset.bridgeAction));
+      bindHeldButton(button, () => bridge.wakeAudio().catch(() => {}), () => { bridge.tap(button.dataset.bridgeAction); readMode(); });
     });
     leftMount.querySelector('[data-bridge-reset-harmony]')?.addEventListener('click', event => {
       event.preventDefault();
@@ -1152,8 +1154,24 @@
       if (hint) hint.textContent = activeInputLayout === 'keyboard' ? 'Hold Shift' : (activeInputLayout === 'controller' ? 'Left stick' : 'Tap direction');
     };
     let lastJamHudAt = -Infinity; // Existing 180 ms HUD refresh reads potentially expensive chord diagnostics only once a second.
+    const updateScaleReadout = scaleName => {
+      const readout = rightMount.querySelector('.fiveGroupScaleReadout');
+      if (!readout || !scaleName) return;
+      let prompt = `${activeInputLayout === 'mobile' ? 'Tap' : 'Click'} ◀ ▶ to change scale`; // No keyboard binding exists for scale steps.
+      if (activeInputLayout === 'controller') {
+        const binding = musicControllerBindings();
+        const buttons = ['musicScalePrev', 'musicScaleNext'].map(binding).filter(Boolean).map(code => window.InputBindings?.buttonLabel?.(code) || code);
+        if (buttons.length) prompt = `${buttons.join(' / ')} to change scale`;
+      }
+      const label = PLAYER_SCALES[scaleName] || scaleName;
+      const [title, hint] = [readout.firstElementChild, readout.lastElementChild];
+      if (title.textContent !== label) title.textContent = label; // Unchanged text is left alone so status ticks cause no DOM churn.
+      if (hint.textContent !== prompt) hint.textContent = prompt;
+    };
     const readMode = () => {
-      updateModeLabels(bridge.getState?.());
+      const state = bridge.getState?.();
+      updateModeLabels(state);
+      updateScaleReadout(state?.scaleName);
       if (!perfHudNodes.jam || Date.now() - lastJamHudAt < 1000) return;
       lastJamHudAt = Date.now();
       const jam = bridge.jamFollowState?.(); // Read cached follower clock; no extra controller loop or audio transport.
@@ -1355,6 +1373,7 @@
           hostedControllerSources.set(key, { kind, value, sourceId });
           bridge.wakeAudio().catch(() => {});
           bridge.tap(value);
+          readMode();
         } else hostedControllerSources.delete(key);
       }
     };

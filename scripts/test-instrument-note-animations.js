@@ -183,9 +183,9 @@ vm.runInNewContext(gameSource.slice(branchStart,branchEnd)+'        }',{
   playerFacing,playerMesh,playerPoseIdentity:()=>({speciesId:'mao-ao',gender:'male'}),
   THREE:{MathUtils:{degToRad:value=>value*Math.PI/180}},
 });
-assert(Math.abs(heldTransform.position.x-(-0.45+0.27))<1e-9,'editor X offset must replace the old hard-coded chest pose');
+assert(Math.abs(heldTransform.position.x+(-0.45+0.27))<1e-9,'editor X offset must replace the old hard-coded chest pose (mirrored in game)');
 assert(Math.abs(heldTransform.position.y-(0.45+0.08))<1e-9,'editor Y offset must replace the old hard-coded chest pose');
-assert(Math.abs(heldTransform.rotation.z-11*Math.PI/180)<1e-9,'editor Strike roll must reach the outer holder');
+assert(Math.abs(heldTransform.rotation.z+11*Math.PI/180)<1e-9,'editor Strike roll must reach the outer holder');
 assert.equal(heldTransform.rotation.order,'YXZ','editor pose yaw/pitch/roll composition must match the game');
 assert.equal(heldTransform.scale.x,0.85,'authored Neutral scale must apply to the holder');
 assert.equal(anchorCalls.length,1,'the scaled instrument must pivot around the editor grip');
@@ -268,14 +268,14 @@ const playerAvatar={parent:playerMesh},npcAvatar={parent:{}};
 api.beginPlayerKurraya();
 assert.equal(shoulder.currentWeights('right',playerAvatar).grip,0,'Kurraya Neutral must honor the editor shoulder grip toggle');
 assert.equal(shoulder.currentWeights('left',playerAvatar).palmNormal,0,'Kurraya Neutral must honor the editor left-hand shoulder toggle');
-assert.equal(shoulder.currentElbow('left',playerAvatar).x,0.155,'Kurraya Neutral must use its authored left elbow');
+assert.equal(shoulder.currentElbow('right',playerAvatar).x,-0.155,'mirrored Kurraya Neutral must put the authored left elbow on the right arm');
 assert.equal(shoulder.currentElbow('right',npcAvatar),null,'player musical elbows must not transfer to NPCs');
 assert.equal(shoulder.currentWeights('right',npcAvatar).grip,1,'non-player shoulders remain in their own idle pose');
 api.playPlayerKurrayaNote();
 const elbowStart=clock.ms;
 clock.ms=elbowStart+kurrayaPlayNote.durationS*1000*kurrayaPlayNote.strikeFrac;
 api.advancePlayerKurrayaNote(clock.ms);
-assert(Math.abs(shoulder.currentElbow('right',playerAvatar).y+0.28)<1e-9,'Kurraya Strike must raise and aim the authored plucking elbow');
+assert(Math.abs(shoulder.currentElbow('left',playerAvatar).y+0.28)<1e-9,'Kurraya Strike must raise and aim the authored plucking elbow on the left arm');
 api.endPlayerKurraya();
 api.beginFlute();
 assert.equal(api.activePlayerInstrument(),'flute','Flute must own the same shared elbow/shoulder timeline');

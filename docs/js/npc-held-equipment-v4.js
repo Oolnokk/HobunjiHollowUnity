@@ -207,8 +207,8 @@
     const holderParent = holder?.parent || walker?.root;
     if (!three || !sourceParent || !holderParent || !pose) return false;
     const anchor = anchorFor(walker);
-    const bag = scratch(), p = bag.p.set(anchor.x + (Number(pose.x) || 0), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
-    const q = poseQuaternion(pose, !separatedBodyYaw); // Fallback only: if no body wrapper exists yet, preserve the old combined orientation temporarily.
+    const bag = scratch(), mirrored = gripToolKey === 'kurraya', p = bag.p.set((mirrored ? -1 : 1) * (anchor.x + (Number(pose.x) || 0)), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
+    const q = poseQuaternion(mirrored ? { ...pose, yaw: -(Number(pose.yaw) || 0), roll: -(Number(pose.roll) || 0) } : pose, !separatedBodyYaw); // Fallback only: if no body wrapper exists yet, preserve the old combined orientation temporarily.
     if (!q) return false;
     sourceParent.updateWorldMatrix?.(true, false);
     holderParent.updateWorldMatrix?.(true, false);

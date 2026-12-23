@@ -1484,6 +1484,8 @@
 
   const GAME_OVERWORLD_MUSIC = new URLSearchParams(location.search).has('overworld'); // Game iframe and standalone Music Lab intentionally use different tuning/persistence rules.
   const GAME_INSTRUMENT_KEY = GAME_OVERWORLD_MUSIC ? new URLSearchParams(location.search).get('instrument-key') : null; // Player iframe only; NPC performances have no instrument slot.
+  const PLAYER_SCALE_NAMES = Object.freeze(['Pentatonic Minor','Pentatonic Major','Major','Phrygian']); // In-game choices; the first is the default. Names shown to players live in js/music-minigame.js.
+  const playerScaleName = name => PLAYER_SCALE_NAMES.includes(name) ? name : PLAYER_SCALE_NAMES[0];
   function gameMusicDevMode() {
     if (!GAME_OVERWORLD_MUSIC) return true;
     try { return window.parent.document.getElementById('settingDevMode')?.checked === true; } catch (_) { return false; }
@@ -1491,7 +1493,7 @@
   function enforceGameMusicKey() {
     if (!GAME_OVERWORLD_MUSIC || gameMusicDevMode()) return;
     state.tonicMidi = 48; // C3 is the fixed gameplay tonic in all normal player and NPC performances.
-    state.scaleName = 'Pentatonic Minor'; // Gameplay's five pitch classes are C, Eb, F, G, Bb.
+    state.scaleName = playerScaleName(state.scaleName); // The player may choose among the in-game scales; only the tonic stays locked.
   }
   // Figures from the player's own library (or the Lab's editor), keyed by id.
   function setCustomFigureList(list) {
@@ -4641,11 +4643,12 @@
   }
 
   function cycleScale(direction = 1) {
-    if (GAME_OVERWORLD_MUSIC && !gameMusicDevMode()) return; // The controller's scale-step shortcut cannot bypass the normal-game C minor lock.
+    const names = GAME_OVERWORLD_MUSIC ? PLAYER_SCALE_NAMES : SCALE_NAMES; // The standalone Music Lab keeps every note set.
     interruptAutoReleaseTail('note set changed');
-    const currentIndex = SCALE_NAMES.indexOf(state.scaleName); // Locates the current note set before moving backward or forward.
-    const index = (currentIndex + Math.sign(direction || 1) + SCALE_NAMES.length) % SCALE_NAMES.length; // Wraps D-pad scale navigation at both ends.
-    state.scaleName = SCALE_NAMES[index];
+    const currentIndex = names.indexOf(state.scaleName); // Locates the current note set before moving backward or forward.
+    const index = (currentIndex + Math.sign(direction || 1) + names.length) % names.length; // Wraps D-pad scale navigation at both ends.
+    state.scaleName = names[index];
+    if (jamLeaderSync) jamLeaderSync.original.scaleName = state.scaleName; // Leaving a jam must not revert the player's newer choice.
     refs.scaleSelect.value = state.scaleName;
     state.lastHarmonyStep = -1;
     state.scheduledRootPadKey = null; state.lastRootPadKey = null;
@@ -5983,7 +5986,7 @@
   }
 
   function applyPerformanceScale(scaleName, {persist = true} = {}) {
-    const nextScaleName = GAME_OVERWORLD_MUSIC && !gameMusicDevMode() ? 'Pentatonic Minor' : SCALES[scaleName] ? scaleName : 'Pentatonic Minor'; // Only Dev Mode can replace the game's five-note set.
+    const nextScaleName = GAME_OVERWORLD_MUSIC ? playerScaleName(scaleName) : SCALES[scaleName] ? scaleName : 'Pentatonic Minor'; // The game offers only PLAYER_SCALE_NAMES.
     interruptAutoReleaseTail('note set selected in sampler');
     state.scaleName = nextScaleName;
     if (refs.scaleSelect) refs.scaleSelect.value = nextScaleName;
@@ -6006,7 +6009,6 @@
     refs.tonicSelect.addEventListener('change', () => applyPerformanceTonic(refs.tonicSelect.value));
     refs.scaleSelect.addEventListener('change', () => applyPerformanceScale(refs.scaleSelect.value));
     refs.tonicSelect.disabled = GAME_OVERWORLD_MUSIC && !gameMusicDevMode(); // Hosted setup is read-only outside Dev Mode.
-    refs.scaleSelect.disabled = GAME_OVERWORLD_MUSIC && !gameMusicDevMode();
     refs.harmonyProgression.addEventListener('change', () => { state.harmonyPattern = refs.harmonyProgression.value; state.harmonyStartTime = nowMs(); state.lastHarmonyStep = -1;
       state.scheduledRootPadKey = null; state.lastRootPadKey = null; state.lastMetronomeBeat = -1;
       state.scheduledMetronomeBeat = null; updatePitchLabels(); updateHarmonyVisual(true, true); syncRootPad(true); saveSettings(); log('Hidden progression changed', state.harmonyPattern); });
@@ -6145,7 +6147,7 @@
         else delete serializable.autoPickSlots;
         if (!gameMusicDevMode()) {
           serializable.tonicMidi = previous && Number.isFinite(previous.tonicMidi) ? previous.tonicMidi : 48; // Keep the last developer choice without allowing it to sound in ordinary gameplay.
-          serializable.scaleName = previous && SCALES[previous.scaleName] ? previous.scaleName : 'Pentatonic Minor';
+          if (!GAME_INSTRUMENT_KEY) serializable.scaleName = playerScaleName(previous?.scaleName); // Only the player's own instrument changes the saved scale; NPC iframes cannot overwrite it.
         }
       } catch (_) { delete serializable.autoPickSlots; }
     }
@@ -8131,10 +8133,8 @@
       if (!GAME_OVERWORLD_MUSIC) return false;
       const locked = !gameMusicDevMode(); // Live Dev Mode changes must also update the embedded setup controls.
       if (refs.tonicSelect) refs.tonicSelect.disabled = locked;
-      if (refs.scaleSelect) refs.scaleSelect.disabled = locked;
-      if (!locked || state.tonicMidi === 48 && state.scaleName === 'Pentatonic Minor') return false;
+      if (!locked || state.tonicMidi === 48) return false;
       applyPerformanceTonic(48,{persist:false}); // Restores the fixed key when Dev Mode is turned off during an already-open performance.
-      applyPerformanceScale('Pentatonic Minor',{persist:false});
       return true;
     },
     wakeAudio() {
