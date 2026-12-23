@@ -447,7 +447,7 @@
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
   <script src="js/procedural-furniture.js?v=20261215sharedCarving1"></script>
-  <script src="js/furniture-puzzle-properties.js?v=20261129jailAudit2"></script>
+  <script src="js/furniture-puzzle-properties.js?v=20261223h153edab"></script>
   <script src="js/game-feel.js?v=20261211attackTimingAudit4"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261214directionalHudMerge3"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261221pedestalLoop2"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
@@ -794,9 +794,9 @@
   <script src="js/ruin-layer-plan.js?v=20261223h070ee67"></script>
   <script src="js/dev-ruin-single-room-trial.js?v=20261122airrope2"></script> <!-- One-room developer puzzle chooser and normal-plan weighted odds. -->
   <script src="js/ruin-puzzle-slots.js?v=20261220slotAudit4"></script> <!-- Shared generation-only puzzle placement. -->
-  <script src="js/dev-ruin-find-blocks.js?v=20261220sharedSlots2"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
+  <script src="js/dev-ruin-find-blocks.js?v=20261223hc0bf9f0"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
   <script src="js/ruin-shaft-corridor.js?v=20261104directVestibule1"></script>
-  <script src="js/ruin-layer-defense.js?v=20261223h3d64aaa"></script>
+  <script src="js/ruin-layer-defense.js?v=20261223h809649e"></script>
   <!-- Timed melodies, ruin challenges, V50 floors, shaft connections and checkpoint travel. Edit js/bootstrap/classic-groups/ruin-puzzles.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="ruin-puzzles"></script> <!-- Automatically lit white shaft and checkpoint braziers; teleports through the shared action claims. -->
   <!-- Wilderness fog-of-war, discovered-locale tracking, and map rendering
@@ -814,7 +814,7 @@
   <script src="js/animal-shoulder-spline.js?v=20261220hdbef6b4"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
   <script src="js/flying-animal-rig.js?v=20261206sharedImpact2"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
   <script src="js/tzatzul-registration.js?v=20261222ha7453df"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
-  <script src="js/skeeri-ruins.js?v=20261222haa04bee"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
+  <script src="js/skeeri-ruins.js?v=20261223haebf41b"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20261213tzatzulAppearance2"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
   <script src="js/tzatzul-flight-runtime.js?v=20261213tzatzulAppearance2"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
@@ -971,7 +971,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261212h19cd8bf"></script>
+  <script src="js/cloud-forest-fog.js?v=20261223hd5206f6"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -1108,7 +1108,7 @@
   <script src="js/targetables.js?v=1"></script>
   <script src="js/shattercasks.js?v=20261223h28b90bc"></script>
   <script src="js/crate-piles.js?v=20261213cookieAudit3"></script>
-  <script src="js/hronal-witch-bombs.js?v=20261223h24e02a5"></script>
+  <script src="js/hronal-witch-bombs.js?v=20261223hcf1e84e"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
@@ -1119,10 +1119,10 @@
   <script src="js/hanging-ropes.js?v=20261222h84f5f0f"></script>
   <script src="js/rope-furniture.js?v=20261122airrope5"></script> <!-- Ropes as furniture: a piece with a `rope` block hangs a rope; see docs/architecture/ruin-capabilities.md -->
   <script src="js/rope-launch.js?v=20261222h12ed7b2"></script>
-  <script src="js/ruin-solver.js?v=20261220sharedSlots2"></script> <!-- Goal solver: composes modules into layouts that satisfy goals (defend a statue, blast a pillar...) -->
+  <script src="js/ruin-solver.js?v=20261223h0dafc1b"></script> <!-- Goal solver: composes modules into layouts that satisfy goals (defend a statue, blast a pillar...) -->
   <script src="js/room-plan.js?v=1"></script>
   <script src="js/ruin-composer.js?v=20261223h49c950d"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
-  <script src="js/ruin-encounters.js?v=20261223h5cbbb68"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
+  <script src="js/ruin-encounters.js?v=20261223h1143754"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
   <script src="js/ruin-composer-playable.js?v=20261220slotPlanner1"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
   <script src="js/key-statue-figures.js?v=20261215sharedCarving1"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261215ruinArmyStatues1"></script>
@@ -3348,7 +3348,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261223h1db172b"></script>
+  <script src="game.js?v=20261223hfccd8f2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

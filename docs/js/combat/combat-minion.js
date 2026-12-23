@@ -69,7 +69,7 @@
     const metalArmorItems = []; // These same maximum-temper records feed the portrait and corpse loot.
     if ((options.equipmentSpeciesId || speciesId) === 'harlyao-skeleton') {
       const metalKey = harlyaoArmorMetalKey(); // Both articles share the town-scaled alloy so a skeleton's armor reads as one coherent set.
-      for (const id of ['rounded_pauldron', 'tangedcirclet']) {
+      for (const id of options.noPauldron ? ['tangedcirclet'] : ['rounded_pauldron', 'tangedcirclet']) {
         const item = window.MetalArmorSystem?.makeCraftedItem?.(id, metalKey); // Shared smith article factory supplies weight and alloy metadata.
         if (!item) throw new Error('MetalArmorSystem must load before skeleton equipment is generated.');
         item.temperXp = window.MetalArmorSystem.MAX_TEMPER_XP;
@@ -485,7 +485,7 @@
       return null; // Bomb carriers are a ruin-challenge archetype, never a mine or wilderness replacement for ordinary Minions.
     }
     const name = options.name || 'Harlyao Demolitionist'; // Display name used by the hostile nameplate and corpse record.
-    const roster = options.roster || rollRoster('harlyao-skeleton', name, { gender:options.gender }); // The Demolitionist keeps the existing Harlyao Skeleton wardrobe, dye and armor pipeline.
+    const roster = options.roster || rollRoster('harlyao-skeleton', name, { gender:options.gender, noPauldron:true }); // Harlyao Skeleton wardrobe and dyes, but no pauldron: bomb carriers are light enough to knock back.
     if (roster?.appearance?.speciesId !== 'harlyao-skeleton') return null; // Do not let a caller silently turn this Harlyao-only class into another species.
     const fuseSeconds = Number(options.witchBombFuseSeconds);
     return makeEntity({

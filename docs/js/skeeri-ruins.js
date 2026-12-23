@@ -758,10 +758,10 @@
     if(!DS?.sampleSupport)return false;
     return !!DS.sampleSupport(x,z,{minY:fromY+2.3,maxY:toY-.3,pad:.45});
   }
-  const BOMBER_RELEASE_REMAINING_S=7; // Visible carried-fuse countdown threshold before the diving drop.
+  const BOMBER_RELEASE_REMAINING_S=7; // Fuse left when the diving drop may start: the bird carries the rest, so the ground time does not grow with the fuse.
   function bomberFuseRemaining(state) {
     const bomb=state.bomb;
-    return bomb&&!bomb.exploded?Math.max(0,(Number(bomb.fuseSeconds)||14)-(performance.now()-bomb.spawnedAtMs)/1000):0;
+    return bomb&&!bomb.exploded?Math.max(0,(Number(bomb.fuseSeconds)||28)-(performance.now()-bomb.spawnedAtMs)/1000):0;
   }
   async function armBomber(session,state) {
     if(state.armPending||state.bomb||!isActive(session)||state.dead)return;
@@ -772,7 +772,7 @@
     try {
       const bird=actorLocation(state.actor,session);
       const bomb=spawnedBomb=await bombs.spawn({mapId:session.mapId,scene:session.scene,variant:session.theme,
-        x:bird.x,y:bird.y-.5,z:bird.z,fuseSeconds:bombs.ENEMY_FUSE_SECONDS??14,hanging:false});
+        x:bird.x,y:bird.y-.5,z:bird.z,fuseSeconds:bombs.ENEMY_FUSE_SECONDS??28,hanging:false});
       if(!bomb)return;
       if(!isActive(session)||state.dead||!(state.actor.health>0)||!body.parent){
         window.Shattercasks?.discardBurden?.(bomb);return;
@@ -817,7 +817,7 @@
     bomb.carried=false;bomb.enemyCarrier=null;
     if(window.Shattercasks.releaseBurdenDownward(bomb,forced?'skeeri-carrier-defeated':'skeeri-bomber')){
       state.bomb=null;snapshot.bombsDropped++;
-      window.__farmLog?.('[skeeri] dropped bomb with '+((bomb.fuseSeconds||14)-(performance.now()-bomb.spawnedAtMs)/1000).toFixed(1)+'s fuse','combat');
+      window.__farmLog?.('[skeeri] dropped bomb with '+((bomb.fuseSeconds||28)-(performance.now()-bomb.spawnedAtMs)/1000).toFixed(1)+'s fuse','combat');
       return true;
     }
     window.Shattercasks.discardBurden?.(bomb);state.bomb=null;return false;

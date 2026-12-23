@@ -7,7 +7,7 @@
 //     plinth's own clock, so the press duration IS the encounter length;
 //   * skeletons come out of the spawner pillars and go for the player: they distract;
 //   * demolitionists (MinionCombat.makeDemolitionist, ruin-only) are pointed at the statue instead; each
-//     carries a live 14-second Witch-bomb, plants it without resetting the fuse, and returns to its rubble to rearm
+//     carries a live 28-second Witch-bomb, plants it without resetting the fuse, and returns to its rubble to rearm
 //     (HronalWitchBombs.dropEnemyBomb). The bomb is an ordinary burden: the player can pick it up and throw
 //     it away or strike it away with a weapon, or its fuse expires. Any blast reaching the statue destroys it;
 //   * success: the plinth finishes pressing (its completion channel fires and whatever it unlocks opens);
@@ -28,7 +28,7 @@
     skeletonAggroMinTiles: 18, // Wave skeletons should notice players across the defense chamber.
     skeletonAggroMarginTiles: 6, // Extend the radius past the farthest authored spawner.
     plantRangeTiles: 1.6,      // Leave 0.8 tiles of blast-radius margin for the carried sphere's offset and statue height.
-    carrierFuseSeconds: window.HronalWitchBombs?.ENEMY_FUSE_SECONDS ?? 14, // Same live fuse as Skeeri; starts at bomb creation.
+    carrierFuseSeconds: window.HronalWitchBombs?.ENEMY_FUSE_SECONDS ?? 28, // Same live fuse as Skeeri; starts at bomb creation.
     emergeSeconds: 0.9,        // a spawned enemy is held (no AI) for this long while it comes out of its pillar
     maxAlive: 8,               // enemies alive at once, across the encounter
     plantRingTiles: 1.35,     // Bombs are set down around the statue, inside plantRangeTiles, never all on one spot.

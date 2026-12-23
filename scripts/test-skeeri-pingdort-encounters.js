@@ -215,7 +215,7 @@ const w={THREE,PerchSupport,Shattercasks,CreatureGeneticsRender:renderColors,
     }]}:null, // The only cap tile lies on a painted rock boundary, not a parent-plateau footprint.
     shelfContains:(s,x,z)=>Math.abs(s.x-x)<2.1&&Math.abs(s.z-z)<.75,
   },
-  HronalWitchBombs:{ENEMY_FUSE_SECONDS:14,async spawn(o){const group=new Root();o.scene.add(group);
+  HronalWitchBombs:{ENEMY_FUSE_SECONDS:28,async spawn(o){const group=new Root();o.scene.add(group);
     group.position.set(o.x,o.y,o.z);return {...o,id:'bomb'+(++bombs),group,fuseSeconds:o.fuseSeconds,spawnedAtMs:testClockMs};}},
   InventoryStacks:{MAX_TOTAL:99},FarmAnimals:{queueItemGenotype(){}},
   __hobunjiPlayerProfile:{worldId:'unit'},__farmLog(){}};
