@@ -580,6 +580,50 @@
       opacity: 0 !important; visibility: hidden !important;
     }
 
+    /* ── Carried supplies: jug count and lit-torch burn, right of the resource bars
+       (js/carried-supplies-hud.js). The flex row closes the gap when the jug is absent. */
+    #carriedSupplies {
+      position: fixed;
+      left: calc(var(--play-center) + min(27.78vw, 92vw) / 2 + 1vw);
+      bottom: max(2.2dvh, env(safe-area-inset-bottom));
+      z-index: 20;
+      display: flex; align-items: flex-end; gap: 1vw;
+      pointer-events: none;
+    }
+    #carriedSupplies .cs-jug, #carriedSupplies .cs-torch { position: relative; }
+    #carriedSupplies [hidden] { display: none; }
+    #carriedSupplies canvas { position: static; inset: auto; } /* Opt out of the full-screen game-canvas rule. */
+    #carriedSupplies .cs-jug-art { display: block; height: clamp(28px, 6dvh, 52px); width: auto; }
+    #carriedSupplies .cs-jug-count {
+      position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%);
+      color: #fff; white-space: nowrap;
+      font: 900 clamp(11px, 2.2dvh, 18px)/1 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace;
+      text-shadow: -1px 0 1px #000, 1px 0 1px #000, 0 -1px 1px #000, 0 1px 1px #000, 0 0 3px #000;
+    }
+    #carriedSupplies .cs-torch { width: clamp(84px, 11vw, 200px); margin-bottom: .4dvh; }
+    #carriedSupplies .cs-torch-art { display: block; width: 100%; height: auto; }
+    #carriedSupplies .cs-torch-fresh { position: absolute; inset: 0; } /* Overlays the silhouette; clip reveals the burnt end. */
+    /* Flame rises from the cloth wrap at the left end; its size steps down as the torch burns. */
+    #carriedSupplies .cs-flame {
+      position: absolute; left: 14%; bottom: 62%;
+      width: 17%; aspect-ratio: 2 / 3;
+      transform: translateX(-50%) scale(var(--cs-flame-size, 1));
+      transform-origin: 50% 100%;
+      transition: transform .25s ease-out;
+    }
+    #carriedSupplies .cs-flame svg { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; animation: cs-flicker .46s ease-in-out infinite alternate; }
+    @keyframes cs-flicker { from { transform: scale(1, .93) skewX(-3deg); } to { transform: scale(.94, 1.06) skewX(3deg); } }
+    /* Narrow screens: the bars span most of the width, so sit just above their right end. */
+    @media (max-width: 600px) {
+      #carriedSupplies { left: auto; right: 2vw; bottom: calc(max(2.2dvh, env(safe-area-inset-bottom)) + 9dvh); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #carriedSupplies .cs-flame, #carriedSupplies .cs-flame svg { animation: none; transition: none; }
+    }
+    body.authored-cutscene #carriedSupplies, body.introduction-loading #carriedSupplies {
+      visibility: hidden !important;
+    }
+
     /* ── Buff bar: active timed effects, anchored top-right ─────── */
     #buffBar {
       display: none;
