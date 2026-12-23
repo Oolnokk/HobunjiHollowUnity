@@ -9442,6 +9442,7 @@
           ...inward.position, rotationDeg: inward.rotationDeg,
           scale: resolved.scale, // Both observation poses share the authored perch size.
           sourcePixel: inward.sourcePixel ? { ...inward.sourcePixel } : null,
+          relativeToOutward: inward.relativeToOutward === true, // XYZ is a translation from the live outward perch (X away from the midline).
         };
         return resolved;
       }

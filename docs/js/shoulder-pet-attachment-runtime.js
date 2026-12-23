@@ -258,11 +258,21 @@
       // The fixed gameplay head-follow mode needs only the center pixel, not
       // five samples and a tangent frame. A degenerate tangent must not discard a valid center.
       const needsSurfaceFrame = s_shoulderPetRotationSource!=='head' && s_shoulderPetRotationSource!=='body' && s_shoulderPetRotationSource!=='bodyNeckMidpoint' && s_shoulderPetRotationSource!=='world';
-      const perchFrame = needsSurfaceFrame ? window.PNGPlaneAvatar?.resolveSkinnedPixelWorldFrame?.(playerMesh, perch.sourcePixel) : null;
-      const livePerch = perchFrame?.position || samplePerch(playerMesh,perch.sourcePixel,sampledPerch);
+      // A relative inward state (relativeToOutward) is a translation from the live outward
+      // perch; its X points away from the carrier's midline, so it mirrors with the perch side.
+      const relativeInward = perch !== outwardPerch && perch.relativeToOutward === true;
+      const basePerch = relativeInward ? outwardPerch : perch; // The socket actually sampled: pixel or authored XYZ.
+      const perchFrame = needsSurfaceFrame ? window.PNGPlaneAvatar?.resolveSkinnedPixelWorldFrame?.(playerMesh, basePerch.sourcePixel) : null;
+      const livePerch = perchFrame?.position || samplePerch(playerMesh,basePerch.sourcePixel,sampledPerch);
       const perchWorldPosition = livePerch
-        || playerMesh.localToWorld(new THREE.Vector3(perch.x || 0, perch.y || 0, perch.z || 0));
-      const renderedPerchX = livePerch ? playerMesh.worldToLocal(perchInOwnerSpace.copy(perchWorldPosition)).x : perch.x; // Use the side the pet is actually perched on after portrait UV mirroring.
+        || playerMesh.localToWorld(new THREE.Vector3(basePerch.x || 0, basePerch.y || 0, basePerch.z || 0));
+      const renderedPerchX = livePerch ? playerMesh.worldToLocal(perchInOwnerSpace.copy(perchWorldPosition)).x : basePerch.x; // Use the side the pet is actually perched on after portrait UV mirroring.
+      const perchOffsetLocal = relativeInward
+        ? new THREE.Vector3((Number(perch.x) || 0) * (renderedPerchX < 0 ? -1 : 1), Number(perch.y) || 0, Number(perch.z) || 0) : null;
+      if (perchOffsetLocal) { // Owner-local translation, applied in the same frame as the authored perch XYZ.
+        const originWorld = playerMesh.localToWorld(new THREE.Vector3());
+        perchWorldPosition.add(playerMesh.localToWorld(perchOffsetLocal.clone()).sub(originWorld));
+      }
       let selectedRotationQuaternion = null; // Receives the world-space frame chosen by the Settings dropdown below.
       let resolvedRotationSource = s_shoulderPetRotationSource;
       switch (s_shoulderPetRotationSource) {
@@ -348,8 +358,9 @@
         gripSource: grip.source || 'authored-shoulder-grip', // Reports whether the foot socket is authored or derived from a flying sprite.
         rotationFrameWorldQuaternion: selectedRotationQuaternion,
         perchPositionSource: livePerch ? 'player-authored-skinned-pixel' : 'player-body-local-fallback',
-        perchSourcePixel: perch.sourcePixel || null, // Used for one render-boundary correction against the final composed pose.
-        perchLocalPosition: perch, // Rigid avatar fallback uses the same authored local socket.
+        perchSourcePixel: basePerch.sourcePixel || null, // Used for one render-boundary correction against the final composed pose.
+        perchLocalPosition: basePerch, // Rigid avatar fallback uses the same authored local socket.
+        perchOffsetLocal, // Relative inward state: owner-local translation added after sampling the outward socket.
         rotationSource: resolvedRotationSource,
         requestedRotationSource: s_shoulderPetRotationSource,
         rotationSourceInverted: s_invertShoulderPetRotationSource,
@@ -449,7 +460,7 @@
         let pin=renderPins.get(group);
         if(!pin || pin.owner!==getPlayerMesh() || pin.sampler!==samplePerch || pin.record.pet!==c){
           const owner=getPlayerMesh();
-          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),source:null,inverted:false,followYaw:0,referenceYaw:0,followReady:false};
+          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),offset:new THREE.Vector3(),source:null,inverted:false,followYaw:0,referenceYaw:0,followReady:false};
           pin=(undo,renderDebug)=>{
             if(group.visible===false || !group.parent || record.owner!==getPlayerMesh())return false;
             const target=samplePerch(record.owner,record.pixel,renderPerch);
@@ -457,6 +468,11 @@
               if(!record.owner?.localToWorld)return false;
               record.owner.updateWorldMatrix?.(true,false);
               record.owner.localToWorld(renderPerch.copy(record.local));
+            }
+            if(record.offset.x||record.offset.y||record.offset.z){ // Relative inward perch state rides on the sampled outward socket.
+              record.owner.updateWorldMatrix?.(true,false);
+              const base=record.owner.localToWorld(renderGrip.set(0,0,0)).clone();
+              renderPerch.add(record.owner.localToWorld(renderGrip.copy(record.offset)).sub(base));
             }
             // Rebuild the solved relative heading against the final owner frame,
             // including rigid avatars with no neck. The composer may already
@@ -539,6 +555,7 @@
         }
         const p=finalTransform.perchLocalPosition;
         pin.record.local.set(p.x||0,p.y||0,p.z||0);
+        if(finalTransform.perchOffsetLocal)pin.record.offset.copy(finalTransform.perchOffsetLocal);else pin.record.offset.set(0,0,0);
       }else renderPins.delete(group);
     }
 

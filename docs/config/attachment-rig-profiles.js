@@ -277,8 +277,8 @@
     nazgraku: Object.freeze({ x: 0.23705208817610238, y: 0.0587346014031421, width: 0.22574006332431554, height: 0.5112796374724654, coordinateSpace: 'sprite-normalized-top-left', version: 1 }), // New authored crop from export (23).
   });
 
-  const CHARACTER_PERCH_YAW = 30; // Carrier shoulder-perch yaw, in the game's (unmirrored) portrait frame.
-  const STALE_PERCH_YAWS = Object.freeze([61, -61]); // Retired stock yaw (and its mirrored-preview form); saved copies are migrated.
+  const CHARACTER_PERCH_YAW = 80; // Outward shoulder-perch yaw: Mao'ao male's authored outward state (2026-12-23), used by every carrier.
+  const STALE_PERCH_YAWS = Object.freeze([61, -61, 30, -30]); // Retired stock yaws (and mirrored-preview forms); saved copies are migrated.
   const masterCharacters = {};
   for (const [key, heightPercentOffset, heightPercentFromFloor, perch, left, right, pixel, portraitModelHeight, placement, portraitScale, handScale, footScale, armLength] of characterRecords) {
     const [species, gender] = key.split('::');
@@ -358,6 +358,26 @@
     sourcePixel: { ...nohuknukPerchPixel },
   }; // Creature-sprite dimensions supply Nohuknuk's authored shoulder frame.
   masterCharacters['nohuknuk::male'] = nohuknukCharacterRig;
+
+  // Every other carrier copies Mao'ao male's two-state perch: its current perch is the outward
+  // state (Mao'ao's outward yaw, above), and the inward state is Mao'ao's inward yaw plus Mao'ao's
+  // inward-minus-outward translation, applied relative to the live outward perch. The relative X
+  // points away from the carrier's midline, so it follows whichever shoulder the perch is on.
+  const maoPerchStates = authoredShoulderPerchStates['mao-ao::male'];
+  const relativeInwardPerch = Object.freeze({
+    x: maoPerchStates.inward.position[0] - maoPerchStates.outward.position[0], // Mao'ao's perch is on +X, so this is already "away from the midline".
+    y: maoPerchStates.inward.position[1] - maoPerchStates.outward.position[1],
+    z: maoPerchStates.inward.position[2] - maoPerchStates.outward.position[2],
+  });
+  for (const profile of Object.values(masterCharacters)) {
+    const perch = profile.anchors?.shoulderPerch;
+    if (!perch || profile.anchors.shoulderPerchInward) continue;
+    profile.anchors.shoulderPerchInward = {
+      position: { ...relativeInwardPerch }, relativeToOutward: true,
+      rotationDeg: { x: 0, y: maoPerchStates.inward.yaw, z: 0 },
+      scale: clone(perch.scale),
+    };
+  }
 
   const masterCreatures = {};
   for (const [kind, saddle, saddleSource, saddleOffset, saddlePixel, midlineSearchRadiusPx, shoulderGrip, scales, grehlrSizeScaleDefaultVersion] of creatureRecords) {

@@ -60,7 +60,14 @@ assert.strictEqual(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sou
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerch.rotationDeg)), { x: 0, y: 80, z: 0 }, 'Garanki outward perch yaw');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerchInward)), { position: { x: 0.192, y: 0.64, z: -0.005 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Garanki inward perch state');
 assert.strictEqual(profiles.characters['ghoul::male'].anchors.shoulderPerchInward.rotationDeg.y, 290, 'Ghoul male inherits the Mao-ao inward perch');
-assert.strictEqual(profiles.characters['mao-ao::female'].anchors.shoulderPerchInward, undefined, 'unauthored carriers keep the legacy half-turn');
+{
+  const relative = profiles.characters['mao-ao::female'].anchors.shoulderPerchInward; // Every other carrier copies Mao'ao male's states relative to its own perch.
+  assert.strictEqual(relative.relativeToOutward, true, 'other carriers get a relative inward state');
+  assert.strictEqual(relative.rotationDeg.y, 290, 'other carriers use the Mao\'ao inward yaw');
+  assert(Math.abs(relative.position.x - 0.058) < 1e-12 && relative.position.y === 0 && Math.abs(relative.position.z - 0.01) < 1e-12, 'relative inward translation is Mao\'ao inward minus outward');
+  assert.strictEqual(profiles.characters['mao-ao::female'].anchors.shoulderPerch.rotationDeg.y, 80, 'other carriers use the Mao\'ao outward yaw');
+  assert.strictEqual(profiles.characters['nohuknuk::male'].anchors.shoulderPerchInward.relativeToOutward, true, 'Nohuknuk also gets the copied states');
+}
 // Fixed authored perch sizes: every carrier starts at 0.8 (2026-12-20) for hand tuning.
 const handPlacedPerches = { 'mao-ao::male': { x: 0.134, y: 0.64, z: -0.015 } }; // 2026-12-23 two-state Garanki perch; the rest stay on their portrait pixels.
 const authoredPerchScales = {
@@ -572,13 +579,15 @@ console.log('attachment rig master tests passed');
 // Carrier perch yaw: +30 in the game's frame; saved copies of the retired +/-61 migrate, other yaws stay.
 {
   const yawProfiles = w.HOBUNJI_ATTACHMENT_RIG_MASTER.profiles.characters;
-  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, key === 'mao-ao::male' ? 80 : 30, key + ' perch yaw is +30 (Garanki: authored two-state outward 80)');
+  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, 80, key + ' outward perch yaw is Mao\'ao\'s 80');
   const savedYaw = JSON.parse(JSON.stringify(profiles));
   savedYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y = -61;
   savedYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y = 61;
   savedYaw.characters['kenkari::male'].anchors.shoulderPerch.rotationDeg.y = 40;
   const migratedPerchYaw = guard.reconcileProfiles(savedYaw);
-  assert.strictEqual(migratedPerchYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y, 30, 'mirrored -61 perch yaw migrates to +30');
-  assert.strictEqual(migratedPerchYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y, 30, 'retired +61 perch yaw migrates to +30');
+  assert.strictEqual(migratedPerchYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y, 80, 'mirrored -61 perch yaw migrates to 80');
+  assert.strictEqual(migratedPerchYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y, 80, 'retired +61 perch yaw migrates to 80');
+  const saved30 = JSON.parse(JSON.stringify(profiles)); saved30.characters['kenkari::female'].anchors.shoulderPerch.rotationDeg.y = 30;
+  assert.strictEqual(guard.reconcileProfiles(saved30).characters['kenkari::female'].anchors.shoulderPerch.rotationDeg.y, 80, 'retired stock 30 perch yaw migrates to 80');
   assert.strictEqual(migratedPerchYaw.characters['kenkari::male'].anchors.shoulderPerch.rotationDeg.y, 40, 'other authored perch yaws are kept');
 }

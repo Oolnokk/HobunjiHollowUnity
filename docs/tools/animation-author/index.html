@@ -16400,6 +16400,17 @@ function inwardPerchSnapshotV1560(actor, profile) {
   const outward = profile?.anchors?.shoulderPerch;
   if (!outward) return null;
   const authored = profile.anchors.shoulderPerchInward || inwardPerchMasterSnapshotV1560(actor);
+  actor.perchInwardBaseV1560 = null;
+  if (authored?.position && authored.relativeToOutward === true) {
+    // Relative state: a translation from the outward perch as shown (pixel-resolved stocks included),
+    // X away from the midline, so it follows whichever shoulder the perch sits on.
+    const base = actor.perchDisplayPos ? { ...actor.perchDisplayPos } : { ...normalizeTransformSnapshot(outward, 1).position };
+    const side = Number(base.x) < 0 ? -1 : 1;
+    actor.perchInwardBaseV1560 = { base, side };
+    const snapshot = { ...normalizeTransformSnapshot(authored, 1), scale: structuredCloneSafe(outward.scale || { x: 1, y: 1, z: 1 }) };
+    snapshot.position = { x: base.x + authored.position.x * side, y: base.y + authored.position.y, z: base.z + authored.position.z };
+    return snapshot;
+  }
   if (authored?.position) return { ...normalizeTransformSnapshot(authored, 1), scale: structuredCloneSafe(outward.scale || { x: 1, y: 1, z: 1 }) };
   // Not authored yet: the legacy game pose (same perch turned 180°) as the starting point.
   const seed = normalizeTransformSnapshot(outward, 1);
@@ -16447,6 +16458,11 @@ function setShoulderPerchEditStateV1560(owner, inward) {
       outward.scale = structuredCloneSafe(edited.scale);
       profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), authoredScaleVersion: 1 };
     }
+    const relative = actor.perchInwardBaseV1560; // Keep a relative inward state relative to the outward perch.
+    if (relative) {
+      edited.position = { x: (edited.position.x - relative.base.x) * relative.side, y: edited.position.y - relative.base.y, z: edited.position.z - relative.base.z };
+      edited.relativeToOutward = true;
+    }
     profile.anchors.shoulderPerchInward = edited;
     for (const candidate of animationAuthor.actors) {
       if (candidate !== actor && candidate.source.type === 'npc' && characterRigProfileKey(candidate.source) === characterRigProfileKey(actor.source)) {
@@ -16464,7 +16480,10 @@ function setShoulderPerchEditStateV1560(owner, inward) {
     const output = baseNormalize(value);
     for (const [key, profile] of Object.entries(output.characters || {})) {
       const inward = value?.characters?.[key]?.anchors?.shoulderPerchInward;
-      if (inward?.position && profile.anchors) profile.anchors.shoulderPerchInward = normalizeTransformSnapshot(inward, 1);
+      if (inward?.position && profile.anchors) {
+        profile.anchors.shoulderPerchInward = normalizeTransformSnapshot(inward, 1);
+        if (inward.relativeToOutward === true) profile.anchors.shoulderPerchInward.relativeToOutward = true;
+      }
     }
     return output;
   };
