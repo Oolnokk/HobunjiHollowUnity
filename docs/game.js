@@ -25223,9 +25223,9 @@
             resultY = Math.max(resultY, cameraSurfaceYAtWorld(resultX, resultZ) + 0.01); // An authored target buried in cover still cannot leave the camera beneath it.
           }
         }
-        if (currentArea === 'map_i_dev_random_ruin' && obstacles.length) {
-          // Recheck the final camera against the ruin shell. The framing minimum
-          // and lateral shoulder shift can otherwise put it back across a wall.
+        const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles : [window.RuinedForts?.cameraObstacles?.(currentArea)].filter(Boolean);
+        if (shell.length) { // Recheck the final camera against ruin and fort masonry: the framing
+          // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;
           const originZ = shoulderBoom && Number.isFinite(camTargetZ) ? camTargetZ : lookAtZ;
           const x = resultX - originX, y = resultY - lookAtY, z = resultZ - originZ;
@@ -25237,7 +25237,7 @@
             );
             _cameraOcclusionRaycaster.near = 0.001;
             _cameraOcclusionRaycaster.far = length;
-            const hit = _cameraOcclusionRaycaster.intersectObjects(obstacles, true)[0];
+            const hit = _cameraOcclusionRaycaster.intersectObjects(shell, true)[0];
             if (hit) {
               const clearance = Math.min(INTERIOR_CAMERA_WALL_CLEARANCE, hit.distance * 0.5); // Keep room for the near plane in tight corners.
               const fraction = (hit.distance - clearance) / length;
@@ -25247,7 +25247,7 @@
               adjustedLookAtX = originX;
               adjustedLookAtZ = originZ;
               if (_cameraBoomDebug) {
-                _cameraBoomDebug.latestChange = 'The final ruin camera is pulled inside the stone boundary after shoulder framing.';
+                _cameraBoomDebug.latestChange = 'The final camera is pulled inside the stone boundary after shoulder framing.';
                 _cameraBoomDebug.directHitDistance = hit.distance;
                 _cameraBoomDebug.solvedDistance = Math.hypot(resultX - adjustedLookAtX, resultY - lookAtY, resultZ - adjustedLookAtZ);
               }
