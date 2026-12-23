@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const THREE = { ...ThreeModule };
 window.THREE = THREE;
 const files = [
-  'config/scratchbones-config.js?v=20261222h8a89f02',
+  'config/scratchbones-config.js?v=20261222hd2c1446',
   'config/attachment-rig-profiles.js?v=20261221h94ba7f1',
   'config/character-rig-scale-defaults.js?v=20261221h798d033',
   'js/character-rig-scale.js?v=20261221h4ee5f20',
