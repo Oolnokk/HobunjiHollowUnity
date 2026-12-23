@@ -46,11 +46,12 @@
     ? new URL('../assets/textures/carved_smooth.png', document.currentScript.src).href : null;
   let ownMaterial = null;
 
-  // The untinted carved wood, dark brown. Deliberately not the porch material,
-  // whose shade-fill tint turns the same PNG light orange.
+  // The fence posts' wood; tool pages without the porch material load the same PNG.
   function defaultMaterial(THREE) {
+    const shared = root.HobunjiPorchSurfaceMaterial?.materialForTag?.('railing');
+    if (shared) return shared;
     if (!ownMaterial) {
-      ownMaterial = new THREE.MeshLambertMaterial({ color: 0x4f4234 });
+      ownMaterial = new THREE.MeshLambertMaterial({ color: 0x635544 });
       if (textureUrl) new THREE.TextureLoader().load(textureUrl, texture => { ownMaterial.map = texture; ownMaterial.color.set(0xffffff); ownMaterial.needsUpdate = true; });
     }
     return ownMaterial;
