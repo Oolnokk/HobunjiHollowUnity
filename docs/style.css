@@ -593,19 +593,19 @@
     #carriedSupplies .cs-jug, #carriedSupplies .cs-torch { position: relative; }
     #carriedSupplies [hidden] { display: none; }
     #carriedSupplies canvas { position: static; inset: auto; } /* Opt out of the full-screen game-canvas rule. */
-    #carriedSupplies .cs-jug-art { display: block; height: clamp(54px, 11.5dvh, 92px); width: auto; }
+    #carriedSupplies .cs-jug-art { display: block; height: clamp(36px, 7.67dvh, 61px); width: auto; }
     /* Art and count share one grid cell, so the slot widens to the number instead of spilling onto the torch. */
     #carriedSupplies .cs-jug:not([hidden]) { display: grid; place-items: center; }
     #carriedSupplies .cs-jug > * { grid-area: 1 / 1; }
     #carriedSupplies .cs-jug-count {
       z-index: 1; align-self: end; color: #fff; white-space: nowrap; /* Low, so the tinted jar shows above it. */
-      font: 900 clamp(33px, 6.6dvh, 54px)/1 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace;
+      font: 900 clamp(22px, 4.4dvh, 36px)/1 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace;
       /* Stroke painted under the fill, so only its outer half shows and the digits keep their weight. */
       -webkit-text-stroke: .22em #000;
       paint-order: stroke fill;
       text-shadow: 0 0 3px #000;
     }
-    #carriedSupplies .cs-torch { width: clamp(84px, 11vw, 200px); margin-bottom: .4dvh; }
+    #carriedSupplies .cs-torch { width: clamp(126px, 16.5vw, 300px); margin-bottom: .4dvh; }
     #carriedSupplies .cs-torch-art { display: block; width: 100%; height: auto; }
     #carriedSupplies .cs-torch-fresh { position: absolute; inset: 0; } /* Overlays the silhouette; clip reveals the burnt end. */
     /* Pixel flame rising from the cloth wrap at the left end; the canvas paints its own size steps. */
