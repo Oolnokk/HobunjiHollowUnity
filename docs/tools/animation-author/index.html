@@ -16408,6 +16408,53 @@ function inwardPerchSnapshotV1560(actor, profile) {
   seed.rotationDeg = { ...seed.rotationDeg, y: ((Number(seed.rotationDeg?.y) || 0) + 180) % 360 };
   return seed;
 }
+// Reference relative transform: Mao'ao male's two authored states (the editor's current copy, else the repository's).
+function referencePerchStatesV1560() {
+  const read = profile => {
+    const outward = profile?.anchors?.shoulderPerch, inward = profile?.anchors?.shoulderPerchInward;
+    return outward?.position && inward?.position && !outward.sourcePixel ? { outward, inward } : null;
+  };
+  const states = read(animationAuthor.attachmentRigProfiles?.characters?.['mao-ao::male'])
+    || read(window.HOBUNJI_ATTACHMENT_RIG_MASTER?.profiles?.characters?.['mao-ao::male']);
+  if (!states) return null;
+  const axis = (snapshot, key) => Number(snapshot.position?.[key]) || 0;
+  return {
+    translation: { x: axis(states.inward, 'x') - axis(states.outward, 'x'), y: axis(states.inward, 'y') - axis(states.outward, 'y'), z: axis(states.inward, 'z') - axis(states.outward, 'z') },
+    referenceSide: axis(states.outward, 'x') < 0 ? -1 : 1, // The reference's X translation is "away from the midline" on this side.
+    outwardRotation: structuredCloneSafe(states.outward.rotationDeg || { x: 0, y: 0, z: 0 }),
+    inwardRotation: structuredCloneSafe(states.inward.rotationDeg || { x: 0, y: 0, z: 0 }),
+  };
+}
+// One-off button action: overwrite one perch state with the other state plus/minus the reference transform.
+function applyCalculatedPerchStateV1560(actor, target) {
+  const profile = attachmentRigProfileForActor(actor);
+  const outward = profile?.anchors?.shoulderPerch;
+  const reference = referencePerchStatesV1560();
+  if (!outward || !reference) { setStatus('Calculated perch needs Mao\u2019ao male\u2019s outward and inward states.', 'warn'); return; }
+  const source = target === 'inward' ? outward : profile.anchors.shoulderPerchInward;
+  if (!source?.position) { setStatus('Author the inward state first, then calculate the outward one from it.', 'warn'); return; }
+  const from = normalizeTransformSnapshot(source, 1).position;
+  const side = (Number(from.x) < 0 ? -1 : 1) * reference.referenceSide; // Mirror X and yaw for a perch on the other shoulder.
+  const mirrorYaw = rotation => side < 0 ? { ...rotation, y: (360 - (Number(rotation.y) || 0)) % 360 } : { ...rotation };
+  const sign = target === 'inward' ? 1 : -1;
+  const position = { x: from.x + sign * reference.translation.x * side, y: from.y + sign * reference.translation.y, z: from.z + sign * reference.translation.z };
+  if (target === 'inward') {
+    profile.anchors.shoulderPerchInward = { position, rotationDeg: mirrorYaw(reference.inwardRotation), scale: structuredCloneSafe(outward.scale || { x: 1, y: 1, z: 1 }) };
+  } else {
+    profile.anchors.shoulderPerch = { ...normalizeTransformSnapshot(outward, 1), position, rotationDeg: mirrorYaw(reference.outwardRotation) };
+    delete profile.anchors.shoulderPerch.sourcePixel; // Calculated XYZ is hand-placed, like the inward state.
+    profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), sourcePixel: null, positionAuthored: true };
+  }
+  for (const candidate of animationAuthor.actors) {
+    if (candidate.source?.type === 'npc' && characterRigProfileKey(candidate.source) === characterRigProfileKey(actor.source)) applyAttachmentRigProfileToActor(candidate);
+  }
+  scheduleAnimationProjectSave();
+  renderAttachmentRigInspector();
+  attachAnimationGizmo();
+  syncAnimationTransformFields();
+  const fmt = value => (Math.round(value * 10000) / 10000).toString();
+  setAnimationRecentChange('Set ' + characterRigProfileKey(actor.source) + ' ' + target + ' perch to the calculated transform: (' + [position.x, position.y, position.z].map(fmt).join(', ') + ').');
+}
 function setShoulderPerchEditStateV1560(owner, inward) {
   if (owner?.source?.type !== 'npc') return;
   owner.shoulderPerchEditInwardV1560 = inward === true;
@@ -16499,7 +16546,10 @@ function setShoulderPerchEditStateV1560(owner, inward) {
       + '<button type="button" id="maaPerchStateInward"' + (inward ? ' class="active"' : '') + '>Inward (faces owner)</button></div>'
       + '<div class="maaSmall maaMuted" style="margin-top:6px">Editing <b>' + (inward ? 'anchors.shoulderPerchInward' : 'anchors.shoulderPerch') + '</b>. '
       + (authored ? 'Inward state is authored.' : fromRepo ? 'Inward state comes from the repository.' : 'Inward state not authored: the game turns the outward perch 180°; move or rotate it here to author its own yaw and position.')
-      + ' Both states share one perch size.</div>';
+      + ' Both states share one perch size.</div>'
+      + '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" id="maaPerchCalcInward">Set inward from outward</button>'
+      + '<button type="button" id="maaPerchCalcOutward">Set outward from inward</button></div>'
+      + '<div class="maaSmall maaMuted" style="margin-top:4px">One-off: writes the calculated values once using Mao\u2019ao male\u2019s inward\u2212outward translation and its two yaws. Nothing updates automatically afterwards.</div>';
     panel.appendChild(section);
     const choose = value => () => {
       setShoulderPerchEditStateV1560(actor, value);
@@ -16512,6 +16562,8 @@ function setShoulderPerchEditStateV1560(owner, inward) {
     };
     section.querySelector('#maaPerchStateOutward').addEventListener('click', choose(false));
     section.querySelector('#maaPerchStateInward').addEventListener('click', choose(true));
+    section.querySelector('#maaPerchCalcInward').addEventListener('click', () => applyCalculatedPerchStateV1560(actor, 'inward'));
+    section.querySelector('#maaPerchCalcOutward').addEventListener('click', () => applyCalculatedPerchStateV1560(actor, 'outward'));
     return result;
   };
   log('V15.60 two-state shoulder perch installed: outward shoulderPerch + inward shoulderPerchInward (yaw + position).');
