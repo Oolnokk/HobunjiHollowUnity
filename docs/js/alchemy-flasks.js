@@ -1004,6 +1004,30 @@
     }
   }
 
+  // Splashes that are committed but not landed, for anything that wants to get out of the way.
+  // A throw counts from the moment its target is frozen, before the bottle leaves the hand.
+  const NO_SPLASHES = Object.freeze([]);
+  let splashSerial = 0;
+  function pendingSplashes() {
+    const winding = aimState?.phase === 'releasing' ? aimState : null;
+    if (!winding && !projectiles.length) return NO_SPLASHES;
+    const list = [], player = deps.getPlayer?.(), tile = deps.TILE || 64;
+    if (winding) {
+      winding.splashId ||= 'flask-windup-' + (++splashSerial);
+      list.push({ id: winding.splashId, area: winding.area, source: player, masterThrow: true,
+        x: (winding.requestedX ?? winding.targetX) / tile, z: (winding.requestedY ?? winding.targetY) / tile,
+        radius: splashRadius(winding.definition) });
+    }
+    for (const projectile of projectiles) {
+      const playerOwned = projectile.playerOwned !== false;
+      projectile.splashId ||= 'flask-' + (++splashSerial);
+      list.push({ id: projectile.splashId, area: projectile.area, source: projectile.sourceEntity || (playerOwned ? player : null), masterThrow: true,
+        x: projectile.target.x, z: projectile.target.z,
+        radius: splashRadius(projectile.definition, playerOwned, projectile.flaskmasterRadius) });
+    }
+    return list;
+  }
+
   function heldActions() {
     syncChargeOwner();
     if (!heldPayload() && !aimState) return [];
@@ -1020,7 +1044,7 @@
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, shatterBurst, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { pendingSplashes,chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, shatterBurst, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both

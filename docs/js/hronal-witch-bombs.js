@@ -582,6 +582,18 @@
       }
     }
   }
+  // Bombs close enough to going off that an animal can read the fuse.
+  const WARNING_SECONDS=2.5;
+  function pendingBlasts() {
+    const mapId=currentArea(),list=[];
+    for(const bomb of window.Shattercasks?.activeBurdenRecords?.(mapId)||[]) {
+      if(!KINDS.has(bomb.kind)||bomb.exploded||!bomb.group?.parent)continue;
+      if((Number(bomb.fuseSeconds)||DEFAULT_FUSE_SECONDS)-(now()-Number(bomb.spawnedAtMs||now()))/1000>WARNING_SECONDS)continue;
+      const position=bomb.group.getWorldPosition(new THREE.Vector3());
+      list.push({id:'bomb-'+bomb.id,area:mapId,source:bomb.combatResponsibleActor||null,x:position.x,z:position.z,radius:BLAST_RADIUS});
+    }
+    return list;
+  }
   function debugSnapshot() {
     return {
       latestChange:'Witch-bombs detonate early on projectile hits (including carried bombs); loose melee hits still knock them away.',
@@ -603,6 +615,6 @@
   window.HronalWitchBombs=Object.freeze({
     installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,ENEMY_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
-    registerBreakable,dropEnemyBomb,detonateFromProjectile,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
+    registerBreakable,pendingBlasts,dropEnemyBomb,detonateFromProjectile,knockFromWeapon,playStoneLandingAt,tick,debugSnapshot,
   });
 })();

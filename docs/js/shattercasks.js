@@ -1944,6 +1944,28 @@
       }
     }
   }
+  // Where the player's committed throw will blast, including resting casks it will set off.
+  const NO_BLASTS=Object.freeze([]);
+  function pendingBlasts() {
+    const c=flight?.vase||(aimingThrow?.phase==='releasing'&&held===aimingThrow.vase?held:null);
+    const target=flight?.target||aimingThrow?.target;
+    const cask=c?.kind==='shattercask'||c?.kind==='flameShattercask';
+    if(!target||!(cask||c?.kind==='soursap'))return NO_BLASTS;
+    const factor=cask?Math.max(1,Number(flight?c._flaskmasterSource?.radius:flaskmasterFactor('shatterRadius'))||1):1;
+    const radius=cask?RADIUS*factor:FRUIT_RADIUS,source=deps()?.player;
+    const list=[{id:'burden-'+c.id,area:c.mapId,source,masterThrow:true,x:target.x,z:target.z,radius}];
+    if(!cask)return list;
+    const resting=[...(records.get(c.mapId)?.vases?.values?.()||[])].filter(other=>other!==c&&!other.exploded&&!other.carried&&!other.flying&&(other.kind==='shattercask'||other.kind==='flameShattercask')&&other.group);
+    for(let i=0;i<list.length;i++){ // The list grows as each blast reaches further casks.
+      for(let j=resting.length-1;j>=0;j--){
+        const other=resting[j],at=other.group.position;
+        if(Math.hypot(at.x-list[i].x,at.z-list[i].z)>radius)continue;
+        resting.splice(j,1);
+        list.push({id:'burden-'+other.id,area:c.mapId,source,masterThrow:true,x:at.x,z:at.z,radius});
+      }
+    }
+    return list;
+  }
   // Existing tool/item Action 1 and 2 slots are the only carried controls.
   // The native action-bar renderer positions them, avoiding extra mobile buttons.
   const CARRIED_ACTION_BUTTONS=Object.freeze([
@@ -3111,7 +3133,7 @@
     registerHangingBurden,registerBurden:registerHangingBurden,createHangingBurden,createHangingShattercask,releaseBurdenDownward,releaseBurdenWithVelocity,detachHeldBurden,refreshBurdenBounds,discardBurden,registerBurdenFactory,registerBurdenImpactHandler,
     getBurden:(id,mapId=area())=>records.get(String(mapId))?.vases.get(String(id))||null,
     activeBurdenRecords:(mapId=area())=>[...(records.get(String(mapId))?.vases.values()||[])],
-    applyBlast,blastFromFlask,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
+    applyBlast,pendingBlasts,blastFromFlask,triggerBurdenBlastAt,grantBurdenLoot:grantLoot,
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,

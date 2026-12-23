@@ -10455,8 +10455,13 @@
           }
           const enemyPetDodge = isBanditCompanion && !c._cliffClimb && !c._cliffRouteTravel && !c.onBranch && !c._knockbackLedgeFall
             ? window.EnemyDodge?.update?.(c, dt, target || player, !!target) : null; // Beastmaster pets use the companion movement owner, not updateHostiles.
+          const aoeDodge = enemyPetDodge?.handled ? null : window.CompanionAoeDodge?.update?.(c, dt, master); // js/companion-aoe-dodge.js
           if (enemyPetDodge?.handled) {
             moving = enemyPetDodge.moving; aimAngle = enemyPetDodge.aimAngle;
+          } else if (aoeDodge?.handled) {
+            _clearCompanionTreasureCue(c, dt, 'dodging a blast');
+            _clearCompanionWatchIdle(c, 'dodging a blast');
+            moving = aoeDodge.moving; aimAngle = aoeDodge.aimAngle;
           } else if (c._cliffClimb?.phase === 'fall') {
             _clearCompanionTreasureCue(c, dt, 'falling');
             _clearCompanionWatchIdle(c, 'falling');
@@ -10627,15 +10632,16 @@
             if (moving) aimAngle = Math.atan2(c.vy, c.vx);
           }
           if (driftIdleCreature(c, dt, windStartX, windStartY)) moving = true;
+          if (!aoeDodge?.handled && window.CompanionAoeDodge?.keepOut?.(c, windStartX, windStartY)) moving = false;
           c.facing = aimAngle;
           c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
           c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
-          const recoveredAfterMove = !rescueActive && !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
+          const recoveredAfterMove = !rescueActive && !enemyPetDodge?.handled && !aoeDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
           }
           if (def.isFlyingSpecies && c.stableRole === 'companion') {
-            const interrupted = !!(enemyPetDodge?.handled || recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
+            const interrupted = !!(enemyPetDodge?.handled || aoeDodge?.handled || recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
             const movedPx = moving ? Math.hypot(c.x - birdStartX, c.y - birdStartY) : 0; // Ground navigation already applied the actual collision-safe step.
             const flightClear = !interrupted && (directBirdFlight || ((movedPx > .08 || c._companionBirdMotion?.lift > 0) && companionBirdFlightClear(c, birdStartX, birdStartY, c.x, c.y))); // Same clearance owner as direct movement.
             const birdMotion = window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, movedPx, flightClear, interrupted);
@@ -36630,6 +36636,10 @@
 
       // Blast cleanup in zones/mines and rubble rewards (js/shattercasks.js)
       // need these game-owned helpers; Combat.deps exposes none of them.
+      window.CompanionAoeDodge?.init({
+        TILE, canOccupy: canOccupyCreatureGround, sweptMove,
+        tickFootsteps: (entity, stepPx) => tickCreatureFootsteps(entity, stepPx),
+      });
       window.Shattercasks?.init?.({
         inventory,
         removeZoneMineableRockVisual,
