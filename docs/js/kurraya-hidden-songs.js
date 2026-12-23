@@ -6,8 +6,8 @@
   // Sixteenth-note grid, one string of pattern-editor voice ids per step (see js/picking-patterns.js).
   const grid = cells => cells.map(cell => ({voices:cell ? cell.split(' ') : [],accent:'auto'}));
   window.HobunjiHiddenSongs = Object.freeze({
-    'injiris-remorse':Object.freeze({
-      title:"Injiri's Remorse",defaultBpm:100,scaleName:'Pentatonic Minor',
+    'injirris-remorse':Object.freeze({
+      title:"Injirri's Remorse",defaultBpm:100,scaleName:'Pentatonic Minor',
       arrangement:Object.freeze({introSteps:Object.freeze([0,1,2,3]),bodySteps:Object.freeze([0,1,2,3,0,1,2,3,0,1,2,3,0,1,4,4])}),
       notes:Object.freeze([[7,0.5],[8,0.5],[6,0.5],[5,0.5],[4,1],[3,0.5],[9,1],[8,0.5],[8,1],[8,0.5],[8,0.5],[9,0.5],[9,0.5],[8,1],[5,1],[7,0.5],[9,1.5],[5,0.5],[7,0.5],[5,0.5],[7,0.5],[6,1],[8,0.5],[8,1],[7,0.5],[3,1],[4,0.5],[5,0.5],[8,0.5],[7,0.5],[7,1],[5,1],[4,2],[5,0.5],[6,0.5],[7,0.5],[8,0.5],[7,1],[6,0.5],[8,1],[7,0.5],[6,1],[8,0.5],[9,0.5],[5,0.5],[6,0.5],[5,1],[5,1],[7,0.5],[8,1.5],[7,0.5],[8,0.5],[7,0.5],[6,0.5],[5,1],[3,0.5],[4,1],[5,0.5],[8,1],[8,0.5],[7,0.5],[8,0.5],[9,0.5],[8,1],[5,0.5],[4,0.5],[5,2]]), // [scale degree, quarter beats]
       // The two-bar figure written to play under this song.
