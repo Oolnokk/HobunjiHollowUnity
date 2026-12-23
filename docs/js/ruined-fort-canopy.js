@@ -28,8 +28,8 @@
     // Collapsed patches, then scattered losses.
     const holes = [];
     for (const s of sections.filter(q => !q.roofless)) {
-      if (Math.max(s.w, s.h) < 3 || rng() < 0.3) continue;
-      holes.push({ x: s.col + rng() * s.w, z: s.row + rng() * s.h, r: 0.9 + rng() * 0.7 });
+      if (Math.max(s.w, s.h) < 3 || rng() < (s.sound ? 0.6 : 0.3)) continue; // `sound` roofs lose little.
+      holes.push({ x: s.col + rng() * s.w, z: s.row + rng() * s.h, r: s.sound ? 0.7 + rng() * 0.4 : 0.9 + rng() * 0.7 });
     }
     const inHole = (x, z) => holes.some(h => (x - h.x) ** 2 + (z - h.z) ** 2 < h.r * h.r);
     const keepShingle = p => rng() >= (inHole(p.x, p.z) ? 0.9 : 0.08);

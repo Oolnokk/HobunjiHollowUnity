@@ -92,6 +92,10 @@ for (let seed = 1; seed <= 40; seed++) {
   assert(Math.max(...tops) - Math.min(...tops) > 1.4, 'clear diagonal break');
   assert(plan.leanAmount > 0.1, 'visibly leaning');
 }
+const roofed = Array.from({ length: 200 }, (_, seed) => towerLayout(seed + 1)).filter(plan => plan.roofed);
+assert(roofed.length > 110 && roofed.length < 170, `most towers keep a roof: ${roofed.length}/200`);
+const canopy = forts._test.canopySections(roofed[0], 0, 0, 0);
+assert(canopy.length === 1 && canopy[0].w === 5 && canopy[0].h === 5 && canopy[0].top > 4, 'one canopy across a tall tower');
 
 // Tilted floors: visible but shallow, and continuous from room to room.
 for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {

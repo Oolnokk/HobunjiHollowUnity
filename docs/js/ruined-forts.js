@@ -22,6 +22,7 @@
 
   const MAP_PREFIX = 'map_i_fort_';
   const WALL_H = 2.0, TOWER_H = 2.8, GATE_H = 2.6, KEEP_H = 2.5, RANGE_H = 2.0; // Ranges sit at wall height so their canopies join the wall's.
+  const RUIN_TOWER_H = 4.8, ROOFED_CHANCE = 0.7; // Lone towers: most still stand to full height under one canopy.
   const PARAPET_H = 0.45, PARAPET_T = 0.22;
   const WONK = 0.07;          // Largest vertex offset, in tiles.
   const FLARE = 0.25; // How far wall feet spread past the footprint, in tiles.
@@ -145,7 +146,8 @@
     const angle = rng() * Math.PI * 2;
     return { variant: 'tower', W, H, seed, size: 0, pieces: [], solid, courtyard, sentries: [],
       gate: { x: 2, y: 6, w: 3 }, door: { x: 3, y: 6 }, lean: leanFor(seed), leanAmount: 0.11 + rng() * 0.07,
-      shear: { x: Math.cos(angle), z: Math.sin(angle), low: 1.9, rise: 2.2 + rng() * 1.3 }, roofStub: rng() < 0.25 };
+      shear: { x: Math.cos(angle), z: Math.sin(angle), low: 3.0, rise: 2.4 + rng() * 1.0 }, roofStub: rng() < 0.25,
+      roofed: makeRng(seed ^ 0x500f)() < ROOFED_CHANCE };
   }
 
   // Height of the broken top above any point of the tower: a diagonal plane.
@@ -156,9 +158,10 @@
 
   function towerSurfaces(plan) {
     const lean = p => [p[0] + plan.lean.x * plan.leanAmount * p[1], p[1], p[2] + plan.lean.z * plan.leanAmount * p[1]];
-    const out = { faces: [], masks: [], transform: p => lean(flare(p, 1, 1, 6, 6, TOWER_H)) };
+    const out = { faces: [], masks: [], transform: p => lean(flare(p, 1, 1, 6, 6, RUIN_TOWER_H)) };
     const seed = plan.seed, rng = makeRng(seed ^ 0xb12c), lintel = 1.5, T = 0.42;
-    const top = (x, z) => shearHeight(plan, x, z) + (makeRng(hash(seed + ':jag:' + x + ',' + z))() - 0.5) * 0.55; // Jagged along the break.
+    const top = (x, z) => (plan.roofed ? RUIN_TOWER_H
+      : shearHeight(plan, x, z) + (makeRng(hash(seed + ':jag:' + x + ',' + z))() - 0.5) * 0.55); // Jagged along the break.
     // Each side is five one-tile stretches of wall: [outer start, outer end, inward step].
     const sides = [[[1, 6], [6, 6], [0, -T]], [[6, 6], [6, 1], [-T, 0]], [[6, 1], [1, 1], [0, T]], [[1, 1], [1, 6], [T, 0]]];
     sides.forEach(([from, to, inward], side) => {
@@ -173,8 +176,14 @@
         addSurface(out, seed, [[ax, ha, az], [bx, hb, bz], [jx, hb, jz], [ix, ha, iz]], { noMask: true });
       }
     });
-    out.faces.push({ id: 'door', tag: 'doorOpening', v: [[3, 0, 5.8], [4, 0, 5.8], [4, lintel, 5.8], [3, lintel, 5.8]].map(p => lean([p[0], p[1], p[2] + FLARE * (1 - p[1] / TOWER_H)])) });
-    if (plan.roofStub) { // A surviving scrap of roof deck on the low side.
+    out.faces.push({ id: 'door', tag: 'doorOpening', v: [[3, 0, 5.8], [4, 0, 5.8], [4, lintel, 5.8], [3, lintel, 5.8]].map(p => lean([p[0], p[1], p[2] + FLARE * (1 - p[1] / RUIN_TOWER_H)])) });
+    if (plan.roofed) { // A closed deck and its short parapet, under the canopy.
+      const H = RUIN_TOWER_H;
+      addSurface(out, seed, [[1, H, 6], [6, H, 6], [6, H, 1], [1, H, 1]], { noMask: true });
+      for (const [x0, z0, x1, z1] of [[1, 1, 6, 1 + PARAPET_T], [1, 6 - PARAPET_T, 6, 6], [1, 1 + PARAPET_T, 1 + PARAPET_T, 6 - PARAPET_T], [6 - PARAPET_T, 1 + PARAPET_T, 6, 6 - PARAPET_T]]) {
+        addBox(out, seed, x0, z0, x1, z1, H, H + PARAPET_H);
+      }
+    } else if (plan.roofStub) { // A surviving scrap of roof deck on the low side.
       const x = 3.5 - plan.shear.x * 1.3, z = 3.5 - plan.shear.z * 1.3;
       addBox(out, seed, x - 1, z - 0.9, x + 1, z + 0.9, shearHeight(plan, x, z) - 0.35, shearHeight(plan, x, z) - 0.18);
     }
@@ -583,15 +592,26 @@
   }
 
   function canopySections(plan, anchorX, anchorY, elevationY) {
+    if (plan.variant === 'tower') { // One canopy across the whole top, mostly intact.
+      return [{ id: 'tower', sound: true, col: anchorX + 1, row: anchorY + 1, w: 5, h: 5, top: elevationY + RUIN_TOWER_H,
+        tilt: { sx: 0, sz: 0, cx: anchorX + 3.5, cz: anchorY + 3.5 } }];
+    }
     return plan.sections.map(q => ({ id: q.id, roofAxis: q.roofAxis, roofless: q.roofless, col: anchorX + q.x, row: anchorY + q.y, w: q.w, h: q.h, top: elevationY + q.height,
       tilt: { sx: q.tilt.sx, sz: q.tilt.sz, cx: anchorX + q.tilt.cx, cz: anchorY + q.tilt.cz } }));
   }
 
   async function addCanopies(group, plan, anchorX, anchorY, elevationY) {
-    if (plan.variant !== 'fort' || !root.RuinedFortCanopy) return;
+    const tower = plan.variant === 'tower';
+    if ((tower && !plan.roofed) || !root.RuinedFortCanopy) return;
     try {
       await root.HousePieceGen.loadShingleGlb?.('assets/models/');
-      group.add(root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40)));
+      const canopy = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40));
+      if (tower) { // Leans with the masonry below it.
+        const x = plan.lean.x * plan.leanAmount, z = plan.lean.z * plan.leanAmount;
+        canopy.matrix.set(1, x, 0, -x * elevationY, 0, 1, 0, 0, 0, z, 1, -z * elevationY, 0, 0, 0, 1);
+        canopy.matrixAutoUpdate = false;
+      }
+      group.add(canopy);
     } catch (error) {
       deps.debugLog?.('Ruined fort canopies unavailable: ' + error.message, 'warn');
     }
@@ -612,7 +632,7 @@
     if (plan.variant === 'tower') {
       const lean = { x: plan.lean.x * plan.leanAmount, z: plan.lean.z * plan.leanAmount };
       return [[1, 5.58, 6, 6], [1, 1, 6, 1.42], [1, 1.42, 1.42, 5.58], [5.58, 1.42, 6, 5.58]].map(([x0, z0, x1, z1]) =>
-        [x0, z0, x1, z1, 0, Math.max(1.75, shearHeight(plan, (x0 + x1) / 2, (z0 + z1) / 2)), lean]);
+        [x0, z0, x1, z1, 0, plan.roofed ? RUIN_TOWER_H : Math.max(1.75, shearHeight(plan, (x0 + x1) / 2, (z0 + z1) / 2)), lean]);
     }
     const g = plan.gate;
     return plan.pieces.map(q => [q.x, q.y, q.x + q.w, q.y + q.h, 0, roofY(q, q.x + q.w / 2, q.y + q.h / 2)])
@@ -717,6 +737,6 @@
   root.RuinedForts = {
     init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes },
+    _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
