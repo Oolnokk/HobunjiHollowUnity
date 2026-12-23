@@ -6,17 +6,20 @@
 //   - reforge rank      -> multiplierAtRank: raw combat AND work-tool efficacy
 //   - mastery           -> unchanged (game.js / combat-progression.js)
 //   - plating           -> cosmetic only (metal-craft-shop.js)
-// The saved record is { version: 2, rank } per item key; the forged metal is already
-// encoded in the item definition, so it is never duplicated here.
+// The saved record is { version: 3, rank } per item key; the forged metal is already
+// encoded in the item definition, so it is never duplicated here. An item with no
+// record is unreforged: rank only ever comes from a smith reforge.
 (function (global) {
   'use strict';
 
-  const RECORD_VERSION = 2; // gearInventory.toolReinforcement[itemKey] = { version: 2, rank }.
+  const RECORD_VERSION = 3; // gearInventory.toolReinforcement[itemKey] = { version: 3, rank }.
   const MIN_REINFORCEMENT_POWER = 0.75; // Rank 1 (unreforged) — the intended starting weapon and work efficacy.
   const MAX_REINFORCEMENT_POWER = 1.50; // Rank 24 (final Adamaercium reforge).
   const MAX_RANK = 23; // Zero-based internal rank; displayed as 1–24.
-  const LEGACY_GRADES_PER_METAL = 4; // Pre-v2 saves stored { metalKey, grade } on a six-metal, four-grade ladder.
-  const LEGACY_EPSILON = 1e-9; // Avoids floating-point rounding granting an extra step during migration.
+  // Records older than this may hold power granted by the removed metal-to-rank
+  // conversion. Deliberately not RECORD_VERSION: a later format bump must never
+  // reset ranks that players earned.
+  const FIRST_TRUSTED_VERSION = 3;
   const REFORGE_LABOR_GOLD = 20; // Smith's fee per reforge, on top of ore and structural bars.
 
   // One catalog entry per upgrade ore. `ranks` are zero-based internal ranks it
@@ -63,11 +66,6 @@
   function multiplierAtRank(rank) {
     return MIN_REINFORCEMENT_POWER + (MAX_REINFORCEMENT_POWER - MIN_REINFORCEMENT_POWER) * clampRank(rank) / MAX_RANK;
   }
-  // Smallest rank whose power is at least `multiplier` — migration never nerfs.
-  function rankForMultiplier(multiplier) {
-    const raw = (Number(multiplier) - MIN_REINFORCEMENT_POWER) / (MAX_REINFORCEMENT_POWER - MIN_REINFORCEMENT_POWER) * MAX_RANK;
-    return clampRank(Math.ceil(raw - LEGACY_EPSILON));
-  }
   function materialForRank(rank) {
     const r = clampRank(rank);
     return REFORGE_MATERIALS.find(m => m.ranks.includes(r)) || null; // Rank 0 = unreforged.
@@ -78,43 +76,22 @@
     return `Rank ${r + 1}` + (material ? ` · ${material.label}` : ' · Unreforged');
   }
 
-  // Pre-v2 strength, reproduced exactly from the old six-metal ladder so it can be
-  // converted. `saved` is { metalKey, grade? } or null.
-  function legacyMultiplier(baseMetalKey, saved, metalDefs, metalKeys) {
-    if (!Array.isArray(metalKeys) || !metalDefs || metalKeys.length < 2) return null;
-    const baseIndex = metalKeys.indexOf(baseMetalKey);
-    if (baseIndex < 0) return null;
-    const legacyMax = metalKeys.length * LEGACY_GRADES_PER_METAL - 1;
-    const atLegacyRank = r => MIN_REINFORCEMENT_POWER + (MAX_REINFORCEMENT_POWER - MIN_REINFORCEMENT_POWER) * Math.max(0, Math.min(legacyMax, r)) / legacyMax;
-    const savedIndex = metalKeys.indexOf(saved?.metalKey);
-    const hasGrade = saved != null && saved.grade != null;
-    const grade = Number(saved?.grade);
-    const validGrade = hasGrade && Number.isInteger(grade) && grade >= 0 && grade < LEGACY_GRADES_PER_METAL;
-    if (savedIndex >= baseIndex && validGrade) return atLegacyRank(savedIndex * LEGACY_GRADES_PER_METAL + grade);
-    if ((!hasGrade && (savedIndex >= baseIndex || !saved)) || (!saved && baseIndex > 0)) {
-      const metalIndex = savedIndex >= baseIndex ? savedIndex : baseIndex; // Ungraded gear fought at its metal's old flat strength.
-      return 0.85 + Number(metalDefs[metalKeys[metalIndex]]?.tier) * 0.05;
-    }
-    return atLegacyRank(baseIndex * LEGACY_GRADES_PER_METAL); // Malformed: the forged metal's grade I, never less.
+  // Normalizes a saved record (or none) to the current version. Returns null for
+  // non-metal items. Untrusted older records reset to unreforged.
+  function normalize(baseMetalKey, saved, metalKeys) {
+    if (!Array.isArray(metalKeys) || !metalKeys.includes(baseMetalKey)) return null;
+    const trusted = Number(saved?.version) >= FIRST_TRUSTED_VERSION;
+    return { version: RECORD_VERSION, rank: trusted ? clampRank(saved.rank) : 0 };
   }
 
-  // Normalizes any saved record into a v2 record. Returns null for non-metal items.
-  function migrate(baseMetalKey, saved, metalDefs, metalKeys) {
-    if (!metalDefs?.[baseMetalKey] || !Array.isArray(metalKeys) || !metalKeys.includes(baseMetalKey)) return null;
-    if (saved && Number(saved.version) === RECORD_VERSION) return { version: RECORD_VERSION, rank: clampRank(saved.rank) };
-    const legacy = legacyMultiplier(baseMetalKey, saved, metalDefs, metalKeys);
-    return { version: RECORD_VERSION, rank: legacy == null ? 0 : rankForMultiplier(legacy), migratedFrom: saved ? 'graded' : 'ungraded' };
-  }
-
-  function status(baseMetalKey, saved, metalDefs, metalKeys) {
-    const record = migrate(baseMetalKey, saved, metalDefs, metalKeys);
+  function status(baseMetalKey, saved, metalKeys) {
+    const record = normalize(baseMetalKey, saved, metalKeys);
     if (!record) return null;
     const rank = record.rank;
     const material = materialForRank(rank);
     return {
       version: RECORD_VERSION, rank, displayRank: rank + 1, maxRank: MAX_RANK, maxObtainableRank: MAX_OBTAINABLE_RANK,
       multiplier: multiplierAtRank(rank), material: material?.key || null, label: rankLabel(rank),
-      legacy: !!record.migratedFrom && Number(saved?.version) !== RECORD_VERSION && saved != null,
     };
   }
 
@@ -183,7 +160,7 @@
   global.MetalReinforcement = Object.freeze({
     RECORD_VERSION, MIN_REINFORCEMENT_POWER, MAX_REINFORCEMENT_POWER, MAX_RANK, MAX_OBTAINABLE_RANK, REFORGE_LABOR_GOLD,
     REFORGE_MATERIALS, MATERIAL_BY_KEY, MATERIAL_PROFILES,
-    multiplierAtRank, rankForMultiplier, materialForRank, rankLabel, legacyMultiplier, migrate, status, next,
+    multiplierAtRank, materialForRank, rankLabel, normalize, status, next,
     forgeBarCost, totalOreToRank, materialProfile, materialDamageFactor, describeMaterial,
   });
 })(window);
