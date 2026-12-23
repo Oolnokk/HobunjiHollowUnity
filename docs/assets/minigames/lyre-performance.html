@@ -1285,7 +1285,7 @@
 <div class="toast" id="toast">Saved</div>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=6"></script>
+<script src="../../js/picking-patterns.js?v=7"></script>
 <script>
 (() => {
   'use strict';
@@ -8339,12 +8339,12 @@
         return {cycle:adaptive || described.steps.length === this.workshopBarSlots() ? 'bar' : 'pattern',steps:described.steps,missed:described.missed};
       } finally { state.game = previous; }
     },
-    workshopBarSlots() { return Math.round(workshopMeter().measureQuarterBeats * window.PickingPatterns.DIVISION); },
-    // Sixteenth-note position of the song, counted from the melody's first bar; null when nothing is playing.
-    workshopPlayhead() {
+    workshopBarSlots(division = window.PickingPatterns.DIVISION) { return Math.round(workshopMeter().measureQuarterBeats * division); },
+    // Grid-step position of the song, counted from the melody's first bar; null when nothing is playing.
+    workshopPlayhead(division = window.PickingPatterns.DIVISION) {
       if (!state.game.active || !state.game.demoActive) return null;
       const elapsed = gameTime() - state.game.countInMs;
-      return elapsed < 0 ? null : elapsed / (state.game.quarterBeatMs / window.PickingPatterns.DIVISION);
+      return elapsed < 0 ? null : elapsed / (state.game.quarterBeatMs / division);
     },
     async previewRole(role) {
       await ensureAudio();

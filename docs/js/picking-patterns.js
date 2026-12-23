@@ -1,4 +1,4 @@
-// Authored picking patterns on a sixteenth-note grid. Rows are chord tones by octave (plus the melody), never fixed pitches.
+// Authored picking patterns on a sixteenth-note (or, per pattern, thirty-second-note) grid. Rows are chord tones by octave (plus the melody), never fixed pitches.
 // Shared by the Kurraya engine (playback) and the Music Lab's Picking Pattern Workshop (piano-roll editor).
 (() => {
   'use strict';
@@ -10,16 +10,19 @@
     ...OCTAVES.flatMap(octave => TONES.map(([tone,label]) => [`${tone}${octave}`,label,octave]))
   ]);
   const ACCENTS = Object.freeze(['auto','strong','soft']);
-  const DIVISION = 4; // Steps per quarter note.
-  const MAX_STEPS = 48; // Four 3/4 bars, or two 12/8 bars.
+  const DIVISION = 4; // Default steps per quarter note (sixteenths).
+  const DIVISIONS = Object.freeze([4,8]); // Sixteenths or thirty-seconds.
+  const MAX_STEPS = 48; // At sixteenths: four 3/4 bars, or two 12/8 bars.
+  const divisionOf = source => DIVISIONS.includes(source?.division) ? source.division : DIVISION;
+  const maxSteps = division => MAX_STEPS * division / DIVISION;
 
   // Rebuilds a safe definition from saved or imported JSON; returns null when nothing usable is there.
   function normalize(source) {
     if (!source || typeof source.id !== 'string' || !/^custom:[a-z0-9-]{1,64}$/i.test(source.id) || !Array.isArray(source.steps) || !source.steps.length) return null;
     return {
-      id:source.id,name:String(source.name || 'Untitled').slice(0,48),division:DIVISION,
+      id:source.id,name:String(source.name || 'Untitled').slice(0,48),division:divisionOf(source),
       cycle:source.cycle === 'pattern' ? 'pattern' : 'bar',
-      steps:source.steps.slice(0,MAX_STEPS).map(cell => ({
+      steps:source.steps.slice(0,maxSteps(divisionOf(source))).map(cell => ({
         voices:VOICES.map(voice => voice[0]).filter(id => cell?.voices?.includes(id)),
         accent:ACCENTS.includes(cell?.accent) ? cell.accent : 'auto'
       }))
@@ -27,22 +30,35 @@
   }
 
   // Same bar-shaped accents the lab figures use: downbeat, beat groups, quarters, then offbeats.
-  function meterVelocity(slot,meter) {
-    const position = slot % Math.max(1,Math.round(meter.measureQuarterBeats * DIVISION));
+  function meterVelocity(slot,meter,division = DIVISION) {
+    const position = slot % Math.max(1,Math.round(meter.measureQuarterBeats * division));
     if (position === 0) return 1;
-    if (meter.groupStarts.some(beat => Math.round(beat * meter.quarterUnitsPerBeat * DIVISION) === position)) return .98;
-    return position % DIVISION === 0 ? .82 : .7;
+    if (meter.groupStarts.some(beat => Math.round(beat * meter.quarterUnitsPerBeat * division) === position)) return .98;
+    return position % division === 0 ? .82 : .7;
   }
 
   // Turns a definition into engine steps. A one-bar pattern repeats or truncates to the sounding meter.
   function compile(pattern,table,meter) {
-    const length = pattern.cycle === 'pattern' ? pattern.steps.length : Math.max(1,Math.round(meter.measureQuarterBeats * DIVISION));
+    const length = pattern.cycle === 'pattern' ? pattern.steps.length : Math.max(1,Math.round(meter.measureQuarterBeats * divisionOf(pattern)));
     return Array.from({length},(_,slot) => {
       const cell = pattern.steps[slot % pattern.steps.length];
       const midis = cell.voices.map(id => table[id]).filter(Number.isFinite);
       if (!midis.length) return {type:'rest'};
-      return {type:'chord',midis,velocity:cell.accent === 'strong' ? 1 : cell.accent === 'soft' ? .5 : meterVelocity(slot,meter)};
+      return {type:'chord',midis,velocity:cell.accent === 'strong' ? 1 : cell.accent === 'soft' ? .5 : meterVelocity(slot,meter,divisionOf(pattern))};
     });
+  }
+
+  // Re-grids a pattern keeping its rhythm. Going coarser moves an in-between note onto the step before it.
+  function regrid(pattern,division) {
+    const from = divisionOf(pattern), to = divisionOf({division});
+    if (from === to) return {...pattern,division:to};
+    const steps = to > from
+      ? pattern.steps.flatMap(cell => [cell,{voices:[],accent:'auto'}])
+      : Array.from({length:Math.ceil(pattern.steps.length / 2)},(_,slot) => {
+        const pair = pattern.steps.slice(slot * 2,slot * 2 + 2);
+        return {voices:[...new Set(pair.flatMap(cell => cell.voices))],accent:pair.find(cell => cell.accent !== 'auto')?.accent || 'auto'};
+      });
+    return {...pattern,division:to,steps};
   }
 
   // Draws an existing figure on the grid. `steps` are lists of pitches, `division` their notes per quarter.
@@ -91,5 +107,5 @@
     return incoming.length;
   }
 
-  window.PickingPatterns = Object.freeze({BUILTINS,STORAGE_KEY,storedPatterns,importText,VOICES,ACCENTS,DIVISION,MAX_STEPS,normalize,compile,describe,meterVelocity});
+  window.PickingPatterns = Object.freeze({BUILTINS,STORAGE_KEY,storedPatterns,importText,VOICES,ACCENTS,DIVISION,DIVISIONS,MAX_STEPS,maxSteps,regrid,normalize,compile,describe,meterVelocity});
 })();

@@ -24,4 +24,8 @@ const drawn = plain(api.describe([[48],[],[99],[]],2,table,12));
 assert.equal(drawn.steps.length,24);
 assert.deepEqual(drawn.steps.flatMap((cell,slot) => cell.voices.length ? [slot] : []),[0,8,16]);
 assert.equal(drawn.missed,3,'pitches with no row are reported');
+const fine = api.regrid(pattern,8);
+assert.equal(api.normalize(fine).division,8,'thirty-second grids survive saving');
+assert.equal(api.compile(fine,table,meter).length,24,'a 3/4 bar is twenty-four thirty-seconds');
+assert.deepEqual(plain(api.regrid(fine,4).steps),plain(pattern.steps),'finer and back keeps the rhythm');
 console.log('Picking pattern format passed.');

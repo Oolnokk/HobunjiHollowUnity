@@ -14,13 +14,14 @@
   const MARKS = [['','Undecided'],['keep','Keep'],['reject','Reject']];
   let bridge = null;
   let store = {patterns:[],marks:{}};
-  let draft = blank();
+  let draft = null;
   let playingKey = '';
 
   function newId() { return 'custom:' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36); }
   function blankCells(count) { return Array.from({length:count},() => ({voices:[],accent:'auto'})); }
-  function barSlots() { return bridge?.workshopBarSlots() || 12; }
-  function blank() { return {id:newId(),name:'New pattern',cycle:'bar',steps:blankCells(barSlots())}; }
+  const divisionOf = pattern => pattern?.division || model.DIVISION;
+  function barSlots(division = divisionOf(draft)) { return bridge?.workshopBarSlots(division) || 3 * division; }
+  function blank() { return {id:newId(),name:'New pattern',division:model.DIVISION,cycle:'bar',steps:blankCells(barSlots(model.DIVISION))}; }
   // The engine hears every saved pattern, with the one on screen (saved or not) replacing its saved copy.
   function register() { bridge.setCustomFigures([...store.patterns.filter(entry => entry.id !== draft.id),draft]); }
 
@@ -122,18 +123,21 @@
 
   function renderComposer() {
     el('workshopName').value = draft.name;
+    const division = divisionOf(draft);
+    el('workshopStep').value = String(division);
+    const perMark = division / 4; // Grid steps per sixteenth.
     const bars = Math.round(draft.steps.length / barSlots());
     el('workshopBars').value = [1,2,4].includes(bars) && bars * barSlots() === draft.steps.length ? String(bars) : '';
     const table = el('workshopGrid');
     table.replaceChildren();
-    const beatClass = slot => slot % barSlots() === 0 ? 'bar' : slot % model.DIVISION === 0 ? 'beat' : '';
+    const beatClass = slot => slot % barSlots() === 0 ? 'bar' : slot % division === 0 ? 'beat' : '';
     const header = table.insertRow();
     header.insertCell().textContent = 'Beat';
     draft.steps.forEach((_,slot) => {
       const cell = header.insertCell();
       cell.className = beatClass(slot);
       cell.dataset.slot = slot;
-      cell.textContent = slot % model.DIVISION ? ['','e','&','a'][slot % model.DIVISION] : String((slot % barSlots()) / model.DIVISION + 1);
+      cell.textContent = slot % division === 0 ? String((slot % barSlots()) / division + 1) : slot % perMark ? '·' : ['','e','&','a'][(slot % division) / perMark];
     });
     const addRow = (label,rowClass,render) => {
       const row = table.insertRow();
@@ -174,17 +178,24 @@
 
   function setBars(bars) {
     if (!bars) return;
-    const count = Math.min(model.MAX_STEPS,bars * barSlots());
+    const count = Math.min(model.maxSteps(divisionOf(draft)),bars * barSlots());
     draft.steps = [...draft.steps,...blankCells(Math.max(0,count - draft.steps.length))].slice(0,count);
     draft.cycle = count === barSlots() ? 'bar' : 'pattern';
     changed(); renderComposer();
+  }
+
+  function setStep(division) {
+    const merged = division < divisionOf(draft) && draft.steps.some((cell,slot) => slot % 2 && cell.voices.length);
+    draft = model.regrid(draft,division);
+    changed(); renderComposer();
+    if (merged) status('In-between notes moved onto the sixteenth before them.','warn');
   }
 
   let lastColumn = -1;
   // Lights the column now sounding whenever the pattern on screen is the one playing.
   function followPlayhead() {
     requestAnimationFrame(followPlayhead);
-    const position = playingKey === `custom|${draft.id}` ? bridge.workshopPlayhead() : null;
+    const position = playingKey === `custom|${draft.id}` ? bridge.workshopPlayhead(divisionOf(draft)) : null;
     const column = position === null ? -1 : Math.floor(position) % draft.steps.length;
     if (column === lastColumn) return;
     lastColumn = column;
@@ -227,6 +238,7 @@
     catch (error) { status(`Saved workshop data was unreadable: ${error.message}`,'warn'); }
     draft = model.normalize(savedDraft) || blank(); register();
     el('workshopFilter').onchange = renderLibrary;
+    el('workshopStep').onchange = () => setStep(Number(el('workshopStep').value));
     el('workshopName').oninput = () => { draft.name = el('workshopName').value; keepDraft(); };
     el('workshopStop').onclick = () => el('stopBtn').click();
     el('workshopImportFile').onclick = () => el('workshopFile').click();
