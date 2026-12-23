@@ -171,6 +171,7 @@ let previewStrum = false; // Reuses the same actual callback for both single not
 const previewScope = {
   state:previewState,
   autoPickDivision:()=>2, // Lab figures' eighth-note grid.
+  ACCOMPANIMENT_GAIN:0.8,
   STRUM_NOTE_DELAY_MS:9, // Inject the shared strum brush spacing into the isolated preview scheduler.
   FRETTED_PLUCK_MODES:{'arp-forward-reverse-16':{kind:'arp',division:4}},
   demoAutomaticPattern:()=>({melodyMidi:60,fret:{},steps:[{type:'note',midi:60}],label:'wave'}),

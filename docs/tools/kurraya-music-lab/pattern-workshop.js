@@ -25,7 +25,7 @@
   }
   function status(message,tone = '') { const node = el('workshopStatus'); node.textContent = message; node.className = `status ${tone}`.trim(); }
   function save() {
-    bridge?.setCustomFigures(store.patterns);
+    bridge?.setCustomFigures([...model.PRESETS,...store.patterns]);
     try { localStorage.setItem(STORAGE_KEY,JSON.stringify(store)); }
     catch (error) { status(`Could not save in this browser: ${error.message}. Export JSON to keep your work.`,'warn'); }
   }
@@ -34,6 +34,7 @@
     return [
       ...bridge.autoPickAuditionState().patterns.map(entry => ({id:entry.id,variant:'lab',label:entry.label,group:'Music Lab (meter-adaptive)'})),
       ...bridge.classicFigureList().filter(entry => entry.id !== 'direct').map(entry => ({id:entry.id,variant:'classic',label:entry.label,group:'Classic (old gameplay version)'})),
+      ...model.PRESETS.map(pattern => ({id:pattern.id,variant:'custom',preset:true,label:pattern.name,group:'Trial fixes'})),
       ...store.patterns.map(pattern => ({id:pattern.id,variant:'custom',label:pattern.name,group:'Your patterns'}))
     ];
   }
@@ -71,7 +72,7 @@
       };
       const copy = document.createElement('button');
       copy.type = 'button';
-      copy.textContent = entry.variant === 'custom' ? 'Edit' : 'Copy';
+      copy.textContent = entry.variant === 'custom' && !entry.preset ? 'Edit' : 'Copy';
       copy.onclick = () => edit(entry);
       row.append(play,select,copy);
       list.appendChild(row);
@@ -92,17 +93,17 @@
   function edit(entry) {
     const described = bridge.describeFigure(entry.id,entry.variant);
     if (!described) return;
-    if (entry.variant === 'custom') draft = described;
+    if (entry.variant === 'custom' && !entry.preset) draft = described;
     else draft = model.normalize({...described,id:newId(),name:`${entry.label} copy`});
     renderComposer();
-    status(entry.variant === 'custom' ? `Editing ${entry.label}.` : `Copied ${entry.label} into the composer at the selected time signature.`,'good');
+    status(entry.variant === 'custom' && !entry.preset ? `Editing ${entry.label}.` : `Copied ${entry.label} into the composer at the selected time signature.`,'good');
   }
 
   function renderComposer() {
     el('workshopName').value = draft.name;
     el('workshopCycle').value = draft.cycle;
     el('workshopDivision').value = String(draft.division);
-    [...el('workshopDivision').options].forEach(option => { option.disabled = draft.cycle === 'bar' && Number(option.value) % 2 === 1; });
+    [...el('workshopDivision').options].forEach(option => { option.disabled = draft.cycle !== 'pattern' && Number(option.value) % 2 === 1; });
     el('workshopLength').value = String(draft.steps.length);
     const table = el('workshopGrid');
     table.replaceChildren();
@@ -176,13 +177,13 @@
     if (!bridge?.auditionFigure || el('playBtn').disabled) { setTimeout(start,250); return; }
     try { store = clean(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')); }
     catch (error) { status(`Saved workshop data was unreadable: ${error.message}`,'warn'); }
-    bridge.setCustomFigures(store.patterns);
+    bridge.setCustomFigures([...model.PRESETS,...store.patterns]);
     el('workshopFilter').onchange = renderLibrary;
     el('workshopName').oninput = () => { draft.name = el('workshopName').value; };
     el('workshopDivision').onchange = () => { draft.division = Number(el('workshopDivision').value); renderComposer(); };
     el('workshopCycle').onchange = () => {
       draft.cycle = el('workshopCycle').value;
-      if (draft.cycle === 'bar' && draft.division % 2) draft.division = 2;
+      if (draft.cycle !== 'pattern' && draft.division % 2) draft.division = 2;
       renderComposer();
     };
     el('workshopLength').onchange = () => resize(el('workshopLength').value);

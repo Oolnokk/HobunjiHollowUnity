@@ -200,12 +200,12 @@
         <select id="workshopDivision"><option value="1">Quarter</option><option value="2">Eighth (lab grid)</option><option value="3">Triplet</option><option value="4">Sixteenth</option></select>
       </label>
       <label>Cycle
-        <select id="workshopCycle"><option value="bar">Restart each bar (lab method)</option><option value="pattern">Loop by its own length</option></select>
+        <select id="workshopCycle"><option value="bar">Restart each bar (lab method)</option><option value="beat">Restart each beat (3s in 6/8)</option><option value="pattern">Loop by its own length</option></select>
       </label>
       <label>Steps <input id="workshopLength" type="number" min="1" max="48"></label>
     </div>
     <div class="workshop-scroll"><table id="workshopGrid" aria-label="Pattern steps"></table></div>
-    <p class="note">Rows are roles against the current melody and chord, not fixed pitches. Several marks in one column sound together; an empty column is a rest. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own, so there is no sustain control. A step that lands exactly on a new melody note is replaced by that melody attack, as in the lab's other figures.</p>
+    <p class="note">Rows are roles against the current melody and chord, not fixed pitches. Several marks in one column sound together; an empty column is a rest. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own, so there is no sustain control. Where a new melody note lands on a step, your pattern's other notes still sound under it.</p>
     <div class="actions">
       <button id="workshopHear" class="primary" type="button">▶ Save and hear</button>
       <button id="workshopSave" class="good" type="button">Save</button>
@@ -293,7 +293,7 @@
     <pre id="diagnostics">engine=loading</pre>
   </details>
 
-  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223workshop1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
+  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223quietAccomp1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
 
   </section>
 
@@ -401,8 +401,8 @@
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
 <script src="../../js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=1"></script>
-<script src="pattern-workshop.js?v=1" defer></script>
+<script src="../../js/picking-patterns.js?v=2"></script>
+<script src="pattern-workshop.js?v=2" defer></script>
 <script>
 (() => {
   'use strict';

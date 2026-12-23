@@ -1285,7 +1285,7 @@
 <div class="toast" id="toast">Saved</div>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=1"></script>
+<script src="../../js/picking-patterns.js?v=2"></script>
 <script>
 (() => {
   'use strict';
@@ -1345,6 +1345,7 @@
   const NOTE_GLYPHS = ['X','A','B','Y'];
   const ROMAN_DEGREES = ['I','II','III','IV','V','VI','VII'];
   const STRUM_NOTE_DELAY_MS = 9; // Close-spaced string attacks imitate a fast classical-guitar brush.
+  const ACCOMPANIMENT_GAIN = 0.8; // Automatic notes other than the melody pitch sit slightly under it.
   const FLUTE_NOTE_DURATION_S = 4.5; // Length of the loopable fallback *sample*; actual note releases are quantized to the transport.
   const AUTO_PICK_COMPAT_VOICES = 8; // Eight primed mobile media channels keep successive automatic plucks from stealing the same sample tail.
   const PULSE_LOOKAHEAD_MS = 90; // Fires automatic pluck-continuation timers this much early so the precise Web Audio start() call (not the jitter-prone JS timer) governs exactly when each pulse actually sounds.
@@ -4239,7 +4240,7 @@
         };
         if (step?.type === 'note') {
           const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null; // A fresh prepared voice leaves the previous pluck ringing.
-          const voice = gateVoice(await playAuditoryOnlyMidi(step.midi,voiceKey,0.78 * (step.velocity || 1),gestureChannel,true,pulseTarget));
+          const voice = gateVoice(await playAuditoryOnlyMidi(step.midi,voiceKey,0.78 * (step.velocity || 1) * (step.midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN),gestureChannel,true,pulseTarget));
           if (voice) refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()} · ${pattern.label}:</strong> ${patternIndex === 0 ? 'auditory melody return' : 'auditory chord voice'} ${midiName(step.midi)} · automatic continuation only · ${currentHarmonyData().chordName}`;
         } else if (step?.type === 'strum' || step?.type === 'boom') {
           const voicing = step.type === 'boom' ? melodyTopStrumMidis(fretMidi,'boom',pulseClock) : melodyTopStrumMidis(fretMidi,step.voicing || 'full',pulseClock);
@@ -4250,7 +4251,7 @@
             setTimeout(async () => {
               if (generation !== state.pluckGeneration || state.paused) return;
               const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null;
-              const voice = await playAuditoryOnlyMidi(midi,`${voiceKey}:${stringIndex}`,0.42 * (step.velocity || 1),gestureChannel,true,stringWhenMs);
+              const voice = await playAuditoryOnlyMidi(midi,`${voiceKey}:${stringIndex}`,0.42 * (step.velocity || 1) * (midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN),gestureChannel,true,stringWhenMs);
               gateVoice(voice);
             },stringDelay);
           });
@@ -7103,12 +7104,18 @@
     const nextEvent = queueAttack ? state.game.events[eventIndex + 1] : state.game.events.slice(eventIndex + 1).find(candidate => candidate.state === 'pending');
     const stopAt = Math.min(state.game.endAt,nextEvent?.time ?? Infinity); // A phrase continues to the next melody (or song end), not just the next beat.
     const pattern = demoAutomaticPattern(event,mode);
+    // Authored figures keep their other notes on a beat where the melody attacks; built-in figures skip that step.
+    const onsetStep = Math.round(performanceAt / interval);
+    const underMelody = definition.kind === 'custom' && resumeAt === performanceAt && Math.abs(onsetStep * interval - performanceAt) <= 2;
+    if (underMelody) { gridStep = onsetStep; nextPerformanceAt = interval * gridStep; }
     const generation = state.demoGeneration;
     while (state.game.countInMs + nextPerformanceAt < stopAt - 2) {
       const targetGameTime = state.game.countInMs + nextPerformanceAt;
       const pulseStep = gridStep; // Immutable song-wide subdivision index for this queued callback.
       const playPulse = scheduledAt => {
         const play = (midi,voiceKey,gain,stringIndex = null) => {
+          if (midi !== pattern.melodyMidi) gain *= ACCOMPANIMENT_GAIN;
+          else if (underMelody && pulseStep === onsetStep) return; // The melody attack itself is already sounding.
           const delay = stringIndex === null ? 0 : stringIndex * STRUM_NOTE_DELAY_MS;
           if (queueAttack) queueAttack(targetGameTime + delay,midi,gain,true);
           else if (stringIndex === null) void playAuditoryOnlyMidi(midi,voiceKey,gain,null,true,scheduledAt);

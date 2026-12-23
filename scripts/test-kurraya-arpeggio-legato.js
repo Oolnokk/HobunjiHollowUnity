@@ -104,7 +104,7 @@ const previewState = {
 };
 const preview = {
   state:previewState,
-  autoPickDivision:mode=>mode.endsWith('-16')?4:2,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{'arp-forward-8':{kind:'arp',division:2},direct:{kind:'direct',division:1}},
+  autoPickDivision:mode=>mode.endsWith('-16')?4:2,ACCOMPANIMENT_GAIN:0.8,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{'arp-forward-8':{kind:'arp',division:2},direct:{kind:'direct',division:1}},
   demoAutomaticPattern:event => ({melodyMidi:60 + event.noteIndex * 10,fret:{noteIndex:event.noteIndex},steps:[0,1,2,3].map(offset => ({type:'note',midi:60 + event.noteIndex * 10 + offset,velocity:1})),label:'roll'}),
   automaticPatternSteps:(midi,fret) => ({steps:[0,1,2,3].map(offset => ({type:'note',midi:midi + offset,velocity:1})),label:'roll'}),
   nowMs: () => 0, // Deterministic wall-clock anchor for scheduled preview harmony.
@@ -234,7 +234,7 @@ const gridTimers = []; // Captures the callback deadline rather than using wall-
 const gridState = {game:{active:false},pluckInputMode:'arp-forward-16',pluckGeneration:1,pluckStep:0,pluckTimer:null,pluckNextPulseAt:0,autoReleaseTail:null};
 const gridHarness = {
   state:gridState, PULSE_LOOKAHEAD_MS:90,
-  autoPickDivision:mode=>mode.endsWith('-16')?4:2,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}},
+  autoPickDivision:mode=>mode.endsWith('-16')?4:2,ACCOMPANIMENT_GAIN:0.8,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}},
   nowMs:()=>gridNow,
   sharedTransportData:()=>({transportElapsedMs:gridNow,quarterBeatMs:500,countInMs:0}),
   pluckIntervalMs:mode=>mode==='arp-forward-8'?250:125,
@@ -286,7 +286,7 @@ const liveState = {game:{active:false},pluckInputMode:'arp-forward-16',pluckGene
 let liveFret = null; // Most recently held physical input; released tails use the actual engine fallback.
 const liveHarness = {
   state:liveState,PULSE_LOOKAHEAD_MS:90,HOSTED_FLUTE_PERFORMANCE:false,
-  autoPickDivision:mode=>mode.endsWith('-16')?4:2,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{'arp-forward-16':{division:4}},
+  autoPickDivision:mode=>mode.endsWith('-16')?4:2,ACCOMPANIMENT_GAIN:0.8,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{'arp-forward-16':{division:4}},
   nowMs:()=>liveNow,sharedTransportData:()=>({transportElapsedMs:liveNow,quarterBeatMs:500,countInMs:0}),
   pluckIntervalMs:()=>125,automaticPatternDefinition:()=>({kind:'arp'}),
   currentFretData:()=>liveFret,usesAutomaticPluckInput:()=>true,

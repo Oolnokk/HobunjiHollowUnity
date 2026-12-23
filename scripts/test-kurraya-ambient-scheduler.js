@@ -28,7 +28,7 @@ const state = {
   audioContext:audio,auditoryPulseCount:0,demoGeneration:1,rootPadVoices:[],
 };
 const sandbox = {
-  state,document,autoPickDivision:()=>4,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{direct:{kind:'direct'},brush:{kind:'strum',division:4}},
+  state,document,autoPickDivision:()=>4,ACCOMPANIMENT_GAIN:0.8,usesAdaptiveFigure:()=>false, FRETTED_PLUCK_MODES:{direct:{kind:'direct'},brush:{kind:'strum',division:4}},
   STRUM_NOTE_DELAY_MS:9,AMBIENT_AUDIO_LOOKAHEAD_MS:180,AMBIENT_AUDIO_POLL_MS:25,
   log:message => assert.fail(message),nowMs:() => now,
   parent:{postMessage(message){notifications.push(message);}},
