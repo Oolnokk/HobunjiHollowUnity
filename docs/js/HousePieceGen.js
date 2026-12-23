@@ -679,6 +679,7 @@
     shingleSurfaceSnapshot: function () { return Object.assign({}, _shingleSurfaceDebug, { variants: Object.keys(_shingleVariants), tints: Object.keys(_shingleVariants).reduce(function (out, name) { out[name] = _shingleVariants[name].appliedTintKey; return out; }, {}) }); },
     shingleVariantScene: function (name) { var v = _shingleVariant(name); return v ? v.scene : null; }, // Diagnostics/tests: the material-owning template clone behind 'farm' or 'town' roofs.
     makeShingleModel: makeShingleModel,
+    bodyFaces: bodyFaces,
     cutDoorPortal: cutDoorPortal, buildEntryTunnelGroup: buildEntryTunnelGroup,
     buildEntryTunnelPiece: buildEntryTunnelPiece, // Supplies the same generated frame faces to the shared entrance finish; never duplicates tunnel geometry.
     buildChimneyGroup: buildChimneyGroup,
@@ -821,6 +822,21 @@
     }
     global.FoliageGenerator?.applySurfaceGrowth(group, opts.surfaceGrowth);
     return group;
+  }
+
+  // The body wall and gable faces buildGroup would give a house on these cells,
+  // with shared-room cuts applied, for builders that dress them differently
+  // (the timber frames in js/ruined-fort-canopy.js).
+  function bodyFaces(minC, maxC, minR, maxR, opts) {
+    var y0 = opts.groundY || 0, baseH = 1.4;
+    var bottomRect = { minX: minC, maxX: maxC + 1, minZ: minR, maxZ: maxR + 1 };
+    var eaveRect = _scaleRect(bottomRect, HIGHLAND_BODY_TOP_SCALE, HIGHLAND_BODY_TOP_SCALE);
+    var axis = opts.axisOverride || ((maxC - minC >= maxR - minR) ? 'x' : 'z');
+    var faces = [];
+    _addFrustumBody(faces, bottomRect, eaveRect, y0, y0 + baseH);
+    _addGableRoof(faces, eaveRect, bottomRect, y0 + baseH, baseH, 1.18, axis, 1);
+    faces = faces.filter(function (f) { return f.tag !== 'roof' && !f.roofRidgeCap; });
+    return _cutFacesForOpenings(faces, opts.wallCuts || []);
   }
 
   // ── Wall panel specs for WallBuilder ────────────────────────────────────────
@@ -1304,10 +1320,13 @@
       var faceGroup     = new THREE.Group();
       var targets       = _roofTargetsForFace(face, cfg);
 
+      var dropped       = []; // Shingles a ruined roof has lost (opts.keepShingle), removed after alignment so the rest stay put.
+
       for (var ti = 0; ti < targets.length; ti++) {
         var t  = targets[ti];
         var s1 = _makeShingle(t, cfg, peakCenter, opts.shingleVariant) || _makeTube(t, cfg, matTube);
         faceGroup.add(s1);
+        if (opts.keepShingle && !opts.keepShingle(t.position)) dropped.push(s1);
         _markOutlineLayer(s1);
 
         if (cfg.secondLayer) {
@@ -1315,10 +1334,12 @@
           var s2 = _makeShingle(t2, cfg, peakCenter, opts.shingleVariant) || _makeTube(t2, cfg, matTube);
           faceGroup.add(s2);
           _markOutlineLayer(s2);
+          if (opts.keepShingle && !opts.keepShingle(t2.position)) dropped.push(s2);
         }
       }
 
       _alignGroup(face, faceGroup, cfg);
+      dropped.forEach(function (shingle) { faceGroup.remove(shingle); });
       _mergeStaticShingles(faceGroup);
       group.add(faceGroup);
     }

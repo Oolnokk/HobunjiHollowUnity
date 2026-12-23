@@ -1,107 +1,120 @@
-// Ruined fort rampart canopies: a wall-less wooden frame on a flat roof with a
-// long-eaved highland shingle roof, following that roof's slant, with shingles
-// missing and the odd collapsed bay. Used by js/ruined-forts.js.
+// Ruined fort canopies. Every section of a fort (wall run, tower, keep, range,
+// gatehouse) roofs like a room of a player-built house: the village highland
+// shingle roof with the same joins where same-level sections meet, carried by
+// an open "upper floor" whose thick timbers trace that room's wall and gable
+// faces. Shingles are missing and each long section may have a collapsed patch.
+// Used by js/ruined-forts.js.
 (function (root) {
   'use strict';
 
-  const POST_H = 1.45, RIDGE_RISE = 0.42, EAVE_DROP = 0.14, HALF_EAVE = 1.0, HALF_FRAME = 0.3;
-  const BAY = 1.6, SHINGLE_W = 0.24;
+  const SHINGLE_TEXTURE = 'assets/textures/carved_smooth.png', SHINGLE_FILL = '#0e0d06'; // Village (town) roof colour.
+  const POST_R = 0.13, BEAM_R = 0.11, STUD_SPACING = 2;
 
-  // `runs` are { x0, z0, x1, z1, roofY(x, z) } rectangles in world tiles.
-  function build(THREE, runs, rng) {
+  // `sections` are { id, col, row, w, h, top, tilt } in world tiles; `top` is
+  // the flat-roof height they stand on and `tilt` the plane {sx, sz, cx, cz}
+  // that roof runs along.
+  function build(THREE, sections, rng) {
     const group = new THREE.Group();
     group.name = 'RuinedFortCanopies';
+    root.HousePieceGen.tintShingleMaterial?.(SHINGLE_TEXTURE, SHINGLE_FILL, 'town');
+    const hidden = new THREE.MeshBasicMaterial({ visible: false }); // Roof planes would show through missing shingles.
     const wood = new THREE.MeshLambertMaterial({ color: 0x5a3f29 });
-    const beam = (a, b, radius) => {
-      const from = new THREE.Vector3(...a), dir = new THREE.Vector3(...b).sub(from), length = dir.length();
-      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.1, length, 7), wood);
-      mesh.position.copy(from).addScaledVector(dir, 0.5);
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      mesh.castShadow = true;
-      root.NaturalSurfaceMaterials?.naturalizeMesh?.(mesh, 'trunks', 'cylindrical-stretch');
-      group.add(mesh);
-      return mesh;
-    };
 
-    // One shingle, measured once so it can be laid from ridge to eave.
-    const template = root.HousePieceGen.makeShingleModel?.('farm');
-    let size = null, parts = [];
-    if (template) {
-      template.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(template);
-      size = box.getSize(new THREE.Vector3());
-      const toCentre = new THREE.Matrix4().makeTranslation(...box.getCenter(new THREE.Vector3()).multiplyScalar(-1).toArray());
-      template.traverse(mesh => {
-        for (let n = mesh; n; n = n.parent) if (n.visible === false) return;
-        if (mesh.isMesh) parts.push({ mesh, local: new THREE.Matrix4().multiplyMatrices(toCentre, mesh.matrixWorld), at: [] });
-      });
+    // Collapsed patches, then scattered losses.
+    const holes = [];
+    for (const s of sections) {
+      if (Math.max(s.w, s.h) < 3 || rng() < 0.3) continue;
+      holes.push({ x: s.col + rng() * s.w, z: s.row + rng() * s.h, r: 0.9 + rng() * 0.7 });
+    }
+    const inHole = (x, z) => holes.some(h => (x - h.x) ** 2 + (z - h.z) ** 2 < h.r * h.r);
+    const keepShingle = p => rng() >= (inHole(p.x, p.z) ? 0.9 : 0.08);
+
+    const posts = [], beams = [], drawn = new Set();
+    function timber(list, a, b) {
+      const key = [a, b].map(p => p.map(v => v.toFixed(1)).join(',')).sort().join('|');
+      if (drawn.has(key)) return;
+      drawn.add(key);
+      let from = new THREE.Vector3(...a), to = new THREE.Vector3(...b);
+      if (inHole((a[0] + b[0]) / 2, (a[2] + b[2]) / 2)) { // Snapped: a leaning stub.
+        if (to.y < from.y) [from, to] = [to, from];
+        to = from.clone().lerp(to, 0.35 + rng() * 0.3).add(new THREE.Vector3(rng() - 0.5, -rng() * 0.3, rng() - 0.5).multiplyScalar(0.5));
+      }
+      list.push([from, to]);
     }
 
-    for (const run of runs) {
-      const alongX = run.x1 - run.x0 >= run.z1 - run.z0;
-      const length = alongX ? run.x1 - run.x0 : run.z1 - run.z0;
-      const mid = alongX ? (run.z0 + run.z1) / 2 : (run.x0 + run.x1) / 2;
-      const start = alongX ? run.x0 : run.z0;
-      // (along the wall, across it) -> world, with height measured from the roof below.
-      const point = (s, across, lift) => {
-        const x = alongX ? start + s : mid + across, z = alongX ? mid + across : start + s;
-        const onRoofX = alongX ? x : mid, onRoofZ = alongX ? mid : z;
-        return [x, run.roofY(onRoofX, onRoofZ) + lift, z];
-      };
-      const bays = Math.max(1, Math.round(length / BAY)), step = (length - 0.2) / bays;
-      const broken = rng() < 0.75 ? Math.floor(rng() * bays) : -1;
-      for (let i = 0; i <= bays; i++) for (const side of [-1, 1]) {
-        const s = 0.1 + i * step;
-        const snapped = i === broken && side > 0;
-        const height = snapped ? POST_H * (0.3 + rng() * 0.3) : POST_H;
-        beam(point(s, side * HALF_FRAME, -0.1), point(s, side * HALF_FRAME, height), 0.06);
-      }
-      for (let i = 0; i < bays; i++) {
-        const a = 0.1 + i * step, b = a + step;
-        for (const side of [-1, 1]) {
-          if (i === broken && side > 0) { // Fallen rail: one end still up, the other on the roof.
-            beam(point(a, side * HALF_FRAME, POST_H), point(b, side * (HALF_FRAME + 0.25), 0.08), 0.05);
-          } else beam(point(a, side * HALF_FRAME, POST_H), point(b, side * HALF_FRAME, POST_H), 0.05);
+    function frame(faces, tilted) {
+      for (const face of faces) {
+        const v = face.v.map(tilted);
+        const flat = face.v.map(p => p[1]), low = Math.min(...flat);
+        v.forEach((a, i) => {
+          const j = (i + 1) % 4, b = v[j];
+          if (Math.abs(flat[i] - low) < 0.01 && Math.abs(flat[j] - low) < 0.01) return; // The roof itself is the sill.
+          if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.25) return;
+          timber(Math.abs(flat[i] - flat[j]) > 0.5 ? posts : beams, a, b);
+        });
+        // Studs: between the bottom edge and the top edge of the face.
+        const order = [0, 1, 2, 3].sort((i, j) => flat[i] - flat[j]);
+        const bottom = order.slice(0, 2), top = order.slice(2);
+        const distance = (i, j) => Math.hypot(v[i][0] - v[j][0], v[i][2] - v[j][2]);
+        if (distance(bottom[0], top[0]) > distance(bottom[0], top[1])) top.reverse();
+        const count = Math.ceil(distance(bottom[0], bottom[1]) / STUD_SPACING) - 1;
+        for (let k = 1; k <= count; k++) {
+          const at = ([i, j]) => v[i].map((value, n) => value + (v[j][n] - value) * k / (count + 1));
+          timber(posts, at(bottom), at(top));
         }
-        beam(point(a, -HALF_FRAME, POST_H), point(a, HALF_FRAME, POST_H), 0.045);
-        if (i !== broken) beam(point(a, 0, POST_H + RIDGE_RISE), point(b, 0, POST_H + RIDGE_RISE), 0.045);
-        beam(point(a, 0, POST_H), point(a, 0, POST_H + RIDGE_RISE), 0.035);
-      }
-      if (!size) continue;
-      const count = Math.max(1, Math.round(length / SHINGLE_W));
-      for (let i = 0; i < count; i++) for (const side of [-1, 1]) {
-        const s = (i + 0.5) * length / count;
-        const inBroken = broken >= 0 && s >= 0.1 + broken * step && s < 0.1 + (broken + 1) * step;
-        if (rng() < (inBroken ? (side > 0 ? 0.92 : 0.5) : 0.14)) continue; // Missing shingle.
-        const ridge = new THREE.Vector3(...point(s, 0, POST_H + RIDGE_RISE + 0.06));
-        const eave = new THREE.Vector3(...point(s, side * HALF_EAVE, POST_H - EAVE_DROP));
-        const x = eave.clone().sub(ridge), slopeLength = x.length();
-        x.normalize();
-        const z = new THREE.Vector3(...point(s + 0.1, 0, 0)).sub(new THREE.Vector3(...point(s - 0.1, 0, 0))).normalize();
-        const y = new THREE.Vector3().crossVectors(z, x).normalize();
-        if (y.y < 0) { y.negate(); z.negate(); }
-        const slip = rng() < 0.08 ? 0.12 : 0; // A few have slid down.
-        const matrix = new THREE.Matrix4().makeBasis(x, y, z)
-          .setPosition(ridge.add(eave).multiplyScalar(0.5).addScaledVector(x, slip))
-          .multiply(new THREE.Matrix4().makeScale(slopeLength / size.x, 1, SHINGLE_W * 1.6 / size.z));
-        for (const part of parts) part.at.push(new THREE.Matrix4().multiplyMatrices(matrix, part.local));
       }
     }
 
-    for (const { mesh, at } of parts) {
-      if (!at.length) continue;
-      const instances = new THREE.InstancedMesh(mesh.geometry, mesh.material, at.length);
-      at.forEach((matrix, i) => instances.setMatrixAt(i, matrix));
-      instances.name = 'RuinedFortShingles';
+    const levels = new Map();
+    for (const s of sections) {
+      const key = s.top.toFixed(3);
+      if (!levels.has(key)) levels.set(key, []);
+      levels.get(key).push(s);
+    }
+    for (const level of levels.values()) {
+      const plan = root.HousePieces.roofPlan(level);
+      // Sections that touch share one tilt, so their joins stay closed.
+      const addRoof = (mesh, section) => {
+        const { sx, sz, cx, cz } = section.tilt;
+        mesh.matrix.set(1, 0, 0, 0, sx, 1, sz, -(sx * cx + sz * cz), 0, 0, 1, 0, 0, 0, 0, 1);
+        mesh.matrixAutoUpdate = false;
+        group.add(mesh);
+      };
+      const roofOptions = axis => ({ roofOnly: true, axisOverride: axis, groundY: level[0].top, shingleVariant: 'town', keepShingle, matRoof: hidden, matFloor: wood });
+      const roof = (rect, axis) => root.HousePieceGen.buildGroup(THREE, rect.col, rect.col + rect.w - 1, rect.row, rect.row + rect.h - 1, roofOptions(axis));
+      for (const { room, axis, roofRect, wallCuts } of plan.rooms) {
+        addRoof(roof(roofRect, axis), room);
+        const { sx, sz, cx, cz } = room.tilt;
+        frame(root.HousePieceGen.bodyFaces(room.col, room.col + room.w - 1, room.row, room.row + room.h - 1, { groundY: room.top, axisOverride: axis, wallCuts }),
+          p => [p[0], p[1] + sx * (p[0] - cx) + sz * (p[2] - cz), p[2]]);
+      }
+      const byId = id => level.find(s => s.id === id);
+      for (const bridge of plan.bridges) addRoof(roof(bridge.rect, bridge.axis), byId(bridge.sourceId));
+      for (const join of plan.crossGables) {
+        addRoof(root.HousePieceGen.buildGroupFromPiece(THREE, join.piece, 0, 0, { ...roofOptions(), elevationY: level[0].top }), byId(join.sourceId));
+      }
+    }
+
+    // One unit timber per thickness, textured once and instanced.
+    for (const [list, radius] of [[posts, POST_R], [beams, BEAM_R]]) {
+      if (!list.length) continue;
+      const unit = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.1, 1, 7), wood);
+      root.NaturalSurfaceMaterials?.naturalizeMesh?.(unit, 'trunks', 'cylindrical-stretch');
+      const instances = new THREE.InstancedMesh(unit.geometry, unit.material, list.length);
+      const up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), m = new THREE.Matrix4();
+      list.forEach(([from, to], i) => {
+        const dir = to.clone().sub(from), length = dir.length();
+        q.setFromUnitVectors(up, dir.normalize());
+        m.compose(from.clone().add(to).multiplyScalar(0.5), q, new THREE.Vector3(1, length + radius, 1));
+        instances.setMatrixAt(i, m);
+      });
+      instances.name = 'RuinedFortTimbers';
       instances.castShadow = true;
-      instances.layers.mask = mesh.layers.mask;
-      instances.layers.enable(1); // Same selective outline pass as house roofs.
-      instances.userData.sharedShingle = true;
       root.InstancedMeshBounds?.tag(instances);
       group.add(instances);
     }
     return group;
   }
 
-  root.RuinedFortCanopy = { build, POST_H };
+  root.RuinedFortCanopy = { build };
 })(window);

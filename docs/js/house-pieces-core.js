@@ -1273,7 +1273,20 @@
     }));
   }
 
+  // How a set of same-level rooms roofs itself: each room's ridge axis, roof
+  // rectangle and shared-wall cuts, plus the bridging and cross-gable pieces.
+  // Pure; also used by ruined fort canopies (js/ruined-fort-canopy.js).
+  function roofPlan(rooms) {
+    const exts = _sameDirectionExtensions(rooms);
+    return {
+      rooms: rooms.map(room => ({ room, axis: _roofAxisDecision(room, rooms), roofRect: _renderRectFor(room, exts), wallCuts: _sharedWallCutsFor(room, rooms) })),
+      bridges: exts.filter(e => !e.fullSourceSide).map(e => ({ sourceId: e.sourceId, axis: e.axis, rect: _partialExtensionRect(e, rooms) })).filter(b => b.rect && b.rect.w > 0 && b.rect.h > 0),
+      crossGables: _crossGableConnections(rooms).map(join => ({ sourceId: join.sourceId, piece: _crossGablePiece(join, rooms) })).filter(c => c.piece),
+    };
+  }
+
   window.HousePieces = {
+    roofPlan,
     init,
     canPlaceAt,
     clearFootprint,

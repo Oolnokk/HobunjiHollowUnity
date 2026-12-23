@@ -42,6 +42,22 @@ for (let size = 0; size < SIZES.length; size++) {
   }
 }
 
+// Sections that touch at one height share a roof plane; arrow cover and camera
+// boxes account for every solid tile while the gate stays open.
+for (let seed = 1; seed <= 40; seed++) {
+  const plan = layout(seed);
+  for (const a of plan.sections) for (const b of plan.sections) {
+    const side = (a.x + a.w === b.x || b.x + b.w === a.x) && Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y);
+    if (side && a.height === b.height) assert.strictEqual(a.tilt, b.tilt, `seed ${seed}: ${a.id}/${b.id} joins stay closed`);
+  }
+  const boxes = forts._test.solidBoxes(plan);
+  for (const key of plan.solid) {
+    const [x, y] = key.split(',').map(Number);
+    assert(boxes.some(([x0, z0, x1, z1, bottom]) => bottom === 0 && x >= x0 && x < x1 && y >= z0 && y < z1), `seed ${seed}: no cover at ${key}`);
+  }
+  assert(!boxes.some(([x0, z0, x1, z1, bottom]) => bottom === 0 && plan.gate.x + 1.5 > x0 && plan.gate.x + 1.5 < x1 && plan.H - 0.5 > z0 && plan.H - 0.5 < z1), 'gate is open');
+}
+
 // Wonked surfaces: corners move, and every brick face has a stone backing.
 const faces = exteriorPieces(layout(7)).flatMap(p => p.surfaces.faces);
 assert(faces.some(f => f.tag === 'wall' && f.v.some(v => Math.abs(v[0] * 2 - Math.round(v[0] * 2)) > 0.01)), 'surfaces are wonked');

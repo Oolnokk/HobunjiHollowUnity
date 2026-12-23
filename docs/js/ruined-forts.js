@@ -21,7 +21,7 @@
   'use strict';
 
   const MAP_PREFIX = 'map_i_fort_';
-  const WALL_H = 2.0, TOWER_H = 2.8, GATE_H = 2.6, KEEP_H = 2.5, RANGE_H = 1.6;
+  const WALL_H = 2.0, TOWER_H = 2.8, GATE_H = 2.6, KEEP_H = 2.5, RANGE_H = 2.0; // Ranges sit at wall height so their canopies join the wall's.
   const PARAPET_H = 0.45, PARAPET_T = 0.22;
   const WONK = 0.07;          // Largest vertex offset, in tiles.
   const SEGMENT = 1.8;        // Longest un-jointed run of a surface.
@@ -95,24 +95,33 @@
         queue.push({ x: nx, y: ny });
       }
     }
-    // The walls and keep settle unevenly: their roofs run slightly downhill,
-    // and the canopies and sentries standing on them follow.
-    for (const piece of pieces) {
-      if (!/^(wall|keep)/.test(piece.id)) continue;
-      piece.slant = (rng() < 0.5 ? -1 : 1) * (0.025 + rng() * 0.035);
+    // Sections roof like the rooms of a house; the gate arch is one more.
+    const sections = pieces.concat({ id: 'gatehouse', x: gx - 1, y: H - 1, w: 3, h: 1, height: WALL_H });
+    // Each run of touching same-height sections has settled a little: one gently
+    // tilted plane that their flat roofs, canopies and sentries all follow.
+    const touches = (a, b) => (a.x + a.w === b.x || b.x + b.w === a.x ? Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y)
+      : (a.y + a.h === b.y || b.y + b.h === a.y) && Math.min(a.x + a.w, b.x + b.w) > Math.max(a.x, b.x));
+    for (const first of sections) {
+      if (first.tilt) continue;
+      const run = [first];
+      first.tilt = { sx: (rng() * 2 - 1) * 0.018, sz: (rng() * 2 - 1) * 0.018, cx: first.x + first.w / 2, cz: first.y + first.h / 2 };
+      for (let i = 0; i < run.length; i++) for (const next of sections) {
+        if (next.tilt || next.height !== first.height || !touches(run[i], next)) continue;
+        next.tilt = first.tilt;
+        run.push(next);
+      }
     }
     // One crossbowman or thrower per side, so every approach is watched.
-    const sentries = [['wall_w', 0.5, 0.5], ['wall_e', 0.5, 0.5], ['keep', 0.5, 0.35], ['gate_e', 0.5, 0.5]].map(([id, u, v]) => {
+    const sentries = [['wall_w', 0.5, 0.5], ['wall_e', 0.5, 0.5], ['keep', 0.5, 0.12], ['gate_e', 0.5, 0.5]].map(([id, u, v]) => {
       const piece = pieces.find(q => q.id === id);
       return { piece, x: piece.x + piece.w * u, z: piece.y + piece.h * v };
     });
-    return { variant: 'fort', seed, size, W, H, pieces, solid, door, courtyard, sentries, gate: { x: gx - 1, y: H - 1, w: 3 } };
+    return { variant: 'fort', seed, size, W, H, pieces, sections, solid, door, courtyard, sentries, gate: { x: gx - 1, y: H - 1, w: 3 } };
   }
 
   function roofY(piece, x, z) {
-    if (!piece.slant) return piece.height;
-    const along = piece.w >= piece.h ? x - (piece.x + piece.w / 2) : z - (piece.y + piece.h / 2);
-    return piece.height + piece.slant * along;
+    const t = piece.tilt;
+    return t ? piece.height + t.sx * (x - t.cx) + t.sz * (z - t.cz) : piece.height;
   }
 
   // ── Ruined tower ──────────────────────────────────────────────────
@@ -239,7 +248,7 @@
   // One house piece: body, short roof wall, and a dark doorway when it has one.
   function pieceSurfaces(plan, piece) {
     const out = { faces: [], masks: [] };
-    if (piece.slant) out.transform = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]] : p);
+    if (piece.tilt) out.transform = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]] : p);
     const seed = plan.seed;
     const x0 = piece.x, z0 = piece.y, x1 = piece.x + piece.w, z1 = piece.y + piece.h, top = piece.height;
     if (piece.door === 's') {
@@ -263,6 +272,8 @@
     const out = { faces: [], masks: [] };
     const { x, y, w } = plan.gate;
     const x0 = x, x1 = x + w, z0 = y, z1 = y + 1;
+    const arch = plan.sections.find(s => s.id === 'gatehouse');
+    out.transform = p => (p[1] >= WALL_H - 0.001 ? [p[0], p[1] + roofY(arch, p[0], p[2]) - WALL_H, p[2]] : p);
     addBox(out, plan.seed, x0, z0, x1, z1, 1.9, WALL_H, { skip: 'ew' });
     addSurface(out, plan.seed, [[x0, 1.9, z0], [x1, 1.9, z0], [x1, 1.9, z1], [x0, 1.9, z1]], { noMask: true }); // Underside.
     addBox(out, plan.seed, x0, z1 - PARAPET_T, x1, z1, WALL_H, WALL_H + PARAPET_H);
@@ -554,15 +565,16 @@
     return group;
   }
 
+  function canopySections(plan, anchorX, anchorY, elevationY) {
+    return plan.sections.map(q => ({ id: q.id, col: anchorX + q.x, row: anchorY + q.y, w: q.w, h: q.h, top: elevationY + q.height,
+      tilt: { sx: q.tilt.sx, sz: q.tilt.sz, cx: anchorX + q.tilt.cx, cz: anchorY + q.tilt.cz } }));
+  }
+
   async function addCanopies(group, plan, anchorX, anchorY, elevationY) {
     if (plan.variant !== 'fort' || !root.RuinedFortCanopy) return;
     try {
       await root.HousePieceGen.loadShingleGlb?.('assets/models/');
-      const runs = plan.pieces.filter(piece => /^(wall|keep)/.test(piece.id)).map(piece => ({
-        x0: anchorX + piece.x, z0: anchorY + piece.y, x1: anchorX + piece.x + piece.w, z1: anchorY + piece.y + piece.h,
-        roofY: (x, z) => elevationY + roofY(piece, x - anchorX, z - anchorY),
-      }));
-      group.add(root.RuinedFortCanopy.build(root.THREE, runs, makeRng(plan.seed ^ 0xca40)));
+      group.add(root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40)));
     } catch (error) {
       deps.debugLog?.('Ruined fort canopies unavailable: ' + error.message, 'warn');
     }
@@ -577,12 +589,43 @@
     return brickPromise;
   }
 
+  // Solid masses of a site in local tiles: [x0, z0, x1, z1, bottom, top, lean?].
+  // Arrows stop against them and the follow camera stays outside them.
+  function solidBoxes(plan) {
+    if (plan.variant === 'tower') {
+      const lean = { x: plan.lean.x * plan.leanAmount, z: plan.lean.z * plan.leanAmount };
+      return [[1, 5.58, 6, 6], [1, 1, 6, 1.42], [1, 1.42, 1.42, 5.58], [5.58, 1.42, 6, 5.58]].map(([x0, z0, x1, z1]) =>
+        [x0, z0, x1, z1, 0, Math.max(1.75, shearHeight(plan, (x0 + x1) / 2, (z0 + z1) / 2)), lean]);
+    }
+    const g = plan.gate;
+    return plan.pieces.map(q => [q.x, q.y, q.x + q.w, q.y + q.h, 0, roofY(q, q.x + q.w / 2, q.y + q.h / 2)])
+      .concat([[g.x, g.y, g.x + g.w, g.y + 1, 1.9, WALL_H]]);
+  }
+
+  function obstacleProxies(plan, anchorX, anchorY, elevationY) {
+    const group = new root.THREE.Group();
+    group.name = 'RuinedFortObstacles';
+    const unseen = new root.THREE.MeshBasicMaterial({ visible: false }); // Raycast only; bricks are too costly to test.
+    for (const [x0, z0, x1, z1, bottom, top, lean] of solidBoxes(plan)) {
+      const geometry = new root.THREE.BoxGeometry(x1 - x0, top - bottom, z1 - z0);
+      geometry.translate(anchorX + (x0 + x1) / 2, (bottom + top) / 2, anchorY + (z0 + z1) / 2);
+      if (lean) geometry.applyMatrix4(new root.THREE.Matrix4().set(1, lean.x, 0, 0, 0, 1, 0, 0, 0, lean.z, 1, 0, 0, 0, 0, 1));
+      geometry.translate(0, elevationY, 0);
+      geometry.computeBoundingSphere();
+      group.add(new root.THREE.Mesh(geometry, unseen));
+    }
+    group.updateMatrixWorld(true);
+    return group;
+  }
+
+  function cameraObstacles(zoneId) { return meshes.get(zoneId)?.obstacles || null; }
+
   function disposeZone(zoneId) {
     const entry = meshes.get(zoneId);
     if (!entry) return;
     entry.zi.scene.remove(entry.group);
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.
-    for (const t of entry.blocked) { const tile = entry.zi.grid?.[t.r]?.[t.c]; if (tile?._banditTentCollisionId === entry.id) delete tile._banditTentCollisionId; }
+    for (const t of entry.blocked) { const tile = entry.zi.grid?.[t.r]?.[t.c]; if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; } }
     if (entry.transition) {
       const i = entry.zi.transitions?.indexOf(entry.transition);
       if (i >= 0) entry.zi.transitions.splice(i, 1);
@@ -611,10 +654,17 @@
       return { c: state.anchorX + x, r: state.anchorY + y };
     });
     for (const t of blocked) { const tile = zi.grid[t.r]?.[t.c]; if (tile) tile._banditTentCollisionId = id; } // Shared cheap solid-structure mask.
+    for (const [x0, z0, x1, z1, bottom, top] of solidBoxes(plan)) { // Shots and sight stop against masonry, and fly over its roof.
+      if (bottom > 0) continue; // The gate stays open.
+      for (let r = Math.floor(z0); r < Math.ceil(z1); r++) for (let c = Math.floor(x0); c < Math.ceil(x1); c++) {
+        const tile = zi.grid[state.anchorY + r]?.[state.anchorX + c];
+        if (tile) tile.structureCoverTopY = Math.max(tile.structureCoverTopY ?? -Infinity, elevationY + top);
+      }
+    }
     const transition = { id: id + '_door', label: plan.variant === 'tower' ? 'Enter the Tower' : 'Enter the Keep', area: zoneId, target: 'building', targetMapId: state.mapId,
       col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
     zi.transitions?.push(transition);
-    meshes.set(zoneId, { group, zi, blocked, transition, id, key: state.key, elevationY });
+    meshes.set(zoneId, { group, zi, blocked, transition, id, key: state.key, elevationY, obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) });
     root.NearbyVolumeCollision?.invalidate?.();
   }
 
@@ -648,8 +698,8 @@
   }
 
   root.RuinedForts = {
-    init, tick, serialize, restore, floorHeightAt, decorateInterior, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor },
+    _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

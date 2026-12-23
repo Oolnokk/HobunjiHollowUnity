@@ -24119,6 +24119,7 @@
         // tile.type prevents the zone ground renderer from generating a rock
         // mound on every occupied footprint tile.
         const projectile = Number.isFinite(worldY); // Projectile sweeps use finite cover heights; walkers retain their full tile blockers.
+        if (projectile && worldY <= tile.structureCoverTopY) return null; // Ruined fort masonry stops shots and sight below its roof.
         if (!projectile) {
           if (tile._banditTentCollisionId) return null;
         }
@@ -24676,6 +24677,8 @@
         if (_isZoneArea(currentArea)) {
           const meshes = (_zoneScenes.get(currentArea)?.occlusionMeshes || []).slice();
           for (const entry of (_zoneBuildingGroups.get(currentArea) || [])) if (entry.group) meshes.push(entry.group);
+          const fort = window.RuinedForts?.cameraObstacles?.(currentArea); // Built after the zone's cached list.
+          if (fort) meshes.push(fort);
           return meshes;
         }
         const meshes = [];
