@@ -563,6 +563,31 @@
       legs.setStanceDropLimitFraction?.(previousLimit);
   }
 
+  // Head/torso joints this animation has pushed toward the partner, keyed to their pre-first-kiss neutral.
+  const touchedRest = new Map();
+
+  function rememberRest(node, torso = false) {
+    if (!node?.position || touchedRest.has(node)) return; // First capture wins: a later kiss must not adopt a leftover lurch as neutral.
+    const at = axis => window.ActorRigCompositor?.solvedAxis?.(node, 'position', axis) ?? node.position[axis];
+    touchedRest.set(node, { x: at('x'), y: at('y'), z: at('z'), pitch: torso ? node.rotation?.x : null });
+  }
+
+  // Release normally hands these back itself, but it skips any joint something else wrote to, which left both
+  // partners lurched forward. Also run on map changes. Active pose owners are still respected.
+  function restoreRest() {
+    if (active) return;
+    const ledger = window.ActorRigCompositor;
+    for (const [node, rest] of touchedRest) {
+      if (!node.parent) { touchedRest.delete(node); continue; } // Rebuilt or disposed rig.
+      if (ledger?.setSolvedVector) ledger.setSolvedVector(node, 'position', rest.x, rest.y, rest.z);
+      else Object.assign(node.position, { x: rest.x, y: rest.y, z: rest.z });
+      if (Number.isFinite(rest.pitch)) {
+        if (ledger?.setSolvedEulerAxes) ledger.setSolvedEulerAxes(node, rest.pitch);
+        else node.rotation.x = rest.pitch;
+      }
+    }
+  }
+
   function clearMotion(reason) {
     const old = active;
     if (!old) return false;
@@ -630,6 +655,7 @@
       const shortRootRestored = old.height.taller === 'first' ? npcRestored : playerRestored; // Grounded IK is safe only after restoring the actor's root.
       releasedFootTargets = shortLegs?.releaseExternalFootTargets?.(old.footScratch.targets, shortRootRestored) === true;
       if (releasedFootTargets && shortRootRestored) shortLegs.pants?.update?.();
+      restoreRest();
     } finally {
       old.lock?.release?.();
       window.WorldActionInputClaims?.clearClaims?.(SOURCE);
@@ -757,6 +783,9 @@
     if (renderReauthoredNodes && playerHands.group && !isWithinRig(playerHands.group, playerModel)) {
       renderReauthoredNodes.add(playerHands.group); // The separate GLB hand parent also follows the player torso at render time.
     }
+    rememberRest(playerNeck);
+    rememberRest(npcNeck);
+    if (playerModel !== player) rememberRest(playerModel, true);
     const originalPlayerKneeLimit = playerLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
     const originalNpcKneeLimit = npcLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
     active = {
@@ -986,7 +1015,7 @@
     solveHeights, samplePose, sampleJumpBlend, posteriorStraddleFootTargets,
     sampleKneelBlend, sampleInitiatorHandReach,
     resolveShoulderGripWorld, shoulderGripWorld, applyInitiatorShoulderHands,
-    FACE_GAP_FRACTION, mouthHeightWorld, syncMouthContact, aimPairedHead, actorHeight, anatomyWorld, init, start, stop: clearMotion,
+    FACE_GAP_FRACTION, mouthHeightWorld, syncMouthContact, aimPairedHead, actorHeight, anatomyWorld, init, start, stop: clearMotion, restoreRest,
     isPartner: walker => !!active && active.walker === walker,
     diagnostics,
   });

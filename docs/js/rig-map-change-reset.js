@@ -27,6 +27,7 @@
     const composer = global.PlayerBodyTransformComposer;
     composer?.clearTransientChannels?.();
     clearLayers(composer?.getPlayerMesh?.());
+    global.SpouseKissMotion?.restoreRest?.(); // Kiss-moved necks and torso are direct joint writes, not ledger layers.
     stats.playerResets++;
   }
 
