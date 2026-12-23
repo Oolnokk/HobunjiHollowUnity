@@ -2803,7 +2803,7 @@
     // them — only drop to melee once melee could really land the hit.
     const ledgeSeparated = !staged && distToPlayer < minRange && ledgesBlockMeleeApproach(c, targetPlayer); // Don't switch to an impossible melee path just because two ledges are horizontally close.
     c._rangedLedgeSeparation = ledgeSeparated; // Read by mobile NPC ranged diagnostics.
-    if (distToPlayer < minRange && (staged || canMeleeReach(c, targetPlayer)) && !ledgeSeparated) { c._rangedMode = false; return null; } // A staged duel skips the ledge/reach probes.
+    if (!c.rampartPost && distToPlayer < minRange && (staged || canMeleeReach(c, targetPlayer)) && !ledgeSeparated) { c._rangedMode = false; return null; } // A staged duel skips the ledge/reach probes.
     c._rangedMode = true;
     const aimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
     const ordinaryBandit = c.enemyLoadoutKind?.startsWith('bandit:') === true; // Special archer/caster encounter variants retain their authored ranged standoff behavior.

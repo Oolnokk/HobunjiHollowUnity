@@ -1066,13 +1066,12 @@
   }
 
   // Ruined forts pass `fortMapId` (their casualty ledger) and the area being staged.
-  function spawnHideoutMember(rec, slot, x, y, { areaId = rec.hideoutMapId, fortMapId = null } = {}) {
-    const rank = rec.hideoutState.hideoutGang.ranks[slot];
+  function spawnHideoutMember(rec, slot, x, y, { areaId = rec.hideoutMapId, fortMapId = null, rank = rec.hideoutState.hideoutGang.ranks[slot], defOverride, extra } = {}) {
     return window.BanditCombat.makeEntity(rec.cfg, rank, rec.tier, x, y, {
       zoneId: areaId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
-      captainIdentity: rank === 'captain' ? rec : null,
+      captainIdentity: rank === 'captain' ? rec : null, ...(defOverride ? { defOverride } : {}),
       extra: { homeX: x, homeY: y, state: 'idle', ...(fortMapId ? { fortMapId } : { caveSiteMapId: rec.hideoutMapId }), hideoutSlot: slot,
-        banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank },
+        banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank, ...extra },
     });
   }
 

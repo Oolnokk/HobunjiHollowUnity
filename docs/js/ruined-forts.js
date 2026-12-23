@@ -1,6 +1,11 @@
 // Ruined Forts: generated wilderness strongholds that can take a bandit camp's
 // place, the way some bandit gangs already move into caves.
 //
+// A site is either a full fort or a lone ruined tower (one lean, top sheared
+// off on a diagonal). Fort walls and keep carry shingled canopies
+// (js/ruined-fort-canopy.js) and crossbowmen/throwers; interiors have tilted
+// brick floors and ceilings (js/ruined-fort-interior.js).
+//
 // A fort is a list of rectangular house pieces (curtain walls, corner towers,
 // gate towers, a keep, side ranges) around a central courtyard, built through
 // HousePieceGen.buildGroupFromPiece like any custom house: flat roofs with a
@@ -22,6 +27,10 @@
   const SEGMENT = 1.8;        // Longest un-jointed run of a surface.
   const BACKING_INSET = 0.05; // Keeps the stone backing behind the brick faces.
   const COURTYARD_GUARDS = 4;
+  const TOWER_PREFIX = MAP_PREFIX + 'tower-';
+  const INTERIOR_WALL_H = 2.2;
+  const TOWER_CHANCE = 0.35;
+  const SENTRY_WEAPONS = ['crossbow', 'fishingspear', 'crossbow', 'fishingspear'];
 
   function hash(text) {
     let h = 2166136261;
@@ -86,8 +95,86 @@
         queue.push({ x: nx, y: ny });
       }
     }
-    return { seed, size, W, H, pieces, solid, door, courtyard, gate: { x: gx - 1, y: H - 1, w: 3 } };
+    // The walls and keep settle unevenly: their roofs run slightly downhill,
+    // and the canopies and sentries standing on them follow.
+    for (const piece of pieces) {
+      if (!/^(wall|keep)/.test(piece.id)) continue;
+      piece.slant = (rng() < 0.5 ? -1 : 1) * (0.025 + rng() * 0.035);
+    }
+    // One crossbowman or thrower per side, so every approach is watched.
+    const sentries = [['wall_w', 0.5, 0.5], ['wall_e', 0.5, 0.5], ['keep', 0.5, 0.35], ['gate_e', 0.5, 0.5]].map(([id, u, v]) => {
+      const piece = pieces.find(q => q.id === id);
+      return { piece, x: piece.x + piece.w * u, z: piece.y + piece.h * v };
+    });
+    return { variant: 'fort', seed, size, W, H, pieces, solid, door, courtyard, sentries, gate: { x: gx - 1, y: H - 1, w: 3 } };
   }
+
+  function roofY(piece, x, z) {
+    if (!piece.slant) return piece.height;
+    const along = piece.w >= piece.h ? x - (piece.x + piece.w / 2) : z - (piece.y + piece.h / 2);
+    return piece.height + piece.slant * along;
+  }
+
+  // ── Ruined tower ──────────────────────────────────────────────────
+  // The single direction a tower (and its interior floor) leans.
+  function leanFor(seed) {
+    const angle = makeRng(seed ^ 0x1ea5)() * Math.PI * 2;
+    return { x: Math.cos(angle), z: Math.sin(angle) };
+  }
+
+  function towerLayout(seed) {
+    const W = 7, H = 7, rng = makeRng(seed ^ 0x70e4);
+    const solid = new Set(), courtyard = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (x >= 1 && x <= 5 && y >= 1 && y <= 5) solid.add(x + ',' + y);
+      else courtyard.push({ x, y });
+    }
+    const angle = rng() * Math.PI * 2;
+    return { variant: 'tower', W, H, seed, size: 0, pieces: [], solid, courtyard, sentries: [],
+      gate: { x: 2, y: 6, w: 3 }, door: { x: 3, y: 6 }, lean: leanFor(seed), leanAmount: 0.11 + rng() * 0.07,
+      shear: { x: Math.cos(angle), z: Math.sin(angle), low: 1.9, rise: 2.2 + rng() * 1.3 }, roofStub: rng() < 0.25 };
+  }
+
+  // Height of the broken top above any point of the tower: a diagonal plane.
+  function shearHeight(plan, x, z) {
+    const s = plan.shear, reach = 2.5 * (Math.abs(s.x) + Math.abs(s.z));
+    return s.low + s.rise * (((x - 3.5) * s.x + (z - 3.5) * s.z) / reach + 1) / 2;
+  }
+
+  function towerSurfaces(plan) {
+    const out = { faces: [], masks: [], transform: p => [p[0] + plan.lean.x * plan.leanAmount * p[1], p[1], p[2] + plan.lean.z * plan.leanAmount * p[1]] };
+    const seed = plan.seed, rng = makeRng(seed ^ 0xb12c), lintel = 1.5, T = 0.42;
+    const top = (x, z) => shearHeight(plan, x, z) + (makeRng(hash(seed + ':jag:' + x + ',' + z))() - 0.5) * 0.55; // Jagged along the break.
+    // Each side is five one-tile stretches of wall: [outer start, outer end, inward step].
+    const sides = [[[1, 6], [6, 6], [0, -T]], [[6, 6], [6, 1], [-T, 0]], [[6, 1], [1, 1], [0, T]], [[1, 1], [1, 6], [T, 0]]];
+    sides.forEach(([from, to, inward], side) => {
+      for (let i = 0; i < 5; i++) {
+        const at = k => [from[0] + (to[0] - from[0]) * k / 5, from[1] + (to[1] - from[1]) * k / 5];
+        const [ax, az] = at(i), [bx, bz] = at(i + 1);
+        const ha = Math.max(lintel + 0.25, top(ax, az)), hb = Math.max(lintel + 0.25, top(bx, bz));
+        const base = side === 0 && i === 2 ? lintel : 0; // Doorway in the south wall.
+        const ix = ax + inward[0], iz = az + inward[1], jx = bx + inward[0], jz = bz + inward[1];
+        addSurface(out, seed, [[ax, base, az], [bx, base, bz], [bx, hb, bz], [ax, ha, az]]);
+        addSurface(out, seed, [[jx, base, jz], [ix, base, iz], [ix, ha, iz], [jx, hb, jz]]);
+        addSurface(out, seed, [[ax, ha, az], [bx, hb, bz], [jx, hb, jz], [ix, ha, iz]], { noMask: true });
+      }
+    });
+    out.faces.push({ id: 'door', tag: 'doorOpening', v: [[3, 0, 5.8], [4, 0, 5.8], [4, lintel, 5.8], [3, lintel, 5.8]].map(out.transform) });
+    if (plan.roofStub) { // A surviving scrap of roof deck on the low side.
+      const x = 3.5 - plan.shear.x * 1.3, z = 3.5 - plan.shear.z * 1.3;
+      addBox(out, seed, x - 1, z - 0.9, x + 1, z + 0.9, shearHeight(plan, x, z) - 0.35, shearHeight(plan, x, z) - 0.18);
+    }
+    // Fallen masonry around the foot.
+    for (let i = 0; i < 7; i++) {
+      const spot = plan.courtyard[Math.floor(rng() * plan.courtyard.length)];
+      if (Math.abs(spot.x - plan.door.x) <= 1 && spot.y >= 5) continue; // Keep the doorway clear.
+      const x = spot.x + 0.15 + rng() * 0.3, z = spot.y + 0.15 + rng() * 0.3, w = 0.25 + rng() * 0.4;
+      addBox({ faces: out.faces, masks: out.masks }, seed, x, z, x + w, z + 0.2 + rng() * 0.35, 0, 0.12 + rng() * 0.25, { noMask: true }); // Rubble does not lean.
+    }
+    return out;
+  }
+
+  function planFor(variant, seed, size) { return variant === 'tower' ? towerLayout(seed) : layout(seed, size); }
 
   // The stampable footprint: plain reserved ground plus one approach row
   // before the gate, with no locale objects.
@@ -115,7 +202,7 @@
   // counter-clockwise seen from outside, into wonked house-piece faces. Each
   // patch becomes a brick face ('wall') and a stone backing face just behind.
   function addSurface(out, seed, corners, options = {}) {
-    const [a, b, c, d] = corners;
+    const [a, b, c, d] = out.transform ? corners.map(out.transform) : corners; // Lean or roof slant.
     const nu = Math.max(1, Math.ceil(distance(a, b) / SEGMENT)), nv = Math.max(1, Math.ceil(distance(a, d) / SEGMENT));
     const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
     const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
@@ -152,6 +239,7 @@
   // One house piece: body, short roof wall, and a dark doorway when it has one.
   function pieceSurfaces(plan, piece) {
     const out = { faces: [], masks: [] };
+    if (piece.slant) out.transform = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]] : p);
     const seed = plan.seed;
     const x0 = piece.x, z0 = piece.y, x1 = piece.x + piece.w, z1 = piece.y + piece.h, top = piece.height;
     if (piece.door === 's') {
@@ -189,6 +277,7 @@
   }
 
   function exteriorPieces(plan) {
+    if (plan.variant === 'tower') return [{ id: 'tower', surfaces: towerSurfaces(plan) }];
     return plan.pieces.map(piece => ({ id: piece.id, surfaces: pieceSurfaces(plan, piece) }))
       .concat({ id: 'gate_arch', surfaces: gateSurfaces(plan) });
   }
@@ -206,16 +295,62 @@
       ['bedrollFurniture', 1, 6], ['bedrollFurniture', 15, 6], ['tableSmallFurniture', 6, 0]],
   };
 
+  const TOWER_INTERIOR = {
+    cols: 9, rows: 10,
+    rooms: [[1, 1, 7, 7], [4, 8, 4, 8]],
+    exit: [4, 8],
+    captain: [4, 1],
+    spawns: [[2, 2], [6, 2], [1, 4], [7, 4], [2, 6], [6, 6], [3, 3], [5, 3], [2, 4], [6, 4], [3, 5], [5, 5]],
+    furniture: [['campfireFurniture', 4, 4], ['crateStackFurniture', 1, 1], ['bedrollFurniture', 7, 6], ['tableSmallFurniture', 7, 1]],
+  };
+
+  function isTowerMapId(mapId) { return typeof mapId === 'string' && mapId.startsWith(TOWER_PREFIX); }
+  function interiorFor(mapId) { return isTowerMapId(mapId) ? TOWER_INTERIOR : INTERIOR; }
+
+  const floorCache = new Map(); // mapId -> corner heights
+
+  function floorFor(mapId) {
+    let heights = floorCache.get(mapId);
+    if (!heights) {
+      const interior = interiorFor(mapId);
+      const lean = isTowerMapId(mapId) ? leanFor(parseInt(mapId.slice(TOWER_PREFIX.length), 36) >>> 0) : null;
+      heights = root.RuinedFortInterior.cornerHeights(mapId, interior.cols, interior.rows, interior.rooms, lean);
+      floorCache.set(mapId, heights);
+    }
+    return heights;
+  }
+
+  // Extra ground height for actors and props inside a fort; 0 everywhere else.
+  function floorHeightAt(mapId, x, z) {
+    if (!isFortMapId(mapId)) return 0;
+    const interior = interiorFor(mapId);
+    return root.RuinedFortInterior.sample(floorFor(mapId), interior.cols, interior.rows, x, z);
+  }
+
   function makeMapData(mapId) {
     if (!isFortMapId(mapId)) return null;
-    const floor = [];
-    for (const [x0, y0, x1, y1] of INTERIOR.rooms) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) floor.push([x, y]);
+    const interior = interiorFor(mapId), floor = [];
+    for (const [x0, y0, x1, y1] of interior.rooms) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) floor.push([x, y]);
     return {
-      schema: 'hobunji_building_interior.v1', id: mapId, name: 'Ruined Fort', cols: INTERIOR.cols, rows: INTERIOR.rows,
-      floor, colliders: INTERIOR.furniture.map(([, col, row]) => [col, row]),
-      furniture: INTERIOR.furniture.map(([itemKey, col, row], i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY: 0 })),
-      exits: [{ id: 'exit_fort_door', label: 'Out to the Courtyard', tiles: [INTERIOR.exit] }],
+      schema: 'hobunji_building_interior.v1', id: mapId, name: isTowerMapId(mapId) ? 'Ruined Tower' : 'Ruined Fort',
+      cols: interior.cols, rows: interior.rows, floor, colliders: interior.furniture.map(([, col, row]) => [col, row]),
+      furniture: interior.furniture.map(([itemKey, col, row], i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY: 0 })),
+      exits: [{ id: 'exit_fort_door', label: isTowerMapId(mapId) ? 'Out to the Rubble' : 'Out to the Courtyard', tiles: [interior.exit] }],
+      customFloor: true, ceiling: { enabled: false }, environment: { wallHeight: INTERIOR_WALL_H }, wallHeight: INTERIOR_WALL_H,
     };
+  }
+
+  let ceiling = null; // { mapId, group } of the interior built last
+
+  // Called once game.js has built the walls and furniture of a fort interior.
+  async function decorateInterior(mapId, scene) {
+    if (!isFortMapId(mapId)) return;
+    await ensureBricks();
+    const interior = interiorFor(mapId);
+    const group = root.RuinedFortInterior.decorate(root.THREE, scene, {
+      rooms: interior.rooms, heights: floorFor(mapId), cols: interior.cols, wallHeight: INTERIOR_WALL_H, wallBuilder: deps.wallBuilder,
+    });
+    ceiling = { mapId, group };
   }
 
   function isFortMapId(mapId) { return typeof mapId === 'string' && mapId.startsWith(MAP_PREFIX); }
@@ -256,16 +391,20 @@
     const seed = hash(world + '|fort|' + key);
     let state = saved[key];
     if (!state && makeRng(seed)() >= chance) return null; // Same answer every visit this cycle.
+    const order = makeRng(seed ^ 0x7043)() < TOWER_CHANCE ? ['tower', 'fort'] : ['fort', 'tower']; // The smaller tower also covers cramped zones.
+    const choices = state ? [[state.variant || 'fort', state.size]]
+      : order.flatMap(variant => (variant === 'tower' ? [['tower', 0]] : [...SIZES.keys()].map(size => ['fort', size])));
     let plan = null, instance = null;
-    for (const size of state ? [state.size] : SIZES.keys()) {
-      plan = layout(state?.seed ?? seed, size);
+    for (const [variant, size] of choices) {
+      plan = planFor(variant, state?.seed ?? seed, size);
       instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), state?.site || null);
       if (instance) break;
     }
     if (!instance) return null;
     if (!state) {
-      state = saved[key] = { key, zoneId, mapId: MAP_PREFIX + plan.seed.toString(36), seed: plan.seed, size: plan.size,
-        site: { ...instance.site }, anchorX: instance.anchorX, anchorY: instance.anchorY, occupantsCleared: false };
+      const prefix = plan.variant === 'tower' ? TOWER_PREFIX : MAP_PREFIX;
+      state = saved[key] = { key, zoneId, variant: plan.variant, mapId: prefix + plan.seed.toString(36), seed: plan.seed, size: plan.size,
+        site: { ...instance.site }, anchorX: instance.anchorX, anchorY: instance.anchorY, occupantsCleared: false, deadSentries: [] };
       save();
     }
     return { profile: profileFor(state), state, site: instance.site };
@@ -273,6 +412,12 @@
 
   function recordDeath(actor) {
     const state = stateForMap(actor?.fortMapId);
+    if (state && Number.isInteger(actor.fortSentry)) { // Sentries are outside the gang: nobody has to reach them to clear the fort.
+      if (state.deadSentries?.includes(actor.fortSentry)) return false;
+      (state.deadSentries ||= []).push(actor.fortSentry);
+      save();
+      return true;
+    }
     const gang = state?.hideoutGang;
     const slot = actor?.hideoutSlot;
     if (!gang || !Number.isInteger(slot) || slot < 0 || slot >= gang.ranks.length || gang.deadSlots.includes(slot)) return false;
@@ -297,7 +442,7 @@
     const gang = state.hideoutGang;
     const guards = courtyardSlots(gang);
     if (!inside) {
-      const plan = layout(state.seed, state.size);
+      const plan = planFor(state.variant, state.seed, state.size);
       const step = Math.max(1, Math.floor(plan.courtyard.length / Math.max(1, guards.length)));
       return guards.map((slot, i) => {
         const t = plan.courtyard[(i * step + Math.floor(step / 2)) % plan.courtyard.length];
@@ -307,7 +452,8 @@
     let next = 0;
     return gang.ranks.map((rank, slot) => {
       if (guards.includes(slot)) return null;
-      const spot = rank === 'captain' ? INTERIOR.captain : INTERIOR.spawns[next++ % INTERIOR.spawns.length];
+      const interior = interiorFor(state.mapId);
+      const spot = rank === 'captain' ? interior.captain : interior.spawns[next++ % interior.spawns.length];
       return { slot, ...tileWorld(spot[0], spot[1]) };
     }).filter(Boolean).sort((a, b) => (gang.ranks[a.slot] === 'captain') - (gang.ranks[b.slot] === 'captain')); // The slow captain portrait never holds up the rest.
   }
@@ -340,6 +486,48 @@
     }
   }
 
+  async function postSentries(state, areaId) {
+    const key = areaId + ':sentries';
+    const entry = meshes.get(areaId);
+    if (spawning.has(key) || !entry || !state.hideoutGang) return;
+    spawning.add(key);
+    try {
+      const cfg = await root.BanditCombat.loadGangConfig();
+      if (!cfg || deps.getCurrentArea() !== areaId) return;
+      const rec = root.BanditCamps.registerHideout(profileFor(state), state, state.site, cfg);
+      if (!rec) return;
+      const plan = planFor(state.variant, state.seed, state.size);
+      for (const [index, sentry] of plan.sentries.entries()) {
+        if (deps.getCurrentArea() !== areaId || meshes.get(areaId) !== entry) return;
+        if (state.deadSentries?.includes(index)) continue;
+        if ([...deps.hostileObjects].some(c => c.fortMapId === state.mapId && c.fortSentry === index && c.health > 0)) continue;
+        const post = { x: (state.anchorX + sentry.x) * deps.TILE, y: (state.anchorY + sentry.z) * deps.TILE,
+          surfaceY: entry.elevationY + roofY(sentry.piece, sentry.x, sentry.z) + 0.04 };
+        const entity = await root.BanditCamps.spawnHideoutMember(rec, index, post.x, post.y, { areaId, fortMapId: state.mapId,
+          rank: 'grunt', defOverride: { rangedWeaponKey: SENTRY_WEAPONS[index % SENTRY_WEAPONS.length] },
+          extra: { hideoutSlot: null, fortSentry: index, rampartPost: post, ruinWaveAwareness: true } }); // Watches all round, not just its facing cone.
+        if (!entity) continue;
+        if (deps.getCurrentArea() !== areaId || state.deadSentries?.includes(index)) { deps.despawnCreature?.(entity); continue; }
+        entity.surfaceYOverride = () => (entity.health > 0 ? entity.rampartPost.surfaceY : undefined); // Falls with the body.
+        deps.hostileObjects.add(entity);
+        rec.gangIds.add(entity.id);
+      }
+    } catch (error) {
+      deps.debugLog?.('Ruined fort sentries failed: ' + error.message, 'warn');
+    } finally {
+      spawning.delete(key);
+    }
+  }
+
+  // Knockback and crowding never move a sentry off the rampart.
+  function holdPosts() {
+    for (const c of deps.hostileObjects) {
+      if (!c.rampartPost || !(c.health > 0)) continue;
+      c.x = c.rampartPost.x;
+      c.y = c.rampartPost.y;
+    }
+  }
+
   // ── Exterior meshes ───────────────────────────────────────────────
   function buildExterior(plan, anchorX, anchorY, elevationY) {
     const group = new root.THREE.Group();
@@ -364,6 +552,20 @@
       group.add(built);
     }
     return group;
+  }
+
+  async function addCanopies(group, plan, anchorX, anchorY, elevationY) {
+    if (plan.variant !== 'fort' || !root.RuinedFortCanopy) return;
+    try {
+      await root.HousePieceGen.loadShingleGlb?.('assets/models/');
+      const runs = plan.pieces.filter(piece => /^(wall|keep)/.test(piece.id)).map(piece => ({
+        x0: anchorX + piece.x, z0: anchorY + piece.y, x1: anchorX + piece.x + piece.w, z1: anchorY + piece.y + piece.h,
+        roofY: (x, z) => elevationY + roofY(piece, x - anchorX, z - anchorY),
+      }));
+      group.add(root.RuinedFortCanopy.build(root.THREE, runs, makeRng(plan.seed ^ 0xca40)));
+    } catch (error) {
+      deps.debugLog?.('Ruined fort canopies unavailable: ' + error.message, 'warn');
+    }
   }
 
   function ensureBricks() {
@@ -397,30 +599,34 @@
     await ensureBricks();
     if (deps.zoneScenes.get(zoneId) !== zi || meshes.get(zoneId) !== existing) return;
     disposeZone(zoneId);
-    const plan = layout(state.seed, state.size);
+    const plan = planFor(state.variant, state.seed, state.size);
     const tier = zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0;
-    const group = buildExterior(plan, state.anchorX, state.anchorY, deps.NORMAL_TOP + tier * deps.PLATEAU_UNIT);
+    const elevationY = deps.NORMAL_TOP + tier * deps.PLATEAU_UNIT;
+    const group = buildExterior(plan, state.anchorX, state.anchorY, elevationY);
     zi.scene.add(group);
+    addCanopies(group, plan, state.anchorX, state.anchorY, elevationY);
     const id = 'ruined_fort_' + zoneId;
     const blocked = [...plan.solid].map(key => {
       const [x, y] = key.split(',').map(Number);
       return { c: state.anchorX + x, r: state.anchorY + y };
     });
     for (const t of blocked) { const tile = zi.grid[t.r]?.[t.c]; if (tile) tile._banditTentCollisionId = id; } // Shared cheap solid-structure mask.
-    const transition = { id: id + '_door', label: 'Enter the Keep', area: zoneId, target: 'building', targetMapId: state.mapId,
+    const transition = { id: id + '_door', label: plan.variant === 'tower' ? 'Enter the Tower' : 'Enter the Keep', area: zoneId, target: 'building', targetMapId: state.mapId,
       col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
     zi.transitions?.push(transition);
-    meshes.set(zoneId, { group, zi, blocked, transition, id, key: state.key });
+    meshes.set(zoneId, { group, zi, blocked, transition, id, key: state.key, elevationY });
     root.NearbyVolumeCollision?.invalidate?.();
   }
 
   // Called every gameplay frame; does its work twice a second.
   function tick(dt) {
     if (!deps) return;
+    holdPosts();
+    const area = deps.getCurrentArea();
+    if (ceiling?.mapId === area) ceiling.group.visible = (deps.getCamera?.()?.position.y ?? 0) < INTERIOR_WALL_H; // Never roofs over an overhead view.
     sinceTick += dt;
     if (sinceTick < 0.5) return;
     sinceTick = 0;
-    const area = deps.getCurrentArea();
     if (isFortMapId(area)) {
       const state = stateForMap(area);
       if (state) garrison(state, area, true);
@@ -429,19 +635,21 @@
     const state = currentState(area);
     if (!state) { disposeZone(area); return; }
     ensureExterior(area, state).catch(error => deps.debugLog?.('Ruined fort build failed: ' + error.message, 'warn'));
-    if (deps.zoneScenes.get(area)) garrison(state, area, false);
+    if (deps.zoneScenes.get(area)) garrison(state, area, false).then(() => postSentries(state, area));
   }
 
   function debugSnapshot() {
     return Object.values(saved).map(s => ({ zoneId: s.zoneId, mapId: s.mapId, site: s.site, door: meshes.get(s.zoneId)?.transition,
       gang: s.hideoutGang?.ranks.length || 0, dead: s.hideoutGang?.deadSlots.length || 0, cleared: !!s.occupantsCleared,
       built: meshes.has(s.zoneId),
-      live: [...(deps?.hostileObjects || [])].filter(c => c.fortMapId === s.mapId && c.health > 0).map(c => ({ slot: c.hideoutSlot, area: c.areaId, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE) })) }));
+      live: [...(deps?.hostileObjects || [])].filter(c => c.fortMapId === s.mapId && c.health > 0).map(c => ({ slot: c.hideoutSlot ?? 'sentry' + c.fortSentry, area: c.areaId, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE),
+        ...(c.rampartPost ? { state: c.state, weapon: c.def?.rangedWeaponKey, action: c._rangedAction?.kind || null, loaded: !!c._rangedLoaded,
+          height: c.avatarRef?.group?.position.y, los: c._rangedLosDebug ? (c._rangedLosDebug.clear ? 'clear' : c._rangedLosDebug.kind + ':' + c._rangedLosDebug.id) : null } : {}) })) }));
   }
 
   root.RuinedForts = {
-    init, tick, serialize, restore, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    init, tick, serialize, restore, floorHeightAt, decorateInterior, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, spawnPoints },
+    _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

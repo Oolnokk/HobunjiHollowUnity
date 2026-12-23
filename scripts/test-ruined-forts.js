@@ -8,7 +8,9 @@ const path = require('path');
 const vm = require('vm');
 
 const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/ruined-forts.js'), 'utf8'), { window, console });
+for (const file of ['ruined-fort-interior.js', 'ruined-forts.js']) {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8'), { window, console });
+}
 const forts = window.RuinedForts;
 const { SIZES, layout, localeDef, exteriorPieces, INTERIOR, spawnPoints } = forts._test;
 
@@ -51,6 +53,39 @@ const blocked = new Set(map.colliders.map(t => t.join(',')));
 const walkable = reach(INTERIOR.exit.join(','), key => floor.has(key) && !blocked.has(key));
 for (const spot of [INTERIOR.captain, ...INTERIOR.spawns]) assert(walkable.has(spot.join(',')), `interior spot ${spot} unreachable`);
 
+// Towers: one lean, a diagonally broken top that stays above the door, a way in.
+const { towerLayout, shearHeight, TOWER_INTERIOR } = forts._test;
+for (let seed = 1; seed <= 40; seed++) {
+  const plan = towerLayout(seed);
+  const around = reach(`${plan.door.x},${plan.H}`, key => {
+    const [x, y] = key.split(',').map(Number);
+    return x >= 0 && y >= 0 && x < plan.W && y <= plan.H && !plan.solid.has(key);
+  });
+  assert(around.has(`${plan.door.x},${plan.door.y}`), 'tower door reachable');
+  const tops = [[1, 1], [6, 1], [6, 6], [1, 6]].map(([x, z]) => shearHeight(plan, x, z));
+  assert(Math.max(...tops) - Math.min(...tops) > 1.4, 'clear diagonal break');
+  assert(plan.leanAmount > 0.1, 'visibly leaning');
+}
+
+// Tilted floors: visible but shallow, and continuous from room to room.
+for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
+  const data = forts.makeMapData(mapId);
+  let low = Infinity, high = -Infinity, steepest = 0;
+  for (const [c, r] of data.floor) for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    const x = c + i / 4, z = r + j / 4, y = forts.floorHeightAt(mapId, x, z);
+    low = Math.min(low, y); high = Math.max(high, y);
+    steepest = Math.max(steepest, Math.abs(forts.floorHeightAt(mapId, x + 0.25, z) - y), Math.abs(forts.floorHeightAt(mapId, x, z + 0.25) - y));
+  }
+  assert(low >= -1e-6 && high > 0.15 && high < 0.6, `${mapId}: floor range ${low}..${high}`);
+  assert(steepest < 0.15, `${mapId}: a step of ${steepest} in a quarter tile`);
+}
+assert.strictEqual(forts.floorHeightAt('map_i_house', 3, 3), 0);
+const towerData = forts.makeMapData('map_i_fort_tower-abc');
+const towerFloor = new Set(towerData.floor.map(t => t.join(',')));
+const towerBlocked = new Set(towerData.colliders.map(t => t.join(',')));
+const towerWalk = reach(TOWER_INTERIOR.exit.join(','), key => towerFloor.has(key) && !towerBlocked.has(key));
+for (const spot of [TOWER_INTERIOR.captain, ...TOWER_INTERIOR.spawns]) assert(towerWalk.has(spot.join(',')), `tower spot ${spot} unreachable`);
+
 let saves = 0;
 forts.init({ TILE: 32, save: () => saves++ });
 const stamp = () => ({ site: { x: 10, y: 10, w: 15, h: 15 }, anchorX: 10, anchorY: 10 });
@@ -64,6 +99,10 @@ assert(indoors.some(p => p.slot === 0), 'captain waits inside');
 const actor = { fortMapId: hideout.profile.mapId, hideoutSlot: 0 };
 assert.strictEqual(forts.recordDeath(actor), true);
 assert.strictEqual(forts.recordDeath(actor), false, 'a death is counted once');
+const sentry = { fortMapId: hideout.profile.mapId, fortSentry: 1 };
+assert.strictEqual(forts.recordDeath(sentry), true);
+assert.strictEqual(forts.recordDeath(sentry), false);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(hideout.state.hideoutGang.deadSlots)), [0], 'sentries are outside the gang');
 forts.restore(JSON.parse(JSON.stringify(forts.serialize())));
 const again = forts.siteForZone('zone', 0, stamp); // A saved fort returns regardless of the roll.
 assert.strictEqual(again.profile.mapId, hideout.profile.mapId);

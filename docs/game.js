@@ -7503,6 +7503,7 @@
       }
 
       function moveCreatureToward(c, tx, ty, speed, dt, movementOptions = null) {
+        if (c.rampartPost) { c.vx = 0; c.vy = 0; return false; } // Rampart sentries hold their post (js/ruined-forts.js).
         // A NaN/undefined target (e.g. a momentarily-gone companion master,
         // a stale reference) must never reach the position math below — dist
         // would come out NaN, every subsequent comparison against it is
@@ -7847,7 +7848,7 @@
           : c._climbLeap ? c._climbLeap.surfaceY
           : c._cliffClimb ? c._cliffClimb.surfaceY
           : Number.isFinite(dynamicSurfaceY) ? dynamicSurfaceY
-          : (g[row]?.[col] ? tileSurfaceYInArea(g[row][col], c.areaId) : 0);
+          : (g[row]?.[col] ? tileSurfaceYInArea(g[row][col], c.areaId) + (window.RuinedForts?.floorHeightAt?.(c.areaId, c.x / TILE, c.y / TILE) || 0) : 0);
         const birdMotion = c._companionBirdMotion ? window.TzatzulLiveVisuals : null; // The bird compositor separates low flight from terrain smoothing.
         const birdLift = birdMotion?.companionLift(c, 'flight') || 0; // Hop lift is still composed at draw time.
         const surfY = knockbackVisualSurfaceY(c, ordinarySurfY) + birdLift;
@@ -8045,7 +8046,7 @@
           // sit one level down inside their pivot groups (see buildBanditAvatar),
           // and they need the hit-flash/telegraph tint just the same.
           grp.traverse(child => {
-            if (child.material) child.material.color.setHex(desiredTint);
+            child.material?.color?.setHex(desiredTint); // Skips multi-material held props, which have no single colour.
           });
         }
       }
@@ -14627,7 +14628,7 @@
         if(!tile)return NaN;
         if(area==='farm')return farmSurfaceYAtWorld(x,z);
         if(_isZoneArea(area))return surfaceYAtWorld(area,x,z);
-        const base=tileSurfaceYInArea(tile,area);
+        const base=tileSurfaceYInArea(tile,area)+(window.RuinedForts?.floorHeightAt?.(area,x,z)||0);
         return area==='town' ? base+(Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x,z))||0) : base;
       }
       function npcSurfaceY(area, c, r) {
@@ -14641,7 +14642,7 @@
         const base = area === 'farm'
           ? farmSurfaceYAtWorld(x, z)
           : (_isZoneArea(area) ? surfaceYAtWorld(area, x, z)
-            : tileSurfaceYInArea(tile, area)
+            : tileSurfaceYInArea(tile, area) + (window.RuinedForts?.floorHeightAt?.(area, x, z) || 0)
               + (area === 'town' ? (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x, z)) || 0) : 0));
         // Porches, stages and stair bridges are genuine standing floors, not a
         // second render-space offset. Use their absolute top rather than adding
@@ -17153,7 +17154,7 @@
             const farmNaturalColors = mapId.startsWith('map_i_barn_') ? window.FarmWorldSettings.current() : null; // Generated barn rooms, including incubators, use the selected farm finishes.
             const floorMat = InteriorSceneBuilder.buildFloorMaterial(THREE, mapData.wallStyle, 'assets/', null, farmNaturalColors);
             // Floor tiles only for defined floor set
-            for (const [c, r] of (mapData.floor || [])) {
+            for (const [c, r] of (mapData.customFloor ? [] : mapData.floor || [])) { // Fort floors are laid by js/ruined-forts.js.
               const fl = new THREE.Mesh(new THREE.BoxGeometry(1, 0.1, 1), floorMat);
               fl.userData.surfaceFoliageRole = "floors";
               fl.position.set(c + 0.5, -0.05, r + 0.5);
@@ -17280,6 +17281,7 @@
             const floorSurfaceY = InteriorSceneBuilder.furnitureFloorElevation(f, tileSurfaceYInArea(bGrid?.[f.row]?.[f.col], mapId)); // Wall-attached windows keep the editor/opening Y even when their anchor tile is outside the floor.
             const authoredPostY = Number(f.postY) || 0; // Used to preserve intentional editor-authored stacking/lift above the floor.
             const by = floorSurfaceY + authoredPostY; // Final furniture root Y shared by the visual, light, and mobile grounding diagnostics below.
+            const slopeY = window.RuinedForts?.floorHeightAt?.(mapId, f.col + 0.5, f.row + 0.5) || 0; // Tilted fort floors lift the finished prop.
             const bz = (f.row + (def?.fd || 1) * 0.5) + (f.postZ || 0);
             const rotRad = THREE.MathUtils.degToRad(f.rotY || 0);
             let renderedFurniture = null;
@@ -17299,7 +17301,7 @@
             if (builtModel && (window.ProceduralFurniture.CATALOG[renderKey] || builtModel.children.length)) {
               const model = builtModel;
               renderedFurniture = model;
-              model.position.set(bx, by, bz);
+              model.position.set(bx, by + slopeY, bz);
               model.rotation.y = rotRad;
               model.scale.set(scX, scY, scZ);
               _markOutline(model);
@@ -17316,7 +17318,7 @@
               window.__farmLog?.(`[furniture] ${furnitureKey || '(no key)'}: no procedural recipe → fallback placeholder box`, 'warn');
               const ph = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), new THREE.MeshLambertMaterial({ color }));
               renderedFurniture = ph;
-              ph.position.set(bx, by + 0.4, bz);
+              ph.position.set(bx, by + slopeY + 0.4, bz);
               ph.rotation.y = rotRad;
               ph.scale.set(scX, scY, scZ);
               _markOutline(ph);
@@ -17355,7 +17357,7 @@
             // so add its configured lamp/candle light explicitly here.
             let furnitureLight = null;
             if (def?.light) {
-              furnitureLight = makeFurniturePointLight(def.light, bx, (groundContact ? renderedFurniture.position.y : by) + (def.light.height || 0.6), bz);
+              furnitureLight = makeFurniturePointLight(def.light, bx, (groundContact ? renderedFurniture.position.y : by + slopeY) + (def.light.height || 0.6), bz);
               bScene.add(furnitureLight);
             }
             renderedFurniture.userData.mapEditorAux = {
@@ -17391,6 +17393,7 @@
               _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0, f.id || null));
             }
           }
+          await window.RuinedForts?.decorateInterior?.(mapId, bScene); // Tilted brick floors and brick ceiling.
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
           if (mapData.tribalLogs?.length) {
             const tribalLogs = await window.TribalGreatCamps.buildLogs(mapData, bScene, { PLATEAU_UNIT, NORMAL_TOP, ensureCurrent: ensureCurrentBuildingLoad, markOutline: _markOutline });
@@ -22829,6 +22832,7 @@
       function activeSurfaceYAtWorld(worldX, worldZ) {
         if (currentArea === 'farm') return farmSurfaceYAtWorld(worldX, worldZ);
         if (_isZoneArea(currentArea)) return surfaceYAtWorld(currentArea, worldX, worldZ);
+        if (window.RuinedForts?.isFortMapId?.(currentArea)) return window.RuinedForts.floorHeightAt(currentArea, worldX, worldZ); // Tilted keep floors.
         const tile = window.GridTileAccessors.getActiveGrid()?.[Math.floor(worldZ)]?.[Math.floor(worldX)];
         if (!tile) return 0;
         const base = tileSurfaceYInArea(tile, currentArea);
@@ -37526,6 +37530,7 @@
         wallBuilder: houseWallBuilder,
         getCurrentArea: () => currentArea,
         save: saveMemberWorldData,
+        getCamera: () => camera, // Hides the brick ceiling from overhead views.
       });
       window.BanditCamps?.init({
         clamp: window.FormatUtils.clamp,
