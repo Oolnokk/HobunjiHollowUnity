@@ -2383,11 +2383,11 @@
         saveGearInventory();
       }
 
-      // Reforge rank bridge (progress, set, legacy migration, multiplier) now lives
+      // Reforge rank bridge (progress, set, record upgrade, multiplier) now lives
       // in js/tool-reinforcement.js; these names stay as the closure's accessors.
       window.ToolReinforcement.init({
         getGear: () => gearInventory, toolDef: itemKey => TOOL_ITEM_DEFS[itemKey],
-        metalDefs: METAL_DEFS, metalKeys: VERDIGRIS_METAL_KEYS, save: () => saveGearInventory(),
+        metalKeys: VERDIGRIS_METAL_KEYS, save: () => saveGearInventory(),
       });
       function toolReinforcementProgress(itemKey) { return window.ToolReinforcement.progress(itemKey); }
       function setToolReinforcement(itemKey, rank) { return window.ToolReinforcement.setRank(itemKey, rank); }
@@ -2626,7 +2626,7 @@
           toolPlating: {},
           // Fresh-character crafted copper tools explicitly start at Copper I.
           // Ungraded entries from existing characters remain legacy strength.
-          toolReinforcement: Object.fromEntries(['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingmace_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper'].map(itemKey => [itemKey, { version: 2, rank: 0 }])),
+          toolReinforcement: Object.fromEntries(['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingmace_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper'].map(itemKey => [itemKey, { version: 3, rank: 0 }])),
           // Spent on ability-upgrade choices (level N choice costs N motes —
           // see combat-progression.js); earned from combat (creature kills)
           // and other future sources. Character save data, not world data.
@@ -37820,7 +37820,7 @@
         }
         if (!gearInventory.toolMastery || typeof gearInventory.toolMastery !== 'object') gearInventory.toolMastery = {};
         if (typeof gearInventory.motesOfProwess !== 'number') gearInventory.motesOfProwess = 0;
-        migrateToolReinforcementRecords(gearInventory); // Pre-v2 { metalKey, grade } records -> { version: 2, rank } at no less than their old power.
+        migrateToolReinforcementRecords(gearInventory); // Outdated reforge records -> current version; drops ranks the old conversion granted.
         // Special-ammo field normalization now lives in js/combat/ranged-weapons.js (ensureAmmoState).
         window.EquipmentPanel.ensureGearClothingCollection();
         let clearedArchivedGarment = false; // Saved on boot if a legacy outfit still wears a garment now in long-term storage.

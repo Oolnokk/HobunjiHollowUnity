@@ -44,7 +44,7 @@ function markup() {
       const shapes = { axe: { label: 'Axe', icon: '🪓', baseSprite: 'missing-axe.png' }, flail: { label: 'Flail', icon: '🪝', sprite: 'missing-flail.png' } };
       const defs = { axe_copper: { label: 'Copper Axe', metalKey: 'copper', sprite: 'axe.png', shapeKey: 'axe', slots: ['weapon'], icon: '🪓' },
         flail_copper: { label: 'Copper Flail', metalKey: 'copper', sprite: 'flail.png', shapeKey: 'flail', slots: ['weapon'], icon: '🪝' } };
-      const gear = window.__gear = { tools: { axe_copper: true }, toolReinforcement: { axe_copper: { version: 2, rank: 0 } },
+      const gear = window.__gear = { tools: { axe_copper: true }, toolReinforcement: { axe_copper: { version: 3, rank: 0 } },
         toolPlating: { axe_copper: { mode: 'pattern', patternLibraryId: 'leaf', pattern: null } } };
       window.__deps = {
         inventory: { gold: 100, bar_copper: 9 }, getGearInventory: () => gear, METAL_DEFS: metals, VERDIGRIS_METAL_KEYS: ['copper'],
@@ -52,7 +52,7 @@ function markup() {
         metalBarItemKey: k => 'bar_' + k, metalOreItemKey: k => 'ore_' + k, esc: s => String(s),
         toolPlating: k => gear.toolPlating[k] || null, toolMasteryLevel: () => 2, toolVerdigrisFraction: () => .4,
         toolVerdigrisPatternEligible: () => false, // Below Mastery 5, yet the weapon already carries a library pattern.
-        toolReinforcementProgress: k => window.MetalReinforcement.status('copper', gear.toolReinforcement[k], metals, ['copper']),
+        toolReinforcementProgress: k => window.MetalReinforcement.status('copper', gear.toolReinforcement[k], ['copper']),
         setToolVerdigrisPattern: (k, p, id) => { gear.toolPlating[k] = { mode: 'pattern', pattern: id ? null : p, patternLibraryId: id || null }; },
         refreshMetalToolWorldTexture() {}, saveMemberWorldData() {}, saveGearInventory() {}, buildInventoryGrid() {}, buildEquipmentSlots() {},
         clampInventoryStack() {}, setToolReinforcement() {}, showToast() {},

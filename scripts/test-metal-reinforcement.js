@@ -38,7 +38,7 @@ assert.equal(R.MAX_OBTAINABLE_RANK, 21, 'Adamaercium sealed: max obtainable disp
 assert.equal(R.MATERIAL_BY_KEY.adamaercium.obtainable, false);
 
 // Walk every purchasable reforge from rank 1.
-let status = R.status('nativeCopper', { version: 2, rank: 0 }, metalDefs, keys);
+let status = R.status('nativeCopper', { version: 3, rank: 0 }, keys);
 let steps = 0, ore = 0;
 for (let next; (next = R.next(status, { baseBars: 3 }));) {
   assert.equal(next.rank, status.rank + 1, 'never skips a rank');
@@ -47,7 +47,7 @@ for (let next; (next = R.next(status, { baseBars: 3 }));) {
   assert(next.oreCount > 0 && next.gold > 0, 'each reforge costs ore and labor');
   assert.equal(R.materialForRank(next.rank).key, next.oreKey);
   ore += next.oreCount; steps++;
-  status = R.status('nativeCopper', { version: 2, rank: next.rank }, metalDefs, keys);
+  status = R.status('nativeCopper', { version: 3, rank: next.rank }, keys);
 }
 assert.equal(steps, 21, 'rank 1 → 22 is 21 reforges while Adamaercium is sealed');
 assert.equal(ore, 195 - 15, 'Adamaercium ore (5 + 10) is the only unobtainable cost');
@@ -59,25 +59,17 @@ assert.equal(R.forgeBarCost(3, 'nativeCopper', metalDefs), 3);
 assert.equal(R.forgeBarCost(3, 'leadedBronze', metalDefs), 3, 'no higher-material surcharge');
 assert.equal(R.forgeBarCost(3, 'invalid', metalDefs), Infinity);
 
-// ── Save migration ────────────────────────────────────────────────────────
-for (let metal = 0; metal < keys.length; metal++) {
-  for (let grade = 0; grade < 4; grade++) {
-    for (let base = 0; base <= metal; base++) {
-      const saved = { metalKey: keys[metal], grade };
-      const old = R.legacyMultiplier(keys[base], saved, metalDefs, keys);
-      const migrated = R.status(keys[base], saved, metalDefs, keys);
-      assert(migrated.multiplier >= old - 1e-9, `graded ${keys[metal]} ${grade} keeps its power`);
-      assert(migrated.rank === 0 || R.multiplierAtRank(migrated.rank - 1) < old - 1e-9, 'migration picks the smallest non-nerfing rank');
-    }
-  }
-  const ungraded = R.status('nativeCopper', { metalKey: keys[metal] }, metalDefs, keys);
-  assert(ungraded.multiplier >= 0.90 + 0.05 * metal - 1e-9, 'ungraded legacy reinforcement is not nerfed');
+// ── Older save records ────────────────────────────────────────────────────
+for (const key of keys) {
+  assert.equal(R.status(key, undefined, keys).rank, 0, 'no record is unreforged');
+  assert.equal(R.status(key, { metalKey: keys[5], grade: 3 }, keys).rank, 0, 'pre-v2 grade grants no power');
+  assert.equal(R.status(key, { version: 2, rank: 14 }, keys).rank, 0, 'a possibly converted rank resets');
 }
-assert(R.status('leadedBronze', null, metalDefs, keys).multiplier >= 1.15 - 1e-9, 'old top-metal gear without a record keeps 1.15×');
-assert.equal(R.status('nativeCopper', { version: 2, rank: 999 }, metalDefs, keys).rank, 23, 'corrupt v2 rank clamps');
-assert.equal(R.status('nativeCopper', { version: 2, rank: -4 }, metalDefs, keys).rank, 0);
-assert.equal(R.status('tinBronze', { metalKey: 'nativeCopper', grade: 2 }, metalDefs, keys).rank, R.rankForMultiplier(R.legacyMultiplier('tinBronze', { metalKey: 'tinBronze', grade: 0 }, metalDefs, keys)), 'lower-metal legacy save cannot downgrade');
-assert.equal(R.status('tin', null, metalDefs, keys), null, 'non-structural items have no rank');
+assert.equal(R.status('nativeCopper', { version: 4, rank: 7 }, keys).rank, 7, 'a later format bump never resets earned ranks');
+assert.equal(R.status('nativeCopper', { version: 3, rank: 14 }, keys).rank, 14, 'current records are trusted');
+assert.equal(R.status('nativeCopper', { version: 3, rank: 999 }, keys).rank, 23, 'corrupt rank clamps');
+assert.equal(R.status('nativeCopper', { version: 3, rank: -4 }, keys).rank, 0);
+assert.equal(R.status('tin', null, keys), null, 'non-structural items have no rank');
 
 // ── Material profiles ────────────────────────────────────────────────────
 near(R.materialDamageFactor('highTinBronze', 'sharp'), 1.15, 'high-tin sharp');
@@ -139,12 +131,11 @@ const bridgeBlock = game.slice(game.indexOf('      // Reforge rank bridge'), gam
 assert(/ToolReinforcement\.init\(/.test(bridgeBlock), 'game.js wires the extracted bridge');
 const methods = ['metalDmgMultiplier', 'isGenericOreKey'];
 vm.runInNewContext(bridgeBlock + '\n' + methods.map(name => productionFunction(game, name)).join('\n'), runtime);
-const legacyPick = R.legacyMultiplier('leadedBronze', { metalKey: 'leadedBronze', grade: 2 }, metalDefs, keys);
-assert(vm.runInNewContext("toolMetalMultiplier('pickshovel_leadedBronze')", runtime) >= legacyPick - 1e-9, 'legacy record read without nerf');
-assert.equal(vm.runInNewContext('migrateToolReinforcementRecords(gearInventory)', runtime), 2, 'legacy and missing metal records migrate; non-metal items skipped');
-assert.equal(gearInventory.toolReinforcement.pickshovel_leadedBronze.version, 2);
-assert.equal(gearInventory.toolReinforcement.crossbow, undefined);
-assert.equal(vm.runInNewContext('migrateToolReinforcementRecords(gearInventory)', runtime), 0, 'migration is idempotent');
+assert.equal(vm.runInNewContext("toolMetalMultiplier('pickshovel_leadedBronze')", runtime), R.multiplierAtRank(0), 'old graded record read as unreforged');
+assert.equal(vm.runInNewContext('migrateToolReinforcementRecords(gearInventory)', runtime), 1, 'only existing records are upgraded');
+assert.equal(gearInventory.toolReinforcement.pickshovel_leadedBronze.version, 3);
+assert.equal(gearInventory.toolReinforcement.hatchet_nativeCopper, undefined, 'a missing record is not invented');
+assert.equal(vm.runInNewContext('migrateToolReinforcementRecords(gearInventory)', runtime), 0, 'upgrade is idempotent');
 assert.equal(saved, 0, 'load-time migration does not save on its own');
 assert.equal(vm.runInNewContext("setToolReinforcement('hatchet_nativeCopper', 5)", runtime), true);
 assert.equal(saved, 1);
@@ -160,12 +151,12 @@ assert.equal(vm.runInNewContext("isGenericOreKey('copper')", runtime), true);
 // ── Smithy reforge transaction (production body) ─────────────────────────
 const smithSource = shop.slice(shop.indexOf('  function materialSummary('), shop.indexOf('  // Uses the same recolorer'));
 function makeSmith({ transactionOk = true, inventory }) {
-  const gear = { tools: { hatchet_nativeCopper: true }, toolReinforcement: { hatchet_nativeCopper: { version: 2, rank: 0 } } };
+  const gear = { tools: { hatchet_nativeCopper: true }, toolReinforcement: { hatchet_nativeCopper: { version: 3, rank: 0 } } };
   const toasts = [];
   const deps = {
     TOOL_ITEM_DEFS: { hatchet_nativeCopper: { metalKey: 'nativeCopper', label: 'Copper Hatchet' } }, METAL_DEFS: metalDefs, inventory,
     getGearInventory: () => gear, metalBarItemKey: k => 'bar_' + k, metalOreItemKey: k => 'ore_' + k,
-    toolReinforcementProgress: key => R.status('nativeCopper', gear.toolReinforcement[key], metalDefs, keys),
+    toolReinforcementProgress: key => R.status('nativeCopper', gear.toolReinforcement[key], keys),
     clampInventoryStack() {}, saveGearInventory() {}, showToast: (msg, ok) => toasts.push([msg, ok]), buildInventoryGrid() {}, saveMemberWorldData() {},
   };
   const GearMemberTransaction = { run({ inventoryKeys, mutate }) {
@@ -196,4 +187,4 @@ assert.equal(smith.gear.toolReinforcement.hatchet_nativeCopper.rank, 0, 'a missi
 
 assert(html.indexOf('js/metal-reinforcement.js') < html.indexOf('js/metal-craft-shop.js'), 'progression module loads before shop');
 assert(html.indexOf('js/metal-reinforcement.js') < html.indexOf('game.js?v='), 'progression module loads before game.js registers reforge ores');
-console.log(`Metal reinforcement passed: 24 ranks, ${steps} obtainable reforges, 195 ore for a full reforge, v1→v2 migration without nerfs, material profiles, transactional smithy reforge.`);
+console.log(`Metal reinforcement passed: 24 ranks, ${steps} obtainable reforges, 195 ore for a full reforge, old-record reset, material profiles, transactional smithy reforge.`);
