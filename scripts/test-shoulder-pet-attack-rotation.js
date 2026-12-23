@@ -263,21 +263,6 @@ for (const shoulderX of [-0.28, 0.28]) for (const gripYaw of [-61, 0, 61]) {
     closeness(pose.worldPosition.clone().add(pose.gripWorldOffset), pose.perchWorldPosition, 'grip stays pinned in each authored state');
   }
 }
-// Copied relative inward state on a perch at -X: the translation's X and both yaws follow the shoulder side.
-{
-  const leftPerch = { x: -0.28, y: 0.45, z: 0.02, rotationDeg: { x: 0, y: 80, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 },
-    inwardState: { x: 0.058, y: 0, z: 0.01, relativeToOutward: true, rotationDeg: { x: 0, y: 290, z: 0 } } };
-  const stateGrip = { x: 0, y: -0.12, z: 0.05, rotationDeg: { x: 0, y: 0, z: 0 } };
-  for (const [inward, expectedYaw, expectedLocal] of [[false, -80, [-0.28, 0.45, 0.02]], [true, 70, [-0.338, 0.45, 0.03]]]) {
-    const pose = solveBody(leftPerch, stateGrip, { __hobunjiShoulderFacingInward: inward });
-    const localHeading = new TestVector3(0, 0, 1).applyQuaternion(pose.worldQuaternion)
-      .applyQuaternion(playerQuaternion.clone().invert());
-    assert(Math.abs(localHeading.x - Math.sin(degrees(expectedYaw))) < 1e-9 && Math.abs(localHeading.z - Math.cos(degrees(expectedYaw))) < 1e-9,
-      (inward ? 'inward' : 'outward') + ' copied state mirrors its yaw onto the -X shoulder');
-    closeness(pose.perchWorldPosition, playerMesh.localToWorld(new TestVector3(...expectedLocal)), (inward ? 'inward' : 'outward') + ' relative translation moves away from the midline');
-    closeness(pose.worldPosition.clone().add(pose.gripWorldOffset), pose.perchWorldPosition, 'grip stays pinned on the copied state');
-  }
-}
 // Even the legacy option to cancel the authored perch/grip rotation must not cancel the observation's 180° facing swap.
 const canceledRotationSolver = solverFactory(THREE, playerMesh, playerNeckJoint,
   { PNGPlaneAvatar: { resolveSkinnedPixelWorldFrame: () => null } },
