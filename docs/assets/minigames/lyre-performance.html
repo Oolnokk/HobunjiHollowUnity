@@ -1720,7 +1720,11 @@
 
   async function ensureAudio() {
     if (state.audioContext?.state === 'running') return state.audioContext;
-    if (state.audioPromise) return state.audioPromise;
+    if (state.audioPromise) {
+      // A request made before any tap stays pending in the browser; asking again from a tap releases it.
+      if (state.audioContext && state.audioContext.state !== 'running') void state.audioContext.resume().catch(() => {});
+      return state.audioPromise;
+    }
     state.audioPromise = (async () => {
       try {
         if (!state.audioContext) {
