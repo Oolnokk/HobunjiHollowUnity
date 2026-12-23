@@ -54,10 +54,15 @@ assert.strictEqual(profiles.characters['mashtzarr::male'].anatomy.portraitScale,
 assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position.y, 0.7000103424366998, 'Engh-sho male perch XYZ fallback is its right-hand shoulder target');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['engh-sho::male'].anchors.shoulderPerch.sourcePixel)), { x: 53.60656565656566, y: 128.5 }, 'Engh-sho male perch is back on its session-start portrait pixel');
 
-assert.notStrictEqual(profiles.characters['mao-ao::male'].shoulderPerchRule.positionAuthored, true, 'Garanki perch is pixel-resolved again');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sourcePixel)), { x: 62.551070840197696, y: 125.5 }, 'Garanki perch is back on its session-start portrait pixel');
+// 2026-12-23: Garanki (Mao-ao male) has two hand-placed perch states, outward and inward, each with its own yaw + XYZ.
+assert.strictEqual(profiles.characters['mao-ao::male'].shoulderPerchRule.positionAuthored, true, 'Garanki perch is hand-placed XYZ');
+assert.strictEqual(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sourcePixel, undefined, 'Garanki hand-placed perch carries no source pixel');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerch.rotationDeg)), { x: 0, y: 80, z: 0 }, 'Garanki outward perch yaw');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerchInward)), { position: { x: 0.192, y: 0.64, z: -0.005 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Garanki inward perch state');
+assert.strictEqual(profiles.characters['ghoul::male'].anchors.shoulderPerchInward.rotationDeg.y, 290, 'Ghoul male inherits the Mao-ao inward perch');
+assert.strictEqual(profiles.characters['mao-ao::female'].anchors.shoulderPerchInward, undefined, 'unauthored carriers keep the legacy half-turn');
 // Fixed authored perch sizes: every carrier starts at 0.8 (2026-12-20) for hand tuning.
-const handPlacedPerches = {}; // None: 2026-12-21 perches are back on their session-start portrait pixels.
+const handPlacedPerches = { 'mao-ao::male': { x: 0.134, y: 0.64, z: -0.015 } }; // 2026-12-23 two-state Garanki perch; the rest stay on their portrait pixels.
 const authoredPerchScales = {
   'tletingan::male': 0.8, 'tletingan::female': 0.8,
   'engh-sho::male': 0.8, 'engh-sho::female': 0.8,
@@ -128,11 +133,11 @@ assert.strictEqual(
 );
 
 // Latest intentional creature field families and the duplicate defaults table must agree.
-assert.strictEqual(profiles.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.11914729549653388, 'Drenkirra shoulder grip is the session-start value (restored 2026-12-21)');
+assert.strictEqual(profiles.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.15153286742020108, 'Drenkirra shoulder grip is the export (43) value');
 assert.strictEqual(profiles.creatures.drenkirra.anchors.shoulderGrip.rotationDeg.y, 0, 'Drenkirra authored grip must reverse the whole-pet Y angle');
 assert.strictEqual(profiles.creatures.puktuk.anchors.shoulderGrip.rotationDeg.y, 0, 'Puktuk retains its original grip Y rotation');
 assert.strictEqual(profiles.creatures.uumkaoii.anchors.shoulderGrip.rotationDeg.y, 0, 'Uumkaoii still has a neutral authored grip Y');
-assert.strictEqual(profiles.creatureShoulderGripDefaults.drenkirra.y, -0.11914729549653388, 'shoulderGrip defaults must not retain the older stale coordinate');
+assert.strictEqual(profiles.creatureShoulderGripDefaults.drenkirra.y, -0.15153286742020108, 'shoulderGrip defaults must not retain the older stale coordinate');
 assert.strictEqual(profiles.creatures.drenkirra.sizeScales.small.x, 0.9, 'current Drenkirra small scale must remain 0.9');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.creatures.drenkirra.anchors.saddle.position)), { x: 0, y: 0.030605877381859603, z: 0.02 }, 'October 17 Drenkirra saddle must remain authoritative');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.creatures.grehlr.anchors.saddle.position)), { x: 0, y: 0.1224031140623686, z: 0 }, 'October 17 Grehlr saddle must remain authoritative');
@@ -184,8 +189,16 @@ old.creatures['voorg-ass'].anchors.saddle.position = { x: -0.0016655977917167481
 const repaired = guard.reconcileProfiles(old);
 assert.strictEqual(repaired.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor, 47.59386702606408, 'zero v9 posterior must repair to the master value');
 assert(Math.abs(repaired.characters['mao-ao::male'].anchors.leftHandShoulder.position.x - 0.1525554542608865) < 1e-12, 'double-scaled v1 shoulder must be repaired to the master value');
-assert.strictEqual(repaired.characters['mao-ao::male'].anchors.shoulderPerch.position.x, -0.22929652083051758, 'stale v9 perch must be repaired to the master perch');
-assert.strictEqual(repaired.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.11914729549653388, 'stale v9 grip must be repaired');
+assert.strictEqual(repaired.characters['mao-ao::male'].anchors.shoulderPerch.position.x, 0.134, 'stale v9 perch must be repaired to the master perch');
+const old110 = JSON.parse(JSON.stringify(profiles.characters['mao-ao::male']));
+old110.anchors.shoulderPerch = { position: { x: 0.1320749602607129, y: 0.6802289049384147, z: -0.005342141129782879 }, rotationDeg: { x: 0, y: 110, z: 0 }, scale: { x: 0.65, y: 0.65, z: 0.65 } };
+delete old110.anchors.shoulderPerchInward;
+old110.shoulderPerchRule = { ...old110.shoulderPerchRule, authoredScaleVersion: 1 };
+const migrated110 = guard.reconcileProfiles({ characters: { 'mao-ao::male': old110 } }).characters['mao-ao::male'];
+assert.strictEqual(migrated110.anchors.shoulderPerch.rotationDeg.y, 80, 'the retired 110 degree hand-placed perch migrates to the outward state');
+assert.strictEqual(migrated110.anchors.shoulderPerch.scale.x, 0.65, 'migrating the perch pose keeps an explicitly edited perch size');
+assert.strictEqual(migrated110.anchors.shoulderPerchInward.rotationDeg.y, 290, 'the inward state is filled from the master');
+assert.strictEqual(repaired.creatures.drenkirra.anchors.shoulderGrip.position.y, -0.15153286742020108, 'stale v9 grip must be repaired');
 for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkaoii', 'puktuk', 'voorg-ass']) {
   assert.deepStrictEqual(repaired.creatures[kind].anchors.saddle.position, profiles.creatures[kind].anchors.saddle.position, `${kind} superseded default saddle must migrate to the October 17 authoring`);
 }
@@ -193,7 +206,7 @@ for (const kind of ['drenkirra', 'grehlr', 'gar-wolf', 'dabinggi-hound', 'uumkao
 
 // November 16 export and November 24 Voorg-ass grip-only update: animal-only updates. Character/NPC anatomy and posterior data from the same export are deliberately excluded.
 const novemberAnimalAuthoring = {"gar-wolf":{"grip":{"x":0.01,"y":-0.14097888312228624,"z":0.07486897921502367},"small":{"x":0.3781,"y":0.3781}},"dabinggi-hound":{"grip":{"x":-0.16036566987282258,"y":-0.12636677592420467,"z":0.12410100452746164},"small":{"x":0.44,"y":0.44}},"drenkirra":{"grip":{"x":-0.0036970156287619823,"y":-0.15328485004424916,"z":0.09707381568917758},"small":{"x":0.9,"y":0.9}},"puktuk":{"grip":{"x":0,"y":-0.257,"z":0.034273761545456985},"small":{"x":0.2499,"y":0.2499}},"voorg-ass":{"grip":{"x":0,"y":-0.27834423457602814,"z":0.051543592657975104},"small":{"x":0.4262,"y":0.4262}},"nelk":{"grip":{"x":0.05838103969211583,"y":-0.06616055534830413,"z":0.05330590874914502},"small":{"x":0.6579,"y":0.6579}},"nazgraku":{"grip":{"x":-0.010120303229480966,"y":-0.112,"z":0.04704726667943677},"small":{"x":0.624,"y":0.624}},"uumkaoii":{"grip":{"x":0,"y":-0.2057328849409156,"z":-0.004605298975405354},"small":{"x":0.25,"y":0.25}},"moot":{"grip":{"x":-0.025089981086965647,"y":-0.15385265003054222,"z":0.0024621607195501813},"small":{"x":0.345,"y":0.345},"saddle":{"x":0,"y":0.1892393302917481,"z":0.02},"large":{"x":1,"y":1},"medium":{"x":0.67,"y":0.67}}}; // Exact approved creature shoulders and Small sizes from the supplied rig JSON.
-const suppliedGrips2026_12_19 = {"drenkirra": {"x": -0.0036970156287619823, "y": -0.11914729549653388, "z": 0.09707381568917758}, "grehlr": {"x": 0.01, "y": -0.5689442626004149, "z": 0.09111564500894845}, "gar-wolf": {"x": 0.01, "y": -0.14097888312228624, "z": 0.07486897921502367}, "dabinggi-hound": {"x": -0.16036566987282258, "y": -0.12636677592420467, "z": 0.12410100452746164}, "uumkaoii": {"x": 0, "y": -0.2057328849409156, "z": -0.004605298975405354}, "puktuk": {"x": 0, "y": -0.257, "z": 0.034273761545456985}, "voorg-ass": {"x": 0, "y": -0.27834423457602814, "z": 0.051543592657975104}, "nelk": {"x": 0.05838103969211583, "y": -0.06616055534830413, "z": 0.05330590874914502}, "nazgraku": {"x": -0.010120303229480966, "y": -0.112, "z": 0.04704726667943677}, "moot": {"x": -0.025089981086965647, "y": -0.15385265003054222, "z": 0.0024621607195501813}, "pingdort": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri-medium": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri-small": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "skeeri-large": {"x": 0, "y": -0.05596633162050327, "z": 0.06962064405051654}, "omgurku-lower": {"x": 0, "y": 0, "z": 0}, "tzatzul": {"x": 0, "y": -0.3129251670837402, "z": 0}, "tzatzul-hatchling": {"x": 0, "y": -0.19557822942733763, "z": 0}}; // Now the session-start grips restored 2026-12-21 (name kept). // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export; supersedes earlier per-kind grips.
+const suppliedGrips2026_12_19 = {"drenkirra": {"x": -0.0036970156287619823, "y": -0.15153286742020108, "z": 0.0398006987986707}, "grehlr": {"x": 0, "y": -0.4038824674687744, "z": 0.1744675976283145}, "gar-wolf": {"x": 0, "y": -0.15003101213943024, "z": 0.2801590210953757}, "dabinggi-hound": {"x": 0, "y": -0.1302053848796001, "z": 0.32833885093810344}, "uumkaoii": {"x": 0, "y": -0.08632012827971455, "z": -0.1584182983864697}, "puktuk": {"x": 0, "y": -0.20258748503488502, "z": -0.08111153367376997}, "voorg-ass": {"x": 0, "y": -0.12949509021134403, "z": 0.13541278698690648}, "nelk": {"x": 0, "y": -0.12244394019489922, "z": 0.0565959809487305}, "nazgraku": {"x": 0, "y": -0.02495225850985585, "z": 0.010650484139965248}, "moot": {"x": 0, "y": -0.08153220229222294, "z": -0.03747770116415902}, "pingdort": {"x": 0, "y": -0.1007067626461309, "z": 0.06962064405051654}, "skeeri-medium": {"x": 0, "y": -0.1007067626461309, "z": 0.06962064405051654}, "skeeri": {"x": 0, "y": -0.1007067626461309, "z": 0.06962064405051654}, "skeeri-small": {"x": 0, "y": -0.1007067626461309, "z": 0.06962064405051654}, "skeeri-large": {"x": 0, "y": -0.1007067626461309, "z": 0.06962064405051654}, "omgurku-lower": {"x": 0, "y": 0, "z": 0}, "tzatzul": {"x": 0, "y": -0.3129251670837402, "z": 0}, "tzatzul-hatchling": {"x": 0, "y": -0.19557822942733763, "z": 0}}; // Now the session-start grips restored 2026-12-21 (name kept). // Shoulder-grip XYZ from the supplied 2026-12-19 Rig Coordinates export; supersedes earlier per-kind grips.
 for (const [kind, expected0] of Object.entries(novemberAnimalAuthoring)) {
   const expected = { ...expected0, grip: suppliedGrips2026_12_19[kind] };
   const animal = profiles.creatures[kind]; // Checks shared gameplay defaults used by Animation Author, without replacing any character fields.
@@ -364,10 +377,10 @@ for (const kind of ['moot', 'skeeri-medium', 'pingdort']) {
 // Use the December 15 Grehlr grip and migrate superseded stock coordinates.
 const grehlrGrip = profiles.creatures.grehlr.anchors.shoulderGrip;
 assert.deepStrictEqual(plainAnimalRig(grehlrGrip), {
-  position: { x: 0.01, y: -0.5689442626004149, z: 0.09111564500894845 }, // Session-start grip (restored 2026-12-21).
+  position: { x: 0, y: -0.4038824674687744, z: 0.1744675976283145 }, // Export (43) grip.
   rotationDeg: { x: 0, y: 0, z: 0 },
   scale: { x: 1, y: 1, z: 1 },
-}, 'Grehlr grip matches the December 15 author export');
+}, 'Grehlr grip matches export (43)');
 const previousGrehlr = plainAnimalRig(profiles.creatures.grehlr); // Exact retired stock XYZ and unchanged surrounding rig data.
 previousGrehlr.anchors.shoulderGrip.position = { x: 0, y: -0.5464073068073375, z: -0.04763226997964817 };
 const reconcileGrehlr = profile => plainAnimalRig(guard.reconcileProfiles({ creatures: { grehlr: profile } }).creatures.grehlr);
@@ -532,7 +545,7 @@ assert.deepStrictEqual([profiles.creatures.nazgraku.chatheadFrame.x, profiles.cr
 assert.strictEqual(guard.reconcileProfiles({creatures:{nelk:{chatheadFrame:{x:0,y:0,width:0.04,height:0.04}}}}).creatures.nelk.chatheadFrame.width,0.3448695403032319);
 assert.strictEqual(guard.reconcileProfiles({creatures:{nazgraku:{chatheadFrame:{x:0,y:0,width:0.04,height:0.04}}}}).creatures.nazgraku.chatheadFrame.width,0.22574006332431554);
 const authoredUum = profiles.creatures.uumkaoii; // Compares every newly calibrated Uumkao'ii field with export (23).
-assert.deepStrictEqual(['x','y','z'].map(axis => authoredUum.anchors.shoulderGrip.position[axis]), [0,-0.2057328849409156,-0.004605298975405354]); // Session-start grip (restored 2026-12-21).
+assert.deepStrictEqual(['x','y','z'].map(axis => authoredUum.anchors.shoulderGrip.position[axis]), [0,-0.08632012827971455,-0.1584182983864697]); // Export (43) grip.
 assert.strictEqual(authoredUum.anchors.shoulderGrip.rotationDeg.y, 0, 'new Uumkaoii grip uses neutral yaw');
 assert.deepStrictEqual(['large','medium','small'].map(size => authoredUum.groundOffsets[size]), [0.75,0.25,0.1172]);
 assert.deepStrictEqual(['x','y','width','height'].map(key => authoredUum.chatheadFrame[key]), [0.022018283422815435,0.180707251642218,0.4241864686175028,0.6442119462386413]);
@@ -559,7 +572,7 @@ console.log('attachment rig master tests passed');
 // Carrier perch yaw: +30 in the game's frame; saved copies of the retired +/-61 migrate, other yaws stay.
 {
   const yawProfiles = w.HOBUNJI_ATTACHMENT_RIG_MASTER.profiles.characters;
-  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, 30, key + ' perch yaw is +30');
+  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, key === 'mao-ao::male' ? 80 : 30, key + ' perch yaw is +30 (Garanki: authored two-state outward 80)');
   const savedYaw = JSON.parse(JSON.stringify(profiles));
   savedYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y = -61;
   savedYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y = 61;

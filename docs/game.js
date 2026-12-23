@@ -9431,11 +9431,19 @@
               + modelHeight * (Number.isFinite(legacyOffset) ? legacyOffset : -18) / 100);
           return { x: 0, y, z: 0, rotationDeg: anchor.rotationDeg };
         }
-        return Number.isFinite(anchor?.position?.y) ? {
+        if (!Number.isFinite(anchor?.position?.y)) return null;
+        const resolved = {
           ...anchor.position, rotationDeg: anchor.rotationDeg,
           scale: anchor.scale ? { ...anchor.scale } : { x: 1, y: 1, z: 1 }, // Keep the static species/gender perch size available to both visuals and shoulder-grip alignment.
           sourcePixel: anchor.sourcePixel ? { ...anchor.sourcePixel } : null,
-        } : null;
+        };
+        const inward = anchorName === 'shoulderPerch' ? rec.anchors.shoulderPerchInward : null; // Optional authored inward observation pose (yaw + XYZ); see js/shoulder-pet-attachment-runtime.js.
+        if (Number.isFinite(inward?.position?.y)) resolved.inwardState = {
+          ...inward.position, rotationDeg: inward.rotationDeg,
+          scale: resolved.scale, // Both observation poses share the authored perch size.
+          sourcePixel: inward.sourcePixel ? { ...inward.sourcePixel } : null,
+        };
+        return resolved;
       }
       function creatureAttachmentAnchor(kind, anchorName, genotypeOrSizeClass = null) {
         const sizeScale = window.CreatureGenetics.creatureSizeScale(kind, genotypeOrSizeClass); // Matches anchor coordinates to the visible size class.
@@ -9715,7 +9723,7 @@
           state.phase = facingInward ? 'inward' : 'outward';
           state.timer = SHOULDER_PET_POSE_HOLD_MIN_S
             + rnd() * (SHOULDER_PET_POSE_HOLD_MAX_S - SHOULDER_PET_POSE_HOLD_MIN_S);
-          c.__hobunjiShoulderFacingInward = facingInward; // The root attachment solve consumes this persistent state as 180° inward vs 0° outward.
+          c.__hobunjiShoulderFacingInward = facingInward; // The root attachment solve picks the carrier's authored inward/outward perch state (legacy: 180° turn).
           state.targetYawDeg = SHOULDER_PET_AWAY_HEAD_YAW_SIGN * (SHOULDER_PET_CURIOUS_HEAD_TURN_MIN_DEG
             + rnd() * (SHOULDER_PET_CURIOUS_HEAD_TURN_MAX_DEG - SHOULDER_PET_CURIOUS_HEAD_TURN_MIN_DEG)); // Same pet-local left/away turn in both body poses.
           state.targetPitchDeg = (rnd() * 2 - 1) * SHOULDER_PET_CURIOUS_PITCH_DEG;

@@ -15,10 +15,10 @@ assert.match(gameSource, /const s_shoulderPetRotationSource = 'head';/,
 assert.doesNotMatch(indexSource, /Shoulder-Pet Rotation Source|Invert Selected Shoulder Rotation|Cancel Shoulder-Pet Rotational Offset/,
   'shoulder presentation tuning controls are no longer exposed in Settings');
 assert.match(runtimeSource,
-  /const facingTowardPlayerCenter = pet\?\.__hobunjiShoulderFacingInward === true;[\s\S]{0,5000}const shoulderFacingTurnDeg = facingTowardPlayerCenter !== authoredFacesInward \? 180 : 0;/,
+  /const facingTowardPlayerCenter = pet\?\.__hobunjiShoulderFacingInward === true;[\s\S]{0,9000}const shoulderFacingTurnDeg = !authoredStates && facingTowardPlayerCenter !== authoredFacesInward \? 180 : 0;/,
   'the chosen half-turn depends on the authored heading and the observation pose');
 assert.match(runtimeSource,
-  /worldQuaternion\.multiply\(authoredRotationOffset\);[\s\S]{0,700}worldQuaternion\.multiply\(SHOULDER_PET_HALF_TURN_QUATERNION\)/,
+  /worldQuaternion\.multiply\(authoredRotationOffset\);[\s\S]{0,1600}worldQuaternion\.multiply\(SHOULDER_PET_HALF_TURN_QUATERNION\)/,
   'the half-turn is applied after the authored perch/grip correction in pet-local space');
 assert.doesNotMatch(runtimeSource, /authoredRotationOffset\.invert\(\)/,
   'opposite shoulder facing never inverts the authored quaternion');
@@ -245,6 +245,23 @@ for (const shoulderX of [-0.28, 0.28]) for (const gripYaw of [-61, 0, 61]) {
     return localHeading;
   });
   closeness(headings[0].add(headings[1]), new TestVector3(), 'both poses stay opposite around the grip');
+}
+// Two authored perch states (shoulderPerch + shoulderPerchInward): each pose uses its own yaw and XYZ, no half-turn.
+{
+  const outwardPerch = { x: 0.134, y: 0.64, z: -0.015, rotationDeg: { x: 0, y: 80, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 },
+    inwardState: { x: 0.192, y: 0.64, z: -0.005, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } } };
+  const stateGrip = { x: 0, y: -0.12, z: 0.05, rotationDeg: { x: 0, y: 0, z: 0 } };
+  for (const [inward, expectedYaw, expectedLocal] of [[false, 80, [0.134, 0.64, -0.015]], [true, 290, [0.192, 0.64, -0.005]]]) {
+    const pose = solveBody(outwardPerch, stateGrip, { __hobunjiShoulderFacingInward: inward });
+    const localHeading = new TestVector3(0, 0, 1).applyQuaternion(pose.worldQuaternion)
+      .applyQuaternion(playerQuaternion.clone().invert());
+    assert(Math.abs(localHeading.x - Math.sin(degrees(expectedYaw))) < 1e-9 && Math.abs(localHeading.z - Math.cos(degrees(expectedYaw))) < 1e-9,
+      (inward ? 'inward' : 'outward') + ' authored perch state keeps its exact yaw');
+    assert.equal(pose.shoulderFacingTurnDeg, 0, 'authored states never add the legacy half-turn');
+    assert.equal(pose.perchState, inward ? 'authored-inward' : 'authored-outward');
+    closeness(pose.perchWorldPosition, playerMesh.localToWorld(new TestVector3(...expectedLocal)), (inward ? 'inward' : 'outward') + ' state uses its own perch translation');
+    closeness(pose.worldPosition.clone().add(pose.gripWorldOffset), pose.perchWorldPosition, 'grip stays pinned in each authored state');
+  }
 }
 // Even the legacy option to cancel the authored perch/grip rotation must not cancel the observation's 180° facing swap.
 const canceledRotationSolver = solverFactory(THREE, playerMesh, playerNeckJoint,

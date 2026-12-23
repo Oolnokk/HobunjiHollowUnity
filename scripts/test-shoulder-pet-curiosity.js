@@ -122,7 +122,7 @@ assert.doesNotMatch(applyCuriositySource, /frontPlane\.rotation\.y|backPlane\.ro
 assert.doesNotMatch(source, /SHOULDER_PET_REVERSE_SPEED_DEG|currentFacingYawDeg|targetFacingYawDeg|behaviorYawOffset/,
   'main keeps the rejected interpolated 180-degree shoulder-pet reverse/yaw experiment out');
 assert.match(attachmentSource,
-  /const shoulderFacingTurnDeg = facingTowardPlayerCenter !== authoredFacesInward \? 180 : 0;[\s\S]{0,420}worldQuaternion\.multiply\(SHOULDER_PET_HALF_TURN_QUATERNION\)/,
+  /const shoulderFacingTurnDeg = !authoredStates && facingTowardPlayerCenter !== authoredFacesInward \? 180 : 0;[\s\S]{0,420}worldQuaternion\.multiply\(SHOULDER_PET_HALF_TURN_QUATERNION\)/,
   'shoulder curiosity swaps between the two local facing transforms with one exact 180-degree Y turn');
 assert.doesNotMatch(attachmentSource, /authoredRotationOffset\.invert\(\)|desiredVisualFacingSign|observationMirrored/,
   'shoulder facing never uses quaternion inversion or sprite-mirror parity');

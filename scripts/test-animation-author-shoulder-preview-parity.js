@@ -116,6 +116,10 @@ const context = {
   actorRigAnchorLocalMatrix:()=>({decompose(p,q,s){p.copy(foot);q.copy(yaw(61));s.set(1,1,1);}}),
   attachmentRigProfileForActor:actor=>context.animationAuthor.attachmentRigProfiles.creatures[actor.source.kind],
   updateActorAttachmentAlignment:actor=>{assert.equal(actor,pet);restorations++;actor.attachmentAlignment.position.copy(foot.clone().applyQuaternion(yaw(-61)).negate());actor.attachmentAlignment.quaternion.copy(yaw(-61));},
+  setShoulderPerchEditStateV1560:(carrier,inward)=>{ // Stand-in for the V15.60 bridge: the carrier's perch anchor shows its authored inward state (yaw 200 here).
+    assert.equal(carrier,owner);carrier.shoulderPerchEditInwardV1560=inward;pet.previewShoulderFacingInward=inward;
+    carrier.rigAnchors.shoulderPerch.rotation.y=(inward?200:5)*Math.PI/180;
+  },
   updateAnimationRelationLines:()=>{},renderAttachmentRigInspector:()=>{},selectedAnimationActor:()=>pet,
   $:()=>null,document:{createElement(){throw Error('preview test has no inspector surface');}},setAnimationRecentChange:()=>{},
 };
@@ -208,7 +212,7 @@ api.updateAnimationRelationLines();
 near(worldYaw(),-29,'outward Y matches head 27 + perch 5 - grip 61');
 pet.previewShoulderFacingInward=true;
 api.updateAnimationRelationLines();
-near(worldYaw(),151,'inward stage adds 180 local degrees');
+near(worldYaw(),166,'inward stage uses the carrier inward perch yaw (head 27 + inward perch 200 - grip 61), no extra half-turn');
 const offset=foot.clone().applyQuaternion(pet.attachmentAlignment.quaternion);
 for(const axis of ['x','y','z'])near(pet.attachmentAlignment.position[axis]+offset[axis],0,'foot pin '+axis);
 pet.previewShoulderFacingInward=false;

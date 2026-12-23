@@ -30,7 +30,7 @@
     "js/wilderness-tree-instancer.js?v=20261205h4fc574d", // Render scope: drawn, non-fading procedural trees as InstancedMeshes (world-render-pipeline.js).
     "js/dense-forest-wall-batches.js?v=20261125staticWallBranch2", // Render scope: Cloud Forest dense wall chunk parts merged across chunks (world-render-pipeline.js).
     "js/hidden-static-matrix-skip.js?v=20261214h1b366fe", // Render hook: hidden static scenery subtrees skip the per-render matrix walk.
-    "js/shoulder-pet-attachment-runtime.js?v=20261222h60c06ba", // Shared pin solver, before game.js starts.
+    "js/shoulder-pet-attachment-runtime.js?v=20261223h68c7d9b", // Shared pin solver, before game.js starts.
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261129jarBeltParity2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261207freeControls1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.

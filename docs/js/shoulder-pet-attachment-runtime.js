@@ -218,7 +218,27 @@
         / (Math.hypot(ownerLateral.x, ownerLateral.z) || 1);
     }
 
-    function _shoulderPetSurfaceTransform(perch, grip, pet) {
+    // Mirror an upright pet heading across the carrier's forward axis (same lateral
+    // ray as shoulderLateralHeading): an authored inward/outward state keeps its
+    // exact angle from forward when a reflected body moves the perch to the other side.
+    function mirrorHeadingAcrossOwnerForward(owner, rotation) {
+      owner.localToWorld(ownerOrigin.set(0, 0, 0));
+      owner.localToWorld(ownerForward.set(0, 0, 1)).sub(ownerOrigin);
+      if (Math.hypot(ownerForward.x, ownerForward.z) <= 1e-6) return rotation.multiply(SHOULDER_PET_HALF_TURN_QUATERNION);
+      petHeading.set(0, 0, 1).applyQuaternion(rotation);
+      const forwardYaw = Math.atan2(ownerForward.x, ownerForward.z), headingYaw = Math.atan2(petHeading.x, petHeading.z);
+      return rotation.setFromAxisAngle(worldUp, 2 * forwardYaw - headingYaw);
+    }
+
+    // perch.inwardState (optional) is the carrier's authored shoulderPerchInward: its own
+    // XYZ/pixel + yaw for the inward observation pose. Without it, the legacy rule turns
+    // the outward perch 180°.
+    function _shoulderPetSurfaceTransform(outwardPerch, grip, pet) {
+      const facingTowardPlayerCenter = pet?.__hobunjiShoulderFacingInward === true; // Desired heading for this held observation pose.
+      const authoredStates = !!outwardPerch?.inwardState; // Two authored poses replace the blanket half-turn.
+      const perch = authoredStates && facingTowardPlayerCenter
+        ? { ...outwardPerch.inwardState, scale: outwardPerch.inwardState.scale || outwardPerch.scale } // One perch size for both poses.
+        : outwardPerch;
       const playerMesh = getPlayerMesh(); // Live owner mesh, never a stale captured avatar.
       const playerNeckJoint = getPlayerNeckJoint(); // Live skinned neck after portrait rebuilds.
       const s_shoulderPetRotationSource = getRotationSource(); // Current configured owner rotation frame.
@@ -243,7 +263,6 @@
       const perchWorldPosition = livePerch
         || playerMesh.localToWorld(new THREE.Vector3(perch.x || 0, perch.y || 0, perch.z || 0));
       const renderedPerchX = livePerch ? playerMesh.worldToLocal(perchInOwnerSpace.copy(perchWorldPosition)).x : perch.x; // Use the side the pet is actually perched on after portrait UV mirroring.
-      const facingTowardPlayerCenter = pet?.__hobunjiShoulderFacingInward === true; // Desired heading for this held observation pose.
       let selectedRotationQuaternion = null; // Receives the world-space frame chosen by the Settings dropdown below.
       let resolvedRotationSource = s_shoulderPetRotationSource;
       switch (s_shoulderPetRotationSource) {
@@ -291,13 +310,19 @@
       let authoredFacesInward = false; // Identifies which of the two authored half-turns points toward the carrier's midline.
       if (!s_cancelShoulderPetRotationalOffset) {
         worldQuaternion.multiply(authoredRotationOffset);
-        if (renderedPerchX) {
+        if (renderedPerchX && authoredStates) {
+          // The authored state already faces the way it should; only a reflected body
+          // (perch on the other side) needs its heading mirrored, never a half-turn.
+          const lateral = shoulderLateralHeading(playerMesh, worldQuaternion) * renderedPerchX;
+          if (Math.abs(lateral) > 0.05 && (lateral < 0) !== facingTowardPlayerCenter) mirrorHeadingAcrossOwnerForward(playerMesh, worldQuaternion);
+          authoredFacesInward = facingTowardPlayerCenter;
+        } else if (renderedPerchX) {
           const authoredLateralHeading = petHeading.set(0, 0, 1).applyQuaternion(authoredRotationOffset).x; // Only neutral rigs need an added yaw; head animation alone cannot enable it.
           if (Math.abs(authoredLateralHeading) < 0.05) worldQuaternion.multiply(neutralGripYaw);
           authoredFacesInward = shoulderLateralHeading(playerMesh, worldQuaternion) * renderedPerchX < 0;
         }
       }
-      const shoulderFacingTurnDeg = facingTowardPlayerCenter !== authoredFacesInward ? 180 : 0;
+      const shoulderFacingTurnDeg = !authoredStates && facingTowardPlayerCenter !== authoredFacesInward ? 180 : 0;
       if (shoulderFacingTurnDeg) worldQuaternion.multiply(SHOULDER_PET_HALF_TURN_QUATERNION);
       // Curiosity pitch/yaw is animated by the animal's head bones, not this shared root.
       // Keep the entire body and its off-center grip still between the two authored 180° observation poses.
@@ -331,6 +356,7 @@
         rotationalOffsetCancelled: s_cancelShoulderPetRotationalOffset,
         facingTowardPlayerCenter,
         shoulderFacingTurnDeg,
+        perchState: authoredStates ? (facingTowardPlayerCenter ? 'authored-inward' : 'authored-outward') : 'legacy-half-turn', // Which pose model placed the pet.
         shoulderLeanDeg, // Curiosity never tilts the root.
       };
     }
