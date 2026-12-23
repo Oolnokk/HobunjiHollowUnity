@@ -281,6 +281,9 @@ assert.equal(wallBomb.flying,false);
 assert.equal(wallBomb.spawnedAtMs,wallFuse);
 delete game.NearbyVolumeCollision;
 Sh.discardBurden(wallBomb);
+// A weak combo step still sends a loose Witch-bomb flying at the weapon's full swing knockback.
+assert(read('js/shattercasks.js').includes('const strength=Math.max(Number(opts.knockbackPxS)||0,Number(base)||0);'),
+  'melee strikes floor Witch-bomb knockback at the base swing');
 // The actual flyer factory and shared falling-burden integrator must agree on first contact.
 async function checkFlyingBoulder(){
   game.GridTileAccessors.getActiveScene=()=>scene;deps.getActiveScene=()=>scene;
