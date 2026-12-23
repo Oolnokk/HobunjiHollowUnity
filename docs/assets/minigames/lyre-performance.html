@@ -1285,7 +1285,7 @@
 <div class="toast" id="toast">Saved</div>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=3"></script>
+<script src="../../js/picking-patterns.js?v=5"></script>
 <script>
 (() => {
   'use strict';
@@ -1404,28 +1404,29 @@
   };
   const AUTO_PICK_PATTERN_LIBRARY = { // V80: real-world-inspired automatic picking and strumming figures available to the four editable directional slots.
     direct:{label:'Single Note',short:'SINGLE',ringLabel:'SINGLE',kind:'direct',division:1,category:'Direct',tradition:'Universal',description:'One human melody attack with no automatic continuation.'},
-    'arp-forward-8':{label:'Forward Roll · eighths',short:'FWD ROLL',ringLabel:'FWD<br>ROLL',kind:'arp',division:2,arpStyle:'forward',category:'Arpeggio',tradition:'Folk / harp',description:'Melody first, then a compact ascending broken chord.'},
-    'arp-reverse-8':{label:'Reverse Roll · eighths',short:'REV ROLL',ringLabel:'REV<br>ROLL',kind:'arp',division:2,arpStyle:'reverse',category:'Arpeggio',tradition:'Classical / harp',description:'Melody first, then a compact descending broken chord.'},
-    'arp-forward-reverse-16':{label:'Forward–Reverse Roll · sixteenths',short:'F↔R ROLL',ringLabel:'F↔R<br>ROLL',kind:'arp',division:4,arpStyle:'forwardReverse',category:'Arpeggio',tradition:'Bluegrass banjo',description:'A melody-led rising roll followed by a melody-led falling roll.'},
-    'arp-alternating-8':{label:'Alternating Roll · eighths',short:'ALT ROLL',ringLabel:'ALT<br>ROLL',kind:'arp',division:2,arpStyle:'alternating',category:'Arpeggio',tradition:'Folk fingerpicking',description:'Each new melody input alternates between forward and reverse rolls.'},
-    'arp-alberti-16':{label:'Melody-Led Alberti Figure',short:'ALBERTI',ringLabel:'ALBERTI',kind:'arp',division:4,arpStyle:'alberti',category:'Arpeggio',tradition:'Classical era',description:'Adapts the low–high–middle–high Alberti figure while preserving melody first.'},
-    'arp-baroque-16':{label:'Baroque Broken-Chord Cycle',short:'BAROQUE',ringLabel:'BAROQUE',kind:'arp',division:4,arpStyle:'baroque',category:'Arpeggio',tradition:'Baroque keyboard / lute',description:'A symmetrical broken-chord cycle that returns through the inner voices.'},
-    'arp-romantic-triplet':{label:'Romantic Harp Sweep · triplets',short:'HARP 3',ringLabel:'HARP<br>3',kind:'arp',division:3,arpStyle:'romantic',category:'Arpeggio',tradition:'19th-century Romantic',description:'A wide melody-led sweep through low and high registers.'},
-    'tremolo-8':{label:'Measured Tremolo · eighths',short:'TREM 8',ringLabel:'TREM<br>8',kind:'tremolo',division:2,tremStyle:'steady',category:'Tremolo',tradition:'Classical strings / guitar',description:'Even repeated melody attacks twice per beat.'},
-    'tremolo-16':{label:'Rapid Tremolo · sixteenths',short:'TREM 16',ringLabel:'TREM<br>16',kind:'tremolo',division:4,tremStyle:'steady',category:'Tremolo',tradition:'Mandolin / guitar',description:'Even repeated melody attacks four times per beat.'},
-    'tremolo-triplet':{label:'Triplet Tremolo',short:'TREM 3',ringLabel:'TREM<br>3',kind:'tremolo',division:3,tremStyle:'steady',category:'Tremolo',tradition:'Mandolin dance music',description:'Three repeated melody attacks per beat.'},
-    'tremolo-burst-16':{label:'Three-Stroke Tremolo Burst',short:'3+REST',ringLabel:'3 +<br>REST',kind:'tremolo',division:4,tremStyle:'burst',category:'Tremolo',tradition:'Orchestral / rock gesture',description:'Three rapid melody attacks followed by one subdivision of space.'},
-    'strum-down-4':{label:'Steady Downstrokes',short:'DOWN',ringLabel:'DOWN',kind:'strum',division:1,strumStyle:'down',category:'Strum',tradition:'Folk',description:'Melody first, then one downstroke each beat.'},
-    'strum-alternating-8':{label:'Alternating Down–Up',short:'DOWN UP',ringLabel:'D / U',kind:'strum',division:2,strumStyle:'alternating',category:'Strum',tradition:'Folk / pop',description:'Melody first, then alternating eighth-note downstrokes and upstrokes.'},
-    'strum-pop-8':{label:'Down–Down–Up–Up–Down–Up',short:'POP',ringLabel:'POP',kind:'strum',division:2,strumStyle:'pop',category:'Strum',tradition:'Folk / pop',description:'A four-beat syncopated strum with two deliberate gaps.'},
-    'strum-reggae-8':{label:'Reggae Offbeat Skank',short:'SKANK',ringLabel:'SKANK',kind:'strum',division:2,strumStyle:'reggae',category:'Strum',tradition:'Jamaican reggae',description:'A short melody-top chord on each offbeat.'},
-    'strum-bossa-16':{label:'Bossa Nova Syncopation',short:'BOSSA',ringLabel:'BOSSA',kind:'strum',division:4,strumStyle:'bossa',category:'Strum',tradition:'Brazilian bossa nova',description:'A two-beat syncopated melody-top chord pattern.'},
-    'strum-rasgueado-16':{label:'Rasgueado Burst',short:'RASG',ringLabel:'RASG',kind:'strum',division:4,strumStyle:'rasgueado',category:'Strum',tradition:'Andalusian flamenco',description:'A rapid down–down–up finger-strum burst after the melody.'},
-    'strum-waltz':{label:'Waltz Down–Up–Up',short:'WALTZ',ringLabel:'WALTZ',kind:'strum',division:1,strumStyle:'waltz',category:'Strum',tradition:'European ballroom',description:'A three-beat melody-led down–up–up cycle.'},
-    'strum-bluegrass-8':{label:'Bluegrass Boom–Chuck',short:'BOOM CHK',ringLabel:'BOOM<br>CHK',kind:'strum',division:2,strumStyle:'bluegrass',category:'Strum',tradition:'Appalachian bluegrass',description:'Alternates a low-plus-melody boom with a crisp melody-top chord.'}
+    'arp-forward-8':{label:'Climb',short:'CLIMB',ringLabel:'CLIMB',kind:'arp',division:2,arpStyle:'forward',category:'Arpeggio',tradition:'Built-in',description:'Melody first, then a compact ascending broken chord.'},
+    'arp-reverse-8':{label:'Tumble',short:'TUMBLE',ringLabel:'TUMBLE',kind:'arp',division:2,arpStyle:'reverse',category:'Arpeggio',tradition:'Built-in',description:'Melody first, then a compact descending broken chord.'},
+    'arp-forward-reverse-16':{label:'Swell',short:'SWELL',ringLabel:'SWELL',kind:'arp',division:4,arpStyle:'forwardReverse',category:'Arpeggio',tradition:'Built-in',description:'A melody-led rising roll followed by a melody-led falling roll.'},
+    'arp-alternating-8':{label:'Seesaw',short:'SEESAW',ringLabel:'SEESAW',kind:'arp',division:2,arpStyle:'alternating',category:'Arpeggio',tradition:'Built-in',description:'Each new melody input alternates between forward and reverse rolls.'},
+    'arp-alberti-16':{label:'Braid',short:'BRAID',ringLabel:'BRAID',kind:'arp',division:4,arpStyle:'alberti',category:'Arpeggio',tradition:'Built-in',description:'Low, high, middle, high, with the melody first.'},
+    'arp-baroque-16':{label:'Lattice',short:'LATTICE',ringLabel:'LATTICE',kind:'arp',division:4,arpStyle:'baroque',category:'Arpeggio',tradition:'Built-in',description:'A symmetrical broken-chord cycle that returns through the inner voices.'},
+    'arp-romantic-triplet':{label:'Cascade',short:'CASCADE',ringLabel:'CASCADE',kind:'arp',division:3,arpStyle:'romantic',category:'Arpeggio',tradition:'Built-in',description:'A wide melody-led sweep through low and high registers.'},
+    'tremolo-8':{label:'Flutter',short:'FLUTTER',ringLabel:'FLUTTER',kind:'tremolo',division:2,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Even repeated melody attacks twice per beat.'},
+    'tremolo-16':{label:'Shimmer',short:'SHIMMER',ringLabel:'SHIMMER',kind:'tremolo',division:4,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Even repeated melody attacks four times per beat.'},
+    'tremolo-triplet':{label:'Ripple',short:'RIPPLE',ringLabel:'RIPPLE',kind:'tremolo',division:3,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Three repeated melody attacks per beat.'},
+    'tremolo-burst-16':{label:'Stutter',short:'STUTTER',ringLabel:'STUTTER',kind:'tremolo',division:4,tremStyle:'burst',category:'Tremolo',tradition:'Built-in',description:'Three rapid melody attacks followed by one subdivision of space.'},
+    'strum-down-4':{label:'Tread',short:'TREAD',ringLabel:'TREAD',kind:'strum',division:1,strumStyle:'down',category:'Strum',tradition:'Built-in',description:'Melody first, then one downstroke each beat.'},
+    'strum-alternating-8':{label:'Swing',short:'SWING',ringLabel:'SWING',kind:'strum',division:2,strumStyle:'alternating',category:'Strum',tradition:'Built-in',description:'Melody first, then alternating eighth-note downstrokes and upstrokes.'},
+    'strum-pop-8':{label:'Skip',short:'SKIP',ringLabel:'SKIP',kind:'strum',division:2,strumStyle:'pop',category:'Strum',tradition:'Built-in',description:'A four-beat syncopated strum with two deliberate gaps.'},
+    'strum-reggae-8':{label:'Backstep',short:'BACKSTEP',ringLabel:'BACKSTEP',kind:'strum',division:2,strumStyle:'reggae',category:'Strum',tradition:'Built-in',description:'A short melody-top chord on each offbeat.'},
+    'strum-bossa-16':{label:'Sidle',short:'SIDLE',ringLabel:'SIDLE',kind:'strum',division:4,strumStyle:'bossa',category:'Strum',tradition:'Built-in',description:'A two-beat syncopated melody-top chord pattern.'},
+    'strum-rasgueado-16':{label:'Flurry',short:'FLURRY',ringLabel:'FLURRY',kind:'strum',division:4,strumStyle:'rasgueado',category:'Strum',tradition:'Built-in',description:'A rapid down–down–up finger-strum burst after the melody.'},
+    'strum-waltz':{label:'Sway',short:'SWAY',ringLabel:'SWAY',kind:'strum',division:1,strumStyle:'waltz',category:'Strum',tradition:'Built-in',description:'A three-beat melody-led down–up–up cycle.'},
+    'strum-bluegrass-8':{label:'Trot',short:'TROT',ringLabel:'TROT',kind:'strum',division:2,strumStyle:'bluegrass',category:'Strum',tradition:'Built-in',description:'Alternates a low-plus-melody hit with a crisp melody-top chord.'}
   };
   // The game keeps both versions of these, so the classic one needs its own identifier.
   for (const id of ['arp-forward-8','arp-alternating-8','tremolo-8']) AUTO_PICK_PATTERN_LIBRARY[`${id}-classic`] = AUTO_PICK_PATTERN_LIBRARY[id];
+  for (const figure of window.PickingPatterns?.BUILTINS || []) AUTO_PICK_PATTERN_LIBRARY[figure.id] = {...figure,kind:'custom',label:figure.name,short:figure.name.toUpperCase(),ringLabel:figure.name.toUpperCase(),category:'Strum',description:'A galloping open strum on every beat.'};
   const KURRAYA_LAB_PATTERN_CHOICES = Object.freeze([
     {id:'direct',label:'Single Note',category:'Melody',description:'Only the written melody sounds; no automatic notes are added.'},
     {id:'arp-forward-8',label:'Rise',category:'Arpeggio',description:'A broken chord climbs through the bar, expanding or compressing to its length.'},
@@ -1443,11 +1444,11 @@
   const FRETTED_PLUCK_MODES = AUTO_PICK_PATTERN_LIBRARY; // Compatibility alias used by the existing automatic-pick scheduler and preview system.
   const NPC_AUTO_PICK_PATTERNS = Object.keys(AUTO_PICK_PATTERN_LIBRARY).filter(id => ['arp','strum'].includes(AUTO_PICK_PATTERN_LIBRARY[id].kind)); // NPC performance selection only; player loadouts still offer Single Note and every tremolo.
   function randomNpcAutoPickPattern() {
-    const approved = ['arp-forward-8','arp-forward-reverse-16','arp-alternating-8','arp-forward-8-classic','arp-reverse-8','arp-alternating-8-classic','strum-rasgueado-16','strum-waltz']; // Marked Keep in the workshop.
+    const approved = ['arp-forward-8','arp-forward-reverse-16','arp-alternating-8','arp-forward-8-classic','arp-reverse-8','arp-alternating-8-classic','strum-1','strum-rasgueado-16','strum-waltz']; // Marked Keep in the workshop.
     const pool = GAME_OVERWORLD_MUSIC ? approved : NPC_AUTO_PICK_PATTERNS;
     return pool[Math.floor(Math.random() * pool.length)] || 'arp-forward-8';
   }
-  const DEFAULT_AUTO_PICK_SLOTS = ['direct','arp-forward-reverse-16','tremolo-16','strum-waltz']; // Up, Right, Down, Left defaults for the four-way slottable Auto Pick cross.
+  const DEFAULT_AUTO_PICK_SLOTS = ['direct','arp-forward-reverse-16','tremolo-16','strum-1']; // Up, Right, Down, Left defaults for the four-way slottable Auto Pick cross.
   // Hobunji's own authored songbook — replaces the earlier public-domain
   // placeholder tunes with the one real song, transcribed from Foroji's
   // theme MIDI (When the Kirrinji Bloom) at 100 quarter-BPM, C major with
@@ -1485,9 +1486,19 @@
     state.tonicMidi = 48; // C3 is the fixed gameplay tonic in all normal player and NPC performances.
     state.scaleName = 'Pentatonic Minor'; // Gameplay's five pitch classes are C, Eb, F, G, Bb.
   }
+  // Figures from the player's own library (or the Lab's editor), keyed by id.
+  function setCustomFigureList(list) {
+    state.customFigures = {};
+    for (const source of Array.isArray(list) ? list : []) {
+      const pattern = window.PickingPatterns?.normalize(source);
+      if (pattern) state.customFigures[pattern.id] = {...pattern,kind:'custom',label:pattern.name,short:pattern.name.slice(0,9).toUpperCase(),ringLabel:pattern.name.slice(0,9)};
+    }
+  }
+
   function applyGameInstrumentSlots() {
     if (!GAME_INSTRUMENT_KEY) return;
     try {
+      setCustomFigureList(window.PickingPatterns?.storedPatterns());
       const slots = window.parent.InstrumentPatternLoadout?.getSlots?.(GAME_INSTRUMENT_KEY); // Pulls this character's saved patterns for the currently equipped instrument.
       if (!Array.isArray(slots)) return;
       normalizeAutoPickSlots(slots);
@@ -1844,7 +1855,7 @@
   }
 
   function normalizeAutoPickSlots(slots = state.autoPickSlots) {
-    const validIds = Object.keys(AUTO_PICK_PATTERN_LIBRARY); // All four directions are fully slottable, including Single Note.
+    const validIds = [...Object.keys(AUTO_PICK_PATTERN_LIBRARY),...Object.keys(state.customFigures || {})]; // All four directions are fully slottable, including Single Note.
     const normalized = Array.from({length:4}, (_, index) => {
       const candidate = Array.isArray(slots) ? slots[index] : null;
       return candidate && validIds.includes(candidate) ? candidate : DEFAULT_AUTO_PICK_SLOTS[index];
@@ -2754,9 +2765,9 @@
       forward:{steps:ascending.map(midi => noteStep(midi)),label:'forward roll'},
       reverse:{steps:descending.map(midi => noteStep(midi)),label:'reverse roll'},
       forwardReverse:{steps:[...ascending,...descending].map(midi => noteStep(midi)),label:'forward–reverse roll'},
-      alberti:{steps:[fretMidi,low,high,mid,high].map(midi => noteStep(midi)),label:'melody-led Alberti figure'},
-      baroque:{steps:[fretMidi,low,mid,high,mid,low].map(midi => noteStep(midi)),label:'Baroque broken-chord cycle'},
-      romantic:{steps:[fretMidi,low - 12,low,mid,high,fretMidi + 12].map((midi,index) => noteStep(midi,index === 1 ? .72 : .84)),label:'Romantic harp sweep'}
+      alberti:{steps:[fretMidi,low,high,mid,high].map(midi => noteStep(midi)),label:'braid'},
+      baroque:{steps:[fretMidi,low,mid,high,mid,low].map(midi => noteStep(midi)),label:'lattice'},
+      romantic:{steps:[fretMidi,low - 12,low,mid,high,fretMidi + 12].map((midi,index) => noteStep(midi,index === 1 ? .72 : .84)),label:'cascade'}
     };
     if (definition.arpStyle === 'alternating') {
       const direction = assignSlowArpDirection(fret);
@@ -4183,7 +4194,7 @@
   }
 
   function pluckIntervalMs(mode) {
-    const definition = FRETTED_PLUCK_MODES[mode];
+    const definition = FRETTED_PLUCK_MODES[mode] || state.customFigures?.[mode];
     const bpm = activeClockBpm(); // Auto Pick subdivisions use the same tempo as the audible transport, including an NPC leader.
     return definition ? (60000 / bpm) / autoPickDivision(mode) : 0;
   }
@@ -4235,7 +4246,7 @@
     const pulseClock = sharedTransportData(pulseTarget); // Use the harmony that will sound at the scheduled subdivision, not the previous chord from audio look-ahead.
     const pattern = automaticPatternSteps(fretMidi,fret,state.pluckInputMode,pulseClock);
     const songStep = Math.round((pulseClock.transportElapsedMs - (state.game.active ? pulseClock.countInMs : 0)) / pluckIntervalMs(state.pluckInputMode));
-    const patternIndex = usesAdaptiveFigure(state.pluckInputMode) ? modulo(songStep,pattern.steps.length) : state.pluckStep % pattern.steps.length; // Lab figures keep their place in the bar across taps.
+    const patternIndex = definition.kind === 'custom' || usesAdaptiveFigure(state.pluckInputMode) ? modulo(songStep,pattern.steps.length) : state.pluckStep % pattern.steps.length; // Lab figures keep their place in the bar across taps.
     const step = pattern.steps[patternIndex];
     state.pluckStep += 1;
     fret.autoPulseCount = (fret.autoPulseCount || 0) + 1;
@@ -4261,7 +4272,12 @@
           if (!HOSTED_FLUTE_PERFORMANCE && voice && Number(step?.gate) > 0) setTimeout(() => stopVoice(voice,.035),Math.max(24,interval * Number(step.gate))); // A flute holds until a new pitch rather than a pluck's short gate.
           return voice;
         };
-        if (step?.type === 'note') {
+        if (step?.type === 'chord') {
+          for (const [index,midi] of step.midis.entries()) {
+            const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null;
+            void playAuditoryOnlyMidi(midi,`${voiceKey}:n${index}`,0.78 * step.velocity * (midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN) / Math.sqrt(step.midis.length),gestureChannel,true,pulseTarget);
+          }
+        } else if (step?.type === 'note') {
           const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null; // A fresh prepared voice leaves the previous pluck ringing.
           const voice = gateVoice(await playAuditoryOnlyMidi(step.midi,voiceKey,0.78 * (step.velocity || 1) * (step.midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN),gestureChannel,true,pulseTarget));
           if (voice) refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()} · ${pattern.label}:</strong> ${patternIndex === 0 ? 'auditory melody return' : 'auditory chord voice'} ${midiName(step.midi)} · automatic continuation only · ${currentHarmonyData().chordName}`;
@@ -4300,7 +4316,7 @@
   }
 
   function startFrettedPluckMode(mode, source = 'left stick') {
-    if (!AUTO_PICK_PATTERN_LIBRARY[mode]) return;
+    if (!AUTO_PICK_PATTERN_LIBRARY[mode] && !state.customFigures?.[mode]) return;
     interruptSuccessfulPreviewForPlayer(source);
     if (state.pluckInputMode !== mode) interruptAutoReleaseTail(`mode changed by ${source}`);
     if (state.pluckInputMode === mode && (isLatchedAutoBankLayout() || state.pluckTimer)) return; // A latched Auto Pick direction remains selected without being repeatedly re-armed at center.
@@ -6178,7 +6194,7 @@
       state.timingPromptBeats = clamp(Math.round(Number(state.timingPromptBeats) || 4),1,8);
       state.latchedMiddleOffset = [4,8].includes(Number(state.latchedMiddleOffset)) ? Number(state.latchedMiddleOffset) : 4;
       normalizeAutoPickSlots(state.autoPickSlots);
-      if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode]) state.pluckInputMode = 'direct';
+      if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode] && !state.customFigures?.[state.pluckInputMode]) state.pluckInputMode = 'direct';
       state.leftStickSector = clamp(Math.round(Number(state.leftStickSector) || leftStickModeIds().indexOf(state.pluckInputMode)),0,3);
     } catch (error) {
       log('Settings load failed', error.message);
@@ -6187,7 +6203,7 @@
 
   function syncControlsFromState() {
     normalizeAutoPickSlots(state.autoPickSlots);
-    if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode]) state.pluckInputMode = 'direct';
+    if (!AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode] && !state.customFigures?.[state.pluckInputMode]) state.pluckInputMode = 'direct';
     state.layoutPreset = 'five-bank-auto';
     state.leftStickSector = clamp(Math.round(Number(state.leftStickSector) || leftStickModeIds().indexOf(state.pluckInputMode)),0,3);
     refs.visualPresetSelect.value = state.visualPreset;
@@ -7425,7 +7441,7 @@
   async function startSuccessfulPlaythroughPreview() {
     try {
       await ensureAudio();
-      const mode = AUTO_PICK_PATTERN_LIBRARY[state.pluckInputMode] ? state.pluckInputMode : 'direct';
+      const mode = automaticPatternDefinition(state.pluckInputMode) === AUTO_PICK_PATTERN_LIBRARY.direct ? 'direct' : state.pluckInputMode;
       startSong(state.selectedSong,{demoMode:mode});
       refs.previewPlaythroughBtn?.classList.add('active');
       toast(`Previewing with ${automaticPluckLabel(mode)}`,2200);
@@ -8299,13 +8315,7 @@
       }
       return this.autoPickAuditionState();
     },
-    setCustomFigures(list) {
-      state.customFigures = {};
-      for (const source of Array.isArray(list) ? list : []) {
-        const pattern = window.PickingPatterns.normalize(source);
-        if (pattern) state.customFigures[pattern.id] = {...pattern,kind:'custom',label:pattern.name};
-      }
-    },
+    setCustomFigures(list) { setCustomFigureList(list); },
     classicFigureList() {
       return Object.entries(AUTO_PICK_PATTERN_LIBRARY).filter(([id]) => !id.endsWith('-classic')).map(([id,entry]) => ({id,label:entry.label,category:entry.category,description:entry.description}));
     },
@@ -8320,6 +8330,7 @@
       try {
         const steps = automaticPatternSteps(fretMidi,{slowRollDirection:'forward'},mode,clock).steps.map(step => {
           if (step.type === 'note') return [step.midi];
+          if (step.type === 'chord') return step.midis;
           if (step.type !== 'strum' && step.type !== 'boom') return [];
           return melodyTopStrumMidis(fretMidi,step.type === 'boom' ? 'boom' : step.voicing || 'full',clock);
         });
@@ -8419,7 +8430,7 @@
     },
     setAutoPickSlot(sector, mode) {
       if (GAME_OVERWORLD_MUSIC) return false; // Slot assignments belong to the equipped instrument in the game's Loadout tab.
-      if (!Number.isInteger(sector) || sector < 0 || sector > 3 || !AUTO_PICK_PATTERN_LIBRARY[mode]) return false;
+      if (!Number.isInteger(sector) || sector < 0 || sector > 3 || !(AUTO_PICK_PATTERN_LIBRARY[mode] || state.customFigures?.[mode])) return false;
       normalizeAutoPickSlots();
       state.autoPickSlots[sector] = mode;
       setLeftStickSector(sector, 'host-pattern-selector');

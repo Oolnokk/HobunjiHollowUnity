@@ -1,8 +1,12 @@
 // Picking Pattern Workshop: audition, classify and author figures on a piano roll. All sound comes from the hosted engine.
 (() => {
   'use strict';
-  const STORAGE_KEY = 'hobunji.pickingWorkshop.v1';
   const model = window.PickingPatterns;
+  const STORAGE_KEY = model?.STORAGE_KEY;
+  const playerMode = new URLSearchParams(location.search).has('player'); // Opened from the game's Loadout → Instrument.
+  // In player mode only the figures the game offers are shown beside the player's own.
+  const PLAYER_LAB = ['arp-forward-8','arp-forward-reverse-16','arp-alternating-8','tremolo-8'];
+  const PLAYER_CLASSIC = ['arp-forward-8','arp-reverse-8','arp-alternating-8','tremolo-8','tremolo-16','tremolo-triplet','tremolo-burst-16','strum-1','strum-rasgueado-16','strum-waltz'];
   const root = document.getElementById('pickingWorkshop');
   const engine = document.getElementById('engine');
   if (!root || !model || !engine) return;
@@ -27,18 +31,25 @@
     };
   }
   function status(message,tone = '') { const node = el('workshopStatus'); node.textContent = message; node.className = `status ${tone}`.trim(); }
+  // The pattern on screen is kept too, so closing the page before pressing Save loses nothing.
+  function keepDraft() {
+    try { localStorage.setItem(STORAGE_KEY,JSON.stringify({...store,draft})); }
+    catch (error) { status(`Could not save in this browser: ${error.message}. Export JSON to keep your work.`,'warn'); }
+  }
   function save() {
     if (bridge) register();
-    try { localStorage.setItem(STORAGE_KEY,JSON.stringify(store)); }
-    catch (error) { status(`Could not save in this browser: ${error.message}. Export JSON to keep your work.`,'warn'); }
+    keepDraft();
   }
 
   function entries() {
-    return [
+    const all = [
       ...bridge.autoPickAuditionState().patterns.map(entry => ({id:entry.id,variant:'lab',label:entry.label,group:'Music Lab (meter-adaptive)'})),
       ...bridge.classicFigureList().filter(entry => entry.id !== 'direct').map(entry => ({id:entry.id,variant:'classic',label:entry.label,group:'Classic (old gameplay version)'})),
       ...store.patterns.map(pattern => ({id:pattern.id,variant:'custom',label:pattern.name,group:'Your patterns'}))
     ];
+    if (!playerMode) return all;
+    return all.filter(entry => entry.variant === 'custom' || (entry.variant === 'lab' ? PLAYER_LAB : PLAYER_CLASSIC).includes(entry.id))
+      .map(entry => ({...entry,group:entry.variant === 'custom' ? entry.group : 'Built-in (Copy to start from one)'}));
   }
 
   function renderLibrary() {
@@ -76,6 +87,7 @@
       copy.type = 'button';
       copy.textContent = entry.variant === 'custom' ? 'Edit' : 'Copy';
       copy.onclick = () => edit(entry);
+      select.hidden = playerMode;
       row.append(play,select,copy);
       list.appendChild(row);
     }
@@ -96,7 +108,7 @@
     const described = bridge.describeFigure(entry.id,entry.variant);
     if (!described) return;
     draft = entry.variant === 'custom' ? described : model.normalize({...described,id:newId(),name:`${entry.label} copy`});
-    register(); renderComposer();
+    register(); keepDraft(); renderComposer();
     const missed = described.missed ? ` ${described.missed} note(s) fell outside the grid and were left out.` : '';
     status(entry.variant === 'custom' ? `Editing ${entry.label}.` : `${entry.label} is on the grid, shown on the current chord.${missed}`,'good');
     el('workshopGrid').scrollIntoView({block:'nearest'});
@@ -104,7 +116,7 @@
 
   // Edits are heard straight away when this pattern is the one playing.
   function changed() {
-    register();
+    register(); keepDraft();
     if (playingKey === `custom|${draft.id}`) bridge.auditionFigure(draft.id,'custom');
   }
 
@@ -210,11 +222,23 @@
   function start() {
     bridge = engine.contentWindow?.HobunjiMusicControlBridge;
     if (!bridge?.auditionFigure || el('playBtn').disabled) { setTimeout(start,250); return; }
-    try { store = clean(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')); }
+    let savedDraft = null;
+    try { const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); savedDraft = saved.draft; store = clean(saved); }
     catch (error) { status(`Saved workshop data was unreadable: ${error.message}`,'warn'); }
-    draft = blank(); register();
+    draft = model.normalize(savedDraft) || blank(); register();
     el('workshopFilter').onchange = renderLibrary;
-    el('workshopName').oninput = () => { draft.name = el('workshopName').value; };
+    el('workshopName').oninput = () => { draft.name = el('workshopName').value; keepDraft(); };
+    el('workshopStop').onclick = () => el('stopBtn').click();
+    el('workshopImportFile').onclick = () => el('workshopFile').click();
+    el('workshopFile').onchange = async () => {
+      const file = el('workshopFile').files?.[0];
+      if (file) importData(await file.text());
+      el('workshopFile').value = '';
+    };
+    // Play with the real pluck the game uses (not the engine's synthetic stand-in) unless a custom sound was imported.
+    addEventListener('pointerdown',() => {
+      if (!localStorage.getItem('hobunji.kurrayaCustomSample.v1') && !bridge.mixState().kurrayaSampleImported) el('bundledKurrayaBtn').click();
+    },{capture:true,once:true});
     el('workshopBars').onchange = () => setBars(Number(el('workshopBars').value));
     el('auditionMeterSelect').addEventListener('change',() => setTimeout(renderComposer));
     el('tonicSelect').addEventListener('change',() => setTimeout(renderComposer));
@@ -229,7 +253,7 @@
       store.patterns = store.patterns.filter(entry => entry.id !== draft.id);
       delete store.marks[`custom|${draft.id}`];
       draft = blank();
-      save(); renderLibrary(); renderComposer(); status('Deleted.');
+      register(); save(); renderLibrary(); renderComposer(); status('Deleted.');
     };
     el('workshopExport').onclick = () => {
       el('workshopJson').value = exportData();
@@ -244,5 +268,6 @@
     renderLibrary(); renderComposer();
     status('Ready. Tap a figure to hear it; tap another to compare while the song keeps going.');
   }
+  if (playerMode) document.body.classList.add('player-mode');
   start();
 })();

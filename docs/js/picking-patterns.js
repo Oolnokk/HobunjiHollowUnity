@@ -66,5 +66,30 @@
     return {steps:cells,missed};
   }
 
-  window.PickingPatterns = Object.freeze({VOICES,ACCENTS,DIVISION,MAX_STEPS,normalize,compile,describe,meterVelocity});
+  // Figures shipped with the game that were written in the editor.
+  const BEAT_GALLOP = [0,2,3]; // Sixteenths struck in every beat; the second one rests.
+  const BUILTINS = Object.freeze([Object.freeze({id:'strum-1',name:'Strum 1',division:DIVISION,cycle:'bar',
+    steps:Array.from({length:12},(_,slot) => ({voices:BEAT_GALLOP.includes(slot % DIVISION) ? ['f0','f-1','r-1'] : [],accent:'auto'}))})]);
+
+  // The player's library, shared by the editor, the game's loadout and the instrument (same browser and origin).
+  const STORAGE_KEY = 'hobunji.pickingWorkshop.v1';
+  function readStore() {
+    try { return JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) || '{}') || {}; }
+    catch (_) { return {}; }
+  }
+  function storedPatterns() {
+    const list = readStore().patterns;
+    return (Array.isArray(list) ? list : []).map(normalize).filter(Boolean);
+  }
+  // Merges an exported file into the library by pattern id; returns how many patterns it held.
+  function importText(text) {
+    const incoming = (JSON.parse(text)?.patterns || []).map(normalize).filter(Boolean);
+    if (!incoming.length) throw new Error('no patterns found in that file');
+    const store = readStore();
+    const byId = new Map([...storedPatterns(),...incoming].map(pattern => [pattern.id,pattern]));
+    globalThis.localStorage.setItem(STORAGE_KEY,JSON.stringify({...store,patterns:[...byId.values()]}));
+    return incoming.length;
+  }
+
+  window.PickingPatterns = Object.freeze({BUILTINS,STORAGE_KEY,storedPatterns,importText,VOICES,ACCENTS,DIVISION,MAX_STEPS,normalize,compile,describe,meterVelocity});
 })();

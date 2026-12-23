@@ -118,6 +118,7 @@
   #workshopGrid td.now{background:#3a5a45}
   #workshopGrid td.now button:not(.on){background:#3a5a45}
   #workshopJson{width:100%;margin-top:10px;background:#0b1421;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 monospace}
+  body.player-mode header,body.player-mode .tool-tabs,body.player-mode #songPane>:not(#pickingWorkshop),body.player-mode #puzzlePane,body.player-mode #sfxPane,body.player-mode #workshopFilter,body.player-mode label:has(>#workshopFilter){display:none}
   .arrangement-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
   .arrangement-palette{display:flex;flex-wrap:wrap;gap:7px}
   .arrangement-palette button{min-width:72px}
@@ -208,11 +209,14 @@
     <p class="note">Sixteenth notes. Rows are the current chord's root, 3rd and 5th in each octave, so the same pattern follows every chord change. Notes in one column sound together. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own. Copy any figure above to see where its notes fall.</p>
     <div class="actions">
       <button id="workshopHear" class="primary" type="button">▶ Play pattern</button>
+      <button id="workshopStop" class="stop" type="button">■ Stop</button>
       <button id="workshopSave" class="good" type="button">Save</button>
       <button id="workshopNew" type="button">New</button>
       <button id="workshopDelete" class="stop" type="button">Delete</button>
       <button id="workshopExport" type="button">⬇ Export JSON</button>
       <button id="workshopImport" type="button">Import JSON below</button>
+      <button id="workshopImportFile" type="button">Import JSON file</button>
+      <input id="workshopFile" type="file" accept=".json,application/json" hidden>
     </div>
     <textarea id="workshopJson" rows="4" spellcheck="false" aria-label="Workshop JSON" placeholder="Export writes your patterns and classifications here; paste JSON and press Import to merge it."></textarea>
   </section>
@@ -293,7 +297,7 @@
     <pre id="diagnostics">engine=loading</pre>
   </details>
 
-  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223audioUnlock1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
+  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223strumOne1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
 
   </section>
 
@@ -401,8 +405,8 @@
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
 <script src="../../js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=3"></script>
-<script src="pattern-workshop.js?v=3" defer></script>
+<script src="../../js/picking-patterns.js?v=5"></script>
+<script src="pattern-workshop.js?v=5" defer></script>
 <script>
 (() => {
   'use strict';
