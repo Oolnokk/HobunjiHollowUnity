@@ -193,8 +193,8 @@ assert.match(rigSource,
   'Uumkaoii uses the supplied shoulderGrip');
 const femalePerch = rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['kenkari::female'].anchors.shoulderPerch; // Read the installed authored profile, not an outdated source tuple.
 assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.position)),
-  { x: -0.152092307435453, y: 0.21357246118307222, z: 0 },
-  'Kenkari female retains her authored shoulder coordinates');
+  { x: 0.1521, y: 0.2136, z: 0 },
+  'Kenkari female outward perch is her authored two-state coordinate');
 assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.scale)), { x: 0.8, y: 0.8, z: 0.8 },
   'Kenkari female starts at the shared 0.8 authored perch scale');
 assert.strictEqual(rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['rakakoan::female'].anchors.shoulderPerch, femalePerch,

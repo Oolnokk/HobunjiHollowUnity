@@ -129,6 +129,14 @@
     'engh-sho::female': [-0.18678622648700421,0.69825,0],
   });
 
+  const preTwoStatePerches = Object.freeze({ // Stock pixel-perch XYZ replaced by the 2026-12-23 two-state perches; exact saved copies migrate.
+    'tletingan::male': [-0.2448354156580218,0.38762174012713624,0], 'tletingan::female': [-0.19326419458235525,0.38220450093854685,0],
+    'engh-sho::male': [-0.28930388062923146,0.7000103424366998,0], 'engh-sho::female': [-0.24108869039640451,0.6495198023830328,0],
+    'mao-ao::female': [-0.23898599170593354,0.646996571654354,0], 'kenkari::male': [-0.18055321970300925,0.2806045705813891,0],
+    'kenkari::female': [-0.152092307435453,0.21357246118307222,0], 'mashtzarr::male': [-0.38790571007816155,0.5709160879627874,0],
+    'mashtzarr::female': [-0.23738814386776136,0.5741088067402718,0], 'nohuknuk::male': [-0.35,0.7,0],
+  });
+
   const DRENKIRRA_SHOULDER_GRIP_YAW_DEG_UNUSED = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
   const creatureRecords = [
     ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[-0.0036970156287619823,-0.11914729549653388,0.09707381568917758],[[2,2],[2,2],[0.9,0.9]],null],
@@ -316,24 +324,6 @@
     };
   }
 
-  // Two authored shoulder-pet observation states. shoulderPerch is the outward pose; shoulderPerchInward
-  // replaces the old blanket 180° turn with its own yaw + translation (js/shoulder-pet-attachment-runtime.js).
-  // Species without an inward row keep the legacy half-turn until one is authored in Rig Coordinates.
-  const authoredShoulderPerchStates = Object.freeze({
-    'mao-ao::male': { outward: { position: [0.134, 0.64, -0.015], yaw: 80 }, inward: { position: [0.192, 0.64, -0.005], yaw: 290 } }, // 2026-12-23 Rig Coordinates screenshots.
-  });
-  for (const [key, states] of Object.entries(authoredShoulderPerchStates)) {
-    const perch = masterCharacters[key]?.anchors?.shoulderPerch;
-    if (!perch) continue;
-    perch.position = { x: states.outward.position[0], y: states.outward.position[1], z: states.outward.position[2] };
-    perch.rotationDeg = { x: 0, y: states.outward.yaw, z: 0 };
-    masterCharacters[key].anchors.shoulderPerchInward = {
-      position: { x: states.inward.position[0], y: states.inward.position[1], z: states.inward.position[2] },
-      rotationDeg: { x: 0, y: states.inward.yaw, z: 0 },
-      scale: clone(perch.scale), // One perch size; only the pose differs between the two states.
-    };
-  }
-
   // Old Man Nohuknuk's bipedal-monster limb anchors are independent of Engh-sho.
   // Rig Coordinates can subsequently author his hands, feet and posterior without editing the donor.
   const nohuknukCharacterRig = clone(masterCharacters['engh-sho::male']); // Separate NPC anatomy used by the hybrid assembler and GLB solvers.
@@ -358,6 +348,41 @@
     sourcePixel: { ...nohuknukPerchPixel },
   }; // Creature-sprite dimensions supply Nohuknuk's authored shoulder frame.
   masterCharacters['nohuknuk::male'] = nohuknukCharacterRig;
+
+  // Two authored shoulder-pet observation states. shoulderPerch is the outward pose; shoulderPerchInward
+  // replaces the old blanket 180° turn with its own yaw + translation (js/shoulder-pet-attachment-runtime.js).
+  // Mao'ao male is hand-authored (2026-12-23 Rig Coordinates screenshots). Every other carrier copies its
+  // yaws (80 outward / 290 inward) and its inward-minus-outward translation (+0.058 X, +0.010 Z), calculated
+  // from that carrier's previous perch: outward = the side the flipped portrait pixel showed it on (|x|, y, z),
+  // inward = outward + Mao'ao's translation. All are literal XYZ (no portrait pixel). Derived species inherit their donor's.
+  const authoredShoulderPerchStates = Object.freeze({
+    'mao-ao::male': { outward: { position: [0.134, 0.64, -0.015], yaw: 80 }, inward: { position: [0.192, 0.64, -0.005], yaw: 290 } },
+    'tletingan::male': { outward: { position: [0.2448, 0.3876, 0], yaw: 80 }, inward: { position: [0.3028, 0.3876, 0.01], yaw: 290 } },
+    'tletingan::female': { outward: { position: [0.1933, 0.3822, 0], yaw: 80 }, inward: { position: [0.2513, 0.3822, 0.01], yaw: 290 } },
+    'engh-sho::male': { outward: { position: [0.2893, 0.7, 0], yaw: 80 }, inward: { position: [0.3473, 0.7, 0.01], yaw: 290 } },
+    'engh-sho::female': { outward: { position: [0.2411, 0.6495, 0], yaw: 80 }, inward: { position: [0.2991, 0.6495, 0.01], yaw: 290 } },
+    'mao-ao::female': { outward: { position: [0.239, 0.647, 0], yaw: 80 }, inward: { position: [0.297, 0.647, 0.01], yaw: 290 } },
+    'kenkari::male': { outward: { position: [0.1806, 0.2806, 0], yaw: 80 }, inward: { position: [0.2386, 0.2806, 0.01], yaw: 290 } },
+    'kenkari::female': { outward: { position: [0.1521, 0.2136, 0], yaw: 80 }, inward: { position: [0.2101, 0.2136, 0.01], yaw: 290 } },
+    'mashtzarr::male': { outward: { position: [0.3879, 0.5709, 0], yaw: 80 }, inward: { position: [0.4459, 0.5709, 0.01], yaw: 290 } },
+    'mashtzarr::female': { outward: { position: [0.2374, 0.5741, 0], yaw: 80 }, inward: { position: [0.2954, 0.5741, 0.01], yaw: 290 } },
+    'nohuknuk::male': { outward: { position: [0.35, 0.7, 0], yaw: 80 }, inward: { position: [0.408, 0.7, 0.01], yaw: 290 } },
+  });
+  for (const [key, states] of Object.entries(authoredShoulderPerchStates)) {
+    const profile = masterCharacters[key];
+    const perch = profile?.anchors?.shoulderPerch;
+    if (!perch) continue;
+    perch.position = { x: states.outward.position[0], y: states.outward.position[1], z: states.outward.position[2] };
+    perch.rotationDeg = { x: 0, y: states.outward.yaw, z: 0 };
+    delete perch.sourcePixel; // Hand-placed XYZ, not a portrait pixel, in game and editor alike.
+    profile.shoulderPerchRule = { ...profile.shoulderPerchRule, sourcePixel: null, positionAuthored: true };
+    profile.anchors.shoulderPerchInward = {
+      position: { x: states.inward.position[0], y: states.inward.position[1], z: states.inward.position[2] },
+      rotationDeg: { x: 0, y: states.inward.yaw, z: 0 },
+      scale: clone(perch.scale), // One perch size; only the pose differs between the two states.
+    };
+  }
+
 
   const masterCreatures = {};
   for (const [kind, saddle, saddleSource, saddleOffset, saddlePixel, midlineSearchRadiusPx, shoulderGrip, scales, grehlrSizeScaleDefaultVersion] of creatureRecords) {
@@ -724,7 +749,7 @@
       const badV1 = badV1HandShoulders[key];
       merged.anchors.leftHandShoulder = reconcileAnchor(merged.anchors.leftHandShoulder, canonical.anchors.leftHandShoulder, badV1?.left);
       merged.anchors.rightHandShoulder = reconcileAnchor(merged.anchors.rightHandShoulder, canonical.anchors.rightHandShoulder, badV1?.right);
-      merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, v9StaleShoulderPerches[key]);
+      merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, [...normalizeStalePositions(v9StaleShoulderPerches[key]), ...normalizeStalePositions(preTwoStatePerches[key])].map(position => [position.x, position.y, position.z]));
       if (canonical.anchors.shoulderPerch?.sourcePixel && !merged.anchors.shoulderPerch.sourcePixel && merged.shoulderPerchRule?.positionAuthored !== true) {
         // Recovery: the Animation Author once saved its display-only game-resolved perch position over the authored XYZ and dropped the source pixel.
         merged.anchors.shoulderPerch.position = clone(canonical.anchors.shoulderPerch.position);
@@ -753,9 +778,11 @@
         if (output.characters[sourceKey]) output.characters[aliasKey] = output.characters[sourceKey];
       }
     }
-    for (const profile of Object.values(output.characters)) {
+    for (const [key, profile] of Object.entries(output.characters)) {
       const rotation = profile?.anchors?.shoulderPerch?.rotationDeg; // Migrate only the exact retired stock yaws; other authored values stay.
-      if (rotation && STALE_PERCH_YAWS.some(stale => sameNumber(rotation.y, stale))) profile.anchors.shoulderPerch.rotationDeg = { ...rotation, y: CHARACTER_PERCH_YAW };
+      const [species, gender] = key.split('::');
+      const stockYaw = (masterCharacters[key] || masterCharacters[`${characterTransformAliases[species] || species}::${gender}`])?.anchors?.shoulderPerch?.rotationDeg?.y ?? CHARACTER_PERCH_YAW; // Two-state carriers' outward yaw.
+      if (rotation && STALE_PERCH_YAWS.some(stale => sameNumber(rotation.y, stale))) profile.anchors.shoulderPerch.rotationDeg = { ...rotation, y: stockYaw };
     }
     for (const kind of Object.keys(masterCreatures)) {
       const canonical = masterCreature(kind);

@@ -51,8 +51,8 @@ assert.strictEqual(profiles.characters['mao-ao::male'].handShoulderRule.position
 assert.strictEqual(profiles.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor, 47.59386702606408, 'Mao-ao male posterior is the baked in-game value');
 assert.strictEqual(profiles.characters['mao-ao::female'].anatomy.portraitScale, 0.8, 'latest authored Mao-ao female body scale must remain authoritative');
 assert.strictEqual(profiles.characters['mashtzarr::male'].anatomy.portraitScale, 1.18, 'latest authored Mashtzarr male body scale must remain authoritative');
-assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position.y, 0.7000103424366998, 'Engh-sho male perch XYZ fallback is its right-hand shoulder target');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['engh-sho::male'].anchors.shoulderPerch.sourcePixel)), { x: 53.60656565656566, y: 128.5 }, 'Engh-sho male perch is back on its session-start portrait pixel');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position)), { x: 0.2893, y: 0.7, z: 0 }, 'Engh-sho male outward perch: previous pixel side, Mao\'ao yaw');
+assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.sourcePixel, undefined, 'Engh-sho male perch is hand-placed XYZ');
 
 // 2026-12-23: Garanki (Mao-ao male) has two hand-placed perch states, outward and inward, each with its own yaw + XYZ.
 assert.strictEqual(profiles.characters['mao-ao::male'].shoulderPerchRule.positionAuthored, true, 'Garanki perch is hand-placed XYZ');
@@ -60,9 +60,14 @@ assert.strictEqual(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sou
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerch.rotationDeg)), { x: 0, y: 80, z: 0 }, 'Garanki outward perch yaw');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerchInward)), { position: { x: 0.192, y: 0.64, z: -0.005 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Garanki inward perch state');
 assert.strictEqual(profiles.characters['ghoul::male'].anchors.shoulderPerchInward.rotationDeg.y, 290, 'Ghoul male inherits the Mao-ao inward perch');
-assert.strictEqual(profiles.characters['mao-ao::female'].anchors.shoulderPerchInward, undefined, 'unauthored carriers keep the legacy half-turn');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::female'].anchors.shoulderPerchInward)), { position: { x: 0.297, y: 0.647, z: 0.01 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Mao-ao female inward = outward + Mao\'ao male translation, Mao\'ao inward yaw');
 // Fixed authored perch sizes: every carrier starts at 0.8 (2026-12-20) for hand tuning.
-const handPlacedPerches = { 'mao-ao::male': { x: 0.134, y: 0.64, z: -0.015 } }; // 2026-12-23 two-state Garanki perch; the rest stay on their portrait pixels.
+const handPlacedPerches = { // 2026-12-23 two-state perches: every carrier is literal outward XYZ.
+  'mao-ao::male': { x: 0.134, y: 0.64, z: -0.015 }, 'tletingan::male': { x: 0.2448, y: 0.3876, z: 0 }, 'tletingan::female': { x: 0.1933, y: 0.3822, z: 0 },
+  'engh-sho::male': { x: 0.2893, y: 0.7, z: 0 }, 'engh-sho::female': { x: 0.2411, y: 0.6495, z: 0 }, 'mao-ao::female': { x: 0.239, y: 0.647, z: 0 },
+  'kenkari::male': { x: 0.1806, y: 0.2806, z: 0 }, 'kenkari::female': { x: 0.1521, y: 0.2136, z: 0 },
+  'mashtzarr::male': { x: 0.3879, y: 0.5709, z: 0 }, 'mashtzarr::female': { x: 0.2374, y: 0.5741, z: 0 },
+};
 const authoredPerchScales = {
   'tletingan::male': 0.8, 'tletingan::female': 0.8,
   'engh-sho::male': 0.8, 'engh-sho::female': 0.8,
@@ -94,7 +99,8 @@ assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': old
 
 // Nohuknuk has an independent male bipedal-monster rig and a native 1x attack orbit.
 const nohuknukRig = profiles.characters['nohuknuk::male'];
-assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.position)), JSON.parse(JSON.stringify(nohuknukRig.anchors.rightHandShoulder.position)), 'Nohuknuk shoulder pet grip must match his own right shoulder');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.position)), { x: 0.35, y: 0.7, z: 0 }, 'Nohuknuk outward perch is his own shoulder on the flipped-portrait side');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerchInward.position)), { x: 0.408, y: 0.7, z: 0.01 }, 'Nohuknuk inward perch copies the Mao\'ao translation');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.scale)), { x: 0.8, y: 0.8, z: 0.8 }, 'Nohuknuk keeps independent authored perch scale');
 
 // 2026-12-21: posterior floor percents are what the game showed once the retired 2026-09-04 snapshot overlay ran.
@@ -572,13 +578,13 @@ console.log('attachment rig master tests passed');
 // Carrier perch yaw: +30 in the game's frame; saved copies of the retired +/-61 migrate, other yaws stay.
 {
   const yawProfiles = w.HOBUNJI_ATTACHMENT_RIG_MASTER.profiles.characters;
-  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, key === 'mao-ao::male' ? 80 : 30, key + ' perch yaw is +30 (Garanki: authored two-state outward 80)');
+  for (const [key, profile] of Object.entries(yawProfiles)) assert.strictEqual(profile.anchors.shoulderPerch.rotationDeg.y, 80, key + ' outward perch yaw is Mao\'ao\'s 80');
   const savedYaw = JSON.parse(JSON.stringify(profiles));
   savedYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y = -61;
   savedYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y = 61;
   savedYaw.characters['kenkari::male'].anchors.shoulderPerch.rotationDeg.y = 40;
   const migratedPerchYaw = guard.reconcileProfiles(savedYaw);
-  assert.strictEqual(migratedPerchYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y, 30, 'mirrored -61 perch yaw migrates to +30');
-  assert.strictEqual(migratedPerchYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y, 30, 'retired +61 perch yaw migrates to +30');
+  assert.strictEqual(migratedPerchYaw.characters['engh-sho::female'].anchors.shoulderPerch.rotationDeg.y, 80, 'mirrored -61 perch yaw migrates to the outward 80');
+  assert.strictEqual(migratedPerchYaw.characters['engh-sho::male'].anchors.shoulderPerch.rotationDeg.y, 80, 'retired +61 perch yaw migrates to the outward 80');
   assert.strictEqual(migratedPerchYaw.characters['kenkari::male'].anchors.shoulderPerch.rotationDeg.y, 40, 'other authored perch yaws are kept');
 }
