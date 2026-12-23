@@ -428,7 +428,7 @@
           namedEntry.label = entranceLabel(namedEntry, bldg);
         }
         const hasAnyEntryAtDoor = !!doorEntry;
-        if (!workspaceEntry && !hasAnyEntryAtDoor && !worldTownTransitions.find(t => t.id === eid)) {
+        if (!bldg.noEntrance && !workspaceEntry && !hasAnyEntryAtDoor && !worldTownTransitions.find(t => t.id === eid)) {
           worldTownTransitions.push({
             id: eid, area: 'town', col: eCol, row: eRow, buildingId: bldg.id,
             label: entranceLabel({ target: 'interior' }, bldg),

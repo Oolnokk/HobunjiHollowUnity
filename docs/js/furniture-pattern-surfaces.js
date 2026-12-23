@@ -205,6 +205,24 @@
     };
   }
 
+  const ASSET_BASE = globalThis.document?.currentScript?.src ? new URL('../', document.currentScript.src).href : ''; // docs/, from any page that loads this module.
+  const backdrops = new Map(); // Texture file name -> promise of its image.
+  function loadBackdrop(name) {
+    if (!/^[\w-]+\.png$/.test(name)) return Promise.resolve(null);
+    if (!backdrops.has(name)) backdrops.set(name, new Promise(resolve => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => { backdrops.delete(name); resolve(null); }; // Falls back to the plain dyed base; a later render retries.
+      image.src = `${ASSET_BASE}assets/textures/${name}`;
+    }));
+    return backdrops.get(name);
+  }
+  function dyedBackdrop(image, name, color) {
+    const rgb = [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16));
+    if (typeof window.getShadeFillCanvas !== 'function') return image;
+    return window.getShadeFillCanvas(image, `furniture-backdrop:${name}`, { mode: 'shadeFill', rgb, options: window.getPortraitTintingConfig?.() }); // Same recolor as building textures.
+  }
+
   async function renderTile(raw, patternOverride, size = [TILE_PX, TILE_PX]) {
     const record = normalize(raw); // Validation is shared by the author preview and runtime.
     if(record.solid){const canvas=document.createElement('canvas');canvas.width=size[0];canvas.height=size[1];const ctx=canvas.getContext('2d');ctx.fillStyle=record.palette[0];ctx.fillRect(0,0,canvas.width,canvas.height);return canvas;} // Solid glass shares the same pane and projected-light path without inventing a motif.
@@ -222,10 +240,14 @@
       canvas.width = size[0]; canvas.height = size[1];
       const ctx = canvas.getContext('2d'); // Neutral gray is eligible for shade-fill; authored white is intentionally protected by ColorFill.
       ctx.fillStyle = '#c0c0c0'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const backdrop = record.backdrop && record.mode === 'cloth' ? await loadBackdrop(record.backdrop) : null; // Cloth weave behind the pattern.
+      const area = [0, 0, canvas.width, canvas.height]; // Backed atlases are never padded, so this is exactly the surface.
+      if (backdrop) ctx.drawImage(backdrop, ...area);
       const shading = document.createElement('canvas'); // Separate pre-tint reference required by the canonical compositor.
       shading.width = canvas.width; shading.height = canvas.height;
       shading.getContext('2d').drawImage(canvas, 0, 0);
       ctx.fillStyle = record.palette[0]; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (backdrop) ctx.drawImage(dyedBackdrop(backdrop, record.backdrop, record.palette[0]), ...area);
       const result = await compositor(canvas, patterns, record.palette[1], `furniture:${key}`, shading, 'woven-motif', {inkOnly: record.mode === 'engraving', cache:false}); // Use authored settings without an extra purpose-specific magnification.
       if (record.mode !== 'engraving') return result;
       const engraving = document.createElement('canvas'); // Never mutate the compositor's cached mask.
@@ -687,7 +709,7 @@
       const width=Math.max(.001,maxU-minU),height=Math.max(.001,maxV-minV); // World dimensions determine pixel extent while authored meshScale determines motif density.
       if (record.minSurfaceTiles > 0 && Math.min(width,height) < record.minSurfaceTiles) { mesh.visible = false; mesh.userData.furniturePattern.status = 'skipped'; return; } // Ruin-only: a strip thinner than a fraction of one tile cannot show a motif.
       const density=Math.min(Number(record.tilePx) > 0 ? Number(record.tilePx) : TILE_PX,(Number(record.maxAtlasPx) > 0 ? Number(record.maxAtlasPx) : MAX_ATLAS_PX)/Math.max(width,height)); // Bound mobile GPU allocation while preserving aspect and pattern size.
-      const quantize=px=>px>ATLAS_QUANTUM_PX?Math.ceil(px/ATLAS_QUANTUM_PX)*ATLAS_QUANTUM_PX:Math.max(1,Math.ceil(px)); // Shared atlas sizes let repeated pieces reuse one tile.
+      const quantize=px=>px>ATLAS_QUANTUM_PX && !record.backdrop?Math.ceil(px/ATLAS_QUANTUM_PX)*ATLAS_QUANTUM_PX:Math.max(1,Math.ceil(px)); // Shared atlas sizes let repeated pieces reuse one tile; a stretched backing and centred motif need the exact surface instead.
       const size=[quantize(width*density),quantize(height*density),density/TILE_PX]; // The surface uses the lower-left part of its (possibly padded) atlas at the exact density.
       const fillU=width*density/size[0],fillV=height*density/size[1];
       for(let i=0;i<base.length;i+=2) {uv.array[i]=(uv.array[i]-minU)/width*fillU;uv.array[i+1]=(uv.array[i+1]-minV)/height*fillV;}
@@ -700,20 +722,24 @@
   function installBannerWind(mesh, part) {
     const uniforms = { time: { value: 0 }, strength: { value: Math.max(0, Math.min(.5, finite(part.bannerWindStrength, .1))) } }; // Shared by this banner's shader and render hook.
     const height = Math.max(.01, finite(part.transform?.sy, 1)); // Top edge remains pinned; movement grows toward the bottom.
+    const outward = part.bannerWindOutwardOnly === true; // Wall banners: cloth swings out of its +Z face or sideways, never back into the wall behind it.
+    const key = `furniture-banner:${height}${outward ? ':outward' : ''}`;
     mesh.material.onBeforeCompile = shader => {
       shader.uniforms.bannerTime = uniforms.time; shader.uniforms.bannerStrength = uniforms.strength;
-      shader.vertexShader = `uniform float bannerTime; uniform float bannerStrength;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat hanging = clamp(0.5 - position.y / ${height.toFixed(6)}, 0.0, 1.0);\ntransformed.z += sin(bannerTime * 2.0 + position.x * 4.0 + hanging * 3.0) * bannerStrength * hanging;`);
+      shader.vertexShader = `uniform float bannerTime; uniform float bannerStrength;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat hanging = clamp(0.5 - position.y / ${height.toFixed(6)}, 0.0, 1.0);\nfloat bannerWave = sin(bannerTime * 2.0 + position.x * 4.0 + hanging * 3.0);\n${outward ? 'transformed.z += (0.5 + 0.5 * bannerWave) * bannerStrength * hanging;\ntransformed.x += sin(bannerTime * 1.3 + hanging * 2.0) * bannerStrength * 0.5 * hanging;' : 'transformed.z += bannerWave * bannerStrength * hanging;'}`);
     };
-    mesh.material.customProgramCacheKey = () => `furniture-banner:${height}`;
+    mesh.material.customProgramCacheKey = () => key;
     // WebGPURenderer: the same hanging sway in positionNode (js/node-material-ports.js).
     bannerWindUniforms.set(mesh.material, uniforms);
     delete mesh.material.setupDiffuseColor; delete mesh.material.setupPosition; // Like the GLSL hook above, replace (not chain) earlier patches.
     const ports = window.HobunjiNodePorts;
-    ports?.extend(mesh.material, 'setupPosition', `furniture-banner:${height}`, function bannerWindNode(builder, base) {
+    ports?.extend(mesh.material, 'setupPosition', key, function bannerWindNode(builder, base) {
       const { positionGeometry, clamp, sin, vec3 } = window.THREE.TSL, U = ({ material }) => ports.lookup(bannerWindUniforms, material);
       const time = ports.fromDrawn(0, frame => U(frame)?.time.value), strength = ports.fromDrawn(0, frame => U(frame)?.strength.value);
       const hanging = clamp(positionGeometry.y.div(height).negate().add(0.5), 0, 1);
-      this.positionNode = positionGeometry.add(vec3(0, 0, sin(time.mul(2).add(positionGeometry.x.mul(4)).add(hanging.mul(3))).mul(strength).mul(hanging)));
+      const wave = sin(time.mul(2).add(positionGeometry.x.mul(4)).add(hanging.mul(3)));
+      const side = outward ? sin(time.mul(1.3).add(hanging.mul(2))).mul(strength).mul(0.5).mul(hanging) : 0;
+      this.positionNode = positionGeometry.add(vec3(side, 0, (outward ? wave.mul(0.5).add(0.5) : wave).mul(strength).mul(hanging)));
       return base();
     });
     mesh.onBeforeRender = () => { uniforms.time.value = performance.now() / 1000; }; // Render-order owner: no extra RAF or scene traversal.

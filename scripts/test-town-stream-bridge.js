@@ -13,7 +13,7 @@ const repaired = ['25,15','26,15','27,15','28,15','23,19','24,19','25,19']; // S
 const crossing = ['26,15','27,15','26,16','27,16','25,17','26,17','25,18','26,18','24,19','25,19',
   '25,15','25,16','24,17','24,18','23,19']; // Five additional stream cells are traversable beneath the widened west side.
 assert(town, 'Town is missing from the workspace');
-assert.equal(Object.keys(map.visualHeights).length,653,'Keep the latest main town elevation map after placing the bridge');
+assert.equal(Object.keys(map.visualHeights).length,665,'Keep the latest main town elevation map after placing the bridge');
 assert.deepEqual(town.visualHeights,map.visualHeights,'Editor must retain the updated town elevations');
 const ikmc=map.buildings.find(b=>b.id==='bldg_ikmc_outpost'); // Latest main relocation must survive the bridge cherry-pick.
 assert(ikmc&&ikmc.gridX===4&&ikmc.gridZ===40,'Preserve the moved IKMC outpost and its porch footprint');
@@ -34,9 +34,10 @@ assert.equal(map.tiles['28,15']?.bridgeCrossing,undefined,'Water beside the brid
 assert.equal(map.tiles['26,19']?.bridgeCrossing,undefined,'Water beyond the wide bridge remains impassable');
 for (const key of ['27,14','24,21'])
   assert.equal(map.tiles[key]?.type,'path','Bridge must land on the original path at '+key);
-assert.equal(map.furniture.length,1,'Exactly one authored bridge spans the repaired stream');
+const bridges=map.furniture.filter(entry=>entry.bridgeCrossing); // Other town furniture (e.g. the Watchhouse banners) is unrelated to the stream.
+assert.equal(bridges.length,1,'Exactly one authored bridge spans the repaired stream');
 assert.deepEqual(town.furniture,map.furniture,'Editor and game must place the same bridge');
-const placement=map.furniture[0]; // Source position, yaw and length used by both renderers and the path test.
+const placement=bridges[0]; // Source position, yaw and length used by both renderers and the path test.
 assert.equal(placement.key,'townStairBridge');
 assert.equal(placement.authoredFurnitureKey,'townStairBridge');
 assert.equal(placement.bridgeCrossing,true);

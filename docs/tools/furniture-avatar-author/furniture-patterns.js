@@ -9,6 +9,7 @@
     <label>Surface slot <input id="fpSlot" value="surface"></label>
     <label>Use <select id="fpMode"><option value="cloth">Cloth / carpet</option><option value="glass">Stained glass</option><option value="engraving">Engraving</option></select></label>
     <label><input id="fpRandom" type="checkbox">Random pattern on each ruin element</label>
+    <label><input id="fpBackdrop" type="checkbox">Canvas weave behind the pattern (canvas.png stretched to the surface; cloth only)</label>
     <label>Pattern tile size <input id="fpScale" type="number" min="0.05" max="20" step="0.05" value="1"></label>
     <label>Base dye <input id="fpBase" type="color" value="#b7a185"></label>
     <label>Pattern dye <input id="fpDye" type="color" value="#315b67"></label>
@@ -58,7 +59,7 @@
     const groupedSquareSides = squarePillarSideGroup(part, surface); // Used by square pillar shafts so selecting any long side authors all four vertical sides together.
     const slot = groupedSquareSides ? `${part.id}:surface:sides` : currentRecord()?.slot || surface?.id || input('fpSlot').value || 'surface';
     const record = api.normalize({ ...currentRecord(), slot, mode: input('fpMode').value, opacity: input('fpMode').value === 'glass' ? .8 : input('fpMode').value === 'engraving' ? .5 : 1,
-      engravingCoreOpacity: input('fpCoreOpacity').value || .85, random: input('fpRandom').checked, scale: input('fpScale').value, palette: [input('fpBase').value, input('fpDye').value, input('fpOverpassDye').value],
+      engravingCoreOpacity: input('fpCoreOpacity').value || .85, random: input('fpRandom').checked, backdrop: input('fpBackdrop').checked ? 'canvas.png' : undefined, scale: input('fpScale').value, palette: [input('fpBase').value, input('fpDye').value, input('fpOverpassDye').value],
       ...(surface && !groupedSquareSides ? { normal: surface.localNormal.toArray(), localCentroid: surface.localCentroid.toArray(), dimensions: [part.transform.sx,part.transform.sy,part.transform.sz] } : {}) });
     if (groupedSquareSides) {
       record.selector = 'sides'; // The shared renderer continuously unwraps rectangular side faces around the full pillar perimeter.
@@ -94,7 +95,7 @@
       input('fpSlot').value = record.slot;
       input('fpMode').value = record.mode;
       input('fpCoreOpacity').value = record.engravingCoreOpacity ?? .85;
-      input('fpScale').value = record.scale; input('fpRandom').checked = !!record.random;
+      input('fpScale').value = record.scale; input('fpRandom').checked = !!record.random; input('fpBackdrop').checked = !!record.backdrop;
       input('fpBase').value = record.palette?.[0] || '#b7a185'; input('fpDye').value = record.palette?.[1] || '#315b67';
       input('fpOverpassDye').value = record.palette?.[2] || record.palette?.[1] || '#315b67';
     }

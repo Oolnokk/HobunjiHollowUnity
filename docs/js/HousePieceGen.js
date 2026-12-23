@@ -1529,6 +1529,9 @@
                    extensionFace: f.extensionFace };
       allOff.push(fOff);
 
+      // Authored open faces (the stable's front wall and eave): no plane, shingles or cladding.
+      if (tag === 'openPane') continue;
+
       // Wall and entry-tunnel faces → WallBuilder panels (hidden from base mesh).
       // Entryway walls use the gable brick recipe (smaller/denser) regardless of
       // gableEnd, since they're framing a doorway rather than a full wall face.
