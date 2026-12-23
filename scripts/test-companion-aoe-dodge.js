@@ -58,5 +58,14 @@ assert(api.keepOut(c, 660, 640), 'does not step into burning ground');
 assert.strictEqual(c.x, 660);
 
 flasks = [];
+context.window.PersistentGroundFire = {
+  intersects: (area, x, z) => Math.hypot(x - 10, z - 10) < 2,
+  patchesAt: (area, x, z) => Math.hypot(x - 10, z - 10) < 2 ? [{ id: 'fire', area, x: 10, z: 10, radius: 2.5, hazard: true }] : [],
+};
+c = pet();
+run(c, 2);
+assert(distance(c) >= 2, 'runs out of fire it is standing in, without Stamina');
+context.window.PersistentGroundFire = null;
+
 assert.strictEqual(api.update(pet(), 1 / 60, master), null);
 console.log('companion AoE dodge OK');

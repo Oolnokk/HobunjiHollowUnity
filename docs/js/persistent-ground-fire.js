@@ -316,6 +316,14 @@
       }
     }
   }
+  // The burning patches under this point, as circles an animal can run out of.
+  const NO_FIRE=Object.freeze([]);
+  function patchesAt(area,x,z){
+    if(!zones.length)return NO_FIRE;
+    const key=tileKey(x,z);
+    return zones.filter(zone=>zone.area===area&&zone.cells.has(key)).map((zone,index)=>({
+      id:'fire-'+index,area:zone.area,x:zone.x,z:zone.z,radius:zone.radius+.75,hazard:true}));
+  }
   function clear(area=null){
     fireScene=null;fireScanAt=-Infinity;fireFurniture.length=0; // A retired world must not be retained by the fire-source cache.
     for(let i=zones.length-1;i>=0;i--)if(area==null||zones[i].area===String(area)){
@@ -323,7 +331,7 @@
     }
   }
   window.PersistentGroundFire=Object.freeze({
-    init(injected){deps=injected||null;},ignite,intersects,touchesIgnitionSource,extinguishTile,isBurningTile,update,clear,attachCampfireFlame,plasmFireSources,lightSources:()=>puzzleBrazierLights,
+    init(injected){deps=injected||null;},ignite,intersects,patchesAt,touchesIgnitionSource,extinguishTile,isBurningTile,update,clear,attachCampfireFlame,plasmFireSources,lightSources:()=>puzzleBrazierLights,
     debugSnapshot:()=>({count:zones.length,tileCount:tileCount(),campfireTemplateReady:!!campfireTemplate,lastIgnition,zones:zones.map(z=>({
       area:z.area,x:z.x,y:z.y,z:z.z,remaining:+Math.max(...[...z.cells.values()].map(c=>c.remaining)).toFixed(1),source:z.source,
       tiles:[...z.cells.values()].map(c=>({x:c.x,y:c.y,z:c.z,remaining:+c.remaining.toFixed(1)}))

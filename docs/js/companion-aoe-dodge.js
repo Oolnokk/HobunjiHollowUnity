@@ -27,21 +27,24 @@
     return [window.AlchemyFlasks?.pendingSplashes?.(), window.Shattercasks?.pendingBlasts?.(), window.HronalWitchBombs?.pendingBlasts?.()];
   }
 
+  // Fire counts only while the animal is standing in it; keepOut stops it walking back.
+  const fireUnder = c => window.PersistentGroundFire?.patchesAt?.(c.areaId, c.x / deps.TILE, c.y / deps.TILE);
+
   // Threats this companion is currently allowed to act on, as pixel circles.
   function knownThreats(c, dt, master) {
     const known = [];
     let seen = null;
-    for (const list of pendingThreats()) {
+    for (const list of [...pendingThreats(), fireUnder(c)]) {
       for (const threat of list || []) {
         if (threat.area !== c.areaId) continue;
         const fromMaster = threat.masterThrow === true && threat.source === master;
         if (!fromMaster) {
-          if (c.banditCompanion) continue;
+          if (c.banditCompanion && !threat.hazard) continue;
           seen ||= {};
           seen[threat.id] = (c._aoeSeen?.[threat.id] || 0) + dt;
           if (seen[threat.id] < REACTION_S) continue;
         }
-        known.push({ id: threat.id, x: threat.x * deps.TILE, y: threat.z * deps.TILE, r: (threat.radius + BODY_TILES) * deps.TILE, fromMaster });
+        known.push({ id: threat.id, x: threat.x * deps.TILE, y: threat.z * deps.TILE, r: (threat.radius + BODY_TILES) * deps.TILE, fromMaster, hazard: threat.hazard === true });
       }
     }
     c._aoeSeen = seen;
@@ -103,7 +106,8 @@
 
   function begin(c, threats) {
     const urgent = threats.some(t => t.fromMaster);
-    if (!urgent && Number.isFinite(c.stamina) && c.stamina < STAMINA_COST) return null;
+    const free = urgent || threats.some(t => t.hazard); // A burning animal runs whether or not it has the Stamina.
+    if (!free && Number.isFinite(c.stamina) && c.stamina < STAMINA_COST) return null;
     window.Combat?.animalAttacks?.cancel?.(c); // Getting out beats finishing a lunge or bite.
     window.Combat?.telegraph?.cancel?.(c);
     window.ResourceSystem?.spendStamina?.(c, STAMINA_COST, 'companion dodge');
