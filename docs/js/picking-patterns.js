@@ -4,7 +4,9 @@
   'use strict';
   if (window.PickingPatterns) return;
   const OCTAVES = Object.freeze([2,1,0,-1,-2]); // Relative to the tonic's register, highest first as drawn.
-  const TONES = Object.freeze([['f','5th'],['t','3rd'],['r','Root']]);
+  // Numbered by position, not by interval: chords are stacked from whatever scale is playing, so the upper notes are not
+  // always a 3rd and a 5th. The ids keep their original letters so saved patterns still load.
+  const TONES = Object.freeze([['f','Tone 3'],['t','Tone 2'],['r','Tone 1']]);
   const VOICES = Object.freeze([ // [id, label, octave offset]
     ['mel+1','Melody +8va',1],['mel','Melody',0],['mel-1','Melody −8va',-1],
     ...OCTAVES.flatMap(octave => TONES.map(([tone,label]) => [`${tone}${octave}`,label,octave]))

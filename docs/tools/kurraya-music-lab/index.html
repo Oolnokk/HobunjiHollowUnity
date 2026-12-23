@@ -209,7 +209,7 @@
       </label>
     </div>
     <div class="workshop-scroll"><table id="workshopGrid" aria-label="Pattern piano roll"></table></div>
-    <p class="note">Steps are 16th notes, or 32nd notes if chosen above. Rows are the current chord's root, 3rd and 5th in each octave, so the same pattern follows every chord change. Notes in one column sound together. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own. Copy any figure above to see where its notes fall.</p>
+    <p class="note">Steps are 16th notes, or 32nd notes if chosen above. Rows are the current chord's notes in each octave: tone 1 is its root, tones 2 and 3 are the next ones up. The gaps between them depend on the chord and scale, and the same pattern follows every chord change. Notes in one column sound together. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own. Copy any figure above to see where its notes fall.</p>
     <div class="actions">
       <button id="workshopHear" class="primary" type="button">▶ Play pattern</button>
       <button id="workshopStop" class="stop" type="button">■ Stop</button>
@@ -300,7 +300,7 @@
     <pre id="diagnostics">engine=loading</pre>
   </details>
 
-  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223step32a" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
+  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223tones1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
 
   </section>
 
@@ -408,7 +408,7 @@
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
 <script src="../../js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=7"></script>
+<script src="../../js/picking-patterns.js?v=8"></script>
 <script src="pattern-workshop.js?v=6" defer></script>
 <script>
 (() => {
