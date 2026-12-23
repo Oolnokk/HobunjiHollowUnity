@@ -443,6 +443,32 @@
     this.glbLibrary.set(WALL_DEFAULT_GLB_NAME, { mesh, perUnitScale: new THREE.Vector3(1, 1, 4) });
   };
 
+  function loadShadeFilled(pngPath, fillColor, onReady, onError) {
+    new THREE.TextureLoader().load(pngPath, (tex) => {
+      const rgb = fillColor && root.parseHexColor && root.parseHexColor(fillColor);
+      let finalTex = tex;
+      if (rgb) {
+        const canvas = root.getShadeFillCanvas(tex.image, pngPath + '|' + fillColor, {
+          mode: 'shadeFill', rgb: [rgb.r, rgb.g, rgb.b], options: root.getPortraitTintingConfig(),
+        });
+        finalTex = new THREE.CanvasTexture(canvas);
+      }
+      finalTex.wrapS = finalTex.wrapT = THREE.RepeatWrapping;
+      finalTex.needsUpdate = true;
+      onReady(finalTex);
+    }, undefined, onError);
+  }
+
+  // A flat surface tiled with the brick face itself, in the bricks' own tint:
+  // one repeat per `tileSize` world units (see HousePieceGen's uvTileSize).
+  WallBuilder.prototype.tiledBrickMaterial = function (tileSize) {
+    const request = this._defaultGlbTintRequest || { pngPath: 'assets/textures/carved_smooth.png' };
+    const material = new THREE.MeshLambertMaterial({ color: 0x6f6a62, side: THREE.DoubleSide });
+    material.userData.uvTileSize = tileSize;
+    loadShadeFilled(request.pngPath, request.fillColor, (map) => { material.map = map; material.color.setHex(0xffffff); material.needsUpdate = true; });
+    return material;
+  };
+
   /**
    * Recolors the default (Roughbrick1.glb) wall model's own material in place,
    * replacing its baked brick texture with a repo PNG retinted via the same
@@ -462,19 +488,9 @@
     this._defaultGlbTintKey = tintKey;
     this._defaultGlbTintModel = model.mesh;
     const mats = Array.isArray(model.mesh.material) ? model.mesh.material : [model.mesh.material];
-    new THREE.TextureLoader().load(pngPath, (tex) => {
-      const rgb = fillColor && root.parseHexColor && root.parseHexColor(fillColor);
-      let finalTex = tex;
-      if (rgb) {
-        const canvas = root.getShadeFillCanvas(tex.image, pngPath + '|' + fillColor, {
-          mode: 'shadeFill', rgb: [rgb.r, rgb.g, rgb.b], options: root.getPortraitTintingConfig(),
-        });
-        finalTex = new THREE.CanvasTexture(canvas);
-      }
-      finalTex.wrapS = finalTex.wrapT = THREE.RepeatWrapping;
-      finalTex.needsUpdate = true;
+    loadShadeFilled(pngPath, fillColor, (finalTex) => {
       mats.forEach((m) => { if (!m) return; m.map = finalTex; if (m.color) m.color.setHex(0xffffff); m.needsUpdate = true; });
-    }, undefined, () => {
+    }, () => {
       if (this._defaultGlbTintModel === model.mesh) {
         this._defaultGlbTintKey = '';
         this._defaultGlbTintModel = null;

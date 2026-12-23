@@ -569,26 +569,22 @@
   }
 
   // ── Exterior meshes ───────────────────────────────────────────────
+  let backing = null; // Shared by every fort face behind the bricks.
   function buildExterior(plan, anchorX, anchorY, elevationY) {
     const group = new root.THREE.Group();
     group.name = 'RuinedFort';
-    const stone = new root.THREE.MeshLambertMaterial({ color: 0x6f6a62, side: root.THREE.DoubleSide });
+    // Where bricks are masked off, the backing shows the brick face tiled at brick size (unitMult x rockScale).
+    backing ||= deps.wallBuilder.tiledBrickMaterial(0.4375 * 1.5);
     for (const { id, surfaces } of exteriorPieces(plan)) {
       const masks = surfaces.masks.map(m => ({ x: m.x + anchorX, y: m.y + elevationY, z: m.z + anchorY, r: m.r }));
       const built = root.HousePieceGen.buildGroupFromPiece(root.THREE, pieceRecord(id, surfaces), anchorX, anchorY, {
         elevationY,
         wallBuilder: deps.wallBuilder,
-        matStone: stone,
+        matStone: backing,
         wbOpts: { unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 },
           keepBrick: p => !masks.some(m => (p.x - m.x) ** 2 + (p.y - m.y) ** 2 + (p.z - m.z) ** 2 < m.r * m.r) },
       });
       built.name = 'RuinedFortPiece_' + id;
-      // Backing stone takes the farm-cliff surface treatment (no generated outline).
-      for (const mesh of built.children) {
-        if (mesh.userData?.housePieceFaceTag !== 'chimney') continue;
-        root.NaturalSurfaceMaterials?.naturalizeMesh?.(mesh, 'rocks', 'planar-stretch');
-        root.FacetedNaturalSurfaceShellReduction?.suppressMesh?.(mesh, 'rocks');
-      }
       group.add(built);
     }
     return group;
