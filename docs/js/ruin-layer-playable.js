@@ -453,7 +453,7 @@
             ruinTier:ruin.tier??plan.options?.tier??null, // The original cave/hole/lich rarity is shared by every wing's song.
             slotStart:{x:wing.side==='E'?room.x+.65:wing.side==='W'?room.x+room.w-.65:cx,
               z:wing.side==='S'?room.z+.65:wing.side==='N'?room.z+room.d-.65:cz},
-            theme:ruin.theme||null,ruinSeed:ruin.seed??plan.options?.seed??0,layeredWing:true,DynamicSurfaces:DS,pitClearance:pitDepths.get(floor.floor),
+            theme:ruin.theme||null,lichColor:ruin.lichColor||null,ruinSeed:ruin.seed??plan.options?.seed??0,layeredWing:true,DynamicSurfaces:DS,pitClearance:pitDepths.get(floor.floor),
             RuinLayerDefense:Defense,mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),
             isActive:()=>record.solved===i&&!owner.disposed
               &&(room.challenge!=='findBlocks'||Math.abs(Number(getPlayerY?.())-floor.y)<4.5), // Stacked block barriers must not project onto a lower floor.
@@ -501,6 +501,8 @@
             setGate(challenge,true,true); // Locked until this stage solves; afterward proximity controls it.
           }
           record.challenges.push(challenge);
+          for(const flame of challenge.cornerFlames||[])wingFlameVisuals.push({...flame,roomId:room.id}); // Statue-defence corner braziers flicker whenever their room is open.
+          (ruin.theme==='kanthic'?brazierLights:roomLights).push(...(challenge.cornerLights||[])); // Same darkness feeds as the wing goal braziers.
           if(challenge.attachPitHazard)pendingPitHazards.add(challenge);
           if(challenge.ensureRopes){
             const pending={challenge,room,floorY:floor.y}; // Shared descriptor for initial linking and native-session recovery.

@@ -14,8 +14,8 @@
 
   const THREE = window.THREE;
   const KIND = 'hronalWitchBomb'; // Original/default kind; see VARIANTS below.
-  const DEFAULT_FUSE_SECONDS = 10;
-  const ENEMY_FUSE_SECONDS = 14; // Shared live fuse for Skeeri and plinth demolitionists.
+  const DEFAULT_FUSE_SECONDS = 20;
+  const ENEMY_FUSE_SECONDS = 28; // Shared live fuse for Skeeri and plinth demolitionists.
   const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
   const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
@@ -520,6 +520,16 @@
     breakables.set(id,{id,object,mapId:String(options.mapId||currentArea()),radius:options.radius,onBreak:options.onBreak});
     return ()=>breakables.delete(id);
   }
+  // Kanthic glyphs show through the black mist like the wall engravings: hand the glow meshes to the fog's glyph replay
+  // once their atlas has built them (CloudForestFog otherwise only rescans every few seconds).
+  function registerPiercingGlyphs(bomb) {
+    bomb.group.traverse?.(node=>{
+      if(node.name!=='engraving-glyph-glow')return;
+      (node.userData||={}).kanthicMovingGlyph=true;
+      bomb.kanthicGlyphsPierce=true;
+    });
+    if (bomb.kanthicGlyphsPierce) window.CloudForestFog?.invalidateKanthicGlyphs?.();
+  }
   function playPulse(bomb,urgency) {
     const p=window.Shattercasks?.backCarrierPosition?.(bomb)||bomb.group.getWorldPosition(pulsePoint);
     window.DevRandomRuinTargetHum?.pulse?.(p,PULSE_BASE_HZ*Math.pow(2,urgency)); // One octave up across the fuse.
@@ -552,6 +562,7 @@
         phase,
         color:variantOfKind(bomb.kind).glow,
       });
+      if (!bomb.kanthicGlyphsPierce && bomb.kind===VARIANTS.kanthic.kind) registerPiercingGlyphs(bomb);
       bomb.group.userData.hronalFuse={remainingSeconds:remaining,totalSeconds:fuse,progress:1-remaining/fuse};
       if (remaining<=0) {explode(bomb,'fuse');continue;}
       const pulse=Math.floor((phase-Math.PI/2)/(2*Math.PI)); // Advances exactly at each glow peak; a long frame still beeps only once.

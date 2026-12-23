@@ -12,6 +12,46 @@
   const PRESS_SECONDS=60; // The plinth press and enemy waves share the same one-minute objective clock.
   const PIECE_COLORS=Object.freeze({plinth:0x76685a,statueDispenser:0x9a8370,spawnerPillar:0x71685e});
 
+  // Corner dressing by tradition: lit stone braziers (Kanthic, Tothal) or shallow pools (Hronal).
+  const BRAZIER_COLORS=Object.freeze({tothal:'#8fd6ff',kanthic:'#b47bff'});
+  const BRAZIER_SCALE=1.7,POOL_SCALE=2.6,CORNER_CLEARANCE=1.6;
+  // One point per corner, stepping inward along the walls when an authored fixture already stands there.
+  function cornerPoints(room,taken=[]){
+    const insets=[[1.5,1.5],[2.5,1.5],[1.5,2.5],[2.5,2.5],[3.5,1.5],[1.5,3.5]];
+    const out=[];
+    for(const [sx,sz] of [[0,0],[1,0],[1,1],[0,1]])for(const [ix,iz] of insets){
+      const x=sx?room.x+room.w-ix:room.x+ix,z=sz?room.z+room.d-iz:room.z+iz;
+      if(taken.every(p=>Math.hypot(p.x-x,p.z-z)>=CORNER_CLEARANCE)){out.push({x,z});break;}
+    }
+    return out;
+  }
+  function dressCorners({G,THREE,parent,room,y,id,theme,lichColor,taken}){
+    const result={flames:[],lights:[],dispose(){}};
+    const points=cornerPoints(room,taken);
+    if(theme==='hronal'){
+      const owner=(G.RuinWaterBasins||root.RuinWaterBasins)?.createOwner?.(THREE);
+      if(!owner)return result;
+      points.forEach((p,i)=>owner.add(parent,{x:p.x,y,z:p.z},id+'-corner-'+i)?.scale.set(POOL_SCALE,1,POOL_SCALE));
+      result.dispose=()=>owner.dispose();
+    }else if(BRAZIER_COLORS[theme]){
+      const sanctum=G.DevRandomRuinSanctum||root.DevRandomRuinSanctum,color=lichColor||BRAZIER_COLORS[theme];
+      const rgb=[1,3,5].map(i=>parseInt(String(color).slice(i,i+2),16));
+      const braziers=[];
+      points.forEach((p,i)=>{
+        const brazier=sanctum?.buildLichBrazier?.({parent,x:p.x,y,z:p.z,scale:BRAZIER_SCALE,color,name:'ruin-defence-brazier-'+id+'-'+i});
+        if(!brazier)return;
+        brazier.ignite();braziers.push(brazier);
+        brazier.fire.anchor.userData.torchIgnitionBounds=[-.40,-.08,-.40,.40,.85,.40];
+        brazier.fire.anchor.userData.torchIgnitionCoverParent=true;
+        result.flames.push({update:dt=>brazier.update(dt),dispose:()=>brazier.fire.emitter?.dispose?.()});
+        result.lights.push({x:p.x,y:y+1.1,z:p.z,floorY:y,floorTolerance:3,radius:5,strength:.9,roomBound:true,
+          flameAnchor:brazier.fire.anchor,flameHalo:brazier.fire.halo,color:rgb.every(Number.isFinite)?rgb:[255,139,61],active:true});
+      });
+      result.dispose=()=>{for(const brazier of braziers){brazier.fire.emitter?.dispose?.();brazier.dispose();}};
+    }
+    return result;
+  }
+
   function seedFor(value){
     let result=2166136261; // Stable chamber ID to composed-encounter seed: rerolling the same dungeon is deterministic.
     for(const c of String(value))result=Math.imul(result^c.charCodeAt(0),16777619)>>>0;
@@ -48,6 +88,8 @@
     const plinthId=prefix+plinth.id; // Exact FurniturePuzzleRuntime goal queried during this room's stage completion.
     const group=new THREE.Group();group.name='ruin-layer-defence-'+id;
     parent.add(group);
+    const corners=dressCorners({G,THREE,parent:group,room,y,id,theme:options.theme,lichColor:options.lichColor,
+      taken:composition.records.filter(entry=>entry.key).map(entry=>({x:origin.x+entry.x,z:origin.z+entry.z}))});
     const placedIds=[],placements=[],controlHandles=[]; // Owned authored scene pieces and per-instance puzzle registrations.
     let encounter=null,loading=null,clock=0,retryAt=0,failures=0,restored=false; // Async asset state, retried safely after a recoverable loading failure.
     const record={
@@ -55,7 +97,7 @@
       error:null,attempts:0,plinthId,dispenserId:prefix+dispenser.id,
       composedPieces:composition.records.filter(entry=>entry.key).length,
       enemySchedule:composition.encounter.schedule.length,
-      composition,
+      composition,cornerFlames:corners.flames,cornerLights:corners.lights,
     };
     const keys=[...new Set(composition.records.map(entry=>entry.key).filter(Boolean))]; // Every required authored asset is preloaded before any live puzzle node is created.
 
@@ -194,6 +236,7 @@
       if(record.ready){releaseInstances();record.ready=false;}
     };
     record.animate=dt=>{
+      if(options.standaloneRoom&&!record.disposed)for(const flame of corners.flames)flame.update(dt); // Puzzle Lab has no wing runtime to tick the brazier flames.
       if(!restored||record.disposed||record.ready||record.loading)return;
       clock+=Math.min(.1,Math.max(0,Number(dt)||0));
       if(clock>=retryAt)loading=mount(); // Load only when the restored room is visible, just like an unsolved chamber.
@@ -202,9 +245,10 @@
       if(record.disposed)return;
       record.disposed=true;
       releaseInstances();
+      corners.dispose();
       group.parent?.remove(group);
     };
     return record;
   }
-  return Object.freeze({PRESS_SECONDS,seedFor,create});
+  return Object.freeze({PRESS_SECONDS,seedFor,cornerPoints,create});
 });

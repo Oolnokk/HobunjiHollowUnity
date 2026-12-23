@@ -30563,7 +30563,13 @@
       }
       function computeActionButtonsImpl(context = null) {
         const worldOnly = context?.worldOnly === true; // Dedicated world inputs can inspect a target while carrying equipment.
-        if (!worldOnly && (window.AdventuringTools?.isHoldingTorch?.()||window.AdventuringJug?.held?.())) return adventuringToolActionButtons(); // Held torch owns both tool slots before contextual world overrides.
+        if (!worldOnly && (window.AdventuringTools?.isHoldingTorch?.()||window.AdventuringJug?.held?.())) {
+          // Touch has only this arch, so a held torch/jug must still give way to reviving a companion or guest beside you.
+          const aim = getReticleTile();
+          const rescue = window.CompanionDowned?.getHoldButton?.(aim.col, aim.row);
+          if (window.CorpseHoldLoot?.isDirectReviveTargetId?.(rescue?.holdTargetId) && eligibleWorldButtons([rescue]).length) return [rescue];
+          return adventuringToolActionButtons(); // Otherwise the held torch owns both tool slots before contextual world actions.
+        }
         const farmworkActions = window.FarmworkUI?.actionButtons?.();
         if (farmworkActions) return farmworkActions;
         if(window.FestivalWheelDanceRuntime?.isActive?.())return [window.FestivalSystem?.actionButton?.(),window.FestivalWheelDanceRuntime.cameraButton()].filter(Boolean); // Paired dance owns Stop and View before furniture/NPC targeting can replace them.
@@ -30636,8 +30642,7 @@
 
         const furnitureAim = getReticleTile(); // Directly aimed chairs and surface objects take priority over a merely nearby NPC.
         // A direct rescue is independent of combat-sensitive NPC, nest and hive priorities. Root Totems retain their normal priority.
-        const companionHoldButton = (worldOnly || !(heldMode === 'tool' && activeTool === 'adventuring'))
-          ? window.CompanionDowned?.getHoldButton?.(furnitureAim.col, furnitureAim.row) : null;
+        const companionHoldButton = window.CompanionDowned?.getHoldButton?.(furnitureAim.col, furnitureAim.row);
         if (window.CorpseHoldLoot?.isDirectReviveTargetId?.(companionHoldButton?.holdTargetId) && eligibleWorldButtons([companionHoldButton]).length) return [companionHoldButton];
         // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
         const siteDoor = ruinEntranceAt(furnitureAim);

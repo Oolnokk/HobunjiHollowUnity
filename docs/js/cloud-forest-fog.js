@@ -1730,7 +1730,7 @@
     }
     if(scanned||changed){
       kanthicRegion=region;kanthicRegionBounds=bounds;setKanthicClipBounds(bounds);
-      kanthicActiveRecords=bounds?kanthicRecords.filter(record=>glyphIntersectsRegion(record.bounds,bounds)):[];
+      kanthicActiveRecords=bounds?kanthicRecords.filter(record=>record.mesh.userData?.kanthicMovingGlyph||glyphIntersectsRegion(record.bounds,bounds)):[]; // Carried/thrown glyphs outrun cached bounds; the clip planes still hold them to the region.
       if(!kanthicProxyScene){kanthicProxyScene=new window.THREE.Scene();kanthicProxyScene.name='kanthic_room_glyph_depth';kanthicProxyScene.userData||={};kanthicProxyScene.userData.hobunjiOutlineSequenceNeutral=true;}
       for(let i=kanthicProxyScene.children.length-1;i>=0;i--)kanthicProxyScene.remove(kanthicProxyScene.children[i]);
       kanthicFlameProxies.clear();

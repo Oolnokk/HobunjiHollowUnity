@@ -559,7 +559,7 @@
         group.add(bombTube);
         newMesh('find-blocks-tube-body',new THREE.CylinderGeometry(.46,.46,.85,12),
           mat(0x5b4d46),0,-.42,0,bombTube);
-        const registered=bombs?.registerDispenser?.(MAP_ID,tubeId,bombTube,{bombFuseSeconds:18});
+        const registered=bombs?.registerDispenser?.(MAP_ID,tubeId,bombTube,{bombFuseSeconds:36});
         if(!registered)throw new Error('Could not register the native Hronal witch-bomb dispenser.');
         disposers.push(()=>bombs.unregisterDispenser(MAP_ID,tubeId));
         cube('find-blocks-bomb-target-pedestal',targetX,targetZ,floorY,.66,.95,.66,COLOR.stone);

@@ -31,7 +31,7 @@ window.Shattercasks = {
 const discarded = [];
 let deferBomb = null; // Allows controlled asynchronous loading across movement and encounter teardown.
 window.HronalWitchBombs = {
-  ENEMY_FUSE_SECONDS:14,
+  ENEMY_FUSE_SECONDS:28,
   async spawnCarriedByEnemy(e,o) {
     if (deferBomb) await new Promise(resolve => deferBomb.push(resolve));
     if (o.canAttach?.() === false) return null;
@@ -79,7 +79,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert.equal(sk.ruinWaveAwareness,true,'wave skeletons acquire visible targets from any bearing');
   assert.equal(sk.facing,Math.PI/4,'emerging skeleton initially faces the defense objective');
   assert.equal(made.filter(e => e.kind === 'demolitionist').length, 1);
-  assert.equal(bombFuseSeen, 14, 'carrier uses the shared enemy fuse');
+  assert.equal(bombFuseSeen, 28, 'carrier uses the shared enemy fuse');
   const demo = made.find(e => e.kind === 'demolitionist');
   assert.equal(demo.ruinEncounter, true);
   assert.equal(demo.ruinEncounterOwnsBomb, true, 'encounter owns initial creation, not a duplicate BanditCombat spawn');
@@ -109,7 +109,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   await run(0.1);
   assert.equal(dropped.length, 1, 'planted the bomb');
   assert.equal(dropped[0], first);
-  assert.equal(first.fuseSeconds, 14);
+  assert.equal(first.fuseSeconds, 28);
   assert.equal(first.spawnedAtMs, born, 'planting never restarts the live fuse');
   assert.equal(demo._chunkCombatTarget.isDemolitionistReturn, true);
   assert.equal(demo._chunkCombatTarget.x, 9 * 64);
@@ -128,7 +128,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   await run(.2);
   const second = bombs.find(b => b.enemyCarrier === demo); // Same actor receives a new live Burden.
   assert(second && second !== first);
-  assert.equal(second.fuseSeconds, 14);
+  assert.equal(second.fuseSeconds, 28);
   assert(second.spawnedAtMs >= born);
   const secondSpot = demo._chunkCombatTarget;
   assert(Math.hypot(secondSpot.x - firstSpot.x, secondSpot.y - firstSpot.y) > 64, 'the next bomb goes somewhere clearly different');
@@ -331,7 +331,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   seat(); await run(2);
   const expiredCarrier = made[0], expiredBomb = bombs[0]; // Live record awaiting its expiration tick.
   expiredCarrier.x=5*64;expiredCarrier.y=5*64;
-  expiredBomb.spawnedAtMs=performance.now()-14000;
+  expiredBomb.spawnedAtMs=performance.now()-28000;
   await run(.1);
   assert.equal(dropped.length,0,'expired bomb must detonate in hand rather than plant first');
   assert.equal(expiredBomb.enemyCarrier,expiredCarrier);

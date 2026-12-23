@@ -121,7 +121,7 @@
       liquidPartId:text(raw.liquidPartId,raw.payloadPartId||''),
       payloadSurfaceId: text(raw.payloadSurfaceId),
       payloadPartId: text(raw.payloadPartId),
-      bombFuseSeconds: Math.max(1, Math.min(120, number(raw.bombFuseSeconds, 10))), // Per-generated-tube fuse duration in seconds; consumed by HronalWitchBombs.
+      bombFuseSeconds: Math.max(1, Math.min(120, number(raw.bombFuseSeconds, 20))), // Per-generated-tube fuse duration in seconds; consumed by HronalWitchBombs.
       startsActive: !!raw.startsActive,
       blocksMovement: role === 'mechanism' && raw.blocksMovement !== false,
       // Used by FurniturePuzzleRuntime to expose the top face of a fully settled, animated furniture part as walkable terrain.

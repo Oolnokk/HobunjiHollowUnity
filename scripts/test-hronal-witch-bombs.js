@@ -32,7 +32,7 @@ assert.equal(bomb.carryable.enemyHoldAnchor.scale,.82);
 
 assert.equal(tube.puzzle.role,'mechanism');
 assert.equal(tube.puzzle.behavior,'witchBombDispenser');
-assert.equal(tube.puzzle.bombFuseSeconds,10);
+assert.equal(tube.puzzle.bombFuseSeconds,20);
 assert(tube.bombTubeExit,'the bomb spawns at an authored point below the ceiling tube');
 for(const key of ['hronalWitchBomb','witchBombCeilingTube'])
   assert(index.furniture.some(item=>item.key===key),key+' is in the canonical furniture index');
@@ -43,7 +43,7 @@ const api=window.FurniturePuzzleProperties;
 assert(api.MECHANISMS.includes('witchBombDispenser'));
 const normalized=api.normalizePuzzle(tube.puzzle);
 assert.equal(normalized.behavior,'witchBombDispenser');
-assert.equal(normalized.bombFuseSeconds,10);
+assert.equal(normalized.bombFuseSeconds,20);
 assert.equal(api.normalizePuzzle({...tube.puzzle,bombFuseSeconds:999}).bombFuseSeconds,120);
 assert.equal(api.normalizePuzzle({...tube.puzzle,bombFuseSeconds:-3}).bombFuseSeconds,1);
 
@@ -401,22 +401,22 @@ const pulses=[];
  const hands={userData:{}};
  const bomber={health:10,scene,avatarRef:{group:body,handRigAvatarRoot:hands},surfaceYOverride:()=>0};
  const enemyBombApi=runtimeWindow.HronalWitchBombs; // Production implementation rather than encounter mock.
- assert.equal(enemyBombApi.ENEMY_FUSE_SECONDS,14);
+ assert.equal(enemyBombApi.ENEMY_FUSE_SECONDS,28);
  const live=await enemyBombApi.spawnCarriedByEnemy(bomber,{mapId:testArea,fuseSeconds:enemyBombApi.ENEMY_FUSE_SECONDS});
  const born=live.spawnedAtMs;
  assert.equal(live.enemyCarrier,bomber);
  assert.equal(hands.userData.proceduralHeldItemTarget.holder,live.group);
  clock+=5000;enemyBombApi.tick(.016);
- assert.equal(live.group.userData.hronalFuse.remainingSeconds,9);
+ assert.equal(live.group.userData.hronalFuse.remainingSeconds,23);
  assert(enemyBombApi.dropEnemyBomb(live));
  assert.equal(live.spawnedAtMs,born);
- assert.equal(live.fuseSeconds,14);
+ assert.equal(live.fuseSeconds,28);
  assert.equal(hands.userData.proceduralHeldItemTarget,null);
- clock+=8999;enemyBombApi.tick(.016);assert(!live.exploded);
- clock+=1;enemyBombApi.tick(.016);assert(live.exploded,'planted sphere detonates exactly 14s from physical creation');
+ clock+=22999;enemyBombApi.tick(.016);assert(!live.exploded);
+ clock+=1;enemyBombApi.tick(.016);assert(live.exploded,'planted sphere detonates exactly 28s from physical creation');
  const next=await enemyBombApi.spawnCarriedByEnemy(bomber,{mapId:testArea,fuseSeconds:enemyBombApi.ENEMY_FUSE_SECONDS});
  assert(next && next!==live && next.spawnedAtMs===clock);
- clock+=14000;enemyBombApi.tick(.016);
+ clock+=28000;enemyBombApi.tick(.016);
  assert(next.exploded,'carrier can lose bomb to live fuse before planting');
  assert.equal(hands.userData.proceduralHeldItemTarget,null,'held detonation releases hand target');
  let attachChecks=0; // Asset resolution must revalidate the carrier.

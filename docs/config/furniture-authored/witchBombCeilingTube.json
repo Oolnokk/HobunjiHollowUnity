@@ -93,7 +93,7 @@
     "channel": "A",
     "completionChannel": "B",
     "startsActive": false,
-    "bombFuseSeconds": 10,
+    "bombFuseSeconds": 20,
     "motion": {
       "durationSeconds": 0.3,
       "reversalSeconds": 0.3,

@@ -28,7 +28,9 @@
   'use strict';
 
   // ---------------------------------------------------------------- constants shared with the game
-  const BOMB = Object.freeze({ blastRadius: 2.4, restHeight: 0.45, fuseSeconds: 10, enemyFuseSeconds: 14 }); // HronalWitchBombs: dispenser and live enemy fuses.
+  // HronalWitchBombs fuses, plus two layout budgets that are deliberately shorter than the fuse they sit inside: how far a
+  // dispenser may be from its use point, and how late a demolitionist wave may still be scheduled.
+  const BOMB = Object.freeze({ blastRadius: 2.4, restHeight: 0.45, fuseSeconds: 20, deliveryWalkTiles: 12, demolitionistWindowSeconds: 14 });
   const PILLAR = Object.freeze({ length: 4.18, margin: 0.5 });                           // the pillar bridge piece
   const ROPE = Object.freeze({ lengths: [2.1, 2.4, 3.0], gripHeight: 0.865, standOff: 1.1 });
   const ENEMY = Object.freeze({ speed: 2.0, demolitionistSpeed: 4.5 });                                           // tiles/s, a Minion's chase pace
@@ -169,8 +171,8 @@
       const near = room.zones[ctx.nearZone || 'near'], c = goal.near || near;
       if (!c || goal.item !== 'bomb') return [];
       // Flood once from the use position. The whole reachable bank is eligible,
-      // not just a 3-unit ring; the 10-second fuse still needs pickup/throw/retreat time.
-      const step=.5,maxWalk=(BOMB.fuseSeconds-4)*2,ground=groundOf(room),startY=ground(c.x,c.z);
+      // not just a 3-unit ring; the fuse still needs pickup/throw/retreat time.
+      const step=.5,maxWalk=BOMB.deliveryWalkTiles,ground=groundOf(room),startY=ground(c.x,c.z);
       const walkable=p=>inBounds(room.bounds,p,.6)&&!isSolid(room,p.x,p.z)&&Math.abs(ground(p.x,p.z)-startY)<.42
         &&!(room.gaps||[]).some(g=>g.axis==='x'?p.x>g.start-.35&&p.x<g.end+.35&&p.z>=g.crossMin-.35&&p.z<=g.crossMax+.35:p.z>g.start-.35&&p.z<g.end+.35&&p.x>=g.crossMin-.35&&p.x<=g.crossMax+.35);
       const alloc=Slots.create(room,{rng:ctx.rng,step,origin:c,start:c,protectDoors:false,walkable});
@@ -227,8 +229,8 @@
           const demoSpawner = (spawner + 1) % spots.length; // The first distractor wave is followed immediately by a bomb carrier.
           const spawnAt = +(t + 1).toFixed(1);
           const approachSeconds = 0.9 + leads[demoSpawner]; // Conservative ordinary-minion pace, including emergence.
-          // Travel and planting occur inside the live fuse, not in addition to it.
-          if (approachSeconds + 1 <= BOMB.enemyFuseSeconds && spawnAt + BOMB.enemyFuseSeconds + 1 <= goal.pressSeconds)
+          // Carriers rearm, so each one scheduled matters; this window keeps their number independent of the fuse length.
+          if (approachSeconds + 1 <= BOMB.demolitionistWindowSeconds && spawnAt + BOMB.demolitionistWindowSeconds + 1 <= goal.pressSeconds)
             schedule.push({ t: spawnAt, kind: 'demolitionist', count: 1, spawner: demoSpawner });
         }
       }

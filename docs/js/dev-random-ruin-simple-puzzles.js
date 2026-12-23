@@ -1939,6 +1939,7 @@
       return false; // Let canonical recovery run rather than report an unsupported spawn as successful.
     }
     setPlayerWorld(checkpoint.point,true,true);
+    window.CompanionDowned?.reviveAll?.({reason:'player-respawn',teleport:'deferred'}); // Plasm, obelisk and rope deaths call this directly, skipping respawnPlayer's revive.
     state.flight=null;
     if(state.activeRope){state.activeRope.attached=false;state.activeRope.braking=false;}
     state.activeRope=null;
@@ -2197,6 +2198,7 @@
     state.singleRoomChallenge=Challenge.compose({
       THREE,parent:state.group,room,y:floorY,id:'single-room-'+context.seed,kind:selection.kind,side,
       mapId:MAP_ID,standaloneRoom:true,ruinSeed:context.seed,
+      ...(selection.kind==='statueDefense'?{theme:context.theme||null,lichColor:context.lichColor||null}:{}), // Picks the arena's corner braziers or pools.
       slotStart:{x:side==='E'?room.x+.65:side==='W'?room.x+room.w-.65:centerX,z:side==='S'?room.z+.65:side==='N'?room.z+room.d-.65:centerZ},
       slotWalkable:(x,z)=>{const h=sampleSupport(x,z)?.y;return Number.isFinite(h)&&Math.abs(h-floorY)<.14&&!window.DevRandomRuinTileOccupancy?.blocksAt?.(x,z,.1,{worldY:floorY+.1});},
       noLoot:context.noLoot===true,ruinTier:context.tier??null, // Puzzle Lab uses its explicitly selected ruin tier when present.
