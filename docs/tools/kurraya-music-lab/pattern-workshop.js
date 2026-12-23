@@ -239,6 +239,18 @@
     draft = model.normalize(savedDraft) || blank(); register();
     el('workshopFilter').onchange = renderLibrary;
     el('workshopStep').onchange = () => setStep(Number(el('workshopStep').value));
+    // `?hidden=<song id>` adds a button for an unlisted song; nothing shows without it.
+    const hiddenId = new URLSearchParams(location.search).get('hidden');
+    const hiddenSong = engine.contentWindow.HobunjiHiddenSongs?.[hiddenId];
+    if (hiddenSong) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'primary';
+      button.id = 'workshopHiddenSong';
+      button.textContent = `▶ ${hiddenSong.title}`;
+      button.onclick = () => { playingKey = ''; void bridge.playHiddenSong(hiddenId).then(() => status(`Playing ${hiddenSong.title} with ${hiddenSong.pattern.name}.`,'good')); };
+      el('workshopStatus').after(button);
+    }
     el('workshopName').oninput = () => { draft.name = el('workshopName').value; keepDraft(); };
     el('workshopStop').onclick = () => el('stopBtn').click();
     el('workshopImportFile').onclick = () => el('workshopFile').click();
