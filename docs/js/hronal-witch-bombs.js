@@ -312,6 +312,7 @@
     const players=window.ActorRegistry?.getPlayers?.();
     if(players?.length)for(const actor of players)consider(actor);else consider(deps?.player);
     for (const actor of deps?.hostileObjects||[]) consider(actor);
+    for (const actor of deps?.companionObjects||[]) if (actor.stableRole==='companion') consider(actor); // Frost reaches pets too.
     return list;
   }
   function dissolveNearbyExplosives(mapId,x,z,radius,sourceId,height=null) { // Kanthic: casks and the like are removed, not detonated.
@@ -343,7 +344,7 @@
     const scene=bomb.group.parent?.isScene?bomb.group.parent:currentScene();
     const outcome=bomb.combatAttackOutcome, responsibleActor=bomb.combatResponsibleActor||null; // Optional authored bomber responsibility, not ambient bombs or dispenser traps.
     const applyInitialBlast=()=>{window.Shattercasks?.applyBlast?.(mapId,x,z,{
-      y,sourceId:bomb.id,responsibleActor,
+      y,sourceId:bomb.id,responsibleActor,hurtsCompanions:true,
       radius:BLAST_RADIUS,damage:variant.damage,minimumDamage:variant.minimumDamage,
       knockbackPxS:variant.knockbackPxS,tag:variant.tag,
       reason:variant.displayName,burningHealth:variant.burningHealth||0,

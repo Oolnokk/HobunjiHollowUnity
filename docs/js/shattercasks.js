@@ -2492,6 +2492,8 @@
     for(const actor of d?.hostileObjects||[])targets.push(actor);
     for(const actor of d?.npcWalkers||[])targets.push(actor);
     for(const actor of options.extraTargets||[])targets.push(actor); // Ordinary flask query also supplies nearby companions.
+    // Casks and witch-bombs opt in. Mounts and perched pets stay out; enemy pets are already hostiles.
+    if(options.hurtsCompanions)for(const actor of d?.companionObjects||[])if(actor.stableRole==='companion')targets.push(actor);
     const seen=new Set();
     const height=Number.isFinite(options.y)?options.y:thrownGround(x,z)+.3; // Compute the same blast center only once.
     let affected=0; // Number of eligible actors hit, returned to flask impact diagnostics.
@@ -2510,7 +2512,7 @@
       const reason=String(options.reason||'Shattercask blast');
       const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5),...(options.flaskBlast?{attacker:options.responsibleActor??null,ranged:true}: {})}; // Attribution is reward-only; blast combat modifiers stay environmental.
       if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*t,z*t,knockback,opts);
-      else if(d?.hostileObjects?.has?.(actor)||(options.flaskBlast&&actor.isCompanion))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
+      else if(d?.hostileObjects?.has?.(actor)||actor.isCompanion)d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
       if(Number(options.burningHealth)>0){
         const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth)); // Actual successful buildup, not requested fire strength.
@@ -2709,7 +2711,7 @@
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
     const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.
     const killCreditAttacker=responsibleActor; // Reward authority determines eligibility; no enemy is converted into the local player.
-    applyBlast(cask.mapId,x,z,{y,radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
+    applyBlast(cask.mapId,x,z,{y,hurtsCompanions:true,radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,
       killCreditAttacker,responsibleActor,sourceId:cask.id,afflictionScale:flaskmasterPower,
       ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26*flaskmasterPower}:{})});
