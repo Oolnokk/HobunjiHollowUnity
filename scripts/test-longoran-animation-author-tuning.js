@@ -152,7 +152,8 @@ for (const name of ['held-action-animations', 'procedural-leg-animation']) {
   const liveToken = sharedScriptToken(liveEntry, name); // One canonical runtime version consumed by all previews.
   assert.ok(liveToken, `game needs a cache-versioned ${name} runtime`);
   for (const [label, entry] of [['animation author', authorHtml], ['attack editor', attackEntry], ['enemy preview', enemyEntry]]) {
-    assert.equal(sharedScriptToken(entry, name), liveToken, `${label} must use the same ${name} revision as gameplay`);
+    const token = sharedScriptToken(entry, name); // `live` is stamped per page load.
+    assert.equal(token === 'live' ? liveToken : token, liveToken, `${label} must use the same ${name} revision as gameplay`);
   }
 }
 

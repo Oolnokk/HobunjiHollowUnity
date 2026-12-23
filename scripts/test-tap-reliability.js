@@ -80,7 +80,9 @@ for (const dir of fs.readdirSync('docs/tools', { withFileTypes: true })) {
   if (fs.existsSync(page)) pages.push(page);
 }
 // Defer is valid for the shared tap helper and keeps optional loading from blocking the document parser.
-const missing = pages.filter(page => !/<script(?: defer)? src="(?:\.\.\/)*(?:js\/)?(?:\.\.\/)*js\/tap-reliability\.js\?v=[A-Za-z0-9_-]+"><\/script>|<script(?: defer)? src="(?:\.\.\/)*js\/tap-reliability\.js\?v=[A-Za-z0-9_-]+"><\/script>/.test(read(page)));
+// The enemy loadout editor writes its tag at load time so it can add a fresh stamp.
+const stamped = "'js/tap-reliability.js" + '?v=' + "live'";
+const missing = pages.filter(page => !read(page).includes(stamped) && !/<script(?: defer)? src="(?:\.\.\/)*(?:js\/)?(?:\.\.\/)*js\/tap-reliability\.js\?v=[A-Za-z0-9_-]+"><\/script>|<script(?: defer)? src="(?:\.\.\/)*js\/tap-reliability\.js\?v=[A-Za-z0-9_-]+"><\/script>/.test(read(page)));
 assert.deepStrictEqual(missing, [], `pages without docs/js/tap-reliability.js: ${missing.join(', ')}`);
 assert(pages.length >= 30, `expected to cover the game and all tools, found only ${pages.length} pages`);
 

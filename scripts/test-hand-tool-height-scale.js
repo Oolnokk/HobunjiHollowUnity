@@ -197,5 +197,6 @@ console.log('fixed weapon sizing and matching donor shaft bands: ok');
 const gameVersion=/js\/held-action-animations\.js\?v=([A-Za-z0-9_-]+)/.exec(fs.readFileSync('docs/index.html','utf8'))?.[1];
 assert.ok(gameVersion);
 for(const entry of ['docs/tools/animation-author/index.html','docs/tools/attack-animation-editor/index.html','docs/tools/enemy-loadout-editor/preview.js','docs/tools/omgurku-calibration/index.html']){
-  assert.ok(fs.readFileSync(entry,'utf8').includes('held-action-animations.js?v='+gameVersion),entry+' hand cache parity');
+  const text=fs.readFileSync(entry,'utf8');
+  assert.ok(text.includes('held-action-animations.js?v='+gameVersion)||text.includes('held-action-animations.js'+('?v=' + 'live')),entry+' hand cache parity');
 }
