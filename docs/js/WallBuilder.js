@@ -461,11 +461,12 @@
 
   // A flat surface tiled with the brick face itself, in the bricks' own tint:
   // one repeat per `tileSize` world units (see HousePieceGen's uvTileSize).
-  WallBuilder.prototype.tiledBrickMaterial = function (tileSize) {
+  // `shade` below 1 darkens it against the bricks.
+  WallBuilder.prototype.tiledBrickMaterial = function (tileSize, shade = 1) {
     const request = this._defaultGlbTintRequest || { pngPath: 'assets/textures/carved_smooth.png' };
     const material = new THREE.MeshLambertMaterial({ color: 0x6f6a62, side: THREE.DoubleSide });
     material.userData.uvTileSize = tileSize;
-    loadShadeFilled(request.pngPath, request.fillColor, (map) => { material.map = map; material.color.setHex(0xffffff); material.needsUpdate = true; });
+    loadShadeFilled(request.pngPath, request.fillColor, (map) => { material.map = map; material.color.setScalar(shade); material.needsUpdate = true; });
     return material;
   };
 

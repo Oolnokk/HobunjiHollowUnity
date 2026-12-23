@@ -573,8 +573,8 @@
   function buildExterior(plan, anchorX, anchorY, elevationY) {
     const group = new root.THREE.Group();
     group.name = 'RuinedFort';
-    // Where bricks are masked off, the backing shows the brick face tiled at brick size (unitMult x rockScale).
-    backing ||= deps.wallBuilder.tiledBrickMaterial(0.4375 * 1.5);
+    // Where bricks are masked off, the backing shows the brick face tiled at two thirds of brick size (unitMult x rockScale), a little darker.
+    backing ||= deps.wallBuilder.tiledBrickMaterial(0.4375 * 1.5 * 2 / 3, 0.75);
     for (const { id, surfaces } of exteriorPieces(plan)) {
       const masks = surfaces.masks.map(m => ({ x: m.x + anchorX, y: m.y + elevationY, z: m.z + anchorY, r: m.r }));
       const built = root.HousePieceGen.buildGroupFromPiece(root.THREE, pieceRecord(id, surfaces), anchorX, anchorY, {
