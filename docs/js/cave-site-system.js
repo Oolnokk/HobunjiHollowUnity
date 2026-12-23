@@ -92,6 +92,7 @@
   const puzzleChallengesByMapId = new Map(); // Map id -> single instantiated playable challenge, scene owner and disposal lifecycle.
   const mushroomScenesByMapId = new Map(); // Retains the cave scene for visual regrowth after the in-game day changes.
   const mushroomVisualDayByMapId = new Map(); // Last day each cave's mushroom visuals were reconciled.
+  const mushroomFloorsByMapId = new Map(); // Carved floor heights per cave, reused when clusters regrow.
   const bodiesByMapId = new Map(); // map id -> catacomb body records { body, entity, riser, armedAt, delay, rising, risen } for this page session.
   const bodySpawnPromises = new Map(); // map id -> in-flight body population.
   const bodySpawnRetryAt = new Map(); // map id -> next allowed retry for a failed occupant build.
@@ -1276,6 +1277,7 @@
     mushroomMeshesByMapId.set(id, meshes);
     if (scene) mushroomScenesByMapId.set(id, scene);
     mushroomVisualDayByMapId.set(id, currentDay());
+    mushroomFloorsByMapId.set(id, { floorSurfaceByTile: mapData?.floorSurfaceByTile, floorSurfaceY: mapData?.floorSurfaceY });
     const build = window.ReagentPlants?.buildReagentPlantMesh;
     const profile = sitesByMapId.get(id);
     if (!build || !scene || !mapData?.caveMushrooms?.length) return 0;
@@ -1292,7 +1294,8 @@
         group.add(stalk);
       }
       if (!group.children.length) continue;
-      group.position.set(mushroom.col + 0.5, 0, mushroom.row + 0.5);
+      const tileY = Number(mapData.floorSurfaceByTile?.[tileKey(mushroom.col, mushroom.row)] ?? mapData.floorSurfaceY); // Same carved floor elevation the movement grid walks on; carved floors are rarely at y=0.
+      group.position.set(mushroom.col + 0.5, Number.isFinite(tileY) ? tileY : 0, mushroom.row + 0.5);
       group.userData.caveSiteMushroom = { mapId, id: mushroom.id };
       scene.add(group);
       meshes.set(mushroom.id, group);
@@ -2843,7 +2846,8 @@
       mushroomVisualDayByMapId.set(mapId, currentDay());
       const meshes = mushroomMeshesByMapId.get(mapId);
       if (plan.mushrooms?.some(item => mushroomAvailable(state, item) && !meshes?.has(item.id))) {
-        buildMushroomClusters(mapId, { caveMushrooms: plan.mushrooms }, mushroomScenesByMapId.get(mapId));
+        const floors = mushroomFloorsByMapId.get(mapId); // Regrown clusters keep the carved floor heights of the first build.
+        buildMushroomClusters(mapId, { ...floors, caveMushrooms: plan.mushrooms }, mushroomScenesByMapId.get(mapId));
       }
     }
     ensureBodies(profile, plan, state);
