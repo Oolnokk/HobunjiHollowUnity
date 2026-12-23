@@ -399,7 +399,10 @@
   const spawning = new Set();  // Area ids with a garrison pass in flight.
   let sinceTick = 0, brickPromise = null;
 
-  function init(injected) { deps = injected; }
+  function init(injected) {
+    deps = injected;
+    root.WorldEvents?.on('blast', onBlast);
+  }
 
   function cycle() { return Number(root.CalendarSystem?.tothalCycle?.() ?? 1); }
   function stateKey(zoneId) { return zoneId + '|' + cycle(); }
@@ -657,9 +660,119 @@
 
   function cameraObstacles(zoneId) { return meshes.get(zoneId)?.obstacles || null; }
 
+  // The outer gate is boarded over with jury-rigged planking: it blocks walkers,
+  // shots and the camera until a torch burns it down or a blast throws it apart.
+  const GATE_BURN_S = 8;
+
+  function addGate(entry, plan, state) {
+    const T = root.THREE;
+    if (!plan.gate || state.gateDestroyed || !root.JuryRiggedWalls) return;
+    const g = plan.gate, y = entry.elevationY;
+    const x0 = state.anchorX + g.x - 0.12, x1 = state.anchorX + g.x + g.w + 0.12, z = state.anchorY + g.y + 1;
+    const group = root.JuryRiggedWalls.buildGroup(T, [{ id: 'fort_gate', corners: [
+      [x0, y, z + 0.2], [x1, y, z + 0.2], [x1, y + 2.05, z + 0.05], [x0, y + 2.05, z + 0.05]] }], { seed: state.seed });
+    group.name = 'RuinedFortGate';
+    // Flame contact target: the compat layer's InstancedMesh bounds cover one board only.
+    const target = new T.Mesh(new T.BoxGeometry(x1 - x0, 2.05, 0.3), new T.MeshBasicMaterial({ visible: false }));
+    target.position.set((x0 + x1) / 2, y + 1.025, z + 0.1);
+    group.add(target);
+    entry.group.add(group);
+    const tiles = [];
+    for (let dx = 0; dx < g.w; dx++) {
+      const c = state.anchorX + g.x + dx, r = state.anchorY + g.y, tile = entry.zi.grid[r]?.[c];
+      if (!tile) continue;
+      tile._banditTentCollisionId = entry.id;
+      tile.structureCoverTopY = y + 2.05;
+      tiles.push({ c, r });
+      entry.blocked.push({ c, r });
+    }
+    const proxy = target.clone(); // Camera obstacle.
+    entry.obstacles.add(proxy);
+    proxy.updateMatrixWorld(true);
+    entry.gate = { state, group, tiles, target, proxy, x0, x1, y, z: z + 0.1, burnLeft: null, flames: [] };
+    if (state.gateBurning) igniteGate(entry, 1); // A reload finishes a burn already under way.
+  }
+
+  function igniteGate(entry, seconds = GATE_BURN_S) {
+    const gate = entry?.gate;
+    if (!gate || gate.burnLeft !== null) return false;
+    gate.burnLeft = seconds;
+    gate.state.gateBurning = true;
+    for (let i = 0; i < 6; i++) {
+      const anchor = new root.THREE.Group();
+      anchor.position.set(gate.x0 + (gate.x1 - gate.x0) * (i + 0.5) / 6, gate.y + (i % 2 ? 0.9 : 0.15), gate.z + 0.12);
+      gate.group.add(anchor);
+      const flame = root.PersistentGroundFire?.attachCampfireFlame?.(anchor, { scale: 2.4, rateScale: 0.9 }); // The player's campfire flame.
+      if (flame) gate.flames.push(flame);
+    }
+    deps.showToast?.('🔥 The boarded gate is ablaze.', true);
+    save();
+    return true;
+  }
+
+  function releaseGate(gate) {
+    for (const flame of gate.flames) flame.dispose();
+    gate.group.traverse(o => o.geometry?.dispose()); // Board material is shared and kept.
+  }
+
+  function destroyGate(entry, burst) {
+    const gate = entry.gate;
+    releaseGate(gate);
+    entry.group.remove(gate.group);
+    entry.obstacles.remove(gate.proxy);
+    for (const t of gate.tiles) {
+      const tile = entry.zi.grid?.[t.r]?.[t.c];
+      if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; }
+    }
+    if (burst) { // The splinters a smashed crate throws.
+      for (const at of [0.2, 0.5, 0.8]) root.CratePiles?.woodBurst?.(entry.zi.scene, gate.x0 + (gate.x1 - gate.x0) * at, gate.y + 0.9, gate.z);
+    }
+    gate.state.gateDestroyed = true;
+    delete gate.state.gateBurning;
+    delete entry.gate;
+    root.NearbyVolumeCollision?.invalidate?.();
+    save();
+  }
+
+  // Blasting flasks and shattercasks (a smashed crate's small shockwave is not enough).
+  function onBlast({ scope, x, z, y, radius }) {
+    const entry = meshes.get(scope), gate = entry?.gate;
+    if (!gate || radius <= 1.1) return;
+    const dy = Number.isFinite(y) ? y - Math.max(gate.y, Math.min(gate.y + 2.05, y)) : 0;
+    if (Math.hypot(x - Math.max(gate.x0, Math.min(gate.x1, x)), dy, z - gate.z) <= radius) destroyGate(entry, true);
+  }
+
+  function igniteTorchMelee(zoneId, matches) {
+    const entry = meshes.get(zoneId);
+    return !!entry?.gate && entry.gate.burnLeft === null && !!matches(entry.gate.target) && igniteGate(entry);
+  }
+
+  function igniteTorchSegment(zoneId, start, end, maxT = 1, radius = 0) {
+    const entry = meshes.get(zoneId), gate = entry?.gate;
+    if (!gate || gate.burnLeft !== null) return false;
+    const T = root.THREE;
+    gate.target.updateWorldMatrix(true, false);
+    const box = new T.Box3().setFromObject(gate.target).expandByScalar(Math.max(0.04, radius || 0));
+    const finish = start.clone().lerp(end, Math.max(0, Math.min(1, maxT)));
+    const reach = finish.distanceTo(start);
+    const hit = box.containsPoint(start) ? start : new T.Ray(start, finish.sub(start).normalize()).intersectBox(box, new T.Vector3());
+    return !!hit && hit.distanceTo(start) <= reach + 1e-4 && igniteGate(entry);
+  }
+
+  function burnGates(dt) {
+    for (const entry of meshes.values()) {
+      const gate = entry.gate;
+      if (!gate || gate.burnLeft === null) continue;
+      for (const flame of gate.flames) flame.update(dt);
+      gate.burnLeft -= dt;
+      if (gate.burnLeft <= 0) destroyGate(entry, false);
+    }
+  }
+
   function disposeZone(zoneId) {
     const entry = meshes.get(zoneId);
     if (!entry) return;
+    if (entry.gate) releaseGate(entry.gate);
     entry.zi.scene.remove(entry.group);
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.
     for (const t of entry.blocked) { const tile = entry.zi.grid?.[t.r]?.[t.c]; if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; } }
@@ -701,7 +814,9 @@
     const transition = { id: id + '_door', label: plan.variant === 'tower' ? 'Enter the Tower' : 'Enter the Keep', area: zoneId, target: 'building', targetMapId: state.mapId,
       col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
     zi.transitions?.push(transition);
-    meshes.set(zoneId, { group, zi, blocked, transition, id, key: state.key, elevationY, obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) });
+    const entry = { group, zi, blocked, transition, id, key: state.key, elevationY, obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
+    meshes.set(zoneId, entry);
+    addGate(entry, plan, state);
     root.NearbyVolumeCollision?.invalidate?.();
   }
 
@@ -709,6 +824,7 @@
   function tick(dt) {
     if (!deps) return;
     holdPosts();
+    burnGates(dt);
     const area = deps.getCurrentArea();
     if (ceiling?.mapId === area) ceiling.group.visible = (deps.getCamera?.()?.position.y ?? 0) < INTERIOR_WALL_H; // Never roofs over an overhead view.
     sinceTick += dt;
@@ -735,7 +851,7 @@
   }
 
   root.RuinedForts = {
-    init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    igniteTorchMelee, igniteTorchSegment, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
     _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies },
   };

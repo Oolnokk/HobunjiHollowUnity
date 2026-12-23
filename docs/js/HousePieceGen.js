@@ -46,6 +46,14 @@
     });
   }
 
+  // Wall styles that replace WallBuilder bricks with their own generator.
+  function generatedWalls(style) {
+    var name = String(style || '').toLowerCase();
+    if (['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(name)) return global.StackedLogWalls?.buildGroup ? global.StackedLogWalls : null;
+    if (name === 'juryrigged' || name === 'jury-rigged') return global.JuryRiggedWalls || null;
+    return null;
+  }
+
   // ── Highland constants ──────────────────────────────────────────────────────
   const HIGHLAND_BODY_TOP_SCALE = 0.85;
 
@@ -763,8 +771,8 @@
     }
 
     // Brick or generated-log cladding on frustum body walls + gable ends.
-    var generatedLogStyle = ['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(String(opts.wallStyle || '').toLowerCase()); // Exterior construction selector shared with authored pieces.
-    if (opts.wallBuilder || (generatedLogStyle && global.StackedLogWalls?.buildGroup)) {
+    var generated = generatedWalls(opts.wallStyle); // Exterior construction selector shared with authored pieces.
+    if (opts.wallBuilder || generated) {
       // Any opening split one or more whole-side panels into surviving
       // rectangles — build bricks only on those actual faces. Completely
       // uncut pieces keep the exact original whole-side panel path.
@@ -772,9 +780,9 @@
         ? faces.filter(function (f) { return f.tag === 'wall' && !f.gableEnd; }).map(_faceToPanel)
         : _wallPanels(minC, maxC, minR, maxR, y0, baseH, tile);
       var gablePanels = _gablePanels(faces);
-      if (generatedLogStyle && global.StackedLogWalls?.buildGroup) {
+      if (generated) {
         const logSettings = Object.assign({}, opts.logWall || {}, { excludeQuads: openingQuads }); // Generated foliage settings plus the exact window/door cuts already used by WallBuilder bricks.
-        const logGroup = global.StackedLogWalls.buildGroup(THREE, bodyPanels.concat(gablePanels), logSettings); // One real exact-length foliage mesh per course; gable/taper spans shorten naturally.
+        const logGroup = generated.buildGroup(THREE, bodyPanels.concat(gablePanels), logSettings); // One real exact-length foliage mesh per course; gable/taper spans shorten naturally.
         logGroup.userData.isWallLogs = true;
         _markOutlineLayer(logGroup);
         group.add(logGroup);
@@ -815,7 +823,7 @@
         const modes=[...new Set((opts.surfaceGrowth||[]).map(recipe=>!!recipe.tunnelAsOpening))];
         const guides=modes.flatMap(mode=>foliage.recognizeArchitecturalSurfaceRegions(group,
           foliage.architecturalSurfaceSources(faces,{
-            wallLift:(opts.wallBuilder||generatedLogStyle)?.26:0,roofLift:.16,tunnelAsOpening:mode}),
+            wallLift:(opts.wallBuilder||generated)?.26:0,roofLift:.16,tunnelAsOpening:mode}),
           {occlusionFaces:faces,tunnelAsOpening:mode}).map(region=>({...region,
             openingMode:mode,id:region.id+':'+(mode?'entrance-open':'tunnel-plant')})));
         foliage.replaceSemanticSurfaceGuides(group,guides);
@@ -1005,8 +1013,7 @@
   function _buildFaceMeshes(group, faces, opts) {
     var matRoof  = opts.matRoof  || new THREE.MeshLambertMaterial({ color: 0x6b3e26, side: THREE.FrontSide });
     var matFloor = opts.matFloor || new THREE.MeshLambertMaterial({ color: 0xa89878, side: THREE.FrontSide });
-    var logWallStyle = ['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(String(opts.wallStyle || '').toLowerCase()); // Generated-log mode hides the base wall planes just like WallBuilder bricks.
-    var hideWalls = !!opts.wallBuilder || (logWallStyle && !!global.StackedLogWalls?.buildGroup);
+    var hideWalls = !!opts.wallBuilder || !!generatedWalls(opts.wallStyle); // Generated walls hide the base planes just like bricks.
 
     for (var i = 0; i < faces.length; i++) {
       var f   = faces[i];
@@ -1472,7 +1479,7 @@
     if (piece && piece.currentPiece) piece = piece.currentPiece;
     var authoredWallStyle = String(opts.wallStyle || piece?.wallStyle || piece?.base?.wallStyle || '').toLowerCase(); // Serialized structure wall construction selected in House Editor.
     var authoredLogSettings = Object.assign({}, piece?.base?.logWall || {}, piece?.logWall || {}, opts.logWall || {}); // Piece-level foliage log settings with caller override support.
-    var generatedLogMode = ['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(authoredWallStyle) && !!global.StackedLogWalls?.buildGroup; // True only when the real generated-log renderer is available.
+    var generated = generatedWalls(authoredWallStyle); // Logs or jury-rigged boards, when that renderer is loaded.
     var faces   = (piece.base && piece.base.faces) ? piece.base.faces : [];
     var pcells  = (piece.footprint && piece.footprint.cells) ? piece.footprint.cells : [];
     var extensions = piece.footprint && piece.footprint.extensions || {};
@@ -1538,7 +1545,7 @@
     var roofFaces   = [];
     var allOff      = [];  // offset copies of all faces — for peak-center detection
 
-    var hideWalls = !!opts.wallBuilder || generatedLogMode; // Either bricks or generated logs replace authored wall face planes.
+    var hideWalls = !!opts.wallBuilder || !!generated; // Either bricks or generated logs replace authored wall face planes.
 
     for (var i = 0; i < faces.length; i++) {
       var f   = faces[i];
@@ -1649,8 +1656,8 @@
     }
 
     // Authored body/gable walls can use exact-length generated foliage logs instead of bricks.
-    if (generatedLogMode) {
-      var authoredLogGroup = global.StackedLogWalls.buildGroup(THREE, bodyPanels.concat(gablePanels), Object.assign({}, authoredLogSettings, {
+    if (generated) {
+      var authoredLogGroup = generated.buildGroup(THREE, bodyPanels.concat(gablePanels), Object.assign({}, authoredLogSettings, {
         excludeQuads: (authoredLogSettings.excludeQuads || []).concat(fixtureExclusions)
       })); // Horizontal courses are regenerated to each face's actual span, including gables.
       authoredLogGroup.userData.isWallLogs = true;

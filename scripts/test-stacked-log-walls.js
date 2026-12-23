@@ -46,9 +46,9 @@ assert.match(stackedSource, /meta\.logDiameter \* 0\.2/, 'narrow ridge courses a
 assert.match(stackedSource, /leftOverhang = touchesLeftWallEnd \? meta\.overhang : 0/, 'outside overhang is not allowed to extend a log into a window or door opening');
 assert.match(logExtensionSource, /FoliageGenerator[\s\S]{0,1000}buildLogMesh/, 'legacy live log-wall prototype delegates to FoliageGenerator when available');
 
-assert.match(houseSource, /generatedLogStyle[\s\S]{0,1800}StackedLogWalls\.buildGroup/, 'generated Highland structure walls use stacked foliage logs');
+assert.match(houseSource, /function generatedWalls[\s\S]{0,400}return global\.StackedLogWalls\?\.buildGroup \? global\.StackedLogWalls[\s\S]*generated\.buildGroup\(/, 'generated Highland structure walls use stacked foliage logs');
 assert.match(houseSource, /excludeQuads: openingQuads/, 'generated exterior log walls inherit the same window and door cuts as brick walls');
-assert.match(houseSource, /authoredWallStyle[\s\S]{0,3000}generatedLogMode/, 'authored house pieces persist/select generated log construction');
+assert.match(houseSource, /generated = generatedWalls\(authoredWallStyle\)/, 'authored house pieces persist/select generated log construction');
 assert.match(interiorSource, /generatedLogStyle[\s\S]{0,1600}StackedLogWalls\.buildGroup/, 'interior base walls use the same generated log renderer');
 assert.match(ceilingsSource, /function gableLogPanels\(gables, wallHeight\)/, 'interior gables are converted to explicit triangle wall polygons');
 assert.match(ceilingsSource, /gableLogPanels\(data\.gables, data\.wallHeight\)/, 'interior gable triangles feed the same exact-span generated log renderer');
