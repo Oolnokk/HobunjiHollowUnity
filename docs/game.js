@@ -22812,6 +22812,18 @@
       // Used by projected action FX, targeting guides, camera aiming, and
       // other player-ground consumers so each shares the same ramp,
       // plateau-tier, and subtle visual-height result as the player avatar.
+      // Ground under a battle tactic (trap, hook landing) at a pixel position. Ruin floors are
+      // dynamic surfaces above the flat interior tile, so sample them near the reference level.
+      function tacticGroundYAt(px, py, nearY) {
+        const x = px / TILE, z = py / TILE;
+        if (currentArea === 'map_i_dev_random_ruin') {
+          const level = Number.isFinite(nearY) ? nearY : window.DevRandomRuin?.getPlayerGroundSupportY?.();
+          const hit = Number.isFinite(level) ? window.DynamicSurfaces?.sampleSupport?.(x, z, { minY: level - .5, maxY: level + .5, pad: .02 }) : null;
+          if (hit) return hit.y;
+        }
+        return activeSurfaceYAtWorld(x, z);
+      }
+
       function activeSurfaceYAtWorld(worldX, worldZ) {
         if (currentArea === 'farm') return farmSurfaceYAtWorld(worldX, worldZ);
         if (_isZoneArea(currentArea)) return surfaceYAtWorld(currentArea, worldX, worldZ);
@@ -35052,7 +35064,7 @@
           const profile=C?.quickAttackData?.getReachProfile?.(C.deps,slot,null,null,null,{weaponKey:key,aimPitch:0});
           return Math.max(.25,(profile?.lungePx??TILE*(C?.quickAttackData?.LUNGE_TILE_MUL||1))/TILE);
         },
-        getGroundY:(x,y)=>activeSurfaceYAtWorld(x/TILE,y/TILE),
+        getGroundY:tacticGroundYAt,
         getTargetFeetY:target=>{
           const dynamicY=target.shaftSupportY??target.surfaceYOverride?.(); // Same world-height authorities as creature rendering.
           const feetY=(target.onBranch||target.onPerch)?target.branchSurfaceY:target._climbLeap?.surfaceY??target._cliffClimb?.surfaceY??target.physicalFeetY??dynamicY;
@@ -35061,7 +35073,7 @@
           return knockbackVisualSurfaceY(target,floor)+(target._banditLungeHopCurrent||0)+birdLift; // Snapshot before the ordinary strike's knockback moves the target.
         },
         resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit,preserveKnockback:credit===true}), // A transferred impact must not consume the normal attack's wall-collision receipt.
-        canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(activeSurfaceYAtWorld(x/TILE,y/TILE)-activeSurfaceYAtWorld(player.x/TILE,player.y/TILE))<.25,
+        canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(tacticGroundYAt(x,y)-tacticGroundYAt(player.x,player.y))<.25,
         tryTrapDodge:(c,x,y,radius)=>window.EnemyDodge?.tryTrapDodge?.(c,x,y,radius)===true,
         canPullToTrap:(c,x,y,tx,ty)=>creatureCanEnterTile(c.def,tx,ty,x,y,c)&&creatureLocalSegmentClear(c,x,y,tx,ty), // No pull through terrain or between inaccessible surfaces.
         stopTrappedActor:c=>{

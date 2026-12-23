@@ -550,7 +550,7 @@
   }
   function trapRadius(){return TRAP.radiusTiles*(deps.TILE||64);}
   function canPullToTrap(c,trap,x,y){
-    const ground=deps.getGroundY?.(x,y);
+    const ground=deps.getGroundY?.(x,y,trap.ground); // Sample the trap's own story, wherever the player is now.
     return Number.isFinite(ground)&&Math.abs(ground-trap.ground)<=.45&&deps.canPullToTrap?.(c,x,y,trap.x,trap.y)!==false;
   }
   // Segment/circle entry, including an actor already inside the trigger disk.

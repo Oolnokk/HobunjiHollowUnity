@@ -8,7 +8,7 @@
     "js/combat/combat-core.js?v=20261219hbde15ff",
     "js/combat/lunge-trail-renderer.js?v=script-1ac46fbfc0bfd5b3",
     "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
-    "js/combat/battle-tactics.js?v=20261215beastTrapMerge1",
+    "js/combat/battle-tactics.js?v=20261223hc805ff2",
     "js/combat/enemy-search-ai.js?v=20261220hba12a03",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261215windPronePitch2",
