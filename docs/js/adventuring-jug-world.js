@@ -374,6 +374,11 @@
     init,held,buttons,use,advancePose,releasePose,cancelGesture,registerReceptacle,beginDodge,dodgeStep,update,escapeTarget,isUndead,
     isGestureActive:()=>!!gesture, // Read-only ownership for low-priority actions.
     onBelt:()=>!held()&&!!rules?.hasLiquid(local()),
+    contents:()=>{ // Local player's jug for the screen HUD; null before init.
+      if(!rules)return null;
+      const state=rules.getState(local()),def=rules.LIQUIDS[state.liquid];
+      return {...state,capacity:def?.capacity||0,color:def?.color??null,label:state.liquid==='lifeWater'?'Life water jug':'Water jug'};
+    },
     restore:(actor,state)=>{
       clear();
       if(!rules?.restore(actor,state))return false;
