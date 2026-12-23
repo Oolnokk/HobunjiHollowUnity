@@ -16408,8 +16408,30 @@ function inwardPerchSnapshotV1560(actor, profile) {
   seed.rotationDeg = { ...seed.rotationDeg, y: ((Number(seed.rotationDeg?.y) || 0) + 180) % 360 };
   return seed;
 }
-// Reference relative transform: Mao'ao male's two authored states (the editor's current copy, else the repository's).
+// Temporary reference set by "Copy ratio from this character". Memory only: never saved, gone when the tool closes.
+let copiedPerchRatioV1560 = null;
+function copyPerchRatioV1560(actor) {
+  const profile = attachmentRigProfileForActor(actor);
+  const outward = profile?.anchors?.shoulderPerch, inward = profile?.anchors?.shoulderPerchInward;
+  if (!outward?.position || !inward?.position) { setStatus('This character needs both an outward and an inward perch to copy its ratio.', 'warn'); return; }
+  const from = normalizeTransformSnapshot(outward, 1), to = normalizeTransformSnapshot(inward, 1);
+  const axis = (snapshot, key) => Number(snapshot.position?.[key]) || 0;
+  const label = characterRigProfileKey(actor.source);
+  copiedPerchRatioV1560 = {
+    label,
+    translation: { x: axis(to, 'x') - axis(from, 'x'), y: axis(to, 'y') - axis(from, 'y'), z: axis(to, 'z') - axis(from, 'z') },
+    referenceSide: axis(from, 'x') < 0 ? -1 : 1,
+    outwardRotation: structuredCloneSafe(from.rotationDeg || { x: 0, y: 0, z: 0 }),
+    inwardRotation: structuredCloneSafe(to.rotationDeg || { x: 0, y: 0, z: 0 }),
+  };
+  const fmt = value => (Math.round(value * 10000) / 10000).toString();
+  const t = copiedPerchRatioV1560.translation;
+  setAnimationRecentChange('Copied perch ratio from ' + label + ': translation (' + [t.x, t.y, t.z].map(fmt).join(', ') + '), yaw ' + fmt(copiedPerchRatioV1560.outwardRotation.y || 0) + ' \u2192 ' + fmt(copiedPerchRatioV1560.inwardRotation.y || 0) + '. Lasts until you close the tool.');
+  renderAttachmentRigInspector();
+}
+// Reference relative transform: a copied ratio if one is set, else Mao'ao male's two authored states.
 function referencePerchStatesV1560() {
+  if (copiedPerchRatioV1560) return copiedPerchRatioV1560;
   const read = profile => {
     const outward = profile?.anchors?.shoulderPerch, inward = profile?.anchors?.shoulderPerchInward;
     return outward?.position && inward?.position && !outward.sourcePixel ? { outward, inward } : null;
@@ -16548,8 +16570,12 @@ function setShoulderPerchEditStateV1560(owner, inward) {
       + (authored ? 'Inward state is authored.' : fromRepo ? 'Inward state comes from the repository.' : 'Inward state not authored: the game turns the outward perch 180°; move or rotate it here to author its own yaw and position.')
       + ' Both states share one perch size.</div>'
       + '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" id="maaPerchCalcInward">Set inward from outward</button>'
-      + '<button type="button" id="maaPerchCalcOutward">Set outward from inward</button></div>'
-      + '<div class="maaSmall maaMuted" style="margin-top:4px">One-off: writes the calculated values once using Mao\u2019ao male\u2019s inward\u2212outward translation and its two yaws. Nothing updates automatically afterwards.</div>';
+      + '<button type="button" id="maaPerchCalcOutward">Set outward from inward</button>'
+      + '<button type="button" id="maaPerchCopyRatio" title="Use this character\u2019s current outward\u2192inward translation and yaws for the two buttons until the tool is closed">Copy ratio from this character</button>'
+      + (copiedPerchRatioV1560 ? '<button type="button" id="maaPerchClearRatio">Back to Mao\u2019ao male</button>' : '') + '</div>'
+      + '<div class="maaSmall maaMuted" style="margin-top:4px">One-off: writes the calculated values once using '
+      + (copiedPerchRatioV1560 ? 'the ratio copied from <b>' + escapeHtml(copiedPerchRatioV1560.label) + '</b> (temporary: lasts until you close the tool)' : 'Mao\u2019ao male\u2019s inward\u2212outward translation and its two yaws')
+      + '. Nothing updates automatically afterwards.</div>';
     panel.appendChild(section);
     const choose = value => () => {
       setShoulderPerchEditStateV1560(actor, value);
@@ -16564,6 +16590,8 @@ function setShoulderPerchEditStateV1560(owner, inward) {
     section.querySelector('#maaPerchStateInward').addEventListener('click', choose(true));
     section.querySelector('#maaPerchCalcInward').addEventListener('click', () => applyCalculatedPerchStateV1560(actor, 'inward'));
     section.querySelector('#maaPerchCalcOutward').addEventListener('click', () => applyCalculatedPerchStateV1560(actor, 'outward'));
+    section.querySelector('#maaPerchCopyRatio').addEventListener('click', () => copyPerchRatioV1560(actor));
+    section.querySelector('#maaPerchClearRatio')?.addEventListener('click', () => { copiedPerchRatioV1560 = null; setAnimationRecentChange('Perch ratio reference reset to Mao\u2019ao male.'); renderAttachmentRigInspector(); });
     return result;
   };
   log('V15.60 two-state shoulder perch installed: outward shoulderPerch + inward shoulderPerchInward (yaw + position).');
