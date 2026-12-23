@@ -1692,7 +1692,7 @@
     }
     var w = v[0].distanceTo(v[3]);
     var h = Math.abs(v[1].y - v[0].y);
-    if (h < 0.001) h = v[0].distanceTo(v[1]);
+    if (h < 0.25 * v[0].distanceTo(v[1])) h = v[0].distanceTo(v[1]); // Flat or wonked horizontal faces (flat roofs, wall tops) measure along their edge.
     return { id: String(face.id || 'fp'), width: w, height: h,
              position: [0, 0, 0], rotationDeg: [0, 0, 0], corners: corners };
   }

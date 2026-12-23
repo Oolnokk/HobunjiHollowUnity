@@ -11008,6 +11008,7 @@
         member.nohuknukWildernessState = window.NohuknukWilderness?.serialize?.() || null; // Persists his logical snowfield position after an unseen burrow.
         member.tzatzulNestState = window.TzatzulNestEncounter?.serialize?.() || null;
         member.caveSiteState = window.CaveSiteSystem?.serialize?.() || null;
+        member.ruinedFortState = window.RuinedForts?.serialize?.() || null;
         member.doorstepVisitState = window.DoorstepVisits?.serialize?.() || {};
         member.romanceState = window.RomanceSystem?.serialize?.() || null;
         member.npcFarmPlotState = window.NpcFarmPlots?.serialize?.() || null; // Persist NPC-tended field state.
@@ -12548,7 +12549,7 @@
       function _isCavernBuildingArea(area) {
         return typeof area === 'string' && (
           area === 'map_i_watchhouse_arena' || area.startsWith('map_i_den_') || !!window.TownMine?.floorFromMapId?.(area) ||
-          window.CavernGenerator?.isLocaleCavernMapId?.(area) === true || _buildingScenes.get(area)?.wallStyle === 'cavern'
+          window.CavernGenerator?.isLocaleCavernMapId?.(area) === true || window.RuinedForts?.isFortMapId?.(area) === true || _buildingScenes.get(area)?.wallStyle === 'cavern'
         );
       }
       // ── Exterior zones (Northern Cliffs / Southern Cloud Forest) ──────
@@ -16866,7 +16867,7 @@
           }
         }; // Old asynchronous results cannot overwrite a newer rebuilt room.
         ensureCurrentBuildingLoad();
-        let mapData = window.TribalGreatCamps?.makeMapData?.(mapId) || null; // Tiny canvas rooms share the building scene builder used by Garanki's tent.
+        let mapData = window.TribalGreatCamps?.makeMapData?.(mapId) || window.RuinedForts?.makeMapData?.(mapId) || null; // Tiny canvas rooms share the building scene builder used by Garanki's tent.
         let loadSource = mapData ? 'config' : 'missing';
         const localeCavernDefinition = (!mapData && !window.TownMine?.floorFromMapId?.(mapId) && !mapId.startsWith('map_i_barn_'))
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
@@ -29655,6 +29656,8 @@
             window.PerfProfiler?.end(hookPerf);
           }
 
+          window.RuinedForts?.tick?.(dt); // Exterior build and garrison (js/ruined-forts.js).
+
           // Dev AI-free testing must not freeze timed Puzzle Cave scores, exterior
           // pressure plates, or the physical stone-gate opening animation.
           // In normal play the WildlifeSpawn wrapper already calls the puzzle
@@ -37517,6 +37520,13 @@
         giveRoot: () => { inventory.feyHeftroot=(Number(inventory.feyHeftroot)||0)+1; }, // Only mutate the bag inside the atomic reward transaction.
         refreshRewards: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); window.EquipmentPanel?.buildEquipmentSlots?.(); refreshActionBar(); },
       });
+      window.RuinedForts?.init({
+        TILE, NORMAL_TOP, PLATEAU_UNIT, debugLog,
+        zoneScenes: _zoneScenes, hostileObjects, despawnCreature,
+        wallBuilder: houseWallBuilder,
+        getCurrentArea: () => currentArea,
+        save: saveMemberWorldData,
+      });
       window.BanditCamps?.init({
         clamp: window.FormatUtils.clamp,
         rnd,
@@ -37792,6 +37802,7 @@
         window.NohuknukWilderness?.restore?.(playerData.nohuknukWildernessState); // Restore position before the next visible wilderness encounter.
         window.TzatzulNestEncounter?.restore?.(playerData.tzatzulNestState);
         window.CaveSiteSystem?.restore?.(playerData.caveSiteState);
+        window.RuinedForts?.restore?.(playerData.ruinedFortState);
         // Potion items just restored into `inventory` above have no ITEM_DEFS
         // entry yet this page load (ITEM_DEFS starts empty of them every
         // session, unlike the static reagent/furniture/fish tables) — rebuild

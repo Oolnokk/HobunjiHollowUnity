@@ -569,8 +569,9 @@
     if (!actor?.banditCampInstanceId || actor.isTribeHunter || actor.isPorakanekiHunter) return false;
     const zoneId = actor.banditCampZoneId || actor.areaId;
     const rec = (_banditCampInstances.get(zoneId) || []).find(r => r.instance.id === actor.banditCampInstanceId);
-    if (!rec && !actor.caveSiteMapId) return false; // A late event from a retired/evicted outdoor roster cannot complete a new bounty.
+    if (!rec && !actor.caveSiteMapId && !actor.fortMapId) return false; // A late event from a retired/evicted outdoor roster cannot complete a new bounty.
     if (actor.caveSiteMapId && window.CaveSiteSystem?.recordHideoutDeath?.(actor) !== true) return false; // A retired cave's late or duplicate death cannot complete a new encounter.
+    if (actor.fortMapId && window.RuinedForts?.recordDeath?.(actor) !== true) return false;
     const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id) || actor.banditRank;
     if (rank !== 'captain') {
       if (rec?.captainDefeated) rememberRetirement(rec); // Persist surviving roster counts when a remaining resident dies.
@@ -1064,12 +1065,13 @@
     }
   }
 
-  function spawnHideoutMember(rec, slot, x, y) {
+  // Ruined forts pass `fortMapId` (their casualty ledger) and the area being staged.
+  function spawnHideoutMember(rec, slot, x, y, { areaId = rec.hideoutMapId, fortMapId = null } = {}) {
     const rank = rec.hideoutState.hideoutGang.ranks[slot];
     return window.BanditCombat.makeEntity(rec.cfg, rank, rec.tier, x, y, {
-      zoneId: rec.hideoutMapId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
+      zoneId: areaId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
       captainIdentity: rank === 'captain' ? rec : null,
-      extra: { homeX: x, homeY: y, state: 'idle', caveSiteMapId: rec.hideoutMapId, hideoutSlot: slot,
+      extra: { homeX: x, homeY: y, state: 'idle', ...(fortMapId ? { fortMapId } : { caveSiteMapId: rec.hideoutMapId }), hideoutSlot: slot,
         banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank },
     });
   }
@@ -1809,6 +1811,23 @@
     return instance;
   }
 
+  // Reserves a ruined fort's ground (js/ruined-forts.js) like a camp footprint.
+  function stampFortSite(zoneId, locale, rng, savedSite) {
+    const view = _banditZoneView(zoneId);
+    if (!view) return null;
+    if (view.ruinedFort) return view.ruinedFort; // A re-seed keeps the reservation already made.
+    const placement = locale.placement;
+    const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
+      rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry };
+    if (savedSite) Object.assign(options, { minDistanceFromEntry: 0, searchRadiusTiles: 0,
+      preferredPoint: { col: savedSite.x + savedSite.w / 2, row: savedSite.y + savedSite.h / 2 } });
+    const instance = window.TemporaryLocales.stamp(view, locale, options);
+    if (!instance) return null;
+    _syncBanditFlora(zoneId, instance.removedObjectSnapshots, false);
+    view.ruinedFort = instance;
+    return instance;
+  }
+
   async function seedBanditCampsForZone(zoneId) {
     const [cfg, loadedLocaleDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs(),window.BanditCombat.prepareAppearanceSources?.()]);
     const localeDefs = loadedLocaleDefs || [];
@@ -1821,7 +1840,10 @@
     for (const { profile, state, site } of sites) if (state.hideoutGang) registerHideout(profile, state, site, cfg);
     for (const { profile, state, site } of sites) if (!state.hideoutGang) registerHideout(profile, state, site, cfg);
     const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
-    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
+    const fort = maxCamps > 0 ? window.RuinedForts?.siteForZone?.(zoneId, Math.max(0, Math.min(1, Number(cfg.campLifecycle?.fortChance ?? 0))),
+      (locale, rng, savedSite) => stampFortSite(zoneId, locale, rng, savedSite)) : null; // A ruined fort takes one camp slot.
+    if (fort) registerHideout(fort.profile, fort.state, fort.site, cfg);
+    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction)) - (fort ? 1 : 0);
     const retirements = pendingRetirementsForZone(zoneId);
     let unrestored = 0;
     for (const entry of retirements) {

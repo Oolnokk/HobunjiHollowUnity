@@ -208,10 +208,10 @@
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
   <script src="js/geometry-auto-lod.js?v=20261208h82a86f7"></script> <!-- Opt-in render-only idle-time optimization. -->
   <script src="js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
-  <script src="js/WallBuilder.js?v=20261125propScope1"></script>
+  <script src="js/WallBuilder.js?v=20261223h24ae0d2"></script>
   <script src="js/path-brick-builder.js?v=20261205pathBricks1"></script>
   <script src="js/house-wall-fixtures.js?v=20261130wallTorchGrip2"></script>
-  <script src="js/HousePieceGen.js?v=20261222h62ca1a1&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
+  <script src="js/HousePieceGen.js?v=20261223he42ca6a&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
   <script src="js/interior-scene-builder.js?v=20261210hbb68a81"></script>
   <script src="js/interior-ceilings.js?v=20261015h5328b1c"></script>
   <script src="js/building-door.js?v=20261114fullentry2"></script>
@@ -575,6 +575,7 @@
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
   <script src="js/bandit-camps.js?v=20261223h90b4b24"></script>
+  <script src="js/ruined-forts.js?v=1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -991,7 +992,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls each module's init(...) during its
        own setup. -->
-  <script src="js/tasks-panel.js?v=20261129captainHideouts2"></script>
+  <script src="js/tasks-panel.js?v=20261223h3e0665b"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
   <script src="js/wildlife-debug-panel.js?v=20261219h864273f"></script>

@@ -649,6 +649,7 @@
           wp.addScaledVector(basis.v, jRng.range(-(brickJitter.shiftV || 0), brickJitter.shiftV || 0));
         }
         if (modelBounds && !displaceFromOpenings(wp, tmpScale, basis, modelBounds)) continue;
+        if (opts.keepBrick && !opts.keepBrick(wp)) continue; // Caller-masked bare patches (js/ruined-forts.js).
         const wm = new THREE.Matrix4().compose(wp, worldQ, tmpScale);
 
         if (!perGlb.has(resolvedName)) perGlb.set(resolvedName, { model, wms: [] });

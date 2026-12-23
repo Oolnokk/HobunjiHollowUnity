@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+'use strict';
+// Ruined forts: every layout has a walkable courtyard reachable through the
+// gate, the interior is connected, and casualties survive a save round trip.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/ruined-forts.js'), 'utf8'), { window, console });
+const forts = window.RuinedForts;
+const { SIZES, layout, localeDef, exteriorPieces, INTERIOR, spawnPoints } = forts._test;
+
+function reach(start, open) {
+  const seen = new Set([start]), queue = [start];
+  while (queue.length) {
+    const [x, y] = queue.shift().split(',').map(Number);
+    for (const key of [`${x + 1},${y}`, `${x - 1},${y}`, `${x},${y + 1}`, `${x},${y - 1}`]) {
+      if (!seen.has(key) && open(key)) { seen.add(key); queue.push(key); }
+    }
+  }
+  return seen;
+}
+
+for (let size = 0; size < SIZES.length; size++) {
+  for (let seed = 1; seed <= 40; seed++) {
+    const plan = layout(seed, size);
+    const approach = `${plan.gate.x + 1},${plan.H}`;
+    const inside = reach(approach, key => {
+      const [x, y] = key.split(',').map(Number);
+      return x >= 0 && y >= 0 && x < plan.W && y <= plan.H && !plan.solid.has(key);
+    });
+    assert(inside.has(`${plan.door.x},${plan.door.y}`), `size ${size} seed ${seed}: keep door unreachable from the gate`);
+    assert(plan.courtyard.length >= 8, `size ${size} seed ${seed}: courtyard too small`);
+    for (const t of plan.courtyard) assert(inside.has(`${t.x},${t.y}`), `size ${size} seed ${seed}: sealed courtyard tile`);
+    for (const piece of plan.pieces) assert(piece.w > 0 && piece.h > 0 && piece.x >= 0 && piece.y >= 0
+      && piece.x + piece.w <= plan.W && piece.y + piece.h <= plan.H, `size ${size} seed ${seed}: bad piece ${piece.id}`);
+    assert.strictEqual(Object.keys(localeDef(plan).tiles).length, plan.W * (plan.H + 1));
+  }
+}
+
+// Wonked surfaces: corners move, and every brick face has a stone backing.
+const faces = exteriorPieces(layout(7)).flatMap(p => p.surfaces.faces);
+assert(faces.some(f => f.tag === 'wall' && f.v.some(v => Math.abs(v[0] * 2 - Math.round(v[0] * 2)) > 0.01)), 'surfaces are wonked');
+assert.strictEqual(faces.filter(f => f.tag === 'wall').length, faces.filter(f => f.tag === 'chimney').length);
+
+const map = forts.makeMapData('map_i_fort_abc');
+const floor = new Set(map.floor.map(t => t.join(',')));
+const blocked = new Set(map.colliders.map(t => t.join(',')));
+const walkable = reach(INTERIOR.exit.join(','), key => floor.has(key) && !blocked.has(key));
+for (const spot of [INTERIOR.captain, ...INTERIOR.spawns]) assert(walkable.has(spot.join(',')), `interior spot ${spot} unreachable`);
+
+let saves = 0;
+forts.init({ TILE: 32, save: () => saves++ });
+const stamp = () => ({ site: { x: 10, y: 10, w: 15, h: 15 }, anchorX: 10, anchorY: 10 });
+assert.strictEqual(forts.siteForZone('zone', 0, stamp), null, 'zero chance places nothing');
+const hideout = forts.siteForZone('zone', 1, stamp);
+assert(forts.isFortMapId(hideout.profile.mapId) && saves === 1);
+hideout.state.hideoutGang = { ranks: ['captain', 'grunt', 'grunt', 'grunt', 'grunt', 'grunt'], deadSlots: [] };
+const outside = spawnPoints(hideout.state, false), indoors = spawnPoints(hideout.state, true);
+assert.strictEqual(outside.length + indoors.length, 6);
+assert(indoors.some(p => p.slot === 0), 'captain waits inside');
+const actor = { fortMapId: hideout.profile.mapId, hideoutSlot: 0 };
+assert.strictEqual(forts.recordDeath(actor), true);
+assert.strictEqual(forts.recordDeath(actor), false, 'a death is counted once');
+forts.restore(JSON.parse(JSON.stringify(forts.serialize())));
+const again = forts.siteForZone('zone', 0, stamp); // A saved fort returns regardless of the roll.
+assert.strictEqual(again.profile.mapId, hideout.profile.mapId);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(again.state.hideoutGang.deadSlots)), [0]);
+console.log('ruined forts OK');

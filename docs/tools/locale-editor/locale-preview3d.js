@@ -190,7 +190,7 @@
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);
     await loadScript('../../js/wilderness-placement-rules.js?v=20261203consolidationPlacement2', () => !!window.WildernessPlacementRules?.sourceAreaFree);
     await loadScript('../../js/den-cliff-placement.js?v=20261201placement3', () => !!window.DenCliffPlacement?.findSites); // Den-entrance templates fit dens into cliffs inside the generator.
-    await loadScript('../../js/wilderness-map-generator.js?v=20261204rootTotemHill4', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
+    await loadScript('../../js/wilderness-map-generator.js?v=20261223h6ef8b44', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
     await loadScript('../../js/wilderness-object-footprints.js?v=20261201placementAudit5', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
     await loadScript('../../js/locale-terrain-placement.js?v=20261202localeHillAudit2', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);

@@ -217,7 +217,7 @@
       for (const recs of camps.campInstances?.values?.() || []) {
         for (const rec of recs) {
           if (camps.isCampCleared?.(rec)) continue;
-          const label = rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp'; // Match the encounter banner.
+          const label = window.RuinedForts?.isFortMapId?.(rec.hideoutMapId) ? 'Ruined Fort' : rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp'; // Match the encounter banner.
           const campTitle = rec.captainName ? `${rec.captainName}'s ${label}` : label;
           if (campTitle === shownTitle) {
             matchedCamp = rec;
