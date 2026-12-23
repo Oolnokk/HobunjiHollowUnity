@@ -140,6 +140,7 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  const burdens=new Map(),factories=new Map(),glowStates=[];
  let clock=1000,spawns=0,releases=0;
  let testArea='map_witch_bomb_runtime',testGrid=null,supportAt=null; // Mutable terrain/area fixtures exercise actual void and elevated-support decisions.
+const pulses=[];
  const playedSfx=[]; // Captures the exact cue emitted when the runtime blast occurs.
  const appliedBlasts=[]; // Runtime blast payloads, not just the exported balance constant.
  const positionedSfx=[]; // Captures the actual world-space blast for dispenser, fuse and chain-reaction regression.
@@ -171,6 +172,7 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
   },
   FurniturePatternSurfaces:{setGlowState(_root,state){glowStates.push(state);}},
   AudioSystem:{playObjectSfxKey(key){playedSfx.push(key);},playObjectSfxKeyAt(key,x,z,mapId,y,opts){
+    if(key==='witchBombPulse'){pulses.push(opts.pitch);return;} // Per-pulse beeps are tracked apart from the one-shot blast cue.
     playedSfx.push(key);positionedSfx.push({x,z,mapId,y,reverse:!!opts?.reverse,pitch:opts?.pitch??1});
    }},
  };
@@ -217,6 +219,12 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
   };
   scene.add(prop);
  }
+ assert.equal(pulses.length,1,'a long frame that skips several glow pulses beeps only once');
+ runtimeWindow.HronalWitchBombs.tick(.016);
+ assert.equal(pulses.length,1,'a tick inside the same pulse stays silent');
+ clock=7300;runtimeWindow.HronalWitchBombs.tick(.016);
+ assert.equal(pulses.length,2,'the next glow pulse beeps again');
+ assert(pulses[1]>pulses[0],'the beep climbs in pitch pulse by pulse');
  clock=8100;runtimeWindow.HronalWitchBombs.tick(.016);
  assert.deepEqual(broken,['throwing callback','adjacent prop'],'detonation processes neighboring marked props even if a callback fails');
  assert(first.exploded&&!first.group.parent,'detonation retires the physical burden');

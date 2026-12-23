@@ -493,6 +493,10 @@
     return querySegmentCandidates({ x, z }, { x, z }, Math.max(0, radius))
       .filter(candidate => {
         if (candidate.node?.visible === false || !candidate.node?.parent) return false;
+        // A woven nest is a shallow cup actors step through, as they already do
+        // when walking. As movement cover its rim pinned anyone standing on the
+        // ledge beneath it. Projectiles and sight still see it.
+        if (candidate.key === 'nest' || candidate.key === 'nestBranch') return false;
         // Fenced decks already register their floor and rails separately. Their
         // aggregate cover top is railing height, not a movement volume or landing.
         // Keep the cover envelope for projectile/sight queries only.

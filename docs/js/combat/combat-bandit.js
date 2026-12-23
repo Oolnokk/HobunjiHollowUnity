@@ -2949,7 +2949,8 @@
     if (c.isHarlyaoDemolitionist && targetPlayer.isEncounterProxy) {
       releaseBanditApproach(c);
       const returning = targetPlayer.isDemolitionistReturn === true; // Harmless proxy at original rubble.
-      const range = (returning ? (window.RuinEncounters?.CONFIG?.returnRangeTiles ?? 1.6) : (window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4)) * deps.TILE;
+      const range = (returning ? (window.RuinEncounters?.CONFIG?.returnRangeTiles ?? 1.6)
+        : (targetPlayer.arriveTiles ?? window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4)) * deps.TILE; // Delivery walks to its own bomb spot.
       const speed = (window.RuinSolver?.ENEMY?.demolitionistSpeed ?? 4.5) * deps.TILE; // Running pace in the actual tile scale.
       const canAdvance = !c.prone && !(c.knockbackT > 0) && !c.dodging && !c._enemyDodge && !window.Combat?.isStaggered?.(c); // Player interruptions still stop the carrier.
       const moving = canAdvance && distToPlayer > range

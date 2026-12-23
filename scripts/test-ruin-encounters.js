@@ -88,7 +88,9 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
 
   // ---- the demolitionist targets the statue stand-in, never the player, and plants when close
   await run(0.4); // spawned at t=1, released after the 0.9s emerge
-  assert.equal(demo._chunkCombatTarget, enc.proxy, 'steered at the statue stand-in');
+  const spot = demo._chunkCombatTarget, firstSpot = { x: spot.x, y: spot.y };
+  assert.equal(spot.creatureKey, 'encounterPlantProxy', 'steered at its own bomb spot beside the statue');
+  assert(Math.abs(Math.hypot(spot.x - 5 * 64, spot.y - 5 * 64) - 1.35 * 64) < 1e-6);
   assert.equal(demo.state, 'chase', 'the actual game dispatches combat AI only in chase');
   assert.equal(sk._chunkCombatTarget, undefined, 'skeletons keep their normal target (the player)');
   assert.equal(enc.proxy.creatureKey, 'encounterStatueProxy'); assert.equal(enc.proxy.invulnUntil, Infinity);
@@ -97,7 +99,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   demo.x = 5 * 64 + 2 * 64; demo.y = 5 * 64; // Previously close enough, but the reduced blast needs a closer plant.
   await run(0.1);
   assert.equal(dropped.length,0,'carrier approaches further rather than planting outside its reliable blast reach');
-  demo.x = 5 * 64 + 1.5 * 64;
+  demo.x = spot.x; demo.y = spot.y;
   demo.prone = true;
   await run(0.1);
   assert.equal(dropped.length,0,'a downed demolitionist cannot plant');
@@ -128,9 +130,10 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert(second && second !== first);
   assert.equal(second.fuseSeconds, 14);
   assert(second.spawnedAtMs >= born);
-  assert.equal(demo._chunkCombatTarget, enc.proxy);
+  const secondSpot = demo._chunkCombatTarget;
+  assert(Math.hypot(secondSpot.x - firstSpot.x, secondSpot.y - firstSpot.y) > 64, 'the next bomb goes somewhere clearly different');
   assert.equal(enc.stats.rearmed, 1);
-  demo.x = 5 * 64 + 1.5 * 64; demo.y = 5 * 64;
+  demo.x = secondSpot.x; demo.y = secondSpot.y;
   await run(.2);
   assert.equal(dropped.length, 2);
   assert.equal(dropped[1], second);

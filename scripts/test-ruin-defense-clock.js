@@ -70,7 +70,10 @@ assert(node.userData.burdenPlateComplete,'the authored completion flag is emitte
 assert.equal(slideStarts.length,2,'re-entry starts exactly one new grind for the fresh encounter attempt');
 assert.equal(slideStops.length,2,'success stops the second slide exactly once, even after waiting through a suspended tab');
 assert.equal(enc.state,'success');
-assert(P.interactBurdenPlate(map,'plinth').ok,'retrieval cancels the completed payload');
+assert.equal(P.burdenPlateButtons(map,'plinth')[0].allowed,false,'the seated statue offers no retrieve action');
+assert.equal(P.interactBurdenPlate(map,'plinth').ok,false,'pressing again cannot lift the statue back off');
+assert(node.userData.burdenPlatePayload,'statue stays on the plinth');
+P.cancelBurdenPlate(map,'plinth');
 insert(); // A quick re-seat during reversal must not reuse the previous progress.
 assert.equal(slideStarts.length,3,'reseating starts one new loop rather than reusing a completed handle');
 assert.equal(node.userData.puzzleProgress,0);

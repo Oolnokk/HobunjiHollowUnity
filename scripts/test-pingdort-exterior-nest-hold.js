@@ -25,14 +25,10 @@ class Geometry {dispose(){}}
 class Material {constructor(opts){Object.assign(this,opts);}dispose(){}}
 class Mesh extends Group {constructor(geometry,material){super();this.geometry=geometry;this.material=material;}}
 class Texture {constructor(canvas){this.image=canvas;}dispose(){}}
-let opaqueHitAvailable=true; // Tests the real alpha-target path and a near-miss on a small egg.
-class Raycaster {
-  constructor(origin,direction){this.ray={origin,direction};}
-  intersectObjects(hitPlanes){return opaqueHitAvailable&&hitPlanes.length?[{object:hitPlanes[0],distance:1,
-    uv:{x:.5,y:.5},point:new Vector3(0,0,0)}]:[];}
-}
+class Raycaster {constructor(origin,direction){this.ray={origin,direction};}}
 const THREE={Group,Mesh,Vector3,Raycaster,PlaneGeometry:Geometry,MeshBasicMaterial:Material,
-  CanvasTexture:Texture,Box3:class {setFromObject(){return this;}},DoubleSide:2};
+  CanvasTexture:Texture,DoubleSide:2,
+  Box3:class {setFromObject(){return this;}copy(){return this;}union(){return this;}isEmpty(){return false;}expandByScalar(){return this;}}};
 const scene=new Group(),furniture=new Group();scene.add(furniture);
 const inventory={},player={x:45.5*64,y:45.5*64,physicalFeetY:12.5};
 const nest={id:'native-exterior-eggs',areaId:'map_southern_cloud_forest',
@@ -63,7 +59,8 @@ const window={LivestockItemGenotypePersistence:{acquireNestItem(itemKey, genotyp
   }},
   PingdortFlocks:{nestRecords:()=>[nest]},
   InventoryStacks:{MAX_TOTAL:99},
-  __farmLog(){},queued:0};
+  __farmLog(){},queued:0,
+  RangedWeapons:{focusCandidates:([candidate])=>aimDirection.z>0?{candidate,distanceWorld:1}:null}}; // Stands in for the shared ray/box backend.
 const sandbox={window,document,THREE,performance:{now:()=>1000},
   console,Promise,Uint8ClampedArray};
 vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../docs/js/interaction-targeting.js'),'utf8'),sandbox);
@@ -92,13 +89,10 @@ async function run(){
   // Promises mirror the asynchronous native PNG/emoji egg-plane renderer.
   assert.equal(window.DenNestSystem.currentAimedNest(),null,'eggs are initially queued');
   await Promise.resolve();await Promise.resolve();
-  assert.equal(window.DenNestSystem.currentAimedNest(),nest,'aimed egg claims native interaction');
-  opaqueHitAvailable=false;
-  assert.equal(window.DenNestSystem.currentAimedNest(),nest,'a missed egg pixel still permits a directly aimed nest-cup hold');
-  assert.equal(window.DenNestSystem.debugSnapshot().lastFocusedAssisted,true,'mobile debug identifies the assisted targeting mode');
+  assert.equal(window.DenNestSystem.currentAimedNest(),nest,'aimed nest claims native interaction');
   aimDirection=new Vector3(0,0,-1);
   assert.equal(window.DenNestSystem.currentAimedNest(),null,'looking away returns input to ordinary cliff gameplay');
-  aimDirection=new Vector3(0,-.35,2);opaqueHitAvailable=true;
+  aimDirection=new Vector3(0,-.35,2);
   for(let i=0;i<51;i++)window.DenNestSystem.updateNestInteraction(.1);
   assert.equal(inventory.fertilePingdortEgg,1,'five-second hold takes one real egg');
   assert.equal(nest.remaining,2,'clutch count updates after one egg');
