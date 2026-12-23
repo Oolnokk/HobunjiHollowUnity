@@ -925,7 +925,12 @@
       collapseDisclosure(removed.node); // Switching sections must not leave the previous clothing hierarchy open.
     }
     saveSectionScroll(state.selected, panel);
-    prepareSubtabsWithMemory(group, panel, next.id || null, next.id ? 0 : nextIndex, false);
+    const memoryKey = subtabMemoryKey(group, panel); // The player's explicit choice, even if it cannot be laid out this instant.
+    if (!prepareSubtabsWithMemory(group, panel, next.id || null, next.id ? 0 : nextIndex, false) && memoryKey) {
+      // A page that is momentarily invisible (CSS still following the previous page) leaves no
+      // paging now; remember the chosen page anyway, or the next rebuild restores the page just left.
+      lastSubtabByGroupKey.set(memoryKey, { id: next.id || null, index: nextIndex });
+    }
     if (panel.id === 'menuPanel') syncMenuPages(panel);
     restoreSectionScroll(next, panel);
     lastFocusedByGroup.set(state.selected, currentTarget);

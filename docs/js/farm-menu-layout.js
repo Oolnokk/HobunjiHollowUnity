@@ -282,10 +282,15 @@
          The state arrives as a class on #mpFarm (syncNurseryWorkspaceClass), not
          as a descendant :has() test for the selected Nursery, which made Chrome
          restyle ~4,500 elements on unrelated DOM text writes anywhere in the page
-         (113 ms each in a player trace). See performance-investigation-log.md. */
+         (113 ms each in a player trace). See performance-investigation-log.md.
+         Sibling sub-tab pages (Adult Livestock) are never hidden here: the navigator
+         already hides unselected pages, and the class trails the selection by one
+         observer pass, so hiding them made "Adult Livestock" count as absent when it was
+         chosen from the Nursery. Paging then silently stopped and every later roster
+         rebuild (Manage, breeding-pair picks) restored the Nursery. */
       #mpFarm.${NURSERY_WORKSPACE_CLASS} .farm-pane > .farm-header,
       #mpFarm.${NURSERY_WORKSPACE_CLASS} #farmSectionLivestock > :not(#farmLivestockList),
-      #mpFarm.${NURSERY_WORKSPACE_CLASS} #farmLivestockList > :not(#livestockNurserySection) {
+      #mpFarm.${NURSERY_WORKSPACE_CLASS} #farmLivestockList > :not([data-ctrl-subtab]) {
         display: none !important;
       }
       #${WORKSPACE_ID} > .farm-section.ctrl-nav-subtab-selected {
