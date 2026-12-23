@@ -46,7 +46,7 @@ assert.equal(cap.impulseS, DURATION);
 const minTakenMul = (cap.travelTiles * cap.tilePx) / (cap.basePxS * cap.finisherMul * cap.maneuverMul * cap.weaponPower * cap.impulseS);
 const travelTiles = referencePxS * minTakenMul * DURATION / TILE;
 assert(Math.abs(travelTiles - 1) < 1e-9, `capped wearer travels ${travelTiles} tiles, expected 1`);
-// No outfit that exists today may reach the cap: every slot in Heavy Wool, plus the heaviest forged piece per metal slot.
+// No outfit that exists today may reach even half the cap (a chestpiece is meant to be a very large share of it): every slot in Heavy Wool, plus the heaviest forged piece per metal slot.
 // A new heavy armor blueprint (e.g. a chestpiece) that closes the gap fails here so the curve gets revisited on purpose.
 const slotUnits = vm.runInNewContext(`(${/const STANDARD_WEIGHT_BY_SLOT = Object\.freeze\((\{.*?\})\);/.exec(weaving)[1]})`);
 const heavyMul = Number(/heavy: Object\.freeze\(\{[^}]*?weightMul: ([\d.]+)/.exec(weaving)[1]);
@@ -62,6 +62,6 @@ const heaviestUnits = Object.entries(slotUnits).reduce((sum, [, units]) => sum +
 const perUnit = Number(/knockbackResistancePerUnit: ([\d.]+)/.exec(weaving)[1]);
 const freeUnits = Number(/knockbackFreeWeightUnits: ([\d.]+)/.exec(weaving)[1]);
 const heaviestResistance = (heaviestUnits - freeUnits) * perUnit;
-assert(heaviestResistance < 1 - minTakenMul, `heaviest current outfit (${heaviestUnits.toFixed(1)} units) reaches the cap`);
-console.log(`PASS heaviest current outfit: ${heaviestUnits.toFixed(1)} units -> ${(100 * heaviestResistance).toFixed(1)}% resistance, below the cap`);
+assert(heaviestResistance < (1 - minTakenMul) / 2, `heaviest current outfit (${heaviestUnits.toFixed(1)} units) reaches half the cap`);
+console.log(`PASS heaviest current outfit: ${heaviestUnits.toFixed(1)} units -> ${(100 * heaviestResistance).toFixed(1)}% resistance, under half the cap`);
 console.log(`PASS knockback cap: ${referencePxS.toFixed(1)} px/s Harlyao Broadsword hit -> ${(100 * (1 - minTakenMul)).toFixed(2)}% max outfit resistance`);
