@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 
 const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
-for (const file of ['ruined-fort-interior.js', 'ruined-forts.js']) {
+for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-forts.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8'), { window, console });
 }
 const forts = window.RuinedForts;
@@ -116,8 +116,24 @@ const towerBlocked = new Set(towerData.colliders.map(t => t.join(',')));
 const towerWalk = reach(TOWER_INTERIOR.exit.join(','), key => towerFloor.has(key) && !towerBlocked.has(key));
 for (const spot of [TOWER_INTERIOR.captain, ...TOWER_INTERIOR.spawns]) assert(towerWalk.has(spot.join(',')), `tower spot ${spot} unreachable`);
 
+// Partitioned dungeon: every room sits behind a door, and the vault is last.
+for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
+  const data = forts.makeMapData(mapId), interior = mapId.includes('tower') ? TOWER_INTERIOR : INTERIOR;
+  const doors = new Set(data.doorTiles.map(t => t.join(',')));
+  const tiles = new Set(data.floor.map(t => t.join(',')));
+  const shut = reach(interior.exit.join(','), key => tiles.has(key) && !doors.has(key));
+  assert(!shut.has(interior.captain.join(',')), `${mapId}: captain must be behind a door`);
+  const grid = window.RuinedFortDungeon.makeGrid(data.cols, data.rows, data.floor, data.colliders.concat([interior.vault]));
+  const beside = { x: interior.chest[0] + 0.5, z: interior.chest[1] + 1.5 };
+  const from = { x: interior.exit[0] + 0.5, z: interior.exit[1] + 0.5 };
+  assert.strictEqual(window.RuinedFortDungeon.path(grid, from, beside), null, `${mapId}: locked vault is sealed`);
+  assert(window.RuinedFortDungeon.path(grid, from, { x: interior.captain[0] + 0.5, z: interior.captain[1] + 0.5 }), `${mapId}: route to captain`);
+  const turn = window.RuinedFortDungeon.waypoint(grid, from, { x: interior.captain[0] + 0.5, z: interior.captain[1] + 0.5 });
+  assert(turn === null || window.RuinedFortDungeon.clearLine(grid, from.x, from.z, turn.x, turn.z), `${mapId}: first leg is walkable`);
+}
+
 let saves = 0;
-forts.init({ TILE: 32, save: () => saves++ });
+forts.init({ TILE: 32, save: () => saves++, showToast: () => {} });
 const stamp = () => ({ site: { x: 10, y: 10, w: 15, h: 15 }, anchorX: 10, anchorY: 10 });
 assert.strictEqual(forts.siteForZone('zone', 0, stamp), null, 'zero chance places nothing');
 const hideout = forts.siteForZone('zone', 1, stamp);
@@ -127,7 +143,11 @@ const outside = spawnPoints(hideout.state, false), indoors = spawnPoints(hideout
 assert.strictEqual(outside.length + indoors.length, 6);
 assert(indoors.some(p => p.slot === 0), 'captain waits inside');
 const actor = { fortMapId: hideout.profile.mapId, hideoutSlot: 0 };
+const vault = INTERIOR.vault, hideoutMap = hideout.profile.mapId, isTower = hideoutMap.includes('tower');
+const [vc, vr] = isTower ? TOWER_INTERIOR.vault : vault;
+assert(forts.doorLocked(hideoutMap, vc, vr), 'vault locked while the captain lives');
 assert.strictEqual(forts.recordDeath(actor), true);
+assert(!forts.doorLocked(hideoutMap, vc, vr), 'vault opens when the captain dies');
 assert.strictEqual(forts.recordDeath(actor), false, 'a death is counted once');
 const sentry = { fortMapId: hideout.profile.mapId, fortSentry: 1 };
 assert.strictEqual(forts.recordDeath(sentry), true);

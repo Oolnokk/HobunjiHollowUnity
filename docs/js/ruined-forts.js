@@ -32,6 +32,7 @@
   const TOWER_PREFIX = MAP_PREFIX + 'tower-';
   const INTERIOR_WALL_H = 2.2;
   const TOWER_CHANCE = 0.35;
+  const MIN_TIER = 4; // Zero-based: 5 to 8 stars only, where captains start dropping their weapons.
   const SENTRY_WEAPONS = ['crossbow', 'fishingspear', 'crossbow', 'fishingspear'];
 
   function hash(text) {
@@ -205,7 +206,7 @@
     const tiles = {};
     for (let y = 0; y <= plan.H; y++) for (let x = 0; x < plan.W; x++) tiles[x + ',' + y] = { type: 'grass' };
     return { id: 'locale_ruined_fort', name: 'Ruined Fort', category: 'ruined_fort', cols: plan.W, rows: plan.H + 1, tiles, objects: [],
-      placement: { mode: 'temporary', clearanceTiles: 0, requiresFlatGround: true, minDistanceFromEntry: 14 } };
+      placement: { mode: 'temporary', clearanceTiles: 0, requiresFlatGround: true, minDistanceFromEntry: MIN_TIER * 12 } }; // Where that danger starts: 12 tiles a tier.
   }
 
   // ── Wonked surfaces ───────────────────────────────────────────────
@@ -320,29 +321,57 @@
   }
 
   // ── Interior map ──────────────────────────────────────────────────
+  // Rooms and halls are [x0, y0, x1, y1]; the unpainted rows between them are
+  // partition walls, crossed only at the door tiles. The way in is at the bottom,
+  // the captain waits near the top and the vault lies behind their chamber.
   const INTERIOR = {
-    cols: 17, rows: 15,
-    // [x0, y0, x1, y1]: entry hall, great hall, west and east wings, captain's chamber, doorways, exit nub.
-    rooms: [[6, 9, 10, 12], [5, 3, 11, 7], [1, 3, 3, 10], [13, 3, 15, 10], [6, 0, 10, 1],
-      [8, 8, 8, 8], [4, 5, 4, 5], [12, 5, 12, 5], [8, 2, 8, 2], [8, 13, 8, 13]],
-    exit: [8, 13],
-    captain: [8, 0],
-    spawns: [[8, 4], [6, 6], [10, 6], [2, 4], [2, 8], [14, 4], [14, 8], [7, 10], [9, 4], [6, 1], [10, 1], [2, 6], [14, 6]],
-    furniture: [['campfireFurniture', 7, 6], ['crateStackFurniture', 1, 3], ['crateStackFurniture', 15, 10], ['chairSimpleFurniture', 10, 0],
-      ['bedrollFurniture', 1, 6], ['bedrollFurniture', 15, 6], ['tableSmallFurniture', 6, 0]],
+    cols: 19, rows: 25,
+    rooms: [
+      [7, 19, 11, 22], // entry hall
+      [6, 13, 12, 17], // great hall
+      [3, 10, 15, 11], // cross passage
+      [1, 13, 4, 17],  // barracks
+      [14, 13, 17, 17], // storeroom
+      [5, 4, 13, 8],   // captain's chamber
+      [7, 0, 11, 2],   // vault
+    ],
+    doors: [[9, 18], [9, 12], [3, 12], [15, 12], [5, 15], [13, 15], [9, 9], [9, 3]],
+    vault: [9, 3], chest: [9, 0],
+    exit: [9, 23],
+    captain: [9, 5],
+    spawns: [[8, 14], [10, 14], [2, 14], [16, 14], [7, 16], [11, 16], [2, 16], [16, 16], [5, 11], [13, 11], [7, 6], [11, 6], [3, 15]],
+    furniture: [['campfireFurniture', 9, 15], ['crateStackFurniture', 1, 13], ['crateStackFurniture', 17, 17], ['chairSimpleFurniture', 9, 4],
+      ['bedrollFurniture', 1, 17], ['bedrollFurniture', 4, 17], ['tableSmallFurniture', 7, 19], ['crateStackFurniture', 7, 0], ['crateStackFurniture', 11, 0]],
   };
 
   const TOWER_INTERIOR = {
-    cols: 9, rows: 10,
-    rooms: [[1, 1, 7, 7], [4, 8, 4, 8]],
-    exit: [4, 8],
-    captain: [4, 1],
-    spawns: [[2, 2], [6, 2], [1, 4], [7, 4], [2, 6], [6, 6], [3, 3], [5, 3], [2, 4], [6, 4], [3, 5], [5, 5]],
-    furniture: [['campfireFurniture', 4, 4], ['crateStackFurniture', 1, 1], ['bedrollFurniture', 7, 6], ['tableSmallFurniture', 7, 1]],
+    cols: 9, rows: 18,
+    rooms: [
+      [3, 14, 5, 15], // entry passage
+      [1, 8, 7, 12],  // guardroom
+      [1, 3, 7, 6],   // captain's chamber
+      [3, 0, 5, 1],   // vault
+    ],
+    doors: [[4, 13], [4, 7], [4, 2]],
+    vault: [4, 2], chest: [4, 0],
+    exit: [4, 16],
+    captain: [4, 4],
+    spawns: [[2, 9], [6, 9], [2, 11], [6, 11], [3, 10], [5, 10], [2, 4], [6, 4], [2, 6], [6, 6], [1, 10], [7, 10]],
+    furniture: [['campfireFurniture', 4, 10], ['crateStackFurniture', 1, 8], ['bedrollFurniture', 7, 12], ['tableSmallFurniture', 7, 3], ['crateStackFurniture', 3, 0]],
   };
 
   function isTowerMapId(mapId) { return typeof mapId === 'string' && mapId.startsWith(TOWER_PREFIX); }
   function interiorFor(mapId) { return isTowerMapId(mapId) ? TOWER_INTERIOR : INTERIOR; }
+
+  // Doorways are one-tile "rooms": floor, with no tilt of their own.
+  function areasFor(interior) {
+    return interior.areas ||= interior.rooms.concat([...interior.doors, interior.exit].map(([x, y]) => [x, y, x, y]));
+  }
+  function floorTiles(interior) {
+    const floor = [];
+    for (const [x0, y0, x1, y1] of areasFor(interior)) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) floor.push([x, y]);
+    return floor;
+  }
 
   const floorCache = new Map(); // mapId -> corner heights
 
@@ -351,7 +380,7 @@
     if (!heights) {
       const interior = interiorFor(mapId);
       const lean = isTowerMapId(mapId) ? leanFor(parseInt(mapId.slice(TOWER_PREFIX.length), 36) >>> 0) : null;
-      heights = root.RuinedFortInterior.cornerHeights(mapId, interior.cols, interior.rows, interior.rooms, lean);
+      heights = root.RuinedFortInterior.cornerHeights(mapId, interior.cols, interior.rows, areasFor(interior), lean);
       floorCache.set(mapId, heights);
     }
     return heights;
@@ -366,11 +395,11 @@
 
   function makeMapData(mapId) {
     if (!isFortMapId(mapId)) return null;
-    const interior = interiorFor(mapId), floor = [];
-    for (const [x0, y0, x1, y1] of interior.rooms) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) floor.push([x, y]);
+    const interior = interiorFor(mapId);
     return {
       schema: 'hobunji_building_interior.v1', id: mapId, name: isTowerMapId(mapId) ? 'Ruined Tower' : 'Ruined Fort',
-      cols: interior.cols, rows: interior.rows, floor, colliders: interior.furniture.map(([, col, row]) => [col, row]),
+      cols: interior.cols, rows: interior.rows, floor: floorTiles(interior), doorTiles: interior.doors,
+      colliders: interior.furniture.map(([, col, row]) => [col, row]).concat([interior.chest]),
       furniture: interior.furniture.map(([itemKey, col, row], i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY: 0 })),
       exits: [{ id: 'exit_fort_door', label: isTowerMapId(mapId) ? 'Out to the Rubble' : 'Out to the Courtyard', tiles: [interior.exit] }],
       customFloor: true, ceiling: { enabled: false }, environment: { wallHeight: INTERIOR_WALL_H }, wallHeight: INTERIOR_WALL_H,
@@ -379,15 +408,91 @@
 
   let ceiling = null; // { mapId, group } of the interior built last
 
+  // ── Doors and the vault ───────────────────────────────────────────
+  function vaultLocked(mapId) { return !stateForMap(mapId)?.hideoutGang?.captainDefeated; }
+  function doorLocked(mapId, col, row) {
+    if (!isFortMapId(mapId)) return false;
+    const [c, r] = interiorFor(mapId).vault;
+    return col === c && row === r && vaultLocked(mapId);
+  }
+
+  const alerted = c => c.state === 'chase' || c.state === 'searching' || c.state === 'return';
+
+  // Tile positions of the bandits that open doors. Idle ones stay put, so the
+  // rooms beyond a closed door are not disturbed.
+  function doorActors(mapId) {
+    if (!isFortMapId(mapId) || !deps) return [];
+    const out = [];
+    for (const c of deps.hostileObjects) if (c.fortMapId === mapId && c.areaId === mapId && c.health > 0 && alerted(c)) out.push([c.x / deps.TILE, c.y / deps.TILE]);
+    return out;
+  }
+
+  const grids = new Map(); // mapId|vault -> walkable tiles
+  function gridFor(mapId) {
+    const interior = interiorFor(mapId), locked = vaultLocked(mapId), key = mapId + '|' + locked;
+    let grid = grids.get(key);
+    if (!grid) {
+      grid = root.RuinedFortDungeon.makeGrid(interior.cols, interior.rows, floorTiles(interior),
+        interior.furniture.map(([, c, r]) => [c, r]).concat([interior.chest], locked ? [interior.vault] : []));
+      grids.set(key, grid);
+    }
+    return grid;
+  }
+
+  // Where a fort bandit walking to (tx, ty) should head: null to carry on,
+  // false to wait, otherwise the next corner of the route, in pixels.
+  function steer(c, tx, ty) {
+    if (!isFortMapId(c.areaId) || !deps) return null;
+    const T = deps.TILE, next = root.RuinedFortDungeon.waypoint(gridFor(c.areaId), { x: c.x / T, z: c.y / T }, { x: tx / T, z: ty / T });
+    const doors = interiorFor(c.areaId).doors;
+    const tiles = next ? next.tiles : [{ c: Math.floor(tx / T), r: Math.floor(ty / T) }];
+    for (const tile of tiles) { // A shut door ahead: hold in front of it until it swings open.
+      if (!doors.some(([x, y]) => x === tile.c && y === tile.r)) continue;
+      if (root.InteriorDoorTiles?.blocksBox(c.areaId, tile.c + 0.5, tile.r + 0.5, 0.05)
+        && Math.hypot(c.x / T - tile.c - 0.5, c.y / T - tile.r - 0.5) < 1.05) return false;
+    }
+    return next ? { x: next.x * T, y: next.z * T } : null;
+  }
+
+  // The vault chest: picked like a bandit camp chest, once per fort per cycle.
+  function placeChest(mapId, scene, registerInteractable) {
+    const state = stateForMap(mapId), [col, row] = interiorFor(mapId).chest;
+    const mesh = root.WildTreasure?.buildChestMesh?.(1);
+    if (!state || !mesh) return;
+    mesh.position.set(col + 0.5, floorHeightAt(mapId, col + 0.5, row + 0.5), row + 0.5);
+    mesh.visible = !state.treasureOpened;
+    scene.add(mesh);
+    registerInteractable?.(col, row, {
+      id: 'fort-chest:' + mapId, col, row, mesh, type: 'treasure_chest', label: 'Vault Chest',
+      getButtons: () => (state.treasureOpened ? [] : [{ icon: '🗝️', label: 'Pick Vault Chest Lock', action: 'obj_pick_fort_chest', allowed: true, style: 'primary', worldInteraction: true, promptRoot: mesh }]),
+      onAction(action) {
+        const valid = () => deps.getCurrentArea() === mapId && !state.treasureOpened && !vaultLocked(mapId);
+        if (action !== 'obj_pick_fort_chest' || !valid()) return { ok: false, message: 'Chest unavailable.' };
+        const started = root.ChestLockpicking?.open?.({
+          id: 'fort-chest:' + mapId, title: 'Vault Chest', tier: 1, valid,
+          onSuccess(award) {
+            if (!valid()) return;
+            state.treasureOpened = true; // Consume before reward callbacks can reenter the chest.
+            mesh.visible = false;
+            root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang.tier, award, rolls: 2, label: 'Vault Chest' });
+            save();
+          },
+        });
+        return { ok: false, deferMemberSave: true, message: started ? '' : 'Lockpicking unavailable.' };
+      },
+    });
+  }
+
   // Called once game.js has built the walls and furniture of a fort interior.
-  async function decorateInterior(mapId, scene) {
+  async function decorateInterior(mapId, scene, registerInteractable) {
     if (!isFortMapId(mapId)) return;
     await ensureBricks();
     const interior = interiorFor(mapId);
     const group = root.RuinedFortInterior.decorate(root.THREE, scene, {
-      rooms: interior.rooms, heights: floorFor(mapId), cols: interior.cols, wallHeight: INTERIOR_WALL_H, wallBuilder: deps.wallBuilder,
+      rooms: areasFor(interior), heights: floorFor(mapId), cols: interior.cols, wallHeight: INTERIOR_WALL_H, wallBuilder: deps.wallBuilder,
     });
     ceiling = { mapId, group };
+    placeChest(mapId, scene, registerInteractable);
   }
 
   function isFortMapId(mapId) { return typeof mapId === 'string' && mapId.startsWith(MAP_PREFIX); }
@@ -408,7 +513,7 @@
   function stateKey(zoneId) { return zoneId + '|' + cycle(); }
   function currentState(zoneId) { return saved[stateKey(zoneId)] || null; }
   function stateForMap(mapId) { return Object.values(saved).find(s => s.mapId === mapId && s.key === stateKey(s.zoneId)) || null; }
-  function profileFor(state) { return { zoneId: state.zoneId, mapId: state.mapId, signature: state.mapId }; }
+  function profileFor(state) { return { zoneId: state.zoneId, mapId: state.mapId, signature: state.mapId, minTier: MIN_TIER }; }
 
   function serialize() {
     const forts = {};
@@ -462,7 +567,10 @@
     const slot = actor?.hideoutSlot;
     if (!gang || !Number.isInteger(slot) || slot < 0 || slot >= gang.ranks.length || gang.deadSlots.includes(slot)) return false;
     gang.deadSlots.push(slot);
-    if (gang.ranks[slot] === 'captain') gang.captainDefeated = true;
+    if (gang.ranks[slot] === 'captain') {
+      gang.captainDefeated = true;
+      deps.showToast?.('🔓 The captain is down. The vault is unlocked.', true);
+    }
     state.occupantsCleared = gang.deadSlots.length >= gang.ranks.length;
     save();
     return true;
@@ -891,7 +999,7 @@
   }
 
   root.RuinedForts = {
-    igniteTorchMelee, igniteTorchSegment, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    igniteTorchMelee, igniteTorchSegment, doorLocked, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
     _test: { SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies },
   };

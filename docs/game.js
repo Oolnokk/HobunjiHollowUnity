@@ -7510,6 +7510,11 @@
         // silently false rather than throwing, and c.x/c.y would end up
         // permanently NaN with nothing downstream ever catching it directly.
         if (!Number.isFinite(tx) || !Number.isFinite(ty)) { c.vx = 0; c.vy = 0; return false; }
+        if (c.fortMapId) { // Room-to-room routing and shut doors inside ruined forts (js/ruined-forts.js).
+          const via = window.RuinedForts?.steer?.(c, tx, ty);
+          if (via === false) { c.vx = 0; c.vy = 0; return false; }
+          if (via) { tx = via.x; ty = via.y; }
+        }
         if (c._knockbackLedgeFall || c._battleTrapHeld || c._enemyDodge?.source==='beast-trap') return false; // Exclusive motion owners must not be overwritten by ordinary locomotion.
         // One central navigation entry for herds, prey, companions and
         // returning wildlife. The route graph prevents shortcutting vertically.
@@ -17393,7 +17398,7 @@
               _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0, f.id || null));
             }
           }
-          await window.RuinedForts?.decorateInterior?.(mapId, bScene); // Tilted brick floors and brick ceiling.
+          await window.RuinedForts?.decorateInterior?.(mapId, bScene, (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable)); // Tilted brick floors, brick ceiling and vault chest.
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
           if (mapData.tribalLogs?.length) {
             const tribalLogs = await window.TribalGreatCamps.buildLogs(mapData, bScene, { PLATEAU_UNIT, NORMAL_TOP, ensureCurrent: ensureCurrentBuildingLoad, markOutline: _markOutline });
@@ -35893,7 +35898,7 @@
 
       window.InteriorDoorTiles?.init({
         getCurrentArea: () => currentArea,
-        getNpcTiles: area => npcWalkers.filter(w => w.area === area && w.root).map(w => [w.root.position.x, w.root.position.z]),
+        getNpcTiles: area => npcWalkers.filter(w => w.area === area && w.root).map(w => [w.root.position.x, w.root.position.z]).concat(window.RuinedForts?.doorActors?.(area) || []), // Alerted fort bandits open doors too.
         getPlayerTile: () => [player.x / TILE, player.y / TILE],
       });
 
