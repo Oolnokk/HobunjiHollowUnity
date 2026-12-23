@@ -51,29 +51,30 @@ assert.strictEqual(profiles.characters['mao-ao::male'].handShoulderRule.position
 assert.strictEqual(profiles.characters['mao-ao::male'].posteriorRule.heightPercentFromFloor, 47.59386702606408, 'Mao-ao male posterior is the baked in-game value');
 assert.strictEqual(profiles.characters['mao-ao::female'].anatomy.portraitScale, 0.8, 'latest authored Mao-ao female body scale must remain authoritative');
 assert.strictEqual(profiles.characters['mashtzarr::male'].anatomy.portraitScale, 1.18, 'latest authored Mashtzarr male body scale must remain authoritative');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position)), { x: 0.2893, y: 0.7, z: 0 }, 'Engh-sho male outward perch: previous pixel side, Mao\'ao yaw');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['engh-sho::male'].anchors.shoulderPerch.position)), { x: 0.23063526747812987, y: 0.7963136530242095, z: -0.0026960835888512518 }, 'Engh-sho male outward perch is the export-44 value');
 assert.strictEqual(profiles.characters['engh-sho::male'].anchors.shoulderPerch.sourcePixel, undefined, 'Engh-sho male perch is hand-placed XYZ');
 
 // 2026-12-23: Garanki (Mao-ao male) has two hand-placed perch states, outward and inward, each with its own yaw + XYZ.
 assert.strictEqual(profiles.characters['mao-ao::male'].shoulderPerchRule.positionAuthored, true, 'Garanki perch is hand-placed XYZ');
 assert.strictEqual(profiles.characters['mao-ao::male'].anchors.shoulderPerch.sourcePixel, undefined, 'Garanki hand-placed perch carries no source pixel');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerch.rotationDeg)), { x: 0, y: 80, z: 0 }, 'Garanki outward perch yaw');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerchInward)), { position: { x: 0.192, y: 0.64, z: -0.005 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Garanki inward perch state');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::male'].anchors.shoulderPerchInward)), { position: { x: 0.17085518412139586, y: 0.64, z: 0.0026960835888512518 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Garanki inward perch state');
 assert.strictEqual(profiles.characters['ghoul::male'].anchors.shoulderPerchInward.rotationDeg.y, 290, 'Ghoul male inherits the Mao-ao inward perch');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::female'].anchors.shoulderPerchInward)), { position: { x: 0.297, y: 0.647, z: 0.01 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Mao-ao female inward = outward + Mao\'ao male translation, Mao\'ao inward yaw');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(profiles.characters['mao-ao::female'].anchors.shoulderPerchInward)), { position: { x: 0.16276328908174328, y: 0.6058159843314185, z: -0.006836176772121168 }, rotationDeg: { x: 0, y: 290, z: 0 }, scale: { x: 0.8, y: 0.8, z: 0.8 } }, 'Mao-ao female inward is the export-44 value');
 // Fixed authored perch sizes: every carrier starts at 0.8 (2026-12-20) for hand tuning.
-const handPlacedPerches = { // 2026-12-23 two-state perches: every carrier is literal outward XYZ.
-  'mao-ao::male': { x: 0.134, y: 0.64, z: -0.015 }, 'tletingan::male': { x: 0.2448, y: 0.3876, z: 0 }, 'tletingan::female': { x: 0.1933, y: 0.3822, z: 0 },
-  'engh-sho::male': { x: 0.2893, y: 0.7, z: 0 }, 'engh-sho::female': { x: 0.2411, y: 0.6495, z: 0 }, 'mao-ao::female': { x: 0.239, y: 0.647, z: 0 },
-  'kenkari::male': { x: 0.1806, y: 0.2806, z: 0 }, 'kenkari::female': { x: 0.1521, y: 0.2136, z: 0 },
-  'mashtzarr::male': { x: 0.3879, y: 0.5709, z: 0 }, 'mashtzarr::female': { x: 0.2374, y: 0.5741, z: 0 },
+const handPlacedPerches = { // Export-44 two-state outward perches: every carrier is literal XYZ.
+  'mao-ao::male': { x: 0.134, y: 0.64, z: 0 }, 'mao-ao::female': { x: 0.12590810496034743, y: 0.6058159843314185, z: -0.00953226036097242 },
+  'tletingan::male': { x: 0.1929801420499647, y: 0.40003685447963316, z: -0.0026960835888512518 }, 'tletingan::female': { x: 0.15845297508276965, y: 0.36038160678084347, z: -0.007696083588851252 },
+  'engh-sho::male': { x: 0.23063526747812987, y: 0.7963136530242095, z: -0.0026960835888512518 }, 'engh-sho::female': { x: 0.19915090126267704, y: 0.6887745735431575, z: -0.0026960835888512518 },
+  'kenkari::male': { x: 0.11218475176790269, y: 0.252210806340728, z: -0.0026960835888512518 }, 'kenkari::female': { x: 0.11378450416825264, y: 0.26165596147217896, z: -0.006465343359351655 },
+  'mashtzarr::male': { x: 0.331595207933956, y: 0.39305376287816013, z: -0.029 }, 'mashtzarr::female': { x: 0.23410328068527617, y: 0.40034101962802204, z: -0.0026960835888512518 },
 };
 const authoredPerchScales = {
-  'tletingan::male': 0.8, 'tletingan::female': 0.8,
-  'engh-sho::male': 0.8, 'engh-sho::female': 0.8,
+  'tletingan::male': 0.75, 'tletingan::female': 0.8,
+  'engh-sho::male': 0.8, 'engh-sho::female': 0.725,
   'mao-ao::male': 0.8, 'mao-ao::female': 0.8,
-  'kenkari::male': 0.8, 'kenkari::female': 0.8,
-  'mashtzarr::male': 0.8, 'mashtzarr::female': 0.8,
+  'kenkari::male': 0.8, 'kenkari::female': 0.625,
+  'mashtzarr::male': 1.2, 'mashtzarr::female': 0.85,
 };
 for (const [key, authored] of Object.entries(authoredPerchScales)) {
   const profile = profiles.characters[key];
@@ -100,7 +101,7 @@ assert.strictEqual(guard.reconcileProfiles({ characters: { 'engh-sho::male': old
 // Nohuknuk has an independent male bipedal-monster rig and a native 1x attack orbit.
 const nohuknukRig = profiles.characters['nohuknuk::male'];
 assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.position)), { x: 0.35, y: 0.7, z: 0 }, 'Nohuknuk outward perch is his own shoulder on the flipped-portrait side');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerchInward.position)), { x: 0.408, y: 0.7, z: 0.01 }, 'Nohuknuk inward perch copies the Mao\'ao translation');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerchInward.position)), { x: 0.38685518412139586, y: 0.7, z: 0.0026960835888512518 }, 'Nohuknuk inward perch = outward + the export-44 Mao\'ao translation');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(nohuknukRig.anchors.shoulderPerch.scale)), { x: 0.8, y: 0.8, z: 0.8 }, 'Nohuknuk keeps independent authored perch scale');
 
 // 2026-12-21: posterior floor percents are what the game showed once the retired 2026-09-04 snapshot overlay ran.

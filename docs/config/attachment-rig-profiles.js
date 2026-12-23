@@ -137,6 +137,13 @@
     'mashtzarr::female': [-0.23738814386776136,0.5741088067402718,0], 'nohuknuk::male': [-0.35,0.7,0],
   });
 
+  const firstPassTwoStatePerches = Object.freeze({ // 2026-12-23 first calculated two-state outward perches, replaced by export 44.
+    'mao-ao::male': [[0.134, 0.64, -0.015]], 'tletingan::male': [[0.2448, 0.3876, 0]], 'tletingan::female': [[0.1933, 0.3822, 0]], 'engh-sho::male': [[0.2893, 0.7, 0]], 'engh-sho::female': [[0.2411, 0.6495, 0]], 'mao-ao::female': [[0.239, 0.647, 0]], 'kenkari::male': [[0.1806, 0.2806, 0]], 'kenkari::female': [[0.1521, 0.2136, 0]], 'mashtzarr::male': [[0.3879, 0.5709, 0]], 'mashtzarr::female': [[0.2374, 0.5741, 0]], 'nohuknuk::male': [[0.35, 0.7, 0]],
+  });
+  const firstPassInwardPerches = Object.freeze({ // Their inward partners; exact saved copies migrate to the current inward state.
+    'mao-ao::male': [[0.192, 0.64, -0.005]], 'tletingan::male': [[0.3028, 0.3876, 0.01]], 'tletingan::female': [[0.2513, 0.3822, 0.01]], 'engh-sho::male': [[0.3473, 0.7, 0.01]], 'engh-sho::female': [[0.2991, 0.6495, 0.01]], 'mao-ao::female': [[0.297, 0.647, 0.01]], 'kenkari::male': [[0.2386, 0.2806, 0.01]], 'kenkari::female': [[0.2101, 0.2136, 0.01]], 'mashtzarr::male': [[0.4459, 0.5709, 0.01]], 'mashtzarr::female': [[0.2954, 0.5741, 0.01]], 'nohuknuk::male': [[0.408, 0.7, 0.01]],
+  });
+
   const DRENKIRRA_SHOULDER_GRIP_YAW_DEG_UNUSED = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
   const creatureRecords = [
     ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[-0.0036970156287619823,-0.11914729549653388,0.09707381568917758],[[2,2],[2,2],[0.9,0.9]],null],
@@ -351,22 +358,22 @@
 
   // Two authored shoulder-pet observation states. shoulderPerch is the outward pose; shoulderPerchInward
   // replaces the old blanket 180° turn with its own yaw + translation (js/shoulder-pet-attachment-runtime.js).
-  // Mao'ao male is hand-authored (2026-12-23 Rig Coordinates screenshots). Every other carrier copies its
-  // yaws (80 outward / 290 inward) and its inward-minus-outward translation (+0.058 X, +0.010 Z), calculated
-  // from that carrier's previous perch: outward = the side the flipped portrait pixel showed it on (|x|, y, z),
-  // inward = outward + Mao'ao's translation. All are literal XYZ (no portrait pixel). Derived species inherit their donor's.
+  // Base carriers: Rig Coordinates export 44 (2026-12-23), each inward = outward + (+0.0369 X, +0.0027 Z),
+  // yaw 80 outward / 290 inward; scale is the shared perch size of both states. Nohuknuk is calculated with
+  // that same translation. All are literal XYZ (no portrait pixel). Derived species (Harlyao, Longoran,
+  // Nuhongan, Mammakhbuur, Omgurku, Porakaneki, skeletons) clone their donor's profile at install, both states included.
   const authoredShoulderPerchStates = Object.freeze({
-    'mao-ao::male': { outward: { position: [0.134, 0.64, -0.015], yaw: 80 }, inward: { position: [0.192, 0.64, -0.005], yaw: 290 } },
-    'tletingan::male': { outward: { position: [0.2448, 0.3876, 0], yaw: 80 }, inward: { position: [0.3028, 0.3876, 0.01], yaw: 290 } },
-    'tletingan::female': { outward: { position: [0.1933, 0.3822, 0], yaw: 80 }, inward: { position: [0.2513, 0.3822, 0.01], yaw: 290 } },
-    'engh-sho::male': { outward: { position: [0.2893, 0.7, 0], yaw: 80 }, inward: { position: [0.3473, 0.7, 0.01], yaw: 290 } },
-    'engh-sho::female': { outward: { position: [0.2411, 0.6495, 0], yaw: 80 }, inward: { position: [0.2991, 0.6495, 0.01], yaw: 290 } },
-    'mao-ao::female': { outward: { position: [0.239, 0.647, 0], yaw: 80 }, inward: { position: [0.297, 0.647, 0.01], yaw: 290 } },
-    'kenkari::male': { outward: { position: [0.1806, 0.2806, 0], yaw: 80 }, inward: { position: [0.2386, 0.2806, 0.01], yaw: 290 } },
-    'kenkari::female': { outward: { position: [0.1521, 0.2136, 0], yaw: 80 }, inward: { position: [0.2101, 0.2136, 0.01], yaw: 290 } },
-    'mashtzarr::male': { outward: { position: [0.3879, 0.5709, 0], yaw: 80 }, inward: { position: [0.4459, 0.5709, 0.01], yaw: 290 } },
-    'mashtzarr::female': { outward: { position: [0.2374, 0.5741, 0], yaw: 80 }, inward: { position: [0.2954, 0.5741, 0.01], yaw: 290 } },
-    'nohuknuk::male': { outward: { position: [0.35, 0.7, 0], yaw: 80 }, inward: { position: [0.408, 0.7, 0.01], yaw: 290 } },
+    'mao-ao::male': { outward: { position: [0.134, 0.64, 0], yaw: 80 }, inward: { position: [0.17085518412139586, 0.64, 0.0026960835888512518], yaw: 290 }, scale: 0.8 },
+    'mao-ao::female': { outward: { position: [0.12590810496034743, 0.6058159843314185, -0.00953226036097242], yaw: 80 }, inward: { position: [0.16276328908174328, 0.6058159843314185, -0.006836176772121168], yaw: 290 }, scale: 0.8 },
+    'tletingan::male': { outward: { position: [0.1929801420499647, 0.40003685447963316, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.22983532617136054, 0.40003685447963316, 0], yaw: 290 }, scale: 0.75 },
+    'tletingan::female': { outward: { position: [0.15845297508276965, 0.36038160678084347, -0.007696083588851252], yaw: 80 }, inward: { position: [0.1953081592041655, 0.36038160678084347, -0.005], yaw: 290 }, scale: 0.8 },
+    'engh-sho::male': { outward: { position: [0.23063526747812987, 0.7963136530242095, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.2674904515995257, 0.7963136530242095, 0], yaw: 290 }, scale: 0.8 },
+    'engh-sho::female': { outward: { position: [0.19915090126267704, 0.6887745735431575, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.2360060853840729, 0.6887745735431575, 0], yaw: 290 }, scale: 0.725 },
+    'kenkari::male': { outward: { position: [0.11218475176790269, 0.252210806340728, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.14903993588929854, 0.252210806340728, 0], yaw: 290 }, scale: 0.8 },
+    'kenkari::female': { outward: { position: [0.11378450416825264, 0.26165596147217896, -0.006465343359351655], yaw: 80 }, inward: { position: [0.1506396882896485, 0.26165596147217896, -0.0037692597705004036], yaw: 290 }, scale: 0.625 },
+    'mashtzarr::male': { outward: { position: [0.331595207933956, 0.39305376287816013, -0.029], yaw: 80 }, inward: { position: [0.3684503920553519, 0.39305376287816013, -0.02630391641114875], yaw: 290 }, scale: 1.2 },
+    'mashtzarr::female': { outward: { position: [0.23410328068527617, 0.40034101962802204, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.270958464806672, 0.40034101962802204, 0], yaw: 290 }, scale: 0.85 },
+    'nohuknuk::male': { outward: { position: [0.35, 0.7, 0], yaw: 80 }, inward: { position: [0.38685518412139586, 0.7, 0.0026960835888512518], yaw: 290 } }, // Calculated: outward + the export-44 Mao'ao male translation.
   });
   for (const [key, states] of Object.entries(authoredShoulderPerchStates)) {
     const profile = masterCharacters[key];
@@ -374,6 +381,7 @@
     if (!perch) continue;
     perch.position = { x: states.outward.position[0], y: states.outward.position[1], z: states.outward.position[2] };
     perch.rotationDeg = { x: 0, y: states.outward.yaw, z: 0 };
+    if (states.scale > 0) perch.scale = { x: states.scale, y: states.scale, z: states.scale };
     delete perch.sourcePixel; // Hand-placed XYZ, not a portrait pixel, in game and editor alike.
     profile.shoulderPerchRule = { ...profile.shoulderPerchRule, sourcePixel: null, positionAuthored: true };
     profile.anchors.shoulderPerchInward = {
@@ -749,7 +757,8 @@
       const badV1 = badV1HandShoulders[key];
       merged.anchors.leftHandShoulder = reconcileAnchor(merged.anchors.leftHandShoulder, canonical.anchors.leftHandShoulder, badV1?.left);
       merged.anchors.rightHandShoulder = reconcileAnchor(merged.anchors.rightHandShoulder, canonical.anchors.rightHandShoulder, badV1?.right);
-      merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, [...normalizeStalePositions(v9StaleShoulderPerches[key]), ...normalizeStalePositions(preTwoStatePerches[key])].map(position => [position.x, position.y, position.z]));
+      merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, [...normalizeStalePositions(v9StaleShoulderPerches[key]), ...normalizeStalePositions(preTwoStatePerches[key]), ...normalizeStalePositions(firstPassTwoStatePerches[key])].map(position => [position.x, position.y, position.z]));
+      if (canonical.anchors.shoulderPerchInward) merged.anchors.shoulderPerchInward = reconcileAnchor(merged.anchors.shoulderPerchInward, canonical.anchors.shoulderPerchInward, normalizeStalePositions(firstPassInwardPerches[key]).map(position => [position.x, position.y, position.z]));
       if (canonical.anchors.shoulderPerch?.sourcePixel && !merged.anchors.shoulderPerch.sourcePixel && merged.shoulderPerchRule?.positionAuthored !== true) {
         // Recovery: the Animation Author once saved its display-only game-resolved perch position over the authored XYZ and dropped the source pixel.
         merged.anchors.shoulderPerch.position = clone(canonical.anchors.shoulderPerch.position);
