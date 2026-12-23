@@ -23,6 +23,7 @@
   const EAR_HEIGHT = 1.1;
   const TONES = [174.6, 196.0, 220.0, 261.6, 293.7]; // Neighbouring targets get different pitches.
   const LIST_REFRESH_MS = 500;
+  const PULSE_SECONDS = .11, PULSE_RADIUS = 14, PULSE_GAIN = .34; // Clipped beeps of the same voice (witch-bomb fuses): short, so louder, and heard farther.
 
   let ctx = null, master = null, resumePending = false; // Avoid issuing a new resume request on every sample while autoplay is blocked.
   const voices = new Map(); // target object -> voice
@@ -173,6 +174,28 @@
     }
   }
 
+  // One abrupt blip of the target hum at a world position (x/z in tiles).
+  function pulse(point, frequency) {
+    const volume = audioVolume(), actor = window.Combat?.deps?.player, tile = Number(window.Combat?.deps?.TILE) || 64;
+    if (!actor || !(frequency > 0) || volume <= 0 || window.HobunjiAudioMix?.isAreaLoading?.() === true) return false;
+    const dx = point.x - actor.x / tile, dz = point.z - actor.y / tile, d = Math.hypot(dx, dz);
+    if (d >= PULSE_RADIUS || !ensureContext()) return false;
+    const voice = createVoice(frequency), t = ctx.currentTime;
+    const level = PULSE_GAIN * volume * Math.pow(1 - d / PULSE_RADIUS, 2);
+    voice.gain.gain.setValueAtTime(0, t);
+    voice.gain.gain.linearRampToValueAtTime(level, t + .006);
+    voice.gain.gain.setValueAtTime(level, t + PULSE_SECONDS - .015);
+    voice.gain.gain.linearRampToValueAtTime(0, t + PULSE_SECONDS);
+    const camera = window.DevRandomRuinInteractions?.activeCamera?.();
+    if (voice.pan && camera) {
+      scratch.right.setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
+      voice.pan.pan.value = Math.max(-.85, Math.min(.85, (dx * scratch.right.x + dz * scratch.right.z) / (d || 1)));
+    }
+    voice.oscillators[0].onended = () => { try { voice.gain.disconnect(); voice.pan?.disconnect(); } catch (_) {} };
+    for (const osc of voice.oscillators) osc.stop(t + PULSE_SECONDS + .01);
+    return true;
+  }
+
   function createSpatialHum({ maxVoices = MAX_VOICES, gainScale = 1 } = {}) {
     const spatialVoices = new Map(); // Owned by this consumer, not the ruin puzzle.
     return Object.freeze({
@@ -204,5 +227,5 @@
   });
 
   SimplePuzzles.registerComposer({ id:'targetHum', update, snapshot, clear });
-  window.DevRandomRuinTargetHum = Object.freeze({ snapshot, HUM_RADIUS, FALLOFF_POWER, createSpatialHum });
+  window.DevRandomRuinTargetHum = Object.freeze({ snapshot, HUM_RADIUS, FALLOFF_POWER, createSpatialHum, pulse });
 })();

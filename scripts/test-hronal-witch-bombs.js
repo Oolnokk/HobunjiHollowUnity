@@ -170,9 +170,9 @@ const pulses=[];
    activeBurdenRecords:(mapId=testArea)=>[...burdens.values()].filter(bomb=>bomb.mapId===mapId),
    applyBlast(mapId,x,z,options){appliedBlasts.push({mapId,x,z,...options});},triggerBurdenBlastAt(){},
   },
+  DevRandomRuinTargetHum:{pulse(_point,frequency){pulses.push(frequency);}},
   FurniturePatternSurfaces:{setGlowState(_root,state){glowStates.push(state);}},
   AudioSystem:{playObjectSfxKey(key){playedSfx.push(key);},playObjectSfxKeyAt(key,x,z,mapId,y,opts){
-    if(key==='witchBombPulse'){pulses.push(opts.pitch);return;} // Per-pulse beeps are tracked apart from the one-shot blast cue.
     playedSfx.push(key);positionedSfx.push({x,z,mapId,y,reverse:!!opts?.reverse,pitch:opts?.pitch??1});
    }},
  };

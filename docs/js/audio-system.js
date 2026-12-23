@@ -1258,7 +1258,6 @@
       }
       source.onended = cleanup;
       source.start(Number.isFinite(startAt) ? Math.max(ctx.currentTime, startAt) : 0); // Optional sample-accurate scheduling keeps two finisher slashes strictly consecutive.
-      if (Number(cfgEntry.maxSeconds) > 0) source.stop(ctx.currentTime + cfgEntry.maxSeconds); // Abrupt authored cut for short beats.
       activePositionalCombat.add(handle);
       combatSpatialBackend = route.backend;
       combatSpatialStarts++;
@@ -1622,7 +1621,6 @@
       }, { once: true });
     }
     playSfxAudioElement(snd, volume * (spatial?.gain ?? 1), gainBoost, Number(cfgEntry.lowpassHz) || 0); // Native mobile fallback must still obey source distance.
-    if (Number(cfgEntry.maxSeconds) > 0) setTimeout(() => { snd.pause?.(); activeSfx.delete(snd); }, cfgEntry.maxSeconds * 1000); // Clipped beats (witch-bomb pulse).
   }
 
   function playObjectSfxKeyIndependentPitch(key, pitch = 1, volumeScale = 1, source = null) {
@@ -1662,7 +1660,7 @@
     return true;
   }
 
-  function playGeneratedStoneKchunk(volume = 1, source = null, pitch = 1, maxSeconds = 0) {
+  function playGeneratedStoneKchunk(volume = 1, source = null) {
     if (areaAudioSleeping()) return;
     const AudioCtx=window.AudioContext||window.webkitAudioContext; // Temporary procedural completion cue; intended to be replaced by a recorded stone kchunk asset later.
     if(!AudioCtx)return false;
@@ -1673,10 +1671,9 @@
       if(!ctx)return false;
       ctx.resume?.();
       const now=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain(),filter=ctx.createBiquadFilter();
-      const tone=Number(pitch)>0?Number(pitch):1,length=Number(maxSeconds)>0?Number(maxSeconds):.24;
-      osc.type='square';osc.frequency.setValueAtTime(92*tone,now);osc.frequency.exponentialRampToValueAtTime(46*tone,now+length*.75);
-      filter.type='lowpass';filter.frequency.value=520*tone;
-      gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(Math.max(.0001,.16*volume*(spatial?.gain??1)),now+.012);gain.gain.exponentialRampToValueAtTime(.0001,now+length);
+      osc.type='square';osc.frequency.setValueAtTime(92,now);osc.frequency.exponentialRampToValueAtTime(46,now+.18);
+      filter.type='lowpass';filter.frequency.value=520;
+      gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(Math.max(.0001,.16*volume*(spatial?.gain??1)),now+.012);gain.gain.exponentialRampToValueAtTime(.0001,now+.24);
       osc.connect(filter).connect(gain);
       const route=spatial?.position3d?connectCombatSpatialDry(ctx,gain,spatial):null; // Reuse the game's directional renderer instead of a second stereo implementation.
       const wet=route?window.EnvironmentalReverb?.connectWetNode?.(ctx,gain,{area:spatial.areaId,extraWet:spatial.extraWetBoost}):null;
@@ -1685,7 +1682,7 @@
       const handle={pause(){try{osc.stop();}catch(_){} cleanup();}};
       function cleanup(){if(finished)return;finished=true;activePositionalCombat.delete(handle);try{osc.disconnect();filter.disconnect();gain.disconnect();route?.dispose?.();wet?.send?.disconnect?.();}catch(_){}}
       osc.onended=cleanup;
-      osc.start(now);osc.stop(now+length+.01);
+      osc.start(now);osc.stop(now+.25);
       if(route)activePositionalCombat.add(handle); // Introduction can silence every world-facing one-shot, including the procedural stone layer.
       return true;
     }catch(_){return false;}
@@ -1705,7 +1702,7 @@
       source: origin ? { x: origin.x, y: origin.y, areaId: origin.areaId, worldY: origin.worldY ?? null, reverse: !!origin.reverse } : null, // Copyable mobile proof of a positional object cue.
     };
     if (cfgEntry) playObjectSfx(cfgEntry, volumeScale, pitch, null, origin);
-    if (cfgEntry?.generatedStoneKchunk && gameAudioConfig().enabled !== false && objectSfxConfig().enabled !== false && Number(gameAudioConfig().sfxVolume ?? 1) > 0) playGeneratedStoneKchunk(Math.max(0,Number(gameAudioConfig().sfxVolume ?? 1))*Math.max(0,Number(cfgEntry.volume ?? .8))*volumeScale,origin,pitch,cfgEntry.maxSeconds);
+    if (cfgEntry?.generatedStoneKchunk && gameAudioConfig().enabled !== false && objectSfxConfig().enabled !== false && Number(gameAudioConfig().sfxVolume ?? 1) > 0) playGeneratedStoneKchunk(Math.max(0,Number(gameAudioConfig().sfxVolume ?? 1))*Math.max(0,Number(cfgEntry.volume ?? .8))*volumeScale,origin);
   }
 
   // Play the original attack once; halfway through it, blend in the second copy.

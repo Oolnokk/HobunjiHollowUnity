@@ -3780,15 +3780,6 @@ window.SCRATCHBONES_CONFIG = {
             "reverseTailSeconds": 0.6,
             "preload": true
           },
-          "witchBombPulse": { // One per glow pulse: the projectile-target stone kchunk, clipped; HronalWitchBombs raises the pitch each time.
-            "url": "assets/audio/sfx/sfx_break_rock.mp3",
-            "volume": 0.6,
-            "pitch": 0.58,
-            "gainBoost": 1.45,
-            "generatedStoneKchunk": true,
-            "maxSeconds": 0.11,
-            "preload": true
-          },
           "igniteLarge": { "url": "assets/audio/sfx/sfx_ignite_big.m4a", "volume": 0.85, "preload": true },
           "igniteSmall": { "url": "assets/audio/sfx/sfx_ignite_small.m4a", "volume": 0.78, "preload": true },
           "stoneActivator": { "url": "assets/audio/sfx/sfx_stone_activator.m4a", "volume": 0.8, "preload": true },
