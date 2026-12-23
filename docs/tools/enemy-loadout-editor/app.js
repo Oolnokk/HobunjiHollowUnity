@@ -1,4 +1,5 @@
-import { EnemyPreview } from './preview.js?v=20261223h6a17a2b';
+// Loaded fresh on every visit; a committed token here conflicted on nearly every merge.
+const { EnemyPreview } = await import('./preview.js?v=live&load=' + Date.now());
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {

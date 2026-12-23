@@ -21,7 +21,8 @@ const rigConsumers = ['docs/index.html', 'docs/tools/animation-author/index.html
 const rigVersions = rigConsumers.map(consumer =>
   referencedAssetVersion(fs.readFileSync(consumer, 'utf8'), 'attachment-rig-profiles.js')
 ); // All consumers should resolve the same current master rig.
-assert.equal(new Set(rigVersions).size, 1, 'game and editors must share the same versioned attachment rig');
+// `live` references are stamped per page load, so they are current by definition.
+assert.equal(new Set(rigVersions.filter(version => version !== 'live')).size, 1, 'game and editors must share the same versioned attachment rig');
 const enemyApp = fs.readFileSync('docs/tools/enemy-loadout-editor/app.js', 'utf8');
 const enemyHtml = fs.readFileSync('docs/tools/enemy-loadout-editor/index.html', 'utf8');
 assert(referencedAssetVersion(enemyApp, 'preview.js'), 'Enemy Loadout must import a versioned preview');

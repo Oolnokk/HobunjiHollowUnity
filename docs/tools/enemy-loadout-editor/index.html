@@ -5,13 +5,22 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <base href="../../" />
     <title>Enemy Loadout Workshop · Hobunji Hollow</title>
-    <script src="js/tap-reliability.js?v=20261010a"></script>
-    <script src="js/metal-reinforcement.js?v=20261202h3d2fc96"></script>
-    <script src="js/enemy-tier-progression.js?v=20261215animalBalanceAudit2"></script>
-    <link
-      rel="stylesheet"
-      href="tools/enemy-loadout-editor/style.css?v=20261029maskSlots2"
-    />
+    <!-- `?v=live` plus a per-load stamp: no committed cache tokens, so game
+         changes never touch this page (they caused constant merge conflicts). -->
+    <script>
+      {
+        const load = '&load=' + Date.now();
+        for (const src of [
+          'js/tap-reliability.js?v=live',
+          'js/metal-reinforcement.js?v=live',
+          'js/enemy-tier-progression.js?v=live',
+        ])
+          document.write('<script src="' + src + load + '"><\/script>');
+        document.write(
+          '<link rel="stylesheet" href="tools/enemy-loadout-editor/style.css?v=live' + load + '">',
+        );
+      }
+    </script>
     <script type="importmap">
       {
         "imports": {
@@ -231,9 +240,8 @@
       </aside>
     </main>
     <div id="toast" role="status" hidden></div>
-    <script
-      type="module"
-      src="tools/enemy-loadout-editor/app.js?v=20261223haf120fd"
-    ></script>
+    <script type="module">
+      await import('./tools/enemy-loadout-editor/app.js?v=live&load=' + Date.now());
+    </script>
   </body>
 </html>

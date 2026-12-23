@@ -314,7 +314,7 @@ async function run() {
   const playerLoop = windy.live.media.at(-1);
   windy.live.now += 100;
   music.updateFurnitureSfxSources();
-  assert.match(playerLoop.src, /sfx_windblown_body\.ogg$/);
+  assert.match(playerLoop.src, /sfx_windblown_body_bright\.ogg$/);
   assert(playerLoop.volume >= .65 && !playerLoop.paused, 'even a single Windblown point makes the local body audibly windy');
   assert.equal(music.getMusicDebugState().windblownSources[0].localPlayer, true);
   music.syncWindblownSource(local);
@@ -326,6 +326,15 @@ async function run() {
   windy.window.Combat.deps.companionObjects.delete(companion);
   music.updateFurnitureSfxSources();
   assert.equal(music.getMusicDebugState().windblownSources.length, 1, 'despawned companion releases its loop');
+  const crowd = [7, 6, 5, 4, 2].map(tiles => ({ x: 64 + tiles * 64, y: 64, health: 100, areaId: windy.live.area, wind: 50 }));
+  windy.window.Combat.deps.companionObjects = new Set(crowd);
+  crowd.forEach(actor => music.syncWindblownSource(actor));
+  const heard = music.getMusicDebugState().windblownSources;
+  assert.equal(heard.length, 4, 'a crowd is capped');
+  assert.equal(heard.filter(source => source.localPlayer).length, 1, 'the player keeps their own loop');
+  assert.deepEqual(heard.filter(source => !source.localPlayer).map(source => source.distanceTiles).sort().join(), '2,4,5', 'nearest bodies win');
+  windy.window.Combat.deps.companionObjects = new Set();
+  music.updateFurnitureSfxSources();
   local.wind = 0;
   music.updateFurnitureSfxSources();
   assert(playerLoop.paused && music.getMusicDebugState().windblownSources.length === 0, 'player recovery retires the sound');
@@ -368,8 +377,8 @@ async function run() {
     live.now += 100;
     w.Music.updateFurnitureSfxSources();
     const report = w.Music.getMusicDebugState().windblownSources[0];
-    assert.equal(report.backend, 'hrtf');
-    assert.match(report.url, /sfx_windblown_body\.ogg$/);
+    assert.equal(report.backend, 'equalpower');
+    assert.match(report.url, /sfx_windblown_body_bright\.ogg$/);
     assert(report.volume > .35 && !report.paused, 'wind is audible four tiles away in a quiet interior');
     const panner = nodes.find(n => n.kind === 'panner');
     const mediaNode = nodes.find(n => n.kind === 'media');

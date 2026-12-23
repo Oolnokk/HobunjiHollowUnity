@@ -27,6 +27,10 @@ const {
   freshToken, contentToken, REGISTERED_SCRIPT_PREFIX, isNavigationFreshClassicManifest,
 } = require('./cache-bust-ownership-policy.js');
 
+// `?v=live` marks a reference whose page adds its own per-load stamp (the enemy
+// loadout editor). It is never stale and never rewritten.
+const LIVE_TOKEN = 'live';
+
 const args = process.argv.slice(2);
 const fix = args.includes('--fix');
 const baseRef = args.find(arg => !arg.startsWith('--')) || 'origin/main';
@@ -202,7 +206,8 @@ function findStale() {
     const registered = refs.some(ref => ref.token.startsWith(REGISTERED_SCRIPT_PREFIX)); // Keep content-based versions on subsequent fixes.
     const expectedToken = changedFile === naturalSurface.loaderVersion?.file ? naturalSurface.loaderVersion.token
       : registered ? contentToken(REGISTERED_SCRIPT_PREFIX, fs.readFileSync(changedFile)) : null;
-    const staleRefs = refs.filter(ref => expectedToken ? ref.token !== expectedToken : oldTokens.has(ref.token));
+    const staleRefs = refs.filter(ref => ref.token !== LIVE_TOKEN &&
+      (expectedToken ? ref.token !== expectedToken : oldTokens.has(ref.token)));
     // The fixer retains all refs so every loader converges on one token.
     if (staleRefs.length) stale.push({ changedFile, refs, staleRefs, sameNamePaths, expectedToken });
   }
@@ -226,7 +231,7 @@ function bump(stale) {
       let next = text;
       for (const pattern of patterns) {
         next = next.replace(pattern, (match, prefix, oldToken, offset, fullText) =>
-          (isTest && !shippedTokens.has(oldToken)) || !matchesTarget(sourceFile,fullText,offset,prefix,changedFile,sameNamePaths) ? match : `${prefix}${token}`);
+          oldToken === LIVE_TOKEN || (isTest && !shippedTokens.has(oldToken)) || !matchesTarget(sourceFile,fullText,offset,prefix,changedFile,sameNamePaths) ? match : `${prefix}${token}`);
       }
       if (next !== text) fs.writeFileSync(file, next);
     }

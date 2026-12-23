@@ -239,7 +239,8 @@ for (const shoulderX of [-0.28, 0.28]) for (const gripYaw of [-61, 0, 61]) {
       { rotationDeg: { y: gripYaw } }, { __hobunjiShoulderFacingInward: inward });
     const localHeading = new TestVector3(0, 0, 1).applyQuaternion(pose.worldQuaternion)
       .applyQuaternion(playerQuaternion.clone().invert()); // Root +Z is the art's nose direction.
-    assert(Math.abs(localHeading.x) > 0.5, 'neutral grips also present a readable side profile');
+    assert(Math.abs(Math.abs(localHeading.x) - Math.sin(degrees(gripYaw ? 61 : 30))) < 1e-9,
+      'neutral grips get the stock 30 degree side profile; authored grip yaws keep their own');
     assert.equal(localHeading.x * shoulderX < 0, inward, 'pose points toward the actual perch side of the midline');
     return localHeading;
   });

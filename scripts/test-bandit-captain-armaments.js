@@ -313,7 +313,7 @@ for(const def of Object.values(definitions))if(def.alignment!=='Fey')assert(reac
     'docs/tools/omgurku-calibration/index.html',
   ]) {
     const text = fs.readFileSync(entry, 'utf8');
-    assert(text.includes('held-action-animations.js?v=' + handRuntimeVersion),
+    assert(text.includes('held-action-animations.js?v=' + handRuntimeVersion) || text.includes('held-action-animations.js' + ('?v=' + 'live')),
       entry + ' must use the gameplay hand runtime rather than cached old hand attachment rules');
   }
 

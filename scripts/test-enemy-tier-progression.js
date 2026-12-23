@@ -249,7 +249,9 @@ function cacheVersion(sourceText, pattern, label) {
 }
 for (const name of ['combat-bandit', 'combat-lich']) {
   const pattern = new RegExp(name + '\\.js\\?v=([A-Za-z0-9_-]+)'); // The game and workshop must use the same combat source.
-  assert.equal(cacheVersion(workshopPreview, pattern, 'workshop ' + name), cacheVersion(combatManifest, pattern, 'game ' + name), name + ' workshop must not use stale combat code');
+  const workshop = cacheVersion(workshopPreview, pattern, 'workshop ' + name); // `live` is stamped per page load.
+  const game = cacheVersion(combatManifest, pattern, 'game ' + name);
+  assert.equal(workshop === 'live' ? game : workshop, game, name + ' workshop must not use stale combat code');
 }
 assert.match(workshopApp, /\.\/preview\.js\?v=[A-Za-z0-9_-]+/, 'workshop app imports its versioned preview');
 assert.match(editor, /tools\/enemy-loadout-editor\/app\.js\?v=[A-Za-z0-9_-]+/, 'workshop document imports its versioned app');
