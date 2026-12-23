@@ -599,12 +599,56 @@
       tilt: { sx: q.tilt.sx, sz: q.tilt.sz, cx: anchorX + q.tilt.cx, cz: anchorY + q.tilt.cz } }));
   }
 
+  // A fort is dozens of house pieces, each with its own brick batch per face:
+  // hundreds of draw calls in every render pass. Nothing in it moves, so bake
+  // it down to one brick batch per model and one mesh per material.
+  function batch(group) {
+    const T = root.THREE;
+    group.updateMatrixWorld(true);
+    const toGroup = new T.Matrix4().copy(group.matrixWorld).invert();
+    const bricks = new Map(), plain = new T.Group(), found = [];
+    group.traverse(o => { if (o.isMesh && o.visible !== false) found.push(o); });
+    for (const mesh of found) {
+      const local = new T.Matrix4().multiplyMatrices(toGroup, mesh.matrixWorld);
+      if (mesh.isInstancedMesh) {
+        const key = mesh.geometry.uuid + '|' + mesh.material.uuid + '|' + mesh.layers.mask;
+        if (!bricks.has(key)) bricks.set(key, { source: mesh, matrices: [] });
+        for (let i = 0; i < mesh.count; i++) {
+          const m = new T.Matrix4();
+          mesh.getMatrixAt(i, m);
+          bricks.get(key).matrices.push(m.premultiply(local));
+        }
+        mesh.parent.remove(mesh);
+        mesh.dispose?.();
+      } else {
+        mesh.parent.remove(mesh);
+        local.decompose(mesh.position, mesh.quaternion, mesh.scale);
+        plain.add(mesh);
+      }
+    }
+    root.HousePieceGen.mergeStaticMeshes?.(plain);
+    group.add(plain);
+    for (const { source, matrices } of bricks.values()) {
+      const mesh = new T.InstancedMesh(source.geometry, source.material, matrices.length);
+      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.name = source.name;
+      mesh.castShadow = source.castShadow;
+      mesh.receiveShadow = source.receiveShadow;
+      mesh.layers.mask = source.layers.mask;
+      mesh.raycast = source.raycast;
+      mesh.userData = { ...source.userData };
+      root.InstancedMeshBounds?.tag(mesh);
+      group.add(mesh);
+    }
+    return group;
+  }
+
   async function addCanopies(group, plan, anchorX, anchorY, elevationY) {
     const tower = plan.variant === 'tower';
     if ((tower && !plan.roofed) || !root.RuinedFortCanopy) return;
     try {
       await root.HousePieceGen.loadShingleGlb?.('assets/models/');
-      const canopy = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40));
+      const canopy = batch(root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40)));
       if (tower) { // Leans with the masonry below it.
         const x = plan.lean.x * plan.leanAmount, z = plan.lean.z * plan.leanAmount;
         canopy.matrix.set(1, x, 0, -x * elevationY, 0, 1, 0, 0, 0, z, 1, -z * elevationY, 0, 0, 0, 1);
@@ -791,7 +835,7 @@
     const plan = planFor(state.variant, state.seed, state.size);
     const tier = zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0;
     const elevationY = deps.NORMAL_TOP + tier * deps.PLATEAU_UNIT;
-    const group = buildExterior(plan, state.anchorX, state.anchorY, elevationY);
+    const group = batch(buildExterior(plan, state.anchorX, state.anchorY, elevationY));
     zi.scene.add(group);
     addCanopies(group, plan, state.anchorX, state.anchorY, elevationY);
     const id = 'ruined_fort_' + zoneId;

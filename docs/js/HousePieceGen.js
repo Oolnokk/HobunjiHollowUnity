@@ -691,6 +691,7 @@
     cutDoorPortal: cutDoorPortal, buildEntryTunnelGroup: buildEntryTunnelGroup,
     buildEntryTunnelPiece: buildEntryTunnelPiece, // Supplies the same generated frame faces to the shared entrance finish; never duplicates tunnel geometry.
     buildChimneyGroup: buildChimneyGroup,
+    mergeStaticMeshes: _mergeStaticShingles, // Bakes a group of never-moving plain meshes into one per material.
   };
 
   /**
