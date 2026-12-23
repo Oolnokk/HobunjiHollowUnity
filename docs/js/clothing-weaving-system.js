@@ -78,9 +78,9 @@
     dodgePenaltyPerUnit: 0.025,
     combatMovePenaltyPerUnit: 0.018,
     knockbackFreeWeightUnits: 4, // Light outfits retain the original displacement.
-    knockbackResistancePerUnit: 0.016, // Cap sits near 52 units; today's heaviest gear (~23) gets under half of it, leaving the rest to planned metal chestpieces.
+    knockbackResistancePerUnit: 0.0248, // Cap sits near 35 units: today's heaviest gear (~23.4) is two thirds of it, a planned metal chestpiece the last third.
     minKnockbackTakenMul: (KNOCKBACK_CAP.travelTiles * KNOCKBACK_CAP.tilePx) /
-      (KNOCKBACK_CAP.basePxS * KNOCKBACK_CAP.finisherMul * KNOCKBACK_CAP.maneuverMul * KNOCKBACK_CAP.weaponPower * KNOCKBACK_CAP.impulseS), // About 0.226 (77.4% resistance), reached near 52.4 units.
+      (KNOCKBACK_CAP.basePxS * KNOCKBACK_CAP.finisherMul * KNOCKBACK_CAP.maneuverMul * KNOCKBACK_CAP.weaponPower * KNOCKBACK_CAP.impulseS), // About 0.226 (77.4% resistance), reached near 35.2 units.
     minDamageTakenMul: 0.45,
     minFootingTakenMul: 0.35,
     minDodgeEfficacy: 0.50,
