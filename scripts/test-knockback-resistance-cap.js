@@ -46,4 +46,22 @@ assert.equal(cap.impulseS, DURATION);
 const minTakenMul = (cap.travelTiles * cap.tilePx) / (cap.basePxS * cap.finisherMul * cap.maneuverMul * cap.weaponPower * cap.impulseS);
 const travelTiles = referencePxS * minTakenMul * DURATION / TILE;
 assert(Math.abs(travelTiles - 1) < 1e-9, `capped wearer travels ${travelTiles} tiles, expected 1`);
+// No outfit that exists today may reach the cap: every slot in Heavy Wool, plus the heaviest forged piece per metal slot.
+// A new heavy armor blueprint (e.g. a chestpiece) that closes the gap fails here so the curve gets revisited on purpose.
+const slotUnits = vm.runInNewContext(`(${/const STANDARD_WEIGHT_BY_SLOT = Object\.freeze\((\{.*?\})\);/.exec(weaving)[1]})`);
+const heavyMul = Number(/heavy: Object\.freeze\(\{[^}]*?weightMul: ([\d.]+)/.exec(weaving)[1]);
+const metal = read('docs/js/metal-armor-system.js');
+const masses = Object.fromEntries([...metal.matchAll(/slot: '(\w+)',[\s\S]{0,60}?referenceSteelMassKg: ([\d.]+)/g)].map(m => [m[1] + ':' + m[2], Number(m[2])]));
+const bySlot = {}; // Heaviest forged mass per slot.
+for (const [key, kg] of Object.entries(masses)) bySlot[key.split(':')[0]] = Math.max(bySlot[key.split(':')[0]] || 0, kg);
+assert.deepEqual(Object.keys(bySlot).sort(), ['hat', 'pauldron'], 'metal armor slots changed: recheck the knockback curve');
+const densest = Math.max(...[...metal.matchAll(/(?:Copper|Bronze): (8\.\d+)/g)].map(m => Number(m[1])));
+const kgPerUnit = 1.6 / 4;
+const metalUnits = Object.values(bySlot).reduce((sum, kg) => sum + kg * densest / 7.85 / kgPerUnit, 0);
+const heaviestUnits = Object.entries(slotUnits).reduce((sum, [, units]) => sum + units * heavyMul, 0) + metalUnits; // Over-counts: the helm replaces the headband's hat slot.
+const perUnit = Number(/knockbackResistancePerUnit: ([\d.]+)/.exec(weaving)[1]);
+const freeUnits = Number(/knockbackFreeWeightUnits: ([\d.]+)/.exec(weaving)[1]);
+const heaviestResistance = (heaviestUnits - freeUnits) * perUnit;
+assert(heaviestResistance < 1 - minTakenMul, `heaviest current outfit (${heaviestUnits.toFixed(1)} units) reaches the cap`);
+console.log(`PASS heaviest current outfit: ${heaviestUnits.toFixed(1)} units -> ${(100 * heaviestResistance).toFixed(1)}% resistance, below the cap`);
 console.log(`PASS knockback cap: ${referencePxS.toFixed(1)} px/s Harlyao Broadsword hit -> ${(100 * (1 - minTakenMul)).toFixed(2)}% max outfit resistance`);
