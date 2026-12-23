@@ -29419,6 +29419,7 @@
         if (!rigsPending && staticReady && !arrivalArtPending && !window.BanditCamps?.isZonePreparing?.(currentArea)) loader.markAreaPrepared?.(generation);
       }
 
+      window.RigMapChangeReset?.init({ getCurrentArea: () => currentArea, npcWalkers });
       function gameLoop(now) {
         window.Combat?.setPlayerAttackFrameDelta?.(null); // Discard any stale scope if a previous frame threw.
         if (window.MobileRenderBudget?.shouldSuspend()) { lastTime = now; return; }
@@ -29440,6 +29441,7 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        window.RigMapChangeReset?.tick(); // js/rig-map-change-reset.js: drop retained additive poses before this frame's pose writers.
         window.HipGrip?.pruneInvalid(); // Check only the small active attachment set across scene transitions.
         if(bootResidencyPending&&gameStarted){
           const loader=window.LoadingScreenRuntime;
