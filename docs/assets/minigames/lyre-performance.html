@@ -1285,7 +1285,7 @@
 <div class="toast" id="toast">Saved</div>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=2"></script>
+<script src="../../js/picking-patterns.js?v=3"></script>
 <script>
 (() => {
   'use strict';
@@ -2681,7 +2681,7 @@
     if (definition.kind === 'direct') return {steps:[noteStep(fretMidi)],label:'single note'}; // Single Note never generates a bar-long repetition, regardless of Lab meter.
     if (definition.kind === 'custom') {
       const harmonyClock = clock || sharedTransportData();
-      return {steps:window.PickingPatterns.compile(definition,pickingVoiceTable(fretMidi,fret,harmonyClock),harmonyClock.meter),label:definition.label};
+      return {steps:window.PickingPatterns.compile(definition,pickingVoiceTable(fretMidi,harmonyClock),harmonyClock.meter),label:definition.label};
     }
     if (usesAdaptiveFigure(mode)) {
       const harmonyClock = clock || sharedTransportData(); // Lab figures follow the sounding meter instead of a fixed number of notes per pattern.
@@ -2761,19 +2761,17 @@
     return styles[definition.arpStyle] || styles.forward;
   }
 
-  // The pitches behind each relationship an authored pattern can name, at one moment of the song.
-  function pickingVoiceTable(fretMidi,fret,clock) {
-    const rising = smartArpeggioMidis(fretMidi,'forward',clock);
-    const falling = smartArpeggioMidis(fretMidi,'reverse',clock);
-    const alternating = assignSlowArpDirection(fret) === 'reverse' ? falling : rising;
-    const lower = melodyTopStrumMidis(fretMidi,'full',clock).slice(0,-1).sort((a,b) => a - b);
-    const low = lower[0] ?? fretMidi - 12;
-    return {
-      melody:fretMidi,melody8:fretMidi + 12,
-      up1:rising[1],up2:rising[2],up3:rising[3],down1:falling[1],down2:falling[2],down3:falling[3],
-      alt1:alternating[1],alt2:alternating[2],alt3:alternating[3],
-      low,lowDeep:low - 12,inner:lower[Math.floor((lower.length - 1) / 2)] ?? fretMidi - 7,high:lower.at(-1) ?? fretMidi - 3
-    };
+  // The pitches behind each row of the workshop's piano roll, for the chord sounding at one moment.
+  function workshopMeter() {
+    return kurrayaLabMeterData(state.songAuditionMeter) || timeSignatureData(KURRAYA_THREE_FOUR_TIME_SIGNATURE,KURRAYA_THREE_FOUR_BEAT_GROUPING);
+  }
+
+  function pickingVoiceTable(fretMidi,clock) {
+    const offsets = currentHarmonyData(clock).bankOffsets;
+    const root = state.tonicMidi + ((offsets[0] % 12) + 12) % 12; // Octave 0 starts at the tonic, so rows keep their register across chord changes.
+    const tones = {r:0,t:((offsets[1] - offsets[0]) % 12 + 12) % 12,f:((offsets[2] - offsets[0]) % 12 + 12) % 12};
+    return Object.fromEntries(window.PickingPatterns.VOICES.map(([id,,octave]) => [id,
+      (id.startsWith('mel') ? fretMidi : root + tones[id[0]]) + octave * 12]));
   }
 
   function automaticTapTiming(inputAt = nowMs()) {
@@ -7152,10 +7150,6 @@
         if (step?.type === 'note') play(step.midi,voiceKey,0.76 * (step.velocity || 1));
         else if (step?.type === 'chord') {
           step.midis.forEach((midi,index) => play(midi,`${voiceKey}:n${index}`,0.76 * step.velocity / Math.sqrt(step.midis.length)));
-          if (step.strum) {
-            const voicing = melodyTopStrumMidis(pattern.melodyMidi,step.strum === 'boom' ? 'boom' : 'full',pulseClock);
-            (step.strum === 'up' ? voicing.slice().reverse() : voicing).forEach((midi,stringIndex) => play(midi,`${voiceKey}:${stringIndex}`,0.4 * step.velocity,stringIndex));
-          }
         }
         else if (step?.type === 'strum' || step?.type === 'boom') {
           const voicing = step.type === 'boom'
@@ -8311,23 +8305,36 @@
     classicFigureList() {
       return Object.entries(AUTO_PICK_PATTERN_LIBRARY).filter(([id]) => !id.endsWith('-classic')).map(([id,entry]) => ({id,label:entry.label,category:entry.category,description:entry.description}));
     },
-    // Copies any figure into composer cells, using the selected audition meter and the current chord.
+    // Draws any figure on the sixteenth-note piano roll, using the selected audition meter and the current chord.
     describeFigure(mode,variant = 'lab') {
       if (variant === 'custom') return state.customFigures?.[mode] ? window.PickingPatterns.normalize(state.customFigures[mode]) : null;
-      const meter = kurrayaLabMeterData(state.songAuditionMeter) || timeSignatureData(KURRAYA_THREE_FOUR_TIME_SIGNATURE,KURRAYA_THREE_FOUR_BEAT_GROUPING);
+      const meter = workshopMeter();
       const clock = {...sharedTransportData(),meter};
       const fretMidi = state.tonicMidi + 12;
       const previous = state.game;
       state.game = {...previous,classicFigures:variant === 'classic',labAdaptiveAutoPick:variant === 'lab'};
       try {
-        const fret = {slowRollDirection:'forward'};
-        const steps = automaticPatternSteps(fretMidi,fret,mode,clock).steps;
-        const alternating = automaticPatternDefinition(mode).arpStyle === 'alternating' ? ['melody','alt1','alt2','alt3'] : [];
-        return {
-          division:autoPickDivision(mode),cycle:usesAdaptiveFigure(mode) ? 'bar' : 'pattern',
-          steps:window.PickingPatterns.describe(steps,pickingVoiceTable(fretMidi,fret,clock),alternating)
-        };
+        const steps = automaticPatternSteps(fretMidi,{slowRollDirection:'forward'},mode,clock).steps.map(step => {
+          if (step.type === 'note') return [step.midi];
+          if (step.type !== 'strum' && step.type !== 'boom') return [];
+          return melodyTopStrumMidis(fretMidi,step.type === 'boom' ? 'boom' : step.voicing || 'full',clock);
+        });
+        const adaptive = usesAdaptiveFigure(mode);
+        const described = window.PickingPatterns.describe(steps,autoPickDivision(mode),pickingVoiceTable(fretMidi,clock),this.workshopBarSlots());
+        return {cycle:adaptive || described.steps.length === this.workshopBarSlots() ? 'bar' : 'pattern',steps:described.steps,missed:described.missed};
       } finally { state.game = previous; }
+    },
+    workshopBarSlots() { return Math.round(workshopMeter().measureQuarterBeats * window.PickingPatterns.DIVISION); },
+    // Sixteenth-note position of the song, counted from the melody's first bar; null when nothing is playing.
+    workshopPlayhead() {
+      if (!state.game.active || !state.game.demoActive) return null;
+      const elapsed = gameTime() - state.game.countInMs;
+      return elapsed < 0 ? null : elapsed / (state.game.quarterBeatMs / window.PickingPatterns.DIVISION);
+    },
+    async previewRole(role) {
+      await ensureAudio();
+      const midi = pickingVoiceTable(state.tonicMidi + 12,sharedTransportData())[role];
+      if (Number.isFinite(midi)) await playAuditoryOnlyMidi(midi,`workshop-preview:${++state.previewCounter}`,0.6,null,false);
     },
     setSongAuditionMeter(mode) {
       if (!KURRAYA_LAB_METERS.some(entry => entry.id === mode)) throw new RangeError('Unknown audition time signature.');

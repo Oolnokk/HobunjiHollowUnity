@@ -108,11 +108,15 @@
   .workshop-scroll{overflow-x:auto;margin-top:12px}
   #workshopName{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);color:var(--text);padding:8px 10px}
   #workshopGrid{border-collapse:collapse;font-size:11px}
-  #workshopGrid td{border:1px solid var(--line);text-align:center;padding:1px}
-  #workshopGrid td.beat{border-left:2px solid var(--accent)}
-  #workshopGrid td:first-child{position:sticky;left:0;background:var(--panel);text-align:left;padding:0 6px;white-space:nowrap;border-left:1px solid var(--line)}
-  #workshopGrid button{display:block;width:34px;min-height:32px;padding:0;border:0;border-radius:4px}
-  #workshopGrid button.on{background:#2f7aa6}
+  #workshopGrid td{border:1px solid #243047;text-align:center;padding:0}
+  #workshopGrid td.beat{border-left:2px solid var(--line)}
+  #workshopGrid td.bar{border-left:2px solid var(--accent)}
+  #workshopGrid tr.octave-end td{border-bottom:2px solid var(--line)}
+  #workshopGrid td:first-child{position:sticky;left:0;z-index:1;background:var(--panel);text-align:left;padding:0 6px;white-space:nowrap}
+  #workshopGrid button{display:block;width:24px;min-height:24px;padding:0;border:0;border-radius:3px}
+  #workshopGrid button.on{background:#76cfff;color:#06131c}
+  #workshopGrid td.now{background:#3a5a45}
+  #workshopGrid td.now button:not(.on){background:#3a5a45}
   #workshopJson{width:100%;margin-top:10px;background:#0b1421;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 monospace}
   .arrangement-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
   .arrangement-palette{display:flex;flex-wrap:wrap;gap:7px}
@@ -193,21 +197,17 @@
       <select id="workshopFilter"><option value="all">All figures</option><option value="keep">Keep</option><option value="reject">Reject</option><option value="undecided">Undecided</option></select>
     </label>
     <div id="workshopLibrary"></div>
-    <h3>Pattern composer</h3>
+    <h3>Pattern editor</h3>
     <div class="grid">
       <label>Name <input id="workshopName" type="text" maxlength="48"></label>
-      <label>Note length
-        <select id="workshopDivision"><option value="1">Quarter</option><option value="2">Eighth (lab grid)</option><option value="3">Triplet</option><option value="4">Sixteenth</option></select>
+      <label>Length
+        <select id="workshopBars"><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option><option value="" disabled>Copied loop</option></select>
       </label>
-      <label>Cycle
-        <select id="workshopCycle"><option value="bar">Restart each bar (lab method)</option><option value="beat">Restart each beat (3s in 6/8)</option><option value="pattern">Loop by its own length</option></select>
-      </label>
-      <label>Steps <input id="workshopLength" type="number" min="1" max="48"></label>
     </div>
-    <div class="workshop-scroll"><table id="workshopGrid" aria-label="Pattern steps"></table></div>
-    <p class="note">Rows are roles against the current melody and chord, not fixed pitches. Several marks in one column sound together; an empty column is a rest. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own, so there is no sustain control. Where a new melody note lands on a step, your pattern's other notes still sound under it.</p>
+    <div class="workshop-scroll"><table id="workshopGrid" aria-label="Pattern piano roll"></table></div>
+    <p class="note">Sixteenth notes. Rows are the current chord's root, 3rd and 5th in each octave, so the same pattern follows every chord change. Notes in one column sound together. Accent cycles automatic, strong (&gt;) and soft (·). Plucks ring out on their own. Copy any figure above to see where its notes fall.</p>
     <div class="actions">
-      <button id="workshopHear" class="primary" type="button">▶ Save and hear</button>
+      <button id="workshopHear" class="primary" type="button">▶ Play pattern</button>
       <button id="workshopSave" class="good" type="button">Save</button>
       <button id="workshopNew" type="button">New</button>
       <button id="workshopDelete" class="stop" type="button">Delete</button>
@@ -293,7 +293,7 @@
     <pre id="diagnostics">engine=loading</pre>
   </details>
 
-  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223keptFigures1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
+  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223pianoRoll1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
 
   </section>
 
@@ -401,8 +401,8 @@
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
 <script src="../../js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=2"></script>
-<script src="pattern-workshop.js?v=2" defer></script>
+<script src="../../js/picking-patterns.js?v=3"></script>
+<script src="pattern-workshop.js?v=3" defer></script>
 <script>
 (() => {
   'use strict';

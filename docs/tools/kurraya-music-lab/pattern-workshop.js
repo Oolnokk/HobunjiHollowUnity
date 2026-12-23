@@ -1,4 +1,4 @@
-// Picking Pattern Workshop: audition, classify and author figures. All sound comes from the hosted engine.
+// Picking Pattern Workshop: audition, classify and author figures on a piano roll. All sound comes from the hosted engine.
 (() => {
   'use strict';
   const STORAGE_KEY = 'hobunji.pickingWorkshop.v1';
@@ -14,8 +14,11 @@
   let playingKey = '';
 
   function newId() { return 'custom:' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36); }
-  function blankCells(count) { return Array.from({length:count},() => ({voices:[],strum:'',accent:'auto'})); }
-  function blank() { return {id:newId(),name:'New pattern',division:2,cycle:'bar',steps:blankCells(6)}; }
+  function blankCells(count) { return Array.from({length:count},() => ({voices:[],accent:'auto'})); }
+  function barSlots() { return bridge?.workshopBarSlots() || 12; }
+  function blank() { return {id:newId(),name:'New pattern',cycle:'bar',steps:blankCells(barSlots())}; }
+  // The engine hears every saved pattern, with the one on screen (saved or not) replacing its saved copy.
+  function register() { bridge.setCustomFigures([...store.patterns.filter(entry => entry.id !== draft.id),draft]); }
 
   function clean(data) {
     return {
@@ -25,7 +28,7 @@
   }
   function status(message,tone = '') { const node = el('workshopStatus'); node.textContent = message; node.className = `status ${tone}`.trim(); }
   function save() {
-    bridge?.setCustomFigures([...model.PRESETS,...store.patterns]);
+    if (bridge) register();
     try { localStorage.setItem(STORAGE_KEY,JSON.stringify(store)); }
     catch (error) { status(`Could not save in this browser: ${error.message}. Export JSON to keep your work.`,'warn'); }
   }
@@ -34,7 +37,6 @@
     return [
       ...bridge.autoPickAuditionState().patterns.map(entry => ({id:entry.id,variant:'lab',label:entry.label,group:'Music Lab (meter-adaptive)'})),
       ...bridge.classicFigureList().filter(entry => entry.id !== 'direct').map(entry => ({id:entry.id,variant:'classic',label:entry.label,group:'Classic (old gameplay version)'})),
-      ...model.PRESETS.map(pattern => ({id:pattern.id,variant:'custom',preset:true,label:pattern.name,group:'Trial fixes'})),
       ...store.patterns.map(pattern => ({id:pattern.id,variant:'custom',label:pattern.name,group:'Your patterns'}))
     ];
   }
@@ -72,7 +74,7 @@
       };
       const copy = document.createElement('button');
       copy.type = 'button';
-      copy.textContent = entry.variant === 'custom' && !entry.preset ? 'Edit' : 'Copy';
+      copy.textContent = entry.variant === 'custom' ? 'Edit' : 'Copy';
       copy.onclick = () => edit(entry);
       row.append(play,select,copy);
       list.appendChild(row);
@@ -93,29 +95,42 @@
   function edit(entry) {
     const described = bridge.describeFigure(entry.id,entry.variant);
     if (!described) return;
-    if (entry.variant === 'custom' && !entry.preset) draft = described;
-    else draft = model.normalize({...described,id:newId(),name:`${entry.label} copy`});
-    renderComposer();
-    status(entry.variant === 'custom' && !entry.preset ? `Editing ${entry.label}.` : `Copied ${entry.label} into the composer at the selected time signature.`,'good');
+    draft = entry.variant === 'custom' ? described : model.normalize({...described,id:newId(),name:`${entry.label} copy`});
+    register(); renderComposer();
+    const missed = described.missed ? ` ${described.missed} note(s) fell outside the grid and were left out.` : '';
+    status(entry.variant === 'custom' ? `Editing ${entry.label}.` : `${entry.label} is on the grid, shown on the current chord.${missed}`,'good');
+    el('workshopGrid').scrollIntoView({block:'nearest'});
+  }
+
+  // Edits are heard straight away when this pattern is the one playing.
+  function changed() {
+    register();
+    if (playingKey === `custom|${draft.id}`) bridge.auditionFigure(draft.id,'custom');
   }
 
   function renderComposer() {
     el('workshopName').value = draft.name;
-    el('workshopCycle').value = draft.cycle;
-    el('workshopDivision').value = String(draft.division);
-    [...el('workshopDivision').options].forEach(option => { option.disabled = draft.cycle !== 'pattern' && Number(option.value) % 2 === 1; });
-    el('workshopLength').value = String(draft.steps.length);
+    const bars = Math.round(draft.steps.length / barSlots());
+    el('workshopBars').value = [1,2,4].includes(bars) && bars * barSlots() === draft.steps.length ? String(bars) : '';
     const table = el('workshopGrid');
     table.replaceChildren();
+    const beatClass = slot => slot % barSlots() === 0 ? 'bar' : slot % model.DIVISION === 0 ? 'beat' : '';
     const header = table.insertRow();
-    header.insertCell().textContent = 'Step';
-    draft.steps.forEach((_,slot) => { const cell = header.insertCell(); cell.textContent = String(slot + 1); if (slot % draft.division === 0) cell.className = 'beat'; });
-    const addRow = (label,render) => {
+    header.insertCell().textContent = 'Beat';
+    draft.steps.forEach((_,slot) => {
+      const cell = header.insertCell();
+      cell.className = beatClass(slot);
+      cell.dataset.slot = slot;
+      cell.textContent = slot % model.DIVISION ? ['','e','&','a'][slot % model.DIVISION] : String((slot % barSlots()) / model.DIVISION + 1);
+    });
+    const addRow = (label,rowClass,render) => {
       const row = table.insertRow();
+      row.className = rowClass;
       row.insertCell().textContent = label;
       draft.steps.forEach((step,slot) => {
         const cell = row.insertCell();
-        if (slot % draft.division === 0) cell.className = 'beat';
+        cell.className = beatClass(slot);
+        cell.dataset.slot = slot;
         const button = document.createElement('button');
         button.type = 'button';
         button.setAttribute('aria-label',`${label}, step ${slot + 1}`);
@@ -123,25 +138,45 @@
         cell.appendChild(button);
       });
     };
-    for (const [voice,label] of model.VOICES) addRow(label,(button,step) => {
-      const on = () => step.voices.includes(voice);
-      const paint = () => { button.className = on() ? 'on' : ''; button.textContent = on() ? '●' : ''; button.setAttribute('aria-pressed',String(on())); };
-      button.onclick = () => { step.voices = on() ? step.voices.filter(id => id !== voice) : [...step.voices,voice]; paint(); };
+    const tonicOctave = Math.floor(Number(el('tonicSelect').value) / 12) - 1;
+    for (const [voice,label,octave] of model.VOICES) {
+      const name = voice.startsWith('mel') ? label : `${label} · ${tonicOctave + octave}`;
+      addRow(name,voice.startsWith('r') || voice === 'mel-1' ? 'octave-end' : '',(button,step) => {
+        const on = () => step.voices.includes(voice);
+        const paint = () => { button.className = on() ? 'on' : ''; button.setAttribute('aria-pressed',String(on())); };
+        button.onclick = () => {
+          step.voices = on() ? step.voices.filter(id => id !== voice) : [...step.voices,voice];
+          paint(); changed();
+          if (on() && !bridge.getState().gameDemoActive) void bridge.previewRole(voice);
+        };
+        paint();
+      });
+    }
+    addRow('Accent','',(button,step) => {
+      const paint = () => { button.textContent = {auto:'',strong:'>',soft:'·'}[step.accent]; button.className = step.accent === 'auto' ? '' : 'on'; };
+      button.onclick = () => { step.accent = model.ACCENTS[(model.ACCENTS.indexOf(step.accent) + 1) % model.ACCENTS.length]; paint(); changed(); };
       paint();
     });
-    const cycler = (field,values,symbols) => (button,step) => {
-      const paint = () => { button.textContent = symbols[step[field]]; button.className = step[field] === values[0] ? '' : 'on'; };
-      button.onclick = () => { step[field] = values[(values.indexOf(step[field]) + 1) % values.length]; paint(); };
-      paint();
-    };
-    addRow('Strum (↓ ↑ boom)',cycler('strum',model.STRUMS,{'':'',down:'↓',up:'↑',boom:'B'}));
-    addRow('Accent',cycler('accent',model.ACCENTS,{auto:'',strong:'>',soft:'·'}));
+    lastColumn = -1;
   }
 
-  function resize(length) {
-    const count = Math.max(1,Math.min(model.MAX_STEPS,Math.round(Number(length) || draft.steps.length)));
+  function setBars(bars) {
+    if (!bars) return;
+    const count = Math.min(model.MAX_STEPS,bars * barSlots());
     draft.steps = [...draft.steps,...blankCells(Math.max(0,count - draft.steps.length))].slice(0,count);
-    renderComposer();
+    draft.cycle = count === barSlots() ? 'bar' : 'pattern';
+    changed(); renderComposer();
+  }
+
+  let lastColumn = -1;
+  // Lights the column now sounding whenever the pattern on screen is the one playing.
+  function followPlayhead() {
+    requestAnimationFrame(followPlayhead);
+    const position = playingKey === `custom|${draft.id}` ? bridge.workshopPlayhead() : null;
+    const column = position === null ? -1 : Math.floor(position) % draft.steps.length;
+    if (column === lastColumn) return;
+    lastColumn = column;
+    for (const cell of el('workshopGrid').querySelectorAll('[data-slot]')) cell.classList.toggle('now',Number(cell.dataset.slot) === column);
   }
 
   function saveDraft() {
@@ -177,19 +212,16 @@
     if (!bridge?.auditionFigure || el('playBtn').disabled) { setTimeout(start,250); return; }
     try { store = clean(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')); }
     catch (error) { status(`Saved workshop data was unreadable: ${error.message}`,'warn'); }
-    bridge.setCustomFigures([...model.PRESETS,...store.patterns]);
+    draft = blank(); register();
     el('workshopFilter').onchange = renderLibrary;
     el('workshopName').oninput = () => { draft.name = el('workshopName').value; };
-    el('workshopDivision').onchange = () => { draft.division = Number(el('workshopDivision').value); renderComposer(); };
-    el('workshopCycle').onchange = () => {
-      draft.cycle = el('workshopCycle').value;
-      if (draft.cycle !== 'pattern' && draft.division % 2) draft.division = 2;
-      renderComposer();
-    };
-    el('workshopLength').onchange = () => resize(el('workshopLength').value);
-    el('workshopNew').onclick = () => { draft = blank(); renderComposer(); status('New empty pattern.'); };
+    el('workshopBars').onchange = () => setBars(Number(el('workshopBars').value));
+    el('auditionMeterSelect').addEventListener('change',() => setTimeout(renderComposer));
+    el('tonicSelect').addEventListener('change',() => setTimeout(renderComposer));
+    followPlayhead();
+    el('workshopNew').onclick = () => { draft = blank(); register(); renderComposer(); status('New empty pattern.'); };
     el('workshopSave').onclick = saveDraft;
-    el('workshopHear').onclick = () => { const pattern = saveDraft(); void audition('custom',pattern.id,pattern.name); };
+    el('workshopHear').onclick = () => { register(); void audition('custom',draft.id,el('workshopName').value || 'your pattern'); };
     el('workshopDelete').onclick = () => {
       if (!store.patterns.some(entry => entry.id === draft.id)) return status('This pattern has not been saved.','warn');
       if (!confirm(`Delete ${draft.name}?`)) return;
