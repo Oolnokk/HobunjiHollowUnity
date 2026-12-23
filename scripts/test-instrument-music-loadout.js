@@ -94,7 +94,10 @@ const normalize = slots => {state.autoPickSlots = slots.slice();return state.aut
 const policy = factory(state,{search:'?overworld=1&instrument-key=flute'},hosted,normalize,['direct','direct','direct','direct']);
 policy.enforceGameMusicKey();
 assert.equal(state.tonicMidi,48,'ordinary gameplay forces C3');
-assert.equal(state.scaleName,'Pentatonic Minor','ordinary gameplay uses C pentatonic minor');
+assert.equal(state.scaleName,'Major','ordinary gameplay keeps the player\'s chosen in-game scale');
+state.scaleName='Chromatic';
+policy.enforceGameMusicKey();
+assert.equal(state.scaleName,'Pentatonic Minor','a scale outside the in-game four falls back to the default');
 policy.applyGameInstrumentSlots();
 assert.deepEqual(state.autoPickSlots,customSlots,'the equipped instrument supplies the four pattern slots');
 assert.equal(state.pluckInputMode,'strum-waltz','active sector immediately uses the loaded instrument pattern');
@@ -107,13 +110,13 @@ const labState={tonicMidi:55,scaleName:'Major'};
 factory(labState,{search:''},{},()=>{},['direct']).enforceGameMusicKey();
 assert.equal(labState.tonicMidi,55,'standalone Music Lab has no game key restriction');
 
-assert.match(host,/if \(!gameMusicDevMode\(\)\) return '48\|Pentatonic Minor'/);
+assert.match(host,/const tonic = gameMusicDevMode\(\) && Number\.isFinite\(saved\.tonicMidi\) \? saved\.tonicMidi : 48/);
 assert.match(host,/MUSIC_MINIGAME_SRC \+ '&instrument-key=' \+ encodeURIComponent\(playerSession\.instrumentKey\)/);
 assert.match(host,/syncGameplayTuning\?\.\(\)/,'live Dev Mode changes reapply the fixed key');
 assert.match(engine,/function startSong\([\s\S]*?enforceGameMusicKey\(\)/);
 assert.match(engine,/setAutoPickSlot\(sector, mode\)\s*\{\s*if \(GAME_OVERWORLD_MUSIC\) return false/);
 assert.match(engine,/\$\$\('\[data-auto-pick-slot\]'\)\.forEach/,'hosted performance setup uses the multi-element selector, not the single-element helper');
-assert.match(engine,/function cycleScale\([\s\S]*?!gameMusicDevMode\(\)/);
+assert.match(engine,/function cycleScale\([\s\S]*?PLAYER_SCALE_NAMES/);
 assert.match(engine,/serializable\.tonicMidi = previous/,'ordinary game saves preserve prior developer choices');
 assert(!html.includes('id="lyrePatternLoadoutSettings"'),'Settings no longer owns four-direction patterns');
 assert(html.indexOf('instrument-pattern-loadout.js?v=') < html.indexOf('music-minigame.js?v='));

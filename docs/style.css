@@ -4027,6 +4027,9 @@
     }
     .fiveGroupNoteBtn.input-held .noteOrdinal { opacity: 1; }
     .fiveGroupBottomBar { display: grid; grid-template-columns: minmax(0,1fr) 42px; gap: 3px; align-items: center; }
+    .fiveGroupScaleReadout { display: grid; gap: 1px; text-align: center; line-height: 1.15; color: #eaf6ff; text-shadow: 0 1px 2px #000; }
+    .fiveGroupScaleReadout strong { font-size: 9px; }
+    .fiveGroupScaleReadout small { font-size: 8px; opacity: .75; }
     .fiveGroupScaleRow { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px; }
     .fiveGroupScaleRow .edgeControllerBtn { min-width: 0; min-height: 21px; height: 21px; padding: 1px 2px; }
     .fiveGroupScaleRow .edgeControllerBtn .glyph { font-size: 8px; }

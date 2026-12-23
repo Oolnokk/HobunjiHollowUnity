@@ -892,7 +892,19 @@
       record.rig.placePaperHandGuideWorld?.(primarySocket.position, primarySocket.quaternion);
       let primary = handSocketAfterGripMode(record, primarySocket); // Preserve the ordinary raw-socket contract for 1H/2H and diagnostics.
       const freeHand = freeRightHandFor(record, toolKey); // A free note keyframe is avatar-local instead of attached to the instrument mesh.
-      if (freeHand && freeHand.influence > 0.0001 && record.avatarRoot?.localToWorld) {
+      // Kurraya is played mirrored in game: the right hand frets the neck and the authored free hand plucks on the left.
+      const mirroredKurraya = toolKey === 'kurraya' && !inAttackEditor() && !!freeHand && !!record.avatarRoot?.localToWorld;
+      let pluck = null;
+      if (mirroredKurraya) {
+        const hand = global.KurrayaInstrument.mirrorFreeHand(freeHand);
+        const avatar = record.avatarRoot;
+        const position = avatar.localToWorld(new record.THREE.Vector3(Number(hand.x)||0, Number(hand.y)||0, Number(hand.z)||0));
+        pluck = { position, quaternion: hierarchyWorldQuaternion(record, avatar, new record.THREE.Quaternion())
+          .multiply(quaternionFromDeg(record, { pitch: hand.pitch, yaw: hand.yaw, roll: hand.roll })) };
+        const neck = global.KurrayaInstrument.neckGripWorld(toolHolder, new record.THREE.Vector3());
+        if (neck) primary.position.copy(neck);
+      }
+      if (!mirroredKurraya && freeHand && freeHand.influence > 0.0001 && record.avatarRoot?.localToWorld) {
         const avatar = record.avatarRoot; // Editor 3D gizmos and capture use avatarModel-local XYZ, NOT the rig's parent. Avatar roots have a vertical portrait offset: using rig.parent here displaced every authored live hand.
         const handPosition = new record.THREE.Vector3(Number(freeHand.x)||0, Number(freeHand.y)||0, Number(freeHand.z)||0);
         avatar.localToWorld(handPosition);
@@ -909,7 +921,7 @@
       const modelCalibration = modelCalibrationForRecord(record);
       record.rig.placeHandWorld?.('right', primary.position, primary.quaternion, modelCalibration);
       const owners = ensureFallbackState(record).owners;
-      owners.right = freeHand?.influence > 0.0001 ? 'avatar-local-free-right-hand' : 'primary-grip'; // Mobile-visible ownership exposes independent pluck mode.
+      owners.right = mirroredKurraya ? 'kurraya-neck-grip' : freeHand?.influence > 0.0001 ? 'avatar-local-free-right-hand' : 'primary-grip'; // Mobile-visible ownership exposes independent pluck mode.
       if (dualWield) owners.right = 'dual-wield-main-grip'; // Dual Wield refines that ownership to the lagged duplicate weapon.
 
       let secondaryGrip = null;
@@ -918,6 +930,10 @@
         applyFallbackSide(record, 'left');
         record.secondaryActive = false;
         ensureFallbackState(record).owners.left = 'gameplay-pose';
+      } else if (pluck) {
+        record.rig.placeHandWorld?.('left', pluck.position, pluck.quaternion, modelCalibration);
+        record.secondaryActive = true;
+        ensureFallbackState(record).owners.left = 'kurraya-pluck';
       } else if (dualWield) {
         const offhandGrip = toolGrips.offhandPrimaryGripForTool?.(toolKey, gripContext, scaleIdentity) || primaryGrip; // Same authored 1H grip point, minus the main hand's palm-side offset: the offhand holds its copy from the other side.
         const offhandBaseSocket = toolSocketWorld(record, toolHolder, offhandGrip, visualBasis);
