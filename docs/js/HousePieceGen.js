@@ -709,12 +709,13 @@
     var tile  = opts.tileSize || 1;
     var y0    = opts.groundY  || 0;
     var baseH = 1.4 * tile;
-    var roofH = 1.18 * tile;
+    var roofH = opts.roofHeight || 1.18 * tile;
     var yEave = y0 + baseH;
+    var topScale = opts.topScale || HIGHLAND_BODY_TOP_SCALE; // 1: untapered walls and a full-footprint roof.
 
     var bottomRect = { minX: minC * tile, maxX: (maxC + 1) * tile,
                        minZ: minR * tile, maxZ: (maxR + 1) * tile };
-    var eaveRect   = _scaleRect(bottomRect, HIGHLAND_BODY_TOP_SCALE, HIGHLAND_BODY_TOP_SCALE);
+    var eaveRect   = _scaleRect(bottomRect, topScale, topScale);
 
     var W    = maxC - minC + 1, D = maxR - minR + 1;
     // axisOverride lets a caller force the ridge direction instead of the
@@ -725,7 +726,7 @@
 
     var faces = [];
     if (!opts.roofOnly) _addFrustumBody(faces, bottomRect, eaveRect, y0, yEave);
-    _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile);
+    _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile, topScale);
     // Roof extensions must never extend the room's body, doorway or wall
     // cladding. Emit the two halves independently: bodyOnly retains body and
     // gable walls; roofOnly retains only the slopes and ridge cap + shingles.
@@ -830,11 +831,12 @@
   function bodyFaces(minC, maxC, minR, maxR, opts) {
     var y0 = opts.groundY || 0, baseH = 1.4;
     var bottomRect = { minX: minC, maxX: maxC + 1, minZ: minR, maxZ: maxR + 1 };
-    var eaveRect = _scaleRect(bottomRect, HIGHLAND_BODY_TOP_SCALE, HIGHLAND_BODY_TOP_SCALE);
+    var topScale = opts.topScale || HIGHLAND_BODY_TOP_SCALE;
+    var eaveRect = _scaleRect(bottomRect, topScale, topScale);
     var axis = opts.axisOverride || ((maxC - minC >= maxR - minR) ? 'x' : 'z');
     var faces = [];
     _addFrustumBody(faces, bottomRect, eaveRect, y0, y0 + baseH);
-    _addGableRoof(faces, eaveRect, bottomRect, y0 + baseH, baseH, 1.18, axis, 1);
+    _addGableRoof(faces, eaveRect, bottomRect, y0 + baseH, baseH, opts.roofHeight || 1.18, axis, 1, topScale);
     faces = faces.filter(function (f) { return f.tag !== 'roof' && !f.roofRidgeCap; });
     return _cutFacesForOpenings(faces, opts.wallCuts || []);
   }
@@ -955,7 +957,7 @@
 
   // ── Roof: ridge cap + 2 slopes + 2 gable walls ──────────────────────────────
   // Exact port of continuousFrustumRidgeRect + addGableRoofSectionFaces
-  function _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile) {
+  function _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile, topScale) {
     var es = { w: eaveRect.maxX - eaveRect.minX, d: eaveRect.maxZ - eaveRect.minZ };
     var bs = { w: bottomRect.maxX - bottomRect.minX, d: bottomRect.maxZ - bottomRect.minZ };
     var minRidgeLen = 0.08 * tile;
@@ -963,7 +965,7 @@
     var cz = (eaveRect.minZ + eaveRect.maxZ) / 2;
 
     var longAxis    = axis === 'z' ? 'z' : 'x';
-    var longScale   = Math.min(0.995, Math.max(0.15, HIGHLAND_BODY_TOP_SCALE));
+    var longScale   = Math.min(0.995, Math.max(0.15, topScale || HIGHLAND_BODY_TOP_SCALE));
     var tgtLong     = longAxis === 'x' ? Math.max(minRidgeLen, es.w * longScale) : Math.max(minRidgeLen, es.d * longScale);
     var longShrink  = longAxis === 'x' ? Math.max(0, (es.w - tgtLong) / 2) : Math.max(0, (es.d - tgtLong) / 2);
     var insetPerH   = longAxis === 'x'
@@ -1320,26 +1322,34 @@
       var faceGroup     = new THREE.Group();
       var targets       = _roofTargetsForFace(face, cfg);
 
-      var dropped       = []; // Shingles a ruined roof has lost (opts.keepShingle), removed after alignment so the rest stay put.
+      var longer = opts.shingleLength || 1;
 
       for (var ti = 0; ti < targets.length; ti++) {
         var t  = targets[ti];
+        t.length *= longer;
         var s1 = _makeShingle(t, cfg, peakCenter, opts.shingleVariant) || _makeTube(t, cfg, matTube);
         faceGroup.add(s1);
-        if (opts.keepShingle && !opts.keepShingle(t.position)) dropped.push(s1);
         _markOutlineLayer(s1);
 
         if (cfg.secondLayer) {
           var t2 = _layer2Target(t, cfg);
+          t2.length *= longer;
           var s2 = _makeShingle(t2, cfg, peakCenter, opts.shingleVariant) || _makeTube(t2, cfg, matTube);
           faceGroup.add(s2);
           _markOutlineLayer(s2);
-          if (opts.keepShingle && !opts.keepShingle(t2.position)) dropped.push(s2);
         }
       }
 
       _alignGroup(face, faceGroup, cfg);
-      dropped.forEach(function (shingle) { faceGroup.remove(shingle); });
+      // Extra length hangs past the eave; upper tips stay where a house has them.
+      if (longer !== 1 && targets.length) {
+        var overhang = targets[0].length * (1 - 1 / longer) * cfg.shingleScaleX / 2;
+        faceGroup.position.add(targets[0].spineToEaveDirection.clone().normalize().multiplyScalar(overhang));
+      }
+      // Dilapidation is its own pass over the finished, aligned roof.
+      if (opts.keepShingle) faceGroup.children.slice().forEach(function (shingle) {
+        if (!opts.keepShingle(shingle.position)) faceGroup.remove(shingle);
+      });
       _mergeStaticShingles(faceGroup);
       group.add(faceGroup);
     }

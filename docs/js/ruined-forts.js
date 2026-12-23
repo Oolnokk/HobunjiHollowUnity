@@ -24,6 +24,7 @@
   const WALL_H = 2.0, TOWER_H = 2.8, GATE_H = 2.6, KEEP_H = 2.5, RANGE_H = 2.0; // Ranges sit at wall height so their canopies join the wall's.
   const PARAPET_H = 0.45, PARAPET_T = 0.22;
   const WONK = 0.07;          // Largest vertex offset, in tiles.
+  const FLARE = 0.25; // How far wall feet spread past the footprint, in tiles.
   const SEGMENT = 1.8;        // Longest un-jointed run of a surface.
   const BACKING_INSET = 0.05; // Keeps the stone backing behind the brick faces.
   const COURTYARD_GUARDS = 4;
@@ -70,14 +71,14 @@
     add('wall_e', W - 1, 2, 1, H - 4, WALL_H, 'e');
     add('wall_sw', 2, H - 1, gx - 4, 1, WALL_H, 's');
     add('wall_se', gx + 3, H - 1, W - 5 - gx, 1, WALL_H, 's');
-    add('gate_w', gx - 2, H - 2, 1, 2, GATE_H, all);
-    add('gate_e', gx + 2, H - 2, 1, 2, GATE_H, all);
+    add('gate_w', gx - 2, H - 2, 1, 2, GATE_H, all, { roofAxis: 'x' }); // Gate towers and ranges ridge east-west.
+    add('gate_e', gx + 2, H - 2, 1, 2, GATE_H, all, { roofAxis: 'x' });
     const keepW = W >= 13 ? 7 : 5;
     add('keep', gx - Math.floor(keepW / 2), 1, keepW, 4, KEEP_H, all, { door: 's' });
     const sides = rng() < 0.5 ? [rng() < 0.5 ? 'w' : 'e'] : ['w', 'e'];
     for (const side of sides) {
       const y = 6; // Row 5 stays open so the ground beside the keep is never sealed off.
-      add('range_' + side, side === 'w' ? 1 : W - 3, y, 2, Math.min(3 + Math.floor(rng() * 2), H - 2 - y), RANGE_H, all);
+      add('range_' + side, side === 'w' ? 1 : W - 3, y, 2, Math.min(3 + Math.floor(rng() * 2), H - 2 - y), RANGE_H, all, { roofAxis: 'x' });
     }
     const solid = new Set();
     for (const p of pieces) for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) solid.add(x + ',' + y);
@@ -96,7 +97,7 @@
       }
     }
     // Sections roof like the rooms of a house; the gate arch is one more.
-    const sections = pieces.concat({ id: 'gatehouse', x: gx - 1, y: H - 1, w: 3, h: 1, height: WALL_H });
+    const sections = pieces.concat({ id: 'gatehouse', x: gx - 1, y: H - 1, w: 3, h: 1, height: WALL_H, roofless: true }); // The low front roofs stop at the gate towers.
     // Each run of touching same-height sections has settled a little: one gently
     // tilted plane that their flat roofs, canopies and sentries all follow.
     const touches = (a, b) => (a.x + a.w === b.x || b.x + b.w === a.x ? Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y)
@@ -151,7 +152,8 @@
   }
 
   function towerSurfaces(plan) {
-    const out = { faces: [], masks: [], transform: p => [p[0] + plan.lean.x * plan.leanAmount * p[1], p[1], p[2] + plan.lean.z * plan.leanAmount * p[1]] };
+    const lean = p => [p[0] + plan.lean.x * plan.leanAmount * p[1], p[1], p[2] + plan.lean.z * plan.leanAmount * p[1]];
+    const out = { faces: [], masks: [], transform: p => lean(flare(p, 1, 1, 6, 6, TOWER_H)) };
     const seed = plan.seed, rng = makeRng(seed ^ 0xb12c), lintel = 1.5, T = 0.42;
     const top = (x, z) => shearHeight(plan, x, z) + (makeRng(hash(seed + ':jag:' + x + ',' + z))() - 0.5) * 0.55; // Jagged along the break.
     // Each side is five one-tile stretches of wall: [outer start, outer end, inward step].
@@ -168,7 +170,7 @@
         addSurface(out, seed, [[ax, ha, az], [bx, hb, bz], [jx, hb, jz], [ix, ha, iz]], { noMask: true });
       }
     });
-    out.faces.push({ id: 'door', tag: 'doorOpening', v: [[3, 0, 5.8], [4, 0, 5.8], [4, lintel, 5.8], [3, lintel, 5.8]].map(out.transform) });
+    out.faces.push({ id: 'door', tag: 'doorOpening', v: [[3, 0, 5.8], [4, 0, 5.8], [4, lintel, 5.8], [3, lintel, 5.8]].map(p => lean([p[0], p[1], p[2] + FLARE * (1 - p[1] / TOWER_H)])) });
     if (plan.roofStub) { // A surviving scrap of roof deck on the low side.
       const x = 3.5 - plan.shear.x * 1.3, z = 3.5 - plan.shear.z * 1.3;
       addBox(out, seed, x - 1, z - 0.9, x + 1, z + 0.9, shearHeight(plan, x, z) - 0.35, shearHeight(plan, x, z) - 0.18);
@@ -235,6 +237,15 @@
     }
   }
 
+  // Masonry batters outward toward the ground: faces on a mass's outline gain
+  // FLARE at its foot and none at `height`. Only the drawn walls grow; the
+  // colliding footprint and the locale reservation do not.
+  function flare(p, x0, z0, x1, z1, height) {
+    const d = FLARE * Math.max(0, 1 - p[1] / height);
+    const out = (v, lo, hi) => (Math.abs(v - lo) < 1e-6 ? v - d : Math.abs(v - hi) < 1e-6 ? v + d : v);
+    return [out(p[0], x0, x1), p[1], out(p[2], z0, z1)];
+  }
+
   // Upright box: four sides and a top, in local tiles.
   function addBox(out, seed, x0, z0, x1, z1, y0, y1, options = {}) {
     const skip = options.skip || '';
@@ -248,7 +259,8 @@
   // One house piece: body, short roof wall, and a dark doorway when it has one.
   function pieceSurfaces(plan, piece) {
     const out = { faces: [], masks: [] };
-    if (piece.tilt) out.transform = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]] : p);
+    out.transform = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]]
+      : flare(p, piece.x, piece.y, piece.x + piece.w, piece.y + piece.h, piece.height));
     const seed = plan.seed;
     const x0 = piece.x, z0 = piece.y, x1 = piece.x + piece.w, z1 = piece.y + piece.h, top = piece.height;
     if (piece.door === 's') {
@@ -257,7 +269,8 @@
       addSurface(out, seed, [[x0, 0, z1], [l, 0, z1], [l, top, z1], [x0, top, z1]]);
       addSurface(out, seed, [[r, 0, z1], [x1, 0, z1], [x1, top, z1], [r, top, z1]]);
       addSurface(out, seed, [[l, lintel, z1], [r, lintel, z1], [r, top, z1], [l, top, z1]], { noMask: true });
-      out.faces.push({ id: 'door', tag: 'doorOpening', v: [[l, 0, z1 - 0.18], [r, 0, z1 - 0.18], [r, lintel, z1 - 0.18], [l, lintel, z1 - 0.18]] });
+      out.faces.push({ id: 'door', tag: 'doorOpening', v: [[l, 0, z1 - 0.18], [r, 0, z1 - 0.18], [r, lintel, z1 - 0.18], [l, lintel, z1 - 0.18]]
+        .map(p => [p[0], p[1], p[2] + FLARE * (1 - p[1] / top)]) }); // Follows the battered wall.
     } else addBox(out, seed, x0, z0, x1, z1, 0, top);
     const y1 = top + PARAPET_H;
     if (piece.parapet.includes('n')) addBox(out, seed, x0, z0, x1, z0 + PARAPET_T, top, y1);
@@ -273,7 +286,8 @@
     const { x, y, w } = plan.gate;
     const x0 = x, x1 = x + w, z0 = y, z1 = y + 1;
     const arch = plan.sections.find(s => s.id === 'gatehouse');
-    out.transform = p => (p[1] >= WALL_H - 0.001 ? [p[0], p[1] + roofY(arch, p[0], p[2]) - WALL_H, p[2]] : p);
+    out.transform = p => (p[1] >= WALL_H - 0.001 ? [p[0], p[1] + roofY(arch, p[0], p[2]) - WALL_H, p[2]]
+      : flare(p, -1, z0, -1, z1, WALL_H)); // Front and back only; its ends rest on the gate towers.
     addBox(out, plan.seed, x0, z0, x1, z1, 1.9, WALL_H, { skip: 'ew' });
     addSurface(out, plan.seed, [[x0, 1.9, z0], [x1, 1.9, z0], [x1, 1.9, z1], [x0, 1.9, z1]], { noMask: true }); // Underside.
     addBox(out, plan.seed, x0, z1 - PARAPET_T, x1, z1, WALL_H, WALL_H + PARAPET_H);
@@ -566,7 +580,7 @@
   }
 
   function canopySections(plan, anchorX, anchorY, elevationY) {
-    return plan.sections.map(q => ({ id: q.id, col: anchorX + q.x, row: anchorY + q.y, w: q.w, h: q.h, top: elevationY + q.height,
+    return plan.sections.map(q => ({ id: q.id, roofAxis: q.roofAxis, roofless: q.roofless, col: anchorX + q.x, row: anchorY + q.y, w: q.w, h: q.h, top: elevationY + q.height,
       tilt: { sx: q.tilt.sx, sz: q.tilt.sz, cx: anchorX + q.tilt.cx, cz: anchorY + q.tilt.cz } }));
   }
 
@@ -607,7 +621,7 @@
     group.name = 'RuinedFortObstacles';
     const unseen = new root.THREE.MeshBasicMaterial({ visible: false }); // Raycast only; bricks are too costly to test.
     for (const [x0, z0, x1, z1, bottom, top, lean] of solidBoxes(plan)) {
-      const geometry = new root.THREE.BoxGeometry(x1 - x0, top - bottom, z1 - z0);
+      const geometry = new root.THREE.BoxGeometry(x1 - x0 + FLARE, top - bottom, z1 - z0 + FLARE); // Half the batter, all round.
       geometry.translate(anchorX + (x0 + x1) / 2, (bottom + top) / 2, anchorY + (z0 + z1) / 2);
       if (lean) geometry.applyMatrix4(new root.THREE.Matrix4().set(1, lean.x, 0, 0, 0, 1, 0, 0, 0, lean.z, 1, 0, 0, 0, 0, 1));
       geometry.translate(0, elevationY, 0);

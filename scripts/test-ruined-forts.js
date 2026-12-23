@@ -58,6 +58,16 @@ for (let seed = 1; seed <= 40; seed++) {
   assert(!boxes.some(([x0, z0, x1, z1, bottom]) => bottom === 0 && plan.gate.x + 1.5 > x0 && plan.gate.x + 1.5 < x1 && plan.H - 0.5 > z0 && plan.H - 0.5 < z1), 'gate is open');
 }
 
+// Wall feet spread about a quarter tile past the footprint without enlarging the locale.
+for (const variant of ['fort', 'tower']) {
+  const plan = forts._test.planFor(variant, 3, 0);
+  const edge = variant === 'tower' ? 1 : 0; // Outline of the west face; a tower's rubble lies loose beyond it.
+  const feet = forts._test.exteriorPieces(plan).flatMap(p => p.surfaces.faces).flatMap(f => f.v)
+    .filter(v => v[1] < 0.01 && Math.abs(v[0] - (edge - 0.25)) < 0.1);
+  assert(feet.length > 4, `${variant} wall feet spread past the footprint`);
+  assert.strictEqual(forts._test.localeDef(plan).cols, plan.W);
+}
+
 // Wonked surfaces: corners move, and every brick face has a stone backing.
 const faces = exteriorPieces(layout(7)).flatMap(p => p.surfaces.faces);
 assert(faces.some(f => f.tag === 'wall' && f.v.some(v => Math.abs(v[0] * 2 - Math.round(v[0] * 2)) > 0.01)), 'surfaces are wonked');
