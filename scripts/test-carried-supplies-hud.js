@@ -33,7 +33,8 @@ assert.strictEqual(body.children.length, 0, 'nothing is built while there is not
 remaining = 15000;
 sync();
 const [jug, torch] = body.children[0].children; // Jug first, so it sits left of the torch.
-const [, fresh, flame] = torch.children;
+const [, fresh, seconds, flame] = torch.children;
+assert.strictEqual(seconds.textContent, '15', 'seconds left');
 assert.strictEqual(torch.hidden, false);
 assert.strictEqual(jug.hidden, true);
 assert.strictEqual(fresh.style.clipPath, 'inset(0 50.0% 0 0)', 'the burnt half is on the right');

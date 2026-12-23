@@ -46,9 +46,10 @@
     torch.hidden = true;
     const spent = make('canvas', 'cs-torch-art cs-torch-spent', torch);
     const fresh = make('canvas', 'cs-torch-art cs-torch-fresh', torch);
+    const seconds = make('span', 'cs-torch-count', torch);
     const flame = make('canvas', 'cs-flame', torch);
     flame.width = FLAME.width; flame.height = FLAME.height;
-    nodes = { root, jug, jugCanvas, jugLeft, jugMax, torch, spent, fresh, flame };
+    nodes = { root, jug, jugCanvas, jugLeft, jugMax, torch, spent, fresh, seconds, flame };
     return nodes;
   }
 
@@ -202,6 +203,7 @@
     flameSize = Number(size);
     if (relight) motes.forEach((mote, i) => respawn(mote, FLAME.life * i / FLAME.count)); // Start as a full flame.
     if (resized) drawFlame(0); // Also the only paint when motion is reduced.
+    nodes.seconds.textContent = seconds;
     nodes.torch.setAttribute('aria-label', `Lit torch: ${seconds} seconds left`);
   }
 

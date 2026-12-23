@@ -608,6 +608,14 @@
     #carriedSupplies .cs-torch { width: clamp(126px, 16.5vw, 300px); margin-bottom: .4dvh; }
     #carriedSupplies .cs-torch-art { display: block; width: 100%; height: auto; }
     #carriedSupplies .cs-torch-fresh { position: absolute; inset: 0; } /* Overlays the silhouette; clip reveals the burnt end. */
+    #carriedSupplies .cs-torch-count {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      color: #fff; white-space: nowrap;
+      font: 900 clamp(22px, 4.4dvh, 36px)/1 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace;
+      -webkit-text-stroke: .22em #000;
+      paint-order: stroke fill;
+      text-shadow: 0 0 3px #000;
+    }
     /* Pixel flame rising from the cloth wrap at the left end; the canvas paints its own size steps. */
     #carriedSupplies canvas.cs-flame {
       position: absolute; left: 3%; bottom: 55%;
