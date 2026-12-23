@@ -12,7 +12,7 @@ const config = fs.readFileSync('docs/js/xray-hierarchy.js', 'utf8');
 const index = fs.readFileSync('docs/index.html', 'utf8');
 
 assert.match(game, /const SHOULDER_PET_XRAY_ENABLED = false/, 'retired pet-specific x-ray remains off');
-assert.match(attachment, /shoulderFacingTurnDeg = facingTowardPlayerCenter !== authoredFacesInward/,
+assert.match(attachment, /shoulderFacingTurnDeg = !authoredStates && facingTowardPlayerCenter !== authoredFacesInward/,
   'the attachment resolves the authored heading before choosing its half-turn');
 assert.match(game, /function updatePetLayering\(active, pet\)[\s\S]*?HeldObjectRenderOrder\?\.setShoulderPetLayering\?\.\(/,
   'gameplay delegates player/pet visual decisions to the shared compositor');

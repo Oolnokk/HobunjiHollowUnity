@@ -1209,7 +1209,7 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
      Only resolves when this tool is served from its real docs/tools/
      animation-author/ location; the inline default below still applies
      when it isn't (e.g. fetched standalone from a different docs root). -->
-<script src="../../config/attachment-rig-profiles.js?v=20261222hf2bc133"></script>
+<script src="../../config/attachment-rig-profiles.js?v=20261223h7a64857"></script>
 <script>window.__hobunjiCharacterDimensionsNoAutoMeasure = true;</script> <!-- Full Character Scale starts exact bare-PNG measurement only after finishing its own portrait queue. -->
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script> <!-- Shared pixel-accurate floor-to-crown measurements, already used by gameplay. -->
 <script src="../../js/local-db-overrides.js?v=20261216h151805a"></script> <!-- Reuses the gameplay NPC species composer. -->
@@ -16120,6 +16120,7 @@ function syncShoulderPetPreviewFacingV1548() {
     const perch = owner?.rigAnchors?.shoulderPerch;
     const socket = owner?.rigAnchorSockets?.shoulderPerch;
     if (!perch || !socket || pet.root?.parent !== socket || !pet.attachmentAlignment) continue;
+    if (owner.shoulderPerchEditInwardV1560 !== (pet.previewShoulderFacingInward === true)) setShoulderPerchEditStateV1560(owner, pet.previewShoulderFacingInward === true); // The carrier's perch anchor shows shoulderPerchInward (its own yaw + XYZ) before the socket is oriented.
     if ((socket.userData?.shoulderPerchRigState || null) !== (owner.visualOffset?.userData?.hobunjiCharacterRigScaleState || null)) {
       updateRigAnchorAttachmentSocketV1513(owner, 'shoulderPerch'); // Refresh the scale-neutral socket after a stable whole-body change, not each frame.
     }
@@ -16138,26 +16139,16 @@ function syncShoulderPetPreviewFacingV1548() {
     socket.updateMatrixWorld(true);
 
     const inward = pet.previewShoulderFacingInward === true; // Author-only switch between the two actual game states; never written into exported animation tracks.
-    if (inward) {
-      const pose = actorRigAnchorLocalMatrix(pet, 'shoulderGrip'); // Exactly the scaled grip pose used by the editor's existing outward-facing alignment.
-      const gripPosition = new THREE.Vector3();
-      const gripQuaternion = new THREE.Quaternion();
-      pose.decompose(gripPosition, gripQuaternion, new THREE.Vector3());
-      const halfTurn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
-      const facingQuaternion = gripQuaternion.invert().multiply(halfTurn); // Gameplay multiplies the local 180° turn AFTER inverse grip alignment.
-      pet.attachmentAlignment.quaternion.copy(facingQuaternion);
-      pet.attachmentAlignment.position.copy(gripPosition.applyQuaternion(facingQuaternion).negate()); // Grip stays pinned during the facing switch.
-      pet.attachmentAlignment.scale.set(1, 1, 1);
-      pet.attachmentAlignment.updateMatrixWorld(true);
-    } else if (pet.__previewShoulderWasInwardV1548) {
-      updateActorAttachmentAlignment(pet); // Recover exact authored outward pose after deselecting the half-turn.
+    if (pet.__previewShoulderWasInwardV1548 && !inward) {
+      updateActorAttachmentAlignment(pet); // Clears any half-turn left by an older build; the inward pose now comes from the carrier's perch anchor.
     }
     pet.__previewShoulderWasInwardV1548 = inward;
     pet.previewShoulderParityDebug = {
       rotationSource: head === owner.model ? 'player-body-fallback-no-neck' : 'player-head-neck',
       gripYawDeg: attachmentRigProfileForActor(pet, { create: false })?.anchors?.shoulderGrip?.rotationDeg?.y,
       inward,
-      stageTurnDeg: inward ? 180 : 0,
+      stageTurnDeg: 0, // The inward pose is the carrier's authored shoulderPerchInward, not a turn.
+      perchState: inward ? 'inward (shoulderPerchInward)' : 'outward (shoulderPerch)',
       mode: 'gameplay-inverse-grip-yxz',
     }; // Visible through the preview inspector; no console needed on mobile.
   }
@@ -16178,7 +16169,7 @@ renderAttachmentRigInspector = function(...args) {
   const section = document.createElement('div');
   section.className = 'maaRigStatus';
   section.style.marginTop = '9px';
-  section.innerHTML = '<b>Game shoulder-pet facing</b><label style="margin-top:8px"><input type="checkbox" id="maaShoulderPetInwardPreview" style="width:auto;min-height:auto"> Face toward owner (180° runtime stage)</label><div class="maaSmall maaMuted" id="maaShoulderPreviewSourceLabel">Preview follows owner head/neck rotation and the inverse authored grip; the other stage faces outward.</div>';
+  section.innerHTML = '<b>Game shoulder-pet facing</b><label style="margin-top:8px"><input type="checkbox" id="maaShoulderPetInwardPreview" style="width:auto;min-height:auto"> Face toward owner (inward perch state)</label><div class="maaSmall maaMuted" id="maaShoulderPreviewSourceLabel">Preview follows owner head/neck rotation and the inverse authored grip. Inward uses the carrier shoulderPerchInward yaw + position; select the carrier to edit it.</div>';
   panel.appendChild(section);
   const checkbox = section.querySelector('#maaShoulderPetInwardPreview');
   const status = section.querySelector('#maaShoulderPreviewSourceLabel');
@@ -16188,7 +16179,7 @@ renderAttachmentRigInspector = function(...args) {
     const gripYaw = Number(snapshot.gripYawDeg); // Display the real authored grip, rather than a guessed full-pet yaw, in the mobile preview.
     status.textContent = 'Rotation source: ' + snapshot.rotationSource
       + ' · grip Y: ' + (Number.isFinite(gripYaw) ? gripYaw.toFixed(1) + '°' : 'unavailable')
-      + ' · local facing turn: ' + snapshot.stageTurnDeg + '°'
+      + ' · perch state: ' + snapshot.perchState
       + ' · game-style inverse grip (YXZ), no creature-plane deadzone.';
   };
   checkbox.checked = pet.previewShoulderFacingInward === true;
@@ -16390,6 +16381,221 @@ setAnimationAuthorMode = async function(mode, ...args) {
   }
   return baseSetAnimationAuthorModeV1553(mode, ...args);
 };
+
+// V15.60 — Two authored shoulder-pet perch states. shoulderPerch is the outward pose;
+// anchors.shoulderPerchInward is the inward pose with its own yaw + XYZ (same rule as the
+// gameplay shoulder-pet solver). While a carrier shows the inward state, its
+// shoulderPerch gizmo displays and edits shoulderPerchInward; both share one perch size.
+function inwardPerchMasterSnapshotV1560(actor) {
+  const key = characterRigProfileKey(actor.source);
+  const runtime = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[key]?.anchors?.shoulderPerchInward;
+  if (runtime?.position) return structuredCloneSafe(runtime);
+  const [species, gender] = String(key).split('::');
+  const master = window.HOBUNJI_ATTACHMENT_RIG_MASTER;
+  const alias = master?.transformSpeciesAliases?.[species];
+  const row = master?.profiles?.characters?.[key] || (alias ? master?.profiles?.characters?.[alias + '::' + gender] : null);
+  return row?.anchors?.shoulderPerchInward?.position ? structuredCloneSafe(row.anchors.shoulderPerchInward) : null;
+}
+function inwardPerchSnapshotV1560(actor, profile) {
+  const outward = profile?.anchors?.shoulderPerch;
+  if (!outward) return null;
+  const authored = profile.anchors.shoulderPerchInward || inwardPerchMasterSnapshotV1560(actor);
+  if (authored?.position) return { ...normalizeTransformSnapshot(authored, 1), scale: structuredCloneSafe(outward.scale || { x: 1, y: 1, z: 1 }) };
+  // Not authored yet: the legacy game pose (same perch turned 180°) as the starting point.
+  const seed = normalizeTransformSnapshot(outward, 1);
+  if (actor.perchDisplayPos) seed.position = { ...actor.perchDisplayPos }; // Where the outward perch is really shown (pixel-resolved stocks).
+  delete seed.sourcePixel;
+  seed.rotationDeg = { ...seed.rotationDeg, y: ((Number(seed.rotationDeg?.y) || 0) + 180) % 360 };
+  return seed;
+}
+// Temporary reference set by "Copy ratio from this character". Memory only: never saved, gone when the tool closes.
+let copiedPerchRatioV1560 = null;
+function copyPerchRatioV1560(actor) {
+  const profile = attachmentRigProfileForActor(actor);
+  const outward = profile?.anchors?.shoulderPerch, inward = profile?.anchors?.shoulderPerchInward;
+  if (!outward?.position || !inward?.position) { setStatus('This character needs both an outward and an inward perch to copy its ratio.', 'warn'); return; }
+  const from = normalizeTransformSnapshot(outward, 1), to = normalizeTransformSnapshot(inward, 1);
+  const axis = (snapshot, key) => Number(snapshot.position?.[key]) || 0;
+  const label = characterRigProfileKey(actor.source);
+  copiedPerchRatioV1560 = {
+    label,
+    translation: { x: axis(to, 'x') - axis(from, 'x'), y: axis(to, 'y') - axis(from, 'y'), z: axis(to, 'z') - axis(from, 'z') },
+    referenceSide: axis(from, 'x') < 0 ? -1 : 1,
+    outwardRotation: structuredCloneSafe(from.rotationDeg || { x: 0, y: 0, z: 0 }),
+    inwardRotation: structuredCloneSafe(to.rotationDeg || { x: 0, y: 0, z: 0 }),
+  };
+  const fmt = value => (Math.round(value * 10000) / 10000).toString();
+  const t = copiedPerchRatioV1560.translation;
+  setAnimationRecentChange('Copied perch ratio from ' + label + ': translation (' + [t.x, t.y, t.z].map(fmt).join(', ') + '), yaw ' + fmt(copiedPerchRatioV1560.outwardRotation.y || 0) + ' \u2192 ' + fmt(copiedPerchRatioV1560.inwardRotation.y || 0) + '. Lasts until you close the tool.');
+  renderAttachmentRigInspector();
+}
+// Reference relative transform: a copied ratio if one is set, else Mao'ao male's two authored states.
+function referencePerchStatesV1560() {
+  if (copiedPerchRatioV1560) return copiedPerchRatioV1560;
+  const read = profile => {
+    const outward = profile?.anchors?.shoulderPerch, inward = profile?.anchors?.shoulderPerchInward;
+    return outward?.position && inward?.position && !outward.sourcePixel ? { outward, inward } : null;
+  };
+  const states = read(animationAuthor.attachmentRigProfiles?.characters?.['mao-ao::male'])
+    || read(window.HOBUNJI_ATTACHMENT_RIG_MASTER?.profiles?.characters?.['mao-ao::male']);
+  if (!states) return null;
+  const axis = (snapshot, key) => Number(snapshot.position?.[key]) || 0;
+  return {
+    translation: { x: axis(states.inward, 'x') - axis(states.outward, 'x'), y: axis(states.inward, 'y') - axis(states.outward, 'y'), z: axis(states.inward, 'z') - axis(states.outward, 'z') },
+    referenceSide: axis(states.outward, 'x') < 0 ? -1 : 1, // The reference's X translation is "away from the midline" on this side.
+    outwardRotation: structuredCloneSafe(states.outward.rotationDeg || { x: 0, y: 0, z: 0 }),
+    inwardRotation: structuredCloneSafe(states.inward.rotationDeg || { x: 0, y: 0, z: 0 }),
+  };
+}
+// One-off button action: overwrite one perch state with the other state plus/minus the reference transform.
+function applyCalculatedPerchStateV1560(actor, target) {
+  const profile = attachmentRigProfileForActor(actor);
+  const outward = profile?.anchors?.shoulderPerch;
+  const reference = referencePerchStatesV1560();
+  if (!outward || !reference) { setStatus('Calculated perch needs Mao\u2019ao male\u2019s outward and inward states.', 'warn'); return; }
+  const source = target === 'inward' ? outward : profile.anchors.shoulderPerchInward;
+  if (!source?.position) { setStatus('Author the inward state first, then calculate the outward one from it.', 'warn'); return; }
+  const from = normalizeTransformSnapshot(source, 1).position;
+  const side = (Number(from.x) < 0 ? -1 : 1) * reference.referenceSide; // Mirror X and yaw for a perch on the other shoulder.
+  const mirrorYaw = rotation => side < 0 ? { ...rotation, y: (360 - (Number(rotation.y) || 0)) % 360 } : { ...rotation };
+  const sign = target === 'inward' ? 1 : -1;
+  const position = { x: from.x + sign * reference.translation.x * side, y: from.y + sign * reference.translation.y, z: from.z + sign * reference.translation.z };
+  if (target === 'inward') {
+    profile.anchors.shoulderPerchInward = { position, rotationDeg: mirrorYaw(reference.inwardRotation), scale: structuredCloneSafe(outward.scale || { x: 1, y: 1, z: 1 }) };
+  } else {
+    profile.anchors.shoulderPerch = { ...normalizeTransformSnapshot(outward, 1), position, rotationDeg: mirrorYaw(reference.outwardRotation) };
+    delete profile.anchors.shoulderPerch.sourcePixel; // Calculated XYZ is hand-placed, like the inward state.
+    profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), sourcePixel: null, positionAuthored: true };
+  }
+  for (const candidate of animationAuthor.actors) {
+    if (candidate.source?.type === 'npc' && characterRigProfileKey(candidate.source) === characterRigProfileKey(actor.source)) applyAttachmentRigProfileToActor(candidate);
+  }
+  scheduleAnimationProjectSave();
+  renderAttachmentRigInspector();
+  attachAnimationGizmo();
+  syncAnimationTransformFields();
+  const fmt = value => (Math.round(value * 10000) / 10000).toString();
+  setAnimationRecentChange('Set ' + characterRigProfileKey(actor.source) + ' ' + target + ' perch to the calculated transform: (' + [position.x, position.y, position.z].map(fmt).join(', ') + ').');
+}
+function setShoulderPerchEditStateV1560(owner, inward) {
+  if (owner?.source?.type !== 'npc') return;
+  owner.shoulderPerchEditInwardV1560 = inward === true;
+  for (const pet of animationAuthor.actors) if (shoulderPetCarrierV1521(pet) === owner) pet.previewShoulderFacingInward = owner.shoulderPerchEditInwardV1560;
+  applyAttachmentRigProfileToActor(owner);
+}
+(() => {
+  const baseApply = applyAttachmentRigProfileToActor;
+  applyAttachmentRigProfileToActor = function(actor, ...rest) {
+    const result = baseApply(actor, ...rest);
+    if (actor?.source?.type !== 'npc' || actor.shoulderPerchEditInwardV1560 !== true) return result; // Also while dragging: the base just re-applied the outward pose.
+    const group = actor.rigAnchors?.shoulderPerch;
+    const snapshot = group ? inwardPerchSnapshotV1560(actor, attachmentRigProfileForActor(actor)) : null;
+    if (!snapshot) return result;
+    applyTransformSnapshot(group, snapshot);
+    group.updateMatrixWorld(true);
+    actor.perchDisplayPos = null; // Inward coordinates are always shown as stored, never pixel-resolved.
+    updateActorAttachmentAlignment(actor);
+    return result;
+  };
+
+  const baseChanged = handleAnimationTransformChanged;
+  handleAnimationTransformChanged = function(source, changedTarget = animationAuthor.editTarget, ...rest) {
+    const actor = selectedAnimationActor();
+    if (actor?.source?.type !== 'npc' || actor.shoulderPerchEditInwardV1560 !== true
+        || !(animationAuthor.mode === 'rig' || changedTarget === 'rigAnchor') || selectedRigAnchorName(actor) !== 'shoulderPerch') {
+      return baseChanged(source, changedTarget, ...rest);
+    }
+    const group = actor.rigAnchors?.shoulderPerch;
+    const profile = attachmentRigProfileForActor(actor);
+    if (!group || !profile?.anchors?.shoulderPerch) return;
+    const edited = normalizeTransformSnapshot(transformSnapshot(group), 1);
+    delete edited.sourcePixel;
+    const outward = profile.anchors.shoulderPerch;
+    const scaleChanged = ['x', 'y', 'z'].some(axis => Math.abs(Number(edited.scale?.[axis]) - Number(outward.scale?.[axis] ?? 1)) > 1e-6);
+    if (scaleChanged) { // One perch size for both states.
+      outward.scale = structuredCloneSafe(edited.scale);
+      profile.shoulderPerchRule = { ...(profile.shoulderPerchRule || {}), authoredScaleVersion: 1 };
+    }
+    profile.anchors.shoulderPerchInward = edited;
+    for (const candidate of animationAuthor.actors) {
+      if (candidate !== actor && candidate.source.type === 'npc' && characterRigProfileKey(candidate.source) === characterRigProfileKey(actor.source)) {
+        applyAttachmentRigProfileToActor(candidate);
+      }
+    }
+    updateActorAttachmentAlignment(actor);
+    syncAnimationTransformFields();
+    scheduleAnimationProjectSave();
+    setAnimationRecentChange('Updated ' + characterRigProfileKey(actor.source) + ' inward shoulder perch (shoulderPerchInward) using ' + source + '.');
+  };
+
+  const baseNormalize = normalizedRigProfileLibrary;
+  normalizedRigProfileLibrary = function(value = {}) {
+    const output = baseNormalize(value);
+    for (const [key, profile] of Object.entries(output.characters || {})) {
+      const inward = value?.characters?.[key]?.anchors?.shoulderPerchInward;
+      if (inward?.position && profile.anchors) profile.anchors.shoulderPerchInward = normalizeTransformSnapshot(inward, 1);
+    }
+    return output;
+  };
+
+  const baseReset = resetAttachmentRigAnchorToRepositoryDefault;
+  resetAttachmentRigAnchorToRepositoryDefault = function(actor, anchorName) {
+    if (actor?.source?.type !== 'npc' || anchorName !== 'shoulderPerch' || actor.shoulderPerchEditInwardV1560 !== true) return baseReset(actor, anchorName);
+    const profile = attachmentRigProfileForActor(actor);
+    if (!profile?.anchors) return false;
+    delete profile.anchors.shoulderPerchInward; // Repository inward state (or the legacy 180° seed) is shown again.
+    const master = inwardPerchMasterSnapshotV1560(actor);
+    if (master) profile.anchors.shoulderPerchInward = master;
+    applyAttachmentRigProfileToActor(actor);
+    return true;
+  };
+
+  const baseInspector = renderAttachmentRigInspector;
+  renderAttachmentRigInspector = function(...args) {
+    const result = baseInspector(...args);
+    const actor = selectedAnimationActor();
+    const panel = $('maaInspector');
+    if (animationAuthor.mode !== 'rig' || actor?.source?.type !== 'npc' || !panel) return result;
+    const profile = attachmentRigProfileForActor(actor, { create: false });
+    const inward = actor.shoulderPerchEditInwardV1560 === true;
+    const authored = !!profile?.anchors?.shoulderPerchInward;
+    const fromRepo = !authored && !!inwardPerchMasterSnapshotV1560(actor);
+    const section = document.createElement('div');
+    section.className = 'maaRigStatus';
+    section.style.marginTop = '9px';
+    section.innerHTML = '<b>Shoulder-pet perch state</b>'
+      + '<div style="display:flex;gap:6px;margin-top:6px"><button type="button" id="maaPerchStateOutward"' + (inward ? '' : ' class="active"') + '>Outward</button>'
+      + '<button type="button" id="maaPerchStateInward"' + (inward ? ' class="active"' : '') + '>Inward (faces owner)</button></div>'
+      + '<div class="maaSmall maaMuted" style="margin-top:6px">Editing <b>' + (inward ? 'anchors.shoulderPerchInward' : 'anchors.shoulderPerch') + '</b>. '
+      + (authored ? 'Inward state is authored.' : fromRepo ? 'Inward state comes from the repository.' : 'Inward state not authored: the game turns the outward perch 180°; move or rotate it here to author its own yaw and position.')
+      + ' Both states share one perch size.</div>'
+      + '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" id="maaPerchCalcInward">Set inward from outward</button>'
+      + '<button type="button" id="maaPerchCalcOutward">Set outward from inward</button>'
+      + '<button type="button" id="maaPerchCopyRatio" title="Use this character\u2019s current outward\u2192inward translation and yaws for the two buttons until the tool is closed">Copy ratio from this character</button>'
+      + (copiedPerchRatioV1560 ? '<button type="button" id="maaPerchClearRatio">Back to Mao\u2019ao male</button>' : '') + '</div>'
+      + '<div class="maaSmall maaMuted" style="margin-top:4px">One-off: writes the calculated values once using '
+      + (copiedPerchRatioV1560 ? 'the ratio copied from <b>' + escapeHtml(copiedPerchRatioV1560.label) + '</b> (temporary: lasts until you close the tool)' : 'Mao\u2019ao male\u2019s inward\u2212outward translation and its two yaws')
+      + '. Nothing updates automatically afterwards.</div>';
+    panel.appendChild(section);
+    const choose = value => () => {
+      setShoulderPerchEditStateV1560(actor, value);
+      animationAuthor.rig.selectedAnchor = 'shoulderPerch';
+      animationAuthor.editTarget = 'rigAnchor';
+      renderAttachmentRigInspector();
+      attachAnimationGizmo();
+      syncAnimationTransformFields();
+      setAnimationRecentChange('Shoulder perch: editing the ' + (value ? 'inward' : 'outward') + ' state for ' + characterRigProfileKey(actor.source) + '.');
+    };
+    section.querySelector('#maaPerchStateOutward').addEventListener('click', choose(false));
+    section.querySelector('#maaPerchStateInward').addEventListener('click', choose(true));
+    section.querySelector('#maaPerchCalcInward').addEventListener('click', () => applyCalculatedPerchStateV1560(actor, 'inward'));
+    section.querySelector('#maaPerchCalcOutward').addEventListener('click', () => applyCalculatedPerchStateV1560(actor, 'outward'));
+    section.querySelector('#maaPerchCopyRatio').addEventListener('click', () => copyPerchRatioV1560(actor));
+    section.querySelector('#maaPerchClearRatio')?.addEventListener('click', () => { copiedPerchRatioV1560 = null; setAnimationRecentChange('Perch ratio reference reset to Mao\u2019ao male.'); renderAttachmentRigInspector(); });
+    return result;
+  };
+  log('V15.60 two-state shoulder perch installed: outward shoulderPerch + inward shoulderPerchInward (yaw + position).');
+})();
 
 // Belt-stowed equipment: integrate the external authoring module with the final V15.53
 // rig functions. This late wrapper deliberately preserves every existing species,
@@ -16737,6 +16943,7 @@ setAnimationAuthorMode = async function(mode, ...args) {
     applyAttachmentRigProfileToActor(actor);
     return true;
   };
+
 
 })();
 </script>

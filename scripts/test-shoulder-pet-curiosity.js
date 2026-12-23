@@ -122,7 +122,7 @@ assert.doesNotMatch(applyCuriositySource, /frontPlane\.rotation\.y|backPlane\.ro
 assert.doesNotMatch(source, /SHOULDER_PET_REVERSE_SPEED_DEG|currentFacingYawDeg|targetFacingYawDeg|behaviorYawOffset/,
   'main keeps the rejected interpolated 180-degree shoulder-pet reverse/yaw experiment out');
 assert.match(attachmentSource,
-  /const shoulderFacingTurnDeg = facingTowardPlayerCenter !== authoredFacesInward \? 180 : 0;[\s\S]{0,420}worldQuaternion\.multiply\(SHOULDER_PET_HALF_TURN_QUATERNION\)/,
+  /const shoulderFacingTurnDeg = !authoredStates && facingTowardPlayerCenter !== authoredFacesInward \? 180 : 0;[\s\S]{0,420}worldQuaternion\.multiply\(SHOULDER_PET_HALF_TURN_QUATERNION\)/,
   'shoulder curiosity swaps between the two local facing transforms with one exact 180-degree Y turn');
 assert.doesNotMatch(attachmentSource, /authoredRotationOffset\.invert\(\)|desiredVisualFacingSign|observationMirrored/,
   'shoulder facing never uses quaternion inversion or sprite-mirror parity');
@@ -193,10 +193,10 @@ assert.match(rigSource,
   'Uumkaoii uses the supplied shoulderGrip');
 const femalePerch = rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['kenkari::female'].anchors.shoulderPerch; // Read the installed authored profile, not an outdated source tuple.
 assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.position)),
-  { x: -0.152092307435453, y: 0.21357246118307222, z: 0 },
-  'Kenkari female retains her authored shoulder coordinates');
-assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.scale)), { x: 0.8, y: 0.8, z: 0.8 },
-  'Kenkari female starts at the shared 0.8 authored perch scale');
+  { x: 0.11378450416825264, y: 0.26165596147217896, z: -0.006465343359351655 },
+  'Kenkari female outward perch is her authored two-state coordinate');
+assert.deepEqual(JSON.parse(JSON.stringify(femalePerch.scale)), { x: 0.625, y: 0.625, z: 0.625 },
+  'Kenkari female uses her export-44 perch scale');
 assert.strictEqual(rigSandbox.window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['rakakoan::female'].anchors.shoulderPerch, femalePerch,
   'Rakakoan female shares the exact same live perch as Kenkari female');
 assert.match(rigSource,

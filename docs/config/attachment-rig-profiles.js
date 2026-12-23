@@ -67,7 +67,7 @@
   const characterRecords = [
     ['tletingan::male', 8.937643126516525, 28.437643126516516, [-0.2448354156580218,0.38762174012713624,0,0.8], [0.22446044985888036,0.3793571379113177,0], [-0.2448354156580218,0.38762174012713624,0], [59.09264957264957,108.5], 0.85,0.69,0.85,0.8075,0.8075,6],
     ['engh-sho::male', -22.925114784416632, 37.574885215583386, [-0.28930388062923146,0.7000103424366998,0,0.8], [0.2446796266991158,0.6838406837818225,0], [-0.28930388062923146,0.7000103424366998,0], [53.60656565656566,128.5], 0.95,1.1,0.95,1.033125,1.1364375,0],
-    ['mao-ao::male', -12.906132973935925, 47.59386702606408, [-0.22929652083051758,0.6455541403639915,0,0.8], [0.1525554542608865,0.6292184955362587,0], [-0.22929652083051758,0.6455541403639915,0], [62.551070840197696,125.5], null,1.1,0.8,1.153009,1.375749375,0],
+    ['mao-ao::male', -12.906132973935925, 47.59386702606408, [0.134,0.64,-0.015,0.8], [0.1525554542608865,0.6292184955362587,0], [-0.22929652083051758,0.6455541403639915,0], null, null,1.1,0.8,1.153009,1.375749375,0],
     ['mao-ao::female', -6.86685977205737, 48.63314022794264, [-0.23898599170593354,0.646996571654354,0,0.8], [0.1771042396564939,0.6511546407522855,0], [-0.23898599170593354,0.646996571654354,0], [76.5545073375262,114.5], 1,1.05,0.8,1.00925,1.293152025,5],
     ['kenkari::male', 8.13373809954061, 13.133738099540613, [-0.18055321970300925,0.2806045705813891,0,0.8], [0.17819817802695415,0.27810760526210354,0], [-0.18055321970300925,0.2806045705813891,0], [79.65683229813665,77.5], 0.75,0.51,0.75,1.225,1.225,0],
     ['kenkari::female', 16.99675435046502, 18.49675435046502, [-0.152092307435453,0.21357246118307222,0,0.8], [0.16936315183698947,0.21736535606615187,0], [-0.152092307435453,0.21357246118307222,0], [87.90841750841751,82.5], 0.75,0.51,0.75,1.023,1.1,2.5],
@@ -119,7 +119,7 @@
   const v9StaleShoulderPerches = Object.freeze({
     'tletingan::male': [-0.1843306031478747,0.40261734325974574,0],
     'engh-sho::male': [-0.2312125102618596,0.7572702600778939,0],
-    'mao-ao::male': [[-0.29650716367602115,0.6473130571424927,0], [-0.28087406205430004,0.6455541403639915,0]], // Second entry: the pixel-pinned stock replaced by the hand-placed XYZ perch.
+    'mao-ao::male': [[-0.29650716367602115,0.6473130571424927,0], [-0.28087406205430004,0.6455541403639915,0], [-0.22929652083051758,0.6455541403639915,0], [0.1320749602607129,0.6802289049384147,-0.005342141129782879]], // Earlier stocks plus the pixel-pinned perch and the 110° hand-placed perch replaced by the 2026-12-23 two-state perch.
     'mao-ao::female': [-0.15362033651500306,0.5560865301833835,0],
     'kenkari::male': [-0.18055321970300925,0.27150559815116515,0],
     'kenkari::female': [-0.13819980616286182,0.2567143592120438,0],
@@ -127,6 +127,21 @@
     'mashtzarr::male': [-0.3080816783597182,0.6479187307531316,0],
     'mashtzarr::female': [-0.21765356423931137,0.603016367899253,0],
     'engh-sho::female': [-0.18678622648700421,0.69825,0],
+  });
+
+  const preTwoStatePerches = Object.freeze({ // Stock pixel-perch XYZ replaced by the 2026-12-23 two-state perches; exact saved copies migrate.
+    'tletingan::male': [-0.2448354156580218,0.38762174012713624,0], 'tletingan::female': [-0.19326419458235525,0.38220450093854685,0],
+    'engh-sho::male': [-0.28930388062923146,0.7000103424366998,0], 'engh-sho::female': [-0.24108869039640451,0.6495198023830328,0],
+    'mao-ao::female': [-0.23898599170593354,0.646996571654354,0], 'kenkari::male': [-0.18055321970300925,0.2806045705813891,0],
+    'kenkari::female': [-0.152092307435453,0.21357246118307222,0], 'mashtzarr::male': [-0.38790571007816155,0.5709160879627874,0],
+    'mashtzarr::female': [-0.23738814386776136,0.5741088067402718,0], 'nohuknuk::male': [-0.35,0.7,0],
+  });
+
+  const firstPassTwoStatePerches = Object.freeze({ // 2026-12-23 first calculated two-state outward perches, replaced by export 44.
+    'mao-ao::male': [[0.134, 0.64, -0.015]], 'tletingan::male': [[0.2448, 0.3876, 0]], 'tletingan::female': [[0.1933, 0.3822, 0]], 'engh-sho::male': [[0.2893, 0.7, 0]], 'engh-sho::female': [[0.2411, 0.6495, 0]], 'mao-ao::female': [[0.239, 0.647, 0]], 'kenkari::male': [[0.1806, 0.2806, 0]], 'kenkari::female': [[0.1521, 0.2136, 0]], 'mashtzarr::male': [[0.3879, 0.5709, 0]], 'mashtzarr::female': [[0.2374, 0.5741, 0]], 'nohuknuk::male': [[0.35, 0.7, 0]],
+  });
+  const firstPassInwardPerches = Object.freeze({ // Their inward partners; exact saved copies migrate to the current inward state.
+    'mao-ao::male': [[0.192, 0.64, -0.005]], 'tletingan::male': [[0.3028, 0.3876, 0.01]], 'tletingan::female': [[0.2513, 0.3822, 0.01]], 'engh-sho::male': [[0.3473, 0.7, 0.01]], 'engh-sho::female': [[0.2991, 0.6495, 0.01]], 'mao-ao::female': [[0.297, 0.647, 0.01]], 'kenkari::male': [[0.2386, 0.2806, 0.01]], 'kenkari::female': [[0.2101, 0.2136, 0.01]], 'mashtzarr::male': [[0.4459, 0.5709, 0.01]], 'mashtzarr::female': [[0.2954, 0.5741, 0.01]], 'nohuknuk::male': [[0.408, 0.7, 0.01]],
   });
 
   const DRENKIRRA_SHOULDER_GRIP_YAW_DEG_UNUSED = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
@@ -184,10 +199,11 @@
   const preExport39ShoulderGrips = Object.freeze({"dabinggi-hound": [0, -0.28730296598186056, 0.16166085960199394], "puktuk": [0, -0.26651213068995133, 0.07660480218373375], "voorg-ass": [0, -0.2309058299784625, 0.05843953083730209], "moot": [0, -0.2534061879340175, 0.008574358531148657], "pingdort": [0, -0.10491884728619276, 0.12938182635140583], "skeeri-small": [0, -0.13113890627159855, 0.013703442604618532]}); // Master grips replaced by Rig Coordinates export (39); exact saved copies migrate.
   const preExport40ShoulderGrips = Object.freeze({"grehlr": [0, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0, -0.2635035416954669, 0.09330043479846822], "dabinggi-hound": [0, -0.28730296598186056, 0.1849500226135331], "puktuk": [0, -0.2757613906986577, 0.022522636044902483], "voorg-ass": [0, -0.2309058299784625, 0.017864988233347492], "nelk": [0, -0.14902354273018875, 0.12574166080171223], "nazgraku": [0, -0.1393306736764196, 0.03788112709874161], "moot": [0, -0.19615427613653827, -0.011761333884074132]}); // Master grips replaced by Rig Coordinates export (40); exact saved copies migrate.
   const suppliedGripsWithX = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.15328485004424916, 0.05005642846433017], "grehlr": [0.01, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0.01, -0.2635035416954669, 0.09330043479846822], "dabinggi-hound": [-0.16036566987282258, -0.28730296598186056, 0.16166085960199394], "nelk": [0.06204949382557142, -0.14902354273018875, 0.12574166080171223], "nazgraku": [-0.010120303229480966, -0.1393306736764196, 0.03788112709874161], "moot": [-0.01559477578207618, -0.2534061879340175, 0.008574358531148657]}); // First 2026-12-19 pass kept the export's non-zero grip X; it is now always 0, so exact copies migrate.
-  const suppliedCreatureShoulderGrips = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.11914729549653388, 0.09707381568917758], "grehlr": [0.01, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0.01, -0.14097888312228624, 0.07486897921502367], "dabinggi-hound": [-0.16036566987282258, -0.12636677592420467, 0.12410100452746164], "uumkaoii": [0, -0.2057328849409156, -0.004605298975405354], "puktuk": [0, -0.257, 0.034273761545456985], "voorg-ass": [0, -0.27834423457602814, 0.051543592657975104], "nelk": [0.05838103969211583, -0.06616055534830413, 0.05330590874914502], "nazgraku": [-0.010120303229480966, -0.112, 0.04704726667943677], "moot": [-0.025089981086965647, -0.15385265003054222, 0.0024621607195501813], "pingdort": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-medium": [0, -0.05596633162050327, 0.06962064405051654], "skeeri": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-small": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-large": [0, -0.05596633162050327, 0.06962064405051654], "omgurku-lower": [0, 0, 0], "tzatzul": [0, -0.3129251670837402, 0], "tzatzul-hatchling": [0, -0.19557822942733763, 0]}); // 2026-12-21: every pet's session-start (e41ff7e) shoulder-grip XYZ, restored on request; replaces the 2026-12-19 supply and exports (39)/(40).
+  const suppliedCreatureShoulderGrips = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.15153286742020108, 0.0398006987986707], "grehlr": [0, -0.4038824674687744, 0.1744675976283145], "gar-wolf": [0, -0.15003101213943024, 0.2801590210953757], "dabinggi-hound": [0, -0.1302053848796001, 0.32833885093810344], "uumkaoii": [0, -0.08632012827971455, -0.1584182983864697], "puktuk": [0, -0.20258748503488502, -0.08111153367376997], "voorg-ass": [0, -0.12949509021134403, 0.13541278698690648], "nelk": [0, -0.12244394019489922, 0.0565959809487305], "nazgraku": [0, -0.02495225850985585, 0.010650484139965248], "moot": [0, -0.08153220229222294, -0.03747770116415902], "pingdort": [0, -0.1007067626461309, 0.06962064405051654], "skeeri-medium": [0, -0.1007067626461309, 0.06962064405051654], "skeeri": [0, -0.1007067626461309, 0.06962064405051654], "skeeri-small": [0, -0.1007067626461309, 0.06962064405051654], "skeeri-large": [0, -0.1007067626461309, 0.06962064405051654], "omgurku-lower": [0, 0, 0], "tzatzul": [0, -0.3129251670837402, 0], "tzatzul-hatchling": [0, -0.19557822942733763, 0]}); // 2026-12-23 Rig Coordinates export (43): every pet's authored shoulder-grip XYZ; all Skeeri variants reuse Pingdort's grip.
+  const preExport43ShoulderGrips = Object.freeze({"drenkirra": [-0.0036970156287619823, -0.11914729549653388, 0.09707381568917758], "grehlr": [0.01, -0.5689442626004149, 0.09111564500894845], "gar-wolf": [0.01, -0.14097888312228624, 0.07486897921502367], "dabinggi-hound": [-0.16036566987282258, -0.12636677592420467, 0.12410100452746164], "uumkaoii": [0, -0.2057328849409156, -0.004605298975405354], "puktuk": [0, -0.257, 0.034273761545456985], "voorg-ass": [0, -0.27834423457602814, 0.051543592657975104], "nelk": [0.05838103969211583, -0.06616055534830413, 0.05330590874914502], "nazgraku": [-0.010120303229480966, -0.112, 0.04704726667943677], "moot": [-0.025089981086965647, -0.15385265003054222, 0.0024621607195501813], "pingdort": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-medium": [0, -0.05596633162050327, 0.06962064405051654], "skeeri": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-small": [0, -0.05596633162050327, 0.06962064405051654], "skeeri-large": [0, -0.05596633162050327, 0.06962064405051654]}); // Grips shipped before export (43) (the 2026-12-21 restore): exact saved copies migrate.
   const preRestoreShoulderGrips = Object.freeze({"drenkirra": [[-0.0036970156287619823, -0.15328485004424916, 0.05005642846433017]], "grehlr": [[0, -0.5229007487252625, 0.08829555320145989]], "gar-wolf": [[0, -0.21573270766536282, 0.09837996504085855]], "dabinggi-hound": [[0, -0.20810670641028975, 0.142383166375338]], "uumkaoii": [[0, -0.4429208525666603, -0.004605298975405354]], "puktuk": [[0, -0.2757613906986577, 0.0009581070534894903]], "voorg-ass": [[0, -0.20620648776443043, 0.01631239740929384], [0, -0.2309058299784625, 0.05843953083730209]], "nelk": [[0, -0.14902354273018875, 0.07099644848483318]], "nazgraku": [[0, -0.1393306736764196, 0.02743128889145282]], "moot": [[0, -0.1507729919686138, 0.0188525187205344], [-0.01559477578207618, -0.2534061879340175, 0.008574358531148657]], "pingdort": [[0, -0.10491884728619276, 0.074599059873448]], "skeeri-medium": [[0, -0.22812293694092436, 0.0102310515982494]], "skeeri": [[0, -0.05596633162050327, 0.06962064405051654]], "skeeri-small": [[0, -0.13113890627159855, 0.007484785033113409]], "skeeri-large": [[0, -0.05596633162050327, 0.06962064405051654]], "omgurku-lower": [[0, 0, 0]], "tzatzul": [[0, -0.3129251670837402, 0]], "tzatzul-hatchling": [[0, -0.19557822942733763, 0]]}); // Grips shipped before the 2026-12-21 restore (2026-12-19 supply, exports (39)/(40), pre-run2 moot/voorg-ass): exact saved copies migrate to the restored values.
-  const staleCreatureShoulderGrips = Object.freeze(Object.fromEntries([...new Set([...Object.keys(staleCreatureShoulderGripsBase), ...Object.keys(previousMasterShoulderGrips), ...Object.keys(preExport39ShoulderGrips), ...Object.keys(preExport40ShoulderGrips), ...Object.keys(suppliedGripsWithX), ...Object.keys(preRestoreShoulderGrips)])]
-    .map(kind => [kind, Object.freeze([...(staleCreatureShoulderGripsBase[kind] || []), ...(previousMasterShoulderGrips[kind] ? [Object.freeze(previousMasterShoulderGrips[kind])] : []), ...(preExport39ShoulderGrips[kind] ? [Object.freeze(preExport39ShoulderGrips[kind])] : []), ...(preExport40ShoulderGrips[kind] ? [Object.freeze(preExport40ShoulderGrips[kind])] : []), ...(suppliedGripsWithX[kind] ? [Object.freeze(suppliedGripsWithX[kind])] : []), ...(preRestoreShoulderGrips[kind] || []).map(position => Object.freeze(position))]
+  const staleCreatureShoulderGrips = Object.freeze(Object.fromEntries([...new Set([...Object.keys(staleCreatureShoulderGripsBase), ...Object.keys(previousMasterShoulderGrips), ...Object.keys(preExport39ShoulderGrips), ...Object.keys(preExport40ShoulderGrips), ...Object.keys(suppliedGripsWithX), ...Object.keys(preRestoreShoulderGrips), ...Object.keys(preExport43ShoulderGrips)])]
+    .map(kind => [kind, Object.freeze([...(staleCreatureShoulderGripsBase[kind] || []), ...(previousMasterShoulderGrips[kind] ? [Object.freeze(previousMasterShoulderGrips[kind])] : []), ...(preExport39ShoulderGrips[kind] ? [Object.freeze(preExport39ShoulderGrips[kind])] : []), ...(preExport40ShoulderGrips[kind] ? [Object.freeze(preExport40ShoulderGrips[kind])] : []), ...(suppliedGripsWithX[kind] ? [Object.freeze(suppliedGripsWithX[kind])] : []), ...(preRestoreShoulderGrips[kind] || []).map(position => Object.freeze(position)), ...(preExport43ShoulderGrips[kind] ? [Object.freeze(preExport43ShoulderGrips[kind])] : [])]
       .filter(position => !suppliedCreatureShoulderGrips[kind] || position.some((value, axis) => Math.abs(value - suppliedCreatureShoulderGrips[kind][axis]) > 1e-12)))])));  // A current master grip is never stale.
   const staleCreatureSizeScales = Object.freeze({
     pingdort: Object.freeze({ large: Object.freeze({ x: 1, y: 1 }), medium: Object.freeze({ x: 1, y: 1 }) }), // November 16 Pingdort export replaces only the two older 1x size rows.
@@ -340,6 +356,42 @@
   }; // Creature-sprite dimensions supply Nohuknuk's authored shoulder frame.
   masterCharacters['nohuknuk::male'] = nohuknukCharacterRig;
 
+  // Two authored shoulder-pet observation states. shoulderPerch is the outward pose; shoulderPerchInward
+  // replaces the old blanket 180° turn with its own yaw + translation (js/shoulder-pet-attachment-runtime.js).
+  // Base carriers: Rig Coordinates export 44 (2026-12-23), each inward = outward + (+0.0369 X, +0.0027 Z),
+  // yaw 80 outward / 290 inward; scale is the shared perch size of both states. Nohuknuk is calculated with
+  // that same translation. All are literal XYZ (no portrait pixel). Derived species (Harlyao, Longoran,
+  // Nuhongan, Mammakhbuur, Omgurku, Porakaneki, skeletons) clone their donor's profile at install, both states included.
+  const authoredShoulderPerchStates = Object.freeze({
+    'mao-ao::male': { outward: { position: [0.134, 0.64, 0], yaw: 80 }, inward: { position: [0.17085518412139586, 0.64, 0.0026960835888512518], yaw: 290 }, scale: 0.8 },
+    'mao-ao::female': { outward: { position: [0.12590810496034743, 0.6058159843314185, -0.00953226036097242], yaw: 80 }, inward: { position: [0.16276328908174328, 0.6058159843314185, -0.006836176772121168], yaw: 290 }, scale: 0.8 },
+    'tletingan::male': { outward: { position: [0.1929801420499647, 0.40003685447963316, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.22983532617136054, 0.40003685447963316, 0], yaw: 290 }, scale: 0.75 },
+    'tletingan::female': { outward: { position: [0.15845297508276965, 0.36038160678084347, -0.007696083588851252], yaw: 80 }, inward: { position: [0.1953081592041655, 0.36038160678084347, -0.005], yaw: 290 }, scale: 0.8 },
+    'engh-sho::male': { outward: { position: [0.23063526747812987, 0.7963136530242095, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.2674904515995257, 0.7963136530242095, 0], yaw: 290 }, scale: 0.8 },
+    'engh-sho::female': { outward: { position: [0.19915090126267704, 0.6887745735431575, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.2360060853840729, 0.6887745735431575, 0], yaw: 290 }, scale: 0.725 },
+    'kenkari::male': { outward: { position: [0.11218475176790269, 0.252210806340728, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.14903993588929854, 0.252210806340728, 0], yaw: 290 }, scale: 0.8 },
+    'kenkari::female': { outward: { position: [0.11378450416825264, 0.26165596147217896, -0.006465343359351655], yaw: 80 }, inward: { position: [0.1506396882896485, 0.26165596147217896, -0.0037692597705004036], yaw: 290 }, scale: 0.625 },
+    'mashtzarr::male': { outward: { position: [0.331595207933956, 0.39305376287816013, -0.029], yaw: 80 }, inward: { position: [0.3684503920553519, 0.39305376287816013, -0.02630391641114875], yaw: 290 }, scale: 1.2 },
+    'mashtzarr::female': { outward: { position: [0.23410328068527617, 0.40034101962802204, -0.0026960835888512518], yaw: 80 }, inward: { position: [0.270958464806672, 0.40034101962802204, 0], yaw: 290 }, scale: 0.85 },
+    'nohuknuk::male': { outward: { position: [0.35, 0.7, 0], yaw: 80 }, inward: { position: [0.38685518412139586, 0.7, 0.0026960835888512518], yaw: 290 } }, // Calculated: outward + the export-44 Mao'ao male translation.
+  });
+  for (const [key, states] of Object.entries(authoredShoulderPerchStates)) {
+    const profile = masterCharacters[key];
+    const perch = profile?.anchors?.shoulderPerch;
+    if (!perch) continue;
+    perch.position = { x: states.outward.position[0], y: states.outward.position[1], z: states.outward.position[2] };
+    perch.rotationDeg = { x: 0, y: states.outward.yaw, z: 0 };
+    if (states.scale > 0) perch.scale = { x: states.scale, y: states.scale, z: states.scale };
+    delete perch.sourcePixel; // Hand-placed XYZ, not a portrait pixel, in game and editor alike.
+    profile.shoulderPerchRule = { ...profile.shoulderPerchRule, sourcePixel: null, positionAuthored: true };
+    profile.anchors.shoulderPerchInward = {
+      position: { x: states.inward.position[0], y: states.inward.position[1], z: states.inward.position[2] },
+      rotationDeg: { x: 0, y: states.inward.yaw, z: 0 },
+      scale: clone(perch.scale), // One perch size; only the pose differs between the two states.
+    };
+  }
+
+
   const masterCreatures = {};
   for (const [kind, saddle, saddleSource, saddleOffset, saddlePixel, midlineSearchRadiusPx, shoulderGrip, scales, grehlrSizeScaleDefaultVersion] of creatureRecords) {
     const creatureAuthoredSource = kind === 'moot' ? 'animation-author-export-2026-11-16' : kind === 'grehlr'
@@ -386,7 +438,7 @@
   masterCreatures.pingdort = {
     kind: 'pingdort',
     chatheadFrame: { x: 0.0321, y: 0.25239999999999996, width: 0.21050000000000002, height: 0.34090000000000004, coordinateSpace: 'sprite-normalized-top-left', version: 1 }, // Authored dialogue crop from Rig Coordinates export (38).
-    anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: identityAnchor([0, -0.05596633162050327, 0.06962064405051654]) },
+    anchors: { saddle: identityAnchor([0, 0, 0]), shoulderGrip: identityAnchor([0, -0.1007067626461309, 0.06962064405051654]) },
     shoulderGripRule: { source: 'native-flying-sprite-foot', coordinateSpace: 'unscaled-idle-png-plane-local', defaultRuleVersion: 5, authoredDefaultVersion: 7, authoredFixed: true, recalculateOnPreview: false },
     sizeScales: { large: { x: 3.5, y: 3.5 }, medium: { x: 1.75, y: 1.75 }, small: { x: 1.4, y: 1.4 } },
     groundOffsets: { large: pingdortFootLift, medium: 0.218, small: 0.1768 },
@@ -523,7 +575,7 @@
       creatureSaddle: { source:'2026-10-17 Rig Coordinates export' }, creatureShoulderGrip: { source:'authored 2026-08-28 creature rig coordinates', defaultRuleVersion:5 },
       idleHands: { x:'matching leftHandShoulder/rightHandShoulder anchor X', y:'derived character posterior Y plus procedural idle/walk Y offset', aimTarget:'matching full hand-shoulder anchor transform' },
     },
-    attachmentSemantics: { mount: { carrierAnchor:'creature.saddle', riderAnchor:'character.posterior', keyedObject:'intermediateParent' }, shoulderPet: { carrierAnchor:'character.shoulderPerch', riderAnchor:'creature.shoulderGrip', keyedObject:'intermediateParent' } },
+    attachmentSemantics: { mount: { carrierAnchor:'creature.saddle', riderAnchor:'character.posterior', keyedObject:'intermediateParent' }, shoulderPet: { carrierAnchor:'character.shoulderPerch', inwardCarrierAnchor:'character.shoulderPerchInward (optional; absent = legacy 180° turn of shoulderPerch)', riderAnchor:'creature.shoulderGrip', keyedObject:'intermediateParent' } },
   });
   window.HOBUNJI_ATTACHMENT_RIG_MATH = Object.freeze({
     characterPosteriorY(posteriorRule, modelHeight, legacyHandAttachY) {
@@ -705,7 +757,8 @@
       const badV1 = badV1HandShoulders[key];
       merged.anchors.leftHandShoulder = reconcileAnchor(merged.anchors.leftHandShoulder, canonical.anchors.leftHandShoulder, badV1?.left);
       merged.anchors.rightHandShoulder = reconcileAnchor(merged.anchors.rightHandShoulder, canonical.anchors.rightHandShoulder, badV1?.right);
-      merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, v9StaleShoulderPerches[key]);
+      merged.anchors.shoulderPerch = reconcileAnchor(merged.anchors.shoulderPerch, canonical.anchors.shoulderPerch, [...normalizeStalePositions(v9StaleShoulderPerches[key]), ...normalizeStalePositions(preTwoStatePerches[key]), ...normalizeStalePositions(firstPassTwoStatePerches[key])].map(position => [position.x, position.y, position.z]));
+      if (canonical.anchors.shoulderPerchInward) merged.anchors.shoulderPerchInward = reconcileAnchor(merged.anchors.shoulderPerchInward, canonical.anchors.shoulderPerchInward, normalizeStalePositions(firstPassInwardPerches[key]).map(position => [position.x, position.y, position.z]));
       if (canonical.anchors.shoulderPerch?.sourcePixel && !merged.anchors.shoulderPerch.sourcePixel && merged.shoulderPerchRule?.positionAuthored !== true) {
         // Recovery: the Animation Author once saved its display-only game-resolved perch position over the authored XYZ and dropped the source pixel.
         merged.anchors.shoulderPerch.position = clone(canonical.anchors.shoulderPerch.position);
@@ -734,9 +787,11 @@
         if (output.characters[sourceKey]) output.characters[aliasKey] = output.characters[sourceKey];
       }
     }
-    for (const profile of Object.values(output.characters)) {
+    for (const [key, profile] of Object.entries(output.characters)) {
       const rotation = profile?.anchors?.shoulderPerch?.rotationDeg; // Migrate only the exact retired stock yaws; other authored values stay.
-      if (rotation && STALE_PERCH_YAWS.some(stale => sameNumber(rotation.y, stale))) profile.anchors.shoulderPerch.rotationDeg = { ...rotation, y: CHARACTER_PERCH_YAW };
+      const [species, gender] = key.split('::');
+      const stockYaw = (masterCharacters[key] || masterCharacters[`${characterTransformAliases[species] || species}::${gender}`])?.anchors?.shoulderPerch?.rotationDeg?.y ?? CHARACTER_PERCH_YAW; // Two-state carriers' outward yaw.
+      if (rotation && STALE_PERCH_YAWS.some(stale => sameNumber(rotation.y, stale))) profile.anchors.shoulderPerch.rotationDeg = { ...rotation, y: stockYaw };
     }
     for (const kind of Object.keys(masterCreatures)) {
       const canonical = masterCreature(kind);
