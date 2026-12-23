@@ -1133,7 +1133,7 @@
     for (const route of activeDirectionalRoutes) {
       const pos = acousticPosition3D(route.actor); // Sample the current player and emitting actor, not their starting positions.
       if (!pos) continue;
-      if (route.backend === 'hrtf') {
+      if (route.backend === 'hrtf' || route.backend === 'equalpower') {
         const { positionX, positionY, positionZ } = route.node;
         if (positionX && positionY && positionZ) {
           for (const [param, value] of [[positionX, pos.x], [positionY, pos.y], [positionZ, pos.z]]) {
@@ -1174,12 +1174,12 @@
   // active camera's right/up/back basis, preserving left/right, rear/front
   // and vertical (including below the player) without moving the ear to
   // the actual third-person camera's distant position.
-  function connectCombatSpatialDry(ctx, input, spatial) {
+  function connectCombatSpatialDry(ctx, input, spatial, panningModel = 'HRTF') {
     const pos = spatial?.position3d;
     if (pos && typeof ctx.createPanner === 'function') {
       try {
         const panner = ctx.createPanner();
-        panner.panningModel = 'HRTF';
+        panner.panningModel = panningModel;
         panner.distanceModel = 'inverse';
         panner.rolloffFactor = 0; // Shared combatAudioSpatial already owns the actual 3D gain falloff.
         panner.refDistance = 1;
@@ -1188,7 +1188,7 @@
           panner.positionX.value = pos.x; panner.positionY.value = pos.y; panner.positionZ.value = pos.z;
         } else panner.setPosition(pos.x, pos.y, pos.z);
         input.connect(panner); panner.connect(ctx.destination);
-        const route = { node: panner, backend: 'hrtf', actor: spatial.sourceActor, followGain: spatial.followGain || null, ctx,
+        const route = { node: panner, backend: panningModel === 'HRTF' ? 'hrtf' : 'equalpower', actor: spatial.sourceActor, followGain: spatial.followGain || null, ctx,
           dispose() { activeDirectionalRoutes.delete(route); try { panner.disconnect(); } catch (_) {} },
         }; // One live route per active attack/voice, disposed when playback ends.
         if (spatial.sourceActor) activeDirectionalRoutes.add(route);

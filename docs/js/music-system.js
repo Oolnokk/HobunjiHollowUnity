@@ -44,7 +44,7 @@
   const _furnitureSfxSources = [];
   const _windblownSources = new Map(); // Only audible nearby afflicted actors own an ambient-wind transport.
   let nextWindDiscoveryAt = 0; // Retry only existing afflicted actors at 10 Hz, independent of their simulation ticks.
-  const WINDBLOWN_AUDIO = Object.freeze({ range: 8, releaseRange: 9, minVolume: .65, maxVolume: .9, fadeOutMs: 65, fadeInMs: 100 }); // Shared proximity transport and rapid anti-click restart envelope.
+  const WINDBLOWN_AUDIO = Object.freeze({ range: 8, releaseRange: 9, minVolume: .65, maxVolume: .9, maxSources: 4, swapMarginTiles: 1, fadeOutMs: 65, fadeInMs: 100 }); // Shared proximity transport and rapid anti-click restart envelope.
   const _loopingBgs = new Map();
   const WEATHER_BGS_IDS = new Set(['wind1', 'wind2', 'raingentle', 'rainmid', 'rainheavy']); // Restricts indoor filtering to weather, never birds, nighttime wildlife, furniture, or music.
   const INDOOR_WEATHER_VOLUME_SCALE = 0.32; // Lets outdoor weather remain audible at a distance through building walls.
@@ -1981,8 +1981,14 @@
     if (!(distance < WINDBLOWN_AUDIO.range)) return;
     const cfg = window.AudioSystem?.gameAudioConfig?.();
     const strength = Math.min(1, Math.max(0, (window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0) / 100));
-    const url = cfg?.bgs?.windblownBody || 'assets/audio/sfx/bgs/sfx_windblown_body.ogg'; // Short, immediately loud excerpt of the existing wind2 recording; never weather's quiet intro.
+    const url = cfg?.bgs?.windblownBody || 'assets/audio/sfx/bgs/sfx_windblown_body_bright.ogg'; // Seamless loop from wind1's high-pitched passage, rumble removed.
     if (!cfg || cfg.enabled === false || !strength) return;
+    if (_windblownSources.size >= WINDBLOWN_AUDIO.maxSources) { // Bound media decoding and panner cost in crowds; nearest bodies win.
+      let farthest = null;
+      for (const other of _windblownSources.values()) if (!farthest || other.windDistance > farthest.windDistance) farthest = other;
+      if (!(distance + WINDBLOWN_AUDIO.swapMarginTiles < farthest.windDistance)) return; // Margin stops two similar ranges trading places.
+      unregisterFurnitureSfxSource(farthest);
+    }
     const source = registerFurnitureSfxSource(area, entity.x / deps.TILE, entity.y / deps.TILE, {
       url, rangeTiles: WINDBLOWN_AUDIO.range, volume: windBodyVolume(strength), debugKey: 'windblown',
     }); // Reuse the area-scoped loop lifecycle; wind additionally gets a directional audio route.
@@ -2009,7 +2015,7 @@
       gain.gain.value = source.windVolume;
       const local = source.windEntity === deps.player;
       if (local) gain.connect(ctx.destination); // Own-body wind is centered at the listener.
-      else route = system.connectCombatSpatialDry(ctx, gain, system.combatAudioSpatial(source.windEntity, { earshotTiles: WINDBLOWN_AUDIO.range, power: 1 }));
+      else route = system.connectCombatSpatialDry(ctx, gain, system.combatAudioSpatial(source.windEntity, { earshotTiles: WINDBLOWN_AUDIO.range, power: 1 }), 'equalpower'); // Continuous loops skip HRTF: cheaper and uncoloured.
       input = ctx.createMediaElementSource(source.audio);
       input.connect(gain);
       source.windRoute = { input, gain, route, backend: local ? 'centered' : route?.backend || 'mono-fallback' };
@@ -2115,8 +2121,7 @@
       if (src.windEntity) {
         attachWindSpatialRoute(src);
         src.audio._musicTarget = v > .01 ? v : 0; // The existing trusted-gesture unlock checks this target; otherwise blocked moving loops could stay silent forever.
-        updateWindDoppler("wind2", src.audio, windNow, v > .01 ? src.windStrength : 0, 0, false);
-        mixVolume = windRestartVolume(src, v * (src.audio._windDopplerGain ?? 1), windNow);
+        mixVolume = windRestartVolume(src, v, windNow); // No Doppler: body wind keeps its authored pitch and avoids playbackRate churn.
       }
       const volume = Math.max(0, Math.min(1, mixVolume));
       if (src.windEntity) setWindBodyVolume(src, volume);
