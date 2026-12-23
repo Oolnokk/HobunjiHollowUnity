@@ -40,6 +40,7 @@
     return true;
   }
   function isLit() { updateBurn(); return lit; }
+  function burnRemainingMs() { updateBurn(); return lit ? Math.max(0, litUntilMs - nowMs()) : 0; } // Cheap HUD read; `debug` samples much more.
   function isHoldingTorch() { return deps?.getActiveTool?.()==='adventuring' && deps?.getHeldMode?.()==='tool' && deps?.getEquippedTool?.()==='torch'; }
   function canThrow() { return isLit() && isHoldingTorch(); }
   function stow() {
@@ -359,7 +360,7 @@
   }
   window.AdventuringTools=Object.freeze({
     igniteArea,
-    init,register,unlock,entries,isLit,isHoldingTorch,canThrow,stow,light,updateBurn,forehandSwingVisual,swingAtAim,
+    init,register,unlock,entries,isLit,burnRemainingMs,burnDurationMs:TORCH_BURN_MS,isHoldingTorch,canThrow,stow,light,updateBurn,forehandSwingVisual,swingAtAim,
     beginThrow,releaseThrow,cancelThrow,throwLit,updateThrow,isThrowSequenceActive,isThrowAiming,getThrowAimOrigin,
     get debug() {
       updateBurn(); // Pixel Probe reports the true clock even on a slow or resumed frame.

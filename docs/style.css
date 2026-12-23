@@ -580,6 +580,56 @@
       opacity: 0 !important; visibility: hidden !important;
     }
 
+    /* ── Carried supplies: jug count and lit-torch burn, left of the resource bars (the action arch owns the right)
+       (js/carried-supplies-hud.js). The flex row closes the gap when the jug is absent. */
+    #carriedSupplies {
+      position: fixed;
+      right: calc(100% - var(--play-center) + min(27.78vw, 92vw) / 2 + 1vw);
+      bottom: max(2.2dvh, env(safe-area-inset-bottom));
+      z-index: 20;
+      display: flex; align-items: flex-end; gap: 1vw;
+      pointer-events: none;
+    }
+    #carriedSupplies .cs-jug, #carriedSupplies .cs-torch { position: relative; }
+    #carriedSupplies [hidden] { display: none; }
+    #carriedSupplies canvas { position: static; inset: auto; } /* Opt out of the full-screen game-canvas rule. */
+    #carriedSupplies .cs-jug-art { display: block; height: clamp(36px, 7.67dvh, 61px); width: auto; }
+    /* Art and count share one grid cell, so the slot widens to the number instead of spilling onto the torch. */
+    #carriedSupplies .cs-jug:not([hidden]) { display: grid; place-items: center; }
+    #carriedSupplies .cs-jug > * { grid-area: 1 / 1; }
+    #carriedSupplies .cs-jug-count {
+      z-index: 1; align-self: end; color: #fff; white-space: nowrap; /* Low, so the tinted jar shows above it. */
+      font: 900 clamp(22px, 4.4dvh, 36px)/1 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace;
+      /* Stroke painted under the fill, so only its outer half shows and the digits keep their weight. */
+      -webkit-text-stroke: .22em #000;
+      paint-order: stroke fill;
+      text-shadow: 0 0 3px #000;
+    }
+    #carriedSupplies .cs-torch { width: clamp(126px, 16.5vw, 300px); margin-bottom: .4dvh; }
+    #carriedSupplies .cs-torch-art { display: block; width: 100%; height: auto; }
+    #carriedSupplies .cs-torch-fresh { position: absolute; inset: 0; } /* Overlays the silhouette; clip reveals the burnt end. */
+    #carriedSupplies .cs-torch-count {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      color: #fff; white-space: nowrap;
+      font: 900 clamp(22px, 4.4dvh, 36px)/1 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace;
+      -webkit-text-stroke: .22em #000;
+      paint-order: stroke fill;
+      text-shadow: 0 0 3px #000;
+    }
+    /* Pixel flame rising from the cloth wrap at the left end; the canvas paints its own size steps. */
+    #carriedSupplies canvas.cs-flame {
+      position: absolute; left: 3%; bottom: 55%;
+      width: 24%; height: auto; aspect-ratio: 16 / 26;
+      image-rendering: pixelated;
+    }
+    /* Narrow screens: the bars span most of the width, so sit just above their left end. */
+    @media (max-width: 600px) {
+      #carriedSupplies { right: auto; left: 9.4vw; bottom: calc(max(2.2dvh, env(safe-area-inset-bottom)) + 9dvh); }
+    }
+    body.authored-cutscene #carriedSupplies, body.introduction-loading #carriedSupplies {
+      visibility: hidden !important;
+    }
+
     /* ── Buff bar: active timed effects, anchored top-right ─────── */
     #buffBar {
       display: none;
