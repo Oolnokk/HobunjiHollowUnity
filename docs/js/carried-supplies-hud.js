@@ -1,5 +1,5 @@
 // Screen HUD for carried supplies: the lit torch's remaining burn and the filled jug's unit count,
-// sitting to the right of the player's resource bars (jug first, then torch).
+// sitting to the left of the player's resource bars (jug first, then torch); the right belongs to the action arch.
 // Presentation only: AdventuringTools owns the burn clock and AdventuringJug owns the contents.
 (function (global) {
   'use strict';
@@ -10,11 +10,12 @@
   const JUG_RECOLOR_OPTIONS = Object.freeze({ hueTolerance: 20 }); // Same liquid key as the held jar.
   const FLAME_STEP_MS = 3000; // The 2D flame shrinks one size per step.
   const HANDLE_LIFT = 2.3; // The handle art is near-black; lifted so it reads against the burnt-out silhouette.
-  const SVG_FLAME = '<svg viewBox="0 0 40 60" preserveAspectRatio="xMidYMax meet" aria-hidden="true">'
-    + '<path fill="#FF5F20" d="M20 2C24 16 37 23 37 40C37 51 30 58 20 58S3 51 3 40C3 31 9 27 11 18C15 22 16 26 17 29C21 22 22 13 20 2Z"/>'
-    + '<path fill="#FFAA3E" d="M21 19C24 29 31 33 31 43C31 51 26 56 20 56S9 51 9 43C9 37 13 34 15 29C17 33 18 35 19 36C22 31 23 26 21 19Z"/>'
-    + '<path fill="#FFE6A5" d="M20 34C22 40 26 43 26 48C26 53 23 55 20 55S14 53 14 48C14 43 18 41 20 34Z"/></svg>';
-
+  // 2D copy of the player campfire's fire emitter: flat square motes that rise and cool from colorA to colorB
+  // (config/furniture-authored/campfire.json), on a coarse grid so they stay visible as pixels.
+  const FLAME = Object.freeze({ width: 16, height: 26, mote: 3, count: 34, life: .72, opacity: .85,
+    colorA: [0xff, 0xd4, 0x5a], colorB: [0xff, 0x3d, 0x12] });
+  const motes = Array.from({ length: FLAME.count }, () => ({ age: 0, x: 0, sway: 0, speed: 0 })); // Fixed pool.
+  let flameSize = 1, flameAt = null, lit = false;
   let nodes = null; // Built on first need, after <body> exists.
   let torchArtState = 'none'; // none | loading | ready
   let jugColorShown = null; // Liquid color currently painted (or being painted) on the jug canvas.
@@ -43,8 +44,8 @@
     torch.hidden = true;
     const spent = make('canvas', 'cs-torch-art cs-torch-spent', torch);
     const fresh = make('canvas', 'cs-torch-art cs-torch-fresh', torch);
-    const flame = make('div', 'cs-flame', torch);
-    flame.innerHTML = SVG_FLAME;
+    const flame = make('canvas', 'cs-flame', torch);
+    flame.width = FLAME.width; flame.height = FLAME.height;
     nodes = { root, jug, jugCanvas, jugCount, torch, spent, fresh, flame };
     return nodes;
   }
@@ -121,6 +122,42 @@
     image.src = TORCH_SPRITE;
   }
 
+  function respawn(mote, age) {
+    mote.age = age;
+    mote.x = (Math.random() - .5) * 2; // -1..1 across the wick.
+    mote.sway = (Math.random() - .5) * 2;
+    mote.speed = .7 + Math.random() * .6;
+  }
+
+  // Advances the motes and repaints. A smaller flame is narrower, shorter and has fewer motes; pixel size is fixed.
+  function drawFlame(dt) {
+    const ctx = nodes.flame.getContext('2d');
+    if (!ctx?.fillRect) return;
+    ctx.clearRect(0, 0, FLAME.width, FLAME.height);
+    ctx.globalAlpha = FLAME.opacity;
+    const live = Math.max(8, Math.round(FLAME.count * flameSize));
+    const rise = (FLAME.height - FLAME.mote) * flameSize / 1.3; // The fastest mote just reaches the top at full size.
+    const half = (FLAME.width - FLAME.mote) / 2;
+    for (let i = 0; i < live; i++) {
+      const mote = motes[i];
+      mote.age += dt;
+      if (mote.age >= FLAME.life) respawn(mote, mote.age % FLAME.life);
+      const t = mote.age / FLAME.life;
+      const x = half + half * flameSize * (mote.x * (1 - .6 * t) + mote.sway * .3 * t);
+      const y = FLAME.height - FLAME.mote - rise * mote.speed * t;
+      const [r, g, b] = FLAME.colorA.map((from, c) => Math.round(from + (FLAME.colorB[c] - from) * t));
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(Math.round(x), Math.round(y), FLAME.mote, FLAME.mote);
+    }
+  }
+
+  function animateFlame(frame) {
+    const now = Number(frame?.timestamp) || 0;
+    const dt = flameAt === null ? 0 : Math.max(0, Math.min(.1, (now - flameAt) / 1000));
+    flameAt = now;
+    if (nodes && lit && !global.matchMedia?.('(prefers-reduced-motion: reduce)').matches) drawFlame(dt);
+  }
+
   function paintJug(color) {
     if (jugColorShown === color) return;
     jugColorShown = color;
@@ -151,13 +188,18 @@
     if (key && !build()) return;
     if (key) loadTorchArt();
     if (key === lastTorch) return;
+    const relight = !lastTorch;
     lastTorch = key;
+    lit = !!key;
     if (!nodes) return;
     nodes.torch.hidden = !key;
-    if (!key) return;
+    if (!key) { flameAt = null; return; }
     const [spentPercent, size, seconds] = key.split('|');
     nodes.fresh.style.clipPath = `inset(0 ${spentPercent}% 0 0)`;
-    nodes.flame.style.setProperty('--cs-flame-size', size);
+    const resized = relight || Number(size) !== flameSize;
+    flameSize = Number(size);
+    if (relight) motes.forEach((mote, i) => respawn(mote, FLAME.life * i / FLAME.count)); // Start as a full flame.
+    if (resized) drawFlame(0); // Also the only paint when motion is reduced.
     nodes.torch.setAttribute('aria-label', `Lit torch: ${seconds} seconds left`);
   }
 
@@ -181,5 +223,9 @@
   global.RuntimeFrameScheduler?.register?.('carried-supplies-hud', sync, {
     phase: 'post-game', owner: 'CarriedSuppliesHud', everyMs: 100,
     description: 'Lit-torch burn bar and filled-jug unit count beside the resource bars.',
+  });
+  global.RuntimeFrameScheduler?.register?.('carried-supplies-flame', animateFlame, {
+    phase: 'post-game', owner: 'CarriedSuppliesHud', everyMs: 60, when: () => lit,
+    description: 'Pixel flame on the HUD torch.',
   });
 })(window);

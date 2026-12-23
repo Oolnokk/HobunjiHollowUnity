@@ -580,11 +580,11 @@
       opacity: 0 !important; visibility: hidden !important;
     }
 
-    /* ── Carried supplies: jug count and lit-torch burn, right of the resource bars
+    /* ── Carried supplies: jug count and lit-torch burn, left of the resource bars (the action arch owns the right)
        (js/carried-supplies-hud.js). The flex row closes the gap when the jug is absent. */
     #carriedSupplies {
       position: fixed;
-      left: calc(var(--play-center) + min(27.78vw, 92vw) / 2 + 1vw);
+      right: calc(100% - var(--play-center) + min(27.78vw, 92vw) / 2 + 1vw);
       bottom: max(2.2dvh, env(safe-area-inset-bottom));
       z-index: 20;
       display: flex; align-items: flex-end; gap: 1vw;
@@ -603,22 +603,15 @@
     #carriedSupplies .cs-torch { width: clamp(84px, 11vw, 200px); margin-bottom: .4dvh; }
     #carriedSupplies .cs-torch-art { display: block; width: 100%; height: auto; }
     #carriedSupplies .cs-torch-fresh { position: absolute; inset: 0; } /* Overlays the silhouette; clip reveals the burnt end. */
-    /* Flame rises from the cloth wrap at the left end; its size steps down as the torch burns. */
-    #carriedSupplies .cs-flame {
-      position: absolute; left: 14%; bottom: 62%;
-      width: 17%; aspect-ratio: 2 / 3;
-      transform: translateX(-50%) scale(var(--cs-flame-size, 1));
-      transform-origin: 50% 100%;
-      transition: transform .25s ease-out;
+    /* Pixel flame rising from the cloth wrap at the left end; the canvas paints its own size steps. */
+    #carriedSupplies canvas.cs-flame {
+      position: absolute; left: 3%; bottom: 55%;
+      width: 24%; height: auto; aspect-ratio: 16 / 26;
+      image-rendering: pixelated;
     }
-    #carriedSupplies .cs-flame svg { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; animation: cs-flicker .46s ease-in-out infinite alternate; }
-    @keyframes cs-flicker { from { transform: scale(1, .93) skewX(-3deg); } to { transform: scale(.94, 1.06) skewX(3deg); } }
-    /* Narrow screens: the bars span most of the width, so sit just above their right end. */
+    /* Narrow screens: the bars span most of the width, so sit just above their left end. */
     @media (max-width: 600px) {
-      #carriedSupplies { left: auto; right: 2vw; bottom: calc(max(2.2dvh, env(safe-area-inset-bottom)) + 9dvh); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      #carriedSupplies .cs-flame, #carriedSupplies .cs-flame svg { animation: none; transition: none; }
+      #carriedSupplies { right: auto; left: 9.4vw; bottom: calc(max(2.2dvh, env(safe-area-inset-bottom)) + 9dvh); }
     }
     body.authored-cutscene #carriedSupplies, body.introduction-loading #carriedSupplies {
       visibility: hidden !important;
