@@ -22,7 +22,7 @@
     { globalKey: 'JubmirDabinggiHounds', src: 'js/jubmir-dabinggi-hounds.js?v=20261222hd0179b8' },
     { globalKey: 'BARN_INCUBATOR_CONFIG', src: 'config/barn-incubator-config.js?v=20261012h24b6e66' },
     { globalKey: 'BarnIncubator', src: 'js/barn-incubator.js?v=20261220h3679df8' },
-    { globalKey: 'FarmMenuLayout', src: 'js/farm-menu-layout.js?v=20261219h631e9b2' },
+    { globalKey: 'FarmMenuLayout', src: 'js/farm-menu-layout.js?v=20261223h1a79610' },
     { globalKey: 'FarmGlancePalette', src: 'js/farm-glance-palette.js?v=20261218h9727714' },
     { globalKey: 'LivestockNurseryGrid', src: 'js/livestock-nursery-grid.js?v=20261122cancelAnimal2' },
     { globalKey: 'LivestockNurseryInventoryPaging', src: 'js/livestock-nursery-inventory-paging.js?v=20260916nurserypage6' },

@@ -154,7 +154,7 @@ document = { body, activeElement: body, createElement: tag => new Element(tag),
   dispatchEvent(event) { for (const callback of listeners.get(event.type) || []) callback(event); return true; }
 };
 const context = {
-  document, console, getComputedStyle: el => ({ display: el.hidden || (el.hasAttribute('data-dev-only') && body.getAttribute('data-dev-mode') !== 'true') ? 'none' : el.style.display || 'block', visibility: 'visible', opacity: '1', overflowY: el.style.overflowY || 'visible' }),
+  document, console, getComputedStyle: el => ({ display: el.hidden || (el.hasAttribute('data-dev-only') && body.getAttribute('data-dev-mode') !== 'true') || (el.id === 'livestockNurseryAdults' && farm.classList.contains('nursery-workspace-hides-adults')) ? 'none' : el.style.display || 'block', visibility: 'visible', opacity: '1', overflowY: el.style.overflowY || 'visible' }),
   window: { innerWidth: 600, innerHeight: 400, addEventListener(type, callback) { listeners.set(type, [...(listeners.get(type) || []), callback]); }, dispatchEvent() {},
     ControllerInput: { PRIORITY: { menuNav: 10 }, subscribe() {} } },
   MutationObserver: class {
@@ -315,6 +315,21 @@ async function main() {
   assert.ok(bar().hidden && !hidden(storage) && !hidden(layout), 'closing releases classes from inactive DOM');
   menu.hidden = false; await flush(menu, { type: 'attributes', attributeName: 'hidden' });
   assert.ok(!bar().hidden && hidden(storage) && !hidden(livestock), 'reopening restores selection, not a stacked layout');
+  // A page that is briefly invisible when the player picks it (the Nursery workspace's
+  // CSS lagged one observer pass behind the selection and hid the Adult page) must still
+  // be the page a later rebuild restores. Every Manage / breeding-pair pick rebuilds
+  // the roster, and the stale memory used to throw the player back to the Nursery.
+  click(1, 'Nursery Babies');
+  farm.classList.add('nursery-workspace-hides-adults');
+  click(1, 'Adult Livestock');
+  farm.classList.remove('nursery-workspace-hides-adults');
+  const rebuiltNursery = section('livestockNurserySection', 'Nursery Babies', [button('baby-rebuilt')], '');
+  rebuiltNursery.setAttribute('data-ctrl-subtab', '');
+  const rebuiltAdults = section('livestockNurseryAdults', 'Adult Livestock', [button('adult-rebuilt')], '');
+  rebuiltAdults.setAttribute('data-ctrl-subtab', '');
+  roster.replaceChildren(rebuiltNursery, rebuiltAdults);
+  await flush(roster, { addedNodes: [rebuiltNursery, rebuiltAdults], removedNodes: [nursery, adults] });
+  assert.ok(!hidden(rebuiltAdults) && hidden(rebuiltNursery), 'a roster rebuild keeps the page the player chose, not the one they left');
   console.log('Persistent main-menu pages: pointer, keyboard, controller, nested Farm, tab/mode changes, rebuild and reopen passed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
