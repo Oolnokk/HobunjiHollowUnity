@@ -563,11 +563,11 @@
       legs.setStanceDropLimitFraction?.(previousLimit);
   }
 
-  // Head/torso joints this animation has pushed toward the partner, keyed to their pre-first-kiss neutral.
+  // Head/torso joints this animation pushes toward the partner, with where each sat before its latest kiss.
   const touchedRest = new Map();
 
   function rememberRest(node, torso = false) {
-    if (!node?.position || touchedRest.has(node)) return; // First capture wins: a later kiss must not adopt a leftover lurch as neutral.
+    if (!node?.position) return; // Recaptured every kiss: body proportions can change between kisses.
     const at = axis => window.ActorRigCompositor?.solvedAxis?.(node, 'position', axis) ?? node.position[axis];
     touchedRest.set(node, { x: at('x'), y: at('y'), z: at('z'), pitch: torso ? node.rotation?.x : null });
   }
