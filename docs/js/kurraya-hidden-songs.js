@@ -11,7 +11,7 @@
       arrangement:Object.freeze({introSteps:Object.freeze([0,1,2,3]),bodySteps:Object.freeze([0,1,2,3,0,1,2,3,0,1,2,3,0,1,4,4])}),
       notes:Object.freeze([[7,0.5],[8,0.5],[6,0.5],[5,0.5],[4,1],[3,0.5],[9,1],[8,0.5],[8,1],[8,0.5],[8,0.5],[9,0.5],[9,0.5],[8,1],[5,1],[7,0.5],[9,1.5],[5,0.5],[7,0.5],[5,0.5],[7,0.5],[6,1],[8,0.5],[8,1],[7,0.5],[3,1],[4,0.5],[5,0.5],[8,0.5],[7,0.5],[7,1],[5,1],[4,2],[5,0.5],[6,0.5],[7,0.5],[8,0.5],[7,1],[6,0.5],[8,1],[7,0.5],[6,1],[8,0.5],[9,0.5],[5,0.5],[6,0.5],[5,1],[5,1],[7,0.5],[8,1.5],[7,0.5],[8,0.5],[7,0.5],[6,0.5],[5,1],[3,0.5],[4,1],[5,0.5],[8,1],[8,0.5],[7,0.5],[8,0.5],[9,0.5],[8,1],[5,0.5],[4,0.5],[5,2]]), // [scale degree, quarter beats]
       // The two-bar figure written to play under this song.
-      pattern:Object.freeze({id:'custom:injis-remorse-b',name:"Inji's Remorse Pattern B",division:4,cycle:'pattern',steps:grid([
+      pattern:Object.freeze({id:'custom:injirris-remorse-b',name:"Injirri's Remorse Pattern B",division:4,cycle:'pattern',steps:grid([
       'mel-1 r-2',
       't-2',
       'mel-1 f-1 r-2',
