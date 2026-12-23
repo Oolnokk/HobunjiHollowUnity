@@ -154,7 +154,7 @@
   <script src="js/storage-quota-guard.js?v=20261212resetAllAudit4"></script>
   <!-- Quota guard installs first; it does not access saved values. The preview now intercepts
        Storage and IndexedDB before any actual game or save writer is loaded. -->
-  <script src="js/precreator-arena.js?v=20261202consolidationStep2b"></script>
+  <script src="js/precreator-arena.js?v=20261222h8f4e924"></script>
   <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
   <script src="js/all-settings-reset.js?v=20261212resetAllAudit4"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
@@ -385,6 +385,7 @@
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
   <script src="js/character-action-locks.js?v=20261222h79040f7"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
+  <script src="js/rig-map-change-reset.js?v=20261222mapReset1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261220h7110bef"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
   <!-- Accepted alcohol handoff + NPC playback; game.js supplies private-state adapters. -->
@@ -3345,7 +3346,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261222h6bb3a6e"></script>
+  <script src="game.js?v=20261223hd38a8d9"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

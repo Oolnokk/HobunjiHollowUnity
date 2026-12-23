@@ -165,7 +165,7 @@
     if (!previewReady || !Number.isFinite(delta)) return;
     playerYaw += delta;
     window.PlayerBodyTransformComposer?.setChannel?.(YAW_CHANNEL, {
-      priority: 1000, space: 'world', mode: 'override', absoluteYaw: playerYaw,
+      priority: 1000, space: 'world', mode: 'override', absoluteYaw: playerYaw, persistent: true,
       includePlayer: true, includeExternal: true,
     }); // Composes body, native hand rigs, feet and held tool in the game renderer without accumulating transforms.
   }
