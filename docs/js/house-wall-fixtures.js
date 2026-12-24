@@ -17,6 +17,7 @@
     sign: { width: .9, height: .48 },
     generalStoreSign: { width: .393, height: 1.37 }, // Authored +X beam-end mounting face, not a generic sign board.
     innSign: { width: .8, height: 1.3 },
+    watchhouseWallBanner: { width: .48, height: 1.06 }, // Flat authored banner; lies on the wall via its recipe's wallFlushMount.
     authoredWallFurniture: { width: .8, height: 1.3 }, // Signed/banner-like furniture with a declared wall ornament end.
     torch: { width: .18, height: .54 }
   });
@@ -328,13 +329,15 @@
       const {right,up,outward}=frameData;
       const center=new THREE.Vector3().fromArray(toWorld(point(face,f.u,f.v)));
       const authoredMount=!!f.authoredFurnitureKey;
+      // Flush-mounted authored pieces (banners) follow the wall's lean; hanging signs stay vertically level.
+      const flush=authoredMount&&Number.isFinite(f.flushLeanDeg);
       const horizontalNormal=new THREE.Vector3(outward[0],0,outward[2]).normalize();
-      center.addScaledVector(authoredMount?horizontalNormal:new THREE.Vector3(...outward),f.depth);
+      center.addScaledVector(authoredMount&&!flush?horizontalNormal:new THREE.Vector3(...outward),f.depth);
       if(!authoredMount&&f.orientation==='perpendicular'&&!isWindow(f))
         center.addScaledVector(new THREE.Vector3(...outward),f.width*.5);
       const mount=new THREE.Group();mount.name='WallFixture:'+f.id;mount.userData.wallFixtureId=f.id;
       mount.userData.wallFixtureBaseFrame={...frameData}; // Debugs world-space frame without console access.
-      const basis=authoredMount
+      const basis=authoredMount&&!flush
         // Unlike windows, hanging authored signs remain vertically level even
         // against the House Editor's tapered/frustum walls.
         ? new THREE.Matrix4().makeBasis(
@@ -366,9 +369,11 @@
         const normal=Array.isArray(f.authoredAttachmentNormal)?f.authoredAttachmentNormal:[1,0,0];
         const yaw=Math.PI-Math.atan2(finite(normal[0],1),finite(normal[2],0));
         holder.rotation.y=yaw;holder.scale.set(...scale);
+        if(flush)holder.rotation.x=f.flushLeanDeg*Math.PI/180; // Cancel the recipe's own lean; the mount supplies this wall's.
         const anchorScaled=new THREE.Vector3(
           finite(anchor[0]) * scale[0],finite(anchor[1]) * scale[1],finite(anchor[2]) * scale[2]);
         anchorScaled.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);
+        if(flush)anchorScaled.applyAxisAngle(new THREE.Vector3(1,0,0),holder.rotation.x); // Euler XYZ: yaw first, then lean.
         holder.position.copy(anchorScaled.multiplyScalar(-1));
         const baseHolderPosition=holder.position.clone();
         mount.add(holder);
@@ -437,7 +442,7 @@
               const preview=new THREE.Group();preview.name='AuthoredWallFurniturePreview:'+key;
               for(const part of data.parts){
                 const t=part.transform||{};
-                const color=part.color||'#765536';
+                const color=part.color||part.patternSurfaces?.[0]?.palette?.[0]||'#765536';
                 const size=[Math.max(.001,finite(t.sx,1)),Math.max(.001,finite(t.sy,1)),Math.max(.001,finite(t.sz,1))];
                 const mesh=new THREE.Mesh(new THREE.BoxGeometry(...size),new THREE.MeshLambertMaterial({color}));
                 mesh.name='authored_'+key+'_'+part.id;
