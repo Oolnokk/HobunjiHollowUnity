@@ -448,7 +448,7 @@
   <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261215sharedCarving1"></script>
+  <script src="js/procedural-furniture.js?v=20261224hd375f7f"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261223h153edab"></script>
   <script src="js/game-feel.js?v=20261211attackTimingAudit4"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261214directionalHudMerge3"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
@@ -460,10 +460,10 @@
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
   <script src="js/table-chair-placement.js?v=20261102chairreview3"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
-  <script src="js/furniture-table-system.js?v=20261219h3102c72"></script>
+  <script src="js/furniture-table-system.js?v=20261224hc20cdcf"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
-  <script src="js/authored-furniture-runtime.js?v=20261224h75ff29b"></script>
+  <script src="js/authored-furniture-runtime.js?v=20261224h72d387a"></script>
   <script src="js/statue-native-avatar.js?v=20261224h7d49521"></script>
   <script src="js/statue-rig-snapshot.js?v=20261215sharedCarving1"></script>
   <script src="js/statue-carving.js?v=20261224h5117f7a"></script>
@@ -508,7 +508,7 @@
   <!-- Shared condition-axis schema/evaluators (window.ConditionRegistry) —
        single source of truth for the dialogue system's and the Loot & Shop
        system's condition gating, also loaded by their respective dev tools. -->
-  <script src="js/condition-registry.js?v=20261215statueRevival1"></script>
+  <script src="js/condition-registry.js?v=20261224h5c47c2b"></script>
   <!-- Optional local-folder save mirror (window.LocalSaveFolder) — self-contained,
        only reads/writes the same hobunjiSaveMeta localStorage key onboarding.js/
        game.js already use. See docs/js/local-save-folder.js.
@@ -580,9 +580,10 @@
   <script src="js/ruined-fort-canopy.js?v=1"></script>
   <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
-  <script src="js/ruined-fort-furnishing.js?v=1"></script>
+  <script src="js/ruined-fort-furnishing.js?v=20261224h4c5dc85"></script>
   <script src="js/ruined-fort-locks.js?v=1"></script>
-  <script src="js/ruined-forts.js?v=20261224h4d92b91"></script>
+  <script src="js/ruined-fort-loot.js?v=1"></script>
+  <script src="js/ruined-forts.js?v=20261224hf28233a"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -879,7 +880,7 @@
        its own setup. -->
   <script src="config/modular-weapons.js?v=20261217h9d7babe"></script>
   <script src="js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script>
-  <script src="js/modular-weapons.js?v=20261217hbe74c3c"></script>
+  <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
   <script src="js/bandit-captain-armaments.js?v=20261213comboEnchant2"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261206fightClub1"></script>
   <script src="js/mail-delivery.js?v=20261213familySpecies1"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
@@ -3358,7 +3359,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261224h9b7a94c"></script>
+  <script src="game.js?v=20261224h67200bc"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

@@ -486,6 +486,8 @@
     }
     return pieces;
   }
+  // Which rooms are the armory, larder, alchemy room and kitchen; same seed as the furnishing.
+  const purposesFor = mapId => root.RuinedFortFurnishing.purposes(isTowerMapId(mapId), hash(parseInt(mapId.slice((isTowerMapId(mapId) ? TOWER_PREFIX : MAP_PREFIX).length), 36) >>> 0));
   const blockedTiles = mapId => root.RuinedFortFurnishing.solidTiles(furnitureFor(mapId)).concat([interiorFor(mapId).chest], indoorStashes(mapId));
 
   // Three optional chests a fort, in the places that take the most doorways and
@@ -550,11 +552,13 @@
 
   // Where the wall torches hang: up to two to a room, away from doorways, levers,
   // ladders and anything tall standing against the wall.
-  const TALL = /wardrobe|bookshelf|statue|crateStack|standingLamp/;
+  const TALL = /wardrobe|bookshelf|statue|crateStack|campfire|fortFoodShelf|fortCaskStack|standingLamp/;
   function torchSpots(mapId) {
     const interior = interiorFor(mapId), rng = makeRng(hash(mapId + ':torches'));
-    const busy = new Set(furnitureFor(mapId).filter(f => TALL.test(f.itemKey))
-      .flatMap(f => root.RuinedFortFurnishing.tilesOf(f)).map(([c, r]) => c + ',' + r));
+    const tall = furnitureFor(mapId).filter(f => TALL.test(f.itemKey))
+      .flatMap(f => root.RuinedFortFurnishing.tilesOf(f)).map(([c, r]) => c + ',' + r);
+    const busy = new Set(tall);
+    for (const s of root.RuinedFortLoot?.wallPlan(mapId, interior, purposesFor(mapId), tall) || []) busy.add(s.col + ',' + s.row); // Shelves and weapon holders hang there.
     for (const [c, r] of interior.levers.concat(interior.ladderSpots.map(l => l.at))) busy.add(c + ',' + r);
     const nearDoor = (c, r) => [...interior.doors, interior.exit].some(([x, y]) => Math.abs(x - c) + Math.abs(y - r) < 2);
     return interior.rooms.flatMap(([x0, y0, x1, y1]) => {
@@ -585,7 +589,8 @@
       schema: 'hobunji_building_interior.v1', id: mapId, name: isTowerMapId(mapId) ? 'Ruined Tower' : 'Ruined Fort',
       cols: interior.cols, rows: interior.rows, floor: floorTiles(interior), doorTiles: interior.doors,
       colliders: blockedTiles(mapId),
-      furniture: furnitureFor(mapId).map(({ itemKey, col, row, rotY }, i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY })),
+      furniture: furnitureFor(mapId).filter(piece => !root.RuinedFortLoot?.isLootPiece(piece)) // Larder, casks and weapon table are drawn by js/ruined-fort-loot.js.
+        .map(({ itemKey, col, row, rotY }, i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY })),
       exits: [{ id: 'exit_fort_door', label: isTowerMapId(mapId) ? 'Out to the Rubble' : 'Out to the Courtyard', tiles: [interior.exit] }],
       customFloor: true, ceiling: { enabled: false }, environment: { wallHeight: INTERIOR_WALL_H }, wallHeight: INTERIOR_WALL_H,
     };
@@ -913,6 +918,8 @@
     ceiling = { mapId, group };
     placeChests(mapId, scene, registerInteractable);
     buildFittings(mapId, scene, registerInteractable);
+    await root.RuinedFortLoot?.decorate({ mapId, scene, interior, purposes: purposesFor(mapId), pieces: furnitureFor(mapId), state: stateForMap(mapId),
+      floorAt: (col, row) => floorHeightAt(mapId, col + 0.5, row + 0.5), registerInteractable, alive: () => ceiling?.group === group });
   }
 
   function isFortMapId(mapId) { return typeof mapId === 'string' && mapId.startsWith(MAP_PREFIX); }
@@ -1475,6 +1482,6 @@
   root.RuinedForts = {
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

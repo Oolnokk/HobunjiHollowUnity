@@ -258,7 +258,8 @@
     if (!craftDeps?.UNLOCKED_TOOL_SHAPES) return;
     if (!allSmithShapeKeys) allSmithShapeKeys = [...craftDeps.UNLOCKED_TOOL_SHAPES];
     const gear = craftDeps.getGearInventory?.(); // Owned shapes unlock smithing regardless of their source or metal.
-    const ownedShapes = new Set(Object.entries(gear?.tools || {}).filter(([, owned]) => owned).map(([key]) => craftDeps.TOOL_ITEM_DEFS?.[key]).filter(def => def && !def.modular).map(def => def.shapeKey)); // Foundry combinations do not bypass donor discovery.
+    const ownedShapes = new Set(Object.entries(gear?.tools || {}).filter(([key, owned]) => owned && !gear.foundWeapons?.[key]) // Looted fort weapons teach nothing (js/ruined-fort-loot.js).
+.map(([key]) => craftDeps.TOOL_ITEM_DEFS?.[key]).filter(def => def && !def.modular).map(def => def.shapeKey)); // Foundry combinations do not bypass donor discovery.
     for (const record of Object.values(gear?.harlyaoRelics || {})) ownedShapes.add(record.shape === 'warhammer' ? 'warhammer' : record.shape === 'longsword' ? 'harlyaoLongsword' : record.shape === 'broadsword' ? 'harlyaoBroadsword' : null);
     const available = allSmithShapeKeys.filter(shapeKey => {
       if (ownedShapes.has(shapeKey)) return true;

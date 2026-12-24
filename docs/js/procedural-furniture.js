@@ -1311,7 +1311,11 @@
     leg(-1.0684325, .1899825, .152, .056875, .85), leg(1.0684325, .1899825, .152, .056875, .85),
   ];
 
-  CATALOG.bookshelf = cabinetRecipe(2, 1, 1.5, 3);
+  CATALOG.bookshelf = [ // Open shelving: a back, two sides, a top and four boards, nothing across the front.
+    box(0, .75, -.395, 1.58, 1.5, .06, .7),
+    box(-.82, .75, 0, .06, 1.5, .85, .9), box(.82, .75, 0, .06, 1.5, .85, .9), box(0, 1.47, 0, 1.58, .06, .85, 1),
+    ...[.03, .38, .755, 1.13].map(y => box(0, y, .02, 1.58, .05, .81, 1.1)),
+  ];
 
   CATALOG.bucket = [
     cyl(0, .19, 0, .42, .38, .42, 1, { topScaleX: 1.08, topScaleZ: 1.08, bottomScaleX: .85, bottomScaleZ: .85, segments: 16 }),

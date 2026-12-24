@@ -1,0 +1,313 @@
+{
+ "schema": "hobunji_furniture_authored_runtime.v1",
+ "key": "fortFoodShelf",
+ "id": "fortFoodShelf",
+ "name": "Larder Shelf",
+ "sourceSchema": "hobunji_furniture_surface_author.v58",
+ "notes": "Stacked segments after the block obelisk, widened and in wood: recessed blocks with cap boards as shelves. The origin is on the wall face; +Z faces into the room.",
+ "footprint": {
+  "w": 2,
+  "d": 1
+ },
+ "parts": [
+  {
+   "id": "segment_1",
+   "materialLighting": "lit",
+   "kind": "box",
+   "name": "Segment 1",
+   "transform": {
+    "x": 0,
+    "y": 0.22,
+    "z": 0.1,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 1.7,
+    "sy": 0.44,
+    "sz": 0.2
+   },
+   "color": "#7a5028",
+   "segments": 4,
+   "taperAxis": "y",
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 1,
+   "bottomScaleZ": 1,
+   "topSkewX": 0,
+   "topSkewZ": 0,
+   "innerScale": 0.68,
+   "basinDepth": 0.18,
+   "liquidContainerId": null,
+   "liquidLevel": 0.5,
+   "wonkiness": 0,
+   "materialRole": "wood",
+   "materialTexture": "boards.png",
+   "materialRotationDeg": 0,
+   "textureTransparent": true,
+   "textureTileSize": 1,
+   "tint": 1
+  },
+  {
+   "id": "cap_1",
+   "materialLighting": "lit",
+   "kind": "box",
+   "name": "Cap 1",
+   "transform": {
+    "x": 0,
+    "y": 0.47,
+    "z": 0.21,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 1.86,
+    "sy": 0.06,
+    "sz": 0.42
+   },
+   "color": "#a06c3a",
+   "segments": 4,
+   "taperAxis": "y",
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 1,
+   "bottomScaleZ": 1,
+   "topSkewX": 0,
+   "topSkewZ": 0,
+   "innerScale": 0.68,
+   "basinDepth": 0.18,
+   "liquidContainerId": null,
+   "liquidLevel": 0.5,
+   "wonkiness": 0,
+   "materialRole": "wood",
+   "materialTexture": "carved_smooth.png",
+   "materialRotationDeg": 0,
+   "textureTransparent": true,
+   "textureTileSize": 1,
+   "tint": 1
+  },
+  {
+   "id": "segment_2",
+   "materialLighting": "lit",
+   "kind": "box",
+   "name": "Segment 2",
+   "transform": {
+    "x": 0,
+    "y": 0.72,
+    "z": 0.1,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 1.7,
+    "sy": 0.44,
+    "sz": 0.2
+   },
+   "color": "#7a5028",
+   "segments": 4,
+   "taperAxis": "y",
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 1,
+   "bottomScaleZ": 1,
+   "topSkewX": 0,
+   "topSkewZ": 0,
+   "innerScale": 0.68,
+   "basinDepth": 0.18,
+   "liquidContainerId": null,
+   "liquidLevel": 0.5,
+   "wonkiness": 0,
+   "materialRole": "wood",
+   "materialTexture": "boards.png",
+   "materialRotationDeg": 0,
+   "textureTransparent": true,
+   "textureTileSize": 1,
+   "tint": 1
+  },
+  {
+   "id": "cap_2",
+   "materialLighting": "lit",
+   "kind": "box",
+   "name": "Cap 2",
+   "transform": {
+    "x": 0,
+    "y": 0.97,
+    "z": 0.21,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 1.86,
+    "sy": 0.06,
+    "sz": 0.42
+   },
+   "color": "#a06c3a",
+   "segments": 4,
+   "taperAxis": "y",
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 1,
+   "bottomScaleZ": 1,
+   "topSkewX": 0,
+   "topSkewZ": 0,
+   "innerScale": 0.68,
+   "basinDepth": 0.18,
+   "liquidContainerId": null,
+   "liquidLevel": 0.5,
+   "wonkiness": 0,
+   "materialRole": "wood",
+   "materialTexture": "carved_smooth.png",
+   "materialRotationDeg": 0,
+   "textureTransparent": true,
+   "textureTileSize": 1,
+   "tint": 1
+  },
+  {
+   "id": "segment_3",
+   "materialLighting": "lit",
+   "kind": "box",
+   "name": "Segment 3",
+   "transform": {
+    "x": 0,
+    "y": 1.22,
+    "z": 0.1,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 1.7,
+    "sy": 0.44,
+    "sz": 0.2
+   },
+   "color": "#7a5028",
+   "segments": 4,
+   "taperAxis": "y",
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 1,
+   "bottomScaleZ": 1,
+   "topSkewX": 0,
+   "topSkewZ": 0,
+   "innerScale": 0.68,
+   "basinDepth": 0.18,
+   "liquidContainerId": null,
+   "liquidLevel": 0.5,
+   "wonkiness": 0,
+   "materialRole": "wood",
+   "materialTexture": "boards.png",
+   "materialRotationDeg": 0,
+   "textureTransparent": true,
+   "textureTileSize": 1,
+   "tint": 1
+  },
+  {
+   "id": "cap_3",
+   "materialLighting": "lit",
+   "kind": "box",
+   "name": "Cap 3",
+   "transform": {
+    "x": 0,
+    "y": 1.47,
+    "z": 0.21,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 1.86,
+    "sy": 0.06,
+    "sz": 0.42
+   },
+   "color": "#a06c3a",
+   "segments": 4,
+   "taperAxis": "y",
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 1,
+   "bottomScaleZ": 1,
+   "topSkewX": 0,
+   "topSkewZ": 0,
+   "innerScale": 0.68,
+   "basinDepth": 0.18,
+   "liquidContainerId": null,
+   "liquidLevel": 0.5,
+   "wonkiness": 0,
+   "materialRole": "wood",
+   "materialTexture": "carved_smooth.png",
+   "materialRotationDeg": 0,
+   "textureTransparent": true,
+   "textureTileSize": 1,
+   "tint": 1
+  }
+ ],
+ "recognizedSurfaces": [
+  {
+   "id": "shelf-1",
+   "partId": "cap_1",
+   "localCentroid": [
+    0,
+    0.03,
+    0
+   ],
+   "localNormal": [
+    0,
+    1,
+    0
+   ],
+   "basisU": [
+    1,
+    0,
+    0
+   ],
+   "basisV": [
+    0,
+    0,
+    1
+   ],
+   "role": "itemDisplay"
+  },
+  {
+   "id": "shelf-2",
+   "partId": "cap_2",
+   "localCentroid": [
+    0,
+    0.03,
+    0
+   ],
+   "localNormal": [
+    0,
+    1,
+    0
+   ],
+   "basisU": [
+    1,
+    0,
+    0
+   ],
+   "basisV": [
+    0,
+    0,
+    1
+   ],
+   "role": "itemDisplay"
+  },
+  {
+   "id": "shelf-3",
+   "partId": "cap_3",
+   "localCentroid": [
+    0,
+    0.03,
+    0
+   ],
+   "localNormal": [
+    0,
+    1,
+    0
+   ],
+   "basisU": [
+    1,
+    0,
+    0
+   ],
+   "basisV": [
+    0,
+    0,
+    1
+   ],
+   "role": "itemDisplay"
+  }
+ ]
+}
