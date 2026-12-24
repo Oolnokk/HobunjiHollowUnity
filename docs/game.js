@@ -2144,6 +2144,7 @@
         silver:  { label: 'Silver Ore',  hex: '#C0C0C0', verdigrisHex: null, oxidationAmount: 0 },
         gold:    { label: 'Gold Ore',    hex: '#D4AF37', verdigrisHex: null, oxidationAmount: 0 },
       }; // Used by mine drops, inventory registration, crafting discovery, and the masked rock-texture recolor.
+      window.HobunjiMetalDefs = METAL_DEFS; // Bronze furniture and fittings take these verdigris colours.
       // Reforge (upgrade) ores — minerals, not refined metals: no smelting recipe, no
       // bars, never in METAL_DEFS. `source: 'reforge'` keeps them out of every generic
       // ore roll (see isGenericOreKey); mine deposits, ruin vaults and the lower-tier drops in

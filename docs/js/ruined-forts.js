@@ -857,6 +857,7 @@
       floorAt: (x, z) => floorHeightAt(mapId, x, z), pulled: i => leverPulled(mapId, i) });
     interior.levers.forEach(([col, row, wall], i) => registerInteractable?.(col, row, locks.buildLever(root.THREE, scene, {
       area: mapId, id: 'fort-lever:' + mapId + ':' + i, col, row, wall, floorY: floorY(col, row), total,
+      slideFrom: { area: mapId, x: interior.barred[0] + 0.5, z: interior.barred[1] + 0.5, y: floorY(...interior.barred) + 0.6 }, // The captain's door.
       pulled: leverPulled(mapId, i), pull: () => pullLever(mapId, i) })));
     locks.buildTorches(root.THREE, scene, mapId, torchSpots(mapId).map(spot => ({ ...spot, floorY: floorY(spot.col, spot.row) })));
     const state = stateForMap(mapId);
@@ -998,8 +999,10 @@
     interior.roofLevers.forEach((lever, i) => {
       const piece = plan.pieces.find(p => p.id === lever.tower), index = interior.levers.length + i;
       const at = onRoof(piece, [piece.x + lever.at[0], piece.y + lever.at[1]]);
+      const keep = plan.pieces.find(p => p.id === 'keep'); // Outdoors the captain's door is somewhere in the keep.
       addObject(entry, at.col, at.row, at.y, locks.buildLever(root.THREE, entry.group, {
         area: zoneId, id: 'fort-lever:' + state.mapId + ':' + index, col: at.col, row: at.row, wall: lever.wall, floorY: at.y, total,
+        slideFrom: keep && { area: zoneId, x: state.anchorX + keep.x + keep.w / 2, z: state.anchorY + keep.y + keep.h / 2, y: entry.elevationY + 0.6 },
         pulled: leverPulled(state.mapId, index), pull: () => pullLever(state.mapId, index) }));
     });
   }

@@ -20,10 +20,9 @@
     group.name = 'RuinedFortCanopies';
     root.HousePieceGen.tintShingleMaterial?.(SHINGLE_TEXTURE, SHINGLE_FILL, 'town');
     const hidden = new THREE.MeshBasicMaterial({ visible: false }); // Roof planes and ridge caps would show through missing shingles.
-    // The village shingles' own material: the carved PNG of the fence posts in roof colour.
-    let wood = null;
-    root.HousePieceGen.makeShingleModel?.('town')?.traverse(o => { if (!wood && o.isMesh && o.visible) wood = o.material; });
-    wood = wood || new THREE.MeshLambertMaterial({ color: 0x0e0d06 });
+    // Untinted timber: the carved PNG's own colours.
+    const wood = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    if (THREE.TextureLoader) new THREE.TextureLoader().load('assets/textures/carved_smooth.png', map => { wood.map = map; wood.needsUpdate = true; });
 
     // Collapsed patches, then scattered losses.
     const holes = [];

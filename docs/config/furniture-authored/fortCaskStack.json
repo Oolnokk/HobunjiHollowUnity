@@ -64,7 +64,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -78,13 +78,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "hoop_1b",
@@ -102,7 +103,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -116,13 +117,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "cask_2",
@@ -178,7 +180,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -192,13 +194,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "hoop_2b",
@@ -216,7 +219,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -230,13 +233,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "cask_3",
@@ -292,7 +296,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -306,13 +310,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "hoop_3b",
@@ -330,7 +335,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -344,13 +349,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "cask_4",
@@ -406,7 +412,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -420,13 +426,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "hoop_4b",
@@ -444,7 +451,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -458,13 +465,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "cask_5",
@@ -520,7 +528,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -534,13 +542,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "hoop_5b",
@@ -558,7 +567,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -572,13 +581,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "cask_6",
@@ -634,7 +644,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -648,13 +658,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "hoop_6b",
@@ -672,7 +683,7 @@
     "sy": 0.0596842105263158,
     "sz": 0.508421052631579
    },
-   "color": "#43b3ae",
+   "color": "#57B38B",
    "segments": 20,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -686,13 +697,14 @@
    "liquidContainerId": null,
    "liquidLevel": 0.5,
    "wonkiness": 0,
-   "materialRole": "wood",
+   "materialRole": "metal",
    "materialTexture": "carved_smooth.png",
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
    "tint": 1,
-   "materialFillEnabled": true
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   }
  ],
  "recognizedSurfaces": []

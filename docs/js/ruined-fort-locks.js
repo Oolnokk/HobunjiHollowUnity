@@ -14,10 +14,19 @@
   let materials = null;
 
   // One PNG stretched over each face of each timber (docs/architecture/visual-authoring.md).
-  function material(THREE, color) {
+  // Wood keeps the PNG's own colours; `color` is only for what is not wood.
+  const WOOD_PNG = 'carved_smooth.png';
+  function material(THREE, color = 0xffffff) {
     const mat = new THREE.MeshLambertMaterial({ color });
-    new THREE.TextureLoader().load('assets/textures/carved_smooth.png', map => { mat.map = map; mat.needsUpdate = true; });
+    new THREE.TextureLoader().load('assets/textures/' + WOOD_PNG, map => { mat.map = map; mat.needsUpdate = true; });
     return mat;
+  }
+
+  // Bronze fittings take the game's verdigris (METAL_DEFS in game.js).
+  function bronzeMaterial(THREE) {
+    const color = root.HobunjiMetalDefs?.tinBronze?.verdigrisHex || '#57B38B';
+    return root.ProceduralFurniture?.makePartMaterial?.({ color, materialTexture: WOOD_PNG, materialFillEnabled: true, materialFillColor: color })
+      || material(THREE, color);
   }
 
   function box(THREE, mat, w, h, d, x, y, z) {
@@ -28,8 +37,9 @@
   }
 
   const armAngle = t => 0.25 + 1.6 * t; // Up to down and forward, never back into the wall it is seated on.
+  const floorArmAngle = t => -0.6 + 1.2 * t; // A free-standing lever throws from one side to the other.
 
-  const ready = THREE => (materials ||= { wood: material(THREE, 0x8a5a30), dark: material(THREE, 0x4a2f18), iron: material(THREE, 0x55565a) });
+  const ready = THREE => (materials ||= { wood: material(THREE), bronze: bronzeMaterial(THREE), pitch: material(THREE, 0x4a2f18) });
 
   // The captain's door at [col, row], barred from its south side. Bar i is
   // drawn back once pulled(i).
@@ -42,8 +52,8 @@
     for (let i = 0; i < count; i++) {
       const bar = new THREE.Group(), side = i % 2 ? -1 : 1, height = y + BAR_HEIGHTS[i];
       bar.add(box(THREE, materials.wood, 1.3, 0.16, 0.12, 0, 0, 0));
-      for (const x of [-0.45, 0.45]) bar.add(box(THREE, materials.iron, 0.09, 0.19, 0.14, x, 0, 0));
-      for (const x of [-0.62, 0.62]) frame.add(box(THREE, materials.dark, 0.12, 0.08, 0.2, c + 0.5 + x, height - 0.12, r + 1.08)); // Brackets it rests in.
+      for (const x of [-0.45, 0.45]) bar.add(box(THREE, materials.bronze, 0.09, 0.19, 0.14, x, 0, 0));
+      for (const x of [-0.62, 0.62]) frame.add(box(THREE, materials.wood, 0.12, 0.08, 0.2, c + 0.5 + x, height - 0.12, r + 1.08)); // Brackets it rests in.
       const from = c + 0.5, to = from + side * SLIDE_DIST, done = pulled(i);
       bar.position.set(done ? to : from, height, r + 1.12);
       frame.add(bar);
@@ -52,22 +62,45 @@
     scene.add(frame);
   }
 
-  // A lever on a wall plate, standing on tile [col, row] against side `wall`.
+  // Is there masonry behind the whole height of a wall plate, not just a low parapet?
+  function wallBacks(THREE, parent, { x, y, z }, dx, dz) {
+    const bricks = [];
+    parent.updateMatrixWorld?.(true);
+    parent.traverse?.(o => { if (o.isInstancedMesh && o.name?.startsWith('Wall:')) bricks.push(o); });
+    const ray = new THREE.Raycaster(), direction = new THREE.Vector3(dx, 0, dz), origin = new THREE.Vector3();
+    ray.far = 0.9;
+    return [0.38, 0.86].every(up => [-0.16, 0, 0.16].some(across => { // Any one ray per height: brick joints leave gaps.
+      ray.set(origin.set(x + Math.abs(dz) * across, y + up, z + Math.abs(dx) * across), direction);
+      return ray.intersectObjects(bricks, false).length > 0;
+    }));
+  }
+
+  // A lever standing on tile [col, row], mounted on a plate on side `wall`, or
+  // on a one-tile floor base where no wall stands tall enough to carry it.
   // pull() records it and returns how many bars are left, or null.
-  function buildLever(THREE, scene, { area, id, col, row, wall, floorY, total, pulled, pull }) {
+  function buildLever(THREE, scene, { area, id, col, row, wall, floorY, total, pulled, pull, slideFrom }) {
     ready(THREE);
     const [dx, dz, yaw] = WALL[wall], lever = new THREE.Group(), arm = new THREE.Group();
+    const mounted = wallBacks(THREE, scene, { x: col + 0.5, y: floorY, z: row + 0.5 }, dx, dz);
+    const angle = mounted ? armAngle : floorArmAngle;
     lever.name = 'RuinedFortLever';
-    lever.add(box(THREE, materials.dark, 0.36, 0.56, 0.1, 0, 0.62, 0.05)); // Wall plate.
-    arm.add(box(THREE, materials.wood, 0.08, 0.46, 0.08, 0, 0.23, 0), box(THREE, materials.iron, 0.14, 0.12, 0.14, 0, 0.5, 0));
-    arm.position.set(0, 0.62, 0.13);
-    arm.rotation.x = armAngle(pulled ? 1 : 0);
+    arm.add(box(THREE, materials.wood, 0.08, 0.46, 0.08, 0, 0.23, 0), box(THREE, materials.bronze, 0.14, 0.12, 0.14, 0, 0.5, 0));
+    if (mounted) {
+      lever.add(box(THREE, materials.wood, 0.36, 0.56, 0.1, 0, 0.62, 0.05)); // Wall plate.
+      arm.position.set(0, 0.62, 0.13);
+      const reach = wallSeat(THREE, scene, { x: col + 0.5, y: floorY + 0.62, z: row + 0.5 }, dx, dz, 0.16);
+      lever.position.set(col + 0.5 + dx * reach, floorY, row + 0.5 + dz * reach);
+    } else {
+      lever.add(box(THREE, materials.wood, 0.8, 0.12, 0.8, 0, 0.06, 0)); // Floor base.
+      for (const x of [-0.09, 0.09]) lever.add(box(THREE, materials.bronze, 0.05, 0.14, 0.42, x, 0.18, 0)); // Cheeks the arm swings between.
+      arm.position.set(0, 0.14, 0);
+      lever.position.set(col + 0.5, floorY, row + 0.5);
+    }
+    arm.rotation.x = angle(pulled ? 1 : 0);
     lever.add(arm);
-    const reach = wallSeat(THREE, scene, { x: col + 0.5, y: floorY + 0.62, z: row + 0.5 }, dx, dz, 0.16);
-    lever.position.set(col + 0.5 + dx * reach, floorY, row + 0.5 + dz * reach);
     lever.rotation.y = yaw;
     scene.add(lever);
-    const state = { arm, t: pulled ? 1 : 0, pulled };
+    const state = { arm, angle, t: pulled ? 1 : 0, pulled };
     if (!levers.has(area)) levers.set(area, []);
     levers.get(area).push(state);
     return {
@@ -80,7 +113,7 @@
         state.pulled = true;
         const audio = root.RuinInteractionAudio;
         if (left > 0) audio?.progress?.(total - left, total); else audio?.puzzleComplete?.(lever);
-        audio?.mechanism?.(lever, { size: 1 });
+        audio?.leverPull?.(lever, slideFrom);
         return { ok: true, message: left > 0 ? `Somewhere a bar grinds back. ${left} still hold the captain's door.` : "The last bar slides clear of the captain's door." };
       },
     };
@@ -131,7 +164,7 @@
     const [dx, dz, yaw] = WALL[wall], ladder = new THREE.Group();
     ladder.name = 'RuinedFortLadder';
     for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, height, 0.07, x, height / 2, 0));
-    for (let y = 0.22; y < height - 0.1; y += 0.27) ladder.add(box(THREE, materials.dark, 0.46, 0.05, 0.05, 0, y, 0));
+    for (let y = 0.22; y < height - 0.1; y += 0.27) ladder.add(box(THREE, materials.wood, 0.46, 0.05, 0.05, 0, y, 0));
     const foot = { x: col + 0.5 + dx * 0.4, y: floorY, z: row + 0.5 + dz * 0.4 };
     const clear = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz });
     const off = Math.max(clear.low, clear.high); // Indoor ladders stay upright.
@@ -173,11 +206,11 @@
       const reach = wallSeat(THREE, scene, { x: col + 0.5, y: floorY + 1.22, z: row + 0.5 }, dx, dz, 0.06);
       group.position.set(col + 0.5 + dx * reach, floorY, row + 0.5 + dz * reach);
       group.rotation.y = yaw; // Local +z faces into the room.
-      group.add(box(THREE, materials.iron, 0.14, 0.2, 0.04, 0, 1.22, 0.01));
-      group.add(box(THREE, materials.iron, 0.05, 0.05, 0.16, 0, 1.2, 0.09));
+      group.add(box(THREE, materials.bronze, 0.14, 0.2, 0.04, 0, 1.22, 0.01));
+      group.add(box(THREE, materials.bronze, 0.05, 0.05, 0.16, 0, 1.2, 0.09));
       const stick = box(THREE, materials.wood, 0.07, 0.46, 0.07, 0, 1.28, 0.18);
       stick.rotation.x = 0.22;
-      group.add(stick, box(THREE, materials.dark, 0.11, 0.1, 0.11, 0, 1.5, 0.23));
+      group.add(stick, box(THREE, materials.pitch, 0.11, 0.1, 0.11, 0, 1.5, 0.23));
       const anchor = new THREE.Group();
       anchor.name = 'RuinedFortTorchFire';
       anchor.position.set(0, 1.55, 0.23);
@@ -202,7 +235,7 @@
     const ladder = new THREE.Group();
     ladder.name = 'RuinedFortOuterLadder';
     for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, length, 0.07, x, length / 2, 0));
-    for (let y = 0.22; y < length - 0.1; y += 0.27) ladder.add(box(THREE, materials.dark, 0.46, 0.05, 0.05, 0, y, 0));
+    for (let y = 0.22; y < length - 0.1; y += 0.27) ladder.add(box(THREE, materials.wood, 0.46, 0.05, 0.05, 0, y, 0));
     ladder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(flat, up, new THREE.Vector3().crossVectors(flat, up)));
     ladder.position.set(foot.x, foot.y, foot.z);
     parent.add(ladder);
@@ -214,9 +247,9 @@
     ready(THREE);
     const hatch = new THREE.Group();
     hatch.name = 'RuinedFortHatch';
-    hatch.add(box(THREE, materials.dark, 0.72, 0.05, 0.72, 0, 0.03, 0));
+    hatch.add(box(THREE, materials.wood, 0.72, 0.05, 0.72, 0, 0.03, 0));
     for (const dx of [-0.2, 0, 0.2]) hatch.add(box(THREE, materials.wood, 0.17, 0.05, 0.62, dx, 0.06, 0));
-    hatch.add(box(THREE, materials.iron, 0.16, 0.04, 0.05, 0, 0.1, 0.22));
+    hatch.add(box(THREE, materials.bronze, 0.16, 0.04, 0.05, 0, 0.1, 0.22));
     hatch.position.set(x, y, z);
     scene.add(hatch);
     return hatch;
@@ -235,7 +268,7 @@
     for (const lever of levers.get(area) || []) {
       if (!lever.pulled || lever.t >= 1) continue;
       lever.t = Math.min(1, lever.t + dt / 0.35);
-      lever.arm.rotation.x = armAngle(lever.t);
+      lever.arm.rotation.x = lever.angle(lever.t);
     }
   }
 
