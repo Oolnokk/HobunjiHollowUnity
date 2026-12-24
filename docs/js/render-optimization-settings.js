@@ -224,13 +224,14 @@
       available: () => typeof window.ZoneVegetationCull?.setHideFadedOut === 'function',
       read: () => window.ZoneVegetationCull.snapshot?.().hideFadedOut, write: on => window.ZoneVegetationCull.setHideFadedOut(on) },
 
-    { group: 'Held items and x-ray replays', id: 'opaqueWaterNoReplays', name: 'Opaque water / slush — disable replays', on: true,
+    { group: 'Held items and x-ray replays', id: 'opaqueWaterNoReplays', name: 'Disable water / slush replays', on: true,
       applyDefaultAtStartup: true, benchmarkDefaultOn: true, // Game settings own the startup default; standalone replay tests keep the original renderer contract.
-      desc: 'Temporary performance mode: water and slush write opaque depth; no held-item, actor X-ray or wet tint replays. Swimming height is independent of this switch. Restores your other replay settings when off.',
+      desc: 'Performance mode: no held-item, actor X-ray or wet tint replays. Water and slush are opaque unless "Clear water / slush without replays" is on. Swimming height is independent of this switch. Restores your other replay settings when off.',
       available: () => typeof held()?.setOpaqueWaterNoReplays === 'function',
       read: () => held()?.isOpaqueWaterNoReplays(), write: on => held().setOpaqueWaterNoReplays(on) },
-    { group: 'Held items and x-ray replays', id: 'clearWaterNoReplays', name: 'Clear water / slush without replays', on: false,
-      desc: 'Experiment. Only acts while "Opaque water / slush" is on: water and slush turn see-through again and draw after the characters, with no replay passes.',
+    { group: 'Held items and x-ray replays', id: 'clearWaterNoReplays', name: 'Clear water / slush without replays', on: true,
+      applyDefaultAtStartup: true, benchmarkDefaultOn: true,
+      desc: 'Only acts while "Disable water / slush replays" is on: see-through water and slush drawn after the characters. Off makes them opaque.',
       available: () => typeof held()?.setClearWaterNoReplays === 'function',
       read: () => held()?.isClearWaterNoReplays(), write: on => held().setClearWaterNoReplays(on) },
     { group: 'Held items and x-ray replays', id: 'waterOnlyBranchPrune', name: 'Skip unrelated branches in water-only replays', on: true,

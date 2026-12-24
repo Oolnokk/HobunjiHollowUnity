@@ -20,10 +20,10 @@
 > problem with Painterly **Off** and confirmed that moving the depth restore
 > **before** translucent tint eliminated it.
 
-## Clear water without replays (experiment, off by default)
+## Clear water without replays (on by default)
 
 Settings → Render optimizations → **Clear water / slush without replays** acts only while
-**Opaque water / slush — disable replays** is on. `setClearWaterNoReplays` keeps water and slush blending,
+**Disable water / slush replays** is on (both default on in game settings). `setClearWaterNoReplays` keeps water and slush blending,
 draws them at render order 4.5 (after portraits, held gear and the shoulder-pet stack) and makes them write
 depth, so later outline and ink passes stop at the surface. No replay passes run.
 
