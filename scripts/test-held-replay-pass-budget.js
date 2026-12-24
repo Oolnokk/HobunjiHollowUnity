@@ -130,7 +130,7 @@ const diagnosticNames = ['lastBaseReplayCandidates', 'lastBaseOffscreenFiltered'
   'lastDistantTintCovers', 'lastWaterClipScopes', 'lastWaterClipOverflow'];
 const noReplay = new Function(block('  function resetBaseReplayDiagnostics(', '  wrappedRender.__hobunjiHeldRenderOrderWrapped')
   + `
-    const internalReplay = false, enabled = true, hasDisabledActorXray = false, allActorXrayDisabled = false, opaqueWaterNoReplays = false;
+    const internalReplay = false, enabled = true, hasDisabledActorXray = false, allActorXrayDisabled = false, opaqueWaterNoReplays = false, clearWaterNoReplays = false;
     const retiredScenes = new WeakSet(), window = {}, maskedHands = new Set();
     const heldRegistry = {}, groundRegistry = {}, topFaceGroundRegistry = {}, tintCoverRegistry = {};
     const waterOccludedRegistry = {}, waterPortraitRegistry = {};
@@ -179,7 +179,7 @@ const disabled = new Function('assert', [
     let slowClassificationFallbackEnabled=false, classificationFullScans=0, classificationForcedScans=0;
     const actorXrayEnabled={animals:false,enemies:false,player:false}, actorXrayRoots=new Map();
     let actorXrayScene=null, allActorXrayDisabled=true, hasDisabledActorXray=true;
-    let opaqueWaterNoReplays=false, opaqueNoReplayFrames=0;
+    let clearWaterNoReplays=false, opaqueWaterNoReplays=false, opaqueNoReplayFrames=0;
     const applyOpaqueSurface=()=>{};
     let actorXrayBypassFrames=0,actorXrayWaterOnlyFrames=0;
     const performance={now:()=>time}, maskedHands=new Set();

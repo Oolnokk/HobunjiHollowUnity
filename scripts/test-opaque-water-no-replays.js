@@ -14,11 +14,13 @@ const makeFixture = new Function(
   block(held,'  function forEachMaterial(', '  function prepareLight(') +
   block(held,'  function createWaterSurfaceSampler(', '  function renderOpaqueWithoutReplays(') +
   `
+  let clearWaterNoReplays=false, clearWaterVisible=false;
+  const CLEAR_WATER_RENDER_ORDER=4.5, window={};
   let opaqueWaterNoReplays=false, lastSceneScan=new WeakMap(), classificationScheduled=false;
   const opaqueSurfaceMaterialStates=new Map(), retiredScenes=new WeakSet(), scene={isScene:true};
   const tintCoverRegistry={all:new Set()}, horizontalWaterRegistry={all:new Set()};
   const scanScene=()=>{}, collectVisible=r=>[...r.all].filter(m=>m.visible!==false);
-  return {scene, registry:tintCoverRegistry.all, horizontal:horizontalWaterRegistry.all, setOpaqueWaterNoReplays, createWaterSurfaceSampler, applyOpaqueSurface, states:opaqueSurfaceMaterialStates};
+  return {scene, registry:tintCoverRegistry.all, horizontal:horizontalWaterRegistry.all, setOpaqueWaterNoReplays, setClearWaterNoReplays, createWaterSurfaceSampler, applyOpaqueSurface, states:opaqueSurfaceMaterialStates};
   `);
 const f=makeFixture();
 const mat=(props={})=>({
@@ -87,6 +89,17 @@ assert.equal(f.createWaterSurfaceSampler(f.scene)(2.5,2.5),3,'switching back to 
 f.setOpaqueWaterNoReplays(true);
 waterMat.disposeListener();assert.equal(waterMat.transparent,true);assert.equal(f.states.has(waterMat),false);
 f.setOpaqueWaterNoReplays(false);
+// Clear water within no-replay mode: blending kept, drawn late with depth, fully restored.
+waterMat.opacity=.65;wet.renderOrder=0;flood.renderOrder=-10;f.registry.add(flood);
+f.setOpaqueWaterNoReplays(true);assert.equal(f.setClearWaterNoReplays(true),true);
+assert.equal(waterMat.transparent,true);assert.equal(waterMat.depthWrite,true);assert.equal(waterMat.opacity,.65);
+assert.equal(waterMat.uniforms.uHobunjiOpaqueSurface.value,0);assert.equal(slushMat.userData.hobunjiOpaqueSlush,undefined);
+assert.equal(wet.renderOrder,4.5);assert.equal(flood.renderOrder,4.49,'flood sheet stays behind local water');
+assert.equal(unrelated.depthWrite,false);
+f.setClearWaterNoReplays(false);
+assert.equal(waterMat.transparent,false,'back to opaque');assert.equal(wet.renderOrder,0);assert.equal(flood.renderOrder,-10);
+f.setClearWaterNoReplays(true);f.setOpaqueWaterNoReplays(false);
+assert.equal(waterMat.depthWrite,false,'replay mode keeps authored materials');assert.equal(wet.renderOrder,0);assert.equal(f.states.size,0);
 const compile = new Function(block(slush,'  function compileSlushMask(', '  function applySlushTexture(')+'\nreturn compileSlushMask;')();
 const shader={vertexShader:'',fragmentShader:'#include <alphamap_fragment>'};
 compile.call({userData:{hobunjiOpaqueSlush:true}},shader);

@@ -66,6 +66,11 @@
   let classificationFullScans = 0, classificationForcedScans = 0, classificationExplicitInvalidations = 0; // Window deltas distinguish the discovery paths.
   let opaqueWaterNoReplays = false; // User-owned ordinary-depth performance mode.
   let opaqueNoReplayFrames = 0; // Base world draws that bypass all held/wet replays.
+  // Clear water within that mode: water/slush keep their blending but draw after the characters, so the
+  // ordinary depth test tints whatever is below the surface without any replay draws.
+  let clearWaterNoReplays = false;
+  let clearWaterVisible = false; // A water/slush surface was on screen in the last clear-water frame.
+  const CLEAR_WATER_RENDER_ORDER = 4.5; // After portraits, held gear and the shoulder-pet stack (1.5-4), before later effects.
   const opaqueSurfaceMaterialStates = new Map(); // One saved state per changed material, not per mesh or frame.
   let auxiliarySceneBypassRenders = 0; // Pixel Probe counts auxiliary world-frame submissions diverted before held-object bookkeeping.
 
@@ -993,7 +998,9 @@
     // >=900 overlay art and the 100000 cloud depth masks must retain their late
     // order. An editable visual category must never move these across a pass.
     const order = Number(item?.renderOrder) || 0;
-    return order <= -10000 ? -1 : order >= 900 ? 1 : 0;
+    if (order <= -10000) return -1;
+    if (order >= 900) return 1;
+    return item?.object?.userData?.hobunjiClearWaterOrder !== undefined ? 0.5 : 0; // Clear water stays behind the actors in manual order too.
   }
 
   function withVisualSort(renderer, portraitOrder, draw) {
@@ -1092,6 +1099,7 @@
     // if another Group or a manual visual rank would reverse these draws.
     // A uniform phase key (not a pairwise exception) preserves transitivity.
     const pairedPhaseCache = activePetPortrait ? new Map() : null;
+    const lateAfterWater = window.HeldObjectRenderOrder?.clearWaterLateOrder?.() ?? Infinity; // Effects above the water's order stay after it.
     const pairedPhase = item => {
       if(!pairedPhaseCache)return 0;
       if(!pairedPhaseCache.has(item)){
@@ -1099,7 +1107,10 @@
         const phase=order<=-10000?-1:
           object?.userData?.cloudForestAvatarDepthOccluder===true?1:
           object?.parent?.name==='cloud_forest_mist_cylinders' && order>=890 && order<900?2:
-          order>=900?3:0;
+          order>=900?3:
+          // Clear water follows the pair's depth stamp; later effects follow the water.
+          object?.userData?.hobunjiClearWaterOrder!==undefined?1.25:
+          order>lateAfterWater?1.5:0;
         pairedPhaseCache.set(item,phase);
       }
       return pairedPhaseCache.get(item);
@@ -1269,12 +1280,12 @@
       || a.id - b.id;
   }
 
-  function withPortraitDrawOrder(renderer, order, draw, protectNearPortrait = false, camera = null) {
+  function withPortraitDrawOrder(renderer, order, draw, protectNearPortrait = false, camera = null, keepPortraitDepth = false) {
     const drawWorld = protectNearPortrait && camera && window.Shattercasks?.withHeldBabyDepth
       ? () => window.Shattercasks.withHeldBabyDepth(camera, draw) : draw; // Base color only, never outline or depth replays.
     if ((!order && xrayRule('layers.manualOrder') !== 'on' && !previouslyPresentedPet?.avatarRef) || !renderer.setTransparentSort) return drawWorld();
     const changed = new Set(); // Depth-write states of pants-free distant portraits, restored even on an interrupted draw.
-    if (protectNearPortrait && order) {
+    if (protectNearPortrait && order && !keepPortraitDepth) {
       const pantsRanks = new Set(order.extras?.values() || []); // A wearer needs its real portrait depth to stop the pants drawn immediately afterward.
       for (const [mesh, rank] of order.ranks) {
         if (rank === order.nearest || rank.close === false || pantsRanks.has(rank)) continue;
@@ -1415,22 +1426,74 @@
     const slush = isSlushSurface(mesh);
     if (!water && !slush) return;
     forEachMaterial(mesh.material, material => {
-      if (water || material.userData?.environmentSurfaceMicroPlateauMaterial === 'slush')
-        applyOpaqueSurfaceMaterial(material, !water && slush);
+      if (!water && material.userData?.environmentSurfaceMicroPlateauMaterial !== 'slush') return;
+      if (clearWaterNoReplays) applyClearSurfaceMaterial(material, !water && slush);
+      else applyOpaqueSurfaceMaterial(material, !water && slush);
     });
+    if (clearWaterNoReplays) {
+      const data = mesh.userData || (mesh.userData = {});
+      if (data.hobunjiClearWaterOrder === undefined) data.hobunjiClearWaterOrder = Number(mesh.renderOrder) || 0;
+      // The map-wide flood sheet (negative order) stays behind local water, as authored.
+      mesh.renderOrder = Math.max(data.hobunjiClearWaterOrder,
+        CLEAR_WATER_RENDER_ORDER - (data.hobunjiClearWaterOrder < 0 ? 0.01 : 0));
+    }
+  }
+
+  // Blending is untouched. The surface writes depth so that the later shell-outline and ink passes
+  // stop at the water, as they do after the replay path's cover-depth step.
+  function applyClearSurfaceMaterial(material, slush) {
+    if (!material || opaqueSurfaceMaterialStates.has(material)) return;
+    const state = { transparent: material.transparent, depthWrite: material.depthWrite,
+      depthTest: material.depthTest, opacity: material.opacity, slush, uniform: null,
+      slushFlag: material.userData?.hobunjiOpaqueSlush,
+      uniformValue: undefined, onDispose: () => restoreOpaqueSurfaceMaterial(material) };
+    opaqueSurfaceMaterialStates.set(material, state);
+    material.addEventListener?.('dispose', state.onDispose);
+    material.depthWrite = true;
+    material.needsUpdate = true;
+  }
+
+  function restoreSurfaces() {
+    for (const material of opaqueSurfaceMaterialStates.keys()) restoreOpaqueSurfaceMaterial(material);
+    for (const mesh of tintCoverRegistry.all) {
+      const order = mesh.userData?.hobunjiClearWaterOrder;
+      if (order === undefined) continue;
+      mesh.renderOrder = order;
+      delete mesh.userData.hobunjiClearWaterOrder;
+    }
+  }
+
+  function refreshSurfaceMode() {
+    lastSceneScan = new WeakMap(); // Rediscover replacements and late tags at either transition.
+    restoreSurfaces();
+    if (opaqueWaterNoReplays) {
+      if (classificationScheduled) flushClassification();
+      for (const mesh of tintCoverRegistry.all) applyOpaqueSurface(mesh);
+    }
+    setClearWaterVisible(false);
+  }
+
+  // The shoulder-pet stack draws without depth writes; this existing helper stamps its silhouette
+  // before the water so a surface behind the wearer cannot paint over them.
+  function setClearWaterVisible(value) {
+    const changed = clearWaterVisible !== value;
+    clearWaterVisible = value;
+    if (value || changed) window.CloudForestAvatarDepthOccluder?.sync?.();
   }
 
   function setOpaqueWaterNoReplays(value) {
     const next = value === true;
     if (next === opaqueWaterNoReplays) return next;
     opaqueWaterNoReplays = next;
-    lastSceneScan = new WeakMap(); // Rediscover replacements and late tags at either transition.
-    if (next) {
-      if (classificationScheduled) flushClassification();
-      for (const mesh of tintCoverRegistry.all) applyOpaqueSurface(mesh);
-    } else {
-      for (const material of opaqueSurfaceMaterialStates.keys()) restoreOpaqueSurfaceMaterial(material);
-    }
+    refreshSurfaceMode();
+    return next;
+  }
+
+  function setClearWaterNoReplays(value) {
+    const next = value === true;
+    if (next === clearWaterNoReplays) return next;
+    clearWaterNoReplays = next;
+    refreshSurfaceMode();
     return next;
   }
 
@@ -4553,7 +4616,10 @@
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
     // Discover fresh surfaces before the native draw, without collecting replay participants.
-    for (const cover of collectVisible(tintCoverRegistry, scene)) applyOpaqueSurface(cover);
+    const covers = collectVisible(tintCoverRegistry, scene);
+    for (const cover of covers) applyOpaqueSurface(cover);
+    const clearWater = clearWaterNoReplays && covers.length > 0;
+    if (clearWaterNoReplays) setClearWaterVisible(clearWater);
     const held = collectVisible(heldRegistry, scene); // Ordinary depth remains correct when a held material is replaced in place.
     for (const mesh of held) enforceHeldMesh(mesh);
     if (maskedHands.size) updateFrontPlaneHands(held, scene, camera, 'off');
@@ -4561,7 +4627,9 @@
       ? collectVisible(waterPortraitRegistry, scene) : [];
     const order = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = order?.count || 0;
-    return withPortraitDrawOrder(this, order, () => originalRender.call(this, scene, camera), true, camera);
+    // Water drawn after the actors needs every portrait's depth, so the distant-portrait
+    // depth-write exception is skipped while clear water is on screen.
+    return withPortraitDrawOrder(this, order, () => originalRender.call(this, scene, camera), true, camera, clearWater);
   }
 
   function wrappedRender(scene, camera) {
@@ -4731,6 +4799,7 @@
       installed: true,
       enabled,
       opaqueWaterNoReplays, opaqueNoReplayFrames, opaqueSurfaceMaterials: opaqueSurfaceMaterialStates.size,
+      clearWaterNoReplays, clearWaterVisible,
       actorXrayEnabled: { ...actorXrayEnabled }, // Included in the existing x-ray diagnostics.
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
@@ -4909,6 +4978,10 @@
     setActorXrayEnabled,
     setOpaqueWaterNoReplays,
     isOpaqueWaterNoReplays: () => opaqueWaterNoReplays,
+    setClearWaterNoReplays,
+    isClearWaterNoReplays: () => clearWaterNoReplays,
+    isClearWaterVisible: () => opaqueWaterNoReplays && clearWaterNoReplays && clearWaterVisible,
+    clearWaterLateOrder: () => opaqueWaterNoReplays && clearWaterNoReplays && clearWaterVisible ? CLEAR_WATER_RENDER_ORDER : null,
     createWaterSurfaceSampler,
     setSlushSinglePassEnabled: value => { slushSinglePassEnabled = value === true; return slushSinglePassEnabled; },
     setWaterOnlyBranchPruneEnabled: value => { waterOnlyBranchPruneEnabled = value !== false; return waterOnlyBranchPruneEnabled; },

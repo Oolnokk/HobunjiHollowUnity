@@ -20,6 +20,19 @@
 > problem with Painterly **Off** and confirmed that moving the depth restore
 > **before** translucent tint eliminated it.
 
+## Clear water without replays (on by default)
+
+Settings → Render optimizations → **Clear water / slush without replays** acts only while
+**Disable water / slush replays** is on (both default on in game settings). `setClearWaterNoReplays` keeps water and slush blending,
+draws them at render order 4.5 (after portraits, held gear and the shoulder-pet stack) and makes them write
+depth, so later outline and ink passes stop at the surface. No replay passes run.
+
+- While such a surface is on screen, distant portraits keep their depth writes, so crossed portraits of
+  nearby actors can clip each other there.
+- The depth-write-free shoulder-pet stack is stamped by `cloud-forest-avatar-depth-occluder.js` just before
+  the water (render order 4.4).
+- A transparent effect that writes no depth and draws below order 4.5 can be tinted by water behind it.
+
 ## Source of truth
 
 - **Shared surface policy:** `docs/js/surface-occlusion-composer.js` —
