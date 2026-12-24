@@ -56,7 +56,7 @@
       "materialFillMode": "always",
       "transform": {
         "x": -0.28,
-        "y": 0.82,
+        "y": 0.115,
         "z": 0,
         "rx": 0,
         "ry": 0,
@@ -103,7 +103,7 @@
       "materialFillMode": "always",
       "transform": {
         "x": -0.28,
-        "y": 0.95,
+        "y": 0.245,
         "z": 0,
         "rx": 0,
         "ry": 0,
@@ -150,7 +150,7 @@
       "materialFillMode": "always",
       "transform": {
         "x": 0.0,
-        "y": 0.82,
+        "y": 0.115,
         "z": 0,
         "rx": 0,
         "ry": 0,
@@ -197,7 +197,7 @@
       "materialFillMode": "always",
       "transform": {
         "x": 0.0,
-        "y": 0.95,
+        "y": 0.245,
         "z": 0,
         "rx": 0,
         "ry": 0,
@@ -244,7 +244,7 @@
       "materialFillMode": "always",
       "transform": {
         "x": 0.28,
-        "y": 0.82,
+        "y": 0.115,
         "z": 0,
         "rx": 0,
         "ry": 0,
@@ -291,7 +291,7 @@
       "materialFillMode": "always",
       "transform": {
         "x": 0.28,
-        "y": 0.95,
+        "y": 0.245,
         "z": 0,
         "rx": 0,
         "ry": 0,

@@ -91,7 +91,7 @@
           if (tree) {
             tree.name='festival-blossom-sapling';
             const cupHeight=Math.abs(Number(vasePart?.transform?.sy)||0.2); // Quarter-sized stalk's planting depth follows the full-size pottery height.
-            const cupMidY=Number(vasePart?.transform?.y)||0.63; // Plant the smaller bloom just inside the vase rim, not entirely below it.
+            const cupMidY=Number(vasePart?.transform?.y)||0.1; // Plant the smaller bloom just inside the vase rim, not entirely below it.
             tree.position.y=cupMidY+cupHeight*0.32; // Stem emerges visibly above the upper cup.
             tree.traverse?.(child=>{
               if (child.geometry) child.userData.festivalSharedFoliage=true; // Skip shared foliage-cache GPU disposal when this festival prop is removed.

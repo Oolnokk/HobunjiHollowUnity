@@ -30,8 +30,8 @@ assert.equal(vase.parts[0].kind,'cup');
 assert.equal(vase.parts[0].materialRole,'pottery');
 const smallTable = readJson('docs/config/furniture-authored/tableSmall.json'); // Pottery bottom and table top must coincide.
 const tabletop = Math.max(...smallTable.parts.filter(p=>p.kind==='box' && p.transform.sy < 0.2).map(p=>p.transform.y+p.transform.sy/2)); // Use actual authored slab, not a guessed tile height.
-assert(Math.abs((vase.parts[0].transform.y-vase.parts[0].transform.sy/2)-tabletop)<0.03,
-  'unaltered vase sits on the full-height procedural fallback tabletop');
+assert(Math.abs(vase.parts[0].transform.y-vase.parts[0].transform.sy/2)<0.001,
+  'the authored vase rests on its own ground plane; the runtime seats it on whichever table carries it');
 const proportionSource=fs.readFileSync('docs/js/furniture-vessel-runtime.js','utf8'); // Original test missed this production height override.
 const tableScale=Number(proportionSource.match(/const SURFACE_FURNITURE_Y_SCALE = ([0-9.]+)/)?.[1]); // Shares the engine's actual scale factor.
 assert(tableScale>0&&tableScale<1 && proportionSource.includes("'tableSmall', 'tableLong'"),'tableSmall is shortened at runtime');

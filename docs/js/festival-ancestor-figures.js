@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const LIMIT = 3; // Each one-tile shrine presents up to three scaled historical figures.
-  const PLINTH_Y = .735; // Lowest point of festivalAncestors.json's carvings.
+  const PLINTH_Y = 0; // Lowest point of festivalAncestors.json's carvings.
   const CELL_COUNT = 12; // Legacy Statue Pose Bake texture API only; live carvings use HobunjiStatueCarving.
   const fallback = Object.freeze([
     {id:'unnamed_ancestor_0',name:'Unrecorded ancestor',appearance:{speciesId:'mao-ao',gender:'male',randomSeed:'tzizkhanash-stone-0',cosmetics:{}}},
