@@ -84,7 +84,7 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
 <script src="../../js/clothing-weaving-system.js?v=20261224hd9204eb"></script>
 <script src="../../js/furniture-pattern-surfaces.js?v=20261224he8f61beb"></script>
 <script src="../../js/house-wall-fixtures.js?v=20261224h4fb3950"></script>
-<script src="../../js/house-balconies.js?v=20261115hrail046"></script>
+<script src="../../js/house-balconies.js?v=20261224h2f784d1"></script>
 <script src="../../js/HousePieceGen.js?v=20261224h8311152"></script>
 </head>
 <body>
@@ -139,6 +139,7 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
           <option value="wall">Top of walls</option><option value="custom">Custom height</option></select></div>
           <div class="field"><label>Custom deck Y (above local origin)</label><input id="balconyHeight" type="number" step="0.05" value="1.4"></div></div>
         <div class="row"><label><input id="balconyRails" type="checkbox" checked> Rail exposed edges</label>
+          <label><input id="balconyTower" type="checkbox"> Tower walls under deck</label>
           <label><input id="balconyFlatRoof" type="checkbox"> Replace gabled roof with rooftop balcony</label></div>
         <div class="grid2">
           <div class="field"><label>Interior map ID</label><input id="balconyAccessMap" placeholder="map_i_building"></div>
@@ -2480,6 +2481,7 @@ function renderBalconyControls() {
   $('balconyHeight').value=current?.height ?? state.piece.base.height;
   $('balconyHeight').disabled=!current || current.heightMode!=='custom';
   $('balconyRails').checked=current?.railings!==false;
+  $('balconyTower').checked=current?.tower===true;
   $('balconyFlatRoof').checked=state.piece.roof?.style==='flat-balcony';
   $('balconyStatus').textContent=current
     ? current.id+': '+balconySet.size+' tiles · '+(current.heightMode==='custom'?('Y '+current.height):'wall top')+' · select Balcony footprint to paint'
@@ -2509,12 +2511,13 @@ $('deleteBalconyBtn').onclick=()=>{
   for(const cell of (activeBalcony()?.cells||[])) balconySet.add(cellKey(cell.x,cell.y));
   refreshBalconyGeometry();drawGrid();refreshExport();
 };
-for(const id of ['balconyHeightMode','balconyHeight','balconyRails']){
+for(const id of ['balconyHeightMode','balconyHeight','balconyRails','balconyTower']){
   $(id).addEventListener('change',()=>{
     const current=activeBalcony(); if(!current)return;pushUndo('Edit rooftop balcony height or railings');
     current.heightMode=$('balconyHeightMode').value;
     current.height=Math.max(0.05,finite($('balconyHeight').value,state.piece.base.height));
     current.railings=$('balconyRails').checked;
+    current.tower=$('balconyTower').checked;
     refreshBalconyGeometry();refreshExport();
   });
 }

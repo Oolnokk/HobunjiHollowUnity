@@ -19,6 +19,8 @@
         deckThickness: Math.max(.08, Math.min(.6, number(entry?.deckThickness, Math.max(.08, tile * .12)))), // Optional deck depth fits rounded log courses.
         railHeight: Math.max(.25, Math.min(2, number(entry?.railHeight, .46))),
         railings: entry?.railings !== false,
+        tower: entry?.tower === true, // Walls from the building's wall top up to the deck, so it rises through the roof.
+        wallTop,
         access: entry?.access || null, // A furniture/interior interaction handles the climb; the deck does not create a ground stair.
       };
     }).filter(entry => entry.cells.length);
@@ -75,7 +77,9 @@
           [r.x1-inset,y+.006,r.z0+inset],[r.x0+inset,y+.006,r.z0+inset]],
           {extensionType:'balcony',balconyId:balcony.id,extensionFace:'hatch',sourceTile:{x:hatch.x,y:hatch.y}});
       }
-      if (!balcony.railings) continue;
+      const shaftTop = y - thickness;
+      const towerRuns = balcony.tower && shaftTop > balcony.wallTop + .01;
+      if (!balcony.railings && !towerRuns) continue;
       // Merge collinear neighboring exposed edges into one beam per straight run.
       const runs = [];
       for (const side of ['north','south','west','east']) {
@@ -89,6 +93,26 @@
           else runs.push({...e,side});
         }
       }
+      if (towerRuns) {
+        const inset = balcony.tile*.14; // The deck overhangs far enough to cover wall bricks.
+        for (const run of runs) {
+          const horizontal = run.side==='north'||run.side==='south';
+          const out = run.side==='north'||run.side==='west' ? -1 : 1;
+          // A run end turns inward at an outer corner and outward at an inner (L-shaped) one.
+          const cornerShift = (at, along) => {
+            const i = Math.round(at/balcony.tile + grid/2) - (along<0 ? 1 : 0);
+            const j = Math.round(run.fixed/balcony.tile + grid/2) - (out<0 ? 1 : 0);
+            return occupied.has(horizontal?cellKey(i,j):cellKey(j,i)) ? -inset : inset;
+          };
+          const lo = run.lo+cornerShift(run.lo,-1), hi = run.hi-cornerShift(run.hi,1), fixed = run.fixed-out*inset;
+          // Outward-facing winding, matching authored walls: bottom-right, top-right, top-left, bottom-left.
+          const [right,left] = run.side==='south'||run.side==='west' ? [hi,lo] : [lo,hi];
+          const at = (d,h) => horizontal ? [d,h,fixed] : [fixed,h,d];
+          face('wall',[at(right,balcony.wallTop),at(right,shaftTop),at(left,shaftTop),at(left,balcony.wallTop)],
+            {extensionType:'balcony',balconyId:balcony.id,extensionFace:'tower_'+run.side});
+        }
+      }
+      if (!balcony.railings) continue;
       const rail = Math.max(.055,balcony.tile*.09);
       const top = y+balcony.railHeight, mid = y+balcony.railHeight*.53;
       const postPositions = new Set(); // Avoid duplicated corner posts where two runs meet.
