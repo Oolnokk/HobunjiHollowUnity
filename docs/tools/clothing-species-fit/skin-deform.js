@@ -440,7 +440,7 @@
   const make = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
   const clone = value => JSON.parse(JSON.stringify(value));
   const newRig = () => ({ schema: SCHEMA, margin: 16, loop: [], inner: [], bones: [], bind: {}, targets: {} });
-  const S = { sprites: [], slot: null, source: null, loaded: new Map(), reference: null, rig: newRig(), tool: 'deform', picked: null, undo: [], drag: null, previewRun: 0 };
+  const S = { sprites: [], slot: null, source: null, loaded: new Map(), refs: new Map(), axis: 0, rig: newRig(), tool: 'deform', picked: null, undo: [], drag: null, previewRun: 0 };
   let panel = null;
 
   const bridge = () => root.HobunjiFitBridge;
@@ -476,11 +476,14 @@
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <strong style="font-size:16px">Skin + deform</strong>
         <label>Sprite <select id="sdSprite" style="max-width:80vw"></select></label>
-        <label>Reference <select id="sdReference" style="max-width:80vw"></select></label>
+        <label><input id="sdFlip" type="checkbox"> Flip workspace</label>
         <button type="button" id="sdClose">Close</button>
       </div>
       <details id="sdGroupBox" style="margin-top:6px"><summary id="sdGroupLabel">Deform together with…</summary>
         <div id="sdGroup" style="display:flex;gap:4px 14px;flex-wrap:wrap;padding:4px 0"></div>
+      </details>
+      <details style="margin-top:4px"><summary>Show behind (not deformed)…</summary>
+        <div id="sdRefs" style="display:flex;gap:4px 14px;flex-wrap:wrap;padding:4px 0"></div>
       </details>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
         <button type="button" id="sdAuto">✨ Auto-rig</button>
@@ -501,7 +504,7 @@
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
             <label>Margin <input id="sdMargin" type="range" min="2" max="200" step="1"></label>
             <label>Stroke scale <input id="sdStroke" type="range" min="0.5" max="2" step="0.01"></label>
-            <label>Reference opacity <input id="sdOpacity" type="range" min="0" max="1" step="0.05" value="0.35"></label>
+            <label>Behind opacity <input id="sdOpacity" type="range" min="0" max="1" step="0.05" value="0.6"></label>
           </div>
         </div>
         <div style="flex:1 1 220px;max-width:420px">
@@ -525,11 +528,7 @@
     $('#sdClose').onclick = () => { panel.style.display = 'none'; };
     panel.querySelectorAll('[data-sd]').forEach(b => { b.onclick = () => setTool(b.dataset.sd); });
     $('#sdSprite').onchange = () => chooseSprite(+$('#sdSprite').value).catch(e => status(e.message));
-    $('#sdReference').onchange = async () => {
-      const sprite = S.sprites[+$('#sdReference').value];
-      S.reference = sprite ? await loadImage(sprite.url).catch(() => null) : null;
-      draw();
-    };
+    $('#sdFlip').onchange = draw;
     $('#sdOpacity').oninput = draw;
     $('#sdUndo').onclick = () => { const last = S.undo.pop(); if (last) { S.rig = JSON.parse(last); changed(); } };
     $('#sdResetPose').onclick = () => { snapshot(); resetPose(); changed(); };
@@ -585,8 +584,7 @@
     if (!S.sprites.length) { status('Pick an item with sprites in the fitter first.'); return; }
     const options = S.sprites.map((s, i) => `<option value="${i}">${s.label.replace(/[<&]/g, '')}</option>`).join('');
     $('#sdSprite').innerHTML = options;
-    $('#sdReference').innerHTML = '<option value="">none</option>' + options;
-    S.reference = null;
+    S.refs.clear();
     S.loaded.clear(); // Another item or species may reuse a file name.
     const keep = S.sprites.findIndex(s => s.name === S.slot?.name);
     const rear = S.sprites.findIndex(s => s.rear);
@@ -598,6 +596,10 @@
     $('#sdSprite').value = index;
     const image = await loadImage(S.slot.url);
     S.source = pixels(image);
+    S.refs.delete(S.slot.name);
+    $('#sdFlip').checked = S.slot.rear; // Rear art is seen mirrored in game, so author it that way round.
+    S.axis = await bridge().mirrorAxis(S.slot.path, image.naturalWidth, image.naturalHeight).catch(() => null) ?? image.naturalWidth / 2;
+    listReferences();
     S.undo = [];
     S.picked = null;
     let saved = null;
@@ -639,6 +641,31 @@
     if (!S.loaded.has(slot.name)) S.loaded.set(slot.name, pixels(await loadImage(slot.url)));
   }
 
+  function listReferences() {
+    const box = $('#sdRefs');
+    box.textContent = '';
+    for (const slot of S.sprites) {
+      if (slot === S.slot) continue;
+      const label = document.createElement('label'), check = document.createElement('input');
+      check.type = 'checkbox'; check.checked = S.refs.has(slot.name);
+      check.onchange = async () => {
+        if (!check.checked) S.refs.delete(slot.name);
+        else try { S.refs.set(slot.name, await loadImage(slot.url)); } catch (error) { status(error.message); }
+        draw();
+      };
+      label.append(check, ' ' + slot.label);
+      box.appendChild(label);
+    }
+  }
+
+  // Sprite pixel x -> workspace x, as { a, b } in x' = a*x + b. `rear` sprites appear mirrored about the
+  // character's centre line in game, so references of the other view line up where they are really seen.
+  function placement(rear, width) {
+    const shift = S.slot.rear ? width - 2 * S.axis : 0;
+    const a = rear ? -1 : 1, b = (rear ? 2 * S.axis : 0) + shift;
+    return $('#sdFlip').checked === S.slot.rear ? { a, b } : { a: -a, b: width - b };
+  }
+
   async function loadGroup() {
     for (const slot of S.sprites) if (slot !== S.slot && S.rig.group?.includes(slot.name)) await loadMember(slot);
     const box = $('#sdGroup');
@@ -652,6 +679,7 @@
           if (check.checked) await loadMember(slot);
           snapshot();
           S.rig.group = (S.rig.group || []).filter(name => name !== slot.name).concat(check.checked ? [slot.name] : []);
+          if (check.checked && S.rig.loop.length >= 3) coverGroup(S.rig);
           changed();
         } catch (error) { status(error.message); }
       };
@@ -693,11 +721,17 @@
 
   const boundArt = () => composite(members().map(m => m.source.canvas), [S.source.canvas.width, S.source.canvas.height]);
 
+  // Followers ride the selected sprite's bones; only the margin widens to take in their art.
+  function coverGroup(rig) {
+    const art = pixels(boundArt());
+    fitMargin(art.data, art.canvas.width, art.canvas.height, rig);
+  }
+
   function autoRig() {
-    const art = pixels(boundArt()), t = target(), [w, h] = [art.canvas.width, art.canvas.height];
-    const found = autorig(art.data, w, h, { tolerance: sensitivity() });
+    const { canvas, data } = S.source, t = target();
+    const found = autorig(data, canvas.width, canvas.height, { tolerance: sensitivity() }); // Followers add no bones.
     if (found.loop.length < 3) { status('No outline found on this sprite.'); return; }
-    fitMargin(art.data, w, h, found);
+    coverGroup(found);
     S.rig = { ...newRig(), ...found, source: S.rig.source, group: S.rig.group };
     S.rig.targets = { [S.slot.name]: { size: t.size, stroke: t.stroke, joints: clone(found.bind) } };
     setTool('deform');
@@ -746,25 +780,34 @@
     stage.width = w * z; stage.height = h * z;
     const x = stage.getContext('2d');
     x.imageSmoothingEnabled = false;
-    if (S.reference) { x.globalAlpha = +$('#sdOpacity').value; x.drawImage(S.reference, 0, 0, w * z, h * z); }
+    const art = (image, rear) => {
+      const { a, b } = placement(rear, w);
+      x.setTransform(a * z, 0, 0, z, b * z, 0);
+      x.drawImage(image, 0, 0, w, h);
+      x.setTransform(1, 0, 0, 1, 0, 0);
+    };
+    const followers = groupSlots().map(slot => slot.name);
+    x.globalAlpha = +$('#sdOpacity').value;
+    for (const slot of S.sprites) if (S.refs.has(slot.name) && slot !== S.slot && !followers.includes(slot.name)) art(S.refs.get(slot.name), slot.rear);
     x.globalAlpha = 1;
     const rigged = S.rig.loop.length >= 3;
-    x.drawImage(editingBind() || !rigged || !S.cache ? boundArt() : S.cache, 0, 0, w * z, h * z);
+    art(editingBind() || !rigged || !S.cache ? boundArt() : S.cache, S.slot.rear);
     const joints = shown(), px = stage.width / Math.max(1, stage.clientWidth); // one CSS pixel in canvas units
-    const line = (a, b) => { x.beginPath(); x.moveTo(joints[a][0] * z, joints[a][1] * z); x.lineTo(joints[b][0] * z, joints[b][1] * z); x.stroke(); };
+    const { a, b } = placement(S.slot.rear, w), sx = v => (a * v + b) * z;
+    const line = (from, to) => { x.beginPath(); x.moveTo(sx(joints[from][0]), joints[from][1] * z); x.lineTo(sx(joints[to][0]), joints[to][1] * z); x.stroke(); };
     if (rigged) { // margin edge: art beyond it is left out
       const tris = meshTriangles(S.rig, joints, (S.rig.margin ?? 16) * (editingBind() ? 1 : target().stroke), []);
       x.strokeStyle = '#f472b6'; x.lineWidth = px; x.setLineDash([6 * px, 5 * px]);
-      for (let i = 1; i < tris.length; i += 2) { x.beginPath(); x.moveTo(tris[i][1][0] * z, tris[i][1][1] * z); x.lineTo(tris[i][2][0] * z, tris[i][2][1] * z); x.stroke(); }
+      for (let i = 1; i < tris.length; i += 2) { x.beginPath(); x.moveTo(sx(tris[i][1][0]), tris[i][1][1] * z); x.lineTo(sx(tris[i][2][0]), tris[i][2][1] * z); x.stroke(); }
       x.setLineDash([]);
     }
     x.strokeStyle = '#22d3ee'; x.lineWidth = 2 * px;
-    for (const [a, b] of segments()) if (joints[a] && joints[b]) line(a, b);
+    for (const [from, to] of segments()) if (joints[from] && joints[to]) line(from, to);
     x.font = `${12 * px}px system-ui`;
     for (const [id, p] of Object.entries(joints)) {
-      x.beginPath(); x.arc(p[0] * z, p[1] * z, 7 * px, 0, Math.PI * 2);
+      x.beginPath(); x.arc(sx(p[0]), p[1] * z, 7 * px, 0, Math.PI * 2);
       x.fillStyle = S.picked === id ? '#facc15' : '#db2777'; x.fill();
-      x.fillStyle = '#fff'; x.fillText(id, p[0] * z + 9 * px, p[1] * z - 6 * px);
+      x.fillStyle = '#fff'; x.fillText(id, sx(p[0]) + 9 * px, p[1] * z - 6 * px);
     }
   }
 
@@ -808,7 +851,8 @@
   function eventPoint(event) {
     const stage = $('#sdStage'), rect = stage.getBoundingClientRect(), z = zoomFor();
     const k = stage.width / rect.width / z;
-    return { p: [(event.clientX - rect.left) * k, (event.clientY - rect.top) * k], reach: 16 * k };
+    const { a, b } = placement(S.slot.rear, view()[0]);
+    return { p: [((event.clientX - rect.left) * k - b) / a, (event.clientY - rect.top) * k], reach: 16 * k };
   }
 
   function addJoint(p) {

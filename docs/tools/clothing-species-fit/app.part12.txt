@@ -744,6 +744,16 @@ window.addEventListener('hobunji-clothing-fit-three-ready',()=>{
 window.HobunjiFitBridge={
   context:()=>({garment:garmentRecord(),species:E.species.value,gender:E.gender.value,
     assetUrl}),
+  // PNG x that lands on the character's centre line: the rear view mirrors the sprite about it.
+  async mirrorAxis(path,width,height){
+    await runtimePortraitSet();
+    const option=R.three.cosmetics?.optionCache?.get(garmentRecord()?.id),variant=`${E.species.value}_${E.gender.value}`;
+    const wanted=String(path).replace(/^\.\//,'').replace(/^assets\//,'');
+    const layer=(option?.variantLayers?.[variant]||option?.layers||[]).find(l=>[l.url,l.behindUrl].some(url=>url&&url.endsWith(wanted)));
+    if(!layer)return null;
+    const xform=layer.xformPreset?getPortraitXformPreset(layer.xformPreset):layer,frame=layer.frame||{x:0,width,height};
+    return frame.x+frame.width/2-(xform.ay||0)*frame.height/(xform.sx||1);
+  },
   async preview(sprites,version){ // version keys the art: tint results are cached by url, so each edit needs its own.
     const runtime=await runtimePortraitSet();
     const garment=garmentRecord(),option=R.three.cosmetics?.optionCache?.get(garment?.id);
