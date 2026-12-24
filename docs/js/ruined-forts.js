@@ -25,8 +25,13 @@
      GATE_H = 2.6, KEEP_H = 2.5, RANGE_H = 2.0; // Ranges sit at wall height so their canopies join the wall's.
   const RUIN_TOWER_H = 4.8, ROOFED_CHANCE = 0.7; // Lone towers: most still stand to full height under one canopy.
   const PARAPET_H = 0.45, PARAPET_T = 0.22;
-  const WONK = 0.07;          // Largest vertex offset, in tiles.
-  const FLARE = 0.25; // How far wall feet spread past the footprint, in tiles.
+  // Walkers stop at the footprint itself, so what is drawn must barely pass it.
+  const WONK = 0.07;          // Largest vertical vertex offset, in tiles.
+  const WONK_OUT = 0.02;      // Largest sideways one.
+  const FLARE = 0.04; // How far wall feet spread past the footprint, in tiles.
+  // Exterior bricks: thinned and sunk so their fronts stand about 0.05 tiles
+  // proud of the face, and shallow enough not to poke through a parapet.
+  const BRICK_DEPTH = 0.3, BRICK_SINK = 0.06;
   const SEGMENT = 1.8;        // Longest un-jointed run of a surface.
   const BACKING_INSET = 0.05; // Keeps the stone backing behind the brick faces.
   const COURTYARD_GUARDS = 4;
@@ -184,8 +189,9 @@
     if (plan.roofed) { // A closed deck and its short parapet, under the canopy.
       const H = RUIN_TOWER_H;
       addDeck(out, 1, 1, 6, 6, H);
-      for (const [x0, z0, x1, z1] of [[1, 1, 6, 1 + PARAPET_T], [1, 6 - PARAPET_T, 6, 6], [1, 1 + PARAPET_T, 1 + PARAPET_T, 6 - PARAPET_T], [6 - PARAPET_T, 1 + PARAPET_T, 6, 6 - PARAPET_T]]) {
-        addBox(out, seed, x0, z0, x1, z1, H, H + PARAPET_H);
+      const gaps = parapetGaps(plan);
+      for (const [side, x0, z0, x1, z1] of [['n', 1, 1, 6, 1 + PARAPET_T], ['s', 1, 6 - PARAPET_T, 6, 6], ['w', 1, 1 + PARAPET_T, 1 + PARAPET_T, 6 - PARAPET_T], ['e', 6 - PARAPET_T, 1 + PARAPET_T, 6, 6 - PARAPET_T]]) {
+        addParapet(out, seed, side, gaps, x0, z0, x1, z1, H, H + PARAPET_H);
       }
     } else if (plan.roofStub) { // A surviving scrap of roof deck on the low side.
       const x = 3.5 - plan.shear.x * 1.3, z = 3.5 - plan.shear.z * 1.3;
@@ -218,7 +224,7 @@
   function wonk(seed, p) {
     const key = p.map(v => Math.round(v * 50)).join(',');
     const r = makeRng(hash(seed + ':' + key));
-    const dx = (r() * 2 - 1) * WONK, dy = (r() * 2 - 1) * WONK, dz = (r() * 2 - 1) * WONK;
+    const dx = (r() * 2 - 1) * WONK_OUT, dy = (r() * 2 - 1) * WONK, dz = (r() * 2 - 1) * WONK_OUT;
     return [p[0] + dx, p[1] <= 0.001 ? p[1] : p[1] + dy, p[2] + dz]; // Feet stay on the ground.
   }
 
@@ -277,8 +283,46 @@
     (out.decks ||= []).push([[x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0]].map(out.transform));
   }
 
+  // Parapets do not collide, so they must be open wherever someone walks: tile
+  // edges ("x,z,side") that a ladder crosses or where two level roofs join.
+  const EDGE_SIDE = { '0,-1': 'n', '0,1': 's', '-1,0': 'w', '1,0': 'e' };
+  function parapetGaps(plan) {
+    const gaps = new Set();
+    const open = (tile, to) => gaps.add(tile[0] + ',' + tile[1] + ',' + EDGE_SIDE[(to[0] - tile[0]) + ',' + (to[1] - tile[1])]);
+    for (const way of accessPlan(plan, (plan.variant === 'tower' ? TOWER_INTERIOR : INTERIOR).ladderSpots).exterior) {
+      open(way.top, way.foot);
+      if (way.from) open(way.foot, way.top);
+    }
+    for (const a of plan.sections || []) for (const b of plan.sections) {
+      if (a === b || a.tilt !== b.tilt || a.height !== b.height) continue;
+      for (let x = a.x; x < a.x + a.w; x++) for (let z = a.y; z < a.y + a.h; z++) {
+        for (const to of [[x, z - 1], [x, z + 1], [x - 1, z], [x + 1, z]]) {
+          if (to[0] >= b.x && to[0] < b.x + b.w && to[1] >= b.y && to[1] < b.y + b.h) open([x, z], to);
+        }
+      }
+    }
+    return gaps;
+  }
+
+  // One side of a roof's parapet, broken at its open tile edges.
+  function addParapet(out, seed, side, gaps, x0, z0, x1, z1, y0, y1) {
+    const alongX = side === 'n' || side === 's';
+    const row = side === 'n' ? Math.floor(z0) : side === 's' ? Math.ceil(z1) - 1 : side === 'w' ? Math.floor(x0) : Math.ceil(x1) - 1;
+    const end = alongX ? x1 : z1;
+    const run = (from, to) => {
+      if (to - from > 0.05) addBox(out, seed, ...(alongX ? [from, z0, to, z1] : [x0, from, x1, to]), y0, y1);
+    };
+    let from = alongX ? x0 : z0;
+    for (let k = Math.floor(from); k < end; k++) {
+      if (!gaps.has((alongX ? k + ',' + row : row + ',' + k) + ',' + side)) continue;
+      run(from, k);
+      from = k + 1;
+    }
+    run(from, end);
+  }
+
   // One house piece: body, short roof wall, and a dark doorway when it has one.
-  function pieceSurfaces(plan, piece) {
+  function pieceSurfaces(plan, piece, gaps) {
     const out = { faces: [], masks: [] };
     out.transform = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]]
       : flare(p, piece.x, piece.y, piece.x + piece.w, piece.y + piece.h, piece.height));
@@ -295,15 +339,16 @@
     } else addBox(out, seed, x0, z0, x1, z1, 0, top, { skip: 't' });
     addDeck(out, x0, z0, x1, z1, top);
     const y1 = top + PARAPET_H;
-    if (piece.parapet.includes('n')) addBox(out, seed, x0, z0, x1, z0 + PARAPET_T, top, y1);
-    if (piece.parapet.includes('s')) addBox(out, seed, x0, z1 - PARAPET_T, x1, z1, top, y1);
-    if (piece.parapet.includes('w')) addBox(out, seed, x0, z0 + PARAPET_T, x0 + PARAPET_T, z1 - PARAPET_T, top, y1);
-    if (piece.parapet.includes('e')) addBox(out, seed, x1 - PARAPET_T, z0 + PARAPET_T, x1, z1 - PARAPET_T, top, y1);
+    const rim = (side, ...box) => { if (piece.parapet.includes(side)) addParapet(out, seed, side, gaps, ...box, top, y1); };
+    rim('n', x0, z0, x1, z0 + PARAPET_T);
+    rim('s', x0, z1 - PARAPET_T, x1, z1);
+    rim('w', x0, z0 + PARAPET_T, x0 + PARAPET_T, z1 - PARAPET_T);
+    rim('e', x1 - PARAPET_T, z0 + PARAPET_T, x1, z1 - PARAPET_T);
     return out;
   }
 
   // The arch carrying the wall walk over the open gate.
-  function gateSurfaces(plan) {
+  function gateSurfaces(plan, gaps) {
     const out = { faces: [], masks: [] };
     const { x, y, w } = plan.gate;
     const x0 = x, x1 = x + w, z0 = y, z1 = y + 1;
@@ -313,7 +358,7 @@
     addBox(out, plan.seed, x0, z0, x1, z1, 1.9, WALL_H, { skip: 'ewt' });
     addDeck(out, x0, z0, x1, z1, WALL_H);
     addSurface(out, plan.seed, [[x0, 1.9, z0], [x1, 1.9, z0], [x1, 1.9, z1], [x0, 1.9, z1]], { noMask: true }); // Underside.
-    addBox(out, plan.seed, x0, z1 - PARAPET_T, x1, z1, WALL_H, WALL_H + PARAPET_H);
+    addParapet(out, plan.seed, 's', gaps, x0, z1 - PARAPET_T, x1, z1, WALL_H, WALL_H + PARAPET_H);
     return out;
   }
 
@@ -326,8 +371,9 @@
 
   function exteriorPieces(plan) {
     if (plan.variant === 'tower') return [{ id: 'tower', surfaces: towerSurfaces(plan) }];
-    return plan.pieces.map(piece => ({ id: piece.id, surfaces: pieceSurfaces(plan, piece) }))
-      .concat({ id: 'gate_arch', surfaces: gateSurfaces(plan) });
+    const gaps = parapetGaps(plan);
+    return plan.pieces.map(piece => ({ id: piece.id, surfaces: pieceSurfaces(plan, piece, gaps) }))
+      .concat({ id: 'gate_arch', surfaces: gateSurfaces(plan, gaps) });
   }
 
   // ── Roof access ───────────────────────────────────────────────────
@@ -1117,7 +1163,7 @@
         elevationY,
         wallBuilder: deps.wallBuilder,
         matStone: backing,
-        wbOpts: { backing: false, unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 },
+        wbOpts: { backing: false, unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, BRICK_DEPTH], postTranslate: [0, 0, -BRICK_SINK], brickJitter: { rotYDeg: 4, shiftU: 0.04, shiftV: 0.03 },
           keepBrick: p => !masks.some(m => (p.x - m.x) ** 2 + (p.y - m.y) ** 2 + (p.z - m.z) ** 2 < m.r * m.r) },
       });
       built.name = 'RuinedFortPiece_' + id;

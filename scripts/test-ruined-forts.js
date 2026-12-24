@@ -58,13 +58,14 @@ for (let seed = 1; seed <= 40; seed++) {
   assert(!boxes.some(([x0, z0, x1, z1, bottom]) => bottom === 0 && plan.gate.x + 1.5 > x0 && plan.gate.x + 1.5 < x1 && plan.H - 0.5 > z0 && plan.H - 0.5 < z1), 'gate is open');
 }
 
-// Wall feet spread about a quarter tile past the footprint without enlarging the locale.
+// Walkers stop at the footprint, so wall feet may barely pass it.
 for (const variant of ['fort', 'tower']) {
   const plan = forts._test.planFor(variant, 3, 0);
   const edge = variant === 'tower' ? 1 : 0; // Outline of the west face; a tower's rubble lies loose beyond it.
-  const feet = forts._test.exteriorPieces(plan).flatMap(p => p.surfaces.faces).flatMap(f => f.v)
-    .filter(v => v[1] < 0.01 && Math.abs(v[0] - (edge - 0.25)) < 0.1);
-  assert(feet.length > 4, `${variant} wall feet spread past the footprint`);
+  const feet = forts._test.exteriorPieces(plan).filter(p => p.id !== 'gate_arch').flatMap(p => p.surfaces.faces).flatMap(f => f.v)
+    .filter(v => v[1] < 0.01 && Math.abs(v[0] - edge) < 0.15);
+  assert(feet.length > 4, `${variant} has wall feet on its west face`);
+  assert(feet.every(v => v[0] > edge - 0.1), `${variant} wall feet stay close to the footprint`);
   assert.strictEqual(forts._test.localeDef(plan).cols, plan.W);
 }
 
@@ -261,6 +262,24 @@ const checkAccess = (plan, spots, label) => {
     else assert(plan.courtyard.some(t => t.x === w.foot[0] && t.y === w.foot[1]), `${label}: ladder stands on open ground`);
   }
   indoorWays += access.interior.length; outdoorWays += access.exterior.length;
+  // No parapet (which does not collide) stands where a ladder crosses a roof edge.
+  const built = forts._test.exteriorPieces(plan);
+  for (const w of access.exterior) for (const [piece, tile, to] of [[w.piece, w.top, w.foot], [w.from, w.foot, w.top]]) {
+    if (!piece) continue;
+    const x = tile[0] + 0.5 + (to[0] - tile[0]) * 0.39, z = tile[1] + 0.5 + (to[1] - tile[1]) * 0.39; // Middle of the parapet's thickness.
+    const faces = built.find(p => p.id === (plan.variant === 'tower' ? 'tower' : piece.id === 'gatehouse' ? 'gate_arch' : piece.id)).surfaces.faces;
+    const blocking = faces.some(f => {
+      if (f.tag !== 'wall') return false;
+      const [xs, ys, zs] = [0, 1, 2].map(i => f.v.map(v => v[i]));
+      // The tower leans, so compare in its unleaned frame.
+      const lean = plan.variant === 'tower' ? Math.min(...ys) * plan.leanAmount : 0;
+      const px = x + lean * (plan.lean?.x || 0), pz = z + lean * (plan.lean?.z || 0);
+      return Math.min(...ys) > piece.height - 0.2 && Math.max(...ys) > piece.height + 0.2
+        && px > Math.min(...xs) && px < Math.max(...xs) && pz > Math.min(...zs) - 0.05 && pz < Math.max(...zs) + 0.05
+        && (to[1] !== tile[1] || (px > Math.min(...xs) - 0.05 && px < Math.max(...xs) + 0.05));
+    });
+    assert(!blocking, `${label}: parapet across the ladder on ${piece.id}`);
+  }
   const stash = forts._test.stashPlan(plan, spots === INTERIOR.ladderSpots ? INTERIOR : TOWER_INTERIOR);
   assert.strictEqual(stash.roof.length + stash.indoor.length, 3, `${label}: three hidden chests`);
   const taken = access.interior.flatMap(w => [w.hatch, w.arrive]).concat(access.exterior.flatMap(w => [w.top, w.foot])).map(String);
