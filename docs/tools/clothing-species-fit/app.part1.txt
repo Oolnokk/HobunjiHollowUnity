@@ -59,6 +59,7 @@ const R={
   logs:[]
 }; // Runtime-only repository, imported overlay, and 3D preview state.
 
+let storageOverflow=false; // True while localStorage is rejecting saves.
 let A=loadState(); // Persistent target species+gender grids.
 let mode=A.settings?.mode||'fit'; // Current UI mode.
 let dragIndex=null; // Active target-grid point during pointer drag.
@@ -101,9 +102,11 @@ function migrateLegacyV1(){
 }
 function loadState(){
   try{
-    const v=JSON.parse(localStorage.getItem(STORE)||'null');
+    let v=JSON.parse(localStorage.getItem(STORE)||'null');
+    const spill=window.HobunjiFitStateStore?.loaded; // IndexedDB copy written when localStorage was full (see saveState).
+    if(spill&&!(Number(v?.savedAt)>=Number(spill.savedAt)))v=spill;
     if(v&&(v.version===2||v.version===3||v.version===4)&&v.gridSize===GRID_SIZE){
-      return{version:4,gridSize:GRID_SIZE,baseTransforms:v.baseTransforms||{},localOffsets:v.localOffsets||{},maskPreviewTransforms:v.maskPreviewTransforms||{},contourFits:v.contourFits||{},headbandSplines:v.headbandSplines||{},recipes:v.recipes||{},holeDeforms:v.holeDeforms||{},silhouettePins:v.silhouettePins||{},settings:v.settings||{}};
+      return{version:4,gridSize:GRID_SIZE,savedAt:v.savedAt||0,baseTransforms:v.baseTransforms||{},localOffsets:v.localOffsets||{},maskPreviewTransforms:v.maskPreviewTransforms||{},contourFits:v.contourFits||{},headbandSplines:v.headbandSplines||{},recipes:v.recipes||{},holeDeforms:v.holeDeforms||{},silhouettePins:v.silhouettePins||{},settings:v.settings||{}};
     }
     return migrateLegacyV1()||fresh();
   }catch{return migrateLegacyV1()||fresh()}
@@ -118,7 +121,16 @@ function saveState(){
     headbandEditCurve:E.headbandEditCurve.value,headbandView:E.headbandView.value,
     headbandWholeDrag:E.headbandWholeDrag.checked // Remembers whether mobile touch moves a whole curve or just one node.
   };
-  localStorage.setItem(STORE,JSON.stringify(A));
+  A.savedAt=Date.now();
+  try{localStorage.setItem(STORE,JSON.stringify(A));storageOverflow=false}
+  catch(error){spillState(error)} // A full quota must never abort the button or drag handler that called us.
+}
+function spillState(error){
+  const first=!storageOverflow;storageOverflow=true;
+  const store=window.HobunjiFitStateStore;
+  const lost=reason=>log(`WARNING fit progress is NOT being saved (${reason}). Use Export JSON before closing this page.`);
+  if(!store)return lost(error.name);
+  store.write(A).then(()=>{if(first)log('Browser localStorage is full; fit progress is now saved to IndexedDB instead.')},failure=>lost(failure?.name||error.name));
 }
 function fitRegion(){return E.fitRegion.value==='headwear'?'headwear':'body'} // Controls which selection, overlay, and calibration key are active.
 function snapshot(){return JSON.stringify({baseTransforms:A.baseTransforms,localOffsets:A.localOffsets,maskPreviewTransforms:A.maskPreviewTransforms,contourFits:A.contourFits,headbandSplines:A.headbandSplines,holeDeforms:A.holeDeforms,silhouettePins:A.silhouettePins})}

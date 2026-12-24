@@ -196,7 +196,7 @@ function buildFittedLayerArchivePlan(layers,selection){
     );
     let outputName=existing&&!shared?existing:fittedFallbackAssetPath(layer,selection);
     const collides=name=>used.has(name.toLowerCase())||
-      (name!==existing&&archiveAssetUsedByAnyGarment(name));
+      ((name!==existing||shared)&&archiveAssetUsedByAnyGarment(name)); // A shared file keeps its name only by never being overwritten.
     if(collides(outputName)){
       const suffix=safeName(layer.path.join('_'));
       const base=outputName.replace(/\.png$/i,'');

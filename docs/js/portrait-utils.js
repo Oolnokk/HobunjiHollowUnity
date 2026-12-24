@@ -2180,7 +2180,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     // Overflow reuse is based on the exact resolved draw sequence, not a cosmetic ID.
     // Missing images, mutable authoring overrides and pixel-dye effects remain uncached.
     if (typeof renderOptions.reuseHatOverflow==='function' && !layerImageOverrides && imageForTint===_imageForTint) {
-      const entries=order.flatMap(key=>hatDraw[key]); // Preserve authored front/rear layer order.
+      const entries=order.flatMap(key=>hatDraw[key]).filter(({layer})=>layer.url); // Preserve authored front/rear layer order; skip layers hidden in this view.
       if(entries.every(({layer,tint})=>layer.url && imgMap.get(layer.url) instanceof Image && !layer.pixelDye && tint?.options?.cacheEnabled!==false)){
         const layers=entries.map(({layer,tint,filter})=>({image:imgMap.get(layer.url),url:layer.url,xform:resolveXform(layer),tint:tint||filter}));
         if(renderOptions.reuseHatOverflow(layers)){if(_needsScale)ctx.restore();return;}
@@ -2568,7 +2568,7 @@ function _extractLayersFromParts(partsJson, paletteLayerMap, allowNonPortraitAss
           const paletteColorKey = (layerRole && paletteLayerMap) ? (paletteLayerMap[layerRole] || null) : null;
           layers.push({
             url: portraitRelPath(imgUrl),
-            ...(layer?.behindImage?.url ? { behindUrl: portraitRelPath(layer.behindImage.url) } : {}), // Keep rear-only artwork attached to its matching front layer and material role.
+            ...(layer?.behindImage?.hidden ? { behindUrl: '' } : layer?.behindImage?.url ? { behindUrl: portraitRelPath(layer.behindImage.url) } : {}), // Keep rear-only artwork attached to its matching front layer and material role; hidden drops the layer from behind.
             ...(layer.image?.frame ? { frame: { ...layer.image.frame } } : {}), // Padded PNG (big hats): where the standard layer canvas sits inside it.
             ...(layer?.behindImage?.frame ? { behindFrame: { ...layer.behindImage.frame } } : {}),
             ax:  xf.ax     ?? 0,

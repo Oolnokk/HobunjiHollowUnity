@@ -37,6 +37,26 @@
     await Promise.all(Array.from({length:Math.min(4,count)},worker));
     return output.join('');
   }
+  // Overflow home for the fit autosave: localStorage is small and shared by every page on this host.
+  const openStateDb=()=>new Promise((resolve,reject)=>{
+    const request=indexedDB.open('hobunji_clothing_species_fit',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('state');
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  });
+  const stateRequest=async(mode,run)=>{
+    const db=await openStateDb();
+    try{return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('state',mode),request=run(tx.objectStore('state'));
+      tx.oncomplete=()=>resolve(request.result);tx.onerror=tx.onabort=()=>reject(tx.error);
+    });}finally{db.close();}
+  };
+  window.HobunjiFitStateStore={loaded:null,write:state=>stateRequest('readwrite',store=>store.put(state,'autosave'))};
+  if(typeof indexedDB!=='undefined')try{
+    window.HobunjiFitStateStore.loaded=await Promise.race([
+      stateRequest('readonly',store=>store.get('autosave')),
+      new Promise(resolve=>setTimeout(resolve,3000)) // A blocked database must not hold up the editor.
+    ])||null;
+  }catch(error){console.warn('Fit autosave database unavailable',error);}
   try{
     const spline=await fetchPart('headband-spline-fit.js'); // Load sprite-only spline math before the core editor.
     (0,eval)(spline);
