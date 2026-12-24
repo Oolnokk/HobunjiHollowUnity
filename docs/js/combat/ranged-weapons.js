@@ -2781,6 +2781,7 @@
       }
       if (action.kind === 'fire' && !action.fired && action.t >= (action.releaseAtS ?? action.durationS * fireReleaseFrac(def))) {
         action.fired = true;
+        if (c.isTribeHunter) c._tribeChargeS = 5; // Tribe hunters throw once, then get 5s to rush in with the melee weapon.
         if (def.rangedType !== 'thrown') setLoaded(itemKey, false, c); // A thrown weapon never enters the reload state; a fresh throwable is available after recovery.
         playRangedActionSfx(itemKey, 'fire', c);
         spawnVolley(itemKey, c.x, c.y, c._rangedAimAngle, 'bandit', c, null, c._rangedAimPitch || 0, staged ? { stagedTarget: targetPlayer } : null);
@@ -2805,11 +2806,18 @@
     const ledgeSeparated = !staged && distToPlayer < minRange && ledgesBlockMeleeApproach(c, targetPlayer); // Don't switch to an impossible melee path just because two ledges are horizontally close.
     c._rangedLedgeSeparation = ledgeSeparated; // Read by mobile NPC ranged diagnostics.
     if (!c.rampartPost && distToPlayer < minRange && (staged || canMeleeReach(c, targetPlayer)) && !ledgeSeparated) { c._rangedMode = false; return null; } // A staged duel skips the ledge/reach probes.
+    if (c._tribeChargeS > 0 && !c.rampartPost && !staged) {
+      c._tribeChargeS -= dt; // Time-boxed, so a target the charge cannot reach gets thrown at again.
+      // Height only: the straight-line obstacle probe would cancel the charge behind every tree the pathing can walk around.
+      const rise = deps.worldSurfaceY ? Math.abs(deps.worldSurfaceY(c.x, c.y) - deps.worldSurfaceY(targetPlayer.x, targetPlayer.y)) : 0;
+      if (!(rise > 0.65)) { c._rangedMode = false; return null; } // The melee AI owns the approach and the swing.
+      c._tribeChargeS = 0;
+    }
     c._rangedMode = true;
     const aimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
     const ordinaryBandit = c.enemyLoadoutKind?.startsWith('bandit:') === true; // Special archer/caster encounter variants retain their authored ranged standoff behavior.
     if (distToPlayer > maxRange) {
-      if (!ordinaryBandit) return { aimAngle, moving: false, handled: true, holdingRange: true };
+      if (!ordinaryBandit && !c.isTribeHunter) return { aimAngle, moving: false, handled: true, holdingRange: true };
       const moving = deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, c.def.chaseSpeed, dt); // Out-of-range bandits close ground rather than stand outside their shooting envelope.
       c._banditTactic = 'ranged-pursuit';
       return { aimAngle, moving, handled: true, holdingRange: !moving };
@@ -2817,7 +2825,7 @@
 
     if (staged && staging.bothHidden(c, targetPlayer)) return abstractBanditVolley(c, targetPlayer, itemKey, def, staging);
     const closeRange = Math.max(minRange * 1.45, Math.min(maxRange * 0.65, deps.TILE * 4.75)); // Keep a firing standoff without allowing ranged troops to stand across the entire hostile aggro radius.
-    if (ordinaryBandit && !staged && distToPlayer > closeRange) {
+    if ((ordinaryBandit || c.isTribeHunter) && !staged && distToPlayer > closeRange) {
       const approachSeconds = c._rangedApproachS || 0; // Capped sprint between shots; ensures they still periodically fire at a fleeing opponent.
       if (c._rangedCooldownT > 0 || approachSeconds < 1.15) {
         const moving = deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, c.def.chaseSpeed, dt);
