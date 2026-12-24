@@ -106,7 +106,7 @@ assert.equal(stock.fruit, 1); assert.equal(win.FarmProduction.entries()[0].queue
 assert.equal(approach(), null, 'running processor does not consume another item');
 calendar.time01 = .5; win.FarmProduction.tick();
 assert.match(approach().activity, /collecting processed/);
-hour = 19; finish(); assert.equal(inventory.juice, undefined, 'off-shift work cancels');
+hour = 21; finish(); assert.equal(inventory.juice, undefined, 'night work cancels');
 hour = 10; assert.match(approach().activity, /collecting processed/); finish();
 assert.equal(stock.juice, 2); assert.equal(inventory.juice, undefined); assert.equal(xp.at(-1)[1], 'processingCollect');
 assert.equal(quality.at(-1)[1],2,'large family processor output uses worker usefulness');

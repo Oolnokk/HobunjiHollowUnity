@@ -8,7 +8,7 @@
     "js/npc-activity-planner.js?v=20261220h445da19",
     "js/npc-scheduling.js?v=20261220hc85b524",
     "js/weekend-npc-cliques.js?v=20261130weekend3",
-    "js/npc-farm-plots.js?v=20261218hca3ed78",
+    "js/npc-farm-plots.js?v=20261224h85bf2eb",
     "config/npcs/social-relations.js?v=20261210ananPew4",
     "js/npc-social-seating-bridge.js?v=20261219h10937f1",
     "js/npc-pathfinding.js?v=20261208rosterNotify1",

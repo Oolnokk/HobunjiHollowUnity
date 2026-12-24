@@ -274,6 +274,8 @@
     if (farmPlots?.length) layout.farmPlots = farmPlots; // Persist assigned family plot groups alongside normal layout.
     if (shippingBoxObject) layout.objects.sellCrate = [shippingBoxObject.col, shippingBoxObject.row];
     if (supplyBoxObject)   layout.objects.supplyBox = [supplyBoxObject.col, supplyBoxObject.row];
+    const birdCoop = window.MessengerCoop?.position?.() || previousLayout?.objects?.birdCoop; // Keep the saved tile until the coop has been placed.
+    if (birdCoop) layout.objects.birdCoop = birdCoop;
     const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
     for (let r = 0; r < rows; r++) {
       for (let c = minCol; c < cols; c++) {

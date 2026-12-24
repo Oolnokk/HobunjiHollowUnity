@@ -763,6 +763,60 @@
     return '🍲';
   }
 
+  // The finished dish for one assembly: stable item key, name, buffs, quality and saved definition.
+  function buildDish(recipe, batchSlots, selections, stars = outputQuality(recipe, batchSlots)) {
+    const effects = effectTotals(recipe, batchSlots);
+    const contestIngredients = selections.map(({slot,selected}) => ({
+      key:selected.key,stars:selected.stars,slotId:slot.id,contributesEffects:slot.contributesEffects !== false,
+      rarityMultiplier:window.FestivalPotluckContest?.ingredientRarity?.(selected.key,deps.ITEM_DEFS)
+        ?? window.ItemAcquisitionRarity?.foodRarity?.(selected.key,deps.ITEM_DEFS)?.factor ?? 1,
+      processingMultiplier:window.FestivalPotluckContest?.processingMultiplier?.(selected.key,deps.ITEM_DEFS),
+    })); // Freeze source rarity with each ingredient before this dish becomes an inventory/save item.
+    const signature = JSON.stringify(contestIngredients.map(({slotId,key,stars,rarityMultiplier,processingMultiplier})=>[slotId,key,stars,rarityMultiplier,processingMultiplier])); // Used to stack identical dishes only.
+    const key = `food_${recipe.id}_${hash(signature + `|${stars}|${JSON.stringify(effects)}`)}`;
+    const label = foodName(recipe, effects, batchSlots);
+    const effectText = Object.entries(effects).map(([effect, amount]) => formatEffectStrength(effect, amount)).join(', ');
+    const definition = {
+      icon: recipeOutputIcon(recipe), label, cat: 'food', sellPrice: cookedSellPrice(recipe, selections, stars),
+      tags: ['Cooked Food', ...recipe.outputTags, `${stars} Star`],
+      desc: `${recipe.description} Eat it for ${effectText || 'a satisfying meal'}.`,
+      recipeId: recipe.id,
+      cookingCategories: [...(recipe.inventoryCategories || [])],
+      foodEffects: effects, foodQuality: stars, cookingDefaultStars: stars,
+      ingredientKeys: selections.map(({ selected }) => selected.key), // Used by ordinary item-trait inheritance for this cooked stack.
+      giftIngredientKeys: selections.map(({ selected }) => selected.key), // Used by specific NPC food preferences; cooked stack identity is unique to this exact ingredient signature.
+      festivalIngredientQuality:contestIngredients, // Source quality, slot effects and rarity snapshots all survive cooked-food saves.
+      festivalContestScore:window.FestivalPotluckContest?.scoreIngredients?.(contestIngredients,deps.ITEM_DEFS), // Judge the same frozen ingredient factors later shown in the festival inspector.
+    };
+    return { key, label, stars, effects, definition };
+  }
+
+  // A saved favorite cooked out of someone else's ledger (the farm pantry, js/family-meals.js): best grades first,
+  // nothing enters the Pack. `store` is a detached storage snapshot the caller saves; it is only changed on success.
+  function cookFromStock(favorite, store) {
+    const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
+    if (!recipe || !store || (recipe.lockedByDefault && !unlockedRecipeIds.has(recipe.id))) return null;
+    hydrateStorageDefinitions(store);
+    const next = { ...store }, batchSlots = {};
+    for (const slot of recipe.slots) {
+      const key = favorite.ingredients?.[slot.id];
+      if (!key) { if (slot.required) return null; continue; }
+      if (!ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot)) return null;
+      const groups = takeStorageQuality(next, key, 1);
+      if (!groups) return null;
+      batchSlots[slot.id] = { key, stars: groups[0].stars };
+    }
+    const selections = recipe.slots.map(slot => ({ slot, selected: batchSlots[slot.id] })).filter(entry => entry.selected);
+    if (!selections.length) return null;
+    const stars = Math.max(1, Math.min(5, Math.round(selections.reduce((sum, { selected }) => sum + selected.stars, 0) / selections.length))); // The pantry's grades, not the player's Cooking skill.
+    const dish = buildDish(recipe, batchSlots, selections, stars);
+    for (const key of Object.keys(store)) delete store[key];
+    Object.assign(store, next);
+    return dish;
+  }
+  const isPantryIngredient = (key, definition = deps?.ITEM_DEFS?.[key]) =>
+    data().recipes.some(recipe => recipe.slots.some(slot => ingredientMatchesSlot(definition, key, slot)));
+
   function cook() {
     if (cookTimer !== null) return;
     const recipe = selectedRecipe();
@@ -784,17 +838,8 @@
         render();
         return;
       }
-      const effects = effectTotals(recipe, batchSlots);
-      const stars = outputQuality(recipe, batchSlots); // Used as the persistent cooked-food quality.
-      const contestIngredients = selections.map(({slot,selected}) => ({
-        key:selected.key,stars:selected.stars,slotId:slot.id,contributesEffects:slot.contributesEffects !== false,
-        rarityMultiplier:window.FestivalPotluckContest?.ingredientRarity?.(selected.key,deps.ITEM_DEFS)
-          ?? window.ItemAcquisitionRarity?.foodRarity?.(selected.key,deps.ITEM_DEFS)?.factor ?? 1,
-        processingMultiplier:window.FestivalPotluckContest?.processingMultiplier?.(selected.key,deps.ITEM_DEFS),
-      })); // Freeze source rarity with each ingredient before this dish becomes an inventory/save item.
-      const signature = JSON.stringify(contestIngredients.map(({slotId,key,stars,rarityMultiplier,processingMultiplier})=>[slotId,key,stars,rarityMultiplier,processingMultiplier])); // Used to stack identical dishes only.
-      const key = `food_${recipe.id}_${hash(signature + `|${stars}|${JSON.stringify(effects)}`)}`;
-      const label = foodName(recipe, effects, batchSlots);
+      const { key, label, stars, definition } = buildDish(recipe, batchSlots, selections);
+      const effects = definition.foodEffects;
       const cookingYieldRank = window.PerkSystem?.rank?.('cooking', 'increaseCookingYield') || 0; // Used by the Cooking perk tree; one purchased rank grants the authored extra-serving chance.
       const cookingYieldChance = Math.min(0.45, Math.max(0, cookingYieldRank) * 0.25 + (window.FestivalSystem?.fortuneBonus?.('cookingFortune') || 0)); // Central yield tuning: rank 1 = 25%, and bonus ranks cannot push this starter perk above its authored cap.
       const servings = 1 + (((deps.random || Math.random)() < cookingYieldChance) ? 1 : 0); // Extra yield never consumes another ingredient because this roll happens once per completed cooking action.
@@ -813,18 +858,7 @@
         else consumeQuality(selected.key, selected.stars, 1);
       });
       const effectText = Object.entries(effects).map(([effect, amount]) => formatEffectStrength(effect, amount)).join(', ');
-      registerCookedDefinition(key, {
-        icon: recipeOutputIcon(recipe), label, cat: 'food', sellPrice: cookedSellPrice(recipe, selections, stars),
-        tags: ['Cooked Food', ...recipe.outputTags, `${stars} Star`],
-        desc: `${recipe.description} Eat it for ${effectText || 'a satisfying meal'}.`,
-        recipeId: recipe.id,
-        cookingCategories: [...(recipe.inventoryCategories || [])],
-        foodEffects: effects, foodQuality: stars, cookingDefaultStars: stars,
-        ingredientKeys: selections.map(({ selected }) => selected.key), // Used by ordinary item-trait inheritance for this cooked stack.
-        giftIngredientKeys: selections.map(({ selected }) => selected.key), // Used by specific NPC food preferences; cooked stack identity is unique to this exact ingredient signature.
-        festivalIngredientQuality:contestIngredients, // Source quality, slot effects and rarity snapshots all survive cooked-food saves.
-        festivalContestScore:window.FestivalPotluckContest?.scoreIngredients?.(contestIngredients,deps.ITEM_DEFS), // Judge the same frozen ingredient factors later shown in the festival inspector.
-      });
+      registerCookedDefinition(key, definition);
       addQualityStock(key, stars, admitted); // Both servings share the same completed dish quality/effects; stock and quality now use one mutation authority.
       window.SkillSystem?.award?.('cooking', window.SkillSystem?.XP_GAINS?.cook || 8, recipe.name);
       window.HobunjiActivityEvents?.emit('meal_cooked', { itemKey: key, recipe: recipe.name });
@@ -1230,7 +1264,7 @@
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
     setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice, admissibleStock, addQualityStock,
     isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, stageStorageOutput, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
-    registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
+    cookFromStock, isPantryIngredient, registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
     grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,
     FOOD_DURATION_HOURS, FOOD_EFFECT_STRENGTH_TIERS, effectStrengthLabel, formatEffectStrength, ingredientEffectTotals, ingredientBuffText,

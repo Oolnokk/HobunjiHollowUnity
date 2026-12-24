@@ -204,7 +204,7 @@
     return usefulnessInfo(workerId);
   }
   function rollWorkQuality(workerId) {
-    const info = usefulnessInfo(workerId);
+    const info = usefulnessInfo(workerId) || (window.WorkBudget?.isHired?.(workerId) ? { level: window.WorkBudget.HIRED_QUALITY_LEVEL } : null);
     if (!info) return null;
     const rank = Math.max(1, Math.min(5, Math.floor(info.level)));
     if (rank === 1) return 1; // New children genuinely average 1★ instead of being lifted by a lower clamp.
@@ -502,7 +502,7 @@
   }
   function familyChores() { return fam.farmChores || null; } // Saved assignments belong to the family, not the map.
   function setFamilyChore(kind, stationId, workerId, inputKey = '') {
-    if (workerId && !workProfileFor(workerId)) return false;
+    if (workerId && !workProfileFor(workerId) && !window.WorkBudget?.isHired?.(workerId)) return false;
     if (!fam.farmChores || typeof fam.farmChores !== 'object') fam.farmChores = { livestock: '', processing: {} };
     if (kind === 'livestock') fam.farmChores.livestock = workerId || '';
     else if (kind === 'processing') {
@@ -801,6 +801,8 @@
       const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
       if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat', vatId: vat.id };
     }
+    const meal = window.FamilyMeals?.targetFor?.({ id: child.id }); // Sit down to eat during a meal hour (js/family-meals.js).
+    if (meal) return meal;
     if (hour >= 20 || hour < 7) {
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'sleeping' } : null;

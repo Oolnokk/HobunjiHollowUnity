@@ -2832,6 +2832,7 @@
         hangingBanner: { itemKey:'hangingBannerFurniture',icon:'🎏',name:'Hanging Banner',price:25,fw:2,fd:1,color:0x8b6540,area:'any',desc:'Patterned cloth suspended from a wooden beam; its free edge moves with the wind.' },
         rug:           { itemKey: 'rugFurniture',           icon: '🧶', name: 'Woven Rug',            modelFile: 'rug_woven_small.glb',          price: 22, fw: 2, fd: 2, color: 0x8a5a3a, area: 'interior', walkable: true, desc: 'A small decorative woven rug.' },
         servingTable: { itemKey:'servingTableFurniture', icon:'🍲', name:'Serving Table', fw:4, fd:1, color:0x926a43, area:'any', price:40, desc:'A table with reusable furniture placed on its authored surface.' },
+        mealPot: { itemKey:'mealPotFurniture', icon:'🍲', name:'Meal Pot', fw:1, fd:1, color:0x52433e, area:'interior', fixture:true, price:0, desc:'The household meal pot and pantry.' }, // Set out for married households by js/family-meals.js.
         servingPot: { itemKey:'servingPotFurniture', icon:'🍲', name:'Serving Pot', fw:1, fd:1, color:0x52433e, area:'any', price:10, desc:'An open serving pot for surface placement.' },
         bowlStack: { itemKey:'bowlStackFurniture', icon:'🥣', name:'Stack of Bowls', fw:1, fd:1, color:0x906344, area:'any', price:8, desc:'Stacked bowls for a shared table.' },
         festivalStage: { itemKey:'festivalStageFurniture',icon:'🎵',name:'Festival Bandstand Stage',fw:2,fd:2,color:0x906344,area:'any',walkable:true,price:80,desc:'Editable wooden stage, platform, steps, and back rail.' },
@@ -2915,7 +2916,7 @@
       // actually placed/rendered; buildFurnitureVisual falls back to the
       // procedural CATALOG for any key not (yet) in this list.
       const AUTHORED_FURNITURE_KEYS = new Set([
-        'servingTable', 'servingPot', 'bowlStack',
+        'servingTable', 'servingPot', 'bowlStack', 'mealPot',
         'festivalStage', 'festivalDanceFloor', 'festivalDuelArena', 'festivalArch',
         'festivalGifts', 'festivalAncestors', 'festivalBlossoms', 'festivalFeast', 'festivalSweets', 'festivalMasks', 'festivalBunting',
         'chairSimple', 'chairCushion', 'stool', 'bench',
@@ -4278,6 +4279,7 @@
         if (o.key === 'groomingKit') return makeGroomingInteractable();
         if (o.key === 'alchemyTable') return makeAlchemyTableInteractable(); // The player's farmhouse cauldron uses the potion shop's menu.
         if (o.key === 'hearth') return makeCookingInteractable();
+        if (o.key === 'mealPot') return window.FamilyMeals?.interactableFor?.(o) || null;
         if (o.key === 'loom') return makeLoomInteractable(false); // Simple Loom keeps the ordinary one-pattern weaving rules.
         if (o.key === 'advancedLoom') return makeLoomInteractable(true); // Advanced Loom opts the shared panel into overpass authoring and doubled overpass costs.
         if (o.key === 'basicBed' || o.key === 'doubleBed' || o.key === 'bedroll') return makePlacedBedInteractable(o, 'interior');
@@ -30231,6 +30233,8 @@
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
+        window.WorkBudget?.onClockHour?.(info); // Hired mining, including hours skipped by Sleep/Wait.
+        window.FamilyMeals?.onClockHour?.(info); // Clears the table after a meal hour and feeds anyone who missed their chair.
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
         // (the pipeline runs onDay first), so crops are not ticked a second time here.
         if (info.hour === MORNING_HOUR) { window.WeatherFX.checkForMajorStorm(); worldObjectMorningTick(); }
@@ -35645,6 +35649,35 @@
           return true;
         },
       });
+      window.WorkBudget?.init?.({ // Family work points and hired wages (js/work-budget.js).
+        calendar, inventory, showToast,
+        saveNow: () => saveMemberWorldData(),
+        refreshInventory: () => { if (menuOpen) window.HudUpdate.refreshItemScroll(); },
+        itemLabel: key => ITEM_DEFS[key]?.label,
+        oreItemKey: metalOreItemKey,
+      });
+      window.FamilyMeals?.init?.({ // Household meals, pantry and meal pot (js/family-meals.js).
+        calendar, inventory, showToast,
+        loadStore: _loadWorldStorage, saveStore: _saveWorldStorage,
+        commitStore: (next, expected) => saveMemberWorldData(false, false, { next, expected }),
+        saveNow: () => saveMemberWorldData(),
+        refreshInventory: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
+        itemDefs: () => ITEM_DEFS,
+        furniture: () => interiorFurnitureObjects,
+        furnitureSize: decorativeFurnitureSize,
+        furnitureName: key => DECORATIVE_FURNITURE_DEFS[key]?.name || key,
+        seatFurniture: key => !!DECORATIVE_FURNITURE_DEFS[key]?.sit,
+        sceneFor: sceneForNpcArea,
+        playerId: () => window.__hobunjiPlayerProfile?.characterId,
+        placeFixture: key => placeInteriorFixtureFurniture(key),
+      });
+      window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
+        scene, worldObjects, TileType, tileSurfaceY, showToast,
+        rows: () => window.FarmExpansion?.bounds?.rows ?? ROWS,
+        saveLayout: () => window.FarmEditor.saveFarmLayout(),
+        getCurrentArea: () => currentArea,
+        observeAsShoulderPet: _applyShoulderPetCuriosity, // Head glances only; the inward flip lives in the shoulder attachment, which the coop bird has none of.
+      });
       window.FarmPlotEditor?.init?.({ save: () => window.FarmEditor.saveFarmLayout(), cropLabel: crop => cropData[crop] ? `${cropData[crop].emoji || ''} ${cropData[crop].label || crop}`.trim() : crop });
       window.NpcCommandWheel?.init?.({
         getNearbyNpcWalker: () => nearbyNpcWalker,
@@ -37835,7 +37868,9 @@
           window.FarmBorderCliffEdge.rebuild();
         }
         window.FarmEditor.applyFarmLayoutObjects(_worldLayout);
-        window.FarmProduction.load(_worldLayout?.productionBuildings || []); // repositions again if THIS world saved custom crate positions
+        window.FarmProduction.load(_worldLayout?.productionBuildings || []);
+        window.MessengerCoop?.restore?.(_worldLayout?.objects?.birdCoop); // Last, so the coop steps around everything already placed (js/messenger-coop.js).
+        // repositions again if THIS world saved custom crate positions
         // Seed a starter bed in the farmhouse for a brand-new world — the Sleep passage
         // (see getInteriorInteractableAt) needs somewhere to sleep, and a fresh
         // player has no bed item in inventory yet to buy+place one themselves.
