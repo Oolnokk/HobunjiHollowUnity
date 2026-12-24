@@ -37069,6 +37069,7 @@
       // Slagothim trade caravans (road travel, trading, notices, compass)
       // live in js/slagothim-traders.js.
       window.SlagothimTraders?.init({
+        wallBuilder: houseWallBuilder, // The live instance; Boney's house needs .build, not the WallBuilder class.
         TILE, player, hostileObjects, // Shinjimi shares this adapter: live player LOS/contact, tile conversion and humanoid avoidance.
         calendar,
         inventory,

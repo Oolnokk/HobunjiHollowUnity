@@ -224,7 +224,7 @@
       const h=state.home;
       const y=finite(deps?.npcSurfaceY?.(state.zone,h.c+1,h.r+1),0);
       const group=window.HousePieceGen.buildGroupFromPiece(window.THREE,authored,h.c,h.r,{
-        shingleVariant:'town',wallBuilder:window.WallBuilder||null,
+        shingleVariant:'town',wallBuilder:deps.wallBuilder||null,
         wbUsePlaceholder:true,elevationY:y,rotationDeg:0,
       });
       if(serial!==generation||area()!==state.zone||state.phase==='waiting'||state.phase==='complete'||!group)return;
