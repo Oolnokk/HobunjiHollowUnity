@@ -395,6 +395,7 @@
   }
 
   window.Combat?.animalAttacks?.register?.(ATTACK_ID, {
+    windupS: () => WINDUP_S,
     trackAttackOutcome: true,
     label: 'Rear Kick', start, update, cancel,
     ownsApproach: true, // Begin its own near-instant charge directly; companions must not prepend a second 2.6-tile lunge.

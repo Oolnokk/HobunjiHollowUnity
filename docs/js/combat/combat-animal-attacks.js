@@ -190,6 +190,8 @@
     c._animalAttack = { id, def, state: phase.state, approach: phase.approach, ctx,
       outcome: def.trackAttackOutcome ? window.ResourceSystem?.createAttackOutcome?.(c) : null, // Opt-in only when the registered special owns a terminal hit/miss seam.
       hyped: hype ? { ...hype, phase: 0, hits: 0, area: c.areaId, deps: null } : null };
+    const attack = c._animalAttack;
+    if (def.windupS) window.WindupRecoil?.begin(c, { durationS: def.windupS(), live: () => c._animalAttack === attack });
     if (hype) {
       c._lastHypedCreatureAttack = { id, used: hype.used, ratio: hype.ratio, stage: 'first' };
       window.__farmLog?.('[fey-hyped-creature] ' + (c.id || c.creatureKey || 'creature') + ' ' + id + ' two attacks at x2, second effect x' + hype.ratio.toFixed(2), 'combat');
@@ -371,6 +373,7 @@
   function advanceConeLunge(c, state, dt, deps) {
     const initialContact = coneLungeContact(c, state, deps); // Detect a target already within the actual attack cone.
     if (initialContact) { state.lungeContact = initialContact; return 'target'; }
+    if (!state.lungeTraveledPx) state.lungeMaxDistancePx += window.WindupRecoil?.takeForLunge(c) || 0;
     let remaining = Math.min(Math.max(0, Number(dt) || 0), 0.2) * state.lungeSpeedPxS;
     remaining = Math.min(remaining, Math.max(0, state.lungeMaxDistancePx - state.lungeTraveledPx));
     const maxStep = Math.max(1, (deps.TILE || 32) * 0.2); // Substeps prevent skipping thin targets or running through walls on slow frames.
@@ -692,6 +695,7 @@
   }
 
   register('pounce', {
+    windupS: () => POUNCE_WINDUP_S + POUNCE_UNCROUCH_S,
     label: 'Pounce',
     trackAttackOutcome: true,
     ownsApproach: true, // Its existing crouch-to-leap sequence already commits to a single attack lunge.

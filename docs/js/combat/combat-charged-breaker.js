@@ -235,6 +235,7 @@
       setGlow(0);
       deps.showToast(startedMounted ? 'Mounted Charge charging — release to strike.' : 'Charged Breaker charging — release to strike.', true);
       const chargeSpeed = (window.Combat.playerAttackSpeed?.(shapeStats.speed, 1) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (1))); // Furious remains a separately funded pose transform.
+      window.WindupRecoil?.begin(deps.player, { durationS: MAX_CHARGE_S / chargeSpeed, live: () => debugState.active });
       deps.triggerWeaponHoldVisual((MAX_CHARGE_S + STRIKE_S) / chargeSpeed, {
         anim: 'sweep',
         pose: window.AttackPoseTemplates?.poseFor('hatchet_swing', POWER), // The editor's Charged Breaker pose, POWER already applied.
@@ -376,6 +377,7 @@
         // before damage resolves at the partial Strike endpoint.
         playerAttackTiming: true,
         windupS: strikeS,
+        windupDrift: false, // The held charge already drifted; this stage is only the strike.
         strikeS: 0,
         recoverS: 0,
         attackContext,

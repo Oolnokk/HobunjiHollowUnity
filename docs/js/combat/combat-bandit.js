@@ -1570,7 +1570,7 @@
       c.def?.lungeHeightUnits ?? 1,
       hitTest?.pitchDistanceResistance || 0,
     ) || { distancePx: effectiveDistancePx, hopUnits: 0, pitch: c._banditAimPitch || 0 }; // Used to turn high enemy aim into a shorter leap, with per-attack resistance when authored.
-    distancePx = lungeProfile.distancePx;
+    distancePx = lungeProfile.distancePx + (window.WindupRecoil?.takeForLunge(c) || 0); // Win back the windup's camera-ward drift.
     // Cap the travel distance so an already-close bandit can't lunge
     // straight past a stationary target -- distancePx above is a FIXED
     // per-ability budget (e.g. Step Thrust's full tile*lungeMul) applied

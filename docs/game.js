@@ -7447,12 +7447,14 @@
 
       function driftIdleCreature(c, dt, startX, startY) {
         const rs = window.ResourceSystem;
-        if (!rs?.hasWindblown?.(c) || rs.windMovementHandled?.(c) || c.x !== startX || c.y !== startY ||
+        const winding = window.WindupRecoil?.pending(c);
+        if ((!winding && (!rs?.hasWindblown?.(c) || rs.windMovementHandled?.(c))) || c.x !== startX || c.y !== startY ||
             c.prone || c.dodging || c.lunging || c._banditLunging || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb?.phase || c.onBranch ||
             c._denHidden || c._animalSleeping || c.tzatzulCapturedBy || c.health <= 0) return false;
         // Idle ground AI has no native walk request, so resolve its zero-intent wind
         // through exactly the same tile-entry owner as a normal walk.
-        return moveCreatureToward(c, c.x, c.y, Number(c.def?.moveSpeed) || MOVE_SPEED, dt);
+        const moved = moveCreatureToward(c, c.x, c.y, Number(c.def?.moveSpeed) || MOVE_SPEED, dt);
+        return moved && !winding; // A windup drift is a shove, not a walk cycle.
       }
 
       function creatureLocalSegmentClear(c, ax, ay, bx, by) {
@@ -7544,7 +7546,8 @@
         const dx = tx - c.x, dy = ty - c.y;
         const dist = Math.hypot(dx, dy);
         const windActive = !!window.ResourceSystem?.hasWindblown?.(c) && !window.ResourceSystem?.windMovementHandled?.(c); // Idle targets still receive additive wind.
-        if (dist < 1 && !windActive) { c.vx = 0; c.vy = 0; return false; }
+        const winding = !!window.WindupRecoil?.pending(c);
+        if (dist < 1 && !windActive && !winding) { c.vx = 0; c.vy = 0; return false; }
         const directionMul = window.RangedWeapons?.movementDirectionMultiplier?.(c) || 1; // Disorient inverts normal movement AI at this shared choke point.
         const nx = dist >= 1 ? dx / dist * directionMul : 0, ny = dist >= 1 ? dy / dist * directionMul : 0;
         const effectiveSpeed = isCreatureSwimming(c) ? baseSpeed * SWIM_SPEED_MUL : isCreatureClimbing(c) ? baseSpeed * CLIMB_SPEED_MUL : baseSpeed;
@@ -7554,7 +7557,7 @@
         // collision in updateMovement). A genuinely pinned chasing enemy then
         // gets one short lateral/backoff escape attempt below.
         const prevX = c.x, prevY = c.y;
-        const motion = (windActive || window.FeyIllusions?.movementRotationRad?.(c)) ? window.ResourceSystem?.composeMovement?.(c, nx * step, ny * step, { mode: 'walk', scalarApplied: true, reference: effectiveSpeed * dt, dt, voluntary: dist >= 1, wind: windActive }) : null; // AI steering and wind share the existing ground collision request.
+        const motion = (windActive || winding || window.FeyIllusions?.movementRotationRad?.(c)) ? window.ResourceSystem?.composeMovement?.(c, nx * step, ny * step, { mode: 'walk', scalarApplied: true, reference: effectiveSpeed * dt, dt, voluntary: dist >= 1, wind: windActive }) : null; // AI steering and wind share the existing ground collision request.
         const avoidance = window.GroundObstacleAvoidance;
         let localRoute = avoidance?.hasNpcRoute?.(c) ? steerRenderedCreature(c,tx,ty,step,dist,dt,movementOptions,motion,directionMul,false) : null; // Ordinary movement only pays one weak lookup.
         const localStep = localRoute ? Math.min(step,localRoute.waypointDistance) : step;
@@ -7575,7 +7578,7 @@
         }
         let moved = Math.hypot(c.x - prevX, c.y - prevY); // Used as the movement already achieved before deciding whether a collision escape is necessary.
         let motionNX = motion && step > 0 ? motion.x / step : localRoute?.x ?? nx, motionNY = motion && step > 0 ? motion.y / step : localRoute?.y ?? ny; // Used for the reported velocity; replaced by the escape vector only when repositioning actually succeeds.
-        if (!motion?.wind && (blockedX || blockedY) && moved < step * window.EnemyCollisionReposition.MIN_MOVE_FRAC) {
+        if (!motion?.wind && !motion?.recoil && (blockedX || blockedY) && moved < step * window.EnemyCollisionReposition.MIN_MOVE_FRAC) {
           const remainingStep = Math.max(0, step - moved); // Used to keep axis-slide plus escape movement within the original per-frame travel budget.
           if (!localRoute && avoidance) {
             localRoute = steerRenderedCreature(c,tx,ty,step,dist,dt,movementOptions,motion,directionMul,true);
@@ -10609,7 +10612,7 @@
                         windupS: BITE_TELEGRAPH_WINDUP_S,
                         strikeS: BITE_TELEGRAPH_STRIKE_S,
                         onStrike: () => {
-                          if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
+                          if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx + (window.WindupRecoil?.reachBonusPx(c) || 0) && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
                             const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c, animalAttackId: 'basic' }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
                             if (window.ActorRegistry.isPlayer(target)) window.DamageAuthority.hit(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
                             else if (window.CompanionOffense) window.CompanionOffense.damageCreature(damageCreature, c, target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions); // Shared Whistle/Sicced companion empowerment (js/combat/companion-offense.js).
@@ -12030,10 +12033,11 @@
       function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false, reticle = null) {
         if (durationS <= 0 || distancePx <= 0) return false;
         if (player.lunging) return false; // Reject overlap before querying live combat state.
+        const driftLostPx = window.WindupRecoil?.takeForLunge(player) || 0; // The lunge wins back the windup's camera-ward drift.
         const distanceCapPx = window.Combat?.deps?.getCombatLungeDistanceCap?.(distancePx, hitTest, window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1, horizontalOnly, reticle) ?? Infinity; // Snapshot one cap for native and camera-authored movement.
         const pursuitPx = Number.isFinite(distanceCapPx) && hitTest?.comboPursuit === true ? Math.min(distancePx, Math.max(0, Number(hitTest.comboPursuitPx) || 0)) : 0;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
-        distancePx = Math.min(distanceCapPx, Math.max(0, distancePx - pursuitPx) * heavyDistanceMul);
+        distancePx = Math.min(distanceCapPx, Math.max(0, distancePx - pursuitPx) * heavyDistanceMul + driftLostPx);
         if (!(distancePx > 0)) return false;
         // Each combo/quick-attack/charged-breaker module tracks its own
         // "busy" gate independently, so tapping a *different* attack slot
@@ -22143,7 +22147,15 @@
         player.inputX = ix;
         player.inputY = iy;
         player.inputStrength = inputStrength;
-        if (window.AttackCommit?.rootsPlayer()) { player.vx = 0; player.vy = 0; return; } // Winding up: the lunge comes next.
+        if (window.AttackCommit?.rootsPlayer()) { // Winding up: the lunge comes next; only the windup drift moves.
+          player.vx = 0; player.vy = 0;
+          const drift = window.WindupRecoil?.pending(player) ? window.ResourceSystem?.composeMovement?.(player, 0, 0, { mode: 'walk', scalarApplied: true, rotationApplied: true, wind: false, dt }) : null;
+          if (drift?.recoil) {
+            player.x = sweepPlayerWalkAxis(player.x, player.y, window.FormatUtils.clamp(player.x + drift.x, window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS), true);
+            player.y = sweepPlayerWalkAxis(player.y, player.x, window.FormatUtils.clamp(player.y + drift.y, PLAYER_RADIUS, window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS), false);
+          }
+          return;
+        }
         if (ridingRuinRope) {
           player.vx = 0; player.vy = 0;
           return;
@@ -22266,7 +22278,7 @@
         // When direct tile collision stops both axes, take a tiny consistent
         // tangent step. This lets held movement naturally slide around a tree
         // tile without bringing rendered-mesh collision back into movement.
-        if ((nextX!==moveStartX||nextY!==moveStartY)&&Math.hypot(player.x - moveStartX, player.y - moveStartY) < 0.001) {
+        if ((inputStrength > 0.001 || !walkMotion?.recoil) && (nextX!==moveStartX||nextY!==moveStartY)&&Math.hypot(player.x - moveStartX, player.y - moveStartY) < 0.001) {
           tryPlayerTileSidestep(moveStartX, moveStartY, nextX, nextY, minX, maxX, minY, maxY);
         }
 
@@ -24647,6 +24659,7 @@
       // Camera — mode-driven, with the default preserving the original isometric follow.
       const camera = new THREE.PerspectiveCamera(cameraModeConfig('default').fovDeg ?? 42, 1, 0.1, 200);
       window.PngPlaneOutlineOccluder.init({ renderer, camera }); // Registry pruning + depth-only PNG silhouette replay: js/png-plane-outline-occluder.js.
+      window.WindupRecoil?.init({ getCamera: () => camera, getPlayer: () => player, tile: TILE }); // Attack windups drift toward the camera: js/combat/windup-recoil.js.
       window.RangedHeldViewDeadzone?.init?.({ THREE }); // Ready ranged card never points straight along the camera ray: js/ranged-held-view-deadzone.js.
       window.DevInspectTools?.init?.({ THREE, camera, renderer, showToast, player, TILE, getCurrentArea: () => currentArea }); // Developer fly camera + enemy freeze (dev mode only): js/dev-inspect-tools.js.
       // Outline materials, render targets, composite and the per-frame pass

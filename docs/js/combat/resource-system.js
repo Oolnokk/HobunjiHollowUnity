@@ -720,6 +720,15 @@
   }
 
   function composeMovement(entity, x, y, options = {}) {
+    const motion = composeAfflictedMovement(entity, x, y, options);
+    // Attack windups add a camera-ward drift (windup-recoil.js) to ordinary walking only.
+    const unitPx = options.unitPx || 1; // Game pixels per unit of the caller's vector (jump travel is in tiles).
+    const recoil = (options.mode || "walk") === "walk" ? window.WindupRecoil?.step(entity, motion.x * unitPx, motion.y * unitPx, options.dt) : null;
+    if (recoil) { motion.x += recoil.x / unitPx; motion.y += recoil.y / unitPx; motion.recoil = true; } // Never takes Windblown's airborne boost.
+    return motion;
+  }
+
+  function composeAfflictedMovement(entity, x, y, options) {
     const mode = options.mode || "walk"; // Used to select the existing scalar mobility budget.
     const scalar = options.scalarApplied ? 1 : movementMultiplier(entity, mode);
     const intended = composedSteering(entity, Number(x) || 0, Number(y) || 0, options);

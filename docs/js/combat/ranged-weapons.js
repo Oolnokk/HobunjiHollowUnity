@@ -706,6 +706,8 @@
       suppressVisual: options?.suppressVisual === true,
       heldHidden: false,
     };
+    const action = playerAction;
+    if (kind === 'fire') window.WindupRecoil?.begin(deps.player, { durationS: durationS * fireWindupFrac(def), live: () => playerAction === action });
     if (!playerAction.suppressVisual) {
       triggerPlayerVisual(durationS, {
         startedAtMs,
@@ -2534,7 +2536,8 @@
     const fireDurationS = Math.max(0.01, Number(def.fireDurationS) || 0.01); // Remaining release/recovery time after a thrown charge.
     const durationS = kind === 'fire' ? chargeDurationS + fireDurationS : def.reloadDurationS; // Crossbow, scatterbow and blowgun loading remains independent.
     const releaseAtS = kind === 'fire' ? chargeDurationS + fireDurationS * fireReleaseFrac(def) : null; // NPCs preserve their charge windup, then release on the first firing tick.
-    c._rangedAction = { kind, t: 0, durationS, chargeDurationS, releaseAtS, fired: false, paidChargeCost: 0 };
+    const action = c._rangedAction = { kind, t: 0, durationS, chargeDurationS, releaseAtS, fired: false, paidChargeCost: 0 };
+    if (kind === 'fire') window.WindupRecoil?.begin(c, { durationS: releaseAtS, live: () => c._rangedAction === action });
     if (kind === 'load') {
       spendRangedLoadStamina(c, itemKey, def);
       setRangedLoadRegenBlocked(c, true);
