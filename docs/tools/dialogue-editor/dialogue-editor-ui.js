@@ -31,7 +31,7 @@ function renderWorkspaceClasses(){
   ws.className=s.workspaceOrientation==='vertical'?'split-vertical':'split-horizontal';
   if(s.navPlacement==='right')ws.classList.add('nav-right');
   $('navigatorPane').classList.toggle('nav-hidden',s.navPlacement==='hidden');
-  syncPaneSplitter();
+  syncWorkspaceView();
 }
 function renderNpcSelect(){
   const sel=$('npcSelect');const npcs=state.db?.npcs||[];
@@ -85,4 +85,4 @@ function renderCardChild(node,depth){
   for(const g of node.groups||[]){out+=`<div class="hierSub" data-drop-path="${esc(encodeDropPath(g.path))}"><div class="hierSubTitle">${esc(g.label)} · ${g.count}</div>${renderCardChild(g.child,depth+1)}</div>`}
   return out;
 }
-function selectTree(id){state.treeId=id;state.nodeId=null;state.editorMode='tree';resetGraphScale();renderNavigator();renderGraph();syncAuthoringButtons();logEvent('Selected tree',id);if(innerWidth<720)$('controlPanel').classList.remove('open')}
+function selectTree(id){state.treeId=id;state.nodeId=null;state.editorMode='tree';closeNavigatorDrawer();resetGraphScale();renderNavigator();renderGraph();syncAuthoringButtons();logEvent('Selected tree',id);if(innerWidth<720)$('controlPanel').classList.remove('open')}

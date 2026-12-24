@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <script src="../../js/tap-reliability.js?v=20261010a"></script>
 <title>Hobunji Dialogue Editor</title>
-<link rel="stylesheet" href="dialogue-editor-shell.css">
-<link rel="stylesheet" href="dialogue-editor-graph.css">
-<link rel="stylesheet" href="dialogue-editor-authoring.css">
+<link rel="stylesheet" href="dialogue-editor-shell.css?v=20261202workspace1">
+<link rel="stylesheet" href="dialogue-editor-graph.css?v=20261202workspace1">
+<link rel="stylesheet" href="dialogue-editor-authoring.css?v=20261202workspace1">
 <script src="../../js/banubu-quest-content.js?v=20260925banubutransaction3"></script>
 <script src="../../js/local-db-overrides.js"></script>
 <script src="../../js/condition-registry.js"></script>
@@ -15,30 +15,34 @@
 <body>
 <div id="app">
   <header id="topbar">
-    <button class="secondary" id="controlsToggle" title="Open layout controls">☰</button>
+    <button class="secondary" id="controlsToggle" title="Workspace and hierarchy settings" aria-label="Workspace settings">Settings</button>
     <div id="brand">
       <div id="brandMark">H</div>
       <div id="brandText">
         <h1>Hobunji Dialogue Editor</h1>
-        <div>Hierarchy-first dialogue authoring for Hobunji Hollow</div>
+        <div>Dialogue authoring</div>
       </div>
     </div>
-    <span class="pill topOptional"><span class="statusDot"></span><span id="statusText">Loading repository database…</span></span>
-    <span class="pill topOptional" title="Most recent change">Access Shop nodes + business-aware Shop or Chat trees</span>
     <div class="topSpacer"></div>
     <span class="pill" id="errorBadge">Errors: <b id="errorCount">0</b></span>
     <button class="secondary" id="undoBtn" title="Undo (Ctrl/Cmd+Z)" disabled>↶</button>
     <button class="secondary" id="redoBtn" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>↷</button>
     <span class="pill topOptional" id="historyLabel">No edits yet</span>
-    <button class="secondary" id="importBtn">Load DB</button>
+    <details class="commandMenu" id="fileMenu"><summary>Database</summary><div class="commandMenuBody">
+      <div class="menuLabel">Database source</div><span class="pill"><span class="statusDot"></span><span id="statusText">Loading repository database…</span></span>
+      <button class="secondary" id="importBtn">Load database / layout…</button>
+      <button class="secondary" id="saveDbOverrideBtn">Save local override</button>
+      <button class="secondary" id="clearDbOverrideBtn">Clear local override</button>
+      <span class="pill" id="dbOverrideStatus">no local override</span>
+      <button class="secondary" id="exportBtn">Export layout</button>
+    </div></details>
+    <details class="commandMenu" id="toolsMenu"><summary>Tools</summary><div class="commandMenuBody">
+      <button class="secondary" id="poolModalBtn" disabled>Phrase pools</button>
+      <button class="secondary" id="randomPromptBtn" disabled>Random dialogue prompt</button>
+      <button class="secondary" id="diagBtn">Diagnostics</button>
+      <span class="fieldNote">Latest: workspace modes, compact toolbar, searchable navigator and direct node navigation.</span>
+    </div></details>
     <button class="good" id="exportDbBtn">Export DB</button>
-    <button class="secondary topOptional" id="saveDbOverrideBtn">Save Local</button>
-    <button class="secondary topOptional" id="clearDbOverrideBtn">Clear Local</button>
-    <span class="pill topOptional" id="dbOverrideStatus">no local override</span>
-    <button class="secondary topOptional" id="poolModalBtn" disabled>Phrase Pools</button>
-    <button class="secondary topOptional" id="randomPromptBtn" disabled>🎲 Prompt</button>
-    <button class="secondary topOptional" id="exportBtn">Layout</button>
-    <button class="secondary" id="diagBtn">Diagnostics</button>
     <input id="fileInput" type="file" accept=".json,application/json" hidden>
   </header>
 
@@ -102,8 +106,9 @@
     <main id="workspace" class="split-horizontal">
       <section id="navigatorPane">
         <div id="navigatorHead">
-          <div id="navigatorHeadTop"><select id="npcSelect" aria-label="NPC"></select></div>
-          <input id="treeSearch" type="search" placeholder="Search trees, conditions, triggers…">
+          <div id="navigatorHeadTop"><b>Dialogue library</b><button class="secondary" id="closeNavigator" type="button" aria-label="Hide dialogue library">×</button></div>
+          <select id="npcSelect" aria-label="NPC"></select>
+          <input id="treeSearch" type="search" aria-label="Search dialogue trees" placeholder="Search trees, conditions, triggers…">
           <div id="navMetrics"></div>
         </div>
         <div id="breadcrumb"></div>
@@ -114,28 +119,38 @@
 
       <section id="graphPane">
         <div id="graphHeader">
+          <button class="secondary" id="navigatorToggle" type="button" aria-controls="navigatorPane" aria-expanded="true">Library</button>
           <div id="graphTitleWrap"><div id="graphTitle">Select a tree</div><div id="graphSubtitle"></div></div>
-          <button class="secondary" id="fitBtn">Fit</button>
-          <button class="secondary" id="toggleAlternatives" type="button" aria-controls="alternatives" aria-expanded="false">Layouts</button>
+          <div class="workspaceModes" role="group" aria-label="Workspace view">
+            <button class="secondary" id="viewWorkspace" data-view="workspace" aria-pressed="true" title="Library, graph and editor">Workspace</button>
+            <button class="secondary" id="viewGraph" data-view="graph" aria-pressed="false" title="Use the entire workspace for the dialogue graph">Graph</button>
+            <button class="secondary" id="viewWrite" data-view="write" aria-pressed="false" title="Use the entire workspace for writing and settings">Write</button>
+          </div>
         </div>
         <div id="authorBar" aria-label="Dialogue authoring tools">
           <button class="good" id="addTreeBtn">+ Tree</button>
-          <button class="secondary" id="treeEditorBtn">Tree Settings</button>
-          <button class="danger" id="deleteTreeBtn">Delete Tree</button>
-          <span class="authorSep"></span>
-          <button id="addTextBtn">+ Text</button>
-          <button id="addChoiceBtn">+ Choice</button>
-          <button id="addAccessShopBtn">+ Access Shop</button>
-          <button id="addEndBtn">+ End</button>
-          <button id="addSequenceBtn">+ Sequence</button>
-          <span class="authorSep"></span>
-          <button class="danger" id="deleteNodeBtn">Delete Node</button>
-          <button class="warn" id="setEntryBtn">Set Entry</button>
+          <button class="secondary" id="treeEditorBtn">Tree settings</button>
+          <details class="commandMenu" id="nodeMenu"><summary>+ Node</summary><div class="commandMenuBody">
+            <button id="addTextBtn">Text · NPC dialogue</button>
+            <button id="addChoiceBtn">Choice · player responses</button>
+            <button id="addAccessShopBtn">Access shop</button>
+            <button id="addSequenceBtn">Sequence · rotating dialogue</button>
+            <button id="addEndBtn">End conversation</button>
+          </div></details>
+          <select id="nodeJump" aria-label="Jump to a node" title="Select a node to edit"><option value="">Tree settings</option></select>
+          <span class="topSpacer"></span>
+          <button class="secondary" id="fitBtn" title="Fit the graph in the available workspace">Fit</button>
+          <details class="commandMenu" id="layoutMenu"><summary>More</summary><div class="commandMenuBody">
+            <button class="secondary" id="toggleAlternatives" type="button" aria-controls="alternatives" aria-expanded="false">Workspace layouts</button>
+            <button class="warn" id="setEntryBtn">Set entry</button>
+            <button class="danger" id="deleteNodeBtn">Delete node</button>
+            <button class="danger" id="deleteTreeBtn">Delete tree</button>
+          </div></details>
         </div>
         <div id="nodeEditor" class="hidden">
-          <div id="nodeEditorHead"><b id="nodeEditorTitle">Node editor</b><span class="pill autoArrangeBadge" id="autoArrangeStatus">Auto-arrange on</span><button class="secondary" id="closeNodeEditor" type="button" aria-label="Hide tree settings" title="Hide tree settings">×</button></div>
+          <div id="nodeEditorHead"><b id="nodeEditorTitle">Node editor</b><span class="pill autoArrangeBadge" id="autoArrangeStatus">Auto-arrange on</span><button class="secondary" id="closeNodeEditor" type="button" aria-label="Close editor" title="Close editor">×</button></div>
           <div id="nodeEditorBody"></div>
-          <div id="nodeEditorResize" role="separator" tabindex="0" aria-label="Resize tree settings panel" aria-orientation="horizontal" aria-controls="nodeEditor" aria-valuemin="120" aria-valuemax="520" aria-valuenow="240" title="Drag vertically to resize tree settings"></div>
+          <div id="nodeEditorResize" role="separator" tabindex="0" aria-label="Resize dialogue editor panel" aria-orientation="horizontal" aria-controls="nodeEditor" aria-valuemin="120" aria-valuemax="520" aria-valuenow="240" title="Drag vertically to resize dialogue editor"></div>
         </div>
         <div id="graphViewport">
           <div id="graphStage">
@@ -174,14 +189,14 @@
 
 <script src="../../js/dialogue-rich-text.js?v=20260929colors1"></script>
 <script src="dialogue-editor-schema.js"></script>
-<script src="dialogue-editor-state.js"></script>
+<script src="dialogue-editor-state.js?v=20261202workspace1"></script>
 <script src="dialogue-editor-hierarchy.js"></script>
-<script src="dialogue-editor-ui.js"></script>
-<script src="dialogue-editor-graph.js?v=20260929colors1-mastery1"></script>
-<script src="dialogue-editor-inspector.js?v=20260929colors1"></script>
+<script src="dialogue-editor-ui.js?v=20261202workspace1"></script>
+<script src="dialogue-editor-graph.js?v=20261202workspace1"></script>
+<script src="dialogue-editor-inspector.js?v=20261202workspace1"></script>
 <script src="dialogue-editor-routing.js"></script>
-<script src="dialogue-editor-authoring-core.js"></script>
+<script src="dialogue-editor-authoring-core.js?v=20261202workspace1"></script>
 <script src="dialogue-editor-modals.js"></script>
-<script src="dialogue-editor-boot.js"></script>
+<script src="dialogue-editor-boot.js?v=20261202workspace1"></script>
 </body>
 </html>

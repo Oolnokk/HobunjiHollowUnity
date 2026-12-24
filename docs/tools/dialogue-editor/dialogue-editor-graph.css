@@ -1,5 +1,5 @@
 #graphPane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
-#graphHeader{display:flex;align-items:center;gap:7px;padding:8px 10px;border-bottom:1px solid var(--line);background:rgba(12,23,35,.92);z-index:5;min-height:48px}
+#graphHeader{display:flex;align-items:center;gap:7px;padding:5px 8px;border-bottom:1px solid var(--line);background:rgba(12,23,35,.92);z-index:5;min-height:37px}
 #graphTitleWrap{min-width:0;flex:1}
 #graphTitle{font-size:13px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #graphSubtitle{font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
@@ -130,4 +130,18 @@
   .altCard{flex-basis:148px;min-width:148px;width:148px;padding:5px}
   .altWhy{display:none}
   .miniPreview{height:55px}
+}
+
+.workspaceModes{display:flex;gap:2px;background:#07111b;padding:2px;border-radius:8px;flex:0 0 auto}
+.workspaceModes button{border-color:transparent}
+.workspaceModes button[aria-pressed="true"],#navigatorToggle[aria-expanded="true"]{color:var(--accent);border-color:var(--accent);background:rgba(106,167,255,.16)}
+#nodeEditorHead{position:sticky;top:0}
+#nodeEditorBody{align-content:start}
+#editNodeText{min-height:110px;font-size:14px;line-height:1.55}
+@media(max-width:720px){
+ #graphHeader{flex-wrap:wrap;gap:4px}
+ #graphTitleWrap{min-width:70px}
+ #graphHeader button{padding:6px;font-size:10px}
+ #graphTitle{font-size:12px}
+ #autoArrangeStatus{display:none}
 }

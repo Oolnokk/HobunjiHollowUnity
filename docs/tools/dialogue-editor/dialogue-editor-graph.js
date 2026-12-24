@@ -95,8 +95,9 @@ function nodeHeight(n,density,nodeW){
 }
 function branchColor(index){return `var(--branch-${Math.abs(index||0)%6})`}
 function renderGraph(){
+  syncWorkspaceView();
   const tree=currentTree();const empty=$('emptyGraph'),layer=$('nodeLayer'),svg=$('edgeSvg'),stage=$('graphStage');
-  if(!tree){empty.classList.remove('hidden');layer.innerHTML='';svg.innerHTML='';$('graphTitle').textContent=currentNpc()?'Select or create a tree':'Select an NPC';$('graphSubtitle').textContent='';state.nodeId=null;renderNodeEditor();syncAuthoringButtons();return}
+  if(!tree){empty.classList.remove('hidden');layer.innerHTML='';svg.innerHTML='';$('graphTitle').textContent=currentNpc()?'Select or create a tree':'Select an NPC';$('graphSubtitle').textContent='';state.nodeId=null;renderNodeEditor();syncAuthoringButtons();syncNodeJump();return}
   if(state.nodeId&&!tree.nodes?.some(n=>n.id===state.nodeId))state.nodeId=null;
   empty.classList.add('hidden');$('graphTitle').textContent=tree.label||tree.id;
   const auto=state.settings.routeStyle==='orthogonal'&&state.settings.autoArrangeOrthographic;
@@ -105,7 +106,7 @@ function renderGraph(){
   const related=new Set();if(state.nodeId){layout.edges.forEach(e=>{if(e.from===state.nodeId)related.add(e.to);if(e.to===state.nodeId)related.add(e.from)})}
   layer.innerHTML=(tree.nodes||[]).map(n=>renderNode(n,layout.pos.get(n.id),tree,layout.colorIndex.get(n.id),related.has(n.id),layout.colorIndex)).join('');
   layer.querySelectorAll('.dNode').forEach(el=>el.addEventListener('click',()=>selectNode(el.dataset.nodeId)));
-  renderNodeEditor();syncAuthoringButtons();requestAnimationFrame(()=>renderEdges(tree,layout));
+  renderNodeEditor();syncAuthoringButtons();syncNodeJump();requestAnimationFrame(()=>renderEdges(tree,layout));
 }
 function renderNode(n,p,tree,colorIndex=0,isRelated=false,allColorIndexes=new Map()){
   if(!p)return'';const density=state.settings.nodeDensity;let body='';
@@ -122,7 +123,7 @@ function renderNode(n,p,tree,colorIndex=0,isRelated=false,allColorIndexes=new Ma
   return `<div class="dNode ${density}${splitter?' splitter':''}${tree.entryNode===n.id?' entry':''}${selected?' selected':''}${isRelated?' related':''}" data-node-id="${esc(n.id)}" style="--node-accent:${state.settings.colorCodeNodes?branchColor(colorIndex):'var(--accent)'};left:${p.x}px;top:${p.y}px;width:${p.w}px;min-height:${p.h}px"><div class="dNodeHead"><span class="dNodeType type-${esc(displayType)}">${esc(displayType==='accessShop'?'access shop':displayType)}</span>${tree.entryNode===n.id?'<span class="entryTag">entry</span>':''}<span class="dNodeId">${esc(n.id)}</span></div><div class="dNodeBody">${body}</div></div>`;
 }
 function nodeTargetOptions(tree,current){return `<option value="">— END —</option>`+(tree.nodes||[]).map(n=>`<option value="${esc(n.id)}"${n.id===current?' selected':''}>${esc(n.id)} · ${esc(nodeDisplayType(n))}</option>`).join('')}
-function selectNode(id){state.nodeId=id;state.editorMode='node';state.nodeEditorOpen=true;renderGraph();syncAuthoringButtons();logEvent('Selected node',id)}
+function selectNode(id){state.nodeId=id;state.editorMode='node';openAuthoringWorkspace();renderGraph();syncAuthoringButtons();logEvent('Selected node',id)}
 function updateVisibleNodeText(nodeId,text,selector){const el=document.querySelector(`.dNode[data-node-id="${cssEscape(nodeId)}"] ${selector}`);if(el){window.DialogueRichText.render(el,window.DialogueRichText.parse(text||'No text'));el.classList.toggle('empty',!text)}}
 function nodeTargetOptions(tree,current,excludeId=null){return `<option value="">— END —</option>`+(tree.nodes||[]).filter(n=>n.id!==excludeId).map(n=>`<option value="${esc(n.id)}"${n.id===current?' selected':''}>${esc(n.id)} · ${esc(nodeDisplayType(n))}</option>`).join('')}
 function insertAtCursor(textarea,value){const start=textarea.selectionStart??textarea.value.length,end=textarea.selectionEnd??textarea.value.length;textarea.value=textarea.value.slice(0,start)+value+textarea.value.slice(end);textarea.selectionStart=textarea.selectionEnd=start+value.length;textarea.dispatchEvent(new Event('input',{bubbles:true}));textarea.focus()}
