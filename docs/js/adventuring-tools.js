@@ -161,7 +161,8 @@
     const puzzle = window.DevRandomRuinHitPuzzles?.contactTorchMelee?.(contact, all, !all);
     const bandits = allowCamps && window.BanditCamps?.igniteTorchMelee?.(area, contact, all);
     const tribes = allowCamps && window.TribeCamps?.igniteTorchMelee?.(area, contact, all);
-    return !!(dungeon || puzzle || bandits || tribes);
+    const fortGate = window.RuinedForts?.igniteTorchMelee?.(area, contact);
+    return !!(dungeon || puzzle || bandits || tribes || fortGate);
   }
 
   function igniteArea({area, x, y, z, radius, allowCamps = true} = {}) {

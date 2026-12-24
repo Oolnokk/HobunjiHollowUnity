@@ -197,7 +197,6 @@
       omnivores: 3,
       showInvisiblePaths: false,
       animateAnimalRoutes: false,
-      structures: 5,
       caves: 5,
       statues: 8,
       pillars: 15,
@@ -3350,33 +3349,6 @@
       return { candidate, score: -waterPenalty * 9 - centerPenalty * 4 - heightPenalty + noise2(candidate.x, candidate.y, 74231) * 0.25 };
     }).sort((a, b) => b.score - a.score);
     return scored.length ? scored[0].candidate : null;
-  }
-
-  function placeStructures() {
-    for (let i = 0; i < settings.structures; i++) {
-      const w = chance(0.35) ? 3 : 2;
-      const h = chance(0.35) ? 3 : 2;
-      const spot = randomFreeArea(w, h, {
-        filter: (x, y) => {
-          const center = tileAt(x + Math.floor(w / 2), y + Math.floor(h / 2));
-          return center.elevation <= 2;
-        }
-      }, 800);
-      if (!spot) {
-        warn(`structure ${i + 1}: no valid ${w}x${h} clearing`);
-        continue;
-      }
-      addObject({
-        type: 'structure',
-        x: spot.x,
-        y: spot.y,
-        w,
-        h,
-        blocksMovement: true,
-        pathAnchor: nearestFreeNeighbor(spot.x + Math.floor(w / 2), spot.y + h)
-      });
-    }
-    logDebug(`structures placed: ${countObjects('structure')}`);
   }
 
   function cliffSkirtCaveTiles() {
@@ -6976,7 +6948,7 @@
       islandClustering: 0.65, islandSatellites: 15,
       plateaus: 0, maxTier: 6, ramps: 28,
       ponds: 0, plateauPonds: 0, plateauStreams: 0, rivers: 0,
-      pathAnchors: 3, structures: 3, caves: 3, animalDens: 2,
+      pathAnchors: 3, caves: 3, animalDens: 2,
       rootTotems: 2, statues: 4, pillars: 12
     },
   };
@@ -8782,7 +8754,6 @@
       applyManualPlateauPaintingRules(); // Terrain-dependent placement sees the final graded river and pond floors.
     }
     stampLocales(); // hand-authored locales get first pick of open ground
-    placeStructures();
     placeCaves();
     placeAnimalDens();
     placeVeteranLandmarkAnchors();

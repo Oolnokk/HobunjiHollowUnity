@@ -50,7 +50,7 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:var(--text)}
 </style>
-<script src="../../js/panel-ui.js?v=20261222h55d6bd1"></script>
+<script src="../../js/panel-ui.js?v=20261224h83c3408"></script>
 <script src="../../js/repo-picker.js"></script>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 <!-- Classic global-THREE (r128) build, loaded alongside the ES-module three
@@ -69,7 +69,8 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
 <script src="../../js/natural-surface-materials.js?v=20261027h1fb8ced"></script>
 <script src="../../js/surface-foliage-authoring.js?v=20261028temple-finish"></script>
 <script src="../../js/wood-cut-surfaces.js?v=20261210ikmcWoodAudit3"></script>
-<script src="../../js/stacked-log-walls.js?v=20261210ikmcWoodAudit3"></script>
+<script src="../../js/stacked-log-walls.js?v=20261223h885901b"></script>
+<script src="../../js/jury-rigged-walls.js?v=1"></script>
 <script src="../../js/surface-stretch-uv-furniture.js?v=20261212h8513859"></script>
 <script src="../../config/scratchbones-config.js"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
@@ -84,7 +85,7 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
 <script src="../../js/furniture-pattern-surfaces.js?v=20261222hb68a1e5"></script>
 <script src="../../js/house-wall-fixtures.js?v=20261130wallTorchGrip2"></script>
 <script src="../../js/house-balconies.js?v=20261115hrail046"></script>
-<script src="../../js/HousePieceGen.js?v=20261222h62ca1a1"></script>
+<script src="../../js/HousePieceGen.js?v=20261223he42ca6a"></script>
 </head>
 <body>
 <div class="app" id="hpaApp">
@@ -115,7 +116,7 @@ input,select,textarea{background:#0f1520;color:var(--text);border:1px solid #394
       </div>
 
       <div class="grid2">
-        <div class="field"><label>Wall construction</label><select id="wallStyle"><option value="">Brick (default)</option><option value="logs">Stacked generated logs</option></select></div>
+        <div class="field"><label>Wall construction</label><select id="wallStyle"><option value="">Brick (default)</option><option value="logs">Stacked generated logs</option><option value="juryrigged">Jury-rigged boards</option></select></div>
         <div class="field"><label>Log seed</label><input id="logWallSeed" value="cabin-log-1"></div>
       </div>
       <div class="grid3">

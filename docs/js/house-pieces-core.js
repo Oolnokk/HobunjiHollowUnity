@@ -514,12 +514,12 @@
   // Builds the roof-only authored-piece payload used by HousePieceGen's real
   // shingle renderer. Its two slopes begin at the shared eave and terminate
   // at the crossing roof's spine, matching the reference demo geometry.
-  function _crossGablePiece(join, all) {
+  function _crossGablePiece(join, all, options = {}) {
     const source = all.find(p => p.id === join.sourceId);
     if (!source) return null;
-    const BODY_TOP_SCALE = 0.85;
-    const Y_EAVE = 1.4;
-    const Y_RIDGE = Y_EAVE + 1.19;
+    const BODY_TOP_SCALE = options.topScale || 0.85;
+    const Y_EAVE = options.bodyHeight || 1.4;
+    const Y_RIDGE = Y_EAVE + (options.roofHeight || 1.19);
     const EPSILON = 0.04;
     const cx = source.col + source.w / 2, cz = source.row + source.h / 2;
     const e = {
@@ -1273,7 +1273,20 @@
     }));
   }
 
+  // How a set of same-level rooms roofs itself: each room's ridge axis, roof
+  // rectangle and shared-wall cuts, plus the bridging and cross-gable pieces.
+  // Pure; also used by ruined fort canopies (js/ruined-fort-canopy.js).
+  function roofPlan(rooms, options) {
+    const exts = _sameDirectionExtensions(rooms);
+    return {
+      rooms: rooms.map(room => ({ room, axis: _roofAxisDecision(room, rooms), roofRect: _renderRectFor(room, exts), wallCuts: _sharedWallCutsFor(room, rooms) })),
+      bridges: exts.filter(e => !e.fullSourceSide).map(e => ({ sourceId: e.sourceId, axis: e.axis, rect: _partialExtensionRect(e, rooms) })).filter(b => b.rect && b.rect.w > 0 && b.rect.h > 0),
+      crossGables: _crossGableConnections(rooms).map(join => ({ sourceId: join.sourceId, piece: _crossGablePiece(join, rooms, options) })).filter(c => c.piece),
+    };
+  }
+
   window.HousePieces = {
+    roofPlan,
     init,
     canPlaceAt,
     clearFootprint,

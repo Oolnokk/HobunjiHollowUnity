@@ -7503,12 +7503,18 @@
       }
 
       function moveCreatureToward(c, tx, ty, speed, dt, movementOptions = null) {
+        if (c.rampartPost) { c.vx = 0; c.vy = 0; return false; } // Rampart sentries hold their post (js/ruined-forts.js).
         // A NaN/undefined target (e.g. a momentarily-gone companion master,
         // a stale reference) must never reach the position math below — dist
         // would come out NaN, every subsequent comparison against it is
         // silently false rather than throwing, and c.x/c.y would end up
         // permanently NaN with nothing downstream ever catching it directly.
         if (!Number.isFinite(tx) || !Number.isFinite(ty)) { c.vx = 0; c.vy = 0; return false; }
+        if (c.fortMapId) { // Room-to-room routing and shut doors inside ruined forts (js/ruined-forts.js).
+          const via = window.RuinedForts?.steer?.(c, tx, ty);
+          if (via === false) { c.vx = 0; c.vy = 0; return false; }
+          if (via) { tx = via.x; ty = via.y; }
+        }
         if (c._knockbackLedgeFall || c._battleTrapHeld || c._enemyDodge?.source==='beast-trap') return false; // Exclusive motion owners must not be overwritten by ordinary locomotion.
         // One central navigation entry for herds, prey, companions and
         // returning wildlife. The route graph prevents shortcutting vertically.
@@ -7847,7 +7853,7 @@
           : c._climbLeap ? c._climbLeap.surfaceY
           : c._cliffClimb ? c._cliffClimb.surfaceY
           : Number.isFinite(dynamicSurfaceY) ? dynamicSurfaceY
-          : (g[row]?.[col] ? tileSurfaceYInArea(g[row][col], c.areaId) : 0);
+          : (g[row]?.[col] ? tileSurfaceYInArea(g[row][col], c.areaId) + (window.RuinedForts?.floorHeightAt?.(c.areaId, c.x / TILE, c.y / TILE) || 0) : 0);
         const birdMotion = c._companionBirdMotion ? window.TzatzulLiveVisuals : null; // The bird compositor separates low flight from terrain smoothing.
         const birdLift = birdMotion?.companionLift(c, 'flight') || 0; // Hop lift is still composed at draw time.
         const surfY = knockbackVisualSurfaceY(c, ordinarySurfY) + birdLift;
@@ -8045,7 +8051,7 @@
           // sit one level down inside their pivot groups (see buildBanditAvatar),
           // and they need the hit-flash/telegraph tint just the same.
           grp.traverse(child => {
-            if (child.material) child.material.color.setHex(desiredTint);
+            child.material?.color?.setHex(desiredTint); // Skips multi-material held props, which have no single colour.
           });
         }
       }
@@ -11008,6 +11014,7 @@
         member.nohuknukWildernessState = window.NohuknukWilderness?.serialize?.() || null; // Persists his logical snowfield position after an unseen burrow.
         member.tzatzulNestState = window.TzatzulNestEncounter?.serialize?.() || null;
         member.caveSiteState = window.CaveSiteSystem?.serialize?.() || null;
+        member.ruinedFortState = window.RuinedForts?.serialize?.() || null;
         member.doorstepVisitState = window.DoorstepVisits?.serialize?.() || {};
         member.romanceState = window.RomanceSystem?.serialize?.() || null;
         member.npcFarmPlotState = window.NpcFarmPlots?.serialize?.() || null; // Persist NPC-tended field state.
@@ -12548,7 +12555,7 @@
       function _isCavernBuildingArea(area) {
         return typeof area === 'string' && (
           area === 'map_i_watchhouse_arena' || area.startsWith('map_i_den_') || !!window.TownMine?.floorFromMapId?.(area) ||
-          window.CavernGenerator?.isLocaleCavernMapId?.(area) === true || _buildingScenes.get(area)?.wallStyle === 'cavern'
+          window.CavernGenerator?.isLocaleCavernMapId?.(area) === true || window.RuinedForts?.isFortMapId?.(area) === true || _buildingScenes.get(area)?.wallStyle === 'cavern'
         );
       }
       // ── Exterior zones (Northern Cliffs / Southern Cloud Forest) ──────
@@ -14626,7 +14633,7 @@
         if(!tile)return NaN;
         if(area==='farm')return farmSurfaceYAtWorld(x,z);
         if(_isZoneArea(area))return surfaceYAtWorld(area,x,z);
-        const base=tileSurfaceYInArea(tile,area);
+        const base=tileSurfaceYInArea(tile,area)+(window.RuinedForts?.floorHeightAt?.(area,x,z)||0);
         return area==='town' ? base+(Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x,z))||0) : base;
       }
       function npcSurfaceY(area, c, r) {
@@ -14640,7 +14647,7 @@
         const base = area === 'farm'
           ? farmSurfaceYAtWorld(x, z)
           : (_isZoneArea(area) ? surfaceYAtWorld(area, x, z)
-            : tileSurfaceYInArea(tile, area)
+            : tileSurfaceYInArea(tile, area) + (window.RuinedForts?.floorHeightAt?.(area, x, z) || 0)
               + (area === 'town' ? (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x, z)) || 0) : 0));
         // Porches, stages and stair bridges are genuine standing floors, not a
         // second render-space offset. Use their absolute top rather than adding
@@ -16866,7 +16873,7 @@
           }
         }; // Old asynchronous results cannot overwrite a newer rebuilt room.
         ensureCurrentBuildingLoad();
-        let mapData = window.TribalGreatCamps?.makeMapData?.(mapId) || null; // Tiny canvas rooms share the building scene builder used by Garanki's tent.
+        let mapData = window.TribalGreatCamps?.makeMapData?.(mapId) || window.RuinedForts?.makeMapData?.(mapId) || null; // Tiny canvas rooms share the building scene builder used by Garanki's tent.
         let loadSource = mapData ? 'config' : 'missing';
         const localeCavernDefinition = (!mapData && !window.TownMine?.floorFromMapId?.(mapId) && !mapId.startsWith('map_i_barn_'))
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
@@ -17152,7 +17159,7 @@
             const farmNaturalColors = mapId.startsWith('map_i_barn_') ? window.FarmWorldSettings.current() : null; // Generated barn rooms, including incubators, use the selected farm finishes.
             const floorMat = InteriorSceneBuilder.buildFloorMaterial(THREE, mapData.wallStyle, 'assets/', null, farmNaturalColors);
             // Floor tiles only for defined floor set
-            for (const [c, r] of (mapData.floor || [])) {
+            for (const [c, r] of (mapData.customFloor ? [] : mapData.floor || [])) { // Fort floors are laid by js/ruined-forts.js.
               const fl = new THREE.Mesh(new THREE.BoxGeometry(1, 0.1, 1), floorMat);
               fl.userData.surfaceFoliageRole = "floors";
               fl.position.set(c + 0.5, -0.05, r + 0.5);
@@ -17279,6 +17286,7 @@
             const floorSurfaceY = InteriorSceneBuilder.furnitureFloorElevation(f, tileSurfaceYInArea(bGrid?.[f.row]?.[f.col], mapId)); // Wall-attached windows keep the editor/opening Y even when their anchor tile is outside the floor.
             const authoredPostY = Number(f.postY) || 0; // Used to preserve intentional editor-authored stacking/lift above the floor.
             const by = floorSurfaceY + authoredPostY; // Final furniture root Y shared by the visual, light, and mobile grounding diagnostics below.
+            const slopeY = window.RuinedForts?.floorHeightAt?.(mapId, f.col + 0.5, f.row + 0.5) || 0; // Tilted fort floors lift the finished prop.
             const bz = (f.row + (def?.fd || 1) * 0.5) + (f.postZ || 0);
             const rotRad = THREE.MathUtils.degToRad(f.rotY || 0);
             let renderedFurniture = null;
@@ -17298,7 +17306,7 @@
             if (builtModel && (window.ProceduralFurniture.CATALOG[renderKey] || builtModel.children.length)) {
               const model = builtModel;
               renderedFurniture = model;
-              model.position.set(bx, by, bz);
+              model.position.set(bx, by + slopeY, bz);
               model.rotation.y = rotRad;
               model.scale.set(scX, scY, scZ);
               _markOutline(model);
@@ -17315,7 +17323,7 @@
               window.__farmLog?.(`[furniture] ${furnitureKey || '(no key)'}: no procedural recipe → fallback placeholder box`, 'warn');
               const ph = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), new THREE.MeshLambertMaterial({ color }));
               renderedFurniture = ph;
-              ph.position.set(bx, by + 0.4, bz);
+              ph.position.set(bx, by + slopeY + 0.4, bz);
               ph.rotation.y = rotRad;
               ph.scale.set(scX, scY, scZ);
               _markOutline(ph);
@@ -17354,7 +17362,7 @@
             // so add its configured lamp/candle light explicitly here.
             let furnitureLight = null;
             if (def?.light) {
-              furnitureLight = makeFurniturePointLight(def.light, bx, (groundContact ? renderedFurniture.position.y : by) + (def.light.height || 0.6), bz);
+              furnitureLight = makeFurniturePointLight(def.light, bx, (groundContact ? renderedFurniture.position.y : by + slopeY) + (def.light.height || 0.6), bz);
               bScene.add(furnitureLight);
             }
             renderedFurniture.userData.mapEditorAux = {
@@ -17390,6 +17398,7 @@
               _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0, f.id || null));
             }
           }
+          await window.RuinedForts?.decorateInterior?.(mapId, bScene, (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable)); // Tilted brick floors, brick ceiling and vault chest.
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
           if (mapData.tribalLogs?.length) {
             const tribalLogs = await window.TribalGreatCamps.buildLogs(mapData, bScene, { PLATEAU_UNIT, NORMAL_TOP, ensureCurrent: ensureCurrentBuildingLoad, markOutline: _markOutline });
@@ -17400,7 +17409,7 @@
           await window.InteriorDoorTiles?.build({
             THREE, scene: bScene, mapId, floorSet,
             mapData: { ...mapData, exits: transitions.map(t => ({ id: t.exitId, tiles: [[t.col, t.row]], direction: t.direction, generateDoor: t.generateDoor, doorwayTiles: (mapData.exits || []).find(e => e.id === t.exitId)?.doorwayTiles || [] })) }, // Doors preserve authored outside markers and effective workspace transitions.
-            surfaceYAt: (c, r) => tileSurfaceYInArea(bGrid?.[r]?.[c], mapId),
+            surfaceYAt: (c, r) => tileSurfaceYInArea(bGrid?.[r]?.[c], mapId) + (window.RuinedForts?.floorHeightAt?.(mapId, c + 0.5, r + 0.5) || 0), // Doors stand on tilted fort floors.
             registerInteractable: (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable),
             decorate: group => { _markOutline(group); _markFurnitureEdgeId(group); },
           });
@@ -22832,6 +22841,7 @@
       function activeSurfaceYAtWorld(worldX, worldZ) {
         if (currentArea === 'farm') return farmSurfaceYAtWorld(worldX, worldZ);
         if (_isZoneArea(currentArea)) return surfaceYAtWorld(currentArea, worldX, worldZ);
+        if (window.RuinedForts?.isFortMapId?.(currentArea)) return window.RuinedForts.floorHeightAt(currentArea, worldX, worldZ); // Tilted keep floors.
         const tile = window.GridTileAccessors.getActiveGrid()?.[Math.floor(worldZ)]?.[Math.floor(worldX)];
         if (!tile) return 0;
         const base = tileSurfaceYInArea(tile, currentArea);
@@ -24118,6 +24128,7 @@
         // tile.type prevents the zone ground renderer from generating a rock
         // mound on every occupied footprint tile.
         const projectile = Number.isFinite(worldY); // Projectile sweeps use finite cover heights; walkers retain their full tile blockers.
+        if (projectile && worldY <= tile.structureCoverTopY) return null; // Ruined fort masonry stops shots and sight below its roof.
         if (!projectile) {
           if (tile._banditTentCollisionId) return null;
         }
@@ -24675,6 +24686,8 @@
         if (_isZoneArea(currentArea)) {
           const meshes = (_zoneScenes.get(currentArea)?.occlusionMeshes || []).slice();
           for (const entry of (_zoneBuildingGroups.get(currentArea) || [])) if (entry.group) meshes.push(entry.group);
+          const fort = window.RuinedForts?.cameraObstacles?.(currentArea); // Built after the zone's cached list.
+          if (fort) meshes.push(fort);
           return meshes;
         }
         const meshes = [];
@@ -25219,9 +25232,9 @@
             resultY = Math.max(resultY, cameraSurfaceYAtWorld(resultX, resultZ) + 0.01); // An authored target buried in cover still cannot leave the camera beneath it.
           }
         }
-        if (currentArea === 'map_i_dev_random_ruin' && obstacles.length) {
-          // Recheck the final camera against the ruin shell. The framing minimum
-          // and lateral shoulder shift can otherwise put it back across a wall.
+        const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles : [window.RuinedForts?.cameraObstacles?.(currentArea)].filter(Boolean);
+        if (shell.length) { // Recheck the final camera against ruin and fort masonry: the framing
+          // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;
           const originZ = shoulderBoom && Number.isFinite(camTargetZ) ? camTargetZ : lookAtZ;
           const x = resultX - originX, y = resultY - lookAtY, z = resultZ - originZ;
@@ -25233,7 +25246,7 @@
             );
             _cameraOcclusionRaycaster.near = 0.001;
             _cameraOcclusionRaycaster.far = length;
-            const hit = _cameraOcclusionRaycaster.intersectObjects(obstacles, true)[0];
+            const hit = _cameraOcclusionRaycaster.intersectObjects(shell, true)[0];
             if (hit) {
               const clearance = Math.min(INTERIOR_CAMERA_WALL_CLEARANCE, hit.distance * 0.5); // Keep room for the near plane in tight corners.
               const fraction = (hit.distance - clearance) / length;
@@ -25243,7 +25256,7 @@
               adjustedLookAtX = originX;
               adjustedLookAtZ = originZ;
               if (_cameraBoomDebug) {
-                _cameraBoomDebug.latestChange = 'The final ruin camera is pulled inside the stone boundary after shoulder framing.';
+                _cameraBoomDebug.latestChange = 'The final camera is pulled inside the stone boundary after shoulder framing.';
                 _cameraBoomDebug.directHitDistance = hit.distance;
                 _cameraBoomDebug.solvedDistance = Math.hypot(resultX - adjustedLookAtX, resultY - lookAtY, resultZ - adjustedLookAtZ);
               }
@@ -29658,6 +29671,8 @@
             window.BattleTactics.advanceHookFlight(dt,currentArea);
             window.PerfProfiler?.end(hookPerf);
           }
+
+          window.RuinedForts?.tick?.(dt); // Exterior build and garrison (js/ruined-forts.js).
 
           // Dev AI-free testing must not freeze timed Puzzle Cave scores, exterior
           // pressure plates, or the physical stone-gate opening animation.
@@ -35887,7 +35902,7 @@
 
       window.InteriorDoorTiles?.init({
         getCurrentArea: () => currentArea,
-        getNpcTiles: area => npcWalkers.filter(w => w.area === area && w.root).map(w => [w.root.position.x, w.root.position.z]),
+        getNpcTiles: area => npcWalkers.filter(w => w.area === area && w.root).map(w => [w.root.position.x, w.root.position.z]).concat(window.RuinedForts?.doorActors?.(area) || []), // Alerted fort bandits open doors too.
         getPlayerTile: () => [player.x / TILE, player.y / TILE],
       });
 
@@ -37534,6 +37549,14 @@
         giveRoot: () => { inventory.feyHeftroot=(Number(inventory.feyHeftroot)||0)+1; }, // Only mutate the bag inside the atomic reward transaction.
         refreshRewards: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); window.EquipmentPanel?.buildEquipmentSlots?.(); refreshActionBar(); },
       });
+      window.RuinedForts?.init({
+        TILE, NORMAL_TOP, PLATEAU_UNIT, debugLog,
+        zoneScenes: _zoneScenes, hostileObjects, despawnCreature,
+        wallBuilder: houseWallBuilder,
+        getCurrentArea: () => currentArea,
+        save: saveMemberWorldData,
+        getCamera: () => camera, // Hides the brick ceiling from overhead views.
+      });
       window.BanditCamps?.init({
         clamp: window.FormatUtils.clamp,
         rnd,
@@ -37809,6 +37832,7 @@
         window.NohuknukWilderness?.restore?.(playerData.nohuknukWildernessState); // Restore position before the next visible wilderness encounter.
         window.TzatzulNestEncounter?.restore?.(playerData.tzatzulNestState);
         window.CaveSiteSystem?.restore?.(playerData.caveSiteState);
+        window.RuinedForts?.restore?.(playerData.ruinedFortState);
         // Potion items just restored into `inventory` above have no ITEM_DEFS
         // entry yet this page load (ITEM_DEFS starts empty of them every
         // session, unlike the static reagent/furniture/fish tables) — rebuild

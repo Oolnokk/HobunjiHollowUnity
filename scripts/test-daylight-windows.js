@@ -173,6 +173,7 @@ const faceContext = {
     Float32BufferAttribute: class { constructor(values) { this.values = values; } },
     Mesh: class { constructor(geometry, material) { this.geometry = geometry; this.material = material; this.userData = {}; } },
   },
+  generatedWalls: () => null, // No log or board walls in this smoke path.
 }; // Minimal Three surface needed to execute the startup face path without WebGL.
 vm.runInNewContext(`${houseGenerator.slice(faceMeshStart, faceMeshEnd)}; this.buildFaces = _buildFaceMeshes;`, faceContext);
 const faceMeshes = []; // Captures emitted meshes for metadata assertions after the real builder executes.
