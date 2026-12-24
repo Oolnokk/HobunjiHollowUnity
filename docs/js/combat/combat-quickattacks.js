@@ -160,7 +160,7 @@
       // bands sit inside current, so they are not added on top); explicit max
       // reducers stay real depletion because that helper caps at the live
       // effective maximum.
-      exhausted: !!target.exhaustion?.active || (target.maxStamina > 0 && staminaForCondition <= target.maxStamina * 0.20),
+      exhausted: !!target.exhaustion?.active || (target.maxStamina > 0 && staminaForCondition <= target.maxStamina * 0.30),
       behind: behindDot < -0.35,
       lowHealth: target.health > 0 && target.maxHealth > 0 && healthForCondition <= target.maxHealth * 0.30,
       ...additionalConditions(deps, target, attacker, primary, secondary),
@@ -199,7 +199,7 @@
     crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 2.5 seconds"},
     bloodiedResolve: {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
     exhaustCutter: { label: 'Exhaustion Strike', condKey: 'exhausted', halfConeDeg: 18, rangeMul: 1.0,
-      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 2.925, knockbackMul: 2.5 }, bonusText: 'bonus: target is Exhausted or has 20% Stamina or less' },
+      base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 2.925, knockbackMul: 2.5 }, bonusText: 'bonus: target is Exhausted or has 30% Stamina or less' },
     backstabFlick: { label: 'Blindside Strike', condKey: 'behind', halfConeDeg: 39, rangeMul: 1.25,
       base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.375, knockbackMul: 3.0 }, bonusText: 'bonus: player was behind target' },
     mercySpike: { label: 'Mercy Strike', condKey: 'lowHealth', halfConeDeg: 14, rangeMul: 1.5,
@@ -210,7 +210,7 @@
   const STANDARD_MASTERY_STACKS = 16; // Shared reference grant; half of this is the qualified combo-finisher grant.
   const CONDITION_MASTERY_STACKS = Object.freeze({
     behind: 10, lowHealth: 10, reelingStrike: 12, retaliator: 14,
-    balanceBreaker: 16, exhausted: 18, momentumBreaker: 18, opportunistJab: 20,
+    balanceBreaker: 16, exhausted: 12, momentumBreaker: 18, opportunistJab: 20,
     crossStrike: 20, groundingStrike: 22, crushingCorner: 24, bloodiedResolve: 24,
   });
   function conditionMasteryStacks(key) { return Object.hasOwn(CONDITION_MASTERY_STACKS, key) ? CONDITION_MASTERY_STACKS[key] : STANDARD_MASTERY_STACKS; }

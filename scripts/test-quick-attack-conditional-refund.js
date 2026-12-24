@@ -196,9 +196,9 @@ for (const [primary, secondary, pf, sf] of [[false,false,0,0],[false,true,0,0.5]
   assert.equal(scenario.Combat.quickAttackData.conditionalEffectScale('behind', 'exhausted', { behind: primary, exhausted: secondary }), 5/8 * pf);
   assert.equal(resolution.bonusEffectProcs, primary ? 1 : 0);
   assert.equal(resolution.refunded, primary ? 30 : 0);
-  assert.equal(scenario.damageCalls[0].options.afflictionBonuses.bleedingHealth || 0, 5/8 * pf + 0.5 * 9/8 * sf);
-  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), [...(pf ? [10*pf,2*pf] : []), ...(sf ? [18*sf] : [])]);
-  assert.deepEqual(scenario.bleedout, [...(pf ? [7.5*pf] : []), ...(sf ? [4.5*sf] : [])]);
+  assert.equal(scenario.damageCalls[0].options.afflictionBonuses.bleedingHealth || 0, 5/8 * pf + 0.5 * 3/4 * sf);
+  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), [...(pf ? [10*pf,2*pf] : []), ...(sf ? [12*sf] : [])]);
+  assert.deepEqual(scenario.bleedout, [...(pf ? [7.5*pf] : []), ...(sf ? [3*sf] : [])]);
   assert.equal(resolution.conditionScales[0]?.scale || 0, 5/8 * pf);
   assert.equal(resolution.cooldownTargets.length, pf || sf ? 1 : 0);
   assert.equal(resolution.masteryEffectProcs, pf || sf ? 1 : 0);
@@ -219,9 +219,9 @@ mixed.player.stamina = 100;
 const dualTarget = { ...mixed.target, id: 'dual', stamina: 0 }; // Fresh second target in the same swing.
 mixed.Combat.deps.hostileObjects.push(dualTarget);
 mixed.backstab.onTap();
-assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [5/16, 5/8 + 0.5 * 9/8]);
-assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [5, 1, 10, 2, 18]);
-assert.deepEqual(mixed.bleedout, [3.75, 7.5, 4.5]);
+assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [5/16, 5/8 + 0.5 * 3/4]);
+assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [5, 1, 10, 2, 12]);
+assert.deepEqual(mixed.bleedout, [3.75, 7.5, 3]);
 assert.equal(mixed.Combat.quickAttackData.lastResolution.refunded, 30, 'mixed cleave still refunds just once');
 mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
 mixed.backstab.onTap();

@@ -49,7 +49,7 @@ const block=source.slice(start,stop);
 const nodeStart=source.indexOf('  function avatarNodeForActor('), nodeEnd=source.indexOf('  function positiveNumber(',nodeStart);
 assert(nodeStart>=0 && nodeEnd>nodeStart);
 const actorNode=new Function('deps',source.slice(nodeStart,nodeEnd)+';return avatarNodeForActor;')(deps); // Use actual actor wrappers for hostile integration cases.
-const geometryAPI=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber', 'const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2; let lastHeadshot=null; '+block+';return {headshotForImpact,headshotZone,impactPower};')(window,THREE,deps,()=>body,a=>a.node||actorNode(a),(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
+const geometryAPI=new Function('window','THREE','deps','actorHitbox','avatarNodeForActor','positiveNumber', 'const AIM_EPSILON=1e-6, HEADSHOT_MULTIPLIER=2, RANGED_POWER_SCALE=1; let lastHeadshot=null; '+block+';return {headshotForImpact,headshotZone,impactPower};')(window,THREE,deps,()=>body,a=>a.node||actorNode(a),(...xs)=>xs.find(x=>Number.isFinite(x)&&x>0));
 const shot=(actor,x,y,r=.01)=>geometryAPI.headshotForImpact(actor,new Vec(x,y,-2),new Vec(x,y,-.9),r);
 assert(shot(humanoid,0,2.5),'centroid shot classifies even on a short step across the body AABB');
 
@@ -134,7 +134,7 @@ window.NearbyVolumeCollision={segmentHit:()=>cover};
 window.EnchantmentSystem={applyRangedImpact(...args){effects.push(args);}};
 deps.damageCreature=(c,n,_x,_y,k,opts)=>{damage.push({n,k,opts});c.health-=n;};
 deps.damagePlayer=(n,_x,_y,k,opts)=>{damage.push({n,k,opts});};
-const ctx={window,deps,friendlyFireHits:0,lastEvent:'idle',AIM_EPSILON:1e-6,_projectileHitStart:new Vec(),_projectileHitEnd:new Vec(),
+const ctx={RANGED_POWER_SCALE:1,window,deps,friendlyFireHits:0,lastEvent:'idle',AIM_EPSILON:1e-6,_projectileHitStart:new Vec(),_projectileHitEnd:new Vec(),
   projectileCollisionRadiusWorld:()=>.01,projectileFalloffMultiplier:()=>1,
   nearestHostileHit:()=>({creature:target,interval:{enter:.5}}),
   nearestPlayerCompanionHit:()=>null,actorHitbox:()=>body,segmentHitboxInterval:()=>null,
@@ -174,7 +174,7 @@ assert.equal(damage.at(-1).opts.afflictionBonuses.woundedStamina,.4);
 assert.equal(damage.at(-1).opts.rangedHeadshotMastery,mastered.headshotMastery);
 hit({...mastered,prevWorldY:1,worldY:1});
 assert.equal(damage.at(-1).n,12);
-assert.equal(damage.at(-1).opts.afflictionBonuses,projectile.afflictionBonuses);
+assert.deepEqual(damage.at(-1).opts.afflictionBonuses,projectile.afflictionBonuses); // This harness runs at scale 1.
 assert.equal(damage.at(-1).opts.rangedHeadshotMastery,null);
 assert.equal(mastered.afflictionBonuses.bleedingHealth,.15);
 

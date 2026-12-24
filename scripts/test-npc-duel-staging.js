@@ -194,6 +194,7 @@ let rangedNow = 1000;
 const rangedLog = { volleys: [], los: 0, fullLos: 0, damage: [], loads: 0, pitches: 0 };
 const rangedDefs = { crossbow: { label: 'Crossbow', fireDurationS: 1, reloadDurationS: 1, fireAtFrac: 0.1, damage: 9, knockbackPxS: 80, projectileCount: 1 } };
 const rangedSandbox = {
+  RANGED_POWER_SCALE: 0.5,
   Math, console, performance: { now: () => rangedNow },
   AIM_EPSILON: 1e-6, losRepositions: 0, MAX_FIRE_TRIGGER_TO_PROJECTILE_S: 0.012,
   window: { NpcDuelStaging: staging, ResourceSystem: { spendStamina() { return { spent: 0 }; } } },
@@ -259,7 +260,7 @@ assert.equal(rangedLog.loads, 1, 'and still pays its stamina');
 assert.equal(hiddenArcher._rangedCooldownT, 1, 'at the normal reload cadence');
 rangedUpdate(hiddenArcher, 1, hiddenFoe, 5 * TILE);
 assert.equal(rangedLog.damage.length, 1, 'the abstract volley deals damage on a hit roll');
-assert.equal(rangedLog.damage[0].amount, 9);
+assert.equal(rangedLog.damage[0].amount, 4.5);
 assert.equal(rangedLog.damage[0].opts.attacker, hiddenArcher);
 assert.equal(rangedLog.volleys.length, volleysBefore, 'and spawns no projectile');
 assert.equal(hiddenArcher._rangedLoaded, false, 'the shot unloads the weapon');

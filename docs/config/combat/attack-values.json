@@ -70,7 +70,7 @@
       "opportunistJab": { "label": "Opportunist Strike", "condKey": "opportunistJab", "halfConeDeg": 16, "rangeMul": 0.95,
         "base": { "damageMul": 0.5,  "knockbackMul": 0.9 }, "bonus": { "damageMul": 3, "knockbackMul": 2.4 }, "bonusText": "bonus: target missed an attack within 2 seconds" },
       "exhaustCutter": { "label": "Exhaustion Strike", "condKey": "exhausted", "halfConeDeg": 18, "rangeMul": 1.0,
-        "base": { "damageMul": 0.57, "knockbackMul": 1.0 }, "bonus": { "damageMul": 2.925, "knockbackMul": 2.5 }, "bonusText": "bonus: target is Exhausted or has 20% Stamina or less" },
+        "base": { "damageMul": 0.57, "knockbackMul": 1.0 }, "bonus": { "damageMul": 2.925, "knockbackMul": 2.5 }, "bonusText": "bonus: target is Exhausted or has 30% Stamina or less" },
       "backstabFlick": { "label": "Blindside Strike", "condKey": "behind", "halfConeDeg": 39, "rangeMul": 1.25,
         "base": { "damageMul": 0.57, "knockbackMul": 1.0 }, "bonus": { "damageMul": 3.375, "knockbackMul": 3.0 }, "bonusText": "bonus: player was behind target" },
       "mercySpike": { "label": "Mercy Strike", "condKey": "lowHealth", "halfConeDeg": 14, "rangeMul": 1.5,
@@ -193,13 +193,13 @@
       "projectileCount": 1, "spreadDeg": 0, "damage": 16, "speedPxS": 720,
       "rangeTiles": 9, "projectileRadiusPx": 7, "knockbackPxS": 130,
       "reloadDurationS": 1.04, "reloadSequence": "attack", "reloadWindupFrac": 0.55, "reloadStrikeFrac": 0.56, "reloadHoldFrac": 0.692,
-      "fireDurationS": 1.04, "fireSequence": "attack", "fireWindupFrac": 0.05, "fireAtFrac": 0.08, "fireHoldFrac": 0.17, "staminaCost": 10, "loadStaminaFraction": 0.85
+      "fireDurationS": 1.04, "fireSequence": "attack", "fireWindupFrac": 0.05, "fireAtFrac": 0.08, "fireHoldFrac": 0.17, "staminaCost": 10, "loadStaminaFraction": 0.75
     },
     "scatterbow": {
       "projectileCount": 6, "spreadDeg": 28, "damage": 5, "speedPxS": 650,
       "rangeTiles": 6.5, "projectileRadiusPx": 4, "knockbackPxS": 55,
       "reloadDurationS": 1.04, "reloadSequence": "attack", "reloadWindupFrac": 0.55, "reloadStrikeFrac": 0.56, "reloadHoldFrac": 0.692,
-      "fireDurationS": 1.04, "fireSequence": "attack", "fireWindupFrac": 0.05, "fireAtFrac": 0.08, "fireHoldFrac": 0.17, "staminaCost": 14, "loadStaminaFraction": 0.85
+      "fireDurationS": 1.04, "fireSequence": "attack", "fireWindupFrac": 0.05, "fireAtFrac": 0.08, "fireHoldFrac": 0.17, "staminaCost": 14, "loadStaminaFraction": 0.75
     }
   },
 

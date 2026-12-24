@@ -128,7 +128,7 @@
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
     ['js/combat/enemy-weapon-stances.js?v=20261213h1bec7cc', () => !!window.EnemyWeaponStances],
     ['js/npc-held-equipment-v4.js?v=20261223hf200ed8', () => Number(window.NpcHeldEquipment?.version) >= 4],
-    ['js/combat/ranged-weapon-archetypes.js?v=20261214constitutionAudit2', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 18],
+    ['js/combat/ranged-weapon-archetypes.js?v=20261224h5bb6277', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 18],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
     ['js/combat/ranged-camera-focus.js?v=20261213sphereAudit3', () => Number(window.HobunjiRangedCameraFocus?.version) >= 15],
     ['js/combat/combat-camera-alignment-bridge.js?v=20261224h3369c59', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 10],
@@ -141,7 +141,7 @@
     ['js/combat/combat-corroded-health.js?v=20261214constitutionAudit2', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
     ['js/combat/combat-death-mark.js?v=20261213comboEnchant3', () => !!window.HobunjiDeathMark],
-    ['js/combat/combat-drenkirra-pellet.js?v=20261214wildlifeFinal14', () => !!window.HobunjiDrenkirraPellet],
+    ['js/combat/combat-drenkirra-pellet.js?v=20261224hb76c196', () => !!window.HobunjiDrenkirraPellet],
     ['js/combat/combat-grehlr-drenkirra-followup.js?v=20260826drenkirra1', () => !!window.HobunjiGrehlrDrenkirraFollowup],
     // Den locale runtime is an ordinary sibling module, not a script injected
     // from inside Puktuk registration. Keeping one parser-owned loader prevents
