@@ -44,6 +44,7 @@ for (const [key, tile] of Object.entries(map.tiles))
   if (tile.type === 'stream') assert(!(map.visualHeights[key] > 0 && map.visualHeights[key] < globalThis.HOBUNJI_CONFIG.buildingMounds.value), `Mound slopes must stop at the stream bank (${key})`);
 // Roads (apart from the short walks up to doors) and the Ginju fields lie on flat ground.
 const doorWalks = new Set();
+assert(map.routes.every(route => route.brickWidth < 3), 'town roads pave narrower than the default');
 for (const route of map.routes.filter(entry => entry.id.startsWith('route_door_'))) {
   const reach = Math.floor((route.pathWidth - 1) / 2);
   for (let i = 1; i < route.nodes.length; i++) {

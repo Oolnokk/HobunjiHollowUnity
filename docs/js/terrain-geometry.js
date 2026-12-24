@@ -624,7 +624,8 @@
   // their sampled centerlines + a corridor containment test + the overall
   // bounding box, all reused by every streamed rebuild below.
   function preparePathSplineData(srcGrid, gcols, grows, routes, mapId) {
-    const width = 3.25, tol = 0.05; // matches the preview tool's exported path.pathWidth/edgeTolerance
+    const DEFAULT_WIDTH = 3.25, tol = 0.05; // matches the preview tool's exported path.pathWidth/edgeTolerance
+    const brickWidthOf = route => Number(route.brickWidth) > 0 ? Number(route.brickWidth) : DEFAULT_WIDTH; // A route may pave narrower than its painted tiles.
     const pathTiles = new Set();
     let tileMinC = Infinity, tileMaxC = -Infinity, tileMinR = Infinity, tileMaxR = -Infinity;
     for (let r = 0; r < grows; r++) for (let c = 0; c < gcols; c++)
@@ -670,7 +671,16 @@
     const good = scored.filter(x => x[1] >= 0.45).map(x => x[0]);
     const selected = good.length ? good : (scored.length ? [scored[0][0]] : []);
 
-    const samples = selected.length ? selected.map(_routeCurvePoints).filter(s => s.length >= 2) : [];
+    const samples = [], reachSq = []; // Parallel: each paved centerline and its squared half-width.
+    let width = 0; // Widest paved route, for the shared bounds margin.
+    for (const route of selected) {
+      const points = _routeCurvePoints(route);
+      if (points.length < 2) continue;
+      const routeWidth = brickWidthOf(route);
+      samples.push(points);
+      reachSq.push((routeWidth / 2 + tol) ** 2);
+      width = Math.max(width, routeWidth);
+    }
     if (samples.length) {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (const arr of samples) for (const p of arr) {
@@ -680,11 +690,10 @@
       const margin = width / 2 + 0.8;
       minX -= margin; maxX += margin; minZ -= margin; maxZ += margin;
 
-      const rr = (width / 2 + tol) * (width / 2 + tol);
       function containsPoint(x, z) {
         if (isPermanentWaterAt(x, z)) return false; // Never pave water even when a road's centerline crosses the stream.
-        for (const arr of samples) for (let i = 0; i < arr.length - 1; i++)
-          if (_segDistSq(x, z, arr[i], arr[i + 1]) <= rr) return true;
+        for (let k = 0; k < samples.length; k++) for (let arr = samples[k], i = 0; i < arr.length - 1; i++)
+          if (_segDistSq(x, z, arr[i], arr[i + 1]) <= reachSq[k]) return true;
         return false;
       }
       deps.debugLog(`Path brick surface (${mapId}): spline mode, ${selected.length} route(s), ${pathTiles.size} PATH tile(s).`);

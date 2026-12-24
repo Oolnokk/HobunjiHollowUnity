@@ -18,4 +18,10 @@ const positions=[0.5,2,0.5, 1,2,0.5];
 TP.displaceGeometryPositions(positions,{'0,0':1,'1,0':0},2,2);
 assert.equal(positions[1],2+TP.VISUAL_HEIGHT_DISPLACEMENT);
 assert.equal(positions[4],2+TP.VISUAL_HEIGHT_DISPLACEMENT/2, 'equal coordinates share equal seam samples');
+// A large drop between neighbouring tiles is a bank: level to the high tile's centre, down to the low value by the shared edge.
+{
+  const bank={'0,0':-1,'1,0':1,'0,1':-1,'1,1':1}, D=TP.VISUAL_HEIGHT_DISPLACEMENT, at=(x,z=0.5)=>TP.sampleVisualHeight(bank,x,z,2,2);
+  assert.equal(at(1.5),D);assert.equal(at(1),-D,'the drop finishes at the shared tile edge');assert.equal(at(1.25),0);assert.equal(at(0.75),-D,'the low tile stays level');
+  for(const x of [0.6,1,1.2,1.4]) assert(Math.abs(at(x,0.999999)-at(x,1.000001))<1e-4,'banks have no cracks between samples');
+}
 console.log('visual-height tests passed');

@@ -442,6 +442,7 @@
           inst.userData.hobunjiTownSubtleBaseMatrices = new Float32Array(inst.instanceMatrix.array);
         }
         const base = inst.userData.hobunjiTownSubtleBaseMatrices;
+        inst.count = inst.userData.hobunjiTownRoadBaseCount ??= inst.count; // Drop bank stones added by an earlier layout.
         touchedMeshes.add(inst);
         for (let i = 0; i < inst.count; i++) {
           matrix.fromArray(base, i * 16);
@@ -570,6 +571,46 @@
     }
   }
 
+  // The flat courses leave a mound's steep bank nearly bare. Each brick at the top of a bank lays stones down to the nearest
+  // brick at its foot, tipped to the slope like every other brick. They use spare instance slots left by corridor pruning, so
+  // no mesh or draw call is added.
+  const BANK_STONE_LIFTS = [0.3, 0.65]; // Fractions of the bank's height where a stone is centered.
+  const BANK_STONE_REACH = 1.3; // Longest top-to-foot distance seen from above; further apart is not one bank.
+  function layBankStones(nodes) {
+    const lifted = nodes.map(node => ({ node, lift: sampleTownHeight(node.x, node.z) }));
+    const feet = lifted.filter(entry => entry.lift < 0.15);
+    let added = 0;
+    for (const { node: top, lift: topLift } of lifted) {
+      if (topLift < 1) continue;
+      let foot = null, best = BANK_STONE_REACH;
+      for (const { node } of feet) {
+        const distance = Math.hypot(node.x - top.x, node.z - top.z);
+        if (distance < best) { best = distance; foot = node; }
+      }
+      if (!foot) continue;
+      for (const fraction of BANK_STONE_LIFTS) {
+        let x = foot.x, z = foot.z, lift = 0;
+        for (let t = 0; t <= 1 && lift < topLift * fraction; t += 0.02) {
+          x = foot.x + (top.x - foot.x) * t;
+          z = foot.z + (top.z - foot.z) * t;
+          lift = sampleTownHeight(x, z);
+        }
+        slopeQuat.setFromUnitVectors(worldUp, sampleTownSurfaceNormal(x, z));
+        for (const { inst, index } of top.records) {
+          if ((inst.count + 1) * 16 > inst.instanceMatrix.array.length) continue;
+          matrix.fromArray(inst.userData.hobunjiTownSubtleBaseMatrices, index * 16);
+          matrix.decompose(pos, quat, scale);
+          pos.set(x, pos.y + lift, z);
+          quat.premultiply(slopeQuat);
+          matrix.compose(pos, quat, scale);
+          inst.setMatrixAt(inst.count++, matrix);
+          added++;
+        }
+      }
+    }
+    return added;
+  }
+
   function relayoutTownRoads() {
     const scene = townDeps?.getTownScene?.();
     if (!scene) return 0;
@@ -601,6 +642,7 @@
         if (projectedShift > 1e-6 || Math.abs(lift) > 1e-7 || normal.y < 0.999999) moved++;
       }
     }
+    moved += layBankStones(nodes);
     for (const inst of touchedMeshes) {
       inst.instanceMatrix.needsUpdate = true;
       inst.computeBoundingBox?.();

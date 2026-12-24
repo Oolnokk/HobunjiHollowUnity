@@ -49,6 +49,10 @@ grid[4][4].type='waterfall';
 assert(!spline.containsPoint(4.5,4.5),'Waterfalls are excluded too');
 grid[4][4].type='stream'; // Restore the stream for the following edge-overlap checks.
 
+assert(spline.containsPoint(2.5,6.1),'A route without its own brick width paves the default 3.25 tiles');
+const narrow=terrain.preparePathSplineData(grid,9,9,[{...route,brickWidth:2}],'town'); // Per-route paving width.
+assert(narrow.containsPoint(2.5,5.5)&&!narrow.containsPoint(2.5,5.6),'brickWidth narrows only the paving');
+
 const brickBounds={min:{x:-.3,y:-.02,z:-.16},max:{x:.3,y:.02,z:.16}}; // Approximate one laid-down WallBuilder brick.
 const instance=(x,z,angle=0)=>{
   const c=Math.cos(angle),s=Math.sin(angle); // Same THREE Y rotation convention as production instance matrices.

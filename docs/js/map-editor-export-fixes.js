@@ -154,7 +154,7 @@
     }
     base.exits = Array.from(generated.values());
     base.routes = (Array.isArray(clean.routes) ? clean.routes : [])
-      .map(route => ({ id: route.id, label: route.label, nodes: Array.isArray(route.nodes) ? route.nodes.map(node => [node[0], node[1]]) : [] }))
+      .map(route => ({ id: route.id, label: route.label, ...(route.brickWidth ? { brickWidth: route.brickWidth } : {}), nodes: Array.isArray(route.nodes) ? route.nodes.map(node => [node[0], node[1]]) : [] }))
       .filter(route => route.nodes.length);
     base.npcStations = (Array.isArray(clean.npcStations) ? clean.npcStations : []).map(station => ({
       id: station.id,

@@ -348,7 +348,7 @@
     const hook=(src?.backgroundPath&&typeof src.backgroundPath==='object')?src.backgroundPath:(src?.pathSettings&&typeof src.pathSettings==='object'?src.pathSettings:{});
     const brick=(hook.bricks&&typeof hook.bricks==='object')?hook.bricks:(hook.brick&&typeof hook.brick==='object'?hook.brick:(src?.brickSettings&&typeof src.brickSettings==='object'?src.brickSettings:(src?.bricks&&typeof src.bricks==='object'?src.bricks:{})));
     const painted=bgPathEdgePaintWidth(map,node,edge);
-    const explicit=bgFinite(src?.pathWidth,hook.pathWidth,hook.width);
+    const explicit=bgFinite(src?.brickWidth,src?.pathWidth,hook.pathWidth,hook.width);
     const pathWidth=explicit!==null&&explicit>0?explicit:Math.max(BG_PATH_DEFAULTS.pathWidth,painted||0);
     const preScale=Array.isArray(brick.preScale)&&brick.preScale.length>=3?brick.preScale.slice(0,3).map(Number):BG_PATH_DEFAULTS.preScale.slice();
     const j=brick.brickJitter&&typeof brick.brickJitter==='object'?brick.brickJitter:(hook.brickJitter&&typeof hook.brickJitter==='object'?hook.brickJitter:{});

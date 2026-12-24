@@ -13,7 +13,7 @@
     "js/npc-social-seating-bridge.js?v=20261219h10937f1",
     "js/npc-pathfinding.js?v=20261224h55fbf8c",
     "js/nohuknuk-wilderness.js?v=20261210sw05a1",
-    "js/npc-route-graph.js?v=20261009h41465f3"
+    "js/npc-route-graph.js?v=20261224h5c4a46a"
 ]; // Independently versioned modules loaded before game.js.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // document.write keeps classic scripts ordered and blocking; async injection would change startup semantics.

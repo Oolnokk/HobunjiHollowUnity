@@ -16720,7 +16720,7 @@
           layout.routes = [];
           (townM.routes || townM.npcPaths || []).forEach(p => {
             if (!p.nodes?.length) return;
-            layout.routes.push({ id: p.id, label: p.label, area: 'town', nodes: p.nodes.map(n => [n[0], n[1]]) });
+            layout.routes.push({ id: p.id, label: p.label, area: 'town', brickWidth: p.brickWidth, nodes: p.nodes.map(n => [n[0], n[1]]) });
           });
           (townM.npcPaths || []).forEach(p => {
             if (!p.nodes?.length || (townM.routes || []).length) return;

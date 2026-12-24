@@ -274,9 +274,27 @@
       const raw = visualHeights instanceof Map ? visualHeights.get(`${c},${r}`) : visualHeights?.[`${c},${r}`];
       return Number.isFinite(raw) ? Math.max(VISUAL_HEIGHT_MIN, Math.min(VISUAL_HEIGHT_MAX, raw)) : 0;
     };
-    const a = valueAt(c0, r0) * (1 - tx) + valueAt(c0 + 1, r0) * tx;
-    const b = valueAt(c0, r0 + 1) * (1 - tx) + valueAt(c0 + 1, r0 + 1) * tx;
-    return Math.max(VISUAL_HEIGHT_MIN, Math.min(VISUAL_HEIGHT_MAX, a * (1 - tz) + b * tz)) * VISUAL_HEIGHT_DISPLACEMENT;
+    const nw = valueAt(c0, r0), ne = valueAt(c0 + 1, r0), sw = valueAt(c0, r0 + 1), se = valueAt(c0 + 1, r0 + 1);
+    const lift = Math.max(nw, ne, sw, se) - Math.min(nw, ne, sw, se) >= VISUAL_HEIGHT_BANK_STEP
+      ? sampleBank(nw, ne, sw, se, tx, tz)
+      : (nw * (1 - tx) + ne * tx) * (1 - tz) + (sw * (1 - tx) + se * tx) * tz;
+    return Math.max(VISUAL_HEIGHT_MIN, Math.min(VISUAL_HEIGHT_MAX, lift)) * VISUAL_HEIGHT_DISPLACEMENT;
+  }
+
+  // A tile pair this far apart is a bank (a building mound's side), not rolling ground: it drops to the lower value by the shared
+  // tile edge, within half a tile, instead of easing across the whole gap. Ordinary hills never reach the step and stay bilinear.
+  const VISUAL_HEIGHT_BANK_STEP = TERRAIN_CONFIG.subtleBankStep ?? 1.5;
+  const bankMid = (a, b) => Math.abs(a - b) >= VISUAL_HEIGHT_BANK_STEP ? Math.min(a, b) : (a + b) / 2;
+  // Bilinear over the half-tile lattice (tile centers, edge midpoints, corner), which every ground mesh has vertices on. Edge
+  // midpoints depend only on the two tiles they separate, so neighbouring samples always agree along shared edges.
+  function sampleBank(nw, ne, sw, se, tx, tz) {
+    const mid = Math.min(nw, ne, sw, se); // Reached only when the four tiles span a bank.
+    const east = tx > 0.5, south = tz > 0.5;
+    const center = south ? (east ? se : sw) : (east ? ne : nw);
+    const alongX = south ? bankMid(sw, se) : bankMid(nw, ne);
+    const alongZ = east ? bankMid(ne, se) : bankMid(nw, sw);
+    const u = Math.min(1, 2 * (east ? 1 - tx : tx)), v = Math.min(1, 2 * (south ? 1 - tz : tz)); // 0 at the tile center, 1 at its edge.
+    return (center * (1 - u) + alongX * u) * (1 - v) + (alongZ * (1 - u) + mid * u) * v;
   }
 
   // Locale elevation is compiled once per zone; individual support/mesh samples

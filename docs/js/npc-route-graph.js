@@ -9,7 +9,8 @@
 
   function normalizeRoutes(routes, legacyPaths = [], normalizeNpcArea = area => area || 'farm') {
     const out = (routes || []).filter(r => r && Array.isArray(r.nodes) && r.nodes.length > 0)
-      .map(r => ({ id: r.id, label: r.label || 'Route', area: normalizeNpcArea(r.area || 'farm'), nodes: r.nodes.map(n => [n[0], n[1]]) }));
+      .map(r => ({ id: r.id, label: r.label || 'Route', area: normalizeNpcArea(r.area || 'farm'), nodes: r.nodes.map(n => [n[0], n[1]]),
+        ...(Number(r.brickWidth) > 0 ? { brickWidth: Number(r.brickWidth) } : {}) })); // Paving width read by js/terrain-geometry.js.
     if (!out.length) (legacyPaths || []).forEach(p => out.push({ id: 'legacy_' + (p.id || p.label || out.length), label: p.label || 'Legacy route', area: normalizeNpcArea(p.area || 'farm'), nodes: p.nodes.map(n => [n[0], n[1]]) }));
     return out;
   }
