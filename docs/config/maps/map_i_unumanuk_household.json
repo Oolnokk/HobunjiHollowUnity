@@ -18,7 +18,7 @@
     {"id": "f_unmh_stool3", "itemKey": "stoolFurniture", "col": 14, "row": 4, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_unmh_chest1", "itemKey": "chestFurniture", "col": 16, "row": 8, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 270},
     {"id": "f_unmh_chest2", "itemKey": "chestFurniture", "col": 18, "row": 8, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 270},
-    {"id": "f_unmh_dresser", "itemKey": "dresserFurniture", "col": 17, "row": 12, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_unmh_dresser", "itemKey": "dresserFurniture", "col": 17, "row": 12, "gridRot": 180, "gridW": 2, "gridD": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_unmh_hearth2", "itemKey": "hearthFurniture", "col": 9, "row": 8, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_unmh_rug", "itemKey": "rugFurniture", "col": 9, "row": 10, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "nonColliding": true},
     {"id": "f_unmh_lamp", "itemKey": "standingLampFurniture", "col": 14, "row": 8, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},

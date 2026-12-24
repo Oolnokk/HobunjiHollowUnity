@@ -35,8 +35,7 @@
       at('standingLamp', 7, 19), at('tableSmall', 7, 20), at('chairSimple', 7, 21, 'north'), at('crateStack', 7, 22),
       at('benchLong', 11, 20, 'west'),
     ] },
-    { mirror: true, pieces: [ // Great hall: the fire is the focal point; meals in the corners, the cross of walkways open.
-      at('campfire', 7, 16), at('stool', 7, 17, 'north'),
+    { mirror: true, pieces: [ // Great hall: meals in the corners, the cross of walkways open. Cooking has its own room.
       at('chairSimple', 6, 13, 'east'), at('tableSmall', 7, 13), at('chairSimple', 7, 14, 'north'),
       at('chairSimple', 12, 13, 'west'), at('tableSmall', 11, 13), at('chairSimple', 11, 14, 'north'),
       at('tableSmall', 11, 16), at('stool', 11, 17, 'north'),
@@ -66,8 +65,8 @@
 
   const TOWER = [
     { pieces: [] }, // Entry passage: two doorways, nothing else fits.
-    { mirror: true, pieces: [ // Guardroom: fire and bed on one side, table on the other.
-      at('campfire', 2, 10), at('bedroll', 1, 11),
+    { mirror: true, pieces: [ // Guardroom: bed on one side, table on the other.
+      at('bedroll', 1, 11),
       at('tableSmall', 6, 10), at('chairSimple', 7, 10, 'west'),
     ] },
     { pieces: [ // Captain's chamber.
@@ -80,23 +79,30 @@
   // What each purpose needs on the floor, per room that can take it. Wall shelves
   // and weapon holders follow in js/ruined-fort-loot.js.
   const FORT_PURPOSES = {
-    4: { larder: [at('fortFoodShelf', 17, 13, 'west'), at('fortFoodShelf', 17, 16, 'west'), at('fortCaskStack', 14, 17, 'north')],
+    4: { kitchen: [at('campfire', 17, 14, 'west')],
+      larder: [at('fortFoodShelf', 17, 13, 'west'), at('fortFoodShelf', 17, 16, 'west'), at('fortCaskStack', 14, 17, 'north')],
       armory: [at('fortWeaponTable', 17, 13, 'west')], alchemy: [at('alchemyTable', 17, 17, 'west')] },
-    8: { larder: [at('fortFoodShelf', 3, 0, 'west'), at('fortCaskStack', 0, 0)],
+    7: { kitchen: [at('campfire', 0, 6, 'east')], larder: [at('fortFoodShelf', 0, 5, 'east'), at('fortCaskStack', 0, 7, 'east')],
+      armory: [at('fortWeaponTable', 0, 6, 'east')], alchemy: [at('alchemyTable', 0, 6, 'east')] },
+    8: { kitchen: [at('campfire', 0, 0, 'east')], larder: [at('fortFoodShelf', 3, 0, 'west'), at('fortCaskStack', 0, 0)],
       armory: [at('fortWeaponTable', 3, 0, 'west')], alchemy: [at('alchemyTable', 3, 0, 'west')] },
-    10: { larder: [at('fortFoodShelf', 15, 0, 'east'), at('fortCaskStack', 17, 0)],
+    9: { kitchen: [at('campfire', 18, 6, 'west')], larder: [at('fortFoodShelf', 18, 5, 'west'), at('fortCaskStack', 18, 7, 'west')],
+      armory: [at('fortWeaponTable', 18, 6, 'west')], alchemy: [at('alchemyTable', 18, 6, 'west')] },
+    10: { kitchen: [at('campfire', 18, 0, 'west')], larder: [at('fortFoodShelf', 15, 0, 'east'), at('fortCaskStack', 17, 0)],
       armory: [at('fortWeaponTable', 15, 0, 'east')], alchemy: [at('alchemyTable', 15, 0, 'east')] },
   };
   const TOWER_PURPOSES = {
-    1: { larder: [at('fortFoodShelf', 1, 8), at('fortCaskStack', 6, 8)],
+    1: { kitchen: [at('campfire', 1, 10, 'east')], larder: [at('fortFoodShelf', 1, 8), at('fortCaskStack', 6, 8)],
       armory: [at('fortWeaponTable', 4, 10)], alchemy: [at('alchemyTable', 1, 11, 'east')] },
-    2: { larder: [at('fortFoodShelf', 1, 3), at('fortCaskStack', 6, 3)],
+    2: { kitchen: [at('campfire', 1, 4, 'east')], larder: [at('fortFoodShelf', 1, 3), at('fortCaskStack', 6, 3)],
       armory: [at('fortWeaponTable', 2, 6, 'north')], alchemy: [at('alchemyTable', 1, 4, 'east')] },
   };
+  const USES = ['kitchen', 'larder', 'armory', 'alchemy'];
 
-  // Which room serves which purpose (null: the site has none). A fort has all of
-  // them and shuffles its three spare rooms between them; a lone tower gets any
-  // mix, in either of its two rooms. Cooking is wherever the campfire is.
+  // Which room serves which purpose (null: the site has none). A fort has all
+  // four, each in its own room shuffled among its five spare ones. A lone tower
+  // gets any mix; its kitchen has one of the two rooms to itself and the rest
+  // share the other. The campfire only ever burns in a kitchen.
   function purposes(tower, seed) {
     let a = (seed ^ 0x2b7e1516) >>> 0;
     const rng = () => { // mulberry32
@@ -106,12 +112,13 @@
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
     if (!tower) {
-      const rooms = [4, 8, 10];
+      const rooms = [4, 7, 8, 9, 10];
       for (let i = rooms.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [rooms[i], rooms[j]] = [rooms[j], rooms[i]]; }
-      return { armory: rooms[0], larder: rooms[1], alchemy: rooms[2], kitchen: 1 };
+      return { kitchen: rooms[0], larder: rooms[1], armory: rooms[2], alchemy: rooms[3] };
     }
-    const mix = 1 + Math.floor(rng() * 15), room = bit => (mix & bit ? 1 + Math.floor(rng() * 2) : null);
-    return { armory: room(1), larder: room(2), alchemy: room(4), kitchen: mix & 8 ? 1 : null };
+    const mix = 1 + Math.floor(rng() * 15), kitchen = mix & 8 ? 1 + Math.floor(rng() * 2) : null;
+    const room = bit => (mix & bit ? (kitchen ? 3 - kitchen : 1 + Math.floor(rng() * 2)) : null);
+    return { kitchen, larder: room(2), armory: room(1), alchemy: room(4) };
   }
 
   const key = (c, r) => c + ',' + r;
@@ -196,7 +203,7 @@
         }
       };
       // A room's purpose is furnished first; its ordinary pieces fit round that.
-      const wanted = ['larder', 'armory', 'alchemy'].filter(use => uses[use] === index).flatMap(use => layouts[index][use]);
+      const wanted = USES.filter(use => uses[use] === index).flatMap(use => layouts[index][use]);
       for (const spec of wanted) if (!place(...mirrored(...spec))) againstWall(spec[0]);
       for (const spec of room.pieces) place(...mirrored(...spec));
     });

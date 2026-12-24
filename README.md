@@ -447,7 +447,7 @@ The formula is part of the bound pack key, so pickup, custody, save/load and reg
 
 ## Ruined fort loot (`docs/js/ruined-fort-loot.js`)
 
-Fort rooms have a purpose: an armory, a larder with casks, a spit over the great-hall fire and an alchemy room. `RuinedFortFurnishing.purposes()` picks the rooms per site: a fort shuffles all three between its spare rooms, a lone tower gets any mix in either of its rooms. Loot lies on authored furniture (`config/furniture-authored/fort*.json`) through the Furniture Author's surface placements and is taken by aiming at it (`FurnitureTableSystem` service `fortLoot`).
+Fort rooms have a purpose: an armory, a larder with casks, a spit over a kitchen fire and an alchemy room. The kitchen is its own room with the fire against a wall. `RuinedFortFurnishing.purposes()` picks the rooms per site: a fort shuffles all four between its spare rooms, a lone tower gets any mix. Loot lies on authored furniture (`config/furniture-authored/fort*.json`) through the Furniture Author's surface placements and is taken by aiming at it (`FurnitureTableSystem` service `fortLoot`).
 
 - Standing art (listed in `STANDING_ART`) is bunched in mixed clusters, rests on its widest opaque row, faces any way, and never passes paint through paint. Everything else lies in single-item heaps.
 - Size varies by category: wildly for pouches and loose piles, moderately for grown things, barely for made vessels.

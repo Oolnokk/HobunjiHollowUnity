@@ -552,7 +552,7 @@
 
   // Where the wall torches hang: up to two to a room, away from doorways, levers,
   // ladders and anything tall standing against the wall.
-  const TALL = /wardrobe|bookshelf|statue|crateStack|fortFoodShelf|fortCaskStack|standingLamp/;
+  const TALL = /wardrobe|bookshelf|statue|crateStack|campfire|fortFoodShelf|fortCaskStack|standingLamp/;
   function torchSpots(mapId) {
     const interior = interiorFor(mapId), rng = makeRng(hash(mapId + ':torches'));
     const tall = furnitureFor(mapId).filter(f => TALL.test(f.itemKey))

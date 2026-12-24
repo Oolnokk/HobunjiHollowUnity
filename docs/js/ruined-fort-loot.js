@@ -10,7 +10,7 @@
   const SERVICE = 'fortLoot';
   // Indices into the interior room lists in js/ruined-forts.js. Which room is the
   // armory, larder, alchemy room or kitchen is RuinedFortFurnishing.purposes().
-  const FORT_QUARTERS = [3, 7, 9, 5, 1]; // Barracks, inside the walls, captain's chamber, hall: odd pouches.
+  const FORT_QUARTERS = [3, 7, 9, 5, 1]; // Barracks, inside the walls, captain's chamber, hall: odd pouches, unless given a purpose.
   const TOWER_GUARDROOM = 1;
   // Floor pieces this file draws (the rest of the furnishing plan is ordinary game furniture).
   const FLOOR = {
@@ -225,8 +225,8 @@
       take(uses.armory, shared ? 3 : SHELF_CAPS.armory / 2, 'shelf', 'armory');
     }
     if (uses.alchemy !== null) take(uses.alchemy, SHELF_CAPS.alchemy / 2, 'shelf', 'alchemy');
-    if (!tower) for (const room of FORT_QUARTERS) take(room, 1, 'shelf', 'common');
-    else if (uses.armory !== TOWER_GUARDROOM && uses.alchemy !== TOWER_GUARDROOM) take(TOWER_GUARDROOM, 1, 'shelf', 'common');
+    if (!tower) for (const room of FORT_QUARTERS.filter(r => !Object.values(uses).includes(r))) take(room, 1, 'shelf', 'common');
+    else if (![uses.armory, uses.alchemy, uses.kitchen].includes(TOWER_GUARDROOM)) take(TOWER_GUARDROOM, 1, 'shelf', 'common');
     return out;
   }
 
@@ -482,7 +482,7 @@
       return { ...roll, key, id: 'weapon' + i, def: deps.TOOL_ITEM_DEFS[key] };
     }).filter(w => w.def);
     const tableSpot = pieces.find(p => p.itemKey === 'fortWeaponTableFurniture');
-    const tall = pieces.filter(p => /wardrobe|bookshelf|statue|crateStack|standingLamp|fortFoodShelf|fortCaskStack/.test(p.itemKey))
+    const tall = pieces.filter(p => /wardrobe|bookshelf|statue|crateStack|standingLamp|campfire|fortFoodShelf|fortCaskStack/.test(p.itemKey))
       .flatMap(p => root.RuinedFortFurnishing.tilesOf(p)).map(([c, r]) => c + ',' + r);
     const walls = wallPlan(mapId, interior, purposes, tall);
     const weaponWalls = walls.filter(s => s.kind === 'weapon');
@@ -631,7 +631,7 @@
         }, { normal: 0, size: 0.66, preset: 'flat', half: 0.36, high: 0.45, low: -0.2, icon: '🍖' }));
       }
       const host = 'fort_f' + pieces.filter(p => !FLOOR[p.itemKey]).indexOf(fire); // The campfire's placement id (makeMapData).
-      jobs.push(stand('spit', 'fortBronzeSpit', { x: fire.col + 0.5, y: floorAt(fire.col, fire.row), z: fire.row + 0.5, rotY: 0, col: fire.col, row: fire.row, hostId: host }, items));
+      jobs.push(stand('spit', 'fortBronzeSpit', { x: fire.col + 0.5, y: floorAt(fire.col, fire.row), z: fire.row + 0.5, rotY: fire.rotY, col: fire.col, row: fire.row, hostId: host }, items));
     }
     await Promise.all(jobs);
   }
