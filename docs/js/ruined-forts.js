@@ -489,7 +489,7 @@
     await ensureBricks();
     const interior = interiorFor(mapId);
     const group = root.RuinedFortInterior.decorate(root.THREE, scene, {
-      rooms: areasFor(interior), heights: floorFor(mapId), cols: interior.cols, wallHeight: INTERIOR_WALL_H, wallBuilder: deps.wallBuilder,
+      rooms: areasFor(interior), doors: interior.doors, heights: floorFor(mapId), cols: interior.cols, rows: interior.rows, wallHeight: INTERIOR_WALL_H, wallBuilder: deps.wallBuilder,
     });
     ceiling = { mapId, group };
     placeChest(mapId, scene, registerInteractable);

@@ -49,6 +49,32 @@
     });
   }
 
+  const DOOR_TOP = 1.24; // Just under the top of the wooden door's header.
+
+  // Brickwork over each door, from its header to the ceiling: a face on both
+  // sides of the partition and one seen from the doorway below.
+  function lintelFaces(doors, floorAt, floorTile, wallHeight) {
+    return doors.flatMap(([c, r], i) => {
+      const low = floorAt(c, r) + DOOR_TOP, high = wallHeight + BRICK_DEPTH;
+      if (high - low < 0.05) return [];
+      const acrossZ = !floorTile(c - 1, r) && !floorTile(c + 1, r); // Wall runs east-west; the passage runs north-south.
+      // A point `along` the wall (0..1) and `through` it (0..1).
+      const at = (along, through, y) => acrossZ ? [c + along, y, r + through] : [c + through, y, r + along];
+      // Corner order per face: bottom-right, top-right, top-left, bottom-left as seen from outside.
+      const side = (from, to, through) => [at(to, through, low), at(to, through, high), at(from, through, high), at(from, through, low)];
+      const faces = acrossZ ? [side(0, 1, 1), side(1, 0, 0)] : [side(1, 0, 1), side(0, 1, 0)];
+      const under = [at(1, 1, low), at(1, 0, low), at(0, 0, low), at(0, 1, low)];
+      faces.push(acrossZ ? [under[3], under[2], under[1], under[0]] : under); // Wound to face down.
+      const middle = [c + 0.5, (low + high) / 2, r + 0.5];
+      return faces.flatMap((v, j) => {
+        const behind = v.map(p => [...p]);
+        const axis = j === 2 ? 1 : acrossZ ? 2 : 0; // Backing sits just inside the face.
+        v.forEach((p, n) => { behind[n][axis] = p[axis] + Math.sign(middle[axis] - p[axis]) * 0.03; });
+        return [{ id: 'd' + i + '_' + j, tag: 'wall', v }, { id: 'e' + i + '_' + j, tag: 'chimney', v: behind }];
+      });
+    });
+  }
+
   const shadeCache = new Map(); // source material uuid|shade -> darker shared copy
 
   function shade(group, amount) {
@@ -67,7 +93,7 @@
 
   // Adds the brick floor and ceiling to a built interior scene; returns the
   // ceiling group so the owner can hide it from a camera above it.
-  function decorate(THREE, scene, { rooms, heights, cols, wallHeight, wallBuilder }) {
+  function decorate(THREE, scene, { rooms, doors = [], heights, cols, rows, wallHeight, wallBuilder }) {
     const build = (id, faces, amount) => {
       const piece = { id, gridSize: 1, tileSize: 1, footprint: { cells: [{ x: 0, y: 0 }] }, base: { faces } };
       const group = root.HousePieceGen.buildGroupFromPiece(THREE, piece, 0, 0, {
@@ -79,6 +105,8 @@
       scene.add(group);
       return group;
     };
+    const floorTile = (c, r) => rooms.some(([x0, y0, x1, y1]) => c >= x0 && c <= x1 && r >= y0 && r <= y1);
+    build('RuinedFortLintels', lintelFaces(doors, (c, r) => sample(heights, cols, rows, c + 0.5, r + 0.5), floorTile, wallHeight), 1);
     build('RuinedFortFloor', roomFaces(rooms, (x, z) => heights[z * (cols + 1) + x] - BRICK_DEPTH, true), FLOOR_SHADE);
     return build('RuinedFortCeiling', roomFaces(rooms, () => wallHeight + BRICK_DEPTH, false), CEILING_SHADE);
   }
