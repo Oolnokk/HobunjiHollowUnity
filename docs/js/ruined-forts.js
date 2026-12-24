@@ -673,9 +673,17 @@
     return next ? { x: next.x * T, y: next.z * T } : null;
   }
 
+  // The vault's upgrade metals follow a ruin's final vault, by the garrison's
+  // stars: 5 pays like a cave ruin, 6 and 7 like a hole, 8 like a lich's.
+  const vaultRuinTier = stars => (stars >= 8 ? 3 : stars >= 6 ? 2 : 1);
+  function vaultOre(state) {
+    const stars = (state.hideoutGang?.tier ?? MIN_TIER) + 1;
+    return root.DevRandomRuinDungeonChests?.rollUpgradeOre?.({ formulaTier: vaultRuinTier(stars), rewardRole: 'central' }) || null;
+  }
+
   // A chest picked like a bandit camp chest. `opened`/`consume` own its saved
   // state; `allowed` adds any further condition (the vault's captain).
-  function buildChest(parent, { id, area, col, row, x, y, z, label, rolls, state, opened, consume, allowed = () => true }) {
+  function buildChest(parent, { id, area, col, row, x, y, z, label, rolls, state, opened, consume, allowed = () => true, ore = null }) {
     const mesh = root.WildTreasure?.buildChestMesh?.(1);
     if (!mesh) return null;
     mesh.position.set(x, y, z);
@@ -693,7 +701,7 @@
             if (!valid()) return;
             consume(); // Before reward callbacks can reenter the chest.
             mesh.visible = false;
-            root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang?.tier ?? 1, award, rolls, label });
+            root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang?.tier ?? 1, award, rolls, label, upgradeOre: ore?.(state) });
             save();
           },
         });
@@ -711,7 +719,7 @@
     const state = stateForMap(mapId), [col, row] = interiorFor(mapId).chest;
     if (!state) return;
     const spot = (c, r) => ({ area: mapId, col: c, row: r, x: c + 0.5, y: floorHeightAt(mapId, c + 0.5, r + 0.5), z: r + 0.5 });
-    const vault = buildChest(scene, { ...spot(col, row), id: 'fort-chest:' + mapId, label: 'Vault Chest', rolls: 2, state,
+    const vault = buildChest(scene, { ...spot(col, row), id: 'fort-chest:' + mapId, label: 'Vault Chest', rolls: 2, state, ore: vaultOre,
       opened: () => !!state.treasureOpened, consume: () => { state.treasureOpened = true; }, allowed: () => !vaultLocked(mapId) });
     if (vault) registerInteractable?.(col, row, vault);
     indoorStashes(mapId).forEach(([c, r], i) => {
@@ -1467,6 +1475,6 @@
   root.RuinedForts = {
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, torchSpots, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

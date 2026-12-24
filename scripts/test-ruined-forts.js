@@ -118,6 +118,13 @@ for (const plan of [INTERIOR, forts._test.TOWER_INTERIOR]) {
   for (const spot of plan.stashes) assert(!taken.includes(String(spot)), `chest stash ${spot} is already used`);
 }
 
+// The vault's upgrade metals follow the garrison's stars (gang tier is stars - 1).
+const asked = [];
+window.DevRandomRuinDungeonChests = { rollUpgradeOre: chest => (asked.push(`${chest.formulaTier}:${chest.rewardRole}`), {}) };
+for (const tier of [4, 5, 6, 7]) forts._test.vaultOre({ hideoutGang: { tier } });
+assert.deepStrictEqual(asked, ['1:central', '2:central', '2:central', '3:central']);
+delete window.DevRandomRuinDungeonChests;
+
 // Towers: one lean, a diagonally broken top that stays above the door, a way in.
 const { towerLayout, shearHeight, TOWER_INTERIOR } = forts._test;
 for (let seed = 1; seed <= 40; seed++) {
