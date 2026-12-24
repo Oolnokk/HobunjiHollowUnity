@@ -83,6 +83,7 @@ function canonicalPreviewGarmentOption(garment,source,options,overrides,opacity,
     canvas.naturalWidth=canvas.width;canvas.naturalHeight=canvas.height; // The portrait renderer reads natural dimensions from image sources.
     overrides.set(key,canvas);
     const result={...target,url:key};
+    if(meta.behindUrl===''&&target.behindUrl===undefined)result.behindUrl=''; // Match the export: a layer hidden from behind on the donor stays hidden on the target.
     const behindSprite=source?._layers?.find(item=>item.name===sprite.name+'.behindImage');
     const authoredRear=fitRegion()==='headwear'&&R.headbandRearCanvas&&i===sourceLayers.findIndex(pair=>pair.sprite.view==='front')
       ?headwearWarpForView('back') : null; // Custom rear art takes priority over existing behindImage only for the selected front headband layer.

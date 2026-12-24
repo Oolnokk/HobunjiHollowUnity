@@ -57,3 +57,24 @@ console.log('Headwear rear asset regression passed: 15 PNGs, all species variant
     assert.equal(parts.head.layers.back.behindImage?.hidden,true,'Bowl-Kasa rim must not draw over the rear dome');
   }
 }
+
+// Old Highlands Kasa: every front variant has matching rear art; the brim layer drops out from behind.
+{
+  const config=JSON.parse(fs.readFileSync('docs/config/cosmetics/oldhighlandskasa.json','utf8'));
+  const size=url=>{const b=fs.readFileSync(path.join('docs',url));return [b.readUInt32BE(16),b.readUInt32BE(20)];};
+  for(const parts of [config.parts,...Object.values(config.speciesVariants).map(v=>v.parts)]){
+    const {front,back}=parts.head.layers;
+    assert(front.behindImage?.url,'Kasa front layer needs rear art: '+front.image.url);
+    assert.deepEqual(size(front.behindImage.url),size(front.image.url),'Rear art must share its front canvas: '+front.image.url);
+    assert.deepEqual(front.behindImage.frame,front.image.frame,'Padded rear art needs the front frame: '+front.image.url);
+    assert.equal(back.behindImage?.hidden,true,'Kasa brim must not draw over the rear art: '+front.image.url);
+  }
+}
+
+// The goggle strap lies on the head: from behind, every hat layer and hood draws over them.
+{
+  const portrait=fs.readFileSync('docs/js/portrait-utils.js','utf8');
+  const order=new Function('return '+portrait.match(/const DEFAULT_BEHIND_LAYER_ORDER = (\[[\s\S]*?\]);/)[1])();
+  for(const above of ['hatUnder','hood','hatOver','hairBack'])
+    assert(order.indexOf('snowgoggles')>order.indexOf('head')&&order.indexOf('snowgoggles')<order.indexOf(above),'snow goggles draw under '+above);
+}

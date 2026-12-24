@@ -166,6 +166,7 @@ async function testSuccess(){
   files['../../js/beard-hood-cutout.js']='window.beardHoodReady=true;';
   files['hood-hole-deform.js']='window.hoodHoleReady=true;';
   files['silhouette-pins.js']='window.silhouettePinsReady=true;';
+  files['skin-deform.js']='window.skinDeformReady=true;';
   for(let i=1;i<=12;i++)files['app.part'+i+'.txt']=i===1?'window.coreReady=true;':'';
   for(let i=1;i<=5;i++)files['behind.part'+i+'.txt']=i===1?'window.behindReady=true;':'';
   files['shoulder-wrap-mask-fit.js']='window.wrapMaskReady=true;';
@@ -176,7 +177,7 @@ async function testSuccess(){
   });
   vm.runInNewContext(loader,host,{filename:'loader.js'});
   await waitUntil(()=>status.banner?.removed);
-  assert.equal(names.length,23,'Spline + contour + hood-hole + pins + app + behind + wrap mask modules must load exactly once');
+  assert.equal(names.length,24,'Spline + contour + hood-hole + pins + app + behind + wrap mask modules must load exactly once');
   assert.deepEqual(names.slice(2,5),['../../js/beard-hood-cutout.js','hood-hole-deform.js','silhouette-pins.js'],'Hood-opening detection, hole warp and outline pins load before the main editor');
   assert.equal(host.beardHoodReady,true,'The beard/hood rim tracer initializes');
   assert.equal(host.hoodHoleReady,true,'The hood-hole warp initializes');

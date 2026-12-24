@@ -1,0 +1,188 @@
+{
+ "schema": "hobunji-skin-deform/v1",
+ "margin": 16,
+ "source": "./rigs/oldhighlandskasa-rear.source.png",
+ "loop": [
+  "P",
+  "R",
+  "B",
+  "L"
+ ],
+ "inner": [],
+ "bones": [
+  [
+   "P",
+   "B"
+  ]
+ ],
+ "bind": {
+  "P": [
+   132,
+   41
+  ],
+  "L": [
+   61,
+   98
+  ],
+  "R": [
+   202,
+   91
+  ],
+  "B": [
+   114,
+   123
+  ]
+ },
+ "targets": {
+  "oldhighlandskasa_behind.png": {
+   "size": [
+    234,
+    173
+   ],
+   "stroke": 0.973,
+   "joints": {
+    "P": [
+     105.3,
+     40.6
+    ],
+    "L": [
+     37.8,
+     95.4
+    ],
+    "R": [
+     179.0,
+     95.4
+    ],
+    "B": [
+     84.2,
+     116.6
+    ]
+   }
+  },
+  "oldhighlandskasa_behind_kenkari_m.png": {
+   "size": [
+    234,
+    173
+   ],
+   "stroke": 0.973,
+   "joints": {
+    "P": [
+     126.1,
+     46.1
+    ],
+    "L": [
+     75.7,
+     101.1
+    ],
+    "R": [
+     215.5,
+     82.5
+    ],
+    "B": [
+     130.9,
+     108.1
+    ]
+   }
+  },
+  "oldhighlandskasa_behind_kenkari_f.png": {
+   "size": [
+    234,
+    173
+   ],
+   "stroke": 0.973,
+   "joints": {
+    "P": [
+     127.3,
+     44.3
+    ],
+    "L": [
+     64.1,
+     96.8
+    ],
+    "R": [
+     198.0,
+     81.8
+    ],
+    "B": [
+     145.2,
+     113.7
+    ]
+   }
+  },
+  "oldhighlandskasa_behind_tletingan_m.png": {
+   "size": [
+    234,
+    173
+   ],
+   "stroke": 1.054,
+   "joints": {
+    "P": [
+     117.6,
+     35.3
+    ],
+    "L": [
+     43.8,
+     96.5
+    ],
+    "R": [
+     190.7,
+     90.0
+    ],
+    "B": [
+     141.2,
+     119.9
+    ]
+   }
+  },
+  "oldhighlandskasa_behind_mashtzarr_m.png": {
+   "size": [
+    236,
+    173
+   ],
+   "stroke": 1.336,
+   "joints": {
+    "P": [
+     128.8,
+     40.3
+    ],
+    "L": [
+     37.3,
+     115.8
+    ],
+    "R": [
+     225.2,
+     107.4
+    ],
+    "B": [
+     151.1,
+     142.8
+    ]
+   }
+  },
+  "oldhighlandskasa_behind_mashtzarr_f.png": {
+   "size": [
+    234,
+    173
+   ],
+   "stroke": 1.262,
+   "joints": {
+    "P": [
+     126.8,
+     44.3
+    ],
+    "L": [
+     41.0,
+     114.0
+    ],
+    "R": [
+     218.0,
+     104.8
+    ],
+    "B": [
+     148.2,
+     139.0
+    ]
+   }
+  }
+ }
+}

@@ -740,5 +740,48 @@ if(!['transform','body','fit','quad','hole','pin','preview','protect','headband'
 window.addEventListener('hobunji-clothing-fit-three-ready',()=>{
   if(startOptionalThreePreview()&&R.body)scheduleThreePreview(0);
 }); // The CDN can load after the 2D editor has already initialized.
+// The skin + deform tool (skin-deform.js) reads the current item and renders it on the character through this.
+window.HobunjiFitBridge={
+  context:()=>({garment:garmentRecord(),species:E.species.value,gender:E.gender.value,
+    assetUrl}),
+  // PNG x that lands on the character's centre line: the rear view mirrors the sprite about it.
+  async mirrorAxis(path,width,height){
+    await runtimePortraitSet();
+    const option=R.three.cosmetics?.optionCache?.get(garmentRecord()?.id),variant=`${E.species.value}_${E.gender.value}`;
+    const wanted=String(path).replace(/^\.\//,'').replace(/^assets\//,'');
+    const layer=(option?.variantLayers?.[variant]||option?.layers||[]).find(l=>[l.url,l.behindUrl].some(url=>url&&url.endsWith(wanted)));
+    if(!layer)return null;
+    const xform=layer.xformPreset?getPortraitXformPreset(layer.xformPreset):layer,frame=layer.frame||{x:0,width,height};
+    return frame.x+frame.width/2-(xform.ay||0)*frame.height/(xform.sx||1);
+  },
+  async preview(sprites,version){ // version keys the art: tint results are cached by url, so each edit needs its own.
+    const runtime=await runtimePortraitSet();
+    const garment=garmentRecord(),option=R.three.cosmetics?.optionCache?.get(garment?.id);
+    if(!option)throw new Error('the game has no portrait option for this item');
+    const variant=`${E.species.value}_${E.gender.value}`,overrides=new Map();
+    let layers=option.variantLayers?.[variant]||option.layers||[];
+    sprites.forEach(({path,rear,canvas},index)=>{
+      const wanted=String(path).replace(/^\.\//,'').replace(/^assets\//,'');
+      const key=`${wanted}#skin-deform-${version}-${index}`,same=url=>String(url||'').endsWith(wanted);
+      canvas.naturalWidth=canvas.width;canvas.naturalHeight=canvas.height; // The portrait renderer reads natural dimensions.
+      overrides.set(key,canvas);
+      layers=layers.map(layer=>{
+        const next={...layer};
+        if(!rear&&same(layer.url)){next.url=key;if(layer.behindUrl===undefined)next.behindUrl=key}
+        if(rear&&same(layer.behindUrl))next.behindUrl=key;
+        return next;
+      });
+    });
+    const slot=canonicalPreviewSlot(garment.slot)||garment.slot;
+    const profile={...runtime.profile,[slot]:{...option,onlyExactSpeciesVariant:true,variantLayers:{...option.variantLayers,[variant]:layers}}};
+    window.ensurePortraitClothingPaletteColors?.(profile,window.NpcAvatarPreview?.seededRng?.(`skin-deform:${variant}:${garment.id}`));
+    const size=runtime.front.width,make=()=>Object.assign(document.createElement('canvas'),{width:size,height:size});
+    const front=make(),behind=make(),options={seatId:'clothing-fit-runtime',forceEyesOpen:true,
+      layerImageOverrides:overrides,layerImageOverrideVersion:`skin-${version}`};
+    await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,options);
+    await window.NpcAvatarPreview.renderProfileToCanvas(behind,profile,{...options,portraitView:'behind'});
+    return{front,behind};
+  }
+};
 syncHistory();refreshHelp();updateExtendedStatus();startOptionalThreePreview();syncMaskTransformControls();loadRepositoryData();
 })();
