@@ -82,14 +82,33 @@ for (const spot of [INTERIOR.captain, ...INTERIOR.spawns]) assert(walkable.has(s
 // Furnishing: full footprints block, doorways stay clear, and nothing seals off
 // a room, a lever or a doorway whatever the fort's seed.
 const furnishing = window.RuinedFortFurnishing;
-for (let n = 0; n < 60; n++) for (const tower of [false, true]) {
+// Purposes move about: every fort has all of them, towers get every mix, and each
+// one given to a room actually gets its furniture there.
+const WANT = { larder: ['fortFoodShelfFurniture', 'fortCaskStackFurniture'], armory: ['fortWeaponTableFurniture'], alchemy: ['alchemyTableFurniture'], kitchen: ['campfireFurniture'] };
+const mixes = { fort: new Set(), tower: new Set() };
+for (let n = 0; n < 400; n++) for (const tower of [false, true]) {
+  const mapId = `map_i_fort_${tower ? 'tower-' : ''}${(n * 7919 + 5).toString(36)}`;
+  const uses = forts._test.purposesFor(mapId), rooms = (tower ? forts._test.TOWER_INTERIOR : INTERIOR).rooms;
+  const pieces = forts._test.furnitureFor(mapId);
+  mixes[tower ? 'tower' : 'fort'].add(JSON.stringify(uses));
+  if (!tower) assert(new Set([uses.armory, uses.larder, uses.alchemy]).size === 3 && uses.kitchen !== null, `${mapId}: a fort has every room`);
+  for (const [use, keys] of Object.entries(WANT)) {
+    if (uses[use] === null) continue;
+    const [x0, y0, x1, y1] = rooms[uses[use]];
+    for (const key of keys) assert(pieces.some(p => p.itemKey === key && p.col >= x0 && p.col <= x1 && p.row >= y0 && p.row <= y1), `${mapId}: ${use} lacks ${key}`);
+  }
+}
+assert.strictEqual(mixes.fort.size, 6, 'every arrangement of a fort happens');
+const towerMixes = new Set([...mixes.tower].map(m => Object.values(JSON.parse(m)).map(v => (v === null ? 0 : 1)).join('')));
+assert.strictEqual(towerMixes.size, 15, 'every mix of tower rooms happens');
+for (let n = 0; n < 600; n++) for (const tower of [false, true]) {
   const mapId = `map_i_fort_${tower ? 'tower-' : ''}${(n * 7919 + 5).toString(36)}`;
   const data = forts.makeMapData(mapId), plan = tower ? forts._test.TOWER_INTERIOR : INTERIOR;
   const clear = furnishing.clearTiles([...plan.doors, plan.exit], plan.rooms);
   const tiles = new Set(data.floor.map(t => t.join(',')));
   const solid = new Set(data.colliders.map(t => t.join(',')));
   const pieces = forts._test.furnitureFor(mapId); // Includes the larder, cask and weapon-table pieces js/ruined-fort-loot.js draws.
-  assert(pieces.length >= (tower ? 11 : 40), `${mapId}: only ${pieces.length} pieces`);
+  assert(pieces.length >= (tower ? 9 : 40), `${mapId}: only ${pieces.length} pieces`);
   for (const f of data.furniture) { // Seats face into the room; chairs sit at something.
     if (!/^(chairSimple|benchLong)Furniture$/.test(f.itemKey)) continue;
     const dx = Math.round(Math.sin(f.rotY * Math.PI / 180)), dy = Math.round(Math.cos(f.rotY * Math.PI / 180));

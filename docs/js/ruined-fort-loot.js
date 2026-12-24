@@ -8,11 +8,10 @@
   'use strict';
 
   const SERVICE = 'fortLoot';
-  // Indices into the interior room lists in js/ruined-forts.js.
-  const ROOMS = {
-    fort: { hall: 1, barracks: 3, captain: 5, westWall: 7, armory: 8, eastWall: 9, alchemy: 10 },
-    tower: { guard: 1, armory: 2 },
-  };
+  // Indices into the interior room lists in js/ruined-forts.js. Which room is the
+  // armory, larder, alchemy room or kitchen is RuinedFortFurnishing.purposes().
+  const FORT_QUARTERS = [3, 7, 9, 5, 1]; // Barracks, inside the walls, captain's chamber, hall: odd pouches.
+  const TOWER_GUARDROOM = 1;
   // Floor pieces this file draws (the rest of the furnishing plan is ordinary game furniture).
   const FLOOR = {
     fortFoodShelfFurniture: 'fortFoodShelf', fortCaskStackFurniture: 'fortCaskStack', fortWeaponTableFurniture: 'tableSmall',
@@ -206,11 +205,10 @@
 
   // Which walls take shelves and weapon holders. Depends only on the map, so the
   // torches can keep off them. tall: tiles with tall furniture against the wall.
-  function wallPlan(mapId, interior, tower, tall) {
+  function wallPlan(mapId, interior, uses, tall) {
     const rng = makeRng(hash(mapId + ':lootwalls')), busy = new Set(tall);
     for (const [c, r] of (interior.levers || []).concat((interior.ladderSpots || []).map(l => l.at))) busy.add(c + ',' + r);
-    const rooms = tower ? ROOMS.tower : ROOMS.fort, out = [];
-    const used = new Set(); // Wall faces (tile + side) already taken.
+    const out = [], used = new Set(); // Wall faces (tile + side) already taken.
     const take = (room, limit, kind, purpose) => {
       let taken = 0;
       for (const [col, row, wall] of wallSpots(interior, room, busy, rng)) {
@@ -221,13 +219,14 @@
         taken++;
       }
     };
-    take(rooms.armory, 2, 'weapon', 'armory');
-    take(rooms.armory, SHELF_CAPS.armory / 2, 'shelf', 'armory');
-    if (tower) take(rooms.guard, 1, 'shelf', 'common');
-    else {
-      take(rooms.alchemy, SHELF_CAPS.alchemy / 2, 'shelf', 'alchemy');
-      for (const room of [rooms.barracks, rooms.westWall, rooms.eastWall, rooms.captain, rooms.hall]) take(room, 1, 'shelf', 'common');
+    const tower = mapId.includes('tower-'), shared = uses.armory !== null && uses.armory === uses.alchemy;
+    if (uses.armory !== null) {
+      take(uses.armory, 2, 'weapon', 'armory');
+      take(uses.armory, shared ? 3 : SHELF_CAPS.armory / 2, 'shelf', 'armory');
     }
+    if (uses.alchemy !== null) take(uses.alchemy, SHELF_CAPS.alchemy / 2, 'shelf', 'alchemy');
+    if (!tower) for (const room of FORT_QUARTERS) take(room, 1, 'shelf', 'common');
+    else if (uses.armory !== TOWER_GUARDROOM && uses.alchemy !== TOWER_GUARDROOM) take(TOWER_GUARDROOM, 1, 'shelf', 'common');
     return out;
   }
 
@@ -451,14 +450,13 @@
     return { x: foot.x - dx * off, z: foot.z - dz * off, rotY };
   }
 
-  async function decorate({ mapId, scene, interior, tower, pieces, state, floorAt, registerInteractable, alive = () => true }) {
+  async function decorate({ mapId, scene, interior, purposes, pieces, state, floorAt, registerInteractable, alive = () => true }) {
     if (!deps || !state) return;
     const load = key => root.AuthoredFurniture?.load?.(key);
     const rng = makeRng(hash(mapId + ':loot')), tier = state.hideoutGang?.tier ?? 4;
     const takenSet = () => (state.lootTaken ||= {});
     const isTaken = id => !!state.lootTaken?.[id];
     const mark = id => () => { takenSet()[id] = true; deps.save?.(); };
-    const rooms = tower ? ROOMS.tower : ROOMS.fort;
     const inRoom = (piece, index) => { const [x0, y0, x1, y1] = interior.rooms[index]; return piece.col >= x0 && piece.col <= x1 && piece.row >= y0 && piece.row <= y1; };
 
     // Builds one authored piece, fills its surfaces and lets the aim find them.
@@ -479,14 +477,14 @@
     }
 
     // ── Weapons ─────────────────────────────────────────────────────
-    const weapons = weaponRolls(hash(mapId), tier).map((roll, i) => {
+    const weapons = (purposes.armory === null ? [] : weaponRolls(hash(mapId), tier)).map((roll, i) => {
       const key = roll.shape + '_' + roll.metal;
       return { ...roll, key, id: 'weapon' + i, def: deps.TOOL_ITEM_DEFS[key] };
     }).filter(w => w.def);
     const tableSpot = pieces.find(p => p.itemKey === 'fortWeaponTableFurniture');
     const tall = pieces.filter(p => /wardrobe|bookshelf|statue|crateStack|standingLamp|fortFoodShelf|fortCaskStack/.test(p.itemKey))
       .flatMap(p => root.RuinedFortFurnishing.tilesOf(p)).map(([c, r]) => c + ',' + r);
-    const walls = wallPlan(mapId, interior, tower, tall);
+    const walls = wallPlan(mapId, interior, purposes, tall);
     const weaponWalls = walls.filter(s => s.kind === 'weapon');
     const onTable = [], onWall = [];
     for (const weapon of weapons) {
@@ -615,7 +613,7 @@
     });
 
     // ── Kitchen spit ────────────────────────────────────────────────
-    const fire = pieces.find(p => p.itemKey === 'campfireFurniture' && inRoom(p, tower ? rooms.guard : rooms.hall));
+    const fire = purposes.kitchen !== null && pieces.find(p => p.itemKey === 'campfireFurniture' && inRoom(p, purposes.kitchen));
     if (fire) {
       const catchOf = spitCreature(state.zoneId), jerky = catchOf.meat && itemKey(['drying', catchOf.meat]);
       const items = [];

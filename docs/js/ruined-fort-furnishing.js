@@ -48,9 +48,7 @@
       at('crateStack', 1, 13), at('bedroll', 1, 14, 'east'), at('bedroll', 1, 16, 'east'), at('crateStack', 1, 17),
       at('wardrobe', 2, 17, 'north'), at('stool', 4, 17, 'north'),
     ] },
-    { pieces: [ // Larder: tall food shelves along the east wall either side of its ladder, casks along the south.
-      at('fortFoodShelf', 17, 13, 'west'), at('fortFoodShelf', 17, 16, 'west'), at('fortCaskStack', 14, 17, 'north'),
-    ] },
+    { pieces: [] }, // Storeroom: what it stores is a purpose, below.
     { mirror: true, pieces: [ // Captain's chamber: desk off the door line facing it, bed far off, statues flank the vault.
       at('statue', 7, 4), at('statue', 11, 4), at('bedroll', 5, 4, 'east'), at('standingLamp', 13, 4),
       at('rug', 6, 6), at('chairSimple', 11, 5), at('desk', 11, 6), at('chairSimple', 11, 7, 'north'),
@@ -61,23 +59,60 @@
     ] },
     // Inside the walls: stores against the outer side, the walk left open.
     { pieces: [at('crateStack', 0, 6), at('copperBarrel', 0, 7), at('standingLamp', 0, 4)] },
-    { pieces: [at('crateStack', 0, 0), at('fortWeaponTable', 3, 0, 'west')] }, // Armory: its walls are left to shelves and weapon holders.
+    { pieces: [at('crateStack', 0, 0)] }, // NW corner tower.
     { pieces: [at('crateStack', 18, 6), at('copperBarrel', 18, 7), at('standingLamp', 18, 4)] },
-    { pieces: [at('alchemyTable', 15, 0)] }, // Alchemy room: a working cauldron; shelves of stock on the walls.
+    { pieces: [] }, // NE corner tower.
   ];
 
   const TOWER = [
     { pieces: [] }, // Entry passage: two doorways, nothing else fits.
     { mirror: true, pieces: [ // Guardroom: fire and bed on one side, table on the other.
-      at('fortFoodShelf', 1, 8), at('campfire', 2, 10), at('bedroll', 1, 11), at('fortCaskStack', 6, 8),
+      at('campfire', 2, 10), at('bedroll', 1, 11),
       at('tableSmall', 6, 10), at('chairSimple', 7, 10, 'west'),
     ] },
     { pieces: [ // Captain's chamber.
       at('bedroll', 1, 3, 'east'), at('statue', 6, 3), at('standingLamp', 7, 3), at('chairSimple', 7, 4),
-      at('desk', 6, 5), at('wardrobe', 1, 6, 'north'), at('fortWeaponTable', 2, 6, 'north'),
+      at('desk', 6, 5), at('wardrobe', 1, 6, 'north'),
     ] },
     { pieces: [at('crateStack', 3, 0), at('crateStack', 5, 0)] },
   ];
+
+  // What each purpose needs on the floor, per room that can take it. Wall shelves
+  // and weapon holders follow in js/ruined-fort-loot.js.
+  const FORT_PURPOSES = {
+    4: { larder: [at('fortFoodShelf', 17, 13, 'west'), at('fortFoodShelf', 17, 16, 'west'), at('fortCaskStack', 14, 17, 'north')],
+      armory: [at('fortWeaponTable', 17, 13, 'west')], alchemy: [at('alchemyTable', 17, 17, 'west')] },
+    8: { larder: [at('fortFoodShelf', 3, 0, 'west'), at('fortCaskStack', 0, 0)],
+      armory: [at('fortWeaponTable', 3, 0, 'west')], alchemy: [at('alchemyTable', 3, 0, 'west')] },
+    10: { larder: [at('fortFoodShelf', 15, 0, 'east'), at('fortCaskStack', 17, 0)],
+      armory: [at('fortWeaponTable', 15, 0, 'east')], alchemy: [at('alchemyTable', 15, 0, 'east')] },
+  };
+  const TOWER_PURPOSES = {
+    1: { larder: [at('fortFoodShelf', 1, 8), at('fortCaskStack', 6, 8)],
+      armory: [at('fortWeaponTable', 4, 10)], alchemy: [at('alchemyTable', 1, 11, 'east')] },
+    2: { larder: [at('fortFoodShelf', 1, 3), at('fortCaskStack', 6, 3)],
+      armory: [at('fortWeaponTable', 2, 6, 'north')], alchemy: [at('alchemyTable', 1, 4, 'east')] },
+  };
+
+  // Which room serves which purpose (null: the site has none). A fort has all of
+  // them and shuffles its three spare rooms between them; a lone tower gets any
+  // mix, in either of its two rooms. Cooking is wherever the campfire is.
+  function purposes(tower, seed) {
+    let a = (seed ^ 0x2b7e1516) >>> 0;
+    const rng = () => { // mulberry32
+      a = a + 0x6d2b79f5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+    if (!tower) {
+      const rooms = [4, 8, 10];
+      for (let i = rooms.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [rooms[i], rooms[j]] = [rooms[j], rooms[i]]; }
+      return { armory: rooms[0], larder: rooms[1], alchemy: rooms[2], kitchen: 1 };
+    }
+    const mix = 1 + Math.floor(rng() * 15), room = bit => (mix & bit ? 1 + Math.floor(rng() * 2) : null);
+    return { armory: room(1), larder: room(2), alchemy: room(4), kitchen: mix & 8 ? 1 : null };
+  }
 
   const key = (c, r) => c + ',' + r;
 
@@ -103,30 +138,67 @@
     return clear;
   }
 
-  // interior: { rooms, doors, exit, chest, reserved? }; tower picks the plan.
+  // Open tiles of a room that cannot be walked to from its doorways once `solid` is filled.
+  function stranded([x0, y0, x1, y1], solid, clear) {
+    const open = new Set();
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (!solid.has(key(x, y))) open.add(key(x, y));
+    const queue = [...open].filter(k => clear.has(k)), seen = new Set(queue);
+    while (queue.length) {
+      const [x, y] = queue.pop().split(',').map(Number);
+      for (const next of [key(x + 1, y), key(x - 1, y), key(x, y + 1), key(x, y - 1)]) {
+        if (!seen.has(next) && open.has(next)) { seen.add(next); queue.push(next); }
+      }
+    }
+    return open.size - seen.size;
+  }
+
+  // interior: { rooms, doors, exit, chest, reserved?, stashes? }; tower picks the plan.
   // Pieces that would break a rule are left out rather than placed badly.
   function furnish(interior, tower, seed) {
     const plan = tower ? TOWER : FORT, taken = new Set();
     const clear = clearTiles([...interior.doors, interior.exit], interior.rooms);
     for (const [c, r] of (interior.reserved || []).concat([interior.chest])) taken.add(key(c, r));
-    const out = [];
+    const out = [], blocked = new Set([...(interior.stashes || []), interior.chest].map(([c, r]) => key(c, r))); // Chests and pieces.
+    const uses = purposes(tower, seed), layouts = tower ? TOWER_PURPOSES : FORT_PURPOSES;
     plan.forEach((room, index) => {
       const [x0, y0, x1, y1] = interior.rooms[index];
       const flip = !!room.mirror && !!(((seed >>> 0) >>> (index % 24)) & 1);
-      for (let [itemKey, col, row, facing] of room.pieces) {
+      const place = (itemKey, col, row, rotY) => {
+        const piece = { itemKey, col, row, rotY, walkable: WALKABLE.has(itemKey) };
+        const tiles = tilesOf(piece);
+        const fits = tiles.every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && !taken.has(key(x, y))
+          && (piece.walkable || !clear.has(key(x, y))));
+        if (!fits) return false;
+        if (!piece.walkable) {
+          const solid = new Set([...blocked, ...tiles.map(([x, y]) => key(x, y))]);
+          if (stranded(interior.rooms[index], solid, clear) > stranded(interior.rooms[index], blocked, clear)) return false; // It would wall off a corner or a lever.
+          for (const [x, y] of tiles) { taken.add(key(x, y)); blocked.add(key(x, y)); }
+        }
+        out.push(piece);
+        return true;
+      };
+      const mirrored = (itemKey, col, row, facing) => {
         let rotY = FACE[facing];
         if (flip) {
           if (rotY === 90 || rotY === 270) rotY = 360 - rotY;
           col = x0 + x1 - col - footprint(itemKey, col, row, rotY).w + 1;
         }
-        const piece = { itemKey, col, row, rotY, walkable: WALKABLE.has(itemKey) };
-        const tiles = tilesOf(piece);
-        const fits = tiles.every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && !taken.has(key(x, y))
-          && (piece.walkable || !clear.has(key(x, y))));
-        if (!fits) continue;
-        if (!piece.walkable) for (const [x, y] of tiles) taken.add(key(x, y));
-        out.push(piece);
-      }
+        return [itemKey, col, row, rotY];
+      };
+      // A piece the room's purpose depends on takes any other wall if its own spot is used up.
+      const againstWall = itemKey => {
+        for (let row = y0; row <= y1; row++) for (let col = x0; col <= x1; col++) {
+          for (const [rotY, backed] of [[0, row === y0], [180, row === y1], [90, col === x0]]) {
+            if (backed && place(itemKey, col, row, rotY)) return;
+          }
+          const west = footprint(itemKey, col, row, 270);
+          if (col + west.w - 1 === x1 && place(itemKey, col, row, 270)) return;
+        }
+      };
+      // A room's purpose is furnished first; its ordinary pieces fit round that.
+      const wanted = ['larder', 'armory', 'alchemy'].filter(use => uses[use] === index).flatMap(use => layouts[index][use]);
+      for (const spec of wanted) if (!place(...mirrored(...spec))) againstWall(spec[0]);
+      for (const spec of room.pieces) place(...mirrored(...spec));
     });
     const tables = new Set(out.filter(p => TABLES.has(p.itemKey)).flatMap(tilesOf).map(([c, r]) => key(c, r)));
     return out.filter(p => p.itemKey !== 'chairSimpleFurniture' || tables.has(key(...front(p))));
@@ -134,5 +206,5 @@
 
   const solidTiles = pieces => pieces.filter(p => !p.walkable).flatMap(tilesOf);
 
-  root.RuinedFortFurnishing = { furnish, clearTiles, tilesOf, solidTiles, footprint };
+  root.RuinedFortFurnishing = { furnish, purposes, clearTiles, tilesOf, solidTiles, footprint };
 })(typeof window !== 'undefined' ? window : globalThis);
