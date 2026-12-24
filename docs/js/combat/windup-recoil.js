@@ -13,10 +13,14 @@
   const TILES_PER_WINDUP = 0.5; // The whole drift of one windup.
   const MIN_DRIFT_S = 0.15; // Near-instant windups still read as a shove rather than a teleport.
   const LINGER_S = 1; // How long the reach bonus outlives the windup, covering the strike.
+  const HOLD_S = 0.2; // The broad step is held this long past the windup, into the strike.
+  const STEP_S = 0.14; // Shortest readable step; longer windups fit up to three.
+  const MAX_STEPS = 3;
   const STALE_S = 0.25; // Longer than any one gameplay frame.
   const records = new WeakMap(); // entity -> the one live windup.
   const view = { x: 0, y: 0, z: 0 }; // Scratch target for the camera's forward vector.
   let deps = null;
+  let nextFoot = 0; // Successive windups lead with alternate feet.
 
   const clock = () => window.ResourceSystem.movementClockSeconds(); // Pauses with gameplay.
   const eased = t => Math.sin(Math.min(1, Math.max(0, t)) * Math.PI / 2); // Jolts early, settles into the strike.
@@ -34,7 +38,7 @@
   // durationS: length of the windup. live(): false once that attack is over or cancelled.
   function begin(entity, { durationS, live = null } = {}) {
     if (!entity || !(durationS > 0)) return;
-    records.set(entity, { start: clock(), duration: Math.max(MIN_DRIFT_S, durationS), done: 0, lostPx: 0, seen: clock(), live });
+    records.set(entity, { start: clock(), duration: Math.max(MIN_DRIFT_S, durationS), done: 0, lostPx: 0, seen: clock(), live, foot: (nextFoot ^= 1), backward: true, walking: false });
   }
 
   function current(entity) {
@@ -71,8 +75,23 @@
     const against = -(x * direction.x + y * direction.y); // How far the actor's own movement opposes the drift.
     if (against > 1e-6) distance = Math.min(distance, against);
     const facing = Number(entity === deps.getPlayer?.() ? entity.angle : entity.facing) || 0;
-    record.lostPx += distance * Math.max(0, -(direction.x * Math.cos(facing) + direction.y * Math.sin(facing)));
+    const forwardX = Math.cos(facing), forwardY = Math.sin(facing);
+    record.lostPx += distance * Math.max(0, -(direction.x * forwardX + direction.y * forwardY));
+    record.walking = Math.hypot(x, y) > 1e-6; // Own movement this frame, before the drift.
+    record.backward = (x + direction.x * distance) * forwardX + (y + direction.y * distance) * forwardY < 0;
     return { x: direction.x * distance, y: direction.y * distance };
+  }
+
+  // Footwork for procedural-leg-animation.js: null outside a windup and its short hold.
+  function footwork(entity) {
+    const record = current(entity);
+    if (!record) return null;
+    const elapsed = clock() - record.start;
+    if (elapsed > record.duration + HOLD_S) return null;
+    const steps = Math.max(1, Math.min(MAX_STEPS, Math.floor(record.duration / STEP_S)));
+    const along = Math.min(1, elapsed / record.duration) * steps;
+    const step = Math.min(steps - 1, Math.floor(along)); // Which step, and how far through it.
+    return { steps, step, progress: along - step, foot: (record.foot + step) % 2, backward: record.backward, walking: record.walking };
   }
 
   function reachBonusPx(entity) { return current(entity)?.lostPx || 0; }
@@ -86,6 +105,6 @@
 
   window.WindupRecoil = Object.freeze({
     init: injected => { deps = injected; },
-    begin, pending, step, reachBonusPx, takeForLunge,
+    begin, pending, step, footwork, reachBonusPx, takeForLunge,
   });
 })();

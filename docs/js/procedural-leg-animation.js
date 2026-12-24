@@ -1921,6 +1921,28 @@
         return;
       }
       state.hoverStrength = damp(state.hoverStrength, 0, 10, dt); // Normal locomotion regains ownership smoothly after hover ends.
+      // Attack windups (js/combat/windup-recoil.js) step broadly: a wider stance and up to a whole tile between the feet.
+      const windup = motion?.windup;
+      const windupStance = windup ? 1.35 : 1;
+      const windupStride = windup ? Math.min(1 / state.bodyScaleX, Math.min(standingLegLength(), gaitReachLimit) * MAX_STRIDE_LEG_RATIO) : 0;
+      if (windup && !windup.walking) { // Standing or rooted: deliberate alternating steps, the last held into the strike.
+        const reach = (windup.backward ? -0.5 : 0.5) * windupStride;
+        const eased = smoothstep01(windup.progress);
+        const from = windup.step ? -reach : 0; // The first step leaves the idle stance; later ones cross the full stride.
+        const lift = Math.sin(Math.PI * windup.progress) * modelHeight * 0.07;
+        ['left', 'right'].forEach((side, index) => {
+          const stepping = index === windup.foot;
+          applyPose(side, state[`${side}ContactY`], (side === 'left' ? state.idleLeftX : state.idleRightX) * windupStance,
+            { travel: stepping ? from + (reach - from) * eased : -from - (reach - from) * eased, lift: stepping ? lift : 0, planted: !stepping || lift < 0.001 }, 45, dt);
+        });
+        state.motionMode = 'windup-step';
+        state.gaitStrength = 0;
+        state.wasGaiting = false; // Feet then ease back to idle instead of snapping.
+        state.gaitStrideLength = windupStride;
+        state.gaitCadenceHz = 0;
+        publishSolvedLegPose();
+        return;
+      }
       const speed = Number.isFinite(speedWorldUnitsPerSecond) ? Math.max(0, speedWorldUnitsPerSecond) : 0;
       const isGaiting = speed > 0.02; // Used here to detect the exact moving-to-stopped edge and clear the final stride pose without a multi-second damping tail.
       if (!isGaiting && state.wasGaiting) {
@@ -1949,7 +1971,7 @@
       const worldToLocalStride = state.bodyScaleY / state.bodyScaleX; // Convert rendered vertical leg length into the body's X/Z walking-travel frame.
       const naturalStride = strideCurve * spineStride * (lurch ? 0.82 : 1 + state.runBlend * 0.5); // Existing animation proportions; measured anatomy determines absolute size.
       const fullStride = gaitLegLength * Math.min(MAX_STRIDE_LEG_RATIO, worldToLocalStride * Math.min(MAX_STRIDE_LEG_RATIO, naturalStride)); // Respect both local two-bone IK reach and the scaled world's leg reach.
-      const strideLength = fullStride * state.gaitStrength;
+      const strideLength = windup ? windupStride : fullStride * state.gaitStrength; // Walking through a windup keeps the broad step.
       const worldStrideLength = strideLength * state.bodyScaleX; // Cadence measures travel in world units, matching the speed argument (not local foot travel).
       const baseCadenceHz = isGaiting && worldStrideLength > 0.001
         ? Math.max(0.55, Math.min(3.2, (speed * stanceFraction) / Math.max(0.001, worldStrideLength)))
@@ -1972,8 +1994,8 @@
         supporting.lift *= 0.82;
       }
       const response = isGaiting ? (lurch ? 9 + cadenceHz * 2 : 18 + cadenceHz * 3) : 11; // Extra inertia gives each step a late, jolting recovery.
-      applyPose('left', state.leftContactY, state.idleLeftX, leftPose, response, dt);
-      applyPose('right', state.rightContactY, state.idleRightX, rightPose, response, dt);
+      applyPose('left', state.leftContactY, state.idleLeftX * windupStance, leftPose, response, dt);
+      applyPose('right', state.rightContactY, state.idleRightX * windupStance, rightPose, response, dt);
       publishSolvedLegPose(); // Walking and idle end with the same canonical IK pose publication.
     }
 

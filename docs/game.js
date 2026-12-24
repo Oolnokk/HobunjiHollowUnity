@@ -8033,6 +8033,7 @@
         if (c.avatarRef.bodySinkActor && (Number(c.health) || 0) <= 0) window.ActorBodySink?.release(c.avatarRef.bodySinkActor); // A corpse stands back up; js/actor-body-sink.js.
         if (c.avatarRef.legs && rigInView) c.avatarRef.legs.update(dt, Math.hypot(c.vx || 0, c.vy || 0) / TILE, false, undefined, {
           combat: c.state === 'chase' || c.state === 'searching' || !!c._banditAction,
+          windup: window.WindupRecoil?.footwork(c),
           lunging: !!c._banditLunging,
           airborne: (c._banditLungeHopCurrent || 0) > 0.03 || !!c._knockbackLedgeAir || !!c._knockbackLedgeFall,
           directionX: c._banditLungeDirX, directionZ: c._banditLungeDirY,
@@ -28734,6 +28735,7 @@
         else playerLegs?.update(dt, gaitSpeed, legsSuppressed, seatedPose, {
           combat: isPlayerInCombat() || player.lunging,
           allowSpeedRun: true,
+          windup: window.WindupRecoil?.footwork(player),
           lunging: !!player.lunging,
           airborne: (player._freeJump && player._freeJump.phase !== 'supported') // Air/rope motion keeps dangling legs even if the avatar's reported ground equals its physical feet.
             || ordinaryLungeHopY > 0.03 || (Number.isFinite(player.lungeFlightWorldY) && player.lungeFlightWorldY > groundedTargetY + 0.03)
