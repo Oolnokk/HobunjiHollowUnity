@@ -5,6 +5,8 @@
   if (!THREE || window.CloudForestAvatarDepthOccluder?.installed) return;
 
   const DEPTH_RENDER_ORDER = 889; // Used to write attached-avatar cutouts after the visible player/pet stack but immediately before mist layers 890-892.
+  const CLEAR_WATER_DEPTH_RENDER_ORDER = 4.4; // Just before HeldObjectRenderOrder's clear water (4.5); still ahead of mist.
+  const clearWaterActive = () => window.HeldObjectRenderOrder?.isClearWaterVisible?.() === true;
   const MIST_GROUP_NAME = 'cloud_forest_mist_cylinders'; // Used to activate helpers only while the Cloud Forest mist group is actually attached.
   // The visible portrait/creature materials use an extremely permissive
   // alphaTest (0.001) so their own anti-aliased/soft-glow edge pixels don't
@@ -138,7 +140,7 @@
     helper.name = `cloud_forest_${key}_depth_occluder`;
     helper.userData.cloudForestAvatarDepthOccluder = true;
     helper.userData.noOutline = true;
-    helper.renderOrder = DEPTH_RENDER_ORDER;
+    helper.renderOrder = DEPTH_RENDER_ORDER; // syncRecord lowers it while clear water is on screen.
     helper.frustumCulled = false;
     helper.castShadow = false;
     helper.receiveShadow = false;
@@ -172,6 +174,7 @@
     let record = records.get(key);
     if (!record || record.source !== source || !sameMaterials(record, source)) record = buildRecord(key, source);
     if (!record?.depthMesh) return;
+    record.depthMesh.renderOrder = clearWaterActive() ? CLEAR_WATER_DEPTH_RENDER_ORDER : DEPTH_RENDER_ORDER;
 
     const originals = materialsOf(source);
     const depthMaterials = materialsOf(record.depthMesh);
@@ -264,7 +267,8 @@
   }
 
   function sync() {
-    const activeScene = activeMistScene();
+    // Mist and clear water both draw after the actors and need the same silhouette depth.
+    const activeScene = activeMistScene() || (clearWaterActive() ? window.GridTileAccessors?.getActiveScene?.() : null);
     pairedSources.clear();pairedRemaining.clear();
     if (!activeScene) {
       hideAll();

@@ -642,6 +642,7 @@
   const pilotNotes = {
     predictiveSlushDistance: ['Requires Coldmuck slush in the Cloud Forest; stationary samples do not establish movement performance.', () => window.SlushDistanceLimit?.snapshot?.().predictiveChecksAvoided],
     lungeChunkPriority: ['Requires actual committed lunges while terrain requests are queued; compare matched movement paths, not stationary FPS.', () => window.WildernessChunks?.snapshot?.().zones.reduce((sum,z) => sum+z.lungePrioritizedBuilds,0)],
+    clearWaterNoReplays: ['Visual change: see-through water/slush drawn after characters. Needs opaque water / no-replay mode on and water on screen.', () => window.HeldObjectRenderOrder?.performanceCounters?.().opaqueNoReplayFrames],
     opaqueWaterNoReplays: ['Visual change: opaque water/slush and ordinary-depth actor gear. Swimming height is unchanged by this switch.', () => window.HeldObjectRenderOrder?.performanceCounters?.().opaqueNoReplayFrames],
     depthOutlineDistanceTaper: ['Visual change; requires screen-space depth outlines.'],
     depthOutlineWobble: ['Visual change; requires screen-space depth outlines.'],
