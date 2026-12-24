@@ -231,6 +231,11 @@
     return profiles.modelKeyForSpecies?.(record.speciesId) || null;
   }
 
+  function handHeightForRecord(record) { // Fitted hand size in rig units, before the per-model scale; sizes offsets that must track the hand.
+    return (Number(record.avatarRoot?.userData?.portraitModelHeight) || 0.9) * (Number(profiles.data?.handHeightFraction) || 0.12)
+      * (Number(profiles.speciesScaleFor?.(record.speciesId, record.gender)) || 1);
+  }
+
   function modelCalibrationForRecord(record) {
     if (!inAttackEditor() && hands.modelCalibrationForSpecies) {
       return hands.modelCalibrationForSpecies(record.speciesId, record.gender,
@@ -882,7 +887,7 @@
       const dualWield = toolGrips.dualWieldStateForTool?.(toolKey, gripContext, scaleIdentity) || null;
       const preparedOffhandIdle=prepareGroundPoseForSockets(record,toolHolder,toolKey,gripContext,scaleIdentity,dualWield,dualSolve);
       const primaryGrip = toolGrips.primaryGripForTool(toolKey, gripContext, scaleIdentity);
-      const instrument=toolKey==='kurraya'?playerKurrayaTarget(record):null; // Only the silent, visible player instrument may use the carry correction.
+      const instrument=toolKey==='kurraya'?playerKurrayaTarget(record):null; // Only the visible player instrument uses the ground-clearance correction, at rest and through notes alike.
       if(instrument?.groundPoseIdle&&instrument.holder===toolHolder){
         const secondary=toolGrips.secondaryGripForTool(toolKey,gripContext,scaleIdentity);
         applyCarryClearance(record,toolHolder,instrument.root,{itemKey:toolKey,grip:secondary?.position||primaryGrip?.position,preserveOrientation:true});
@@ -894,16 +899,7 @@
       const freeHand = freeRightHandFor(record, toolKey); // A free note keyframe is avatar-local instead of attached to the instrument mesh.
       // Kurraya is played mirrored in game: the right hand frets the neck and the authored free hand plucks on the left.
       const mirroredKurraya = toolKey === 'kurraya' && !inAttackEditor() && !!freeHand && !!record.avatarRoot?.localToWorld;
-      let pluck = null;
-      if (mirroredKurraya) {
-        const hand = global.KurrayaInstrument.mirrorFreeHand(freeHand);
-        const avatar = record.avatarRoot;
-        const position = avatar.localToWorld(new record.THREE.Vector3(Number(hand.x)||0, Number(hand.y)||0, Number(hand.z)||0));
-        pluck = { position, quaternion: hierarchyWorldQuaternion(record, avatar, new record.THREE.Quaternion())
-          .multiply(quaternionFromDeg(record, { pitch: hand.pitch, yaw: hand.yaw, roll: hand.roll })) };
-        const neck = global.KurrayaInstrument.neckGripWorld(toolHolder, new record.THREE.Vector3());
-        if (neck) primary.position.copy(neck);
-      }
+      if (mirroredKurraya) global.KurrayaInstrument.seatFretHand(record.THREE, toolHolder, primary, handHeightForRecord(record));
       if (!mirroredKurraya && freeHand && freeHand.influence > 0.0001 && record.avatarRoot?.localToWorld) {
         const avatar = record.avatarRoot; // Editor 3D gizmos and capture use avatarModel-local XYZ, NOT the rig's parent. Avatar roots have a vertical portrait offset: using rig.parent here displaced every authored live hand.
         const handPosition = new record.THREE.Vector3(Number(freeHand.x)||0, Number(freeHand.y)||0, Number(freeHand.z)||0);
@@ -930,8 +926,19 @@
         applyFallbackSide(record, 'left');
         record.secondaryActive = false;
         ensureFallbackState(record).owners.left = 'gameplay-pose';
-      } else if (pluck) {
-        record.rig.placeHandWorld?.('left', pluck.position, pluck.quaternion, modelCalibration);
+      } else if (mirroredKurraya) {
+        // The right hand was just placed, so its live calibration supplies both rendered bases.
+        const Quaternion = record.THREE.Quaternion, avatar = record.avatarRoot;
+        const rightBasis = record.rig.copyGripWristBasis?.('right', new Quaternion()) || new Quaternion();
+        const leftBasis = record.rig.copyGripWristBasis?.('left', new Quaternion(), 'right') || new Quaternion();
+        const pluck = global.KurrayaInstrument.mirrorFreeHand(record.THREE, freeHand, rightBasis, leftBasis, modelCalibration?.position);
+        const pluckQuaternion = hierarchyWorldQuaternion(record, avatar, new Quaternion()).multiply(pluck.quaternion);
+        const pluckPosition = global.KurrayaInstrument.pluckHandWorld(record.THREE, toolHolder, pluck.rendered) || avatar.localToWorld(pluck.rendered.clone());
+        const c = modelCalibration?.position || {};
+        pluckPosition.sub(new record.THREE.Vector3(Number(c.x) || 0, Number(c.y) || 0, Number(c.z) || 0)
+          .applyQuaternion(pluck.quaternion).multiply(record.rig.parent.getWorldScale(new record.THREE.Vector3()))
+          .applyQuaternion(hierarchyWorldQuaternion(record, record.rig.parent, new Quaternion()))); // Socket sits one body-scaled calibration offset from the rendered hand.
+        record.rig.placeHandWorld?.('left', pluckPosition, pluckQuaternion, modelCalibration);
         record.secondaryActive = true;
         ensureFallbackState(record).owners.left = 'kurraya-pluck';
       } else if (dualWield) {
