@@ -23,7 +23,7 @@
     revivePulseSeconds: 0.5,    // One completed half-second of valid rescue.
     reviveSecondsPerPulse: 1,   // Added to the same countdown per rescue pulse.
     reviveHealthFraction: 0.5,  // Health restored by Second Wind.
-    hitPenaltySecondsPerDamage: 0.1, // Bleed-out time lost per point of raw hit damage taken while down.
+    hitPenaltySecondsPerDamage: 0.05, // Bleed-out time lost per point of raw hit damage taken while down.
     hitPenaltyMaxSeconds: 1,    // Most that hits can take per window, so a crowd cannot empty the timer.
     hitPenaltyWindowSeconds: 2, // Length of that window; also the grace after going down.
     reviveInvulnSeconds: 1.5,
