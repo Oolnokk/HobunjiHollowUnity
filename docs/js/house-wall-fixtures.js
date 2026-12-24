@@ -372,7 +372,8 @@
         if(flush)holder.rotation.x=f.flushLeanDeg*Math.PI/180; // Cancel the recipe's own lean; the mount supplies this wall's.
         const anchorScaled=new THREE.Vector3(
           finite(anchor[0]) * scale[0],finite(anchor[1]) * scale[1],finite(anchor[2]) * scale[2]);
-        anchorScaled.applyEuler(holder.rotation);
+        anchorScaled.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);
+        if(flush)anchorScaled.applyAxisAngle(new THREE.Vector3(1,0,0),holder.rotation.x); // Euler XYZ: yaw first, then lean.
         holder.position.copy(anchorScaled.multiplyScalar(-1));
         const baseHolderPosition=holder.position.clone();
         mount.add(holder);
