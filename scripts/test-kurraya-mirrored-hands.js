@@ -66,4 +66,11 @@ assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target.clone().add
 assert.match(fs.readFileSync(path.join(root, 'docs/js/kurraya-instrument.js'), 'utf8'), /root: assembly, groundPoseIdle: true/,
   'ground clearance must not switch off during a note, or the instrument jumps on every pluck');
 
+// Instruments are sized to their player through the shared per-species tool factor.
+sandbox.HobunjiHandToolGrips = { effectiveToolScaleForTool: (key, speciesId) => key === 'kurraya' && speciesId === 'kenkari' ? 0.5 : 1 };
+assert.equal(kurraya.bodyScale(pose, 'mao-ao', 'male'), 0.85, 'the reference body keeps the authored size');
+kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132, { speciesId: 'kenkari', gender: 'male' });
+assert.equal(hold.scale.x, 0.425, 'a shorter species holds a proportionally smaller Kurraya');
+assert.match(fs.readFileSync(path.join(root, 'docs/js/npc-held-equipment-v4.js'), 'utf8'), /instrument\.bodyScale\(/, 'NPC performers use the same sizing');
+
 console.log('Kurraya mirrored hand checks passed.');

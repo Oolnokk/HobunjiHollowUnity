@@ -571,6 +571,13 @@
     return playerKurrayaNote.notePose || action.poses.neutral; // Holder, free hand and body share the same sampled note frame.
   }
 
+  // Instrument size for a body: the authored Neutral scale times the shared per-species tool factor (Attack Editor: Species scale multiplier).
+  function bodyScale(pose, speciesId, gender, rigScaleY = null) {
+    const authored = Number(pose?.scale) > 0 ? Number(pose.scale) : 1;
+    const factor = Number(window.HobunjiHandToolGrips?.effectiveToolScaleForTool?.('kurraya', speciesId, gender, rigScaleY));
+    return authored * (factor > 0 ? factor : 1);
+  }
+
   function applyPlayerHeldPose(holder, pose, baseX, baseY, speciesPose = null, grip = null) {
     if (!holder?.position?.set || !holder?.rotation?.set || !holder?.scale?.setScalar || !pose) return false;
     if (holder.userData) holder.userData.kurrayaPose = pose; // Read by pluckHandWorld so the hand uses this exact note frame.
@@ -579,8 +586,7 @@
     if (speciesPose) window.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position, speciesPose); // Same authored species/height/orbit mapping as the editor preview.
     const deg = Math.PI / 180;
     holder.rotation.set(value('pitch') * deg, -value('yaw') * deg, -value('roll') * deg, 'YXZ'); // Yaw × Pitch × Roll, identical to the editor's qYaw*qPitch*qRoll.
-    const scale = Number(pose.scale);
-    const effectiveScale = Number.isFinite(scale) && scale > 0 ? scale : 1; // Neutral owns instrument size throughout a note.
+    const effectiveScale = bodyScale(pose, speciesPose?.speciesId, speciesPose?.gender); // Constant throughout a note.
     holder.scale.setScalar(effectiveScale);
     window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
     return true;
@@ -795,7 +801,7 @@
   }
 
   window.KurrayaInstrument = { init, buildAssembly, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, pluckHandWorld, seatFretHand, neckGripWorld,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, bodyScale, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,

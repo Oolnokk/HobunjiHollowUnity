@@ -656,10 +656,13 @@
     const noteAt = performance.now(); // One frame's note timestamp is shared by holder, free right hand and body.
     const noteProgress = instrument.npcNoteProgress(walker.stationKurrayaTwitch, noteAt); // Never sample the plucking hand at a later moment than the instrument.
     const pose = instrument.npcNotePose(walker.stationKurrayaTwitch, noteAt); // Same Neutral/Windup/Strike interpolation as the player.
-    if (!pose || !setHolderPose(state, holder, pose, 'kurraya', Math.max(0.01, Number(action.poses.neutral.scale)||0.85))) return false;
+    const performer = avatarRootFor(walker), performerData = performer?.userData; // Same body identity the hand driver uses.
+    const scale = Math.max(0.01, instrument.bodyScale(action.poses.neutral, performerData?.speciesId || walker?.rec?.appearance?.speciesId || walker?.rec?.species,
+      performerData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male', Number(performerData?.proceduralHandRigScaleY) || null));
+    if (!pose || !setHolderPose(state, holder, pose, 'kurraya', scale)) return false;
     holder.userData.kurrayaPose = pose; // The plucking hand is placed against this same note frame (KurrayaInstrument.pluckHandWorld).
-    holder.scale.setScalar(Math.max(0.01, Number(action.poses.neutral.scale) || 0.85)); // Neutral owns the visual scale across the whole note.
-    const avatar = avatarRootFor(walker); // The existing procedural hand driver handles grip, elbow and free plucking hand at render time.
+    holder.scale.setScalar(scale); // Neutral owns the visual scale across the whole note.
+    const avatar = performer; // The existing procedural hand driver handles grip, elbow and free plucking hand at render time.
     if (avatar) {
       avatar.userData ||= {};
       avatar.userData.proceduralHandToolKey = 'kurraya';
