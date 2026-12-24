@@ -18,7 +18,7 @@
   "use strict";
   if (!window.Combat?.beginStagedAction) { console.error('attack-commit.js requires combat-core.js to load first'); return; }
 
-  const WINDUP_TILES = 2; // Lunge distance over which the windup plays.
+  const WINDUP_TILES = 1; // Lunge distance over which the windup plays.
   // Early contact: the pose still reaches this much of the windup, at a rate that would cover all of it in EARLY_WINDUP_S.
   const EARLY_WINDUP_POSE = 0.7, EARLY_WINDUP_S = 0.2;
   const earlyWindup = (progress, dt) => Math.max(progress, Math.min(EARLY_WINDUP_POSE, progress + dt / EARLY_WINDUP_S));

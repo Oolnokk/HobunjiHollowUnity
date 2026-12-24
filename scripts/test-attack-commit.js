@@ -57,15 +57,15 @@ const run = (action, seconds) => { for (let i = 0; i < Math.round(seconds / 0.05
 // The lunge itself is owned by game.js; advance it to a fraction of its duration.
 const travel = (action, fraction) => { player.lungeT = 0.5 * (1 - fraction); run(action, 0.05); };
 
-// The lunge starts with the input, and the windup follows the first two tiles of its distance.
+// The lunge starts with the input, and the windup follows the first tile of its distance.
 let { action, payment } = start();
 assert.ok(log.includes('lunge'), 'no standing windup before the lunge');
 assert.equal(AC.rootsPlayer(), false);
 assert.ok(player.stamina < 100 && player.stamina > 90, 'the first payment step lands with the input');
 run(action, 1);
 assert.equal(windupPose(), 0, 'the clock alone does not wind up');
-travel(action, 0.1); // 4 tiles * (1 - 0.9^3) = 1.08 of 2 tiles.
-assert.ok(Math.abs(windupPose() - 0.542) < 1e-6);
+travel(action, 0.05); // 4 tiles * (1 - 0.95^3) = 0.57 of 1 tile.
+assert.ok(Math.abs(windupPose() - 0.5705) < 1e-6);
 travel(action, 0.5);
 assert.equal(windupPose(), 1);
 assert.equal(player.stamina, 90);
@@ -82,7 +82,7 @@ assert.equal(AC.canCancel(), false);
 
 // A target reached early: the windup runs on until it reads, then strikes from that partial pose.
 ({ action, payment } = start());
-travel(action, 0.02); // 4 tiles * (1 - 0.98^3) = 0.118 of the windup.
+travel(action, 0.02); // 4 tiles * (1 - 0.98^3) = 0.235 of the windup.
 player._lungeContact = true;
 run(action, 0.05);
 assert.ok(!log.includes('release'), 'no instant snap into the strike');
@@ -93,8 +93,8 @@ assert.equal(payment.paid(), 20);
 run(action, 0.2);
 assert.ok(log.includes('strike'));
 
-// A lunge shorter than two tiles winds up over its whole length.
-({ action } = start({ tiles: 1 }));
+// A lunge shorter than a tile winds up over its whole length.
+({ action } = start({ tiles: 0.5 }));
 travel(action, 0.2);
 assert.ok(windupPose() > 0.48 && windupPose() < 0.5);
 player.lunging = false;
@@ -138,9 +138,9 @@ assert.equal(AC.cancelByDodge(), false);
   let a = begin(enemy);
   run(a, 1);
   assert.equal(a.t, 0, 'the clock alone does not wind up');
-  enemy._banditLungeT = 0.49; // 4 tiles * (1 - 0.98^3) = 0.118 of the windup.
+  enemy._banditLungeT = 0.49; // 4 tiles * (1 - 0.98^3) = 0.235 of the windup.
   run(a, 0.05);
-  assert.ok(Math.abs(a.t - 0.4 * 0.1176) < 1e-4 && !log.includes('strike'));
+  assert.ok(Math.abs(a.t - 0.4 * 0.2352) < 1e-4 && !log.includes('strike'));
   enemy._banditLungeContact = true;
   run(a, 0.05);
   assert.equal(enemy._banditSwingPose.sliced, undefined, 'still winding up');
