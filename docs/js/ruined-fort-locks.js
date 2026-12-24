@@ -86,16 +86,92 @@
   }
 
   // A plain ladder on tile [col, row] against side `wall`.
+  // Brick faces stick out unevenly (battered walls, parapets), so a ladder is
+  // measured against whatever instanced brickwork already stands along its line:
+  // how far its foot and head must move along `out` (away from the wall) to
+  // clear it. `foot` and `top` are the fixed-offset world points it starts from.
+  const RAIL_CLEARANCE = 0.06, LADDER_HALF_WIDTH = 0.29, FURTHEST_BRICK = 0.55;
+  function ladderClearance(THREE, parent, foot, top, out) {
+    parent.updateMatrixWorld?.(true);
+    const rise = top.y - foot.y, lean = (top.x - foot.x) * out.x + (top.z - foot.z) * out.z;
+    const matrix = new THREE.Matrix4(), corner = new THREE.Vector3(), samples = [];
+    parent.traverse?.(mesh => {
+      if (!mesh.isInstancedMesh) return;
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      const { min, max } = mesh.geometry.boundingBox;
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix);
+        matrix.premultiply(mesh.matrixWorld);
+        let side0 = Infinity, side1 = -Infinity, y0 = Infinity, y1 = -Infinity, far = -Infinity;
+        for (let n = 0; n < 8; n++) {
+          corner.set(n & 1 ? max.x : min.x, n & 2 ? max.y : min.y, n & 4 ? max.z : min.z).applyMatrix4(matrix);
+          const x = corner.x - foot.x, z = corner.z - foot.z, side = x * -out.z + z * out.x;
+          side0 = Math.min(side0, side); side1 = Math.max(side1, side);
+          y0 = Math.min(y0, corner.y); y1 = Math.max(y1, corner.y);
+          far = Math.max(far, x * out.x + z * out.z);
+        }
+        if (side0 > LADDER_HALF_WIDTH || side1 < -LADDER_HALF_WIDTH) continue;
+        const from = Math.max(y0, foot.y + 0.15), to = Math.min(y1, top.y + 0.3); // Not the floor underfoot.
+        if (from >= to) continue;
+        for (const y of [from, to]) {
+          const t = (y - foot.y) / rise, need = far + RAIL_CLEARANCE - lean * t;
+          if (need > 0 && need < FURTHEST_BRICK) samples.push([Math.min(1, t), need]);
+        }
+      }
+    });
+    let low = 0, high = 0;
+    for (const [t, need] of samples) if (t < 0.5) low = Math.max(low, need); else high = Math.max(high, need);
+    const short = samples.reduce((most, [t, need]) => Math.max(most, need - (low + (high - low) * t)), 0);
+    return { low: low + short, high: high + short };
+  }
+
   function buildLadder(THREE, scene, { col, row, wall, floorY, height }) {
     ready(THREE);
     const [dx, dz, yaw] = WALL[wall], ladder = new THREE.Group();
     ladder.name = 'RuinedFortLadder';
     for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, height, 0.07, x, height / 2, 0));
     for (let y = 0.22; y < height - 0.1; y += 0.27) ladder.add(box(THREE, materials.dark, 0.46, 0.05, 0.05, 0, y, 0));
-    ladder.position.set(col + 0.5 + dx * 0.4, floorY, row + 0.5 + dz * 0.4);
+    const foot = { x: col + 0.5 + dx * 0.4, y: floorY, z: row + 0.5 + dz * 0.4 };
+    const clear = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz });
+    const off = Math.max(clear.low, clear.high); // Indoor ladders stay upright.
+    ladder.position.set(foot.x - dx * off, floorY, foot.z - dz * off);
     ladder.rotation.y = yaw;
     scene.add(ladder);
     return ladder;
+  }
+
+  // Wall torches: a light pool (furniture-light overlay), the campfire's own
+  // flame, and a fire source a torch can be lit from.
+  const torches = new Map(); // area -> [{ visual, light }]
+  function buildTorches(THREE, scene, area, spots) {
+    ready(THREE);
+    for (const old of torches.get(area) || []) old.visual?.dispose();
+    torches.set(area, spots.map(({ col, row, wall, floorY }) => {
+      const [dx, dz, yaw] = WALL[wall], group = new THREE.Group();
+      group.name = 'RuinedFortWallTorch';
+      const foot = { x: col + 0.5 + dx * 0.45, y: floorY + 1.05, z: row + 0.5 + dz * 0.45 };
+      const clear = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + 1.6 }, { x: -dx, z: -dz });
+      const off = Math.max(clear.low, clear.high);
+      group.position.set(foot.x - dx * off, floorY, foot.z - dz * off);
+      group.rotation.y = yaw; // Local +z faces into the room.
+      group.add(box(THREE, materials.iron, 0.14, 0.2, 0.04, 0, 1.22, 0.01));
+      group.add(box(THREE, materials.iron, 0.05, 0.05, 0.16, 0, 1.2, 0.09));
+      const stick = box(THREE, materials.wood, 0.07, 0.46, 0.07, 0, 1.28, 0.18);
+      stick.rotation.x = 0.22;
+      group.add(stick, box(THREE, materials.dark, 0.11, 0.1, 0.11, 0, 1.5, 0.23));
+      const anchor = new THREE.Group();
+      anchor.name = 'RuinedFortTorchFire';
+      anchor.position.set(0, 1.55, 0.23);
+      anchor.userData.fireHazard = true;
+      group.userData.wallTorchFireAnchor = anchor; // js/adventuring-tools.js lights a torch from it.
+      const light = new THREE.PointLight(0xff9a45, 0.35, 2.6); // Small pools: the room stays dim between them.
+      light.position.set(0, 1.6, 0.35);
+      light.userData.furnitureLightMask = true;
+      root.FurnitureLightRegistry?.register(light);
+      group.add(anchor, light);
+      scene.add(group);
+      return { visual: root.PersistentGroundFire?.attachCampfireFlame?.(anchor, { scale: 0.7, rateScale: 0.45 }) };
+    }));
   }
 
   // A ladder leaning from `foot` to `top` (world points), standing a little proud of the roof.
@@ -131,6 +207,7 @@
   function discard(area) { levers.delete(area); }
 
   function tick(area, dt) {
+    for (const torch of torches.get(area) || []) torch.visual?.update(Math.min(0.05, dt));
     if (bars?.mapId === area) bars.list.forEach((bar, i) => {
       if (bar.t >= 1 || !bars.pulled(i)) return; // Also catches levers pulled out on the roof.
       bar.t = Math.min(1, bar.t + dt / SLIDE_S);
@@ -143,5 +220,5 @@
     }
   }
 
-  root.RuinedFortLocks = { buildBars, buildLever, buildLadder, buildOuterLadder, buildHatch, discard, tick };
+  root.RuinedFortLocks = { buildBars, buildLever, buildLadder, buildOuterLadder, buildTorches, ladderClearance, buildHatch, discard, tick };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -548,6 +548,29 @@
   }
   const indoorStashes = mapId => stashPlan(planForMap(mapId), interiorFor(mapId)).indoor;
 
+  // Where the wall torches hang: up to two to a room, away from doorways, levers,
+  // ladders and anything tall standing against the wall.
+  const TALL = /wardrobe|bookshelf|statue|crateStack|standingLamp/;
+  function torchSpots(mapId) {
+    const interior = interiorFor(mapId), rng = makeRng(hash(mapId + ':torches'));
+    const busy = new Set(furnitureFor(mapId).filter(f => TALL.test(f.itemKey))
+      .flatMap(f => root.RuinedFortFurnishing.tilesOf(f)).map(([c, r]) => c + ',' + r));
+    for (const [c, r] of interior.levers.concat(interior.ladderSpots.map(l => l.at))) busy.add(c + ',' + r);
+    const nearDoor = (c, r) => [...interior.doors, interior.exit].some(([x, y]) => Math.abs(x - c) + Math.abs(y - r) < 2);
+    return interior.rooms.flatMap(([x0, y0, x1, y1]) => {
+      const free = [];
+      for (let c = x0; c <= x1; c++) free.push([c, y0, 'n'], [c, y1, 's']);
+      for (let r = y0; r <= y1; r++) free.push([x0, r, 'w'], [x1, r, 'e']);
+      const open = free.filter(([c, r]) => !busy.has(c + ',' + r) && !nearDoor(c, r));
+      const picked = [], wanted = (x1 - x0 + 1) * (y1 - y0 + 1) >= 12 ? 2 : 1;
+      while (picked.length < wanted && open.length) {
+        const [next] = open.splice(Math.floor(rng() * open.length), 1);
+        if (picked.every(([c, r]) => Math.abs(c - next[0]) + Math.abs(r - next[1]) > 3)) picked.push(next);
+      }
+      return picked.map(([col, row, wall]) => ({ col, row, wall }));
+    });
+  }
+
   // Extra ground height for actors and props inside a fort; 0 everywhere else.
   function floorHeightAt(mapId, x, z) {
     if (!isFortMapId(mapId)) return 0;
@@ -707,6 +730,7 @@
     interior.levers.forEach(([col, row, wall], i) => registerInteractable?.(col, row, locks.buildLever(root.THREE, scene, {
       area: mapId, id: 'fort-lever:' + mapId + ':' + i, col, row, wall, floorY: floorY(col, row), total,
       pulled: leverPulled(mapId, i), pull: () => pullLever(mapId, i) })));
+    locks.buildTorches(root.THREE, scene, mapId, torchSpots(mapId).map(spot => ({ ...spot, floorY: floorY(spot.col, spot.row) })));
     const state = stateForMap(mapId);
     if (!state) return;
     const plan = planFor(state.variant, state.seed, state.size);
@@ -835,6 +859,9 @@
       const reach = way.from ? 0.3 : FLARE + 0.3; // Clear of the battered wall foot.
       const low = { x: edge.x - dx * reach, y: foot.y, z: edge.z - dz * reach };
       const high = { x: edge.x + shift.x - dx * 0.05, y: top.y, z: edge.z + shift.z - dz * 0.05 };
+      const clear = locks.ladderClearance(root.THREE, entry.group, low, high, { x: -dx, z: -dz });
+      low.x -= dx * clear.low; low.z -= dz * clear.low;
+      high.x -= dx * clear.high; high.z -= dz * clear.high;
       locks.buildOuterLadder(root.THREE, entry.group, low, high);
       entry.ladders.push(ladderRoute('fort-ladder:' + zoneId + ':' + way.piece.id, low, high, { x: -dx, z: -dz },
         { x: top.col + 0.5 + shift.x, y: top.y, z: top.row + 0.5 + shift.z }));
@@ -1153,7 +1180,7 @@
         canopy.matrixAutoUpdate = false;
       }
       group.add(canopy);
-      if (entry) entry.canopy = canopy;
+      if (entry) entry.canopyRoom = canopyRoomProxy(plan, anchorX, anchorY, elevationY);
     } catch (error) {
       deps.debugLog?.('Ruined fort canopies unavailable: ' + error.message, 'warn');
     }
@@ -1198,6 +1225,48 @@
   }
 
   function cameraObstacles(zoneId) { return meshes.get(zoneId)?.obstacles || null; }
+
+  // Under its canopy a roof is an open room. Its undrawn wall planes (the ones
+  // the timbers trace: never between two sections that join) and the underside
+  // of its shingles, at plate height, hold the follow camera in.
+  const PLATE_HEIGHT = 2.6;
+  function canopyRoomProxy(plan, anchorX, anchorY, elevationY) {
+    const roofed = canopySections(plan, anchorX, anchorY, elevationY).filter(s => !s.roofless);
+    const under = (c, r, top) => roofed.some(s => Math.abs(s.top - top) < 1e-3 && c >= s.col && c < s.col + s.w && r >= s.row && r < s.row + s.h);
+    const positions = [];
+    for (const s of roofed) {
+      const { sx, sz, cx, cz } = s.tilt;
+      const at = (x, z, up) => [x, s.top + sx * (x - cx) + sz * (z - cz) + up, z];
+      const quad = (a, b, c, d) => positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+      const wall = (x0, z0, x1, z1) => quad(at(x0, z0, 0), at(x1, z1, 0), at(x1, z1, PLATE_HEIGHT), at(x0, z0, PLATE_HEIGHT));
+      for (let c = s.col; c < s.col + s.w; c++) {
+        if (!under(c, s.row - 1, s.top)) wall(c, s.row, c + 1, s.row);
+        if (!under(c, s.row + s.h, s.top)) wall(c, s.row + s.h, c + 1, s.row + s.h);
+      }
+      for (let r = s.row; r < s.row + s.h; r++) {
+        if (!under(s.col - 1, r, s.top)) wall(s.col, r, s.col, r + 1);
+        if (!under(s.col + s.w, r, s.top)) wall(s.col + s.w, r, s.col + s.w, r + 1);
+      }
+      quad(at(s.col, s.row, PLATE_HEIGHT), at(s.col + s.w, s.row, PLATE_HEIGHT), at(s.col + s.w, s.row + s.h, PLATE_HEIGHT), at(s.col, s.row + s.h, PLATE_HEIGHT));
+    }
+    const geometry = new root.THREE.BufferGeometry();
+    geometry.setAttribute('position', new root.THREE.Float32BufferAttribute(positions, 3));
+    if (plan.variant === 'tower') { // Leans with the canopy.
+      const x = plan.lean.x * plan.leanAmount, z = plan.lean.z * plan.leanAmount;
+      geometry.applyMatrix4(new root.THREE.Matrix4().set(1, x, 0, -x * elevationY, 0, 1, 0, 0, 0, z, 1, -z * elevationY, 0, 0, 0, 1));
+    }
+    geometry.computeBoundingSphere();
+    const mesh = new root.THREE.Mesh(geometry, new root.THREE.MeshBasicMaterial({ visible: false, side: root.THREE.DoubleSide }));
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  }
+
+  // Camera only (sight and aim pass through the open frame), and only while the
+  // player is up on a roof.
+  function roofCameraWalls(area) {
+    const entry = meshes.get(area), player = deps?.getPlayer?.();
+    return entry?.canopyRoom && player?._freeJump && player.physicalFeetY > entry.elevationY + 1.4 ? [entry.canopyRoom] : [];
+  }
 
   // The outer gate is boarded over with jury-rigged planking: it blocks walkers,
   // shots and the camera until a torch burns it down or a blast throws it apart.
@@ -1371,11 +1440,6 @@
     settleFromLadder();
     const area = deps.getCurrentArea();
     root.RuinedFortLocks?.tick(area, dt);
-    const here = meshes.get(area);
-    if (here?.canopy) { // The roofs lie just under the canopies: draw them away while someone is up there.
-      const player = deps.getPlayer?.();
-      here.canopy.visible = !(player?._freeJump && player.physicalFeetY > here.elevationY + 1.4);
-    }
     if (ceiling?.mapId === area) ceiling.group.visible = (deps.getCamera?.()?.position.y ?? 0) < INTERIOR_WALL_H; // Never roofs over an overhead view.
     sinceTick += dt;
     if (sinceTick < 0.5) return;
@@ -1401,8 +1465,8 @@
   }
 
   root.RuinedForts = {
-    igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, torchSpots, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

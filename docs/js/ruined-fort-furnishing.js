@@ -21,7 +21,10 @@
     deskFurniture: [2, 1], wardrobeFurniture: [2, 1], rugFurniture: [2, 2],
   };
   const WALKABLE = new Set(['rugFurniture']);
-  const FACE = { south: 0, west: 90, north: 180, east: 270 }; // rotY that turns a piece's front that way.
+  const FACE = { south: 0, east: 90, north: 180, west: 270 }; // rotY that turns a piece's front (+z at 0) that way.
+  // A chair with nothing to sit at is left out.
+  const TABLES = new Set(['tableSmallFurniture', 'deskFurniture']);
+  const front = piece => { const a = piece.rotY * Math.PI / 180; return [piece.col + Math.round(Math.sin(a)), piece.row + Math.round(Math.cos(a))]; };
 
   // [itemKey, col, row, facing]; col/row is the north-west tile of the rotated footprint.
   const at = (key, col, row, facing = 'south') => [key + 'Furniture', col, row, facing];
@@ -41,7 +44,7 @@
       at('benchLong', 5, 10), at('benchLong', 11, 10),
     ] },
     { pieces: [ // Barracks: beds head to the west wall, kit at their feet and along the south wall.
-      at('crateStack', 1, 13), at('bedroll', 1, 14, 'west'), at('bedroll', 1, 16, 'west'), at('crateStack', 1, 17),
+      at('crateStack', 1, 13), at('bedroll', 1, 14, 'east'), at('bedroll', 1, 16, 'east'), at('crateStack', 1, 17),
       at('wardrobe', 2, 17, 'north'), at('stool', 4, 17, 'north'),
     ] },
     { pieces: [ // Storeroom: stock lines the far walls, leaving an aisle from door to door.
@@ -49,7 +52,7 @@
       at('bookshelf', 15, 17, 'north'), at('crateStack', 14, 17),
     ] },
     { mirror: true, pieces: [ // Captain's chamber: desk off the door line facing it, bed far off, statues flank the vault.
-      at('statue', 7, 4), at('statue', 11, 4), at('bedroll', 5, 4, 'west'), at('standingLamp', 13, 4),
+      at('statue', 7, 4), at('statue', 11, 4), at('bedroll', 5, 4, 'east'), at('standingLamp', 13, 4),
       at('rug', 6, 6), at('chairSimple', 11, 5), at('desk', 11, 6), at('chairSimple', 11, 7, 'north'),
       at('wardrobe', 5, 8, 'north'), at('crateStack', 13, 8),
     ] },
@@ -70,7 +73,7 @@
       at('tableSmall', 6, 10), at('chairSimple', 7, 10, 'west'),
     ] },
     { pieces: [ // Captain's chamber.
-      at('bedroll', 1, 3, 'west'), at('statue', 6, 3), at('standingLamp', 7, 3), at('chairSimple', 7, 4),
+      at('bedroll', 1, 3, 'east'), at('statue', 6, 3), at('standingLamp', 7, 3), at('chairSimple', 7, 4),
       at('desk', 6, 5), at('wardrobe', 1, 6, 'north'),
     ] },
     { pieces: [at('crateStack', 3, 0), at('crateStack', 5, 0)] },
@@ -125,7 +128,8 @@
         out.push(piece);
       }
     });
-    return out;
+    const tables = new Set(out.filter(p => TABLES.has(p.itemKey)).flatMap(tilesOf).map(([c, r]) => key(c, r)));
+    return out.filter(p => p.itemKey !== 'chairSimpleFurniture' || tables.has(key(...front(p))));
   }
 
   const solidTiles = pieces => pieces.filter(p => !p.walkable).flatMap(tilesOf);

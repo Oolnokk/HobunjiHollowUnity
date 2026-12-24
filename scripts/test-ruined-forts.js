@@ -89,6 +89,17 @@ for (let n = 0; n < 60; n++) for (const tower of [false, true]) {
   const tiles = new Set(data.floor.map(t => t.join(',')));
   const solid = new Set(data.colliders.map(t => t.join(',')));
   assert(data.furniture.length >= (tower ? 12 : 40), `${mapId}: only ${data.furniture.length} pieces`);
+  for (const f of data.furniture) { // Seats face into the room; chairs sit at something.
+    if (!/^(chairSimple|benchLong)Furniture$/.test(f.itemKey)) continue;
+    const dx = Math.round(Math.sin(f.rotY * Math.PI / 180)), dy = Math.round(Math.cos(f.rotY * Math.PI / 180));
+    const ahead = furnishing.tilesOf(f).map(([c, r]) => [c + dx, r + dy].join(','));
+    assert(ahead.some(spot => tiles.has(spot)), `${mapId}: ${f.itemKey} at ${f.col},${f.row} faces a wall`);
+    if (f.itemKey === 'chairSimpleFurniture') assert(data.furniture.some(t => /tableSmall|desk/.test(t.itemKey)
+      && furnishing.tilesOf(t).some(spot => ahead.includes(spot.join(',')))), `${mapId}: chair at ${f.col},${f.row} faces no table`);
+  }
+  const torches = forts._test.torchSpots(mapId);
+  assert(torches.length >= plan.rooms.length - 1, `${mapId}: only ${torches.length} torches`);
+  for (const t of torches) assert(tiles.has(`${t.col},${t.row}`) && !plan.doors.some(([c, r]) => c === t.col && r === t.row), `${mapId}: torch at ${t.col},${t.row}`);
   const stashes = forts._test.indoorStashes(mapId).map(String);
   assert(stashes.length <= 3, `${mapId}: indoor chests`);
   for (const spot of stashes) assert(tiles.has(spot), `${mapId}: chest ${spot} off the floor`);
