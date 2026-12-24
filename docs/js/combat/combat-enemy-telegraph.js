@@ -14,8 +14,7 @@
   if (!window.Combat) { console.error('combat-enemy-telegraph.js requires combat-core.js to load first'); return; }
 
   function start(c, { windupS, strikeS, onStrike }) {
-    const telegraph = c._telegraph = { t: 0, windupS, strikeS, onStrike, struck: false };
-    window.WindupRecoil?.begin(c, { durationS: windupS, live: () => c._telegraph === telegraph });
+    c._telegraph = { t: 0, windupS, strikeS, onStrike, struck: false };
     c.telegraphState = 'windup';
     if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'telegraph-start', 'basic telegraph');
     window.Combat.deps?.requestThreatGrowl?.(c, 'attack-telegraph');

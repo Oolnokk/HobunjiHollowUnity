@@ -434,10 +434,9 @@
     const rs = window.ResourceSystem; // Native jump solver still owns elevation, gravity and collision.
     const mobility = player.prone ? 1 : (rs?.movementMultiplier?.(player, 'walk') ?? 1);
     const windy = !player.prone && !!rs?.hasWindblown?.(player);
-    const winding = !!window.WindupRecoil?.pending(player); // An attack windup drifts the same distance in the air as on the ground.
-    const alteredSteering = windy || winding || Math.abs(mobility - 1) > 1e-8 || !!window.FeyIllusions?.movementRotationRad?.(player);
+    const alteredSteering = windy || Math.abs(mobility - 1) > 1e-8 || !!window.FeyIllusions?.movementRotationRad?.(player);
     if (alteredSteering) state.assist = null; // Fixed-target assistance cannot bypass a live mobility/steering modifier.
-    if (!direction.strength && !Math.hypot(carryX, carryZ) && !windy && !winding) { state.assist = null; return; }
+    if (!direction.strength && !Math.hypot(carryX, carryZ) && !windy) { state.assist = null; return; }
     if (!direction.strength) state.assist = null;
     if (direction.strength) state.lastDirection = direction; // Falling beside the approached face can still catch it after movement input is released.
     if (state.assist && direction.strength) {
@@ -455,7 +454,7 @@
     const nativeSpeed = number(deps.getBaseMoveSpeedTiles?.(), speed); // Uses the same unbuffed speed as ordinary movement; fallback serves isolated tests.
     const reference = (nativeSpeed > 0 ? nativeSpeed : speed) * seconds * mobility; // Tile units, already scaled once.
     const travel = reference * direction.strength;
-    const motion = windy || winding ? rs.composeMovement(player, direction.x * travel, direction.z * travel, { mode: 'walk', scalarApplied: true, rotationApplied: true, reference, dt: seconds, airborne: state.phase === 'air', voluntary: direction.strength > 0, unitPx: deps.TILE }) : null;
+    const motion = windy ? rs.composeMovement(player, direction.x * travel, direction.z * travel, { mode: 'walk', scalarApplied: true, rotationApplied: true, reference, dt: seconds, airborne: state.phase === 'air', voluntary: direction.strength > 0 }) : null;
     // Rope launch and hit impulses are physical carry, not voluntary steering:
     // they remain unscaled and never contribute to the wind alignment charge.
     const dx = (motion?.x ?? direction.x * travel) + carryX, dz = (motion?.y ?? direction.z * travel) + carryZ;

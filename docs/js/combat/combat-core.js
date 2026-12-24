@@ -542,8 +542,6 @@
     if (!opts.targetBox && (!target || target._denHidden || target._downed || target._deathTransitionStarted || target.stableRole === "shoulderPet" || (Number.isFinite(target.health) && target.health <= 0))) return false; // Shared physical target eligibility, not dodge admission.
     if(attacker===deps?.player&&(target?._hookCaptured||target?._hookFlight))return false; // The carried actor's damage is owned by Hook's separate contact transaction.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
-    const driftReachPx = prepared ? 0 : window.WindupRecoil?.reachBonusPx(attacker) || 0; // Ground the windup drift gave away.
-    if (driftReachPx) opts = { ...opts, rangePx: (Number(opts.rangePx) || 0) + driftReachPx };
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
     const solution = prepared?.solution || (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
     // Repeated lunge hit probes need no persistent collider snapshots, unlike a visible strike.
@@ -1058,9 +1056,6 @@
     if (playerOwned) window.BandageSystem?.cancel?.('attack');
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return action; }
     if(action.playerAttackTiming)window.BattleTactics?.attackStarted?.(deps?.player,action,deps?.getPlayerMeleeAimPitch?.());
-    if (opts.windupDrift !== false) window.WindupRecoil?.begin(action.data?.attacker || (playerOwned ? deps?.player : null), {
-      durationS: action.approach ? action.approach.atS : action.windupS, live: () => !action.cancelled, // A slow frame may finish the action before the drift.
-    });
     // Opt-in hitch history preserves attacks that complete before the next browser frame.
     if (window.GameplayHitchRecorder?.isEnabled?.()) {
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (playerOwned ? deps?.player : null), 'start');
