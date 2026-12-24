@@ -253,7 +253,9 @@
     return deps.canOccupyAt(x,y,radius,support+0.25);
   }
   function corpseFloor(c,col,row) {
-    return Number.isFinite(c.deathSurfaceY)?c.deathSurfaceY:tileFloor(c,col,row);
+    if(Number.isFinite(c.deathSurfaceY))return c.deathSurfaceY;
+    // Ruined fort floors tilt above the flat tile grid; rest on the bricks, not in them.
+    return tileFloor(c,col,row)+(window.RuinedForts?.floorHeightAt?.(c.areaId,c.x/deps.TILE,c.y/deps.TILE)||0);
   }
   function correctSettledCard(c, floor) {
     const avatar = c.avatarRef; // Live portrait carriers, not weapons or physical actors.

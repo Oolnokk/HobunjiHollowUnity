@@ -457,6 +457,15 @@
       const mesh = meshFrom(THREE, gable, hasGeneratedCover
         ? surfaceMaterial(THREE, 'backing', options.texturesBasePath, role, false, null)
         : surfaceMaterial(THREE, kind === 'carved' ? 'boards' : kind, options.texturesBasePath, role, false, null), `InteriorGable_${gable.side}_${gable.line}`);
+      if (brickGables && options.wallBuilder.backingMaterial) { // Same tiled brick the walls below show behind their mortar gaps.
+        const brick = Object.assign({}, root.InteriorSceneBuilder?.DEFAULT_WB_OPTS, options.wallBuildOptions);
+        const tile = (Number(brick.unitMult) || 1) * (Number(brick.rockScale) || 1) * 2 / 3;
+        const uv = mesh.geometry.getAttribute('uv');
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile, uv.getY(i) / tile);
+        mesh.geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Array(uv.count * 3).fill(0.75), 3));
+        mesh.material = options.wallBuilder.backingMaterial(tile);
+        mesh.userData.noOutline = true;
+      }
       mesh.userData.interiorGable = { side: gable.side, line: gable.line, from: gable.from, to: gable.to, rise: gable.rise };
       mesh.userData.cameraObstacle = true; // It's wall: pull the follow camera in front of it like the brick below.
       group.add(mesh);

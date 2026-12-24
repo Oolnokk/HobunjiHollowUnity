@@ -2090,11 +2090,17 @@
   }
 
   // Rolls and grants a bandit chest's contents (camp tents and ruined fort vaults).
-  function awardChest({zoneId, tier, award, rolls = 1, label = 'Bandit Chest'}) {
+  // `upgradeOre` ({ ore_<metal>: count }) replaces the usual chance of lower-tier
+  // ore: a ruined fort's vault pays like a ruin's final vault.
+  function awardChest({zoneId, tier, award, rolls = 1, label = 'Bandit Chest', upgradeOre = null}) {
     const parts = [];
     for (let roll=0; roll<rolls; roll++) {
       const gained = deps.rollLootPool('banditChest', {zoneId, encounterTier: tier});
-      const ore = roll === 0 && window.MetalReinforcement?.rollLowerTierOreDrop?.('banditChest', deps.rnd); // Once per chest; extra rolls and lockpick bonuses don't repeat it.
+      for (const [key, qty] of Object.entries((roll === 0 && upgradeOre) || {})) {
+        gained[key] = (gained[key] || 0) + qty;
+        window.TownMine?.recordHeldOres?.([key.slice(4)]);
+      }
+      const ore = roll === 0 && !upgradeOre && window.MetalReinforcement?.rollLowerTierOreDrop?.('banditChest', deps.rnd); // Once per chest; extra rolls and lockpick bonuses don't repeat it.
       if (ore) {
         gained[ore.itemKey] = (gained[ore.itemKey] || 0) + ore.quantity;
         window.TownMine?.recordHeldOres?.([ore.oreKey]);

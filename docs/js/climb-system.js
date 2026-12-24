@@ -285,6 +285,10 @@
       }
       return null;
     }
+    for (const provider of routeProviders) {
+      const target = provider();
+      if (target) return target;
+    }
     return getWallClimbTarget() || getBranchClimbTarget();
   }
 
@@ -316,6 +320,16 @@
       try { const target = provider(); if (target?.start) return target; } catch (_) {}
     }
     return null;
+  }
+
+  // Built structures with their own hold routes (ruined fort ladders) register a
+  // provider returning a { type: 'cliffRoute', route, entry, dir } target, so
+  // they are offered, gripped and fallen from exactly like cliff handholds.
+  const routeProviders = new Set();
+  function registerRouteProvider(provider) {
+    if (typeof provider !== 'function') return () => {};
+    routeProviders.add(provider);
+    return () => routeProviders.delete(provider);
   }
 
   // Per-climb timing/cancel state, reset by every climb starter so one
@@ -1227,7 +1241,7 @@
     getClimbTarget,
     getAimedNest,
     startClimb,
-    registerWorldClimbProvider, getWorldClimbTarget,
+    registerWorldClimbProvider, getWorldClimbTarget, registerRouteProvider,
     startScriptedWorldClimb, // Reuses the cliff-climb hop lerp for authored non-grid climbs such as Random Test Ruin stone ladders.
     updateClimb,
     getCrawlState: () => {
