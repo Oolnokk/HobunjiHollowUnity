@@ -1,6 +1,9 @@
 // Fey Hyped Stamina: an enhanced-resource payment funds a second, independently
 // collision-tested and animated attack at twice the first attack's speed.
 // Ability modules retain ownership of their initial swing, mastery and costs.
+// The player's windup/strike attacks (attack-commit.js) only spend Hyped with the strike's half of the
+// cost, so they trigger on half the Hyped and are weaker for it (SPLIT_* below). Attacks that pay in
+// one piece — charges, NPCs, creatures — keep twice speed and 2% per point.
 (() => {
   'use strict';
   if (window.FeyHypedAttacks) return;
@@ -11,6 +14,10 @@
   const attacks = new Map(); // Attack serial -> first-hit snapshots retained only through the short second strike.
   const MAX_CREDIT_AGE_MS = 12000; // Covers a slow held-charge windup without allowing a stale payment to buff unrelated combat.
   const MIN_SECOND_S = 0.035; // Keeps a valid second-action cadence for zero-duration/instant staged effects.
+  const ECHO_PER_POINT = 0.02;
+  const SPLIT_ECHO_PER_POINT = 0.015; // Echo strength per Hyped point for a strike-funded attack.
+  const SPLIT_TEMPO = 1.5; // Speed of both of its swings.
+  const reservedByActor = new WeakMap(); // Attacker -> prepared attack whose Hyped is paid when its strike starts.
   let serial = 0; // Unique per-attack marker carried through CombatAttackEvents.hit metadata.
   let replayCount = 0; // Count of actual second strike target hits for mobile Pixel Probe.
   let npcReplayCount = 0; // Count of real NPC second attacks that connect with an independently tested target.
@@ -27,14 +34,30 @@
     || (!tx?.actionKind && /attack|swing|strike|breaker|flurry|jab|stab|heavy/i.test(String(tx?.reason || '')));
   const actorAlive = actor => actor && numeric(actor.health, 1) > 0;
 
+  // A strike-funded attack is timed and prepared before it has spent anything, so it declares here what
+  // its strike is expected to take. Nothing is consumed until that payment; a cancel costs no Hyped.
+  function reserve(actor, abilityId, expected) {
+    if (!actor) return;
+    reservedByActor.delete(actor);
+    if (expected > 0) credits.set(actor, { used: expected, abilityId, reserved: true, expiresAt: now() + MAX_CREDIT_AGE_MS });
+    else credits.delete(actor);
+  }
+
   function onStaminaSpent(actor, payment, transaction = {}) {
     if (!actor || !isOffensive(transaction)) return;
+    if (transaction.splitAttack && transaction.hypedDisabled) return; // Windup payments never touch Hyped or its reservation.
     const used = (payment?.consumed || []).reduce((sum, line) =>
       sum + (line.id === 'hypedStamina' ? Math.max(0, numeric(line.rawConsumed)) : 0), 0);
     const abilityId = String(transaction.abilityId || ''); // Prevents a canceled heavy charge from being inherited by an unrelated quick attack.
     const old = credits.get(actor);
     const reuse = (transaction.actionKind === 'offensiveHeldCharge' || (transaction.actionKind === 'combatCreatureSpecial' && transaction.hypedContinuation === true)) && old && old.abilityId === abilityId && old.expiresAt >= now(); // Only a held charge or an explicitly identified special top-up may accumulate an earlier payment.
     if (actor === window.Combat?.deps?.player && (used > 0 || old || window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') > 0)) lastPlayerPayment = { abilityId, used, remaining: window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') || 0, cost: numeric(payment?.spent) + numeric(payment?.excess) + numeric(payment?.enhancedPaid) };
+    if (transaction.splitAttack) {
+      const attack = reservedByActor.get(actor);
+      reservedByActor.delete(actor);
+      if (attack && attack.context.abilityId === abilityId) attack.used = used; // What the strike really took sets the echo.
+      return;
+    }
     if (!(used > 0)) { if (!reuse) credits.delete(actor); return; } // A later unfunded attack cannot inherit stale credit.
     credits.set(actor, {
       used: used + (reuse ? old.used : 0),
@@ -46,8 +69,8 @@
     const credit = actor && credits.get(actor); // Enhanced payment is committed before each authored ability computes its stage timings.
     if (!credit || credit.expiresAt < now() || !(credit.used > 0)) return 1;
     if (credit.abilityId && credit.abilityId !== abilityId) return 1;
-    credit.primaryAccelerated = true; // The first and second attack now share the same 2x temporal scaling.
-    return 2;
+    credit.primaryAccelerated = true; // The first and second attack share the same temporal scaling.
+    return credit.reserved ? SPLIT_TEMPO : 2;
   }
 
   function clearCredit(actor, abilityId = null) {
@@ -221,6 +244,7 @@
     context.metadata.comboEffectLedger ||= new WeakMap(); // Only a paid echo needs fractional rounding even for a single-hit ability.
     context.metadata.comboIgnitionReceipt ||= {};
     context.metadata.feyHypedUsed = attack.used;
+    if (credit.reserved) { attack.perPoint = SPLIT_ECHO_PER_POINT; reservedByActor.set(actor, attack); }
     context.metadata.feyHypedId = attack.id;
     pendingByActor.set(actor, attack);
     attacks.set(attack.id, attack);
@@ -299,8 +323,14 @@
       cancelContinuation?.(firstAction);
       return;
     }
+    if (!(attack.used > 0)) { // A reservation whose strike could not spend Hyped after all.
+      attacks.delete(attack.id);
+      lastEcho = { id: attack.id, skipped: 'strike spent no Hyped Stamina' };
+      continuation?.(firstAction);
+      return;
+    }
     const context = attack.context;
-    const ratio = Math.max(0, attack.used * 0.02); // The authored uncapped 2% of the first effect per Hyped Stamina point.
+    const ratio = attack.used * (attack.perPoint ?? ECHO_PER_POINT); // Uncapped share of the first effect per Hyped Stamina point.
     const duration = Math.max(MIN_SECOND_S, numeric(firstAction?.totalS, 0.22) / (attack.primaryAccelerated ? 1 : 2)); // Both swings run at 2x normal speed; legacy untimed owners get a double-speed echo fallback.
     const tempoDivisor = attack.primaryAccelerated ? 1 : 2; // The second impact must align with the same authored strike phase as the first.
     const lead = Math.min(duration, Math.max(0, numeric(firstAction?.windupS) / tempoDivisor));
@@ -439,7 +469,7 @@
   window.FeyHypedAttacks = Object.freeze({
     onStaminaSpent, prepare, onHit, clearCredit, claimNpcMelee, npcDamagePayload, beginNpcMelee,
     claimCreatureSpecial, creatureEffectRatio, creatureDamagePayload, noteCreatureEcho,
-    speedMultiplierForNextAction, installCombatBridge,
+    speedMultiplierForNextAction, reserve, installCombatBridge,
     resetActor(actor) { credits.delete(actor); const pending = pendingByActor.get(actor); if (pending) attacks.delete(pending.id); pendingByActor.delete(actor); if (replayingActors.has(actor) || actor === window.Combat?.deps?.player) { for (const [id, attack] of attacks) if (attack.actor === actor) { attack.cancelled = true; attacks.delete(id); } } replayingActors.delete(actor); },
     isReplaying: actor => !!actor && replayingActors.has(actor), // Central CombatInput gate prevents other player attacks interrupting the paid two-strike sequence.
     debugSnapshot: () => ({

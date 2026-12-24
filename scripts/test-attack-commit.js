@@ -109,6 +109,41 @@ player._lungeContact = true;
 run(action, 0.05);
 assert.equal(AC.cancelByDodge(), false);
 
+// Hyped Stamina is only spent by the strike, with its reduced speed and echo rate.
+{
+  const listeners = {};
+  const actor = { stamina: 100, health: 100 };
+  const pools = { hypedStamina: 50 };
+  const w = {
+    Combat: { isStaggered: () => false, beginStagedAction: o => o, deps: { player: actor } },
+    CombatAttackEvents: { on: (name, fn) => { listeners[name] = fn; } },
+  };
+  w.ResourceSystem = {
+    getAffliction: (_e, id) => pools[id] || 0,
+    spendStamina: (entity, amount, reason, tx) => {
+      const hyped = tx.hypedDisabled ? 0 : Math.min(amount, pools.hypedStamina);
+      pools.hypedStamina -= hyped;
+      entity.stamina -= amount - hyped;
+      w.FeyHypedAttacks.onStaminaSpent(entity, { spent: amount - hyped, consumed: hyped ? [{ id: 'hypedStamina', rawConsumed: hyped }] : [] }, { ...tx, reason });
+      return { spent: amount - hyped, excess: 0 };
+    },
+  };
+  const context2 = { window: w, console, performance: { now: () => 0 } };
+  for (const file of ['fey-hyped-attacks', 'attack-commit']) vm.runInNewContext(read(`docs/js/combat/${file}.js`), context2);
+  const pay = w.AttackCommit.createPayment(20, 'Jab attack', { actionKind: 'combatQuickAttack', abilityId: 'jab' });
+  pay.prepay();
+  assert.equal(w.FeyHypedAttacks.speedMultiplierForNextAction(actor, 'jab'), 1.5);
+  const attackContext = { attacker: actor, abilityId: 'jab', rangePx: 10, halfConeRad: 1, metadata: {} };
+  listeners.prepare(attackContext);
+  pay.drain(1);
+  assert.equal(pools.hypedStamina, 50, 'the windup spends none');
+  assert.equal(actor.stamina, 90);
+  pay.finish();
+  assert.equal(pools.hypedStamina, 40, 'the strike half comes from Hyped');
+  assert.equal(actor.stamina, 90);
+  assert.equal(attackContext.metadata.feyHypedUsed, 10);
+}
+
 // Enemy reaction: more warning (a longer windup, a farther target) means a better dodge chance.
 const enemyWindow = { BanditCombat: { init() {}, makeEntity() {}, updateCombatAI() {} }, Combat: {} };
 vm.runInNewContext(read('docs/js/combat/combat-enemy-dodge.js'), { window: enemyWindow, console, performance: { now: () => 0 } });

@@ -21,21 +21,21 @@
   const deps = () => window.Combat.deps;
   const round1 = value => Math.round((Number(value) || 0) * 10) / 10;
 
-  // Splits one attack's Stamina cost. A Hyped-funded attack is the exception: Hyped Stamina has to be
-  // consumed by the payment that decides the attack's tempo and echo, so it is still paid in one piece.
+  // Splits one attack's Stamina cost. Hyped Stamina only ever pays toward the strike's half, so a
+  // cancelled attack never spends it.
   function createPayment(cost, reason, transaction = {}) {
     const total = Math.max(0, Number(cost) || 0);
     const firstHalf = total / 2;
-    const state = { requested: 0, spent: 0, excess: 0, started: false };
+    const state = { requested: 0, spent: 0, excess: 0, started: false, hyped: false };
 
-    function pay(amount) {
+    function pay(amount, strike = false) {
       if (!(amount > 1e-6)) return;
       const player = deps().player;
       const result = window.ResourceSystem?.spendStamina?.(player, amount, reason, {
         ...transaction,
         splitAttack: true, // One drift direction per attack for Demented Stamina (fey-illusions.js).
         splitStart: !state.started,
-        hypedDisabled: true,
+        hypedDisabled: !(strike && state.hyped),
       });
       state.started = true;
       state.requested += amount;
@@ -49,23 +49,20 @@
     }
 
     function prepay() {
-      const RS = window.ResourceSystem;
       const player = deps().player;
-      const hyped = Number(RS?.getAffliction?.(player, 'hypedStamina')) || 0;
-      if (hyped > 0 && (hyped >= total || player.exhaustion?.active || !(player.stamina > 0))) {
-        const result = RS.spendStamina(player, total, reason, transaction);
-        state.started = true;
-        state.requested = total;
-        state.spent += Number(result?.spent) || 0;
-        state.excess += Number(result?.excess) || 0;
-        return;
-      }
       drain(1 / WINDUP_PAYMENT_STEPS); // First windup tick lands with the input itself.
+      // Predict the strike payment now: the attack's speed and echo are set up before it happens. Hyped
+      // pays if it covers the strike half, or the windup will have left no other Stamina.
+      const hyped = Number(window.ResourceSystem?.getAffliction?.(player, 'hypedStamina')) || 0;
+      const strikeCost = total - firstHalf;
+      const otherStamina = !player.exhaustion?.active && player.stamina - (firstHalf - state.requested) > 0;
+      state.hyped = hyped > 0 && (hyped >= strikeCost || !otherStamina);
+      window.FeyHypedAttacks?.reserve?.(player, transaction.abilityId, state.hyped ? Math.min(hyped, strikeCost) : 0);
     }
 
     return {
       prepay, drain,
-      finish: () => { drain(1); pay(total - state.requested); },
+      finish: () => { drain(1); pay(total - state.requested, true); },
       paid: () => round1(state.spent + state.excess),
     };
   }
