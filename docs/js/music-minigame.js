@@ -28,7 +28,7 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261224kurlab1&overworld=1';
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261224howl1&overworld=1';
   const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
@@ -1595,7 +1595,8 @@
     renderPatternLoadoutSettings,
     renderFreeplayKeySettings,
     patternOptions: () => [...AUTO_PICK_PATTERNS.map(pair => pair.slice()), // Loadout → Instrument reuses the exact existing automatic pattern list,
-      ...(window.PickingPatterns?.storedPatterns() || []).map(pattern => [pattern.id, pattern.name])], // followed by the player's own.
+      ...(window.PickingPatterns?.LEARNABLE || []).filter(pattern => window.InstrumentPatternLoadout?.hasLearned?.(pattern.id)).map(pattern => [pattern.id, pattern.name]), // learned in the world,
+      ...(window.PickingPatterns?.storedPatterns() || []).map(pattern => [pattern.id, pattern.name])], // then the player's own.
     get state() { return playerSession; },
     // True while any instrument NPC's ambient audio is sounding, even when
     // the player's own overlay is closed — see updateLyreDucking in

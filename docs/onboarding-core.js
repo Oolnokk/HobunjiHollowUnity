@@ -1670,6 +1670,7 @@
       gearInventory:     { ...(char.gearInventory  || makeDefaultGear()) },
       combatLoadout:     { ...(char.combatLoadout  || {}) },
       instrumentPatternLoadout: { ...(char.instrumentPatternLoadout || {}) }, // Restore character-owned pattern slots just like combat weapon loadouts.
+      learnedPickingPatterns: [...(char.learnedPickingPatterns || [])], // Picking patterns learned in the world (js/howl-stone.js).
       abilityProgression: { ...(char.abilityProgression || {}) },
       combatTechniqueUnlocks: [...(char.combatTechniqueUnlocks || [])],
       equipmentSlots:    { ...(char.equipmentSlots || {}) },

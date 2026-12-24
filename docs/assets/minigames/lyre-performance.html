@@ -1285,7 +1285,7 @@
 <div class="toast" id="toast">Saved</div>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=20261224kurlab1"></script>
+<script src="../../js/picking-patterns.js?v=20261224howl1"></script>
 <script src="../../js/kurraya-hidden-songs.js?v=3"></script>
 <script>
 (() => {
@@ -1473,7 +1473,8 @@
   // Figures from the player's own library (or the Lab's editor), keyed by id.
   function setCustomFigureList(list) {
     state.customFigures = {};
-    const hidden = Object.values(window.HobunjiHiddenSongs || {}).map(song => song.pattern); // Always playable, never listed.
+    const hidden = [...Object.values(window.HobunjiHiddenSongs || {}).map(song => song.pattern), // Always playable, never listed here;
+      ...(window.PickingPatterns?.LEARNABLE || [])]; // the game lists a learnable one once its character has learned it.
     for (const source of [...hidden,...(Array.isArray(list) ? list : [])]) {
       const pattern = window.PickingPatterns?.normalize(source);
       if (pattern) state.customFigures[pattern.id] = {...pattern,kind:'custom',label:pattern.name,short:pattern.name.slice(0,9).toUpperCase(),ringLabel:pattern.name.slice(0,9)};
