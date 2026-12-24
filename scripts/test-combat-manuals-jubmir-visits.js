@@ -181,7 +181,7 @@ const composed = overrideWindow.LocalDBOverrides.applyNpcScheduleOverrides({ npc
 const jubmir = composed.npcs[0];
 assert.equal(jubmir.agenda.length, 0, 'free-time planner cannot keep Jubmir present outside visits');
 assert.equal(jubmir.scheduleHooks.defaultStationId, undefined, 'an inn fallback cannot spawn Jubmir outside visits');
-assert.deepEqual(JSON.parse(JSON.stringify(jubmir.visitorPresence.entrance)), { mapId: 'map_hobunji_town', c: 30, r: 48, label: 'Southern Cloud Forest entrance' });
+assert.deepEqual(JSON.parse(JSON.stringify(jubmir.visitorPresence.entrance)), { mapId: 'map_hobunji_town', c: 33, r: 60, label: 'Southern Cloud Forest entrance' });
 
 let weekday = 'Hronu'; // Used to drive the real recurring visitor resolver across arrival and departure boundaries.
 let hour = 10.5; // Used with weekday to simulate game calendar time.
@@ -202,7 +202,7 @@ assert.equal(schedulingWindow.NpcScheduling.resolveNpcScheduleTarget(jubmir), nu
 hour = 11;
 let target = schedulingWindow.NpcScheduling.resolveNpcScheduleTarget(jubmir);
 assert.equal(target.visitorArrival, true, 'Jubmir spawns at the entrance at Monday-afternoon arrival');
-assert.deepEqual([target.area, target.c, target.r], ['town', 30, 48]);
+assert.deepEqual([target.area, target.c, target.r], ['town', 33, 60]);
 walkers.push({ rec: jubmir, area: 'town' });
 weekday = 'Kruru'; hour = 10.5;
 assert.equal(schedulingWindow.NpcScheduling.getVisitorPresence(jubmir).active, true, 'Jubmir remains through Tuesday morning');

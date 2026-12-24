@@ -15,7 +15,7 @@ const crossing = ['26,15','27,15','26,16','27,16','25,17','26,17','25,18','26,18
 assert(town, 'Town is missing from the workspace');
 assert.deepEqual(town.visualHeights,map.visualHeights,'Editor must retain the updated town elevations');
 const ikmc=map.buildings.find(b=>b.id==='bldg_ikmc_outpost'); // Latest main relocation must survive the bridge cherry-pick.
-assert(ikmc&&ikmc.gridX===4&&ikmc.gridZ===40,'Preserve the moved IKMC outpost and its porch footprint');
+assert(ikmc&&ikmc.gridX===4&&ikmc.gridZ===52,'Preserve the moved IKMC outpost and its porch footprint');
 assert.deepEqual(town.buildings.find(b=>b.id==='bldg_ikmc_outpost'),ikmc,'Runtime and editor must share the relocated outpost');
 assert.equal(workspace.maps.length,15,'Unrelated town workspace maps must survive the crossing edit');
 const workspaceTiles = new Map(town.tiles.map(t=>[t.c+','+t.r,t])); // Match editor and runtime tile coordinates.
@@ -132,12 +132,17 @@ context.window.NpcPathfinding.init({
   npcGridForArea:()=>grid,isBuildingArea:()=>false,isZoneArea:()=>false,
   isSolid:t=>t==='stream'||t==='river'||t==='wall',
   npcMovementConfig:()=>({collisionRadiusTiles:.22}),
-  isTownBuildingCollisionTile:()=>false,
+  isTownBuildingCollisionTile:(c,r)=>c>=41&&c<=47&&r>=38&&r<=41, // The General Store's footprint.
   furnitureOnlyBlocksMovementAt:()=>false
 });
 assert(context.window.NpcPathfinding.isNpcTileWalkable('town',26,15),'NPCs can walk over the actual bridge tile');
 assert(context.window.NpcPathfinding.isNpcTileWalkable('town',25,19),'NPCs can leave the far bridge end');
 assert(!context.window.NpcPathfinding.isNpcTileWalkable('town',28,15),'NPCs cannot walk off the bridge into exposed stream');
+// An old save's town position can now be inside a building or the stream (js/quick-save.js); it must resolve to open ground.
+for(const [c,r] of [[32,20],[43,40]]) {
+  const spot=context.window.NpcPathfinding.nearestWalkableTile('town',c,r);
+  assert(context.window.NpcPathfinding.isNpcTileWalkable('town',spot.c,spot.r),`blocked town arrival ${c},${r} must move to open ground`);
+}
 assert(!context.window.NpcPathfinding.isNpcTileWalkable('farm',26,15),'Bridge metadata never makes farm water passable');
 
 const runtime=fs.readFileSync('docs/js/town-zone-buildings.js','utf8'); // Async town spawn uses exactly the authored tile-span furniture.

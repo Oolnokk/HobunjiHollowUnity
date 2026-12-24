@@ -26,8 +26,8 @@ function sparseTiles(tiles) {
 
 assert.equal(map.schema, 'hobunji_map.v1');
 assert.equal(map.id, 'map_hobunji_town');
-assert.equal(map.cols * map.rows, 3000);
-assert.equal(town.tiles.length, 3000, 'Editor must retain all tile cells');
+assert.equal(map.cols * map.rows, 69 * 62);
+assert.equal(town.tiles.length, 69 * 62, 'Editor must retain all tile cells');
 // Visual elevation must follow the current buildings exactly: restamping from the buildings alone reproduces the stored cells,
 // so no moved building leaves a ghost mound behind.
 const mounds = require('../docs/js/building-subtle-elevation.js');
@@ -36,12 +36,27 @@ mounds.rebuildMapVisualHeights(restamped);
 assert.deepEqual(map.visualHeights, restamped.visualHeights, 'Every elevation must match a current building footprint, margin and slope');
 const heightCellCount = Object.keys(map.visualHeights).length;
 for (const building of map.buildings) {
-  const expected = building.id === 'bldg_town_mine_entry' ? 0.5 : globalThis.HOBUNJI_CONFIG.buildingMounds.value; // The mine mouth stays near ground level.
+  const expected = building.id === 'bldg_town_mine_entry' ? 0 : globalThis.HOBUNJI_CONFIG.buildingMounds.value; // The mine mouth stays at ground level.
   for (const { c, r } of mounds.worldFootprintCells(building))
-    assert.equal(map.visualHeights[`${c},${r}`], expected, `${building.label} must stand level on its mound at ${c},${r}`);
+    assert.equal(map.visualHeights[`${c},${r}`] ?? 0, expected, `${building.label} must stand level on its mound at ${c},${r}`);
 }
 for (const [key, tile] of Object.entries(map.tiles))
   if (tile.type === 'stream') assert(!(map.visualHeights[key] > 0 && map.visualHeights[key] < globalThis.HOBUNJI_CONFIG.buildingMounds.value), `Mound slopes must stop at the stream bank (${key})`);
+// Roads (apart from the short walks up to doors) and the Ginju fields lie on flat ground.
+const doorWalks = new Set();
+for (const route of map.routes.filter(entry => entry.id.startsWith('route_door_'))) {
+  const reach = Math.floor((route.pathWidth - 1) / 2);
+  for (let i = 1; i < route.nodes.length; i++) {
+    const [[c0, r0], [c1, r1]] = [route.nodes[i - 1], route.nodes[i]];
+    for (let c = Math.min(c0, c1) - reach; c <= Math.max(c0, c1) + reach; c++) for (let r = Math.min(r0, r1) - reach; r <= Math.max(r0, r1) + reach; r++) doorWalks.add(`${c},${r}`);
+  }
+}
+for (const [key, tile] of Object.entries(map.tiles)) {
+  if (!['path', 'tilled', 'trench'].includes(tile.type) || doorWalks.has(key)) continue;
+  const [c, r] = key.split(',').map(Number);
+  for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++)
+    assert(!map.visualHeights[`${c + dc},${r + dr}`], `${tile.type} at ${key} must lie on flat ground`);
+}
 assert.equal(map.buildings.length, 12);
 assert.equal(map.npcStations.length, 31);
 assert.equal(map.transitions.length, 16);
@@ -53,12 +68,12 @@ assert.deepEqual(
     const b = map.buildings.find(entry => entry.id === id);
     return [b.gridX, b.gridZ, b.footprintW, b.footprintD];
   }),
-  [[18, 8, 6, 5], [12, 0, 2, 2], [4, 40, 11, 7]],
+  [[18, 8, 6, 5], [12, 0, 2, 2], [4, 52, 11, 7]],
   'Carpenter and mine retain approved positions while the complete IKMC porch relocates to the southwest edge'
 );
 assert.deepEqual(map.rivers[0].nodes[1], [12, 15], 'River must follow the screenshot-approved bend');
-assert.equal(Object.values(map.tiles).filter(tile => tile.type === 'path').length, 594, 'Screenshot-approved road coverage');
-assert.equal(Object.values(map.tiles).filter(tile => tile.type === 'stream').length, 244, 'Screenshot-approved stream coverage');
+assert.equal(Object.values(map.tiles).filter(tile => tile.type === 'path').length, 772, 'Approved road coverage');
+assert.equal(Object.values(map.tiles).filter(tile => tile.type === 'stream').length, 278, 'Screenshot-approved stream coverage');
 
 
 const { tiles: runtimeTiles, ...runtimeOther } = map; // Runtime data excluding its storage-specific tile representation.

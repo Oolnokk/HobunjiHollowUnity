@@ -66,7 +66,7 @@ const minX=Math.min(...all.map(c=>c.x)),minY=Math.min(...all.map(c=>c.y));
 const w=Math.max(...all.map(c=>c.x))-minX+1,d=Math.max(...all.map(c=>c.y))-minY+1;
 const local=balcony.access.openingTile; // The ceiling patch's tile in House Editor grid coordinates.
 const roofCol=bldg.gridX+w-1-(local.x-minX),roofRow=bldg.gridZ+d-1-(local.y-minY);
-assert.deepEqual([roofCol,roofRow],[7,45],'roof hatch rotates with the IKMC instead of moving to the old map coordinates');
+assert.deepEqual([roofCol,roofRow],[7,57],'roof hatch rotates with the IKMC instead of moving to the old map coordinates');
 assert.deepEqual(balcony.access.interiorTile,{col:6,row:8},'balcony entrance references the actual interior ladder tile');
 const ladderPlacement=interior.furniture.find(f=>f.id===balcony.access.furnitureId);
 assert(ladderPlacement && ladderPlacement.itemKey==='ikmcBalconyLadderFurniture');

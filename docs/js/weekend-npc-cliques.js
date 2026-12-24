@@ -28,7 +28,7 @@
     potions:['map_i_kunjis_potions_F1',[[1,8,270],[1,9,270],[2,10,0],[8,10,0],[9,9,90],[9,8,90]]],
   };
   const RIVER = [[[34,17],[35,17],[36,17]],[[37,18],[38,18],[39,18]]];
-  const FISH = [[53,25],[55,25],[57,25]];
+  const FISH = [[60,25],[62,25],[64,25]];
   let planDay = null; // One day's plans retained; date seed reconstructs them after a reload.
   let plans = [];
   const assignedSeats = new Map(); // Stable per-slot reservations; occupancy can still evict a stale seat.

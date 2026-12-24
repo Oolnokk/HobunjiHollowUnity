@@ -63,7 +63,7 @@ for (const prop of festivalMap.decor.filter(p=>p.festivalLocaleParent)) {
   assert(!buildings.some(b=>overlaps(rect,b)),`${prop.id} inside building`);
   for(let r=Math.floor(rect[1]);r<Math.ceil(rect[3]);r++)for(let c=Math.floor(rect[0]);c<Math.ceil(rect[2]);c++)
     assert(!['path','stream','river','trench'].includes(town.tiles[`${c},${r}`]?.type),`${prop.id} on path/water ${c},${r}`);
-  assert(Math.hypot((rect[0]+rect[2])/2-31.5,(rect[1]+rect[3])/2-31.5)<19,`${prop.id} too far from square`);
+  assert(Math.hypot((rect[0]+rect[2])/2-34.5,(rect[1]+rect[3])/2-39.5)<19,`${prop.id} too far from square`);
 }
 for(const st of festivalMap.npcStations.filter(s=>s.festivalLocaleParent)) {
   assert(!['path','stream','river','trench'].includes(town.tiles[`${Math.floor(st.col)},${Math.floor(st.row)}`]?.type),`${st.id} stands on path/water`);

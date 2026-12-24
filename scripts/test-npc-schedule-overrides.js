@@ -76,8 +76,8 @@ for (const [npcId, stationId, mapId] of [
 for (const rule of byId('foroji_funji').scheduleHooks.rules.filter(r => r.sourceStationId === 'station_foroji_music')) {
   assert.equal(rule.stationId, undefined, 'Foroji no longer resolves the stale square station');
   assert.equal(rule.mapId, 'map_hobunji_town');
-  assert.equal(rule.c, 26);
-  assert.equal(rule.r, 34);
+  assert.equal(rule.c, 29);
+  assert.equal(rule.r, 42);
 }
 
 const kabokuRules = byId('kaboku_kunji').scheduleHooks.rules;

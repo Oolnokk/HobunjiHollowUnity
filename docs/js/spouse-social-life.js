@@ -215,7 +215,7 @@
       const props = window.FestivalSystem?.activityProps?.() || [];
       const prop = Array.isArray(props) ? props.find(p => Number.isFinite(Number(p.col)) && Number.isFinite(Number(p.row))) : null;
       return prop ? { area: prop.area || 'town', c: prop.col, r: prop.row, activity: 'enjoying ' + festival().name + ' with you' }
-        : { area: 'town', c: 26, r: 34, activity: 'heading to ' + festival().name + ' with you' }; // Known town-square gathering area.
+        : { area: 'town', c: 29, r: 42, activity: 'heading to ' + festival().name + ' with you' }; // Known town-square gathering area.
     }
     return null;
   }

@@ -3,8 +3,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const map=JSON.parse(fs.readFileSync('docs/config/maps/hobunji_hollow_town.map.json','utf8')).layouts.find(x=>x.id==='festival_hachutukara');
 const ids=['oddclaw_unumanuk','takua_ao_hakaru','namui_u_hakaru','furunji_funji','sloomi','nashka_khibu','spearhead_unumanuk'];
-const walkers=ids.map(id=>({rec:{id,name:id},area:'town',root:{parent:{},position:{x:34.5,z:45.5}}}));
-const player={x:34.5*32,y:45.5*32,health:100,maxHealth:100};
+const walkers=ids.map(id=>({rec:{id,name:id},area:'town',root:{parent:{},position:{x:37.5,z:57.5}}}));
+const player={x:37.5*32,y:57.5*32,health:100,maxHealth:100};
 let now=0,area='town',active=true,restores=0,loan=false,blocked=false,paused=false,canStartPlayer=true,hour=15,date=1,seedCreations=0;
 const toasts=[];
 let saveFails=false, delayedSpawn=null; // Exercise storage rejection and travel between asynchronous combat loads.

@@ -98,19 +98,18 @@ function building(overrides = {}) {
 }
 
 {
-  // A tall mound: level summit, then an even slope that merges with neighbours and stops at water.
+  // A tall mound: level summit, then an even slope that merges with neighbours and stops at water. 3.9 needs one slope tile at the configured maxStep.
   const mound = (id, gridX) => building({ id, gridX, gridZ:5, footprintW:1, footprintD:1, footprintShape:undefined, rotationDeg:0,
-    subtleElevationOverride:{ enabled:true, value:3, radius:1 } });
-  const map = { cols:20, rows:11, visualHeights:{}, tiles:{ '5,2':{ type:'stream' } }, buildings:[mound('a',5), mound('b',11)] };
+    subtleElevationOverride:{ enabled:true, value:3.9, radius:1 } });
+  const map = { cols:20, rows:11, visualHeights:{}, tiles:{ '5,3':{ type:'stream' } }, buildings:[mound('a',5), mound('b',10)] };
   BSE.rebuildMapVisualHeights(map);
   const at = (c, r) => map.visualHeights[`${c},${r}`];
-  assert.equal(at(5,5), 3); assert.equal(at(4,4), 3, 'summit covers the footprint margin');
-  assert.equal(at(3,5), 2); assert.equal(at(2,5), 1); assert.equal(at(1,5), undefined, 'slope ends');
-  assert.equal(at(8,5), 1, 'slopes between neighbouring mounds take the higher surface');
-  assert.equal(at(7,5), 2);
-  assert.equal(at(5,2), undefined, 'slope never raises water');
+  assert.equal(at(5,5), 3.9); assert.equal(at(4,4), 3.9, 'summit covers the footprint margin');
+  assert.equal(at(3,5), 1.95); assert.equal(at(2,5), undefined, 'slope ends');
+  assert.equal(at(7,5), 1.95); assert.equal(at(8,5), 1.95, 'slopes meet between neighbouring mounds');
+  assert.equal(at(5,3), undefined, 'slope never raises water');
   map.buildings.pop(); BSE.rebuildMapVisualHeights(map);
-  assert.equal(at(11,5), undefined, 'a removed building takes its slope with it');
+  assert.equal(at(10,5), undefined, 'a removed building takes its slope with it');
 }
 
 console.log('building subtle elevation tests passed');

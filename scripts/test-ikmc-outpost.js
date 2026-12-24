@@ -129,7 +129,7 @@ assert.deepEqual([mine.gridX, mine.gridZ, mine.footprintW, mine.footprintD], [12
 assert.deepEqual([mineDoor.col, mineDoor.row], [13,2], 'Mine door transition must move with the approved building');
 assert.deepEqual([mine.rotationDeg, mine.rotation], [180,180], 'North-authored mine opening must face south toward the town approach');
 assert(outpost && outpost.pieceFile === 'config/pieces/ikmc-outpost.json', 'town must place the authored IKMC Outpost piece');
-assert.deepEqual([outpost.gridX, outpost.gridZ, outpost.footprintW, outpost.footprintD, outpost.rotationDeg], [4,40,11,7,180], 'full porch occupies the southwest relocation with its staircase facing the town path');
+assert.deepEqual([outpost.gridX, outpost.gridZ, outpost.footprintW, outpost.footprintD, outpost.rotationDeg], [4,52,11,7,180], 'full porch occupies the southwest relocation with its staircase facing the town path');
 assert.equal(outpost.footprintShape.cells.length, 69, 'footprint must cover all original structural/porch/stair tiles and nothing else');
 const occupied = new Set(outpost.footprintShape.cells.map(c => `${outpost.gridX + outpost.footprintW - 1 - c.x},${outpost.gridZ + outpost.footprintD - 1 - c.y}`)); // Rotate the real sparse footprint to town coordinates for overlap checks.
 const otherBuildings = town.buildings.filter(b => b.id !== outpost.id);
@@ -171,10 +171,10 @@ for (const layout of town.layouts || []) {
   }
 }
 const candle = town.layouts.find(layout => layout.id === 'festival_tzizkhanash')?.decor?.find(prop => prop.id === 'tzizkhanash_candles_13'); // This one-tile candle sits immediately east of the rebuilt wraparound porch.
-assert(candle && candle.col === 15 && candle.row === 42 && !festivalOverlap(candle.col, candle.row), 'adjacent Tzizkhanash candles must remain clear of the actual porch');
+assert(candle && candle.col === 18 && candle.row === 54 && !festivalOverlap(candle.col, candle.row), 'adjacent Tzizkhanash candles must remain clear of the actual porch');
 for (const stair of piece.footprint.extensions.porchStairs) {
   const x = outpost.gridX + (16 - stair.x), z = outpost.gridZ + (13 - stair.y);
-  assert.equal(z, 40, 'relocated front stairs must point north');
+  assert.equal(z, 52, 'relocated front stairs must point north');
   if (x === 12 || x === 13) assert.equal(town.tiles[`${x},${z - 1}`]?.type, 'path', 'steps must meet the existing town road');
 }
 // Verify the restored porch can actually be walked from its road-facing stairs to the
@@ -195,7 +195,7 @@ while (approach.length) {
 }
 assert(reachable.has(`${outpostDoor.col},${outpostDoor.row}`), 'there must be a walkable continuous porch route from the road-facing stairs to the IKMC door');
 
-assert.deepEqual([outpostDoor.col, outpostDoor.row, outpostDoor.targetMapId], [7,42,'map_i_ikmc_outpost']);
+assert.deepEqual([outpostDoor.col, outpostDoor.row, outpostDoor.targetMapId], [7,54,'map_i_ikmc_outpost']);
 const mineConfig = read('docs/config/town-mine.json').townEntrance; // Runtime TownMine.decorateTownMap overrides the building/door from this config on every load.
 assert.deepEqual([mineConfig.gridX, mineConfig.gridZ, mineConfig.doorCol, mineConfig.doorRow, mineConfig.rotationDeg],
   [mine.gridX, mine.gridZ, mineDoor.col, mineDoor.row, mine.rotationDeg],

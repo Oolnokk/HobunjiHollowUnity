@@ -25,7 +25,7 @@
     const debugLog = typeof deps.debugLog === 'function' ? deps.debugLog : () => {};
     const scene = deps.scene || null;
     const MOUNDS = window.HOBUNJI_CONFIG?.buildingMounds || {}; // Same earthwork height as the town's buildings.
-    const PLAYER_HOUSE_LOGICAL_HEIGHT = MOUNDS.value ?? 3.5; // Used when building the runtime subtle-elevation override and reporting debug state.
+    const PLAYER_HOUSE_LOGICAL_HEIGHT = MOUNDS.value ?? 2; // Used when building the runtime subtle-elevation override and reporting debug state.
     const TERRAIN_EDGE_LAYER = globalThis.HobunjiRenderLayers?.MATERIAL_SEAM_ID ?? 3; // Shared material-ID layer; terrain ownership additionally requires the explicit terrain stamp.
 
     let visualHeights = {}; // Current shared-algorithm center samples, used when deforming farm terrain meshes.

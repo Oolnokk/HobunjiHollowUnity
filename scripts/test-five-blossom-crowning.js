@@ -385,10 +385,10 @@ async function main(){
   assert.equal(crownedStandIns,3,'a crown portrait is uploaded for each played first-Finder ceremony');
   assert(audienceShots.some(item=>item.owner==='five-blossoms-crowning' && item.priority>0),'crowning audience outranks ordinary town plans');
   assert(scheduleInvalidations>=7,'crowd gathering and release both invalidate cached NPC destinations');
-  const fullVillage=Array.from({length:100},(_,i)=>({rec:{id:'crowd_'+i},area:'town',root:{position:{x:0,z:0}}})); // Oversized authored roster probes the edge of the actual 50-row town map.
+  const fullVillage=Array.from({length:100},(_,i)=>({rec:{id:'crowd_'+i},area:'town',root:{position:{x:0,z:0}}})); // Oversized authored roster probes the edge of the actual 62-row town map.
   assert.equal(W.FestivalBlossomCeremony.arrangeCrowd(stage,fullVillage),100);
   const audience=fullVillage.map(walker=>W.FestivalBlossomCeremony.__test.scheduleOverride(walker.rec));
-  assert(audience.every(target=>target.r>=0 && target.r<49.5),'even a 100-person audience stays inside the town south edge');
+  assert(audience.every(target=>target.r>=0 && target.r<61.5),'even a 100-person audience stays inside the town south edge');
   const frontRow = audience.filter(target=>target.r === Math.min(...audience.map(entry=>entry.r))); // NPC ids are alphabetically sorted before slot assignment, not in their generated numeric order.
   assert(Math.abs((Math.min(...frontRow.map(target=>target.c))+Math.max(...frontRow.map(target=>target.c)))/2-(Number(stage.col)+1.5))<0.01,'the large front audience rank centers on the stage');
   // Co-op: other players join the audience after the villagers, in the same ranks, then go back.

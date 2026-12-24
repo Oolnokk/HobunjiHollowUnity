@@ -17,8 +17,8 @@
     // Earthwork platform mounds under buildings. Floods top out 0.5 world units
     // above normal ground, so a mound summit always stays dry.
     buildingMounds: Object.freeze({
-      value: 3.5,      // Normalized summit height (2.1 world units).
-      maxStep: 1.2,    // Steepest normalized drop per tile of slope (about 36 degrees).
+      value: 2,        // Normalized summit height (1.2 world units): keeps house roofs (about 3.5 tall) below the lowest boundary clifftops (about 4.8).
+      maxStep: 2,      // Steepest normalized drop per tile of slope: the whole mound falls away within one tile (about 50 degrees).
       floodproofHeight: 0.5, // World height above normal ground no flood reaches.
       bridgeClearance: 2 // Slopes stay off this many tiles around a bridge crossing.
     }),

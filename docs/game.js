@@ -26068,11 +26068,11 @@
       });
       window.JailSystem?.registerFacility('watchhouse-west', {
         mapId: 'map_i_watchhouse', col: 7, row: 4, gateCol: 7, gateRow: 6,
-        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_a_roll'],
+        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 59, returnRow: 42, bedIds: ['f_watch_cell_a_roll'],
       });
       window.JailSystem?.registerFacility('watchhouse-east', {
         mapId: 'map_i_watchhouse', col: 12, row: 4, gateCol: 12, gateRow: 6,
-        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'],
+        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 59, returnRow: 42, bedIds: ['f_watch_cell_b_roll'],
       });
       window.GuardSystem?.init({
         area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness, owner: guardOwner,
@@ -37780,7 +37780,7 @@
       try { initWorldTravel(window.FarmEditor.loadFarmLayout()); } catch(e) { console.error('initWorldTravel:', e); }
       // Ensure a farm→town transition always exists even without map editor data
       if (!worldTransitions.some(t => t.target === 'town')) {
-        worldTransitions.push({ id: 'sp_farm_to_town', label: 'To Town', area: 'farm', col: 17, row: 0, target: 'town', targetCol: 20, targetRow: 48 });
+        worldTransitions.push({ id: 'sp_farm_to_town', label: 'To Town', area: 'farm', col: 17, row: 0, target: 'town', targetCol: 23, targetRow: 60 });
         window.TransitionMarkers.buildTransitionMarkers();
       }
       // Load town layout from workspace config (authoritative source)

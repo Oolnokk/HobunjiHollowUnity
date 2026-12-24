@@ -383,7 +383,7 @@
       "outdoorSpawn": {
         "area": "town",
         "col": 7,
-        "row": 42
+        "row": 54
       }
     },
     {
@@ -397,7 +397,7 @@
       ],
       "targetMap": "",
       "spawnCol": 7,
-      "spawnRow": 45,
+      "spawnRow": 57,
       "direction": "north",
       "generateDoor": false,
       "requiresInteraction": true,
@@ -409,7 +409,7 @@
       "outdoorSpawn": {
         "area": "town",
         "col": 7,
-        "row": 45,
+        "row": 57,
         "balconyId": "ikmc_rooftop"
       }
     }

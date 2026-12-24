@@ -39,8 +39,8 @@
       "npcId": "foroji_funji",
       "fromStationId": "station_foroji_music",
       "mapId": "map_hobunji_town",
-      "c": 26,
-      "r": 34,
+      "c": 29,
+      "r": 42,
       "note": "Main town-square path convergence."
     }
   ],
@@ -50,8 +50,8 @@
       "note": "Anan is Sunday: Jubmir visits Monday afternoon through Tuesday morning and Friday afternoon through Saturday morning.",
       "entrance": {
         "mapId": "map_hobunji_town",
-        "c": 30,
-        "r": 48,
+        "c": 33,
+        "r": 60,
         "label": "Southern Cloud Forest entrance"
       },
       "visits": [

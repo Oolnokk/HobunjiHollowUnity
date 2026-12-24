@@ -7,11 +7,11 @@
     "js/npc-social-stimuli.js?v=20261219hab24891",
     "js/npc-activity-planner.js?v=20261220h445da19",
     "js/npc-scheduling.js?v=20261220hc85b524",
-    "js/weekend-npc-cliques.js?v=20261130weekend3",
+    "js/weekend-npc-cliques.js?v=20261224h8b539fb",
     "js/npc-farm-plots.js?v=20261224h3998457",
     "config/npcs/social-relations.js?v=20261210ananPew4",
     "js/npc-social-seating-bridge.js?v=20261219h10937f1",
-    "js/npc-pathfinding.js?v=20261208rosterNotify1",
+    "js/npc-pathfinding.js?v=20261224h55fbf8c",
     "js/nohuknuk-wilderness.js?v=20261210sw05a1",
     "js/npc-route-graph.js?v=20261009h41465f3"
 ]; // Independently versioned modules loaded before game.js.
