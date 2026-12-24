@@ -135,7 +135,7 @@ assert.match(probeSource, /Shoulder plane deadzone:/,
   'Pixel Probe reports whether the shoulder-pet deadzone bypass is active');
 assert.match(source, /const SHOULDER_PET_POSE_HOLD_MIN_S = 1\.5;[\s\S]{0,120}const SHOULDER_PET_POSE_HOLD_MAX_S = 3\.0;/,
   'both local facing poses use the same short sustained hold range');
-assert.match(source, /const SHOULDER_PET_INWARD_CHANCE = 0;/,
+assert.match(source, /const SHOULDER_PET_INWARD_CHANCE = 0\.5;/,
   'shoulder pose selection is an unbiased 50/50 roll');
 assert.doesNotMatch(source, /SHOULDER_PET_IDLE_INWARD_CHANCE|SHOULDER_PET_MOVING_INWARD_CHANCE|SHOULDER_PET_MOVING_SPEED_SQ/,
   'shoulder pose selection has no idle/moving bias machinery');
