@@ -7924,7 +7924,9 @@
         // its squash/height) so the shadow doesn't lead a fast-moving
         // creature or float with it during a pounce crouch.
         if (c.groundShadow) c.groundShadow.position.set(grp.position.x, ordinarySurfY + characterGroundShadowSurfaceOffset(), grp.position.z);
-        if (!isPerched && c !== player && window.ResourceRings) {
+        if (c._wildlifeVisualLodHidden) {
+          if (c._ringHud) c._ringHud.visible = false; // Scripted paths (cliff climbs, hive returns) still update far-hidden actors; updateRingHud would re-show the ring.
+        } else if (!isPerched && c !== player && window.ResourceRings) {
           const ringRadius = window.FormatUtils.clamp((c.visualModelWidth || c.def.modelWidth || 2) * .34, .2, 2.6);
           const ringScene = c.scene || scene;
           // Only hostiles are ever a weapon auto-target (see findAutoTarget) —
@@ -8584,10 +8586,6 @@
             updateCreatureAnimFrame(c, dt, c.isRuinSkeeri ? !!c.onPerch && c.skeeriFlightPose !== 'perched' : c._tzFlight?.phase !== 'perched');
             continue; // Landed Skeeri also belong to the flight owner; ground AI must not wander during its retry timer.
           }
-          // Honeyfuzzle swarms fly home to their hive stump at dusk and tuck
-          // inside it overnight (js/honeyfuzzle-hives.js) — hive-controlled
-          // frames skip the generic wildlife AI entirely.
-          if (c.hiveKey && window.HoneyfuzzleHives?.control(c, dt)) continue;
           if (c._denHidden) { // Ground wildlife must emerge onto valid terrain, not a solid den mouth.
             const stillOff = c.denKey && (window.Music?.isNightTime() || window.HobunjiCloudForestWildlife?.isPackOffShift?.(c));
             if (stillOff) continue;
@@ -8610,6 +8608,11 @@
           } else {
             c._farWildlifeAiAccumS = 0;
           }
+          // Honeyfuzzle swarms fly home to their hive stump at dusk and tuck
+          // inside it overnight (js/honeyfuzzle-hives.js) — hive-controlled
+          // frames skip the generic wildlife AI entirely. Runs after the distance
+          // LOD above so a far swarm is hidden and coarse-ticked like other wildlife.
+          if (c.hiveKey && window.HoneyfuzzleHives?.control(c, entityDt)) continue;
           window.AnimalVocalizations?.tickCreature?.(c, entityDt);
           let def = c.def; // Refresh after shared threat overlays select this frame's combat behavior.
           const attackSpeedMul = window.ResourceSystem?.getExhaustionSpeed?.(c) ?? 1; // Exhaustion and Sluggish share the hostile cadence clock.
