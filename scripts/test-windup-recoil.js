@@ -29,10 +29,10 @@ run(player, 0);
 assert.strictEqual(Recoil.reachBonusPx(player), 0);
 
 Recoil.begin(player, { durationS: 0.3 });
-now += 0.3;
-assert.strictEqual(Recoil.footwork(player).steps, 2, 'a 0.3 s windup fits two steps');
-assert.strictEqual(Recoil.footwork(player).progress, 1, 'the last broad step completes with the windup');
-now += 0.3;
+now += 0.15;
+assert.strictEqual(Recoil.footwork(player).steps, 2, 'a 0.3 s windup backs up in 0.15 s: two quick steps');
+assert(Math.abs(Recoil.footwork(player).progress - 1) < 1e-9, 'the last broad step completes with the windup');
+now += 0.45;
 assert.strictEqual(Recoil.footwork(player), null, 'and is released after the strike');
 for (const [durationS, steps] of [[0.16, 1], [0.5, 3], [1.5, 3]]) {
   Recoil.begin(player, { durationS });

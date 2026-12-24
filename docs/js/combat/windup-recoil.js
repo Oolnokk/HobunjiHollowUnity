@@ -11,10 +11,11 @@
 (() => {
   'use strict';
   const TILES_PER_WINDUP = 0.5; // The whole drift of one windup.
-  const MIN_DRIFT_S = 0.15; // Near-instant windups still read as a shove rather than a teleport.
+  const WINDUP_SHARE = 0.5; // The back-up is over in the first half of the windup.
+  const MIN_DRIFT_S = 0.08; // Near-instant windups still read as a shove rather than a teleport.
   const LINGER_S = 1; // How long the reach bonus outlives the windup, covering the strike.
   const HOLD_S = 0.2; // The broad step is held this long past the windup, into the strike.
-  const STEP_S = 0.14; // Shortest readable step; longer windups fit up to three.
+  const STEP_S = 0.07; // Shortest readable step; longer windups fit up to three.
   const MAX_STEPS = 3;
   const STALE_S = 0.25; // Longer than any one gameplay frame.
   const records = new WeakMap(); // entity -> the one live windup.
@@ -38,14 +39,14 @@
   // durationS: length of the windup. live(): false once that attack is over or cancelled.
   function begin(entity, { durationS, live = null } = {}) {
     if (!entity || !(durationS > 0)) return;
-    records.set(entity, { start: clock(), duration: Math.max(MIN_DRIFT_S, durationS), done: 0, lostPx: 0, seen: clock(), live, foot: (nextFoot ^= 1), backward: true, walking: false });
+    records.set(entity, { start: clock(), windup: durationS, duration: Math.max(MIN_DRIFT_S, durationS * WINDUP_SHARE), done: 0, lostPx: 0, seen: clock(), live, foot: (nextFoot ^= 1), backward: true, walking: false });
   }
 
   function current(entity) {
     const record = records.get(entity);
     if (!record) return null;
     if ((record.live && !record.live()) || entity.prone || entity.health <= 0 || entity.knockbackT > 0 || entity.dodging ||
-        clock() - record.start > record.duration + LINGER_S) {
+        clock() - record.start > record.windup + LINGER_S) {
       records.delete(entity);
       return null;
     }
@@ -87,7 +88,7 @@
     const record = current(entity);
     if (!record) return null;
     const elapsed = clock() - record.start;
-    if (elapsed > record.duration + HOLD_S) return null;
+    if (elapsed > record.windup + HOLD_S) return null; // The last stance holds until the strike.
     const steps = Math.max(1, Math.min(MAX_STEPS, Math.floor(record.duration / STEP_S)));
     const along = Math.min(1, elapsed / record.duration) * steps;
     const step = Math.min(steps - 1, Math.floor(along)); // Which step, and how far through it.
