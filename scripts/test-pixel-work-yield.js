@@ -181,12 +181,13 @@ const api = sandbox.PixelWorkYield;
   // A background native task must be promoted if the browser has not run it
   // after the bounded wait. Its one-task-per-slice contract is unchanged.
   let delayedClock=0, delayedTask, promotionTimer, promoted=0, cancelled=0;
+  const waits=[]; // Watchdog delay of each posted background slice.
   class FakeTaskController {
     constructor(options){this.signal={priority:options.priority};}
     setPriority(priority){this.signal.priority=priority;promoted++;}
   }
   const delayedSandbox={performance:{now:()=>delayedClock},TaskController:FakeTaskController,
-    setTimeout(fn,ms){assert.equal(ms,100);promotionTimer=fn;return 1;},
+    setTimeout(fn,ms){waits.push(ms);promotionTimer=fn;return 1;},
     clearTimeout(){cancelled++;},
     scheduler:{postTask(fn,opts){return new Promise(resolve=>{delayedTask={signal:opts.signal,run:()=>{fn();resolve();}};});}}};
   delayedSandbox.window=delayedSandbox;
@@ -226,6 +227,32 @@ const api = sandbox.PixelWorkYield;
   assert.equal(delayedApi.hitchContext().backgroundEscalations,1);
   assert.equal(delayedApi.getDebug().yields,2);
   assert.equal(cancelled,2);
+  // A page with no idle time grants slices from its own frames, at most one per 50 ms, until idle time returns.
+  assert.deepEqual(waits,[100,100]);
+  const frames=[];
+  delayedSandbox.requestAnimationFrame=fn=>{frames.push(fn);};
+  const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+  let grants=0;
+  delayedClock+=100;
+  const starvedSlice=delayedApi.maybeYield().then(()=>grants++); // The previous slice was overdue.
+  await flush();
+  assert.equal(delayedApi.hitchContext().backgroundStarved,true);
+  delayedClock+=10;frames.shift()();await flush();
+  assert.equal(grants,0,'fast frames are not charged a slice each');
+  delayedClock+=80;frames.shift()();await flush();
+  assert.equal(grants,1,'one slow frame is enough for a slice');
+  await starvedSlice;
+  assert.equal(delayedApi.hitchContext().frameGrants,1);
+  delayedClock+=100;
+  const idleSlice=delayedApi.maybeYield();
+  await flush();
+  delayedTask.run();
+  await idleSlice;
+  assert.equal(delayedApi.hitchContext().backgroundStarved,false,'finding idle time ends frame grants');
+  const staleFrames=frames.splice(0);
+  staleFrames.forEach(fn=>{delayedClock+=100;fn();});
+  assert.equal(frames.length,0,'a settled slice stops asking for frames');
+  assert.equal(delayedApi.hitchContext().frameGrants,1);
   // SW-01D: reproduce the 46-waiter backlog using an independent native-task fixture.
   let backlogClock=0;
   const backlogTasks=[],order46=[];

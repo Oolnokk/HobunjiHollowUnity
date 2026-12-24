@@ -22,9 +22,18 @@
 
   function box(THREE, mat, w, h, d, x, y, z) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.name = 'RuinedFortTimber'; // A baked mesh is named after its parts; unnamed ones would pass for roof shingles.
+    mesh.geometry.clearGroups(); // One material on all six faces; groups would keep baked() from merging it.
     mesh.position.set(x, y, z);
     mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
+  }
+
+  // Bakes a fitting whose timbers never move into one mesh per material: a fort's ladders and hatches alone
+  // were 100 separate draws in every render pass.
+  function baked(group) {
+    root.HousePieceGen?.mergeStaticMeshes?.(group);
+    return group;
   }
 
   const armAngle = t => -0.7 + 1.4 * t; // Up and back to down and forward.
@@ -131,6 +140,7 @@
     ladder.name = 'RuinedFortLadder';
     for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, height, 0.07, x, height / 2, 0));
     for (let y = 0.22; y < height - 0.1; y += 0.27) ladder.add(box(THREE, materials.dark, 0.46, 0.05, 0.05, 0, y, 0));
+    baked(ladder);
     const foot = { x: col + 0.5 + dx * 0.4, y: floorY, z: row + 0.5 + dz * 0.4 };
     const clear = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz });
     const off = Math.max(clear.low, clear.high); // Indoor ladders stay upright.
@@ -184,6 +194,7 @@
     ladder.name = 'RuinedFortOuterLadder';
     for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, length, 0.07, x, length / 2, 0));
     for (let y = 0.22; y < length - 0.1; y += 0.27) ladder.add(box(THREE, materials.dark, 0.46, 0.05, 0.05, 0, y, 0));
+    baked(ladder);
     ladder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(flat, up, new THREE.Vector3().crossVectors(flat, up)));
     ladder.position.set(foot.x, foot.y, foot.z);
     parent.add(ladder);
@@ -198,6 +209,7 @@
     hatch.add(box(THREE, materials.dark, 0.72, 0.05, 0.72, 0, 0.03, 0));
     for (const dx of [-0.2, 0, 0.2]) hatch.add(box(THREE, materials.wood, 0.17, 0.05, 0.62, dx, 0.06, 0));
     hatch.add(box(THREE, materials.iron, 0.16, 0.04, 0.05, 0, 0.1, 0.22));
+    baked(hatch);
     hatch.position.set(x, y, z);
     scene.add(hatch);
     return hatch;
