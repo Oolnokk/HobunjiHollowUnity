@@ -2087,6 +2087,11 @@
           onSuccess(award) {
             if (!valid()) return;
             const gained = deps.rollLootPool('banditChest', {zoneId, encounterTier: rec.tier});
+            const ore = window.MetalReinforcement?.rollLowerTierOreDrop?.('banditChest', deps.rnd); // Once per chest; lockpick bonuses don't repeat it.
+            if (ore) {
+              gained[ore.itemKey] = (gained[ore.itemKey] || 0) + ore.quantity;
+              window.TownMine?.recordHeldOres?.([ore.oreKey]);
+            }
             obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
             const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
             parts.push(...grantBanditLoot(gained));

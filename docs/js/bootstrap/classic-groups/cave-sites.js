@@ -12,7 +12,7 @@
     "js/locale-cliff-wall-mounts.js?v=20261105cliffPortal1",
     "js/puzzle-cave-entrances.js?v=20261210worldLoot1",
     "js/cave-tripwire-traps.js?v=20261222h27c4675",
-    "js/cave-site-system.js?v=20261223he040d3a"
+    "js/cave-site-system.js?v=20261223h7d61506"
   ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.

@@ -2146,7 +2146,8 @@
       }; // Used by mine drops, inventory registration, crafting discovery, and the masked rock-texture recolor.
       // Reforge (upgrade) ores — minerals, not refined metals: no smelting recipe, no
       // bars, never in METAL_DEFS. `source: 'reforge'` keeps them out of every generic
-      // ore roll (see isGenericOreKey); only mine deposits and ruin vault rewards grant them.
+      // ore roll (see isGenericOreKey); mine deposits, ruin vaults and the lower-tier drops in
+      // MetalReinforcement.LOWER_ORE_DROPS grant them.
       for (const material of window.MetalReinforcement?.REFORGE_MATERIALS || []) {
         ORE_DEFS[material.key] = { label: material.label + ' Ore', hex: material.hex, verdigrisHex: null, oxidationAmount: 0, source: 'reforge', mineTier: material.mineTier };
       }

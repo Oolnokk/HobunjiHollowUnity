@@ -487,6 +487,16 @@ const mineMap = decorate(profile('map_i_test_mine', 'ore_mine'));
 assert.equal(mineMap.denMotherKind, null, 'cave without an animal den strips Den-Mother');
 assert.equal(mineMap.nestCol, null, 'cave without an animal den strips nest');
 assert(mineMap.oreRocks.length >= 7, 'ore-rich cave reuses oreRock mechanic at rich density');
+{
+  context.TownMine = { unlockedMineTier: () => 4 };
+  vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/metal-reinforcement.js'), 'utf8'), context);
+  const tiered = decorate(profile('map_i_test_mine', 'ore_mine')); // Same cave, now with a mine tier.
+  const upgrade = tiered.oreRocks.filter(rock => context.MetalReinforcement.MATERIAL_BY_KEY[rock.oreKind]);
+  assert(upgrade.length >= 2 && upgrade.length <= 3, 'ore cave holds 2-3 upgrade deposits, got ' + upgrade.length);
+  assert(upgrade.every(rock => !rock.caveSeparator && context.MetalReinforcement.MATERIAL_BY_KEY[rock.oreKind].mineTier < 4));
+  assert.equal(JSON.stringify(tiered.oreRocks.map(r => [r.col, r.row])), JSON.stringify(mineMap.oreRocks.map(r => [r.col, r.row])), 'layout is unchanged');
+  delete context.TownMine; delete context.MetalReinforcement;
+}
 
 const catMap = decorate(profile('map_i_test_catacomb', 'catacomb'));
 assert(catMap.caveProps.filter(item => item.key === 'ruinSanctumCoffin').length >= 3, 'catacomb places authored coffin props');

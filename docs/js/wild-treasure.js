@@ -232,6 +232,9 @@
     if(includeBattleTactic&&source==='gulletFish'&&hookKey&&deps.ITEM_DEFS?.[hookKey]&&_rollTreasureChance('battleTacticHook',.08))bundle.hookTacticKey=hookKey;
     // Same buried-treasure/Gullet-only gate. Which pouch is chosen when granted, so an old placement never repeats an unlock.
     if(includeBattleTactic&&_rollTreasureChance('ammoPouch',.12))bundle.ammoPouch=true;
+    // Rare, dug-up chests only (not Gullet Fish): upgrade ore from below the unlocked mine tier.
+    const ore = includeBattleTactic && source === 'buried-treasure' ? window.MetalReinforcement?.rollLowerTierOreDrop?.('buriedChest', deps.rnd) : null;
+    if (ore) bundle.upgradeOre = ore;
     return bundle;
   }
 
@@ -751,6 +754,16 @@
     if (loot.gold > 0) {
       deps.inventory.gold = (Number(deps.inventory.gold) || 0) + loot.gold;
       parts.push('💰' + loot.gold + 'g');
+    }
+    if (loot.upgradeOre?.itemKey) {
+      const { itemKey, oreKey, quantity } = loot.upgradeOre;
+      const before = Math.max(0, Number(deps.inventory[itemKey]) || 0);
+      const added = Math.min(window.InventoryStacks.MAX_TOTAL, before + quantity) - before;
+      if (added > 0) {
+        deps.inventory[itemKey] = before + added;
+        window.TownMine?.recordHeldOres?.([oreKey]);
+        parts.push((deps.ITEM_DEFS?.[itemKey]?.icon || '🪨') + ' ' + (deps.ITEM_DEFS?.[itemKey]?.label || oreKey) + '×' + added);
+      }
     }
     addStack(loot.potionKey, 'Potion', '🧪', true);
     addStack(loot.recipeItemKey, 'Alchemy Recipe', '📜');

@@ -157,7 +157,31 @@
     return { bonuses, penalties, neutral: !bonuses.length && !penalties.length };
   }
 
+  // ── Lower-tier upgrade ore outside the mine and ruins ────────────────────
+  // Ore-rich wilderness caves (cave-site-system.js), bandit chests
+  // (bandit-camps.js) and buried treasure (wild-treasure.js) give ore from a
+  // tier BELOW the unlocked mine tier, so earlier bands can be caught up on
+  // without going back down. Nothing drops at mine tier 1.
+  const LOWER_ORE_DROPS = Object.freeze({
+    caveRocks: Object.freeze([2, 3]),    // Deposits per ore-rich cave.
+    banditChest: Object.freeze({ chance: 0.35, quantity: Object.freeze([2, 4]) }),
+    buriedChest: Object.freeze({ chance: 0.08, quantity: Object.freeze([2, 4]) }),
+  });
+  function rollLowerTierOreKey(random, mineTier = global.TownMine?.unlockedMineTier?.()) {
+    const tier = Math.floor(Number(mineTier) || 1);
+    const pool = REFORGE_MATERIALS.filter(m => m.obtainable && m.mineTier < tier);
+    return pool.length ? pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))].key : null;
+  }
+  // One chest roll: { oreKey, itemKey, quantity }, or null on a miss / mine tier 1.
+  function rollLowerTierOreDrop(source, random, mineTier) {
+    const { chance, quantity: [min, max] } = LOWER_ORE_DROPS[source];
+    if (random() >= chance) return null;
+    const oreKey = rollLowerTierOreKey(random, mineTier);
+    return oreKey ? { oreKey, itemKey: 'ore_' + oreKey, quantity: min + Math.floor(random() * (max - min + 1)) } : null;
+  }
+
   global.MetalReinforcement = Object.freeze({
+    LOWER_ORE_DROPS, rollLowerTierOreKey, rollLowerTierOreDrop,
     RECORD_VERSION, MIN_REINFORCEMENT_POWER, MAX_REINFORCEMENT_POWER, MAX_RANK, MAX_OBTAINABLE_RANK, REFORGE_LABOR_GOLD,
     REFORGE_MATERIALS, MATERIAL_BY_KEY, MATERIAL_PROFILES,
     multiplierAtRank, materialForRank, rankLabel, normalize, status, next,
