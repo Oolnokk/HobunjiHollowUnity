@@ -23,7 +23,8 @@
     revivePulseSeconds: 0.5,    // One completed half-second of valid rescue.
     reviveSecondsPerPulse: 1,   // Added to the same countdown per rescue pulse.
     reviveHealthFraction: 0.5,  // Health restored by Second Wind.
-    hitPenaltySeconds: 2,       // Bleed-out time lost per enemy hit taken while down.
+    hitPenaltySeconds: 1,       // Bleed-out time lost to an enemy hit taken while down.
+    hitPenaltyCooldownSeconds: 2, // At most one penalty per window (also the grace after going down), so a crowd drains no faster than one enemy.
     reviveInvulnSeconds: 1.5,
     downedHealth: 1,            // Health held while down so vitals never see a "dead" player.
     giveUpHoldSeconds: 1.5,     // Continuous held Dodge time required to voluntarily respawn.
@@ -59,7 +60,7 @@
     if (!deps) return false;
     if (state) return true;
     if (window.CombatTutorial?.active?.()) return false; // The tutorial has its own reset path in respawnPlayer.
-    state = { remainingS: CONFIG.initialBleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null };
+    state = { remainingS: CONFIG.initialBleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null, hitGuardS: CONFIG.hitPenaltyCooldownSeconds };
     window.PlayerCrawl?.setActive(true);
     const player = deps.player;
     player.health = CONFIG.downedHealth;
@@ -150,10 +151,11 @@
     return true;
   }
 
-  // damagePlayer calls this instead of applying damage while down. Each enemy
-  // hit costs bleed-out time but never Health, knockback or stagger.
+  // damagePlayer calls this instead of applying damage while down. Enemy hits
+  // cost bleed-out time (rate-limited by hitGuardS) but never Health, knockback or stagger.
   function noteHitWhileDowned() {
-    if (!state) return;
+    if (!state || state.hitGuardS > 1e-9) return;
+    state.hitGuardS = CONFIG.hitPenaltyCooldownSeconds;
     state.remainingS = Math.max(0, state.remainingS - CONFIG.hitPenaltySeconds);
   }
 
@@ -299,6 +301,7 @@
     const player = deps.player;
     player.health = CONFIG.downedHealth; // Regeneration and damage-over-time cannot move it while down.
     state.remainingS -= dt;
+    state.hitGuardS = Math.max(0, state.hitGuardS - dt); // Game time, so pausing does not spend the guard.
     if (state.remainingS <= 1e-9) { bleedOut(); return; }
     if (state.giveUpHeld && state.giveUpStartedAtMs !== null) {
       state.giveUpHoldS = Math.min(CONFIG.giveUpHoldSeconds, Math.max(0, (now() - state.giveUpStartedAtMs) / 1000));
