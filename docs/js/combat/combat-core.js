@@ -84,7 +84,8 @@
     for (const action of activeStaged) {
       if (!action.playerAttackTiming || action.cancelled || action.phase === 'done') continue;
       tracked = true;
-      remaining = Math.max(remaining, action.totalS - action.t);
+      const lungeLeft = action.approach && !action.approachDone ? Math.max(0, action.approach.lungeS - action.approach.elapsedS()) : 0;
+      remaining = Math.max(remaining, action.totalS - action.t + lungeLeft);
     }
     if (!tracked) {
       const timeline = deps?.getWeaponAttackTimeline?.(); // Legacy and held visual-only actions keep their existing gate.
@@ -1019,6 +1020,8 @@
       onComplete: opts.onComplete || null,
       onCancel: opts.onCancel || null,
       data: opts.data || null,
+      approach: opts.approach || null, // Windup→lunge→strike pause point; see attack-commit.js.
+      approachDone: false,
       t: 0,
       phase: 'windup',
       strikeFired: false,
@@ -1071,6 +1074,7 @@
       lungePx: Math.max(0, Number(options.lungePx) || 0),
       yaw: Number.isFinite(Number(options.yaw)) ? Number(options.yaw) : null,
       source: String(options.source || 'melee'),
+      telegraphedS: Math.max(0, Number(options.telegraphedS) || 0), // Windup already on show before this stage began (a released charge).
       burdenKnockbackMultiplier: Math.max(0,Number(options.burdenKnockbackMultiplier??1)||0), // Target-independent technique multiplier for loose Burden impacts.
     });
   }
@@ -1080,12 +1084,23 @@
     for (const action of activeStaged) {
       const threat = action.data?.meleeThreat;
       if (!threat || action.data?.isBandit || action.cancelled || action.phase === 'done' || action.strikeFired) continue;
-      const timeToImpactS = Math.max(0, action.windupS - action.t); // Zero remains a valid last-moment reaction window for released held attacks.
+      // An attack that has not lunged yet still owes its lunge and strike pose before impact.
+      const approach = action.approach && !action.approachDone ? action.approach : null;
+      const windupLeftS = approach ? Math.max(0, approach.atS - action.t) : 0;
+      const lungeElapsedS = approach ? approach.elapsedS() : 0;
+      const lungeLeftS = approach ? Math.max(0, approach.lungeS - lungeElapsedS) : 0;
+      const strikeLeftS = Math.max(0, action.windupS - (approach ? approach.atS : action.t));
+      const timeToImpactS = windupLeftS + lungeLeftS + strikeLeftS; // Zero remains a valid last-moment reaction window for released held attacks.
       if (!best || timeToImpactS < best.timeToImpactS) {
         best = {
           id: action.id,
           phase: action.phase,
           timeToImpactS,
+          shownS: action.t + lungeElapsedS + threat.telegraphedS, // How long the defender has been able to see it.
+          windupLeftS,
+          lungeS: approach ? approach.lungeS : 0,
+          lungeElapsedS,
+          strikeLeftS,
           attacker: deps?.player || null,
           rangePx: threat.rangePx,
           halfConeRad: threat.halfConeRad,
@@ -1153,6 +1168,17 @@
     if (action.playerAttackTiming && action.totalS - action.t < 1e-7) action.t = Math.max(action.t, action.totalS);
     if (action.onUpdate) action.onUpdate(action);
     if (action.cancelled || action.phase === 'done') return;
+    const approach = action.approach;
+    if (approach && !action.approachDone) {
+      action.t = Math.min(action.t, approach.atS); // The clock stops at full windup until the lunge arrives.
+      approach.tick?.(action);
+      if (action.t >= approach.atS) {
+        action.phase = 'approach';
+        if (!approach.ready(action) || action.cancelled) return;
+        action.approachDone = true;
+        action.phase = 'windup';
+      }
+    }
     const strikeAt = action.windupS;
     if (!action.strikeFired && action.t >= strikeAt) fireStagedStrike(action);
     if (action.t >= action.totalS) finishStagedAction(action);

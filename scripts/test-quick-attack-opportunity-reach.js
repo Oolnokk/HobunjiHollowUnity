@@ -19,7 +19,7 @@ const deps = {
   player: { x: 0, y: 0, angle: 0, health: 100, stamina: 100 },
   currentWeaponKey: () => { calls.weaponKey++; return 'test-weapon'; },
   weaponAbility: () => base,
-  triggerWeaponSwingVisual() { calls.swings++; },
+  triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual() { calls.swings++; },
   beginCombatLunge(distance, duration, hop, geometry) { calls.lunges.push({ distance, duration, hop, geometry }); },
 };
 const context = {
@@ -56,6 +56,7 @@ context.CombatAttackEvents = {
   scaleAfflictions: source => source,
 };
 vm.createContext(context);
+require('./support/instant-attack-commit')(context);
 vm.runInContext(fs.readFileSync('docs/js/combat/combat-quickattacks.js', 'utf8'), context, { filename: 'combat-quickattacks.js' });
 
 const quick = context.Combat.quickAttackData;

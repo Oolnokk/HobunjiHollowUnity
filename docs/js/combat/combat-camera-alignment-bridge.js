@@ -237,29 +237,37 @@
       // A hostile/NPC stage started synchronously by another wrapper cannot steal a player's pending lunge.
       const actor = options.attackContext?.attacker || options.data?.attacker; // Explicit staged attack ownership where available.
       if (options.data?.isBandit || (actor && actor !== window.Combat?.deps?.player)) return previousBegin.apply(this, arguments);
-      const pending = pendingStagedMeleeCommit;
+      // An `approach` attack (attack-commit.js) requests its lunge after its windup, not before this call,
+      // so its commit is claimed there; every other attack claims the lunge requested just before it.
+      let commit = pendingStagedMeleeCommit, strikeTarget = null;
       pendingStagedMeleeCommit = null; // Exactly one staged action can claim the immediately preceding player lunge request.
-      if (!pending) return previousBegin.apply(this, arguments);
-
-      const rawStrike = options?.onStrike;
-      const rawCancel = options?.onCancel;
-      const closeMomentum = () => {
-        if (!pending.momentum) return;
-        pending.momentum.closed = true; // A canceled or completed strike cannot later record or spend movement from its old lunge.
-        if (activeLungeMomentum === pending.momentum) activeLungeMomentum = null;
+      if (options.approach) commit = null;
+      else if (!commit) return previousBegin.apply(this, arguments);
+      const claim = next => {
+        commit = next;
+        strikeTarget = cloneReticleTarget(next?.target); // Captured now, never re-read from a moving enemy or a later attack.
       };
-      const strikeTarget = cloneReticleTarget(pending.target); // Captured now, never re-read from a moving enemy or a later attack.
+      claim(commit);
+
+      const rawStrike = options.onStrike;
+      const rawCancel = options.onCancel;
+      const closeMomentum = () => {
+        if (!commit?.momentum) return;
+        commit.momentum.closed = true; // A canceled or completed strike cannot later record or spend movement from its old lunge.
+        if (activeLungeMomentum === commit.momentum) activeLungeMomentum = null;
+      };
       const wrappedOptions = {
         ...options,
-        onCancel: pending.momentum ? function reticleCommittedCancel(...args) {
+        onCancel: function reticleCommittedCancel(...args) {
           closeMomentum();
           return rawCancel?.apply(this, args);
-        } : rawCancel,
+        },
         onStrike: typeof rawStrike === 'function' ? function reticleCommittedStrike(...args) {
+          if (!commit) return rawStrike.apply(this, args);
           const previousContext = stagedStrikeContextActive;
           const previousTarget = activeStrikeReticleTarget;
           const previousMomentum = activeStrikeMomentum; // Nested strike callbacks must restore the outer attack's ownership.
-          activeStrikeMomentum = pending.momentum || null;
+          activeStrikeMomentum = commit.momentum || null;
           stagedStrikeContextActive = true;
           activeStrikeReticleTarget = cloneReticleTarget(strikeTarget);
           try {
@@ -272,6 +280,19 @@
           }
         } : rawStrike,
       };
+      if (options.approach) {
+        wrappedOptions.approach = {
+          ...options.approach,
+          ready(action) {
+            const ready = options.approach.ready(action);
+            if (pendingStagedMeleeCommit) {
+              claim(pendingStagedMeleeCommit);
+              pendingStagedMeleeCommit = null;
+            }
+            return ready;
+          },
+        };
+      }
       return previousBegin.call(this, wrappedOptions);
     }
 

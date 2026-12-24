@@ -18,7 +18,7 @@ const deps = {
   player, TILE: tile, hostileObjects: [target], getCurrentArea: () => 'test',
   currentWeaponKey: () => 'test', currentWeaponDamageType: () => 'sharp',
   weaponAbility: () => ({ damage: 10, rangePx: 128, knockbackPxS: 100 }),
-  triggerWeaponSwingVisual(duration, options) { visuals.push({ duration, options }); }, showToast() {}, awardWeaponMasteryXp() {},
+  triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual(duration, options) { visuals.push({ duration, options }); }, showToast() {}, awardWeaponMasteryXp() {},
   beginCombatLunge(distance, duration, hop, cone) { assert.equal(player.lunging, false); if (denyLunge) return false; lunges.push({ distance, duration, hop, cone }); player.lunging = true; return true; },
   getPlayerMeleeAimPitch: () => 0.25,
   damageCreature(c, damage) { if (rejected) return false; c.health -= damage; return true; },
@@ -36,6 +36,7 @@ const window = {
   CombatAttackEvents: { prepare(context) { contexts.push(context); return { modifiers: { lunge: modifier }, afflictionBonuses: {} }; } },
   PlayerLunge: { confirmEnemyHit() { hits++; } },
 };
+require('./support/instant-attack-commit')(window);
 vm.runInNewContext(source, { window, performance: { now: () => time * 1000 }, console });
 window.Combat.applyFlurryConfig(config.flurry);
 assert.equal(config.flurry.LUNGE_TILE_MUL, config.combo.LUNGE_SCALE);
@@ -184,7 +185,7 @@ ability.onHoldUpdate();
 assert.equal(lunges.length, beforeDenied);
 assert.equal(window.Combat.flurryData.getNextLungeMultiplier(), 1);
 assert.equal(window.Combat.flurryDebug.snapshot().lastLungeStarted, false);
-assert.equal(actions.at(-1).data.meleeThreat.lungePx, 0);
+assert.ok(actions.at(-1).data.meleeThreat.lungePx > 0, 'the warning shows the planned lunge; denial is only known when the windup ends');
 actions.at(-1).onStrike();
 assert.equal(hits, 1, 'denied lunge cannot confirm another lunge serial');
 actions.at(-1).onComplete();

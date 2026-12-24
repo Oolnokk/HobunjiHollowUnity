@@ -7,7 +7,12 @@
   const VERSION = 1;
   const DEFAULTS = Object.freeze({
     chanceByRank: Object.freeze({ grunt: 0.17, flasker: 0.22, lieutenant: 0.26, captain: 0.35 }),
-    reactionDelayS: 0.055,
+    reactionDelayS: 0.055, // NPC-vs-NPC staged duels only; player attacks use reactionSByRank below.
+    reactionSByRank: Object.freeze({ grunt: 0.34, flasker: 0.3, lieutenant: 0.26, captain: 0.22 }), // How long an attack must have been on show.
+    commitLeadS: 0.3, // Rolls this long before the expected impact — the moment a feint has to outlast.
+    fullWindowS: 0.6, // Warning beyond the reaction time at which the chance stops growing.
+    windowChanceMul: 2, // Rank chance multiplier at full warning (0 at or below the reaction time).
+    maxChance: 0.85,
     cooldownS: 1.15,
     staminaCost: 18,
     speedPxS: 600,
@@ -18,7 +23,7 @@
   });
 
   let deps = null; // Captured from BanditCombat.init and used by swept movement, stamina, and deterministic AI rolls.
-  let tuning = { ...DEFAULTS, chanceByRank: { ...DEFAULTS.chanceByRank } }; // Mutable authored dodge tuning replaced atomically by attack-values.json.
+  let tuning = { ...DEFAULTS, chanceByRank: { ...DEFAULTS.chanceByRank }, reactionSByRank: { ...DEFAULTS.reactionSByRank } }; // Mutable authored dodge tuning replaced atomically by attack-values.json.
   let lastEvent = null; // Latest dodge decision exposed in-page for mobile testing without DevTools.
   let dodgeCount = 0; // Session counter used by diagnostics to confirm enemies are actually reacting.
 
@@ -36,14 +41,16 @@
   }
 
   function applyConfig(config = {}) {
-    const next = { ...tuning, chanceByRank: { ...tuning.chanceByRank } }; // Keeps readers from observing a partially applied config.
-    for (const key of ['reactionDelayS', 'cooldownS', 'staminaCost', 'speedPxS', 'durationS', 'iframeMs', 'lungeThreatFraction', 'reachPaddingTiles']) {
+    const next = { ...tuning, chanceByRank: { ...tuning.chanceByRank }, reactionSByRank: { ...tuning.reactionSByRank } }; // Keeps readers from observing a partially applied config.
+    for (const key of ['reactionDelayS', 'cooldownS', 'staminaCost', 'speedPxS', 'durationS', 'iframeMs', 'lungeThreatFraction', 'reachPaddingTiles', 'commitLeadS', 'fullWindowS', 'windowChanceMul', 'maxChance']) {
       const value = Number(config[key]); // Candidate authored number validated before it can replace a safe fallback.
       if (Number.isFinite(value) && value >= 0) next[key] = value;
     }
     for (const rank of ['grunt', 'flasker', 'lieutenant', 'captain']) {
       const value = Number(config.chanceByRank?.[rank]); // Rank-specific reaction chance preserves the intended gang hierarchy.
       if (Number.isFinite(value)) next.chanceByRank[rank] = clamp01(value);
+      const reactionS = Number(config.reactionSByRank?.[rank]);
+      if (Number.isFinite(reactionS) && reactionS >= 0) next.reactionSByRank[rank] = reactionS;
     }
     tuning = next;
   }
@@ -93,6 +100,32 @@
       + tuning.reachPaddingTiles * (deps?.TILE || 64);
     const insideCone = Math.abs(signedAngleDelta(angleToEnemy, yaw)) <= Math.max(0, Number(threat.halfConeRad) || 0);
     return { exposed: insideCone && distancePx <= reachPx, insideCone, distancePx, reachPx, yaw, angleToEnemy };
+  }
+
+  // Seconds until this attack reaches this defender. A lunge arrives sooner on a near target than a far
+  // one (same ease-out as the movement), and nothing lands before the windup ahead of it is over.
+  function timeToImpactS(entity, threat) {
+    const lungeS = Number(threat.lungeS) || 0;
+    if (!(lungeS > 0) || !(threat.lungePx > 0)) return Math.max(0, Number(threat.timeToImpactS) || 0);
+    const gapPx = Math.max(0, Math.hypot(entity.x - threat.attacker.x, entity.y - threat.attacker.y) - (Number(threat.rangePx) || 0));
+    const progress = clamp01((Number(threat.lungeElapsedS) || 0) / lungeS);
+    const eased = clamp01(1 - (1 - progress) ** 3 + gapPx / threat.lungePx);
+    const arrival = 1 - Math.cbrt(1 - eased);
+    return (Number(threat.windupLeftS) || 0) + Math.max(0, arrival - progress) * lungeS + (Number(threat.strikeLeftS) || 0);
+  }
+
+  function reactionS(entity) {
+    return tuning.reactionSByRank[entity?.banditRank] ?? tuning.reactionSByRank.grunt;
+  }
+
+  // 0 when the whole warning (already shown plus still to come) is shorter than the reaction time.
+  function warningChanceMultiplier(entity, threat) {
+    const warningS = (Number(threat.shownS) || 0) + timeToImpactS(entity, threat);
+    return clamp01((warningS - reactionS(entity)) / Math.max(0.01, tuning.fullWindowS)) * tuning.windowChanceMul;
+  }
+
+  function busyWithOwnAction(entity) {
+    return !!(entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity));
   }
 
   function chooseDodgeDirection(entity, threat) {
@@ -241,8 +274,15 @@
         entity._enemyDodgePending = null;
         return null;
       }
-      pending.remainingS = Math.max(0, pending.remainingS - dt);
-      if (pending.remainingS <= 0 && !beginDodge(entity, live)) return null;
+      if (pending.threat.source === 'npc-duel') {
+        pending.remainingS = Math.max(0, pending.remainingS - dt);
+        if (pending.remainingS <= 0 && !beginDodge(entity, live)) return null;
+        return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
+      }
+      // The defender keeps acting while it watches, and rolls late enough for the roll to cover the impact.
+      if (busyWithOwnAction(entity)) { entity._enemyDodgePending = null; return null; }
+      if ((Number(live.shownS) || 0) < reactionS(entity) || timeToImpactS(entity, live) > tuning.commitLeadS) return null;
+      if (!beginDodge(entity, live)) return null;
       return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
     }
 
@@ -252,14 +292,14 @@
     const status = threatStatus(entity, threat); // Range+cone gate prevents off-axis or distant enemies reacting psychically.
     if (!status.exposed) return null;
     entity._enemyDodgeLastThreatId = threat.id;
-    const chance = dodgeChance(entity, threat.attacker); // Rank and the defender’s facing determine reaction probability; armor still controls efficacy.
+    const chance = Math.min(tuning.maxChance, dodgeChance(entity, threat.attacker) * warningChanceMultiplier(entity, threat)); // Rank, facing and how much warning the windup and lunge give; armor still controls efficacy.
     if ((deps.rnd?.() ?? Math.random()) >= chance) {
       lastEvent = { at: Date.now(), enemy: entity.id, rank: entity.banditRank, threat: threat.source, result: 'declined', chance };
       return null;
     }
-    const delayS = Math.min(tuning.reactionDelayS, Math.max(0, threat.timeToImpactS) * 0.45); // Never spends most of a short windup merely waiting to react.
-    entity._enemyDodgePending = { threat, remainingS: delayS };
-    if (delayS <= 0 && !beginDodge(entity, threat)) return null;
+    entity._enemyDodgePending = { threat };
+    if ((Number(threat.shownS) || 0) < reactionS(entity) || timeToImpactS(entity, threat) > tuning.commitLeadS) return null;
+    if (!beginDodge(entity, threat)) return null;
     return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
   }
 
@@ -352,9 +392,9 @@
       dodgeRemainingS: Number(entity.dodgeT) || 0,
       cooldownS: Number(entity._enemyDodgeCooldownT) || 0,
     })) : [];
-    return { version: VERSION, ready: !!deps, tuning: { ...tuning, chanceByRank: { ...tuning.chanceByRank } }, dodgeCount, lastEvent, enemies };
+    return { version: VERSION, ready: !!deps, tuning: { ...tuning, chanceByRank: { ...tuning.chanceByRank }, reactionSByRank: { ...tuning.reactionSByRank } }, dodgeCount, lastEvent, enemies };
   }
 
-  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, facingChanceMultiplier, stageDodge, tryTrapDodge, update: maybeReact });
+  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, timeToImpactS, warningChanceMultiplier, facingChanceMultiplier, stageDodge, tryTrapDodge, update: maybeReact });
   window.__enemyDodgeDebug = debugSnapshot;
 })();

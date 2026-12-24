@@ -311,7 +311,9 @@
       const dirSign = customChain && (step.anim === 'sweep' || impacts.length > 1) ? (impactParity % 2 ? -1 : 1) : step.dirSign; // Preserve exact default forms unless a custom chain is equipped.
       if (customChain) impactParity++;
       const unshackledTempo = impactIndex === 0 ? (window.ResourceSystem?.attackTempoMultiplier?.(deps.player, 'combatCombo') ?? 1) : 1; // Snapshot before the combo payment consumes the reserve.
-      if (impactIndex === 0) window.ResourceSystem?.spendStamina(deps.player, (step.staminaCost * (1 + (activeStats.staminaCostMul || 0)) / shapeStats.efficiency), step.name, { actionKind: 'combatCombo', abilityId: id, heavy: !!baseStep.heavy }); // Weapon-only Stamina trade-offs preserve the latest active stage multipliers.
+      // Weapon-only Stamina trade-offs preserve the latest active stage multipliers. Half along the windup, half as the strike starts.
+      const payment = impactIndex !== 0 ? null : window.AttackCommit.createPayment(step.staminaCost * (1 + (activeStats.staminaCostMul || 0)) / shapeStats.efficiency, step.name, { actionKind: 'combatCombo', abilityId: id, heavy: !!baseStep.heavy });
+      payment?.prepay();
       const hypedAttackTempo = impactIndex === 0 ? (window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1) : 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
       const requestedTempo = window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo * unshackledTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo * unshackledTempo));
       const tempoLimit = customChain ? Infinity : standardComboTempoLimit(steps, deps.combatBurstSpeedScale ?? 1); // Only standard chains reserve the anti-stunlock window; specialized multi-hit maneuvers keep their authored cadence.
@@ -376,7 +378,7 @@
       // tail so a finisher eases back to neutral instead of snapping — earlier
       // steps have no returnS, so they keep snapping (masked by the next tap).
       const totalVisual = windupS + strikeS + returnS;
-      deps.triggerWeaponSwingVisual(totalVisual, {
+      deps.triggerWeaponHoldVisual(totalVisual, {
         anim: step.anim,
         dirSign,
         windupFrac: windupS / totalVisual,
@@ -391,15 +393,17 @@
         coneAngle: deps.player.angle,
       });
 
-      // Short step forward, timed to land alongside the swing's own
-      // windup+strike rather than the cosmetic hold/return tail — stops
-      // early the moment a hostile is inside this step's own hit cone
-      // instead of always covering the full lunge distance (see
-      // game.js's beginCombatLunge/updateMovement).
-      const lungeOriginX = deps.player.x, lungeOriginY = deps.player.y; // Report actual distance at the impact without adding a movement tick.
-      const lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(vaultCommitment ? { vaultComboCommitment: vaultCommitment } : {}), ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx, comboPursuitBasePx: comboStep > 0 && impactIndex === 0 ? openerLungePx : 0, comboPursuitContacts: earnedPursuitContacts } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
-
-      const plannedLungePx = lungeAccepted && Number.isFinite(deps.player.lungeDistancePx) ? deps.player.lungeDistancePx : null; // Camera-adjusted movement budget at acceptance.
+      // Short step forward, taken once the windup completes — stops early the
+      // moment a hostile is inside this step's own hit cone instead of always
+      // covering the full lunge distance (see game.js's
+      // beginCombatLunge/updateMovement). The strike follows it.
+      let lungeOriginX = deps.player.x, lungeOriginY = deps.player.y; // Report actual distance at the impact without adding a movement tick.
+      let lungeAccepted = false, plannedLungePx = null; // Camera-adjusted movement budget at acceptance.
+      function startLunge() {
+        lungeOriginX = deps.player.x; lungeOriginY = deps.player.y;
+        lungeAccepted = deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx: normalRangePx, halfConeRad: normalHalfConeRad, ...(vaultCommitment ? { vaultComboCommitment: vaultCommitment } : {}), ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx, comboPursuitBasePx: comboStep > 0 && impactIndex === 0 ? openerLungePx : 0, comboPursuitContacts: earnedPursuitContacts } : {}) }) !== false; // Don't stop the lunge early on a bystander who only appears inside the conditional finisher's bonus reach.
+        plannedLungePx = lungeAccepted && Number.isFinite(deps.player.lungeDistancePx) ? deps.player.lungeDistancePx : null;
+      }
 
       // The pose reaches its authored Strike endpoint only after BOTH the
       // windup and strike interpolation intervals. Firing gameplay impact at
@@ -431,7 +435,7 @@
           // single hit or miss, was redundant and noisy.
           deps.showToast?.(slotSpecials > 0 ? `${msg} — Special Finisher!` : msg, totalHits > 0 || slotVegetation > 0, true);
       }
-      const stagedAction = window.Combat.beginStagedAction({ // Capture the engine return before claiming a busy action: it may cancel synchronously for player action locks.
+      const stagedAction = window.AttackCommit.begin({ // Capture the engine return before claiming a busy action: it may cancel synchronously for player action locks.
         playerAttackTiming: true,
         useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
         deferCompletionThroughEcho: true, // Resolve funded echo contact before releasing any combo slot, including a standard opener.
@@ -570,11 +574,11 @@
           ...(attackOutcome ? {attackOutcome} : {}), // Shared ResourceSystem outcome is owned by this slot, not by the individual staged action.
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: deps.player.angle,
-            lungePx: !lungeAccepted ? 0 : (plannedLungePx ?? lungePx),
+            lungePx,
             source: step.name,
           }),
         },
-      });
+      }, { payment, windupS, lungeS: windupS + strikeS, lunge: lungePx > 0 ? startLunge : null });
       busyAction = stagedAction && !stagedAction.cancelled && stagedAction.phase !== 'done' ? stagedAction : null; // Synchronous cancel/zero-duration completion must not re-arm a dead action.
       if (!busyAction) cancelSlot(); // Failed action creation must not preserve phantom setup hits.
       }

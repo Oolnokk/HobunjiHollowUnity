@@ -446,6 +446,7 @@
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: deps.player.angle,
             lungePx,
+            telegraphedS: heldSeconds,
             source: 'Charged Breaker',
           }),
         },
