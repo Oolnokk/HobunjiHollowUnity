@@ -79,6 +79,8 @@
         out.push({ id: child.id, name: `${child.name || child.id} (${child.phase}, Lv ${rank})` });
       }
     }
+    const hired = window.WorkBudget;
+    if (hired?.isHired?.(hired.HIRED_ID)) out.push({ id: hired.HIRED_ID, name: `${hired.HIRED_NAME} (hired, paid from wages)` }); // Optional; costs nothing until wages are deposited.
     return out;
   }
 
@@ -279,7 +281,6 @@
       if (ap.kind === 'till') {
         html += `<select data-fplotfield="crop" aria-label="Crop to seed"><option value="">No seeding</option>${allCrops().map(c => `<option value="${c}" ${ap.crop === c ? 'selected' : ''}>${esc(deps?.cropLabel?.(c) || c)}</option>`).join('')}</select>`;
       }
-      html += `<div style="display:flex;gap:4px"><input data-fplotfield="from" type="number" min="0" max="24" step="0.5" value="${ap.hours[0]}" aria-label="From hour" style="width:50%"><input data-fplotfield="to" type="number" min="0" max="24" step="0.5" value="${ap.hours[1]}" aria-label="Until hour" style="width:50%"></div>`;
       if (!people.length) html += '<div style="font-size:11px;opacity:.7">Marry, or have a toddler or older child, to assign someone.</div>';
       for (let i = 0; i < SLOTS; i += 1) {
         html += `<select data-fplotworker="${i}" aria-label="${i === 0 ? 'Does the work' : `Backup ${i}`}"><option value="">${i === 0 ? 'Assign who does the work…' : `Backup ${i}…`}</option>${people.map(person => `<option value="${esc(person.id)}" ${ap.workers[i] === person.id ? 'selected' : ''}>${esc(person.name)}</option>`).join('')}</select>`;
@@ -302,7 +303,6 @@
       const field = input.dataset.fplotfield;
       if (field === 'label') ap.label = input.value.trim() || ap.label;
       else if (field === 'crop') ap.crop = input.value;
-      else ap.hours = [Number(el.querySelector('[data-fplotfield="from"]').value) || 0, Number(el.querySelector('[data-fplotfield="to"]').value) || 0];
       sync(); render();
     }));
     el.querySelectorAll('[data-fplotworker]').forEach(select => select.addEventListener('change', () => {

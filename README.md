@@ -444,3 +444,7 @@ Formula roll per enchantment on a recovered weapon:
 Every Harlyao chest (including secret and final chests) awards one equipment item: 50% bound weapon, 50% tier-weighted trinket. Artifacts, metal bars, mastery rewards and lockpicking material bonuses remain separate. The separate dev Hachutu temple retains its authored reward rules.
 
 The formula is part of the bound pack key, so pickup, custody, save/load and registration preserve its identity. Applied levels persist alongside the actual weapon enchantments and are visible in Garanki's services, the combat loadout and mobile diagnostics.
+
+## Delegated work: points, wages and the Messenger Bird Coop
+
+Family farm work has no shift timetable. Each family worker has a daily pool of work points (`10 + 20 × usefulness level`), every finished job spends some, and a worker who can't afford another job goes back to their ordinary schedule (`docs/js/work-budget.js`; jobs still only happen 07:00–20:00). Taku'a can be hired the same way, paid 2g a point from wages deposited in advance at the Messenger Bird Coop (`docs/js/messenger-coop.js`; also his command wheel → Hire). He can also mine ore from floors a mine ladder reaches. The coop is a fixed farm fitting: movable in the farm layout editor, never removable.

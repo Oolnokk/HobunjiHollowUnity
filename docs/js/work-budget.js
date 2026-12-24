@@ -1,0 +1,131 @@
+// The one ledger for delegated work. Family members get a pool of work points each day (bigger with usefulness);
+// Taku'a, when hired, spends wages the player has deposited instead. Both are charged per finished job by
+// js/npc-farm-plots.js; a worker who cannot pay for another job is off duty and follows their ordinary schedule.
+// Also owns Taku'a's mining order, which fills the daytime hours he has no farm job.
+(() => {
+  'use strict';
+  if (window.WorkBudget) return;
+
+  const HIRED_ID = 'takua_ao_hakaru';
+  const HIRED_NAME = 'Taku’a';
+  const HIRED_QUALITY_LEVEL = 3; // Harvest quality for the hired hand; he has no family usefulness rank.
+  const GOLD_PER_POINT = 2;
+  const BASE_POINTS = 10, POINTS_PER_LEVEL = 20; // Level 1 toddler: 30 a day. Level 5: 110 a day.
+  const COSTS = { till: 3, dig: 4, seed: 2, harvest: 2, livestockFeed: 1, livestockPet: 1, livestockCollect: 2, processingLoad: 2, processingCollect: 2, mine: 5 };
+  const WORK_DAY = [7, 20]; // Nobody is sent to work in the night; inside these hours points (or wages) decide when work ends.
+  const MINE_PER_DAY = [2, 4, 8];
+  const ORE_PER_LOAD = [1, 3];
+
+  let deps = null;
+  let day = 0; // Calendar day the counters below belong to.
+  let spent = {}; // worker id -> points used today
+  let purse = 0; // Taku'a's prepaid wages in gold.
+  let mining = null; // { floor, perDay } or null
+  let minedToday = 0;
+  const debug = { lastCharge: null, lastMine: null, miningBlocked: '' };
+
+  const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+
+  function init(injected) { deps = injected || {}; }
+  function rollDay() {
+    const today = num(deps?.calendar?.day, day);
+    if (today === day) return;
+    day = today; spent = {}; minedToday = 0;
+  }
+  const isHired = id => id === HIRED_ID && window.RomanceSystem?.getSpouse?.()?.npcId !== HIRED_ID; // Married to him, he is family and works for points.
+  const costOf = job => COSTS[job] ?? 2;
+  function dailyPoints(id) { return BASE_POINTS + POINTS_PER_LEVEL * Math.max(1, Math.floor(num(window.RomanceFamily?.usefulnessInfo?.(id)?.level, 1))); }
+  function remaining(id) {
+    rollDay();
+    return isHired(id) ? Math.floor(purse / GOLD_PER_POINT) : Math.max(0, dailyPoints(id) - num(spent[id]));
+  }
+  const canAfford = (id, job) => remaining(id) >= costOf(job);
+  function charge(id, job) {
+    if (!id) return false;
+    rollDay();
+    const cost = costOf(job);
+    if (isHired(id)) purse = Math.max(0, purse - cost * GOLD_PER_POINT);
+    else spent[id] = num(spent[id]) + cost;
+    debug.lastCharge = { id, job, cost };
+    changed();
+    return true;
+  }
+  function inWorkDay(hour = num(window.CalendarSystem?.getHour?.(), 12)) { return hour >= WORK_DAY[0] && hour < WORK_DAY[1]; }
+  function changed() { deps?.onChange?.(); }
+
+  // Gold and wages are both member data, so one member save commits the whole transfer.
+  function deposit(amount) {
+    const gold = Math.floor(num(amount));
+    const bag = deps?.inventory;
+    if (!bag || gold < 1) return { ok: false, message: 'Nothing to deposit.' };
+    if (num(bag.gold) < gold) return { ok: false, message: `Not enough gold. Need ${gold}g.` };
+    bag.gold = num(bag.gold) - gold; purse += gold;
+    deps.refreshInventory?.(); deps.saveNow?.();
+    return { ok: true, message: `Paid ${gold}g toward ${HIRED_NAME}'s wages.` };
+  }
+  function withdraw(amount = purse) {
+    const gold = Math.min(purse, Math.floor(num(amount)));
+    if (!deps?.inventory || gold < 1) return { ok: false, message: 'No wages to take back.' };
+    purse -= gold; deps.inventory.gold = num(deps.inventory.gold) + gold;
+    deps.refreshInventory?.(); deps.saveNow?.();
+    return { ok: true, message: `Took back ${gold}g in unspent wages.` };
+  }
+
+  // Ore only comes from floors the player has built a ladder to.
+  const mineFloors = () => window.TownMine?.hireableFloors?.() || [];
+  function setMining(floor, perDay = mining?.perDay || MINE_PER_DAY[1]) {
+    if (!floor) mining = null;
+    else {
+      if (!mineFloors().includes(Number(floor))) return false;
+      mining = { floor: Number(floor), perDay: MINE_PER_DAY.includes(Number(perDay)) ? Number(perDay) : MINE_PER_DAY[1] };
+    }
+    deps?.saveNow?.();
+    return true;
+  }
+  function miningActive() {
+    rollDay();
+    return !!mining && isHired(HIRED_ID) && inWorkDay() && minedToday < mining.perDay && canAfford(HIRED_ID, 'mine') && mineFloors().includes(mining.floor);
+  }
+  // Called once for every in-game hour crossed (including Sleep/Wait), so ore keeps coming while the player is away.
+  function onClockHour(info) {
+    rollDay();
+    const hour = num(info?.hour, -1);
+    if (!mining || !isHired(HIRED_ID) || !inWorkDay(hour) || minedToday >= mining.perDay) return null;
+    if (window.NpcFarmPlots?.isWorking?.(HIRED_ID)) { debug.miningBlocked = 'farm work first'; return null; }
+    if (!canAfford(HIRED_ID, 'mine')) { debug.miningBlocked = 'out of wages'; return null; }
+    if (!mineFloors().includes(mining.floor)) { debug.miningBlocked = 'no ladder to that floor'; return null; }
+    const oreKey = window.TownMine?.rollHiredOre?.(mining.floor);
+    if (!oreKey) return null;
+    const itemKey = deps.oreItemKey?.(oreKey) || 'ore_' + oreKey;
+    const random = () => window.GameRandom?.random?.() ?? Math.random();
+    const cap = window.InventoryStacks?.MAX_TOTAL || 999;
+    const room = cap - num(deps.inventory?.[itemKey]);
+    const count = Math.min(room, ORE_PER_LOAD[0] + Math.floor(random() * (ORE_PER_LOAD[1] - ORE_PER_LOAD[0] + 1)));
+    if (count < 1) { debug.miningBlocked = 'bag full'; return null; } // Never charge for ore that would be thrown away.
+    deps.inventory[itemKey] = num(deps.inventory[itemKey]) + count;
+    minedToday += 1;
+    charge(HIRED_ID, 'mine');
+    debug.miningBlocked = ''; debug.lastMine = { itemKey, count, floor: mining.floor };
+    deps.refreshInventory?.();
+    deps.showToast?.(`⛏ ${HIRED_NAME} sent up ${count}× ${deps.itemLabel?.(itemKey) || oreKey} from Floor ${mining.floor}.`, true);
+    deps.saveNow?.();
+    return debug.lastMine;
+  }
+
+  function serialize() { rollDay(); return { day, spent: { ...spent }, purse, mining: mining ? { ...mining } : null, minedToday }; }
+  function restore(saved) {
+    day = num(saved?.day);
+    spent = saved?.spent && typeof saved.spent === 'object' ? { ...saved.spent } : {};
+    purse = Math.max(0, Math.floor(num(saved?.purse)));
+    mining = saved?.mining?.floor ? { floor: Number(saved.mining.floor), perDay: Number(saved.mining.perDay) || MINE_PER_DAY[1] } : null;
+    minedToday = Math.max(0, num(saved?.minedToday));
+  }
+
+  window.WorkBudget = {
+    HIRED_ID, HIRED_NAME, HIRED_QUALITY_LEVEL, GOLD_PER_POINT, COSTS, MINE_PER_DAY, WORK_DAY,
+    init, isHired, costOf, dailyPoints, remaining, canAfford, charge, inWorkDay,
+    deposit, withdraw, purse: () => purse,
+    mining: () => mining && { ...mining }, mineFloors, setMining, miningActive, onClockHour,
+    serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),
+  };
+})();

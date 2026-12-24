@@ -30231,6 +30231,7 @@
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
+        window.WorkBudget?.onClockHour?.(info); // Hired mining, including hours skipped by Sleep/Wait.
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
         // (the pipeline runs onDay first), so crops are not ticked a second time here.
         if (info.hour === MORNING_HOUR) { window.WeatherFX.checkForMajorStorm(); worldObjectMorningTick(); }
@@ -35645,6 +35646,20 @@
           return true;
         },
       });
+      window.WorkBudget?.init?.({ // Family work points and hired wages (js/work-budget.js).
+        calendar, inventory, showToast,
+        saveNow: () => saveMemberWorldData(),
+        refreshInventory: () => { if (menuOpen) window.HudUpdate.refreshItemScroll(); },
+        itemLabel: key => ITEM_DEFS[key]?.label,
+        oreItemKey: metalOreItemKey,
+      });
+      window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
+        scene, worldObjects, TileType, tileSurfaceY, showToast,
+        rows: () => window.FarmExpansion?.bounds?.rows ?? ROWS,
+        saveLayout: () => window.FarmEditor.saveFarmLayout(),
+        getCurrentArea: () => currentArea,
+        observeAsShoulderPet: _applyShoulderPetCuriosity, // Head glances only; the inward flip lives in the shoulder attachment, which the coop bird has none of.
+      });
       window.FarmPlotEditor?.init?.({ save: () => window.FarmEditor.saveFarmLayout(), cropLabel: crop => cropData[crop] ? `${cropData[crop].emoji || ''} ${cropData[crop].label || crop}`.trim() : crop });
       window.NpcCommandWheel?.init?.({
         getNearbyNpcWalker: () => nearbyNpcWalker,
@@ -37828,7 +37843,9 @@
           window.FarmBorderCliffEdge.rebuild();
         }
         window.FarmEditor.applyFarmLayoutObjects(_worldLayout);
-        window.FarmProduction.load(_worldLayout?.productionBuildings || []); // repositions again if THIS world saved custom crate positions
+        window.FarmProduction.load(_worldLayout?.productionBuildings || []);
+        window.MessengerCoop?.restore?.(_worldLayout?.objects?.birdCoop); // Last, so the coop steps around everything already placed (js/messenger-coop.js).
+        // repositions again if THIS world saved custom crate positions
         // Seed a starter bed in the farmhouse for a brand-new world — the Sleep passage
         // (see getInteriorInteractableAt) needs somewhere to sleep, and a fresh
         // player has no bed item in inventory yet to buy+place one themselves.

@@ -40,15 +40,15 @@ assert.deepEqual(holdingCalls, ['arms'], 'spouse takes baby in arms when they ar
 ctx.family.spouseVatId = 'obsolete_spouse_vat'; // Simulates a stale field before legacy family-save migration.
 hour = 12;
 assert.equal(policy.planFor(baby).farmwork, false, 'retired spouse vat fields cannot masquerade as real fieldwork');
-assert.equal(policy.planFor(baby).pose, null, 'stale vat fields never cause an incorrect back-stow pose');
+assert.equal(policy.planFor(baby).pose, 'arms', 'stale vat fields never cause an incorrect back-stow pose; a spouse with no work holds the baby');
 delete ctx.family.spouseVatId;
 working = true; hour = 12;
 assert.equal(policy.planFor(baby).pose, 'back', 'farmwork selects back-stow instead of skipping work');
 assert.equal(policy.spouseTarget(parent.rec), null, 'working parent retains ordinary farmwork target while carrying baby');
 policy.tick();
 assert.deepEqual(holdingCalls, ['arms', 'back'], 'actual parenting path reuses spouse carry attachment in the new pose');
-hour = 19; working = true;
-assert.equal(policy.planFor(baby).pose, 'arms', 'old farmwork requests cannot keep the baby stowed after the spouse finishes their shift');
+hour = 19; working = false;
+assert.equal(policy.planFor(baby).pose, 'arms', 'once the work scheduler has nothing for the spouse, the baby is back in arms');
 working = false; hour = 23;
 assert.equal(policy.planFor(baby).pose, null, 'baby rests in basket during night');
 assert.equal(policy.spouseTarget(parent.rec).area, 'interior', 'carrying spouse returns home before normal bedtime');
