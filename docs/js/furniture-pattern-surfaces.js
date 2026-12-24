@@ -212,6 +212,7 @@
     if (!/^[\w-]+\.png$/.test(name)) return Promise.resolve(null);
     if (!backdrops.has(name)) backdrops.set(name, new Promise(resolve => {
       const image = new Image();
+      image.crossOrigin = 'anonymous'; // Hosts such as githack can serve assets from another origin; a tainted canvas would hide the whole surface.
       image.onload = () => resolve(image);
       image.onerror = () => { backdrops.delete(name); resolve(null); }; // Falls back to the plain dyed base; a later render retries.
       image.src = `${ASSET_BASE}assets/textures/${name}`;
