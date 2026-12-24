@@ -632,7 +632,7 @@ if (/\/tools\/locale-editor\/(?:index\.html)?$/.test(location.pathname)) {
   document.head.appendChild(localeTerrainScript);
 
   const localePreview3dScript = document.createElement('script'); // Adds relative-height shortcuts and a full-viewport live 3D authoring preview.
-  localePreview3dScript.src = 'locale-preview3d.js?v=20261223h5bd1e3f';
+  localePreview3dScript.src = 'locale-preview3d.js?v=20261224h07e4d48';
   localePreview3dScript.defer = true;
   document.head.appendChild(localePreview3dScript);
 
