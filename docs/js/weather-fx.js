@@ -610,8 +610,7 @@
     if (currentArea === 'interior' || deps._isBuildingArea(currentArea)) {
       // A warm dim layer gives furniture masks something visible to clear,
       // while the underlying Three.js PointLights still shade nearby models.
-      // Ruined forts are gloomier still (never black): their torches matter.
-      lctx.fillStyle = window.RuinedForts?.isFortMapId?.(currentArea) ? 'rgba(12,9,14,0.6)' : 'rgba(32,20,10,0.28)';
+      lctx.fillStyle = 'rgba(32,20,10,0.28)';
       lctx.fillRect(0, 0, rect.width, rect.height);
       // The carried lantern remains a local light indoors, including dens and mines.
       drawLanternMasks();

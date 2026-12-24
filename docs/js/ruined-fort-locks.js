@@ -164,7 +164,7 @@
       anchor.position.set(0, 1.55, 0.23);
       anchor.userData.fireHazard = true;
       group.userData.wallTorchFireAnchor = anchor; // js/adventuring-tools.js lights a torch from it.
-      const light = new THREE.PointLight(0xff9a45, 0.35, 2.6); // Small pools: the room stays dim between them.
+      const light = new THREE.PointLight(0xff9a45, 0.4, 2.6); // Small pools: the room stays dim between them.
       light.position.set(0, 1.6, 0.35);
       light.userData.furnitureLightMask = true;
       root.FurnitureLightRegistry?.register(light);
