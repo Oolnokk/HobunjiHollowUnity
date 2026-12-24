@@ -23,6 +23,7 @@
     totemHoldSeconds: 3,         // Base held-Interact duration on a Root Totem (also teleports the pet).
     reviveHealthFraction: 0.5,   // Health fraction restored on any revive.
     reviveReachTiles: 2.4,       // How close the reviver must be to the companion.
+    downedReviveReachTiles: 1.3, // A downed owner must crawl right up to it.
     totemReachTiles: 3,          // How close the reviver must be to a Root Totem.
     aimSlackTiles: 1.6,          // Reticle slack around the companion/totem, like the corpse hold lookup.
     downedScaleY: 0.42,          // Flattened "lying down" squash reused from the attack-crouch renderer.
@@ -232,7 +233,7 @@
       // During a hold, another closer companion cannot replace the captured target.
       if (holdTargetId !== null && `companion-revive:${actor.stableId}` !== holdTargetId) continue;
       const dist = Math.hypot(actor.x - player.x, actor.y - player.y);
-      if (dist > CONFIG.reviveReachTiles * T || dist >= bestDist) continue;
+      if (dist > (ownerDowned() ? CONFIG.downedReviveReachTiles : CONFIG.reviveReachTiles) * T || dist >= bestDist) continue;
       if (dist > T * 1.3 && !reticleNear(actor.x, actor.y, col, row, CONFIG.aimSlackTiles)) continue;
       if (!canReachDirectRescue(player, actor, actor.avatarRef?.group)) continue;
       best = actor; bestDist = dist;
@@ -241,7 +242,7 @@
   }
 
   function findAimedRootTotem(col, row) {
-    if (!downed.size) return null;
+    if (!downed.size || ownerDowned()) return null; // A downed owner can only revive a companion they have reached.
     const T = deps.TILE, player = deps.player;
     let best = null, bestDist = Infinity;
     for (const totem of deps.getRootTotems?.() || []) {
@@ -254,8 +255,11 @@
     return best;
   }
 
+  function ownerDowned() { return window.PlayerDowned?.isDowned?.() === true; }
+
+  // A downed owner still counts: they can revive a companion they crawl up to.
   function reviverCanAct() {
-    return !!deps && !deps.player?._inCutscene && window.PlayerDowned?.isDowned?.() !== true && (Number(deps.player?.health) || 0) > 0;
+    return !!deps && !deps.player?._inCutscene && (Number(deps.player?.health) || 0) > 0;
   }
 
   // Interact prompt offered through the shared hold action (corpse_hold_loot).

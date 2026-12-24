@@ -16,7 +16,7 @@
   // the player (or their companion) revives them at half Health; running out
   // of time respawns them.
 
-  const DEFAULTS = { bleedOutSeconds: 20, initialBleedOutSeconds: 10, reviveSecondsPerPulse: 1, reviveHealthFraction: 0.5, hitPenaltySecondsPerDamage: 0.05, hitPenaltyMaxSeconds: 1, hitPenaltyWindowSeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
+  const DEFAULTS = { bleedOutSeconds: 20, initialBleedOutSeconds: 10, reviveSecondsPerPulse: 1, reviveHealthFraction: 0.5, hitPenaltyMaxSeconds: 1, hitPenaltyWindowSeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
   const cfg = () => ({ ...DEFAULTS, ...(window.PlayerDowned?.CONFIG || {}) });
   const clockNow = () => (window.SimClock ? window.SimClock.now() : performance.now());
 
@@ -142,16 +142,7 @@
     if (!tracked.has(player)) attach(player);
     const env = opts?.environmentalImpact === true;
     if (player._inCutscene) return { applied: 0, lethal: false }; // Watching a shared cutscene: cannot be hurt (js/shared-cutscene.js).
-    if (states.has(player)) { // Down: a hit only shortens the timer, by raw damage up to a per-window cap.
-      const s = states.get(player), c = cfg();
-      if (!env && amount > 0) {
-        if (s.hitWindowS <= 1e-9) { s.hitWindowS = c.hitPenaltyWindowSeconds; s.hitBudgetS = c.hitPenaltyMaxSeconds; }
-        const cost = Math.min(s.hitBudgetS, amount * c.hitPenaltySecondsPerDamage);
-        s.hitBudgetS -= cost;
-        s.remainingS = Math.max(0, s.remainingS - cost);
-      }
-      return { applied: 0, lethal: false };
-    }
+    if (states.has(player)) return { applied: 0, lethal: false }; // Down: hits change nothing, matching PlayerDowned.
     if (!env && clockNow() < (Number(player.invulnUntil) || 0)) return { applied: 0, lethal: false };
     const before = Math.max(0, Number(player.health) || 0);
     if (window.ResourceSystem?.applyDamage) window.ResourceSystem.applyDamage(player, amount, opts || {});

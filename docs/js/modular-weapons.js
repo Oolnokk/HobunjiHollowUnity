@@ -1316,7 +1316,7 @@
   function unlockedParts(unlockedShapes, gear, defs) {
     const sources = new Set(unlockedShapes || []); // Existing smith unlock authority also covers discovery and trust gifts.
     for (const [key, owned] of Object.entries(gear?.tools || {})) {
-      if (!owned || defs[key]?.modular) continue;
+      if (!owned || defs[key]?.modular || gear?.foundWeapons?.[key]) continue; // Looted fort weapons give no modular pieces.
       if (defs[key]?.shapeKey) sources.add(defs[key].shapeKey);
       if (config.heads[key] || config.shafts[key]) sources.add(key);
     }

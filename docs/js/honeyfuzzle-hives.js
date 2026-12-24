@@ -185,7 +185,16 @@
     }
   }
 
-  // Called by updateHostiles for every creature before the generic wildlife AI.
+  // js/wildlife-visual-lod.js owns distance hiding and only reapplies it on a
+  // far/near transition, so revealing a swarm must never override a far hide.
+  function setSwarmShown(c, shown) {
+    const visible = shown && !c._wildlifeVisualLodHidden;
+    if (c.avatarRef?.group) c.avatarRef.group.visible = visible;
+    if (c.groundShadow) c.groundShadow.visible = visible;
+    if (!visible && c._ringHud) c._ringHud.visible = false; // updateRingHud re-shows it on the next drawn frame.
+  }
+
+  // Called by updateHostiles, after its distance LOD, before the generic wildlife AI.
   // Returns true when the swarm is hive-controlled this frame (flying home,
   // or tucked inside the stump) so the generic AI must be skipped.
   function control(c, dt) {
@@ -196,15 +205,13 @@
     if (!night) c._hiveNightProvoked = false;
     if (night && c._hiveNightProvoked) {
       c._hiveTucked = false; // Harvest attempts wake even a swarm already hidden inside its stump.
-      if (c.avatarRef?.group) c.avatarRef.group.visible = true;
-      if (c.groundShadow) c.groundShadow.visible = true;
+      setSwarmShown(c, true);
       return false; // Territorial chase/combat takes precedence over the ordinary dusk return.
     }
     if (c._hiveTucked) {
-      if (night) { if (c.avatarRef?.group?.visible) c.avatarRef.group.visible = false; return true; }
+      if (night) { setSwarmShown(c, false); return true; } // Re-asserted: a LOD wake would otherwise reveal a tucked swarm.
       c._hiveTucked = false; // Morning: pour out of the stump, from the open ground beside it where it tucked in.
-      if (c.avatarRef?.group) c.avatarRef.group.visible = true;
-      if (c.groundShadow) c.groundShadow.visible = true;
+      setSwarmShown(c, true);
       c.state = 'idle';
       return false;
     }
@@ -213,8 +220,7 @@
     const dx = c.homeX - c.x, dy = c.homeY - c.y;
     if (dx * dx + dy * dy <= (T * TUCK_DISTANCE_TILES) ** 2) {
       c._hiveTucked = true; c.vx = 0; c.vy = 0; c.state = 'idle';
-      if (c.avatarRef?.group) c.avatarRef.group.visible = false;
-      if (c.groundShadow) c.groundShadow.visible = false;
+      setSwarmShown(c, false);
       return true;
     }
     deps.moveCreatureToward(c, c.homeX, c.homeY, c.def.moveSpeed, dt);
@@ -228,8 +234,7 @@
     if (!c || c.health <= 0) return false;
     c._hiveNightProvoked = true; // Kept active through the current night after an attempted hive theft.
     c._hiveTucked = false;
-    if (c.avatarRef?.group) c.avatarRef.group.visible = true;
-    if (c.groundShadow) c.groundShadow.visible = true;
+    setSwarmShown(c, true);
     if (!window.HobunjiTerritorialWildlife?.provoke?.(c, deps.player, 'night hive harvest')) {
       c.state = 'chase'; // Fallback when territorial behavior has not initialized yet.
       c.targetPlayer = deps.player;

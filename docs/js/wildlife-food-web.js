@@ -183,7 +183,7 @@
     if (!spot) return null;
     let best = null, bestD2 = radius * radius;
     for (const candidates of [players,actors]) for (const other of candidates) { // Preserve player-first tie order without copying the roster.
-      if (!other || other === c || other.isCompanion || other.health <= 0 ||
+      if (!other || other === c || other.isCompanion || other.health <= 0 || other._downed ||
           (other.creatureKey && kindOf(other) === kindOf(c)) ||
           (other.areaId != null && other.areaId !== c.areaId) ||
           !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
@@ -221,7 +221,7 @@
     const state = stateFor(c), food = profile(c);
     if (food.guardFood) {
       const guard = state.guardTarget, spot = state.spot;
-      const stillNear = guard && spot && guard.health > 0 && guard.areaId !== '__gone__' &&
+      const stillNear = guard && spot && guard.health > 0 && !guard._downed && guard.areaId !== '__gone__' &&
         (!guard.areaId || guard.areaId === c.areaId) &&
         Number.isFinite(guard.x) && Number.isFinite(guard.y) &&
         near(spot, guard, ctx.tile * GUARD_RELEASE_TILES);

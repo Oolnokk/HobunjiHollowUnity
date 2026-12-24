@@ -408,6 +408,12 @@ function hiveWorld({ night = false } = {}) {
   state.night = false;
   const tuckedAt = [swarm.x, swarm.y];
   assert.equal(H.control(swarm, 0.1), false); assert.equal(swarm._hiveTucked, false); assert.equal(swarm.avatarRef.group.visible, true);
+  // Distance LOD only reapplies visibility on a far/near transition: a morning wake must not reveal a far-hidden swarm.
+  swarm._hiveTucked = true; swarm._wildlifeVisualLodHidden = true; swarm.avatarRef.group.visible = false; swarm._ringHud = { visible: true };
+  assert.equal(H.control(swarm, 0.1), false);
+  assert.equal(swarm.avatarRef.group.visible, false, 'a far-hidden swarm stays hidden when it wakes');
+  assert.equal(swarm._ringHud.visible, false, 'no lone resource ring under a hidden swarm');
+  swarm._wildlifeVisualLodHidden = false; delete swarm._ringHud; swarm.avatarRef.group.visible = true;
   assert.deepEqual([swarm.x, swarm.y], tuckedAt, 'it emerges where it tucked in (beside the solid stump), not inside it');
   // No spawns at night.
   const night = hiveWorld({ night: true }); night.H.ensureCurrentZone();

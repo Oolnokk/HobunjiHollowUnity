@@ -15,7 +15,7 @@
     { "id": "fmqflwr1gmo3q", "itemKey": "hearthFurniture", "col": 8, "row": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1 },
     { "id": "fmqflxtmkc8qo", "itemKey": "pestleFurniture", "col": 10, "row": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0 },
     { "id": "fmqflxx5896wc", "itemKey": "handMillFurniture", "col": 11, "row": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0 },
-    { "id": "fmqflyhx9gput", "itemKey": "bookshelfFurniture", "col": 1, "row": 5, "rotY": 0, "postX": -0.5, "postY": 0, "postZ": 0, "postSX": 0.833333, "postSY": 1, "postSZ": 1, "gridRot": 180, "gridW": 3, "gridD": 1 },
+    { "id": "fmqflyhx9gput", "itemKey": "bookshelfFurniture", "col": 1, "row": 5, "rotY": 0, "postX": -0.5, "postY": 0, "postZ": 0, "postSX": 0.833333, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 3, "gridD": 1 },
     { "id": "fmqflyjsxciu5", "itemKey": "bookshelfFurniture", "col": 3, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1.25, "postSY": 1, "postSZ": 1 },
     { "id": "fmqfm0z7jep8i", "itemKey": "dresserFurniture", "col": 5, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1.25, "postSY": 0.9, "postSZ": 1 },
     { "id": "fmqk10h7g0bzj", "itemKey": "tableSmallFurniture", "col": 1, "row": 7, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1.071857, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 7, "gridD": 1 },

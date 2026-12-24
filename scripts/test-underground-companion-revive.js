@@ -96,8 +96,12 @@ for (const map of ['map_i_cavern_test', 'map_i_dev_random_ruin']) {
   assert(!buttons().some(b => /Revive/.test(b.label)), 'combat/input gate still blocks the prompt');
   allowHold = true;
   playerDown = true;
-  assert(!buttons().some(b => /Revive/.test(b.label)), 'downed player cannot revive');
-  assert.equal(target(), null, 'downed player cannot begin a hold');
+  assert.match(buttons()[0].label, /Hold to Revive Moro/, 'a downed player beside the companion can revive it');
+  assert.equal(reviveTarget('companion-revive:wolf').id, 'companion-revive:wolf', 'and can begin the hold');
+  companion.x = player.x + 100; // Within standing reach, too far to reach while crawling.
+  assert(!buttons().some(b => /Revive/.test(b.label)), 'a downed player must crawl right up to it');
+  assert.equal(reviveTarget('companion-revive:wolf'), null);
+  companion.x = 1040;
   playerDown = false;
   companion.areaId = 'other-map';
   assert.equal(buttons()[0], corpseButton, 'companion in another area does not claim the slot');
