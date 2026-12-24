@@ -15,7 +15,8 @@
   // `sections` are { id, col, row, w, h, top, tilt } in world tiles; `top` is
   // the flat-roof height they stand on and `tilt` the plane {sx, sz, cx, cz}
   // that roof runs along.
-  function build(THREE, sections, rng) {
+  // `intact` is for maintained buildings (js/house-balconies.js): no collapses or lost shingles.
+  function build(THREE, sections, rng, { intact = false, postHeight = POST_HEIGHT, roofHeight, shingleLength = SHINGLE_LENGTH } = {}) {
     const group = new THREE.Group();
     group.name = 'RuinedFortCanopies';
     root.HousePieceGen.tintShingleMaterial?.(SHINGLE_TEXTURE, SHINGLE_FILL, 'town');
@@ -26,12 +27,12 @@
 
     // Collapsed patches, then scattered losses.
     const holes = [];
-    for (const s of sections.filter(q => !q.roofless)) {
+    for (const s of intact ? [] : sections.filter(q => !q.roofless)) {
       if (Math.max(s.w, s.h) < 3 || rng() < (s.sound ? 0.6 : 0.3)) continue; // `sound` roofs lose little.
       holes.push({ x: s.col + rng() * s.w, z: s.row + rng() * s.h, r: s.sound ? 0.7 + rng() * 0.4 : 0.9 + rng() * 0.7 });
     }
     const inHole = (x, z) => holes.some(h => (x - h.x) ** 2 + (z - h.z) ** 2 < h.r * h.r);
-    const keepShingle = p => rng() >= (inHole(p.x, p.z) ? 0.9 : 0.08);
+    const keepShingle = p => intact || rng() >= (inHole(p.x, p.z) ? 0.9 : 0.08);
 
     const timbers = [], drawn = new Set();
     function timber(a, b) {
@@ -82,7 +83,7 @@
     for (const level of levels.values()) {
       // Upright walls, and a shallower ridge where one-tile runs would spike.
       const span = s => (axisOf(s) === 'x' ? s.h : s.w); // Tiles the slopes cross.
-      const shape = { topScale: 1, bodyHeight: POST_HEIGHT, roofHeight: level.some(s => span(s) < 2) ? 0.8 : 1.19 };
+      const shape = { topScale: 1, bodyHeight: postHeight, roofHeight: roofHeight ?? (level.some(s => span(s) < 2) ? 0.8 : 1.19) };
       const plan = root.HousePieces.roofPlan(level.map(s => ({ ...s, roofAxis: axisOf(s) })), shape);
       // Sections that touch share one tilt, so their joins stay closed.
       const addRoof = (mesh, section) => {
@@ -91,7 +92,7 @@
         mesh.matrixAutoUpdate = false;
         group.add(mesh);
       };
-      const roofOptions = axis => ({ ...shape, shingleLength: SHINGLE_LENGTH, roofOnly: true, axisOverride: axis, groundY: level[0].top, shingleVariant: 'town', keepShingle, matRoof: hidden, matFloor: hidden });
+      const roofOptions = axis => ({ ...shape, shingleLength, roofOnly: true, axisOverride: axis, groundY: level[0].top, shingleVariant: 'town', keepShingle, matRoof: hidden, matFloor: hidden });
       const roof = (rect, axis) => root.HousePieceGen.buildGroup(THREE, rect.col, rect.col + rect.w - 1, rect.row, rect.row + rect.h - 1, roofOptions(axis));
       for (const { room, axis, roofRect, wallCuts } of plan.rooms) {
         addRoof(roof(roofRect, axis), room);

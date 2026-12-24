@@ -6,6 +6,11 @@
     "w": 1,
     "d": 1
   },
+  "wallFlushMount": {
+    "anchor": [0, 0.94, -0.015],
+    "leanDeg": 10.2,
+    "depth": 0.22
+  },
   "parts": [
     {
       "id": "rod",
@@ -16,9 +21,9 @@
       "materialTexture": "carved_smooth.png",
       "transform": {
         "x": 0,
-        "y": 1.345,
-        "z": -0.0748,
-        "rx": -11.0,
+        "y": 1.455,
+        "z": -0.108,
+        "rx": -10.2,
         "ry": 0,
         "rz": 0,
         "sx": 0.48,
@@ -35,17 +40,17 @@
       "id": "banner-cloth",
       "kind": "banner",
       "name": "Wall banner",
-      "bannerWindStrength": 0.06,
+      "bannerWindStrength": 0.012,
       "bannerWindOutwardOnly": true,
       "transform": {
         "x": 0,
-        "y": 0.96,
-        "z": 0.0,
-        "rx": -11.0,
+        "y": 0.94,
+        "z": -0.015,
+        "rx": -10.2,
         "ry": 0,
         "rz": 0,
         "sx": 0.4,
-        "sy": 0.72,
+        "sy": 1.0,
         "sz": 0.01
       },
       "patternSurfaces": [

@@ -445,6 +445,14 @@ Every Harlyao chest (including secret and final chests) awards one equipment ite
 
 The formula is part of the bound pack key, so pickup, custody, save/load and registration preserve its identity. Applied levels persist alongside the actual weapon enchantments and are visible in Garanki's services, the combat loadout and mobile diagnostics.
 
+## Delegated work: points, wages and the Messenger Bird Coop
+
+Family farm work has no shift timetable. Family workers earn work points by eating, every finished job spends some, and a worker who can't afford another job goes back to their ordinary schedule (`docs/js/work-budget.js`; jobs still only happen 07:00–20:00). Usefulness sets how many points they can hold (`10 + 20 × level`). Taku'a can be hired the same way, paid 2g a point from wages deposited in advance at the Messenger Bird Coop (`docs/js/messenger-coop.js`; also his command wheel → Hire). He can also mine ore from floors a mine ladder reaches. Married to him, the mining order still works and costs his work points instead of wages. The coop is a fixed farm fitting: movable in the farm layout editor, never removable.
+
+## Household meals
+
+Meal hours are 07:00, 12:00 and 18:00 (`docs/js/family-meals.js`). Anyone in the household who sits down at a table during that hour is served: the spouse serves one dish, taken from the meal pot's queue for that meal or else cooked from the farm pantry using the next cookable favorite recipe. Players get the dish's food buffs; family get work points equal to its Gorkunash potluck score. Family head for the assigned dinner table, else the largest table or any with a free chair (chairs must be attached to the table), and are fed when the hour ends if they never reach one. The meal pot (and its pantry panel) appears in a married household's farmhouse. The pantry is separate from Farm Storage.
+
 ## Ruined fort loot (`docs/js/ruined-fort-loot.js`)
 
 Fort rooms have a purpose: an armory, a larder with casks, a spit over a kitchen fire and an alchemy room. The kitchen is its own room with the fire against a wall. `RuinedFortFurnishing.purposes()` picks the rooms per site: a fort shuffles all four between its spare rooms, a lone tower gets any mix. Loot lies on authored furniture (`config/furniture-authored/fort*.json`) through the Furniture Author's surface placements and is taken by aiming at it (`FurnitureTableSystem` service `fortLoot`).

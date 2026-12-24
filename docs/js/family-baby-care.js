@@ -18,13 +18,11 @@
     if (!walker?.root) return null;
     const hour = H.clockHour(); // 22–07 sleep, 08–18 ordinary job block, other hours at home.
     const sleeping = hour >= 22 || hour < 7;
-    const workHours = hour >= 8 && hour < 18; // Spouse work hours follow the existing plot schedule, not the child's squeezing-vat shifts.
-    const farmwork = workHours && !!window.NpcFarmPlots?.targetFor?.(walker.rec, { familyOnly: true }); // Only assigned crop/plot work stows a spouse-held baby on the back.
-    const otherWork = workHours && !farmwork; // After work, hold the baby in arms rather than leaving a work-only back pose active.
+    const farmwork = !!window.NpcFarmPlots?.targetFor?.(walker.rec, { familyOnly: true }); // Only unfinished, affordable family work stows the baby on the back; once done, it is back in arms.
     const slot = Math.floor(H.hourStamp() * 2); // Half-hour holds feel natural without any per-frame random rerolls.
     const takingBreak = H.hashInt(child.id + ':' + slot + ':holding-break') % 4 === 0;
-    const pose = farmwork ? 'back' : !sleeping && !otherWork && !takingBreak ? 'arms' : null;
-    return { child, spouse: walker, hour, farmwork, sleeping, otherWork, slot,
+    const pose = farmwork ? 'back' : !sleeping && !takingBreak ? 'arms' : null;
+    return { child, spouse: walker, hour, farmwork, sleeping, slot,
       pose, stayHome: hour >= 7 && hour < 22 && (hour < 8 || hour >= 18) }; // Off-schedule hours are spent with the baby.
   }
 

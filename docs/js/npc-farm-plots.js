@@ -10,6 +10,9 @@
 //
 // Only tiles inside a plot are simulated, and they are drawn as small overlay meshes in the area's own scene (a flat
 // patch, a pit, a crop) rather than by editing the merged town/zone ground, so a busy field costs a handful of meshes.
+// Family plots and chores have no shift hours: each worker spends work points from household meals (hired Taku'a spends prepaid wages)
+// from js/work-budget.js and goes back to their own schedule as soon as they can't afford another job.
+//
 // Movement is the ordinary schedule: a NpcScheduling target override hands a lineup NPC the next job as a target at the
 // work tile, and the walker plays the player's own hoe / dig animation there (js/tool-activity-stages.js).
 (() => {
@@ -132,10 +135,14 @@
     if (plot?.family && window.RomanceSystem?.getSpouse?.()?.npcId === npcId && window.RomanceFamily?.spouseHoldingEgg?.()) return true; // Egg care in bed also suspends in-flight fieldwork.
     return false;
   }
+  const ROLE_JOB = { tillers: 'till', seeders: 'seed', harvesters: 'harvest', diggers: 'dig' };
+  const budget = () => window.WorkBudget;
+  const affordable = (id, job) => budget()?.canAfford?.(id, job) !== false;
   function activeWorker(plot, role) {
-    return lineupOf(plot, role).find(id => !unavailable(id, plot) && (!plot.family || !familyClaims.has(id))) || null; // A backup may cover a primary worker's other assigned chore.
+    return lineupOf(plot, role).find(id => !unavailable(id, plot) && (!plot.family || (!familyClaims.has(id) && affordable(id, ROLE_JOB[role])))) || null; // A backup covers a primary worker who is busy or out of points.
   }
   function inHours(plot) {
+    if (plot.family) return familyWorkDay(); // Family work ends when points do, not on a timetable.
     const hour = num(window.CalendarSystem?.getHour?.(), 12);
     const [from, to] = plot.hours;
     return from <= to ? hour >= from && hour < to : hour >= from || hour < to;
@@ -208,7 +215,6 @@
   const familyClaims = new Map(); // One additional chore claim per worker, shared by the existing scheduler tick.
   const choreOwners = new Map(); // Stable resource/station key -> worker id; prevents simultaneous collection.
   const choreCache = new Map(); // Per-worker job scan cached for half a second.
-  const CHORE_HOURS = [8, 17]; // Same default as player farm plots.
   const CHORE_PRIORITY = { livestockCollect: 0, livestockFeed: 1, livestockPet: 2, processingCollect: 0, processingLoad: 1 };
   function releaseFamilyClaim(id) {
     const claim = familyClaims.get(id);
@@ -221,7 +227,7 @@
     if (!config) return null;
     const livestock = config.livestock === id;
     const processing = Object.entries(config.processing || {}).filter(([, assignment]) => assignment?.workerId === id);
-    return (livestock || processing.length) && window.RomanceFamily?.usefulnessInfo?.(id) ? { livestock, processing } : null;
+    return (livestock || processing.length) && (window.RomanceFamily?.usefulnessInfo?.(id) || budget()?.isHired?.(id)) ? { livestock, processing } : null;
   }
   function familyChoreJobs(id, assignments) {
     const now = Date.now(), cached = choreCache.get(id);
@@ -234,11 +240,11 @@
     choreCache.set(id, { at: now, jobs });
     return jobs;
   }
-  function familyChoreHours() { const hour = num(window.CalendarSystem?.getHour?.(), 12); return hour >= CHORE_HOURS[0] && hour < CHORE_HOURS[1]; }
+  function familyWorkDay() { return budget()?.inWorkDay?.() ?? (hour => hour >= 7 && hour < 20)(num(window.CalendarSystem?.getHour?.(), 12)); }
   function familyChoreTarget(rec, walker) {
     const id = rec.id, assignments = familyChoreAssignments(id);
-    if (!assignments || !familyChoreHours() || walker?._doorstepVisitor || unavailable(id, { family: true })) { releaseFamilyClaim(id); return null; }
-    const jobs = familyChoreJobs(id, assignments);
+    if (!assignments || !familyWorkDay() || walker?._doorstepVisitor || unavailable(id, { family: true })) { releaseFamilyClaim(id); return null; }
+    const jobs = familyChoreJobs(id, assignments).filter(job => affordable(id, job.job));
     let claim = familyClaims.get(id);
     let job = claim && jobs.find(candidate => candidate.key === claim.key && candidate.job === claim.job && candidate.itemKey === claim.itemKey && candidate.inputKey === claim.inputKey);
     if (!job) {
@@ -268,9 +274,10 @@
       if (!target || !claim || previous !== claim) continue;
       claim.ageS += dt;
       // A claim made during schedule planning is not proof that this NPC actually chose farmwork (newborn care, bed, outings can override it).
-      const active = walker && (!('currentScheduleTarget' in walker) || walker.currentScheduleTarget?.id === target.id);
+      // The hired hand has no walker until his area has loaded once; his paid work still has to happen.
+      const active = walker ? (!('currentScheduleTarget' in walker) || walker.currentScheduleTarget?.id === target.id) : !!budget()?.isHired?.(id);
       const at = active && walker.area === 'farm' && walker.root && Math.hypot(walker.root.position.x - (claim.standC + .5), walker.root.position.z - (claim.standR + .5)) <= .8;
-      const unseen = deps.getCurrentArea?.() !== 'farm' && (!walker || !walker.root || walker.area !== deps.getCurrentArea?.());
+      const unseen = !walker || (deps.getCurrentArea?.() !== 'farm' && (!walker.root || walker.area !== deps.getCurrentArea?.())); // Only the hired hand is ever active without a walker.
       // Only a worker whose schedule actually selected this job may use the offscreen fallback.
       if (at || (active && unseen && claim.ageS > 6)) claim.workedS += dt;
       else claim.workedS = 0;
@@ -281,7 +288,7 @@
         const ok = claim.source === 'livestock' ? assignments?.livestock && window.FarmAnimals?.applyFamilyJob?.(claim, id)
           : assignment && window.FarmProduction?.applyFamilyJob?.(claim, assignment.inputKey, id);
         choreCache.clear(); // Fresh stock/resource state for the next claim.
-        if (ok) { window.RomanceFamily?.awardWork?.(id, claim.job); debug.jobsDone++; debug.lastJob = { worker: id, job: claim.job, key: claim.key, at: Date.now() }; }
+        if (ok) { budget()?.charge?.(id, claim.job); window.RomanceFamily?.awardWork?.(id, claim.job); debug.jobsDone++; debug.lastJob = { worker: id, job: claim.job, key: claim.key, at: Date.now() }; }
       } else if (claim.ageS > 180) releaseFamilyClaim(id);
     }
   }
@@ -341,8 +348,21 @@
   }
 
   // ── Schedule override ─────────────────────────────────────────────────
-  function targetFor(rec, { familyOnly = false } = {}) {
+  function targetFor(rec, options = {}) {
+    const farm = farmTargetFor(rec, options);
+    // Married to Taku'a, his mining order is part of the household's work (hired, it is handled below).
+    if (farm || !options.familyOnly || rec?.id !== budget()?.HIRED_ID || budget().isHired(rec.id)) return farm;
+    return deps?.findWalker?.(rec.id)?._doorstepVisitor || unavailable(rec.id, { family: true }) ? null : miningTarget();
+  }
+  function farmTargetFor(rec, { familyOnly = false } = {}) {
     if (!rec?.id) return null;
+    // Taku'a is not family, so no family schedule asks for his farm work: route the town-wide request there.
+    if (!familyOnly && budget()?.isHired?.(rec.id)) {
+      const interrupted = window.WaterSystem?.isTownFloodEmergency?.() || window.FestivalSystem?.festivalHours?.();
+      const hired = !interrupted && (targetFor(rec, { familyOnly: true }) || miningTarget());
+      if (hired) return hired;
+      if (interrupted) { releaseClaim(rec.id); releaseFamilyClaim(rec.id); }
+    }
     if (familyOnly) {
       const walker = deps?.findWalker?.(rec.id) || null;
       if (walker?._doorstepVisitor || unavailable(rec.id, { family: true })) { releaseClaim(rec.id); releaseFamilyClaim(rec.id); return null; }
@@ -371,6 +391,15 @@
     };
   }
 
+  function miningTarget() {
+    return budget()?.miningActive?.() ? { area: area('map_hobunji_town'), c: 13, r: 3, pose: 'stand', id: 'hired-mining', activity: 'working the mine' } : null; // The Town Mine doorstep (config/town-mine.json).
+  }
+  // True while this worker holds, or could start, a job on the farm.
+  function isWorking(id) {
+    if (claims.has(id) || familyClaims.has(id)) return true;
+    return !!farmTargetFor({ id }, { familyOnly: true }); // Mining is not farm work: it must not block itself.
+  }
+
   // ── Doing the work ────────────────────────────────────────────────────
   function applyJob(plot, claim) {
     if (plot.grid) {
@@ -387,6 +416,7 @@
       }
       if (deps?.applyFarmJob?.(claim.job, claim.c, claim.r, crop || plot.crop, plot.id, claim.npcId)) {
         if (claim.npcId) window.RomanceFamily?.awardWork?.(claim.npcId, claim.job); // Only completed real jobs train usefulness.
+        budget()?.charge?.(claim.npcId, claim.job); // Only completed real jobs cost points or wages.
         debug.jobsDone += 1; debug.lastJob = { plot: plot.id, worker: claim.npcId || null, job: claim.job, crop: crop || null, c: claim.c, r: claim.r, at: Date.now() };
       }
       return;
@@ -408,6 +438,8 @@
   function tick() {
     if (!deps) return;
     const dt = TICK_MS / 1000;
+    const hiredId = budget()?.HIRED_ID;
+    if (hiredId && budget().isHired(hiredId) && budget().purse() > 0 && !claims.has(hiredId) && !familyClaims.has(hiredId) && !deps.findWalker?.(hiredId)) targetFor({ id: hiredId }, { familyOnly: true });
     if (familyClaims.size) tickFamilyChores(dt);
     if (!plotsById.size) return; // Family chores also work without a crop plot.
     const raining = !!deps.isRaining?.();
@@ -650,10 +682,11 @@
   }
   window.addEventListener?.('pagehide', flushPendingSave);
   globalThis.document?.addEventListener?.('visibilitychange', () => { if (globalThis.document.hidden) flushPendingSave(); });
-  function serialize() { return JSON.parse(JSON.stringify({ version: 1, states, rainedToday })); }
+  function serialize() { return JSON.parse(JSON.stringify({ version: 1, states, rainedToday, work: budget()?.serialize?.() })); }
   function restore(saved) {
     states = saved && typeof saved === 'object' && saved.states && typeof saved.states === 'object' ? JSON.parse(JSON.stringify(saved.states)) : {};
     rainedToday = saved?.rainedToday === true;
+    budget()?.restore?.(saved?.work); // Points used today, prepaid wages and the mining order travel with this member's field state.
     claims.clear(); claimedKeys.clear(); invalidateFamilyChores();
     for (const v of visuals.values()) for (const key of [...v.tiles.keys()]) disposeTile(v, key);
     syncedVersion = 0;
@@ -662,7 +695,7 @@
   const api = {
     registersCropSpritePlaceholders: true, // Both gameplay crop producers now notify the sprite bridge.
     init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore,
-    targetFor, tick, invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
+    targetFor, isWorking, tick, invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
     plots: () => [...plotsById.values()],
     snapshot: () => ({
       plots: [...plotsById.values()].map(p => ({ id: p.id, area: p.area, kind: p.kind, managed: p.managed, tiles: p.tiles.length, hours: p.hours })),

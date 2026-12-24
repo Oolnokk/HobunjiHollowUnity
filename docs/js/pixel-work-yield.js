@@ -32,6 +32,11 @@
   // Background slices yield to rendering, but a continuously busy renderer
   // must not strand a raster slot (or every job behind that slot).
   const BACKGROUND_WAIT_MS = 100; // Escalate an overdue slice, never its CPU budget.
+  // A page whose last slice was overdue has no idle time, and there even the watchdog's timer queues behind whole
+  // frames: at 80 ms frames a 6 ms slice came every third frame and a two-motif sprite took 6 s. Such a page grants
+  // slices from its own frames instead, at most one per STARVED_GAP_MS, until a background slice finds idle time again.
+  const STARVED_GAP_MS = 50;
+  let starved=false, frameGrants=0;
   let backgroundEscalations=0, dependencyEscalations=0, fixedPriorityFallbacks=0; // Separate timeout and active-pet promotion of already-posted slices.
   function yieldToMain(source=0) {
     if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) {
@@ -45,11 +50,21 @@
           if(dependency)dependencyEscalations++;else backgroundEscalations++;
           controller.setPriority('user-visible');
         };
-        const timer=setTimeout(()=>escalate(),BACKGROUND_WAIT_MS);
+        let overdue=false,settled=false;
+        const timer=setTimeout(()=>{overdue=true;escalate();},BACKGROUND_WAIT_MS);
         const unsubscribe=source?.onPromote?.(()=>{if(priorityValue(source)>0)escalate(true);});
         if(priorityValue(source)>0)escalate(true);
-        return Promise.resolve().then(()=>scheduler.postTask(()=>{}, {signal:controller.signal})).finally(()=>{
-          clearTimeout(timer);unsubscribe?.();
+        const task=Promise.resolve().then(()=>scheduler.postTask(()=>{}, {signal:controller.signal}));
+        const turn=starved&&typeof requestAnimationFrame==='function'?Promise.race([task,new Promise(resolve=>{
+          const from=now();
+          requestAnimationFrame(function frame(){
+            if(settled)return;
+            if(now()-from<STARVED_GAP_MS){requestAnimationFrame(frame);return;}
+            overdue=true;frameGrants++;escalate();resolve(); // Promoted so the now-empty posted task drains instead of piling up.
+          });
+        })]):task; // Hidden pages get no frames; the watchdog still promotes the task there.
+        return turn.finally(()=>{
+          settled=true;clearTimeout(timer);unsubscribe?.();starved=overdue;
         });
       }
       // A host without dynamic task priorities must still make forward progress.
@@ -402,7 +417,7 @@
     await maybeYield(priority);
     return fallback();
   }
-  function hitchContext(){return {backgroundEscalations,dependencyEscalations,fixedPriorityFallbacks,workerDiagnosticFailures,canvasReadback:{...canvasReadback,disabled:canvasReadbackDisabled},workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,yieldRanks:{0:{...yieldRanks[0]},2:{...yieldRanks[2]},3:{...yieldRanks[3]}},waitingYieldRanks:waiters.reduce((counts,w)=>(counts[priorityValue(w.priority)]++,counts),{0:0,2:0,3:0}),recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',canvasSlotPriority:canvasOwner?.rank??null,canvasDependencyPromotions,workerSlotKind,workerSlotPhase,workerSlotPriority:workerOwner?.rank??null,workerDependencyPromotions,weavingRaster:window.ClothingWeavingSystem?.rasterQueueSnapshot?.()??null,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {backgroundEscalations,backgroundStarved:starved,frameGrants,dependencyEscalations,fixedPriorityFallbacks,workerDiagnosticFailures,canvasReadback:{...canvasReadback,disabled:canvasReadbackDisabled},workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,yieldRanks:{0:{...yieldRanks[0]},2:{...yieldRanks[2]},3:{...yieldRanks[3]}},waitingYieldRanks:waiters.reduce((counts,w)=>(counts[priorityValue(w.priority)]++,counts),{0:0,2:0,3:0}),recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',canvasSlotPriority:canvasOwner?.rank??null,canvasDependencyPromotions,workerSlotKind,workerSlotPhase,workerSlotPriority:workerOwner?.rank??null,workerDependencyPromotions,weavingRaster:window.ClothingWeavingSystem?.rasterQueueSnapshot?.()??null,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,readCanvasPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',

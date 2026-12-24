@@ -1640,6 +1640,7 @@
       if (tag === 'wall' || tag === 'entryTunnel') mesh.userData.surfaceFoliageRole = 'walls';
       if (f.doorwayFrame === true) mesh.userData.housePieceDoorwayFrame = true; // Shared-finish identity for mobile mesh inspection.
       mesh.userData.farmMaterialRole = (tag === 'roof' || BOARD_TAGS[tag] || f.doorwayFrame === true) ? 'wood' : (STONE_TAGS[tag] ? 'stone' : null); // Natural farm finish role; canvases keep their authored appearance.
+      if (f.hidden) mesh.visible = false; // Collision/support-only face (Tankan balcony).
       mesh.userData.hobunjiStaticBatchable = true; // Static quad: the world render draws it merged per material (js/farm-tile-render-batches.js); this mesh stays the raycast/collision/tint authority.
       group.add(mesh);
     }
@@ -1690,6 +1691,9 @@
 
     if (global.HouseWallFixtures && Array.isArray(piece.wallFixtures) && piece.wallFixtures.length) {
       group.add(global.HouseWallFixtures.createGroup(THREE, piece, fixtureWorldPoint));
+    }
+    if (global.HouseBalconies?.decorate && (piece.balconies || []).some(b => b.style === 'tankan')) {
+      group.add(global.HouseBalconies.decorate(THREE, piece, fixtureWorldPoint));
     }
     if (opts.farmNaturalColors) global.FarmWorldSettings?.tintStructure(group, opts.farmNaturalColors);
     // User-selected finish wins over biome/farm structure tints, and is
