@@ -208,12 +208,12 @@
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
   <script src="js/geometry-auto-lod.js?v=20261208h82a86f7"></script> <!-- Opt-in render-only idle-time optimization. -->
   <script src="js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
-  <script src="js/WallBuilder.js?v=20261223h24ae0d2"></script>
+  <script src="js/WallBuilder.js?v=20261224h586dbe2"></script>
   <script src="js/path-brick-builder.js?v=20261205pathBricks1"></script>
   <script src="js/house-wall-fixtures.js?v=20261130wallTorchGrip2"></script>
-  <script src="js/HousePieceGen.js?v=20261223he42ca6a&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
-  <script src="js/interior-scene-builder.js?v=20261210hbb68a81"></script>
-  <script src="js/interior-ceilings.js?v=20261015h5328b1c"></script>
+  <script src="js/HousePieceGen.js?v=20261224h8311152&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
+  <script src="js/interior-scene-builder.js?v=20261224h914f890"></script>
+  <script src="js/interior-ceilings.js?v=20261224h2d42616"></script>
   <script src="js/building-door.js?v=20261114fullentry2"></script>
   <script src="js/tile-pathfinding.js?v=20261214herdRoute7"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
@@ -453,7 +453,7 @@
   <script src="js/auto-target-cycle.js?v=20261214directionalHudMerge3"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261221pedestalLoop2"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
-  <script src="js/interior-door-tiles.js?v=20261224h13cb988"></script>
+  <script src="js/interior-door-tiles.js?v=20261224hd392cd4"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
@@ -575,11 +575,13 @@
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
   <script src="js/bandit-camps.js?v=20261224h7588b18"></script>
-  <script src="js/ruined-fort-interior.js?v=1"></script>
+  <script src="js/ruined-fort-interior.js?v=20261224hcc6562a"></script>
   <script src="js/ruined-fort-canopy.js?v=1"></script>
-  <script src="js/jury-rigged-walls.js?v=1"></script>
+  <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
-  <script src="js/ruined-forts.js?v=1"></script>
+  <script src="js/ruined-fort-furnishing.js?v=1"></script>
+  <script src="js/ruined-fort-locks.js?v=1"></script>
+  <script src="js/ruined-forts.js?v=20261224h4d92b91"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -664,7 +666,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.CreatureDeath.init(...) during
        its own setup. -->
-  <script src="js/creature-death.js?v=20261214CardClearanceAudit3"></script>
+  <script src="js/creature-death.js?v=20261224h9252365"></script>
   <!-- Old, un-looted bandit corpses swap their full humanoid rig for a flat marker
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
@@ -777,8 +779,8 @@
   <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261222h7d5a5f6"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
-  <script src="js/climb-system.js?v=20261214windCliffFall2"></script>
+  <script src="js/player-jump.js?v=20261224h104afb1"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261208sharedRockAudit2"></script>
   <script src="js/companion-follow-navigation.js?v=20261213cavePetSpawn4"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
@@ -3355,7 +3357,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261224haa9a244"></script>
+  <script src="game.js?v=20261224hf87745e"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

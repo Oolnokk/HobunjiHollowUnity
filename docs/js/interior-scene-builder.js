@@ -628,7 +628,7 @@
   // wallStyle dispatch — brick (default) / generated stacked logs / cavern / canvas.
   // wbOpts defaults match game.js's INTERIOR_WALL_PANELS build() call exactly
   // (50% brick size, 4x density via rockScale, 60% depth, micro-jitter).
-  const DEFAULT_WB_OPTS = { unitMult: 0.5, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } };
+  const DEFAULT_WB_OPTS = { backing: { ends: 0.05 }, unitMult: 0.5, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } };
 
   function markInteriorWallSurfaceGroup(group) {
     if (group?.userData) { group.userData.surfaceFoliageRole = "walls"; group.userData.interiorWallSurfaceGroup = true; }

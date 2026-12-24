@@ -7307,6 +7307,14 @@
         if (wx < window.GridTileAccessors.getActiveMinCol() * TILE || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return false;
         if (window.DevRandomRuin?.shaftCreatureCanEnter?.(actor, wx, wy, walkingPath) === false) return false;
         const col = Math.floor(wx / TILE), row = Math.floor(wy / TILE);
+        // A player's pet obeys this room's walls and shut doors (not those of the grid it was built with,
+        // which may predate the building scene). One already in a doorway may step out of it.
+        const ownPet = !!actor?.isCompanion && !actor.banditCompanion && actor.areaId === currentArea;
+        if (ownPet) {
+          const half = Math.max(.08, Math.min(.45, (actor.visualModelWidth || def?.modelWidth || .5) * .25));
+          if (window.InteriorDoorTiles?.blocksBox(currentArea, wx / TILE, wy / TILE, half) && !window.InteriorDoorTiles.blocksBox(currentArea, actor.x / TILE, actor.y / TILE, half)) return false;
+          if (_isBuildingArea(currentArea) && currentArea !== 'map_i_dev_random_ruin' && isSolid((window.GridTileAccessors.getActiveGrid()?.[row]?.[col] || { type: TileType.ROCK }).type)) return false;
+        }
         if (actor?.stableRole === 'companion' && def?.isFlyingSpecies && (currentArea === 'interior' || _isBuildingArea(currentArea)) && currentArea !== 'map_i_dev_random_ruin') {
           const birdRadius = Math.max(.08, Math.min(.45, (actor.visualModelWidth || def.modelWidth || .5) * .25)) * TILE; // Hop routes must not pass through walls or solid furniture.
           if (!canOccupyAt(wx, wy, birdRadius)) return false;
@@ -7510,7 +7518,7 @@
         // silently false rather than throwing, and c.x/c.y would end up
         // permanently NaN with nothing downstream ever catching it directly.
         if (!Number.isFinite(tx) || !Number.isFinite(ty)) { c.vx = 0; c.vy = 0; return false; }
-        if (c.fortMapId) { // Room-to-room routing and shut doors inside ruined forts (js/ruined-forts.js).
+        if (c.fortMapId || (c.isCompanion && !c.banditCompanion && window.RuinedForts?.isFortMapId(c.areaId))) { // Room-to-room routing and shut doors inside ruined forts (js/ruined-forts.js).
           const via = window.RuinedForts?.steer?.(c, tx, ty);
           if (via === false) { c.vx = 0; c.vy = 0; return false; }
           if (via) { tx = via.x; ty = via.y; }
@@ -10424,6 +10432,7 @@
           target = window.CompanionCombatResponse.prioritizeOwnerRetreat(
             c, target, dt, _clearCompanionTreasureCue, _clearCompanionWatchIdle
           ); // The chooser's retreat priority also wins after Sicced, special attacks and treasure overrides.
+          if (target && !isBanditCompanion && window.RuinedForts?.canReach(currentArea, c.x, c.y, target.x, target.y) === false) target = null; // No hunting through walls or shut doors.
           window.CompanionCombatResponse.syncEffectiveTarget(c, target); // Reset old retreat/route state even for Sicced or downed-focus overrides.
           if (!target && !rescueActive && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
           if (!target && !rescueActive && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
@@ -13749,6 +13758,8 @@
       window.addEventListener('hobunji:key-item-granted', _markSpotsDirty);
       document.addEventListener('hobunjiPlayerReady', _markSpotsDirty);
       function canUseRoofSpot(transition, area) {
+        if (Number.isFinite(transition?.roofTopY)) // Ruined fort roof hatch: only from up there.
+          return player._freeJump?.phase === 'supported' && Math.abs(player.physicalFeetY - transition.roofTopY) < 0.5;
         if (transition?.roofAccess !== true) return true; // Ordinary doors, gates and floor transitions retain their existing rules.
         if (area !== 'town' || player._freeJump?.phase !== 'supported'
             || !Number.isFinite(player.physicalFeetY)) return false;
@@ -17181,7 +17192,7 @@
             const windowOpenings = InteriorSceneBuilder.windowWallOpenings?.(mapData.furniture) || [];
             const wallPanels = InteriorSceneBuilder.buildWallPanels(floorSet, exitTileSet, authoredWallHeight);
             if (wallPanels.length) {
-              const wallGroup = InteriorSceneBuilder.buildWallGroup(THREE, houseWallBuilder, wallPanels, mapData.wallStyle, { usePlaceholder: false, mineTextureUrl: 'assets/textures/carved_smooth.png', farmNaturalColors, wallOpenings: windowOpenings, logWall: mapData.logWall || {} });
+              const wallGroup = InteriorSceneBuilder.buildWallGroup(THREE, houseWallBuilder, wallPanels, mapData.wallStyle, { usePlaceholder: false, mineTextureUrl: 'assets/textures/carved_smooth.png', farmNaturalColors, wallOpenings: windowOpenings, logWall: mapData.logWall || {}, ...(mapData.customFloor ? { backing: { ends: 0.05, top: 0.1 } } : {}) }); // Fort ceilings sit just above the wall tops.
               _markOutline(wallGroup);
               bScene.add(wallGroup);
             }
@@ -17715,7 +17726,7 @@
         const exitT = transitions.find(t => t.target === 'exit_building');
         const wallPanels = InteriorSceneBuilder.buildRoomWallPanels(cols, rows, INTERIOR_WALL_HEIGHT, exitT);
         if (wallPanels.length) {
-          const wallGroup = houseWallBuilder.build(wallPanels, { usePlaceholder: false, unitMult: 0.5, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } });
+          const wallGroup = houseWallBuilder.build(wallPanels, { usePlaceholder: false, backing: { ends: 0.05 }, unitMult: 0.5, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } });
           _markOutline(wallGroup);
           bScene.add(wallGroup);
         }
@@ -17976,6 +17987,13 @@
           }
           const outdoorSpawn = exitTransition?.outdoorSpawn; // Only explicitly opted-in exits override the ordinary remembered doorway.
           let rooftopArrival = null; // Matched roof support is handed to PlayerJump after reparenting into the exterior scene.
+          // Ruined forts: a ladder arrives on the roof; the front door always lets out at the keep door (js/ruined-forts.js).
+          const fortRoof = outdoorSpawn?.area === returnArea && Number.isFinite(outdoorSpawn.roofTopY) ? outdoorSpawn : null;
+          const fortSpot = fortRoof || window.RuinedForts?.doorPoint?.(departingMapId);
+          if (fortSpot && fortSpot.area === returnArea) {
+            player.x = (fortSpot.col + 0.5) * TILE; player.y = (fortSpot.row + 0.5) * TILE;
+            if (fortRoof) rooftopArrival = { col: fortRoof.col, row: fortRoof.row, topY: fortRoof.roofTopY, area: returnArea, balconyId: 'ruined-fort-roof' };
+          }
           if (outdoorSpawn?.area === returnArea && returnArea === 'town'
               && Number.isInteger(outdoorSpawn.col) && Number.isInteger(outdoorSpawn.row)
               && outdoorSpawn.col >= 0 && outdoorSpawn.col < (_townZone?.cols || 60)
@@ -18006,6 +18024,7 @@
             toScene.add(reticleCircleMesh); toScene.add(reticleRingMesh);
             toScene.add(reticleWavyGroup);
           }
+          if (fortRoof) window.RuinedForts.prepareRoof(returnArea);
           if (rooftopArrival) window.PlayerJump?.enterRoofSupport?.(rooftopArrival); // Explicit ladder arrival uses the same physical support as plateau/mini-cliff landings.
           refreshActionBar();
           logMapSwap('exitBuilding', currentArea);
@@ -19525,6 +19544,7 @@
               || _zoneReagentObjects.get(currentArea)?.get(col + ',' + row)
               || _zoneBerryObjects.get(currentArea)?.get(col + ',' + row)
               || window.BanditCamps?.chestObjectAt?.(currentArea, col, row)
+              || window.RuinedForts?.roofObjectAt?.(currentArea, col, row)
                || _zoneTreasureObjects.get(currentArea)?.get(col + ',' + row)
               || window.RuinSites?.objectAt?.(currentArea, col, row)
               || window.HobunjiCloudForestWildlife?.fruitObjectAt?.(currentArea, col, row)
@@ -22241,7 +22261,8 @@
         const grid = window.GridTileAccessors.getActiveGrid();
         for (const [dx, dy] of [[-radius, -radius], [radius, -radius], [-radius, radius], [radius, radius]]) {
           const x = (wx + dx) / TILE, z = (wy + dy) / TILE;
-          if (grid[Math.floor(z)]?.[Math.floor(x)]?._banditTentCollisionId) return false;
+          const solidTile = grid[Math.floor(z)]?.[Math.floor(x)]; // Tents and fort masonry; a roof with a known top can be walked on from above it.
+          if (solidTile?._banditTentCollisionId && !(feetY > solidTile.structureCoverTopY - 0.25)) return false;
           if(window.WorldCollision?.playerBlocksBox){
             if(window.AreaFootprintBlockers?.blocksBox?.(currentArea,x,z,0,feetY+.05)||furnitureOnlyBlocksMovementAt(currentArea,x,z,feetY+.05,true,true))return false;
           }else if (furnitureBlocksMovementAt(currentArea, x, z, feetY + 0.05)) return false;
@@ -30905,7 +30926,7 @@
             const cameraY = camera?.position?.y;
             const promptY = Math.max(floorY + 0.9, Math.min(floorY + 2.4, Number.isFinite(cameraY) ? cameraY : floorY + 1.5));
             _climbPromptAnchor.position.set(faceX / TILE, promptY, faceY / TILE);
-            const wallLabel = manualCliff ? 'Climb Handholds'
+            const wallLabel = manualCliff ? climbTarget.route?.label || 'Climb Handholds'
               : climbTarget.descending ? (mounted ? 'Leap Down' : 'Jump Down')
               : (mounted ? 'Leap Up' : 'Climb');
             btns.push({
@@ -35902,7 +35923,7 @@
 
       window.InteriorDoorTiles?.init({
         getCurrentArea: () => currentArea,
-        getNpcTiles: area => npcWalkers.filter(w => w.area === area && w.root).map(w => [w.root.position.x, w.root.position.z]).concat(window.RuinedForts?.doorActors?.(area) || []), // Alerted fort bandits open doors too.
+        getNpcTiles: area => npcWalkers.filter(w => w.area === area && w.root).map(w => [w.root.position.x, w.root.position.z]).concat(window.RuinedForts?.doorActors?.(area) || [], [...companionObjects].filter(c => c.areaId === area && !c.banditCompanion && !c._companionEffectiveTarget).map(c => [c.x / TILE, c.y / TILE])), // Alerted fort bandits open doors too, as do pets following (not hunting) their owner.
         getPlayerTile: () => [player.x / TILE, player.y / TILE],
       });
 
@@ -37556,6 +37577,7 @@
         getCurrentArea: () => currentArea,
         save: saveMemberWorldData,
         getCamera: () => camera, // Hides the brick ceiling from overhead views.
+        getPlayer: () => player, exitBuilding, // Roof ladders and levers.
       });
       window.BanditCamps?.init({
         clamp: window.FormatUtils.clamp,

@@ -1,0 +1,147 @@
+// The captain's chamber in a ruined fort is held shut by sliding wooden bars.
+// Each lever elsewhere in the fort draws one bar back. js/ruined-forts.js owns
+// which levers are pulled (it is saved with the fort); this draws the bars,
+// levers, ladders and roof hatches, and animates them. Loaded before js/ruined-forts.js.
+(function (root) {
+  'use strict';
+
+  const SLIDE_S = 1.6, SLIDE_DIST = 1.35; // A drawn bar ends up wholly beside the doorway.
+  const BAR_HEIGHTS = [0.95, 0.55, 0.2];  // Bar 1 is the top one.
+  const WALL = { n: [0, -1, 0], s: [0, 1, Math.PI], w: [-1, 0, Math.PI / 2], e: [1, 0, -Math.PI / 2] }; // dx, dz, yaw facing the room.
+
+  let bars = null;      // { mapId, pulled, list: [{ group, from, to, t }] }
+  const levers = new Map(); // area -> [{ arm, t, pulled }]
+  let materials = null;
+
+  // One PNG stretched over each face of each timber (docs/architecture/visual-authoring.md).
+  function material(THREE, color) {
+    const mat = new THREE.MeshLambertMaterial({ color });
+    new THREE.TextureLoader().load('assets/textures/carved_smooth.png', map => { mat.map = map; mat.needsUpdate = true; });
+    return mat;
+  }
+
+  function box(THREE, mat, w, h, d, x, y, z) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  const armAngle = t => -0.7 + 1.4 * t; // Up and back to down and forward.
+
+  const ready = THREE => (materials ||= { wood: material(THREE, 0x8a5a30), dark: material(THREE, 0x4a2f18), iron: material(THREE, 0x55565a) });
+
+  // The captain's door at [col, row], barred from its south side. Bar i is
+  // drawn back once pulled(i).
+  function buildBars(THREE, scene, { mapId, door, count, floorAt, pulled }) {
+    ready(THREE);
+    const [c, r] = door, y = floorAt(c + 0.5, r + 0.5);
+    bars = { mapId, pulled, list: [] };
+    const frame = new THREE.Group();
+    frame.name = 'RuinedFortBars';
+    for (let i = 0; i < count; i++) {
+      const bar = new THREE.Group(), side = i % 2 ? -1 : 1, height = y + BAR_HEIGHTS[i];
+      bar.add(box(THREE, materials.wood, 1.3, 0.16, 0.12, 0, 0, 0));
+      for (const x of [-0.45, 0.45]) bar.add(box(THREE, materials.iron, 0.09, 0.19, 0.14, x, 0, 0));
+      for (const x of [-0.62, 0.62]) frame.add(box(THREE, materials.dark, 0.12, 0.08, 0.2, c + 0.5 + x, height - 0.12, r + 1.08)); // Brackets it rests in.
+      const from = c + 0.5, to = from + side * SLIDE_DIST, done = pulled(i);
+      bar.position.set(done ? to : from, height, r + 1.12);
+      frame.add(bar);
+      bars.list.push({ group: bar, from, to, t: done ? 1 : 0 });
+    }
+    scene.add(frame);
+  }
+
+  // A lever on a wall plate, standing on tile [col, row] against side `wall`.
+  // pull() records it and returns how many bars are left, or null.
+  function buildLever(THREE, scene, { area, id, col, row, wall, floorY, total, pulled, pull }) {
+    ready(THREE);
+    const [dx, dz, yaw] = WALL[wall], lever = new THREE.Group(), arm = new THREE.Group();
+    lever.name = 'RuinedFortLever';
+    lever.add(box(THREE, materials.dark, 0.36, 0.56, 0.1, 0, 0.62, 0.05)); // Wall plate.
+    arm.add(box(THREE, materials.wood, 0.08, 0.46, 0.08, 0, 0.23, 0), box(THREE, materials.iron, 0.14, 0.12, 0.14, 0, 0.5, 0));
+    arm.position.set(0, 0.62, 0.13);
+    arm.rotation.x = armAngle(pulled ? 1 : 0);
+    lever.add(arm);
+    lever.position.set(col + 0.5 + dx * 0.47, floorY, row + 0.5 + dz * 0.47);
+    lever.rotation.y = yaw;
+    scene.add(lever);
+    const state = { arm, t: pulled ? 1 : 0, pulled };
+    if (!levers.has(area)) levers.set(area, []);
+    levers.get(area).push(state);
+    return {
+      id, col, row, mesh: lever, type: 'fort_lever', label: 'Lever',
+      getButtons: () => (state.pulled ? [] : [{ icon: '🕹️', label: 'Pull Lever', action: 'obj_fort_lever', allowed: true, style: 'primary', worldInteraction: true, promptRoot: lever }]),
+      onAction(action) {
+        if (action !== 'obj_fort_lever' || state.pulled) return { ok: false, message: 'The lever is already down.' };
+        const left = pull();
+        if (left === null) return { ok: false, message: 'The lever will not budge.' };
+        state.pulled = true;
+        const audio = root.RuinInteractionAudio;
+        if (left > 0) audio?.progress?.(total - left, total); else audio?.puzzleComplete?.(lever);
+        audio?.mechanism?.(lever, { size: 1 });
+        return { ok: true, message: left > 0 ? `Somewhere a bar grinds back. ${left} still hold the captain's door.` : "The last bar slides clear of the captain's door." };
+      },
+    };
+  }
+
+  // A plain ladder on tile [col, row] against side `wall`.
+  function buildLadder(THREE, scene, { col, row, wall, floorY, height }) {
+    ready(THREE);
+    const [dx, dz, yaw] = WALL[wall], ladder = new THREE.Group();
+    ladder.name = 'RuinedFortLadder';
+    for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, height, 0.07, x, height / 2, 0));
+    for (let y = 0.22; y < height - 0.1; y += 0.27) ladder.add(box(THREE, materials.dark, 0.46, 0.05, 0.05, 0, y, 0));
+    ladder.position.set(col + 0.5 + dx * 0.4, floorY, row + 0.5 + dz * 0.4);
+    ladder.rotation.y = yaw;
+    scene.add(ladder);
+    return ladder;
+  }
+
+  // A ladder leaning from `foot` to `top` (world points), standing a little proud of the roof.
+  function buildOuterLadder(THREE, parent, foot, top) {
+    ready(THREE);
+    const run = new THREE.Vector3(top.x - foot.x, top.y - foot.y, top.z - foot.z), length = run.length() + 0.35;
+    const up = run.clone().normalize();
+    const flat = Math.hypot(run.x, run.z) > 1e-4 ? new THREE.Vector3(-run.z, 0, run.x).normalize() : new THREE.Vector3(1, 0, 0);
+    const ladder = new THREE.Group();
+    ladder.name = 'RuinedFortOuterLadder';
+    for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, length, 0.07, x, length / 2, 0));
+    for (let y = 0.22; y < length - 0.1; y += 0.27) ladder.add(box(THREE, materials.dark, 0.46, 0.05, 0.05, 0, y, 0));
+    ladder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(flat, up, new THREE.Vector3().crossVectors(flat, up)));
+    ladder.position.set(foot.x, foot.y, foot.z);
+    parent.add(ladder);
+    return ladder;
+  }
+
+  // The trapdoor on a roof that the ladder comes up through.
+  function buildHatch(THREE, scene, x, y, z) {
+    ready(THREE);
+    const hatch = new THREE.Group();
+    hatch.name = 'RuinedFortHatch';
+    hatch.add(box(THREE, materials.dark, 0.72, 0.05, 0.72, 0, 0.03, 0));
+    for (const dx of [-0.2, 0, 0.2]) hatch.add(box(THREE, materials.wood, 0.17, 0.05, 0.62, dx, 0.06, 0));
+    hatch.add(box(THREE, materials.iron, 0.16, 0.04, 0.05, 0, 0.1, 0.22));
+    hatch.position.set(x, y, z);
+    scene.add(hatch);
+    return hatch;
+  }
+
+  // Forget the levers of a scene that is being rebuilt.
+  function discard(area) { levers.delete(area); }
+
+  function tick(area, dt) {
+    if (bars?.mapId === area) bars.list.forEach((bar, i) => {
+      if (bar.t >= 1 || !bars.pulled(i)) return; // Also catches levers pulled out on the roof.
+      bar.t = Math.min(1, bar.t + dt / SLIDE_S);
+      bar.group.position.x = bar.from + (bar.to - bar.from) * bar.t * bar.t * (3 - 2 * bar.t);
+    });
+    for (const lever of levers.get(area) || []) {
+      if (!lever.pulled || lever.t >= 1) continue;
+      lever.t = Math.min(1, lever.t + dt / 0.35);
+      lever.arm.rotation.x = armAngle(lever.t);
+    }
+  }
+
+  root.RuinedFortLocks = { buildBars, buildLever, buildLadder, buildOuterLadder, buildHatch, discard, tick };
+})(typeof window !== 'undefined' ? window : globalThis);
