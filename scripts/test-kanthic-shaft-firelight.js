@@ -189,3 +189,15 @@ for(let seed=1;seed<=100;seed++){
 }
 
 console.log('Kanthic shaft sconces, tower follow, progressive braziers, glyph darkness and teardown: PASS');
+
+// The ground-story Great Door owns its stretch of shaft wall: no giant sconce may hang over it.
+const groundNorthSlots=door=>{
+  const stop=style.apply({rec:{scene:new Node()},ruin:{...ruin,controls:[],shaftConnection:{},shaftSanctumDoorSite:door},hub,seed:7,THREE,getPlayerY:()=>0});
+  const xs=style.lightSources().filter(l=>l.story===0&&l.anchor?.name==='kanthic-wall-giant-sconce'
+    &&Math.abs(l.anchor.position.z-5.03)<.09&&l.anchor.position.x<55).map(l=>l.anchor.position.x);
+  stop.dispose?stop.dispose():stop();return xs;
+};
+const openSlots=groundNorthSlots(null);
+assert.equal(openSlots.length,2,'both north slots are lit without a door');
+assert.deepEqual(groundNorthSlots({side:'N',x:openSlots[0]+2,z:5,floorY:0}),[openSlots[1]],'the slot over the sanctum door is left bare');
+assert.deepEqual(groundNorthSlots({side:'S',x:openSlots[0],z:50,floorY:0}),openSlots,'a door on another wall changes nothing here');

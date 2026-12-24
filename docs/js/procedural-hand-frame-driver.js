@@ -1250,6 +1250,13 @@
       }
       return null;
     },
+    poseHeld(rig, avatarRoot, { THREE, speciesId, gender }) {
+      // One-off solve for a rig that never renders (the statue carver freezing its grip): same sync as a live actor,
+      // without joining `managed`. The holder/key/grip come from avatarRoot.userData like any NPC's.
+      const record = { THREE, avatarRoot, rig, name: 'static_pose', speciesId: normalizeKey(speciesId), gender: normalizeGender(gender),
+        lastToolKey: null, lastVisualGripBasis: null, secondaryActive: false, fallback: null };
+      return syncRigToTool(record, avatarRoot.userData?.proceduralHandToolHolder, true) ? record : null;
+    },
     syncForRender(rig) {
       // Runs a rig's render-time solve now (same sentinel hook, so the per-frame
       // de-duplication still applies) for presentation that must see the final pose

@@ -114,7 +114,52 @@
     if(!registration.constructorReady)return 'shared hand runtime unavailable';
     return registration.modelKey&&registration.modelPath?null:'no authored hand model';
   }
-  function assemble({THREE,npc,profile,front,back,baseHead,requiresHands=false}){
+  const stanceReady=()=>!!(global.SharedAttackPose&&global.WeaponToolStances?.poses&&global.CharacterHeldTools&&
+    global.HobunjiHandToolGrips&&global.ProceduralHandFrameDriver?.poseHeld);
+  // The weapon's real resting stance (the one players and enemies hold), placed in the statue's own floor space.
+  function stanceHolder(THREE,weaponKey,model,{speciesId,gender}){
+    const def=global.Combat?.deps?.TOOL_ITEM_DEFS?.[weaponKey];
+    const poses=global.WeaponToolStances.poses,grips=global.HobunjiHandToolGrips;
+    const pose=grips.isDualWieldWeapon?.(weaponKey)?poses.dualWieldMain
+      :def?.weaponIdleClass==='heavy'?poses.heavyWeapon:poses.lightWeapon;
+    const mesh=global.CharacterHeldTools.makeToolPlaneMesh(weaponKey,{holder:{weaponMasteryLevel:0}});
+    if(!mesh||!pose)return null;
+    const placement=grips.heldItemPlacementForTool?.(weaponKey,'melee',{speciesId,gender});
+    const size=Number(placement?.scale??grips.effectiveToolScaleForTool?.(weaponKey,speciesId,gender));
+    if(size>0)mesh.scale.setScalar(size);
+    if(placement?.offset)mesh.position.set(placement.offset.x,placement.offset.y,placement.offset.z);
+    const holder=new THREE.Group();holder.name='statue_weapon_holder';holder.add(mesh);
+    const u=model.userData,width=u.portraitModelWidth,height=u.portraitModelHeight;
+    const rad=Math.PI/180;
+    holder.rotation.set((pose.pitch||0)*rad,(pose.yaw||0)*rad,(pose.roll||0)*rad,'YXZ'); // yaw*pitch*roll, as the live holder composes it.
+    holder.position.set((u.handAttachX??-width/2)+(pose.x||0),(u.handAttachY??height/2)+(pose.y||0),pose.z||0);
+    global.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position,{cx:0,cy:height/2,cz:0,floorY:0,
+      baseY:u.handAttachY??height/2,speciesId,gender,modelHeight:height,rigScaleY:1,armLength:Number(u.armLength)||undefined,
+      poseOrbitScale:u.poseOrbitAxes??u.poseOrbitScale,yawRad:0,gripAvatar:model,gripPose:pose,gripToolKey:weaponKey,gripContext:'melee'},{});
+    return {holder,mesh,pose,weaponKey};
+  }
+  function disposeHolder(stance){
+    global.HobunjiDualWieldWeaponVisuals?.teardown?.(stance.model);
+    stance.mesh.traverse(node=>{ // Held-tool textures and modular geometry are shared with live holders.
+      if(!node.isMesh)return;
+      if(!node.userData?.sharedToolGeometry)node.geometry?.dispose?.();
+      for(const material of Array.isArray(node.material)?node.material:[node.material])material?.dispose?.();
+    });
+    stance.holder.parent?.remove(stance.holder);
+  }
+  // World corners of the sprite's opaque rectangle, so the frozen weapon piece sits exactly where the held sprite did.
+  function spriteQuad(THREE,plane,crop,fit){
+    plane.geometry.computeBoundingBox();
+    const box=plane.geometry.boundingBox,w=box.max.x-box.min.x,h=box.max.y-box.min.y;
+    const left=box.min.x+crop.left*w,right=box.min.x+crop.right*w,top=box.max.y-crop.top*h,bottom=box.max.y-crop.bottom*h;
+    const positions=[];
+    for(const [x,y] of [[left,top],[right,top],[left,bottom],[right,bottom]]){
+      const p=new THREE.Vector3(x,y,0).applyMatrix4(plane.matrixWorld).multiplyScalar(fit);positions.push(p.x,p.y,p.z);
+    }
+    return {positions,uvs:[0,1,1,1,0,0,1,0],indices:[0,2,1,2,3,1]};
+  }
+  // Returns the result directly, or a promise when `includePants` has garment art to load before the rig can be frozen.
+  function assemble({THREE,npc,profile,front,back,baseHead,requiresHands=false,includePants=false,weaponKey=null,weaponCrop=null}){
     const avatar=global.PNGPlaneAvatar,scale=global.HobunjiCharacterRigScale,legsApi=global.ProceduralLegAnimation;
     if(!avatar?.buildSinglePlaneAvatarModel||!scale?.applyToParent||!legsApi?.attach)throw Error('Shared gameplay avatar assembly dependencies are unavailable');
     const speciesId=npc.appearance.speciesId||profile.fighter?.speciesId,gender=profile.fighter?.gender||npc.appearance.gender||'male';
@@ -127,7 +172,9 @@
       modelWidth:width,modelHeight:width,neckRig:true,meshBudget:'npc',name:'statue_native_avatar'};
     const floor=new THREE.Group();floor.userData.hobunjiCharacterRigScaleRoot=true;
     const model=avatar.buildSinglePlaneAvatarModel(THREE,front,options);
-    let legs=null,hands=null;
+    let legs=null,hands=null,pants=null,stance=null;
+    const cleanup=()=>{if(stance)disposeHolder(stance);pants?.dispose();hands?.dispose?.();legs?.dispose?.();floor.remove(model);avatar.disposeAvatarModel(model);};
+    let deferred=false;
     try{
       const u=model.userData;
       if(u.omgurkuComposite||u.bipedalMonster)throw Error('Editable statue export for '+speciesId+' needs compound-body support; use Statue Pose Bake for this rig');
@@ -152,6 +199,14 @@
       if(requiresHands&&!hands)throw Error('Shared hand constructor rejected '+speciesId+'/'+gender+' (model '+registration.modelKey+')');
       hands?.useIdlePose?.();
       floor.updateMatrixWorld(true);
+      if(includePants&&legs&&global.PantsGarmentRenderer){
+        const look=global.PantsGarmentRenderer.resolvePresentation({speciesId,gender,cosmetics:npc.equippedCosmetics,
+          bodyColors:profile.bodyColors,noPants:npc.noPants===true});
+        pants=look?global.PantsGarmentRenderer.attach(THREE,{avatarGroup:model,legHandle:legs,speciesId,gender,garmentId:look.garmentId,
+          appearance:look.appearance,name:'statue',meshBudget:'npc',gpuSkin:false,spine:u.hobunjiSpine||undefined}):null; // CPU skin: the frozen piece needs real vertex positions.
+      }
+      const capture=()=>{
+      floor.updateMatrixWorld(true);
       const fit=.9/Math.max(.001,u.portraitModelWidth*Math.abs(floor.scale.x),u.portraitModelHeight*Math.abs(floor.scale.y));
       const meshes=avatar.portraitFaceMeshes(model),skin=u.neckRig?.skinnedPlane;
       let faces;
@@ -167,8 +222,38 @@
       }
       const pointFor=node=>{const p=node?.getWorldPosition?.(new THREE.Vector3());return p?{x:p.x*fit,y:p.y*fit,z:p.z*fit}:null;};
       const handPositions={},footPositions={};
+      const handNode=side=>hands?.group?.getObjectByName(side+'_hand_socket')?.children?.[0]; // Calibration node: grip placement plus the model's own turn.
+      const turnOf=node=>global.ProceduralLegAnimation.worldQuaternionWithoutScale?.(node,new THREE.Quaternion())
+        ||node.getWorldQuaternion(new THREE.Quaternion());
+      let grip=null;
+      if(weaponKey&&hands&&stanceReady()){
+        const idleTurns={left:handNode('left')&&turnOf(handNode('left')),right:handNode('right')&&turnOf(handNode('right'))};
+        stance=stanceHolder(THREE,weaponKey,model,{speciesId,gender});
+        if(stance){
+          stance.model=model;
+          const root=new THREE.Group();root.add(floor,stance.holder);root.updateMatrixWorld(true); // Weapons are world objects, never under the rig scale.
+          global.SharedAttackPose.applyShoulderRest?.(THREE,stance.holder,stance.mesh,model,model,stance.pose,0,weaponKey);
+          Object.assign(model.userData,{proceduralHandToolHolder:stance.holder,proceduralHandToolKey:weaponKey,proceduralHandGripContext:'melee',
+            proceduralHandRig:hands,proceduralHandAnimationGrip:global.HobunjiHandToolGrips.animationGripAt?.(0,
+              {windupFrac:.16,strikeFrac:.16,holdFrac:1,poseScale:1},{},'attack',weaponKey)??null});
+          root.updateMatrixWorld(true);
+          const record=global.ProceduralHandFrameDriver.poseHeld(hands,model,{THREE,speciesId,gender});
+          if(record){
+            root.updateMatrixWorld(true);
+            const turns={};
+            for(const side of ['left','right']){
+              const node=handNode(side);
+              if(node&&idleTurns[side])turns[side]=turnOf(node).multiply(idleTurns[side].invert()); // Change from the idle hand the statue parts are authored against.
+            }
+            const dual=global.HobunjiDualWieldWeaponVisuals?.syncNow?.(record);
+            const planes=dual&&!dual.invisible&&dual.mainRoot.visible?[dual.mainMesh,dual.offMesh]:[stance.mesh.userData.toolPlane];
+            for(const plane of planes)plane.updateWorldMatrix(true,false);
+            grip={turns,weaponFaces:weaponCrop?planes.map(plane=>spriteQuad(THREE,plane,weaponCrop,fit)):[]};
+          }
+        }
+      }
       for(const side of ['left','right']){
-        handPositions[side]=pointFor(hands?.group?.getObjectByName(side+'_hand_socket'));
+        handPositions[side]=pointFor(grip?handNode(side):hands?.group?.getObjectByName(side+'_hand_socket'));
         const foot=pointFor(legs?.group?.getObjectByName(side+'_foot'));
         // A temporary solver can still show its spherical fallback (center at contact radius).
         // The exported GLB is bottom-anchored, so standing soles belong on the shared floor.
@@ -176,14 +261,24 @@
       }
       const frame={modelWidth:u.portraitModelWidth,modelHeight:u.portraitModelHeight,limbModelHeight:u.limbModelHeight,placementRatio:u.portraitVerticalPlacementRatio,
         handAttachX:u.handAttachX,handAttachY:u.handAttachY,speciesId:u.speciesId||speciesId,childHeadFactor:child?.headFactor||1,rigNeckAvailable:!!skin};
-      return {frame,faces,fit,bodyCenterY:(model.position.y+(u.portraitAssembly?.position.y||0))*floor.scale.y*fit,
+      let pantsPiece=null;
+      const garment=pants?.mesh,art=garment?.material?.map?.image;
+      if(art?.width){
+        pants.update();garment.updateWorldMatrix(true,false);
+        pantsPiece={canvas:art,face:faceData(THREE,garment,null,false,fit)};
+      }
+      return {frame,faces,fit,grip,pants:pantsPiece,bodyCenterY:(model.position.y+(u.portraitAssembly?.position.y||0))*floor.scale.y*fit,
         bodyScale:{x:floor.scale.x,y:floor.scale.y,z:floor.scale.z},handPositions,footPositions,
         worldScale:Number(state?.worldVisualScale)||1,handEffectiveScale:hands?.getDebug?.().effectiveScale||null,
         handAxes:scale.partScaleAxesFor?.(speciesId,gender,'hand'),footAxes:scale.partScaleAxesFor?.(speciesId,gender,'foot'),
         restStance:legs?.getRestStance?.()||null,
         legOffset:Number(u.hobunjiLegLengthPortraitOffsetY)||0,legLengthRatio:legs?.legLengthMultiplier??null,
         hasHands:!!hands,hasLegs:!!legs,source:skin?'PNGPlaneAvatar native skinned portrait':'PNGPlaneAvatar native rigid portrait'};
-    }finally{hands?.dispose?.();legs?.dispose?.();floor.remove(model);avatar.disposeAvatarModel(model);}
+      };
+      if(!pants)return capture();
+      deferred=true;
+      return pants.readyPromise.then(capture).finally(cleanup);
+    }finally{if(!deferred)cleanup();}
   }
   global.HobunjiStatueNativeAvatar=Object.freeze({assemble,pieceGeometry,boundsFor,registerSpeciesParents,handRegistration,heroUnsupportedReason});
 })(window);

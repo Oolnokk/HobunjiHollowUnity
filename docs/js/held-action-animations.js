@@ -438,7 +438,7 @@
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/arm-elbow-limits.js?v=1', docsBase).href, // Elbow joint limits + automatic elbow placement, read by the shoulder aim below.
     new URL('js/procedural-hand-shoulder-aim.js?v=20261220hef49750', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261223h20b51d7', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261224h5ea195c', docsBase).href,
   ];
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {
     // These standalone tools do not load the gameplay rig ledger. Share the

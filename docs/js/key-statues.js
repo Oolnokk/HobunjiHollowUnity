@@ -72,7 +72,8 @@
     if(!button)return null;
     const anchor=new THREE.Group();
     anchor.name='key_statue_payload_attachment';
-    anchor.position.set(0,.5,0); // BoxGeometry's local top face; it inherits the button's OFF/ON translation.
+    const height=Math.abs(Number(button.userData?.authoredPart?.transform?.sy ?? button.geometry?.parameters?.height)||0);
+    anchor.position.set(0,height/2,0); // The button's real top face (authored boxes are built at full size, not unit size); inherits its OFF/ON travel.
     button.add(anchor);
     const anchors=state.root.userData.payloadAttachmentAnchors ||= new Map();
     anchors.set('key-statue:'+state.id,anchor); // FurniturePuzzleRuntime keeps this rigid as the button animates.
