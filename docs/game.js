@@ -20,6 +20,7 @@
       const cameraJoystickKnob = document.getElementById('cameraJoystickKnob');
       const dodgeBtn = document.getElementById('dodgeBtn');
       const jumpBtn = document.getElementById('jumpBtn');
+      const crouchBtn = document.getElementById('crouchBtn');
       const btnSwapTarget = document.getElementById('btnSwapTarget');
       const btnWeaponSwitch = document.getElementById('btnWeaponSwitch');
       const btnWeaponSwitchIcon = document.getElementById('btnWeaponSwitchIcon');
@@ -22164,7 +22165,7 @@
         const combatSpeedMul = window.Combat?.getMovementSpeedMul ? window.Combat.getMovementSpeedMul() : 1;
         const footingSpeedMul = getFootingSpeedMul(player);
         const stickySpeedMul = window.RangedWeapons?.movementSpeedMultiplier?.(player) ?? 1; // Soursap Sticky composes with ordinary player terrain/combat speed.
-        const targetSpeed = MOVE_SPEED * speedMul * analogEase * combatSpeedMul * footingSpeedMul * stickySpeedMul * window.AlchemySystem.getSpeedMul() * window.CookingSystem.getSpeedMultiplier() * (window.FestivalSystem?.blessingMultiplier?.('speed') || 1) * devGlobalSpeedMul * (window.PerceptionMode?.speedMultiplier() ?? 1);
+        const targetSpeed = MOVE_SPEED * speedMul * analogEase * combatSpeedMul * footingSpeedMul * stickySpeedMul * window.AlchemySystem.getSpeedMul() * window.CookingSystem.getSpeedMultiplier() * (window.FestivalSystem?.blessingMultiplier?.('speed') || 1) * devGlobalSpeedMul * (window.PerceptionMode?.speedMultiplier() ?? 1) * (window.PlayerCrouch?.speedMultiplier() ?? 1);
         // Tothal ice changes the *native* acceleration and ground friction,
         // exactly where keyboard/controller/mobile intent drives velocity.
         // This runs before ordinary player collision, footsteps and facing:
@@ -24771,7 +24772,7 @@
           for (const entry of (_zoneBuildingGroups.get(currentArea) || [])) if (entry.group) meshes.push(entry.group);
           const fort = window.RuinedForts?.cameraObstacles?.(currentArea); // Built after the zone's cached list.
           if (fort) meshes.push(fort);
-          return meshes;
+          return window.BattleBarricades?.addCameraObstacles(currentArea, meshes) || meshes;
         }
         const meshes = [];
         // Generic building interiors (map_i_* — dens, shops, workshops...):
@@ -24809,7 +24810,7 @@
               : obj.key === sitInteraction.furnitureKey && obj.col === sitInteraction.col && obj.row === sitInteraction.row);
           if (obj.area === currentArea && obj.mesh && !isActiveSeat) meshes.push(obj.mesh);
         }
-        return meshes;
+        return window.BattleBarricades?.addCameraObstacles(currentArea, meshes) || meshes;
       }
       let enemySightOccluderFrame = -1; // Rebuilds the NPC sight obstacle list once per gameplay frame, not once per hostile.
       let enemySightOccluderArea = null; // Prevents an old area's wall meshes surviving a fast doorway transition.
@@ -25316,7 +25317,8 @@
             resultY = Math.max(resultY, cameraSurfaceYAtWorld(resultX, resultZ) + 0.01); // An authored target buried in cover still cannot leave the camera beneath it.
           }
         }
-        const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles : [window.RuinedForts?.cameraObstacles?.(currentArea)].filter(Boolean);
+        const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles
+          : (list => window.BattleBarricades?.addCameraObstacles(currentArea, list) || list)([window.RuinedForts?.cameraObstacles?.(currentArea)].filter(Boolean));
         if (shell.length) { // Recheck the final camera against ruin and fort masonry: the framing
           // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;
@@ -29703,6 +29705,7 @@
           window.RemotePlayerState?.update?.(dt); // Same simulation clock as local downing and held rescue, including pause/hit-stop.
           window.TribeCamps?.advanceRescues?.(dt); // Planner validates contact; gameLoop owns actual rescue pulse timing.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) window.Rootledoots?.tick?.(dt); // Module returns immediately outside eligible zones and throttles chunk checks.
+          window.PlayerCrouch?.update(dt);
           window.PlayerCrawl?.update?.(dt); // Lean/lowering channels and blend for the downed crawl (js/player-crawl.js).
           // Runs in every area so any phase of a mount transition is cleared
           // immediately on entering an interior. Mounts remain exterior-only.
@@ -31998,6 +32001,7 @@
 
       // Jump / Climb touch button (inner ring, beside Dodge).
       jumpBtn?.addEventListener('pointerdown', ev => { ev.preventDefault(); tapGameplayInput('jump', 'touch-jump:' + ev.pointerId, ev); });
+      crouchBtn?.addEventListener('pointerdown', ev => { ev.preventDefault(); tapGameplayInput('crouch', 'touch-crouch:' + ev.pointerId, ev); });
 
       // Mobile mirror of the V key / D-pad down 'toggleMount' action —
       // .active is kept in sync with rideState in window.Mounts.updateMountRide.
@@ -32934,6 +32938,7 @@
         }
         if (actionId === 'dodge') { performContextAction(); return; }
         if (actionId === 'jump') { performJumpAction(); return; }
+        if (actionId === 'crouch') { window.PlayerCrouch?.toggle(); return; }
         if (actionId === 'toggleMount') { window.Mounts?.toggleMount(); return; }
         if (actionId === 'lockOn') { toggleLockOn(); return; }
         if (actionId === 'swapTarget') {
@@ -34543,7 +34548,7 @@
           plane.updateWorldMatrix(true, false);
           const planeGeometry = plane.geometry?.parameters || {}; // Used by projectile creation to clone the current held PNG plane dimensions without changing combat pose math.
           return {
-            position: plane.getWorldPosition(new THREE.Vector3()),
+            position: (at => window.BattleBarricades?.liftShot(player, at) || at)(plane.getWorldPosition(new THREE.Vector3())),
             quaternion: plane.getWorldQuaternion(new THREE.Quaternion()),
             scale: plane.getWorldScale(new THREE.Vector3()),
             planeWidth: Number(planeGeometry.width) || TOOL_MODEL_WIDTH,
@@ -35183,6 +35188,19 @@
         },
         resolveFall:(actor,drop,credit)=>window.HobunjiCliffFallImpact?.resolve?.(actor,{dropWorld:drop,dropTiers:window.FallSystem?.dropTiers?.(drop)??drop/PLATEAU_UNIT,dirX:0,dirY:0,popupCredit:credit,preserveKnockback:credit===true}), // A transferred impact must not consume the normal attack's wall-collision receipt.
         canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(tacticGroundYAt(x,y)-tacticGroundYAt(player.x,player.y))<.25,
+        getHostiles:()=>hostileObjects,
+        movePlayerTo:(x,y)=>{if(!canPlayerOccupy(x,y))return false;player.x=x;player.y=y;return true;},
+        canPlaceBarricade:(col,row)=>{
+          const x=(col+.5)*TILE,y=(row+.5)*TILE,ground=tacticGroundYAt(player.x,player.y);
+          if(!canOccupyAt(x,y,TILE*.44)||window.InteriorDoorTiles?.blocksBox?.(currentArea,col+.5,row+.5,.44))return false;
+          for(const [dx,dy] of [[0,0],[-.4,-.4],[.4,-.4],[-.4,.4],[.4,.4]])if(!(Math.abs(tacticGroundYAt(x+dx*TILE,y+dy*TILE)-ground)<.45))return false; // Level footing, near the builder's own height.
+          const travelArea=_travelAreaOf(currentArea),scoped=_isBuildingArea(travelArea)?_buildingScenes.get(travelArea):_isZoneArea(travelArea)?_zoneScenes.get(travelArea):null;
+          const exits=scoped?scoped.transitions||[]:travelArea==='town'?worldTownTransitions:worldTransitions;
+          if(exits.some(t=>t.col===col&&t.row===row&&(scoped||t.area===travelArea)))return false; // Never board up a way out.
+          const inside=(ax,ay)=>Math.max(Math.abs(ax-x),Math.abs(ay-y))<TILE*.68; // Nobody gets walled into the planks.
+          for(const list of [hostileObjects,companionObjects])for(const c of list)if(c.health>0&&!c._denHidden&&c.areaId===currentArea&&inside(c.x,c.y))return false;
+          return !npcWalkers.some(w=>w.root?.visible&&w.area===currentArea&&inside(w.root.position.x*TILE,w.root.position.z*TILE))&&!(window.ActorRegistry?.getPlayers?.()||[]).some(p=>p!==player&&!window.ActorRegistry.isElsewhere(p,currentArea)&&inside(p.x,p.y));
+        },
         tryTrapDodge:(c,x,y,radius)=>window.EnemyDodge?.tryTrapDodge?.(c,x,y,radius)===true,
         canPullToTrap:(c,x,y,tx,ty)=>creatureCanEnterTile(c.def,tx,ty,x,y,c)&&creatureLocalSegmentClear(c,x,y,tx,ty), // No pull through terrain or between inaccessible surfaces.
         stopTrappedActor:c=>{
@@ -36703,6 +36721,15 @@
       window.CompanionCommandWheel?.init({
         player, companionObjects, TILE, showToast,
         getCurrentArea: () => currentArea,
+      });
+      window.PlayerCrouch?.init({
+        getPlayer: () => player,
+        canCrouch: () => !(player.health <= 0 || player.prone || player.dodging || player.knockbackT > 0 || player.climbing || player.onBranch || player.onClimbSurface || sitInteraction
+          || (player._freeJump && player._freeJump.phase !== 'supported') || player._knockbackLedgeAir || player._knockbackLedgeFall || (window.Mounts?.rideState || 'none') !== 'none' || isPlayerSwimming()
+          || window.PlayerDowned?.isDowned?.() || window.Fishing?.state?.active || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'pose')),
+        isActing: () => meleeAttackCurrentlyActive() || !!_heldThrowAimT || !!window.AlchemyFlasks?.aiming || !!window.RangedWeapons?.playerActionState?.()
+          || window.Combat?.hasPlayerStagedAction?.() === true || window.Combat?.input?.hasPendingAttack?.() === true,
+        onChange: on => { crouchBtn?.classList.toggle('active', on); crouchBtn?.setAttribute('aria-pressed', String(on)); },
       });
       window.PlayerCrawl?.init({
         TILE,

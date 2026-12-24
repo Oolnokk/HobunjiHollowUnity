@@ -162,7 +162,8 @@
     const bandits = allowCamps && window.BanditCamps?.igniteTorchMelee?.(area, contact, all);
     const tribes = allowCamps && window.TribeCamps?.igniteTorchMelee?.(area, contact, all);
     const fortGate = window.RuinedForts?.igniteTorchMelee?.(area, contact);
-    return !!(dungeon || puzzle || bandits || tribes || fortGate);
+    const barricade = window.BattleBarricades?.igniteTorchMelee(area, contact, all);
+    return !!(dungeon || puzzle || bandits || tribes || fortGate || barricade);
   }
 
   function igniteArea({area, x, y, z, radius, allowCamps = true} = {}) {

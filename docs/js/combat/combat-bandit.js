@@ -1931,6 +1931,29 @@
     return true;
   }
 
+  // A plain swing at scenery in the way (js/combat/battle-barricades.js): the
+  // quick attack's timing and pose with no lunge, target or damage of its own.
+  function swingAtObstacle(c, yaw, onStrike) {
+    const def = c.def, loadout = def?.banditAbilityLoadout, qa = window.Combat?.quickAttackData;
+    if (!loadout || !qa || c._banditAction) return false;
+    const speed = def.weaponShapeStats?.speed || 1;
+    c.facing = yaw; c._banditAimPitch = 0;
+    c.telegraphState = 'windup';
+    c._banditSwingPose = qa.quickAttackPose?.(loadout.tap2, loadout.tap1) || null;
+    c._banditSwingAnim = c._banditSwingPose?.style || 'thrust';
+    c._banditSwingDirSign = c._banditSwingPose?.dirSign ?? 1; c._banditSwingPower = 1;
+    c._banditSwingPoseScale = 1; c._banditSwingWindupCurve = null;
+    c._banditSwingHoldS = (qa.HOLD_S || 0) / speed; c._banditSwingReturnS = 0;
+    c._banditAction = window.Combat.beginStagedAction({
+      windupS: qa.WINDUP_S / speed, strikeS: qa.STRIKE_S / speed, recoverS: 0,
+      data: { isBandit: true, attacker: c },
+      onStrike: () => { c.telegraphState = 'strike'; onStrike(); },
+      onComplete: () => finishBanditAction(c),
+      onCancel: () => finishBanditAction(c),
+    });
+    return true;
+  }
+
   // Finite NPC adaptation of the actual held Flurry, not a second per-frame combat AI.
   function banditFlurryCost(def,index=0) {
     const f=window.Combat?.flurryData;
@@ -4153,6 +4176,7 @@
     invalidateReachCache, // Shared config loaders invalidate the compiled reach on authoring changes.
     fireComboStep: fireBanditComboStep, // Actual production executor for deterministic attack tests.
     fireFlurry: fireBanditFlurry,
+    swingAtObstacle,
     applyEnemyCombatBuild, // Shared spawn and regression-test entry point.
     refreshEnemyCombatBuild, // Reconcile actual equipment after the existing cultural/modular wrappers.
     RANK_LABEL: BANDIT_RANK_LABEL,

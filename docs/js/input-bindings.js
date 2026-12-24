@@ -26,7 +26,8 @@
     action8: null,
     swapTarget: null,
     lockOn: 'Button11', // Right stick click toggles lock-on.
-    toggleMount: 'Button10',
+    crouch: 'Button10', // Left stick click.
+    toggleMount: 'Button13', // D-pad down: free in gameplay context (menu uiDown has its own context).
     perceptionMode: 'Button14', // D-pad left: free in gameplay context (menu uiLeft / music scale-prev share it in their own contexts).
     weaponSwitch: 'Button3', // Y / Triangle swaps melee and ranged when no Interact B is offered.
     utilityMenu: 'Button12',
@@ -67,6 +68,7 @@
   const REQUIRED_CONTROLLER_ACTIONS = Object.freeze([
     { id: 'socialWheel', label: 'Social Actions', desktop: 'Shift+KeyQ', controller: CANONICAL_CONTROLLER_DEFAULTS.socialWheel, context: 'selection' },
     { id: 'toggleMount', label: 'Call/Dismiss Mount', desktop: 'KeyV', controller: CANONICAL_CONTROLLER_DEFAULTS.toggleMount },
+    { id: 'crouch', label: 'Crouch / Stand', desktop: 'KeyX', controller: CANONICAL_CONTROLLER_DEFAULTS.crouch },
     { id: 'lockOn', label: 'Lock On (target nearest enemy)', desktop: 'Mouse1', controller: CANONICAL_CONTROLLER_DEFAULTS.lockOn },
     { id: 'uiOpenMenu', label: 'Menu: Open / Close', desktop: null, controller: CANONICAL_CONTROLLER_DEFAULTS.uiOpenMenu, devices: ['controller'], context: 'menu' },
     { id: 'uiConfirm', label: 'Menu: Confirm', desktop: null, controller: CANONICAL_CONTROLLER_DEFAULTS.uiConfirm, devices: ['controller'], context: 'menu' },
@@ -150,12 +152,18 @@
         controller.lockOn = CANONICAL_CONTROLLER_DEFAULTS.lockOn;
         controller.weaponSwitch = CANONICAL_CONTROLLER_DEFAULTS.weaponSwitch;
       } // Migrate the old default pair together. Preserve customized pairs.
+      if (saved?.controller && !Object.hasOwn(saved.controller, 'crouch')) { // Crouch took left stick click from Mount. Move an untouched Mount; never steal a remapped button.
+        const usedElsewhere = code => Object.entries(controller).some(([id, held]) => held === code && id !== 'crouch' && id !== 'toggleMount' && ['gameplay', 'selection'].includes(actionContext(id)));
+        if (controller.toggleMount === controller.crouch && !usedElsewhere(CANONICAL_CONTROLLER_DEFAULTS.toggleMount)) controller.toggleMount = CANONICAL_CONTROLLER_DEFAULTS.toggleMount;
+        if (controller.toggleMount === controller.crouch || usedElsewhere(controller.crouch)) controller.crouch = null;
+      }
       // A pre-existing music remap keeps its button when the mode switch is added to an older save.
       if (saved?.controller && !Object.prototype.hasOwnProperty.call(saved.controller, 'musicModeToggle') &&
           Object.entries(saved.controller).some(([action, code]) => code === controller.musicModeToggle && actionContext(action) === 'music')) {
         controller.musicModeToggle = null;
       }
       const desktop = { ...INPUT_DEFAULTS.desktop, ...(saved?.desktop || {}) }; // Migrate the retired item selector without clobbering custom bindings.
+      if (!Object.hasOwn(saved?.desktop || {}, 'crouch') && Object.entries(desktop).some(([id, code]) => id !== 'crouch' && code === desktop.crouch && ['gameplay', 'selection'].includes(actionContext(id)))) desktop.crouch = null;
       if (INPUT_DEFAULTS.storageKey === 'scratchbones.inputBindings.v1') {
         if (!Object.hasOwn(saved?.controller || {}, 'combatInput')) {
           if (saved?.controller?.toolSelect === 'Button5' && (saved.controller.itemSelect == null || saved.controller.itemSelect === 'Button4')) controller.toolSelect = 'Button4';

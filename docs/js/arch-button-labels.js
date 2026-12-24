@@ -21,6 +21,7 @@
   const FIXED_BINDING_ACTION_BY_BUTTON_ID = Object.freeze({
     dodgeBtn: 'dodge',
     jumpBtn: 'jump',
+    crouchBtn: 'crouch',
     btnWeaponSwitch: 'weaponSwitch',
     toolBtn: 'toolSelect',
     btnCombatInput: 'combatInput',
@@ -33,6 +34,7 @@
   const FIXED_MEANING_BY_BUTTON_ID = Object.freeze({
     dodgeBtn: 'DODGE',
     jumpBtn: 'JUMP',
+    crouchBtn: 'CROUCH',
     btnWeaponSwitch: 'SWAP',
     toolBtn: 'EQUIP',
     btnCombatInput: '', // The tactic HUD owns the centered icon/fraction.
@@ -51,6 +53,7 @@
   const DECORATED_SELECTOR = [
     '#dodgeBtn',
     '#jumpBtn',
+    '#crouchBtn',
     '#toolSelect button',
     '#actionStack button',
     '#btnAmmoSelect',

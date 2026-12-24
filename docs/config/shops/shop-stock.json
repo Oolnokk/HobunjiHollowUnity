@@ -25,6 +25,15 @@
           "conditions": {}
         },
         {
+          "key": "battleTacticBarricade",
+          "icon": "🚧",
+          "name": "Barricade",
+          "desc": "Use once to permanently unlock the Barricade battle tactic.",
+          "price": 180,
+          "gives": { "battleTacticBarricade": 1 },
+          "conditions": {}
+        },
+        {
           "key": "workhammer_nativeCopper",
           "icon": "🔨",
           "name": "Copper Work Hammer",
