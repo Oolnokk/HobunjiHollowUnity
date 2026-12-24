@@ -18,6 +18,11 @@
     return validFocus(enemy, areaId) && enemy.def?.hostile !== false && (!areaId || enemy.areaId === areaId);
   }
 
+  // False only where rooms and shut doors separate them (ruined forts).
+  function reachable(companion, enemy, areaId) {
+    return window.RuinedForts?.canReach?.(areaId, companion.x, companion.y, enemy.x, enemy.y) !== false;
+  }
+
   const attackSight = new WeakMap(); // Per-actor short geometry lease; full LOS is queried only at attack readiness, never during cooldown.
   const sightStats = { checks: 0, reuses: 0 }; // Mobile-readable operation counts.
   function canAttackThroughTerrain(companion, target) {
@@ -119,7 +124,7 @@
     const current = companion._companionCombatTarget; // Current committed enemy is retained unless it becomes invalid or an urgent threat supersedes it.
     for (const enemy of enemies || []) {
       if (enemy === current) currentSeen = true;
-      if (enemy === companion || enemy === master || !validEnemy(enemy, areaId)) continue;
+      if (enemy === companion || enemy === master || !validEnemy(enemy, areaId) || !reachable(companion, enemy, areaId)) continue;
       const ownerDistance = Math.hypot(enemy.x - master.x, enemy.y - master.y); // Owner alert range normally anchors companion fights.
       const petDistance = Math.hypot(enemy.x - companion.x, enemy.y - companion.y); // A pet must still defend itself from nearby attacks outside that range.
       const attackingPet = enemy.targetCreature === companion || enemy.targetPlayer === companion;
@@ -127,7 +132,7 @@
       const priority = score(companion, master, enemy);
       if (priority < chosenScore) { chosenScore = priority; chosen = enemy; }
     }
-    const currentEligible = currentSeen && validEnemy(current, areaId) &&
+    const currentEligible = currentSeen && validEnemy(current, areaId) && reachable(companion, current, areaId) &&
       (Math.hypot(current.x - master.x, current.y - master.y) <= radius ||
         ((current.targetCreature === companion || current.targetPlayer === companion)
          && Math.hypot(current.x - companion.x, current.y - companion.y) <= radius * 0.5));

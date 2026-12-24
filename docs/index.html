@@ -208,12 +208,12 @@
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
   <script src="js/geometry-auto-lod.js?v=20261208h82a86f7"></script> <!-- Opt-in render-only idle-time optimization. -->
   <script src="js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
-  <script src="js/WallBuilder.js?v=20261223h24ae0d2"></script>
+  <script src="js/WallBuilder.js?v=20261224h586dbe2"></script>
   <script src="js/path-brick-builder.js?v=20261205pathBricks1"></script>
   <script src="js/house-wall-fixtures.js?v=20261130wallTorchGrip2"></script>
-  <script src="js/HousePieceGen.js?v=20261223he42ca6a&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
-  <script src="js/interior-scene-builder.js?v=20261210hbb68a81"></script>
-  <script src="js/interior-ceilings.js?v=20261015h5328b1c"></script>
+  <script src="js/HousePieceGen.js?v=20261224h8311152&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
+  <script src="js/interior-scene-builder.js?v=20261224h914f890"></script>
+  <script src="js/interior-ceilings.js?v=20261224h2d42616"></script>
   <script src="js/building-door.js?v=20261114fullentry2"></script>
   <script src="js/tile-pathfinding.js?v=20261214herdRoute7"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
@@ -267,7 +267,7 @@
   <script src="js/den-nest-system.js?v=20261223hf427389"></script>
   <script src="js/corpse-hold-loot.js?v=20261214reviveClock3"></script>
   <script src="js/companion-downed.js?v=20261214reviveClock3"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
-  <script src="js/player-downed.js?v=20261215herdSecondWind1"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
+  <script src="js/player-downed.js?v=20261224downed50ms"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
   <script src="js/player-crawl.js?v=20261124babyFollowRebase1"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
   <!-- Key HUD row, item-scroll widget, and per-frame status-pill HUD
        refresh, extracted out of game.js; uses window.FormatUtils.
@@ -453,7 +453,7 @@
   <script src="js/auto-target-cycle.js?v=20261214directionalHudMerge3"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261221pedestalLoop2"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
-  <script src="js/interior-door-tiles.js?v=20261224h13cb988"></script>
+  <script src="js/interior-door-tiles.js?v=20261224hd392cd4"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
@@ -530,7 +530,7 @@
   <script src="js/time-consensus-hud.js?v=20261125mp3"></script> <!-- Countdown panel for the co-op revive window and sleep votes (needs TimeConsensus + RuntimeFrameScheduler at load). -->
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
-  <script src="js/remote-player-state.js?v=20261222hf9e706d"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
+  <script src="js/remote-player-state.js?v=20261224downed50ms"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
   <script src="js/remote-player-avatar.js?v=20261126mp4"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
@@ -574,12 +574,14 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261224h7588b18"></script>
-  <script src="js/ruined-fort-interior.js?v=1"></script>
+  <script src="js/bandit-camps.js?v=20261224h5fe3a6f"></script>
+  <script src="js/ruined-fort-interior.js?v=20261224hcc6562a"></script>
   <script src="js/ruined-fort-canopy.js?v=1"></script>
-  <script src="js/jury-rigged-walls.js?v=1"></script>
+  <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
-  <script src="js/ruined-forts.js?v=1"></script>
+  <script src="js/ruined-fort-furnishing.js?v=1"></script>
+  <script src="js/ruined-fort-locks.js?v=1"></script>
+  <script src="js/ruined-forts.js?v=20261224h4d92b91"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -664,7 +666,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.CreatureDeath.init(...) during
        its own setup. -->
-  <script src="js/creature-death.js?v=20261214CardClearanceAudit3"></script>
+  <script src="js/creature-death.js?v=20261224h9252365"></script>
   <!-- Old, un-looted bandit corpses swap their full humanoid rig for a flat marker
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
@@ -777,8 +779,8 @@
   <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261222h7d5a5f6"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
-  <script src="js/climb-system.js?v=20261214windCliffFall2"></script>
+  <script src="js/player-jump.js?v=20261224h104afb1"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261208sharedRockAudit2"></script>
   <script src="js/companion-follow-navigation.js?v=20261213cavePetSpawn4"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
@@ -964,7 +966,7 @@
        order relative to the other systems above doesn't matter; must load
        before game.js, which calls window.WeatherFX.init(...) during its
        own setup. -->
-  <script src="js/weather-fx.js?v=20261206devloss1"></script>
+  <script src="js/weather-fx.js?v=20261224h0c66e1f"></script>
   <script src="js/weather-wind.js?v=20261119katabaticWind2Tothal1127"></script> <!-- Authoritative per-zone wind strength shared by fog, foliage and BGS. -->
   <script src="js/emissive-light-orbs.js?v=20261128kanthicAudit5"></script> <!-- Blizzard-style glow circles above darkness/fog for emissive fake lights (mask eyes). -->
   <!-- Load after WeatherFX exists, but before game.js calls WeatherFX.init(), so daylight windows always capture the real overlay dependencies. -->
@@ -977,7 +979,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261223hd5206f6"></script>
+  <script src="js/cloud-forest-fog.js?v=20261224h8499f6c"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads

@@ -570,16 +570,25 @@
 
   function enterRoofSupport(hatch) {
     const player = deps?.player;
-    if (!player || deps?.getCurrentArea?.() !== 'town' || player.health <= 0
+    if (!player || deps?.getCurrentArea?.() !== (hatch?.area || 'town') || player.health <= 0
         || !Number.isFinite(hatch?.topY) || !Number.isInteger(hatch.col) || !Number.isInteger(hatch.row)) return false;
     const x=player.x/deps.TILE,z=player.y/deps.TILE; // Exact tile of the confirmed interior-to-roof arrival.
     if (Math.floor(x)!==hatch.col || Math.floor(z)!==hatch.row) return false;
     if (player._freeJump) reset(player,'entering roof via ladder');
-    const roofState={area:'town',phase:'supported',feetY:hatch.topY,launchGround:hatch.topY,
+    const roofState={area:hatch.area || 'town',phase:'supported',feetY:hatch.topY,launchGround:hatch.topY,
       supportId:hatch.balconyId,vy:0,elapsed:0,source:'roof ladder',safeX:x,safeZ:z,lastX:x,lastZ:z}; // Normal raised-platform walking and fall-off are the only movement owners.
     player._freeJump=roofState;
     setElevation(player,roofState);
     debug.lastEvent='entered rooftop via confirmed interior ladder';
+    return true;
+  }
+
+  // Back to ordinary ground walking (a ladder down, not a fall).
+  function leaveRoofSupport() {
+    const player = deps?.player;
+    if (!player) return false;
+    reset(player, 'climbed down');
+    player.physicalFeetY = deps.worldSurfaceY?.(player.x, player.y) ?? player.physicalFeetY;
     return true;
   }
 
@@ -722,6 +731,7 @@
   window.PlayerJump = Object.freeze({
     init(injected) { deps = injected; },
     start, startVault, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
+    leaveRoofSupport,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
     // Independent of the local player's grounded/airborne state; always

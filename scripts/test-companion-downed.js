@@ -232,8 +232,14 @@ assert.equal(PD.getFocusTarget(), null, 'focus clears when the target dies');
 
 // Hits cost time; untouched kills do not count, but participation never expires.
 const timeBefore = PD.debugSnapshot().remainingS;
-PD.noteHitWhileDowned();
-assert.equal(PD.debugSnapshot().remainingS, timeBefore - 2, 'each hit taken costs 2 seconds of bleed-out');
+PD.noteHitWhileDowned(14);
+assert.equal(PD.debugSnapshot().remainingS, timeBefore, 'hits right after going down are free');
+PD.update(PD.CONFIG.hitPenaltyWindowSeconds);
+const afterGrace = PD.debugSnapshot().remainingS;
+PD.noteHitWhileDowned(6);
+assert(Math.abs(PD.debugSnapshot().remainingS - (afterGrace - 0.3)) < 1e-9, 'a hit costs 50ms per point of raw damage');
+for (let i = 0; i < 8; i++) PD.noteHitWhileDowned(14);
+assert(Math.abs(PD.debugSnapshot().remainingS - (afterGrace - PD.CONFIG.hitPenaltyMaxSeconds)) < 1e-9, 'a crowd cannot exceed the window cap');
 PD.noteKill({ id: 'nobody-hit-this', def: { hostile: true } });
 assert.equal(PD.isDowned(), true, 'a kill neither the player nor the companion contributed to does not count');
 nowMs += 20000;

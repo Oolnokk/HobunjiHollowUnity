@@ -45,13 +45,18 @@ assert.equal(reg.nearestPlayer(90, 0, { aliveOnly: true }), local, 'downed playe
 // Hits while down cost bleed-out time, never health.
 const t0 = rps.remainingBleedOutS(d);
 dmg.hit(d, 10, 0, 0, 0, { tag: 'sharp' });
-assert.equal(rps.remainingBleedOutS(d), t0 - 2);
+assert.equal(rps.remainingBleedOutS(d), t0, 'grace right after going down');
+scheduled.RemotePlayerState({ deltaMs: 2000 });
+dmg.hit(d, 6, 0, 0, 0, { tag: 'sharp' });
+assert.ok(Math.abs(rps.remainingBleedOutS(d) - (t0 - 2.3)) < 1e-9, 'a hit costs 50ms per point of raw damage');
+for (let i = 0; i < 8; i++) dmg.hit(d, 10, 0, 0, 0, { tag: 'sharp' });
+assert.equal(rps.remainingBleedOutS(d), t0 - 3, 'a crowd cannot exceed the window cap');
 assert.equal(d.health, 1);
 
 // Bleed-out ticks independently; killing revives at half health.
 assert.equal(t0, 10, 'remote player starts half full');
 scheduled.RemotePlayerState({ deltaMs: 1000 });
-assert.equal(rps.remainingBleedOutS(d), t0 - 3);
+assert.equal(rps.remainingBleedOutS(d), t0 - 4);
 const events = []; rps.onEvent(e => events.push(e.type));
 assert.equal(rps.noteKillBy(d), true);
 assert.equal(rps.isDowned(d), false);

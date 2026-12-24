@@ -26,9 +26,8 @@ assert.doesNotMatch(source, /addRoundedLip|oursMid|theirsMid/, 'surface geometry
 assert.match(source, /MeshBasicMaterial/, 'surface material must avoid an expensive whole-zone normal solve');
 assert.match(source, /isWildernessGrassChunkGroup|isRichFoliageBillboard/, 'grass-blade billboards under the surface cap must be hidden');
 assert.match(source, /setGrassHidden\(grassHiddenScene, false\)/, 'grass visibility must be restored when leaving the surface zone');
-assert.match(source, /window\.HobunjiSurfaceStretchUV/, 'snow UV must stretch-map across connected micro-plateau surfaces');
-assert.match(source, /angleToleranceDeg:\s*89/, 'snow stretch mapping must keep the flat cap and rooted micro-inclines in one connected UV mass');
-assert.match(source, /combined = stretchMapSurfaceUv\(combined, mode\)/, 'both snow and slush use connected stretch-to-fit UVs');
+assert.doesNotMatch(source, /HobunjiSurfaceStretchUV\??\./, 'caps must not be perimeter-fitted: that collapsed whole lobes onto the PNG black border');
+assert.match(source, /function capCoordinate\(/, 'snow and slush share one zone-wide nine-slice stretch');
 assert.doesNotMatch(source, /uv\.push\(0,0, 1,0, 0,1, 1,1\)/, 'must not fall back to one naive 0-1 UV square per tile');
 
 assert.match(source, /MODE_PRESETS/, 'snow and slush must share one mode-driven preset table');
@@ -107,3 +106,21 @@ console.log('Static slush footprint checks passed.');
   refresh({depth:0},{userData:{hobunjiWaterTileFootprint:bad}},.1);
   assert.strictEqual(bad.slushTileHeights[0],Infinity,'unknown wet tile does not become dry on melt');
 }
+
+// Cap UVs: nine-sliced and monotonic over the zone, with ink only on the real rooted perimeter.
+{
+  const start = source.indexOf('  function capCoordinate('), end = source.indexOf('  function addMicroPlateauTile(', start);
+  const push = new Function('PNG_EDGE_FRACTION', 'PNG_NATIVE_TILES', 'INK_UV', source.slice(start, end) + '\nreturn pushCapUv;')(0.32, 6, 0.08);
+  const state = { minCol: 0, width: 190, rows: 190 };
+  let last = -1;
+  for (let x = 2; x <= 188; x++) {
+    const uv = [];
+    push(state, uv, x, 95);
+    assert(uv[0] > last && uv[0] >= 0.32 && uv[0] <= 0.68, 'interior snow never samples the inked border');
+    last = uv[0];
+  }
+  const lip = [];
+  push(state, lip, 95, 95, true, false, false, true);
+  assert.deepStrictEqual(lip, [-0.08, 1.08], 'rooted lips sample the ink border on their own side');
+}
+console.log('Cap UV checks passed.');

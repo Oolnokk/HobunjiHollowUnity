@@ -12,15 +12,15 @@
   // `DamageAuthority.hit(remotePlayer, ...)` lands here instead of nowhere.
   //
   // Rules mirror PlayerDowned.CONFIG: lethal damage puts a player down at 1
-  // Health with a bleed-out timer; each hit while down costs time; a kill by
+  // Health with a bleed-out timer; hits while down cost time by raw damage (capped); a kill by
   // the player (or their companion) revives them at half Health; running out
   // of time respawns them.
 
-  const DEFAULTS = { bleedOutSeconds: 20, initialBleedOutSeconds: 10, reviveSecondsPerPulse: 1, reviveHealthFraction: 0.5, hitPenaltySeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
+  const DEFAULTS = { bleedOutSeconds: 20, initialBleedOutSeconds: 10, reviveSecondsPerPulse: 1, reviveHealthFraction: 0.5, hitPenaltySecondsPerDamage: 0.05, hitPenaltyMaxSeconds: 1, hitPenaltyWindowSeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
   const cfg = () => ({ ...DEFAULTS, ...(window.PlayerDowned?.CONFIG || {}) });
   const clockNow = () => (window.SimClock ? window.SimClock.now() : performance.now());
 
-  const states = new WeakMap();        // player -> { remainingS }
+  const states = new WeakMap();        // player -> { remainingS, totalS, hitWindowS, hitBudgetS, episode }
   const tracked = new Set();           // players being ticked
   const listeners = new Set();
   let respawnPoint = null;             // (player) => { x, y, areaId? } | null
@@ -50,7 +50,7 @@
 
   function down(player, reason) {
     const c = cfg(); // Each remote avatar owns its own countdown and full-bar threshold.
-    states.set(player, { remainingS: c.initialBleedOutSeconds, totalS: c.bleedOutSeconds, episode: Symbol('combat-down') });
+    states.set(player, { remainingS: c.initialBleedOutSeconds, totalS: c.bleedOutSeconds, hitWindowS: c.hitPenaltyWindowSeconds, hitBudgetS: 0, episode: Symbol('combat-down') });
     player.health = cfg().downedHealth;
     player._downed = true;
     player.vx = 0; player.vy = 0;
@@ -142,8 +142,14 @@
     if (!tracked.has(player)) attach(player);
     const env = opts?.environmentalImpact === true;
     if (player._inCutscene) return { applied: 0, lethal: false }; // Watching a shared cutscene: cannot be hurt (js/shared-cutscene.js).
-    if (states.has(player)) { // Down: a hit only shortens the timer.
-      if (!env) states.get(player).remainingS = Math.max(0, states.get(player).remainingS - cfg().hitPenaltySeconds);
+    if (states.has(player)) { // Down: a hit only shortens the timer, by raw damage up to a per-window cap.
+      const s = states.get(player), c = cfg();
+      if (!env && amount > 0) {
+        if (s.hitWindowS <= 1e-9) { s.hitWindowS = c.hitPenaltyWindowSeconds; s.hitBudgetS = c.hitPenaltyMaxSeconds; }
+        const cost = Math.min(s.hitBudgetS, amount * c.hitPenaltySecondsPerDamage);
+        s.hitBudgetS -= cost;
+        s.remainingS = Math.max(0, s.remainingS - cost);
+      }
       return { applied: 0, lethal: false };
     }
     if (!env && clockNow() < (Number(player.invulnUntil) || 0)) return { applied: 0, lethal: false };
@@ -173,7 +179,7 @@
     if (!Number.isFinite(dt) || dt < 0) return;
     for (const p of tracked) {
       const s = states.get(p);
-      if (s) { s.remainingS -= dt; if (s.remainingS <= 1e-9) die(p, 'bleed-out'); }
+      if (s) { s.remainingS -= dt; s.hitWindowS = Math.max(0, s.hitWindowS - dt); if (s.remainingS <= 1e-9) die(p, 'bleed-out'); }
     }
   }
 
