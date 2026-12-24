@@ -383,14 +383,17 @@
     thin(mask, w, h);
     const lineLength = mask.reduce((s, v) => s + v, 0);
     const stroke = lineLength ? Math.max(2, Math.min(40, dark / lineLength)) : 6;
-    const graph = tidy(skeletonGraph(mask, w), stroke);
+    // High tolerance also merges joints bunched at one corner, up to three stroke widths apart.
+    const graph = tidy(skeletonGraph(mask, w), Math.max(stroke, Math.min(tolerance, stroke * 3)));
     const rig = { loop: [], inner: [], bones: [], bind: {}, margin: Math.round(stroke / 2) + 8 };
     const points = {}, links = {}, nodeIds = {};
     let count = 0;
     const joint = p => { const id = 'J' + (++count); points[id] = [+(p[0] - 1).toFixed(1), +(p[1] - 1).toFixed(1)]; links[id] = new Set(); return id; };
     const node = n => nodeIds[n] || (nodeIds[n] = joint(graph.nodes[n]));
     const connect = (a, b) => { if (a !== b) { links[a].add(b); links[b].add(a); } };
-    for (const edge of graph.edges) {
+    // Straightest first, so a straight line takes the direct bone and a bent one between the same joints keeps its corner.
+    const bend = ({ path }) => path.reduce((far, p) => Math.max(far, segmentDistance(p, path[0], path[path.length - 1])), 0);
+    for (const edge of graph.edges.slice().sort((x, y) => bend(x) - bend(y))) {
       const a = node(edge.a), b = node(edge.b);
       // A closed stroke needs two inner points; a second line between the same joints needs one.
       const need = a === b ? 2 : links[a].has(b) ? 1 : 0;
@@ -407,6 +410,12 @@
         ? simplify(opaque.slice(0, half + 1), tolerance, 1).slice(0, -1).concat(simplify(opaque.slice(half).concat([opaque[0]]), tolerance, 1).slice(0, -1))
         : opaque;
       loop = around.map(p => joint([p[0] + 1, p[1] + 1]));
+      for (const id of Object.keys(links)) { // Stroke joints on a silhouette corner become that corner.
+        const near = !loop.includes(id) && loop.find(k => Math.hypot(points[k][0] - points[id][0], points[k][1] - points[id][1]) < stroke * 1.5);
+        if (!near) continue;
+        for (const other of links[id]) { links[other].delete(id); connect(near, other); }
+        delete links[id];
+      }
     }
     rig.loop = loop;
     const onLoop = new Set(loop.map((id, i) => [id, loop[(i + 1) % loop.length]].sort().join()));
@@ -417,7 +426,13 @@
     return rig;
   }
 
-  root.ClothingSkinDeform = { SCHEMA, triangulate, meshTriangles, warp, uncovered, autorig };
+  // Widens the margin until the art is skinned again: one bone over an arched line must still carry the arch.
+  function fitMargin(src, sw, sh, rig, max = 200) {
+    while (rig.margin < max && uncovered(src, sw, sh, rig)) rig.margin = Math.min(max, rig.margin + 6);
+    return rig;
+  }
+
+  root.ClothingSkinDeform = { SCHEMA, triangulate, meshTriangles, warp, uncovered, autorig, fitMargin };
   if (typeof document === 'undefined') return;
 
   // ---------------------------------------------------------------- editor ---
@@ -425,7 +440,7 @@
   const make = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
   const clone = value => JSON.parse(JSON.stringify(value));
   const newRig = () => ({ schema: SCHEMA, margin: 16, loop: [], inner: [], bones: [], bind: {}, targets: {} });
-  const S = { sprites: [], slot: null, source: null, reference: null, rig: newRig(), tool: 'deform', picked: null, undo: [], drag: null, previewRun: 0 };
+  const S = { sprites: [], slot: null, source: null, loaded: new Map(), reference: null, rig: newRig(), tool: 'deform', picked: null, undo: [], drag: null, previewRun: 0 };
   let panel = null;
 
   const bridge = () => root.HobunjiFitBridge;
@@ -464,9 +479,12 @@
         <label>Reference <select id="sdReference" style="max-width:80vw"></select></label>
         <button type="button" id="sdClose">Close</button>
       </div>
+      <details id="sdGroupBox" style="margin-top:6px"><summary id="sdGroupLabel">Deform together with…</summary>
+        <div id="sdGroup" style="display:flex;gap:4px 14px;flex-wrap:wrap;padding:4px 0"></div>
+      </details>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
         <button type="button" id="sdAuto">✨ Auto-rig</button>
-        <label>Sensitivity <input id="sdSense" type="range" min="0.5" max="30" step="0.5" value="6"> <span id="sdSenseValue">6</span></label>
+        <label>More bones <input id="sdSense" type="range" min="0" max="100" step="1" value="41" aria-label="Auto-rig: more or fewer bones"> Fewer bones <span style="opacity:.7">(bend <span id="sdSenseValue">5.8</span> px)</span></label>
         <button type="button" data-sd="outline">1 · Skin outline</button>
         <button type="button" data-sd="inner">Inner joint</button>
         <button type="button" data-sd="bone">Bone</button>
@@ -481,7 +499,7 @@
         <div style="flex:1 1 320px;max-width:760px">
           <canvas id="sdStage" style="width:100%;touch-action:none;background:repeating-conic-gradient(#475569 0 25%,#64748b 0 50%) 0 0/24px 24px"></canvas>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
-            <label>Margin <input id="sdMargin" type="range" min="2" max="48" step="1"></label>
+            <label>Margin <input id="sdMargin" type="range" min="2" max="200" step="1"></label>
             <label>Stroke scale <input id="sdStroke" type="range" min="0.5" max="2" step="0.01"></label>
             <label>Reference opacity <input id="sdOpacity" type="range" min="0" max="1" step="0.05" value="0.35"></label>
           </div>
@@ -497,12 +515,12 @@
         <label>Load rig <input id="sdRigFile" type="file" accept=".json,application/json"></label>
         <label>Library <select id="sdLibrary"><option value="">—</option><option value="./rigs/oldhighlandskasa-rear.json">Old Highlands Kasa rear</option></select></label>
         <button type="button" id="sdSaveRig">Download rig</button>
-        <button type="button" id="sdSavePng">Download PNG</button>
+        <button type="button" id="sdSavePng">Download PNG(s)</button>
       </div>
       <div id="sdStatus" role="status" style="margin-top:6px"></div>`;
     document.body.appendChild(panel);
     $('#sdAuto').onclick = () => { snapshot(); autoRig(); };
-    $('#sdSense').oninput = () => { $('#sdSenseValue').textContent = $('#sdSense').value; };
+    $('#sdSense').oninput = () => { $('#sdSenseValue').textContent = sensitivity(); };
     $('#sdSense').onchange = () => { if (S.auto) autoRig(); }; // Live retune until the rig is edited by hand.
     $('#sdClose').onclick = () => { panel.style.display = 'none'; };
     panel.querySelectorAll('[data-sd]').forEach(b => { b.onclick = () => setTool(b.dataset.sd); });
@@ -533,7 +551,9 @@
       try { await useRig(await (await fetch(e.target.value)).json()); } catch (error) { status('Rig not loaded: ' + error.message); }
     };
     $('#sdSaveRig').onclick = () => download(URL.createObjectURL(new Blob([JSON.stringify(S.rig, null, 1)], { type: 'application/json' })), S.slot.name.replace(/\.png$/i, '') + '.rig.json');
-    $('#sdSavePng').onclick = () => output().toBlob(blob => download(URL.createObjectURL(blob), S.slot.name), 'image/png');
+    $('#sdSavePng').onclick = () => {
+      for (const { slot, canvas } of outputs()) canvas.toBlob(blob => download(URL.createObjectURL(blob), slot.name), 'image/png');
+    };
     const stage = $('#sdStage');
     stage.onpointerdown = pointerDown;
     stage.onpointermove = pointerMove;
@@ -567,6 +587,7 @@
     $('#sdSprite').innerHTML = options;
     $('#sdReference').innerHTML = '<option value="">none</option>' + options;
     S.reference = null;
+    S.loaded.clear(); // Another item or species may reuse a file name.
     const keep = S.sprites.findIndex(s => s.name === S.slot?.name);
     const rear = S.sprites.findIndex(s => s.rear);
     await chooseSprite(keep >= 0 ? keep : Math.max(0, rear));
@@ -584,6 +605,7 @@
     S.rig = saved?.schema === SCHEMA ? saved : newRig();
     S.rig.targets[S.slot.name] ||= { size: [image.naturalWidth, image.naturalHeight], stroke: 1, joints: clone(S.rig.bind) };
     if (saved?.source) S.source = pixels(await loadImage(new URL(saved.source, location.href).href));
+    await loadGroup();
     setTool(S.rig.loop.length < 3 ? 'outline' : 'deform');
     changed();
   }
@@ -601,20 +623,87 @@
     next.targets = { [S.slot.name]: own || { size, stroke: 1, joints: clone(next.bind) } };
     S.rig = next;
     if (next.source) S.source = pixels(await loadImage(new URL(next.source, location.href).href));
+    await loadGroup();
     setTool('deform');
     changed();
   }
 
+  // Exponential slider: fine control at the low end, up to 200 px of bend per bone at the top.
+  const sensitivity = () => +(0.5 * 400 ** ($('#sdSense').value / 100)).toFixed(1);
+
+  // ---- sprites deformed as one: they share the selected sprite's rig ----
+  const groupSlots = () => (S.rig.group || []).map(name => S.sprites.find(sprite => sprite.name === name))
+    .filter(slot => slot && slot !== S.slot && S.loaded.has(slot.name));
+
+  async function loadMember(slot) {
+    if (!S.loaded.has(slot.name)) S.loaded.set(slot.name, pixels(await loadImage(slot.url)));
+  }
+
+  async function loadGroup() {
+    for (const slot of S.sprites) if (slot !== S.slot && S.rig.group?.includes(slot.name)) await loadMember(slot);
+    const box = $('#sdGroup');
+    box.textContent = '';
+    for (const slot of S.sprites) {
+      if (slot === S.slot) continue;
+      const label = document.createElement('label'), check = document.createElement('input');
+      check.type = 'checkbox'; check.value = slot.name;
+      check.onchange = async () => {
+        try {
+          if (check.checked) await loadMember(slot);
+          snapshot();
+          S.rig.group = (S.rig.group || []).filter(name => name !== slot.name).concat(check.checked ? [slot.name] : []);
+          changed();
+        } catch (error) { status(error.message); }
+      };
+      label.append(check, ' ' + slot.label);
+      box.appendChild(label);
+    }
+  }
+
+  // Selected sprite plus its group in the item's layer order.
+  const members = () => {
+    const group = groupSlots();
+    return S.sprites.filter(slot => slot === S.slot || group.includes(slot))
+      .map(slot => ({ slot, source: slot === S.slot ? S.source : S.loaded.get(slot.name) }));
+  };
+
+  // The shared rig in one member's own pixel space (identical for equal-sized sprites).
+  function memberPose({ source }) {
+    const t = target(), size = source === S.source ? t.size : [source.canvas.width, source.canvas.height];
+    const scale = (joints, fx, fy) => Object.fromEntries(Object.entries(joints).map(([id, [x, y]]) => [id, [x * fx, y * fy]]));
+    const bind = scale(S.rig.bind, source.canvas.width / S.source.canvas.width, source.canvas.height / S.source.canvas.height);
+    return { rig: { ...S.rig, bind }, target: { size, stroke: t.stroke, joints: scale(t.joints, size[0] / t.size[0], size[1] / t.size[1]) } };
+  }
+
+  function outputs() {
+    return members().map(member => {
+      if (S.rig.loop.length < 3) return { slot: member.slot, canvas: member.source.canvas };
+      const { rig, target: t } = memberPose(member), c = make(t.size[0], t.size[1]);
+      const data = warp(member.source.data, member.source.canvas.width, member.source.canvas.height, rig, t);
+      c.getContext('2d').putImageData(new ImageData(data, t.size[0], t.size[1]), 0, 0);
+      return { slot: member.slot, canvas: c };
+    });
+  }
+
+  function composite(canvases, [w, h]) {
+    const c = make(w, h), x = c.getContext('2d');
+    for (const canvas of canvases) x.drawImage(canvas, 0, 0, w, h);
+    return c;
+  }
+
+  const boundArt = () => composite(members().map(m => m.source.canvas), [S.source.canvas.width, S.source.canvas.height]);
+
   function autoRig() {
-    const { canvas, data } = S.source, t = target();
-    const found = autorig(data, canvas.width, canvas.height, { tolerance: +$('#sdSense').value });
+    const art = pixels(boundArt()), t = target(), [w, h] = [art.canvas.width, art.canvas.height];
+    const found = autorig(art.data, w, h, { tolerance: sensitivity() });
     if (found.loop.length < 3) { status('No outline found on this sprite.'); return; }
-    S.rig = { ...newRig(), ...found, source: S.rig.source };
+    fitMargin(art.data, w, h, found);
+    S.rig = { ...newRig(), ...found, source: S.rig.source, group: S.rig.group };
     S.rig.targets = { [S.slot.name]: { size: t.size, stroke: t.stroke, joints: clone(found.bind) } };
     setTool('deform');
     changed();
     S.auto = true;
-    $('#sdHelp').textContent = `${Object.keys(found.bind).length} joints found. Lower the sensitivity for more bones, raise it for fewer.`;
+    $('#sdHelp').textContent = `${Object.keys(found.bind).length} joints found. Slide toward Fewer bones if that is too many.`;
   }
 
   function snapshot() {
@@ -643,13 +732,6 @@
   const shown = () => editingBind() ? S.rig.bind : target().joints;
   const view = () => editingBind() ? [S.source.canvas.width, S.source.canvas.height] : target().size;
 
-  function output() {
-    const t = target(), c = make(t.size[0], t.size[1]);
-    const data = warp(S.source.data, S.source.canvas.width, S.source.canvas.height, S.rig, t);
-    c.getContext('2d').putImageData(new ImageData(data, t.size[0], t.size[1]), 0, 0);
-    return c;
-  }
-
   const zoomFor = () => Math.max(1, Math.min(6, Math.floor(1100 / view()[0])));
 
   function segments() {
@@ -667,7 +749,7 @@
     if (S.reference) { x.globalAlpha = +$('#sdOpacity').value; x.drawImage(S.reference, 0, 0, w * z, h * z); }
     x.globalAlpha = 1;
     const rigged = S.rig.loop.length >= 3;
-    x.drawImage(editingBind() || !rigged ? S.source.canvas : S.cache || S.source.canvas, 0, 0, w * z, h * z);
+    x.drawImage(editingBind() || !rigged || !S.cache ? boundArt() : S.cache, 0, 0, w * z, h * z);
     const joints = shown(), px = stage.width / Math.max(1, stage.clientWidth); // one CSS pixel in canvas units
     const line = (a, b) => { x.beginPath(); x.moveTo(joints[a][0] * z, joints[a][1] * z); x.lineTo(joints[b][0] * z, joints[b][1] * z); x.stroke(); };
     if (rigged) { // margin edge: art beyond it is left out
@@ -686,14 +768,22 @@
     }
   }
 
+  function render() {
+    S.outputs = outputs();
+    S.cache = composite(S.outputs.map(o => o.canvas), target().size);
+  }
+
   function changed() {
     const t = target();
     if (!t) return;
-    S.cache = S.rig.loop.length >= 3 ? output() : null;
+    render();
+    const group = groupSlots().map(slot => slot.name);
+    panel.querySelectorAll('#sdGroup input').forEach(c => { c.checked = group.includes(c.value); });
+    $('#sdGroupLabel').textContent = group.length ? `Deforming ${group.length + 1} sprites as one` : 'Deform together with…';
     $('#sdMargin').value = S.rig.margin; $('#sdStroke').value = t.stroke;
     draw();
     try { localStorage.setItem(storeKey(), JSON.stringify(S.rig)); } catch (_) {}
-    const lost = S.cache ? uncovered(S.source.data, S.source.canvas.width, S.source.canvas.height, S.rig) : 0;
+    const lost = S.rig.loop.length < 3 ? 0 : members().reduce((sum, m) => sum + uncovered(m.source.data, m.source.canvas.width, m.source.canvas.height, memberPose(m).rig), 0);
     status(lost ? `${lost} visible pixels are outside the dashed margin and will be left out.` : '');
     preview();
   }
@@ -702,7 +792,7 @@
     const run = ++S.previewRun, note = $('#sdPreviewStatus');
     note.textContent = 'Rendering…';
     try {
-      const result = await bridge().preview(S.slot.path, S.slot.rear, S.cache || S.source.canvas, run);
+      const result = await bridge().preview(S.outputs.map(o => ({ path: o.slot.path, rear: o.slot.rear, canvas: o.canvas })), run);
       if (run !== S.previewRun) return;
       for (const [id, canvas] of [['#sdFront', result.front], ['#sdBehind', result.behind]]) {
         const c = $(id); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0);
@@ -788,7 +878,7 @@
     S.drag.queued = requestAnimationFrame(() => {
       if (!S.drag) return;
       S.drag.queued = 0;
-      if (!editingBind()) { S.cache = output(); draw(); }
+      if (!editingBind()) { render(); draw(); }
     });
   }
 

@@ -744,25 +744,30 @@ window.addEventListener('hobunji-clothing-fit-three-ready',()=>{
 window.HobunjiFitBridge={
   context:()=>({garment:garmentRecord(),species:E.species.value,gender:E.gender.value,
     assetUrl}),
-  async preview(path,rear,canvas,version){ // version keys the art: tint results are cached by url, so each edit needs its own.
+  async preview(sprites,version){ // version keys the art: tint results are cached by url, so each edit needs its own.
     const runtime=await runtimePortraitSet();
     const garment=garmentRecord(),option=R.three.cosmetics?.optionCache?.get(garment?.id);
     if(!option)throw new Error('the game has no portrait option for this item');
-    const variant=`${E.species.value}_${E.gender.value}`,wanted=String(path).replace(/^\.\//,'').replace(/^assets\//,'');
-    const key=`${wanted}#skin-deform-${version}`,same=url=>String(url||'').endsWith(wanted);
-    const layers=(option.variantLayers?.[variant]||option.layers||[]).map(layer=>{
-      const next={...layer};
-      if(!rear&&same(layer.url)){next.url=key;if(layer.behindUrl===undefined)next.behindUrl=key}
-      if(rear&&same(layer.behindUrl))next.behindUrl=key;
-      return next;
+    const variant=`${E.species.value}_${E.gender.value}`,overrides=new Map();
+    let layers=option.variantLayers?.[variant]||option.layers||[];
+    sprites.forEach(({path,rear,canvas},index)=>{
+      const wanted=String(path).replace(/^\.\//,'').replace(/^assets\//,'');
+      const key=`${wanted}#skin-deform-${version}-${index}`,same=url=>String(url||'').endsWith(wanted);
+      canvas.naturalWidth=canvas.width;canvas.naturalHeight=canvas.height; // The portrait renderer reads natural dimensions.
+      overrides.set(key,canvas);
+      layers=layers.map(layer=>{
+        const next={...layer};
+        if(!rear&&same(layer.url)){next.url=key;if(layer.behindUrl===undefined)next.behindUrl=key}
+        if(rear&&same(layer.behindUrl))next.behindUrl=key;
+        return next;
+      });
     });
-    canvas.naturalWidth=canvas.width;canvas.naturalHeight=canvas.height; // The portrait renderer reads natural dimensions.
     const slot=canonicalPreviewSlot(garment.slot)||garment.slot;
     const profile={...runtime.profile,[slot]:{...option,onlyExactSpeciesVariant:true,variantLayers:{...option.variantLayers,[variant]:layers}}};
     window.ensurePortraitClothingPaletteColors?.(profile,window.NpcAvatarPreview?.seededRng?.(`skin-deform:${variant}:${garment.id}`));
     const size=runtime.front.width,make=()=>Object.assign(document.createElement('canvas'),{width:size,height:size});
     const front=make(),behind=make(),options={seatId:'clothing-fit-runtime',forceEyesOpen:true,
-      layerImageOverrides:new Map([[key,canvas]]),layerImageOverrideVersion:`skin-${version}`};
+      layerImageOverrides:overrides,layerImageOverrideVersion:`skin-${version}`};
     await window.NpcAvatarPreview.renderProfileToCanvas(front,profile,options);
     await window.NpcAvatarPreview.renderProfileToCanvas(behind,profile,{...options,portraitView:'behind'});
     return{front,behind};

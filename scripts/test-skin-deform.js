@@ -44,4 +44,7 @@ const fine=Skin.autorig(art,W,H,{tolerance:1}),coarse=Skin.autorig(art,W,H,{tole
 assert(fine.loop.length>coarse.loop.length,`low sensitivity builds more bones (${fine.loop.length} vs ${coarse.loop.length})`);
 assert(coarse.loop.length>=3&&coarse.loop.length<=5,'high sensitivity keeps the arch as one bone: '+coarse.loop.length);
 assert(Skin.triangulate(fine).length>=fine.loop.length-2,'auto rigs triangulate');
+// Very high sensitivity: straight bones over an arch, with the margin widened to keep the arch.
+const huge=Skin.autorig(art,W,H,{tolerance:200});
+assert(Skin.uncovered(art,W,H,Skin.fitMargin(art,W,H,{...huge,margin:4}))===0,'the widened margin keeps every pixel');
 console.log('Skin + deform core, autorig and kasa rig passed.');
