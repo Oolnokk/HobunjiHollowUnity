@@ -806,7 +806,8 @@
         const p=holder.userData.targetScratch ||= new window.THREE.Vector3(); // Attachment transforms follow a moved/rotated/scaled table.
         holder.getWorldPosition(p);
         const box=holder.userData.focusBox ||= {min:{},max:{}};
-        Object.assign(box.min,{x:p.x-.23,y:p.y,z:p.z-.23});Object.assign(box.max,{x:p.x+.23,y:p.y+.35,z:p.z+.23});
+        const aim=holder.userData.surfacePlacement, half=aim.targetHalf??.23, low=p.y+(aim.targetBase??0); // Small or oversized displays size their own aim box.
+        Object.assign(box.min,{x:p.x-half,y:low,z:p.z-half});Object.assign(box.max,{x:p.x+half,y:low+(aim.targetHeight??.35),z:p.z+half});
         focusCandidates.push({kind:'service',entry,holder,provider,placement:holder.userData.surfacePlacement,box});
       }
     }
@@ -831,7 +832,8 @@
     if (socialFocus) { focused = socialFocus; return focused; }
     const furnitureFocus = furnitureHit?.candidate || null; // Still respects unrelated furniture blockers.
     if (furnitureFocus?.kind === 'burdenPlate') { focused = furnitureFocus; return focused; }
-    if (furnitureFocus?.kind === 'blocker' && furnitureFocus.entry.record.serviceId) {
+    const hostsDisplay = entry => focusCandidates.some(candidate => candidate.kind === 'service' && candidate.entry.record.hostId === entry.id); // e.g. a spit standing over a campfire.
+    if (furnitureFocus?.kind === 'blocker' && (furnitureFocus.entry.record.serviceId || hostsDisplay(furnitureFocus.entry))) {
       unobstructedCandidates.length = 0;
       for (const candidate of focusCandidates) {
         // Only the hit table's own broad-phase blocker is ignored. An unrelated
@@ -839,7 +841,7 @@
         if (candidate !== furnitureFocus) unobstructedCandidates.push(candidate);
       }
       const visible = deps.focusCandidates(unobstructedCandidates, 40)?.candidate;
-      focused = visible?.kind === 'service' && visible.entry === furnitureFocus.entry
+      focused = visible?.kind === 'service' && (visible.entry === furnitureFocus.entry || visible.entry.record.hostId === furnitureFocus.entry.id)
         ? visible : furnitureFocus;
     } else {
       // Preserve aimed characters, chairs, storage and solid blockers; only use the

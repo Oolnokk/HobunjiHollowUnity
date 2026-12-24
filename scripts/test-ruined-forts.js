@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 
 const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
-for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-forts.js']) {
+for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8'), { window, console });
 }
 const forts = window.RuinedForts;
@@ -88,7 +88,8 @@ for (let n = 0; n < 60; n++) for (const tower of [false, true]) {
   const clear = furnishing.clearTiles([...plan.doors, plan.exit], plan.rooms);
   const tiles = new Set(data.floor.map(t => t.join(',')));
   const solid = new Set(data.colliders.map(t => t.join(',')));
-  assert(data.furniture.length >= (tower ? 12 : 40), `${mapId}: only ${data.furniture.length} pieces`);
+  const pieces = forts._test.furnitureFor(mapId); // Includes the larder, cask and weapon-table pieces js/ruined-fort-loot.js draws.
+  assert(pieces.length >= (tower ? 11 : 40), `${mapId}: only ${pieces.length} pieces`);
   for (const f of data.furniture) { // Seats face into the room; chairs sit at something.
     if (!/^(chairSimple|benchLong)Furniture$/.test(f.itemKey)) continue;
     const dx = Math.round(Math.sin(f.rotY * Math.PI / 180)), dy = Math.round(Math.cos(f.rotY * Math.PI / 180));

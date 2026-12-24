@@ -19,6 +19,7 @@
   const SIZE = {
     bedrollFurniture: [1, 2], benchFurniture: [2, 1], benchLongFurniture: [3, 1], bookshelfFurniture: [2, 1],
     deskFurniture: [2, 1], wardrobeFurniture: [2, 1], rugFurniture: [2, 2],
+    fortFoodShelfFurniture: [2, 1], fortCaskStackFurniture: [2, 1], // Drawn by js/ruined-fort-loot.js.
   };
   const WALKABLE = new Set(['rugFurniture']);
   const FACE = { south: 0, east: 90, north: 180, west: 270 }; // rotY that turns a piece's front (+z at 0) that way.
@@ -47,9 +48,8 @@
       at('crateStack', 1, 13), at('bedroll', 1, 14, 'east'), at('bedroll', 1, 16, 'east'), at('crateStack', 1, 17),
       at('wardrobe', 2, 17, 'north'), at('stool', 4, 17, 'north'),
     ] },
-    { pieces: [ // Storeroom: stock lines the far walls, leaving an aisle from door to door.
-      at('copperBarrel', 17, 13), at('crateStack', 17, 14), at('crateStack', 17, 16), at('copperBarrel', 17, 17),
-      at('bookshelf', 15, 17, 'north'), at('crateStack', 14, 17),
+    { pieces: [ // Larder: tall food shelves along the east wall either side of its ladder, casks along the south.
+      at('fortFoodShelf', 17, 13, 'west'), at('fortFoodShelf', 17, 16, 'west'), at('fortCaskStack', 14, 17, 'north'),
     ] },
     { mirror: true, pieces: [ // Captain's chamber: desk off the door line facing it, bed far off, statues flank the vault.
       at('statue', 7, 4), at('statue', 11, 4), at('bedroll', 5, 4, 'east'), at('standingLamp', 13, 4),
@@ -61,20 +61,20 @@
     ] },
     // Inside the walls: stores against the outer side, the walk left open.
     { pieces: [at('crateStack', 0, 6), at('copperBarrel', 0, 7), at('standingLamp', 0, 4)] },
-    { pieces: [at('crateStack', 0, 0), at('copperBarrel', 3, 0), at('crateStack', 3, 2)] },
+    { pieces: [at('crateStack', 0, 0), at('fortWeaponTable', 3, 0, 'west')] }, // Armory: its walls are left to shelves and weapon holders.
     { pieces: [at('crateStack', 18, 6), at('copperBarrel', 18, 7), at('standingLamp', 18, 4)] },
-    { pieces: [at('crateStack', 18, 0), at('copperBarrel', 15, 0), at('crateStack', 15, 2)] },
+    { pieces: [at('alchemyTable', 15, 0)] }, // Alchemy room: a working cauldron; shelves of stock on the walls.
   ];
 
   const TOWER = [
     { pieces: [] }, // Entry passage: two doorways, nothing else fits.
     { mirror: true, pieces: [ // Guardroom: fire and bed on one side, table on the other.
-      at('crateStack', 1, 8), at('campfire', 2, 10), at('bedroll', 1, 11), at('crateStack', 7, 8),
+      at('fortFoodShelf', 1, 8), at('campfire', 2, 10), at('bedroll', 1, 11), at('fortCaskStack', 6, 8),
       at('tableSmall', 6, 10), at('chairSimple', 7, 10, 'west'),
     ] },
     { pieces: [ // Captain's chamber.
       at('bedroll', 1, 3, 'east'), at('statue', 6, 3), at('standingLamp', 7, 3), at('chairSimple', 7, 4),
-      at('desk', 6, 5), at('wardrobe', 1, 6, 'north'),
+      at('desk', 6, 5), at('wardrobe', 1, 6, 'north'), at('fortWeaponTable', 2, 6, 'north'),
     ] },
     { pieces: [at('crateStack', 3, 0), at('crateStack', 5, 0)] },
   ];

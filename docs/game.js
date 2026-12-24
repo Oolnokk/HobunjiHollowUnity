@@ -37648,6 +37648,13 @@
         getCamera: () => camera, // Hides the brick ceiling from overhead views.
         getPlayer: () => player, exitBuilding, // Roof ladders and levers.
       });
+      window.RuinedFortLoot?.init({ // Purpose rooms and take-able loot inside ruined forts.
+        inventory, ITEM_DEFS, TOOL_ITEM_DEFS, METAL_DEFS, CREATURE_DB, EXTERIOR_ZONES, debugLog, showToast,
+        getGearInventory: () => gearInventory,
+        save: saveMemberWorldData,
+        refresh: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
+        markOutline: group => { _markOutline(group); _markFurnitureEdgeId(group); },
+      });
       window.BanditCamps?.init({
         clamp: window.FormatUtils.clamp,
         rnd,

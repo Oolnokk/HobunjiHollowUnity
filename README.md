@@ -444,3 +444,11 @@ Formula roll per enchantment on a recovered weapon:
 Every Harlyao chest (including secret and final chests) awards one equipment item: 50% bound weapon, 50% tier-weighted trinket. Artifacts, metal bars, mastery rewards and lockpicking material bonuses remain separate. The separate dev Hachutu temple retains its authored reward rules.
 
 The formula is part of the bound pack key, so pickup, custody, save/load and registration preserve its identity. Applied levels persist alongside the actual weapon enchantments and are visible in Garanki's services, the combat loadout and mobile diagnostics.
+
+## Ruined fort loot (`docs/js/ruined-fort-loot.js`)
+
+Fort rooms have a purpose: an armory, a larder with casks, a spit over the great-hall fire and an alchemy room. Loot lies on authored furniture (`config/furniture-authored/fort*.json`) through the Furniture Author's surface placements and is taken by aiming at it (`FurnitureTableSystem` service `fortLoot`).
+
+- Standing art (listed in `STANDING_ART`) is bunched in mixed clusters, rests on its widest opaque row, faces any way, and never passes paint through paint. Everything else lies in single-item heaps.
+- Size varies by category: wildly for pouches and loose piles, moderately for grown things, barely for made vessels.
+- Looted weapons are recorded in `gearInventory.foundWeapons`, which smithing and modular-part unlocks skip.
