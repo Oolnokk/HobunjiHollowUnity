@@ -306,8 +306,9 @@ const DEFAULT_BEHIND_LAYER_ORDER = [
   'sideLeft', 'rightSideHair',
   'baseLeftArm', 'baseTorso', 'baseRightArm',
   'head', 'frontHair',
-  'torsoClothing', 'overwear', 'hatUnder', 'hood', 'pauldron', 'hatOver',
-  'snowgoggles',
+  'torsoClothing', 'overwear',
+  'snowgoggles', // Rear goggle strap: it lies on the head, so every hat and hood covers it.
+  'hatUnder', 'hood', 'pauldron', 'hatOver',
   'hairBack',
 ];
 
@@ -1423,7 +1424,7 @@ function getProfileSpriteXforms(profile) {
     // Head
     if (headUrl) records.push({ part: 'head', url: headUrl, xform: getPortraitXformPreset('B') });
     // Facial hair and standard eyes after head, before ur-head. Tagged eye accessories
-    // can be promoted later so under-hood hats do not cover goggles.
+    // draw after the head overlays when an under-hood hat is worn, still beneath that hat.
     pushGroupRecords(facialHair);
     if (!eyesLayerAboveUnderHoodHat) pushGroupRecords(eyes);
     // Ur-head overlays
@@ -1434,8 +1435,8 @@ function getProfileSpriteXforms(profile) {
     if (!hatHidesFrontHair(hat, resolvedFighter)) pushGroupRecords(hairFront);
     pushGroupRecords(hairSide);
     // Hat (under hood), hood, pauldron, hat (over hood)
-    if (hatIsUnderHood) pushGroupRecords(hat);
     if (eyesLayerAboveUnderHoodHat) pushGroupRecords(eyes);
+    if (hatIsUnderHood) pushGroupRecords(hat);
     pushGroupRecords(mask);
     const hoodFront = resolveOptionLayers(hood, resolvedFighter).filter(layer => layer.pos !== 'back'); // Keep the exact wearer-fit hood sprite and transforms.
     const furPieces = furHoodProfileLayers(profile); // Both front/back-named animal pieces are visible in the hood stack.
@@ -1771,7 +1772,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const frontHairLayers   = [];  // front fringe hair, drawn after facial hair and ur-head overlays
   const rightSideHairLayers = [];  // right-side hairstyle, drawn between head and facial hair
   const hatUnderLayers   = [];  // hat front when configured to render under hoods
-  const elevatedEyeAccessoryLayers = []; // tagged eye accessories that render above under-hood hats
+  const elevatedEyeAccessoryLayers = []; // tagged eye accessories that render above the head overlays, under hats
   const hoodBackLayers = []; // authored hood rear pieces — breathing-warped behind the skull instead of repainting over it.
   const maskLayers = []; // Face masks share the head rig but equip independently from hoods.
   const hoodLayers    = [];  // hood front/opening pieces — breathing-warped above the skull.
@@ -2484,8 +2485,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // Non-mask species: mouth sprite overlays ur-head (drawn here so it sits above ur-head).
   if (mouthImg && !_isMaskSpecies) drawLayerWithEmote(mouthImg, getPortraitXformPreset('B'), 'none', mouthOpacity, mouthSpriteUrl);
   drawEmoteLayers(upperFaceLayers);
+  drawEmoteLayers(elevatedEyeAccessoryLayers); // Above the head overlays, but still under every hat.
   drawEmoteLayers(hatUnderLayers);
-  drawEmoteLayers(elevatedEyeAccessoryLayers);
   // The negotiated beard was drawn in its original location earlier.
   // Only the front hood is composited here; never redraw the beard above eyes,
   // head, cosmetics, or the face mask.

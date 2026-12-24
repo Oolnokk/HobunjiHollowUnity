@@ -143,10 +143,12 @@
     if (!entity) return;
     const used = Math.max(0, finite(payment.spent) + finite(payment.excess) + finite(payment.enhancedPaid)); // Actual action cost, including enhanced and black Stamina.
     if (used > 0 && finite(payment.dementedBefore, finite(rs()?.getAffliction?.(entity, 'dementedStamina'))) > 0) {
-      let sign = transaction.actionKind === 'offensiveHeldCharge' ? heldChargeSigns.get(entity) : null; // Preserve one direction across the same held action.
+      const continuous = transaction.actionKind === 'offensiveHeldCharge' || transaction.splitAttack === true; // Several payments, one action.
+      if (transaction.splitStart) heldChargeSigns.delete(entity);
+      let sign = continuous ? heldChargeSigns.get(entity) : null; // Preserve one direction across the same action.
       if (!sign) {
         sign = rng() < 0.5 ? -1 : 1;
-        if (transaction.actionKind === 'offensiveHeldCharge') heldChargeSigns.set(entity, sign);
+        if (continuous) heldChargeSigns.set(entity, sign);
       }
       const drift = used * DEMENTED_DEG_PER_POINT * DEG_TO_RAD * sign;
       rebaseTurn(entity, drift, finite(transaction.durationS, DEFAULT_ACTION_S)); // One event adds signed angular travel.

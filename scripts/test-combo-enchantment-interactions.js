@@ -14,10 +14,11 @@ function run(read, assert) {
       isStaggered:()=>false,playerMeleeThreat:()=>({}),meleeHit:()=>hittable,
       beginStagedAction(o){const a={...o,totalS:o.windupS+o.strikeS+o.recoverS,phase:'windup',cancel(){if(this.cancelled)return;this.cancelled=true;this.phase='done';this.onCancel?.(this)}};pending.push(a);return a;},
       deps:{player,TILE:64,hostileObjects:hostiles,companionObjects:[],currentWeaponKey:()=> 'w',currentWeaponDamageType:()=> 'sharp',getCurrentArea:()=> 'arena',getHeldMode:()=> 'tool',getActiveTool:()=> 'weapon',
-        getGearInventory:()=>gear,weaponAbility:()=>({damage:20,rangePx:100,knockbackPxS:400}),triggerWeaponSwingVisual(){},beginCombatLunge(){return true},
+        getGearInventory:()=>gear,weaponAbility:()=>({damage:20,rangePx:100,knockbackPxS:400}),triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual(){},beginCombatLunge(){return true},
         damageCreature(t,d,x,y,k,o){hits.push({t,d,k,o});return w.ResourceSystem.applyDamage(t,d,o);},awardWeaponMasteryXp(){},showToast(msg){toasts.push(msg);},
         inCone:(x,y,a,tx,ty,range,half)=>Math.hypot(tx-x,ty-y)<=range&&Math.abs(Math.atan2(ty-y,tx-x)-a)<=half,applyKnockback(t){knocked.push(t);}}};
     w.CombatProgression={getEffects:()=>({stats:{},afflictions:{}})};
+    require('./support/instant-attack-commit')(w);
     for(const name of ['resource-system','combat-attack-events','combat-enchantments','fey-illusions','fey-hyped-attacks','combo-maneuvers','attack-pose-templates','combat-combo'])
       new Function('window','globalThis','document','performance','CustomEvent','console',read('docs/js/combat/'+name+'.js'))(w,w,doc,w.performance,w.CustomEvent,console);
     const R=w.ResourceSystem,E=w.EnchantmentSystem,A=w.CombatAttackEvents;

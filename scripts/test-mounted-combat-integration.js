@@ -43,7 +43,7 @@ const deps = {
   getCurrentArea: () => 'field',
   getPlayerMeleeAimPitch: () => 0,
   setCombatSwingCone() {}, triggerWeaponSwingVisual() {},
-  triggerWeaponHoldVisual() {},
+  triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); },
   releaseWeaponSwingHold() {},
   cancelWeaponSwingHold: () => { holdCancelled++; },
   getWeaponSwingWindupPoseProgress: () => chargePose,
@@ -120,6 +120,7 @@ const context = vm.createContext({
   performance: { now: () => timeMs }, requestAnimationFrame: fn => fn(),
   setTimeout: () => 0, clearTimeout() {},
 });
+require('./support/instant-attack-commit')(window);
 for (const file of [
   'docs/js/combat/combat-loadout.js',
   'docs/js/combat/combat-combo.js',

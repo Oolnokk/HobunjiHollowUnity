@@ -174,7 +174,7 @@
     }),
     feyHypedPulse: Object.freeze({
       id: 'feyHypedPulse', displayName: 'Hyped Pulse', type: 'Flourish', alignment: 'Fey',
-      icon: '✦', flurryBehavior: 'proc', description: 'A qualifying hit grants Hyped Stamina to the wielder. Attacks spend it only when it covers the full cost or no other usable Stamina remains; a fast second impact is worth 2% per Hyped point.',
+      icon: '✦', flurryBehavior: 'proc', description: 'A qualifying hit grants Hyped Stamina to the wielder. Attacks spend it only when it covers what they need or no other usable Stamina remains. Tap and Flurry attacks spend it on the strike alone: both impacts are 1.5x speed and the second is worth 1.5% per Hyped point. Other attacks: 2x speed, 2% per point.',
     }),
     feyPanicPulse: Object.freeze({
       id: 'feyPanicPulse', displayName: 'Panic Surge', type: 'Flourish', alignment: 'Fey',

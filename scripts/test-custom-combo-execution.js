@@ -21,7 +21,7 @@ const assert=require('node:assert/strict');
       playerMeleeThreat:()=>null,meleeHit:()=>hittable,
       deps:{player,TILE:64,hostileObjects:[target],currentWeaponKey:()=>weapon,getCurrentArea:()=>area,currentWeaponDamageType:()=> 'sharp',getHeldMode:()=>heldMode,getActiveTool:()=>tool,
         weaponAbility:()=>({damage:20,rangePx:100,knockbackPxS:400}),
-        triggerWeaponSwingVisual(d,o){visuals.push({d,o});},
+        triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual(d,o){visuals.push({d,o});},
         beginCombatLunge(d,t,s,g){lunges.push({d,t,g});return true;},
         damageCreature(t,d,x,y,k,o){if(reject)return false;if(activeOutcome)activeOutcome.contact=true;hits.push({d,k,o});t.health-=d;if(receiptDistance!==null)t._knockbackCollisionImpact={intendedPx:typeof receiptDistance==='function'?receiptDistance(t):receiptDistance};return true;},
         awardWeaponMasteryXp(){xp.push(1);},playWeaponHitSfx(...args){sounds.push(args);},showToast(){}
@@ -39,6 +39,7 @@ const assert=require('node:assert/strict');
     const events=[]; // Capture published effect budgets and Flourish receipts.
     w.CombatAttackEvents={prepare:input=>({...input,modifiers:{damage:1,affliction:1,footingDamage:1,knockback:1,lunge:1}}),scaleAfflictions:(map,mul)=>Object.fromEntries(Object.entries(map).map(([k,v])=>[k,v*mul])),hit:(ctx,patch)=>events.push({...ctx,...patch,metadata:{...ctx.metadata,...patch.metadata}})};
     const clock={now:()=>time}; // Shared deterministic clock, advanced to each authored impact.
+    require('./support/instant-attack-commit')(w);
     for(const p of ['combo-maneuvers.js','attack-pose-templates.js','combat-combo.js'])load('docs/js/combat/'+p,w,clock);
     function resolve(){
       const a=pending.shift();assert(!!a,'missing staged action');

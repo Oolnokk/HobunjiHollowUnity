@@ -34,7 +34,7 @@ global.window = {
       currentWeaponKey: () => 'hatchet',
       currentWeaponDamageType: () => 'sharp',
       weaponAbility: () => ({ damage: 14, rangePx: 34, knockbackPxS: 360 }),
-      triggerWeaponSwingVisual(durationS, opts) { visualCall = { durationS, opts }; },
+      triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual(durationS, opts) { visualCall = { durationS, opts }; },
       beginCombatLunge() {},
       getCurrentArea: () => 'farm',
     },
@@ -42,6 +42,7 @@ global.window = {
 };
 
 const templatesPath = path.join(__dirname, '..', 'docs', 'js', 'combat', 'attack-pose-templates.js'); // Shared with the attack-animation editor.
+require('./support/instant-attack-commit')(global.window);
 vm.runInThisContext(fs.readFileSync(templatesPath, 'utf8'), { filename: templatesPath });
 vm.runInThisContext(source, { filename: modulePath });
 registered.swingCombo.onTap();

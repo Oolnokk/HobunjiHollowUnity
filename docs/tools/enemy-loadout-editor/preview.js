@@ -71,6 +71,7 @@ const files = [
   'js/trinket-system.js?v=live', // Enemy Workshop spawns use the same equipment definitions and additive stat provider as gameplay.
   'js/combat/weapon-shape-stats.js?v=live',
   'js/combat/combo-maneuvers.js?v=live',
+  'js/combat/attack-commit.js?v=live',
   'js/combat/combat-combo.js?v=live',
   'js/combat/combat-progression.js?v=live',
   'js/combat/npc-combat-profiles.js?v=live',

@@ -11952,9 +11952,35 @@
         if (window.Fishing?.state?.active) { window.Fishing.close(); return; } // Dodge dismisses every fishing phase through the shared camera/pose cleanup.
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
         if (!player.prone && window.Combat?.isStaggered?.(player)) return; // No cliff or ground dodge can bypass a standing stagger.
+        // Dodge cancels an attack's windup or lunge. It only also rolls when movement is held.
+        if (window.AttackCommit?.canCancel()) {
+          const moving = refreshDodgeMoveIntent();
+          window.AttackCommit.cancelByDodge();
+          if (!moving) return;
+        }
         if (window.ClimbSystem?.cliffDodge?.()) return; // On a cliff face or ledge, Dodge is a projectile-dodging sidestep and never lets go; leaving the rock is the Jump action.
         if (player.climbing || player.dodging) return;
         performDodge();
+      }
+
+      // Lunges and attack windups return before updateMovement publishes input, so read the stick directly.
+      function refreshDodgeMoveIntent() {
+        const kb = getKeyboardVector();
+        let ix = kb.active ? kb.x : input.x, iy = kb.active ? kb.y : input.y;
+        if (window.RangedWeapons?.movementDirectionMultiplier?.(player) === -1) { ix = -ix; iy = -iy; }
+        const length = Math.hypot(ix, iy);
+        if (!(length > 0.08)) { player.inputX = 0; player.inputY = 0; player.inputStrength = 0; return false; }
+        ix /= length; iy /= length;
+        if (activeCameraMode === SHOULDER_SURF_MODE) {
+          const aim = shoulderPerspectiveFacingAngle(), s = Math.sin(aim), c = Math.cos(aim);
+          [ix, iy] = [-ix * s - iy * c, ix * c - iy * s];
+        } else {
+          const intent = window.ResourceSystem?.movementIntent?.(player, ix, iy);
+          if (intent) { ix = intent.x; iy = intent.y; }
+        }
+        player.inputX = ix; player.inputY = iy;
+        player.inputStrength = kb.active ? 1 : Math.min(1, length);
+        return true;
       }
 
       // Jump/Climb: the one deliberate vertical action (Space, pad A when nothing
@@ -12012,6 +12038,7 @@
         player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
         player._combatLungeDistanceCapPx = Number.isFinite(distanceCapPx) ? distanceCapPx : null; // Camera bridge consumes this same commitment; null means combat has no ceiling.
         player.lunging = true;
+        player._lungeContact = false;
         player.lungeT = durationS;
         player.lungeDur = durationS;
         player._combatLungeStartedAtMs = activeTool === 'weapon' ? getWeaponAttackTimeline()?.startedAtMs : undefined; // Share the committed visual start boundary.
@@ -12080,6 +12107,20 @@
         player.lungeHitTest = hitTest;
         if (hitTest?.halfConeRad >= Math.PI && (Math.abs(player.lungeVerticalTravelUnits) > .01 || vaultFlight)) player._cookieAirborne = true;
         return true;
+      }
+
+      // Abandons a lunge mid-travel (a Dodge-cancelled attack). A lunge already in the air falls from where it is.
+      function cancelCombatLunge() {
+        if (!player.lunging) return;
+        player.lunging = false;
+        player.lungeHitTest = null;
+        player.lungeHopCurrent = 0;
+        player._lungeHitConfirmEligibleUntilMs = 0;
+        player._cookieFinalSweep = false;
+        player._comboPursuitFinalSweep = false;
+        player.lungeLandingPending = Number.isFinite(player.lungeFlightWorldY)
+          && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || !!player._cookieAirborne);
+        if (!player.lungeLandingPending) player.lungeFlightWorldY = null;
       }
 
       const MIDAIR_LUNGE_HIT_WINDOW_MS = 1000; // One real enemy hit creates exactly one second of aerial chaining opportunity.
@@ -21883,6 +21924,7 @@
           // the target is guaranteed to still be within the collider right
           // where the lunge halts instead of the player sliding past it.
           if (isHostileInLungeCone(player.lungeHitTest)) {
+            player._lungeContact = true; // attack-commit.js starts the strike here, even if vertical travel continues.
             if ((player.lungeDirectFlightStrength || 0) > 0.01) {
               // Direct flight has entered its attack volume. Freeze the whole
               // 3D line at this point until impact; do not keep climbing/
@@ -22084,6 +22126,7 @@
         player.inputX = ix;
         player.inputY = iy;
         player.inputStrength = inputStrength;
+        if (window.AttackCommit?.rootsPlayer()) { player.vx = 0; player.vy = 0; return; } // Winding up: the lunge comes next.
         if (ridingRuinRope) {
           player.vx = 0; player.vy = 0;
           return;
@@ -28465,7 +28508,7 @@
         if (player._cookieAirborne && Number.isFinite(player.lungeFlightWorldY)) {
           player.lungeFlightWorldY = Math.max(lungeFloorY, player.lungeFlightWorldY); // No presentation water/seat/sink offsets in a physical descent.
         }
-        if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging && !player._cookieFinalSweep) {
+        if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging && !player._cookieFinalSweep && !window.AttackCommit?.holdsFlight()) {
           // Once the strike's straight flight ends, gravity owns only the
           // remaining world-Y separation. A confirmed enemy hit creates a
           // one-second slow-fall window in which one aerial follow-up lunge
@@ -34310,6 +34353,7 @@
           return null;
         },
         beginCombatLunge,
+        cancelCombatLunge,
         movementFootingDepleted, // Shared compositor invokes the original prone owner for enemy movement losses.
         setCombatSwingCone,
         spawnBurstEffect,

@@ -22,7 +22,7 @@ const window = {
       currentWeaponKey: () => 'testAxe', weaponDamageTypeForTool: () => 'blunt',
       currentWeaponDamageType: () => 'blunt', getCurrentArea: () => 'forest',
       weaponAbility: () => ({ damage: 10, rangePx: 64, knockbackPxS: 100 }),
-      triggerWeaponSwingVisual: (_duration, opts) => { swing = opts; },
+      triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual: (_duration, opts) => { swing = opts; },
       beginCombatLunge: (distancePx) => { lunge = distancePx; },
     },
     abilities: { register: (id, ability) => { registered[id] = ability; } },
@@ -53,6 +53,7 @@ function tap(id) {
   return result;
 }
 
+require('./support/instant-attack-commit')(window);
 load('docs/js/combat/combat-progression.js');
 const progress = window.CombatProgression; // Real perk/mastery effect aggregator.
 assert.equal(progress.getEffects('testAxe', 'swingCombo').stats.rangeMul, undefined, 'unearned mastery must not grant range');
