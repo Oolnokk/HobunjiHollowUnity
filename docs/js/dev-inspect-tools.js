@@ -12,6 +12,16 @@
 //                ownsCamera() is true (the same contract as the Map Editor's
 //                orbit camera), so every system that reads the camera during
 //                the frame — culling, reticle rays, x-ray — sees the fly pose.
+//   Bird's eye   F7, or Settings → "Bird's eye". Draws the world from a detached
+//                camera high above the player while the player keeps full control,
+//                for watching attacks and movement (stop-motion captures, lunge
+//                distances). Only the picture moves: the pose is applied around
+//                the render (js/render-hooks.js) and put back, so aim, reticle and
+//                movement still use the normal camera. The view stays put so
+//                travel is visible; toggle again to re-centre. Wheel = height.
+//                Headless: setBirdsEye(true, { x, z, height, tilt, fov }) in tiles
+//                and degrees below the horizon (90 = straight down, which shows
+//                upright billboards edge-on).
 //   Enemies off  F9, or Settings → "Enemies off". Freezes hostile AI: the
 //                game.js hostile loop only refreshes meshes, ruin Skeeri stop,
 //                wall coffins stay shut and ruin encounters pause. Creatures
@@ -29,7 +39,7 @@
   if (window.DevInspectTools) return;
 
   const SCHEDULER_ID = 'dev-inspect-fly-camera';
-  const FLY_KEY = 'F8', ENEMY_KEY = 'F9';
+  const FLY_KEY = 'F8', ENEMY_KEY = 'F9', BIRD_KEY = 'F7';
   const LOOK_DEG_PER_PX = 0.22, PITCH_LIMIT = Math.PI / 2 - 0.01;
   const TIERS = ['cave', 'hole', 'lich'], THEMES = ['tothal', 'hronal', 'kanthic'], TRAVERSALS = ['jumpPlatforms', 'ropeSwings'];
   const shaftChoice = () => document.getElementById('devRandomDungeonShaft')?.value || '';
@@ -39,6 +49,7 @@
   });
 
   let deps = null;
+  let bird = null; // { x, floor, z, height, tilt, yaw, fov } while the bird's-eye view is on.
   let active = false, frozen = false, lock = null, hud = null;
   let yaw = 0, pitch = 0, fov = null, speed = 8;
   const pos = { x: 0, y: 0, z: 0 };
@@ -88,6 +99,7 @@
   function setFlying(on) {
     if (!deps?.camera || !devModeEnabled()) return false;
     on = !!on;
+    if (on) setBirdsEye(false);
     if (on === active) return active;
     if (on) {
       captureCameraPose();
@@ -105,6 +117,46 @@
     }
     refreshButtons();
     return active;
+  }
+
+  function setBirdsEye(on, options = {}) {
+    if (!deps?.camera || !devModeEnabled()) return false;
+    if (!on) {
+      if (bird) { bird = null; toast('Bird\'s eye off.'); refreshButtons(); }
+      return false;
+    }
+    if (active) setFlying(false);
+    const player = deps.player, tile = deps.TILE || 64;
+    const clamp = (value, fallback, min, max) => Math.max(min, Math.min(max, Number.isFinite(Number(value)) ? Number(value) : fallback));
+    const dir = deps.camera.getWorldDirection(new deps.THREE.Vector3()); // Keeps the current heading: screen up stays "forward".
+    bird = {
+      x: Number.isFinite(options.x) ? options.x : (player?.x || 0) / tile,
+      z: Number.isFinite(options.z) ? options.z : (player?.y || 0) / tile,
+      floor: Number(player?.physicalFeetY) || 0,
+      height: clamp(options.height, 8, 2, 60),
+      tilt: clamp(options.tilt, 65, 20, 89.5) * Math.PI / 180,
+      fov: clamp(options.fov, 45, 20, 120),
+      yaw: Math.atan2(dir.x, dir.z),
+    };
+    toast('Bird\'s eye on — you keep control. Wheel = height, ' + BIRD_KEY + ' to exit.');
+    refreshButtons();
+    return true;
+  }
+
+  // Render-only pose: saved here, restored after the frame's last draw, so gameplay never reads it.
+  function poseBirdsEye(ctx) {
+    const cam = ctx.camera, saved = { position: cam.position.clone(), quaternion: cam.quaternion.clone(), fov: cam.fov };
+    const back = bird.height / Math.tan(bird.tilt), y = bird.floor + bird.height;
+    cam.position.set(bird.x - Math.sin(bird.yaw) * back, y, bird.z - Math.cos(bird.yaw) * back);
+    cam.lookAt(bird.x, bird.floor + 0.5, bird.z);
+    cam.fov = bird.fov; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+    return saved;
+  }
+  function restoreFollowPose(ctx, saved) {
+    if (!saved) return;
+    const cam = ctx.camera;
+    cam.position.copy(saved.position); cam.quaternion.copy(saved.quaternion);
+    cam.fov = saved.fov; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
   }
 
   function setEnemiesFrozen(on) {
@@ -154,6 +206,7 @@
     if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ''))) return;
     const down = event.type === 'keydown';
     if (down && !event.repeat && event.code === FLY_KEY) { event.preventDefault(); event.stopImmediatePropagation(); setFlying(!active); return; }
+    if (down && !event.repeat && event.code === BIRD_KEY) { event.preventDefault(); event.stopImmediatePropagation(); setBirdsEye(!bird); return; }
     if (down && !event.repeat && event.code === ENEMY_KEY) { event.preventDefault(); event.stopImmediatePropagation(); setEnemiesFrozen(!frozen); return; }
     if (!active) return;
     if (down && !event.repeat && event.code === 'KeyG') { event.preventDefault(); event.stopImmediatePropagation(); dropPlayer(); return; }
@@ -178,7 +231,12 @@
   }
   function onPointerUp(event) { if (drag && event.pointerId === drag.id) { drag = null; if (active) event.stopImmediatePropagation(); } }
   function onWheel(event) {
-    if (!active || event.target !== deps?.renderer?.domElement) return;
+    if ((!active && !bird) || event.target !== deps?.renderer?.domElement) return;
+    if (bird) {
+      bird.height = Math.max(2, Math.min(60, bird.height * (event.deltaY > 0 ? 1.15 : 0.87)));
+      event.preventDefault(); event.stopImmediatePropagation();
+      return;
+    }
     speed = Math.max(1, Math.min(80, speed * (event.deltaY > 0 ? 0.8 : 1.25)));
     event.preventDefault(); event.stopImmediatePropagation();
     refreshButtons();
@@ -227,6 +285,9 @@
     const fly = document.getElementById('devFlyCameraBtn');
     const label = active ? 'Stop flying' : 'Fly';
     if (fly && fly.textContent !== label) fly.textContent = label;
+    const birdButton = document.getElementById('devBirdsEyeBtn');
+    const birdLabel = bird ? 'Bird\'s eye: ON' : 'Bird\'s eye';
+    if (birdButton && birdButton.textContent !== birdLabel) birdButton.textContent = birdLabel;
     const enemies = document.getElementById('devEnemiesOffBtn');
     const enemyLabel = frozen ? 'Enemies: OFF' : 'Enemies: on';
     if (enemies && enemies.textContent !== enemyLabel) enemies.textContent = enemyLabel;
@@ -279,13 +340,14 @@
     row.setAttribute('data-dev-only', '');
     row.innerHTML = '<div class="settings-label"><div class="settings-name">Inspect: fly camera / enemies</div>'
       + '<div class="settings-desc">Fly the camera freely through walls (' + FLY_KEY + '; WASD, Space/E up, Q/C down, Shift fast, drag to look), '
-      + 'freeze every enemy (' + ENEMY_KEY + '), or jump into a random generated dungeon (random size tier and tradition).</div></div>';
+      + 'watch from above while still playing (' + BIRD_KEY + '), freeze every enemy (' + ENEMY_KEY + '), or jump into a random generated dungeon (random size tier and tradition).</div></div>';
     const add = (id, text, onClick) => {
       const b = document.createElement('button');
       b.type = 'button'; b.id = id; b.className = 'settings-small-btn'; b.textContent = text;
       b.addEventListener('click', onClick); row.appendChild(b);
     };
     add('devFlyCameraBtn', 'Fly', () => setFlying(!active));
+    add('devBirdsEyeBtn', 'Bird\'s eye', () => setBirdsEye(!bird));
     add('devEnemiesOffBtn', 'Enemies: on', () => setEnemiesFrozen(!frozen));
     add('devRandomDungeonBtn', 'Random dungeon', () => randomDungeon());
     add('devCollisionInspectorBtn', 'Collision inspector', showCollisionInspector);
@@ -311,6 +373,11 @@
     const scheduler = window.RuntimeFrameScheduler;
     scheduler?.register?.(SCHEDULER_ID + '-move', preGameFrame, { phase: 'pre-game', owner: 'DevInspectTools', description: 'Developer fly camera movement and pose' });
     scheduler?.register?.(SCHEDULER_ID + '-pose', preRenderFrame, { phase: 'pre-render', owner: 'DevInspectTools', description: 'Developer fly camera pose after the follow-camera update' });
+    window.RenderHooks?.register?.({
+      id: 'dev-birds-eye', owner: 'DevInspectTools', scope: 'frame', order: 10,
+      appliesTo: ctx => !!bird && ctx.camera === deps.camera && (!ctx.frame || ctx.scene === ctx.frame.scene),
+      before: poseBirdsEye, after: restoreFollowPose,
+    });
     installSettingsRow();
     return true;
   }
@@ -320,6 +387,7 @@
     ownsCamera: () => active,
     enemiesFrozen: () => frozen,
     setFlying, toggleFlying: () => setFlying(!active), isFlying: () => active,
+    setBirdsEye, isBirdsEye: () => !!bird,
     setEnemiesFrozen, toggleEnemies: () => setEnemiesFrozen(!frozen),
     randomDungeon, dropPlayer, showCollisionInspector,
     lookFrom(x, y, z, lookX, lookY, lookZ, fovDeg) {
