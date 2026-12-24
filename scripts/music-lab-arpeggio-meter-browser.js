@@ -33,13 +33,12 @@ async function run() {
       const meter = document.getElementById('auditionMeterSelect');
       return pattern && meter && !pattern.disabled && !meter.disabled;
     },null,{timeout:30000});
-    assert.equal(await page.locator('#auditionPatternSelect option').count(),8,
-      'the Lab must expose eight broad, meter-adaptive choices instead of every rigid gameplay pattern');
     assert.equal(await page.locator('#auditionMeterSelect option').count(),9,
       'the Lab must offer the original meter and eight alternatives');
-    const labels = await page.locator('#auditionPatternSelect option').allTextContents(); // Guards against genre or person labels returning to the simplified selector.
-    assert.deepEqual(labels,['Single Note','Rise','Fall','Wave','Alternate','Weave','Pulse','Chord Strokes']);
-    await page.locator('#auditionPatternSelect').selectOption('arp-forward-reverse-16');
+    const labels = await page.locator('#auditionPatternSelect option').allTextContents();
+    assert.deepEqual(labels,['Single Note','Gallop','Bar Strum','Triplet Tremolo','8th Tremolo','16th Tremolo','32nd Tremolo'],
+      'the Lab must expose the shipped basic picking figures');
+    await page.locator('#auditionPatternSelect').selectOption('strum-bar');
     await page.locator('#auditionMeterSelect').selectOption('7/8');
     const selected = await page.evaluate(() => {
       const bridge = document.querySelector('#engine').contentWindow.HobunjiMusicControlBridge;
@@ -48,7 +47,7 @@ async function run() {
       const labels = [...document.querySelectorAll('.arrangement-bar-label')].map(node => node.textContent.trim());
       return {audition,arrangement,labels,description:document.querySelector('#auditionMeterDescription').textContent};
     });
-    assert.equal(selected.audition.selectedMode,'arp-forward-reverse-16','pattern selector must update the real engine');
+    assert.equal(selected.audition.selectedMode,'strum-bar','pattern selector must update the real engine');
     assert.equal(selected.audition.selectedMeter,'7/8','meter selector must update the real engine');
     assert.equal(selected.arrangement.quarterBeatsPerBar,3.5,'7/8 must use three-and-a-half quarters per bar');
     assert.equal(selected.arrangement.melodyStartQuarterBeat,14,'the melody must begin after four real 7/8 bars');
@@ -56,7 +55,7 @@ async function run() {
     assert.match(selected.labels[0],/7\/8/,'intro timeline must show the selected meter');
     assert.match(selected.labels[4],/7\/8/,'melody timeline must show the selected meter');
     assert.match(selected.description,/accents 2\+2\+3/,'mobile explanation must expose the seven-eight accent grouping');
-    assert.match(await page.locator('#auditionPatternDescription').textContent(),/reshaped to every bar/,'pattern description must explain adaptive timing');
+    assert.match(await page.locator('#auditionPatternDescription').textContent(),/first beat of each bar/,'pattern description must explain the bar strum');
     await page.locator('#playBtn').click();
     await page.waitForFunction(() => {
       const bridge = document.querySelector('#engine').contentWindow.HobunjiMusicControlBridge;
@@ -67,15 +66,15 @@ async function run() {
       return {meter:bridge.scaleAuditionState().currentTimeSignature,pattern:bridge.ambientPerformanceState().pattern,status:document.querySelector('#status').textContent};
     });
     assert.equal(playing.meter,'7/8','real audition transport must run the selected meter');
-    assert.equal(playing.pattern,'arp-forward-reverse-16','real audition must use the selected wave-shaped roll instead of direct notes');
+    assert.equal(playing.pattern,'strum-bar','real audition must use the selected bar strum instead of direct notes');
     assert.match(playing.status,/7\/8/,'mobile playback status must report the meter');
     await page.locator('#stopBtn').click();
-    await page.locator('#auditionPatternSelect').selectOption('arp-alberti-16');
+    await page.locator('#auditionPatternSelect').selectOption('tremolo-16');
     await page.locator('#playBtn').click();
     await page.waitForFunction(() => document.querySelector('#engine').contentWindow.HobunjiMusicControlBridge.getState().gameDemoActive);
     const instrumentBanner = await page.evaluate(() =>
       document.querySelector('#engine').contentWindow.document.querySelector('#transportStatus').textContent);
-    assert.match(instrumentBanner,/Weave/,'the audible instrument banner must use the Music Lab figure name');
+    assert.match(instrumentBanner,/16th Tremolo/i,'the audible instrument banner must use the Music Lab figure name');
     assert.doesNotMatch(instrumentBanner,/Alberti|Baroque|Romantic|reggae|bossa/i,
       'historical names and real-world genres must not appear in the Lab playback status');
     await page.locator('#stopBtn').click();
