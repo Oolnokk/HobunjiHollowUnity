@@ -70,3 +70,11 @@ console.log('Headwear rear asset regression passed: 15 PNGs, all species variant
     assert.equal(back.behindImage?.hidden,true,'Kasa brim must not draw over the rear art: '+front.image.url);
   }
 }
+
+// The goggle strap lies on the head: from behind, every hat layer and hood draws over them.
+{
+  const portrait=fs.readFileSync('docs/js/portrait-utils.js','utf8');
+  const order=new Function('return '+portrait.match(/const DEFAULT_BEHIND_LAYER_ORDER = (\[[\s\S]*?\]);/)[1])();
+  for(const above of ['hatUnder','hood','hatOver','hairBack'])
+    assert(order.indexOf('snowgoggles')>order.indexOf('head')&&order.indexOf('snowgoggles')<order.indexOf(above),'snow goggles draw under '+above);
+}
