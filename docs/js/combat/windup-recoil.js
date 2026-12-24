@@ -1,4 +1,4 @@
-// Dramatic attack windups: every windup drifts its actor half a tile toward the camera.
+// Dramatic attack windups: every windup drifts its actor a quarter tile toward the camera.
 //
 // It behaves like a little extra Windblown blowing at the camera, added by
 // ResourceSystem.composeMovement, but with none of Windblown's other effects: no
@@ -10,7 +10,7 @@
 // that do not lunge, to the strike's range (reachBonusPx).
 (() => {
   'use strict';
-  const TILES_PER_WINDUP = 0.5; // The whole drift of one windup.
+  const TILES_PER_WINDUP = 0.25; // The whole drift of one windup.
   const WINDUP_SHARE = 0.5; // The back-up is over in the first half of the windup.
   const MIN_DRIFT_S = 0.08; // Near-instant windups still read as a shove rather than a teleport.
   const LINGER_S = 1; // How long the reach bonus outlives the windup, covering the strike.

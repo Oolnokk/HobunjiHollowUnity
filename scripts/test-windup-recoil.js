@@ -1,4 +1,4 @@
-// Attack windups drift half a tile toward the camera (docs/js/combat/windup-recoil.js).
+// Attack windups drift a quarter tile toward the camera (docs/js/combat/windup-recoil.js).
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -19,9 +19,9 @@ function run(entity, voluntaryY) {
   return total;
 }
 
-assert(Math.abs(run(player, 0) - 32) < 1e-6, 'a full windup drifts half a tile toward the camera');
-assert(Math.abs(Recoil.reachBonusPx(player) - 32) < 1e-6, 'ground lost away from the target is added to reach');
-assert(Math.abs(Recoil.takeForLunge(player) - 32) < 1e-6 && Recoil.reachBonusPx(player) === 0, 'a lunge takes it back once');
+assert(Math.abs(run(player, 0) - 16) < 1e-6, 'a full windup drifts a quarter tile toward the camera');
+assert(Math.abs(Recoil.reachBonusPx(player) - 16) < 1e-6, 'ground lost away from the target is added to reach');
+assert(Math.abs(Recoil.takeForLunge(player) - 16) < 1e-6 && Recoil.reachBonusPx(player) === 0, 'a lunge takes it back once');
 const slowed = run(player, -0.5); // Walking away from the camera, slower than the drift.
 assert(slowed > 0 && slowed <= 30 * 0.5, 'forward walking is slowed, never reversed');
 player.angle = Math.PI / 2; // Facing the camera: the drift closes distance, so no bonus.

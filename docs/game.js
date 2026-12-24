@@ -12034,11 +12034,11 @@
       function beginCombatLunge(distancePx, durationS, hopUnits = 0, hitTest = null, horizontalOnly = false, reticle = null) {
         if (durationS <= 0 || distancePx <= 0) return false;
         if (player.lunging) return false; // Reject overlap before querying live combat state.
-        const driftLostPx = window.WindupRecoil?.takeForLunge(player) || 0; // The lunge wins back the windup's camera-ward drift.
+        const driftLostPx = player._lungeDriftPx = window.WindupRecoil?.takeForLunge(player) || 0; // The lunge wins back the windup's camera-ward drift.
         const distanceCapPx = window.Combat?.deps?.getCombatLungeDistanceCap?.(distancePx, hitTest, window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1, horizontalOnly, reticle) ?? Infinity; // Snapshot one cap for native and camera-authored movement.
         const pursuitPx = Number.isFinite(distanceCapPx) && hitTest?.comboPursuit === true ? Math.min(distancePx, Math.max(0, Number(hitTest.comboPursuitPx) || 0)) : 0;
         const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy shortens player attack lunges while preserving the attack's authored timing.
-        distancePx = Math.min(distanceCapPx, Math.max(0, distancePx - pursuitPx) * heavyDistanceMul + driftLostPx);
+        distancePx = Math.min(distanceCapPx, Math.max(0, distancePx - pursuitPx) * heavyDistanceMul) + driftLostPx; // Past the cap: it only restores the pre-windup endpoint.
         if (!(distancePx > 0)) return false;
         // Each combo/quick-attack/charged-breaker module tracks its own
         // "busy" gate independently, so tapping a *different* attack slot

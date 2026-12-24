@@ -586,7 +586,8 @@
         const earnedGroundPx = earnedPx > 0 && effectiveDistancePx > 0 && pitch < 0 && !wasAirborne && !window.BattleTactics?.hasTransferredVault?.(player) && !(profile.directFlightStrength > 0)
           ? earnedPx * Math.max(0, 1 - projectedPx / effectiveDistancePx) : 0; // Restore only pitch loss on horizontal pursuit, not a second mobility multiplier.
         const plannedPx = projectedPx + earnedGroundPx; // Preserve ordinary and aerial projection when no ground prediction is applicable.
-        player.lungeDistancePx = predictiveCapPx === null ? plannedPx : Math.min(plannedPx, predictiveCapPx);
+        player.lungeDistancePx = (predictiveCapPx === null ? plannedPx : Math.min(plannedPx, predictiveCapPx))
+          + (player._lungeDriftPx || 0); // Ground the windup drift gave away, added after projection and caps.
         if (stagedCommit.momentum) stagedCommit.momentum.plannedPx = player.lungeDistancePx; // Match the final camera/mobility-adjusted horizontal budget.
         player.lungeHopUnits = Math.max(0, Number(profile.hopUnits) || 0);
         player.lungeAimPitch = Number.isFinite(Number(profile.pitch)) ? Number(profile.pitch) : pitch;
