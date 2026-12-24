@@ -72,7 +72,7 @@
     return half * 2 * (Number(host?.visualScaleY) || 1);
   }
 
-  function hostAlive(host) { return !!host && (isPlayer(host) ? host.health > 0 : host.health > 0 && !host._deathTransitionStarted); }
+  function hostAlive(host) { return !!host && (isPlayer(host) ? host.health > 0 && !host._downed : host.health > 0 && !host._deathTransitionStarted); }
 
   function sameArea(a, b) { return isPlayer(b) || !a.areaId || !b.areaId || a.areaId === b.areaId; }
 

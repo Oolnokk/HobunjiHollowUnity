@@ -6356,8 +6356,8 @@
         if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // NPC-only bouts cannot damage the player.
         if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : false; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Collision Health damage cannot be countered or treated as a second incoming attack.
-        if (window.PlayerDowned?.isDowned?.()) { // A downed player takes no Health damage, knockback or stagger; hits only shorten the bleed-out timer (js/player-downed.js).
-          if (!environmentalImpact) { window.Rootledoots?.noteDownedHit?.(dmgOpts?.attacker, amount); window.PlayerDowned.noteHitWhileDowned(amount); }
+        if (window.PlayerDowned?.isDowned?.()) { // A downed player takes no damage, knockback or stagger, and the bleed-out timer is untouched (js/player-downed.js).
+          if (!environmentalImpact) window.Rootledoots?.noteDownedHit?.(dmgOpts?.attacker, amount);
           return environmentalImpact ? { applied: 0, lethal: false } : false;
         }
         if (!environmentalImpact && performance.now() < player.invulnUntil) return false;
@@ -8631,6 +8631,10 @@
           // persists for the rest of the chase so the creature doesn't
           // flicker between equally-near players every frame.
           if (c.state !== 'chase' && c.state !== 'searching') c.targetPlayer = null;
+          if (c.targetPlayer?._downed && !c.targetPlayer.isCompanion) { // A downed player is left alone, including a swing already winding up.
+            window.Combat?.telegraph?.cancel?.(c);
+            window.Combat?.animalAttacks?.cancel?.(c);
+          }
           if (c.targetPlayer && window.EnemyPetTargeting &&
               (!window.EnemyPetTargeting.viable(c.targetPlayer, currentArea) ||
                 (c.targetPlayer.isCompanion && !companionObjects.has(c.targetPlayer)))) { // A swapped/stowed companion is no longer a live opponent even if its old entity retained Health.
@@ -8658,6 +8662,7 @@
           if(festivalOpponent)c.state='chase';
           const chunkCombatTarget = festivalOpponent || (c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null);
           let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId }); // Scent priority can change this frame's active chase target before movement/attack.
+          if (targetPlayer._downed && (c.state === 'chase' || c.state === 'searching')) { c.state = 'return'; c.targetPlayer = null; } // Nearest-player fallback must not resume a chase on a downed player.
           if (!c.isRuinSkeeri && window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
           // Attackers scale cliffs after a target that climbed away from them
           // (js/creature-cliff-climb.js); the scripted climb owns position.
@@ -10432,6 +10437,12 @@
           target = window.CompanionCombatResponse.prioritizeOwnerRetreat(
             c, target, dt, _clearCompanionTreasureCue, _clearCompanionWatchIdle
           ); // The chooser's retreat priority also wins after Sicced, special attacks and treasure overrides.
+          const reviveOrder = !rescueActive && !c._followOwnerDownCliff && window.CompanionCommandWheel?.isReviving?.(c) === true; // Downed owner ordered "revive me".
+          if (reviveOrder) {
+            target = null; // Drops the fight, including a committed swing.
+            if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'reviving owner');
+            if (c.watchPlayerIdle) _clearCompanionWatchIdle(c, 'reviving owner');
+          }
           if (target && !isBanditCompanion && window.RuinedForts?.canReach(currentArea, c.x, c.y, target.x, target.y) === false) target = null; // No hunting through walls or shut doors.
           window.CompanionCombatResponse.syncEffectiveTarget(c, target); // Reset old retreat/route state even for Sicced or downed-focus overrides.
           if (!target && !rescueActive && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
@@ -10443,19 +10454,19 @@
           if (c.treasureCue && !_treasureCueTargetStillBuried(c.treasureCue)) {
             _clearCompanionTreasureCue(c, dt, 'treasure revealed, found, or area left');
           }
-          if (!isBanditCompanion && !c.npcCompanionOwnerId && !target && !rescueActive && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
+          if (!isBanditCompanion && !c.npcCompanionOwnerId && !target && !rescueActive && !reviveOrder && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
             window.RuinSites?.trackNearby?.(c, master, dt);
             const treasureHint = window.WildTreasure?.nearestBuriedPixelPos(currentArea, master.x, master.y);
             if (treasureHint && treasureHint.dist <= TREASURE_HINT_RANGE_PX) _startCompanionTreasureCue(c, treasureHint);
           }
-          const playerIdle = !isBanditCompanion && !c.npcCompanionOwnerId && !target && !rescueActive && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle()); // Trader escorts follow their own masters.
+          const playerIdle = !isBanditCompanion && !c.npcCompanionOwnerId && !target && !rescueActive && !reviveOrder && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle()); // Trader escorts follow their own masters.
           if (c.watchPlayerIdle && (!playerIdle || distToMaster > FOLLOW_FAR_PX)) _clearCompanionWatchIdle(c, !playerIdle ? 'player became active' : 'follow distance required');
           if (!target && !c._followOwnerDownCliff && !c.treasureCue && !c.watchPlayerIdle && playerIdle && distToMaster <= FOLLOW_NEAR_PX) {
             const startChance = 1 - Math.pow(1 - COMPANION_WATCH_IDLE_RATE_PER_SEC, Math.max(0, dt));
             if (rnd() < startChance) _startCompanionWatchIdle(c);
           }
           if (!isBanditCompanion
-            && !target && !rescueActive && !c.treasureCue
+            && !target && !rescueActive && !reviveOrder && !c.treasureCue
             && !window.Combat?.animalAttacks?.isBusy(c)
             && !window.Combat?.telegraph?.isBusy(c)) _tickCompanionHorizonScan(c, master, dt);
 
@@ -10527,6 +10538,9 @@
             // melee animation or backup movement while hanging off a cliff.
             moving = travelCreatureToward(c, followGoal.x, followGoal.y, def.chaseSpeed, dt);
             aimAngle = c.facing;
+          } else if (reviveOrder) {
+            moving = window.CompanionCommandWheel.tickRevive(c, dt, travelCreatureToward, def.chaseSpeed);
+            aimAngle = moving && (c.vx || c.vy) ? Math.atan2(c.vy, c.vx) : Math.atan2(player.y - c.y, player.x - c.x);
           } else if (target) {
             const dist = Math.hypot(target.x - c.x, target.y - c.y);
             aimAngle = Math.atan2(target.y - c.y, target.x - c.x);
@@ -29680,6 +29694,7 @@
             window.CompanionDowned?.update?.(dt); // Downed-companion timers/pose and deferred revive teleports (js/companion-downed.js).
           }
           window.PlayerDowned?.update?.(dt); // Bleed-out timer and Health pin while the player is down (js/player-downed.js).
+          window.CompanionCommandWheel?.update?.(); // Offers the downed companion-order wheel (js/companion-command-wheel.js).
           window.RemotePlayerState?.update?.(dt); // Same simulation clock as local downing and held rescue, including pause/hit-stop.
           window.TribeCamps?.advanceRescues?.(dt); // Planner validates contact; gameLoop owns actual rescue pulse timing.
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) window.Rootledoots?.tick?.(dt); // Module returns immediately outside eligible zones and throttles chunk checks.
@@ -32370,7 +32385,7 @@
         if (menuOpen || dialogueOpen || paused || farmEditMode || sceneTransDir !== 0
             || window.ControllerUI?.isActive?.()
             || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)
-            || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')
+            || (window.PlayerDowned?.isDowned?.() && !window.CompanionDowned?.hasDowned?.()) || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')
             || window.Fishing?.state?.active || window.MusicMinigame?.state?.active || window.FarmworkUI?.isPlanning?.()
             || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.() || window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly
             || window._desktopSelectionArc?.isOpen?.() || furniturePlacementModeArmed() || window.DevMapFurniture?.isActive?.()
@@ -32384,6 +32399,7 @@
         const buttons = computeActionButtons({ worldOnly: true });
         const candidate = buttons.find(button => button.allowed !== false
           && worldInputForButton(button, -1) === actionId && router.canOfferWorldAction(button));
+        if (window.PlayerDowned?.isDowned?.()) return candidate?.holdTargetId?.startsWith('companion-revive:') ? candidate : null; // The only world action while down: reviving the companion you crawled to.
         // The displayed direct revive outranks a nearby NPC/ruin claim. Other explicit claims retain their normal precedence.
         if (claimed && !(candidate?.action === 'corpse_hold_loot' && window.CorpseHoldLoot?.isDirectReviveTargetId?.(candidate.holdTargetId))) return true;
         return candidate || null;
@@ -36617,7 +36633,7 @@
           // A captured revive can survive combat-state changes, not actual action locks or invalid aim.
           if (menuOpen || dialogueOpen || paused || farmEditMode || sitInteraction || ridingRopeControl() || sceneTransDir !== 0 || areaLoadingGeneration()
               || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)
-              || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null;
+              || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null; // A downed owner may revive a companion; CompanionDowned owns that rule.
           const reticle = getReticleTile();
           return window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row, holdTargetId) || null;
         },
@@ -36647,6 +36663,10 @@
         getRootTotems: () => (_isZoneArea(currentArea)
           ? (_zoneLayouts.get(currentArea)?.rootTotems || [])
           : currentArea === 'farm' ? [window.TownMine?.farmRootTotem?.(COLS, ROWS)].filter(Boolean) : []),
+      });
+      window.CompanionCommandWheel?.init({
+        player, companionObjects, TILE, showToast,
+        getCurrentArea: () => currentArea,
       });
       window.PlayerCrawl?.init({
         TILE,

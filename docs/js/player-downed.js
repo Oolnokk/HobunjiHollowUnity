@@ -7,6 +7,11 @@
 // before the timer runs out, the player gets back up with half Health;
 // otherwise they die through the normal respawn path.
 //
+// A downed player is not a target: player._downed makes enemies disengage
+// (the same convention as a time-consensus knockout), and nothing that hits them
+// shortens the timer. The companion's order while down (fight, or revive the
+// owner) belongs to js/companion-command-wheel.js.
+//
 // Hitting an enemy with a ranged weapon while down focuses the companion on
 // that enemy (CompanionDowned / updateCompanions read getFocusTarget), and the
 // Guardian Fury companion perk boosts the companion for as long as this state
@@ -23,9 +28,6 @@
     revivePulseSeconds: 0.5,    // One completed half-second of valid rescue.
     reviveSecondsPerPulse: 1,   // Added to the same countdown per rescue pulse.
     reviveHealthFraction: 0.5,  // Health restored by Second Wind.
-    hitPenaltySecondsPerDamage: 0.05, // Bleed-out time lost per point of raw hit damage taken while down.
-    hitPenaltyMaxSeconds: 1,    // Most that hits can take per window, so a crowd cannot empty the timer.
-    hitPenaltyWindowSeconds: 2, // Length of that window; also the grace after going down.
     reviveInvulnSeconds: 1.5,
     downedHealth: 1,            // Health held while down so vitals never see a "dead" player.
     giveUpHoldSeconds: 1.5,     // Continuous held Dodge time required to voluntarily respawn.
@@ -61,9 +63,10 @@
     if (!deps) return false;
     if (state) return true;
     if (window.CombatTutorial?.active?.()) return false; // The tutorial has its own reset path in respawnPlayer.
-    state = { remainingS: CONFIG.initialBleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null, hitWindowS: CONFIG.hitPenaltyWindowSeconds, hitBudgetS: 0 };
+    state = { remainingS: CONFIG.initialBleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null };
     window.PlayerCrawl?.setActive(true);
     const player = deps.player;
+    player._downed = true; // Enemies skip _downed actors (js/combat/enemy-pet-targeting.js and friends).
     player.health = CONFIG.downedHealth;
     player.vx = 0; player.vy = 0;
     player.invulnUntil = 0;
@@ -86,26 +89,33 @@
     return SOFT_DEATH_REASONS.has(reason) ? tryDown(reason) : false;
   }
 
-  function secondWind(reason) {
+  // Leaving the downed state; a time-consensus knockout keeps its own flag.
+  function clearDownedFlag() {
+    if (deps?.player) deps.player._downed = !!deps.player._timeKnockedOut;
+  }
+
+  function secondWind(reason, opts) {
     if (!state) return false;
     const player = deps.player;
     const max = window.ResourceSystem?.getEffectiveMax?.(player, 'health') || player.maxHealth || 100;
     state = null;
+    clearDownedFlag();
     window.PlayerCrawl?.setActive(false);
-    player.health = Math.max(1, Math.round(max * CONFIG.reviveHealthFraction));
+    const fraction = Number.isFinite(opts?.healthFraction) ? opts.healthFraction : CONFIG.reviveHealthFraction; // Warm Vigil raises it for a companion revive.
+    player.health = Math.max(1, Math.round(max * fraction));
     player.invulnUntil = now() + CONFIG.reviveInvulnSeconds * 1000;
     window.Rootledoots?.noteDown?.(null, 0); // A rescued player must not carry old ambush overkill into a later unrelated death.
     lastEvent = { type: 'second-wind', reason, at: Date.now() };
-    deps.showToast?.(reason === 'tribal-rescue' ? 'A friendly tribal hunter helped you back up!' : reason === 'assisted-revive' ? 'An ally helped you back up!' : '💨 Second Wind! You get back up.', true);
+    deps.showToast?.(reason === 'companion-revive' ? `🐾 ${opts?.rescuerName || 'Your companion'} got you back up!` : reason === 'tribal-rescue' ? 'A friendly tribal hunter helped you back up!' : reason === 'assisted-revive' ? 'An ally helped you back up!' : '💨 Second Wind! You get back up.', true);
     refreshHud();
     return true;
   }
 
   // Valid rescuers submit completed half-second pulses; the ordinary countdown never pauses.
-  function applyRevivePulses(pulses, reason = 'assisted-revive') {
+  function applyRevivePulses(pulses, reason = 'assisted-revive', opts) {
     if (!state || state.remainingS <= 0 || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
     state.remainingS = Math.min(state.totalS, state.remainingS + pulses * CONFIG.reviveSecondsPerPulse);
-    if (state.remainingS >= state.totalS - 1e-9) return secondWind(reason); // Floating-point frame sums must not cost an extra pulse.
+    if (state.remainingS >= state.totalS - 1e-9) return secondWind(reason, opts); // Floating-point frame sums must not cost an extra pulse.
     refreshHud();
     return false;
   }
@@ -126,6 +136,7 @@
   function giveUp() {
     if (!state) return false;
     state = null;
+    clearDownedFlag();
     window.PlayerCrawl?.setActive(false);
     lastEvent = { type: 'give-up', at: Date.now() }; // Mobile diagnostics distinguish voluntary respawn from bleed-out.
     refreshHud();
@@ -137,6 +148,7 @@
   function bleedOut() {
     if (!state) return;
     state = null;
+    clearDownedFlag();
     window.PlayerCrawl?.setActive(false);
     lastEvent = { type: 'bleed-out', at: Date.now() };
     refreshHud();
@@ -150,16 +162,6 @@
     deps.player.health = 0; // The existing respawn callback sees a genuine fatal state, even through prior invulnerability.
     deps.die(reason); // Same respawn/death path as bleed-out; never enter tryDown.
     return true;
-  }
-
-  // damagePlayer calls this instead of applying damage while down. Enemy hits
-  // cost bleed-out time by raw damage (capped per window) but never Health, knockback or stagger.
-  function noteHitWhileDowned(damage) {
-    if (!state || !(damage > 0)) return;
-    if (state.hitWindowS <= 1e-9) { state.hitWindowS = CONFIG.hitPenaltyWindowSeconds; state.hitBudgetS = CONFIG.hitPenaltyMaxSeconds; }
-    const cost = Math.min(state.hitBudgetS, damage * CONFIG.hitPenaltySecondsPerDamage);
-    state.hitBudgetS -= cost;
-    state.remainingS = Math.max(0, state.remainingS - cost);
   }
 
   // Explicit actors always win over legacy hints; only the old creature-hit
@@ -289,7 +291,7 @@
     els.root.style.display = state ? 'block' : 'none';
     if (!state) return;
     const downText = `DOWN — get a kill or receive help (${secs}/${state.totalS}s)`;
-    const hintText = `Hold ${dodgeLabel} to respawn`;
+    const hintText = `Hold ${dodgeLabel} to respawn`; // The companion order has its own arch button (js/companion-command-wheel.js).
     if (els.text.textContent !== downText) els.text.textContent = downText;
     if (els.hint.textContent !== hintText) els.hint.textContent = hintText;
     const bleedWidth = pct + '%';
@@ -315,6 +317,7 @@
 
   // Death/respawn, save load, or scripted resets clear the state silently.
   function reset() {
+    if (state) clearDownedFlag();
     state = null;
     window.PlayerCrawl?.setActive(false);
     refreshHud();
@@ -331,7 +334,6 @@
     interceptDeath,
     secondWind,
     applyRevivePulses,
-    noteHitWhileDowned,
     noteTeamHit,
     noteHerdCombatant,
     recordDamageContribution,

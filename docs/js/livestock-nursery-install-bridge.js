@@ -15,7 +15,7 @@
     { globalKey: 'AnimalGrowth', src: 'js/animal-growth.js?v=20261024naming1' },
     { globalKey: 'StableAnimalProgression', src: 'js/stable-animal-progression.js?v=20261220h22653d9' },
     { globalKey: 'StableAnimalPerkAdjustments', src: 'js/stable-animal-perk-adjustments.js?v=20261206vaultAim3' },
-    { globalKey: 'CompanionResilience', src: 'js/stable-companion-resilience.js?v=20261024resil1' }, // Appends offense/defense/revival perks to the tree perk-adjustments just replaced.
+    { globalKey: 'CompanionResilience', src: 'js/stable-companion-resilience.js?v=20261224h1ca1382' }, // Appends offense/defense/revival perks to the tree perk-adjustments just replaced.
     { globalKey: 'StableAnimalTownFamiliarity', src: 'js/stable-animal-town-familiarity.js?v=20261204bonding1' },
     { globalKey: 'StableAnimalTrainingRefinements', src: 'js/stable-animal-training-refinements.js?v=20261215animalBalanceAudit2' },
     { globalKey: 'StableAnimalXpEvents', src: 'js/stable-animal-xp-events.js?v=20261212h89239d9' },

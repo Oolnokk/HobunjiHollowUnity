@@ -30,14 +30,15 @@ assert.match(game, /worldSurfaceY: \(x, y\) => activeSurfaceYAtWorld\(x \/ TILE,
 // character distance between two conditions. Exercise every blocking state.
 const horizonGuard = game.match(/^\s*if\s*\((!isBanditCompanion(?:[^\n]*\n\s*&&)*[^\n]*?)\)\s*_tickCompanionHorizonScan\(c, master, dt\);/m)?.[1];
 assert.ok(horizonGuard, 'companion ambient head update has an explicit guard');
-const canScan = new Function('isBanditCompanion', 'target', 'rescueActive', 'c', 'window', 'return (' + horizonGuard + ');');
-const scanAllowed = ({ bandit = false, target = null, rescue = false, treasure = null, named = false, telegraph = false } = {}) =>
-  canScan(bandit, target, rescue, { treasureCue: treasure }, { Combat: { animalAttacks: { isBusy: () => named }, telegraph: { isBusy: () => telegraph } } });
+const canScan = new Function('isBanditCompanion', 'target', 'rescueActive', 'reviveOrder', 'c', 'window', 'return (' + horizonGuard + ');');
+const scanAllowed = ({ bandit = false, target = null, rescue = false, treasure = null, named = false, telegraph = false, reviving = false } = {}) =>
+  canScan(bandit, target, rescue, reviving, { treasureCue: treasure }, { Combat: { animalAttacks: { isBusy: () => named }, telegraph: { isBusy: () => telegraph } } });
 assert.equal(scanAllowed(), true, 'idle companion retains ambient head motion');
 for (const [label, state] of Object.entries({
   'enemy-owned pet': { bandit: true },
   'active combat target': { target: {} },
   'active rescue': { rescue: true },
+  'reviving a downed owner': { reviving: true },
   'treasure cue': { treasure: {} },
   'named attack': { named: true },
   'bite telegraph': { telegraph: true },

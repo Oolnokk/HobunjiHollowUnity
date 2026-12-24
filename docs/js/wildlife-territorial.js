@@ -224,6 +224,11 @@
     const fightLeashPx = tuning.FIGHT_LEASH_TILES * deps.TILE; // Used to stop a territorial fight after only a short pursuit.
 
     if (state.rearmBlocked && distance > rearmClearPx) state.rearmBlocked = false;
+    // A downed player is left alone: warnings and fights end.
+    if (player._downed && state.phase !== 'disengage') {
+      if (state.phase !== 'idle') beginDisengage(creature, state);
+      return;
+    }
 
     if (state.phase === 'idle') {
       restoreTransientOverrides(creature);

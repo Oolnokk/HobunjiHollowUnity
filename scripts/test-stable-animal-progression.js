@@ -252,7 +252,7 @@ const newPet = { id: 'fullPet', role: 'shoulderPet', kind: 'pingdort', level: 0,
 stable.push(hound, grehlr, newMount, newPet);
 context.FarmAnimals.init(farmDeps); // Refinements capture the same live Stable collection as the base owner.
 context.FarmPanel.init(farmDeps);
-for (const [entry, capacity, budget] of [[hound,69,35],[grehlr,69,35],[newMount,35,18],[newPet,8,4]]) {
+for (const [entry, capacity, budget] of [[hound,80,40],[grehlr,80,40],[newMount,35,18],[newPet,8,4]]) {
   assert.equal(api.totalRankCapacity(entry), capacity, 'actual eligible production tree capacity');
   assert.equal(api.maxPointsForEntry(entry), budget, 'half of actual production tree rounded up');
   const cap = api.maxLevelForEntry(entry);
@@ -268,7 +268,7 @@ for (const [entry, capacity, budget] of [[hound,69,35],[grehlr,69,35],[newMount,
 }
 assert.equal(api.spendPoint(hound.id, 'species_grehlr_burrowAmbush').ok, false, 'cannot buy another species perk');
 assert(api.spendPoint(hound.id, 'species_dabinggi_toxicPounce').ok);
-assert.equal(api.availablePoints(hound), 34);
+assert.equal(api.availablePoints(hound), 39);
 hound.animalPerks.species_grehlr_burrowAmbush = 3; // A legacy mismatched species rank is inert, not a penalty on the valid tree.
 assert.equal(api.spentPoints(hound), 1);
 assert.equal(hound.animalPerks.species_grehlr_burrowAmbush, 3, 'never silently erase existing stored ranks');
