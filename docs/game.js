@@ -37649,6 +37649,7 @@
         save: saveMemberWorldData,
         getCamera: () => camera, // Hides the brick ceiling from overhead views.
         getPlayer: () => player, exitBuilding, // Roof ladders and levers.
+        damagePlayer: (...args) => (window.Combat?.deps?.damagePlayer || damagePlayer)(...args), damageCreature, companions: () => companionObjects, // Beast traps.
       });
       window.RuinedFortLoot?.init({ // Purpose rooms and take-able loot inside ruined forts.
         inventory, ITEM_DEFS, TOOL_ITEM_DEFS, METAL_DEFS, CREATURE_DB, EXTERIOR_ZONES, debugLog, showToast,

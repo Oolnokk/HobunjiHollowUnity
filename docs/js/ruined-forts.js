@@ -532,6 +532,7 @@
     captain: [9, 5],
     spawns: [[8, 14], [10, 14], [3, 16], [16, 14], [8, 16], [10, 16], [2, 15], [16, 16], [5, 11], [13, 11], [8, 6], [10, 6], [3, 15]],
     barred: [9, 9], // The captain's door, one bar per lever.
+    passages: [2, 7, 9], // Rooms that are corridors: where beast traps lie (js/ruined-fort-traps.js).
     levers: [[12, 17, 'e']], // Great hall; the other two are out on the roof.
     // Where a ladder can stand indoors, and which roofs it can open on to (accessPlan picks).
     ladderSpots: [{ at: [0, 1], wall: 'w', pieces: ['tower_nw'] }, { at: [18, 1], wall: 'e', pieces: ['tower_ne'] },
@@ -557,6 +558,7 @@
     captain: [4, 4],
     spawns: [[2, 9], [6, 9], [2, 11], [6, 11], [3, 10], [5, 10], [2, 4], [5, 4], [3, 5], [6, 6], [3, 11], [5, 11]],
     barred: [4, 7],
+    passages: [0, 1],
     levers: [[7, 12, 'e'], [3, 14, 'w']], // Guardroom and entry passage.
     ladderSpots: [{ at: [1, 9], wall: 'w', pieces: ['tower'] }], roofLevers: [],
     stashes: [[1, 12], [6, 12], [1, 6], [7, 6], [3, 1], [5, 1]],
@@ -848,6 +850,26 @@
     });
   }
 
+  // Where this fort's beast traps lie: never on furniture, a fitting or a bandit's place.
+  function trapSpots(mapId, seed) {
+    const interior = interiorFor(mapId), open = new Set(floorTiles(interior).map(String));
+    const taken = blockedTiles(mapId).concat(furnitureFor(mapId).flatMap(p => root.RuinedFortFurnishing.tilesOf(p)),
+      interior.doors, [interior.exit, interior.captain], interior.levers, interior.ladderSpots.map(s => s.at),
+      interior.spawns.flatMap(([c, r]) => [[c, r], [c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]])); // Bandits do not stand in their own traps.
+    for (const [c, r] of taken) open.delete(c + ',' + r);
+    const passages = floorTiles({ rooms: interior.passages.map(i => interior.rooms[i]), doors: [], exit: interior.exit })
+      .filter(([c, r]) => interior.passages.some(i => { const [x0, y0, x1, y1] = interior.rooms[i]; return c >= x0 && c <= x1 && r >= y0 && r <= y1; }));
+    return root.RuinedFortTraps.pickSpots(open, indoorStashes(mapId), passages, makeRng(seed ^ 0x7a125));
+  }
+  function buildTraps(mapId, scene, state) {
+    if (!root.RuinedFortTraps) return;
+    const sprung = state.sprungTraps ||= [];
+    root.RuinedFortTraps.build(root.THREE, scene, mapId, trapSpots(mapId, state.seed).map(([col, row]) => ({
+      col, row, floorY: floorHeightAt(mapId, col + 0.5, row + 0.5), sprung: sprung.includes(col + ',' + row),
+      spring: () => { sprung.push(col + ',' + row); save(); },
+    })));
+  }
+
   // Bars, levers and ladders inside; the lever count includes those on the roof.
   function buildFittings(mapId, scene, registerInteractable) {
     const interior = interiorFor(mapId), locks = root.RuinedFortLocks, total = leverCount(mapId);
@@ -862,6 +884,7 @@
     locks.buildTorches(root.THREE, scene, mapId, torchSpots(mapId).map(spot => ({ ...spot, floorY: floorY(spot.col, spot.row) })));
     const state = stateForMap(mapId);
     if (!state) return;
+    buildTraps(mapId, scene, state);
     const plan = planFor(state.variant, state.seed, state.size);
     for (const way of accessPlan(plan, interior.ladderSpots).interior) {
       const [col, row] = way.spot.at;
@@ -1050,6 +1073,7 @@
   let sinceTick = 0, brickPromise = null;
 
   function init(injected) {
+    root.RuinedFortTraps?.init(injected);
     deps = injected;
     root.WorldEvents?.on('blast', onBlast);
     root.ClimbSystem?.registerRouteProvider?.(ladderTarget);
@@ -1584,6 +1608,7 @@
     settleFromLadder();
     const area = deps.getCurrentArea();
     root.RuinedFortLocks?.tick(area, dt);
+    root.RuinedFortTraps?.tick(area, dt);
     if (ceiling?.mapId === area) ceiling.group.visible = (deps.getCamera?.()?.position.y ?? 0) < INTERIOR_WALL_H; // Never roofs over an overhead view.
     sinceTick += dt;
     if (sinceTick < 0.5) return;
@@ -1611,6 +1636,6 @@
   root.RuinedForts = {
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, addCanopies, canopyRoomProxy },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
