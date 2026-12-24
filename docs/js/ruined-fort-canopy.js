@@ -107,6 +107,10 @@
       }
     }
 
+    // Upright timbers are posts a walker on the roof bumps into.
+    group.userData.posts = timbers.filter(([a, b]) => Math.abs(b.y - a.y) > 2 * Math.hypot(b.x - a.x, b.z - a.z)).map(([a, b]) => ({
+      x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, r: TIMBER_W / 2, y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) }));
+
     // One unit square timber, instanced; the PNG stretches over each face.
     if (timbers.length) {
       const instances = new THREE.InstancedMesh(new THREE.BoxGeometry(TIMBER_W, 1, TIMBER_W), wood, timbers.length);

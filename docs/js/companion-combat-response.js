@@ -3,6 +3,7 @@
 // Keep the decisions out of game.js's render/movement loop so they can be tested independently.
 (() => {
   'use strict';
+  const TILE_PX = 55; // game.js TILE: actor positions are in these pixels.
   const SWITCH_RATIO = 0.76; // A challenger must be at least 24% more urgent before breaking target commitment.
   const MASTER_WEIGHT = 0.65; // Protecting the master matters more than the pet's personal convenience.
   const ACTIVE_THREAT_MULTIPLIER = 0.67; // Enemies currently attacking the owner outrank passive enemies nearby.
@@ -18,8 +19,10 @@
     return validFocus(enemy, areaId) && enemy.def?.hostile !== false && (!areaId || enemy.areaId === areaId);
   }
 
-  // False only where rooms and shut doors separate them (ruined forts).
+  // Companions never chase through a doorway (only following their owner takes
+  // them through one), nor through a ruined fort's walls and shut doors.
   function reachable(companion, enemy, areaId) {
+    if (window.InteriorDoorTiles?.doorwayBetween?.(areaId, companion.x / TILE_PX, companion.y / TILE_PX, enemy.x / TILE_PX, enemy.y / TILE_PX)) return false;
     return window.RuinedForts?.canReach?.(areaId, companion.x, companion.y, enemy.x, enemy.y) !== false;
   }
 
@@ -202,7 +205,7 @@
       sightChecks: sightStats.checks, sightReuses: sightStats.reuses };
   }
 
-  window.CompanionCombatResponse = Object.freeze({ chooseTarget, shouldReevaluate, validEnemy, validFocus, syncEffectiveTarget, canAttackThroughTerrain, shouldRestartApproach,
+  window.CompanionCombatResponse = Object.freeze({ chooseTarget, shouldReevaluate, validEnemy, validFocus, reachable, syncEffectiveTarget, canAttackThroughTerrain, shouldRestartApproach,
     debugSnapshot, shouldFollowOwnerDownCliff, isRescuing, prioritizeOwnerRetreat,
     tuning: Object.freeze({ SWITCH_RATIO, MASTER_WEIGHT, ACTIVE_THREAT_MULTIPLIER, APPROACH_RESTART_RATIO }) });
 })();

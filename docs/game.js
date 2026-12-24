@@ -10446,7 +10446,7 @@
             if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'reviving owner');
             if (c.watchPlayerIdle) _clearCompanionWatchIdle(c, 'reviving owner');
           }
-          if (target && !isBanditCompanion && window.RuinedForts?.canReach(currentArea, c.x, c.y, target.x, target.y) === false) target = null; // No hunting through walls or shut doors.
+          if (target && !isBanditCompanion && !window.CompanionCombatResponse.reachable(c, target, currentArea)) target = null; // No chasing through doorways, walls or shut doors.
           window.CompanionCombatResponse.syncEffectiveTarget(c, target); // Reset old retreat/route state even for Sicced or downed-focus overrides.
           if (!target && !rescueActive && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
           if (!target && !rescueActive && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);

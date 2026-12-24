@@ -1303,12 +1303,16 @@
     if ((tower && !plan.roofed) || !root.RuinedFortCanopy) return;
     try {
       await root.HousePieceGen.loadShingleGlb?.('assets/models/');
-      const canopy = batch(root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40)));
+      const built = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40));
+      const posts = built.userData.posts || [];
+      const canopy = batch(built);
       if (tower) { // Leans with the masonry below it.
         const x = plan.lean.x * plan.leanAmount, z = plan.lean.z * plan.leanAmount;
         canopy.matrix.set(1, x, 0, -x * elevationY, 0, 1, 0, 0, 0, z, 1, -z * elevationY, 0, 0, 0, 1);
         canopy.matrixAutoUpdate = false;
+        for (const post of posts) { const rise = (post.y0 + post.y1) / 2 - elevationY; post.x += x * rise; post.z += z * rise; }
       }
+      entry?.posts?.push(...posts);
       group.add(canopy);
       if (entry) entry.canopyRoom = canopyRoomProxy(plan, anchorX, anchorY, elevationY);
     } catch (error) {
@@ -1518,6 +1522,7 @@
       const i = entry.zi.transitions?.indexOf(transition);
       if (i >= 0) entry.zi.transitions.splice(i, 1);
     }
+    entry.unblock?.();
     dropRoof(zoneId);
     root.RuinedFortLocks?.discard(zoneId);
     meshes.delete(zoneId);
@@ -1545,8 +1550,10 @@
     const solid = wallCollision(plan), structureSolidAt = (x, z) => solid(x - state.anchorX, z - state.anchorY);
     // The tile mask still marks the masonry for routing and placement; walkers test the wall planes instead.
     for (const t of blocked) { const tile = zi.grid[t.r]?.[t.c]; if (tile) { tile._banditTentCollisionId = id; tile.structureSolidAt = structureSolidAt; } }
+    const posts = []; // Canopy uprights, filled in when the roofs are built.
+    const postAt = (x, z, half, y) => y !== null && posts.some(p => Math.abs(x - p.x) < half + p.r && Math.abs(z - p.z) < half + p.r && y > p.y0 - 0.3 && y < p.y1 - 0.1);
     const unblock = root.AreaFootprintBlockers?.register('ruined-fort:' + zoneId, { area: zoneId,
-      blocksBox: (x, z, half, worldY) => solid(x - state.anchorX, z - state.anchorY, half, worldY === null ? null : worldY - elevationY) });
+      blocksBox: (x, z, half, worldY) => postAt(x, z, half, worldY) || solid(x - state.anchorX, z - state.anchorY, half, worldY === null ? null : worldY - elevationY) });
     for (const [x0, z0, x1, z1, bottom, top] of solidBoxes(plan)) { // Shots and sight stop against masonry, and fly over its roof.
       if (bottom > 0) continue; // The gate stays open.
       for (let r = Math.floor(z0); r < Math.ceil(z1); r++) for (let c = Math.floor(x0); c < Math.ceil(x1); c++) {
@@ -1557,7 +1564,7 @@
     const transition = { id: id + '_door', label: plan.variant === 'tower' ? 'Enter the Tower' : 'Enter the Keep', area: zoneId, target: 'building', targetMapId: state.mapId,
       col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
     zi.transitions?.push(transition);
-    const entry = { group, zi, blocked, unblock, transition, id, key: state.key, elevationY, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
+    const entry = { group, zi, blocked, unblock, posts, transition, id, key: state.key, elevationY, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
     addRoofFittings(entry, plan, state); // After batch(): the levers move.
     prepareRoof(zoneId);
     meshes.set(zoneId, entry);

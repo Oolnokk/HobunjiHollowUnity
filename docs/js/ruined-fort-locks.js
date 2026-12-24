@@ -27,7 +27,7 @@
     return mesh;
   }
 
-  const armAngle = t => -0.7 + 1.4 * t; // Up and back to down and forward.
+  const armAngle = t => 0.25 + 1.6 * t; // Up to down and forward, never back into the wall it is seated on.
 
   const ready = THREE => (materials ||= { wood: material(THREE, 0x8a5a30), dark: material(THREE, 0x4a2f18), iron: material(THREE, 0x55565a) });
 
