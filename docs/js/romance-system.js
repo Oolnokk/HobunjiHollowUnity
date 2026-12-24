@@ -619,6 +619,8 @@
       const bed = bedSpot();
       if (bed) return { ...bed, activity: 'sleeping', stationId: 'spouse_bed' };
     }
+    const meal = window.FamilyMeals?.targetFor?.(rec); // A meal hour brings the spouse to the table before fieldwork.
+    if (meal) return meal;
     const chore = window.NpcFarmPlots?.targetFor?.(rec, { familyOnly: true }); // Assigned household fieldwork still wins during festival hours.
     if (chore) return chore;
     if (festivalGoing) {

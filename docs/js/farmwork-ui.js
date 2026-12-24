@@ -256,7 +256,7 @@
     if (!budget) return '';
     return people.map(person => budget.isHired(person.id)
       ? `${esc(budget.HIRED_NAME)}: ${budget.purse()}g of wages left`
-      : `${esc(person.name)}: ${budget.remaining(person.id)}/${budget.dailyPoints(person.id)} points left today`).join('<br>');
+      : `${esc(person.name)}: ${budget.remaining(person.id)}/${budget.capacity(person.id)} points (from meals)`).join('<br>');
   }
 
   function render() {
@@ -288,7 +288,7 @@
     const stations = window.FarmProduction?.familyStations?.() || [];
     html += `<div class="fw-settings" data-ctrl-transparent>
       <h3>Livestock &amp; processing</h3>
-      <p class="fw-note">Workers have no set shift: each job spends work points (Taku'a spends deposited wages), and they go about their own day once those run out. Assigned workers tend livestock, small processors or production buildings before returning to fieldwork. Fodder and selected processor inputs come from Farm Storage; goods go into your bag. Squeezing vats still require a dedicated stomper.</p>
+      <p class="fw-note">Workers have no set shift: each job spends work points earned at household meals (Taku'a spends deposited wages), and they go about their own day once those run out. Assigned workers tend livestock, small processors or production buildings before returning to fieldwork. Fodder and selected processor inputs come from Farm Storage; goods go into your bag. Squeezing vats still require a dedicated stomper.</p>
       <label>Livestock (feed, pet, collect)<select data-fwlivestock>${workerOptions(chores.livestock)}</select></label>
       ${stations.map(station => {
         const assignment = chores.processing?.[station.id] || {};

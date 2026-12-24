@@ -1,4 +1,5 @@
-// The one ledger for delegated work. Family members get a pool of work points each day (bigger with usefulness);
+// The one ledger for delegated work. Family members get work points from household meals (js/family-meals.js),
+// held in a pool that is bigger with usefulness;
 // Taku'a, when hired, spends wages the player has deposited instead. Both are charged per finished job by
 // js/npc-farm-plots.js; a worker who cannot pay for another job is off duty and follows their ordinary schedule.
 // Also owns Taku'a's mining order, which fills the daytime hours he has no farm job.
@@ -10,15 +11,15 @@
   const HIRED_NAME = 'Taku’a';
   const HIRED_QUALITY_LEVEL = 3; // Harvest quality for the hired hand; he has no family usefulness rank.
   const GOLD_PER_POINT = 2;
-  const BASE_POINTS = 10, POINTS_PER_LEVEL = 20; // Level 1 toddler: 30 a day. Level 5: 110 a day.
+  const BASE_POINTS = 10, POINTS_PER_LEVEL = 20; // Pool size. Level 1 toddler: 30. Level 5: 110.
   const COSTS = { till: 3, dig: 4, seed: 2, harvest: 2, livestockFeed: 1, livestockPet: 1, livestockCollect: 2, processingLoad: 2, processingCollect: 2, mine: 5 };
   const WORK_DAY = [7, 20]; // Nobody is sent to work in the night; inside these hours points (or wages) decide when work ends.
   const MINE_PER_DAY = [2, 4, 8];
   const ORE_PER_LOAD = [1, 3];
 
   let deps = null;
-  let day = 0; // Calendar day the counters below belong to.
-  let spent = {}; // worker id -> points used today
+  let day = 0; // Calendar day minedToday belongs to.
+  let energy = {}; // worker id -> work points left from the meals they have eaten
   let purse = 0; // Taku'a's prepaid wages in gold.
   let mining = null; // { floor, perDay } or null
   let minedToday = 0;
@@ -30,14 +31,19 @@
   function rollDay() {
     const today = num(deps?.calendar?.day, day);
     if (today === day) return;
-    day = today; spent = {}; minedToday = 0;
+    day = today; minedToday = 0;
   }
   const isHired = id => id === HIRED_ID && window.RomanceSystem?.getSpouse?.()?.npcId !== HIRED_ID; // Married to him, he is family and works for points.
   const costOf = job => COSTS[job] ?? 2;
-  function dailyPoints(id) { return BASE_POINTS + POINTS_PER_LEVEL * Math.max(1, Math.floor(num(window.RomanceFamily?.usefulnessInfo?.(id)?.level, 1))); }
-  function remaining(id) {
-    rollDay();
-    return isHired(id) ? Math.floor(purse / GOLD_PER_POINT) : Math.max(0, dailyPoints(id) - num(spent[id]));
+  function capacity(id) { return BASE_POINTS + POINTS_PER_LEVEL * Math.max(1, Math.floor(num(window.RomanceFamily?.usefulnessInfo?.(id)?.level, 1))); }
+  const remaining = id => isHired(id) ? Math.floor(purse / GOLD_PER_POINT) : Math.max(0, Math.min(capacity(id), num(energy[id])));
+  // A meal gives its potluck score in points; they carry over, but never past a full pool.
+  function feed(id, points) {
+    const before = remaining(id);
+    if (!id || isHired(id)) return 0;
+    energy[id] = Math.min(capacity(id), before + Math.max(0, Math.round(num(points))));
+    changed();
+    return energy[id] - before;
   }
   const canAfford = (id, job) => remaining(id) >= costOf(job);
   function charge(id, job) {
@@ -45,7 +51,7 @@
     rollDay();
     const cost = costOf(job);
     if (isHired(id)) purse = Math.max(0, purse - cost * GOLD_PER_POINT);
-    else spent[id] = num(spent[id]) + cost;
+    else energy[id] = Math.max(0, remaining(id) - cost);
     debug.lastCharge = { id, job, cost };
     changed();
     return true;
@@ -112,10 +118,10 @@
     return debug.lastMine;
   }
 
-  function serialize() { rollDay(); return { day, spent: { ...spent }, purse, mining: mining ? { ...mining } : null, minedToday }; }
+  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday }; }
   function restore(saved) {
     day = num(saved?.day);
-    spent = saved?.spent && typeof saved.spent === 'object' ? { ...saved.spent } : {};
+    energy = saved?.energy && typeof saved.energy === 'object' ? { ...saved.energy } : {};
     purse = Math.max(0, Math.floor(num(saved?.purse)));
     mining = saved?.mining?.floor ? { floor: Number(saved.mining.floor), perDay: Number(saved.mining.perDay) || MINE_PER_DAY[1] } : null;
     minedToday = Math.max(0, num(saved?.minedToday));
@@ -123,7 +129,7 @@
 
   window.WorkBudget = {
     HIRED_ID, HIRED_NAME, HIRED_QUALITY_LEVEL, GOLD_PER_POINT, COSTS, MINE_PER_DAY, WORK_DAY,
-    init, isHired, costOf, dailyPoints, remaining, canAfford, charge, inWorkDay,
+    init, isHired, costOf, capacity, remaining, feed, canAfford, charge, inWorkDay,
     deposit, withdraw, purse: () => purse,
     mining: () => mining && { ...mining }, mineFloors, setMining, miningActive, onClockHour,
     serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),

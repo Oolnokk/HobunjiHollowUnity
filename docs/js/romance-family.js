@@ -801,6 +801,8 @@
       const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
       if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat', vatId: vat.id };
     }
+    const meal = window.FamilyMeals?.targetFor?.({ id: child.id }); // Sit down to eat during a meal hour (js/family-meals.js).
+    if (meal) return meal;
     if (hour >= 20 || hour < 7) {
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'sleeping' } : null;

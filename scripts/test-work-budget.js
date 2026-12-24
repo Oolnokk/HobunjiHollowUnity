@@ -27,14 +27,20 @@ plots.init({
 const field = Array.from({ length: 30 }, (_, i) => [i, 0]);
 const work = () => { for (let i = 0; i < 1000; i++) plots.tick(); };
 
-// A level-1 child has 30 points; tilling costs 3, so ten tiles, then off duty.
+// Points come from meals: none until fed, and never more than the pool (30 for a level-1 child).
+assert.equal(budget.remaining('kid'), 0, 'nobody works on an empty stomach');
+assert.equal(budget.feed('kid', 12), 12);
+assert.equal(budget.feed('kid', 99), 18);
+
+// Tilling costs 3, so a full level-1 pool is ten tiles, then off duty.
 plots.registerFarmPlots([{ id: 'p', kind: 'till', tiles: field, workers: ['kid'] }]);
 for (let i = 0; i < 40; i++) { plots.targetFor({ id: 'kid' }, { familyOnly: true }); for (let t = 0; t < 20; t++) plots.tick(); }
 assert.equal(Object.keys(tiles).length, 10);
 assert.equal(budget.remaining('kid'), 0);
 assert.equal(plots.targetFor({ id: 'kid' }, { familyOnly: true }), null, 'spent worker returns to their own schedule');
 calendar.day = 2;
-assert.equal(budget.remaining('kid'), 30, 'points refill on a new day');
+assert.equal(budget.remaining('kid'), 0, 'a new day alone feeds nobody');
+budget.feed('kid', 7);
 
 // Taku'a does nothing unpaid, then spends deposited wages the same way.
 for (const key of Object.keys(tiles)) delete tiles[key];

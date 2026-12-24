@@ -1,0 +1,67 @@
+{
+ "schema": "hobunji_furniture_authored_runtime.v1",
+ "key": "mealBowl",
+ "footprint": {
+  "w": 1,
+  "d": 1
+ },
+ "parts": [
+  {
+   "id": "bowl",
+   "name": "Bowl",
+   "kind": "cup",
+   "transform": {
+    "x": 0,
+    "y": 0.04,
+    "z": 0,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 0.22,
+    "sy": 0.08,
+    "sz": 0.22
+   },
+   "color": "#906344",
+   "segments": 16,
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 0.82,
+   "bottomScaleZ": 0.82,
+   "innerScale": 0.82,
+   "basinDepth": 0.05,
+   "materialTexture": "carved_smooth.png",
+   "materialRole": "pottery",
+   "materialFillMode": "always",
+   "materialFillEnabled": true,
+   "materialFillColor": "#906344",
+   "materialRotationDeg": 0
+  },
+  {
+   "id": "soup",
+   "name": "Food",
+   "kind": "liquidSurface",
+   "transform": {
+    "x": 0,
+    "y": 0.04,
+    "z": 0,
+    "rx": 0,
+    "ry": 0,
+    "rz": 0,
+    "sx": 0.22,
+    "sy": 0.08,
+    "sz": 0.22
+   },
+   "color": "#ab6042",
+   "segments": 16,
+   "topScaleX": 1,
+   "topScaleZ": 1,
+   "bottomScaleX": 0.82,
+   "bottomScaleZ": 0.82,
+   "innerScale": 0.82,
+   "basinDepth": 0.05,
+   "liquidContainerId": "bowl",
+   "liquidLevel": 0.9,
+   "surfaceOpacity": 0.9
+  }
+ ]
+}

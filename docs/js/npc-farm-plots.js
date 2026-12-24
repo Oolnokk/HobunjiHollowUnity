@@ -10,7 +10,7 @@
 //
 // Only tiles inside a plot are simulated, and they are drawn as small overlay meshes in the area's own scene (a flat
 // patch, a pit, a crop) rather than by editing the merged town/zone ground, so a busy field costs a handful of meshes.
-// Family plots and chores have no shift hours: each worker spends daily work points (hired Taku'a spends prepaid wages)
+// Family plots and chores have no shift hours: each worker spends work points from household meals (hired Taku'a spends prepaid wages)
 // from js/work-budget.js and goes back to their own schedule as soon as they can't afford another job.
 //
 // Movement is the ordinary schedule: a NpcScheduling target override hands a lineup NPC the next job as a target at the
