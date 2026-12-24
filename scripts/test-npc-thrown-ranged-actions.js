@@ -100,4 +100,15 @@ for (const key of ['crossbow', 'blowgun']) {
 assert.match(source, /if \(thrown && action\?\.kind === 'fire' && action\.fired\) \{ holder\.visible = false; return; \}/, 'NPC must hide thrown sprite when projectile leaves the hand');
 assert.match(source, /pose = lerpPose\(def\.chargePose\?\.neutral[\s\S]*?def\.chargePose\?\.windup/, 'NPC throws must actually animate neutral to the held windup before release');
 assert.match(source, /get npcRangedActions\(\)/, 'mobile debug should expose per-NPC ranged phase snapshots');
+// Tribe hunters follow a throw with a melee charge instead of standing at range forever.
+const hunter = { ...actor('fishingspear'), isTribeHunter: true };
+update(hunter, 0.016, target, 256);
+update(hunter, hunter._rangedAction.durationS, target, 256);
+update(hunter, 0.016, target, 256);
+assert.equal(update(hunter, 0.016, target, 256), null, 'after its throw a tribe hunter hands control to the melee AI');
+assert.equal(hunter._rangedMode, false);
+let throwAgain = null;
+for (let t = 0; t < 6 && !throwAgain; t += 0.1) throwAgain = update(hunter, 0.1, target, 256);
+assert(throwAgain?.handled, 'a charge that never connects falls back to throwing');
+
 console.log('NPC thrown-weapon attack and reloadable ranged-weapon regression checks passed.');

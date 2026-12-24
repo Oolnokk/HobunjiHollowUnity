@@ -110,14 +110,14 @@ conditions = Combat.getQuickAttackConditions(Combat.deps, player, { id: 'enemy-a
 assert.equal(conditions.behind, false, 'Player-facing front/behind test is symmetric');
 player.angle = 0;
 
-const resourceTarget = actor({ stamina: 21, health: 31 });
+const resourceTarget = actor({ stamina: 31, health: 31 });
 conditions = Combat.getQuickAttackConditions(Combat.deps, resourceTarget, frontAttacker);
 assert.equal(conditions.exhausted, false);
 assert.equal(conditions.lowHealth, false);
-resourceTarget.stamina = 20;
+resourceTarget.stamina = 30;
 resourceTarget.health = 30;
 conditions = Combat.getQuickAttackConditions(Combat.deps, resourceTarget, frontAttacker);
-assert.equal(conditions.exhausted, true, 'Exhaust Cutter includes the exact 20% Stamina threshold');
+assert.equal(conditions.exhausted, true, 'Exhaust Cutter includes the exact 30% Stamina threshold');
 assert.equal(conditions.lowHealth, true, 'Mercy Spike includes the exact 30% Health threshold');
 resourceTarget.health = 0;
 conditions = Combat.getQuickAttackConditions(Combat.deps, resourceTarget, frontAttacker);

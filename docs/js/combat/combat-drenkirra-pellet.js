@@ -348,23 +348,24 @@
 
   function applyProjectileHit(creature, state, projectile, targetEntry, deps) {
     const target = targetEntry.ref; // Used as the actor receiving the pellet's low direct damage and Corroded Health payload.
-    const damage = Math.max(1, creature.def.attackDamage * tuning.DAMAGE_MULTIPLIER); // Used to retain regular/Den-Mother damage scaling while keeping the pellet low-damage.
+    const power = window.RangedWeapons?.POWER_SCALE ?? 1; // Shared ranged balance.
+    const damage = Math.max(1, creature.def.attackDamage * tuning.DAMAGE_MULTIPLIER * power); // Used to retain regular/Den-Mother damage scaling while keeping the pellet low-damage.
     const options = {
       tag: 'corrosive',
       ranged: true,
       footingDamageMultiplier: 0,
-      afflictionBonuses: { corrodedHealth: tuning.CORRODED_HEALTH_MULTIPLIER },
+      afflictionBonuses: { corrodedHealth: tuning.CORRODED_HEALTH_MULTIPLIER * power },
       attacker: creature, animalAttackId: 'causticPellet', // Delayed projectile keeps its own mastery identity.
     }; // Used to make the projectile affliction-heavy while explicitly preserving zero default ranged Footing damage.
     if(state.wildlifeTarget&&window.WildlifeSpawn?.applyWildlifeSkirmishDamage)window.WildlifeSpawn.applyWildlifeSkirmishDamage(creature,target,damage,{
-      sourceX:projectile.prevX,sourceY:projectile.prevY,knockback:tuning.KNOCKBACK_PX_S,options,damageCreature:deps.damageCreature,
+      sourceX:projectile.prevX,sourceY:projectile.prevY,knockback:tuning.KNOCKBACK_PX_S * power,options,damageCreature:deps.damageCreature,
     });
     else if (targetEntry.kind === 'player') { // The player the pellet struck takes it: a guest through the remote-player route, never the local player's damagePlayer.
-      if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
-      else deps.damagePlayer?.(damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options); // Workshop/legacy deps without the authority.
+      if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S * power, options);
+      else deps.damagePlayer?.(damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S * power, options); // Workshop/legacy deps without the authority.
     }
-    else if (window.CompanionOffense && deps.damageCreature) window.CompanionOffense.damageCreature(deps.damageCreature, creature, target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options); // Companion drenkirra share Whistle/Sicced scaling.
-    else deps.damageCreature?.(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
+    else if (window.CompanionOffense && deps.damageCreature) window.CompanionOffense.damageCreature(deps.damageCreature, creature, target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S * power, options); // Companion drenkirra share Whistle/Sicced scaling.
+    else deps.damageCreature?.(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S * power, options);
     state.lastResult = `HIT ${targetEntry.kind}`;
   }
 

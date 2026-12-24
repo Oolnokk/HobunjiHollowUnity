@@ -22,11 +22,18 @@ for (const [id, group] of [
   assert.equal(groups.groupFor(id,'C'),'cloth');
 }
 for (const group of ['varnish','fiber','leather']) {
-  assert.equal(groups.palette(group).length,8);
+  assert.equal(groups.palette(group).length,group==='varnish'?23:8);
   assert.equal(groups.palette(group).filter(x=>x.acquisition==='starter').length,1);
   assert.ok(gear.dyeCollection.includes(groups.defaultFor(group).id));
 }
 assert.equal(config.mysteryPools.some(p=>p.group),false);
+// Every farm wood finish (these color the farm shingles) and shingle-palette color has an exact varnish.
+for (const file of ['docs/config/farm-specializations.js','docs/js/foliage-generator.js']) vm.runInContext(fs.readFileSync(file,'utf8'),context);
+const varnishHexes = new Set(groups.palette('varnish').map(x=>x.hex.toLowerCase()));
+for (const [name,hex] of [
+  ...window.FARM_SPECIALIZATIONS_CONFIG.palettes.wood,
+  ...window.FoliageGenerator.surfaceMaterialPalette().map(x=>[x.name,x.color])
+]) assert.ok(varnishHexes.has(hex.toLowerCase()), 'missing varnish for '+name+' '+hex);
 const legacy = { cosmeticId:'bandolier1', colorA:{dyeId:'dye:CLOTH:pure_blue'} };
 assert.equal(groups.normalizeItem(legacy),true);
 assert.equal(dye.getById(legacy.colorA.dyeId).group,'leather');

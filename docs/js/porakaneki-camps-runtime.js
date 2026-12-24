@@ -2540,6 +2540,9 @@
     entity.wanderTarget = { x: entity.x, y: entity.y };
     entity.wanderT = 9999;
   }
+  // Runs every planner tick while a camp is hostile, so it only takes over once:
+  // after the handoff game.js alone owns chase/search/return. Re-forcing 'chase'
+  // here fought the leash and lost-sight checks and left hunters twitching in place.
   function makeHostile(entity) {
     if (!entity || entity.health <= 0) return;
     entity._porakanekiAggroRangePx ??= num(entity.def?.aggroRangePx, combatDeps.TILE * 6);
@@ -2547,7 +2550,14 @@
       entity.def.aggroRangePx = entity._porakanekiAggroRangePx;
       if (Number.isFinite(entity._porakanekiBaseMoveSpeed)) entity.def.moveSpeed = entity._porakanekiBaseMoveSpeed;
     }
+    if (entity._porakanekiPlannerControlled === false) return;
     entity._porakanekiPlannerControlled = false;
+    engagePlayerFrom(entity);
+  }
+  function engagePlayerFrom(entity) {
+    // The planner left its travel destination in homeX/Y; the leash belongs where the fight starts.
+    entity.homeX = entity.x;
+    entity.homeY = entity.y;
     entity.wanderTarget = null;
     entity.wanderT = 0;
     entity.state = 'chase';
@@ -2567,7 +2577,10 @@
       if (health >= previous) { hunter.lastHealth = health; continue; } // Do not scan all enemies for undamaged residents five times per second.
       const close = Math.hypot(hunter.x - player.col, hunter.y - player.row) <= radius;
       const sharedEnemy = close && hasSharedEnemyNearby(entity); // Only nearby actual damage/death needs crossfire attribution.
-      if (close && !sharedEnemy) camp.provokedUntilMs = Math.max(camp.provokedUntilMs, nowMs() + PROVOKE_SECONDS * 1000);
+      if (close && !sharedEnemy) {
+        camp.provokedUntilMs = Math.max(camp.provokedUntilMs, nowMs() + PROVOKE_SECONDS * 1000);
+        if (entity._porakanekiPlannerControlled === false && entity.state !== 'chase') engagePlayerFrom(entity); // A new hit wakes a hunter that had given up the chase.
+      }
       if (previous > 0 && health <= 0 && !hunter.killCounted && close) {
         hunter.killCounted = true;
         if (!sharedEnemy) {

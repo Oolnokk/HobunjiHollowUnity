@@ -165,18 +165,18 @@ const chargeStart=rangedSource.indexOf('  function chargeStaminaCostForPose('),c
 check(abstractStart>=0&&abstractEnd>abstractStart&&chargeStart>=0&&chargeEnd>chargeStart,'Production abstract ranged and charge functions located');
 const abstractHits=[];
 window.Combat.chargedBreakerData={chargeCostForPose:(pose,mul)=>10*pose*mul}; // Representative live charge curve; verify the abstract path requests full charge.
-const chargeCost=new Function('window',rangedSource.slice(chargeStart,chargeEnd)+'\nreturn chargeStaminaCostForPose;')(window);
+const chargeCost=new Function('window','RANGED_STAMINA_SCALE',rangedSource.slice(chargeStart,chargeEnd)+'\nreturn chargeStaminaCostForPose;')(window,0.5);
 const abstractDeps={damageCreature(target,amount,x,y,kb,opts){abstractHits.push(opts);}};
-const abstractThrow=new Function('window','deps','chargeStaminaCostForPose','isLoaded','setLoaded','spendRangedLoadStamina',rangedSource.slice(abstractStart,abstractEnd)+'\nreturn abstractBanditVolley;')(window,abstractDeps,chargeCost,()=>true,()=>{},()=>{});
+const abstractThrow=new Function('window','deps','chargeStaminaCostForPose','isLoaded','setLoaded','spendRangedLoadStamina','RANGED_POWER_SCALE',rangedSource.slice(abstractStart,abstractEnd)+'\nreturn abstractBanditVolley;')(window,abstractDeps,chargeCost,()=>true,()=>{},()=>{},0.5);
 payer.x=0;payer.y=0;payer.stamina=100;payer._rangedCooldownT=0;
 abstractThrow(payer,{x:100,y:0},'spear',{rangedType:'thrown',chargeWindupS:1,fireDurationS:1,damage:10}, {rollAbstractHit:()=>true});
-close(payer.stamina,100-Math.round(10*discount*10)/10,'Hidden throw pays the perk-discounted charge');
+close(payer.stamina,100-Math.round(5*discount*10)/10,'Hidden throw pays the perk-discounted charge');
 check(abstractHits[0].footingDamageMultiplier===0,'Hidden projectile preserves zero Footing damage');
 check(abstractHits[0].attacker===payer,'Hidden projectile retains its perk-bearing owner');
 payer._rangedCooldownT=0;
 const beforeMiss=payer.stamina;
 abstractThrow(payer,{x:100,y:0},'spear',{rangedType:'thrown',chargeWindupS:1,fireDurationS:1,damage:10}, {rollAbstractHit:()=>false});
-close(payer.stamina,beforeMiss-Math.round(10*discount*10)/10,'Missed hidden throws still pay for the attack');
+close(payer.stamina,beforeMiss-Math.round(5*discount*10)/10,'Missed hidden throws still pay for the attack');
 for(const cls of Object.keys(P.ENEMY_COMBAT_CLASSES)){
   const template=P.ENEMY_COMBAT_CLASSES[cls];
   for(let seed=0;seed<40;seed++){
