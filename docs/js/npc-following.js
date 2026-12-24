@@ -164,7 +164,7 @@
       clearRetreat(id);
       return mode === 'dismiss' ? window.RomanceSystem.dismissDate() : window.RomanceSystem.setDateMode(mode);
     }
-    if (!id || walker.rec.dead || walker.rec.deceased || !['follow', 'wait', 'dismiss'].includes(mode)) return false;
+    if (!id || walker.rec.talkOnly || walker.rec.dead || walker.rec.deceased || !['follow', 'wait', 'dismiss'].includes(mode)) return false;
     if ((isBasketBaby(walker.rec) || window.RomanceFamily?.isCarryFollowing?.(id)) && mode !== 'dismiss') return false; // Direct callers obey the same infant restriction.
     const accepted = mode !== 'follow' || (window.NpcRapport?.get?.(id) ?? 0) >= 0;
     const text = !accepted ? 'No, I would rather stay here.'
@@ -188,7 +188,7 @@
   }
 
   function commandOptionsFor(walker) {
-    if (!walker?.rec?.id || walker.rec.dead || walker.rec.deceased || isBasketBaby(walker.rec) || window.RomanceFamily?.isCarryFollowing?.(walker.rec.id) || walker._doorstepVisitor
+    if (!walker?.rec?.id || walker.rec.talkOnly || walker.rec.dead || walker.rec.deceased || isBasketBaby(walker.rec) || window.RomanceFamily?.isCarryFollowing?.(walker.rec.id) || walker._doorstepVisitor
       || walker._slagothimTrader || walker.isPorakanekiHunter || window.RomanceSystem?.isOnDateWith?.(walker.rec.id)) return [];
     const session = companions.get(walker.rec.id);
     if (!session) return [{ id: 'follow', icon: '👣', label: 'Follow me', run: () => setMode(walker, 'follow') }];

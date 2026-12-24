@@ -22,7 +22,7 @@
     if (window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(walker.rec?.id)) return 'unconscious';
     if (window.NpcConversations?.isBusy?.(walker)) return 'talking to someone';
     if (window.FamilyBabyBurdens?.isProxyActive?.(walker.rec?.id)) return 'being carried';
-    return '';
+    return window.BoneyShinjimiWilderness?.talkBlockReason?.(walker) || ''; // Encounter-owned gate: the hermit only talks indoors.
   }
   function activityLabel(walker) {
     const reason=unavailableReason(walker);

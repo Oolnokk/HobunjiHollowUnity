@@ -5678,7 +5678,7 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
   function groupFor(item, channel = 'A') {
     if (!['A','PRIMARY','HAT','MASK','TORSO'].includes(String(channel).toUpperCase())) return 'cloth';
     const id = cosmeticId(item);
-    if (/^(festivalmask_|hachutu_binding_mask)/.test(id) || /(?:^|::)(?:kenk_)?bowlkasa$/.test(id)) return 'varnish';
+    if (/^(festivalmask_|hachutu_binding_mask)/.test(id) || /(?:^|::)(?:kenk_)?bowlkasa$/.test(id) || /(?:^|::)old_highlands_kasa$/.test(id)) return 'varnish';
     if (/(?:^|::)(?:kenk_)?riverlandskasa_(?:low|tight|wide)$/.test(id)) return 'fiber';
     if (/(?:^|::)leather_headband$/.test(id) || /(?:^|::)bandolier1$/.test(id)) return 'leather';
     return 'cloth';

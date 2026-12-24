@@ -20,6 +20,7 @@
   const FLEE_BOOST_SECONDS = 0.58; // Contact gives a strong but short burst, never an indefinite movement buff.
   const FLEE_BOOST_FACTOR = 2.7; // Boost affects his existing collision-aware walker route, not a direct teleport.
   const SCAN_SECONDS = 0.24; // Throttles bidirectional sight tests and population scans.
+  const HAT_VARNISH = 'dye:VARNISH:honey'; // His wooden kasa's finish; matches the starter varnish an undyed granted copy receives.
   const SAVE_VERSION = 1; // Compatible additive field inside SlagothimTraders' existing saved record.
   const MAX_MILK_GIFTS = 3; // Secret encounter limit, independent of ordinary daily gift eligibility.
   const runtime=window.WildernessEncounterRuntime; // Uses the same encounter lifecycle/eligibility helpers as Rootledoots.
@@ -247,7 +248,8 @@
       id:NPC_ID,name:'Boney Shinjimi',species:"Mao'ao",gender:'male',relationship:false,
       appearance:{speciesId:'boney-shinjimi-skeleton',gender:'male',
         cosmetics:{facialHair:'appearance::Mao-ao_M::mao-ao_grandbeard'}},
-      equippedCosmetics:state.hatTaken?[]:[HAT_ID],appliedDyes:{},
+      equippedCosmetics:state.hatTaken?[]:[HAT_ID],appliedDyes:{HAT:HAT_VARNISH},
+      talkOnly:true, // No Follow/date/seat commands: the encounter owns where he goes.
       schedule:[],schedules:[],scheduleHooks:{},wildernessRoaming:true,
       dialogueTrees:[],
     };
@@ -410,6 +412,14 @@
     const h=state.home;
     return !!point&&!!h&&point.x>=h.c+margin&&point.x<h.c+3-margin
       &&point.z>=h.r+margin&&point.z<h.r+3-margin;
+  }
+  // Read by NpcInteractionPolicy: he can only be addressed once he and the
+  // player are both inside his house, never out in the wilderness.
+  function talkBlockReason(candidate) {
+    if(candidate?.rec?.id!==NPC_ID)return '';
+    const at=candidate.root?.position;
+    return ownsActiveScene()&&insideHome(playerTile(),0.1)&&insideHome(at&&{x:at.x,z:at.z},0.1)
+      ?'':'wary of strangers';
   }
   function updateFlee(dt) {
     if(!position()||!state.home)return;
@@ -838,7 +848,7 @@
     registerSpoilerPanel();
   }
   window.BoneyShinjimiWilderness=Object.freeze({
-    init,update,serialize,restore,debugSnapshot,sceneDefinition,canAcceptMilkGift,offerMilk,
+    init,update,serialize,restore,debugSnapshot,sceneDefinition,canAcceptMilkGift,offerMilk,talkBlockReason,
     __test:Object.freeze({lunarDay,moonCycle,chooseHouseSite,wallHit,targetFor,record,finishEncounter,beginFlight,nearbyOtherNpc,sightProxy}),
   });
 })();

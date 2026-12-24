@@ -15,6 +15,7 @@ assert(species.male.allowedCosmetics.includes(beard));
 assert(species.male.allowedCosmetics.includes(hat));
 const hatDef=JSON.parse(read('docs/config/cosmetics/oldhighlandskasa.json')); // Both portrait layers come from main's uploaded PNGs.
 assert.equal(hatDef.slot,'hat');
+assert.equal(hatDef.material,'wood','the Old Highlands Kasa is carved wood');
 assert.equal(hatDef.parts.head.layers.front.image.url,'./assets/cosmetics/clothes/hat/oldhighlandskasa-front.png');
 assert.equal(hatDef.parts.head.layers.back.image.url,'./assets/cosmetics/clothes/hat/oldhighlandskasa-back.png');
 assert(JSON.parse(read('docs/config/cosmetics/index.json')).entries.some(e=>e.id===hat&&e.path==='./oldhighlandskasa.json'));
@@ -361,6 +362,9 @@ async function testRealEncounterFlow() {
   C.update(.05);
   assert.equal(npc.rec.equippedCosmetics.includes(hat),true,'Boney starts wearing the real kasa');
   assert.equal(npc.rec.appearance.cosmetics.facialHair,beard,'Boney has the authored Grand Beard');
+  assert.equal(npc.rec.talkOnly,true,'Boney offers no social commands');
+  assert.equal(npc.rec.appliedDyes.HAT,'dye:VARNISH:honey','Boney wears the kasa in a wood varnish');
+  assert.notEqual(C.talkBlockReason(npc),'','Boney cannot be chatted up out in the wilderness');
   for(let i=0;i<4;i++)C.update(.10);
   assert.equal(C.debugSnapshot().phase,'roam','cover blocks Boney from detecting the player');
   visible=true;
@@ -408,6 +412,7 @@ async function testRealEncounterFlow() {
   assert.equal(C.debugSnapshot().phase,'leaving','the confrontation must finish before gifting becomes available');
   assert.equal(rewards.length,1,'entering while Boney is home grants exactly one chosen prize');
   assert.equal(rewards[0],'useful');
+  assert.equal(C.talkBlockReason(npc),'','Boney can be addressed once both are inside his house');
   assert.equal(feyStacks,0,'successful choice clears every stack');
   assert.equal(savedDuringGrant.phase,'leaving','an immediate mid-cutscene save must not revive the gift dialogue');
   assert.equal(C.serialize().phase,'leaving');
