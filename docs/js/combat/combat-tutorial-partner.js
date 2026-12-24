@@ -273,7 +273,7 @@
     const attackWindow = attackOpportunityPhase(target); // Legacy enemyStriking diagnostic; Opportunist itself uses completed attack misses.
     const conditions = {
       enemyStriking: attackWindow === 'windup' || attackWindow === 'strike',
-      exhausted: !!target.exhaustion?.active || (maxStamina > 0 && staminaForCondition <= maxStamina * 0.20),
+      exhausted: !!target.exhaustion?.active || (maxStamina > 0 && staminaForCondition <= maxStamina * 0.30),
       behind: behindDot < -0.35,
       lowHealth: finite(target.health) > 0 && maxHealth > 0 && healthForCondition <= maxHealth * 0.30,
       ...combat.quickAttackData?.additionalConditions?.(deps, target, attacker, primary, secondary),

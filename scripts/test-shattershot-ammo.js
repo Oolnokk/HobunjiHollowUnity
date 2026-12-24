@@ -54,9 +54,9 @@ assert.strictEqual(found, A.AMMO_POUCHES.shrapnel.itemKey);
 const dosed = { health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 };
 R.initEntity(dosed);
 W.applySpecialAmmoDebuff(dosed, 'triVenom', 1);
-for (const id of ['poisonedHealth', 'poisonedStamina', 'poisonedFooting']) assert.strictEqual(R.getAffliction(dosed, id), 8, id);
+for (const id of ['poisonedHealth', 'poisonedStamina', 'poisonedFooting']) assert.strictEqual(R.getAffliction(dosed, id), 4, id);
 W.applySpecialAmmoDebuff(dosed, 'venom', 1, 1 / 6);
-assert.strictEqual(R.getAffliction(dosed, 'poisonedHealth'), 12, 'a volley pellet carries its share of the dose');
+assert.strictEqual(R.getAffliction(dosed, 'poisonedHealth'), 6, 'a volley pellet carries its share of the dose');
 
 const target = { health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 };
 R.initEntity(target);

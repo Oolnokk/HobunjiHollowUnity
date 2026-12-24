@@ -85,7 +85,8 @@
         if (target.health > 0 && (!target.areaId || target.areaId === c.areaId) && Math.hypot(target.x - nextX, target.y - nextY) <= api.TILE * 0.55) {
           state.hit = true;
           const randomPushAngle = random() * Math.PI * 2; // Random throw direction, independent of travel or initial aim.
-          const applyHit = () => api.damage(target, 2, target.x - Math.cos(randomPushAngle) * api.TILE, target.y - Math.sin(randomPushAngle) * api.TILE, WIND_KNOCKBACK_PX_S, { tag: 'blunt' });
+          const ranged = window.RangedWeapons?.POWER_SCALE ?? 1; // Shared ranged balance.
+          const applyHit = () => api.damage(target, 2 * ranged, target.x - Math.cos(randomPushAngle) * api.TILE, target.y - Math.sin(randomPushAngle) * api.TILE, WIND_KNOCKBACK_PX_S * ranged, { tag: 'blunt' });
           if(state.attackOutcome&&window.ResourceSystem?.withAttackOutcome)window.ResourceSystem.withAttackOutcome(state.attackOutcome,applyHit);else applyHit();
           break;
         }
