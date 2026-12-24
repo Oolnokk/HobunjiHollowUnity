@@ -26262,6 +26262,7 @@
       let combatSwingHeld = false;
       let combatSwingWindupSlowdown = 0; // Used by held attacks whose Neutral→Windup pose decelerates instead of advancing linearly.
       let combatSwingWindupPoseProgress = 0; // Used by Charge Breaker to read the exact visible Neutral→Windup interpolation at release.
+      let combatSwingWindupDriver = null; // Set while a lunge, not the clock, poses the held windup.
       // Fishing reuses this same pose-driven hold/release timeline through
       // triggerFishingWeaponVisual below, so the harpoon no longer maintains
       // a separate ready-pose or bespoke chop animation path.
@@ -26566,6 +26567,12 @@
       function triggerWeaponHoldVisual(durationS, opts = {}) {
         triggerWeaponSwingVisual(durationS, opts);
         combatSwingHeld = true;
+        combatSwingWindupDriver = null;
+      }
+
+      // Lets a lunge pose the held windup by distance covered (js/combat/attack-commit.js) instead of by time.
+      function driveWeaponSwingWindup(progress) {
+        combatSwingWindupDriver = combatSwingHeld ? progress : null;
       }
 
       function getWeaponSwingWindupPoseProgress() {
@@ -26626,6 +26633,7 @@
         }
         if (combatSwingHeld) toolSwingStartedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : performance.now();
         combatSwingHeld = false;
+        combatSwingWindupDriver = null;
       }
 
       // Abandons a held windup without playing the strike — e.g. the button
@@ -26634,6 +26642,7 @@
       // swing's windup) instead of carrying on into the strike.
       function cancelWeaponSwingHold() {
         combatSwingHeld = false;
+        combatSwingWindupDriver = null;
         combatSwingWindupSlowdown = 0;
         combatSwingWindupPoseProgress = 0;
         combatSwingAlignToReticle = false;
@@ -27861,7 +27870,10 @@
             ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
           if (combatSwingHeld) {
             const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            toolSwingT = Math.max(holdFloorT, toolSwingT - swingDt);
+            const driven = combatSwingWindupDriver?.();
+            toolSwingT = Number.isFinite(driven)
+              ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
+              : Math.max(holdFloorT, toolSwingT - swingDt);
           } else {
             toolSwingT = Math.max(0, toolSwingT - swingDt);
           }
@@ -34366,6 +34378,8 @@
         triggerWeaponSwingVisual,
         getWeaponAttackTimeline,
         triggerWeaponHoldVisual,
+        driveWeaponSwingWindup,
+        partialCombatPoseAtCharge,
         getWeaponSwingWindupPoseProgress,
         releaseWeaponSwingHold,
         cancelWeaponSwingHold,
