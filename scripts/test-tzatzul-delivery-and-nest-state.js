@@ -71,9 +71,6 @@ W.TzatzulFlightRuntime.__test.releaseCaptive(player,'returned to roost');
 assert.equal(entries[0][0],nestId,'real abduction uses the native indexed cavern loader');
 assert.equal(entries[0][3],'tzatzul_delivery','arrival avoids the automatic cave exit');
 assert(!player.tzatzulCapturedBy&&!player.onBranch,'native transition starts with no stale carry support');
-assert(W.TzatzulNestEncounter.holdsMother(nestId),'delivering the player commits the mother to the cave fight');
-const unclaim=()=>W.TzatzulNestEncounter.restore({nests:W.TzatzulNestEncounter.serialize().nests.map(n=>({...n,playerDelivered:false}))}); // Other checks below need an unclaimed nest.
-unclaim();
 const clock={day:8,time01:.4}; // Game calendar fractions are days; 1/48 day is half an in-game hour.
 deps.calendar=clock;
 area=zone; // Re-enter the outdoor map to exercise the complete flight delivery path.
@@ -102,11 +99,6 @@ clock.time01+=29/60/24;
 W.TzatzulFlightRuntime.update(.1);
 assert.equal(bird._tzFlight.phase,'in-nest','the parent stays inside for the first 29 game minutes');
 clock.time01+=2/60/24;
-W.TzatzulFlightRuntime.update(.1);
-assert.equal(bird._tzFlight.phase,'in-nest','a mother who took the player home never comes back out to abduct them again');
-W.TzatzulNestEncounter.restore(JSON.parse(JSON.stringify(W.TzatzulNestEncounter.serialize())));
-assert(W.TzatzulNestEncounter.holdsMother(nestId),'the claim survives a save and reload');
-unclaim(); // Without the claim, the ordinary 30-minute shelter stay still ends.
 W.TzatzulFlightRuntime.update(.1);
 assert.notEqual(bird._tzFlight.phase,'in-nest','the parent emerges once thirty game minutes pass');
 assert.equal(bird._denHidden,false,'an emerged parent returns to normal rendering and targeting');
@@ -137,6 +129,7 @@ W.TzatzulNestEncounter.update(.1);
   for (const bone of Object.values(seen.avatarRef.headRig)) {
     assert.equal(bone.scale.value,.001,'headless Tzatzul victims collapse pitch, yaw and combined bones together');
   }
+  assert(!W.TzatzulNestEncounter.motherDead(nestId),'a living cave mother still hunts outside');
   seen.corpseLooted=true;denNests.get(nestId).remaining=2;
   const save=JSON.parse(JSON.stringify(W.TzatzulNestEncounter.serialize()));
   assert.equal(save.nests[0].eggs,2,'native hold-to-take count is persisted');
@@ -182,6 +175,12 @@ W.TzatzulNestEncounter.update(.1);
   W.TzatzulNestEncounter.init(deps);W.TzatzulNestEncounter.restore(cleared);
   const restored=W.TzatzulNestEncounter.ensure(nestId);
   assert.equal(restored.mother,null,'reloading a cleared nest cannot resurrect its miniboss');
+  assert(W.TzatzulNestEncounter.motherDead(nestId),'finishing her off in the cave survives a reload');
+  area=zone; W.TzatzulFlightRuntime.init(deps); W.TzatzulFlightRuntime.ensureZone(zone);
+  const outdoor=[...living].find(actor=>actor._tzFlight?.roostId==='spire'&&actor.health>0&&!actor._tzNestMother&&actor!==bird);
+  W.TzatzulFlightRuntime.update(.1);
+  assert.equal(outdoor._tzFlight.phase,'in-nest','her outdoor bird stops hunting once she is dead');
+  area=nestId;
   assert.equal(restored.hatchlings.length,1,'surviving hatchling adds remain independent of mother defeat');
   const full=JSON.parse(JSON.stringify(W.TzatzulNestEncounter.serialize())); // Restore test data rather than mutating persistent live victims.
   const originalVictim=full.nests[0].victims[0]; // Saved first corpse remains the inventory-bearing example.

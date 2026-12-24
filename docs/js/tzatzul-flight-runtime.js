@@ -295,7 +295,6 @@
           deps.enterBuilding(record.nestMapId, undefined, undefined, 'tzatzul_delivery'); // The game's native async loader owns scene and safe exit.
           stats.nestEntries++;
           if (bird?._tzFlight) bird._tzFlight.delivered = true;
-          window.TzatzulNestEncounter?.claimMother?.(record.nestMapId); // She stays in the cave to fight from now on.
           stats.lastCapture = { event: 'nest-entered', reason, mapId: record.nestMapId, prey: 'player' };
         } catch (error) {
           prey.x = n(record.pickupX); prey.y = n(record.pickupY);
@@ -866,8 +865,8 @@
           continue; // Never advance a committed attack against the player's new entrance coordinates.
         }
       }
-      // Once she has carried the player home, the cave fight owns this mother; no outdoor twin to abduct them again.
-      if (!state.wandering && !state.captive && window.TzatzulNestEncounter?.holdsMother?.(bird.tzatzulNestMapId)) {
+      // Killing her in the cave finishes this mother off: her outdoor bird must not keep hunting.
+      if (!state.wandering && !state.captive && window.TzatzulNestEncounter?.motherDead?.(bird.tzatzulNestMapId)) {
         if (state.phase !== 'in-nest') enterNest(bird);
         continue;
       }
