@@ -7,13 +7,15 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-function load(bundle, nodeMaterials) {
+function load(bundle, nodeMaterials, roofSnow = false) {
   const context = { console, navigator: {}, self: {} };
   context.window = context;
   vm.createContext(context);
   const run = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs', file), 'utf8'), context, { filename: file });
   run('vendor/three/' + bundle);
   context.HobunjiRenderer = { nodeMaterials };
+  if (roofSnow) context.location = { search: '?roofSnow=1' };
+  context.URLSearchParams = URLSearchParams;
   context.snow = 0;
   context.requests = 0;
   context.TothalBlizzard = { currentState: () => ({ snow: context.snow }) };
@@ -75,9 +77,21 @@ const owned = new THREE.MeshLambertMaterial(), barn = wall(THREE, owned);
 BrickTopCoat.apply(barn.group, 'shiftSnow', { owned: true });
 assert.equal(barn.mesh.material, owned, 'private farm materials are patched in place');
 
+// Shingle roofs are a preview behind ?roofSnow=1.
+for (const on of [false, true]) {
+  const { THREE: T, BrickTopCoat: coat } = load('three.global.min.js', false, on);
+  const roof = new T.Group(), layer = new T.Group(), shingles = new T.MeshStandardMaterial();
+  layer.userData.surfaceFoliageRole = 'shingles';
+  layer.add(new T.Mesh(new T.PlaneGeometry(1, 1), shingles));
+  roof.add(layer);
+  coat.apply(roof, 'shiftSnow');
+  assert.equal(layer.children[0].material !== shingles, on);
+}
+
 const gpu = load('three.webgpu.global.min.js', true);
 const node = wall(gpu.THREE, new gpu.THREE.MeshLambertMaterial());
 gpu.BrickTopCoat.apply(node.group, 'moss');
 assert.equal(node.mesh.material.hobunjiNodePort, true);
 assert.equal(typeof node.mesh.material.setupLighting, 'function');
+assert.ok(node.mesh.material.brickCoatAmountNode.isNode, 'a held node keeps unmoving meshes refreshing as snow builds up');
 console.log('brick top coat: ok');

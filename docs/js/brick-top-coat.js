@@ -10,7 +10,7 @@
 //   moss       always covered, green         (Southern Cloud Forest forts)
 //
 // Structure builders pass `topCoat: BrickTopCoat.kindFor(area, { fort })` to
-// HousePieceGen, which calls apply(). Interiors and path bricks pass nothing
+// HousePieceGen, which calls apply(). Shingle roofs are coated too with ?roofSnow=1. Interiors and path bricks pass nothing
 // and keep the untouched shared brick material.
 (() => {
   'use strict';
@@ -27,6 +27,9 @@
   // The PNG's black ink border would fill most of a narrow ledge, so faces are
   // stretched over the art inside it.
   const INK_INSET = 0.1;
+
+  // Preview: `?roofSnow=1` also coats shingle roofs. Off by default.
+  const ROOFS = new URLSearchParams(window.location?.search || '').get('roofSnow') === '1';
 
   const states = {};   // kind -> { amount: { value } }, shared by every coat of that kind
   const coats = new Map(); // shared source material -> { kind: coat }; one or two brick templates only
@@ -126,13 +129,15 @@
       const f = raw.mul(raw).mul(float(3).sub(raw.mul(2))).toVar();
       const hash = (x, y) => fract(sin(dot(i.add(vec2(x, y)), vec2(12.9898, 78.233))).mul(43758.5453));
       const noise = mix(mix(hash(0, 0), hash(1, 0), f.x), mix(hash(0, 1), hash(1, 1), f.x), f.y);
-      const amount = ports.fromDrawn(0, () => stateFor(kind).amount.value);
+      const amount = this.brickCoatAmountNode;
       const limit = mix(float(BARE), float(FULL), amount);
       // Not ports.textureFromDrawn: its placeholder would merge this with the brick map that farm tints read that way.
       const map = texture(textureUniform().value).onObjectUpdate(() => textureUniform().value);
       const coat = map.sample(this.map ? ports.drawnMapUv().mul(1 - 2 * INK_INSET).add(INK_INSET) : place).rgb.mul(vec3(...KINDS[kind].tint));
       return mix(lit, coat, smoothstep(limit.sub(SOFT), limit.add(SOFT), normalWorld.y.add(noise.sub(0.5).mul(FRAY))));
     });
+    // WebGPURenderer skips uniform updates on unmoving meshes unless their material holds a node.
+    if (ports?.enabled()) material.brickCoatAmountNode = ports.fromDrawn(0, () => stateFor(kind).amount.value);
     const baseClone = material.clone; // Material.copy drops the patches: clones (fades) get them again.
     material.clone = function () { return install(baseClone.call(this), kind); };
     material.needsUpdate = true;
@@ -141,6 +146,9 @@
 
   function sync(source, coat) {
     if (coat.map !== source.map) { coat.map = source.map; coat.needsUpdate = true; }
+    for (const key of ['vertexColors', 'metalness', 'roughness']) { // A shingle tint changes these too.
+      if (coat[key] !== source[key]) { coat[key] = source[key]; coat.needsUpdate = true; }
+    }
     if (source.color && !coat.color.equals(source.color)) coat.color.copy(source.color);
   }
 
@@ -155,15 +163,22 @@
     return coat;
   }
 
+  function isShingle(mesh, group) {
+    for (let node = mesh; node && node !== group; node = node.parent) if (node.userData.surfaceFoliageRole === 'shingles') return true;
+    return false;
+  }
+
   // Coats every brick in a built structure. `owned`: its brick materials are
   // private to it already (farm colours), so they are patched in place.
-  function apply(group, kind, { owned = false } = {}) {
+  function apply(group, kind, { owned = false, ownedShingles = owned } = {}) {
     if (!KINDS[kind] || !group?.traverse || !window.THREE) return group;
     stateFor(kind);
     if (kind !== 'shiftSnow') bindTexture();
     group.traverse(mesh => {
-      if (!mesh.isInstancedMesh || !mesh.parent?.userData.isWallBricks) return;
-      const change = material => (owned ? install(material, kind) : coated(material, kind));
+      if (!mesh.isMesh) return;
+      const brick = mesh.isInstancedMesh && mesh.parent?.userData.isWallBricks;
+      if (!brick && !(ROOFS && isShingle(mesh, group))) return;
+      const change = material => ((brick ? owned : ownedShingles) ? install(material, kind) : coated(material, kind));
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(change) : change(mesh.material);
     });
     return group;

@@ -1326,12 +1326,12 @@
     return group;
   }
 
-  async function addCanopies(group, plan, anchorX, anchorY, elevationY, entry = null) {
+  async function addCanopies(group, plan, anchorX, anchorY, elevationY, entry = null, zoneId = null) {
     const tower = plan.variant === 'tower';
     if ((tower && !plan.roofed) || !root.RuinedFortCanopy) return;
     try {
       await root.HousePieceGen.loadShingleGlb?.('assets/models/');
-      const built = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40));
+      const built = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40), { topCoat: root.BrickTopCoat?.kindFor(zoneId, { fort: true }) });
       const posts = built.userData.posts || [];
       const canopy = batch(built);
       if (tower) { // Leans with the masonry below it.
@@ -1596,7 +1596,7 @@
     addRoofFittings(entry, plan, state); // After batch(): the levers move.
     prepareRoof(zoneId);
     meshes.set(zoneId, entry);
-    addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry);
+    addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry, state.zoneId);
     addGate(entry, plan, state);
     root.NearbyVolumeCollision?.invalidate?.();
   }
@@ -1637,6 +1637,6 @@
   root.RuinedForts = {
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, addCanopies, canopyRoomProxy },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
