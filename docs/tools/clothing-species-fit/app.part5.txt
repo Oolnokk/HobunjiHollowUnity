@@ -228,6 +228,11 @@ function buildFittedLayerArchivePlan(layers,selection){
       installed.leaf.behindImage.url='./'+outputName;
       modified=true;
     }
+    // An existing target variant keeps its own leaf, so carry over "do not draw from behind" (a kasa brim under dedicated rear art).
+    if(!behind&&sourceLeaf.behindImage?.hidden&&!installed.leaf.behindImage){
+      installed.leaf.behindImage={hidden:true};
+      modified=true;
+    }
     // Big hats: a padded PNG records where the standard layer canvas sits in it (portrait-utils _portraitLayerDrawRect).
     const imageNode=behind?installed.leaf:(installed.leaf.image ||= {});
     const nextFrame=layer.frame?{...layer.frame}:null;
