@@ -4,8 +4,9 @@
 //           WINDUP_TILES (or the whole lunge, if shorter). Half of the Stamina cost drains along it.
 //   strike  starts when the lunge reaches a target (the attack's trigger volume) or its full distance;
 //           the other half of the Stamina cost is paid at once, then the hit resolves as authored.
-//           A target reached before the windup is complete skips to the strike from the partial pose,
-//           the same way an early release of a held attack does.
+//           A target reached before the windup is complete skips ahead: the windup first runs on to at
+//           least EARLY_WINDUP_POSE so it still reads, then strikes from that partial pose, the same way
+//           an early release of a held attack does.
 //
 // An attack that does not lunge (or whose lunge is denied) winds up on the clock, rooted, then strikes.
 // A Dodge input before the strike cancels the attack, so whatever has not been paid yet is never
@@ -18,6 +19,9 @@
   if (!window.Combat?.beginStagedAction) { console.error('attack-commit.js requires combat-core.js to load first'); return; }
 
   const WINDUP_TILES = 2; // Lunge distance over which the windup plays.
+  // Early contact: the pose still reaches this much of the windup, at a rate that would cover all of it in EARLY_WINDUP_S.
+  const EARLY_WINDUP_POSE = 0.7, EARLY_WINDUP_S = 0.2;
+  const earlyWindup = (progress, dt) => Math.max(progress, Math.min(EARLY_WINDUP_POSE, progress + dt / EARLY_WINDUP_S));
   const WINDUP_PAYMENT_STEPS = 5; // Discrete so on-spend afflictions punish a few times per windup, not every frame.
   let current = null; // The player's live committed attack, if any.
   let cancelCount = 0;
@@ -88,16 +92,21 @@
   function driveByLunge(action, actor) {
     const distancePx = Number(actor?._banditLungeDistancePx) || 0;
     if (!action || !actor?._banditLunging || !(distancePx > 0)) return action;
-    let progress = 0, clock = false;
+    let progress = 0, clock = false, setT = 0;
     action.strikeAtS = action.windupS + action.strikeS;
     action.approach = {
       atS: action.windupS,
       tick(staged) {
-        if (clock || actor._banditLungeContact) { if (actor._banditLungeContact) staged.t = staged.windupS; return; }
+        if (actor._banditLungeContact) {
+          progress = earlyWindup(progress, Math.max(0, staged.t - setT));
+          setT = staged.t = progress >= EARLY_WINDUP_POSE ? staged.windupS : staged.windupS * progress;
+          return;
+        }
+        if (clock) return;
         const travelling = actor._banditLunging && !actor.prone;
         if (!travelling && actor._banditLungeT > 0) { clock = true; return; } // Lunge cut off: finish on the clock.
         progress = travelling ? lungeWindupProgress(actor._banditLungeT, actor._banditLungeDur, distancePx) : 1;
-        staged.t = staged.windupS * progress;
+        setT = staged.t = staged.windupS * progress;
       },
       ready() {
         if (actor._banditLungeContact) {
@@ -113,7 +122,7 @@
   }
 
   function begin(options, { payment, windupS, lunge = null, lungeS = 0 } = {}) {
-    const commit = { action: null, lungeStarted: false, traveling: false, striking: false, lunge, progress: 0 };
+    const commit = { action: null, lungeStarted: false, traveling: false, striking: false, lunge, progress: 0, setT: 0 };
 
     function startLunge() {
       const player = deps().player;
@@ -129,9 +138,10 @@
       startLunge();
       if (commit.traveling) {
         const player = deps().player;
-        // Contact keeps the pose it was reached with; a lunge that simply ran out is fully wound up.
-        if (!player._lungeContact) commit.progress = player.lunging ? lungeWindupProgress(player.lungeT, player.lungeDur, player.lungeDistancePx) : 1;
-        staged.t = player._lungeContact ? windupS : windupS * commit.progress;
+        // staged.t is what we set last frame plus this frame's step.
+        if (player._lungeContact) commit.progress = earlyWindup(commit.progress, Math.max(0, staged.t - commit.setT));
+        else commit.progress = player.lunging ? lungeWindupProgress(player.lungeT, player.lungeDur, player.lungeDistancePx) : 1;
+        commit.setT = staged.t = player._lungeContact && commit.progress >= EARLY_WINDUP_POSE ? windupS : windupS * commit.progress;
       } else if (lunge && !commit.lungeStarted) {
         staged.t = 0; // Waiting for the previous lunge.
       } else {

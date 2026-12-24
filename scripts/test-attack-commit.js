@@ -80,12 +80,15 @@ assert.ok(log.includes('strike'));
 assert.equal(payment.paid(), 20);
 assert.equal(AC.canCancel(), false);
 
-// A target reached early skips to the strike from the partial pose.
+// A target reached early: the windup runs on until it reads, then strikes from that partial pose.
 ({ action, payment } = start());
-travel(action, 0.1);
+travel(action, 0.02); // 4 tiles * (1 - 0.98^3) = 0.118 of the windup.
 player._lungeContact = true;
 run(action, 0.05);
-assert.ok(Math.abs(releasedAt - 0.542) < 1e-6);
+assert.ok(!log.includes('release'), 'no instant snap into the strike');
+assert.ok(windupPose() > 0.3 && windupPose() < 0.7);
+run(action, 0.1);
+assert.ok(Math.abs(releasedAt - 0.7) < 1e-6);
 assert.equal(payment.paid(), 20);
 run(action, 0.2);
 assert.ok(log.includes('strike'));
@@ -120,7 +123,7 @@ assert.equal(action.cancelledByDodge, true);
 // Once the strike has started there is nothing left to cancel.
 ({ action } = start());
 player._lungeContact = true;
-run(action, 0.05);
+run(action, 0.2);
 assert.equal(AC.cancelByDodge(), false);
 
 // Enemies follow the same rule: the windup rides the lunge and early contact strikes from a partial pose.
@@ -135,12 +138,14 @@ assert.equal(AC.cancelByDodge(), false);
   let a = begin(enemy);
   run(a, 1);
   assert.equal(a.t, 0, 'the clock alone does not wind up');
-  enemy._banditLungeT = 0.45;
+  enemy._banditLungeT = 0.49; // 4 tiles * (1 - 0.98^3) = 0.118 of the windup.
   run(a, 0.05);
-  assert.ok(Math.abs(a.t - 0.4 * 0.542) < 1e-6 && !log.includes('strike'));
+  assert.ok(Math.abs(a.t - 0.4 * 0.1176) < 1e-4 && !log.includes('strike'));
   enemy._banditLungeContact = true;
   run(a, 0.05);
-  assert.ok(Math.abs(enemy._banditSwingPose.sliced - 0.542) < 1e-6);
+  assert.equal(enemy._banditSwingPose.sliced, undefined, 'still winding up');
+  run(a, 0.1);
+  assert.ok(Math.abs(enemy._banditSwingPose.sliced - 0.7) < 1e-6);
   assert.ok(!log.includes('strike'), 'the strike travel still plays');
   run(a, 0.15);
   assert.ok(log.includes('strike'));
