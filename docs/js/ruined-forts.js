@@ -1248,7 +1248,7 @@
 
   // ── Exterior meshes ───────────────────────────────────────────────
   let backing = null; // Shared by every fort face behind the bricks.
-  function buildExterior(plan, anchorX, anchorY, elevationY) {
+  function buildExterior(plan, anchorX, anchorY, elevationY, zoneId) {
     const group = new root.THREE.Group();
     group.name = 'RuinedFort';
     // Where bricks are masked off, the backing shows the brick face tiled at two thirds of brick size (unitMult x rockScale), a little darker.
@@ -1257,6 +1257,7 @@
       const masks = surfaces.masks.map(m => ({ x: m.x + anchorX, y: m.y + elevationY, z: m.z + anchorY, r: m.r }));
       const built = root.HousePieceGen.buildGroupFromPiece(root.THREE, pieceRecord(id, surfaces), anchorX, anchorY, {
         elevationY,
+        topCoat: root.BrickTopCoat?.kindFor(zoneId, { fort: true }), // Snow or moss, by zone (js/brick-top-coat.js).
         wallBuilder: deps.wallBuilder,
         matStone: backing,
         wbOpts: { backing: false, unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, BRICK_DEPTH], postTranslate: [0, 0, -BRICK_SINK], brickJitter: { rotYDeg: 4, shiftU: 0.04, shiftV: 0.03 },
@@ -1567,7 +1568,7 @@
     const plan = planFor(state.variant, state.seed, state.size);
     const tier = zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0;
     const elevationY = deps.NORMAL_TOP + tier * deps.PLATEAU_UNIT;
-    const group = batch(buildExterior(plan, state.anchorX, state.anchorY, elevationY));
+    const group = batch(buildExterior(plan, state.anchorX, state.anchorY, elevationY, state.zoneId));
     zi.scene.add(group);
     const id = 'ruined_fort_' + zoneId;
     const blocked = [...plan.solid].map(key => {

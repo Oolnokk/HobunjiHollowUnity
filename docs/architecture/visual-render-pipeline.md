@@ -98,6 +98,7 @@ Depth-mask participation is a construction-time choice: the shared ice/stone gro
 | Cloud Forest mist, blizzard mist | `js/cloud-forest-fog.js` | `CloudForestFog` |
 | Grass (farm/town) and crops | `js/vegetation-crop-rendering.js` | `VegetationCropRendering` |
 | Wilderness grass billboards | `js/zone-grass-billboards.js` | |
+| Snow / moss on the up-facing sides of exterior bricks (Western Slope forts and buildings, houses and barns during a Tothal Shift, Southern Cloud Forest forts); builders pass `topCoat: BrickTopCoat.kindFor(area, { fort })` to `HousePieceGen` | `js/brick-top-coat.js` | `BrickTopCoat` |
 | Terrain tile materials, terrain chunks | `js/terrain-tile-materials.js`, `js/terrain-render-chunks.js`, `js/terrain-geometry.js` | |
 | Wilderness streaming chunks | `js/wilderness-chunks.js` | `WildernessChunks` |
 | Interior/building lighting | `js/farmhouse-flat-lighting.js`, `js/furniture-light-registry.js` | |

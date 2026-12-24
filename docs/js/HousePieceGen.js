@@ -704,6 +704,7 @@
    * @param {object} [opts]
    *   tileSize        - world units per tile (default 1)
    *   groundY         - Y floor level (default 0)
+   *   topCoat         - BrickTopCoat kind ('snow' | 'shiftSnow' | 'moss') for exterior bricks
    *   wallBuilder     - WallBuilder instance; if set, adds brick geometry on body walls
    *   wbUsePlaceholder- passed to wallBuilder.build as usePlaceholder (default true)
    *   wbOpts          - extra opts forwarded to wallBuilder.build
@@ -811,6 +812,7 @@
     }
 
     if (opts.farmNaturalColors) global.FarmWorldSettings?.tintStructure(group, opts.farmNaturalColors);
+    if (opts.topCoat) global.BrickTopCoat?.apply(group, opts.topCoat, { owned: !!(opts.farmNaturalColors && global.FarmWorldSettings) }); // Snow or moss on exterior bricks.
     // User-selected finish wins over biome/farm structure tints, and is
     // applied only to this house's shingle material copies.
     if(opts.shingleMaterial)for(const child of group.children)
@@ -1696,6 +1698,7 @@
       group.add(global.HouseBalconies.decorate(THREE, piece, fixtureWorldPoint));
     }
     if (opts.farmNaturalColors) global.FarmWorldSettings?.tintStructure(group, opts.farmNaturalColors);
+    if (opts.topCoat) global.BrickTopCoat?.apply(group, opts.topCoat, { owned: !!(opts.farmNaturalColors && global.FarmWorldSettings) }); // Snow or moss on exterior bricks.
     // User-selected finish wins over biome/farm structure tints, and is
     // applied only to this house's shingle material copies.
     if(opts.shingleMaterial)for(const child of group.children)

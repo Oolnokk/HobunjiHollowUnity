@@ -588,7 +588,7 @@
       const buildOpts = {
         bodyOnly: true,
         farmNaturalColors: window.FarmWorldSettings?.current(),
-        axisOverride: axis, wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults,
+        axisOverride: axis, topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults,
         windowCuts: window.HouseWindowLinkage?.getExteriorWindowCuts?.(wallRect) || [], // Linked windows cut the real wall, not the extended roof.
         wallCuts: _sharedWallCutsFor(entry, built),
         doorCuts: entrances.map(f => {
@@ -617,13 +617,13 @@
         if (f.type === 'entrance') {
           const tunnel = HousePieceGen.buildEntryTunnelGroup(THREE, col, row, f.side, {
             farmNaturalColors: window.FarmWorldSettings?.current(),
-            wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults, ..._faceMats(),
+            topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults, ..._faceMats(),
           });
           entry._mesh.add(tunnel);
         } else if (f.type === 'chimney') {
           const chimney = HousePieceGen.buildChimneyGroup(THREE, col, row, {
             farmNaturalColors: window.FarmWorldSettings?.current(),
-            wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults, ..._faceMats(),
+            topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _wbDefaults, ..._faceMats(),
           });
           entry._mesh.add(chimney);
         }
