@@ -310,16 +310,18 @@
       patch(existing);
       return;
     }
-    const descriptor = Object.getOwnPropertyDescriptor(window, name); // Existing configurable descriptor is replaced with a one-time patching accessor.
+    const descriptor = Object.getOwnPropertyDescriptor(window, name); // An earlier module's accessor (config.js raises the town ground through one) is chained, not replaced.
     if (descriptor && !descriptor.configurable) return;
+    const priorGet = descriptor?.get, priorSet = descriptor?.set;
     let value;
     Object.defineProperty(window, name, {
       configurable: true,
       enumerable: descriptor?.enumerable ?? true,
       get() { return value; },
       set(next) {
-        value = next;
-        patch(next);
+        priorSet?.call(window, next);
+        value = (priorSet && priorGet?.call(window)) || next;
+        patch(value);
       },
     });
   }

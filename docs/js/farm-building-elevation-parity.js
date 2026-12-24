@@ -33,7 +33,7 @@
 
     // PlayerHouseElevation already knows how to turn arbitrary rectangles into
     // one sparse footprint shape. Feeding it both collections makes barns use
-    // the exact same 0.6 logical rise + one-tile authoring falloff as the house.
+    // the exact same platform mound (summit height and slope) as the house.
     const combinedDeps = {
       ...deps,
       getPieces: () => []

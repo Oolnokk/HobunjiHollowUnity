@@ -33,7 +33,7 @@
     const override = bldg.subtleElevationOverride;
     if (override?.enabled && Number.isFinite(Number(override.value))) {
       const lo = Number.isFinite(terrain.VISUAL_HEIGHT_MIN) ? terrain.VISUAL_HEIGHT_MIN : -1;
-      const hi = Number.isFinite(terrain.VISUAL_HEIGHT_MAX) ? terrain.VISUAL_HEIGHT_MAX : 1;
+      const hi = Number.isFinite(terrain.VISUAL_HEIGHT_MAX) ? terrain.VISUAL_HEIGHT_MAX : 4;
       const displacement = Number.isFinite(terrain.VISUAL_HEIGHT_DISPLACEMENT) ? terrain.VISUAL_HEIGHT_DISPLACEMENT : 0;
       return Math.max(lo, Math.min(hi, Number(override.value))) * displacement;
     }
@@ -46,6 +46,10 @@
   }
 
   function _tileVisualHeight(mapData, col, row) {
+    // The runtime town record does not carry visualHeights; the town ground sampler does.
+    if (mapData && !mapData.visualHeights && mapData === deps.getTownZone?.()) {
+      return Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(Number(col) + 0.5, Number(row) + 0.5)) || 0;
+    }
     const terrain = window.TerrainPreview;
     if (!terrain || typeof terrain.sampleVisualHeight !== 'function' || !mapData) return 0;
     const cols = Math.max(1, Number(mapData.cols) || 1);

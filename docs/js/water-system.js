@@ -92,7 +92,11 @@
     return 0;  // ROCK, SHRUB, and all normal tiles sit at Z=0
   }
   // Max water a tile can hold — trenches scale down with depth as they silt in.
+  // Tiles on a building mound stand above the highest flood (their owner sets
+  // tile.floodproof): rain only dampens the soil, and no water flows onto them.
+  const MOUND_SOIL_WATER = 0.6;
   function tileWaterCapacity(tile) {
+    if (tile.floodproof) return MOUND_SOIL_WATER;
     return tile.type === deps.TileType.TRENCH ? deps.MAX_WATER * deps.clamp(tile.depth ?? 1, 0, 1) : deps.MAX_WATER;
   }
 
@@ -238,7 +242,7 @@
       for (let col = minCol; col < cols; col++) {
         const t = targetGrid[row]?.[col];
         // Rivers/streams donate no water to neighbours — contained body, no spillover.
-        if (!t || deps.isSolid(t.type) || t.water <= 0 || t.type === TileType.RIVER || t.type === TileType.STREAM) continue;
+        if (!t || t.floodproof || deps.isSolid(t.type) || t.water <= 0 || t.type === TileType.RIVER || t.type === TileType.STREAM) continue;
 
         const sourceFloor = floorZ(t.type,t.depth); // A tile's floor cannot change inside this flow pass.
         let surfA = sourceFloor + t.water;
@@ -247,7 +251,7 @@
           const nc = col + dc, nr = row + dr;
           if (nc < minCol || nc >= cols || nr < 0 || nr >= rows) continue;
           const n = targetGrid[nr]?.[nc];
-          if (!n || deps.isSolid(n.type)) continue;
+          if (!n || n.floodproof || deps.isSolid(n.type)) continue;
 
           const surfB = floorZ(n.type, n.depth) + n.water;
           const head  = surfA - surfB;
@@ -279,7 +283,7 @@
           if (isTown && !deps.isSolid(t.type)) {
             townWaterSum += t.water / deps.MAX_WATER;
             townWaterSamples++;
-            if (t.water >= .003 && t.type !== TileType.RIVER && t.type !== TileType.STREAM) townWetCells++;
+            if (!t.floodproof && t.water >= .003 && t.type !== TileType.RIVER && t.type !== TileType.STREAM) townWetCells++;
           }
         }
       }
@@ -452,7 +456,8 @@
   // Shelter needs only the relation of the median to one hysteresis threshold.
   // Count samples on either side and retain the two closest values; no sorted
   // depth arrays are allocated in logical-only town simulation.
-  function floodSampleClass(type, normal) {
+  function floodSampleClass(type, normal, floodproof) {
+    if(floodproof)return 0; // A dry mound says nothing about the flood level around it.
     const types=deps.TileType;
     if(deps.isSolid(type)||type===types.RIVER||type===types.STREAM||type===types.TRENCH||type===types.PADDY||
       Math.abs(deps.tileSurfaceY(type)-normal)>=.001)return 0;
@@ -488,7 +493,7 @@
     const state=newFloodThreshold(),normal=deps.getNormalTop();
     for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
       const tile=grid[row]?.[col];
-      if(tile)addFloodThresholdSample(state,floodSampleClass(tile.type,normal),tile.water);
+      if(tile)addFloodThresholdSample(state,floodSampleClass(tile.type,normal,tile.floodproof),tile.water);
     }
     finishTownFloodThreshold(state);
   }
@@ -515,11 +520,11 @@
       const runoff=!grid[row+2]?.[col]?(!grid[row+1]?.[col] ? .08 : .03):0;
       const side=!grid[row][col-1]||!grid[row][col+1];
       const wetBand=Math.min(OFFSCREEN_WATER_BANDS-1,Math.floor(water/max*OFFSCREEN_WATER_BANDS));
-      const key=[tile.type,runoff,side,wetBand].join('|');
+      const key=[tile.type,runoff,side,wetBand,!!tile.floodproof].join('|');
       let pool=byKey.get(key);
       if(!pool){
-        pool={type:tile.type,sourceType:tile.type,water:0,depth:0,runoff,side,members:[],
-          floodClass:canFlood?floodSampleClass(tile.type,normal):0,uniform:false};
+        pool={type:tile.type,sourceType:tile.type,water:0,depth:0,runoff,side,floodproof:!!tile.floodproof,members:[],
+          floodClass:canFlood?floodSampleClass(tile.type,normal,tile.floodproof):0,uniform:false};
         byKey.set(key,pool);
       }
       pool.members.push(tile);pool.water+=water;pool.depth+=depth;total+=water;
@@ -542,10 +547,10 @@
     for(const pool of state.pools){
       const oldType=pool.type;
       advanceLocalWater(pool,calendar.rainStrength||1,calendar.isRaining,pool.runoff,pool.side,far,true);
-      if(pool.type!==oldType&&state.canFlood)pool.floodClass=floodSampleClass(pool.type,state.normal);
+      if(pool.type!==oldType&&state.canFlood)pool.floodClass=floodSampleClass(pool.type,state.normal,pool.floodproof);
       if(pool.water===0||pool.water>=tileWaterCapacity(pool))pool.uniform=true;
       sum+=pool.water*pool.members.length;
-      if(pool.water>=.003)wet+=pool.members.length;
+      if(!pool.floodproof&&pool.water>=.003)wet+=pool.members.length;
     }
     _townWaterLevel=state.count?sum/(state.count*max):0;
     if(state.canFlood){
@@ -584,7 +589,7 @@
   }
   function projectedTownTile(tile, pool, projected) {
     if (!pool || tile.type!==pool.sourceType) return tile;
-    projected.type=pool.type;projected.depth=tile.depth;projected.water=tile.water;
+    projected.type=pool.type;projected.depth=tile.depth;projected.floodproof=tile.floodproof;projected.water=tile.water;
     if (pool.sourceType===deps.TileType.TRENCH) projected.depth=pool.type===deps.TileType.TRENCH
       ?deps.clamp((tile.depth??1)+pool.depth-pool.startDepth,0,1):0;
     if (projected.type===deps.TileType.TRENCH && projected.depth<=0) projected.type=deps.TileType.GRASS;
@@ -679,14 +684,14 @@
       if(tile.type!==pool.sourceType){ // Respect terrain edits made by another owner.
         if(!deps.isSolid(tile.type)){
           count++;sum+=Number(tile.water)||0;
-          if(tile.type!==types.RIVER&&tile.type!==types.STREAM&&tile.water>=.003)wet++;
+          if(!tile.floodproof&&tile.type!==types.RIVER&&tile.type!==types.STREAM&&tile.water>=.003)wet++;
         }
         continue;
       }
       const next=projectedTownTile(tile,pool,scratch); // Exactly the same projected values as a compact checkpoint.
       tile.type=next.type;tile.depth=next.depth;tile.water=next.water;
       tile.flow=false;
-      count++;sum+=tile.water;if(tile.water>=.003)wet++;
+      count++;sum+=tile.water;if(!tile.floodproof&&tile.water>=.003)wet++;
     }
     for(const tile of state.permanent)if(tile.type===types.RIVER||tile.type===types.STREAM){tile.water=max;count++;sum+=max;}
     _townWaterLevel=count?sum/(count*max):0;
@@ -797,7 +802,7 @@
       for (let col = minCol; col < cols; col++) {
         const tile = targetGrid[row]?.[col];
         if (!tile) continue;
-        if (deps.isSolid(tile.type) || tile.water < 0.003
+        if (tile.floodproof || deps.isSolid(tile.type) || tile.water < 0.003
             || (skipPermanentWater && (tile.type === TileType.RIVER || tile.type === TileType.STREAM))) {
           tile._wCached = false;
           continue;
@@ -849,7 +854,7 @@
       for (let col = minCol; col < cols; col++) {
         const tile = targetGrid[row]?.[col];
         if (!tile) continue;
-        const sampleClass=floodSampleClass(tile.type,NORMAL_TOP);
+        const sampleClass=floodSampleClass(tile.type,NORMAL_TOP,tile.floodproof);
         if(sampleClass===1)_addBaselineSample(preferredBaselineSamples,tile.water);
         else if(sampleClass===2)_addBaselineSample(fallbackBaselineSamples,tile.water);
       }

@@ -24,7 +24,8 @@
     const recomputeWater = typeof deps.recomputeWater === 'function' ? deps.recomputeWater : () => {};
     const debugLog = typeof deps.debugLog === 'function' ? deps.debugLog : () => {};
     const scene = deps.scene || null;
-    const PLAYER_HOUSE_LOGICAL_HEIGHT = 0.6; // Used when building the runtime subtle-elevation override and reporting debug state.
+    const MOUNDS = window.HOBUNJI_CONFIG?.buildingMounds || {}; // Same earthwork height as the town's buildings.
+    const PLAYER_HOUSE_LOGICAL_HEIGHT = MOUNDS.value ?? 3.5; // Used when building the runtime subtle-elevation override and reporting debug state.
     const TERRAIN_EDGE_LAYER = globalThis.HobunjiRenderLayers?.MATERIAL_SEAM_ID ?? 3; // Shared material-ID layer; terrain ownership additionally requires the explicit terrain stamp.
 
     let visualHeights = {}; // Current shared-algorithm center samples, used when deforming farm terrain meshes.
@@ -90,11 +91,20 @@
       };
     }
 
+    // The mound's slope stops at the farm's stream and pond banks.
+    function _waterTiles() {
+      const out = [];
+      (getGrid() || []).forEach((line, r) => line?.forEach((tile, c) => {
+        if (tile?.type === 'river' || tile?.type === 'stream') out.push({ c, r, type: tile.type });
+      }));
+      return out;
+    }
+
     function _buildVisualHeights(footprintKeys) {
       const building = _runtimeBuildingForFootprint(footprintKeys);
       if (!building) return {};
       const runtimeMap = {
-        id: 'farm_player_house_runtime', cols, rows,
+        id: 'farm_player_house_runtime', cols, rows, tiles: _waterTiles(),
         buildings: [building],
         visualHeightBase: {}, visualHeights: {},
       };
@@ -130,7 +140,9 @@
       for (const [key, base] of baseElevTiers) {
         const [c, r] = parseKey(key);
         const tile = grid?.[r]?.[c];
-        if (tile) tile.elevTier = base;
+        if (!tile) continue;
+        tile.elevTier = base;
+        tile.floodproof = false;
       }
       baseElevTiers = new Map();
     }
@@ -148,7 +160,9 @@
         // fractional tier lets those systems inherit the subtle lift without
         // pretending this is a real plateau tier; terrain vertices themselves
         // are still deformed continuously below with the exact bilinear sampler.
-        tile.elevTier = base + sampleWorldY(c + 0.5, r + 0.5) / unit;
+        const lift = sampleWorldY(c + 0.5, r + 0.5);
+        tile.elevTier = base + lift / unit;
+        tile.floodproof = lift >= (MOUNDS.floodproofHeight ?? 0.5); // Read by js/water-system.js.
       }
     }
 

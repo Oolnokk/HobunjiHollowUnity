@@ -26,7 +26,7 @@
   // throughout game.js.
   const scriptUrls = [
     "js/terrain-geometry.js?v=20261209smoothstride02a1",
-    "js/vegetation-crop-rendering.js?v=20261205nodeParity2",
+    "js/vegetation-crop-rendering.js?v=20261224h0292aa3",
     "js/grid-tile-accessors.js?v=20261215farmcollision1"
   ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

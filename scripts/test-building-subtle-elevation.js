@@ -97,4 +97,20 @@ function building(overrides = {}) {
   assert.equal(map.visualHeights['3,2'], 0.5, 'radius 1 includes the outer diagonal band');
 }
 
+{
+  // A tall mound: level summit, then an even slope that merges with neighbours and stops at water.
+  const mound = (id, gridX) => building({ id, gridX, gridZ:5, footprintW:1, footprintD:1, footprintShape:undefined, rotationDeg:0,
+    subtleElevationOverride:{ enabled:true, value:3, radius:1 } });
+  const map = { cols:20, rows:11, visualHeights:{}, tiles:{ '5,2':{ type:'stream' } }, buildings:[mound('a',5), mound('b',11)] };
+  BSE.rebuildMapVisualHeights(map);
+  const at = (c, r) => map.visualHeights[`${c},${r}`];
+  assert.equal(at(5,5), 3); assert.equal(at(4,4), 3, 'summit covers the footprint margin');
+  assert.equal(at(3,5), 2); assert.equal(at(2,5), 1); assert.equal(at(1,5), undefined, 'slope ends');
+  assert.equal(at(8,5), 1, 'slopes between neighbouring mounds take the higher surface');
+  assert.equal(at(7,5), 2);
+  assert.equal(at(5,2), undefined, 'slope never raises water');
+  map.buildings.pop(); BSE.rebuildMapVisualHeights(map);
+  assert.equal(at(11,5), undefined, 'a removed building takes its slope with it');
+}
+
 console.log('building subtle elevation tests passed');

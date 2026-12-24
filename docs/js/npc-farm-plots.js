@@ -542,10 +542,18 @@
     return mask;
   }
 
-  function worldUvSoilGeometry(base, c, r, trenchMask = null) {
+  // Town fields can run onto a building mound's slope: the extra height at a
+  // point of the tile relative to its centre (0 on level ground).
+  function slopeLift(plot, c, r, x, z) {
+    const sample = plot.area === 'town' ? window.HobunjiTownSubtleElevation?.sampleHeightAt : null;
+    return sample ? num(sample(c + 0.5 + x, r + 0.5 + z), 0) - num(sample(c + 0.5, r + 0.5), 0) : 0;
+  }
+
+  function worldUvSoilGeometry(base, plot, c, r, trenchMask = null) {
     const geometry = base.clone(); // Tile-owned UVs and (for trenches) border-specific banks.
     const positions = geometry.getAttribute('position'); // Local X/Z after the ground-plane rotation.
     const uvs = geometry.getAttribute('uv'); // Absolute world UVs preserve the game's multi-tile soil texture.
+    let sloped = false;
     const bank = d => Math.max(0, Math.min(1, (d - 0.23) / 0.27)); // Outer lip reaches soil height at the tile boundary.
     for (let i = 0; i < uvs.count; i++) {
       const x = positions.getX(i), z = positions.getZ(i);
@@ -557,9 +565,11 @@
         );
         positions.setY(i, 0.016 + 0.075 * lip); // Adjacent dug cells form one continuous basin instead of separate raised rectangles.
       }
+      const lift = slopeLift(plot, c, r, x, z);
+      if (lift) { positions.setY(i, positions.getY(i) + lift); sloped = true; }
     }
     uvs.needsUpdate = true;
-    if (trenchMask !== null) { positions.needsUpdate = true; geometry.computeVertexNormals(); }
+    if (trenchMask !== null || sloped) { positions.needsUpdate = true; geometry.computeVertexNormals(); }
     return geometry; // disposeTile releases its position/UV buffer after a job changes state.
   }
 
@@ -606,7 +616,7 @@
     const objects = [];
     if (s.dug) {
       const material = window.TerrainTileMaterials?.resolveTileMat?.(plot.mapId, 'trench') || assets.pitMat; // Same PNG shade-fill as the player's trenches.
-      const pit = new THREE.Mesh(worldUvSoilGeometry(assets.pit, c, r, trenchMask), material);
+      const pit = new THREE.Mesh(worldUvSoilGeometry(assets.pit, plot, c, r, trenchMask), material);
       pit.userData.ownGeometry = true; // disposeTile releases this tile's offset UV buffer.
       pit.userData.hobunjiStaticBatchable = true; // Static tile: drawn merged by FarmTileRenderBatches (js/farm-tile-render-batches.js).
       pit.position.set(c + 0.5, y, r + 0.5);
@@ -614,6 +624,8 @@
       if (s.water) {
         const water = new THREE.Mesh(assets.water, assets.waterMat);
         water.rotation.x = -Math.PI / 2;
+        const riseX = slopeLift(plot, c, r, 0.4, 0) - slopeLift(plot, c, r, -0.4, 0), riseZ = slopeLift(plot, c, r, 0, 0.4) - slopeLift(plot, c, r, 0, -0.4);
+        if (riseX || riseZ) water.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-riseX / 0.8, 1, -riseZ / 0.8).normalize())); // Runs down the slope with its channel.
         const x0 = trenchMask & 8 ? -0.5 : -0.4, x1 = trenchMask & 2 ? 0.5 : 0.4; // Extend water to any open west/east channel edge.
         const z0 = trenchMask & 1 ? -0.5 : -0.4, z1 = trenchMask & 4 ? 0.5 : 0.4; // Extend water to any open north/south edge.
         water.scale.set((x1 - x0) / 0.8, (z1 - z0) / 0.8, 1); // Shared 0.8 plane spans a continuous channel, not isolated puddles.
@@ -624,7 +636,7 @@
       }
     } else {
       const material = window.TerrainTileMaterials?.resolveTileMat?.(plot.mapId, 'tilled') || assets.tilledMat; // Reuse the authored canvas soil material, not a flat brown box.
-      const patch = new THREE.Mesh(worldUvSoilGeometry(assets.patch, c, r), material);
+      const patch = new THREE.Mesh(worldUvSoilGeometry(assets.patch, plot, c, r), material);
       patch.userData.ownGeometry = true; // Always free this tile's own shifted UV geometry.
       patch.userData.hobunjiStaticBatchable = true; // Static tile: drawn merged by FarmTileRenderBatches (js/farm-tile-render-batches.js).
       patch.position.set(c + 0.5, y, r + 0.5);

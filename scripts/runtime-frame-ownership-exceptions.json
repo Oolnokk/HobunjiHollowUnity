@@ -6,7 +6,7 @@
     "function": "patchPixelProbe (renderer.render wrapper)",
     "reason": "Re-arms a per-frame `townHeightCorrectedThisFrame` guard by scheduling a single, non-recursive RAF that resets it back to false; it does not reschedule itself, it is simply re-armed the next time renderer.render runs.",
     "migrationStage": "not-planned",
-    "line": 510
+    "line": 589
   },
   {
     "file": "docs/game.js",

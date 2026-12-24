@@ -55,6 +55,7 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   };
   window.window = window;
   const context = vm.createContext(window);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/config/config.js'), 'utf8'), context); // Terrain limits and the shared mound shape.
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/building-subtle-elevation.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/town-mine.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/metal-rarity.js'), 'utf8'), context); // Shared structural-metal rarity authority.

@@ -28,26 +28,20 @@ assert.equal(map.schema, 'hobunji_map.v1');
 assert.equal(map.id, 'map_hobunji_town');
 assert.equal(map.cols * map.rows, 3000);
 assert.equal(town.tiles.length, 3000, 'Editor must retain all tile cells');
-// Visual elevation must follow occupied building cells, including authored irregular footprints, plus their one-cell border.
-const expectedHeights = new Set(); // Guards against elevated ghost foundations left behind by moved buildings.
+// Visual elevation must follow the current buildings exactly: restamping from the buildings alone reproduces the stored cells,
+// so no moved building leaves a ghost mound behind.
+const mounds = require('../docs/js/building-subtle-elevation.js');
+const restamped = JSON.parse(JSON.stringify({ ...map, visualHeights: {}, visualHeightBase: {} }));
+mounds.rebuildMapVisualHeights(restamped);
+assert.deepEqual(map.visualHeights, restamped.visualHeights, 'Every elevation must match a current building footprint, margin and slope');
+const heightCellCount = Object.keys(map.visualHeights).length;
 for (const building of map.buildings) {
-  const w = building.footprintW, d = building.footprintD;
-  const cells = building.footprintShape?.cells?.length
-    ? building.footprintShape.cells
-    : Array.from({ length: w * d }, (_, i) => ({ x: i % w, y: Math.floor(i / w) }));
-  const angle = ((building.rotationDeg ?? building.rotation ?? 0) % 360 + 360) % 360;
-  for (const { x, y } of cells) {
-    const [u, v] = angle === 90 ? [y, w - 1 - x] : angle === 180 ? [w - 1 - x, d - 1 - y]
-      : angle === 270 ? [d - 1 - y, x] : [x, y];
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      const col = building.gridX + u + dx, row = building.gridZ + v + dz;
-      if (col >= 0 && col < map.cols && row >= 0 && row < map.rows) expectedHeights.add(`${col},${row}`);
-    }
-  }
+  const expected = building.id === 'bldg_town_mine_entry' ? 0.5 : globalThis.HOBUNJI_CONFIG.buildingMounds.value; // The mine mouth stays near ground level.
+  for (const { c, r } of mounds.worldFootprintCells(building))
+    assert.equal(map.visualHeights[`${c},${r}`], expected, `${building.label} must stand level on its mound at ${c},${r}`);
 }
-assert.equal(expectedHeights.size, 665, 'Regression fixture: preserved town geometry has 665 raised cells');
-assert.deepEqual(new Set(Object.keys(map.visualHeights)), expectedHeights, 'Every elevation must match a current building footprint and margin');
-assert(Object.values(map.visualHeights).every(value => value === 0.5), 'Building foundations must use the authored half-tile lift');
+for (const [key, tile] of Object.entries(map.tiles))
+  if (tile.type === 'stream') assert(!(map.visualHeights[key] > 0 && map.visualHeights[key] < globalThis.HOBUNJI_CONFIG.buildingMounds.value), `Mound slopes must stop at the stream bank (${key})`);
 assert.equal(map.buildings.length, 12);
 assert.equal(map.npcStations.length, 31);
 assert.equal(map.transitions.length, 16);
@@ -93,7 +87,7 @@ const context = vm.createContext({
 vm.runInContext(editor.slice(normalizationStart, normalizationEnd) + '\n' + editor.slice(importStart, importEnd), context);
 context.importAny({ maps: [town], activeId: town.id });
 assert.equal(testWorkspace.maps.length, 1, 'Workspace import must produce one town');
-assert.equal(Object.keys(testWorkspace.maps[0].visualHeights).length, 665, 'Workspace import must not discard town height stamps');
+assert.equal(Object.keys(testWorkspace.maps[0].visualHeights).length, heightCellCount, 'Workspace import must not discard town height stamps');
 assert(Object.hasOwn(testWorkspace.maps[0], 'visualHeightBase'), 'Workspace import must preserve the authoring base height layer');
 assert.equal(Object.keys(testWorkspace.maps[0].visualHeightBase).length, 0);
 const extraTile = { c: 1, r: 1, type: 'grass', crop: '', plateau: 'authored' }; // Round-trip fixture for non-default tile metadata.
@@ -115,7 +109,7 @@ assert.equal(testWorkspace.maps.length, 2, 'Reloading Town must not duplicate it
 assert.equal(testWorkspace.maps.find(map => map.id === town.id).name, 'Reloaded bundled Town', 'Explicitly reloaded Town must replace stale local state');
 assert.equal(testWorkspace.maps.find(map => map.id === unrelatedMap.id), unrelatedMap, 'Unrelated map must survive a Town refresh');
 assert.equal(testWorkspace.activeId, town.id, 'Reloaded Town must become the selected map');
-assert.equal(Object.keys(testWorkspace.maps.find(map => map.id === town.id).visualHeights).length, 665, 'Reloaded Town must use bundled elevation cells');
+assert.equal(Object.keys(testWorkspace.maps.find(map => map.id === town.id).visualHeights).length, heightCellCount, 'Reloaded Town must use bundled elevation cells');
 context.importAny({ maps: [{ ...town, name: 'Ignored conflict' }], activeId: town.id }, { mergeIntoWorkspace: true });
 assert.equal(testWorkspace.maps.find(map => map.id === town.id).name, 'Reloaded bundled Town', 'Ordinary workspace merges must still preserve existing maps');
 

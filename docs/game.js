@@ -16770,6 +16770,11 @@
         for (const { c, r, type } of (layout.tiles || [])) {
           if (townGrid[r]?.[c]) townGrid[r][c].type = type || TileType.GRASS;
         }
+        // Building mounds rise above the highest flood (js/water-system.js keeps these tiles dry).
+        const floodproofHeight = window.HOBUNJI_CONFIG.buildingMounds.floodproofHeight;
+        townGrid.forEach((line, r) => line.forEach((tile, c) => {
+          tile.floodproof = (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(c + 0.5, r + 0.5)) || 0) >= floodproofHeight;
+        }));
         // Per-column far-terrain water level south of the town grid — same
         // gap-continuation tracking as the farm's farSouthLevel (see recomputeWater).
         townSouthLevel = new Float32Array(TCOLS).fill(0.5);
@@ -19074,7 +19079,7 @@
             if (window.FoliageGenerator) {
               const vegGroup = window.FoliageGenerator.buildShrubMesh(c, r);
               vegGroup.scale.set(2, 2, 2);
-              vegGroup.position.set(cx, tileSurfaceY(TileType.GRASS), cz);
+              vegGroup.position.set(cx, tileSurfaceY(TileType.GRASS) + (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(cx, cz)) || 0), cz);
               townScene.add(vegGroup);
               _markOutline(vegGroup);
             }
@@ -19136,7 +19141,8 @@
           const ring = new THREE.Mesh(ringGeo, ringMat);
           window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(ring);
           ring.rotation.x = -Math.PI / 2;
-          ring.position.set(t.col + 0.5, tileSurfaceY((tile?.type) || TileType.GRASS) + 0.02, t.row + 0.5);
+          ring.position.set(t.col + 0.5, tileSurfaceY((tile?.type) || TileType.GRASS)
+            + (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(t.col + 0.5, t.row + 0.5)) || 0) + 0.02, t.row + 0.5);
           // Used by the async building pass to move a stale linked marker
           // onto the door it belongs to without leaving an orphan ring.
           ring.userData.transitionId = t.id;

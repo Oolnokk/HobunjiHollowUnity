@@ -335,10 +335,17 @@
     });
   }
 
+  // tile.elevTier already carries a farm building mound's height at the tile
+  // centre; this adds the rest of the slope so each card roots in the ground.
+  function _farmMoundSlope(col, row, x, z) {
+    const sample = window.HobunjiFarmSubtleElevation?.sampleHeightAt;
+    return sample ? sample(x, z) - sample(col + 0.5, row + 0.5) : 0;
+  }
+
   // Fills 14 billboard pairs (28 planes) worth of instance matrices for one tile.
   // pairTiltRad=0 preserves the normal perpendicular grass cross; a nonzero
   // value gives both planes one yaw/origin and opposite local-X tilts.
-  function _fillBillboardInstances(mesh, dummy, startIdx, col, row, sizeMul, yOffset = 0, widthMul = 1, heightMul = 1, pairTiltRad = 0) {
+  function _fillBillboardInstances(mesh, dummy, startIdx, col, row, sizeMul, yOffset = 0, widthMul = 1, heightMul = 1, pairTiltRad = 0, slopeAt = null) {
     const rand  = _mbRng(((col * 31337 + row * 1009) >>> 0));
     const baseY = deps.tileSurfaceY(deps.TileType.GRASS) + yOffset;
     let idx = startIdx;
@@ -350,7 +357,7 @@
       const rot = rand() * Math.PI;
       const px  = col + 0.5 + ox, pz = row + 0.5 + oz;
 
-      dummy.position.set(px, baseY, pz);
+      dummy.position.set(px, slopeAt ? baseY + slopeAt(col, row, px, pz) : baseY, pz);
       dummy.scale.set(w, h, 1);
       if (pairTiltRad) {
         dummy.rotation.set(pairTiltRad, rot, 0, 'YXZ');
@@ -384,7 +391,7 @@
     const tile = deps.getGrid()?.[row]?.[col]; // Used here to match the selected weed billboard's elevation tier exactly.
     const tierY = (tile?.elevTier || 0) * deps.PLATEAU_UNIT; // Passed into the same billboard transform helper used by the visible weed.
     const dummy = new THREE.Object3D();
-    cuttableBillboardGlowMesh.count = _fillBillboardInstances(cuttableBillboardGlowMesh, dummy, 0, col, row, 2.0, tierY, 0.75, 0.75, WEED_PAIR_TILT);
+    cuttableBillboardGlowMesh.count = _fillBillboardInstances(cuttableBillboardGlowMesh, dummy, 0, col, row, 2.0, tierY, 0.75, 0.75, WEED_PAIR_TILT, _farmMoundSlope);
     cuttableBillboardGlowMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -451,9 +458,9 @@
         const tierY = (tile.elevTier || 0) * deps.PLATEAU_UNIT;
         const pavedRoad = window.FarmPathBricks?.suppressesGrassAt?.(col, row); // Keeps billboard grass off visual road tiles without rewriting their saved terrain type.
         if (tile.type === deps.TileType.GRASS && !tile.crop && !pavedRoad) {
-          gi = _fillBillboardInstances(farmGrassBillMesh, dummy, gi, col, row, 1.0, tierY);
+          gi = _fillBillboardInstances(farmGrassBillMesh, dummy, gi, col, row, 1.0, tierY, 1, 1, 0, _farmMoundSlope);
         } else if (tile.type === deps.TileType.WEEDS && !tile.crop && !deps.getWeed3D()) {
-          wi = _fillBillboardInstances(farmWeedBillMesh, dummy, wi, col, row, 2.0, tierY, 0.75, 0.75, WEED_PAIR_TILT);
+          wi = _fillBillboardInstances(farmWeedBillMesh, dummy, wi, col, row, 2.0, tierY, 0.75, 0.75, WEED_PAIR_TILT, _farmMoundSlope);
         }
       }
     }

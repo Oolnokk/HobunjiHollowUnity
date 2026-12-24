@@ -5,13 +5,22 @@
   root.HOBUNJI_CONFIG = Object.freeze({
     terrain: Object.freeze({
       plateauVerticalUnit,
-      // visualHeights stores normalized values. Keep its full displacement
-      // strictly below one gameplay cliff tier.
+      // visualHeights stores normalized values: 1 is the tallest subtle bump
+      // (0.6 world units); building mounds use values above 1. The maximum
+      // (2.4) stays strictly below one gameplay cliff tier.
       subtleHeightMaxDisplacement: plateauVerticalUnit * 0.24,
       subtleHeightMin: -1,
-      subtleHeightMax: 1,
+      subtleHeightMax: 4,
       subtleHeightDefault: 0,
-      subtleHeightMaxNeighborDelta: 1.99
+      subtleHeightMaxNeighborDelta: 4 // A mound may drop straight to a stream bank.
+    }),
+    // Earthwork platform mounds under buildings. Floods top out 0.5 world units
+    // above normal ground, so a mound summit always stays dry.
+    buildingMounds: Object.freeze({
+      value: 3.5,      // Normalized summit height (2.1 world units).
+      maxStep: 1.2,    // Steepest normalized drop per tile of slope (about 36 degrees).
+      floodproofHeight: 0.5, // World height above normal ground no flood reaches.
+      bridgeClearance: 2 // Slopes stay off this many tiles around a bridge crossing.
     }),
     editor: Object.freeze({
       visualHeightBrushStrength: 0.1,
@@ -91,6 +100,70 @@
     })
   });
 
+  // Single owner of the mound shape, shared by the live map loader below, the
+  // Map Editor and the farmhouse (js/building-subtle-elevation.js). Each stamp
+  // is { cells: [{c,r}], value, radius }: a flat summit over the footprint plus
+  // radius, then an even slope down to the surrounding ground. Low values need
+  // no slope tiles, so an ordinary 0.5 bump is unchanged.
+  root.HobunjiBuildingMounds = (function () {
+    const WATER = new Set(['stream', 'river', 'waterfall']);
+    const settings = root.HOBUNJI_CONFIG.buildingMounds;
+    const slopeRings = value => value > 0 ? Math.max(0, Math.ceil(value / settings.maxStep - 1e-9) - 1) : 0;
+
+    // Tiles a slope must not raise: open water and the landings of a bridge.
+    function slopeBlockedKeys(map) {
+      const blocked = new Set();
+      const tiles = map?.tiles;
+      const entries = Array.isArray(tiles)
+        ? tiles.map(tile => [tile?.c, tile?.r, tile])
+        : Object.entries(tiles || {}).map(([key, tile]) => [...key.split(',').map(Number), tile]);
+      for (const [c, r, tile] of entries) {
+        if (WATER.has(tile?.type)) blocked.add(`${c},${r}`);
+        if (!tile?.bridgeCrossing) continue;
+        const reach = settings.bridgeClearance;
+        for (let dr = -reach; dr <= reach; dr++) for (let dc = -reach; dc <= reach; dc++) blocked.add(`${c + dc},${r + dr}`);
+      }
+      return blocked;
+    }
+
+    function stamp(heights, stamps, cols, rows, blocked) {
+      const inBounds = (c, r) => c >= 0 && r >= 0 && c < cols && r < rows;
+      const onMapEdge = key => { // Slopes end inside the map so its rim meets the surrounding far terrain.
+        const [c, r] = key.split(',').map(Number);
+        return c === 0 || r === 0 || c === cols - 1 || r === rows - 1;
+      };
+      const summit = new Set();
+      const affected = new Set();
+      const eachWithin = (cells, reach, visit) => {
+        const seen = new Set();
+        for (const cell of cells) for (let dr = -reach; dr <= reach; dr++) for (let dc = -reach; dc <= reach; dc++) {
+          const c = cell.c + dc, r = cell.r + dr, key = `${c},${r}`;
+          if (seen.has(key) || !inBounds(c, r)) continue;
+          seen.add(key);
+          visit(key);
+        }
+      };
+      for (const { cells, value, radius } of stamps) eachWithin(cells, radius, key => {
+        heights[key] = value; // Later buildings win an overlapping summit.
+        summit.add(key); affected.add(key);
+      });
+      for (const { cells, value, radius } of stamps) {
+        const rings = slopeRings(value);
+        for (let ring = 1; ring <= rings; ring++) {
+          const height = Math.round(value * (1 - ring / (rings + 1)) * 1000) / 1000;
+          eachWithin(cells, radius + ring, key => {
+            if (summit.has(key) || blocked?.has(key) || onMapEdge(key) || (Number(heights[key]) || 0) >= height) return;
+            heights[key] = height; // Neighbouring slopes merge at the higher surface.
+            affected.add(key);
+          });
+        }
+      }
+      return affected;
+    }
+
+    return Object.freeze({ slopeRings, slopeBlockedKeys, stamp });
+  })();
+
   // Current authored-map preset: every building without an explicit override
   // starts at subtle elevation level 0.5 with a one-tile radius. Normalize map
   // JSON before terrain construction so gameplay gets the same raised surface
@@ -102,6 +175,7 @@
     const configScriptUrl = document.currentScript?.src || location.href;
     const docsRootUrl = new URL('../', configScriptUrl);
     const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    const { subtleHeightMin: minHeight, subtleHeightMax: maxHeight } = root.HOBUNJI_CONFIG.terrain;
     const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
     function requestUrl(input) {
@@ -119,7 +193,7 @@
       const radius = Number(source?.radius);
       return {
         enabled: source && hasOwn(source, 'enabled') ? !!source.enabled : true,
-        value: clamp(Number.isFinite(value) ? value : 0.5, -1, 1),
+        value: clamp(Number.isFinite(value) ? value : 0.5, minHeight, maxHeight),
         radius: clamp(Number.isFinite(radius) ? Math.round(radius) : 1, 0, 64),
       };
     }
@@ -201,7 +275,7 @@
       for (const [key, raw] of Object.entries(values)) {
         const value = Number(raw);
         if (!/^-?\d+,-?\d+$/.test(key) || !Number.isFinite(value)) continue;
-        out[key] = clamp(value, -1, 1);
+        out[key] = clamp(value, minHeight, maxHeight);
       }
       return out;
     }
@@ -216,6 +290,7 @@
         : cloneHeights(mapData.visualHeights);
       const effective = { ...base };
 
+      const stamps = [];
       const shapes = await Promise.all(buildings.map(resolveShape));
       for (let i = 0; i < buildings.length; i++) {
         const building = buildings[i];
@@ -237,17 +312,11 @@
           footprintSeen.add(key);
           footprint.push({ c, r });
         }
-        for (const cell of footprint) {
-          for (let dr = -override.radius; dr <= override.radius; dr++) {
-            for (let dc = -override.radius; dc <= override.radius; dc++) {
-              const c = cell.c + dc;
-              const r = cell.r + dr;
-              if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
-              effective[`${c},${r}`] = override.value;
-            }
-          }
-        }
+        stamps.push({ cells: footprint, value: override.value, radius: override.radius });
       }
+      root.HobunjiBuildingMounds.stamp(effective, stamps, cols, rows, root.HobunjiBuildingMounds.slopeBlockedKeys(mapData));
+      // Runtime-only: lets the ground dip just below building floors (deformTownFloor).
+      Object.defineProperty(mapData, 'buildingFootprintKeys', { configurable: true, value: new Set(stamps.flatMap(stamp => stamp.cells.map(cell => `${cell.c},${cell.r}`))) });
       mapData.visualHeights = effective;
       delete mapData.visualHeightBase;
       return mapData;
@@ -353,6 +422,15 @@
     const map = visualHeightMap();
     if (!scene || !map?.visualHeights || !root.TerrainPreview?.sampleVisualHeight) return 0;
     let changedMeshes = 0, changedVertices = 0;
+    // Building floors rest level with the summit; soil strictly inside a footprint sits just below them so it cannot show through.
+    const FLOOR_CLEARANCE = 0.08;
+    const footprint = map.buildingFootprintKeys;
+    const underFloor = (x, z) => {
+      if (!footprint?.size) return false;
+      const e = 1e-3;
+      return footprint.has(`${Math.floor(x - e)},${Math.floor(z - e)}`) && footprint.has(`${Math.floor(x + e)},${Math.floor(z - e)}`)
+        && footprint.has(`${Math.floor(x - e)},${Math.floor(z + e)}`) && footprint.has(`${Math.floor(x + e)},${Math.floor(z + e)}`);
+    };
     townGroundMeshes.clear();
     for (const mesh of scene.children || []) {
       // Already-displaced meshes stay valid ground targets on subsequent calls.
@@ -366,7 +444,7 @@
       for (let i = 0; i < p.count; i++) {
         const lift = sampleHeight(map, p.getX(i), p.getZ(i));
         if (Math.abs(lift) < 1e-7) continue;
-        p.setY(i, p.getY(i) + lift);
+        p.setY(i, p.getY(i) + lift - (underFloor(p.getX(i), p.getZ(i)) ? FLOOR_CLEARANCE : 0));
         touched++;
       }
       if (touched) {
@@ -375,13 +453,6 @@
         mesh.geometry.computeBoundingBox?.();
         mesh.geometry.computeBoundingSphere?.();
         mesh.userData.hobunjiTownVisualHeightApplied = true;
-        // Tagged isBillboard for deformed merged floor buckets only: these
-        // are continuous terrain surfaces, so the new hill-foot depth
-        // gradient should not be interpreted as a solid-object silhouette
-        // by anything scanning for billboard-style cutout sprites.
-        // Material-ID terrain outlines still render because their layer-3 tag
-        // and onBeforeRender ID callback are left untouched.
-        mesh.userData.isBillboard = true;
         changedMeshes++;
         changedVertices += touched;
       }
@@ -474,6 +545,8 @@
 
   function refreshTownVisuals() {
     deformTownFloor();
+    // js/zone-grass-billboards.js owns grass and road lift when it is loaded; lifting here too would double it.
+    if (root.TownZoneBuildings?.__hobunjiExactSubtleFollowersPatched) return;
     patchTownSceneAdd();
     const grass = elevateTownGrass();
     const road = elevateTownRoads();

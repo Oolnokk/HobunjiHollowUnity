@@ -5,14 +5,15 @@
 // those two concepts in sync without leaving stale terrain behind when a
 // building moves, rotates, changes radius, or is removed.
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.BuildingSubtleElevation = api;
-})(typeof self !== 'undefined' ? self : globalThis, function () {
+  if (typeof module === 'object' && module.exports) {
+    require('../config/config.js');
+    module.exports = factory(globalThis.HOBUNJI_CONFIG, globalThis.HobunjiBuildingMounds);
+  } else root.BuildingSubtleElevation = factory(root.HOBUNJI_CONFIG, root.HobunjiBuildingMounds);
+})(typeof self !== 'undefined' ? self : globalThis, function (CONFIG, Mounds) {
   'use strict';
 
-  const MIN_VALUE = -1;
-  const MAX_VALUE = 1;
+  const MIN_VALUE = CONFIG.terrain.subtleHeightMin;
+  const MAX_VALUE = CONFIG.terrain.subtleHeightMax;
   const MAX_RADIUS = 64;
   const DEFAULT_ENABLED = true;
   const DEFAULT_VALUE = 0.5;
@@ -200,18 +201,16 @@
     }
 
     const effective = cloneHeights(map.visualHeightBase);
-    const affected = new Set();
-    for (const building of active) {
+    // Explicit zeroes are kept: on plateau submaps zero intentionally cancels
+    // an inherited parent-map visual height at this world cell.
+    const stamps = active.map(building => {
       const override = normalizeOverride(building.subtleElevationOverride);
       building.subtleElevationOverride = override;
-      for (const cell of affectedCells(building, map)) {
-        const key = keyOf(cell.c, cell.r);
-        // Keep explicit zeroes: on plateau submaps zero intentionally cancels
-        // an inherited parent-map visual height at this world cell.
-        effective[key] = override.value;
-        affected.add(key);
-      }
-    }
+      return { cells: worldFootprintCells(building), value: override.value, radius: override.radius };
+    });
+    const cols = Number.isFinite(Number(map.cols)) ? Number(map.cols) : Infinity;
+    const rows = Number.isFinite(Number(map.rows)) ? Number(map.rows) : Infinity;
+    const affected = Mounds.stamp(effective, stamps, cols, rows, Mounds.slopeBlockedKeys(map));
     map.visualHeights = effective;
     return { activeOverrides: active.length, affectedCells: affected.size };
   }
