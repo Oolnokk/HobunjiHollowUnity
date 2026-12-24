@@ -47,8 +47,10 @@ const t0 = rps.remainingBleedOutS(d);
 dmg.hit(d, 10, 0, 0, 0, { tag: 'sharp' });
 assert.equal(rps.remainingBleedOutS(d), t0, 'grace right after going down');
 scheduled.RemotePlayerState({ deltaMs: 2000 });
+dmg.hit(d, 2, 0, 0, 0, { tag: 'sharp' });
+assert.ok(Math.abs(rps.remainingBleedOutS(d) - (t0 - 2.2)) < 1e-9, 'a hit costs 100ms per point of raw damage');
 for (let i = 0; i < 8; i++) dmg.hit(d, 10, 0, 0, 0, { tag: 'sharp' });
-assert.equal(rps.remainingBleedOutS(d), t0 - 3, 'a crowd costs one penalty per window');
+assert.equal(rps.remainingBleedOutS(d), t0 - 3, 'a crowd cannot exceed the window cap');
 assert.equal(d.health, 1);
 
 // Bleed-out ticks independently; killing revives at half health.

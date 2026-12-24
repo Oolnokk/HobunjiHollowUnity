@@ -23,8 +23,9 @@
     revivePulseSeconds: 0.5,    // One completed half-second of valid rescue.
     reviveSecondsPerPulse: 1,   // Added to the same countdown per rescue pulse.
     reviveHealthFraction: 0.5,  // Health restored by Second Wind.
-    hitPenaltySeconds: 1,       // Bleed-out time lost to an enemy hit taken while down.
-    hitPenaltyCooldownSeconds: 2, // At most one penalty per window (also the grace after going down), so a crowd drains no faster than one enemy.
+    hitPenaltySecondsPerDamage: 0.1, // Bleed-out time lost per point of raw hit damage taken while down.
+    hitPenaltyMaxSeconds: 1,    // Most that hits can take per window, so a crowd cannot empty the timer.
+    hitPenaltyWindowSeconds: 2, // Length of that window; also the grace after going down.
     reviveInvulnSeconds: 1.5,
     downedHealth: 1,            // Health held while down so vitals never see a "dead" player.
     giveUpHoldSeconds: 1.5,     // Continuous held Dodge time required to voluntarily respawn.
@@ -60,7 +61,7 @@
     if (!deps) return false;
     if (state) return true;
     if (window.CombatTutorial?.active?.()) return false; // The tutorial has its own reset path in respawnPlayer.
-    state = { remainingS: CONFIG.initialBleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null, hitGuardS: CONFIG.hitPenaltyCooldownSeconds };
+    state = { remainingS: CONFIG.initialBleedOutSeconds, totalS: CONFIG.bleedOutSeconds, focus: null, giveUpHeld: false, giveUpHoldS: 0, giveUpStartedAtMs: null, hitWindowS: CONFIG.hitPenaltyWindowSeconds, hitBudgetS: 0 };
     window.PlayerCrawl?.setActive(true);
     const player = deps.player;
     player.health = CONFIG.downedHealth;
@@ -152,11 +153,13 @@
   }
 
   // damagePlayer calls this instead of applying damage while down. Enemy hits
-  // cost bleed-out time (rate-limited by hitGuardS) but never Health, knockback or stagger.
-  function noteHitWhileDowned() {
-    if (!state || state.hitGuardS > 1e-9) return;
-    state.hitGuardS = CONFIG.hitPenaltyCooldownSeconds;
-    state.remainingS = Math.max(0, state.remainingS - CONFIG.hitPenaltySeconds);
+  // cost bleed-out time by raw damage (capped per window) but never Health, knockback or stagger.
+  function noteHitWhileDowned(damage) {
+    if (!state || !(damage > 0)) return;
+    if (state.hitWindowS <= 1e-9) { state.hitWindowS = CONFIG.hitPenaltyWindowSeconds; state.hitBudgetS = CONFIG.hitPenaltyMaxSeconds; }
+    const cost = Math.min(state.hitBudgetS, damage * CONFIG.hitPenaltySecondsPerDamage);
+    state.hitBudgetS -= cost;
+    state.remainingS = Math.max(0, state.remainingS - cost);
   }
 
   // Explicit actors always win over legacy hints; only the old creature-hit
@@ -301,7 +304,7 @@
     const player = deps.player;
     player.health = CONFIG.downedHealth; // Regeneration and damage-over-time cannot move it while down.
     state.remainingS -= dt;
-    state.hitGuardS = Math.max(0, state.hitGuardS - dt); // Game time, so pausing does not spend the guard.
+    state.hitWindowS = Math.max(0, state.hitWindowS - dt); // Game time, so pausing does not spend the window.
     if (state.remainingS <= 1e-9) { bleedOut(); return; }
     if (state.giveUpHeld && state.giveUpStartedAtMs !== null) {
       state.giveUpHoldS = Math.min(CONFIG.giveUpHoldSeconds, Math.max(0, (now() - state.giveUpStartedAtMs) / 1000));
