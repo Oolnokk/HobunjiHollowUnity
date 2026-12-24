@@ -16,12 +16,12 @@
     "js/combat/combat-bandit.js?v=20261224h02349b2",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
-    "js/combat/combat-ghoul-wyrm-witches.js?v=20261207quickFinish9",
+    "js/combat/combat-ghoul-wyrm-witches.js?v=20261224h9cebee5",
     "js/combat/combat-minion.js?v=20261223h1cb9966",
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
     "js/combat/combat-enemy-dodge.js?v=20261215beastTrapAudit2",
     "js/combat/combat-maskbound-headtaker.js?v=20261202rigCombatGrowth1",
-    "js/combat/combat-lich.js?v=20261219hcad26af",
+    "js/combat/combat-lich.js?v=20261224h2cb9b3b",
     "js/combat/combat-special-liches.js?v=20261214burst75"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

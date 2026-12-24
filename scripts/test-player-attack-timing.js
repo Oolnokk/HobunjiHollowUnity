@@ -106,7 +106,7 @@ const rangedFunctions=extract(rangedSource,'  function fireReleaseFrac(def) {','
   +extract(rangedSource,'  function updatePlayerAction(dt) {','\n  function opaqueSpriteBounds');
 let loaded=true,shots=0;
 const rangedVisuals=[];
-const rangedHost={window:host.window,performance:clock,MAX_FIRE_TRIGGER_TO_PROJECTILE_S:.12,
+const rangedHost={window:host.window,performance:clock,MAX_FIRE_TRIGGER_TO_PROJECTILE_S:.12,RANGED_STAMINA_SCALE:.5,
   deps:{player,getPlayerAimAngle:()=>0,getPlayerAimPitch:()=>0,refreshActionBar(){}},
   playerAction:null,lastEvent:null,defFor:()=>({label:'Test',rangedType:'crossbow',fireDurationS:1,reloadDurationS:2,fireAtFrac:.1}),
   isLoaded:()=>loaded,setLoaded:(key,v)=>{loaded=v;},poseForAction:()=>({}),spendRangedLoadStamina(){},setRangedLoadRegenBlocked(){},

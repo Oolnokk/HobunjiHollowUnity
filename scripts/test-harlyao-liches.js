@@ -326,7 +326,7 @@ assert.match(lichSource, /assets\/textures\/carved_smooth\.png[\s\S]{0,300}#6a64
 assert.equal(terrainMaterials.byMap?.town?.cliff?.texture || terrainMaterials.byMap?.map_hobunji_town?.cliff?.texture || 'carved_smooth.png', 'carved_smooth.png', 'town cliff material regression must still resolve carved_smooth.png');
 assert.match(lichSource, /makeEruptingEarth\(lich, target, 4 \* \(windupS \+ strikeS\)\)/, 'Hronal ground warning must last exactly four times the cast windup+strike');
 assert.match(lichSource, /const eruptions = new Set\(\)/, 'Hronal warnings must be independent records so several can coexist');
-assert.match(lichSource, /addAffliction\?\.\(actor, 'burningHealth', erupt\.payload\.burningHealth\)/, 'only the final lava eruption applies Hronal Burning Health');
+assert.match(lichSource, /addAffliction\?\.\(actor, 'burningHealth', erupt\.payload\.burningHealth \* \(window\.RangedWeapons\?\.POWER_SCALE \?\? 1\)\)/, 'only the final lava eruption applies Hronal Burning Health');
 
 assert.match(lichSource, /new THREE\.RingGeometry\(inner, outer, 24\)/, 'controller marker must use the same 24-segment ring geometry as lunge stamps');
 assert.match(lichSource, /blending: THREE\.AdditiveBlending, fog: false/, 'controller marker must use the same additive fog-free material language as lunge stamps');

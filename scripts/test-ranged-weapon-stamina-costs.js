@@ -27,6 +27,7 @@ function extractFunction(source, name) {
 const player = { maxStamina: 100, stamina: 100 }; // Player used to verify normalization against player-only Stamina discounts.
 const loadCost = vm.runInNewContext(`(() => {
   const DEFAULT_RANGED_LOAD_STAMINA_FRACTION = 0.85;
+  const RANGED_STAMINA_SCALE = 0.5;
   const deps = { player };
   const window = {
     AlchemySystem: { getStaminaSpendMultiplier: () => 0.8 },
@@ -38,36 +39,38 @@ const loadCost = vm.runInNewContext(`(() => {
 })()`, { player });
 
 const playerCost = loadCost(player, { loadStaminaFraction: 0.85 });
-assert.ok(Math.abs(playerCost * 1.25 * 0.8 * 0.84 - 20 - 85) < 1e-9,
-  'after paying enhanced Stamina and applying timed, Alchemy, and perk modifiers, a full reload must still remove 85% of ordinary maximum Stamina');
-assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, { loadStaminaFraction: 0.85 }) * 1.25 - 20 - 85) < 1e-9,
-  'NPC reload cost must pay enhanced Stamina first and still remove 85% of ordinary maximum Stamina');
-assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, {}) * 1.25 - 20 - 85) < 1e-9,
+assert.ok(Math.abs(playerCost * 1.25 * 0.8 * 0.84 - 10 - 42.5) < 1e-9,
+  'after paying enhanced Stamina and applying timed, Alchemy, and perk modifiers, a full reload must still remove half the authored cost, 85% of ordinary maximum Stamina');
+assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, { loadStaminaFraction: 0.85 }) * 1.25 - 10 - 42.5) < 1e-9,
+  'NPC reload cost must pay enhanced Stamina first and still remove half the authored cost, 85% of ordinary maximum Stamina');
+assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, {}) * 1.25 - 10 - 42.5) < 1e-9,
   'missing per-weapon tuning must retain the safe 85% default after enhanced and timed cost modifiers');
 
 const chargeCost = vm.runInNewContext(`(() => {
   const HELD_CHARGE_MIN_READY_POSE = 0.48;
   const HELD_CHARGE_COST_MIN = 24;
   const HELD_CHARGE_COST_MAX = 54;
+  const RANGED_STAMINA_SCALE = 0.5;
   const window = {};
   ${extractFunction(rangedSource, 'chargeStaminaCostForPose')}
   return chargeStaminaCostForPose;
 })()`);
 assert.strictEqual(chargeCost(0), 0, 'an untouched thrown hold costs no Stamina');
 assert.strictEqual(chargeCost(0.47), 0, 'a pre-ready held throw is free');
-assert.strictEqual(chargeCost(0.48), 24, 'the first releasable thrown pose costs the same 24 Stamina as Charged Breaker');
-assert.ok(Math.abs(chargeCost(0.74) - 39) < 1e-9, 'intermediate thrown charge pays the same linear post-ready cost segment as Charged Breaker');
-assert.strictEqual(chargeCost(1), 54, 'full thrown charge costs the same 54 Stamina as Charged Breaker');
+assert.strictEqual(chargeCost(0.48), 12, 'the first releasable thrown pose costs half of Charged Breaker');
+assert.ok(Math.abs(chargeCost(0.74) - 19.5) < 1e-9, 'intermediate thrown charge pays the same linear post-ready cost segment as Charged Breaker');
+assert.strictEqual(chargeCost(1), 27, 'full thrown charge costs half of Charged Breaker');
 
 const sharedChargeCost = vm.runInNewContext(`(() => {
   const HELD_CHARGE_MIN_READY_POSE = 0.48;
   const HELD_CHARGE_COST_MIN = 24;
   const HELD_CHARGE_COST_MAX = 54;
+  const RANGED_STAMINA_SCALE = 0.5;
   const window = { Combat: { chargedBreakerData: { chargeCostForPose: pose => pose * 20 } } };
   ${extractFunction(rangedSource, 'chargeStaminaCostForPose')}
   return chargeStaminaCostForPose;
 })()`);
-assert.strictEqual(sharedChargeCost(0.5), 10, 'thrown charges must delegate to the live Charged Breaker cost function when it is available');
+assert.strictEqual(sharedChargeCost(0.5), 5, 'thrown charges must delegate to the live Charged Breaker cost function when it is available');
 
 const thrownCost = vm.runInNewContext(`(() => {
   const window = {
@@ -132,8 +135,8 @@ assert.match(rangedSource, /action\.kind === 'fire' && action\.chargeDurationS >
   'NPC thrown windups must use the same cumulative pose-based held-charge payment');
 assert.match(archetypeSource, /function updateThrownChargeStamina\(\)[\s\S]*payThrownChargeStamina\(charge,[\s\S]*Thrown weapon charge \(holding\)/,
   'player thrown holds must spend stamina progressively while the input remains held');
-assert.match(archetypeSource, /getEnhancedResources\?\.\(player, 'stamina',[\s\S]*player\?\.stamina <= 0 && !hasEnhancedStamina[\s\S]*releaseThrownCharge\('stamina-depleted'\)/,
-  'thrown holds must auto-release at zero ordinary Stamina only after enhanced Stamina is exhausted, matching Charged Breaker');
+assert.doesNotMatch(archetypeSource, /stamina-depleted/,
+  'a hold-release throw must never be released for running dry; the overdraw becomes black Stamina');
 assert.match(archetypeSource, /const result = baseUpdate\(dt\);[\s\S]{0,250}updateThrownChargeStamina\(\);/,
   'the held charge payment must tick through the normal ranged update loop');
 assert.match(archetypeSource, /isAttackBlocked\?\.\(\) && thrownCharge\) cancelThrownCharge\('contextual-input'\)/,

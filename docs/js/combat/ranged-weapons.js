@@ -20,6 +20,10 @@
   const DEFAULT_PROJECTILE_EMBED_PERSIST_S = 10; // Embedded projectile lifetime including its normal end-of-life fade.
   const DEFAULT_PROJECTILE_EMBED_FADE_S = 0.65; // Short fade used both at normal expiry and when an older embedded projectile is displaced by the per-weapon cap.
   const DEFAULT_PROJECTILE_MAX_EMBEDDED = 3; // Default visible embedded projectile cap per owner + weapon key.
+  // Global ranged balance, for players and enemies alike. Authored weapon numbers stay as they are;
+  // other ranged attacks (creature spit, spell bolts) read these through window.RangedWeapons.
+  const RANGED_POWER_SCALE = 0.5; // Damage (and the Footing damage derived from it), knockback and affliction buildup.
+  const RANGED_STAMINA_SCALE = 0.5; // Reload, fire and held-throw Stamina.
   const DEFAULT_RANGED_LOAD_STAMINA_FRACTION = 0.85; // A full reload spends enough effective Stamina to put a rested target below Exhaust Cutter's 20% threshold.
   const HELD_CHARGE_MIN_READY_POSE = 0.48; // Matches Charged Breaker's minimum ready pose for the shared cumulative charge-cost curve.
   const HELD_CHARGE_COST_MIN = 24; // Matches Charged Breaker's cost at the first releasable pose when its live helper is unavailable.
@@ -481,7 +485,7 @@
     } else {
       cost /= Math.max(0.01, entity?.def?.combatPerkModifiers?.staminaCost ?? 1); // Like the player, reloading reserves the authored threshold, even with Stamina perks.
     }
-    return cost;
+    return cost * RANGED_STAMINA_SCALE;
   }
 
   function spendRangedLoadStamina(entity, itemKey, def = defFor(itemKey)) {
@@ -501,11 +505,11 @@
     const chargedBreakerCost = window.Combat?.chargedBreakerData?.chargeCostForPose;
     const multiplier = Number(staminaCostMul); // Carries the same charged-attack progression multiplier into thrown holds.
     const costMultiplier = Number.isFinite(multiplier) ? Math.max(0, multiplier) : 1; // Preserves legitimate zero-cost modifiers.
-    if (typeof chargedBreakerCost === 'function') return chargedBreakerCost(pose, costMultiplier); // Uses the live Charged Breaker config so both held actions stay in lockstep after tuning.
+    if (typeof chargedBreakerCost === 'function') return chargedBreakerCost(pose, costMultiplier) * RANGED_STAMINA_SCALE; // Follows the live Charged Breaker curve, at the ranged discount.
     if (pose < HELD_CHARGE_MIN_READY_POSE) return 0; // A thrown hold cannot pay before a real release is possible.
     const readyProgress = (pose - HELD_CHARGE_MIN_READY_POSE) / Math.max(1e-6, 1 - HELD_CHARGE_MIN_READY_POSE); // Interpolates only the releasable interval.
     const rawCost = HELD_CHARGE_COST_MIN + (HELD_CHARGE_COST_MAX - HELD_CHARGE_COST_MIN) * readyProgress;
-    return rawCost * costMultiplier;
+    return rawCost * costMultiplier * RANGED_STAMINA_SCALE;
   }
 
   function paymentTotal(payment) {
@@ -678,7 +682,7 @@
     if (!def || playerAction) return false;
     const loaded = isLoaded(itemKey);
     const kind = loaded ? 'fire' : 'load';
-    if (kind === 'fire' && def.rangedType !== 'thrown') window.ResourceSystem?.spendStamina?.(deps.player, def.staminaCost, `${def.label} fire`, { actionKind: 'rangedWeaponFire', abilityId: String(itemKey || 'rangedWeapon') });
+    if (kind === 'fire' && def.rangedType !== 'thrown') window.ResourceSystem?.spendStamina?.(deps.player, def.staminaCost * RANGED_STAMINA_SCALE, `${def.label} fire`, { actionKind: 'rangedWeaponFire', abilityId: String(itemKey || 'rangedWeapon') });
     if (kind === 'load') {
       spendRangedLoadStamina(deps.player, itemKey, def);
       setRangedLoadRegenBlocked(deps.player, true);
@@ -1766,7 +1770,8 @@
       ? Object.fromEntries(Object.entries(afflictions).map(([id, value]) => [id, value * multiplier * enchantmentPower]))
       : afflictions;
     if (bonus) for (const [id, value] of Object.entries(bonus.quickBonusAfflictions || {})) resolved[id] = (resolved[id] || 0) + value * multiplier * enchantmentPower;
-    return { headshot, multiplier, afflictionBonuses: resolved, headshotMastery: bonus };
+    const scaled = Object.fromEntries(Object.entries(resolved).map(([id, value]) => [id, value * RANGED_POWER_SCALE])); // Buildup follows Attack Power, not damage, so it is scaled here.
+    return { headshot, multiplier, afflictionBonuses: scaled, headshotMastery: bonus };
   }
 
   function actorDebugHitbox(label, actor) {
@@ -1967,7 +1972,7 @@
       extendAmmoDebuff(entity._rangedAmmoDebuffs, 'disorient', now, DISORIENT_DURATION_MS * multiplier);
     }
     const timed = SPECIAL_AMMO_TYPES[ammoId];
-    for (const [id, amount] of Object.entries(timed?.afflictions || {})) window.ResourceSystem?.addAffliction?.(entity, id, amount * multiplier * share);
+    for (const [id, amount] of Object.entries(timed?.afflictions || {})) window.ResourceSystem?.addAffliction?.(entity, id, amount * RANGED_POWER_SCALE * multiplier * share);
     if (timed?.timedDebuff) window.ResourceSystem?.applyTimedDebuff?.(entity, timed.timedDebuff, timed.durationS * multiplier, { source: timed.label });
     if (Object.keys(entity._rangedAmmoDebuffs).length) activeAmmoDebuffActors.add(entity); // Activation is event-driven.
   }
@@ -2127,7 +2132,7 @@
       const amount = Number(flask?.amount) || 18;
       window.Shattercasks?.blastFromFlask?.(area, x, z, {
         y, radius: ammo.radiusTiles, terrainRadius: ammo.radiusTiles, silent: true, // The quieter shatter cue above replaces the flask boom.
-        damage: amount * share, minimumDamage: 4 * share, knockbackPxS: 140 * share, footingDamage: 14 * share, afflictionScale: 0.55 * share,
+        damage: amount * share * RANGED_POWER_SCALE, minimumDamage: 4 * share * RANGED_POWER_SCALE, knockbackPxS: 140 * share * RANGED_POWER_SCALE, footingDamage: 14 * share * RANGED_POWER_SCALE, afflictionScale: 0.55 * share * RANGED_POWER_SCALE,
         reason: ammo.label, responsibleActor: attacker, killCreditAttacker: attacker, sourceId: p.itemKey,
         extraTargets: deps.companionObjects || window.Combat?.deps?.companionObjects,
       });
@@ -2154,9 +2159,9 @@
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const impactAt = t => { // Contact-specific damage and knockback; never sample the end-of-frame distance.
       const falloff = projectileFalloffMultiplier(p, t);
-      const scaledDamage = p.def.damage * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1);
+      const scaledDamage = p.def.damage * RANGED_POWER_SCALE * falloff * (Number.isFinite(p.damageScale) ? p.damageScale : 1) * (p.rangedEnchantment?.modifiers?.damage ?? 1);
       const damage = p.team === 'player' && p.def.rangedType === 'thrown' ? Math.max(0, scaledDamage) : Math.max(1, scaledDamage);
-      const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff * (p.rangedEnchantment?.modifiers?.knockback ?? 1);
+      const knockbackPxS = p.def.knockbackPxS * RANGED_POWER_SCALE * p.knockbackMul * falloff * (p.rangedEnchantment?.modifiers?.knockback ?? 1);
       return { damage, knockbackPxS };
     };
     if (p.team === 'player') {
@@ -2507,7 +2512,7 @@
     c._rangedCooldownT = chargeS + Math.max(0.01, Number(def.fireDurationS) || 0.01) + 0.55; // Same cadence as a visible fire action plus its 0.55 s recovery.
     if (staging.rollAbstractHit(target)) {
       const count = Math.max(1, Math.round(def.projectileCount || 1));
-      deps.damageCreature(target, Math.max(1, def.damage * count), c.x, c.y, def.knockbackPxS, {
+      deps.damageCreature(target, Math.max(1, def.damage * RANGED_POWER_SCALE * count), c.x, c.y, def.knockbackPxS * RANGED_POWER_SCALE, {
         tag: 'sharp', ranged: true, rangedItemKey: itemKey, friendlyFire: true, attacker: c, stagedDuel: true, attackPower: Number(def.attackPower) || 12, footingDamageMultiplier: 0, // Ordinary NPC projectiles have zero Footing damage in the visible path too.
       });
     }
@@ -3054,6 +3059,7 @@
     isPlayerThrownFireThroughStrike, fireReleaseFrac, fireWindupFrac, // Shared firing timeline for weapon animation and direct shoulder/hand drivers.
     isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual,
     beginBanditAction, // Shared timing/charge setup for isolated loadout animation previews.
+    POWER_SCALE: RANGED_POWER_SCALE, STAMINA_SCALE: RANGED_STAMINA_SCALE,
     rangedLoadStaminaCost, chargeStaminaCostForPose, // Shared balance helpers used by thrown-charge payment and regression coverage.
     cancelBanditAction, disposeOwner, retireOwnerProjectiles, playerLockRangePx, playerIdlePose: itemKey => idlePose(itemKey),
     isPlayerAttacking: () => playerAction?.kind === 'fire', // Lets shared body-facing logic distinguish firing from the visually similar reload action.

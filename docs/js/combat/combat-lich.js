@@ -613,15 +613,16 @@
       return;
     }
     const options = { tag: 'blunt', ranged: true, footingDamageMultiplier: (p.footingDamageMultiplier || 0) * power, afflictionBonuses: {}, attacker: projectile.owner || null }; // Canonical damage path still owns Tothal knockback/stagger/prone transitions.
-    const damage = (p.damage || 0) * power;
-    const knockback = (p.knockbackPxS || 0) * power;
+    const ranged = window.RangedWeapons?.POWER_SCALE ?? 1; // Shared ranged balance; Footing follows the scaled damage.
+    const damage = (p.damage || 0) * power * ranged;
+    const knockback = (p.knockbackPxS || 0) * power * ranged;
     const applied = actor === deps.player || window.ActorRegistry?.isPlayer?.(actor)
       ? (window.DamageAuthority?.hit ? window.DamageAuthority.hit(actor, damage, hitX, hitY, knockback, options) : deps.damagePlayer?.(damage, hitX, hitY, knockback, options))
       : deps.damageCreature?.(actor, damage, hitX, hitY, knockback, { ...options, friendlyFire: true });
     if (applied === false) return; // Dodge, interception or protected actors cannot receive on-hit frost.
     const RS = window.ResourceSystem; // Central affliction authority for fixed lich payload buildup.
     if (projectile.type === 'tothal') {
-      const added = RS?.addAffliction?.(actor, 'frostbittenStamina', (p.frostbittenStamina || 0) * power);
+      const added = RS?.addAffliction?.(actor, 'frostbittenStamina', (p.frostbittenStamina || 0) * power * ranged);
       RS?.recordCombatImpact?.(actor, { attacker: projectile.owner, damageSource: 'tothalFog' }, added); // Initial frost buildup retains the caster, without modifying its existing strength.
     }
     lastEvent = `hit:${projectile.type}:${actor.id || actor.name || 'player'}:power=${power.toFixed(2)}`;
@@ -871,7 +872,7 @@
     for (const actor of actorsForHronalEruption(erupt.owner)) {
       const dist = Math.hypot((Number(actor.x) || 0) - erupt.x, (Number(actor.y) || 0) - erupt.y);
       if (dist > erupt.radiusPx) continue;
-      const added = window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth); // Lava is the attack: warning stones themselves cause no damage or affliction.
+      const added = window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth * (window.RangedWeapons?.POWER_SCALE ?? 1)); // Lava is the attack: warning stones themselves cause no damage or affliction.
       window.ResourceSystem?.recordCombatImpact?.(actor, { attacker: erupt.owner, damageSource: 'eruptingEarth' }, added);
       if (erupt.attackOutcome) erupt.attackOutcome.contact = true; // Accepted AOE overlap counts even when the affliction is already capped.
       lastEvent = `earth-erupt-hit:${actor.id || actor.name || 'player'}`;
