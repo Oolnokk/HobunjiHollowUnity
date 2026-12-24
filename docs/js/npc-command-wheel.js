@@ -35,7 +35,7 @@
 
   // ── Claims ────────────────────────────────────────────────────────────
   function optionsFor(walker) {
-    if(window.NpcInteractionPolicy?.unavailableReason?.(walker))return [];
+    if(window.NpcInteractionPolicy?.unavailableReason?.(walker)||walker?.rec?.talkOnly)return []; // talkOnly: plain Talk, no social commands.
     if(window.FamilyBabyBurdens?.isProxyActive?.(walker?.rec?.id))return []; // Hidden infant NPCs are interacted with as physical Burdens, not as ordinary adults.
     try {
       const options=[...(window.NpcFollowing?.commandOptionsFor?.(walker)||[]),...(window.RomanceSystem?.commandOptionsFor?.(walker)||[]),...(window.FestivalSystem?.socialOptionsFor?.(walker)||[]),...(window.NpcSeatRequest?.optionsFor?.(walker)||[])];
