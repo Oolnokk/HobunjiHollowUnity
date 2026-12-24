@@ -230,16 +230,10 @@ assert.equal(PD.getFocusTarget(), enemy, 'companion hits do not steal the focus'
 enemy.health = 0;
 assert.equal(PD.getFocusTarget(), null, 'focus clears when the target dies');
 
-// Hits cost time; untouched kills do not count, but participation never expires.
-const timeBefore = PD.debugSnapshot().remainingS;
-PD.noteHitWhileDowned(14);
-assert.equal(PD.debugSnapshot().remainingS, timeBefore, 'hits right after going down are free');
-PD.update(PD.CONFIG.hitPenaltyWindowSeconds);
-const afterGrace = PD.debugSnapshot().remainingS;
-PD.noteHitWhileDowned(6);
-assert(Math.abs(PD.debugSnapshot().remainingS - (afterGrace - 0.3)) < 1e-9, 'a hit costs 50ms per point of raw damage');
-for (let i = 0; i < 8; i++) PD.noteHitWhileDowned(14);
-assert(Math.abs(PD.debugSnapshot().remainingS - (afterGrace - PD.CONFIG.hitPenaltyMaxSeconds)) < 1e-9, 'a crowd cannot exceed the window cap');
+// Enemies leave a downed player alone and hits never shorten the timer; participation never expires.
+assert.equal(player._downed, true, 'a downed player is flagged as not a target');
+assert.equal(PD.noteHitWhileDowned, undefined, 'there is no damage-to-timer path');
+assert.equal(context.ResourceSystem && PD.CONFIG.hitPenaltySecondsPerDamage, undefined);
 PD.noteKill({ id: 'nobody-hit-this', def: { hostile: true } });
 assert.equal(PD.isDowned(), true, 'a kill neither the player nor the companion contributed to does not count');
 nowMs += 20000;
@@ -290,10 +284,14 @@ function territorialDrenkirra(id) {
 }
 const warningDrenkirra = territorialDrenkirra('warning-drenkirra');
 context.WildlifeSpawn.updateHostileSpawning(.1);
+assert.notEqual(warningDrenkirra._territorialBehavior?.phase, 'warning', 'territorial animals ignore a downed player');
+delete player._downed; // The rest of this block exercises the ordinary warning flow.
+context.WildlifeSpawn.updateHostileSpawning(.25);
 assert.equal(warningDrenkirra._territorialBehavior.phase, 'warning');
 PD.noteTeamHit(warningDrenkirra, { attacker: player, ranged: true });
 PD.noteKill(warningDrenkirra);
 assert.equal(PD.isDowned(), true, 'a warning-only territorial animal is not an enemy yet');
+player._downed = true;
 territorialActors.delete(warningDrenkirra);
 
 const fightingDrenkirra = territorialDrenkirra('fighting-drenkirra');
@@ -504,3 +502,65 @@ assert.equal(PD.isTeamKill(fireVictim), true, 'companion-created ground fire bel
 fire.clear();
 
 console.log('companion downed / second wind: all assertions passed');
+
+// ── Downed player: companion order and pet rescue ──────────────────
+{
+  PD.reset();
+  assert.equal(player._downed, false, 'standing up clears the not-a-target flag');
+  for (const id of ['wolf1']) CD.revive(id, { silent: true });
+  companionObjects.clear();
+  const claims = new Map();
+  context.WorldActionInputClaims = { setClaims: (id, list) => claims.set(id, list), clearClaims: id => claims.delete(id) };
+  load('docs/js/companion-command-wheel.js');
+  const CW = context.CompanionCommandWheel;
+  CW.init({ player, companionObjects, TILE, showToast() {}, getCurrentArea: () => 'zone' });
+  const pet = makeCompanion({ id: 'rescuer', x: player.x + TILE * 4, y: player.y });
+  setPerks({});
+  CW.update();
+  assert.equal(claims.size, 0, 'no companion button while standing');
+  player.health = 0; PD.tryDown('damage');
+  CW.update();
+  assert.equal(claims.get('companion-command-wheel')[0].actionId, 'action3');
+  assert.equal(CW.isReviving(pet), false, 'the default order is to fight');
+  CW.setOrder('revive');
+  assert.equal(CW.isReviving(pet), true);
+  let travelled = 0;
+  assert.equal(CW.tickRevive(pet, 1, actor => { travelled++; return true; }, 100), true);
+  assert.equal(travelled, 1, 'the companion runs to its owner first');
+  assert.equal(PD.debugSnapshot().remainingS, 10, 'no progress until it arrives');
+  pet.x = player.x + TILE;
+  const respawnsBefore = respawns.length;
+  const secondsToStand = () => {
+    let seconds = 0;
+    while (PD.isDowned() && seconds < 60) { CW.tickRevive(pet, 0.1, () => false, 100); PD.update(0.1); seconds += 0.1; }
+    return seconds;
+  };
+  const untrained = secondsToStand();
+  assert(!PD.isDowned() && respawns.length === respawnsBefore && untrained > 20 && untrained < 30, 'an untrained companion revives slowly: ' + untrained);
+  assert.equal(player.health, 50);
+  CW.update();
+  assert.equal(claims.size, 0, 'the button goes away once standing');
+
+  setPerks({ companionNurse: 5, companionWarmth: 3, companionRush: 3 });
+  assert(Math.abs(CR.ownerReviveStats(pet).speedMultiplier - 1.36) < 1e-9);
+  player.health = 0; PD.tryDown('damage');
+  const trained = secondsToStand();
+  assert(trained < untrained / 2, 'Nursing Instinct speeds the revive: ' + trained);
+  assert.equal(player.health, 74, 'Warm Vigil restores more Health');
+  setPerks({});
+
+  // The downed owner can revive a downed pet, but only from right beside it.
+  player.health = 0; PD.tryDown('damage');
+  pet.health = 0; assert.equal(CD.tryDown(pet), true);
+  pet.x = player.x + TILE * 2; pet.y = player.y;
+  const col = Math.floor(pet.x / TILE), row = Math.floor(pet.y / TILE);
+  assert.equal(CD.getHoldTarget(col, row), null, 'too far to reach while down');
+  CW.update();
+  assert.equal(claims.size, 0, 'no companion order while the companion is down');
+  pet.x = player.x + TILE;
+  assert.equal(CD.getHoldTarget(col, row)?.id, 'companion-revive:wolf1');
+  assert.equal(CD.applyRevivePulses('wolf1', 1000), true);
+  assert(!pet._downed && PD.isDowned(), 'the pet stands up while its owner stays down');
+  PD.reset();
+}
+console.log('downed companion order + pet rescue checks passed');

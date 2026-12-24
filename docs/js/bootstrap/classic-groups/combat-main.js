@@ -15,7 +15,7 @@
     "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",
     "js/combat/combat-animal-attacks.js?v=20261224h8035247",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261214wildlifeMerge15",
-    "js/combat/combat-attach.js?v=20261214wildlifeMerge15",
+    "js/combat/combat-attach.js?v=20261224hd5bf124",
     "js/combat/combat-hip-grip.js?v=20261214wildlifeMerge15",
     "js/combat/combat-hip-grip-pose.js?v=20261214wildlifeCpu20",
     "js/combat/combo-maneuvers.js?v=20261213comboBalance1",

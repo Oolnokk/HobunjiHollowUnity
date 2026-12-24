@@ -30,7 +30,12 @@
     anyoneHold: 0.10,       // companionRallyAll: -10% hold to revive from anyone, owner included (-50% max).
     lastStandDamage: 0.25,  // companionLastStand: +25% damage while the owner is downed.
     lastStandDefense: 0.15, // companionLastStand: -15% damage taken while the owner is downed.
+    nurseRate: 0.15,        // companionNurse: +15% speed reviving its downed owner per rank.
+    rushSpeed: 0.12,        // companionRush: +12% run speed to a downed owner per rank.
+    warmthHealth: 0.08,     // companionWarmth: +8% of max Health restored by its revive per rank.
   });
+  const OWNER_REVIVE_RATE = 1.4;     // Rally seconds per second a companion adds to its owner's countdown (which loses 1/s).
+  const OWNER_REVIVE_HEALTH = 0.5;   // Matches PlayerDowned.CONFIG.reviveHealthFraction.
   const MIN_DAMAGE_TAKEN = 0.2; // Floor so stacked defense never makes a companion invulnerable.
 
   const PERK_DEFS = Object.freeze([
@@ -45,6 +50,9 @@
     { id: 'companionHeel', name: 'Heel to Master', maxRank: 5, desc: 'Your held revive on this companion is 10% faster per rank (up to 50%). Stacks with Rallying Presence.' },
     { id: 'companionRallyAll', name: 'Rallying Presence', maxRank: 5, desc: 'Anyone reviving this companion (you, other players, allies) is 10% faster per rank (up to 50%).' },
     { id: 'companionLastStand', name: 'Guardian Fury', maxRank: 3, desc: 'While you are downed: +25% damage and -15% damage taken per rank.' },
+    { id: 'companionNurse', name: 'Nursing Instinct', maxRank: 5, desc: 'Revives you 15% faster per rank when ordered to while you are downed.' },
+    { id: 'companionRush', name: 'Urgent Paws', maxRank: 3, desc: 'Runs 12% faster per rank to reach you when ordered to revive you.' },
+    { id: 'companionWarmth', name: 'Warm Vigil', maxRank: 3, desc: 'You get up with 8% more Health per rank when this companion revives you.' },
   ]);
   const PERK_IDS = new Set(PERK_DEFS.map(def => def.id));
 
@@ -123,6 +131,16 @@
     return anyone * owner;
   }
 
+  // Numbers for a companion reviving its downed owner (js/companion-command-wheel.js).
+  function ownerReviveStats(actor) {
+    const entry = entryForActor(actor);
+    return {
+      rate: OWNER_REVIVE_RATE * (1 + rank(entry, 'companionNurse') * PER_RANK.nurseRate),
+      speedMultiplier: 1 + rank(entry, 'companionRush') * PER_RANK.rushSpeed,
+      healthFraction: OWNER_REVIVE_HEALTH + rank(entry, 'companionWarmth') * PER_RANK.warmthHealth,
+    };
+  }
+
   // Providers register lazily: ResourceSystem / CompanionOffense can load after
   // this bridge-loaded module, so retry until both exist (cheap once done).
   function ensureRegistered() {
@@ -154,6 +172,7 @@
     statMultiplier,
     autoReviveMultiplier,
     reviveHoldMultiplier,
+    ownerReviveStats,
     isRegistered: () => registered,
   };
   installPerkDefinitions();

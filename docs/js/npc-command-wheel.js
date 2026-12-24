@@ -55,7 +55,7 @@
   function syncClaims() {
     if (deps?.isCombatActive?.()) { // Combat cancels a held Talk/Commands press without re-registering input claims each 100ms.
       if (press) { clearTimeout(press.timer); press = null; }
-      if (wheelState) closeWheel();
+      if (wheelState?.source.walker) closeWheel(); // A custom wheel (the downed companion order) is meant for combat.
       if (claimedWalker || claimSignature !== '') {
         claimedWalker = null;
         claimSignature = '';
@@ -83,19 +83,22 @@
     const walker = claimedWalker;
     if (!walker) return;
     clearTimeout(press?.timer);
-    press = { walker, at: nowMs(), timer: setTimeout(() => { if (press?.walker === walker) openWheel(walker, false); }, window.InputHoldTiming?.thresholdMs?.(HOLD_MS) ?? HOLD_MS) };
+    press = { walker, at: nowMs(), timer: setTimeout(() => { if (press?.walker === walker) openWheel(npcSource(walker), false); }, window.InputHoldTiming?.thresholdMs?.(HOLD_MS) ?? HOLD_MS) };
+  }
+  // The held button came up: commit the highlighted slice, else leave the wheel open.
+  function releaseHeld(canceled) {
+    if (!wheelState) return false;
+    if (canceled) { if (!wheelState.latched) closeWheel(); return true; }
+    if (wheelState.selected >= 0) commit();
+    else wheelState.latched = true;
+    return true;
   }
   function onRelease(detail) {
     if (deps?.isCombatActive?.()) { if (press) clearTimeout(press.timer); press = null; closeWheel(); return; }
     const active = press;
     press = null;
     if (active) clearTimeout(active.timer);
-    if (detail?.canceled) { if (wheelState && !wheelState.latched) closeWheel(); return; }
-    if (wheelState) {
-      if (wheelState.selected >= 0) commit();
-      else wheelState.latched = true;
-      return;
-    }
+    if (releaseHeld(detail?.canceled) || detail?.canceled) return;
     if (!active?.walker || window.NpcInteractionPolicy?.unavailableReason?.(active.walker) || (deps.getNearbyNpcWalker && deps.getNearbyNpcWalker() !== active.walker)) return;
     debug.lastTap = { npcId: active.walker.rec?.id || null, at: Date.now() };
     deps?.openNpcDialogue?.(active.walker); // A tap is the original Talk.
@@ -153,7 +156,7 @@
     });
   }
   function renderWheel() {
-    const { options, walker } = wheelState;
+    const { options, source } = wheelState;
     wheelEl.textContent = '';
     options.forEach((option, index) => {
       const sector = document.createElement('div');
@@ -170,7 +173,7 @@
       label.append(icon, document.createTextNode(option.label || option.id));
       wheelEl.append(sector,label); // Wedge clipping affects only its background, leaving larger labels readable.
     });
-    centerEl.textContent = wheelCenterLabel(walker);
+    centerEl.textContent = source.centerLabel();
     wheelEl.appendChild(centerEl);
   }
   function wheelCenterLabel(walker) {
@@ -184,7 +187,7 @@
     if (next === wheelState.selected) return;
     wheelState.selected = next;
     wheelEl.querySelectorAll('.socialActionSector').forEach((sector, i) => sector.classList.toggle('active', i === next));
-    centerEl.textContent = next >= 0 ? wheelState.options[next].label : wheelCenterLabel(wheelState.walker);
+    centerEl.textContent = next >= 0 ? wheelState.options[next].label : wheelState.source.centerLabel();
   }
   function selectFromVector(x, y, deadzone = 0.3) {
     if (Math.hypot(x, y) < deadzone) { setSelected(-1); return; }
@@ -216,19 +219,32 @@
   }
   function pollController(frame) {
     if (!wheelState || !frame?.pad) return;
-    if (window.NpcInteractionPolicy?.unavailableReason?.(wheelState.walker)) {closeWheel();return;}
+    if (wheelState.source.walker && window.NpcInteractionPolicy?.unavailableReason?.(wheelState.source.walker)) {closeWheel();return;}
     const x = Number(frame.pad.axes?.[0]) || 0, y = Number(frame.pad.axes?.[1]) || 0;
     if (Math.hypot(x, y) > 0.3) selectFromVector(x, y);
     const dodge = window.InputBindings?.getCurrentBindings?.()?.controller?.dodge || 'Button1';
     if (frame.isDown?.(dodge)) closeWheel();
   }
 
-  function openWheel(walker, latched) {
-    if (deps?.isCombatActive?.()) return false;
-    const options = optionsFor(walker);
+  // A wheel source supplies { options(), centerLabel(), lockReason, debugId, blocked?(), inReach?(), walker? }.
+  function npcSource(walker) {
+    return {
+      walker,
+      debugId: walker.rec?.id || null,
+      lockReason: 'Choosing an NPC command',
+      options: () => optionsFor(walker),
+      centerLabel: () => wheelCenterLabel(walker),
+      blocked: () => !!deps?.isCombatActive?.(),
+      inReach: () => !deps.getNearbyNpcWalker || deps.getNearbyNpcWalker() === walker,
+    };
+  }
+  function openWheel(source, latched) {
+    if (!source || source.blocked?.()) return false;
+    const options = source.options();
     if (!options.length) return false;
     buildOverlay();
-    wheelState = { walker, options, selected: -1, latched: !!latched, center: null };
+    closeWheel();
+    wheelState = { source, options, selected: -1, latched: !!latched, center: null };
     overlay.classList.add('open');
     overlay.setAttribute('aria-hidden', 'false');
     renderWheel();
@@ -236,8 +252,8 @@
     wheelState.center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width / 2 };
     if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (_) {} }
     lock?.release?.();
-    lock = window.CharacterActionLocks?.acquire?.({ owner: OWNER_ID, reason: 'Choosing an NPC command', participants: [{ id: 'player', channels: ['movement', 'tools', 'actions'] }] }) || null;
-    debug.lastOpen = { npcId: walker.rec?.id || null, options: options.map(o => o.id), at: Date.now() };
+    lock = window.CharacterActionLocks?.acquire?.({ owner: OWNER_ID, reason: source.lockReason, participants: [{ id: 'player', channels: ['movement', 'tools', 'actions'] }] }) || null;
+    debug.lastOpen = { npcId: source.debugId, options: options.map(o => o.id), at: Date.now() };
     return true;
   }
   function closeWheel() {
@@ -252,14 +268,14 @@
     return true;
   }
   function commit() {
-    if (deps?.isCombatActive?.()) { closeWheel(); return false; }
     const current = wheelState;
     if (!current) return false;
+    if (current.source.blocked?.()) { closeWheel(); return false; }
     const selected = current.selected >= 0 ? current.options[current.selected] : null;
-    const option = selected && (!deps.getNearbyNpcWalker || deps.getNearbyNpcWalker() === current.walker) && optionsFor(current.walker).find(o=>o.id===selected.id);
+    const option = selected && (current.source.inReach?.() ?? true) && current.source.options().find(o=>o.id===selected.id);
     closeWheel();
     if (!option) return false;
-    debug.lastCommit = { npcId: current.walker.rec?.id || null, option: option.id, at: Date.now() };
+    debug.lastCommit = { npcId: current.source.debugId, option: option.id, at: Date.now() };
     try { option.run?.(); } catch (error) { console.warn('[NpcCommandWheel] command failed', option.id, error); }
     return true;
   }
@@ -278,7 +294,10 @@
     init,
     hasOptions: walker => !!walker && optionsFor(walker).length>0,
     optionsFor,
-    open: walker => openWheel(walker || claimedWalker, true),
+    open: walker => { const target = walker || claimedWalker; return !!target && openWheel(npcSource(target), true); },
+    openCustom: source => openWheel(source, false), // Same wheel, another feature's options (js/companion-command-wheel.js).
+    release: releaseHeld,
+    activeSource: () => wheelState?.source || null,
     close: closeWheel,
     commit,
     select: setSelected,
