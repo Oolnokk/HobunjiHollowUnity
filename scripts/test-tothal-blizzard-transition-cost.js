@@ -12,7 +12,7 @@ let meshes=0; // Count of snow Mesh objects ever created.
 let disposals=0; // Released snow geometry on the first clear-weather tick.
 let walks=0; // Scene traversals; should not continue after snow is removed.
 let tick=null; // Production scheduler callback.
-let uvMapRuns=0; // Count expensive whole-zone UV mapping calls during repeated snow depth changes.
+const uvMapRuns=()=>win.EnvironmentSurfaceMicroPlateau.debugSnapshot().snowUvMapRuns; // Whole-zone cap UV builds during repeated snow depth changes.
 class Attribute {
   constructor(array,itemSize){this.array=array;this.itemSize=itemSize;this.count=array.length/itemSize;}
   getX(i){return this.array[i*this.itemSize];}
@@ -69,12 +69,7 @@ const scene={
 }; // Tracks what remains attached to the real scene's role in rendering.
 let grid=Array.from({length:5},()=>Array.from({length:5},()=>({type:'grass',elevTier:0}))); // Nine interior tiles permit compact tessellation.
 const win={
-  THREE,HobunjiSurfaceStretchUV:{mapGeometry(geometry){
-    uvMapRuns++;
-    const positions=geometry.getAttribute('position');
-    geometry.setAttribute('uv',new Attribute(new Float32Array(positions.count*2),2));
-    return geometry; // Mimics the UV mapper's stable triangle ordering without running its 140-step solver.
-  }},RuntimeFrameScheduler:{register(id,fn){assert.equal(id,'environment-surface-micro-plateau-tick');tick=fn;}},
+  THREE,RuntimeFrameScheduler:{register(id,fn){assert.equal(id,'environment-surface-micro-plateau-tick');tick=fn;}},
   GridTileAccessors:{getCurrentArea:()=>area,getActiveScene:()=>scene,getActiveGrid:()=>grid,getActiveCols:()=>5,getActiveRows:()=>5},
   CalendarSystem:{currentSeason:()=>({name:'Longpour'})},
   TothalBlizzard:{snowCoverageFor:()=>snow},
@@ -93,7 +88,7 @@ assert.equal(active.mode,'snow');assert.equal(active.snowMeshCount,1);
 assert.equal(active.builtTiles,25);assert.equal(active.compactTiles,9);
 assert.equal(active.detailedTiles,16);assert.equal(active.triangleCount,306);
 assert.equal(loads,1,'one lazy texture request');
-assert.equal(uvMapRuns,1,'first snow build performs one stretch-map');
+assert.equal(uvMapRuns(),1,'first snow build maps its UVs once');
 snow=0;tick({timestamp:1017});
 const melted=win.EnvironmentSurfaceMicroPlateau.debugSnapshot();
 assert.equal(melted.mode,'none');assert.equal(melted.snowMeshCount,0);
@@ -107,7 +102,7 @@ assert.equal(loads,1,'texture retained for reuse, never re-requested');
 assert.equal(scene.children.length,0);assert.equal(walks,priorWalks);
 assert(afterward.skippedInactiveTicks>900,'over 75% of subsequent frames skip surface mode work');
 snow=.2;tick({timestamp:24000});
-assert.equal(uvMapRuns,2,'a new storm recomputes its own connected UV islands');
+assert.equal(uvMapRuns(),2,'a new storm recomputes its cap UVs');
 const surface = win.EnvironmentSurfaceMicroPlateau;
 const geometry = scene.children[0].children[0].geometry; // Same render geometry and UV buffer through rising and melting snow.
 const positions = geometry.getAttribute('position');
@@ -119,7 +114,7 @@ const disposalCount = disposals;
 const close = (actual, expected) => assert(Math.abs(actual - expected) < 1e-6, `expected ${expected}, got ${actual}`);
 snow=.4;tick({timestamp:24017});
 snow=.7;tick({timestamp:24034});
-assert.equal(uvMapRuns,2,'multiple changing depths reuse the expensive UV solution');
+assert.equal(uvMapRuns(),2,'multiple changing depths reuse the built UVs');
 assert.equal(surface.debugSnapshot().snowDepthUpdates,2);
 assert.equal(surface.debugSnapshot().buildCount,builds);
 assert.equal(meshes,meshCount,'depth steps do not allocate replacement meshes');
@@ -141,7 +136,7 @@ const newGrass={visible:true,userData:{isWildernessGrassChunkGroup:true},travers
 scene.children.push(newGrass);
 grid=Array.from({length:5},()=>Array.from({length:5},()=>({type:'grass',elevTier:2}))); // New grid identity on the same active scene and snow step.
 tick({timestamp:24068});
-assert.equal(uvMapRuns,3,'regeneration recomputes the changed terrain topology even without a scene swap');
+assert.equal(uvMapRuns(),3,'regeneration recomputes the changed terrain topology even without a scene swap');
 assert.equal(newGrass.visible,false,'newly streamed grass is hidden immediately, not one second later');
 snow=0;tick({timestamp:24085});
 assert.equal(newGrass.visible,true,'grass visibility restores after the storm');

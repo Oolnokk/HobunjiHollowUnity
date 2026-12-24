@@ -36,6 +36,11 @@
   const SNOW_STEPS = 10; // Quantizes snow accumulation so height updates happen infrequently.
   const IDLE_POLL_INTERVAL_MS = 250; // Checks dormant surfaces at most four times per second.
   const EDGE_WIDTH = 0.22; // Horizontal run of a micro-plateau side; with 0.22 depth this is a clear ~45° incline.
+  // canvas.png carries its own black ink border. These match HobunjiSurfaceStretchUV's nine-slice policy:
+  // the outer 32% of the PNG keeps a 6-tile native scale and only the center stretches further.
+  const PNG_EDGE_FRACTION = 0.32;
+  const PNG_NATIVE_TILES = 6;
+  const INK_UV = 0.08; // How far past the PNG edge a rooted lip samples (wraps onto the opposite inked border).
   const EDGE_HEIGHT_EPS = 0.025; // Shared-edge height tolerance used to decide whether two covered tiles are one walkable surface.
   const CHUNK_TILES = 16; // Output mesh partitioning only (frustum culling), applied after the whole zone is stretch-mapped as one connected surface below — never affects texture continuity.
   const LAND_TYPES = new Set(['grass', 'path', 'tilled', 'raised', 'paddy', 'rock', 'shrub', 'cliff', 'ramp', 'weeds']);
@@ -58,8 +63,8 @@
   let lastInactiveCheckAt = -Infinity; // Last dormant surface poll, allowing cheap in-between frames.
   let skippedInactiveTicks = 0; // Mobile diagnostics count scheduler frames that skip inactive work.
   let skippedDormantProjections = 0; // Counts render hooks avoiding unnecessary season and calendar checks with no surface.
-  let slushUvMapRuns = 0; // Mobile profiling: connected UV solver executions for Coldmuck.
-  let snowUvMapRuns = 0; // Mobile profiling: costly whole-zone harmonic UV solver executions.
+  let slushUvMapRuns = 0; // Mobile profiling: whole-zone cap UV builds for Coldmuck.
+  let snowUvMapRuns = 0; // Mobile profiling: whole-zone cap UV builds.
   let snowDepthUpdates = 0; // Counts depth changes applied to the existing snow buffers.
   let lastDepthStartMs = null, lastDepthEndMs = null; // Real interval of latest depth work, for hitch correlation.
   let lastDepthArea = null; // Area at the last depth update, independent of subsequent transitions.
@@ -508,7 +513,22 @@
     return Math.abs(ours[0] - theirs[0]) <= EDGE_HEIGHT_EPS && Math.abs(ours[1] - theirs[1]) <= EDGE_HEIGHT_EPS;
   }
 
-  function addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed, depthScale, lifted, cameraMasks, tileIndex, localeElevation) {
+  // Stretch one PNG over the whole cap grid, nine-sliced. Deliberately planar: fitting the irregular cap
+  // perimeter onto the PNG square (the cliff mapper) flattened whole lobes onto its black border.
+  function capCoordinate(t, spanTiles) {
+    const band = Math.min(0.495, PNG_EDGE_FRACTION * PNG_NATIVE_TILES / Math.max(1e-6, spanTiles));
+    if (t <= band) return t / band * PNG_EDGE_FRACTION;
+    if (t >= 1 - band) return 1 - (1 - t) / band * PNG_EDGE_FRACTION;
+    return PNG_EDGE_FRACTION + (t - band) / (1 - band * 2) * (1 - PNG_EDGE_FRACTION * 2);
+  }
+
+  // Ink follows the real perimeter: a rooted lip vertex samples the PNG's border on that side.
+  function pushCapUv(state, uvs, x, z, west, east, north, south) {
+    uvs.push(west ? -INK_UV : east ? 1 + INK_UV : capCoordinate((x - state.minCol) / state.width, state.width),
+      north ? -INK_UV : south ? 1 + INK_UV : capCoordinate(z / state.rows, state.rows));
+  }
+
+  function addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed, depthScale, lifted, cameraMasks, tileIndex, localeElevation, state, uvs) {
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH));
     const follows = localeElevation?.weatherFollowsTerrain && localeElevation.height > 0;
     const axis = [0, inset, 1 - inset, 1];
@@ -530,6 +550,7 @@
         col + 1, baseCorners[1] + depth, row,
         col, baseCorners[2] + depth, row + 1,
         col + 1, baseCorners[3] + depth, row + 1);
+      if (uvs) for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) pushCapUv(state, uvs, col + i, row + j);
       idx.push(base, base + 2, base + 3, base, base + 3, base + 1);
       if (lifted) {
         lifted.push(1, 1, 1, 1);
@@ -554,6 +575,8 @@
           || (j === axis.length - 1 && exposed.S) || (i === 0 && exposed.W);
         const y = baseAt(u, v) + (rooted ? 0 : depth); // Mesh and camera use the same vertex elevation.
         pos.push(col + u, y, row + v);
+        if (uvs) pushCapUv(state, uvs, col + u, row + v, i === 0 && exposed.W, i === axis.length - 1 && exposed.E,
+          j === 0 && exposed.N, j === axis.length - 1 && exposed.S);
         heights[j * axis.length + i] = y;
         if (lifted) {
           lifted.push(rooted ? 0 : 1);
@@ -575,49 +598,8 @@
     return heights;
   }
 
-  // Planar UV fallback for both materials if the connected mapper is unavailable.
-  function planarFallbackUv(geometry) {
-    const THREE = window.THREE;
-    const position = geometry.getAttribute('position');
-    geometry.computeBoundingBox();
-    const box = geometry.boundingBox;
-    const dx = Math.max(1e-5, box.max.x - box.min.x);
-    const dz = Math.max(1e-5, box.max.z - box.min.z);
-    const uv = new Float32Array(position.count * 2);
-    for (let i = 0; i < position.count; i++) {
-      uv[i * 2] = (position.getX(i) - box.min.x) / dx;
-      uv[i * 2 + 1] = (position.getZ(i) - box.min.z) / dz;
-    }
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    return geometry;
-  }
-
-  // Wraps every generated chunk through the same connected-surface UV
-  // unwrapper the real plateau mesa's cliff faces use (window.
-  // HobunjiSurfaceStretchUV, patched onto buildPlateauMesa in
-  // surface-stretch-uv-furniture.js) instead of tiling one texture square
-  // per tile — the whole cap-and-lip island stretches across one texture
-  // domain, with the interior relaxed and the outer boundary mapped along
-  // the texture's perimeter, exactly like the farm's cliff texturing.
-  function stretchMapSurfaceUv(geometry, label) {
-    const mapper = window.HobunjiSurfaceStretchUV;
-    if (typeof mapper?.mapGeometry === 'function') {
-      try {
-        const mapped = mapper.mapGeometry(geometry, {
-          label: `environment-${label}-micro-plateau:zone`,
-          angleToleranceDeg: 89, // Keep the flat cap and rooted micro-inclines in one connected stretch-to-fit UV mass.
-        });
-        if (mapped?.getAttribute?.('uv')) return mapped;
-      } catch (_) {}
-    }
-    return planarFallbackUv(geometry);
-  }
-
-  // Appends one chunk's cap+lip triangles into the shared whole-zone pos/idx
-  // buffers (not its own geometry) so the stretch mapper below sees every
-  // chunk as part of one connected surface — a real, contiguous plateau
-  // must get one continuous texture domain, not one per render-chunk.
-  function appendChunkGeometry(state, chunk, pos, idx, lifted) {
+  // Appends one chunk's cap+lip triangles (positions and cap UVs) into the given buffers.
+  function appendChunkGeometry(state, chunk, pos, uvs, idx, lifted) {
     const rowEnd = Math.min(state.rows, chunk.row + CHUNK_TILES);
     const colEnd = Math.min(state.cols, chunk.col + CHUNK_TILES);
     const sides = [['N',0,-1], ['E',1,0], ['S',0,1], ['W',-1,0]];
@@ -638,18 +620,12 @@
           exposedEdges++;
         }
         state.cameraHeights[tileIndex] = addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed,
-          state.depthScale, lifted, state.cameraMasks, tileIndex, state.grid[row][col].localeElevation);
+          state.depthScale, lifted, state.cameraMasks, tileIndex, state.grid[row][col].localeElevation, state, uvs);
         builtTiles++;
       }
     }
   }
 
-  // Slices one chunk's already-mapped triangles (by triangle range,
-  // matching the order they were appended in) out of the combined,
-  // non-indexed whole-zone geometry into its own small render mesh — pure
-  // culling/draw-call partitioning, applied AFTER UV mapping so it never
-  // affects texture continuity (the same order real terrain uses: split
-  // into GPU-friendly spatial chunks only once the source UVs are final).
   // Each tile's vertices belong to exactly two affine height families: rooted (h)
   // and raised (h + delta). Their four extrema are sufficient at every depth,
   // including contour summit tiles and edges where the winning family changes.
@@ -705,7 +681,9 @@
     return updated;
   }
 
-  function makeChunkMeshFromRange(combinedPosition, combinedUv, chunk, mode, state, indices, lifted) {
+  // Expands one chunk's triangle range of the indexed buffers into its own render mesh (culling only:
+  // cap UVs are already zone-wide, so partitioning never affects texture continuity).
+  function makeChunkMeshFromRange(sourcePosition, sourceUv, chunk, mode, state, indices, lifted) {
     const THREE = window.THREE;
     const vStart = chunk.triStart * 3, vCount = chunk.triCount * 3;
     const positions = new Float32Array(vCount * 3);
@@ -713,16 +691,16 @@
     const raisedPositions = lifted ? [] : null; // Offsets of raised vertices in the chunk's XYZ buffer.
     const raisedHeights = lifted ? [] : null; // Reference heights avoid rounding drift over repeated steps.
     for (let i = 0; i < vCount; i++) {
-      const src = vStart + i;
-      positions[i * 3] = combinedPosition.getX(src);
-      positions[i * 3 + 1] = combinedPosition.getY(src);
-      positions[i * 3 + 2] = combinedPosition.getZ(src);
-      if (lifted?.[indices[src]]) {
+      const src = indices[vStart + i];
+      positions[i * 3] = sourcePosition[src * 3];
+      positions[i * 3 + 1] = sourcePosition[src * 3 + 1];
+      positions[i * 3 + 2] = sourcePosition[src * 3 + 2];
+      if (lifted?.[src]) {
         raisedPositions.push(i * 3 + 1);
         raisedHeights.push(positions[i * 3 + 1]);
       }
-      uvs[i * 2] = combinedUv.getX(src);
-      uvs[i * 2 + 1] = combinedUv.getY(src);
+      uvs[i * 2] = sourceUv[src * 2];
+      uvs[i * 2 + 1] = sourceUv[src * 2 + 1];
     }
     const geometry = new THREE.BufferGeometry();
     const position = new THREE.Float32BufferAttribute(positions, 3); // Retained and uploaded again on depth changes.
@@ -765,13 +743,8 @@
     return mesh;
   }
 
-  // One synchronous pass over the whole zone — the same way
-  // buildZoneMesaMeshes/the ordinary floor mesh already build on entry
-  // without a performance problem, because this only happens once, on
-  // zone entry (or a season flip), not every frame. Height comes straight
-  // from grid data (fast); the whole zone's cap+lip geometry is mapped in
-  // one connected pass so either texture reads as one continuous surface
-  // instead of tiling once per render chunk.
+  // One synchronous pass over the whole zone on entry (or a season flip), not
+  // every frame. Height comes straight from grid data.
   function buildZoneSurface(scene, grid, minCol, cols, rows, mode, farmBounds) {
     const started = now();
     const depth = depthForMode(mode); // Shared accumulation-step height for every tile in this zone build.
@@ -783,7 +756,6 @@
       cameraMasks: new Uint32Array(width * rows), // Both seasonal caps can change height without remapping UVs.
       depthBuffers: [],
       chunks: new Map(), // Spatial lookup of live cap meshes and diagnostic counts.
-      removedTileUvs: new Map(), // UV chart retained only for tiles dug during this surface's lifetime.
     }; // Retains the snow buffers and original camera samples across depth changes.
     root = new window.THREE.Group();
     root.name = `hobunji_environment_surface_micro_plateau_${mode}`;
@@ -800,15 +772,15 @@
     exposedEdges = 0;
     chunkCount = 0;
     const THREE = window.THREE;
-    const pos = [], idx = [];
-    const lifted = []; // Raised vertices in source index order, before UV mapping expands triangles.
+    const pos = [], uvs = [], idx = [];
+    const lifted = []; // Raised vertices in source index order, before triangles are expanded.
     const chunkRanges = [];
     for (let row = 0; row < rows; row += CHUNK_TILES) {
       for (let col = minCol; col < cols; col += CHUNK_TILES) {
         const triStart = idx.length / 3;
         const before = surfaceCounts(); // Isolates this chunk's contribution for local replacement.
         const chunk = { col, row, triStart, triCount: 0, mesh: null, counts: null };
-        appendChunkGeometry(state, chunk, pos, idx, lifted);
+        appendChunkGeometry(state, chunk, pos, uvs, idx, lifted);
         chunk.triCount = idx.length / 3 - triStart;
         chunk.counts = surfaceCounts().map((value, i) => value - before[i]);
         state.chunks.set(chunkKey(col, row), chunk);
@@ -818,17 +790,10 @@
     }
 
     if (idx.length) {
-      let combined = new THREE.BufferGeometry();
-      combined.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      combined.setIndex(new THREE.BufferAttribute(idx.length > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
       if (mode === 'snow') snowUvMapRuns++;
       else slushUvMapRuns++;
-      combined = stretchMapSurfaceUv(combined, mode);
-      if (combined.index) combined = combined.toNonIndexed();
-      const combinedPosition = combined.getAttribute('position');
-      const combinedUv = combined.getAttribute('uv');
       for (const chunk of chunkRanges) {
-        chunk.mesh = makeChunkMeshFromRange(combinedPosition, combinedUv, chunk, mode, state, idx, lifted);
+        chunk.mesh = makeChunkMeshFromRange(pos, uvs, chunk, mode, state, idx, lifted);
       }
     }
 
@@ -848,60 +813,7 @@
 
   function surfaceCounts() { return [builtTiles, compactTiles, detailedTiles, triangleCount, exposedEdges]; }
 
-  // Read only edited chunks; retain the original connected UV chart.
-  function captureChunkUvs(state, chunk, tiles) {
-    const position = chunk.mesh?.geometry.getAttribute('position');
-    const uv = chunk.mesh?.geometry.getAttribute('uv');
-    if (!position || !uv) return;
-    for (let i = 0; i < position.count; i += 3) {
-      const col = Math.floor((position.getX(i) + position.getX(i+1) + position.getX(i+2)) / 3);
-      const row = Math.floor((position.getZ(i) + position.getZ(i+1) + position.getZ(i+2)) / 3);
-      const key = row * state.width + col - state.minCol; // Triangle owner, not a shared boundary vertex.
-      let triangles = tiles.get(key);
-      if (!triangles) tiles.set(key, triangles = []);
-      const triangle = []; // X/Z and U/V for each original vertex.
-      for (let j = i; j < i+3; j++) triangle.push(position.getX(j), position.getZ(j), uv.getX(j), uv.getY(j));
-      triangles.push(triangle);
-    }
-  }
-
-  function sampleTileUv(triangles, x, z) {
-    if (!triangles) return null;
-    for (const t of triangles) {
-      const dx1 = t[4]-t[0], dz1 = t[5]-t[1], dx2 = t[8]-t[0], dz2 = t[9]-t[1];
-      const det = dx1*dz2-dx2*dz1;
-      if (Math.abs(det) < 1e-9) continue;
-      const a = ((x-t[0])*dz2-(z-t[1])*dx2)/det;
-      const b = (dx1*(z-t[1])-dz1*(x-t[0]))/det;
-      if (a < -0.0001 || b < -0.0001 || a+b > 1.0001) continue;
-      return [t[2]+a*(t[6]-t[2])+b*(t[10]-t[2]), t[3]+a*(t[7]-t[3])+b*(t[11]-t[3])];
-    }
-    return null;
-  }
-
-  function editedTileUv(state, tiles, corners, col, row, x, z) {
-    const key = row*state.width+col-state.minCol;
-    const oldUv = sampleTileUv(tiles.get(key), x, z); // Interpolate the original chart when a flat tile acquires a rooted lip.
-    if (oldUv) return oldUv;
-    let quad = corners.get(key);
-    if (!quad) {
-      // A hole already present on entry had no UV triangles. Extend its surrounding chart on fill.
-      quad = [[0,0],[1,0],[0,1],[1,1]].map(([u,v]) => {
-        const cx = col+u, cz = row+v;
-        for (const nc of [cx-1,cx]) for (const nr of [cz-1,cz]) {
-          if (nc < state.minCol || nc >= state.cols || nr < 0 || nr >= state.rows || (nc === col && nr === row)) continue;
-          const sample = sampleTileUv(tiles.get(nr*state.width+nc-state.minCol),cx,cz);
-          if (sample) return sample;
-        }
-        return [(cx-state.minCol)/state.width,cz/state.rows]; // Isolated newly covered land has no neighboring chart.
-      });
-      corners.set(key,quad);
-    }
-    const u = x-col, v = z-row;
-    return [0,1].map(i => (quad[0][i]*(1-u)+quad[1][i]*u)*(1-v)+(quad[2][i]*(1-u)+quad[3][i]*u)*v);
-  }
-
-  function rebuildEditedChunk(state, chunk, tiles, mode) {
+  function rebuildEditedChunk(state, chunk, mode) {
     const oldMesh = chunk.mesh;
     if (oldMesh) {
       if (mode === 'slush') root.userData.slushXZRevision++;
@@ -913,27 +825,14 @@
     const old = chunk.counts;
     builtTiles -= old[0]; compactTiles -= old[1]; detailedTiles -= old[2]; triangleCount -= old[3]; exposedEdges -= old[4];
     const before = surfaceCounts();
-    const pos = [], idx = [], lifted = []; // Local source geometry and dynamic seasonal vertex mask.
-    appendChunkGeometry(state, chunk, pos, idx, lifted);
+    const pos = [], uvs = [], idx = [], lifted = []; // Local source geometry and dynamic seasonal vertex mask.
+    appendChunkGeometry(state, chunk, pos, uvs, idx, lifted);
     chunk.counts = surfaceCounts().map((value,i) => value-before[i]);
     chunk.triStart = 0;
     chunk.triCount = idx.length/3;
     chunk.mesh = null;
     if (!idx.length) return;
-    const positions = new Float32Array(idx.length*3), uv = new Float32Array(idx.length*2);
-    const corners = new Map(); // Lazily computed UV corners of newly covered tiles.
-    for (let i = 0; i < idx.length; i += 3) {
-      const a = idx[i]*3, b = idx[i+1]*3, c = idx[i+2]*3;
-      const col = Math.floor((pos[a]+pos[b]+pos[c])/3), row = Math.floor((pos[a+2]+pos[b+2]+pos[c+2])/3);
-      for (let j = i; j < i+3; j++) {
-        const src = idx[j]*3;
-        positions[j*3] = pos[src]; positions[j*3+1] = pos[src+1]; positions[j*3+2] = pos[src+2];
-        const mapped = editedTileUv(state,tiles,corners,col,row,pos[src],pos[src+2]);
-        uv[j*2] = mapped[0]; uv[j*2+1] = mapped[1];
-      }
-    }
-    const THREE = window.THREE;
-    chunk.mesh = makeChunkMeshFromRange(new THREE.Float32BufferAttribute(positions,3), new THREE.Float32BufferAttribute(uv,2), chunk, mode, state, idx, lifted);
+    chunk.mesh = makeChunkMeshFromRange(pos, uvs, chunk, mode, state, idx, lifted);
     if (activeDepth !== state.depth) {
       applySnowDepthBuffer(state.depthBuffers[state.depthBuffers.length-1],activeDepth-state.depth);
       if (mode === 'slush') refreshSlushFootprint(state,chunk.mesh,activeDepth);
@@ -961,27 +860,8 @@
       const chunk = state.chunks.get(chunkKey(state.minCol+Math.floor((c-state.minCol)/CHUNK_TILES)*CHUNK_TILES,Math.floor(r/CHUNK_TILES)*CHUNK_TILES));
       if (chunk) dirty.add(chunk);
     }
-    const tiles = new Map(); // Snapshot old UVs before replacing neighboring chunks.
-    for (const chunk of dirty) captureChunkUvs(state,chunk,tiles);
-    // A restored tile at a chunk corner may have only a diagonal UV donor.
-    // Read that donor when needed, but do not rebuild its unaffected geometry.
-    if (covered && !oldCorners && !state.removedTileUvs.has(key)) {
-      const donors = new Set(); // At most one additional diagonal chunk.
-      for (const [dc,dr] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
-        const c = col+dc, r = row+dr;
-        if (c < state.minCol || c >= state.cols || r < 0 || r >= state.rows) continue;
-        const chunk = state.chunks.get(chunkKey(state.minCol+Math.floor((c-state.minCol)/CHUNK_TILES)*CHUNK_TILES,Math.floor(r/CHUNK_TILES)*CHUNK_TILES));
-        if (chunk && !dirty.has(chunk)) donors.add(chunk);
-      }
-      for (const chunk of donors) captureChunkUvs(state,chunk,tiles);
-    }
-    if (!covered && tiles.has(key)) state.removedTileUvs.set(key,tiles.get(key));
-    else if (covered && state.removedTileUvs.has(key)) {
-      tiles.set(key,state.removedTileUvs.get(key));
-      state.removedTileUvs.delete(key);
-    }
     state.surfaceCache[key] = undefined;
-    for (const chunk of dirty) rebuildEditedChunk(state,chunk,tiles,activeMode);
+    for (const chunk of dirty) rebuildEditedChunk(state,chunk,activeMode);
     tileEditCount++;
     lastTileEditChunks = dirty.size;
     lastReason = `terrain edit c${col},r${row}: ${heightChanged ? 'repositioned' : covered ? 'restored' : 'cleared'} ${activeMode} cap in ${dirty.size} local chunk(s)`;
