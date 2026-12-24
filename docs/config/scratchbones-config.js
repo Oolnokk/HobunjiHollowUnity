@@ -5635,7 +5635,17 @@ window.SCRATCHBONES_CONFIG.game.layout.fitter = window.SCRATCHBONES_CONFIG.game.
     varnish: { label: 'Varnishes', singular: 'Varnish', starter: 'honey', shades: [
       ['pale_tan','Pale Tan','#D8BA87'], ['honey','Honey','#BF9050'], ['amber','Amber','#AC7138'],
       ['warm_brown','Warm Brown','#8B5534'], ['reddish_brown','Reddish Brown','#80432E'],
-      ['dark_brown','Dark Brown','#594032'], ['gray_brown','Gray Brown','#918477'], ['near_black','Near Black','#302724']
+      ['dark_brown','Dark Brown','#594032'], ['gray_brown','Gray Brown','#918477'], ['near_black','Near Black','#302724'],
+      // Exact matches for the game's wood colors. Farm wood finishes (also the farm shingle options), farm-specializations.js:
+      ['weathered_wood','Weathered Wood','#7D7355'], ['honey_wood','Honey Wood','#A7804C'], ['dark_heartwood','Dark Heartwood','#604632'],
+      ['pale_wood','Pale Wood','#BCAA82'], ['russet_wood','Russet Wood','#895940'],
+      // Town shingles, carved porch/fence wood, log walls:
+      ['town_shingle','Town Shingle','#0E0D06'], ['carved_wood','Carved Wood','#635544'], ['olive_log','Olive Log','#6E5E30'],
+      // Bark, vine and blossom-stem finishes (also the House Editor shingle palette):
+      ['dark_bark','Dark Bark','#4A3B33'], ['vine_green','Vine Green','#3A5F3A'], ['blossom_stem','Blossom Stem','#4B9A62'],
+      // Furniture, festival and Maskbound woods:
+      ['workshop_wood','Workshop Wood','#8B6540'], ['festival_wood','Festival Wood','#906344'],
+      ['maskbound_wood','Maskbound Wood','#59533E'], ['maskbound_heartwood','Maskbound Heartwood','#493426']
     ] },
     fiber: { label: 'Fibers', singular: 'Fiber', starter: 'golden', shades: [
       ['cream','Cream','#E4D8B4'], ['golden','Golden','#CEB16D'], ['khaki','Khaki','#AF9A64'],
