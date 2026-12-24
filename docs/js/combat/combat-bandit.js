@@ -2945,6 +2945,10 @@
     const def = c.def, loadout = def.banditAbilityLoadout;
     _updateBanditLookAtTarget(c, dt, targetPlayer);
     const towardAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
+    if (c.rampartPost) { // Ruined fort sentries only ever shoot or throw, in any direction.
+      const shot = c._banditAction ? null : window.RangedWeapons?.updateBanditAI?.(c, dt, targetPlayer, distToPlayer);
+      return shot?.handled ? shot : { aimAngle: towardAngle, moving: false };
+    }
     // Bomb delivery bypasses ranged, melee, retreat and standoff decisions, not the shared movement/collision owner.
     if (c.isHarlyaoDemolitionist && targetPlayer.isEncounterProxy) {
       releaseBanditApproach(c);

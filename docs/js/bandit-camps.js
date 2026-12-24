@@ -569,8 +569,9 @@
     if (!actor?.banditCampInstanceId || actor.isTribeHunter || actor.isPorakanekiHunter) return false;
     const zoneId = actor.banditCampZoneId || actor.areaId;
     const rec = (_banditCampInstances.get(zoneId) || []).find(r => r.instance.id === actor.banditCampInstanceId);
-    if (!rec && !actor.caveSiteMapId) return false; // A late event from a retired/evicted outdoor roster cannot complete a new bounty.
+    if (!rec && !actor.caveSiteMapId && !actor.fortMapId) return false; // A late event from a retired/evicted outdoor roster cannot complete a new bounty.
     if (actor.caveSiteMapId && window.CaveSiteSystem?.recordHideoutDeath?.(actor) !== true) return false; // A retired cave's late or duplicate death cannot complete a new encounter.
+    if (actor.fortMapId && window.RuinedForts?.recordDeath?.(actor) !== true) return false;
     const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id) || actor.banditRank;
     if (rank !== 'captain') {
       if (rec?.captainDefeated) rememberRetirement(rec); // Persist surviving roster counts when a remaining resident dies.
@@ -1014,8 +1015,8 @@
     if (existing && existing.hideoutState === state) return existing;
     if (existing) tracked.splice(tracked.indexOf(existing), 1);
     if (!state.hideoutGang) {
-      const pin = deps.activeBountyForZone?.(zoneId);
-      const usePin = pin && !tracked.some(r => r.captainName === pin.captainName);
+      const pin = deps.activeBountyForZone?.(zoneId), minTier = profile.minTier || 0; // Ruined forts hold only high-star gangs.
+      const usePin = pin && pin.tier >= minTier && !tracked.some(r => r.captainName === pin.captainName);
       const identity = usePin ? pin : window.BountyBoard?.createCaptainIdentity?.(cfg); // Choose full identity before posting or spawning.
       const composition = rollGangComposition(cfg);
       const ranks = ['captain', ...Array(composition.lieutenant).fill('lieutenant'), ...Array(composition.flasker).fill('flasker'), ...Array(composition.grunt).fill('grunt')]; // Captain always gets a safe tile even in cramped caves.
@@ -1023,7 +1024,7 @@
         captainName: identity?.captainName || window.BanditCombat.randomName?.('captain') || 'Bandit Captain',
         captainSpeciesId: identity?.captainSpeciesId || null, captainGender: identity?.captainGender || null,
         captainNameSeed: identity?.captainNameSeed || null,
-        tier: usePin ? pin.tier : banditTierForSite(cfg, _banditZoneView(zoneId), site),
+        tier: usePin ? pin.tier : Math.max(minTier, banditTierForSite(cfg, _banditZoneView(zoneId), site)),
         ranks, deadSlots: [], captainDefeated: false,
       };
       state.occupantsCleared = false; // Migrate old shallow encounters exactly once.
@@ -1064,13 +1065,13 @@
     }
   }
 
-  function spawnHideoutMember(rec, slot, x, y) {
-    const rank = rec.hideoutState.hideoutGang.ranks[slot];
+  // Ruined forts pass `fortMapId` (their casualty ledger) and the area being staged.
+  function spawnHideoutMember(rec, slot, x, y, { areaId = rec.hideoutMapId, fortMapId = null, rank = rec.hideoutState.hideoutGang.ranks[slot], defOverride, extra } = {}) {
     return window.BanditCombat.makeEntity(rec.cfg, rank, rec.tier, x, y, {
-      zoneId: rec.hideoutMapId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
-      captainIdentity: rank === 'captain' ? rec : null,
-      extra: { homeX: x, homeY: y, state: 'idle', caveSiteMapId: rec.hideoutMapId, hideoutSlot: slot,
-        banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank },
+      zoneId: areaId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
+      captainIdentity: rank === 'captain' ? rec : null, ...(defOverride ? { defOverride } : {}),
+      extra: { homeX: x, homeY: y, state: 'idle', ...(fortMapId ? { fortMapId } : { caveSiteMapId: rec.hideoutMapId }), hideoutSlot: slot,
+        banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank, ...extra },
     });
   }
 
@@ -1809,6 +1810,23 @@
     return instance;
   }
 
+  // Reserves a ruined fort's ground (js/ruined-forts.js) like a camp footprint.
+  function stampFortSite(zoneId, locale, rng, savedSite) {
+    const view = _banditZoneView(zoneId);
+    if (!view) return null;
+    if (view.ruinedFort) return view.ruinedFort; // A re-seed keeps the reservation already made.
+    const placement = locale.placement;
+    const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
+      rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry };
+    if (savedSite) Object.assign(options, { minDistanceFromEntry: 0, searchRadiusTiles: 0,
+      preferredPoint: { col: savedSite.x + savedSite.w / 2, row: savedSite.y + savedSite.h / 2 } });
+    const instance = window.TemporaryLocales.stamp(view, locale, options);
+    if (!instance) return null;
+    _syncBanditFlora(zoneId, instance.removedObjectSnapshots, false);
+    view.ruinedFort = instance;
+    return instance;
+  }
+
   async function seedBanditCampsForZone(zoneId) {
     const [cfg, loadedLocaleDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs(),window.BanditCombat.prepareAppearanceSources?.()]);
     const localeDefs = loadedLocaleDefs || [];
@@ -1821,7 +1839,10 @@
     for (const { profile, state, site } of sites) if (state.hideoutGang) registerHideout(profile, state, site, cfg);
     for (const { profile, state, site } of sites) if (!state.hideoutGang) registerHideout(profile, state, site, cfg);
     const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
-    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
+    const fort = maxCamps > 0 ? window.RuinedForts?.siteForZone?.(zoneId, Math.max(0, Math.min(1, Number(cfg.campLifecycle?.fortChance ?? 0))),
+      (locale, rng, savedSite) => stampFortSite(zoneId, locale, rng, savedSite)) : null; // A ruined fort takes one camp slot.
+    if (fort) registerHideout(fort.profile, fort.state, fort.site, cfg);
+    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction)) - (fort ? 1 : 0);
     const retirements = pendingRetirementsForZone(zoneId);
     let unrestored = 0;
     for (const entry of retirements) {
@@ -2068,6 +2089,41 @@
     meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey, disposeCollision });
   }
 
+  // Rolls and grants a bandit chest's contents (camp tents and ruined fort vaults).
+  function awardChest({zoneId, tier, award, rolls = 1, label = 'Bandit Chest'}) {
+    const parts = [];
+    for (let roll=0; roll<rolls; roll++) {
+      const gained = deps.rollLootPool('banditChest', {zoneId, encounterTier: tier});
+      const ore = roll === 0 && window.MetalReinforcement?.rollLowerTierOreDrop?.('banditChest', deps.rnd); // Once per chest; extra rolls and lockpick bonuses don't repeat it.
+      if (ore) {
+        gained[ore.itemKey] = (gained[ore.itemKey] || 0) + ore.quantity;
+        window.TownMine?.recordHeldOres?.([ore.oreKey]);
+      }
+      parts.push(...(window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || []));
+      parts.push(...grantBanditLoot(gained));
+    }
+    const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
+    for (let i=0; i<bonusCount; i++) {
+      const extraPool = deps.rollLootPool('banditChest', {zoneId, encounterTier: tier, bonusReward:true});
+      const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
+      const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
+      const options = trinkets.length ? trinkets : candidates;
+      const random = () => window.GameRandom?.random?.() ?? Math.random(); // Existing single bonus draw.
+      const preferred = trinkets.length ? window.TrinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
+      const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
+      const extra = {[choice[0]]: choice[1]};
+      const grant = () => {
+        const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
+        labels.push(...grantBanditLoot(extra));
+        parts.push(...labels.map(text => '✨ ' + text));
+      };
+      if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(grant); else grant();
+    }
+    deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.buildPackClothingSection?.(); deps.refreshActionBar();
+    (deps.scheduleLootMemberSave || deps.saveMemberWorldData)?.();
+    deps.showToast('Opened ' + label + ': ' + parts.join(', '), true);
+  }
+
   function chestObjectAt(zoneId, col, row) {
     const entry = _banditChestsByZone.get(zoneId)?.get(col + ',' + row); // Cheap miss for every ordinary tile.
     if (!entry) return null;
@@ -2086,37 +2142,10 @@
           id, title:'Bandit Chest', tier:1, valid,
           onSuccess(award) {
             if (!valid()) return;
-            const gained = deps.rollLootPool('banditChest', {zoneId, encounterTier: rec.tier});
-            const ore = window.MetalReinforcement?.rollLowerTierOreDrop?.('banditChest', deps.rnd); // Once per chest; lockpick bonuses don't repeat it.
-            if (ore) {
-              gained[ore.itemKey] = (gained[ore.itemKey] || 0) + ore.quantity;
-              window.TownMine?.recordHeldOres?.([ore.oreKey]);
-            }
             obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
-            const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
-            parts.push(...grantBanditLoot(gained));
-            const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
-            for (let i=0; i<bonusCount; i++) {
-              const extraPool = deps.rollLootPool('banditChest', {zoneId, encounterTier: rec.tier, bonusReward:true});
-              const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
-              const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
-              const options = trinkets.length ? trinkets : candidates;
-              const random = () => window.GameRandom?.random?.() ?? Math.random(); // Existing single bonus draw.
-              const preferred = trinkets.length ? window.TrinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
-              const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
-              const extra = {[choice[0]]: choice[1]};
-              const grant = () => {
-                const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
-                labels.push(...grantBanditLoot(extra));
-                parts.push(...labels.map(label => '✨ ' + label));
-              };
-              if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(grant); else grant();
-            }
             removeBanditCampProp(zoneId, obj.id);
             rememberRetirement(rec, true);
-            deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.buildPackClothingSection?.(); deps.refreshActionBar();
-            (deps.scheduleLootMemberSave || deps.saveMemberWorldData)?.();
-            deps.showToast('Opened Bandit Chest: ' + parts.join(', '), true);
+            awardChest({zoneId, tier: rec.tier, award});
           },
         });
         return {ok:false, deferMemberSave:true, message:started?'':'Lockpicking unavailable.'};
@@ -2454,6 +2483,7 @@
     updateTentInteraction: updateBanditTentInteraction,
     igniteAimedTentWithTorch, igniteTorchMelee, igniteTorchSegment, // Shared instant ignition for held and thrown lit torches.
     chestObjectAt,
+    awardChest,
     makeCorpseWorldObject: makeBanditCorpseWorldObject,
     markZoneEntered: (zoneId) => _banditZoneEntryPending.add(zoneId),
     prepareArrivalGuards,

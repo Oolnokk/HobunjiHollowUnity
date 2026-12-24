@@ -15,7 +15,7 @@
 <script src="../../js/den-cliff-placement.js?v=20261201placement3"></script>
 <script src="../../js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
 <script src="../../js/wilderness-seclusion.js?v=20261114tothalSecretLos1"></script>
-<script src="../../js/wilderness-map-generator.js?v=20261204rootTotemHill4"></script>
+<script src="../../js/wilderness-map-generator.js?v=20261223h6ef8b44"></script>
 <script src="lab-features.js?v=20261107cliffRelief1"></script>
 <script src="lab-preview.js?v=20261029maskSlots2"></script>
 <style>
@@ -140,7 +140,7 @@ const CONTROL_SCHEMA = [
   {group:'Hydro',key:'ponds',label:'Lowland ponds',min:0,max:30,step:1},{group:'Hydro',key:'plateauPonds',label:'Plateau ponds',min:0,max:30,step:1},{group:'Hydro',key:'plateauStreams',label:'Plateau streams',min:0,max:35,step:1},{group:'Hydro',key:'rivers',label:'Rivers',min:0,max:8,step:1},{group:'Hydro',key:'riverOutlet',label:'River outlet',type:'select',values:['none','southeastToMire']}, // The exact Northern Cliffs recipe must pass its southeast drainage setting to the generator.
   {group:'Hydro',key:'pathAnchors',label:'Path anchors',min:0,max:14,step:1},{group:'Hydro',key:'pathWindiness',label:'Path windiness',min:0,max:4,step:.05},
   {group:'Flora',key:'trees',label:'Trees',min:0,max:500,step:1},{group:'Flora',key:'treesFillGaps',label:'Trees fill gaps',type:'checkbox'},{group:'Flora',key:'treeThinning',label:'Tree thinning',min:0,max:.95,step:.01},{group:'Flora',key:'treeVarietyFraction',label:'Tree variety fraction',min:0,max:.95,step:.01},{group:'Flora',key:'logs',label:'Fallen logs',min:0,max:100,step:1},{group:'Flora',key:'bushes',label:'Bushes',min:0,max:220,step:1},{group:'Flora',key:'forage',label:'Forage plants',min:0,max:180,step:1},{group:'Flora',key:'fruitBushes',label:'Fruit bushes',min:0,max:80,step:1},{group:'Flora',key:'mushrooms',label:'Mushrooms',min:0,max:90,step:1},{group:'Flora',key:'beehives',label:'Beehives',min:0,max:40,step:1},{group:'Flora',key:'treasure',label:'Treasure',min:0,max:90,step:1},{group:'Flora',key:'ore',label:'Ore rocks',min:0,max:160,step:1},{group:'Flora',key:'boulders',label:'Boulders',min:0,max:160,step:1},{group:'Flora',key:'denEntranceTreeClearance',label:'Den tree clearance',min:0,max:10,step:1},
-  {group:'Life',key:'structures',label:'Structures',min:0,max:30,step:1},{group:'Life',key:'caves',label:'Caves',min:0,max:30,step:1},{group:'Life',key:'statues',label:'Statues',min:0,max:50,step:1},{group:'Life',key:'pillars',label:'Submerged pillars',min:0,max:60,step:1},{group:'Life',key:'animalDens',label:'Animal dens',min:0,max:24,step:1},{group:'Life',key:'rootTotems',label:'Root totems',min:0,max:12,step:1},{group:'Life',key:'prey',label:'Prey agents',min:0,max:30,step:1},{group:'Life',key:'packPredators',label:'Pack predators',min:0,max:20,step:1},{group:'Life',key:'ambushPredators',label:'Ambush predators',min:0,max:16,step:1},{group:'Life',key:'omnivores',label:'Omnivores',min:0,max:16,step:1},
+  {group:'Life',key:'caves',label:'Caves',min:0,max:30,step:1},{group:'Life',key:'statues',label:'Statues',min:0,max:50,step:1},{group:'Life',key:'pillars',label:'Submerged pillars',min:0,max:60,step:1},{group:'Life',key:'animalDens',label:'Animal dens',min:0,max:24,step:1},{group:'Life',key:'rootTotems',label:'Root totems',min:0,max:12,step:1},{group:'Life',key:'prey',label:'Prey agents',min:0,max:30,step:1},{group:'Life',key:'packPredators',label:'Pack predators',min:0,max:20,step:1},{group:'Life',key:'ambushPredators',label:'Ambush predators',min:0,max:16,step:1},{group:'Life',key:'omnivores',label:'Omnivores',min:0,max:16,step:1},
 ];
 const RECIPES = {
   default:{settings:{},hybrid:{enabled:false}},
@@ -151,7 +151,7 @@ const RECIPES = {
   lowSprawl:{settings:{preset:'custom',boundaryMode:'followMapHeight',plateaus:44,maxTier:4,lowProfilePlateaus:true,plateauAreaMul:2.2,ramps:12,wideRamps:true},hybrid:{enabled:false}},
   riverlands:{settings:{preset:'custom',boundaryMode:'followMapHeight',plateaus:52,maxTier:5,ponds:16,plateauPonds:16,plateauStreams:24,rivers:5,pathAnchors:7,pathWindiness:1.6},hybrid:{enabled:false}},
   denseForest:{settings:{trees:280,treesFillGaps:true,treeThinning:.18,treeVarietyFraction:.16,bushes:120,forage:90,fruitBushes:28,mushrooms:34,logs:44},hybrid:{enabled:false}},
-  sparseRocky:{settings:{trees:38,treeThinning:.1,bushes:30,boulders:92,ore:78,plateaus:112,maxTier:10,plateauAreaMul:.8,structures:8,caves:10},hybrid:{enabled:false}},
+  sparseRocky:{settings:{trees:38,treeThinning:.1,bushes:30,boulders:92,ore:78,plateaus:112,maxTier:10,plateauAreaMul:.8,caves:10},hybrid:{enabled:false}},
 };
 let defaults = null; // Populated from the real WildernessMapGenerator defaults during boot.
 let currentWorkspace = null; // Last post-feature workspace; exported exactly as previewed.

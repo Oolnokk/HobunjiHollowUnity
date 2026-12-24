@@ -9,8 +9,8 @@
   if (!THREE || !housePieces?.buildGroupFromPiece || window.HobunjiPorchSurfaceMaterial?.installed) return;
 
   const WOOD_TEXTURE_PATH = 'assets/textures/carved_smooth.png'; // Shared finish used by porches, stairs, fences, frames, and entrance-door furniture.
-  const WOOD_TINT = '#8b6540'; // Shared Furniture + Avatar Author wood tint for the entire entrance assembly.
-  const WOOD_TINT_HEX = 0x8b6540; // Immediate fallback while the tinted PNG is loading.
+  const WOOD_TINT = '#635544'; // Colour of the finished wood: the PNG's own dark brown. The outpost's logs match it.
+  const WOOD_TINT_HEX = 0x635544; // Flat stand-in, shown until it loads. The PNG itself is never tinted: a shade fill turns it light orange.
   const PORCH_TAGS = new Set(['porch', 'porchStair', 'railing']); // Ordinary authored assembly faces; doorwayFrame is selected by metadata.
   const ENTRY_SIDE_ROTATION_DEG = { south: 0, west: 90, north: 180, east: 270 }; // Matches HousePieceGen's orientation for generated farm entry tunnels.
   const MATCH_EPSILON = 1e-4; // Used to match authored quads to HousePieceGen's rendered meshes.
@@ -49,28 +49,9 @@
     textureStatus.set(texturePath, 'loading');
 
     new THREE.TextureLoader().load(texturePath, texture => {
-      let finalTexture = texture;
-      const parse = window.parseHexColor;
-      const shadeFill = window.getShadeFillCanvas;
-      const tintConfig = window.getPortraitTintingConfig;
-      const rgb = typeof parse === 'function' ? parse(WOOD_TINT) : null;
-
-      textureStatus.set(texturePath, 'loaded-color-multiply-fallback');
-      material.color.setHex(WOOD_TINT_HEX);
-      try {
-        if (rgb && typeof shadeFill === 'function' && typeof tintConfig === 'function') {
-          const canvas = shadeFill(texture.image, `${texturePath}|porch|${WOOD_TINT}`, {
-            mode: 'shadeFill',
-            rgb: [rgb.r, rgb.g, rgb.b],
-            options: tintConfig(),
-          });
-          if (canvas) {
-            finalTexture = new THREE.CanvasTexture(canvas);
-            material.color.setHex(0xffffff);
-            textureStatus.set(texturePath, 'loaded-shade-fill');
-          }
-        }
-      } catch (_) {} // Keep the decoded texture even if a tint helper is unavailable.
+      const finalTexture = texture;
+      material.color.setHex(0xffffff);
+      textureStatus.set(texturePath, 'loaded-untinted');
 
       if ('colorSpace' in finalTexture && THREE.SRGBColorSpace != null) finalTexture.colorSpace = THREE.SRGBColorSpace; // Same PNG color-space treatment as log atlases.
       else if ('encoding' in finalTexture && THREE.sRGBEncoding != null) finalTexture.encoding = THREE.sRGBEncoding;
@@ -78,7 +59,7 @@
       finalTexture.needsUpdate = true;
       material.map = finalTexture;
       material.needsUpdate = true;
-      log(`loaded ${texturePath} with ${WOOD_TINT} (${textureStatus.get(texturePath)})`);
+      log(`loaded ${texturePath} (${textureStatus.get(texturePath)})`);
     }, undefined, error => {
       textureStatus.set(texturePath, 'load-failed');
       log(`texture load failed: ${error?.message || error || texturePath}`, 'warn');

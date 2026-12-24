@@ -46,6 +46,14 @@
     });
   }
 
+  // Wall styles that replace WallBuilder bricks with their own generator.
+  function generatedWalls(style) {
+    var name = String(style || '').toLowerCase();
+    if (['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(name)) return global.StackedLogWalls?.buildGroup ? global.StackedLogWalls : null;
+    if (name === 'juryrigged' || name === 'jury-rigged') return global.JuryRiggedWalls || null;
+    return null;
+  }
+
   // ── Highland constants ──────────────────────────────────────────────────────
   const HIGHLAND_BODY_TOP_SCALE = 0.85;
 
@@ -679,9 +687,11 @@
     shingleSurfaceSnapshot: function () { return Object.assign({}, _shingleSurfaceDebug, { variants: Object.keys(_shingleVariants), tints: Object.keys(_shingleVariants).reduce(function (out, name) { out[name] = _shingleVariants[name].appliedTintKey; return out; }, {}) }); },
     shingleVariantScene: function (name) { var v = _shingleVariant(name); return v ? v.scene : null; }, // Diagnostics/tests: the material-owning template clone behind 'farm' or 'town' roofs.
     makeShingleModel: makeShingleModel,
+    bodyFaces: bodyFaces,
     cutDoorPortal: cutDoorPortal, buildEntryTunnelGroup: buildEntryTunnelGroup,
     buildEntryTunnelPiece: buildEntryTunnelPiece, // Supplies the same generated frame faces to the shared entrance finish; never duplicates tunnel geometry.
     buildChimneyGroup: buildChimneyGroup,
+    mergeStaticMeshes: _mergeStaticShingles, // Bakes a group of never-moving plain meshes into one per material.
   };
 
   /**
@@ -707,13 +717,14 @@
     opts = opts || {};
     var tile  = opts.tileSize || 1;
     var y0    = opts.groundY  || 0;
-    var baseH = 1.4 * tile;
-    var roofH = 1.18 * tile;
+    var baseH = opts.bodyHeight || 1.4 * tile;
+    var roofH = opts.roofHeight || 1.18 * tile;
     var yEave = y0 + baseH;
+    var topScale = opts.topScale || HIGHLAND_BODY_TOP_SCALE; // 1: untapered walls and a full-footprint roof.
 
     var bottomRect = { minX: minC * tile, maxX: (maxC + 1) * tile,
                        minZ: minR * tile, maxZ: (maxR + 1) * tile };
-    var eaveRect   = _scaleRect(bottomRect, HIGHLAND_BODY_TOP_SCALE, HIGHLAND_BODY_TOP_SCALE);
+    var eaveRect   = _scaleRect(bottomRect, topScale, topScale);
 
     var W    = maxC - minC + 1, D = maxR - minR + 1;
     // axisOverride lets a caller force the ridge direction instead of the
@@ -724,7 +735,7 @@
 
     var faces = [];
     if (!opts.roofOnly) _addFrustumBody(faces, bottomRect, eaveRect, y0, yEave);
-    _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile);
+    _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile, topScale);
     // Roof extensions must never extend the room's body, doorway or wall
     // cladding. Emit the two halves independently: bodyOnly retains body and
     // gable walls; roofOnly retains only the slopes and ridge cap + shingles.
@@ -761,8 +772,8 @@
     }
 
     // Brick or generated-log cladding on frustum body walls + gable ends.
-    var generatedLogStyle = ['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(String(opts.wallStyle || '').toLowerCase()); // Exterior construction selector shared with authored pieces.
-    if (opts.wallBuilder || (generatedLogStyle && global.StackedLogWalls?.buildGroup)) {
+    var generated = generatedWalls(opts.wallStyle); // Exterior construction selector shared with authored pieces.
+    if (opts.wallBuilder || generated) {
       // Any opening split one or more whole-side panels into surviving
       // rectangles — build bricks only on those actual faces. Completely
       // uncut pieces keep the exact original whole-side panel path.
@@ -770,9 +781,9 @@
         ? faces.filter(function (f) { return f.tag === 'wall' && !f.gableEnd; }).map(_faceToPanel)
         : _wallPanels(minC, maxC, minR, maxR, y0, baseH, tile);
       var gablePanels = _gablePanels(faces);
-      if (generatedLogStyle && global.StackedLogWalls?.buildGroup) {
+      if (generated) {
         const logSettings = Object.assign({}, opts.logWall || {}, { excludeQuads: openingQuads }); // Generated foliage settings plus the exact window/door cuts already used by WallBuilder bricks.
-        const logGroup = global.StackedLogWalls.buildGroup(THREE, bodyPanels.concat(gablePanels), logSettings); // One real exact-length foliage mesh per course; gable/taper spans shorten naturally.
+        const logGroup = generated.buildGroup(THREE, bodyPanels.concat(gablePanels), logSettings); // One real exact-length foliage mesh per course; gable/taper spans shorten naturally.
         logGroup.userData.isWallLogs = true;
         _markOutlineLayer(logGroup);
         group.add(logGroup);
@@ -813,7 +824,7 @@
         const modes=[...new Set((opts.surfaceGrowth||[]).map(recipe=>!!recipe.tunnelAsOpening))];
         const guides=modes.flatMap(mode=>foliage.recognizeArchitecturalSurfaceRegions(group,
           foliage.architecturalSurfaceSources(faces,{
-            wallLift:(opts.wallBuilder||generatedLogStyle)?.26:0,roofLift:.16,tunnelAsOpening:mode}),
+            wallLift:(opts.wallBuilder||generated)?.26:0,roofLift:.16,tunnelAsOpening:mode}),
           {occlusionFaces:faces,tunnelAsOpening:mode}).map(region=>({...region,
             openingMode:mode,id:region.id+':'+(mode?'entrance-open':'tunnel-plant')})));
         foliage.replaceSemanticSurfaceGuides(group,guides);
@@ -821,6 +832,22 @@
     }
     global.FoliageGenerator?.applySurfaceGrowth(group, opts.surfaceGrowth);
     return group;
+  }
+
+  // The body wall and gable faces buildGroup would give a house on these cells,
+  // with shared-room cuts applied, for builders that dress them differently
+  // (the timber frames in js/ruined-fort-canopy.js).
+  function bodyFaces(minC, maxC, minR, maxR, opts) {
+    var y0 = opts.groundY || 0, baseH = opts.bodyHeight || 1.4;
+    var bottomRect = { minX: minC, maxX: maxC + 1, minZ: minR, maxZ: maxR + 1 };
+    var topScale = opts.topScale || HIGHLAND_BODY_TOP_SCALE;
+    var eaveRect = _scaleRect(bottomRect, topScale, topScale);
+    var axis = opts.axisOverride || ((maxC - minC >= maxR - minR) ? 'x' : 'z');
+    var faces = [];
+    _addFrustumBody(faces, bottomRect, eaveRect, y0, y0 + baseH);
+    _addGableRoof(faces, eaveRect, bottomRect, y0 + baseH, baseH, opts.roofHeight || 1.18, axis, 1, topScale);
+    faces = faces.filter(function (f) { return f.tag !== 'roof' && !f.roofRidgeCap; });
+    return _cutFacesForOpenings(faces, opts.wallCuts || []);
   }
 
   // ── Wall panel specs for WallBuilder ────────────────────────────────────────
@@ -939,7 +966,7 @@
 
   // ── Roof: ridge cap + 2 slopes + 2 gable walls ──────────────────────────────
   // Exact port of continuousFrustumRidgeRect + addGableRoofSectionFaces
-  function _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile) {
+  function _addGableRoof(faces, eaveRect, bottomRect, yEave, baseH, roofH, axis, tile, topScale) {
     var es = { w: eaveRect.maxX - eaveRect.minX, d: eaveRect.maxZ - eaveRect.minZ };
     var bs = { w: bottomRect.maxX - bottomRect.minX, d: bottomRect.maxZ - bottomRect.minZ };
     var minRidgeLen = 0.08 * tile;
@@ -947,7 +974,7 @@
     var cz = (eaveRect.minZ + eaveRect.maxZ) / 2;
 
     var longAxis    = axis === 'z' ? 'z' : 'x';
-    var longScale   = Math.min(0.995, Math.max(0.15, HIGHLAND_BODY_TOP_SCALE));
+    var longScale   = Math.min(0.995, Math.max(0.15, topScale || HIGHLAND_BODY_TOP_SCALE));
     var tgtLong     = longAxis === 'x' ? Math.max(minRidgeLen, es.w * longScale) : Math.max(minRidgeLen, es.d * longScale);
     var longShrink  = longAxis === 'x' ? Math.max(0, (es.w - tgtLong) / 2) : Math.max(0, (es.d - tgtLong) / 2);
     var insetPerH   = longAxis === 'x'
@@ -987,8 +1014,7 @@
   function _buildFaceMeshes(group, faces, opts) {
     var matRoof  = opts.matRoof  || new THREE.MeshLambertMaterial({ color: 0x6b3e26, side: THREE.FrontSide });
     var matFloor = opts.matFloor || new THREE.MeshLambertMaterial({ color: 0xa89878, side: THREE.FrontSide });
-    var logWallStyle = ['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(String(opts.wallStyle || '').toLowerCase()); // Generated-log mode hides the base wall planes just like WallBuilder bricks.
-    var hideWalls = !!opts.wallBuilder || (logWallStyle && !!global.StackedLogWalls?.buildGroup);
+    var hideWalls = !!opts.wallBuilder || !!generatedWalls(opts.wallStyle); // Generated walls hide the base planes just like bricks.
 
     for (var i = 0; i < faces.length; i++) {
       var f   = faces[i];
@@ -1304,14 +1330,18 @@
       var faceGroup     = new THREE.Group();
       var targets       = _roofTargetsForFace(face, cfg);
 
+      var longer = opts.shingleLength || 1;
+
       for (var ti = 0; ti < targets.length; ti++) {
         var t  = targets[ti];
+        t.length *= longer;
         var s1 = _makeShingle(t, cfg, peakCenter, opts.shingleVariant) || _makeTube(t, cfg, matTube);
         faceGroup.add(s1);
         _markOutlineLayer(s1);
 
         if (cfg.secondLayer) {
           var t2 = _layer2Target(t, cfg);
+          t2.length *= longer;
           var s2 = _makeShingle(t2, cfg, peakCenter, opts.shingleVariant) || _makeTube(t2, cfg, matTube);
           faceGroup.add(s2);
           _markOutlineLayer(s2);
@@ -1319,6 +1349,15 @@
       }
 
       _alignGroup(face, faceGroup, cfg);
+      // Extra length hangs past the eave; upper tips stay where a house has them.
+      if (longer !== 1 && targets.length) {
+        var overhang = targets[0].length * (1 - 1 / longer) * cfg.shingleScaleX / 2;
+        faceGroup.position.add(targets[0].spineToEaveDirection.clone().normalize().multiplyScalar(overhang));
+      }
+      // Dilapidation is its own pass over the finished, aligned roof.
+      if (opts.keepShingle) faceGroup.children.slice().forEach(function (shingle) {
+        if (!opts.keepShingle(shingle.position)) faceGroup.remove(shingle);
+      });
       _mergeStaticShingles(faceGroup);
       group.add(faceGroup);
     }
@@ -1441,7 +1480,7 @@
     if (piece && piece.currentPiece) piece = piece.currentPiece;
     var authoredWallStyle = String(opts.wallStyle || piece?.wallStyle || piece?.base?.wallStyle || '').toLowerCase(); // Serialized structure wall construction selected in House Editor.
     var authoredLogSettings = Object.assign({}, piece?.base?.logWall || {}, piece?.logWall || {}, opts.logWall || {}); // Piece-level foliage log settings with caller override support.
-    var generatedLogMode = ['log', 'logs', 'stackedlogs', 'stacked-logs'].includes(authoredWallStyle) && !!global.StackedLogWalls?.buildGroup; // True only when the real generated-log renderer is available.
+    var generated = generatedWalls(authoredWallStyle); // Logs or jury-rigged boards, when that renderer is loaded.
     var faces   = (piece.base && piece.base.faces) ? piece.base.faces : [];
     var pcells  = (piece.footprint && piece.footprint.cells) ? piece.footprint.cells : [];
     var extensions = piece.footprint && piece.footprint.extensions || {};
@@ -1507,7 +1546,7 @@
     var roofFaces   = [];
     var allOff      = [];  // offset copies of all faces — for peak-center detection
 
-    var hideWalls = !!opts.wallBuilder || generatedLogMode; // Either bricks or generated logs replace authored wall face planes.
+    var hideWalls = !!opts.wallBuilder || !!generated; // Either bricks or generated logs replace authored wall face planes.
 
     for (var i = 0; i < faces.length; i++) {
       var f   = faces[i];
@@ -1618,8 +1657,8 @@
     }
 
     // Authored body/gable walls can use exact-length generated foliage logs instead of bricks.
-    if (generatedLogMode) {
-      var authoredLogGroup = global.StackedLogWalls.buildGroup(THREE, bodyPanels.concat(gablePanels), Object.assign({}, authoredLogSettings, {
+    if (generated) {
+      var authoredLogGroup = generated.buildGroup(THREE, bodyPanels.concat(gablePanels), Object.assign({}, authoredLogSettings, {
         excludeQuads: (authoredLogSettings.excludeQuads || []).concat(fixtureExclusions)
       })); // Horizontal courses are regenerated to each face's actual span, including gables.
       authoredLogGroup.userData.isWallLogs = true;
@@ -1692,7 +1731,7 @@
     }
     var w = v[0].distanceTo(v[3]);
     var h = Math.abs(v[1].y - v[0].y);
-    if (h < 0.001) h = v[0].distanceTo(v[1]);
+    if (h < 0.25 * v[0].distanceTo(v[1])) h = v[0].distanceTo(v[1]); // Flat or wonked horizontal faces (flat roofs, wall tops) measure along their edge.
     return { id: String(face.id || 'fp'), width: w, height: h,
              position: [0, 0, 0], rotationDeg: [0, 0, 0], corners: corners };
   }

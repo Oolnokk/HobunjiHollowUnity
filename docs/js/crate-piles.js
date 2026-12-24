@@ -459,5 +459,5 @@
     lastJunkPickupMs,supplySaveQueued,
   });
   window.CratePiles={installed:true,registerPile,unregisterPile,nearestInteractable,takeCrate,
-    shatterBurden,sweepMelee,hasLungeTarget,tick,forgetPile,releaseZone,debugSnapshot};
+    shatterBurden,woodBurst,sweepMelee,hasLungeTarget,tick,forgetPile,releaseZone,debugSnapshot};
 })();

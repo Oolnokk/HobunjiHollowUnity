@@ -13565,7 +13565,7 @@
   "wallStyle": "logs",
   "logWall": {
     "seed": "cabin-log-1",
-    "barkColor": "#8b6540",
+    "barkColor": "#635544",
     "finish": "entranceWood",
     "logDiameter": 0.34,
     "trunkWonk": 0.18,

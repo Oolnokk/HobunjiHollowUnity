@@ -11,12 +11,12 @@ new Function(loaderSource);
 
 assert.match(porchMaterialSource, /WOOD_TEXTURE_PATH = /, 'one configured texture path owns the entire entrance');
 assert.match(porchMaterialSource, /entrance-wood/, 'all entrance types use the same material family');
-assert.match(porchMaterialSource, /WOOD_TINT = '#8b6540'/, 'every entrance part uses the furniture author wood base tint');
+assert.match(porchMaterialSource, /WOOD_TINT = '#635544'/, 'every entrance part is the dark brown of the carved wood PNG');
 assert.match(porchMaterialSource, /PORCH_TAGS = new Set\(\['porch', 'porchStair', 'railing'\]\)/, 'replacement is limited to the porch assembly');
 assert.match(porchMaterialSource, /SURFACE_SPLIT_ANGLE_DEG = 24/, 'porch island detection keeps the furniture-style smooth-edge split angle');
 assert.doesNotMatch(porchMaterialSource, /classA !== classB/, 'the unified finish never splits connected faces by deck/fence categories');
 assert.match(porchMaterialSource, /mapping: 'stretch-to-connected-surface-island'/, 'porch faces keep cross-tile connected-surface UV mapping');
-assert.match(porchMaterialSource, /mode: 'shadeFill'/, 'shared wood texture retains the luminance-preserving tint path');
+assert.doesNotMatch(porchMaterialSource, /shadeFill\(/, 'the carved wood PNG is shown untinted; a shade fill turns it light orange');
 assert.match(porchMaterialSource, /Object\.assign\(wrappedBuild, originalBuild\)/, 'existing HousePieceGen/elevation wrapper markers are preserved');
 assert.match(porchMaterialSource, /porchMatDebug/, 'mobile-friendly porch material diagnostics remain available');
 
