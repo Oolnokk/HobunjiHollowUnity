@@ -1181,7 +1181,7 @@
         action.phase = 'windup';
       }
     }
-    const strikeAt = action.windupS;
+    const strikeAt = action.strikeAtS ?? action.windupS; // Lunge-driven enemy swings hit after the strike travel.
     if (!action.strikeFired && action.t >= strikeAt) fireStagedStrike(action);
     if (action.t >= action.totalS) finishStagedAction(action);
   }

@@ -123,6 +123,44 @@ player._lungeContact = true;
 run(action, 0.05);
 assert.equal(AC.cancelByDodge(), false);
 
+// Enemies follow the same rule: the windup rides the lunge and early contact strikes from a partial pose.
+{
+  deps.partialCombatPoseAtCharge = (pose, p) => ({ sliced: p });
+  const begin = (actor, distancePx = 40) => {
+    Object.assign(actor, { _banditLunging: distancePx > 0, _banditLungeContact: false, _banditLungeT: 0.5, _banditLungeDur: 0.5, _banditLungeDistancePx: distancePx, _banditSwingPose: {} });
+    log.length = 0;
+    return AC.driveByLunge(window.Combat.beginStagedAction({ windupS: 0.4, strikeS: 0.1, onStrike: () => log.push('strike') }), actor);
+  };
+  const enemy = {};
+  let a = begin(enemy);
+  run(a, 1);
+  assert.equal(a.t, 0, 'the clock alone does not wind up');
+  enemy._banditLungeT = 0.45;
+  run(a, 0.05);
+  assert.ok(Math.abs(a.t - 0.4 * 0.542) < 1e-6 && !log.includes('strike'));
+  enemy._banditLungeContact = true;
+  run(a, 0.05);
+  assert.ok(Math.abs(enemy._banditSwingPose.sliced - 0.542) < 1e-6);
+  assert.ok(!log.includes('strike'), 'the strike travel still plays');
+  run(a, 0.15);
+  assert.ok(log.includes('strike'));
+
+  a = begin(enemy); // Runs its full distance: full pose, then the strike.
+  Object.assign(enemy, { _banditLunging: false, _banditLungeT: 0 });
+  run(a, 0.6);
+  assert.ok(log.includes('strike') && enemy._banditSwingPose.sliced === undefined);
+
+  a = begin(enemy); // Lunge cut off: falls back to the clock instead of striking at once.
+  Object.assign(enemy, { _banditLunging: false, _banditLungeT: 0.4 });
+  run(a, 0.3);
+  assert.ok(!log.includes('strike'));
+  run(a, 0.3);
+  assert.ok(log.includes('strike'));
+
+  a = begin(enemy, 0); // Already in reach, no lunge: the authored timing is untouched.
+  assert.equal(a.approach, undefined);
+}
+
 // Hyped Stamina is only spent by the strike, with its reduced speed and echo rate.
 {
   const listeners = {};

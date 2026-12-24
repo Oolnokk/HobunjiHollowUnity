@@ -75,6 +75,43 @@
   // windupS:  length of the wound-up pose; the lunge starts here and the strike pose follows it.
   // lunge:    () => starts deps.beginCombatLunge, or null for an attack that does not travel.
   // lungeS:   the lunge's authored duration (for enemy reaction timing).
+  // Fraction of the windup a lunge has covered; the lunge's own cubic ease-out gives the distance.
+  function lungeWindupProgress(leftS, durationS, distancePx) {
+    const remaining = durationS > 0 ? Math.max(0, Math.min(1, leftS / durationS)) : 0;
+    const span = Math.min(distancePx, WINDUP_TILES * deps().TILE);
+    return span > 0 ? Math.min(1, distancePx * (1 - remaining ** 3) / span) : 1;
+  }
+
+  // Enemy form of the same rule, for a staged attack whose lunge (js/combat/combat-bandit.js) has already
+  // started: action.t follows the lunge, so the enemy's pose does too, and the hit lands after the strike
+  // travel. An attack with no lunge to travel (target already in reach) keeps its timed windup.
+  function driveByLunge(action, actor) {
+    const distancePx = Number(actor?._banditLungeDistancePx) || 0;
+    if (!action || !actor?._banditLunging || !(distancePx > 0)) return action;
+    let progress = 0, clock = false;
+    action.strikeAtS = action.windupS + action.strikeS;
+    action.approach = {
+      atS: action.windupS,
+      tick(staged) {
+        if (clock || actor._banditLungeContact) { if (actor._banditLungeContact) staged.t = staged.windupS; return; }
+        const travelling = actor._banditLunging && !actor.prone;
+        if (!travelling && actor._banditLungeT > 0) { clock = true; return; } // Lunge cut off: finish on the clock.
+        progress = travelling ? lungeWindupProgress(actor._banditLungeT, actor._banditLungeDur, distancePx) : 1;
+        staged.t = staged.windupS * progress;
+      },
+      ready() {
+        if (actor._banditLungeContact) {
+          // Early contact: strike from the partial pose, like the player's early release.
+          const slice = deps().partialCombatPoseAtCharge;
+          if (progress < 1 && slice && actor._banditSwingPose) actor._banditSwingPose = slice(actor._banditSwingPose, progress);
+          return true;
+        }
+        return clock || !actor._banditLunging;
+      },
+    };
+    return action;
+  }
+
   function begin(options, { payment, windupS, lunge = null, lungeS = 0 } = {}) {
     const commit = { action: null, lungeStarted: false, traveling: false, striking: false, lunge, progress: 0 };
 
@@ -88,21 +125,12 @@
       if (commit.traveling) deps().driveWeaponSwingWindup?.(() => commit.progress);
     }
 
-    // Fraction of the windup the lunge has covered; the lunge's own cubic ease-out gives the distance.
-    function lungeWindupProgress() {
-      const player = deps().player;
-      if (!player.lunging) return 1;
-      const remaining = player.lungeDur > 0 ? Math.max(0, Math.min(1, player.lungeT / player.lungeDur)) : 0;
-      const span = Math.min(player.lungeDistancePx, WINDUP_TILES * deps().TILE);
-      return span > 0 ? Math.min(1, player.lungeDistancePx * (1 - remaining ** 3) / span) : 1;
-    }
-
     function tick(staged) {
       startLunge();
       if (commit.traveling) {
         const player = deps().player;
         // Contact keeps the pose it was reached with; a lunge that simply ran out is fully wound up.
-        if (!player._lungeContact) commit.progress = lungeWindupProgress();
+        if (!player._lungeContact) commit.progress = player.lunging ? lungeWindupProgress(player.lungeT, player.lungeDur, player.lungeDistancePx) : 1;
         staged.t = player._lungeContact ? windupS : windupS * commit.progress;
       } else if (lunge && !commit.lungeStarted) {
         staged.t = 0; // Waiting for the previous lunge.
@@ -172,7 +200,7 @@
   }
 
   window.AttackCommit = Object.freeze({
-    createPayment, begin, cancelByDodge,
+    createPayment, begin, driveByLunge, cancelByDodge,
     canCancel: () => !!cancellable(),
     // game.js roots movement through the windup of an attack that is going to lunge.
     rootsPlayer: () => { const c = cancellable(); return !!(c && c.lunge && !c.traveling); },

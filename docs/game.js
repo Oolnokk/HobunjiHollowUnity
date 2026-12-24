@@ -34373,6 +34373,7 @@
         getWeaponAttackTimeline,
         triggerWeaponHoldVisual,
         driveWeaponSwingWindup,
+        partialCombatPoseAtCharge,
         getWeaponSwingWindupPoseProgress,
         releaseWeaponSwingHold,
         cancelWeaponSwingHold,
