@@ -7333,14 +7333,14 @@
           const tile = (actor?.areaGrid || window.GridTileAccessors.getActiveGrid())?.[row]?.[col]; // Actual target terrain, including cavern and town walls.
           if (!tile || isSolid(tile.type)) return false;
           const half = walkingPath ? 0 : Math.max(.08, Math.min(.45, (actor?.visualModelWidth || def?.modelWidth || .5) * .25)); // Ground body width; route nodes use a center sample.
-          if (tile._banditTentCollisionId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tile._banditTentCollisionId,wx,wy,fromX,fromY,half)) return false; // Only the emerging bandit may traverse its own doorway.
+          if (tile._banditTentCollisionId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tile._banditTentCollisionId,wx,wy,fromX,fromY,half) && !tile.structureSolidAt) return false; // Only the emerging bandit may traverse its own doorway.
           if (half > 0 && _isZoneArea(currentArea)) {
             const terrain = actor?.areaGrid || window.GridTileAccessors.getActiveGrid(); // Check the body against tent tiles, not just its center.
             const left=Math.floor(wx/TILE-half), right=Math.floor(wx/TILE+half);
             const top=Math.floor(wy/TILE-half), bottom=Math.floor(wy/TILE+half);
             for (let r=top;r<=bottom;r++) for (let q=left;q<=right;q++) {
               if (q===col && r===row) continue;
-              const tentId=terrain?.[r]?.[q]?._banditTentCollisionId;
+              const tentId=terrain?.[r]?.[q]?.structureSolidAt ? null : terrain?.[r]?.[q]?._banditTentCollisionId; // Fort walls block by their planes, below.
               if (tentId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tentId,wx,wy,fromX,fromY,half)) return false;
             }
           }
@@ -22322,7 +22322,7 @@
         for (const [dx, dy] of [[-radius, -radius], [radius, -radius], [-radius, radius], [radius, radius]]) {
           const x = (wx + dx) / TILE, z = (wy + dy) / TILE;
           const solidTile = grid[Math.floor(z)]?.[Math.floor(x)]; // Tents and fort masonry; a roof with a known top can be walked on from above it.
-          if (solidTile?._banditTentCollisionId && !(feetY > solidTile.structureCoverTopY - 0.25)) return false;
+          if (solidTile?._banditTentCollisionId && !solidTile.structureSolidAt && !(feetY > solidTile.structureCoverTopY - 0.25)) return false; // Fort walls: AreaFootprintBlockers.
           if(window.WorldCollision?.playerBlocksBox){
             if(window.AreaFootprintBlockers?.blocksBox?.(currentArea,x,z,0,feetY+.05)||furnitureOnlyBlocksMovementAt(currentArea,x,z,feetY+.05,true,true))return false;
           }else if (furnitureBlocksMovementAt(currentArea, x, z, feetY + 0.05)) return false;
@@ -24211,7 +24211,8 @@
         const projectile = Number.isFinite(worldY); // Projectile sweeps use finite cover heights; walkers retain their full tile blockers.
         if (projectile && worldY <= tile.structureCoverTopY) return null; // Ruined fort masonry stops shots and sight below its roof.
         if (!projectile) {
-          if (tile._banditTentCollisionId) return null;
+          if (tile.structureSolidAt) { if (tile.structureSolidAt(wx / TILE, wy / TILE)) return null; } // Fort masonry: its wall planes, not the whole tile.
+          else if (tile._banditTentCollisionId) return null;
         }
         const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls or missing geometry, including unloaded jail bars.
         if (isSolid(type) && !playerFurnitureTile) {

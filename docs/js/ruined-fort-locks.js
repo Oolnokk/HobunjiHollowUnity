@@ -63,7 +63,8 @@
     arm.position.set(0, 0.62, 0.13);
     arm.rotation.x = armAngle(pulled ? 1 : 0);
     lever.add(arm);
-    lever.position.set(col + 0.5 + dx * 0.47, floorY, row + 0.5 + dz * 0.47);
+    const reach = wallSeat(THREE, scene, { x: col + 0.5, y: floorY + 0.62, z: row + 0.5 }, dx, dz, 0.16);
+    lever.position.set(col + 0.5 + dx * reach, floorY, row + 0.5 + dz * reach);
     lever.rotation.y = yaw;
     scene.add(lever);
     const state = { arm, t: pulled ? 1 : 0, pulled };
@@ -143,16 +144,34 @@
   // Wall torches: a light pool (furniture-light overlay), the campfire's own
   // flame, and a fire source a torch can be lit from.
   const torches = new Map(); // area -> [{ visual, light }]
+  // How far into (dx, dz) a fitting's back has to sit to meet the masonry: rays
+  // from the tile at three points across it, keeping the deepest so no part of
+  // it hangs in the air. Falls back to the tile's edge.
+  function wallSeat(THREE, parent, { x, y, z }, dx, dz, halfWidth) {
+    const bricks = [];
+    parent.updateMatrixWorld?.(true);
+    parent.traverse?.(o => { if (o.isInstancedMesh && o.name?.startsWith('Wall:')) bricks.push(o); });
+    let deepest = null;
+    if (bricks.length) {
+      const ray = new THREE.Raycaster(), direction = new THREE.Vector3(dx, 0, dz), origin = new THREE.Vector3();
+      for (const across of [-halfWidth, 0, halfWidth]) {
+        ray.set(origin.set(x + Math.abs(dz) * across, y, z + Math.abs(dx) * across), direction);
+        ray.far = 1;
+        const hit = ray.intersectObjects(bricks, false)[0];
+        if (hit) deepest = Math.max(deepest ?? 0, hit.distance);
+      }
+    }
+    return (deepest ?? 0.5) + 0.02;
+  }
+
   function buildTorches(THREE, scene, area, spots) {
     ready(THREE);
     for (const old of torches.get(area) || []) old.visual?.dispose();
     torches.set(area, spots.map(({ col, row, wall, floorY }) => {
       const [dx, dz, yaw] = WALL[wall], group = new THREE.Group();
       group.name = 'RuinedFortWallTorch';
-      const foot = { x: col + 0.5 + dx * 0.45, y: floorY + 1.05, z: row + 0.5 + dz * 0.45 };
-      const clear = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + 1.6 }, { x: -dx, z: -dz });
-      const off = Math.max(clear.low, clear.high);
-      group.position.set(foot.x - dx * off, floorY, foot.z - dz * off);
+      const reach = wallSeat(THREE, scene, { x: col + 0.5, y: floorY + 1.22, z: row + 0.5 }, dx, dz, 0.06);
+      group.position.set(col + 0.5 + dx * reach, floorY, row + 0.5 + dz * reach);
       group.rotation.y = yaw; // Local +z faces into the room.
       group.add(box(THREE, materials.iron, 0.14, 0.2, 0.04, 0, 1.22, 0.01));
       group.add(box(THREE, materials.iron, 0.05, 0.05, 0.16, 0, 1.2, 0.09));
@@ -220,5 +239,5 @@
     }
   }
 
-  root.RuinedFortLocks = { buildBars, buildLever, buildLadder, buildOuterLadder, buildTorches, ladderClearance, buildHatch, discard, tick };
+  root.RuinedFortLocks = { buildBars, buildLever, buildLadder, buildOuterLadder, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -58,15 +58,46 @@ for (let seed = 1; seed <= 40; seed++) {
   assert(!boxes.some(([x0, z0, x1, z1, bottom]) => bottom === 0 && plan.gate.x + 1.5 > x0 && plan.gate.x + 1.5 < x1 && plan.H - 0.5 > z0 && plan.H - 0.5 < z1), 'gate is open');
 }
 
-// Walkers stop at the footprint, so wall feet may barely pass it.
+// Wall feet spread about a quarter tile past the footprint without enlarging the locale.
 for (const variant of ['fort', 'tower']) {
   const plan = forts._test.planFor(variant, 3, 0);
   const edge = variant === 'tower' ? 1 : 0; // Outline of the west face; a tower's rubble lies loose beyond it.
-  const feet = forts._test.exteriorPieces(plan).filter(p => p.id !== 'gate_arch').flatMap(p => p.surfaces.faces).flatMap(f => f.v)
-    .filter(v => v[1] < 0.01 && Math.abs(v[0] - edge) < 0.15);
-  assert(feet.length > 4, `${variant} has wall feet on its west face`);
-  assert(feet.every(v => v[0] > edge - 0.1), `${variant} wall feet stay close to the footprint`);
+  const feet = forts._test.exteriorPieces(plan).flatMap(p => p.surfaces.faces).flatMap(f => f.v)
+    .filter(v => v[1] < 0.01 && Math.abs(v[0] - (edge - 0.25)) < 0.1);
+  assert(feet.length > 4, `${variant} wall feet spread past the footprint`);
   assert.strictEqual(forts._test.localeDef(plan).cols, plan.W);
+}
+
+// Walkers collide with the wall planes as drawn: wonked, flared and leaning.
+for (const variant of ['fort', 'tower']) for (let seed = 1; seed <= 20; seed++) {
+  const plan = forts._test.planFor(variant, seed, 0), solid = forts._test.wallCollision(plan), built = forts._test.exteriorPieces(plan);
+  for (const piece of built) for (const quad of piece.surfaces.outline || []) {
+    const [a, b, c, d] = quad;
+    if (Math.min(a[1], b[1]) > 0.6 || Math.max(c[1], d[1]) < 0.6) continue;
+    const at = (low, high) => { const t = (0.6 - low[1]) / (high[1] - low[1]); return low.map((v, i) => v + (high[i] - v) * t); };
+    const p = at(a, d), q = at(b, c), length = Math.hypot(q[0] - p[0], q[2] - p[2]);
+    const x = (p[0] + q[0]) / 2, z = (p[2] + q[2]) / 2, nx = -(q[2] - p[2]) / length, nz = (q[0] - p[0]) / length; // Outward.
+    if (Math.abs(x - plan.door.x - 0.5) < 1.5 && z > plan.door.y - 1) continue; // The doorway is closed off separately.
+    const out = [x + nx * 0.06, z + nz * 0.06];
+    const buried = built.some(o => o !== piece && o.surfaces.outline
+      && plan.pieces.some(m => m.id === o.id && out[0] > m.x - 0.3 && out[0] < m.x + m.w + 0.3 && out[1] > m.y - 0.3 && out[1] < m.y + m.h + 0.3));
+    assert(solid(x - nx * 0.06, z - nz * 0.06), `${variant} ${seed}: walk into the wall of ${piece.id}`);
+    const rubble = (piece.surfaces.rubble || []).some(stone => { const v = stone.flat(); // Fallen stones block too.
+      return out[0] > Math.min(...v.map(p => p[0])) - 0.02 && out[0] < Math.max(...v.map(p => p[0])) + 0.02
+        && out[1] > Math.min(...v.map(p => p[2])) - 0.02 && out[1] < Math.max(...v.map(p => p[2])) + 0.02; });
+    if (!buried && !rubble) assert(!solid(out[0], out[1]), `${variant} ${seed}: invisible wall outside ${piece.id}`);
+  }
+  assert(!solid(plan.door.x + 0.5, plan.door.y + 0.5, 0.2), `${variant} ${seed}: the door tile is standable`);
+  // Parapets are railings: they stop a walker on that roof, not one below, and a jump clears them.
+  for (const piece of built) for (const rail of piece.surfaces.rails || []) {
+    const all = rail.flat(), mid = i => all.reduce((s, v) => s + v[i], 0) / all.length;
+    const deck = Math.min(...all.map(v => v[1])), top = Math.max(...all.map(v => v[1]));
+    const quad = rail[0], x = (quad[0][0] + quad[1][0] + mid(0) * 2) / 4, z = (quad[0][2] + quad[1][2] + mid(2) * 2) / 4;
+    assert(solid(x, z, 0.1, deck + 0.1), `${variant} ${seed}: walk through a parapet on ${piece.id}`);
+    assert(!solid(mid(0), mid(2), 0, top + 0.1), `${variant} ${seed}: parapet cannot be jumped on ${piece.id}`);
+  }
+  const top = variant === 'tower' ? 4.8 : 2.6;
+  assert(!solid(3.5, 3, 0.2, top + 0.1), `${variant} ${seed}: roofs are walked on from above`);
 }
 
 // Wonked surfaces: corners move, and every brick face has a stone backing.

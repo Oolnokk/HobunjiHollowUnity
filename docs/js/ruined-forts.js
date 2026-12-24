@@ -25,13 +25,13 @@
      GATE_H = 2.6, KEEP_H = 2.5, RANGE_H = 2.0; // Ranges sit at wall height so their canopies join the wall's.
   const RUIN_TOWER_H = 4.8, ROOFED_CHANCE = 0.7; // Lone towers: most still stand to full height under one canopy.
   const PARAPET_H = 0.45, PARAPET_T = 0.22;
-  // Walkers stop at the footprint itself, so what is drawn must barely pass it.
-  const WONK = 0.07;          // Largest vertical vertex offset, in tiles.
-  const WONK_OUT = 0.02;      // Largest sideways one.
-  const FLARE = 0.04; // How far wall feet spread past the footprint, in tiles.
-  // Exterior bricks: thinned and sunk so their fronts stand about 0.05 tiles
-  // proud of the face, and shallow enough not to poke through a parapet.
+  const WONK = 0.07;          // Largest vertex offset, in tiles.
+  const FLARE = 0.25; // How far wall feet spread past the footprint, in tiles.
+  // Walkers collide with the wonked wall planes themselves (wallCollision), so
+  // exterior bricks are thinned and sunk to stand only about 0.05 tiles proud
+  // of them, shallow enough not to poke through a parapet.
   const BRICK_DEPTH = 0.3, BRICK_SINK = 0.06;
+  const BODY_H = 0.6; // Height at which a walker on the ground meets a wall.
   const SEGMENT = 1.8;        // Longest un-jointed run of a surface.
   const BACKING_INSET = 0.05; // Keeps the stone backing behind the brick faces.
   const COURTYARD_GUARDS = 4;
@@ -180,7 +180,7 @@
         const ha = Math.max(lintel + 0.25, top(ax, az)), hb = Math.max(lintel + 0.25, top(bx, bz));
         const base = side === 0 && i === 2 ? lintel : 0; // Doorway in the south wall.
         const ix = ax + inward[0], iz = az + inward[1], jx = bx + inward[0], jz = bz + inward[1];
-        addSurface(out, seed, [[ax, base, az], [bx, base, bz], [bx, hb, bz], [ax, ha, az]]);
+        addSurface(out, seed, [[ax, base, az], [bx, base, bz], [bx, hb, bz], [ax, ha, az]], { outline: true });
         addSurface(out, seed, [[jx, base, jz], [ix, base, iz], [ix, ha, iz], [jx, hb, jz]]);
         addSurface(out, seed, [[ax, ha, az], [bx, hb, bz], [jx, hb, jz], [ix, ha, iz]], { noMask: true });
       }
@@ -202,7 +202,9 @@
       const spot = plan.courtyard[Math.floor(rng() * plan.courtyard.length)];
       if (Math.abs(spot.x - plan.door.x) <= 1 && spot.y >= 5) continue; // Keep the doorway clear.
       const x = spot.x + 0.15 + rng() * 0.3, z = spot.y + 0.15 + rng() * 0.3, w = 0.25 + rng() * 0.4;
-      addBox({ faces: out.faces, masks: out.masks }, seed, x, z, x + w, z + 0.2 + rng() * 0.35, 0, 0.12 + rng() * 0.25, { noMask: true }); // Rubble does not lean.
+      const stone = [], high = 0.12 + rng() * 0.25;
+      addBox({ faces: out.faces, masks: out.masks }, seed, x, z, x + w, z + 0.2 + rng() * 0.35, 0, high, { noMask: true, outline: stone }); // Rubble does not lean.
+      if (high >= 0.2) (out.rubble ||= []).push(stone); // Anything lower is stepped over.
     }
     return out;
   }
@@ -224,7 +226,7 @@
   function wonk(seed, p) {
     const key = p.map(v => Math.round(v * 50)).join(',');
     const r = makeRng(hash(seed + ':' + key));
-    const dx = (r() * 2 - 1) * WONK_OUT, dy = (r() * 2 - 1) * WONK, dz = (r() * 2 - 1) * WONK_OUT;
+    const dx = (r() * 2 - 1) * WONK, dy = (r() * 2 - 1) * WONK, dz = (r() * 2 - 1) * WONK;
     return [p[0] + dx, p[1] <= 0.001 ? p[1] : p[1] + dy, p[2] + dz]; // Feet stay on the ground.
   }
 
@@ -245,6 +247,7 @@
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
       const quad = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)].map(p => wonk(seed, p));
       const [qa, qb, qc, qd] = quad;
+      if (options.outline) (Array.isArray(options.outline) ? options.outline : (out.outline ||= [])).push(quad); // A side walkers can run into.
       // HousePieceGen reads a wall face as bottom-right, top-right, top-left, bottom-left.
       out.faces.push({ id: 'f' + out.faces.length, tag: 'wall', v: [qb, qc, qd, qa] });
       out.faces.push({ id: 'b' + out.faces.length, tag: 'chimney', v: quad.map(sink) });
@@ -310,7 +313,10 @@
     const row = side === 'n' ? Math.floor(z0) : side === 's' ? Math.ceil(z1) - 1 : side === 'w' ? Math.floor(x0) : Math.ceil(x1) - 1;
     const end = alongX ? x1 : z1;
     const run = (from, to) => {
-      if (to - from > 0.05) addBox(out, seed, ...(alongX ? [from, z0, to, z1] : [x0, from, x1, to]), y0, y1);
+      if (to - from <= 0.05) return;
+      const rail = []; // A railing: it stops whoever walks the roof, and can be jumped.
+      addBox(out, seed, ...(alongX ? [from, z0, to, z1] : [x0, from, x1, to]), y0, y1, { outline: rail });
+      (out.rails ||= []).push(rail);
     };
     let from = alongX ? x0 : z0;
     for (let k = Math.floor(from); k < end; k++) {
@@ -330,13 +336,13 @@
     const x0 = piece.x, z0 = piece.y, x1 = piece.x + piece.w, z1 = piece.y + piece.h, top = piece.height;
     if (piece.door === 's') {
       const l = plan.door.x, r = l + 1, lintel = 1.5;
-      addBox(out, seed, x0, z0, x1, z1, 0, top, { skip: 'st' });
-      addSurface(out, seed, [[x0, 0, z1], [l, 0, z1], [l, top, z1], [x0, top, z1]]);
-      addSurface(out, seed, [[r, 0, z1], [x1, 0, z1], [x1, top, z1], [r, top, z1]]);
+      addBox(out, seed, x0, z0, x1, z1, 0, top, { skip: 'st', outline: true });
+      addSurface(out, seed, [[x0, 0, z1], [l, 0, z1], [l, top, z1], [x0, top, z1]], { outline: true });
+      addSurface(out, seed, [[r, 0, z1], [x1, 0, z1], [x1, top, z1], [r, top, z1]], { outline: true });
       addSurface(out, seed, [[l, lintel, z1], [r, lintel, z1], [r, top, z1], [l, top, z1]], { noMask: true });
       out.faces.push({ id: 'door', tag: 'doorOpening', v: [[l, 0, z1 - 0.18], [r, 0, z1 - 0.18], [r, lintel, z1 - 0.18], [l, lintel, z1 - 0.18]]
         .map(p => [p[0], p[1], p[2] + FLARE * (1 - p[1] / top)]) }); // Follows the battered wall.
-    } else addBox(out, seed, x0, z0, x1, z1, 0, top, { skip: 't' });
+    } else addBox(out, seed, x0, z0, x1, z1, 0, top, { skip: 't', outline: true });
     addDeck(out, x0, z0, x1, z1, top);
     const y1 = top + PARAPET_H;
     const rim = (side, ...box) => { if (piece.parapet.includes(side)) addParapet(out, seed, side, gaps, ...box, top, y1); };
@@ -374,6 +380,67 @@
     const gaps = parapetGaps(plan);
     return plan.pieces.map(piece => ({ id: piece.id, surfaces: pieceSurfaces(plan, piece, gaps) }))
       .concat({ id: 'gate_arch', surfaces: gateSurfaces(plan, gaps) });
+  }
+
+  // ── Wall collision ────────────────────────────────────────────────
+  // Each mass is solid inside the outline its own wonked, flared, leaning wall
+  // faces make at the walker's height. Local tiles and heights.
+  function wallCollision(plan) {
+    const mass = (kind, quads) => {
+      const all = quads.flat(), mid = axis => all.reduce((sum, v) => sum + v[axis], 0) / all.length, ys = all.map(v => v[1]);
+      return { kind, quads, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map() };
+    };
+    const masses = exteriorPieces(plan).flatMap(({ surfaces }) => [
+      ...(surfaces.outline ? [mass('wall', surfaces.outline)] : []),
+      ...(surfaces.rails || []).map(q => mass('rail', q)),
+      ...(surfaces.rubble || []).map(q => mass('rubble', q)),
+    ]);
+    function ringAt(mass, h) {
+      const key = Math.round(h * 4);
+      let ring = mass.rings.get(key);
+      if (ring) return ring;
+      ring = [];
+      for (const [a, b, c, d] of mass.quads) { // bottom-left, bottom-right, top-right, top-left.
+        if (h < Math.min(a[1], b[1]) || h > Math.max(c[1], d[1])) continue;
+        for (const [low, high] of [[a, d], [b, c]]) {
+          const q = lerp3(low, high, Math.max(0, Math.min(1, (h - low[1]) / (high[1] - low[1] || 1))));
+          let z = q[2];
+          // The front-door tile stays deep enough to stand on.
+          if (q[0] > plan.door.x - 0.1 && q[0] < plan.door.x + 1.1 && z > plan.door.y && z < plan.door.y + 1) z = Math.min(z, plan.door.y + 0.2);
+          ring.push([q[0], z]);
+        }
+      }
+      // A mass is a wonky rectangle, so ordering by bearing closes its outline (and its doorway).
+      ring.sort((p, q) => Math.atan2(p[1] - mass.cz, p[0] - mass.cx) - Math.atan2(q[1] - mass.cz, q[0] - mass.cx));
+      mass.rings.set(key, ring);
+      return ring;
+    }
+    // Does the axis-aligned square of half-width `half` overlap the polygon?
+    function overlaps(ring, x, z, half) {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [ax, az] = ring[j], [bx, bz] = ring[i];
+        if ((az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az)) inside = !inside;
+        if (half <= 0) continue;
+        let enter = 0, exit = 1; // Clip the edge to the square.
+        for (const [from, delta, centre] of [[ax, bx - ax, x], [az, bz - az, z]]) {
+          if (!delta) { if (Math.abs(from - centre) >= half) exit = -1; continue; }
+          const t0 = (centre - half - from) / delta, t1 = (centre + half - from) / delta;
+          enter = Math.max(enter, Math.min(t0, t1));
+          exit = Math.min(exit, Math.max(t0, t1));
+        }
+        if (enter < exit) return true;
+      }
+      return inside;
+    }
+    // feet: a height above the fort's ground, or null for a walker on it. A roof can be walked on from above.
+    return (x, z, half = 0, feet = null) => masses.some(m => {
+      if (m.kind === 'rail') { // Only for someone up on that roof, until a jump carries them over.
+        if (feet === null || feet < m.base - 0.3 || feet > m.top - 0.1) return false;
+      } else if (feet !== null && feet > m.top - (m.kind === 'wall' ? 0.25 : 0.1)) return false;
+      const h = m.kind !== 'wall' ? (m.base + m.top) / 2 : feet === null ? BODY_H : Math.max(BODY_H, Math.min(feet + 0.5, m.top - 0.2));
+      return overlaps(ringAt(m, h), x, z, half);
+    });
   }
 
   // ── Roof access ───────────────────────────────────────────────────
@@ -634,7 +701,7 @@
     return {
       schema: 'hobunji_building_interior.v1', id: mapId, name: isTowerMapId(mapId) ? 'Ruined Tower' : 'Ruined Fort',
       cols: interior.cols, rows: interior.rows, floor: floorTiles(interior), doorTiles: interior.doors,
-      colliders: blockedTiles(mapId),
+      colliders: [], // Furniture tiles come from js/interior-furniture-grid.js, which lets the player stand on the pieces; chests and loot stands collide by shape.
       furniture: furnitureFor(mapId).filter(piece => !root.RuinedFortLoot?.isLootPiece(piece)) // Larder, casks and weapon table are drawn by js/ruined-fort-loot.js.
         .map(({ itemKey, col, row, rotY }, i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY })),
       exits: [{ id: 'exit_fort_door', label: isTowerMapId(mapId) ? 'Out to the Rubble' : 'Out to the Courtyard', tiles: [interior.exit] }],
@@ -740,6 +807,7 @@
     mesh.position.set(x, y, z);
     mesh.visible = !opened();
     parent.add(mesh);
+    const solid = !opened() && isFortMapId(area) ? root.WildTreasure.registerChestCollision?.(area, id, mesh) : null; // Indoor chests can be hopped onto.
     return {
       id, col, row, mesh, type: 'treasure_chest', label,
       getButtons: () => (opened() ? [] : [{ icon: '🗝️', label: `Pick ${label} Lock`, action: 'obj_pick_fort_chest', allowed: true, style: 'primary', worldInteraction: true, promptRoot: mesh }]),
@@ -752,6 +820,7 @@
             if (!valid()) return;
             consume(); // Before reward callbacks can reenter the chest.
             mesh.visible = false;
+            solid?.();
             root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang?.tier ?? 1, award, rolls, label, upgradeOre: ore?.(state) });
             save();
           },
@@ -1391,7 +1460,7 @@
     entry.obstacles.remove(gate.proxy);
     for (const t of gate.tiles) {
       const tile = entry.zi.grid?.[t.r]?.[t.c];
-      if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; }
+      if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; delete tile.structureSolidAt; }
     }
     if (burst) { // The splinters a smashed crate throws.
       for (const at of [0.2, 0.5, 0.8]) root.CratePiles?.woodBurst?.(entry.zi.scene, gate.x0 + (gate.x1 - gate.x0) * at, gate.y + 0.9, gate.z);
@@ -1444,7 +1513,7 @@
     if (entry.gate) releaseGate(entry.gate);
     entry.zi.scene.remove(entry.group);
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.
-    for (const t of entry.blocked) { const tile = entry.zi.grid?.[t.r]?.[t.c]; if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; } }
+    for (const t of entry.blocked) { const tile = entry.zi.grid?.[t.r]?.[t.c]; if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; delete tile.structureSolidAt; } }
     for (const transition of [entry.transition].concat(entry.hatches)) {
       const i = entry.zi.transitions?.indexOf(transition);
       if (i >= 0) entry.zi.transitions.splice(i, 1);
@@ -1473,7 +1542,11 @@
       const [x, y] = key.split(',').map(Number);
       return { c: state.anchorX + x, r: state.anchorY + y };
     });
-    for (const t of blocked) { const tile = zi.grid[t.r]?.[t.c]; if (tile) tile._banditTentCollisionId = id; } // Shared cheap solid-structure mask.
+    const solid = wallCollision(plan), structureSolidAt = (x, z) => solid(x - state.anchorX, z - state.anchorY);
+    // The tile mask still marks the masonry for routing and placement; walkers test the wall planes instead.
+    for (const t of blocked) { const tile = zi.grid[t.r]?.[t.c]; if (tile) { tile._banditTentCollisionId = id; tile.structureSolidAt = structureSolidAt; } }
+    const unblock = root.AreaFootprintBlockers?.register('ruined-fort:' + zoneId, { area: zoneId,
+      blocksBox: (x, z, half, worldY) => solid(x - state.anchorX, z - state.anchorY, half, worldY === null ? null : worldY - elevationY) });
     for (const [x0, z0, x1, z1, bottom, top] of solidBoxes(plan)) { // Shots and sight stop against masonry, and fly over its roof.
       if (bottom > 0) continue; // The gate stays open.
       for (let r = Math.floor(z0); r < Math.ceil(z1); r++) for (let c = Math.floor(x0); c < Math.ceil(x1); c++) {
@@ -1484,7 +1557,7 @@
     const transition = { id: id + '_door', label: plan.variant === 'tower' ? 'Enter the Tower' : 'Enter the Keep', area: zoneId, target: 'building', targetMapId: state.mapId,
       col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
     zi.transitions?.push(transition);
-    const entry = { group, zi, blocked, transition, id, key: state.key, elevationY, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
+    const entry = { group, zi, blocked, unblock, transition, id, key: state.key, elevationY, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
     addRoofFittings(entry, plan, state); // After batch(): the levers move.
     prepareRoof(zoneId);
     meshes.set(zoneId, entry);
@@ -1528,6 +1601,6 @@
   root.RuinedForts = {
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

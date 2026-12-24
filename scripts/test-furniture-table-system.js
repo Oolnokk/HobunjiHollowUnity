@@ -123,27 +123,21 @@ window.AuthoredFurniture={peek:()=>({recognizedSurfaces:[top]})};
 const elevated=root(0,-1.25), slab={visible:true,matrixWorld:{x:0,y:1,z:-1.25},updateWorldMatrix(){}}; // Movable part carries its own world transform.
 elevated.userData.meshById=new Map([['slab',slab]]);
 tables.registerPlacement('surface-test',{id:'elevated',key:'tableSmall',col:0,row:-2},elevated,{fw:2,fd:1});
-assert.equal(tables.nearbySurface('surface-test',0,0).active,true,'a neighboring authored top activates camera help');
-assert.equal(tables.nearbySurface('other-map',0,0).active,false,'nearby tops in another map never activate');
+assert.equal(tables.nearbySurface('surface-test',.5,-.5).active,true,'an authored top within reach activates camera help');
+assert.equal(tables.nearbySurface('other-map',.5,-.5).active,false,'nearby tops in another map never activate');
 slab.matrixWorld.x=8;elevated.position.x=8;probeClock+=100;
-assert.equal(tables.nearbySurface('surface-test',0,0).active,false,'moving the furniture away ends proximity assistance');
+assert.equal(tables.nearbySurface('surface-test',.5,-.5).active,false,'moving the furniture away ends proximity assistance');
 slab.matrixWorld.x=0;elevated.position.x=0;top.localNormal=[0,-1,0];probeClock+=100;
-assert.equal(tables.nearbySurface('surface-test',0,0).active,false,'undersides cannot trigger a view lift');
+assert.equal(tables.nearbySurface('surface-test',.5,-.5).active,false,'undersides cannot trigger a view lift');
 top.localNormal=[0,1,0];elevated.visible=false;probeClock+=100;
-assert.equal(tables.nearbySurface('surface-test',0,0).active,false,'hidden furniture cannot trigger');
+assert.equal(tables.nearbySurface('surface-test',.5,-.5).active,false,'hidden furniture cannot trigger');
 elevated.visible=true;
-assert.equal(tables.nearbySurface('surface-test',0,1).active,false,'a table outside neighboring tiles cannot trigger');
-const diagonal=root(1.5,1.5), diagonalPart={visible:true,matrixWorld:{x:1.5,y:1,z:1.5},updateWorldMatrix(){}}; // Occupies the diagonally adjacent tile to a player anywhere in tile zero.
+assert.equal(tables.nearbySurface('surface-test',.5,.6).active,false,'a table more than a few inches off cannot trigger');
+const diagonal=root(1.5,1.5), diagonalPart={visible:true,matrixWorld:{x:1.5,y:1,z:1.5},updateWorldMatrix(){}};
 diagonal.userData.meshById=new Map([['slab',diagonalPart]]);
 tables.registerPlacement('diagonal-test',{id:'diagonal',key:'tableSmall',col:1,row:1},diagonal,{fw:1,fd:1});
-assert.equal(tables.nearbySurface('diagonal-test',.01,.01).active,true,'diagonally adjacent tile works even from the far corner');
-assert.equal(tables.nearbySurface('diagonal-test',-.01,.01).active,false,'crossing into a tile two columns away ends adjacency');
-assert.equal(tables.nearbySurface('diagonal-test',1.4,1.4).active,true,'same-tile surfaces also work');
-for (const [tileX,tileZ] of [[0,0],[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]) {
- const centerX=tileX+.5,centerZ=tileZ+.5; // Moves the authored furniture into every allowed tile with no direction input.
- diagonal.position.x=centerX;diagonal.position.z=centerZ;diagonalPart.matrixWorld.x=centerX;diagonalPart.matrixWorld.z=centerZ;probeClock+=100;
- assert.equal(tables.nearbySurface('diagonal-test',.5,.5).active,true,`proximity alone activates at tile ${tileX},${tileZ}`);
-}
+assert.equal(tables.nearbySurface('diagonal-test',.8,1.5).active,true,'just outside the footprint is within reach');
+assert.equal(tables.nearbySurface('diagonal-test',.5,1.5).active,false,'half a tile away is not');
 for (const invalid of [NaN,Infinity,undefined]) assert.equal(tables.nearbySurface('diagonal-test',invalid,.5).active,false,'invalid player positions cannot trigger assistance');
 
 const cachedScans=tables.snapshot('diagonal-test').surfaceCamera.probe.scans; // Per-frame calls must reuse the same tile query until expiration.
@@ -154,7 +148,7 @@ assert.equal(tables.snapshot('diagonal-test').surfaceCamera.probe.scans,cachedSc
 probeClock+=1;tables.nearbySurface('diagonal-test',.6,.6);
 assert.equal(tables.snapshot('diagonal-test').surfaceCamera.probe.scans,cachedScans+2,'moving furniture is picked up within 100ms');
 tables.nearbySurface('diagonal-test',3.5,.6);
-assert.equal(tables.snapshot('diagonal-test').surfaceCamera.probe.scans,cachedScans+3,'crossing a tile boundary checks immediately');
+assert.equal(tables.snapshot('diagonal-test').surfaceCamera.probe.scans,cachedScans+3,'crossing a probe cell checks immediately');
 tables.clearArea('diagonal-test');
 assert.equal(tables.nearbySurface('diagonal-test',3.5,.6).active,false,'layout deletion invalidates cached proximity immediately');
 
