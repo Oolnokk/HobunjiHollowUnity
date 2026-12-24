@@ -285,7 +285,7 @@
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
   <script src="js/adventuring-jug-world.js?v=20261223h01f60a7"></script>
-  <script src="js/adventuring-tools.js?v=20261223ha3d9e2f"></script> <!-- Adventure tools; torch and later unlocks. -->
+  <script src="js/adventuring-tools.js?v=20261224h339ada8"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
        game.js. The feature manifest owns its ordered scripts and cache versions.
@@ -453,7 +453,7 @@
   <script src="js/auto-target-cycle.js?v=20261214directionalHudMerge3"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261221pedestalLoop2"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
-  <script src="js/interior-door-tiles.js?v=20261213guardCustodyMerge1"></script>
+  <script src="js/interior-door-tiles.js?v=20261224h13cb988"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
@@ -574,7 +574,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261223h90b4b24"></script>
+  <script src="js/bandit-camps.js?v=20261224h7588b18"></script>
   <script src="js/ruined-fort-interior.js?v=1"></script>
   <script src="js/ruined-fort-canopy.js?v=1"></script>
   <script src="js/jury-rigged-walls.js?v=1"></script>
@@ -1113,7 +1113,7 @@
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
   <script src="js/shattercasks.js?v=20261223h28b90bc"></script>
-  <script src="js/crate-piles.js?v=20261213cookieAudit3"></script>
+  <script src="js/crate-piles.js?v=20261224h77f9ebd"></script>
   <script src="js/hronal-witch-bombs.js?v=20261223hcf1e84e"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
@@ -3354,7 +3354,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261223hcdbf1d7"></script>
+  <script src="game.js?v=20261224h7107567"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
