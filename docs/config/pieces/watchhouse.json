@@ -3426,5 +3426,127 @@
    }
   ]
  },
- "assets": []
+ "assets": [],
+ "wallFixtures": [
+  {
+   "id": "fixture_my1vugei_xy451",
+   "faceId": 90,
+   "key": "watchhouseWallBanner",
+   "u": 0.2808219178082192,
+   "v": 0.5,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  },
+  {
+   "id": "fixture_my1vuxun_et1zf",
+   "faceId": 89,
+   "key": "watchhouseWallBanner",
+   "u": 0.7191780821917808,
+   "v": 0.5,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  },
+  {
+   "id": "fixture_my1vvuv1_lg16k",
+   "faceId": 89,
+   "key": "watchhouseWallBanner",
+   "u": 0.3538812785388128,
+   "v": 0.5,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  },
+  {
+   "id": "fixture_my1vzyg2_8pv9i",
+   "faceId": 90,
+   "key": "watchhouseWallBanner",
+   "u": 0.682648401826484,
+   "v": 0.5,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  }
+ ]
 }
