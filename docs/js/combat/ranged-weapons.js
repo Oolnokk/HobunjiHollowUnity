@@ -23,8 +23,8 @@
   // Global ranged balance, for players and enemies alike. Authored weapon numbers stay as they are;
   // other ranged attacks (creature spit, spell bolts) read these through window.RangedWeapons.
   const RANGED_POWER_SCALE = 0.5; // Damage (and the Footing damage derived from it), knockback and affliction buildup.
-  const RANGED_STAMINA_SCALE = 0.5; // Reload, fire and held-throw Stamina.
-  const DEFAULT_RANGED_LOAD_STAMINA_FRACTION = 0.85; // A full reload spends enough effective Stamina to put a rested target below Exhaust Cutter's 20% threshold.
+  const RANGED_STAMINA_SCALE = 0.5; // Fire and held-throw Stamina. Reload is set by its own fraction below.
+  const DEFAULT_RANGED_LOAD_STAMINA_FRACTION = 0.75; // A full reload spends enough effective Stamina to put a rested target under Exhaust Cutter's 30% threshold.
   const HELD_CHARGE_MIN_READY_POSE = 0.48; // Matches Charged Breaker's minimum ready pose for the shared cumulative charge-cost curve.
   const HELD_CHARGE_COST_MIN = 24; // Matches Charged Breaker's cost at the first releasable pose when its live helper is unavailable.
   const HELD_CHARGE_COST_MAX = 54; // Matches Charged Breaker's full-pose charge cost when its live helper is unavailable.
@@ -485,7 +485,7 @@
     } else {
       cost /= Math.max(0.01, entity?.def?.combatPerkModifiers?.staminaCost ?? 1); // Like the player, reloading reserves the authored threshold, even with Stamina perks.
     }
-    return cost * RANGED_STAMINA_SCALE;
+    return cost;
   }
 
   function spendRangedLoadStamina(entity, itemKey, def = defFor(itemKey)) {

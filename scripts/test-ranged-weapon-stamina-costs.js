@@ -26,8 +26,7 @@ function extractFunction(source, name) {
 
 const player = { maxStamina: 100, stamina: 100 }; // Player used to verify normalization against player-only Stamina discounts.
 const loadCost = vm.runInNewContext(`(() => {
-  const DEFAULT_RANGED_LOAD_STAMINA_FRACTION = 0.85;
-  const RANGED_STAMINA_SCALE = 0.5;
+  const DEFAULT_RANGED_LOAD_STAMINA_FRACTION = 0.75;
   const deps = { player };
   const window = {
     AlchemySystem: { getStaminaSpendMultiplier: () => 0.8 },
@@ -38,13 +37,13 @@ const loadCost = vm.runInNewContext(`(() => {
   return rangedLoadStaminaCost;
 })()`, { player });
 
-const playerCost = loadCost(player, { loadStaminaFraction: 0.85 });
-assert.ok(Math.abs(playerCost * 1.25 * 0.8 * 0.84 - 10 - 42.5) < 1e-9,
-  'after paying enhanced Stamina and applying timed, Alchemy, and perk modifiers, a full reload must still remove half the authored cost, 85% of ordinary maximum Stamina');
-assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, { loadStaminaFraction: 0.85 }) * 1.25 - 10 - 42.5) < 1e-9,
-  'NPC reload cost must pay enhanced Stamina first and still remove half the authored cost, 85% of ordinary maximum Stamina');
-assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, {}) * 1.25 - 10 - 42.5) < 1e-9,
-  'missing per-weapon tuning must retain the safe 85% default after enhanced and timed cost modifiers');
+const playerCost = loadCost(player, { loadStaminaFraction: 0.75 });
+assert.ok(Math.abs(playerCost * 1.25 * 0.8 * 0.84 - 20 - 75) < 1e-9,
+  'after paying enhanced Stamina and applying timed, Alchemy, and perk modifiers, a full reload must still remove 75% of ordinary maximum Stamina');
+assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, { loadStaminaFraction: 0.75 }) * 1.25 - 20 - 75) < 1e-9,
+  'NPC reload cost must pay enhanced Stamina first and still remove 75% of ordinary maximum Stamina');
+assert.ok(Math.abs(loadCost({ maxStamina: 100, stamina: 100 }, {}) * 1.25 - 20 - 75) < 1e-9,
+  'missing per-weapon tuning must retain the safe 75% default after enhanced and timed cost modifiers');
 
 const chargeCost = vm.runInNewContext(`(() => {
   const HELD_CHARGE_MIN_READY_POSE = 0.48;
@@ -119,8 +118,8 @@ chargeOptions.spendMultiplier = 1;
 assert.ok(chargePayments.every(entry => entry.actor === chargePlayer && entry.transaction.actionKind === 'offensiveHeldCharge'),
   'all held throw charge slices must use the offensive held-charge resource transaction');
 
-assert.strictEqual(attackValues.rangedWeapons.crossbow.loadStaminaFraction, 0.85);
-assert.strictEqual(attackValues.rangedWeapons.scatterbow.loadStaminaFraction, 0.85);
+assert.strictEqual(attackValues.rangedWeapons.crossbow.loadStaminaFraction, 0.75);
+assert.strictEqual(attackValues.rangedWeapons.scatterbow.loadStaminaFraction, 0.75);
 assert.match(rangedSource, /if \(kind === 'load'\) \{\s*spendRangedLoadStamina\(deps\.player, itemKey, def\);\s*setRangedLoadRegenBlocked\(deps\.player, true\);/,
   'player reload must spend the load cost immediately and keep regeneration blocked while the reload animation runs');
 assert.match(rangedSource, /if \(cancelled\?\.kind === 'load'\) setRangedLoadRegenBlocked\(deps\?\.player, false\)/,
