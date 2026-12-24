@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 
 const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
-for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-forts.js']) {
+for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-forts.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8'), { window, console });
 }
 const forts = window.RuinedForts;
@@ -79,6 +79,52 @@ const blocked = new Set(map.colliders.map(t => t.join(',')));
 const walkable = reach(INTERIOR.exit.join(','), key => floor.has(key) && !blocked.has(key));
 for (const spot of [INTERIOR.captain, ...INTERIOR.spawns]) assert(walkable.has(spot.join(',')), `interior spot ${spot} unreachable`);
 
+// Furnishing: full footprints block, doorways stay clear, and nothing seals off
+// a room, a lever or a doorway whatever the fort's seed.
+const furnishing = window.RuinedFortFurnishing;
+for (let n = 0; n < 60; n++) for (const tower of [false, true]) {
+  const mapId = `map_i_fort_${tower ? 'tower-' : ''}${(n * 7919 + 5).toString(36)}`;
+  const data = forts.makeMapData(mapId), plan = tower ? forts._test.TOWER_INTERIOR : INTERIOR;
+  const clear = furnishing.clearTiles([...plan.doors, plan.exit], plan.rooms);
+  const tiles = new Set(data.floor.map(t => t.join(',')));
+  const solid = new Set(data.colliders.map(t => t.join(',')));
+  assert(data.furniture.length >= (tower ? 12 : 40), `${mapId}: only ${data.furniture.length} pieces`);
+  for (const f of data.furniture) { // Seats face into the room; chairs sit at something.
+    if (!/^(chairSimple|benchLong)Furniture$/.test(f.itemKey)) continue;
+    const dx = Math.round(Math.sin(f.rotY * Math.PI / 180)), dy = Math.round(Math.cos(f.rotY * Math.PI / 180));
+    const ahead = furnishing.tilesOf(f).map(([c, r]) => [c + dx, r + dy].join(','));
+    assert(ahead.some(spot => tiles.has(spot)), `${mapId}: ${f.itemKey} at ${f.col},${f.row} faces a wall`);
+    if (f.itemKey === 'chairSimpleFurniture') assert(data.furniture.some(t => /tableSmall|desk/.test(t.itemKey)
+      && furnishing.tilesOf(t).some(spot => ahead.includes(spot.join(',')))), `${mapId}: chair at ${f.col},${f.row} faces no table`);
+  }
+  const torches = forts._test.torchSpots(mapId);
+  assert(torches.length >= plan.rooms.length - 1, `${mapId}: only ${torches.length} torches`);
+  for (const t of torches) assert(tiles.has(`${t.col},${t.row}`) && !plan.doors.some(([c, r]) => c === t.col && r === t.row), `${mapId}: torch at ${t.col},${t.row}`);
+  const stashes = forts._test.indoorStashes(mapId).map(String);
+  assert(stashes.length <= 3, `${mapId}: indoor chests`);
+  for (const spot of stashes) assert(tiles.has(spot), `${mapId}: chest ${spot} off the floor`);
+  for (const spot of solid) if (spot !== plan.chest.join(',') && !stashes.includes(spot)) assert(!clear.has(spot), `${mapId}: ${spot} blocks a doorway`);
+  const open = reach(plan.exit.join(','), key => tiles.has(key) && !solid.has(key));
+  for (const key of tiles) if (!solid.has(key)) assert(open.has(key), `${mapId}: ${key} walled in by furniture`);
+  for (const [c, r] of [plan.captain, ...plan.spawns, ...plan.levers, ...plan.ladderSpots.map(l => l.at)]) assert(open.has(`${c},${r}`), `${mapId}: ${c},${r} unreachable`);
+  // Every lever can be reached without passing the barred door.
+  const before = reach(plan.exit.join(','), key => tiles.has(key) && !solid.has(key) && key !== plan.barred.join(','));
+  for (const [c, r] of plan.levers.concat(plan.ladderSpots.map(l => l.at))) assert(before.has(`${c},${r}`), `${mapId}: lever ${c},${r} is behind the bars`);
+  assert(!before.has(plan.captain.join(',')), `${mapId}: bars do not protect the captain`);
+}
+
+for (const plan of [INTERIOR, forts._test.TOWER_INTERIOR]) {
+  const taken = [plan.captain, plan.chest, ...plan.spawns, ...plan.levers.map(l => l.slice(0, 2)), ...plan.ladderSpots.map(l => l.at)].map(String);
+  for (const spot of plan.stashes) assert(!taken.includes(String(spot)), `chest stash ${spot} is already used`);
+}
+
+// The vault's upgrade metals follow the garrison's stars (gang tier is stars - 1).
+const asked = [];
+window.DevRandomRuinDungeonChests = { rollUpgradeOre: chest => (asked.push(`${chest.formulaTier}:${chest.rewardRole}`), {}) };
+for (const tier of [4, 5, 6, 7]) forts._test.vaultOre({ hideoutGang: { tier } });
+assert.deepStrictEqual(asked, ['1:central', '2:central', '2:central', '3:central']);
+delete window.DevRandomRuinDungeonChests;
+
 // Towers: one lean, a diagonally broken top that stays above the door, a way in.
 const { towerLayout, shearHeight, TOWER_INTERIOR } = forts._test;
 for (let seed = 1; seed <= 40; seed++) {
@@ -146,6 +192,13 @@ const actor = { fortMapId: hideout.profile.mapId, hideoutSlot: 0 };
 const vault = INTERIOR.vault, hideoutMap = hideout.profile.mapId, isTower = hideoutMap.includes('tower');
 const [vc, vr] = isTower ? TOWER_INTERIOR.vault : vault;
 assert(forts.doorLocked(hideoutMap, vc, vr), 'vault locked while the captain lives');
+const plan = isTower ? TOWER_INTERIOR : INTERIOR, [bc, br] = plan.barred;
+assert(/Barred/.test(forts.doorLock(hideoutMap, bc, br).label), "captain's door starts barred");
+Array.from({ length: plan.levers.length + plan.roofLevers.length }, (_, i) => i).forEach((i, _, all) => {
+  assert.strictEqual(forts._test.pullLever(hideoutMap, i), all.length - i - 1);
+  assert.strictEqual(forts._test.pullLever(hideoutMap, i), null, 'a lever pulls once');
+  assert.strictEqual(forts.doorLocked(hideoutMap, bc, br), i < all.length - 1, 'door opens with the last bar');
+});
 assert.strictEqual(forts.recordDeath(actor), true);
 assert(!forts.doorLocked(hideoutMap, vc, vr), 'vault opens when the captain dies');
 assert.strictEqual(forts.recordDeath(actor), false, 'a death is counted once');
@@ -157,4 +210,40 @@ forts.restore(JSON.parse(JSON.stringify(forts.serialize())));
 const again = forts.siteForZone('zone', 0, stamp); // A saved fort returns regardless of the roll.
 assert.strictEqual(again.profile.mapId, hideout.profile.mapId);
 assert.deepStrictEqual(JSON.parse(JSON.stringify(again.state.hideoutGang.deadSlots)), [0]);
+assert.strictEqual(again.state.leversPulled.length, (p => p.levers.length + p.roofLevers.length)(isTower ? TOWER_INTERIOR : INTERIOR), 'pulled levers are saved');
+
+// Roof access: every run of roof has exactly one way up, inside or out, from
+// ground the player can reach or from a lower roof.
+let indoorWays = 0, outdoorWays = 0;
+const checkAccess = (plan, spots, label) => {
+  const access = forts._test.accessPlan(plan, spots), ways = access.interior.concat(access.exterior);
+  // Walking the ladders out from the ground reaches every run of roof.
+  const reached = new Set();
+  for (let more = true; more;) {
+    more = false;
+    for (const run of access.runs) if (!reached.has(run) && ways.some(w => {
+      const other = run.includes(w.piece) ? w.from : run.includes(w.from) ? w.piece : undefined;
+      if (run.includes(w.piece) && !w.from) return true; // Indoor ladder or one from the ground.
+      return other && [...reached].some(r => r.includes(other));
+    })) { reached.add(run); more = true; }
+  }
+  assert.strictEqual(reached.size, access.runs.length, `${label}: a roof run has no way up`);
+  for (const w of access.exterior) {
+    assert.strictEqual(Math.abs(w.top[0] - w.foot[0]) + Math.abs(w.top[1] - w.foot[1]), 1, `${label}: ladder foot beside its top`);
+    if (w.from) assert(w.from.height < w.piece.height, `${label}: climbs from a lower roof`);
+    else assert(plan.courtyard.some(t => t.x === w.foot[0] && t.y === w.foot[1]), `${label}: ladder stands on open ground`);
+  }
+  indoorWays += access.interior.length; outdoorWays += access.exterior.length;
+  const stash = forts._test.stashPlan(plan, spots === INTERIOR.ladderSpots ? INTERIOR : TOWER_INTERIOR);
+  assert.strictEqual(stash.roof.length + stash.indoor.length, 3, `${label}: three hidden chests`);
+  const taken = access.interior.flatMap(w => [w.hatch, w.arrive]).concat(access.exterior.flatMap(w => [w.top, w.foot])).map(String);
+  for (const s of stash.roof) assert(!taken.includes(String(s.tile)), `${label}: chest on a ladder`);
+  const chosen = stash.roof.concat(stash.spots.filter(s => !s.piece && stash.indoor.includes(s.tile)));
+  assert(chosen.some(s => s.cost === Math.max(...stash.spots.map(p => p.cost))), `${label}: one chest is as deep as the fort goes`);
+  const places = stash.spots.reduce((set, s) => set.add(s.at), new Set());
+  assert(new Set(chosen.map(s => s.at)).size >= Math.min(3, places.size), `${label}: chests are spread out`);
+};
+for (let seed = 1; seed <= 40; seed++) for (let size = 0; size < SIZES.length; size++) checkAccess(layout(seed, size), INTERIOR.ladderSpots, `fort ${seed}/${size}`);
+for (let seed = 1; seed <= 60; seed++) { const plan = towerLayout(seed); if (plan.roofed) checkAccess(plan, TOWER_INTERIOR.ladderSpots, `tower ${seed}`); }
+assert(indoorWays > 50 && outdoorWays > 50, `ladders are a mix: ${indoorWays} indoors, ${outdoorWays} outdoors`);
 console.log('ruined forts OK');

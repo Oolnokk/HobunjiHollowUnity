@@ -793,14 +793,14 @@
                                        preScale: [1, 1, 0.6],
                                        brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } };
 
-        var wbGroup = opts.wallBuilder.build(bodyPanels, Object.assign({ usePlaceholder: wbUse, excludeQuads: openingQuads }, wbExtra));
+        var wbGroup = opts.wallBuilder.build(bodyPanels, Object.assign({ usePlaceholder: wbUse, excludeQuads: openingQuads, backing: true }, wbExtra));
         wbGroup.userData.isWallBricks = true;
         _markOutlineLayer(wbGroup);
         group.add(wbGroup);
 
         // Gable triangles are smaller — use denser, smaller bricks so they fill properly.
         var gableExtra = opts.wbGableOpts || Object.assign({}, wbExtra, { unitMult: 0.396, densityMult: 1.5, rockScale: 1.1 });
-        var gableGroup = opts.wallBuilder.build(gablePanels, Object.assign({}, gableExtra, {
+        var gableGroup = opts.wallBuilder.build(gablePanels, Object.assign({ backing: true }, gableExtra, {
           usePlaceholder: wbUse,
           excludeQuads: (gableExtra.excludeQuads || []).concat(openingQuads),
         }));
@@ -1316,8 +1316,8 @@
   // shrubs/rocks elsewhere in the game) on a mesh or every mesh inside a Group.
   function _markOutlineLayer(obj) {
     if (!obj) return;
-    if (obj.isMesh) { obj.layers.enable(1); return; }
-    obj.traverse(function (child) { if (child.isMesh) child.layers.enable(1); });
+    if (obj.isMesh) { if (!obj.userData.noOutline) obj.layers.enable(1); return; }
+    obj.traverse(function (child) { if (child.isMesh && !child.userData.noOutline) child.layers.enable(1); });
   }
 
   function _addShingles(group, roofFaces, allFaces, opts) {
@@ -1670,7 +1670,7 @@
                                      preScale: [1, 1, 0.6],
                                      brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } };
       if (bodyPanels.length) {
-        var wbGrp = opts.wallBuilder.build(bodyPanels, Object.assign({ usePlaceholder: wbUse }, wbExtra, {
+        var wbGrp = opts.wallBuilder.build(bodyPanels, Object.assign({ usePlaceholder: wbUse, backing: true }, wbExtra, {
           excludeQuads: (wbExtra.excludeQuads || []).concat(fixtureExclusions)
         }));
         wbGrp.userData.isWallBricks = true;
@@ -1679,7 +1679,7 @@
       }
       if (gablePanels.length) {
         var gblExtra = opts.wbGableOpts || Object.assign({}, wbExtra, { unitMult: 0.396, densityMult: 1.5, rockScale: 1.1 });
-        var gblGrp   = opts.wallBuilder.build(gablePanels, Object.assign({ usePlaceholder: wbUse }, gblExtra, {
+        var gblGrp   = opts.wallBuilder.build(gablePanels, Object.assign({ usePlaceholder: wbUse, backing: true }, gblExtra, {
           excludeQuads: (gblExtra.excludeQuads || []).concat(fixtureExclusions)
         }));
         gblGrp.userData.isWallBricks = true;

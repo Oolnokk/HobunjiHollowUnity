@@ -583,6 +583,12 @@
   const INTERIOR_DARKNESS_OVERLAY_ALPHA = 0.80; // Unlit building areas retain twenty percent of their image; windows and lamps reveal local pools.
   const INTERIOR_LIGHT_RADIUS_MULTIPLIER = 2.5; // Extends the room-light transition so illumination eases into base darkness over more floor space.
 
+  // Ruined forts keep their pools tight, so the dark between torches stays dim:
+  // no widening, lamps capped, and a smaller carried lantern.
+  const FORT_LIGHT_REACH_TILES = 3, FORT_LANTERN_SCALE = 0.55;
+  const isFortInterior = area => !!window.RuinedForts?.isFortMapId?.(area);
+  const interiorReach = (area, tiles) => isFortInterior(area) ? Math.min(tiles, FORT_LIGHT_REACH_TILES) : tiles * INTERIOR_LIGHT_RADIUS_MULTIPLIER;
+
   let skyPolicyDeps = null;
   function isCloudForestMap(area) { return area === 'map_southern_cloud_forest' || area === 'map_opening_cloud_forest'; } // The temporary rescue map shares the biome's sky and mist policy.
   function isNoSkyArea(area) {
@@ -649,6 +655,7 @@
   }
 
   function enclosedDarknessOverlayAlpha(area) {
+    if (window.RuinedForts?.isFortMapId?.(area)) return 0.66; // Ruined forts: dim between their torches, never black.
     if (String(area || '').toLowerCase() === 'map_i_dev_random_ruin') {
       const testSettings = window.DevRandomRuin?.getDarknessSettings?.(); // Random Test Ruin defaults bright for inspection while retaining an explicit den-darkness preview control.
       const rawSeverity = Number(testSettings?.severity);
@@ -1026,11 +1033,13 @@
     const outdoors = !softInterior; // Outdoor player/watch lanterns obey the wilderness visibility fade; enclosed rooms retain their existing behavior.
     const linearInterior = ordinaryBuildingInterior(currentArea); // Only ordinary buildings expand their physical light radius.
     if (ruinTradition === 'kanthic') kanthicMaskProjected = false;
+    const lanternReach = lanternTuning.radiusTiles * ruinLanternScale
+      * (isFortInterior(currentArea) ? FORT_LANTERN_SCALE : linearInterior ? INTERIOR_LIGHT_RADIUS_MULTIPLIER : 1);
     for (const carrier of carriers) {
       if(!carrier.cameraLantern&&!carrier.playerLantern&&!ruinRoomLightAllowed(carrier))continue;
       const visibility = outdoors ? outdoorLightVisibility(carrier.x, carrier.y, carrier.z, lanternTuning.radiusTiles) : 1; // Ignore far-away watch lanterns; carried player light stays nearby.
       if (visibility <= 0) continue;
-      const projected = projectLightMask(carrier.x, carrier.y, carrier.z, lanternTuning.radiusTiles * ruinLanternScale * (linearInterior ? INTERIOR_LIGHT_RADIUS_MULTIPLIER : 1), ctx, carrier.anchor === 'portrait-plane');
+      const projected = projectLightMask(carrier.x, carrier.y, carrier.z, lanternReach, ctx, carrier.anchor === 'portrait-plane');
       if (!projected) continue;
       const { center, radius: shineR, coverage } = projected; // One shared pool projection, independent of emitter visibility.
       const clarityFrac = clamp01(lanternTuning.clarityRadiusTiles / Math.max(0.000001, lanternTuning.radiusTiles));
@@ -1050,7 +1059,7 @@
       }
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
-      const shadows = ruinShadowPolygons(carrier, lanternTuning.radiusTiles * ruinLanternScale * (linearInterior ? INTERIOR_LIGHT_RADIUS_MULTIPLIER : 1)); // Carried light throws stone shadows like a wall torch (was an undefined name that aborted every dark-area overlay frame).
+      const shadows = ruinShadowPolygons(carrier, lanternReach); // Carried light throws stone shadows like a wall torch (was an undefined name that aborted every dark-area overlay frame).
       withRuinRoomLightClip(ctx,carrier,()=>withRuinShadowClip(ctx,shadows,()=>{
         ctx.beginPath();ctx.arc(center.x,center.y,shineR,0,Math.PI*2);ctx.fill();
         if (carrier === kanthicSource || carrier.playerLantern) {
@@ -1068,7 +1077,7 @@
         if(!ruinRoomLightAllowed(carrier))continue;
         const visibility = outdoors ? outdoorLightVisibility(carrier.x, carrier.y, carrier.z, lanternTuning.radiusTiles) : 1; // Weather tint follows the same faded visibility as the matching darkness cutout.
         if (visibility <= 0) continue;
-        const projected = projectLightMask(carrier.x, carrier.y, carrier.z, lanternTuning.radiusTiles * ruinLanternScale * (linearInterior ? INTERIOR_LIGHT_RADIUS_MULTIPLIER : 1), ctx, carrier.anchor === 'portrait-plane');
+        const projected = projectLightMask(carrier.x, carrier.y, carrier.z, lanternReach, ctx, carrier.anchor === 'portrait-plane');
         if (!projected) continue;
         const { center, radius: shineR, coverage } = projected; // Match the darkness reveal's radius and near-camera fade.
         const clarityFrac = clamp01(lanternTuning.clarityRadiusTiles / Math.max(0.000001, lanternTuning.radiusTiles));
@@ -1122,10 +1131,10 @@
       if (visibility <= 0) continue;
       const transmission = interiorLightTransmission(light.x, light.z);
       if (transmission <= 0.005) continue;
-      const projected = projectInteriorLightMask(light.x, light.y, light.z, light.distance * (linearInterior ? INTERIOR_LIGHT_RADIUS_MULTIPLIER : 1), ctx);
+      const projected = projectInteriorLightMask(light.x, light.y, light.z, (linearInterior ? interiorReach(currentArea, light.distance) : light.distance), ctx);
       if (!projected) continue;
       visible.push({ light, center: projected.center, shineR: projected.radius, transmission, visibility: visibility * projected.coverage,
-        shadows:ruinShadowPolygons(light,light.distance * (linearInterior ? INTERIOR_LIGHT_RADIUS_MULTIPLIER : 1)) }); // Reuse one fade factor across light reveal, weather tint and colored glow.
+        shadows:ruinShadowPolygons(light,(linearInterior ? interiorReach(currentArea, light.distance) : light.distance)) }); // Reuse one fade factor across light reveal, weather tint and colored glow.
       if (outdoors) outdoorLightStats.drawn++;
     }
 
@@ -1169,8 +1178,9 @@
 
     ctx.globalCompositeOperation = 'source-over';
     for (const { light, center, shineR, transmission, visibility, shadows } of visible) {
-      const glowR = shineR * (linearInterior ? 1 : 0.62);
-      const glowAlpha = Math.min(0.18, 0.055 + light.intensity * 0.055) * transmission * visibility; // Distant sources cannot leave a glowing dot after the reveal fades.
+      const fort = isFortInterior(currentArea); // A small warm heart only: stacked wide glows read as sunset.
+      const glowR = shineR * (fort ? 0.55 : linearInterior ? 1 : 0.62);
+      const glowAlpha = Math.min(0.18, 0.055 + light.intensity * 0.055) * (fort ? 0.8 : 1) * transmission * visibility; // Distant sources cannot leave a glowing dot after the reveal fades.
       const { r, g, b } = light.color;
       const glow = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, glowR);
       glow.addColorStop(0, `rgba(${r},${g},${b},${glowAlpha})`);

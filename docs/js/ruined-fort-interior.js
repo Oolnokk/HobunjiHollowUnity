@@ -1,9 +1,11 @@
 // Ruined fort and tower interiors: the gently tilted floor of each room and the
-// darker brick floors and ceilings. Loaded before js/ruined-forts.js.
+// darker boarded floors and ceilings. Loaded before js/ruined-forts.js.
 (function (root) {
   'use strict';
 
-  const BRICK_DEPTH = 0.09;   // Floor panels sit this far down so brick faces meet the walking height.
+  const BRICK_DEPTH = 0.09;   // Brickwork over the doors reaches this far above the ceiling line.
+  const BOARD_DEPTH = 0.035;  // Board centres sit this far behind the surface, so their faces meet it.
+  const BOARD_JITTER = 0.3;   // Far tidier than a bandit's jury-rigged gate.
   const CEILING_SHADE = 0.62, FLOOR_SHADE = 0.75;
 
   function hash(text) {
@@ -37,15 +39,12 @@
       + (heights[i + cols + 1] * (1 - tx) + heights[i + cols + 2] * tx) * tz;
   }
 
-  // One brick face per room, with a dark stone backing behind the mortar gaps.
-  function roomFaces(rooms, cornerY, up) {
-    return rooms.flatMap(([x0, y0, x1, y1], i) => {
+  // One boarded panel per room; `up` faces into the room from below, else from above.
+  function roomPanels(rooms, cornerY, up) {
+    return rooms.map(([x0, y0, x1, y1], i) => {
       const at = (x, z) => [x, cornerY(x, z), z];
-      // Wall-face order (bottom-right, top-right, top-left, bottom-left).
-      const v = [at(x1 + 1, y1 + 1), at(x1 + 1, y0), at(x0, y0), at(x0, y1 + 1)];
-      const face = up ? v : [v[3], v[2], v[1], v[0]]; // Reversed winding faces down into the room.
-      const behind = face.map(([x, y, z]) => [x, y + (up ? -0.03 : 0.03), z]);
-      return [{ id: 'r' + i, tag: 'wall', v: face }, { id: 'b' + i, tag: 'chimney', v: behind }];
+      const v = [at(x0, y1 + 1), at(x1 + 1, y1 + 1), at(x1 + 1, y0), at(x0, y0)];
+      return { id: 'r' + i, corners: up ? v : v.reverse() };
     });
   }
 
@@ -97,8 +96,8 @@
     const build = (id, faces, amount) => {
       const piece = { id, gridSize: 1, tileSize: 1, footprint: { cells: [{ x: 0, y: 0 }] }, base: { faces } };
       const group = root.HousePieceGen.buildGroupFromPiece(THREE, piece, 0, 0, {
-        elevationY: 0, wallBuilder, matStone: new THREE.MeshLambertMaterial({ color: 0x2b2926 }),
-        wbOpts: { unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 4, shiftU: 0.02, shiftV: 0.02 } },
+        elevationY: 0, wallBuilder, matStone: wallBuilder.tiledBrickMaterial(0.4375 * 1.5 * 2 / 3, 0.75 * amount), // Brick behind the mortar gaps.
+        wbOpts: { backing: false, unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 4, shiftU: 0.02, shiftV: 0.02 } },
       });
       group.name = id;
       shade(group, amount);
@@ -107,8 +106,15 @@
     };
     const floorTile = (c, r) => rooms.some(([x0, y0, x1, y1]) => c >= x0 && c <= x1 && r >= y0 && r <= y1);
     build('RuinedFortLintels', lintelFaces(doors, (c, r) => sample(heights, cols, rows, c + 0.5, r + 0.5), floorTile, wallHeight), 1);
-    build('RuinedFortFloor', roomFaces(rooms, (x, z) => heights[z * (cols + 1) + x] - BRICK_DEPTH, true), FLOOR_SHADE);
-    return build('RuinedFortCeiling', roomFaces(rooms, () => wallHeight + BRICK_DEPTH, false), CEILING_SHADE);
+    const boards = (id, panels, tone) => {
+      const group = root.JuryRiggedWalls.buildGroup(THREE, panels, { seed: id, decks: true, jitter: BOARD_JITTER, tone });
+      group.name = id;
+      scene.add(group);
+      return group;
+    };
+    const thresholds = doors.filter(([c, r]) => !floorTile(c, r)).map(([c, r]) => [c, r, c, r]);
+    boards('RuinedFortFloor', roomPanels(rooms.concat(thresholds), (x, z) => heights[z * (cols + 1) + x] - BOARD_DEPTH, true), FLOOR_SHADE);
+    return boards('RuinedFortCeiling', roomPanels(rooms, () => wallHeight + BOARD_DEPTH, false), CEILING_SHADE);
   }
 
   root.RuinedFortInterior = { cornerHeights, sample, decorate };

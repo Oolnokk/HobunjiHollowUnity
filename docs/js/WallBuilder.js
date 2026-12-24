@@ -470,6 +470,82 @@
     return material;
   };
 
+  // The wall behind the bricks: a flat surface tiled with the brick face, a
+  // little darker, so mortar gaps never show the void behind a wall. Asked for
+  // with build(panels, { backing: true | { ends, top } }) by building walls.
+  const BACKING_DEPTH = 0.05, BACKING_SHADE = 0.75;
+  const BACKING_CELL = 0.08;  // Grid used to cut a backing around window and door openings.
+  const BACKING_SKIRT = 0.1;  // Floor-level walls reach this far under the floor (fort floors tilt below 0).
+
+  WallBuilder.prototype.backingMaterial = function (tileSize) {
+    const request = this._defaultGlbTintRequest || { pngPath: 'assets/textures/carved_smooth.png' };
+    const key = `${tileSize}|${request.pngPath}|${request.fillColor || ''}`;
+    const cache = this._backingMaterials || (this._backingMaterials = new Map());
+    let material = cache.get(key);
+    if (!material) {
+      // The texture object exists before its image, so tinted clones made early still get it.
+      const map = new THREE.Texture();
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      material = new THREE.MeshLambertMaterial({ color: 0x6f6a62, map, vertexColors: true });
+      material.userData.uvTileSize = tileSize;
+      cache.set(key, material);
+      loadShadeFilled(request.pngPath, request.fillColor, (loaded) => {
+        map.image = loaded.image;
+        if (loaded.colorSpace !== undefined) map.colorSpace = loaded.colorSpace;
+        map.needsUpdate = true;
+        material.color.setHex(0xffffff);
+      });
+    }
+    return material;
+  };
+
+  // Appends one panel's backing to `out` = { position, normal, uv, color, index }.
+  function addBacking(out, corners, tile, ends, top, isOpening) {
+    const [a, b, c, d] = corners;
+    const width = (a.distanceTo(b) + d.distanceTo(c)) / 2, height = (a.distanceTo(d) + b.distanceTo(c)) / 2;
+    if (width < 1e-4 || height < 1e-4) return;
+    const { u, v, n } = quadBasis(a, b, c, d, 0.5, 0.5);
+    const s0 = -ends / width, s1 = 1 + ends / width;
+    const t0 = Math.min(a.y, b.y) <= 0.001 ? -BACKING_SKIRT / height : 0, t1 = 1 + top / height;
+    const nu = isOpening ? Math.ceil(width / BACKING_CELL) : 1, nv = isOpening ? Math.ceil(height / BACKING_CELL) : 1;
+    const emit = (sa, sb, ta, tb) => {
+      const first = out.position.length / 3;
+      for (const [s, t] of [[sa, ta], [sb, ta], [sb, tb], [sa, tb]]) {
+        const p = quadPoint(a, b, c, d, s, t).addScaledVector(n, -BACKING_DEPTH);
+        out.position.push(p.x, p.y, p.z);
+        out.normal.push(n.x, n.y, n.z);
+        out.uv.push(p.dot(u) / tile, p.dot(v) / tile);
+        out.color.push(BACKING_SHADE, BACKING_SHADE, BACKING_SHADE);
+      }
+      out.index.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    };
+    for (let j = 0; j < nv; j++) {
+      const ta = t0 + (t1 - t0) * j / nv, tb = t0 + (t1 - t0) * (j + 1) / nv;
+      let run = null; // Start of the current stretch of solid cells.
+      for (let i = 0; i <= nu; i++) {
+        const s = s0 + (s1 - s0) * i / nu;
+        const solid = i < nu && !(isOpening && isOpening(quadPoint(a, b, c, d, s + (s1 - s0) / nu / 2, (ta + tb) / 2)));
+        if (solid) { if (run === null) run = s; }
+        else if (run !== null) { emit(run, s, ta, tb); run = null; }
+      }
+    }
+  }
+
+  function backingMesh(data, material) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.position, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normal, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uv, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(data.color, 3));
+    geometry.setIndex(data.index);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'Wall:backing';
+    mesh.receiveShadow = true;
+    mesh.userData.noOutline = true; // Textured flat surface, never shell outlined.
+    mesh.userData.wallBacking = true;
+    return mesh;
+  }
+
   /**
    * Recolors the default (Roughbrick1.glb) wall model's own material in place,
    * replacing its baked brick texture with a repo PNG retinted via the same
@@ -613,7 +689,15 @@
       return true;
     };
 
+    const backing = opts.backing ? { position: [], normal: [], uv: [], color: [], index: [] } : null;
+    const backingTile = unitMult * rockScale * 2 / 3; // Two thirds of brick size, as on the ruined forts.
+    const inOpening = excludeZones.length ? point => excludeZones.some(z => {
+      const st = toZoneST(z, point);
+      return Math.abs(st.depth) < 0.3 && st.t > 0 && st.t < 1 && st.s > 0 && st.s < 1 + (z.topRightS - 1) * st.t;
+    }) : null;
+
     for (const p of panels) {
+      if (backing) addBacking(backing, panelCorners(p), backingTile, opts.backing.ends || 0, opts.backing.top || 0, inOpening);
       const recipe = this.recipeLibrary.get(p.wallRecipeId || defaultId);
       if (!recipe) continue;
 
@@ -689,6 +773,7 @@
       root.InstancedMeshBounds?.tag(inst); // Camera-pass and depth-replay culls (js/instanced-mesh-view-cull.js).
       group.add(inst);
     }
+    if (backing?.index.length) group.add(backingMesh(backing, this.backingMaterial(backingTile)));
 
     return group;
   };
@@ -697,6 +782,7 @@
   WallBuilder.disposeGroup = function (group) {
     if (!group) return;
     group.traverse(o => {
+      if (o.userData?.wallBacking) o.geometry.dispose(); // Its material is shared.
       if (o.isInstancedMesh) {
         o.geometry.dispose();
         if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());

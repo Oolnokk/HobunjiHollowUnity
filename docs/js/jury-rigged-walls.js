@@ -1,7 +1,8 @@
 // Jury-rigged wall construction: irregular vertical boards, each knocked askew
 // about its own foot, over horizontal cross-planks that sag about one end and
 // show through the gaps. A wall style beside bricks and stacked logs: takes the
-// same panels as StackedLogWalls (wallStyle 'juryrigged').
+// same panels as StackedLogWalls (wallStyle 'juryrigged'). With `decks`, level
+// panels are laid too, as floorboards along their longer side over a dark underside.
 (function (root) {
   'use strict';
 
@@ -44,7 +45,7 @@
 
   const textureUrl = typeof document !== 'undefined' && document.currentScript?.src // Works from tool pages too.
     ? new URL('../assets/textures/carved_smooth.png', document.currentScript.src).href : null;
-  let ownMaterial = null;
+  let ownMaterial = null, underside = null;
 
   // The fence posts' wood; tool pages without the porch material load the same PNG.
   function defaultMaterial(THREE) {
@@ -57,13 +58,15 @@
     return ownMaterial;
   }
 
-  // options: seed, material, excludeQuads (door and window openings).
+  // options: seed, material, excludeQuads (door and window openings), decks,
+  // jitter (how askew, 1 = a bandit's gate), tone (brightness).
   function buildGroup(THREE, panels, options = {}) {
     const group = new THREE.Group();
     group.name = 'JuryRiggedWalls';
     const matrices = [];
     const behind = new Set(); // Cross-plank instance indices.
-    const rad = d => d * Math.PI / 180;
+    const jitter = options.jitter ?? 1;
+    const rad = d => d * Math.PI / 180 * jitter;
 
     (panels || []).filter(Boolean).forEach((panel, panelIndex) => {
       const corners = panelCorners(THREE, panel);
@@ -76,9 +79,18 @@
       });
       if (normal.lengthSq() < 1e-8) return;
       normal.normalize();
-      if (Math.abs(normal.y) > 0.92) return; // Floors and wall tops are not boarded.
-      const U = new THREE.Vector3(0, 1, 0).cross(normal).normalize();
-      const V = normal.clone().cross(U).normalize();
+      const deck = Math.abs(normal.y) > 0.92;
+      if (deck && !options.decks) return; // Floors and wall tops are not boarded.
+      let U, V;
+      if (deck) {
+        const extent = axis => Math.max(...corners.map(p => p[axis])) - Math.min(...corners.map(p => p[axis]));
+        const along = new THREE.Vector3(extent('x') >= extent('z') ? 1 : 0, 0, extent('x') >= extent('z') ? 0 : 1);
+        V = along.addScaledVector(normal, -along.dot(normal)).normalize();
+        U = V.clone().cross(normal).normalize();
+      } else {
+        U = new THREE.Vector3(0, 1, 0).cross(normal).normalize();
+        V = normal.clone().cross(U).normalize();
+      }
       const origin = corners[0];
       const flat = point => ({ u: point.clone().sub(origin).dot(U), v: point.clone().sub(origin).dot(V) });
       const points = corners.map(flat);
@@ -103,8 +115,15 @@
       for (let u = uMin; u < uMax - 0.06;) {
         const width = Math.min(uMax - u, 0.16 + rng() * 0.16), middle = u + width / 2;
         const span = spanAt(points, middle);
-        u += width + 0.008 + rng() * 0.035;
+        u += width + 0.008 + rng() * 0.035 * jitter;
         if (!span) continue;
+        if (deck) { // Short staggered boards that stop at the edges.
+          for (let v = span[0], next = v + 0.4 + rng() * 1.8; v < span[1] - 0.05; v = next + 0.015, next = v + 1.2 + rng() * 1.2) {
+            const to = Math.min(span[1], next);
+            plank(middle, v, rng() * 0.035 * jitter, V, to - v, width, 0.06, rad((rng() * 2 - 1) * 3), rad((rng() * 2 - 1) * 7));
+          }
+          continue;
+        }
         let runs = [[span[0], span[0] + (span[1] - span[0]) * (0.9 + rng() * 0.17)]];
         for (const o of openings) {
           if (middle < o.u0 || middle > o.u1) continue;
@@ -114,6 +133,17 @@
           if (to - from < 0.12) continue;
           plank(middle, from, rng() * 0.035, V, to - from, width, 0.06, rad((rng() * 2 - 1) * (rng() < 0.15 ? 12 : 6)), rad((rng() * 2 - 1) * 7));
         }
+      }
+
+      if (deck) { // Nothing shows through the gaps but shadow.
+        underside ||= new THREE.MeshLambertMaterial({ color: 0x2a2119, side: THREE.DoubleSide });
+        const flatPoints = corners.map(p => p.clone().addScaledVector(normal, -0.045));
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(flatPoints.flatMap(p => [p.x, p.y, p.z]), 3));
+        geometry.setIndex(flatPoints.slice(2).flatMap((_, i) => [0, i + 1, i + 2]));
+        geometry.computeVertexNormals();
+        group.add(new THREE.Mesh(geometry, underside));
+        return;
       }
 
       // Cross-planks behind the boards.
@@ -140,7 +170,7 @@
       const shade = new THREE.Color();
       matrices.forEach((m, i) => {
         boards.setMatrixAt(i, m);
-        boards.setColorAt(i, shade.setScalar(behind.has(i) ? 0.62 : 1)); // Shadowed cross-planks read through the gaps.
+        if (behind.size || options.tone) boards.setColorAt(i, shade.setScalar((behind.has(i) ? 0.62 : 1) * (options.tone ?? 1))); // Shadowed cross-planks read through the gaps.
       });
       boards.name = 'JuryRiggedBoards';
       boards.castShadow = boards.receiveShadow = true;

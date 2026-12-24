@@ -293,21 +293,21 @@
     return null;
   }
 
-  function custodyLocked(entry) { return (entry.jail && window.JailSystem?.locked?.(entry.mapId, entry.col, entry.row) === true) || vaultLocked(entry); }
-  function vaultLocked(entry) { return window.RuinedForts?.doorLocked?.(entry.mapId, entry.col, entry.row) === true; } // Ruined fort vaults.
+  function custodyLocked(entry) { return (entry.jail && window.JailSystem?.locked?.(entry.mapId, entry.col, entry.row) === true) || !!fortLock(entry); }
+  function fortLock(entry) { return window.RuinedForts?.doorLock?.(entry.mapId, entry.col, entry.row) || null; } // Ruined fort vaults and barred doors.
 
   function interactableFor(entry) {
     return {
       navigationDoor: true, // Allows the travel provider to identify doors without querying unrelated furniture.
       getButtons() {
-        if (custodyLocked(entry)) return [{ icon: '🔒', label: vaultLocked(entry) ? 'Locked — the captain holds it' : 'Locked — serving sentence', action: 'obj_door_toggle', style: 'primary', allowed: false }];
+        if (custodyLocked(entry)) return [{ icon: '🔒', label: fortLock(entry)?.label || 'Locked — serving sentence', action: 'obj_door_toggle', style: 'primary', allowed: false }];
         if (entry.cutsceneOwner) return [];
         if (!entry.active) return [{ icon: '🚪', label: 'Open Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];
         if (entry.handOpened) return [{ icon: '🚪', label: 'Close Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];
         return [];
       },
       onAction(action) {
-        if (custodyLocked(entry)) return { ok: false, message: vaultLocked(entry) ? 'The vault stays locked while the captain lives.' : 'The cell is locked until your sentence ends.' };
+        if (custodyLocked(entry)) return { ok: false, message: fortLock(entry)?.message || 'The cell is locked until your sentence ends.' };
         if (entry.cutsceneOwner) return { ok: false, message: 'The door is controlled by a cutscene.' };
         if (action !== 'obj_door_toggle') return { ok: false, message: 'Unknown action.' };
         if (entry.active) {

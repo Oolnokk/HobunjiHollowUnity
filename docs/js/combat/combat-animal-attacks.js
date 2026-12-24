@@ -385,7 +385,8 @@
       const splits = Math.max(1, Math.ceil(Math.hypot(dx, dy) / maxStep));
       for (let i = 0; i < splits; i++) {
         const nx = c.x + dx / splits, ny = c.y + dy / splits;
-        if (deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx)) {
+        const petAtDoor = c.isCompanion && !c.banditCompanion && window.InteriorDoorTiles?.blocksBox(c.areaId, nx / deps.TILE, ny / deps.TILE, state.lungeCollideRadiusPx / deps.TILE); // Pets never lunge through a shut door.
+        if (petAtDoor || (deps.canOccupyAt && !deps.canOccupyAt(nx, ny, state.lungeCollideRadiusPx))) {
           if (motion?.wind) rs.commitMovement?.(c, motion, i / splits, window.Combat?.deps?.movementFootingDepleted);
           return 'blocked';
         }
