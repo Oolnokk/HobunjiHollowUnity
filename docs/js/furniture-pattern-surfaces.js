@@ -205,6 +205,7 @@
     };
   }
 
+  const RETRY_DELAYS_MS = [6000, 15000, 45000]; // First delay outlasts RepoPatternLibrary's failed-load cooldown.
   const ASSET_BASE = globalThis.document?.currentScript?.src ? new URL('../', document.currentScript.src).href : ''; // docs/, from any page that loads this module.
   const backdrops = new Map(); // Texture file name -> promise of its image.
   function loadBackdrop(name) {
@@ -653,6 +654,7 @@
         releaseTexture(ownedTexture);
       });
       let generation = 0; // Discard stale atlas loads if an instance is resized again before composition finishes.
+      let retries = 0; // A dropped pattern fetch must not hide the surface (e.g. a whole banner) for the rest of the session.
       overlay.userData.refreshPatternAtlas = size => {
         const request = ++generation; // Each rescale owns one asynchronous atlas generation.
         overlay.userData.patternReady = renderTile(record, null, size).then(canvas => { // Preview callers can await the exact atlas uploaded by this surface.
@@ -666,7 +668,13 @@
           else installEngravingGlow(overlay, ownedTexture.texture, mesh, record); // A separate additive pass makes only the cut-out glyph pixels emit light.
           releaseTexture(previousTexture);
           if (record.mode === 'glass') syncGlass(mesh);
-        }).catch(error => { if (!disposed && request === generation) { overlay.visible = false; overlay.userData.furniturePattern.status = error.message; settle(); } });
+        }).catch(error => {
+          if (disposed || request !== generation) return;
+          overlay.visible = false; overlay.userData.furniturePattern.status = error.message; settle();
+          const delay = RETRY_DELAYS_MS[retries++];
+          if (delay) setTimeout(() => { if (!disposed && request === generation) overlay.userData.refreshPatternAtlas(size); }, delay);
+          else console.warn('[FurniturePatternSurfaces] giving up on pattern', record.patternId || 'custom', error);
+        });
       };
       overlay.onBeforeRender(); // Build the first atlas while invisible; later render hooks react only to resizing.
       if (overlay.userData.furniturePattern.status === 'skipped') { settle(); mesh.remove(overlay); material.dispose(); geometry.dispose(); } // Slivers too small to show a motif cost a draw call and an atlas for nothing.

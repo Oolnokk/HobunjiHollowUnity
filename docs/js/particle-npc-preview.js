@@ -24,7 +24,7 @@
   "js/pattern-library.js?v=20261026hPlayerDefaults5",
   "js/repo-pattern-library.js?v=20261111h873ccf1",
   "js/pattern-authoring.js?v=20261213h9617047",
-  "js/furniture-pattern-surfaces.js?v=20261222hb68a1e5",
+  "js/furniture-pattern-surfaces.js?v=20261224he8f61be",
   "config/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/faceted-rocks.js?v=20261120h4dacd76",
