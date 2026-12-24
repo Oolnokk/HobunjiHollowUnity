@@ -6,6 +6,11 @@
     "w": 1,
     "d": 1
   },
+  "wallFlushMount": {
+    "anchor": [0, 0.94, -0.015],
+    "leanDeg": 10.2,
+    "depth": 0.22
+  },
   "parts": [
     {
       "id": "rod",

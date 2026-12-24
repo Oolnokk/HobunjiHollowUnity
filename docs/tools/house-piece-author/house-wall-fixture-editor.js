@@ -14,6 +14,7 @@ export function mountHouseWallFixtures(ctx) {
       <option value="wideWindow">Wide window</option><option value="sign">Wall sign</option>
       <option value="generalStoreSign">Authored General Store sign</option>
       <option value="innSign">Authored Inn sign</option>
+      <option value="watchhouseWallBanner">Watchhouse wall banner</option>
       <option value="authoredWallFurniture">Authored sign / banner by key</option>
       <option value="torch">Wall torch</option></select>
       <label class="field">Authored furniture key<input id="hwfAuthoredKey" placeholder="e.g. a wall-banner key"></label>
@@ -151,7 +152,7 @@ export function mountHouseWallFixtures(ctx) {
     if(!api.validFace(face)){status('Select a wall-tagged quad, not a roof/floor/door.');return;}
     const key=$('hwfKind').value;
     const defaults=api.PRESETS[key];
-    const authored=['generalStoreSign','innSign','authoredWallFurniture'].includes(key);
+    const authored=['generalStoreSign','innSign','watchhouseWallBanner','authoredWallFurniture'].includes(key);
     const sourceKey=key==='authoredWallFurniture' ? $('hwfAuthoredKey').value.trim() : key;
     let authoredOpts={};
     if(authored){
@@ -161,10 +162,14 @@ export function mountHouseWallFixtures(ctx) {
         const response=await fetch('../../config/furniture-authored/'+encodeURIComponent(sourceKey)+'.json');
         if(response.ok)data=await response.json();
       }catch(error){status('Could not load authored furniture: '+error.message);return;}
-      if(!data?.wallOrnament?.anchor||!data.wallOrnament?.extendableSupport){
-        status('This sign/banner needs wallOrnament.anchor and extendableSupport in its authored JSON.');return;
+      const flushMount=data?.wallFlushMount;
+      if(!flushMount&&(!data?.wallOrnament?.anchor||!data.wallOrnament?.extendableSupport)){
+        status('This sign/banner needs wallFlushMount, or wallOrnament.anchor and extendableSupport, in its authored JSON.');return;
       }
-      authoredOpts={authoredFurnitureKey:sourceKey,
+      authoredOpts=flushMount?{authoredFurnitureKey:sourceKey,
+        authoredAnchor:flushMount.anchor,authoredAttachmentNormal:[0,0,-1],flushLeanDeg:flushMount.leanDeg,
+        authoredScale:[1,1,1],orientation:'flush',depth:flushMount.depth,bodyOutset:0}
+      :{authoredFurnitureKey:sourceKey,
         authoredAnchor:data.wallOrnament.anchor,
         authoredAttachmentNormal:data.wallOrnament.normal,
         supportExtension:data.wallOrnament.extendableSupport,
