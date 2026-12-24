@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   if (window.InstrumentPatternLoadout) return;
-  const DEFAULT_SLOTS = Object.freeze(['direct', 'arp-forward-reverse-16', 'tremolo-16', 'strum-1']); // Used for any instrument that has no saved choices.
+  const DEFAULT_SLOTS = Object.freeze(['direct', 'strum-bar', 'tremolo-16', 'strum-1']); // Used for any instrument that has no saved choices.
   const SLOT_LABELS = Object.freeze(['Up', 'Right', 'Down', 'Left']); // Shown in Loadout and used by the performance cross.
   let loadoutsByInstrument = Object.create(null); // Current character's instrument-key-to-pattern assignments.
   let loadedCharacterId = null; // Prevents carrying a previous character's choices into a newly loaded character.

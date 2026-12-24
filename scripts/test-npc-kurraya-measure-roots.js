@@ -21,22 +21,12 @@ function section(start, end) {
   return scripts[0].slice(from, to);
 }
 
-const patterns = section('  const NPC_AUTO_PICK_PATTERNS', '  const DEFAULT_AUTO_PICK_SLOTS');
-const library = {
-  direct: {kind:'direct'},
-  'tremolo-16': {kind:'tremolo'},
-  'tremolo-burst-16': {kind:'tremolo'},
-  'arp-forward-8': {kind:'arp'},
-  'arp-reverse-8': {kind:'arp'},
-  'strum-reggae-8': {kind:'strum'},
-};
+const patterns = section('  function randomNpcAutoPickPattern', '  const DEFAULT_AUTO_PICK_SLOTS');
 for (let i = 0; i <= 100; i++) {
   const selected = vm.runInNewContext(patterns + '\nrandomNpcAutoPickPattern();', {
-    AUTO_PICK_PATTERN_LIBRARY: library,
-    GAME_OVERWORLD_MUSIC: false,
     Math: {random: () => i / 101, floor: Math.floor},
   });
-  assert.ok(['arp','strum'].includes(library[selected]?.kind), 'NPC picked forbidden pattern: ' + selected);
+  assert.ok(['strum-1','strum-bar','tremolo-8','tremolo-triplet'].includes(selected), 'NPC picked forbidden pattern: ' + selected);
 }
 const backupStart = section('    async startBackupPreviewSong(songId)', '    async startAmbientLead(songId, footstepSampleUrl)'); // Backup audio represents the NPC lead, not the human's own picking pattern.
 assert.match(backupStart, /const mode = randomNpcAutoPickPattern\(\)/,

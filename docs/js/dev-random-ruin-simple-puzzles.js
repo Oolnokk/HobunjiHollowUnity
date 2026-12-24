@@ -362,7 +362,7 @@
   function playKurrayaPlateNote(index, tuning) {
     const midi=window.KurrayaPuzzle?.pitchFor?.(index,tuning); // The bronze plate uses the same currently selected scale as the eight-note puzzle instrument.
     if (!Number.isFinite(midi)) return;
-    window.AudioSystem?.playObjectSfx?.({url:KURRAYA_NOTE_URL,volume:.58,pitchVarianceMul:0},1,Math.pow(2,(midi-60)/12));
+    window.AudioSystem?.playObjectSfx?.({url:KURRAYA_NOTE_URL,volume:.58,pitchVarianceMul:0},1,Math.pow(2,(midi-72)/12));
   }
 
   function playStoneUnlockKchunk() {

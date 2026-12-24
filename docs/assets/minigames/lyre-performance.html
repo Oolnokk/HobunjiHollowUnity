@@ -1030,7 +1030,7 @@
     <div class="modal-body">
       <section class="card">
         <h3>Four-way layout</h3>
-        <p class="auto-pick-rule-note"><strong>Up, Right, Down, and Left are all assignable.</strong> Single Note is available as a slot choice alongside every automatic pattern. Every arpeggio definition begins with the melody note, and every generated strum voices the held melody as its highest note.</p>
+        <p class="auto-pick-rule-note"><strong>Up, Right, Down, and Left are all assignable.</strong> Single Note is available as a slot choice alongside every automatic pattern. Generated strums voice the held melody as its highest note.</p>
         <div class="auto-pick-slot-grid" id="autoPickSlotGrid">
           <label class="auto-pick-slot-field"><strong>Up</strong><select data-auto-pick-slot="0"></select><small>Cross up / left stick up.</small></label>
           <label class="auto-pick-slot-field"><strong>Right</strong><select data-auto-pick-slot="1"></select><small>Cross right / left stick right.</small></label>
@@ -1285,7 +1285,7 @@
 <div class="toast" id="toast">Saved</div>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=8"></script>
+<script src="../../js/picking-patterns.js?v=20261224kurlab1"></script>
 <script src="../../js/kurraya-hidden-songs.js?v=3"></script>
 <script>
 (() => {
@@ -1353,6 +1353,7 @@
   const AMBIENT_AUDIO_LOOKAHEAD_MS = 180; // Festival notes survive a missed scheduler tick without queueing far past scene changes.
   const AMBIENT_AUDIO_POLL_MS = 25; // One timer per active NPC transport, independent of the paint cadence.
   const TRANSPORT_AUDIO_LOOKAHEAD_MS = PULSE_LOOKAHEAD_MS; // Keeps the metronome/footstep and chord-root pad on the same ahead-of-time audio grid as automatic Kurraya notes.
+  const REGISTER_SHIFT = -12; // Every pitched sound plays an octave below its written note number; saved songs and tunings keep their numbers.
   const HARMONY_REGISTER_OFFSET = -12; // Keeps left-stick arpeggios and right-stick chord strums one octave below direct notes.
   const PAD_ROOT_REGISTER_OFFSET = -24; // Places the accompaniment two octaves below the melody tonic, using the regular sampler's full pitch shift.
   const PAD_SYNTH_CROSSFADE_S = 0.8; // Lets adjacent roots melt into each other instead of making the pad announce every chord change.
@@ -1403,53 +1404,27 @@
     left:['1','3','5','7','9','11','13','15'],
     right:['2','4','6','8','10','12','14','16']
   };
-  const AUTO_PICK_PATTERN_LIBRARY = { // V80: real-world-inspired automatic picking and strumming figures available to the four editable directional slots.
-    direct:{label:'Single Note',short:'SINGLE',ringLabel:'SINGLE',kind:'direct',division:1,category:'Direct',tradition:'Universal',description:'One human melody attack with no automatic continuation.'},
-    'arp-forward-8':{label:'Climb',short:'CLIMB',ringLabel:'CLIMB',kind:'arp',division:2,arpStyle:'forward',category:'Arpeggio',tradition:'Built-in',description:'Melody first, then a compact ascending broken chord.'},
-    'arp-reverse-8':{label:'Tumble',short:'TUMBLE',ringLabel:'TUMBLE',kind:'arp',division:2,arpStyle:'reverse',category:'Arpeggio',tradition:'Built-in',description:'Melody first, then a compact descending broken chord.'},
-    'arp-forward-reverse-16':{label:'Swell',short:'SWELL',ringLabel:'SWELL',kind:'arp',division:4,arpStyle:'forwardReverse',category:'Arpeggio',tradition:'Built-in',description:'A melody-led rising roll followed by a melody-led falling roll.'},
-    'arp-alternating-8':{label:'Seesaw',short:'SEESAW',ringLabel:'SEESAW',kind:'arp',division:2,arpStyle:'alternating',category:'Arpeggio',tradition:'Built-in',description:'Each new melody input alternates between forward and reverse rolls.'},
-    'arp-alberti-16':{label:'Braid',short:'BRAID',ringLabel:'BRAID',kind:'arp',division:4,arpStyle:'alberti',category:'Arpeggio',tradition:'Built-in',description:'Low, high, middle, high, with the melody first.'},
-    'arp-baroque-16':{label:'Lattice',short:'LATTICE',ringLabel:'LATTICE',kind:'arp',division:4,arpStyle:'baroque',category:'Arpeggio',tradition:'Built-in',description:'A symmetrical broken-chord cycle that returns through the inner voices.'},
-    'arp-romantic-triplet':{label:'Cascade',short:'CASCADE',ringLabel:'CASCADE',kind:'arp',division:3,arpStyle:'romantic',category:'Arpeggio',tradition:'Built-in',description:'A wide melody-led sweep through low and high registers.'},
-    'tremolo-8':{label:'Flutter',short:'FLUTTER',ringLabel:'FLUTTER',kind:'tremolo',division:2,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Even repeated melody attacks twice per beat.'},
-    'tremolo-16':{label:'Shimmer',short:'SHIMMER',ringLabel:'SHIMMER',kind:'tremolo',division:4,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Even repeated melody attacks four times per beat.'},
-    'tremolo-triplet':{label:'Ripple',short:'RIPPLE',ringLabel:'RIPPLE',kind:'tremolo',division:3,tremStyle:'steady',category:'Tremolo',tradition:'Built-in',description:'Three repeated melody attacks per beat.'},
-    'tremolo-burst-16':{label:'Stutter',short:'STUTTER',ringLabel:'STUTTER',kind:'tremolo',division:4,tremStyle:'burst',category:'Tremolo',tradition:'Built-in',description:'Three rapid melody attacks followed by one subdivision of space.'},
-    'strum-down-4':{label:'Tread',short:'TREAD',ringLabel:'TREAD',kind:'strum',division:1,strumStyle:'down',category:'Strum',tradition:'Built-in',description:'Melody first, then one downstroke each beat.'},
-    'strum-alternating-8':{label:'Swing',short:'SWING',ringLabel:'SWING',kind:'strum',division:2,strumStyle:'alternating',category:'Strum',tradition:'Built-in',description:'Melody first, then alternating eighth-note downstrokes and upstrokes.'},
-    'strum-pop-8':{label:'Skip',short:'SKIP',ringLabel:'SKIP',kind:'strum',division:2,strumStyle:'pop',category:'Strum',tradition:'Built-in',description:'A four-beat syncopated strum with two deliberate gaps.'},
-    'strum-reggae-8':{label:'Backstep',short:'BACKSTEP',ringLabel:'BACKSTEP',kind:'strum',division:2,strumStyle:'reggae',category:'Strum',tradition:'Built-in',description:'A short melody-top chord on each offbeat.'},
-    'strum-bossa-16':{label:'Sidle',short:'SIDLE',ringLabel:'SIDLE',kind:'strum',division:4,strumStyle:'bossa',category:'Strum',tradition:'Built-in',description:'A two-beat syncopated melody-top chord pattern.'},
-    'strum-rasgueado-16':{label:'Flurry',short:'FLURRY',ringLabel:'FLURRY',kind:'strum',division:4,strumStyle:'rasgueado',category:'Strum',tradition:'Built-in',description:'A rapid down–down–up finger-strum burst after the melody.'},
-    'strum-waltz':{label:'Sway',short:'SWAY',ringLabel:'SWAY',kind:'strum',division:1,strumStyle:'waltz',category:'Strum',tradition:'Built-in',description:'A three-beat melody-led down–up–up cycle.'},
-    'strum-bluegrass-8':{label:'Trot',short:'TROT',ringLabel:'TROT',kind:'strum',division:2,strumStyle:'bluegrass',category:'Strum',tradition:'Built-in',description:'Alternates a low-plus-melody hit with a crisp melody-top chord.'}
+  // Only the basic figures ship; anything fancier is authored in the Picking Pattern Workshop.
+  const gallop = (window.PickingPatterns?.BUILTINS || [])[0];
+  const AUTO_PICK_PATTERN_LIBRARY = {
+    direct:{label:'Single Note',short:'SINGLE',ringLabel:'SINGLE',kind:'direct',division:1,category:'Melody',description:'Only the written melody sounds; no automatic notes are added.'},
+    ...(gallop ? {[gallop.id]:{...gallop,kind:'custom',label:gallop.name,short:'GALLOP',ringLabel:'GALLOP',category:'Strum',description:'A galloping open strum on every beat.'}} : {}),
+    'strum-bar':{label:'Bar Strum',short:'BAR STRUM',ringLabel:'BAR',kind:'strum',division:2,category:'Strum',description:'One downstroke on the first beat of each bar, left to ring.'},
+    'tremolo-triplet':{label:'Triplet Tremolo',short:'TRIPLET',ringLabel:'TRIP',kind:'tremolo',division:3,category:'Tremolo',description:'Three melody attacks per beat.'},
+    'tremolo-8':{label:'8th Tremolo',short:'8TH TREM',ringLabel:'8TH',kind:'tremolo',division:2,category:'Tremolo',description:'Two melody attacks per beat.'},
+    'tremolo-16':{label:'16th Tremolo',short:'16TH TREM',ringLabel:'16TH',kind:'tremolo',division:4,category:'Tremolo',description:'Four melody attacks per beat.'},
+    'tremolo-32':{label:'32nd Tremolo',short:'32ND TREM',ringLabel:'32ND',kind:'tremolo',division:8,category:'Tremolo',description:'Eight melody attacks per beat.'}
   };
-  // The game keeps both versions of these, so the classic one needs its own identifier.
-  for (const id of ['arp-forward-8','arp-alternating-8','tremolo-8']) AUTO_PICK_PATTERN_LIBRARY[`${id}-classic`] = AUTO_PICK_PATTERN_LIBRARY[id];
-  for (const figure of window.PickingPatterns?.BUILTINS || []) AUTO_PICK_PATTERN_LIBRARY[figure.id] = {...figure,kind:'custom',label:figure.name,short:figure.name.toUpperCase(),ringLabel:figure.name.toUpperCase(),category:'Strum',description:'A galloping open strum on every beat.'};
-  const KURRAYA_LAB_PATTERN_CHOICES = Object.freeze([
-    {id:'direct',label:'Single Note',category:'Melody',description:'Only the written melody sounds; no automatic notes are added.'},
-    {id:'arp-forward-8',label:'Rise',category:'Arpeggio',description:'A broken chord climbs through the bar, expanding or compressing to its length.'},
-    {id:'arp-reverse-8',label:'Fall',category:'Arpeggio',description:'A broken chord descends through the bar and follows its accents.'},
-    {id:'arp-forward-reverse-16',label:'Wave',category:'Arpeggio',description:'The chord rises and falls once per bar, however many beats the bar contains.'},
-    {id:'arp-alternating-8',label:'Alternate',category:'Arpeggio',description:'Successive melody notes exchange upward and downward broken-chord directions.'},
-    {id:'arp-alberti-16',label:'Weave',category:'Arpeggio',description:'Low, high, and inner voices interleave, with emphasis at each beat group.'},
-    {id:'tremolo-8',label:'Pulse',category:'Rhythm',description:'Repeated melody notes articulate the beat groups at a lighter, even subdivision.'},
-    {id:'strum-alternating-8',label:'Chord Strokes',category:'Rhythm',description:'Chord attacks follow the main accents while quieter notes connect the groups.'}
-  ]); // Music Lab broad sound shapes only; existing gameplay pattern identifiers and saved four-way slots remain compatible.
   const KURRAYA_LAB_METERS = Object.freeze([
     {id:'original',label:'Original · 6/8 intro → 3/4 melody'},
     ...['2/4','3/4','4/4','5/4','6/8','7/8','9/8','12/8'].map(id=>({id,label:id}))
   ]); // Standalone audition alternatives, never silently replacing gameplay's authored mixed meter.
   const FRETTED_PLUCK_MODES = AUTO_PICK_PATTERN_LIBRARY; // Compatibility alias used by the existing automatic-pick scheduler and preview system.
-  const NPC_AUTO_PICK_PATTERNS = Object.keys(AUTO_PICK_PATTERN_LIBRARY).filter(id => ['arp','strum'].includes(AUTO_PICK_PATTERN_LIBRARY[id].kind)); // NPC performance selection only; player loadouts still offer Single Note and every tremolo.
   function randomNpcAutoPickPattern() {
-    const approved = ['arp-forward-8','arp-forward-reverse-16','arp-alternating-8','arp-forward-8-classic','arp-reverse-8','arp-alternating-8-classic','strum-1','strum-rasgueado-16','strum-waltz']; // Marked Keep in the workshop.
-    const pool = GAME_OVERWORLD_MUSIC ? approved : NPC_AUTO_PICK_PATTERNS;
-    return pool[Math.floor(Math.random() * pool.length)] || 'arp-forward-8';
+    const pool = ['strum-1','strum-bar','tremolo-8','tremolo-triplet']; // NPCs never play a bare Single Note.
+    return pool[Math.floor(Math.random() * pool.length)] || 'strum-1';
   }
-  const DEFAULT_AUTO_PICK_SLOTS = ['direct','arp-forward-reverse-16','tremolo-16','strum-1']; // Up, Right, Down, Left defaults for the four-way slottable Auto Pick cross.
+  const DEFAULT_AUTO_PICK_SLOTS = ['direct','strum-bar','tremolo-16','strum-1']; // Up, Right, Down, Left defaults for the four-way slottable Auto Pick cross.
   // Hobunji's own authored songbook — replaces the earlier public-domain
   // placeholder tunes with the one real song, transcribed from Foroji's
   // theme MIDI (When the Kirrinji Bloom) at 100 quarter-BPM, C major with
@@ -1570,7 +1545,7 @@
     pluckLegatoHandoffs:0, // Counts seamless melody/held-fret changes in the mobile instrument debug display.
     autoPickCompatChannelIndex:0, // Rotates prepared mobile sample channels across note and strum attacks to preserve polyphonic tails.
     autoReleaseTail:null, // Keeps every tapped automatic pattern alive through the current beat boundary after release.
-    nextSlowArpDirection:'forward', // Alternates the base-rate arpeggio between forward and reverse rolls on successive melody inputs.
+
     lastPluckTapErrorMs:null, // Exposes the latest immediate melody attack's signed offset from its nearest intended beat.
     markers:{trimStart:0,loopIn:0.36,loopOut:1.03,trimEnd:1.45},
     pendingCachedSample:null, // Holds IndexedDB PCM until an AudioContext exists to receive it.
@@ -1651,14 +1626,14 @@
     customSongs:{}, // Persistent user-authored songs keyed by custom:<id>; loaded separately from sampler settings.
     midiStudio:{parsed:null,project:null,fileName:'',status:'idle',lastError:''}, // Holds the in-memory MIDI parser/editor state without serializing the raw file.
     selectedSong:'when-the-kininjis-bloom',
-    songAuditionVariant:'lab',customFigures:{}, // Picking Pattern Workshop session state.
+    songAuditionVariant:'builtin',customFigures:{},scalePreviewTimers:[], // Picking Pattern Workshop session state.
     songAuditionPattern:'direct', // Lab-only successful-preview picking style, separate from the player's four saved auto-pick slots.
     songAuditionMeter:'original', // Lab-only meter choice; original mixed 6/8→3/4 remains the default for gameplay.
     gameplaySelection:'freeplay', // V86: the song selector doubles as the Free Play/song mode switch.
     bpm:104,
     hitWindow:170,
     ambientOnly:false, // Hidden NPC performances never consume keyboard/controller input or interrupt their generated song.
-    game:{active:false,startTime:0,pausedAt:0,pauseAccum:0,events:[],score:0,combo:0,hits:0,attempts:0,total:0,travelMs:3000,endAt:0,songType:null,beatMs:0,quarterBeatMs:0,timeSignature:[4,4],beatGrouping:[4],countInBeats:4,countInMs:0,totalSongBeats:0,demoActive:false,demoMode:null,demoNextSlowArpDirection:'forward',backupAccompaniment:false}, // Song notes, metronome, harmony, auto-pick, and successful-preview playback all read this shared beat transport.
+    game:{active:false,startTime:0,pausedAt:0,pauseAccum:0,events:[],score:0,combo:0,hits:0,attempts:0,total:0,travelMs:3000,endAt:0,songType:null,beatMs:0,quarterBeatMs:0,timeSignature:[4,4],beatGrouping:[4],countInBeats:4,countInMs:0,totalSongBeats:0,demoActive:false,demoMode:null,backupAccompaniment:false}, // Song notes, metronome, harmony, auto-pick, and successful-preview playback all read this shared beat transport.
     log:[]
   };
 
@@ -1693,7 +1668,7 @@
   }
 
   function midiName(midi) {
-    const rounded = Math.round(midi);
+    const rounded = Math.round(midi) + REGISTER_SHIFT; // Name the pitch that is heard.
     return `${NOTE_NAMES[(rounded % 12 + 12) % 12]}${Math.floor(rounded / 12) - 1}`;
   }
 
@@ -1701,20 +1676,20 @@
     return value > 0 ? `+${value}` : String(value);
   }
 
-  function populateNoteSelect(select, low = 36, high = 84) {
+  function populateNoteSelect(select, low = 36, high = 84, recorded = false) {
     select.innerHTML = '';
     for (let midi = low; midi <= high; midi++) {
       const option = document.createElement('option');
       option.value = String(midi);
-      option.textContent = midiName(midi);
+      option.textContent = midiName(recorded ? midi - REGISTER_SHIFT : midi); // A recording's root names what is in the file.
       select.appendChild(option);
     }
   }
 
   function initSelects() {
-    populateNoteSelect(refs.sampleRoot, 24, 96);
+    populateNoteSelect(refs.sampleRoot, 24, 96, true);
     populateNoteSelect(refs.tonicSelect, 24, 60);
-    if (refs.rootPadSampleRoot) populateNoteSelect(refs.rootPadSampleRoot, 24, 84);
+    if (refs.rootPadSampleRoot) populateNoteSelect(refs.rootPadSampleRoot, 24, 84, true);
     refs.scaleSelect.innerHTML = SCALE_NAMES.map(name => `<option value="${name}">${name}</option>`).join('');
     refs.harmonyProgression.innerHTML = HARMONY_PATTERN_NAMES.map(name => `<option value="${name}">${harmonyPatternLabel(name)}</option>`).join('');
     refs.sampleRoot.value = String(state.sampleRootMidi);
@@ -1882,23 +1857,12 @@
     return AUTO_PICK_PATTERN_LIBRARY[mode] || state.customFigures?.[mode] || AUTO_PICK_PATTERN_LIBRARY.direct; // Custom figures exist only in the Music Lab session.
   }
 
-  // True when a figure plays the Music Lab way: in the game and Lab auditions, unless the Lab asks for the classic version.
-  function usesAdaptiveFigure(mode) {
-    return mode !== 'direct' && !state.game?.classicFigures && (state.game?.labAdaptiveAutoPick === true || (GAME_OVERWORLD_MUSIC && mode !== 'arp-reverse-8')) // In game, Fall keeps its classic version.
-     
-      && KURRAYA_LAB_PATTERN_CHOICES.some(choice => choice.id === mode);
-  }
+  // Figures written against the bar (rather than counted from the press) keep their place in it across taps.
+  function followsBar(definition) { return definition?.kind === 'custom' || definition?.kind === 'strum'; }
 
-  function autoPickDivision(mode) {
-    return usesAdaptiveFigure(mode) ? 2 : automaticPatternDefinition(mode).division; // Adaptive figures run on one eighth-note grid.
-  }
+  function autoPickDivision(mode) { return automaticPatternDefinition(mode).division; }
 
-  function automaticPluckLabel(mode = state.pluckInputMode) {
-    const labChoice = usesAdaptiveFigure(mode)
-      ? KURRAYA_LAB_PATTERN_CHOICES.find(choice => choice.id === mode)
-      : null; // Name the figure that is actually sounding.
-    return labChoice?.label || automaticPatternDefinition(mode).label;
-  }
+  function automaticPluckLabel(mode = state.pluckInputMode) { return automaticPatternDefinition(mode).label; }
 
   function fourWayIndex(x, y) {
     if (Math.abs(x) > Math.abs(y)) return x >= 0 ? 1 : 3; // Right / Left.
@@ -2588,205 +2552,29 @@
     return ((Math.round(midi) % 12) + 12) % 12;
   }
 
-  function pitchClassDistance(firstPitchClass, secondPitchClass) {
-    const directDistance = Math.abs(pitchClass(firstPitchClass) - pitchClass(secondPitchClass)); // Used when selecting which chord tone the melody replaces.
-    return Math.min(directDistance, 12 - directDistance);
-  }
-
-  function alteredChordPitchClasses(melodyMidi, clock = sharedTransportData()) {
-    const harmony = currentHarmonyData(clock);
-    const melodyPitchClass = pitchClass(melodyMidi); // Anchors the altered chord before any octave or roll ordering is chosen.
-    const triadPitchClasses = harmony.bankOffsets.slice(0,3).map(offset => pitchClass(state.tonicMidi + offset)); // Reads the current chord's root, third, and fifth independently of register.
-    const [rootPitchClass,thirdPitchClass,fifthPitchClass] = triadPitchClasses;
-    const chordSlots = [rootPitchClass,fifthPitchClass,rootPitchClass,thirdPitchClass]; // Preserves the earlier four-string root–fifth–root–third guitar shape without assigning octaves yet.
-
-    if (!triadPitchClasses.includes(melodyPitchClass)) {
-      const slotCounts = chordSlots.reduce((counts, chordPitchClass) => { // Lets a duplicated root be the preferred replacement when distances tie, preserving the other root string.
-        counts[chordPitchClass] = (counts[chordPitchClass] || 0) + 1;
-        return counts;
-      },{});
-      let replacementIndex = 0;
-      let replacementScore = Infinity;
-      chordSlots.forEach((chordPitchClass,index) => {
-        const duplicatedPreference = slotCounts[chordPitchClass] > 1 ? -0.25 : 0;
-        const laterDuplicatePreference = index * -0.001;
-        const score = pitchClassDistance(chordPitchClass,melodyPitchClass) + duplicatedPreference + laterDuplicatePreference;
-        if (score < replacementScore) {
-          replacementScore = score;
-          replacementIndex = index;
-        }
-      });
-      chordSlots[replacementIndex] = melodyPitchClass;
-    }
-
-    const melodySlotIndex = chordSlots.indexOf(melodyPitchClass); // Reserves exactly one altered-chord string for the actual melody attack.
-    const remainingPitchClasses = chordSlots.filter((_,index) => index !== melodySlotIndex);
-    return {melodyPitchClass,triadPitchClasses,chordSlots,remainingPitchClasses};
-  }
-
-  function uniquePermutations(values) {
-    const permutations = []; // Enumerates the six possible three-string orders so the chosen voicing can minimize jumps from the melody.
-    const visit = (remaining,current) => {
-      if (!remaining.length) {
-        const key = current.join(',');
-        if (!permutations.some(entry => entry.key === key)) permutations.push({key,values:current.slice()});
-        return;
-      }
-      remaining.forEach((value,index) => visit(remaining.slice(0,index).concat(remaining.slice(index + 1)),current.concat(value)));
-    };
-    visit(values,[]);
-    return permutations.map(entry => entry.values);
-  }
-
-  function nextDirectionalMidi(referenceMidi,targetPitchClass,direction) {
-    const referencePitchClass = pitchClass(referenceMidi); // Finds the nearest occurrence of a chord tone strictly along the selected roll direction.
-    if (direction === 'down') {
-      let downwardDistance = (referencePitchClass - pitchClass(targetPitchClass) + 12) % 12;
-      if (downwardDistance === 0) downwardDistance = 12;
-      return referenceMidi - downwardDistance;
-    }
-    let upwardDistance = (pitchClass(targetPitchClass) - referencePitchClass + 12) % 12;
-    if (upwardDistance === 0) upwardDistance = 12;
-    return referenceMidi + upwardDistance;
-  }
-
-  function voiceAlteredChordFromMelody(melodyMidi,direction = 'up',clock = sharedTransportData()) {
-    const alteredChord = alteredChordPitchClasses(melodyMidi,clock); // Supplies the octave-agnostic chord that every roll must voice.
-    let bestVoicing = null;
-    let bestScore = Infinity;
-    uniquePermutations(alteredChord.remainingPitchClasses).forEach(order => {
-      const voicedMidis = [];
-      const jumps = [];
-      let referenceMidi = melodyMidi;
-      order.forEach(targetPitchClass => {
-        const voicedMidi = nextDirectionalMidi(referenceMidi,targetPitchClass,direction);
-        voicedMidis.push(voicedMidi);
-        jumps.push(Math.abs(voicedMidi - referenceMidi));
-        referenceMidi = voicedMidi;
-      });
-      const span = Math.abs((voicedMidis.at(-1) ?? melodyMidi) - melodyMidi);
-      const largestJump = Math.max(0,...jumps);
-      const squaredMovement = jumps.reduce((total,jump) => total + jump * jump,0);
-      const score = span * 4 + largestJump * 3 + squaredMovement; // Favors a compact, evenly moving guitar roll instead of a detached melody leap.
-      if (score < bestScore) {
-        bestScore = score;
-        bestVoicing = voicedMidis;
-      }
-    });
-    return {alteredChord,midis:[melodyMidi,...(bestVoicing || [])]};
-  }
-
-  function smartArpeggioMidis(fretMidi,direction = 'forward',clock = sharedTransportData()) {
-    const rollDirection = direction === 'reverse' ? 'down' : 'up'; // Forward rises away from the melody; reverse falls away from it.
-    return voiceAlteredChordFromMelody(fretMidi,rollDirection,clock).midis;
-  }
-
-
-  function assignSlowArpDirection(fret) {
-    if (!fret) return 'forward';
-    if (fret.slowRollDirection === 'forward' || fret.slowRollDirection === 'reverse') return fret.slowRollDirection;
-    fret.slowRollDirection = state.nextSlowArpDirection === 'reverse' ? 'reverse' : 'forward';
-    state.nextSlowArpDirection = fret.slowRollDirection === 'forward' ? 'reverse' : 'forward';
-    return fret.slowRollDirection;
-  }
-
-  function melodyTopStrumMidis(fretMidi, voicing = 'full', clock = sharedTransportData()) {
+  function melodyTopStrumMidis(fretMidi, clock = sharedTransportData()) {
     const lowerChord = chordStrumMidis(clock).map(midi => {
       let voiced = midi;
       while (voiced >= fretMidi) voiced -= 12; // Every accompaniment string stays below the melody by construction.
       return voiced;
     }).sort((a,b) => a - b);
-    const lowerVoices = voicing === 'boom' ? lowerChord.slice(0,2) : lowerChord.slice(0,5);
+    const lowerVoices = lowerChord.slice(0,5);
     return [...lowerVoices,fretMidi]; // The held melody is always the highest note in every automatic strum.
   }
 
-  function automaticPatternSteps(fretMidi, fret, mode = state.pluckInputMode, clock = null) {
+  function automaticPatternSteps(fretMidi, mode = state.pluckInputMode, clock = null) {
     const definition = automaticPatternDefinition(mode);
-    const noteStep = (midi, velocity = 1) => ({type:'note',midi,velocity});
-    const restStep = () => ({type:'rest'});
-    const strumStep = (direction = 'down', velocity = .82, gate = .42, voicing = 'full') => ({type:'strum',direction,velocity,gate,voicing});
-    const boomStep = (velocity = .82, gate = .55) => ({type:'boom',velocity,gate});
-    if (definition.kind === 'direct') return {steps:[noteStep(fretMidi)],label:'single note'}; // Single Note never generates a bar-long repetition, regardless of Lab meter.
+    const noteStep = {type:'note',midi:fretMidi,velocity:1};
     if (definition.kind === 'custom') {
       const harmonyClock = clock || sharedTransportData();
       return {steps:window.PickingPatterns.compile(definition,pickingVoiceTable(fretMidi,harmonyClock),harmonyClock.meter),label:definition.label};
     }
-    if (usesAdaptiveFigure(mode)) {
-      const harmonyClock = clock || sharedTransportData(); // Lab figures follow the sounding meter instead of a fixed number of notes per pattern.
-      const meter = harmonyClock.meter;
-      const barSlots = Math.max(2,Math.round(meter.measureQuarterBeats * 2)); // One eighth-note step each: e.g. 3/4 = 6, 5/4 = 10, 7/8 = 7.
-      const accentSlots = new Set(meter.groupStarts.map(beat => Math.round(beat * meter.quarterUnitsPerBeat * 2))); // Starts of 3+3 or 2+2+3 groups.
-      const rising = definition.kind === 'arp' && mode !== 'arp-reverse-8' ? smartArpeggioMidis(fretMidi,'forward',harmonyClock) : null;
-      const falling = mode === 'arp-reverse-8' || mode === 'arp-alternating-8' ? smartArpeggioMidis(fretMidi,'reverse',harmonyClock) : null; // Never compute unused chord permutations for simple pulses and strokes.
-      const direction = definition.arpStyle === 'alternating' ? assignSlowArpDirection(fret) : 'forward'; // A new melody changes the direction, not the bar clock.
-      const roll = direction === 'reverse' ? falling : rising;
-      const lower = mode === 'arp-alberti-16'
-        ? melodyTopStrumMidis(fretMidi,'full',harmonyClock).slice(0,-1).sort((a,b) => a - b)
-        : []; // The low/high weave is the only choice that needs a second chord voicing.
-      const low = lower[0] ?? fretMidi - 12;
-      const inner = lower[Math.floor((lower.length - 1) / 2)] ?? fretMidi - 7;
-      const high = lower.at(-1) ?? fretMidi - 3;
-      const steps = Array.from({length:barSlots},(_,slot) => {
-        const groupStart = accentSlots.has(slot);
-        const velocity = slot === 0 ? 1 : groupStart ? .98 : slot % 2 === 0 ? .82 : .7; // Audible meter accents without changing note timing.
-        const progress = slot / Math.max(1,barSlots - 1);
-        if (mode === 'tremolo-8') return noteStep(fretMidi,velocity);
-        if (mode === 'strum-alternating-8') {
-          if (slot === 0) return noteStep(fretMidi,velocity);
-          if (groupStart || (meter.denominator === 4 && slot % 2 === 0)) {
-            return strumStep(slot % 2 ? 'up' : 'down',velocity,.45); // Simple meters get strokes on each quarter; compound meters follow their grouped accents.
-          }
-          return slot % 2 === 0 ? noteStep(fretMidi,.64) : restStep();
-        }
-        if (mode === 'arp-forward-8') return noteStep(rising[Math.round(progress * (rising.length - 1))],velocity);
-        if (mode === 'arp-reverse-8') return noteStep(falling[Math.round(progress * (falling.length - 1))],velocity);
-        if (mode === 'arp-forward-reverse-16') {
-          const wave = progress < .5 ? progress * 2 : (1 - progress) * 2;
-          return noteStep(rising[Math.round(wave * (rising.length - 1))],velocity);
-        }
-        if (mode === 'arp-alternating-8') return noteStep(roll[Math.floor(progress * roll.length) % roll.length],velocity);
-        const weave = [fretMidi,low,high,inner,high,low]; // Pitch contour, not a particular fixed-meter historical figure.
-        return noteStep(weave[slot % weave.length],velocity);
-      });
-      return {steps,label:KURRAYA_LAB_PATTERN_CHOICES.find(choice=>choice.id===mode)?.label.toLowerCase() || 'adaptive figure'};
-    }
-    if (definition.kind === 'tremolo') {
-      if (definition.tremStyle === 'burst') return {steps:[noteStep(fretMidi),noteStep(fretMidi,.94),noteStep(fretMidi,.9),restStep()],label:'three-stroke tremolo burst'};
-      return {steps:[noteStep(fretMidi)],label:definition.division === 3 ? 'triplet tremolo' : `${definition.division === 4 ? 'rapid' : 'measured'} tremolo`};
-    }
     if (definition.kind === 'strum') {
-      const patterns = {
-        down:[noteStep(fretMidi),strumStep('down')],
-        alternating:[noteStep(fretMidi),strumStep('up'),strumStep('down'),strumStep('up')],
-        pop:[noteStep(fretMidi),restStep(),strumStep('down'),strumStep('up'),restStep(),strumStep('up'),strumStep('down'),strumStep('up')],
-        reggae:[noteStep(fretMidi),strumStep('down',.72,.26)],
-        bossa:[noteStep(fretMidi),restStep(),strumStep('down',.72,.48),strumStep('up',.66,.38),restStep(),strumStep('down',.76,.48),restStep(),strumStep('up',.68,.38)],
-        rasgueado:[noteStep(fretMidi),strumStep('down',.78,.3),strumStep('down',.74,.3),strumStep('up',.82,.34)],
-        waltz:[noteStep(fretMidi),strumStep('down',.78,.56),strumStep('up',.68,.5)],
-        bluegrass:[noteStep(fretMidi),strumStep('down',.76,.34),boomStep(.84,.52),strumStep('up',.72,.34)]
-      };
-      return {steps:patterns[definition.strumStyle] || patterns.reggae,label:definition.label.toLowerCase()};
+      const meter = (clock || sharedTransportData()).meter;
+      const barSlots = Math.max(1,Math.round(meter.measureQuarterBeats * definition.division));
+      return {steps:Array.from({length:barSlots},(_,slot) => slot ? {type:'rest'} : {type:'strum',direction:'down',velocity:.95}),label:'bar strum'};
     }
-    const harmonyClock = clock || sharedTransportData(); // One snapshot ensures every voice in this roll belongs to the same scheduled chord.
-    const ascending = smartArpeggioMidis(fretMidi,'forward',harmonyClock);
-    const descending = smartArpeggioMidis(fretMidi,'reverse',harmonyClock);
-    const lower = melodyTopStrumMidis(fretMidi,'full',harmonyClock).slice(0,-1).sort((a,b) => a - b);
-    const low = lower[0] ?? fretMidi - 12;
-    const mid = lower[Math.floor((lower.length - 1) / 2)] ?? fretMidi - 7;
-    const high = lower.at(-1) ?? fretMidi - 3;
-    const styles = {
-      forward:{steps:ascending.map(midi => noteStep(midi)),label:'forward roll'},
-      reverse:{steps:descending.map(midi => noteStep(midi)),label:'reverse roll'},
-      forwardReverse:{steps:[...ascending,...descending].map(midi => noteStep(midi)),label:'forward–reverse roll'},
-      alberti:{steps:[fretMidi,low,high,mid,high].map(midi => noteStep(midi)),label:'braid'},
-      baroque:{steps:[fretMidi,low,mid,high,mid,low].map(midi => noteStep(midi)),label:'lattice'},
-      romantic:{steps:[fretMidi,low - 12,low,mid,high,fretMidi + 12].map((midi,index) => noteStep(midi,index === 1 ? .72 : .84)),label:'cascade'}
-    };
-    if (definition.arpStyle === 'alternating') {
-      const direction = assignSlowArpDirection(fret);
-      return direction === 'reverse' ? styles.reverse : styles.forward;
-    }
-    return styles[definition.arpStyle] || styles.forward;
+    return {steps:[noteStep],label:definition.label.toLowerCase()}; // Single Note and the tremolos repeat the melody pitch.
   }
 
   // The pitches behind each row of the workshop's piano roll, for the chord sounding at one moment.
@@ -2896,7 +2684,6 @@
     if (!fret || !state.pluckInputMode || automaticPatternDefinition().kind === 'direct') return null;
     const interval = pluckIntervalMs(state.pluckInputMode);
     if (!(interval > 0)) return null;
-    if (automaticPatternDefinition().arpStyle === 'alternating') assignSlowArpDirection(fret); // Each new alternating-roll input consumes the next direction.
     const timing = Number.isFinite(fret.beatAnchorAt) ? {beatAnchorAt:fret.beatAnchorAt,errorMs:fret.tapErrorMs || 0,beatMs:Number.isFinite(fret.beatMs) ? fret.beatMs : automaticTapTiming(fret.pressedAt || nowMs()).beatMs} : automaticTapTiming(fret.pressedAt || nowMs());
     const pressedAt = Number.isFinite(fret.pressedAt) ? fret.pressedAt : nowMs();
     const division = Math.max(1,autoPickDivision(state.pluckInputMode) || Math.round(timing.beatMs / interval));
@@ -3102,7 +2889,7 @@
   }
 
   function midiFrequency(midi) {
-    return 440 * Math.pow(2, (midi - 69) / 12);
+    return 440 * Math.pow(2, (midi + REGISTER_SHIFT - 69) / 12);
   }
 
   function rootPadTargetMidi(clock = sharedTransportData()) {
@@ -3249,7 +3036,7 @@
     const filter = context.createBiquadFilter();
     const gain = context.createGain();
     rootSource.buffer = buffer;
-    rootSource.playbackRate.setValueAtTime(Math.pow(2, (rootMidi - state.rootPadSampleRootMidi) / 12), now);
+    rootSource.playbackRate.setValueAtTime(Math.pow(2, (rootMidi + REGISTER_SHIFT - state.rootPadSampleRootMidi) / 12), now);
     if (buffer.duration > 0.12) {
       const loopStart = Math.min(0.025, buffer.duration * 0.08);
       const loopEnd = Math.max(loopStart + 0.05, buffer.duration - Math.min(0.025, buffer.duration * 0.08));
@@ -3511,7 +3298,6 @@
     releaseAllInputs();
     state.layoutPreset = nextPreset;
     state.pluckInputMode = (nextPreset === 'five-bank-auto' || nextPreset === 'four-group-auto') ? normalizeAutoPickSlots()[0] : null; // Four-way Auto Pick begins in the configured Up slot.
-    if (nextPreset === 'five-bank-auto' || nextPreset === 'four-group-auto') state.nextSlowArpDirection = 'forward'; // Makes the first slow-arpeggio input predictably start with a forward roll.
     state.modeSources.clear();
     state.fourGroupShiftSources.clear();
     state.fourGroupShiftCounter = 0;
@@ -3584,11 +3370,11 @@
     if (isFrettedPluckLayout()) {
       const entries = [
         {label:'TREM<br>8',angle:0,className:'pluck-mode-slot'},
-        {label:'F↔R<br>16',angle:90,className:'pluck-mode-slot'},
+        {label:'TRIP<br>LET',angle:90,className:'pluck-mode-slot'},
         {label:'TREM<br>16',angle:180,className:'pluck-mode-slot'},
-        {label:'FWD<br>8',angle:270,className:'pluck-mode-slot'}
+        {label:'TREM<br>32',angle:270,className:'pluck-mode-slot'}
       ];
-      const order = ['tremolo-8','arp-forward-reverse-16','tremolo-16','arp-forward-8'];
+      const order = ['tremolo-8','tremolo-triplet','tremolo-16','tremolo-32'];
       renderStickRing(refs.arpRing, 'fretted-pluck', entries, order.indexOf(state.pluckInputMode));
       refs.arpNub.textContent = state.pluckInputMode ? automaticPluckLabel() : 'PICK';
       refs.strumNub.textContent = 'STRUM';
@@ -3639,7 +3425,7 @@
   }
 
   function playbackDataForMidi(midi) {
-    const realTimeRate = Math.pow(2, (midi - state.sampleRootMidi) / 12); // Fallback path is already browser-native and low latency.
+    const realTimeRate = Math.pow(2, (midi + REGISTER_SHIFT - state.sampleRootMidi) / 12); // Fallback path is already browser-native and low latency.
     const baseMarkers = validatedMarkers();
     const cached = state.pitchCache.get(Math.round(midi));
     if (!cached) return {buffer:state.buffer, playbackRate:realTimeRate, markers:baseMarkers, cached:false};
@@ -3730,7 +3516,7 @@
   }
 
   function mediaPlaybackRate(midi) {
-    const semitones = midi - state.sampleRootMidi; // Pitch follows only the selected note; sticks control selection and triggering.
+    const semitones = midi + REGISTER_SHIFT - state.sampleRootMidi; // Pitch follows only the selected note; sticks control selection and triggering.
     return clamp(Math.pow(2, semitones / 12), 0.125, 8);
   }
 
@@ -4257,9 +4043,9 @@
     const definition = automaticPatternDefinition();
     const fretMidi = noteMidi(fret.noteIndex, fret.modeOffset);
     const pulseClock = sharedTransportData(pulseTarget); // Use the harmony that will sound at the scheduled subdivision, not the previous chord from audio look-ahead.
-    const pattern = automaticPatternSteps(fretMidi,fret,state.pluckInputMode,pulseClock);
+    const pattern = automaticPatternSteps(fretMidi,state.pluckInputMode,pulseClock);
     const songStep = Math.round((pulseClock.transportElapsedMs - (state.game.active ? pulseClock.countInMs : 0)) / pluckIntervalMs(state.pluckInputMode));
-    const patternIndex = definition.kind === 'custom' || usesAdaptiveFigure(state.pluckInputMode) ? modulo(songStep,pattern.steps.length) : state.pluckStep % pattern.steps.length; // Lab figures keep their place in the bar across taps.
+    const patternIndex = followsBar(definition) ? modulo(songStep,pattern.steps.length) : state.pluckStep % pattern.steps.length;
     const step = pattern.steps[patternIndex];
     state.pluckStep += 1;
     fret.autoPulseCount = (fret.autoPulseCount || 0) + 1;
@@ -4294,8 +4080,8 @@
           const gestureChannel = canUseCompatibilitySampler() ? nextAutomaticMediaChannel() : null; // A fresh prepared voice leaves the previous pluck ringing.
           const voice = gateVoice(await playAuditoryOnlyMidi(step.midi,voiceKey,0.78 * (step.velocity || 1) * (step.midi === fretMidi ? 1 : ACCOMPANIMENT_GAIN),gestureChannel,true,pulseTarget));
           if (voice) refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()} · ${pattern.label}:</strong> ${patternIndex === 0 ? 'auditory melody return' : 'auditory chord voice'} ${midiName(step.midi)} · automatic continuation only · ${currentHarmonyData().chordName}`;
-        } else if (step?.type === 'strum' || step?.type === 'boom') {
-          const voicing = step.type === 'boom' ? melodyTopStrumMidis(fretMidi,'boom',pulseClock) : melodyTopStrumMidis(fretMidi,step.voicing || 'full',pulseClock);
+        } else if (step?.type === 'strum') {
+          const voicing = melodyTopStrumMidis(fretMidi,pulseClock);
           const ordered = step.direction === 'up' ? voicing.slice().reverse() : voicing;
           ordered.forEach((midi,stringIndex) => {
             const stringDelay = stringIndex * STRUM_NOTE_DELAY_MS; // Matches the fast sweep used for manual chords and previews.
@@ -4307,7 +4093,7 @@
               gateVoice(voice);
             },stringDelay);
           });
-          refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()}:</strong> melody-top ${step.type === 'boom' ? 'boom' : `${step.direction || 'down'} strum`} · ${pattern.label} · automatic continuation only`;
+          refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()}:</strong> melody-top ${step.direction || 'down'} strum · ${pattern.label} · automatic continuation only`;
         } else {
           refs.transportStatus.innerHTML = `<strong>${automaticPluckLabel()}:</strong> rhythmic space · ${pattern.label}`;
         }
@@ -4395,8 +4181,8 @@
       else voice = await startSamplerVoice(state.sampleRootMidi, voiceKey, 0.92);
       if (!voice) return;
       registerVoice(voiceKey, voice);
-      refs.transportStatus.innerHTML = `<strong>Sample preview:</strong> ${midiName(state.sampleRootMidi)} · ${state.sampleName} · ${voice.kind === 'media' ? 'mobile output' : 'Web Audio'}`;
-      log('Previewed sample root', `${state.sampleName}, ${midiName(state.sampleRootMidi)}, ${voice.kind}`);
+      refs.transportStatus.innerHTML = `<strong>Sample preview:</strong> ${midiName(state.sampleRootMidi - REGISTER_SHIFT)} · ${state.sampleName} · ${voice.kind === 'media' ? 'mobile output' : 'Web Audio'}`;
+      log('Previewed sample root', `${state.sampleName}, ${midiName(state.sampleRootMidi - REGISTER_SHIFT)}, ${voice.kind}`);
     } catch (error) {
       log('Sample preview failed', `${error.name}: ${error.message}`);
       toast(`Preview failed: ${error.message}`, 2800);
@@ -4693,7 +4479,7 @@
       return;
     }
     const horizontal = Math.abs(x) >= Math.abs(y);
-    const mode = horizontal ? (x < 0 ? 'arp-forward-8' : 'arp-forward-reverse-16') : (y < 0 ? 'tremolo-8' : 'tremolo-16');
+    const mode = horizontal ? (x < 0 ? 'tremolo-32' : 'tremolo-triplet') : (y < 0 ? 'tremolo-8' : 'tremolo-16');
     startFrettedPluckMode(mode,source);
   }
 
@@ -5483,7 +5269,7 @@
     if (generation !== state.pitchCacheGeneration || !state.buffer) return null;
     const OfflineContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     if (!OfflineContext) throw new Error('OfflineAudioContext is unavailable.');
-    const sourceRate = Math.pow(2, (midi - state.sampleRootMidi) / 12);
+    const sourceRate = Math.pow(2, (midi + REGISTER_SHIFT - state.sampleRootMidi) / 12);
     const frameCount = Math.max(1, Math.ceil(state.buffer.length / Math.max(0.01, sourceRate)));
     const offline = new OfflineContext(1, frameCount, state.buffer.sampleRate);
     const source = offline.createBufferSource();
@@ -5504,7 +5290,7 @@
     if ((state.pitchCacheStatus.startsWith('building') || state.pitchCacheStatus.startsWith('ready')) && state.pitchCacheTargetCount > 0) return;
     const generation = state.pitchCacheGeneration;
     const targets = playablePitchMidis();
-    const estimatedBytes = targets.reduce((sum, midi) => sum + Math.ceil(state.buffer.length / Math.pow(2, (midi - state.sampleRootMidi) / 12)) * 4, 0);
+    const estimatedBytes = targets.reduce((sum, midi) => sum + Math.ceil(state.buffer.length / Math.pow(2, (midi + REGISTER_SHIFT - state.sampleRootMidi) / 12)) * 4, 0);
     const safeTargets = estimatedBytes > 96 * 1048576 ? targets.slice(0, 4) : targets; // Prevents a long source sample from consuming phone memory twenty times over.
     state.pitchCacheTargetCount = safeTargets.length;
     state.pitchCacheStatus = estimatedBytes > 96 * 1048576 ? 'limited to open bank' : 'building';
@@ -5716,7 +5502,7 @@
     schedulePitchCacheBuild();
     schedulePersistImportedSample();
     saveSettings();
-    const pitchText = pitch ? `${pitch.frequency.toFixed(1)} Hz → ${midiName(state.sampleRootMidi)} (${Math.round(pitch.confidence*100)}% correlation)` : 'pitch uncertain; root note left unchanged';
+    const pitchText = pitch ? `${pitch.frequency.toFixed(1)} Hz → ${midiName(state.sampleRootMidi - REGISTER_SHIFT)} (${Math.round(pitch.confidence*100)}% correlation)` : 'pitch uncertain; root note left unchanged';
     refs.analysisReadout.textContent = `Analyzed ${buffer.duration.toFixed(2)} s: ${pitchText}. Trim ${state.markers.trimStart.toFixed(3)}–${state.markers.trimEnd.toFixed(3)} s; loop ${state.markers.loopIn.toFixed(3)}–${state.markers.loopOut.toFixed(3)} s.`;
     log(silent ? 'Background analysis complete' : 'Auto analysis complete', pitchText);
     if (!silent) toast('Analysis complete');
@@ -5826,7 +5612,7 @@
 
   function updateSampleUI() {
     const sourceLabel = state.sampleImported ? 'imported' : 'built-in';
-    refs.sampleStatus.innerHTML = `<strong>${escapeHtml(state.sampleName)}</strong> · ${sourceLabel} · root ${midiName(state.sampleRootMidi)}`;
+    refs.sampleStatus.innerHTML = `<strong>${escapeHtml(state.sampleName)}</strong> · ${sourceLabel} · root ${midiName(state.sampleRootMidi - REGISTER_SHIFT)}`;
     refs.sampleRoot.value = String(state.sampleRootMidi);
     updateMarkerOutputs();
   }
@@ -6105,11 +5891,11 @@
     const selects = $$('[data-auto-pick-slot]');
     const refresh = () => {
       selects.forEach((select,index) => {
-        select.innerHTML = selectablePatterns.map(([id,definition]) => `<option value="${id}">${definition.label} · ${definition.tradition}</option>`).join('');
+        select.innerHTML = selectablePatterns.map(([id,definition]) => `<option value="${id}">${definition.label}</option>`).join('');
         select.value = state.autoPickSlots[index];
       });
       const library = $('#autoPickPatternLibrary');
-      if (library) library.innerHTML = selectablePatterns.map(([,definition]) => `<article class="auto-pick-library-card"><header><b>${definition.label}</b><em>${definition.category}</em></header><p><strong>${definition.tradition}.</strong> ${definition.description}</p></article>`).join('');
+      if (library) library.innerHTML = selectablePatterns.map(([,definition]) => `<article class="auto-pick-library-card"><header><b>${definition.label}</b><em>${definition.category}</em></header><p>${definition.description}</p></article>`).join('');
       updateArpeggioUI();
       updatePitchLabels();
       try { parent.postMessage({source:'hobunji-music-minigame',type:'auto-pick-slots'},'*'); } catch (_) {}
@@ -6125,7 +5911,7 @@
       }
       saveSettings();
       refresh();
-      refs.transportStatus.innerHTML = `<strong>Left-stick Slot ${index + 1}:</strong> ${automaticPatternDefinition(nextMode).label} · ${automaticPatternDefinition(nextMode).tradition}`;
+      refs.transportStatus.innerHTML = `<strong>Left-stick Slot ${index + 1}:</strong> ${automaticPatternDefinition(nextMode).label}`;
       log('Auto-pick slot changed',`slot ${index + 1} · ${nextMode}`);
     }));
     refresh();
@@ -7135,10 +6921,8 @@
 
   function demoAutomaticPattern(event, mode) {
     const melodyMidi = noteMidi(event.noteIndex,event.modeOffset);
-    const fret = {noteIndex:event.noteIndex,modeOffset:event.modeOffset,slowRollDirection:state.game.demoNextSlowArpDirection};
-    const pattern = automaticPatternSteps(melodyMidi,fret,mode);
-    if (automaticPatternDefinition(mode).arpStyle === 'alternating') state.game.demoNextSlowArpDirection = fret.slowRollDirection === 'forward' ? 'reverse' : 'forward';
-    return {melodyMidi,fret,steps:pattern.steps,label:pattern.label}; // Keep the preview's chosen alternating-roll direction while letting later pulses follow new chords.
+    const pattern = automaticPatternSteps(melodyMidi,mode);
+    return {melodyMidi,steps:pattern.steps,label:pattern.label};
   }
 
   function scheduleSuccessfulPreviewContinuation(event,eventIndex,queueAttack = null,fromGameTime = null) {
@@ -7158,7 +6942,7 @@
     const pattern = demoAutomaticPattern(event,mode);
     // Authored figures keep their other notes on a beat where the melody attacks; built-in figures skip that step.
     const onsetStep = Math.round(performanceAt / interval);
-    const underMelody = definition.kind === 'custom' && resumeAt === performanceAt && Math.abs(onsetStep * interval - performanceAt) <= 2;
+    const underMelody = followsBar(definition) && resumeAt === performanceAt && Math.abs(onsetStep * interval - performanceAt) <= 2;
     if (underMelody) { gridStep = onsetStep; nextPerformanceAt = interval * gridStep; }
     const generation = state.demoGeneration;
     while (state.game.countInMs + nextPerformanceAt < stopAt - 2) {
@@ -7177,17 +6961,15 @@
           },delay);
         };
         const pulseClock = sharedTransportData(scheduledAt); // Match the harmony and meter at the scheduled attack, not whatever chord happens to sound on callback arrival.
-        const voicedPattern = automaticPatternSteps(pattern.melodyMidi,pattern.fret,mode,pulseClock); // Revoice each subdivision from its scheduled harmony without resetting alternating direction.
+        const voicedPattern = automaticPatternSteps(pattern.melodyMidi,mode,pulseClock); // Revoice each subdivision from its scheduled harmony.
         const step = voicedPattern.steps[pulseStep % voicedPattern.steps.length];
         const voiceKey = queueAttack ? null : `demo-auto:${generation}:${eventIndex}:${pulseStep}:${++state.previewCounter}`;
         if (step?.type === 'note') play(step.midi,voiceKey,0.76 * (step.velocity || 1));
         else if (step?.type === 'chord') {
           step.midis.forEach((midi,index) => play(midi,`${voiceKey}:n${index}`,0.76 * step.velocity / Math.sqrt(step.midis.length)));
         }
-        else if (step?.type === 'strum' || step?.type === 'boom') {
-          const voicing = step.type === 'boom'
-            ? melodyTopStrumMidis(pattern.melodyMidi,'boom',pulseClock)
-            : melodyTopStrumMidis(pattern.melodyMidi,step.voicing || 'full',pulseClock);
+        else if (step?.type === 'strum') {
+          const voicing = melodyTopStrumMidis(pattern.melodyMidi,pulseClock);
           const ordered = step.direction === 'up' ? voicing.slice().reverse() : voicing;
           ordered.forEach((midi,stringIndex) => play(midi,`${voiceKey}:${stringIndex}`,0.4 * (step.velocity || 1),stringIndex));
         }
@@ -7493,7 +7275,7 @@
     state.hitWindow = Number($('#difficultySelect').value) || 170;
     const song = generateSong(type, state.bpm, options);
     clearNoteElements();
-    state.game = {active:true,startTime:nowMs(),pausedAt:0,pauseAccum:0,events:song.events,score:0,combo:0,hits:0,attempts:0,total:song.events.length,travelMs:3000,endAt:song.endAt,songType:type,beatMs:song.beatMs,quarterBeatMs:song.quarterBeatMs,timeSignature:song.timeSignature,beatGrouping:song.beatGrouping,countInBeats:song.countInBeats,countInMs:song.countInMs,totalSongBeats:song.totalSongBeats,demoActive:!!demoMode,demoMode,demoNextSlowArpDirection:'forward',labMeterOverride:options.labMeterOverride || null,labAdaptiveAutoPick:options.labAdaptiveAutoPick === true,classicFigures:options.classicFigures === true,backupAccompaniment:!!options.backupAccompaniment,loopDemo:!!options.loopDemo,proceduralAmbient:!!options.proceduralAmbient};
+    state.game = {active:true,startTime:nowMs(),pausedAt:0,pauseAccum:0,events:song.events,score:0,combo:0,hits:0,attempts:0,total:song.events.length,travelMs:3000,endAt:song.endAt,songType:type,beatMs:song.beatMs,quarterBeatMs:song.quarterBeatMs,timeSignature:song.timeSignature,beatGrouping:song.beatGrouping,countInBeats:song.countInBeats,countInMs:song.countInMs,totalSongBeats:song.totalSongBeats,demoActive:!!demoMode,demoMode,labMeterOverride:options.labMeterOverride || null,labAdaptiveAutoPick:options.labAdaptiveAutoPick === true,classicFigures:options.classicFigures === true,backupAccompaniment:!!options.backupAccompaniment,loopDemo:!!options.loopDemo,proceduralAmbient:!!options.proceduralAmbient};
     document.body.classList.toggle('backup-accompaniment',!!state.game.backupAccompaniment);
     state.visibilityPauseStarted = 0;
     state.lastHarmonyStep = -1;
@@ -7969,7 +7751,7 @@
       `Audio: ${state.audioContext?.state || 'not started'} | master ${Math.round(state.masterVolume * 100)}% | mix K/P/M ${Math.round(state.kurrayaMixLevel * 100)}/${Math.round(state.padMixLevel * 100)}/${Math.round(state.metronomeMixLevel * 100)}% | WebAudio RMS ${state.outputRms.toFixed(4)} peak ${state.outputPeak.toFixed(4)}`,
       `Buffer: ${state.buffer ? `${state.buffer.duration.toFixed(3)}s / ${state.buffer.numberOfChannels}ch / ${state.buffer.sampleRate}Hz` : 'none'} | imported output ${state.playbackEngine} | cache ${state.sampleCacheStatus}`,
       `Pitch cache: ${state.pitchCacheStatus} | ${state.pitchCacheReadyCount}/${state.pitchCacheTargetCount} prepared | mode ${state.pitchCacheMode}`,
-      `Sample: ${state.sampleName} | ${state.sampleImported ? 'imported' : 'fallback'} | root ${midiName(state.sampleRootMidi)} | mode ${state.playMode}`,
+      `Sample: ${state.sampleName} | ${state.sampleImported ? 'imported' : 'fallback'} | root ${midiName(state.sampleRootMidi - REGISTER_SHIFT)} | mode ${state.playMode}`,
       `Flute: ${HOSTED_FLUTE_PERFORMANCE ? (state.fluteVoice && !state.fluteVoice.released ? midiName(state.fluteVoice.midi) + ' sounding' : 'silent') + ' | one voice / eighth-grid release' : 'not equipped'} | fast strum ${STRUM_NOTE_DELAY_MS} ms/string`, // Existing on-screen Mobile Debug reports the actual single flute voice without devtools.
       `Import: ${state.sourceChannels} source ch → ${state.monoStrategy} | corr ${state.stereoCorrelation.toFixed(2)} | gain ×${state.sampleNormalizationGain.toFixed(2)} | peak ${state.samplePeakDb.toFixed(1)} dBFS`,
       `Markers: ${marker.trimStart.toFixed(3)} > ${marker.loopIn.toFixed(3)} ⇄ ${marker.loopOut.toFixed(3)} > ${marker.trimEnd.toFixed(3)}`,
@@ -8249,6 +8031,36 @@
         mix:musicLabMixState()
       };
     },
+    // Scale Workshop: player-built note sets, held only for this engine session.
+    registerScale(name,steps = []) {
+      const key = String(name || '').trim();
+      const octave = [...new Set([0,...steps])].filter(step => Number.isInteger(step) && step >= 0 && step < 12).sort((a,b) => a - b);
+      if (!key || octave.length < 3) throw new RangeError('A scale needs a name and at least three notes.');
+      if (!SCALE_NAMES.includes(key)) SCALE_NAMES.push(key);
+      SCALES[key] = [...octave,...octave.map(step => step + 12)];
+      if (state.scaleName === key) applyPerformanceScale(key,{persist:false});
+      return this.scaleAuditionState();
+    },
+    removeScale(name) {
+      const index = SCALE_NAMES.indexOf(name);
+      if (index < 0) return this.scaleAuditionState();
+      SCALE_NAMES.splice(index,1);
+      delete SCALES[name];
+      if (state.scaleName === name) applyPerformanceScale('Major',{persist:false});
+      return this.scaleAuditionState();
+    },
+    // Plays semitone offsets above the tonic one after another; a new call cancels the last.
+    async previewScaleNotes(steps = [],gapMs = 260) {
+      await ensureAudio();
+      for (const timer of state.scalePreviewTimers) clearTimeout(timer);
+      state.scalePreviewTimers = steps.map((step,index) => setTimeout(() => {
+        void playAuditoryOnlyMidi(state.tonicMidi + step,`scale-preview:${++state.previewCounter}`,0.7,null,false);
+      },index * gapMs));
+    },
+    previewScaleRun(steps = []) {
+      const up = [...steps,12];
+      return this.previewScaleNotes([...up,...up.slice(0,-1).reverse()]);
+    },
     setAuditionScale(scaleName) {
       applyPerformanceScale(String(scaleName || ''),{persist:false});
       return this.scaleAuditionState();
@@ -8293,31 +8105,24 @@
     autoPickAuditionState() {
       return {
         selectedMode:state.songAuditionPattern,
-        selectedLabel:state.songAuditionVariant === 'custom' ? state.customFigures?.[state.songAuditionPattern]?.label
-          : state.songAuditionVariant === 'classic' ? AUTO_PICK_PATTERN_LIBRARY[state.songAuditionPattern]?.label
-          : KURRAYA_LAB_PATTERN_CHOICES.find(choice => choice.id === state.songAuditionPattern)?.label,
+        selectedLabel:(state.songAuditionVariant === 'custom' ? state.customFigures?.[state.songAuditionPattern] : AUTO_PICK_PATTERN_LIBRARY[state.songAuditionPattern])?.label,
         selectedMeter:state.songAuditionMeter,
-        patterns:KURRAYA_LAB_PATTERN_CHOICES.map(choice => ({
-          ...choice,kind:AUTO_PICK_PATTERN_LIBRARY[choice.id].kind,division:choice.id === 'direct' ? 1 : 2
-        })), // A curated set of broad, meter-adaptive shapes built from existing gameplay instruments; no genre labels.
+        patterns:Object.entries(AUTO_PICK_PATTERN_LIBRARY).map(([id,entry]) => ({id,label:entry.label,category:entry.category,description:entry.description,kind:entry.kind,division:entry.division})),
         meters:KURRAYA_LAB_METERS.map(entry=>({...entry}))
       };
     },
     setAutoPickAuditionPattern(mode) {
-      if (!KURRAYA_LAB_PATTERN_CHOICES.some(choice => choice.id === mode)) throw new RangeError('Unknown Music Lab figure.');
-      return this.auditionFigure(mode,'lab');
+      return this.auditionFigure(mode,'builtin');
     },
     // Picking Pattern Workshop: swaps the figure without restarting the song, melody or chord progression.
-    auditionFigure(mode,variant = 'lab') {
-      const known = variant === 'custom' ? state.customFigures?.[mode]
-        : variant === 'classic' ? AUTO_PICK_PATTERN_LIBRARY[mode]
-        : KURRAYA_LAB_PATTERN_CHOICES.some(choice => choice.id === mode);
+    auditionFigure(mode,variant = 'builtin') {
+      const known = variant === 'custom' ? state.customFigures?.[mode] : AUTO_PICK_PATTERN_LIBRARY[mode];
       if (!known) throw new RangeError('Unknown picking figure.');
       state.songAuditionPattern = mode;
       state.songAuditionVariant = variant;
       if (state.game.active && state.game.demoActive) {
         clearSuccessfulPreviewTimers('audition figure swapped');
-        Object.assign(state.game,{demoMode:mode,labAdaptiveAutoPick:variant !== 'classic',classicFigures:variant === 'classic'});
+        state.game.demoMode = mode;
         for (let index = state.game.events.length - 1; index >= 0; index--) {
           if (!state.game.events[index].demoTriggered) continue;
           scheduleSuccessfulPreviewContinuation(state.game.events[index],index,null,gameTime());
@@ -8327,28 +8132,23 @@
       return this.autoPickAuditionState();
     },
     setCustomFigures(list) { setCustomFigureList(list); },
-    classicFigureList() {
-      return Object.entries(AUTO_PICK_PATTERN_LIBRARY).filter(([id]) => !id.endsWith('-classic')).map(([id,entry]) => ({id,label:entry.label,category:entry.category,description:entry.description}));
-    },
-    // Draws any figure on the sixteenth-note piano roll, using the selected audition meter and the current chord.
-    describeFigure(mode,variant = 'lab') {
+    // Draws any figure on the piano roll, using the selected audition meter and the current chord.
+    describeFigure(mode,variant = 'builtin') {
       if (variant === 'custom') return state.customFigures?.[mode] ? window.PickingPatterns.normalize(state.customFigures[mode]) : null;
+      const definition = AUTO_PICK_PATTERN_LIBRARY[mode];
+      if (!definition) return null;
       const meter = workshopMeter();
       const clock = {...sharedTransportData(),meter};
       const fretMidi = state.tonicMidi + 12;
-      const previous = state.game;
-      state.game = {...previous,classicFigures:variant === 'classic',labAdaptiveAutoPick:variant === 'lab'};
-      try {
-        const steps = automaticPatternSteps(fretMidi,{slowRollDirection:'forward'},mode,clock).steps.map(step => {
-          if (step.type === 'note') return [step.midi];
-          if (step.type === 'chord') return step.midis;
-          if (step.type !== 'strum' && step.type !== 'boom') return [];
-          return melodyTopStrumMidis(fretMidi,step.type === 'boom' ? 'boom' : step.voicing || 'full',clock);
-        });
-        const adaptive = usesAdaptiveFigure(mode);
-        const described = window.PickingPatterns.describe(steps,autoPickDivision(mode),pickingVoiceTable(fretMidi,clock),this.workshopBarSlots());
-        return {cycle:adaptive || described.steps.length === this.workshopBarSlots() ? 'bar' : 'pattern',steps:described.steps,missed:described.missed};
-      } finally { state.game = previous; }
+      const steps = automaticPatternSteps(fretMidi,mode,clock).steps.map(step => {
+        if (step.type === 'note') return [step.midi];
+        if (step.type === 'chord') return step.midis;
+        return step.type === 'strum' ? melodyTopStrumMidis(fretMidi,clock) : [];
+      });
+      const grid = definition.division > window.PickingPatterns.DIVISION ? 8 : window.PickingPatterns.DIVISION; // 32nd figures need the finer grid.
+      const barSlots = this.workshopBarSlots(grid);
+      const described = window.PickingPatterns.describe(steps,definition.division,pickingVoiceTable(fretMidi,clock),barSlots,grid);
+      return {division:grid,cycle:described.steps.length === barSlots ? 'bar' : 'pattern',steps:described.steps,missed:described.missed};
     },
     workshopBarSlots(division = window.PickingPatterns.DIVISION) { return Math.round(workshopMeter().measureQuarterBeats * division); },
     // Grid-step position of the song, counted from the melody's first bar; null when nothing is playing.
@@ -8386,7 +8186,7 @@
       const auditionScaleName = applyPerformanceScale(scaleName,{persist:false}); // An audition never persists a different scale to gameplay.
       state.selectedSong = 'when-the-kininjis-bloom';
       const labMeterOverride = state.songAuditionMeter === 'original' ? null : state.songAuditionMeter;
-      startSong(state.selectedSong,{demoMode:state.songAuditionPattern,labMeterOverride,labAdaptiveAutoPick:state.songAuditionVariant !== 'classic',classicFigures:state.songAuditionVariant === 'classic',scaleOverride:auditionScaleName,persistScale:false});
+      startSong(state.selectedSong,{demoMode:state.songAuditionPattern,labMeterOverride,scaleOverride:auditionScaleName,persistScale:false});
       return this.scaleAuditionState();
     },
     stopSongAudition() {

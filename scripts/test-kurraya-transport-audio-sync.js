@@ -70,7 +70,7 @@ assert.match(
 
 assert.match(
   source,
-  /function createRootPadSampleVoice\(midi, whenMs = null\)[\s\S]*?const rootMidi = midi[\s\S]*?rootSource\.playbackRate\.setValueAtTime\(Math\.pow\(2, \(rootMidi - state\.rootPadSampleRootMidi\) \/ 12\), now\)[\s\S]*?chordMidis:\[rootMidi\]/,
+  /function createRootPadSampleVoice\(midi, whenMs = null\)[\s\S]*?const rootMidi = midi[\s\S]*?rootSource\.playbackRate\.setValueAtTime\(Math\.pow\(2, \(rootMidi \+ REGISTER_SHIFT - state\.rootPadSampleRootMidi\) \/ 12\), now\)[\s\S]*?chordMidis:\[rootMidi\]/,
   'imported harmony-pad samples must transpose only one source to the current progression root'
 );
 assert.doesNotMatch(

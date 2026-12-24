@@ -14,6 +14,7 @@
     'Yo': [0, 2, 5, 7, 9],
     'Chromatic': [0, 1, 2, 3, 4]
   }); // These five degrees repeat at the octave for the eight single-note controls.
+  const REGISTER_SHIFT = -12; // Notes sound an octave below their numbers, matching the performance instrument; saved songs keep theirs.
   const NOTE_CODES = Object.freeze(['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK']); // Default keyboard notes 1–8.
   const BUILTIN_SONGS = Object.freeze([
     Object.freeze({id:'puzzle-practice',title:'Practice Melody',notes:[0,1,2,4,2,1,0],scale:'Pentatonic Minor',tonicMidi:60})
@@ -125,7 +126,7 @@
   }
   function noteName(midi) {
     const names = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
-    return names[((midi % 12) + 12) % 12] + String(Math.floor(midi / 12) - 1);
+    return names[((midi % 12) + 12) % 12] + String(Math.floor((midi + REGISTER_SHIFT) / 12) - 1);
   }
   function matchSuffix(history,songs) {
     const matches = (songs || listSongs()).filter(song =>
@@ -232,7 +233,7 @@
       if (usingMidiFallback) {
         // A simple MIDI-pitched sine flute with breathlike attack/release; no audio asset or external synth library is required.
         source.type = 'sine';
-        source.frequency.value = 440 * Math.pow(2, (Number(midi) - 69) / 12);
+        source.frequency.value = 440 * Math.pow(2, (Number(midi) + REGISTER_SHIFT - 69) / 12);
         gain.gain.setValueAtTime(0.0001,start);
         gain.gain.exponentialRampToValueAtTime(Math.max(0.0002,configuredGain() * 0.65),start + 0.045);
         gain.gain.setValueAtTime(Math.max(0.0002,configuredGain() * 0.65),start + duration - releaseLead);
@@ -240,7 +241,7 @@
       } else {
         source.buffer = buffer;
         // The sample is pitched by the same playback-rate method as Kurraya Music Lab.
-        source.playbackRate.value = Math.pow(2,(Number(midi) - sampleRootMidi) / 12);
+        source.playbackRate.value = Math.pow(2,(Number(midi) + REGISTER_SHIFT - sampleRootMidi) / 12);
         gain.gain.value = configuredGain();
         if (allowMidiFallback) {
           const loopStart = Math.min(buffer.duration * 0.2,Math.max(0,buffer.duration - 0.1)); // Recorded flute repeats a stable interior instead of ending on its original sample length.

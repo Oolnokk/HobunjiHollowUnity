@@ -28,7 +28,7 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261223injirri2&overworld=1';
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261224kurlab1&overworld=1';
   const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
@@ -141,23 +141,15 @@
     return `${tonic}|${scale}`;
   }
   const AUTO_PICK_PATTERNS = [
-    ['direct', 'Single Note'], // The rest are the figures marked Keep in the Music Lab's Picking Pattern Workshop.
-    ['arp-forward-8', 'Rise'],
-    ['arp-forward-reverse-16', 'Wave'],
-    ['arp-alternating-8', 'Alternate'],
-    ['tremolo-8', 'Pulse'],
-    ['arp-forward-8-classic', 'Climb'],
-    ['arp-reverse-8', 'Tumble'],
-    ['arp-alternating-8-classic', 'Seesaw'],
-    ['tremolo-8-classic', 'Flutter'],
-    ['tremolo-16', 'Shimmer'],
-    ['tremolo-triplet', 'Ripple'],
-    ['tremolo-burst-16', 'Stutter'],
+    ['direct', 'Single Note'], // Only the basic figures; players add their own in the pattern editor.
     ['strum-1', 'Gallop'],
-    ['strum-rasgueado-16', 'Flurry'],
-    ['strum-waltz', 'Sway'],
+    ['strum-bar', 'Bar Strum'],
+    ['tremolo-triplet', 'Triplet Tremolo'],
+    ['tremolo-8', '8th Tremolo'],
+    ['tremolo-16', '16th Tremolo'],
+    ['tremolo-32', '32nd Tremolo'],
   ];
-  const DEFAULT_AUTO_PICK_SLOTS = ['direct', 'arp-forward-reverse-16', 'tremolo-16', 'strum-1']; // Up, Right, Down, Left — matches lyre-performance.html's own default.
+  const DEFAULT_AUTO_PICK_SLOTS = ['direct', 'strum-bar', 'tremolo-16', 'strum-1']; // Up, Right, Down, Left — matches lyre-performance.html's own default.
   const AUTO_PICK_SLOT_LABELS = ['Up', 'Right', 'Down', 'Left'];
   function renderPatternLoadoutSettings() {
     // Legacy game.js settings-render call: directional patterns now live in Loadout → Instrument.

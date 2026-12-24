@@ -84,81 +84,26 @@ assert.equal(seven.beatGrouping.join('+'),'2+2+3','seven-eight accent pattern mu
 assert.equal(seven.totalSongBeats,56,'sixteen seven-eight melody bars must span 56 quarter notes');
 assert.equal(seven.events[1].time-seven.events[0].time,1750,'seven-eight melody must stretch exactly 7/6 from original bar length');
 
-const choiceStart = engine.indexOf('  const KURRAYA_LAB_PATTERN_CHOICES = Object.freeze([');
-const choiceEnd = engine.indexOf('  const KURRAYA_LAB_METERS = Object.freeze([',choiceStart);
-assert.ok(choiceStart > 0 && choiceEnd > choiceStart,'the Lab must own a separate, curated pattern vocabulary');
-const patternState = {game:{labAdaptiveAutoPick:true}};
-const patternScope = {
-  state:patternState,
-  GAME_OVERWORLD_MUSIC:false,
-  smartArpeggioMidis:(midi,direction) => direction === 'reverse' ? [midi,midi-3,midi-5,midi-7] : [midi,midi+2,midi+4,midi+7],
-  melodyTopStrumMidis:midi => [midi-12,midi-8,midi-5,midi-1,midi],
-  automaticPatternDefinition:mode => ({
-    kind:mode === 'direct' ? 'direct' : mode === 'tremolo-8' ? 'tremolo' : mode === 'strum-alternating-8' ? 'strum' : 'arp',
-    arpStyle:mode === 'arp-alternating-8' ? 'alternating' : 'forward'
-  }),
-  assignSlowArpDirection:fret => {
-    if(!fret.slowRollDirection) fret.slowRollDirection='forward';
-    return fret.slowRollDirection;
-  }
-};
-vm.runInNewContext(engine.slice(choiceStart,choiceEnd) + '\n' + sourceOf('automaticPatternSteps')
-  + '\n' + sourceOf('usesAdaptiveFigure') + '\nthis.figures=KURRAYA_LAB_PATTERN_CHOICES;this.pattern=automaticPatternSteps;',patternScope);
-assert.equal(patternScope.figures.length,8,'the Lab should offer a small set of eight broad figures');
-assert.equal(patternScope.figures.map(figure=>figure.label).join('|'),
-  'Single Note|Rise|Fall|Wave|Alternate|Weave|Pulse|Chord Strokes',
-  'the Lab should use descriptive shape names rather than people or genres');
+const libraryStart = engine.indexOf('  const gallop = ');
+const libraryEnd = engine.indexOf('  const KURRAYA_LAB_METERS = Object.freeze([',libraryStart);
+assert.ok(libraryStart > 0 && libraryEnd > libraryStart,'the engine must own one pattern library');
+const pickingWindow = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/picking-patterns.js'),'utf8'),{window:pickingWindow});
+const patternScope = {window:pickingWindow,state:{},pickingVoiceTable:midi=>({'f0':midi+7,'f-1':midi-5,'r-1':midi-12})};
+vm.runInNewContext(engine.slice(libraryStart,libraryEnd) + '\nconst automaticPatternDefinition = mode => AUTO_PICK_PATTERN_LIBRARY[mode];\n'
+  + sourceOf('automaticPatternSteps') + '\nthis.library=AUTO_PICK_PATTERN_LIBRARY;this.pattern=automaticPatternSteps;',patternScope);
+assert.equal(Object.keys(patternScope.library).join(),'direct,strum-1,strum-bar,tremolo-triplet,tremolo-8,tremolo-16,tremolo-32',
+  'only the basic figures ship');
 for(const [signature,barUnits] of [['2/4',2],['3/4',3],['4/4',4],['5/4',5],['6/8',3],['7/8',3.5],['9/8',4.5],['12/8',6]]) {
   const meter = meterContext.meter(signature.split('/').map(Number));
-  const clock = {meter};
-  const slotCount = Math.round(barUnits * 2);
-  const figures = patternScope.figures.map(choice => ({id:choice.id,...patternScope.pattern(60,{},choice.id,clock)}));
-  for(const figure of figures) {
-    assert.equal(figure.steps.length,figure.id === 'direct' ? 1 : slotCount,
-      signature+' '+figure.id+' must be one-shot or adapt its shape to one complete bar');
-    assert.ok(figure.steps.every(step => ['note','strum','boom','rest'].includes(step.type)),
-      signature+' '+figure.id+' must use only real engine step types');
-  }
-  const rise = figures.find(figure=>figure.id==='arp-forward-8').steps;
-  const fall = figures.find(figure=>figure.id==='arp-reverse-8').steps;
-  const wave = figures.find(figure=>figure.id==='arp-forward-reverse-16').steps;
-  assert.ok(rise.at(-1).midi > rise[0].midi,signature+' rising figure should reach a higher voice');
-  assert.ok(fall.at(-1).midi < fall[0].midi,signature+' falling figure should reach a lower voice');
-  assert.equal(wave[0].midi,wave.at(-1).midi,signature+' wave should return to its first voice at the bar end');
-  const chord = figures.find(figure=>figure.id==='strum-alternating-8').steps;
-  assert.ok(chord.slice(1).some(step=>step.type==='strum'),
-    signature+' must contain audible chord strokes even without secondary meter accents');
-  const accentSlots = meter.groupStarts.map(beat=>Math.round(beat*meter.quarterUnitsPerBeat*2));
-  for(const accent of accentSlots.slice(1)) {
-    assert.equal(chord[accent].type,'strum',signature+' must strum at each extra grouped accent');
-    assert.ok(rise[accent].velocity > rise[accent-1].velocity,signature+' must accent each beat group in the rising arpeggio');
-  }
+  const strum = patternScope.pattern(60,'strum-bar',{meter}).steps;
+  assert.equal(strum.length,barUnits * 2,signature+' bar strum spans exactly one bar');
+  assert.equal(strum.map(step=>step.type).join(),['strum',...Array(barUnits * 2 - 1).fill('rest')].join(),
+    signature+' bar strum only sounds on the downbeat');
 }
-patternState.game.labAdaptiveAutoPick=false;
-const legacyPattern=patternScope.pattern(60,{},'arp-forward-8',{meter:meterContext.meter([7,8])});
-assert.equal(legacyPattern.steps.length,4,'the existing gameplay figure must remain unchanged when the Lab is not active');
-
-patternScope.GAME_OVERWORLD_MUSIC=true;
-assert.equal(patternScope.pattern(60,{},'arp-forward-8',{meter:meterContext.meter([3,4])}).steps.length,6,
-  'the shipped game must play the Lab\'s meter-adaptive figures');
-patternScope.GAME_OVERWORLD_MUSIC=false;
-
-const labelsState = {game:{labAdaptiveAutoPick:true}};
-const labelsScope = {
-  state:labelsState,
-  GAME_OVERWORLD_MUSIC:false,
-  KURRAYA_LAB_PATTERN_CHOICES:patternScope.figures,
-  automaticPatternDefinition:mode=>({label:'historical: '+mode})
-};
-vm.runInNewContext(sourceOf('usesAdaptiveFigure') + '\n' + sourceOf('automaticPluckLabel') + '\nthis.label=automaticPluckLabel;',labelsScope);
-assert.equal(labelsScope.label('arp-alberti-16'),'Weave','Lab playback banners should use the neutral figure name');
-assert.equal(labelsScope.label('strum-alternating-8'),'Chord Strokes','Lab chord-stroke banners should also use the neutral name');
-labelsState.game.labAdaptiveAutoPick=false;
-assert.equal(labelsScope.label('arp-alberti-16'),'historical: arp-alberti-16',
-  'existing gameplay and NPC pattern names must not change with the Lab-only picker');
 
 const previewState = {
-  game:{active:true,demoActive:true,demoMode:'arp-forward-reverse-16',labAdaptiveAutoPick:true,
+  game:{active:true,demoActive:true,demoMode:'arp-forward-reverse-16',
     quarterBeatMs:500,beatMs:250,countInMs:0,endAt:1800,
     events:[{time:0,inputType:'button',state:'pending'},{time:1500,inputType:'button',state:'pending'}]},
   demoGeneration:1,demoTimers:new Set(),paused:false,previewCounter:0
@@ -170,15 +115,16 @@ let previewElapsedMs = 0; // Simulated song elapsed time controls late timer exe
 let previewStrum = false; // Reuses the same actual callback for both single notes and multi-string chord strokes.
 const previewScope = {
   state:previewState,
-  autoPickDivision:()=>2, // Lab figures' eighth-note grid.
+  autoPickDivision:()=>2, // An eighth-note pulse grid.
+  followsBar:()=>false,
   ACCOMPANIMENT_GAIN:0.8,
   STRUM_NOTE_DELAY_MS:9, // Inject the shared strum brush spacing into the isolated preview scheduler.
   FRETTED_PLUCK_MODES:{'arp-forward-reverse-16':{kind:'arp',division:4}},
   demoAutomaticPattern:()=>({melodyMidi:60,fret:{},steps:[{type:'note',midi:60}],label:'wave'}),
-  automaticPatternSteps:(midi,fret,mode,clock)=>({
+  automaticPatternSteps:(midi,mode,clock)=>({
     steps:[previewStrum ? {type:'strum',direction:'down',velocity:.82} : {type:'note',midi:clock.harmonyMidi,velocity:1}],label:'wave'
   }),
-  melodyTopStrumMidis:(midi,voicing,clock)=>[clock.harmonyMidi-12,clock.harmonyMidi],
+  melodyTopStrumMidis:(midi,clock)=>[clock.harmonyMidi-12,clock.harmonyMidi],
   sharedTransportData:referenceMs=>{
     previewClockRefs.push(referenceMs);
     return {harmonyMidi:referenceMs >= 10500 ? 72 : 60};

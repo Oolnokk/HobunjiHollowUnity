@@ -4,9 +4,6 @@
   const model = window.PickingPatterns;
   const STORAGE_KEY = model?.STORAGE_KEY;
   const playerMode = new URLSearchParams(location.search).has('player'); // Opened from the game's Loadout → Instrument.
-  // In player mode only the figures the game offers are shown beside the player's own.
-  const PLAYER_LAB = ['arp-forward-8','arp-forward-reverse-16','arp-alternating-8','tremolo-8'];
-  const PLAYER_CLASSIC = ['arp-forward-8','arp-reverse-8','arp-alternating-8','tremolo-8','tremolo-16','tremolo-triplet','tremolo-burst-16','strum-1','strum-rasgueado-16','strum-waltz'];
   const root = document.getElementById('pickingWorkshop');
   const engine = document.getElementById('engine');
   if (!root || !model || !engine) return;
@@ -44,13 +41,11 @@
 
   function entries() {
     const all = [
-      ...bridge.autoPickAuditionState().patterns.map(entry => ({id:entry.id,variant:'lab',label:entry.label,group:'Music Lab (meter-adaptive)'})),
-      ...bridge.classicFigureList().filter(entry => entry.id !== 'direct').map(entry => ({id:entry.id,variant:'classic',label:entry.label,group:'Classic (old gameplay version)'})),
+      ...bridge.autoPickAuditionState().patterns.map(entry => ({id:entry.id,variant:'builtin',label:entry.label,group:'Built-in'})),
       ...store.patterns.map(pattern => ({id:pattern.id,variant:'custom',label:pattern.name,group:'Your patterns'}))
     ];
     if (!playerMode) return all;
-    return all.filter(entry => entry.variant === 'custom' || (entry.variant === 'lab' ? PLAYER_LAB : PLAYER_CLASSIC).includes(entry.id))
-      .map(entry => ({...entry,group:entry.variant === 'custom' ? entry.group : 'Built-in (Copy to start from one)'}));
+    return all.map(entry => ({...entry,group:entry.variant === 'custom' ? entry.group : 'Built-in (Copy to start from one)'}));
   }
 
   function renderLibrary() {
@@ -273,7 +268,7 @@
     el('workshopDelete').onclick = () => {
       if (!store.patterns.some(entry => entry.id === draft.id)) return status('This pattern has not been saved.','warn');
       if (!confirm(`Delete ${draft.name}?`)) return;
-      if (playingKey === `custom|${draft.id}`) { el('stopBtn').click(); bridge.auditionFigure('direct','lab'); playingKey = ''; }
+      if (playingKey === `custom|${draft.id}`) { el('stopBtn').click(); bridge.auditionFigure('direct'); playingKey = ''; }
       store.patterns = store.patterns.filter(entry => entry.id !== draft.id);
       delete store.marks[`custom|${draft.id}`];
       draft = blank();
@@ -288,7 +283,7 @@
       setTimeout(() => URL.revokeObjectURL(link.href),1000);
     };
     el('workshopImport').onclick = () => importData(el('workshopJson').value);
-    el('auditionPatternSelect').addEventListener('change',() => { playingKey = `lab|${el('auditionPatternSelect').value}`; renderLibrary(); });
+    el('auditionPatternSelect').addEventListener('change',() => { playingKey = `builtin|${el('auditionPatternSelect').value}`; renderLibrary(); });
     renderLibrary(); renderComposer();
     status('Ready. Tap a figure to hear it; tap another to compare while the song keeps going.');
   }

@@ -72,7 +72,7 @@ function puzzleHarness(recordedSample) {
   const start = puzzle.indexOf('  function createSampler(');
   const end = puzzle.indexOf('  const api =',start);
   assert.ok(start >= 0 && end > start,'Missing puzzle sampler');
-  const createSampler = new Function('root','storage',puzzle.slice(start,end) + '\nreturn createSampler;')(root,()=>null);
+  const createSampler = new Function('root','storage','REGISTER_SHIFT',puzzle.slice(start,end) + '\nreturn createSampler;')(root,()=>null,-12);
   return {sources,sampler:createSampler('flute.m4a',{fallback:'midi',useCustomSample:false})};
 }
 

@@ -65,15 +65,15 @@
 
   // Draws an existing figure on the grid. `steps` are lists of pitches, `division` their notes per quarter.
   // With barSlots, a loop that does not fit the bar is unrolled so its drift against the beat is visible.
-  function describe(steps,division,table,barSlots = 0) {
-    const period = Math.max(1,Math.round(steps.length * DIVISION / division));
+  function describe(steps,division,table,barSlots = 0,grid = DIVISION) {
+    const period = Math.max(1,Math.round(steps.length * grid / division));
     let length = period;
-    while (barSlots && length % barSlots && length + period <= MAX_STEPS) length += period;
-    const cells = Array.from({length:Math.min(length,MAX_STEPS)},() => ({voices:[],accent:'auto'}));
+    while (barSlots && length % barSlots && length + period <= maxSteps(grid)) length += period;
+    const cells = Array.from({length:Math.min(length,maxSteps(grid))},() => ({voices:[],accent:'auto'}));
     let missed = 0;
     const order = ['mel',...VOICES.map(voice => voice[0]).filter(id => !id.startsWith('mel')),'mel+1','mel-1'];
     for (let start = 0; start < cells.length; start += period) steps.forEach((midis,index) => {
-      const cell = cells[start + Math.round(index * DIVISION / division)];
+      const cell = cells[start + Math.round(index * grid / division)];
       if (!cell) return;
       for (const midi of midis) {
         const id = order.find(voice => table[voice] === midi);
