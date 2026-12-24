@@ -440,7 +440,7 @@
   const make = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
   const clone = value => JSON.parse(JSON.stringify(value));
   const newRig = () => ({ schema: SCHEMA, margin: 16, loop: [], inner: [], bones: [], bind: {}, targets: {} });
-  const S = { sprites: [], slot: null, source: null, loaded: new Map(), refs: new Map(), axis: 0, rig: newRig(), tool: 'deform', picked: null, undo: [], drag: null, previewRun: 0 };
+  const S = { sprites: [], slot: null, source: null, loaded: new Map(), refs: new Map(), edits: new Map(), custom: false, axis: 0, pad: 0, rig: newRig(), tool: 'deform', picked: null, undo: [], drag: null, previewRun: 0 };
   let panel = null;
 
   const bridge = () => root.HobunjiFitBridge;
@@ -460,7 +460,10 @@
   const status = text => { $('#sdStatus').textContent = text; };
   const fileName = url => String(url || '').split('/').pop();
   const target = () => S.rig.targets[S.slot?.name];
-  const storeKey = () => 'hobunji_skin_deform_v1::' + (S.slot?.name || '');
+  const storeKey = (name = S.slot?.name || '') => 'hobunji_skin_deform_v1::' + name;
+  const artKey = name => 'hobunji_skin_deform_art_v1::' + name; // The edited PNG, so other views keep showing it.
+  const stored = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; } };
+  const store = (key, value) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); } catch (_) {} };
 
   function open() {
     if (!panel) build();
@@ -538,7 +541,7 @@
     $('#sdSourceFile').onchange = async e => {
       const file = e.target.files[0]; if (!file) return;
       const url = URL.createObjectURL(file);
-      try { S.source = pixels(await loadImage(url)); changed(); } catch (error) { status(error.message); } finally { URL.revokeObjectURL(url); e.target.value = ''; }
+      try { S.source = pixels(await loadImage(url)); S.custom = true; changed(); } catch (error) { status(error.message); } finally { URL.revokeObjectURL(url); e.target.value = ''; }
     };
     $('#sdRigFile').onchange = async e => {
       const file = e.target.files[0]; if (!file) return;
@@ -586,6 +589,11 @@
     $('#sdSprite').innerHTML = options;
     S.refs.clear();
     S.loaded.clear(); // Another item or species may reuse a file name.
+    S.edits.clear();
+    for (const sprite of S.sprites) {
+      const saved = stored(artKey(sprite.name));
+      if (saved) try { S.edits.set(sprite.name, pixels(await loadImage(saved)).canvas); } catch (_) {}
+    }
     const keep = S.sprites.findIndex(s => s.name === S.slot?.name);
     const rear = S.sprites.findIndex(s => s.rear);
     await chooseSprite(keep >= 0 ? keep : Math.max(0, rear));
@@ -599,17 +607,18 @@
     S.refs.delete(S.slot.name);
     $('#sdFlip').checked = S.slot.rear; // Rear art is seen mirrored in game, so author it that way round.
     S.axis = await bridge().mirrorAxis(S.slot.path, image.naturalWidth, image.naturalHeight).catch(() => null) ?? image.naturalWidth / 2;
+    S.pad = Math.ceil(Math.abs(2 * S.axis - image.naturalWidth)) + 4; // Room for the mirrored view without clipping.
     listReferences();
     S.undo = [];
     S.picked = null;
-    let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(storeKey())); } catch (_) {}
+    const saved = stored(storeKey());
+    S.custom = !!saved?.source;
     S.rig = saved?.schema === SCHEMA ? saved : newRig();
     S.rig.targets[S.slot.name] ||= { size: [image.naturalWidth, image.naturalHeight], stroke: 1, joints: clone(S.rig.bind) };
     if (saved?.source) S.source = pixels(await loadImage(new URL(saved.source, location.href).href));
     await loadGroup();
     setTool(S.rig.loop.length < 3 ? 'outline' : 'deform');
-    changed();
+    changed(false); // Opening a sprite is not an edit: it must not overwrite what other sprites hold.
   }
 
   // A loaded rig applies to the selected sprite: its own target if it has one.
@@ -624,7 +633,7 @@
     const size = target().size;
     next.targets = { [S.slot.name]: own || { size, stroke: 1, joints: clone(next.bind) } };
     S.rig = next;
-    if (next.source) S.source = pixels(await loadImage(new URL(next.source, location.href).href));
+    if (next.source) { S.source = pixels(await loadImage(new URL(next.source, location.href).href)); S.custom = true; }
     await loadGroup();
     setTool('deform');
     changed();
@@ -658,12 +667,13 @@
     }
   }
 
-  // Sprite pixel x -> workspace x, as { a, b } in x' = a*x + b. `rear` sprites appear mirrored about the
-  // character's centre line in game, so references of the other view line up where they are really seen.
-  function placement(rear, width) {
-    const shift = S.slot.rear ? width - 2 * S.axis : 0;
-    const a = rear ? -1 : 1, b = (rear ? 2 * S.axis : 0) + shift;
-    return $('#sdFlip').checked === S.slot.rear ? { a, b } : { a: -a, b: width - b };
+  // Sprite pixel x -> workspace x, as { a, b } in x' = a*x + b. Every sprite shares one screen frame (the front
+  // view's), so nothing shifts when switching sprites: rear art sits mirrored about the character's centre line,
+  // exactly where the game shows it. Unticking/ticking Flip mirrors the whole workspace about that same line.
+  function placement(rear) {
+    let a = rear ? -1 : 1, b = rear ? 2 * S.axis : 0;
+    if ($('#sdFlip').checked !== S.slot.rear) { a = -a; b = 2 * S.axis - b; }
+    return { a, b: b + S.pad };
   }
 
   async function loadGroup() {
@@ -766,7 +776,7 @@
   const shown = () => editingBind() ? S.rig.bind : target().joints;
   const view = () => editingBind() ? [S.source.canvas.width, S.source.canvas.height] : target().size;
 
-  const zoomFor = () => Math.max(1, Math.min(6, Math.floor(1100 / view()[0])));
+  const zoomFor = () => Math.max(1, Math.min(6, Math.floor(1100 / (view()[0] + 2 * S.pad))));
 
   function segments() {
     const loop = S.rig.loop;
@@ -777,23 +787,23 @@
   function draw() {
     if (!S.source || !target()) return;
     const stage = $('#sdStage'), [w, h] = view(), z = zoomFor();
-    stage.width = w * z; stage.height = h * z;
+    stage.width = (w + 2 * S.pad) * z; stage.height = h * z;
     const x = stage.getContext('2d');
     x.imageSmoothingEnabled = false;
     const art = (image, rear) => {
-      const { a, b } = placement(rear, w);
+      const { a, b } = placement(rear);
       x.setTransform(a * z, 0, 0, z, b * z, 0);
       x.drawImage(image, 0, 0, w, h);
       x.setTransform(1, 0, 0, 1, 0, 0);
     };
     const followers = groupSlots().map(slot => slot.name);
     x.globalAlpha = +$('#sdOpacity').value;
-    for (const slot of S.sprites) if (S.refs.has(slot.name) && slot !== S.slot && !followers.includes(slot.name)) art(S.refs.get(slot.name), slot.rear);
+    for (const slot of S.sprites) if (S.refs.has(slot.name) && slot !== S.slot && !followers.includes(slot.name)) art(S.edits.get(slot.name) || S.refs.get(slot.name), slot.rear);
     x.globalAlpha = 1;
     const rigged = S.rig.loop.length >= 3;
     art(editingBind() || !rigged || !S.cache ? boundArt() : S.cache, S.slot.rear);
     const joints = shown(), px = stage.width / Math.max(1, stage.clientWidth); // one CSS pixel in canvas units
-    const { a, b } = placement(S.slot.rear, w), sx = v => (a * v + b) * z;
+    const { a, b } = placement(S.slot.rear), sx = v => (a * v + b) * z;
     const line = (from, to) => { x.beginPath(); x.moveTo(sx(joints[from][0]), joints[from][1] * z); x.lineTo(sx(joints[to][0]), joints[to][1] * z); x.stroke(); };
     if (rigged) { // margin edge: art beyond it is left out
       const tris = meshTriangles(S.rig, joints, (S.rig.margin ?? 16) * (editingBind() ? 1 : target().stroke), []);
@@ -816,7 +826,35 @@
     S.cache = composite(S.outputs.map(o => o.canvas), target().size);
   }
 
-  function changed() {
+  const posed = (rig, pose) => pose.stroke !== 1 || Object.keys(rig.bind).some(id => String(rig.bind[id]) !== String(pose.joints[id]));
+
+  // Records one sprite's edited art (or forgets it once it is back to the original).
+  function keepArt(member) {
+    const { name } = member.slot, rigged = S.rig.loop.length >= 3;
+    const { rig, target: pose } = rigged ? memberPose(member) : { rig: S.rig, target: target() };
+    const edited = rigged && (posed(rig, pose) || (member.slot === S.slot && S.custom));
+    const canvas = S.outputs.find(o => o.slot === member.slot).canvas;
+    if (edited) S.edits.set(name, canvas); else S.edits.delete(name);
+    store(artKey(name), edited ? canvas.toDataURL() : null);
+    return { rig, pose };
+  }
+
+  // Saves the rig and the edited art of every sprite it moved. A follower also gets the rig under its own name,
+  // so opening it later shows the same bones and pose instead of its untouched art.
+  function remember() {
+    store(storeKey(), S.rig);
+    for (const member of members()) {
+      const kept = keepArt(member), { name } = member.slot;
+      if (member.slot !== S.slot) store(storeKey(name), { ...kept.rig, group: [], source: undefined, targets: { [name]: kept.pose } });
+    }
+    // This sprite now has its own latest edit: stop other saved rigs re-posing it as a follower.
+    for (const other of S.sprites) {
+      const saved = other !== S.slot && stored(storeKey(other.name));
+      if (saved?.group?.includes(S.slot.name)) store(storeKey(other.name), { ...saved, group: saved.group.filter(n => n !== S.slot.name) });
+    }
+  }
+
+  function changed(edit = true) {
     const t = target();
     if (!t) return;
     render();
@@ -824,8 +862,8 @@
     panel.querySelectorAll('#sdGroup input').forEach(c => { c.checked = group.includes(c.value); });
     $('#sdGroupLabel').textContent = group.length ? `Deforming ${group.length + 1} sprites as one` : 'Deform together with…';
     $('#sdMargin').value = S.rig.margin; $('#sdStroke').value = t.stroke;
+    if (edit) remember(); else keepArt(members().find(m => m.slot === S.slot)); // Also picks up poses saved by earlier visits.
     draw();
-    try { localStorage.setItem(storeKey(), JSON.stringify(S.rig)); } catch (_) {}
     const lost = S.rig.loop.length < 3 ? 0 : members().reduce((sum, m) => sum + uncovered(m.source.data, m.source.canvas.width, m.source.canvas.height, memberPose(m).rig), 0);
     status(lost ? `${lost} visible pixels are outside the dashed margin and will be left out.` : '');
     preview();
@@ -835,7 +873,9 @@
     const run = ++S.previewRun, note = $('#sdPreviewStatus');
     note.textContent = 'Rendering…';
     try {
-      const result = await bridge().preview(S.outputs.map(o => ({ path: o.slot.path, rear: o.slot.rear, canvas: o.canvas })), run);
+      const others = S.sprites.filter(slot => S.edits.has(slot.name) && !S.outputs.some(o => o.slot === slot))
+        .map(slot => ({ slot, canvas: S.edits.get(slot.name) })); // Edits made on other sprites stay on the character.
+      const result = await bridge().preview(S.outputs.concat(others).map(o => ({ path: o.slot.path, rear: o.slot.rear, canvas: o.canvas })), run);
       if (run !== S.previewRun) return;
       for (const [id, canvas] of [['#sdFront', result.front], ['#sdBehind', result.behind]]) {
         const c = $(id); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0);
@@ -851,7 +891,7 @@
   function eventPoint(event) {
     const stage = $('#sdStage'), rect = stage.getBoundingClientRect(), z = zoomFor();
     const k = stage.width / rect.width / z;
-    const { a, b } = placement(S.slot.rear, view()[0]);
+    const { a, b } = placement(S.slot.rear);
     return { p: [((event.clientX - rect.left) * k - b) / a, (event.clientY - rect.top) * k], reach: 16 * k };
   }
 
