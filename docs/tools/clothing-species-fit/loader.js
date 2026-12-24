@@ -68,6 +68,8 @@
     (0,eval)(hoodHole);
     const silhouettePins=await fetchPart('silhouette-pins.js'); // Pure pinned-outline correction applied after the fit and hood-hole deform.
     (0,eval)(silhouettePins);
+    const skinDeform=await fetchPart('skin-deform.js'); // Bone skin + deform tool; opens from its own button, any sprite.
+    (0,eval)(skinDeform);
     const core=await fetchParts('app.part',12,'clothing fit editor');
     (0,eval)(core); // The 2D tool initializes immediately, independently of Three.js and patch author.
     const behind=await fetchParts('behind.part',5,'behind-sprite extension');
