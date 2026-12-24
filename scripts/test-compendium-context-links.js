@@ -49,7 +49,7 @@ document.getElementById=id=>id==='menuPanel'?menu:null;
 document.head=new Element('head');document.documentElement=new Element('html');
 const ResourceSystem={
   AFFLICTIONS:{bleedingHealth:{name:'Bleeding Health'},woundedStamina:{name:'Wounded Stamina'},poisonedHealth:{name:'Poisoned Health'},poisonedStamina:{name:'Poisoned Stamina'}},
-  TIMED_DEBUFFS:{heavy:{name:'Heavy'},exposed:{name:'Exposed'},dread:{name:'Dread'}},
+  TIMED_DEBUFFS:{heavy:{name:'Heavy'},exposed:{name:'Exposed'},lingering:{name:'Lingering'}},
 };
 const opened=[]; // Ensures no synthetic discovery writes occur when opening a reference.
 const window={
@@ -67,7 +67,7 @@ const api=window.CompendiumContextLinks;
 assert(api.__test.rebuildMatcher());
 const match=text=>Array.from(api.__test.effectMentions(text),row=>row.id).join(',');
 assert.equal(match('Bleeding Health and Wounded Stamina'), 'bleedingHealth,woundedStamina');
-assert.equal(match('Adds Bleeding and Dread stacks'), 'bleedingHealth,dread');
+assert.equal(match('Adds Bleeding and Lingering stacks'), 'bleedingHealth,lingering');
 assert.equal(match('adds bleeding health and exposed stacks'), 'bleedingHealth,exposed', 'status links ignore capitalization without changing effect identity');
 assert.equal(match('heavy attacks cause exposed'), 'exposed', 'lowercase Heavy attacks are not misidentified as a status');
 assert.equal(match('A heavy metal tool applies exposed'), 'exposed', 'ordinary lowercase heavy adjectives must not link');
@@ -84,8 +84,8 @@ const modal=menu.children.find(node=>node.id==='compendiumQuickReference');
 assert(modal&&!modal.hidden);
 const back=modal.children[0].children[2].children[0];
 assert.match(back.textContent,/Return to Loadout/);
-assert.equal(api.openEffect('dread',link),true);
-assert.deepEqual(Array.from(api.debug().history),['bleedingHealth','dread']);
+assert.equal(api.openEffect('lingering',link),true);
+assert.deepEqual(Array.from(api.debug().history),['bleedingHealth','lingering']);
 back.events.click[0]();
 assert.deepEqual(Array.from(api.debug().history),['bleedingHealth']);
 pane.scrollTop=0;
@@ -94,7 +94,7 @@ assert.equal(modal.hidden,true);
 assert.equal(document.activeElement,link);
 assert.equal(link.focusCount,1);
 assert.equal(pane.scrollTop,47);
-assert.deepEqual(opened,['bleedingHealth','dread','bleedingHealth']);
+assert.deepEqual(opened,['bleedingHealth','lingering','bleedingHealth']);
 const actualWindow={ResourceSystem,CompendiumDiscovery:{hasEffect:()=>false}};
 vm.runInNewContext(compendium,{window:actualWindow,document,console});
 const offeredAffliction=actualWindow.CompendiumUI.createEffectCard('bleedingHealth');

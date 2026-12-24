@@ -460,15 +460,6 @@
       "gameplayCycle": false
     },
     {
-      "id": "dread",
-      "name": "Dread",
-      "category": "debuff",
-      "recipe": "status-dread",
-      "path": "afflictions/dread.json",
-      "metaphor": "No VFX authored.",
-      "gameplayCycle": false
-    },
-    {
       "id": "lingering",
       "name": "Lingering",
       "category": "debuff",

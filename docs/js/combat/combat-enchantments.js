@@ -176,16 +176,16 @@
       id: 'feyHypedPulse', displayName: 'Hyped Pulse', type: 'Flourish', alignment: 'Fey',
       icon: '✦', flurryBehavior: 'proc', description: 'A qualifying hit grants Hyped Stamina to the wielder. Attacks spend it only when it covers the full cost or no other usable Stamina remains; a fast second impact is worth 2% per Hyped point.',
     }),
-    feyDreadPulse: Object.freeze({
-      id: 'feyDreadPulse', displayName: 'Panic Surge', type: 'Flourish', alignment: 'Fey',
-      icon: '☾', flurryBehavior: 'proc', description: 'A qualifying strike applies Dread stacks, reducing the target’s attack-power-derived affliction buildup by 1.25% per stack, up to 50%.',
+    feyPanicPulse: Object.freeze({
+      id: 'feyPanicPulse', displayName: 'Panic Surge', type: 'Flourish', alignment: 'Fey',
+      icon: '⚡', flurryBehavior: 'proc', description: 'A qualifying hit surges Panicked Stamina into the target. Their next dodge burns the entire reserve on top of its normal cost, flinging them farther for every point.',
     }),
   });
 
   const AFFLICTION_RANK_IDS = new Set([
     'burning', 'frostbitten', 'mirrored', 'livingFlame', 'stormwake', 'stonebind', 'soulweight', 'ancestralSight',
     'sicced', 'fury', 'moralized', 'resolve', 'stormRenewal', 'bedrock', 'blackBargain', 'ancestralMercy',
-    'feyDementedStamina', 'feyPanickedStamina', 'feyHypedPulse', 'feyDreadPulse',
+    'feyDementedStamina', 'feyPanickedStamina', 'feyHypedPulse', 'feyPanicPulse',
   ]); // Used by rankMultiplier for affliction-producing enchantments only; no extra work in resource ticks.
 
   const LEGACY_FEY_IDS = Object.freeze({
@@ -193,7 +193,8 @@
     feyFalseBleeding: 'feyPanickedStamina',
     feyNeedlePain: 'feyTurnabout',
     feyMazeStep: 'feyHypedPulse',
-    feyEchoDread: 'feyDreadPulse',
+    feyEchoDread: 'feyPanicPulse',
+    feyDreadPulse: 'feyPanicPulse',
   }); // Migrates previously obtained Fey weapons and learned enchantments without deleting their unlock progress.
   const migratedId = id => LEGACY_FEY_IDS[id] || id;
 
@@ -716,7 +717,7 @@
 
   const FLOURISH_HANDLERS = { sicced: applySicced, fury: applyFury, moralized: applyMoralized, resolve: applyResolve,
     stormRenewal: applyRealmFlourish, bedrock: applyRealmFlourish, blackBargain: applyRealmFlourish, ancestralMercy: applyRealmFlourish,
-    feyHypedPulse: applyFeyFlourish, feyDreadPulse: applyFeyFlourish };
+    feyHypedPulse: applyFeyFlourish, feyPanicPulse: applyFeyFlourish };
 
   function applyFlourish(event, state = stateFor(event.weaponKey), basePower = null) {
     if (event.metadata?.feyHypedReplay) return false; // A paid echo is a scaled Base hit, never a second full Flourish.

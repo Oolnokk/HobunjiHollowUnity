@@ -58,7 +58,7 @@ assert.equal(quest.debugSnapshot().stage, 0, 'a newly acquired Fey Flourish star
 assert.equal(saves, 1, 'the new quest immediately persists to the member profile');
 assert.equal(quest.ownedFeyWeaponKeys().includes('sword'), true);
 
-assert.equal(es.setFlourish('sword', 'hold2', 'feyDreadPulse'), true);
+assert.equal(es.setFlourish('sword', 'hold2', 'feyPanicPulse'), true);
 assert.equal(saves, 1, 'further Fey enchantments never restart or re-save the quest');
 
 profile.questProgress = {}; // Simulates a different member who hasn't encountered Fey magic.
