@@ -188,7 +188,7 @@ const pulses=[];
  const carried={group:bombGroup,enemyCarrier:carrier,carried:true,mapId:testArea};
  runtimeWindow.Combat={deps:{TILE:64,getGroundYAtWorld:()=>0}};
  assert(runtimeWindow.HronalWitchBombs.dropEnemyBomb(carried));
- assert.equal(bombGroup.position.y,12.45,'planted bomb remains on the demolitionist’s actual ruin floor');
+ assert.equal(bombGroup.position.y,12.225,'planted bomb remains on the demolitionist’s actual ruin floor');
  assert.equal(carried.carried,false);
  assert.equal(handRoot.userData.proceduralHeldItemTarget,null);
  delete runtimeWindow.Combat;
@@ -331,7 +331,7 @@ const pulses=[];
  assert(sixth.exploded&&!seventh.exploded,'neighboring blast does not change the later fuse');
  clock+=2000;runtimeWindow.HronalWitchBombs.tick(.016);
  assert(seventh.exploded,'the later fuse still detonates independently');
- const landed=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:5,y:.45,z:6,fuseSeconds:120});
+ const landed=await runtimeWindow.HronalWitchBombs.spawn({mapId:'map_witch_bomb_runtime',scene,x:5,y:.225,z:6,fuseSeconds:120});
  assert.equal(landed.onImpact(landed,'ceiling-witch-bomb-ground-impact'),false,'an intact landing does not detonate the bomb');
  assert.equal(playedSfx.at(-1),'witchBombGroundHit','ground contact uses the named large blunt-impact cue');
  const groundEvent=positionedSfx.at(-1);
@@ -371,23 +371,24 @@ const pulses=[];
  assert.equal(directLava.exploded,true,'a settled bomb in lava is discarded on its fuse tick');
  hazardousGrid[6][5]={type:'void'};
  testArea='map_i_dev_random_ruin';supportAt=()=>({y:4});
- const elevated=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:4.45,z:6,fuseSeconds:120});
+ const elevated=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:4.225,z:6,fuseSeconds:120});
  assert.equal(elevated.onImpact(elevated,'ceiling-witch-bomb-ground-impact'),false,
   'a solid elevated ruin platform catches a falling bomb even above a void base-grid tile');
- assert.deepEqual(positionedSfx.at(-1),{x:5,z:6,mapId:testArea,y:4,reverse:false,pitch:Math.pow(2,-9/12)},
+ assert.deepEqual({...positionedSfx.at(-1),y:Math.round(positionedSfx.at(-1).y*1000)/1000},{x:5,z:6,mapId:testArea,y:4,reverse:false,pitch:Math.pow(2,-9/12)},
   'the 3D impact comes from the shaft platform height rather than from the pit below');
  runtimeWindow.HronalWitchBombs.tick(.016);
  assert.equal(elevated.exploded,false,'settled elevated bombs survive the subsequent fuse tick above base-grid void');
  for(const variant of ['hronal','tothal','kanthic']){
-  const thrown=await runtimeWindow.HronalWitchBombs.spawn({variant,mapId:testArea,scene,x:5,y:4.45,z:6,fuseSeconds:120});
+  const thrown=await runtimeWindow.HronalWitchBombs.spawn({variant,mapId:testArea,scene,x:5,y:4.225,z:6,fuseSeconds:120});
   const spawnTime=thrown.spawnedAtMs,sounds=playedSfx.length; // A successful throw lands without resetting its live fuse.
   assert.equal(thrown.onImpact(thrown,'throw-ground-impact'),false);
   assert.equal(playedSfx.length,sounds+1,'every thrown tradition has exactly one landing thud');
   assert.equal(thrown.spawnedAtMs,spawnTime);
-  assert.equal(thrown.fallGroundY({x:5,y:5,z:6,mapId:testArea}),4.45);
+  assert.equal(thrown.fallGroundY({x:5,y:5,z:6,mapId:testArea}),4.225);
+  assert.equal(runtimeWindow.HronalWitchBombs.LANDING_CENTER_HEIGHT,sphere.transform.sy/2,'a resting bomb sits on the floor, not above it');
  }
  supportAt=null;
- const fallingIntoVoid=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:4.45,z:6,fuseSeconds:120});
+ const fallingIntoVoid=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:4.225,z:6,fuseSeconds:120});
  const beforeVoid=playedSfx.length;
  assert.equal(fallingIntoVoid.onImpact(fallingIntoVoid,'ceiling-witch-bomb-ground-impact'),true,
   'a genuinely unsupported ruin void disposes of the burden');

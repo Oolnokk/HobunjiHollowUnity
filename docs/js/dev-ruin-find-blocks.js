@@ -341,8 +341,9 @@
       group.add(source);
       const bowl=root.DevRandomRuinFurniturePieces?.build?.('ruinBlueBrazierBowl')
         ||new THREE.Mesh(new THREE.CylinderGeometry(.5,.35,.24,10),mat(COLOR.stone)); // Fallback remains an actual low stone bowl.
+      if(!bowl.userData.ruinFurnitureKey)bowl.geometry?.translate?.(0,.12,0); // Centre-origin fallback: move its base to the origin too.
       bowl.name=bowl.name||'find-blocks-brazier';
-      bowl.position.y=.16;source.add(bowl);
+      bowl.position.y=0;source.add(bowl); // Authored bowl's base is its origin: it rests on the floor/platform.
       const contact=new THREE.Mesh(new THREE.CylinderGeometry(.52,.44,.84,10),
         new THREE.MeshBasicMaterial({visible:false})); // Low bowl's flame-height contact is reachable by the normal torch forehand.
       contact.name='find-blocks-brazier-fire-contact';
@@ -352,7 +353,7 @@
       source.add(contact);sourceFireContact=contact;
       const flameRoot=new THREE.Group(); // Campfire emitter replaces the old solid flame cone.
       flameRoot.name='find-blocks-brazier-campfire';
-      flameRoot.position.y=.32;source.add(flameRoot);
+      flameRoot.position.y=.16;source.add(flameRoot);
       sourceFlameVisual=root.PersistentGroundFire?.attachCampfireFlame?.(flameRoot,{scale:.84,rateScale:.68,kanthicPuzzleBrazier:true})||null;
       sourceBowl=source;
       return {bowl:source,flame:flameRoot};

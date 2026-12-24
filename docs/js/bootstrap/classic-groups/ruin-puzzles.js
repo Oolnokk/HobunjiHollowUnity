@@ -6,7 +6,7 @@
     "js/puzzle-cave-melody.js?v=20261115tierMelody1",
     "js/puzzle-cave-plate-art.js?v=20261110tankanring1",
     "js/ruin-melody-glyph-decal.js?v=20261205h16c4c49",
-    "js/ruin-layer-challenges.js?v=20261220slotAudit4",
+    "js/ruin-layer-challenges.js?v=20261224hb6798b4",
     "js/ruin-placement-clearance.js?v=20261204fixtureClearanceAudit4",
     "js/ruin-hidden-secrets.js?v=20261220sharedSlots2",
     "js/ruin-room-system.js?v=20261128kanthicOrientation1",
@@ -16,7 +16,7 @@
     "js/ruin-shaft-connector.js?v=20261211hallBounds1",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",
     "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",
-    "js/ruin-multifloor-v50-style.js?v=20261213hc274e9b",
+    "js/ruin-multifloor-v50-style.js?v=20261224h8783697",
     "js/ruin-water-basins.js?v=20261204fixtureClearance2",
     "js/ruin-checkpoint-travel.js?v=20261213checkpointHeight1"
 ]; // Versioned modules evaluated before gameplay boot.

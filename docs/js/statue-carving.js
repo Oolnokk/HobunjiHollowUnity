@@ -197,7 +197,50 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
         i?0:num(pose.roll),weaponWidth,weaponHeight,.02),
       entry.offhand?'statue_left_hand':i?'statue_weapon_0':'statue_right_hand',overlayFrame,baseColor));
   }
+  if(native?.grip)for(const hand of [rightHand,leftHand]){
+    const turn=native.grip.turns[hand===rightHand?'right':'left'];
+    if(!turn)continue;
+    const THREE=window.THREE,euler=new THREE.Euler(hand.transform.rx*Math.PI/180,hand.transform.ry*Math.PI/180,hand.transform.rz*Math.PI/180);
+    euler.setFromQuaternion(turn.clone().multiply(new THREE.Quaternion().setFromEuler(euler)));
+    Object.assign(hand.transform,{rx:euler.x*180/Math.PI,ry:euler.y*180/Math.PI,rz:euler.z*180/Math.PI});
+  }
+  if(native?.grip?.weaponFaces.length){ // Swap the generic hand-held placement for the frozen stance quads.
+    const api=window.HobunjiStatueNativeAvatar,entry=weaponMasks[0];
+    for(let i=p.length-1;i>=0;i--)if(p[i].id.startsWith('statue_weapon_'))p.splice(i,1);
+    native.grip.weaponFaces.forEach((face,i)=>p.push(nativePiece('statue_weapon_'+i,
+      'Weapon '+(i+1)+' — '+entry.path.split('/').pop(),[face,face],entry.mask,null,finish,role,bodyCenterY,
+      {width:entry.width,height:entry.height,x:0,y:0},baseColor,api)));
+  }
+  if(native?.pants){
+    const api=window.HobunjiStatueNativeAvatar,{canvas,face}=native.pants;
+    const rear={positions:face.positions,uvs:face.uvs,indices:[]};
+    for(let i=0;i<face.indices.length;i+=3)rear.indices.push(face.indices[i],face.indices[i+2],face.indices[i+1]);
+    const art=transparentCanvas(canvas.width,canvas.height);art.getContext('2d').drawImage(canvas,0,0);
+    const url=art.toDataURL('image/png');
+    p.push(nativePiece('statue_pants','Pants',[face,rear],url,url,finish,role,bodyCenterY,
+      {width:canvas.width,height:canvas.height,x:0,y:0},baseColor,api,[art,art]));
+  }
   return p;
+}
+// A body child whose geometry is already in statue space (metres from the floor).
+function nativePiece(id,name,faces,mask,backMask,finish,role,bodyCenterY,overlayFrame,baseColor,api,cullBy=null){
+  const points=faces.flatMap(face=>face.positions),min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+  for(let i=0;i<points.length;i+=3)for(let k=0;k<3;k++){min[k]=Math.min(min[k],points[i+k]);max[k]=Math.max(max[k],points[i+k]);}
+  const centre={x:(min[0]+max[0])/2,y:(min[1]+max[1])/2,z:(min[2]+max[2])/2};
+  const size={x:Math.max(.001,max[0]-min[0]),y:Math.max(.001,max[1]-min[1]),z:Math.max(.001,max[2]-min[2])};
+  const part=sprite(id,name,mask,backMask,finish,role,
+    transform(centre.x,centre.y-bodyCenterY,centre.z,0,0,0,size.x,size.y,size.z),'statue_body',overlayFrame,baseColor);
+  const copy=faces.map(face=>({positions:[...face.positions],uvs:face.uvs,indices:face.indices}));
+  if(cullBy)part.statueNativeFaces=api.pieceGeometry(copy,cullBy[0],cullBy[1],centre,size); // Drops fully transparent garment cells.
+  else{
+    for(const face of copy)for(let i=0;i<face.positions.length;i+=3){
+      face.positions[i]=(face.positions[i]-centre.x)/size.x;
+      face.positions[i+1]=(face.positions[i+1]-centre.y)/size.y;
+      face.positions[i+2]=(face.positions[i+2]-centre.z)/size.z;
+    }
+    part.statueNativeFaces=copy;
+  }
+  return part;
 }
 
 async function renderPortrait(npc,{assetBase='assets/',configBase='config/',prepareProfile=null,armorPrepared=false}={}){
@@ -231,11 +274,12 @@ function weaponMask(image,path='weapon.png'){
   original.getContext('2d').drawImage(image,0,0);
   const b=maskBounds(original);
   if(!b)throw Error('Weapon image is entirely transparent: '+path);
-  return {path,mask:maskedPart(original,b),aspect:b.h/b.w,width:b.w,height:b.h};
+  const crop={left:b.x/original.width,right:(b.x+b.w)/original.width,top:b.y/original.height,bottom:(b.y+b.h)/original.height};
+  return {path,mask:maskedPart(original,b),aspect:b.h/b.w,width:b.w,height:b.h,crop};
 }
-function freeze({THREE,npc,portrait,pose={},finish='carved_smooth.png',role='stone',weapons=[],baseColor='#b9b1a2',heroMode=false,stoneMode=null}){
+function freeze({THREE,npc,portrait,pose={},finish='carved_smooth.png',role='stone',weapons=[],baseColor='#b9b1a2',heroMode=false,stoneMode=null,assembled=null}){
   const {front,back,head,backHead,baseHead,profile}=portrait;
-  const native=window.HobunjiStatueNativeAvatar.assemble({THREE,npc,profile,front,back,baseHead,requiresHands:weapons.length>0});
+  const native=assembled||window.HobunjiStatueNativeAvatar.assemble({THREE,npc,profile,front,back,baseHead,requiresHands:weapons.length>0});
   const rig=native.frame;
   const sampledRig=window.HobunjiStatueRigSnapshot?.resolve?.({THREE,npc,profile,frame:rig,native});
   if(!sampledRig)throw Error('Shared Multi-Avatar rig snapshot could not be created');
@@ -301,10 +345,13 @@ async function waitForReady(model,isCanceled){
     await new Promise(resolve=>setTimeout(resolve,40));
   }
 }
-async function create(npc,{THREE=window.THREE,pose={},weapons=[],stoneMode=null,prepareProfile=null,isCanceled=null,armorPrepared=false}={}){
+async function create(npc,{THREE=window.THREE,pose={},weapons=[],stoneMode=null,prepareProfile=null,isCanceled=null,armorPrepared=false,weaponKey=null}={}){
   const portrait=await renderPortrait(npc,{prepareProfile,armorPrepared});
   if(isCanceled?.())throw Error('Statue carving canceled');
-  const frozen=freeze({THREE,npc,portrait,pose,weapons,heroMode:weapons.length>0,stoneMode});
+  const assembled=await window.HobunjiStatueNativeAvatar.assemble({THREE,npc,profile:portrait.profile,front:portrait.front,back:portrait.back,
+    baseHead:portrait.baseHead,requiresHands:weapons.length>0,includePants:true,weaponKey,weaponCrop:weapons[0]?.crop||null});
+  if(isCanceled?.())throw Error('Statue carving canceled');
+  const frozen=freeze({THREE,npc,portrait,pose,weapons,heroMode:weapons.length>0,stoneMode,assembled});
   const model=buildModel(THREE,frozen.parts);
   model.userData.statueCarvingSource=frozen.native.source;
   model.userData.statueStoneMode=stoneMode||'cell-shaded';

@@ -17,7 +17,7 @@
   const DEFAULT_FUSE_SECONDS = 20;
   const ENEMY_FUSE_SECONDS = 28; // Shared live fuse for Skeeri and plinth demolitionists.
   const BLAST_RADIUS = 2.4; // Shared damage, prop destruction, statue vulnerability and throw-preview radius in tiles.
-  const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
+  const LANDING_CENTER_HEIGHT = .225; // The sphere's radius (authored 0.45 across), so a resting bomb touches the floor; shared by ceiling drops, plants and player throws.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
   const PULSE_BASE_HZ=220; // The projectile-target hum's middle tone; each fuse pulse climbs from here.
   const pulsePoint=new THREE.Vector3(); // Reused by the per-pulse sound emitter.
@@ -398,7 +398,10 @@
     bomb.spawnedAtMs=now(); // Fuse starts when the physical sphere is first registered in the world.
     bomb.impactRadius=.22;
     const previousDrop=bomb.onDrop; // The player's Action 2 places a Burden directly on the floor rather than sending it through the falling-impact callback.
-    bomb.onDrop=record=>{try{previousDrop?.(record);}finally{const position=record.group?.getWorldPosition?.(new THREE.Vector3())||record.group?.position;playGroundHit(record,position,0);}};
+    bomb.onDrop=record=>{try{previousDrop?.(record);}finally{
+      if(record.group?.position){record.group.position.y+=LANDING_CENTER_HEIGHT;window.Shattercasks.refreshBurdenBounds?.(record);} // Drop places a base origin on the floor; the sphere's origin is its centre.
+      const position=record.group?.getWorldPosition?.(new THREE.Vector3())||record.group?.position;playGroundHit(record,position);
+    }};
     return bomb; // createHangingBurden already installed the exact onLost callback; wrapping it again would release a tube twice.
   }
   function registerDispenser(mapId,id,root,puzzle={}) {

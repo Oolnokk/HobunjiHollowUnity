@@ -3,6 +3,7 @@
 (() => {
   'use strict';
   const LIMIT = 3; // Each one-tile shrine presents up to three scaled historical figures.
+  const PLINTH_Y = 0; // Lowest point of festivalAncestors.json's carvings.
   const CELL_COUNT = 12; // Legacy Statue Pose Bake texture API only; live carvings use HobunjiStatueCarving.
   const fallback = Object.freeze([
     {id:'unnamed_ancestor_0',name:'Unrecorded ancestor',appearance:{speciesId:'mao-ao',gender:'male',randomSeed:'tzizkhanash-stone-0',cosmetics:{}}},
@@ -66,7 +67,7 @@
     const carving=window.HobunjiStatueCarving;
     if(!carving?.create)throw Error('Shared statue carving runtime unavailable');
     const figure=await carving.create(record,{THREE,prepareProfile,weapons:options.weapons||[],
-      stoneMode:options.stoneMode||null,isCanceled:options.isCanceled,armorPrepared:options.armorPrepared===true,
+      stoneMode:options.stoneMode||null,isCanceled:options.isCanceled,armorPrepared:options.armorPrepared===true,weaponKey:options.weaponKey||null,
       pose:{headTiltDeg:(Number(pose.head)||0)*180/Math.PI,handRise:Number(pose.handRise)||0}});
     const model=figure.model;
     model.userData.ancestorSourceId=record.id||record.name||'unrecorded';
@@ -76,8 +77,8 @@
     model.position.set(pose.x,.53-(model.userData.statueBodyCenterY||0)*pose.scale,pose.z);
     return figure;
   }
-  async function createCarvedFigure(record,{id='carving',pose={x:0,z:0,scale:1,tilt:0,head:0,handRise:0},prepareProfile=null,weapons=[],stoneMode=null,isCanceled=null,armorPrepared=false}={}) {
-    return buildFigure(window.THREE,record,pose,prepareProfile,{weapons,stoneMode,isCanceled,armorPrepared});
+  async function createCarvedFigure(record,{id='carving',pose={x:0,z:0,scale:1,tilt:0,head:0,handRise:0},prepareProfile=null,weapons=[],stoneMode=null,isCanceled=null,armorPrepared=false,weaponKey=null}={}) {
+    return buildFigure(window.THREE,record,pose,prepareProfile,{weapons,stoneMode,isCanceled,armorPrepared,weaponKey});
   }
   function disposeFigure(figure) {
     if(figure?.model)window.HobunjiStatueCarving?.disposeModel?.(figure.model);
@@ -98,6 +99,7 @@
             disposeFigure(figure);
             break;
           }
+          figure.model.position.y=PLINTH_Y; // Feet on the same base the authored carvings stand on; the dressing then seats that base on its table.
           group.add(figure.model);
           entry.figures.push(figure);
         } catch(error) {lastError=String(error?.message||error);}

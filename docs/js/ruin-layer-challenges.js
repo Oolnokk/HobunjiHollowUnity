@@ -501,17 +501,17 @@
         sourceSlot.steps.forEach((p,i)=>support(p,sourceRise*(i+1)/sourceSlot.steps.length,i));
         support({x:sourceX,z:sourceZ},sourceRise,'landing');
       }
-      const source=authored('ruinBlueBrazierBowl',sourceX,y+sourceRise+.16,sourceZ)
-        ||body('ruin-fire-source-'+id,new THREE.CylinderGeometry(.5,.35,.24,10),stone,sourceX,y+sourceRise+.28,sourceZ); // Low, wide stone bowl replaces the elevated station.
+      const source=authored('ruinBlueBrazierBowl',sourceX,y+sourceRise,sourceZ)
+        ||body('ruin-fire-source-'+id,new THREE.CylinderGeometry(.5,.35,.24,10),stone,sourceX,y+sourceRise+.12,sourceZ); // Low, wide stone bowl replaces the elevated station.
       source.userData.devRuinFootprintIgnore=true; // Decorative bowl and particles do not enlarge the fixed ignition hitbox.
       const contact=new THREE.Mesh(new THREE.CylinderGeometry(.52,.44,.84,10),
         new THREE.MeshBasicMaterial({visible:false})); // Flame-height contact reaches torch swings without blocking player movement.
-      contact.position.y=.30;contact.userData.devRuinFootprintIgnore=true;
+      contact.position.y=.42;contact.userData.devRuinFootprintIgnore=true;
       contact.userData.fireHazard=true; // Torch ignition uses this flame-height collider, not a particle bounding box.
       source.add(contact);
       const flameRoot=new THREE.Group(); // Reuse the actual campfire emitter, not a separate solid-cone flame.
       flameRoot.name='ruin-fire-flame-'+id;
-      flameRoot.position.set(sourceX,y+sourceRise+.42,sourceZ);group.add(flameRoot);
+      flameRoot.position.set(sourceX,y+sourceRise+.26,sourceZ);group.add(flameRoot);
       const flameVisual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flameRoot,{
         scale:.94,rateScale:.8,kanthicPuzzleBrazier:true,
       }); // AuthoredFurniture loads campfire_fire from the exact campfire furniture JSON.

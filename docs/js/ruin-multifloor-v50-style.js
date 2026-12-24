@@ -18,6 +18,12 @@
     return ordered.find(([c,r])=>grid.canStand(c,r,level)&&!grid.isSolid(c,r,level+1))||null; // No invisible floating braziers on an unsupported floor.
   }
 
+  const SANCTUM_DOOR_CLEARANCE=3.6; // Half the widest Great Door (4.5) plus its frame and half a giant sconce.
+  function coversSanctumDoor(door,side,x,z) {
+    if(!door||door.side!==side)return false;
+    return Math.abs(side==='N'||side==='S'?x-door.x:z-door.z)<SANCTUM_DOOR_CLEARANCE;
+  }
+
   function mountKanthicFixtures({accents,rec,ruin,hub,THREE,getPlayerY,showToast,onStateChange}){
     if(ruin.theme!=='kanthic')return null;
     const rootGroup=new THREE.Group(); // Session-owned, non-colliding fire furniture in the actual shaft.
@@ -84,6 +90,7 @@
           const openC=cellC+normal.dx,openR=cellR+normal.dz;
           if(!grid.isSolid(cellC,cellR,level)||grid.isSolid(openC,openR,level))continue; // No fixture over a portal or on clipped octagon corners.
           const x=grid.colToX(cellC+.5+normal.dx*.53),z=grid.rowToZ(cellR+.5+normal.dz*.53);
+          if(story===0&&coversSanctumDoor(ruin.shaftSanctumDoorSite,normal.side,x,z))continue; // The Great Door owns its stretch of ground-story wall.
           sconce(floorRoot(story),x,grid.levelToY(level+.5),z,normal.dx,normal.dz,story);
         }
       }

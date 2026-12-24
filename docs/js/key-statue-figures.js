@@ -41,7 +41,7 @@
     const shapes = minions.defaultWeaponShapes;
     const shapeKey = shapes[Math.min(shapes.length - 1,Math.floor(Math.max(0,random()) * shapes.length))];
     const metalKey = 'nativeCopper'; // Same metal selection as the marching army's configuration.
-    const weaponKey = window.Combat?.deps?.craftedToolItemKey?.(shapeKey,metalKey) || shapeKey;
+    const weaponKey = shapeKey + '_' + metalKey; // game.js craftedToolItemKey: the generated per-metal entry is the one with a world sprite (base modular shapes have none).
     return {id:String(id),roster,shapeKey,metalKey,weaponKey};
   }
 
@@ -106,13 +106,20 @@
   }
 
   function fitSculpture(THREE,root) {
-    const bounds=new THREE.Box3().setFromObject(root);
+    root.updateMatrixWorld?.(true);
+    const all=new THREE.Box3().setFromObject(root),body=new THREE.Box3();let measured=false;
+    root.traverse?.(node=>{ // Size the soldier, not the stance: a long spear or an outstretched hand must not shrink its owner.
+      const ownPiece=node.userData?.statuePieceId||node.parent?.userData?.statuePieceId||''; // GLB meshes and rear faces sit under their piece.
+      if(!node.isMesh||!ownPiece||/^statue_(weapon_|right_hand|left_hand)/.test(ownPiece))return;
+      node.geometry.computeBoundingBox();body.union(node.geometry.boundingBox.clone().applyMatrix4(node.matrixWorld));measured=true;
+    });
+    const bounds=measured?body:all;
     const size=new THREE.Vector3();bounds.getSize(size);
     if(!Number.isFinite(size.y)||size.y<=0)return false;
     const ratio=Math.min(TARGET_HEIGHT/size.y,TARGET_WIDTH/Math.max(0.01,size.x),
       TARGET_DEPTH/Math.max(0.01,size.z));
     root.scale.setScalar(ratio);
-    root.position.set(-(bounds.min.x+bounds.max.x)*0.5*ratio,-bounds.min.y*ratio,
+    root.position.set(-(bounds.min.x+bounds.max.x)*0.5*ratio,-all.min.y*ratio,
       -(bounds.min.z+bounds.max.z)*0.5*ratio); // Ground the feet on the old pedestal, never below the physics hitbox.
     root.userData.ghostArmyCarvingSize={height:+(size.y*ratio).toFixed(3),
       width:+(size.x*ratio).toFixed(3),depth:+(size.z*ratio).toFixed(3),scale:ratio};
@@ -140,7 +147,7 @@
         id:'key-statue-'+spec.id,
         pose:{x:0,z:0,scale:1,tilt:0,head:0.07,handRise:0.11},
         prepareProfile:profile=>window.BanditCombat?.applyRosterDyesToProfile?.(profile,spec.roster),
-        weapons:weapon?[{...weapon,centerAtGrip:true}]:[],stoneMode:'ruin',isCanceled:()=>entry.disposed,armorPrepared:true,
+        weapons:weapon?[{...weapon,centerAtGrip:true}]:[],stoneMode:'ruin',isCanceled:()=>entry.disposed,armorPrepared:true,weaponKey:weapon?spec.weaponKey:null,
       });
       if(entry.disposed){artist.disposeFigure?.(figure);return false;}
       entry.figure=figure;
