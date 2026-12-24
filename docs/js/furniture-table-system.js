@@ -806,7 +806,8 @@
         const p=holder.userData.targetScratch ||= new window.THREE.Vector3(); // Attachment transforms follow a moved/rotated/scaled table.
         holder.getWorldPosition(p);
         const box=holder.userData.focusBox ||= {min:{},max:{}};
-        Object.assign(box.min,{x:p.x-.23,y:p.y,z:p.z-.23});Object.assign(box.max,{x:p.x+.23,y:p.y+.35,z:p.z+.23});
+        const aim=holder.userData.surfacePlacement, half=aim.targetHalf??.23, low=p.y+(aim.targetBase??0); // Small or oversized displays size their own aim box.
+        Object.assign(box.min,{x:p.x-half,y:low,z:p.z-half});Object.assign(box.max,{x:p.x+half,y:low+(aim.targetHeight??.35),z:p.z+half});
         focusCandidates.push({kind:'service',entry,holder,provider,placement:holder.userData.surfacePlacement,box});
       }
     }
@@ -831,7 +832,8 @@
     if (socialFocus) { focused = socialFocus; return focused; }
     const furnitureFocus = furnitureHit?.candidate || null; // Still respects unrelated furniture blockers.
     if (furnitureFocus?.kind === 'burdenPlate') { focused = furnitureFocus; return focused; }
-    if (furnitureFocus?.kind === 'blocker' && furnitureFocus.entry.record.serviceId) {
+    const hostsDisplay = entry => focusCandidates.some(candidate => candidate.kind === 'service' && candidate.entry.record.hostId === entry.id); // e.g. a spit standing over a campfire.
+    if (furnitureFocus?.kind === 'blocker' && (furnitureFocus.entry.record.serviceId || hostsDisplay(furnitureFocus.entry))) {
       unobstructedCandidates.length = 0;
       for (const candidate of focusCandidates) {
         // Only the hit table's own broad-phase blocker is ignored. An unrelated
@@ -839,7 +841,7 @@
         if (candidate !== furnitureFocus) unobstructedCandidates.push(candidate);
       }
       const visible = deps.focusCandidates(unobstructedCandidates, 40)?.candidate;
-      focused = visible?.kind === 'service' && visible.entry === furnitureFocus.entry
+      focused = visible?.kind === 'service' && (visible.entry === furnitureFocus.entry || visible.entry.record.hostId === furnitureFocus.entry.id)
         ? visible : furnitureFocus;
     } else {
       // Preserve aimed characters, chairs, storage and solid blockers; only use the
@@ -853,7 +855,8 @@
     return focused;
   }
 
-  const SURFACE_PROBE_REFRESH_MS = 100; // Moving/async furniture is rechecked at most ten times per second while the player stays in one tile.
+  const SURFACE_PROBE_REFRESH_MS = 100; // Moving/async furniture is rechecked at most ten times per second while the player stays in one cell.
+  const SURFACE_PROBE_REACH = .35, SURFACE_PROBE_CELL = .125; // Tiles: the player must be right up against the furniture.
   const surfaceProbe = { valid:false, area:null, col:null, row:null, expiresAt:0, scans:0, cacheHits:0, candidates:0 }; // One reusable camera query cache and mobile performance counters.
   let surfacePoint = null, surfaceNormal = null; // Reused world-space probe vectors; furniture transforms remain live without scene traversal.
   const surfaceView = { active:false, furnitureId:null, surfaceId:null, height:null }; // Latest copyable camera probe, also returned without frame allocations.
@@ -862,7 +865,7 @@
       surfaceProbe.valid=false; surfaceView.active=false; surfaceView.furnitureId=null; surfaceView.surfaceId=null; surfaceView.height=null;
       return surfaceView;
     }
-    const col=Math.floor(x), row=Math.floor(z), key=areaId(area); // Tile-only proximity makes sub-tile movement and camera rotation free cache hits.
+    const col=Math.floor(x/SURFACE_PROBE_CELL), row=Math.floor(z/SURFACE_PROBE_CELL), key=areaId(area); // Eighth-tile cells keep camera rotation and tiny movements free cache hits.
     const now=typeof performance!=='undefined' ? performance.now() : Date.now(); // Monotonic browser clock bounds stale moved-furniture results.
     if (surfaceProbe.valid && surfaceProbe.area===key && surfaceProbe.col===col && surfaceProbe.row===row && now<surfaceProbe.expiresAt) {
       surfaceProbe.cacheHits++; return surfaceView;
@@ -874,12 +877,8 @@
       if (!entry.root?.parent || entry.root.visible===false) continue;
       surfaceProbe.candidates++; // Counts furniture tested only on cache misses, never on normal camera-frame hits.
       const f=placementFrame(entry); // Broad phase uses the existing placed furniture footprint and world transform.
-      const dxTile=f.x-(col+.5), dzTile=f.z-(row+.5); // The character tile and its eight neighbors form a world-aligned three-by-three square.
-      const axes=Math.abs(f.cos)+Math.abs(f.sin); // Projection of that square onto either rotated furniture axis.
-      const extentX=Math.abs(f.cos)*f.w+Math.abs(f.sin)*f.d, extentZ=Math.abs(f.sin)*f.w+Math.abs(f.cos)*f.d; // Live rotated footprint bounds include every occupied tile of a long table.
-      if (Math.abs(dxTile)>=1.5+extentX || Math.abs(dzTile)>=1.5+extentZ
-        || Math.abs(dxTile*f.cos-dzTile*f.sin)>=f.w+1.5*axes
-        || Math.abs(dxTile*f.sin+dzTile*f.cos)>=f.d+1.5*axes) continue; // Separating-axis test rejects footprints outside the same/neighboring tiles, including corner gaps.
+      const dx=x-f.x, dz=z-f.z; // Distance from the player to the rotated footprint.
+      if (Math.hypot(Math.max(0,Math.abs(dx*f.cos-dz*f.sin)-f.w), Math.max(0,Math.abs(dx*f.sin+dz*f.cos)-f.d))>SURFACE_PROBE_REACH) continue;
       const data=window.AuthoredFurniture?.peek?.(entry.record.key); // Cached authored data; camera probes never start loads.
       for (const surface of data?.recognizedSurfaces || []) {
         if (surface.role==='wallAttachment' || !surface.localCentroid || !surface.localNormal) continue;
@@ -957,7 +956,7 @@
   function invalidateFocus() { focusStamp = null; } // Public invalidation for async wardrobe registry loads and changed house assignments.
 
   function snapshot(area = deps?.getArea?.()) {
-    return { latestChange: 'Camera lift depends only on an authored upward surface occupying the player tile or any of eight neighboring tiles; looking direction and camera pitch do not affect it.',
+    return { latestChange: 'Camera lift depends only on an authored upward surface within reach of the player; looking direction and camera pitch do not affect it.',
       seatingLatestChange: 'NPCs on loaded maps require a real chair instance; named seats never fall back to another chair or a stale tile.',
       surfaceCamera:{...surfaceView,probe:{...surfaceProbe,refreshMs:SURFACE_PROBE_REFRESH_MS}}, collision:{...collisionStats,playerOnlyPlacements:playerOnlyEntries(area).size},
       socialReach:deps?.npcReach?.()||6, socialIgnoresColliders:true, area: areaId(area), focused:focused?.kind || null, focusedNpc:focused?.walker?.rec?.id || null, focusedNpcDistance:focused?.walker ? npcDistance(focused.walker) : null, seatReservations:seatClaims.size, wardrobeLocks:{...wardrobeLockDebug}, placements: [...entries(area).values()].map(entry => ({ id: entry.id, tableId: entry.record.tableId || null, serviceId: entry.record.serviceId || null, wardrobeFor: window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record)?.npcId || null })) };

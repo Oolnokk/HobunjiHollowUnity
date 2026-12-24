@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 39105
+    "line": 39099
   },
   {
     "file": "docs/game.js",
@@ -42,7 +42,7 @@
     "function": "runZoom",
     "reason": "Eases the preview camera's zoom toward a target percentage over the stage's authored duration and stops once t reaches 1.",
     "migrationStage": "not-planned",
-    "line": 39203
+    "line": 39299
   },
   {
     "file": "docs/game.js",
@@ -60,7 +60,7 @@
     "function": "finish (live fade restoration)",
     "reason": "Defers the successful live-scene fade restoration to the next paint after normal gameplay is restored.",
     "migrationStage": "not-planned",
-    "line": 38744
+    "line": 38817
   },
   {
     "file": "docs/game.js",
@@ -726,5 +726,14 @@
     "reason": "Resolves once inside the next animation frame, after the game loop's draw and before presentation, so a debug readback (pixel probe) can copy a WebGPU canvas texture; it never reschedules itself.",
     "migrationStage": "not-planned",
     "line": 123
+  },
+  {
+    "file": "docs/js/pixel-work-yield.js",
+    "owner": "PixelWorkYield",
+    "classification": "bounded-animation",
+    "function": "yieldToMain",
+    "reason": "Only while sprite raster work is queued on a page with no idle time: waits for the first frame at least 50 ms after the last slice, grants that one slice and stops. Any idle-time grant ends it.",
+    "migrationStage": "not-planned",
+    "line": 60
   }
 ]

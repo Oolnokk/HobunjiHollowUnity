@@ -444,6 +444,30 @@
     {
       "key": "jailDoor",
       "file": "config/furniture-authored/jailDoor.json"
+    },
+    {
+      "key": "fortWallShelf",
+      "file": "config/furniture-authored/fortWallShelf.json"
+    },
+    {
+      "key": "fortFoodShelf",
+      "file": "config/furniture-authored/fortFoodShelf.json"
+    },
+    {
+      "key": "fortCaskStack",
+      "file": "config/furniture-authored/fortCaskStack.json"
+    },
+    {
+      "key": "fortWeaponHook",
+      "file": "config/furniture-authored/fortWeaponHook.json"
+    },
+    {
+      "key": "fortWeaponRack",
+      "file": "config/furniture-authored/fortWeaponRack.json"
+    },
+    {
+      "key": "fortBronzeSpit",
+      "file": "config/furniture-authored/fortBronzeSpit.json"
     }
   ]
 }

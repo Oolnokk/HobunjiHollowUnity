@@ -20,7 +20,7 @@
   const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const plot = () => manager()?.activeFamilyPlot?.();
   const block = () => plot()?.seedBlocks?.find(b => b.id === selectedBlockId) || null;
-  const canOpen = () => !!(window.RomanceSystem?.getSpouse?.()?.npcId && context()?.editable);
+  const canOpen = () => !!((window.RomanceSystem?.getSpouse?.()?.npcId || window.WorkBudget?.purse?.() > 0) && context()?.editable); // A paid hired hand needs assignments too.
 
   function bounds(p) {
     if (!p?.tiles?.length) return null;
@@ -250,6 +250,15 @@
   }
   function endWorldPointer(pointerId) { if (!drag || (pointerId != null && drag.pointerId !== pointerId)) return false; endDrag(); return true; }
 
+  // Who still has work in them today.
+  function budgetNote(people) {
+    const budget = window.WorkBudget;
+    if (!budget) return '';
+    return people.map(person => budget.isHired(person.id)
+      ? `${esc(budget.HIRED_NAME)}: ${budget.purse()}g of wages left`
+      : `${esc(person.name)}: ${budget.remaining(person.id)}/${budget.capacity(person.id)} points (from meals)`).join('<br>');
+  }
+
   function render() {
     if (!open) return;
     if (!canOpen()) { close(); return; }
@@ -267,7 +276,7 @@
         <label>Plot name<input name="fw-label" data-fwfield="label" value="${esc(chosen.label)}" maxlength="48"></label>
         ${chosen.kind === 'till' ? `<label>Default seed for unassigned field tiles<select name="fw-crop" data-fwfield="crop"><option value="">No seeding</option>${cropOptions.map(c => `<option value="${esc(c.value)}" ${chosen.crop === c.value ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>` : ''}
         ${[0, 1, 2].map(i => `<label>${i ? 'Backup ' + i : 'Primary worker'}<select name="fw-worker${i}" data-fwfield="worker${i}"><option value="">None</option>${people.map(person => `<option value="${esc(person.id)}" ${chosen.workers[i] === person.id ? 'selected' : ''}>${esc(person.name)}</option>`).join('')}</select></label>`).join('')}
-        <div class="fw-hours"><label>From<select name="fw-from" data-fwfield="from">${hourOptions(chosen.hours[0])}</select></label><label>Until<select name="fw-to" data-fwfield="to">${hourOptions(chosen.hours[1])}</select></label></div>
+        <p class="fw-note">${budgetNote(people)}</p>
       </div>
       ${chosen.kind === 'till' ? seedBlocksHTML(chosen, cropOptions) : ''}
       ${footprintHTML(chosen)}
@@ -279,7 +288,7 @@
     const stations = window.FarmProduction?.familyStations?.() || [];
     html += `<div class="fw-settings" data-ctrl-transparent>
       <h3>Livestock &amp; processing</h3>
-      <p class="fw-note">Assigned workers tend livestock, small processors or production buildings from 08:00–17:00 before returning to fieldwork. Fodder and selected processor inputs come from Farm Storage; goods go into your bag. Squeezing vats still require a dedicated stomper.</p>
+      <p class="fw-note">Workers have no set shift: each job spends work points earned at household meals (Taku'a spends deposited wages), and they go about their own day once those run out. Assigned workers tend livestock, small processors or production buildings before returning to fieldwork. Fodder and selected processor inputs come from Farm Storage; goods go into your bag. Squeezing vats still require a dedicated stomper.</p>
       <label>Livestock (feed, pet, collect)<select data-fwlivestock>${workerOptions(chores.livestock)}</select></label>
       ${stations.map(station => {
         const assignment = chores.processing?.[station.id] || {};
@@ -456,12 +465,6 @@
       return !worker || worker.external; // Occupied livestock vats cannot receive a family member.
     }) : [];
     return [...highlightRoots, ...vats.map(vat => ({ root: vat.promptRoot || vat.root || vat.group || vat.mesh, category: 'farmAssignable' }))];
-  }
-  function hourOptions(selected) {
-    return Array.from({ length: 49 }, (_, i) => {
-      const hour = i / 2; // Keep the existing half-hour schedule precision when editing old family plots.
-      return `<option value="${hour}" ${Number(selected) === hour ? 'selected' : ''}>${String(Math.floor(hour)).padStart(2, '0')}:${i % 2 ? '30' : '00'}</option>`;
-    }).join('');
   }
   window.FarmworkUI = { canOpen, open: enter, close, toggle, isOpen: () => open, isPanelOpen: () => open && !planning, isPlanning: () => planning,
     render, create, changePlot, toggleTile, setPlanning, applyAimedTile, canAddTile, actionButtons, updateVisuals, glowTargets,

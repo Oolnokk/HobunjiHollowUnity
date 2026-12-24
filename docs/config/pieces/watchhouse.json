@@ -3370,6 +3370,1229 @@
     "entryPortalCut": true,
     "entryPortalPart": "lintel",
     "entryPortalHeightScale": 1
+   },
+   {
+    "id": "balcony_generated_1",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.4,
+      0
+     ],
+     [
+      1,
+      3.4,
+      0
+     ],
+     [
+      1,
+      3.4,
+      -1
+     ],
+     [
+      0,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "top",
+    "sourceTile": {
+     "x": 9,
+     "y": 8
+    },
+    "hidden": true
+   },
+   {
+    "id": "balcony_generated_2",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.28,
+      -1
+     ],
+     [
+      1,
+      3.28,
+      -1
+     ],
+     [
+      1,
+      3.28,
+      0
+     ],
+     [
+      0,
+      3.28,
+      0
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "underside",
+    "sourceTile": {
+     "x": 9,
+     "y": 8
+    }
+   },
+   {
+    "id": "balcony_generated_3",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.28,
+      -1
+     ],
+     [
+      1,
+      3.28,
+      -1
+     ],
+     [
+      1,
+      3.4,
+      -1
+     ],
+     [
+      0,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "north",
+    "sourceTile": {
+     "x": 9,
+     "y": 8
+    }
+   },
+   {
+    "id": "balcony_generated_4",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.28,
+      -1
+     ],
+     [
+      0,
+      3.28,
+      0
+     ],
+     [
+      0,
+      3.4,
+      0
+     ],
+     [
+      0,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "west",
+    "sourceTile": {
+     "x": 9,
+     "y": 8
+    }
+   },
+   {
+    "id": "balcony_generated_5",
+    "tag": "balcony",
+    "v": [
+     [
+      1,
+      3.4,
+      0
+     ],
+     [
+      2,
+      3.4,
+      0
+     ],
+     [
+      2,
+      3.4,
+      -1
+     ],
+     [
+      1,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "top",
+    "sourceTile": {
+     "x": 10,
+     "y": 8
+    },
+    "hidden": true
+   },
+   {
+    "id": "balcony_generated_6",
+    "tag": "balcony",
+    "v": [
+     [
+      1,
+      3.28,
+      -1
+     ],
+     [
+      2,
+      3.28,
+      -1
+     ],
+     [
+      2,
+      3.28,
+      0
+     ],
+     [
+      1,
+      3.28,
+      0
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "underside",
+    "sourceTile": {
+     "x": 10,
+     "y": 8
+    }
+   },
+   {
+    "id": "balcony_generated_7",
+    "tag": "balcony",
+    "v": [
+     [
+      1,
+      3.28,
+      -1
+     ],
+     [
+      2,
+      3.28,
+      -1
+     ],
+     [
+      2,
+      3.4,
+      -1
+     ],
+     [
+      1,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "north",
+    "sourceTile": {
+     "x": 10,
+     "y": 8
+    }
+   },
+   {
+    "id": "balcony_generated_8",
+    "tag": "balcony",
+    "v": [
+     [
+      2,
+      3.28,
+      -1
+     ],
+     [
+      2,
+      3.28,
+      0
+     ],
+     [
+      2,
+      3.4,
+      0
+     ],
+     [
+      2,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "east",
+    "sourceTile": {
+     "x": 10,
+     "y": 8
+    }
+   },
+   {
+    "id": "balcony_generated_9",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.4,
+      1
+     ],
+     [
+      1,
+      3.4,
+      1
+     ],
+     [
+      1,
+      3.4,
+      0
+     ],
+     [
+      0,
+      3.4,
+      0
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "top",
+    "sourceTile": {
+     "x": 9,
+     "y": 9
+    },
+    "hidden": true
+   },
+   {
+    "id": "balcony_generated_10",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.28,
+      0
+     ],
+     [
+      1,
+      3.28,
+      0
+     ],
+     [
+      1,
+      3.28,
+      1
+     ],
+     [
+      0,
+      3.28,
+      1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "underside",
+    "sourceTile": {
+     "x": 9,
+     "y": 9
+    }
+   },
+   {
+    "id": "balcony_generated_11",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.28,
+      1
+     ],
+     [
+      1,
+      3.28,
+      1
+     ],
+     [
+      1,
+      3.4,
+      1
+     ],
+     [
+      0,
+      3.4,
+      1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "south",
+    "sourceTile": {
+     "x": 9,
+     "y": 9
+    }
+   },
+   {
+    "id": "balcony_generated_12",
+    "tag": "balcony",
+    "v": [
+     [
+      0,
+      3.28,
+      0
+     ],
+     [
+      0,
+      3.28,
+      1
+     ],
+     [
+      0,
+      3.4,
+      1
+     ],
+     [
+      0,
+      3.4,
+      0
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "west",
+    "sourceTile": {
+     "x": 9,
+     "y": 9
+    }
+   },
+   {
+    "id": "balcony_generated_13",
+    "tag": "balcony",
+    "v": [
+     [
+      1,
+      3.4,
+      1
+     ],
+     [
+      2,
+      3.4,
+      1
+     ],
+     [
+      2,
+      3.4,
+      0
+     ],
+     [
+      1,
+      3.4,
+      0
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "top",
+    "sourceTile": {
+     "x": 10,
+     "y": 9
+    },
+    "hidden": true
+   },
+   {
+    "id": "balcony_generated_14",
+    "tag": "balcony",
+    "v": [
+     [
+      1,
+      3.28,
+      0
+     ],
+     [
+      2,
+      3.28,
+      0
+     ],
+     [
+      2,
+      3.28,
+      1
+     ],
+     [
+      1,
+      3.28,
+      1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "underside",
+    "sourceTile": {
+     "x": 10,
+     "y": 9
+    }
+   },
+   {
+    "id": "balcony_generated_15",
+    "tag": "balcony",
+    "v": [
+     [
+      1,
+      3.28,
+      1
+     ],
+     [
+      2,
+      3.28,
+      1
+     ],
+     [
+      2,
+      3.4,
+      1
+     ],
+     [
+      1,
+      3.4,
+      1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "south",
+    "sourceTile": {
+     "x": 10,
+     "y": 9
+    }
+   },
+   {
+    "id": "balcony_generated_16",
+    "tag": "balcony",
+    "v": [
+     [
+      2,
+      3.28,
+      0
+     ],
+     [
+      2,
+      3.28,
+      1
+     ],
+     [
+      2,
+      3.4,
+      1
+     ],
+     [
+      2,
+      3.4,
+      0
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "east",
+    "sourceTile": {
+     "x": 10,
+     "y": 9
+    }
+   },
+   {
+    "id": "balcony_generated_17",
+    "tag": "doorOpening",
+    "v": [
+     [
+      0.08,
+      3.4059999999999997,
+      0.92
+     ],
+     [
+      0.92,
+      3.4059999999999997,
+      0.92
+     ],
+     [
+      0.92,
+      3.4059999999999997,
+      0.08
+     ],
+     [
+      0.08,
+      3.4059999999999997,
+      0.08
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "hatch",
+    "sourceTile": {
+     "x": 9,
+     "y": 9
+    }
+   },
+   {
+    "id": "balcony_generated_18",
+    "tag": "wall",
+    "v": [
+     [
+      -0.25,
+      1.4,
+      -1.25
+     ],
+     [
+      0,
+      3.28,
+      -1
+     ],
+     [
+      2,
+      3.28,
+      -1
+     ],
+     [
+      2.25,
+      1.4,
+      -1.25
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "tower_north"
+   },
+   {
+    "id": "balcony_generated_19",
+    "tag": "wall",
+    "v": [
+     [
+      2.25,
+      1.4,
+      1.25
+     ],
+     [
+      2,
+      3.28,
+      1
+     ],
+     [
+      0,
+      3.28,
+      1
+     ],
+     [
+      -0.25,
+      1.4,
+      1.25
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "tower_south"
+   },
+   {
+    "id": "balcony_generated_20",
+    "tag": "wall",
+    "v": [
+     [
+      -0.25,
+      1.4,
+      1.25
+     ],
+     [
+      0,
+      3.28,
+      1
+     ],
+     [
+      0,
+      3.28,
+      -1
+     ],
+     [
+      -0.25,
+      1.4,
+      -1.25
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "tower_west"
+   },
+   {
+    "id": "balcony_generated_21",
+    "tag": "wall",
+    "v": [
+     [
+      2.25,
+      1.4,
+      -1.25
+     ],
+     [
+      2,
+      3.28,
+      -1
+     ],
+     [
+      2,
+      3.28,
+      1
+     ],
+     [
+      2.25,
+      1.4,
+      1.25
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "tower_east"
+   },
+   {
+    "id": "balcony_generated_22",
+    "tag": "wall",
+    "v": [
+     [
+      -0.36,
+      3.28,
+      -1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      2.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      2.36,
+      3.28,
+      -1.3599999999999999
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_north"
+   },
+   {
+    "id": "balcony_generated_23",
+    "tag": "wall",
+    "v": [
+     [
+      2.14,
+      3.4,
+      -1.1400000000000001
+     ],
+     [
+      2.14,
+      3.85,
+      -1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.85,
+      -1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.4,
+      -1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_north"
+   },
+   {
+    "id": "balcony_generated_24",
+    "tag": "wall",
+    "v": [
+     [
+      2.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      -0.14,
+      3.85,
+      -1.1400000000000001
+     ],
+     [
+      2.14,
+      3.85,
+      -1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_north"
+   },
+   {
+    "id": "balcony_generated_25",
+    "tag": "railing",
+    "v": [
+     [
+      2,
+      3.4,
+      -1
+     ],
+     [
+      2,
+      3.85,
+      -1
+     ],
+     [
+      0,
+      3.85,
+      -1
+     ],
+     [
+      0,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_north",
+    "hidden": true
+   },
+   {
+    "id": "balcony_generated_26",
+    "tag": "wall",
+    "v": [
+     [
+      2.36,
+      3.28,
+      1.3599999999999999
+     ],
+     [
+      2.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.28,
+      1.3599999999999999
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_south"
+   },
+   {
+    "id": "balcony_generated_27",
+    "tag": "wall",
+    "v": [
+     [
+      -0.14,
+      3.4,
+      1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.85,
+      1.1400000000000001
+     ],
+     [
+      2.14,
+      3.85,
+      1.1400000000000001
+     ],
+     [
+      2.14,
+      3.4,
+      1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_south"
+   },
+   {
+    "id": "balcony_generated_28",
+    "tag": "wall",
+    "v": [
+     [
+      -0.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      2.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      2.14,
+      3.85,
+      1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.85,
+      1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_south"
+   },
+   {
+    "id": "balcony_generated_29",
+    "tag": "railing",
+    "v": [
+     [
+      0,
+      3.4,
+      1
+     ],
+     [
+      0,
+      3.85,
+      1
+     ],
+     [
+      2,
+      3.85,
+      1
+     ],
+     [
+      2,
+      3.4,
+      1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_south",
+    "hidden": true
+   },
+   {
+    "id": "balcony_generated_30",
+    "tag": "wall",
+    "v": [
+     [
+      -0.36,
+      3.28,
+      1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.28,
+      -1.3599999999999999
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_west"
+   },
+   {
+    "id": "balcony_generated_31",
+    "tag": "wall",
+    "v": [
+     [
+      -0.14,
+      3.4,
+      -1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.85,
+      -1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.85,
+      1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.4,
+      1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_west"
+   },
+   {
+    "id": "balcony_generated_32",
+    "tag": "wall",
+    "v": [
+     [
+      -0.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      -0.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      -0.14,
+      3.85,
+      1.1400000000000001
+     ],
+     [
+      -0.14,
+      3.85,
+      -1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_west"
+   },
+   {
+    "id": "balcony_generated_33",
+    "tag": "railing",
+    "v": [
+     [
+      0,
+      3.4,
+      -1
+     ],
+     [
+      0,
+      3.85,
+      -1
+     ],
+     [
+      0,
+      3.85,
+      1
+     ],
+     [
+      0,
+      3.4,
+      1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_west",
+    "hidden": true
+   },
+   {
+    "id": "balcony_generated_34",
+    "tag": "wall",
+    "v": [
+     [
+      2.36,
+      3.28,
+      -1.3599999999999999
+     ],
+     [
+      2.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      2.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      2.36,
+      3.28,
+      1.3599999999999999
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_east"
+   },
+   {
+    "id": "balcony_generated_35",
+    "tag": "wall",
+    "v": [
+     [
+      2.14,
+      3.4,
+      1.1400000000000001
+     ],
+     [
+      2.14,
+      3.85,
+      1.1400000000000001
+     ],
+     [
+      2.14,
+      3.85,
+      -1.1400000000000001
+     ],
+     [
+      2.14,
+      3.4,
+      -1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_east"
+   },
+   {
+    "id": "balcony_generated_36",
+    "tag": "wall",
+    "v": [
+     [
+      2.36,
+      3.85,
+      1.3599999999999999
+     ],
+     [
+      2.36,
+      3.85,
+      -1.3599999999999999
+     ],
+     [
+      2.14,
+      3.85,
+      -1.1400000000000001
+     ],
+     [
+      2.14,
+      3.85,
+      1.1400000000000001
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_east"
+   },
+   {
+    "id": "balcony_generated_37",
+    "tag": "railing",
+    "v": [
+     [
+      2,
+      3.4,
+      1
+     ],
+     [
+      2,
+      3.85,
+      1
+     ],
+     [
+      2,
+      3.85,
+      -1
+     ],
+     [
+      2,
+      3.4,
+      -1
+     ]
+    ],
+    "balconyGenerated": true,
+    "color": null,
+    "extensionType": "balcony",
+    "balconyId": "watchtower",
+    "extensionFace": "parapet_east",
+    "hidden": true
    }
   ]
  },
@@ -3426,5 +4649,170 @@
    }
   ]
  },
- "assets": []
+ "assets": [],
+ "wallFixtures": [
+  {
+   "id": "fixture_my1vugei_xy451",
+   "faceId": 90,
+   "key": "watchhouseWallBanner",
+   "u": 0.2808219178082192,
+   "v": 0.4,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  },
+  {
+   "id": "fixture_my1vuxun_et1zf",
+   "faceId": 89,
+   "key": "watchhouseWallBanner",
+   "u": 0.7191780821917808,
+   "v": 0.4,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  },
+  {
+   "id": "fixture_my1vvuv1_lg16k",
+   "faceId": 89,
+   "key": "watchhouseWallBanner",
+   "u": 0.3538812785388128,
+   "v": 0.4,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  },
+  {
+   "id": "fixture_my1vzyg2_8pv9i",
+   "faceId": 90,
+   "key": "watchhouseWallBanner",
+   "u": 0.682648401826484,
+   "v": 0.4,
+   "width": 0.48,
+   "height": 1.06,
+   "authoredFurnitureKey": "watchhouseWallBanner",
+   "authoredAnchor": [
+    0,
+    0.94,
+    -0.015
+   ],
+   "authoredAttachmentNormal": [
+    0,
+    0,
+    -1
+   ],
+   "flushLeanDeg": 10.2,
+   "authoredScale": [
+    1,
+    1,
+    1
+   ],
+   "orientation": "flush",
+   "depth": 0.22,
+   "bodyOutset": 0,
+   "rotationDeg": 0
+  }
+ ],
+ "balconies": [
+  {
+   "id": "watchtower",
+   "cells": [
+    {
+     "x": 9,
+     "y": 8
+    },
+    {
+     "x": 10,
+     "y": 8
+    },
+    {
+     "x": 9,
+     "y": 9
+    },
+    {
+     "x": 10,
+     "y": 9
+    }
+   ],
+   "heightMode": "custom",
+   "height": 3.4,
+   "railings": true,
+   "railHeight": 0.46,
+   "tower": true,
+   "style": "tankan",
+   "access": {
+    "type": "interiorFurniture",
+    "mapId": "map_i_watchhouse",
+    "furnitureId": "f_watch_tower_ladder",
+    "openingTile": {
+     "x": 9,
+     "y": 9
+    },
+    "interiorTile": {
+     "col": 11,
+     "row": 9
+    },
+    "returnLabel": "Climb Down"
+   }
+  }
+ ]
 }

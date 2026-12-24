@@ -2144,6 +2144,7 @@
         silver:  { label: 'Silver Ore',  hex: '#C0C0C0', verdigrisHex: null, oxidationAmount: 0 },
         gold:    { label: 'Gold Ore',    hex: '#D4AF37', verdigrisHex: null, oxidationAmount: 0 },
       }; // Used by mine drops, inventory registration, crafting discovery, and the masked rock-texture recolor.
+      window.HobunjiMetalDefs = METAL_DEFS; // Bronze furniture and fittings take these verdigris colours.
       // Reforge (upgrade) ores — minerals, not refined metals: no smelting recipe, no
       // bars, never in METAL_DEFS. `source: 'reforge'` keeps them out of every generic
       // ore roll (see isGenericOreKey); mine deposits, ruin vaults and the lower-tier drops in
@@ -2832,6 +2833,7 @@
         hangingBanner: { itemKey:'hangingBannerFurniture',icon:'🎏',name:'Hanging Banner',price:25,fw:2,fd:1,color:0x8b6540,area:'any',desc:'Patterned cloth suspended from a wooden beam; its free edge moves with the wind.' },
         rug:           { itemKey: 'rugFurniture',           icon: '🧶', name: 'Woven Rug',            modelFile: 'rug_woven_small.glb',          price: 22, fw: 2, fd: 2, color: 0x8a5a3a, area: 'interior', walkable: true, desc: 'A small decorative woven rug.' },
         servingTable: { itemKey:'servingTableFurniture', icon:'🍲', name:'Serving Table', fw:4, fd:1, color:0x926a43, area:'any', price:40, desc:'A table with reusable furniture placed on its authored surface.' },
+        mealPot: { itemKey:'mealPotFurniture', icon:'🍲', name:'Meal Pot', fw:1, fd:1, color:0x52433e, area:'interior', fixture:true, price:0, desc:'The household meal pot and pantry.' }, // Set out for married households by js/family-meals.js.
         servingPot: { itemKey:'servingPotFurniture', icon:'🍲', name:'Serving Pot', fw:1, fd:1, color:0x52433e, area:'any', price:10, desc:'An open serving pot for surface placement.' },
         bowlStack: { itemKey:'bowlStackFurniture', icon:'🥣', name:'Stack of Bowls', fw:1, fd:1, color:0x906344, area:'any', price:8, desc:'Stacked bowls for a shared table.' },
         festivalStage: { itemKey:'festivalStageFurniture',icon:'🎵',name:'Festival Bandstand Stage',fw:2,fd:2,color:0x906344,area:'any',walkable:true,price:80,desc:'Editable wooden stage, platform, steps, and back rail.' },
@@ -2915,7 +2917,7 @@
       // actually placed/rendered; buildFurnitureVisual falls back to the
       // procedural CATALOG for any key not (yet) in this list.
       const AUTHORED_FURNITURE_KEYS = new Set([
-        'servingTable', 'servingPot', 'bowlStack',
+        'servingTable', 'servingPot', 'bowlStack', 'mealPot',
         'festivalStage', 'festivalDanceFloor', 'festivalDuelArena', 'festivalArch',
         'festivalGifts', 'festivalAncestors', 'festivalBlossoms', 'festivalFeast', 'festivalSweets', 'festivalMasks', 'festivalBunting',
         'chairSimple', 'chairCushion', 'stool', 'bench',
@@ -4278,6 +4280,7 @@
         if (o.key === 'groomingKit') return makeGroomingInteractable();
         if (o.key === 'alchemyTable') return makeAlchemyTableInteractable(); // The player's farmhouse cauldron uses the potion shop's menu.
         if (o.key === 'hearth') return makeCookingInteractable();
+        if (o.key === 'mealPot') return window.FamilyMeals?.interactableFor?.(o) || null;
         if (o.key === 'loom') return makeLoomInteractable(false); // Simple Loom keeps the ordinary one-pattern weaving rules.
         if (o.key === 'advancedLoom') return makeLoomInteractable(true); // Advanced Loom opts the shared panel into overpass authoring and doubled overpass costs.
         if (o.key === 'basicBed' || o.key === 'doubleBed' || o.key === 'bedroll') return makePlacedBedInteractable(o, 'interior');
@@ -7333,14 +7336,14 @@
           const tile = (actor?.areaGrid || window.GridTileAccessors.getActiveGrid())?.[row]?.[col]; // Actual target terrain, including cavern and town walls.
           if (!tile || isSolid(tile.type)) return false;
           const half = walkingPath ? 0 : Math.max(.08, Math.min(.45, (actor?.visualModelWidth || def?.modelWidth || .5) * .25)); // Ground body width; route nodes use a center sample.
-          if (tile._banditTentCollisionId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tile._banditTentCollisionId,wx,wy,fromX,fromY,half)) return false; // Only the emerging bandit may traverse its own doorway.
+          if (tile._banditTentCollisionId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tile._banditTentCollisionId,wx,wy,fromX,fromY,half) && !tile.structureSolidAt) return false; // Only the emerging bandit may traverse its own doorway.
           if (half > 0 && _isZoneArea(currentArea)) {
             const terrain = actor?.areaGrid || window.GridTileAccessors.getActiveGrid(); // Check the body against tent tiles, not just its center.
             const left=Math.floor(wx/TILE-half), right=Math.floor(wx/TILE+half);
             const top=Math.floor(wy/TILE-half), bottom=Math.floor(wy/TILE+half);
             for (let r=top;r<=bottom;r++) for (let q=left;q<=right;q++) {
               if (q===col && r===row) continue;
-              const tentId=terrain?.[r]?.[q]?._banditTentCollisionId;
+              const tentId=terrain?.[r]?.[q]?.structureSolidAt ? null : terrain?.[r]?.[q]?._banditTentCollisionId; // Fort walls block by their planes, below.
               if (tentId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tentId,wx,wy,fromX,fromY,half)) return false;
             }
           }
@@ -10446,7 +10449,7 @@
             if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'reviving owner');
             if (c.watchPlayerIdle) _clearCompanionWatchIdle(c, 'reviving owner');
           }
-          if (target && !isBanditCompanion && window.RuinedForts?.canReach(currentArea, c.x, c.y, target.x, target.y) === false) target = null; // No hunting through walls or shut doors.
+          if (target && !isBanditCompanion && !window.CompanionCombatResponse.reachable(c, target, currentArea)) target = null; // No chasing through doorways, walls or shut doors.
           window.CompanionCombatResponse.syncEffectiveTarget(c, target); // Reset old retreat/route state even for Sicced or downed-focus overrides.
           if (!target && !rescueActive && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
           if (!target && !rescueActive && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
@@ -22322,7 +22325,7 @@
         for (const [dx, dy] of [[-radius, -radius], [radius, -radius], [-radius, radius], [radius, radius]]) {
           const x = (wx + dx) / TILE, z = (wy + dy) / TILE;
           const solidTile = grid[Math.floor(z)]?.[Math.floor(x)]; // Tents and fort masonry; a roof with a known top can be walked on from above it.
-          if (solidTile?._banditTentCollisionId && !(feetY > solidTile.structureCoverTopY - 0.25)) return false;
+          if (solidTile?._banditTentCollisionId && !solidTile.structureSolidAt && !(feetY > solidTile.structureCoverTopY - 0.25)) return false; // Fort walls: AreaFootprintBlockers.
           if(window.WorldCollision?.playerBlocksBox){
             if(window.AreaFootprintBlockers?.blocksBox?.(currentArea,x,z,0,feetY+.05)||furnitureOnlyBlocksMovementAt(currentArea,x,z,feetY+.05,true,true))return false;
           }else if (furnitureBlocksMovementAt(currentArea, x, z, feetY + 0.05)) return false;
@@ -24211,7 +24214,8 @@
         const projectile = Number.isFinite(worldY); // Projectile sweeps use finite cover heights; walkers retain their full tile blockers.
         if (projectile && worldY <= tile.structureCoverTopY) return null; // Ruined fort masonry stops shots and sight below its roof.
         if (!projectile) {
-          if (tile._banditTentCollisionId) return null;
+          if (tile.structureSolidAt) { if (tile.structureSolidAt(wx / TILE, wy / TILE)) return null; } // Fort masonry: its wall planes, not the whole tile.
+          else if (tile._banditTentCollisionId) return null;
         }
         const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls or missing geometry, including unloaded jail bars.
         if (isSolid(type) && !playerFurnitureTile) {
@@ -30243,6 +30247,8 @@
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
+        window.WorkBudget?.onClockHour?.(info); // Hired mining, including hours skipped by Sleep/Wait.
+        window.FamilyMeals?.onClockHour?.(info); // Clears the table after a meal hour and feeds anyone who missed their chair.
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
         // (the pipeline runs onDay first), so crops are not ticked a second time here.
         if (info.hour === MORNING_HOUR) { window.WeatherFX.checkForMajorStorm(); worldObjectMorningTick(); }
@@ -35659,6 +35665,35 @@
           return true;
         },
       });
+      window.WorkBudget?.init?.({ // Family work points and hired wages (js/work-budget.js).
+        calendar, inventory, showToast,
+        saveNow: () => saveMemberWorldData(),
+        refreshInventory: () => { if (menuOpen) window.HudUpdate.refreshItemScroll(); },
+        itemLabel: key => ITEM_DEFS[key]?.label,
+        oreItemKey: metalOreItemKey,
+      });
+      window.FamilyMeals?.init?.({ // Household meals, pantry and meal pot (js/family-meals.js).
+        calendar, inventory, showToast,
+        loadStore: _loadWorldStorage, saveStore: _saveWorldStorage,
+        commitStore: (next, expected) => saveMemberWorldData(false, false, { next, expected }),
+        saveNow: () => saveMemberWorldData(),
+        refreshInventory: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
+        itemDefs: () => ITEM_DEFS,
+        furniture: () => interiorFurnitureObjects,
+        furnitureSize: decorativeFurnitureSize,
+        furnitureName: key => DECORATIVE_FURNITURE_DEFS[key]?.name || key,
+        seatFurniture: key => !!DECORATIVE_FURNITURE_DEFS[key]?.sit,
+        sceneFor: sceneForNpcArea,
+        playerId: () => window.__hobunjiPlayerProfile?.characterId,
+        placeFixture: key => placeInteriorFixtureFurniture(key),
+      });
+      window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
+        scene, worldObjects, TileType, tileSurfaceY, showToast,
+        rows: () => window.FarmExpansion?.bounds?.rows ?? ROWS,
+        saveLayout: () => window.FarmEditor.saveFarmLayout(),
+        getCurrentArea: () => currentArea,
+        observeAsShoulderPet: _applyShoulderPetCuriosity, // Head glances only; the inward flip lives in the shoulder attachment, which the coop bird has none of.
+      });
       window.FarmPlotEditor?.init?.({ save: () => window.FarmEditor.saveFarmLayout(), cropLabel: crop => cropData[crop] ? `${cropData[crop].emoji || ''} ${cropData[crop].label || crop}`.trim() : crop });
       window.NpcCommandWheel?.init?.({
         getNearbyNpcWalker: () => nearbyNpcWalker,
@@ -37661,6 +37696,14 @@
         save: saveMemberWorldData,
         getCamera: () => camera, // Hides the brick ceiling from overhead views.
         getPlayer: () => player, exitBuilding, // Roof ladders and levers.
+        damagePlayer: (...args) => (window.Combat?.deps?.damagePlayer || damagePlayer)(...args), damageCreature, companions: () => companionObjects, // Beast traps.
+      });
+      window.RuinedFortLoot?.init({ // Purpose rooms and take-able loot inside ruined forts.
+        inventory, ITEM_DEFS, TOOL_ITEM_DEFS, METAL_DEFS, CREATURE_DB, EXTERIOR_ZONES, debugLog, showToast,
+        getGearInventory: () => gearInventory,
+        save: saveMemberWorldData,
+        refresh: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
+        markOutline: group => { _markOutline(group); _markFurnitureEdgeId(group); },
       });
       window.BanditCamps?.init({
         clamp: window.FormatUtils.clamp,
@@ -37842,7 +37885,9 @@
           window.FarmBorderCliffEdge.rebuild();
         }
         window.FarmEditor.applyFarmLayoutObjects(_worldLayout);
-        window.FarmProduction.load(_worldLayout?.productionBuildings || []); // repositions again if THIS world saved custom crate positions
+        window.FarmProduction.load(_worldLayout?.productionBuildings || []);
+        window.MessengerCoop?.restore?.(_worldLayout?.objects?.birdCoop); // Last, so the coop steps around everything already placed (js/messenger-coop.js).
+        // repositions again if THIS world saved custom crate positions
         // Seed a starter bed in the farmhouse for a brand-new world — the Sleep passage
         // (see getInteriorInteractableAt) needs somewhere to sleep, and a fresh
         // player has no bed item in inventory yet to buy+place one themselves.

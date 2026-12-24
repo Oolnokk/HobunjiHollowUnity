@@ -1,5 +1,29 @@
 # Performance investigation log
 
+## 24 Dec 2026: "Loading sprite art" never finishing at low frame rates; ruined fort ladder draws
+
+Input: a 20 s Chrome trace from a player on build 5d8c6ee (WebGPU, a zone with a ruined fort, bandits and companions): p50 81 ms, p95 121 ms per frame, CPU bound. The corner status kept showing sprites loading.
+
+**1. Background sprite slices were starved, not repeated.**
+- Nothing re-downloaded sprites. One patterned sprite composite finished about every 6.5 s, for the whole trace.
+- `pixel-work-yield.js` gave the queue one 6 ms slice per 236 ms (75 grants, very regular). A composite needs about 25.
+- Cause: background slices wait for idle time, with a 100 ms watchdog. At 80 ms frames there is no idle time, and the watchdog's own timer queues behind whole frames, so it lands every third frame. A shorter timer does not help (measured in Chromium).
+- The slower the frames, the longer sprites stay "loading". It is a result of low frame rate, not its cause.
+- Change: after an overdue slice, the next one is also offered from `requestAnimationFrame`, at most one per 50 ms, until a slice finds idle time again. Slice budget, ranks and the watchdog are unchanged.
+- Chromium, synthetic busy frames, wall time per slice: 80 ms frames 136 -> 85 ms, 50 ms frames 93 -> 57 ms, 12 and 30 ms frames unchanged. Frame time unchanged within noise.
+- `PixelWorkYield.hitchContext()` reports `backgroundStarved` and `frameGrants`. `scripts/test-pixel-work-yield.js` covers it.
+
+**2. Ruined fort ladders and hatches: one draw per material.**
+- Ladder rungs, rails and hatch boards were added after `batch()`, one mesh per timber: 75 ladder and 25 hatch meshes of the 130 in one Southern Cloud Forest fort, repeated in each pass that draws them.
+- Change: `ruined-fort-locks.js` bakes each ladder (2 meshes) and hatch (3) with `HousePieceGen.mergeStaticMeshes`. Whole forts measured 130-142 visible meshes before, 61 after (layouts differ per run). Frame time was not measured on a GPU. `scripts/test-ruined-fort-fittings.js` checks every vertex, UV and shadow flag against the unbaked build.
+
+**Checked and ruled out.**
+- Farm, town and Southern Cloud Forest cost the same per frame in b815401 and 5d8c6ee (headless WebGL, equal draws and programs), so there was no zone-independent regression between them.
+- The shared pattern cache did not evict in those runs. The trace shows no repeated fort garrison portrait builds.
+- The 1.9 s stall in the trace's first second is Chrome starting its profiler.
+
+**Still open.** Scene rendering is 44 of the 74 ms per frame in that trace (transparent objects 12, opaque 8.5, scene projection 5.8, matrix walk 4.7, PNG outline depth 4.6, outline mask 4.5). The player portrait refresh still costs about 20 ms, 2.7 times a second; `game.portrait.worldLife.gpuBreathing` avoids most of it but is off by choice.
+
 ## 14 Dec 2026: Town camera boom ray and idle heavy-telegraph sync
 
 Profiled in town (WebGPU default, 38 NPC walkers, player idle, 26 s windows) after the portrait-breathing merge.

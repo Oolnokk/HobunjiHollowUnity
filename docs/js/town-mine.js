@@ -16,6 +16,7 @@
 
   function init(injectedDeps) { deps = injectedDeps; }
 
+  let readyConfig = null; // Lets hired mining roll ore synchronously on the game clock.
   function loadConfig() {
     if (!configPromise) {
       configPromise = fetch(CONFIG_URL)
@@ -23,6 +24,7 @@
           if (!response.ok) throw new Error(`Town mine config HTTP ${response.status}`);
           return response.json();
         })
+        .then(config => (readyConfig = config))
         .catch(error => {
           console.error('[town-mine] config load failed', error);
           return null;
@@ -746,6 +748,16 @@
     return config ? config.ladderUpgrades.map(upgrade => ladderRow(config, upgrade)) : [];
   }
 
+  // Floors a built ladder reaches: the only places a hired miner can work.
+  function hireableFloors() {
+    loadConfig();
+    return progression.unlockedShortcutTiers.map(tier => tier * 10).filter(canEnterFloor);
+  }
+  function rollHiredOre(floor, random = Math.random) {
+    if (!readyConfig || !hireableFloors().includes(floor)) return null;
+    return structuralOreKey(random, readyConfig.oreTierOreKeys?.[tierForFloor(floor) - 1] || ['copper'], readyConfig);
+  }
+
   async function buildLadderTier(tier) {
     const config = await loadConfig(); // Await only the immutable config, never a snapshot of mutable inventory/progression.
     const upgrade = config?.ladderUpgrades.find(entry => entry.tier === Number(tier)); // Used to quote the requested tier against current state.
@@ -901,6 +913,8 @@
     rollOreYield,
     hasReturnLadder,
     ladderRows,
+    hireableFloors,
+    rollHiredOre,
     buildLadderTier,
     openLadderPanel,
     makeLadderInteractable,

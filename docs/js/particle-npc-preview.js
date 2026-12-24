@@ -24,7 +24,7 @@
   "js/pattern-library.js?v=20261026hPlayerDefaults5",
   "js/repo-pattern-library.js?v=20261111h873ccf1",
   "js/pattern-authoring.js?v=20261213h9617047",
-  "js/furniture-pattern-surfaces.js?v=20261222hb68a1e5",
+  "js/furniture-pattern-surfaces.js?v=20261224he8f61beb",
   "config/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/faceted-rocks.js?v=20261120h4dacd76",
@@ -47,9 +47,9 @@
   "js/creature-genetics.js?v=20261222h14a1047",
   "js/creature-genetics-render.js?v=20261213coatInversion3",
   "config/modular-weapons.js?v=20261217h9d7babe",
-  "js/modular-weapons.js?v=20261217hbe74c3c",
+  "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261224hddde8e4"
+  "js/held-action-animations.js?v=20261224hde9d2cd"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

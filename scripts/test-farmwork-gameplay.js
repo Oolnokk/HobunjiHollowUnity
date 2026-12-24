@@ -166,10 +166,9 @@ assert.equal(ui.open(), true);
 assert.equal(ui.toggleTile(11, 4), false, 'an unselected invalid tile is still blocked');
 plots.selectFamilyPlot(sourceId);
 assert.equal(ui.toggleTile(11, 4), true, 'old blocked designations remain removable from the player UI');
-assert.equal(ui.open(), true, 'reopen the player panel to inspect preserved half-hour values');
+assert.equal(ui.open(), true);
 ui.render();
-assert.match(view.innerHTML, /08:30/, 'legacy half-hour shift is preserved in the player editor');
-assert.match(view.innerHTML, /16:30/);
+assert.doesNotMatch(view.innerHTML, /fw-from/, 'family work has no shift pickers: points decide when it ends');
 
 // Tool actions are explicit, idempotent and constrained by footprint dimensions rather than tile count.
 const footprintId = plots.createFamilyPlot('till');

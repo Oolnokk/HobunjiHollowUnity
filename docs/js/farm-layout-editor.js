@@ -74,7 +74,7 @@
     if (piece.kind === 'house') return '🏠';
     if (piece.kind === 'barn') return '🏚';
     if (piece.kind === 'production') return productionDefs()[piece.key]?.icon || '🏗';
-    return '📦';
+    return piece.kind === 'coop' ? '🕊️' : '📦';
   }
 
   function canMove(piece, col, row) {
@@ -102,6 +102,7 @@
       return result;
     }
     if (piece.kind === 'production') return window.FarmProduction.move(piece.id, col, row);
+    if (piece.kind === 'coop') return window.MessengerCoop.move(col, row);
     return window.FarmCrates.moveShippingBox(col, row);
   }
 
@@ -122,7 +123,7 @@
 
   function createAdapter(selectedId = null, initialPlacement = null) {
     let cached = null;
-    const pieces = () => cached || (cached = [housePiece(), ...barnPieces(), ...productionPieces(), shippingPiece()].filter(Boolean));
+    const pieces = () => cached || (cached = [housePiece(), ...barnPieces(), ...productionPieces(), shippingPiece(), window.MessengerCoop?.piece?.()].filter(Boolean));
     const find = id => pieces().find(piece => piece.id === id) || null;
     return {
       kind: 'farm', title: 'Farm Layout', listTitle: 'Structures', selectedId, initialPlacement, previewPlacement,
