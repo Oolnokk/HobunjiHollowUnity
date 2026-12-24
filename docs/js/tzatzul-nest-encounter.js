@@ -176,7 +176,7 @@
     for (const entry of Array.isArray(data?.nests) ? data.nests : []) {
       if (!window.TzatzulNestInterior?.isNestMap?.(entry.mapId)) continue;
       saved.set(entry.mapId, { eggs: within(Math.floor(finite(entry.eggs, 3)), 0, 3),
-        completed: !!entry.completed, hatchlingsDead: (Array.isArray(entry.hatchlingsDead) ? entry.hatchlingsDead : []).filter(index => Number.isInteger(index) && index >= 0 && index < 8), victims: Array.isArray(entry.victims) ? entry.victims.filter(victim => victim && typeof victim === 'object' && (victim.creatureKey || victim.roster)).slice(0, 8) : [] });
+        completed: !!entry.completed, playerDelivered: !!entry.playerDelivered, hatchlingsDead: (Array.isArray(entry.hatchlingsDead) ? entry.hatchlingsDead : []).filter(index => Number.isInteger(index) && index >= 0 && index < 8), victims: Array.isArray(entry.victims) ? entry.victims.filter(victim => victim && typeof victim === 'object' && (victim.creatureKey || victim.roster)).slice(0, 8) : [] });
     }
   }
   function spawn(mapId) {
@@ -247,6 +247,16 @@
       if (old._tzFlight?.captive) window.TzatzulFlightRuntime?.__test?.releaseCaptive?.(old._tzFlight.captive,'nest reset');
     }
     owned.clear(); rooms.clear(); lastArea = null;
+  }
+  // A nest's mother has one place at a time: the cave, once she has taken the player there (or died there).
+  function claimMother(mapId) {
+    if (!window.TzatzulNestInterior?.isNestMap?.(mapId)) return;
+    stateFor(mapId).playerDelivered = true;
+    deps?.save?.();
+  }
+  function holdsMother(mapId) {
+    const state = saved.get(mapId);
+    return !!(state?.playerDelivered || state?.completed);
   }
   function owns(bird) { return owned.has(bird) && !!bird._tzNestMother && healthy(bird); }
   function ensure(mapId = deps?.getCurrentArea?.()) {
@@ -394,6 +404,6 @@
       complete:room.completed, lastEvent:room.lastEvent,
     })) };
   }
-  window.TzatzulNestEncounter=Object.freeze({init,update,owns,ensure,resolveTerrainImpact,clearAirPath,recordOrbitDive,debugSnapshot,buildNest,storeVictim,serialize,restore,stageEggCollection,
+  window.TzatzulNestEncounter=Object.freeze({init,update,owns,ensure,claimMother,holdsMother,resolveTerrainImpact,clearAirPath,recordOrbitDive,debugSnapshot,buildNest,storeVictim,serialize,restore,stageEggCollection,
     __test:Object.freeze({nearestObstacle,impactDamage})});
 })();
