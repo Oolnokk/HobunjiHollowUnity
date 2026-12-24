@@ -521,7 +521,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261223h644a217"></script>
+  <script src="onboarding.js?v=20261224h1411708"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -1070,6 +1070,7 @@
   <script src="js/tzatzul-nest-interior.js?v=20261108tzflightnest2"></script> <!-- Author four high-vault boss rooms using the existing cavern mesh and stone stalagmite generator. -->
   <script src="js/ore-rock-textures.js?v=20261128compositorMaterials1"></script> <!-- Shared metal-bodied ore and verdigris materials: mine, wilderness, caves. -->
   <script src="js/faceted-rocks.js?v=20261120h4dacd76"></script> <!-- Low-poly ore rocks: flat faces each wearing the stretched rock PNG (its drawn border is the outline). -->
+  <script src="js/howl-stone.js?v=20261224howl1"></script> <!-- The standing stone that teaches the Howl picking pattern. -->
   <script src="js/statue-ruin-debris.js?v=20261208lungeStream2"></script> <!-- Statue footprints hold super-ruined Debris-ifier V50 outdoor debris. -->
   <script src="js/cavern-ore-rocks.js?v=20261213stoneExitAudit1"></script>
   <script src="js/mine-keystone-chamber.js?v=20261216mineRunicAudit2"></script>
@@ -3243,11 +3244,11 @@
   <!-- Music (Lyre) performance minigame (window.MusicMinigame) — must
        load before game.js, which calls window.MusicMinigame.init(...)
        during its own setup, mirroring window.Fishing above. -->
-  <script src="js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
-  <script src="js/picking-patterns.js?v=8"></script>
-  <script src="js/picking-pattern-game-ui.js?v=1"></script>
-  <script src="js/instrument-pattern-loadout.js?v=20261223he358ba7"></script>
-  <script src="js/music-minigame.js?v=20261223h74f7e0a"></script>
+  <script src="js/kurraya-puzzle.js?v=20261224hcce297b"></script>
+  <script src="js/picking-patterns.js?v=20261224howl1"></script>
+  <script src="js/picking-pattern-game-ui.js?v=20261224kurlab1"></script>
+  <script src="js/instrument-pattern-loadout.js?v=20261224howl1"></script>
+  <script src="js/music-minigame.js?v=20261224howl1"></script>
   <!-- NPC Agenda + Activity Planner redesign (window.NpcAgenda/
        NpcActivities/NpcSocialStimuli/NpcActivityPlanner) — flexible agenda
        beats + a free-time/fallback planner that replaces "freeze if an
@@ -3354,7 +3355,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261224h7107567"></script>
+  <script src="game.js?v=20261224haa9a244"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

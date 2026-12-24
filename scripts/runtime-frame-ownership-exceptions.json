@@ -33,7 +33,7 @@
     "function": "runFade",
     "reason": "Defers writing the fade element's target opacity to the next paint so the CSS transition actually animates instead of jumping instantly; runs once per fade stage.",
     "migrationStage": "not-planned",
-    "line": 39140
+    "line": 39153
   },
   {
     "file": "docs/game.js",
@@ -60,7 +60,7 @@
     "function": "finish (live fade restoration)",
     "reason": "Defers the successful live-scene fade restoration to the next paint after normal gameplay is restored.",
     "migrationStage": "not-planned",
-    "line": 38702
+    "line": 38700
   },
   {
     "file": "docs/game.js",

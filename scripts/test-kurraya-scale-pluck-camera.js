@@ -9,10 +9,10 @@ const music = fs.readFileSync('docs/js/music-minigame.js', 'utf8'); // Real host
 const instrumentLoadoutUI = fs.readFileSync('docs/js/combat/combat-loadout-ui.js', 'utf8'); // Actual pattern selector now lives in Loadout → Instrument.
 const cameraSource = fs.readFileSync('docs/js/camera-look-clamp.js', 'utf8'); // Shared camera clamp + Kurraya gameplay-camera bridge.
 
-for (const patternId of ['strum-down-4', 'strum-alternating-8', 'strum-pop-8']) {
-  assert.match(lyre, new RegExp(`['"]${patternId}['"]`), `${patternId} remains authored in the hosted pattern library`);
+for (const patternId of ['strum-bar', 'tremolo-triplet', 'tremolo-32']) {
+  assert.match(lyre, new RegExp(`['"]${patternId}['"]`), `${patternId} is authored in the hosted pattern library`);
+  assert.match(music, new RegExp(`['"]${patternId}['"]`), `${patternId} is selectable from the host pattern loadout`);
 }
-for (const patternId of ['strum-waltz', 'strum-rasgueado-16']) assert.match(music, new RegExp(`['"]${patternId}['"]`), `${patternId} remains selectable from the host pattern loadout`);
 assert.match(lyre, /const PAD_ROOT_REGISTER_OFFSET = -24\b/, 'the accompaniment stays two octaves below the melody tonic');
 assert.match(lyre, /function scaleSafeMidi\(midi\)/, 'accompaniment pitches are fitted to the active scale');
 assert.match(lyre, /function lowKurrayaChordMidis\(midi = rootPadTargetMidi\(\)\)/, 'the low accompaniment is still authored as sampled Kurraya notes');

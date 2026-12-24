@@ -316,7 +316,7 @@ function makeHost() {
   releaseFetch(new ArrayBuffer(10));
   assert.deepEqual(await Promise.all([first,second]),[false,true],'older pending note may not sound after a later one');
   assert.equal(sounds.length,1);
-  assert.equal(sounds[0].playbackRate.value,Math.pow(2,4/12));
+  assert.equal(sounds[0].playbackRate.value,Math.pow(2,(64-12-60)/12),'notes sound an octave below their number');
   assert.equal(gains[0].gain.value,0.7*0.8*0.5,'puzzle volume follows saved Music Lab Kurraya/master levels');
   assert.equal(await sampler.play(65),true);
   assert.equal(sounds[0].stopped,true,'each new note stops the preceding voice, so chords cannot form');

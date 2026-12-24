@@ -1119,7 +1119,7 @@
   // track's volume down and back up around whatever the Lyre is doing.
   let _lyreDucked = false;
   function isLyreMusicPlaying() {
-    return !!(window.MusicMinigame?.state?.active || window.MusicMinigame?.ambientActive);
+    return !!(window.MusicMinigame?.state?.active || window.MusicMinigame?.ambientActive || window.PickingPatternGameUI?.isOpen?.());
   }
   function updateLyreDucking() {
     if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;

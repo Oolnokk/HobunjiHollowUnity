@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   if (window.PickingPatternGameUI) return;
-  const EDITOR_SRC = 'tools/kurraya-music-lab/index.html?player=1&v=8';
+  const EDITOR_SRC = 'tools/kurraya-music-lab/index.html?player=1&v=20261224kurlab1';
 
   function button(text,onClick) {
     const node = document.createElement('button');
@@ -11,6 +11,8 @@
     node.addEventListener('click',onClick);
     return node;
   }
+
+  let openOverlay = null; // MusicSystem ducks the soundtrack while the editor is up, as it does for a played instrument.
 
   function openEditor(onClose) {
     const overlay = document.createElement('div');
@@ -20,10 +22,11 @@
     frame.src = EDITOR_SRC;
     frame.title = 'Picking pattern editor';
     frame.style.cssText = 'flex:1;border:0;width:100%';
-    const close = button('✕ Close pattern editor',() => { overlay.remove(); onClose?.(); });
+    const close = button('✕ Close pattern editor',() => { overlay.remove(); openOverlay = null; onClose?.(); });
     close.style.cssText = 'min-height:44px;margin:6px';
     overlay.append(close,frame);
     document.body.appendChild(overlay);
+    openOverlay = overlay;
   }
 
   // `onChange` redraws the caller's pattern lists after the player's library may have changed.
@@ -49,5 +52,5 @@
     return status;
   }
 
-  window.PickingPatternGameUI = Object.freeze({mount,openEditor});
+  window.PickingPatternGameUI = Object.freeze({mount,openEditor,isOpen:() => !!openOverlay?.isConnected});
 })();

@@ -3,10 +3,11 @@
 (() => {
   'use strict';
   if (window.InstrumentPatternLoadout) return;
-  const DEFAULT_SLOTS = Object.freeze(['direct', 'arp-forward-reverse-16', 'tremolo-16', 'strum-1']); // Used for any instrument that has no saved choices.
+  const DEFAULT_SLOTS = Object.freeze(['direct', 'strum-bar', 'tremolo-16', 'strum-1']); // Used for any instrument that has no saved choices.
   const SLOT_LABELS = Object.freeze(['Up', 'Right', 'Down', 'Left']); // Shown in Loadout and used by the performance cross.
   let loadoutsByInstrument = Object.create(null); // Current character's instrument-key-to-pattern assignments.
   let loadedCharacterId = null; // Prevents carrying a previous character's choices into a newly loaded character.
+  let learned = new Set(); // Pattern ids this character has learned in the world (PickingPatterns.LEARNABLE).
 
   function validPatternIds() {
     const patterns = window.MusicMinigame?.patternOptions?.(); // Reuses the actual gameplay pattern library when its script has loaded.
@@ -36,6 +37,7 @@
   function loadFromProfile(profile) {
     loadedCharacterId = currentCharacterId() || profile?.characterId || null;
     loadoutsByInstrument = Object.create(null);
+    learned = new Set(Array.isArray(profile?.learnedPickingPatterns) ? profile.learnedPickingPatterns.filter(id => typeof id === 'string') : []); // Before the slots: validating them lists learned patterns.
     const source = profile?.instrumentPatternLoadout; // Per-character record, never the shared Music Lab preferences.
     if (!source || typeof source !== 'object' || Array.isArray(source)) return;
     for (const [key, slots] of Object.entries(source)) {
@@ -58,16 +60,31 @@
     return Object.fromEntries(Object.entries(loadoutsByInstrument).map(([key, slots]) => [key, slots.slice()])); // Detached snapshot for save metadata and diagnostics.
   }
 
+  function hasLearned(patternId) {
+    ensureCharacter();
+    return learned.has(patternId);
+  }
+
+  // Returns true only when this call added it.
+  function learn(patternId) {
+    ensureCharacter();
+    if (typeof patternId !== 'string' || !patternId || learned.has(patternId)) return false;
+    learned.add(patternId);
+    persist();
+    return true;
+  }
+
   function persist() {
     const characterId = currentCharacterId(); // Uses the same active character and metadata file as Combat.loadout.
     if (!characterId) return;
     const snapshot = serialize();
-    if (window.__hobunjiPlayerProfile) window.__hobunjiPlayerProfile.instrumentPatternLoadout = snapshot;
+    if (window.__hobunjiPlayerProfile) Object.assign(window.__hobunjiPlayerProfile, { instrumentPatternLoadout: snapshot, learnedPickingPatterns: [...learned] });
     try {
       const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null'); // The authoritative character metadata also holds saved weapon loadouts.
       const character = meta?.characters?.find(record => record.id === characterId);
       if (!character) return;
       character.instrumentPatternLoadout = snapshot;
+      character.learnedPickingPatterns = [...learned];
       localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
     } catch (_) {}
   }
@@ -85,7 +102,7 @@
   document.addEventListener('hobunjiPlayerReady', event => loadFromProfile(event.detail));
   if (window.__hobunjiPlayerProfile) loadFromProfile(window.__hobunjiPlayerProfile);
   window.InstrumentPatternLoadout = Object.freeze({
-    DEFAULT_SLOTS, SLOT_LABELS, getSlots, setSlot, serialize, loadFromProfile,
-    debugState: () => ({characterId:currentCharacterId(),instrumentKey:window.MusicMinigame?.getEquippedInstrument?.() || null,loadouts:serialize()})
+    DEFAULT_SLOTS, SLOT_LABELS, getSlots, setSlot, learn, hasLearned, serialize, loadFromProfile,
+    debugState: () => ({characterId:currentCharacterId(),instrumentKey:window.MusicMinigame?.getEquippedInstrument?.() || null,loadouts:serialize(),learned:[...learned]})
   });
 })();

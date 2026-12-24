@@ -18086,6 +18086,7 @@
         ensureZoneFeature('reagents', () => window.ReagentPlants.ensureZoneReagents(mapId));
         ensureZoneFeature('berries', () => window.WildBerries.ensureZone(mapId)); // after reagents, so it can see today's reagent tiles and avoid them
         ensureZoneFeature('treasure', () => window.WildTreasure.ensureZone(mapId)); // after both, so it can avoid their tiles too
+        ensureZoneFeature('howlStone', () => window.HowlStone?.ensureZone(mapId)); // The Howl pattern's standing stone (js/howl-stone.js).
         // Final route-grid edits and arrival chunks are complete. Prepare only the local destination, before activating its scene.
         if (needsBuild || currentArea !== mapId) window.TerrainRenderChunks?.prepareZoneGround?.(zi.scene, zi.pathNet?.globalGroundMesh);
         const fromScene = window.GridTileAccessors.getActiveScene();
@@ -18188,7 +18189,7 @@
       // stopping at the first hit, since we want many scattered spots.
       function findZoneFlatEmptyTiles(mapId, count, rng, extraOccupied) {
         return window.WildernessPlacementRules.findFlatEmptyTiles(
-          _zoneScenes.get(mapId),_zoneLayouts.get(mapId),count,rng,extraOccupied,TileType,isSolid,window.WildernessObjectFootprints);
+          _zoneScenes.get(mapId),_zoneLayouts.get(mapId),count,rng,[...(extraOccupied || []), ...(window.HowlStone?.reservedTiles(mapId) || [])],TileType,isSolid,window.WildernessObjectFootprints);
       }
 
       function wildernessChunkTileSize() {
@@ -18839,6 +18840,7 @@
             window.ReagentPlants.ensureZoneReagents(areaBefore);
             window.WildBerries.ensureZone(areaBefore);
             window.WildTreasure.ensureZone(areaBefore);
+            window.HowlStone?.ensureZone(areaBefore);
             player.x = playerBefore.x; player.y = playerBefore.y; player.angle = playerBefore.angle; facingAngle = playerBefore.facingAngle;
             _snapCameraTarget();
             return { applyMode: 'scene-rebuild', warnings: generated ? ['Live generated instance remains session-only.'] : [] };
@@ -18873,6 +18875,7 @@
               window.ReagentPlants.ensureZoneReagents(rebuiltArea);
               window.WildBerries.ensureZone(rebuiltArea);
               window.WildTreasure.ensureZone(rebuiltArea);
+              window.HowlStone?.ensureZone(rebuiltArea);
             }
           } catch (rollbackFailure) { rollbackError = rollbackFailure; }
           player.x = playerBefore.x; player.y = playerBefore.y; player.angle = playerBefore.angle; facingAngle = playerBefore.facingAngle;
@@ -19517,7 +19520,8 @@
         if (corpse) return corpse;
         if (currentArea === 'interior') return interiorWorldObjects.get(col + ',' + row) || null;
         if (_isZoneArea(currentArea)) {
-          return window.FoliageFurnitureRuntime?.objectAt(currentArea, col, row)
+          return window.HowlStone?.objectAt(currentArea, col, row)
+              || window.FoliageFurnitureRuntime?.objectAt(currentArea, col, row)
               || _zoneReagentObjects.get(currentArea)?.get(col + ',' + row)
               || _zoneBerryObjects.get(currentArea)?.get(col + ',' + row)
               || window.BanditCamps?.chestObjectAt?.(currentArea, col, row)
@@ -37205,6 +37209,19 @@
         recordWildernessChunkTileDelta,
         showToast,
         refreshActionBar,
+      });
+
+      window.HowlStone?.init({
+        _zoneScenes,
+        _zoneLayouts,
+        mbRng: window.VegetationCropRendering.mbRng,
+        seedFromString: _seedFromString,
+        TileType,
+        isSolid,
+        NORMAL_TOP,
+        PLATEAU_UNIT,
+        displaceZoneGeometry,
+        resolveTileMat,
       });
 
       window.WildTreasure?.init({

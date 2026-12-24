@@ -117,6 +117,16 @@
   #workshopGrid button.on{background:#76cfff;color:#06131c}
   #workshopGrid td.now{background:#3a5a45}
   #workshopGrid td.now button:not(.on){background:#3a5a45}
+  .scale-keys{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;margin-top:12px}
+  .scale-keys button{min-width:0;min-height:64px;padding:4px 0}
+  .scale-keys small{display:block;font-size:11px;color:var(--muted)}
+  .scale-keys button.on{background:#76cfff;color:#06131c}
+  .scale-keys button.on small{color:#06131c}
+  .scale-keys button:disabled{opacity:1}
+  .scale-near{display:flex;flex-wrap:wrap;gap:8px}
+  #scaleSaveName{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);color:var(--text);padding:8px 10px}
+  #scaleJson{width:100%;margin-top:10px;background:#0b1421;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 monospace}
+  @media(max-width:700px){.scale-keys{grid-template-columns:repeat(6,minmax(0,1fr))}}
   #workshopJson{width:100%;margin-top:10px;background:#0b1421;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 monospace}
   body.player-mode header,body.player-mode .tool-tabs,body.player-mode #songPane>:not(#pickingWorkshop),body.player-mode #puzzlePane,body.player-mode #sfxPane,body.player-mode #workshopFilter,body.player-mode label:has(>#workshopFilter){display:none}
   .arrangement-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
@@ -179,8 +189,8 @@
         <select id="auditionMeterSelect" disabled><option>Loading meters…</option></select>
       </label>
     </div>
-    <p class="note" id="auditionPatternDescription">Eight broad picking shapes follow the selected time signature, including the length of each bar and its beat-group accents.</p>
-    <p class="note" id="auditionMeterDescription">Changing meter reshapes both the melody and the arpeggio. All picking shapes follow the bar length and grouped accents.</p>
+    <p class="note" id="auditionPatternDescription">The basic picking figures. Anything fancier can be written in the Picking Pattern Workshop below.</p>
+    <p class="note" id="auditionMeterDescription">Changing meter reshapes both the melody and the arpeggio. Bar-based figures follow the bar length.</p>
     <div id="scaleButtons" class="scale-grid" aria-label="Scale choices"></div>
     <div class="actions">
       <button id="playBtn" class="primary" type="button" disabled>▶ Play from start</button>
@@ -188,6 +198,38 @@
     </div>
     <div id="status" class="status" aria-live="polite">Loading the shared Kurraya song engine…</div>
     <p class="note">Audition choices are temporary: this tool does not overwrite gameplay's tonic, scale, or four Auto Pick slots. Its time signature and arpeggio selection change actual note timing and accents, not just labels.</p>
+  </section>
+
+  <section id="scaleWorkshop" class="panel">
+    <strong>Scale Workshop</strong>
+    <p class="note">Switch notes on and off above the tonic chosen above. If the set is a known scale, its real name shows here.</p>
+    <div class="grid">
+      <label>Start from a known scale
+        <select id="scaleCatalogue"><option value="">Choose…</option></select>
+      </label>
+    </div>
+    <div id="scaleKeys" class="scale-keys" role="group" aria-label="Notes in the scale"></div>
+    <h3 id="scaleName" aria-live="polite"></h3>
+    <p class="note" id="scaleFacts"></p>
+    <p class="note" id="scaleRotations"></p>
+    <p class="note">One note away:</p>
+    <div id="scaleNear" class="scale-near"></div>
+    <div class="actions">
+      <button id="scaleHear" class="primary" type="button">▶ Hear scale</button>
+      <button id="scaleSong" type="button">▶ Play the song in it</button>
+      <button id="scaleRandom" type="button">🎲 Random known scale</button>
+    </div>
+    <div class="range-row">
+      <label>Your name for it <input id="scaleSaveName" type="text" maxlength="48" placeholder="Leave blank to use the real name"></label>
+      <button id="scaleSave" class="good" type="button">Save scale</button>
+    </div>
+    <div id="scaleStatus" class="status" role="status" aria-live="polite">Loading…</div>
+    <div id="scaleSaved"></div>
+    <div class="actions">
+      <button id="scaleExport" type="button">⬇ Export JSON</button>
+      <button id="scaleImport" type="button">Import JSON below</button>
+    </div>
+    <textarea id="scaleJson" rows="3" spellcheck="false" aria-label="Scale JSON" placeholder="Export writes your scales here; paste JSON and press Import to merge it."></textarea>
   </section>
 
   <section id="pickingWorkshop" class="panel">
@@ -300,7 +342,7 @@
     <pre id="diagnostics">engine=loading</pre>
   </details>
 
-  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261223injirri2" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
+  <iframe id="engine" src="../../assets/minigames/lyre-performance.html?v=20261224howl1" title="Kurraya song audition audio engine" aria-hidden="true"></iframe>
 
   </section>
 
@@ -407,9 +449,10 @@
 </main>
 
 <script src="../../js/flute-note-timing.js?v=20261110releaseGrid1"></script>
-<script src="../../js/kurraya-puzzle.js?v=20261110releaseGrid1"></script>
-<script src="../../js/picking-patterns.js?v=8"></script>
-<script src="pattern-workshop.js?v=7" defer></script>
+<script src="../../js/kurraya-puzzle.js?v=20261224hcce297b"></script>
+<script src="../../js/picking-patterns.js?v=20261224howl1"></script>
+<script src="pattern-workshop.js?v=20261224kurlab1" defer></script>
+<script src="scale-workshop.js?v=20261224kurlab1" defer></script>
 <script>
 (() => {
   'use strict';
@@ -891,7 +934,7 @@
   function refreshAuditionDescriptions() {
     const pattern = auditionPatterns.find(entry => entry.id === selectedAuditionPattern);
     auditionPatternDescription.textContent = pattern
-      ? `${pattern.description} · ${pattern.kind === 'direct' ? 'Melody only.' : 'One eighth-note step at a time, reshaped to every bar.'}`
+      ? pattern.description
       : 'Select a figure to hear it in the song.';
     const meter = selectedAuditionMeter;
     const selected = meter === 'original' ? null : meter.split('/').map(Number);
@@ -939,7 +982,7 @@
       `engine=${bridge ? 'ready' : 'loading'}`,
       `song=${snapshot?.songTitle || 'When the Kininjis Bloom'}`,
       `scale=${snapshot?.scaleName || selectedScale}`,
-      `tonic=${snapshot?.tonicName || midiName(selectedTonic)} (MIDI ${snapshot?.tonicMidi ?? selectedTonic})`,
+      `tonic=${snapshot?.tonicName || midiName(selectedTonic - 12)} (MIDI ${snapshot?.tonicMidi ?? selectedTonic})`,
       `audition figure=${auditionPatterns.find(figure => figure.id === selectedAuditionPattern)?.label || 'Single Note'} · meter=${selectedAuditionMeter}`,
       `progression=${(snapshot?.progression || []).map(step => step.chordName).join(' → ') || 'waiting'}`,
       `meter now=${snapshot?.currentTimeSignature || (snapshot?.timeSignature || [6,8]).join('/')} · intro=6/8×4 → melody=3/4×16`,
@@ -1030,7 +1073,7 @@
     for (let midi = 36; midi <= 60; midi++) {
       const option = document.createElement('option'); // Used to offer two octaves of practical transposition without free-form invalid MIDI input.
       option.value = String(midi);
-      option.textContent = midiName(midi);
+      option.textContent = midiName(midi - 12); // The engine sounds everything an octave below its note number.
       tonicSelect.appendChild(option);
     }
   }
@@ -1142,6 +1185,13 @@
   });
 
     scaleSelect.addEventListener('change', () => void chooseScale(scaleSelect.value));
+  window.addEventListener('kurraya-scales-changed', () => { // The Scale Workshop added or removed a note set.
+    if (!bridge) return;
+    const snapshot = bridge.scaleAuditionState();
+    scaleSelect.innerHTML = '';
+    for (const scaleName of snapshot.scales) scaleSelect.add(new Option(scaleName,scaleName));
+    renderScaleButtons(snapshot);
+  });
   tonicSelect.addEventListener('change', () => void chooseTonic(tonicSelect.value));
   auditionPatternSelect.addEventListener('change', () => void changeAuditionPattern(auditionPatternSelect.value));
   auditionMeterSelect.addEventListener('change', () => void changeAuditionMeter(auditionMeterSelect.value));

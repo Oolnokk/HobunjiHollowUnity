@@ -65,15 +65,15 @@
 
   // Draws an existing figure on the grid. `steps` are lists of pitches, `division` their notes per quarter.
   // With barSlots, a loop that does not fit the bar is unrolled so its drift against the beat is visible.
-  function describe(steps,division,table,barSlots = 0) {
-    const period = Math.max(1,Math.round(steps.length * DIVISION / division));
+  function describe(steps,division,table,barSlots = 0,grid = DIVISION) {
+    const period = Math.max(1,Math.round(steps.length * grid / division));
     let length = period;
-    while (barSlots && length % barSlots && length + period <= MAX_STEPS) length += period;
-    const cells = Array.from({length:Math.min(length,MAX_STEPS)},() => ({voices:[],accent:'auto'}));
+    while (barSlots && length % barSlots && length + period <= maxSteps(grid)) length += period;
+    const cells = Array.from({length:Math.min(length,maxSteps(grid))},() => ({voices:[],accent:'auto'}));
     let missed = 0;
     const order = ['mel',...VOICES.map(voice => voice[0]).filter(id => !id.startsWith('mel')),'mel+1','mel-1'];
     for (let start = 0; start < cells.length; start += period) steps.forEach((midis,index) => {
-      const cell = cells[start + Math.round(index * DIVISION / division)];
+      const cell = cells[start + Math.round(index * grid / division)];
       if (!cell) return;
       for (const midi of midis) {
         const id = order.find(voice => table[voice] === midi);
@@ -88,6 +88,19 @@
   const BEAT_GALLOP = [0,2,3]; // Sixteenths struck in every beat; the second one rests.
   const BUILTINS = Object.freeze([Object.freeze({id:'strum-1',name:'Gallop',division:DIVISION,cycle:'bar',
     steps:Array.from({length:12},(_,slot) => ({voices:BEAT_GALLOP.includes(slot % DIVISION) ? ['f0','f-1','r-1'] : [],accent:'auto'}))})]);
+
+  // Authored figures that are not in anyone's library until learned in the world (js/howl-stone.js). The instrument can
+  // always play them; MusicMinigame.patternOptions() lists one only for a character who has learned it.
+  // Each entry below is one thirty-second-note step: its voices, space separated.
+  const HOWL_STEPS = [
+    'mel r-1','mel','mel','mel','mel r0','mel','mel t0','mel',
+    'mel mel-1 f-2','mel mel-1','mel mel-1','mel mel-1','mel mel-1 r0','mel mel-1','mel mel-1 t0','mel mel-1',
+    'mel r-1','mel','mel','mel','mel r0','mel','mel t0','mel',
+    'r0','','t0','','f0','','r1','','f0','','t0','','r0','','f-1','',
+    't1 r1','r1 f0','f0 t0','t0 r0','r0 f-1','f-1 t-1','r0 f-1','t0 r0'
+  ];
+  const LEARNABLE = Object.freeze([Object.freeze({id:'custom:howl',name:'Howl',division:8,cycle:'pattern',
+    steps:HOWL_STEPS.map(step => ({voices:step ? step.split(' ') : [],accent:'auto'}))})]);
 
   // The player's library, shared by the editor, the game's loadout and the instrument (same browser and origin).
   const STORAGE_KEY = 'hobunji.pickingWorkshop.v1';
@@ -109,5 +122,5 @@
     return incoming.length;
   }
 
-  window.PickingPatterns = Object.freeze({BUILTINS,STORAGE_KEY,storedPatterns,importText,VOICES,ACCENTS,DIVISION,DIVISIONS,MAX_STEPS,maxSteps,regrid,normalize,compile,describe,meterVelocity});
+  window.PickingPatterns = Object.freeze({BUILTINS,LEARNABLE,STORAGE_KEY,storedPatterns,importText,VOICES,ACCENTS,DIVISION,DIVISIONS,MAX_STEPS,maxSteps,regrid,normalize,compile,describe,meterVelocity});
 })();
