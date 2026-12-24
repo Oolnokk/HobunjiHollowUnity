@@ -8,9 +8,12 @@ const vm = require('node:vm');
 const read = path => fs.readFileSync(path, 'utf8');
 const player = { x: 0, y: 0, stamina: 100, health: 100 };
 const log = [];
+let releasedAt, windupPose; // Partial pose handed to the strike, and the live driver.
 const deps = {
   player,
-  releaseWeaponSwingHold: () => log.push('release'),
+  TILE: 10,
+  driveWeaponSwingWindup: progress => { windupPose = progress; },
+  releaseWeaponSwingHold: options => { releasedAt = options?.poseProgress; log.push('release'); },
   cancelWeaponSwingHold: () => log.push('cancelSwing'),
   cancelCombatLunge: () => { log.push('cancelLunge'); player.lunging = false; },
 };
@@ -39,72 +42,83 @@ window.Combat.beginStagedAction = opts => {
 vm.runInNewContext(read('docs/js/combat/attack-commit.js'), { window, console });
 const AC = window.AttackCommit;
 
-function start() {
-  log.length = 0;
+function start({ travels = true, tiles = 4 } = {}) {
+  log.length = 0; releasedAt = undefined; windupPose = null;
   player.stamina = 100; player.lunging = false; player._lungeContact = false;
   const payment = AC.createPayment(20, 'test', {});
   payment.prepay();
   const action = AC.begin({ windupS: 0.6, strikeS: 0, onStrike: () => log.push('strike') }, {
     payment, windupS: 0.4, lungeS: 0.5,
-    lunge: () => { log.push('lunge'); player.lunging = true; player.lungeT = 0.5; },
+    lunge: !travels ? null : () => { log.push('lunge'); Object.assign(player, { lunging: true, lungeT: 0.5, lungeDur: 0.5, lungeDistancePx: tiles * 10 }); },
   });
   return { action, payment };
 }
 const run = (action, seconds) => { for (let i = 0; i < Math.round(seconds / 0.05); i++) tick(action, 0.05); };
+// The lunge itself is owned by game.js; advance it to a fraction of its duration.
+const travel = (action, fraction) => { player.lungeT = 0.5 * (1 - fraction); run(action, 0.05); };
 
-// Full sequence: half the cost drains along the windup, then the lunge, then the other half with the strike.
+// The lunge starts with the input, and the windup follows the first two tiles of its distance.
 let { action, payment } = start();
-assert.ok(player.stamina < 100 && player.stamina > 90, 'the first payment step lands with the input');
-assert.equal(AC.rootsPlayer(), true);
-run(action, 0.3);
-assert.ok(player.stamina > 90, 'first half is not all paid before the windup ends');
-assert.ok(!log.includes('lunge'));
-run(action, 0.2);
-assert.equal(player.stamina, 90);
-assert.ok(log.includes('lunge'));
+assert.ok(log.includes('lunge'), 'no standing windup before the lunge');
 assert.equal(AC.rootsPlayer(), false);
+assert.ok(player.stamina < 100 && player.stamina > 90, 'the first payment step lands with the input');
 run(action, 1);
-assert.ok(!log.includes('strike'), 'the strike waits for the lunge, however long the clock runs');
+assert.equal(windupPose(), 0, 'the clock alone does not wind up');
+travel(action, 0.1); // 4 tiles * (1 - 0.9^3) = 1.08 of 2 tiles.
+assert.ok(Math.abs(windupPose() - 0.542) < 1e-6);
+travel(action, 0.5);
+assert.equal(windupPose(), 1);
 assert.equal(player.stamina, 90);
-player._lungeContact = true; // A target entered the trigger volume.
+assert.ok(!log.includes('strike') && !log.includes('release'), 'wound up, still travelling');
+player._lungeContact = true;
 run(action, 0.05);
+assert.equal(releasedAt, 1, 'a full windup releases from the full pose');
 assert.equal(player.stamina, 80);
-assert.equal(log.filter(e => e === 'release').length, 1);
 assert.ok(!log.includes('strike'), 'the strike pose still has to play');
 run(action, 0.2);
 assert.ok(log.includes('strike'));
 assert.equal(payment.paid(), 20);
 assert.equal(AC.canCancel(), false);
 
-// Reaching full distance starts the strike too.
-({ action } = start());
-run(action, 0.45);
-player.lunging = false;
-run(action, 0.25);
+// A target reached early skips to the strike from the partial pose.
+({ action, payment } = start());
+travel(action, 0.1);
+player._lungeContact = true;
+run(action, 0.05);
+assert.ok(Math.abs(releasedAt - 0.542) < 1e-6);
+assert.equal(payment.paid(), 20);
+run(action, 0.2);
 assert.ok(log.includes('strike'));
 
-// Cancelling a windup keeps only what had already drained; no lunge or strike follows.
+// A lunge shorter than two tiles winds up over its whole length.
+({ action } = start({ tiles: 1 }));
+travel(action, 0.2);
+assert.ok(windupPose() > 0.48 && windupPose() < 0.5);
+player.lunging = false;
+run(action, 0.25);
+assert.equal(releasedAt, 1);
+assert.ok(log.includes('strike'));
+
+// An attack that does not lunge still winds up on the clock, rooted only if it was meant to travel.
+({ action } = start({ travels: false }));
+run(action, 0.3);
+assert.ok(!log.includes('release'));
+run(action, 0.35);
+assert.ok(log.includes('strike'));
+
+// Cancelling mid-lunge keeps only what had drained, stops the lunge and never strikes.
 ({ action } = start());
-run(action, 0.15);
+travel(action, 0.05);
 const paidAtCancel = 100 - player.stamina;
 assert.equal(AC.cancelByDodge(), true);
 run(action, 1);
 assert.ok(paidAtCancel < 10);
 assert.equal(100 - player.stamina, paidAtCancel);
-assert.ok(log.includes('cancelSwing') && !log.includes('lunge') && !log.includes('strike'));
+assert.ok(log.includes('cancelSwing') && log.includes('cancelLunge') && !log.includes('strike'));
 assert.equal(action.cancelledByDodge, true);
-
-// Cancelling a lunge stops it and saves the strike's half.
-({ action } = start());
-run(action, 0.45);
-assert.equal(AC.cancelByDodge(), true);
-run(action, 1);
-assert.ok(log.includes('cancelLunge') && !log.includes('strike'));
-assert.equal(player.stamina, 90);
 
 // Once the strike has started there is nothing left to cancel.
 ({ action } = start());
-run(action, 0.45);
 player._lungeContact = true;
 run(action, 0.05);
 assert.equal(AC.cancelByDodge(), false);

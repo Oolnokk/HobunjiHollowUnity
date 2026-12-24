@@ -1,19 +1,23 @@
-// Committed melee attacks (combo, quick attacks, Accelerating Flurry): windup, then lunge, then strike.
+// Committed melee attacks (combo, quick attacks, Accelerating Flurry): the windup plays during the lunge.
 //
-//   windup  the pose winds up while the player is rooted; half of the Stamina cost drains along it.
-//   lunge   starts only once the windup is complete; the pose holds at full windup while it travels.
+//   windup  starts with the lunge and is driven by the distance covered: fully wound up after the first
+//           WINDUP_TILES (or the whole lunge, if shorter). Half of the Stamina cost drains along it.
 //   strike  starts when the lunge reaches a target (the attack's trigger volume) or its full distance;
 //           the other half of the Stamina cost is paid at once, then the hit resolves as authored.
+//           A target reached before the windup is complete skips to the strike from the partial pose,
+//           the same way an early release of a held attack does.
 //
-// A Dodge input during windup or lunge cancels the attack, so whatever has not been paid yet is never
+// An attack that does not lunge (or whose lunge is denied) winds up on the clock, rooted, then strikes.
+// A Dodge input before the strike cancels the attack, so whatever has not been paid yet is never
 // paid. game.js only rolls a dodge for that input if movement is held too.
 //
 // Charge-and-release (Charged Breaker) and defensive holds (Counter Shield) keep their own flow.
-// combat-core.js runs the pause through beginStagedAction's `approach` option.
+// combat-core.js runs the stage through beginStagedAction's `approach` option.
 (() => {
   "use strict";
   if (!window.Combat?.beginStagedAction) { console.error('attack-commit.js requires combat-core.js to load first'); return; }
 
+  const WINDUP_TILES = 2; // Lunge distance over which the windup plays.
   const WINDUP_PAYMENT_STEPS = 5; // Discrete so on-spend afflictions punish a few times per windup, not every frame.
   let current = null; // The player's live committed attack, if any.
   let cancelCount = 0;
@@ -72,23 +76,50 @@
   // lunge:    () => starts deps.beginCombatLunge, or null for an attack that does not travel.
   // lungeS:   the lunge's authored duration (for enemy reaction timing).
   function begin(options, { payment, windupS, lunge = null, lungeS = 0 } = {}) {
-    const commit = { action: null, lungeStarted: false, traveling: false, striking: false, lunge };
+    const commit = { action: null, lungeStarted: false, traveling: false, striking: false, lunge, progress: 0 };
 
-    function ready(action) {
-      payment?.drain(1);
-      const d = deps(), player = d.player;
-      if (lunge && !commit.lungeStarted) {
-        if (player.lunging) return false; // The previous attack's lunge is still settling.
-        commit.lungeStarted = true;
-        if (!(window.Combat.isStaggered(player) || player.knockbackT > 0)) {
-          lunge();
-          commit.traveling = !!player.lunging;
-          if (commit.traveling) return false;
-        }
+    function startLunge() {
+      const player = deps().player;
+      if (!lunge || commit.lungeStarted || player.lunging) return; // The previous attack's lunge may still be settling.
+      commit.lungeStarted = true;
+      if (window.Combat.isStaggered(player) || player.knockbackT > 0) return;
+      lunge();
+      commit.traveling = !!player.lunging;
+      if (commit.traveling) deps().driveWeaponSwingWindup?.(() => commit.progress);
+    }
+
+    // Fraction of the windup the lunge has covered; the lunge's own cubic ease-out gives the distance.
+    function lungeWindupProgress() {
+      const player = deps().player;
+      if (!player.lunging) return 1;
+      const remaining = player.lungeDur > 0 ? Math.max(0, Math.min(1, player.lungeT / player.lungeDur)) : 0;
+      const span = Math.min(player.lungeDistancePx, WINDUP_TILES * deps().TILE);
+      return span > 0 ? Math.min(1, player.lungeDistancePx * (1 - remaining ** 3) / span) : 1;
+    }
+
+    function tick(staged) {
+      startLunge();
+      if (commit.traveling) {
+        const player = deps().player;
+        // Contact keeps the pose it was reached with; a lunge that simply ran out is fully wound up.
+        if (!player._lungeContact) commit.progress = lungeWindupProgress();
+        staged.t = player._lungeContact ? windupS : windupS * commit.progress;
+      } else if (lunge && !commit.lungeStarted) {
+        staged.t = 0; // Waiting for the previous lunge.
+      } else {
+        commit.progress = windupS > 0 ? Math.min(1, staged.t / windupS) : 1;
       }
+      payment?.drain(commit.progress);
+    }
+
+    function ready() {
+      const d = deps(), player = d.player;
+      if (lunge && !commit.lungeStarted) return false;
       if (commit.traveling && player.lunging && !player._lungeContact) return false;
+      payment?.drain(1);
       commit.striking = true;
-      d.releaseWeaponSwingHold?.();
+      // A lunge-driven pose lags the clock by a frame, so put the strike exactly on the pose reached.
+      d.releaseWeaponSwingHold?.(commit.traveling ? { poseProgress: commit.progress } : undefined);
       payment?.finish();
       return true;
     }
@@ -98,7 +129,8 @@
       approach: {
         atS: windupS,
         lungeS: lunge ? lungeS : 0,
-        tick: staged => payment?.drain(windupS > 0 ? staged.t / windupS : 1),
+        tick,
+        overlapped: () => commit.traveling, // Windup and lunge share their time.
         elapsedS: () => !commit.traveling ? 0 : Math.max(0, lungeS - (Number(deps().player.lungeT) || 0)),
         ready,
       },
@@ -116,7 +148,10 @@
       },
     });
     commit.action = action;
-    if (action && !action.cancelled && action.phase !== 'done') current = commit;
+    if (action && !action.cancelled && action.phase !== 'done') {
+      current = commit;
+      startLunge(); // With the input itself, so the windup never plays standing still first.
+    }
     return action;
   }
 

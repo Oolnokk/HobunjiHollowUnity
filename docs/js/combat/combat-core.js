@@ -85,7 +85,8 @@
       if (!action.playerAttackTiming || action.cancelled || action.phase === 'done') continue;
       tracked = true;
       const lungeLeft = action.approach && !action.approachDone ? Math.max(0, action.approach.lungeS - action.approach.elapsedS()) : 0;
-      remaining = Math.max(remaining, action.totalS - action.t + lungeLeft);
+      remaining = Math.max(remaining, action.approach?.overlapped?.() && !action.approachDone
+        ? action.totalS - action.approach.atS + lungeLeft : action.totalS - action.t + lungeLeft);
     }
     if (!tracked) {
       const timeline = deps?.getWeaponAttackTimeline?.(); // Legacy and held visual-only actions keep their existing gate.
@@ -1086,7 +1087,8 @@
       if (!threat || action.data?.isBandit || action.cancelled || action.phase === 'done' || action.strikeFired) continue;
       // An attack that has not lunged yet still owes its lunge and strike pose before impact.
       const approach = action.approach && !action.approachDone ? action.approach : null;
-      const windupLeftS = approach ? Math.max(0, approach.atS - action.t) : 0;
+      const overlapped = !!approach?.overlapped?.(); // A windup played during the lunge adds no time of its own.
+      const windupLeftS = approach && !overlapped ? Math.max(0, approach.atS - action.t) : 0;
       const lungeElapsedS = approach ? approach.elapsedS() : 0;
       const lungeLeftS = approach ? Math.max(0, approach.lungeS - lungeElapsedS) : 0;
       const strikeLeftS = Math.max(0, action.windupS - (approach ? approach.atS : action.t));
@@ -1096,7 +1098,7 @@
           id: action.id,
           phase: action.phase,
           timeToImpactS,
-          shownS: action.t + lungeElapsedS + threat.telegraphedS, // How long the defender has been able to see it.
+          shownS: (overlapped ? 0 : action.t) + lungeElapsedS + threat.telegraphedS, // How long the defender has been able to see it.
           windupLeftS,
           lungeS: approach ? approach.lungeS : 0,
           lungeElapsedS,
