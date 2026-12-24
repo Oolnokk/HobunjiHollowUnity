@@ -1873,7 +1873,7 @@
     if (typeof getBehindUrl !== 'function') return { url, changed: false };
     const group = { id: baseCosmeticId, originalId: null, hairSlot: null };
     let behindUrl;
-    try { behindUrl = getBehindUrl({ url, ...(explicitBehindUrl ? { behindUrl: explicitBehindUrl } : {}) }, group, gender); } catch (_) { return { url, changed: false }; }
+    try { behindUrl = getBehindUrl({ url, ...(typeof explicitBehindUrl === 'string' ? { behindUrl: explicitBehindUrl } : {}) }, group, gender); } catch (_) { return { url, changed: false }; }
     if (!behindUrl) return { url: null, changed: true };
     const normalized = normalizeAssetPath(behindUrl);
     return { url: normalized, changed: normalized !== url };
@@ -1959,7 +1959,7 @@
         const paletteKey = spriteLayerPaletteKey(layer, paletteLayerMap); // Single source of truth for A/B in loom icons and runtime portrait pattern descriptors.
         const skip = mappedRole === 'BODY' || mappedRole === 'NONE' || layer?.paletteColorKey === 'BODY' || layer?.paletteColorKey === 'NONE'; // Same bypass routes collectPatternImageUrls already skips.
         const url = layer?.image?.url;
-        if (!skip && typeof url === 'string' && /\.(png|webp|jpe?g)(?:$|[?#])/i.test(url)) into.push({ url: normalizeAssetPath(url), behindUrl: layer?.behindImage?.url ? normalizeAssetPath(layer.behindImage.url) : null, // The game's rear-view renderer can swap a layer by its own config rather than the global URL rules.
+        if (!skip && typeof url === 'string' && /\.(png|webp|jpe?g)(?:$|[?#])/i.test(url)) into.push({ url: normalizeAssetPath(url), behindUrl: layer?.behindImage?.url ? normalizeAssetPath(layer.behindImage.url) : layer?.behindImage?.hidden ? '' : null, // The game's rear-view renderer can swap a layer by its own config rather than the global URL rules.
           role, paletteKey, materialKind: layer.materialKind || null, partName, layerName, imageLayout: layer?.image?.layout || null });
       }
     }

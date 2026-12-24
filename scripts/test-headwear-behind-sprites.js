@@ -47,3 +47,13 @@ for(const filename of ['tangedcirclet_m.png','tl_tangedcirclet_m.png','kenk_tang
   assert(re.test(circum),'Circlet rear fallback must use metal behind band for '+filename);
 }
 console.log('Headwear rear asset regression passed: 15 PNGs, all species variants and metallic circlet fallbacks.');
+
+// Bowl-Kasa: the front layer swaps to one dome sprite from behind and the rim layer drops out.
+{
+  const config=JSON.parse(fs.readFileSync('docs/config/cosmetics/kenk_bowlkasa.json','utf8'));
+  for(const parts of [config.parts,...Object.values(config.speciesVariants).map(v=>v.parts)]){
+    assert(parts.head.layers.front.behindImage?.url,'Bowl-Kasa front layer needs rear art');
+    readPng(parts.head.layers.front.behindImage.url);
+    assert.equal(parts.head.layers.back.behindImage?.hidden,true,'Bowl-Kasa rim must not draw over the rear dome');
+  }
+}
