@@ -21,9 +21,9 @@
       label: 'Hyped Stamina', grant: 'hypedStamina', buildup: 12,
       text: 'An impossible rush pushes the next attack into a rapid follow-up.',
     }),
-    feyDreadPulse: Object.freeze({
-      label: 'Panic Surge', debuff: 'dread', stacks: 8, durationS: 12,
-      text: 'A sudden sensation of danger weakens the victim’s ability to inflict afflictions.',
+    feyPanicPulse: Object.freeze({
+      label: 'Panicked Stamina', affliction: 'panickedStamina', buildup: 12,
+      text: 'A sudden surge of terror loads the victim’s legs for a wild dodge.',
     }),
   });
 

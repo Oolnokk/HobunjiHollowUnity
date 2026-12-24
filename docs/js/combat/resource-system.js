@@ -364,11 +364,6 @@
       modifiers: Object.freeze({ bearingDistortion: 1.025 }),
       desc: "Steering twists 1.5 degrees per stack, up to 60 degrees. Hits at 32 stacks or more can briefly reverse steering, once per 3 seconds."
     }),
-    dread: Object.freeze({
-      name: "Dread", maxStacks: 40, minModifier: 0.5,
-      modifiers: Object.freeze({ outgoingAfflictionPower: 0.9875 }),
-      desc: "Attack-power-derived affliction buildup falls 1.25% per stack, up to 50%."
-    }),
     lingering: Object.freeze({
       name: "Lingering", maxStacks: 40, minModifier: 0.5,
       modifiers: Object.freeze({ afflictionRecoveryRate: 0.9875 }),
@@ -1728,7 +1723,7 @@
   function attackPowerForAttack(opts = {}) {
     const raw = Number(opts.attackPower ?? opts.attacker?.def?.attackPower ?? opts.attacker?.def?.weaponShapeStats?.attackPower ?? (opts.attacker === window.Combat?.deps?.player ? window.WeaponShapeStats?.current?.()?.attackPower : null) ?? DEFAULT_ATTACK_POWER); // Player shape, NPC shape, or ranged weapon declares offensive status strength.
     const basePower = Number.isFinite(raw) ? Math.max(0, Math.min(500, raw)) : DEFAULT_ATTACK_POWER; // Retain the authored base limit, then apply the enhanced reserve.
-    return basePower * planarAmountMultiplier(opts.attacker, "temperedFooting") * (opts.attacker?._timedCombatDebuffs?.dread ? timedDebuffModifier(opts.attacker, "outgoingAfflictionPower") : 1); // Buildup only: never changes direct Health or Footing damage.
+    return basePower * planarAmountMultiplier(opts.attacker, "temperedFooting"); // Buildup only: never changes direct Health or Footing damage.
   }
 
   // Both the core damage path and the Drunken Health compatibility adapter use this single owner.

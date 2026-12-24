@@ -926,10 +926,10 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(fey.ensureBuffProvider(),true,'HUD registration stays idempotent');
   assert.equal(typeof feyBuffProvider,'function');
   const feyIds=Object.keys(ES.DEFINITIONS).filter(id=>ES.DEFINITIONS[id].alignment==='Fey');
-  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedPulse','feyDreadPulse'].sort());
+  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedPulse','feyPanicPulse'].sort());
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   for(const id of ['feyDementedStamina','feyPanickedStamina'])assert.equal(ES.addBase('fey-testing-blade',id),true);
-  assert.equal(ES.setFlourish('fey-testing-blade','tap1','feyDreadPulse'),true);
+  assert.equal(ES.setFlourish('fey-testing-blade','tap1','feyPanicPulse'),true);
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   const migrated=ES.cleanWeaponState({base:['feyPhantomWound','burning'],flourishes:{tap1:'feyMazeStep'}});
   same(migrated.base,['feyDementedStamina','burning'],'old Fey Base remaps on load');
@@ -1065,17 +1065,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   const feyImpact=CAE.prepare({attacker:player,abilityId:'swingCombo',comboStep:3,comboFinisher:true});
   CAE.hit(feyImpact,{target:feyImpactTarget,actualDamage:0});
   assert(RS.getAffliction(feyImpactTarget,'dementedStamina')>0,'Base applies Demented on real hits');
-  assert.equal(RS.getAffliction(feyImpactTarget,'panickedStamina'),9,'Panic Surge does not duplicate Base panic');
-  assert.equal(RS.getTimedDebuff(feyImpactTarget,'dread').stacks,8,'Panic Surge grants distinct Dread stacks');
-  assert(Math.abs(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10})-9)<1e-9,'Dread reduces outgoing affliction power');
-  for (let hit=0;hit<8;hit++) assert(fey.apply('feyDreadPulse',feyImpactTarget,{weaponKey:'fey-testing-blade'}));
-  assert.equal(RS.getTimedDebuff(feyImpactTarget,'dread').stacks,40);
-  assert.ok(Math.abs(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10})-5)<1e-9,'Dread caps at half attack power');
-  const dreadVictim=makeEntity();
-  assert.equal(RS.applyDamage(dreadVictim,10,{attacker:feyImpactTarget,attackPower:10,afflictionBonuses:{bleedingHealth:1}}),10,'Dread does not reduce direct damage');
-  assert.equal(RS.getAffliction(dreadVictim,'bleedingHealth'),5,'real damage transaction uses Dread once');
-  RS.clearTimedDebuff(feyImpactTarget,'dread');
-  assert.equal(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10}),10,'cleared Dread cannot affect later attacks');
+  assert.equal(RS.getAffliction(feyImpactTarget,'panickedStamina'),21,'Panic Surge adds its own panic on top of the Base buildup');
   assert.equal(feyImpactTarget.health,77,'Fey magical component cannot directly injure');
   assert.equal(feyImpactTarget.footing,55,'Fey magical component cannot directly remove footing');
 
@@ -1436,7 +1426,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   hostileObjects.pop(); // Restore the original combat roster before unrelated relic/quest assertions.
 
   // A Fey Flourish bound to a defensive slot cannot report a fake effect.
-  ES.setFlourish('fey-testing-blade','hold2','feyDreadPulse');
+  ES.setFlourish('fey-testing-blade','hold2','feyPanicPulse');
   const feyDefensiveScope=fs.readFileSync('docs/js/combat/combat-enchantments.js','utf8');
   assert(feyDefensiveScope.includes("def.alignment === 'Fey'"),'defensive Fey handlers explicitly fail closed');
 
@@ -2026,7 +2016,7 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
   assert.doesNotMatch(tap.summary,/Flurry/,'Flurry does not activate on tap slots');
   assert.match(hold.summary,/Flurry: \+3 Tempered Footing per hit/);
   assert.match(ES.previewSelection('sword','bedrock','hold2').summary,/defensive blocks/);
-  assert.doesNotMatch(ES.previewSelection('sword','feyDreadPulse','hold2').summary,/defensive blocks/,'Fey cannot proc on defense');
+  assert.doesNotMatch(ES.previewSelection('sword','feyPanicPulse','hold2').summary,/defensive blocks/,'Fey cannot proc on defense');
   assert.equal(ES.appliedEffectSummary('sword','fury','hold1'),'Inactive legacy Flourish in this slot');
   gear=oldGear;
   console.log('Enchantment previews use proposed alignment, known rank and no mutation');

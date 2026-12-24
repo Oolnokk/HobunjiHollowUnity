@@ -12,7 +12,7 @@
     livingFlame: ['burningHealth','kindlingHealth'],
     feyDementedStamina: ['dementedStamina'],
     feyPanickedStamina: ['panickedStamina'], feyHypedPulse: ['hypedStamina'],
-    feyTurnabout: ['falseBearing'], feyDreadPulse: ['dread'], sicced: ['sicced'],
+    feyTurnabout: ['falseBearing'], feyPanicPulse: ['panickedStamina'], sicced: ['sicced'],
   }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
   const normalize = text => String(text || '').normalize('NFC').replace(/[’‘]/g, "'"); // Ordinary leaf, tooth, hollow and binding are not lore.
   const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');

@@ -34,7 +34,7 @@ const source = name => fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 
         <div class="mp-pane active" id="mpLoadout">
           <div class="filler"></div><div class="loadout-options">
             <button id="unlocked" class="loadout-option-btn"><strong>Opened Wound</strong><div class="loadout-option-desc">Applies Bleeding Health.</div></button>
-            <button id="locked" class="loadout-option-btn" disabled><strong>Locked choice</strong><div class="loadout-option-desc">Applies Exposed and Dread.</div></button>
+            <button id="locked" class="loadout-option-btn" disabled><strong>Locked choice</strong><div class="loadout-option-desc">Applies Exposed and Lingering.</div></button>
           </div>
         </div>
         <div class="mp-pane" id="mpInventory"><div class="ii-desc">Wounded Stamina.</div></div>
@@ -47,7 +47,7 @@ const source = name => fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 
         },
         TIMED_DEBUFFS: {
           exposed: { name: 'Exposed', desc:'Direct Health damage taken increases.', maxStacks:40 },
-          dread: { name: 'Dread', desc:'Affliction buildup is weakened.', maxStacks:40 },
+          lingering: { name: 'Lingering', desc:'Affliction buildup is weakened.', maxStacks:40 },
         },
       };
       window.CompendiumDiscovery = {hasEffect:() => false};
