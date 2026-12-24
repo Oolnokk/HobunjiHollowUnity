@@ -17409,7 +17409,7 @@
           await window.InteriorDoorTiles?.build({
             THREE, scene: bScene, mapId, floorSet,
             mapData: { ...mapData, exits: transitions.map(t => ({ id: t.exitId, tiles: [[t.col, t.row]], direction: t.direction, generateDoor: t.generateDoor, doorwayTiles: (mapData.exits || []).find(e => e.id === t.exitId)?.doorwayTiles || [] })) }, // Doors preserve authored outside markers and effective workspace transitions.
-            surfaceYAt: (c, r) => tileSurfaceYInArea(bGrid?.[r]?.[c], mapId),
+            surfaceYAt: (c, r) => tileSurfaceYInArea(bGrid?.[r]?.[c], mapId) + (window.RuinedForts?.floorHeightAt?.(mapId, c + 0.5, r + 0.5) || 0), // Doors stand on tilted fort floors.
             registerInteractable: (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable),
             decorate: group => { _markOutline(group); _markFurnitureEdgeId(group); },
           });
