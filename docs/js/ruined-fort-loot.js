@@ -16,7 +16,7 @@
   const FLOOR = {
     fortFoodShelfFurniture: 'fortFoodShelf', fortCaskStackFurniture: 'fortCaskStack', fortWeaponTableFurniture: 'tableSmall',
   };
-  const SHELF_HEIGHTS = [1.05, 1.6], HOOK_Y = 1.35, SLOT_U = [-0.33, -0.11, 0.11, 0.33], CASK_BOTTLES = 3;
+  const SHELF_HEIGHTS = [0.42, 0.8], HOOK_Y = 0.95, SLOT_U = [-0.33, -0.11, 0.11, 0.33], CASK_BOTTLES = 3;
   const SHELF_CAPS = { armory: 10, alchemy: 8 };
 
   const COMMON = [['fishingspear', 20], ['hatchet', 20], ['workhammer', 20], ['dagger', 20], ['fishingmace', 8]];
@@ -442,12 +442,12 @@
   const WALL = { n: [0, -1, 0], s: [0, 1, 180], w: [-1, 0, 90], e: [1, 0, -90] }; // dx, dz, rotY facing the room.
 
   // Where a wall-backed piece stands: on the wall face of `col,row`, clear of the bricks.
-  function against(scene, floorY, col, row, wall, height, along = 0) {
+  // Where a fitting goes so that its back, `back` behind its origin, meets the masonry.
+  function against(scene, floorY, col, row, wall, height, along = 0, back = 0) {
     const [dx, dz, rotY] = WALL[wall];
-    const foot = { x: col + 0.5 + dx * 0.45 + Math.abs(dz) * along, y: floorY + 0.1, z: row + 0.5 + dz * 0.45 + Math.abs(dx) * along };
-    const clear = root.RuinedFortLocks?.ladderClearance?.(root.THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz }) || { low: 0, high: 0 };
-    const off = Math.max(clear.low, clear.high);
-    return { x: foot.x - dx * off, z: foot.z - dz * off, rotY };
+    const x = col + 0.5 + Math.abs(dz) * along, z = row + 0.5 + Math.abs(dx) * along;
+    const reach = (root.RuinedFortLocks?.wallSeat?.(root.THREE, scene, { x, y: floorY + height, z }, dx, dz, 0.39) ?? 0.5) - back;
+    return { x: x + dx * reach, z: z + dz * reach, rotY };
   }
 
   async function decorate({ mapId, scene, interior, purposes, pieces, state, floorAt, registerInteractable, alive = () => true }) {
@@ -469,6 +469,8 @@
       group.rotation.y = at.rotY * Math.PI / 180;
       deps.markOutline?.(group); // Before the PNG items are added: they are never outlined.
       scene.add(group);
+      // Solid to the touch and standable; measured before the stock is added. Hooks and racks are thin.
+      if (/fortWallShelf|fortFoodShelf|fortCaskStack|tableSmall/.test(key)) root.WorldCollision?.registerPhysicalProp?.({ area: mapId, id: 'fortloot:' + id, owner: group, mesh: group });
       const surfaceItems = (await Promise.all(items)).flat().filter(Boolean);
       if (!alive()) return group;
       root.FurnitureTableSystem?.registerPlacement?.(mapId, { id: 'fortloot:' + id, key, col: at.col, row: at.row, rotY: at.rotY,
@@ -482,7 +484,7 @@
       return { ...roll, key, id: 'weapon' + i, def: deps.TOOL_ITEM_DEFS[key] };
     }).filter(w => w.def);
     const tableSpot = pieces.find(p => p.itemKey === 'fortWeaponTableFurniture');
-    const tall = pieces.filter(p => /wardrobe|bookshelf|statue|crateStack|standingLamp|campfire|fortFoodShelf|fortCaskStack/.test(p.itemKey))
+    const tall = pieces.filter(p => !p.walkable && p.itemKey !== 'bedrollFurniture') // Shelves hang low enough to meet any other piece.
       .flatMap(p => root.RuinedFortFurnishing.tilesOf(p)).map(([c, r]) => c + ',' + r);
     const walls = wallPlan(mapId, interior, purposes, tall);
     const weaponWalls = walls.filter(s => s.kind === 'weapon');
@@ -583,7 +585,7 @@
       }
       // Back to the wall: the piece's front is its rotY, its back the opposite side.
       const wall = { 0: 'n', 180: 's', 90: 'w', 270: 'e' }[piece.rotY];
-      const spot = against(scene, floorY, piece.col, piece.row, wall, 1.4, (tiles.length - 1) * 0.5);
+      const spot = against(scene, floorY, piece.col, piece.row, wall, key === 'fortCaskStack' ? 0.4 : 1, (tiles.length - 1) * 0.5, key === 'fortCaskStack' ? 0.17 : 0);
       const at = { ...spot, y: floorY, col: piece.col, row: piece.row, fw: 2 };
       if (key === 'fortFoodShelf') {
         const items = [1, 2, 3].map(level => board([-0.66, -0.22, 0.22, 0.66].flatMap((u, slot) =>

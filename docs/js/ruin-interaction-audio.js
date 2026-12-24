@@ -9,6 +9,7 @@
   'use strict';
   const REFERENCE_SPAN=Object.freeze({activator:.82,mechanism:4}); // World-space spans whose uploaded recordings play at original pitch.
   const MELODY_PERCUSSION_VOLUME=1; // A scored +9-semitone hit is distinct and substantially louder than the numbered stonebeat meter.
+  const LEVER_CLACK_PITCH=.45,LEVER_SLIDE_PITCH=1.9,LEVER_SLIDE_EARSHOT=32;
   const movement=new WeakMap(); // Per physical mechanism: previous progress/direction, to play once per motion or reversal.
   const plateStates=new WeakMap(); // Per physical pressure plate: last pressed state, to suppress continuous audio.
   const pedestalSlides=new WeakMap(); // Per key-statue plinth: the single owned playback handle stops on completion, retrieval or map teardown.
@@ -69,6 +70,20 @@
   function mechanism(object=null,options={}){
     try{root.GameFeel?.mechanismMoved?.(object,options);}catch(_){} // Moving stone rumbles the camera and, right after a solve, earns the reveal shot.
     return play('stoneMechanism',pitchFor('mechanism',object,options),spanFor(object,options.size),object,options);
+  }
+  // A bar lever: the crossbow's loading clack, far below its pitch, at the
+  // lever, and the bar's slide, pitched up, from wherever the bar is
+  // ({x, y, z, area} in world tiles).
+  function leverPull(lever,slideFrom){
+    try{root.GameFeel?.mechanismMoved?.(lever,{size:1});}catch(_){}
+    const audio=root.AudioSystem;
+    if(typeof audio?.playObjectSfxKeyIndependentPitch!=='function')return false;
+    audio.playObjectSfxKeyIndependentPitch('beastTrapMechanism',LEVER_CLACK_PITCH,2,sourceFor(lever)); // Always heard: at the lever being pulled, and loud.
+    const far=slideFrom&&audio.objectSfxSourceAt?.(slideFrom.x,slideFrom.z,slideFrom.area,slideFrom.y);
+    if(far)far.earshotTiles=LEVER_SLIDE_EARSHOT; // Fades with distance but still carries across a fort.
+    audio.playObjectSfxKeyIndependentPitch('stoneMechanism',LEVER_SLIDE_PITCH,1,far||sourceFor(lever));
+    debug.lastCue='leverPull';debug.plays++;
+    return true;
   }
   function startPedestalSlide(object){
     if(!object)return false;
@@ -170,6 +185,6 @@
     if(options.silent||previous===undefined&&!next)return false; // An initial unpressed plate is silent.
     return activator(object,options); // A newly seated or released stone plate clicks only on its state edge.
   }
-  return Object.freeze({pitchFor,spanFor,activator,mechanism,startPedestalSlide,stopPedestalSlide,puzzleComplete,progress,igniteTorch,igniteAmmo,metronomeTick,melodyPercussionTick,metronomeStop,watchMovement,watchPlate,
+  return Object.freeze({pitchFor,spanFor,activator,mechanism,leverPull,startPedestalSlide,stopPedestalSlide,puzzleComplete,progress,igniteTorch,igniteAmmo,metronomeTick,melodyPercussionTick,metronomeStop,watchMovement,watchPlate,
     debugSnapshot:()=>({...debug,trackedMotion:'per-object',trackedPlates:'per-object',pedestalSlideStarts,pedestalSlideStops,activePedestalSlides:pedestalSlideStarts-pedestalSlideStops})});
 });

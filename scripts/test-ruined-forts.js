@@ -68,6 +68,38 @@ for (const variant of ['fort', 'tower']) {
   assert.strictEqual(forts._test.localeDef(plan).cols, plan.W);
 }
 
+// Walkers collide with the wall planes as drawn: wonked, flared and leaning.
+for (const variant of ['fort', 'tower']) for (let seed = 1; seed <= 20; seed++) {
+  const plan = forts._test.planFor(variant, seed, 0), solid = forts._test.wallCollision(plan), built = forts._test.exteriorPieces(plan);
+  for (const piece of built) for (const quad of piece.surfaces.outline || []) {
+    const [a, b, c, d] = quad;
+    if (Math.min(a[1], b[1]) > 0.6 || Math.max(c[1], d[1]) < 0.6) continue;
+    const at = (low, high) => { const t = (0.6 - low[1]) / (high[1] - low[1]); return low.map((v, i) => v + (high[i] - v) * t); };
+    const p = at(a, d), q = at(b, c), length = Math.hypot(q[0] - p[0], q[2] - p[2]);
+    const x = (p[0] + q[0]) / 2, z = (p[2] + q[2]) / 2, nx = -(q[2] - p[2]) / length, nz = (q[0] - p[0]) / length; // Outward.
+    if (Math.abs(x - plan.door.x - 0.5) < 1.5 && z > plan.door.y - 1) continue; // The doorway is closed off separately.
+    const out = [x + nx * 0.06, z + nz * 0.06];
+    const buried = built.some(o => o !== piece && o.surfaces.outline
+      && plan.pieces.some(m => m.id === o.id && out[0] > m.x - 0.3 && out[0] < m.x + m.w + 0.3 && out[1] > m.y - 0.3 && out[1] < m.y + m.h + 0.3));
+    assert(solid(x - nx * 0.06, z - nz * 0.06), `${variant} ${seed}: walk into the wall of ${piece.id}`);
+    const rubble = (piece.surfaces.rubble || []).some(stone => { const v = stone.flat(); // Fallen stones block too.
+      return out[0] > Math.min(...v.map(p => p[0])) - 0.02 && out[0] < Math.max(...v.map(p => p[0])) + 0.02
+        && out[1] > Math.min(...v.map(p => p[2])) - 0.02 && out[1] < Math.max(...v.map(p => p[2])) + 0.02; });
+    if (!buried && !rubble) assert(!solid(out[0], out[1]), `${variant} ${seed}: invisible wall outside ${piece.id}`);
+  }
+  assert(!solid(plan.door.x + 0.5, plan.door.y + 0.5, 0.2), `${variant} ${seed}: the door tile is standable`);
+  // Parapets are railings: they stop a walker on that roof, not one below, and a jump clears them.
+  for (const piece of built) for (const rail of piece.surfaces.rails || []) {
+    const all = rail.flat(), mid = i => all.reduce((s, v) => s + v[i], 0) / all.length;
+    const deck = Math.min(...all.map(v => v[1])), top = Math.max(...all.map(v => v[1]));
+    const quad = rail[0], x = (quad[0][0] + quad[1][0] + mid(0) * 2) / 4, z = (quad[0][2] + quad[1][2] + mid(2) * 2) / 4;
+    assert(solid(x, z, 0.1, deck + 0.1), `${variant} ${seed}: walk through a parapet on ${piece.id}`);
+    assert(!solid(mid(0), mid(2), 0, top + 0.1), `${variant} ${seed}: parapet cannot be jumped on ${piece.id}`);
+  }
+  const top = variant === 'tower' ? 4.8 : 2.6;
+  assert(!solid(3.5, 3, 0.2, top + 0.1), `${variant} ${seed}: roofs are walked on from above`);
+}
+
 // Wonked surfaces: corners move, and every brick face has a stone backing.
 const faces = exteriorPieces(layout(7)).flatMap(p => p.surfaces.faces);
 assert(faces.some(f => f.tag === 'wall' && f.v.some(v => Math.abs(v[0] * 2 - Math.round(v[0] * 2)) > 0.01)), 'surfaces are wonked');
@@ -261,6 +293,24 @@ const checkAccess = (plan, spots, label) => {
     else assert(plan.courtyard.some(t => t.x === w.foot[0] && t.y === w.foot[1]), `${label}: ladder stands on open ground`);
   }
   indoorWays += access.interior.length; outdoorWays += access.exterior.length;
+  // No parapet (which does not collide) stands where a ladder crosses a roof edge.
+  const built = forts._test.exteriorPieces(plan);
+  for (const w of access.exterior) for (const [piece, tile, to] of [[w.piece, w.top, w.foot], [w.from, w.foot, w.top]]) {
+    if (!piece) continue;
+    const x = tile[0] + 0.5 + (to[0] - tile[0]) * 0.39, z = tile[1] + 0.5 + (to[1] - tile[1]) * 0.39; // Middle of the parapet's thickness.
+    const faces = built.find(p => p.id === (plan.variant === 'tower' ? 'tower' : piece.id === 'gatehouse' ? 'gate_arch' : piece.id)).surfaces.faces;
+    const blocking = faces.some(f => {
+      if (f.tag !== 'wall') return false;
+      const [xs, ys, zs] = [0, 1, 2].map(i => f.v.map(v => v[i]));
+      // The tower leans, so compare in its unleaned frame.
+      const lean = plan.variant === 'tower' ? Math.min(...ys) * plan.leanAmount : 0;
+      const px = x + lean * (plan.lean?.x || 0), pz = z + lean * (plan.lean?.z || 0);
+      return Math.min(...ys) > piece.height - 0.2 && Math.max(...ys) > piece.height + 0.2
+        && px > Math.min(...xs) && px < Math.max(...xs) && pz > Math.min(...zs) - 0.05 && pz < Math.max(...zs) + 0.05
+        && (to[1] !== tile[1] || (px > Math.min(...xs) - 0.05 && px < Math.max(...xs) + 0.05));
+    });
+    assert(!blocking, `${label}: parapet across the ladder on ${piece.id}`);
+  }
   const stash = forts._test.stashPlan(plan, spots === INTERIOR.ladderSpots ? INTERIOR : TOWER_INTERIOR);
   assert.strictEqual(stash.roof.length + stash.indoor.length, 3, `${label}: three hidden chests`);
   const taken = access.interior.flatMap(w => [w.hatch, w.arrive]).concat(access.exterior.flatMap(w => [w.top, w.foot])).map(String);
