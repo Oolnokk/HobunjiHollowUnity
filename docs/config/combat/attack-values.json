@@ -224,6 +224,11 @@
     "enemyDodge": {
       "chanceByRank": { "grunt": 0.17, "flasker": 0.22, "lieutenant": 0.26, "captain": 0.35 },
       "reactionDelayS": 0.055,
+      "reactionSByRank": { "grunt": 0.34, "flasker": 0.3, "lieutenant": 0.26, "captain": 0.22 },
+      "commitLeadS": 0.3,
+      "fullWindowS": 0.6,
+      "windowChanceMul": 2,
+      "maxChance": 0.85,
       "cooldownS": 1.15,
       "staminaCost": 18,
       "speedPxS": 600,

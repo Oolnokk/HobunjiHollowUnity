@@ -411,10 +411,9 @@
 
       // Never refuses for lack of stamina — overspending pushes into
       // Exhausted instead of blocking the jab (see resource-system.js's
-      // spendStamina); Exhausted's reduced speed then slows this jab's own
-      // windup/strike down.
-      const spendResult = window.ResourceSystem?.spendStamina(deps.player, requestedCost, def.label, { actionKind: 'combatQuickAttack', abilityId: id }) || { spent: 0, excess: 0 };
-      const actualCost = round1((Number(spendResult.spent) || 0) + (Number(spendResult.excess) || 0)); // Actual post-perk/alchemy resource commitment used to calculate the conditional refund.
+      // spendStamina). Half is paid along the windup, half as the strike starts.
+      const payment = window.AttackCommit.createPayment(requestedCost, def.label, { actionKind: 'combatQuickAttack', abilityId: id });
+      payment.prepay();
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, id) || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
       const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo)));
       const burstSpeed = mounted ? 1 : (deps.combatBurstSpeedScale ?? 1); // Mounted windup uses real mount acceleration, not a committed lunge.
@@ -454,7 +453,7 @@
 
       // Technique selects the animation; condition results still affect only gameplay.
       const visualPose = quickAttackPose(id, deps.currentComboAbilityId?.()); // Pick a visual form once; hit logic is shared.
-      deps.triggerWeaponSwingVisual(windupS + strikeS, {
+      deps.triggerWeaponHoldVisual(windupS + strikeS, {
         anim: visualPose?.style || 'thrust',
         dirSign: visualPose?.dirSign ?? 1,
         pose: visualPose,
@@ -471,9 +470,8 @@
       const burstScale = Math.max(0, (1 + (Number(effects.stats.lungeMul) || 0)) * (attackContext.modifiers?.lunge ?? 1)); // Preserve unlocked lunge mastery/enchantments as mount acceleration.
       const mountedPeakMultiplier = 1.95 * burstScale; // Target speed grows progressively through the paid-upfront jab windup.
       if (mounted) window.Mounts?.setMountedCombatWindupBoost?.(quickWindupOwner, mountedPeakMultiplier, 0);
-      else deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx, halfConeRad });
 
-      busyAction = window.Combat.beginStagedAction({
+      busyAction = window.AttackCommit.begin({
         playerAttackTiming: true,
         windupS,
         strikeS,
@@ -626,6 +624,7 @@
           // strike still earns at most one half-cost refund, so cleaving
           // several qualifying creatures cannot multiply that reward.
           for (const target of procTargets) beginBonusEffectCooldown(target, def, strikeAtMs);
+          const actualCost = payment.paid(); // Both halves are in by now; post-perk/alchemy commitment behind the conditional refund.
           const refundRequested = bonusEffectProcs > 0 ? actualCost * CONDITIONAL_REFUND_FRACTION : 0;
           const refunded = refundStamina(deps.player, refundRequested);
           const scaleText = conditionScales.length ? '; mastery stacks per pick ' + [...new Set(conditionScales.map(entry => `${entry.primaryStacks}/${entry.secondaryStacks}`))].join(', ') + ' (primary/secondary)' : ''; // Mixed cleaves report the strengths that actually proc.
@@ -680,7 +679,11 @@
             burdenKnockbackMultiplier: def.base.knockbackMul, // A loose bomb is not an enemy and cannot satisfy a conditional attack bonus.
           }),
         },
+      }, {
+        payment, windupS, lungeS: windupS + strikeS,
+        lunge: mounted || !(lungePx > 0) ? null : () => deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx, halfConeRad }),
       });
+      if (busyAction?.cancelled || busyAction?.phase === 'done') busyAction = null;
     }
 
     window.Combat.abilities.register(id, { label: def.label, slotFamily: 'tap', category: 'quickAttack', onTap });

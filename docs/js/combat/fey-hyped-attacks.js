@@ -417,6 +417,14 @@
           };
           wrappedVisual.__feyHypedVisualBridge = true;
           deps.triggerWeaponSwingVisual = wrappedVisual;
+          const nativeHold = deps.triggerWeaponHoldVisual; // Committed attacks hold at windup while they lunge.
+          if (typeof nativeHold === 'function') {
+            deps.triggerWeaponHoldVisual = function feyHypedHoldVisual(duration, options) {
+              const pending = pendingByActor.get(deps.player);
+              if (pending && !pending.presentation) pending.presentation = { duration, options: { ...(options || {}) } };
+              return nativeHold.apply(this, arguments);
+            };
+          }
         }
         return nativeInit.apply(this, arguments);
       };

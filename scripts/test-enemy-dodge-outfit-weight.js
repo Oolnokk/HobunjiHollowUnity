@@ -96,6 +96,10 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   windowStub.EnemyDodge.applyConfig({
     chanceByRank: { grunt: 1, lieutenant: 1, captain: 1 },
     reactionDelayS: 0,
+    reactionSByRank: { grunt: 0, flasker: 0, lieutenant: 0, captain: 0 }, // Warning-time gating is covered by test-attack-commit.js.
+    fullWindowS: 0.01,
+    windowChanceMul: 1,
+    maxChance: 1,
     cooldownS: 1,
     staminaCost: 18,
     speedPxS: 100,
@@ -177,7 +181,7 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   // Ground animal rolls must restore their own Euler order and survive zero-delta frames.
   const animal={id:'wolf',health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100,x:70,y:0,facing:Math.PI,avatarRef:{group:{rotation:{x:0,z:0,order:'XYZ'}}}};
   windowStub.ResourceSystem.initEntity(animal);
-  activeThreat={id:200,attacker:player,rangePx:100,halfConeRad:1,yaw:0,timeToImpactS:0};
+  activeThreat={id:200,attacker:player,rangePx:100,halfConeRad:1,yaw:0,timeToImpactS:0.2};
   assert(windowStub.EnemyDodge.update(animal,.016,player).handled);
   assert.equal(animal.avatarRef.group.rotation.order,'YXZ');
   assert(!animal._usesOutfitWeight);

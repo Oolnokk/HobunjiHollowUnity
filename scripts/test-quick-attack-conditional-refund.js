@@ -68,7 +68,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
       currentWeaponKey() { return 'test_weapon'; },
       currentWeaponDamageType() { return 'sharp'; },
       weaponAbility() { return { damage: 10, rangePx: 64, knockbackPxS: 100 }; },
-      triggerWeaponSwingVisual() {},
+      triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual() {},
       beginCombatLunge(distancePx) { lungeCalls.push(distancePx); },
       clearVegetationInAttackCone() { return 0; },
       getPlayerMeleeAimPitch() { return 0; },
@@ -102,6 +102,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
       CombatAttackEvents: { scaleAfflictions: (map, power) => Object.fromEntries(Object.entries(map || {}).map(([id, value]) => [id, value * power])) },
     },
   });
+  require('./support/instant-attack-commit')(context.window);
   vm.runInContext(source, context, { filename: 'combat-quickattacks.js' });
 
   if (conditionOverride) Combat.getQuickAttackConditions = conditionOverride; // Simulates the shared evaluator installed by the later-loaded condition contract.

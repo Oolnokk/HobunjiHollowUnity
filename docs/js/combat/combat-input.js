@@ -520,6 +520,7 @@
     getState,
     hasPendingAttack: () => queuedAttacks.size>0||slots[1].down||slots[2].down||!!slots[1].alignmentRequest||!!slots[2].alignmentRequest||slots[1].holdStarted||slots[2].holdStarted, // Shared reservation check, no snapshot allocation.
     queueSnapshot: () => [...queuedAttacks.keys()],
+    clearQueuedAttacks: () => { for (const request of [...queuedAttacks.values()]) request.cancel(); },
     autoTargetAvailable: MOBILE_AUTO_TARGET_AVAILABLE,
     isAutoTargetEnabled,
     setAutoTargetEnabled,

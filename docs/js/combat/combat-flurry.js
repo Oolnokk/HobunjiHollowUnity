@@ -84,12 +84,8 @@
       const cost = (COST_BASE + count * COST_PER_STRIKE)
         * (1 + (effects.stats.staminaCostMul || 0)) / shapeStats.efficiency;
       const fundedTempo = window.ResourceSystem?.attackTempoMultiplier?.(deps.player, 'offensiveHeldFlurry') ?? 1; // Snapshot before paying each distinct flurry strike.
-      window.ResourceSystem?.spendStamina(
-        deps.player,
-        cost,
-        'Accelerating Flurry',
-        { actionKind: 'offensiveHeldFlurry', abilityId: 'acceleratingFlurry' },
-      );
+      const payment = window.AttackCommit.createPayment(cost, 'Accelerating Flurry', { actionKind: 'offensiveHeldFlurry', abilityId: 'acceleratingFlurry' });
+      payment.prepay(); // Half along the windup, half as the strike starts.
       const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, 'acceleratingFlurry') || 1; // Read immediately after the eligible Stamina payment, before the attack-event prepare consumes its credit.
       const timeScale = 1 / (window.Combat.playerAttackSpeed?.(shapeStats.speed, hypedAttackTempo) ?? ((window.ResourceSystem?.getExhaustionSpeed?.(window.Combat.deps?.player) ?? 1) * (shapeStats.speed) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * (hypedAttackTempo)));
       const burstTempo = fundedTempo * (deps.combatBurstSpeedScale ?? 1); // Keep each lunge, impact and accelerated repeat on one clock.
@@ -138,7 +134,7 @@
       const dmgType = deps.currentWeaponDamageType();
       const impactSize = strikeIndex <= 2 ? 'small' : strikeIndex <= 5 ? 'medium' : 'large';
 
-      deps.triggerWeaponSwingVisual(attackDurationS, {
+      deps.triggerWeaponHoldVisual(attackDurationS, {
         anim: 'sweep',
         dirSign,
         windupFrac: windupS / (windupS + strikeS),
@@ -154,13 +150,14 @@
       // Use the standard camera-directed, collision-aware attack lunge. At
       // high flurry tempo its travel must finish before the next strike starts.
       const lungeDurationS = attackDurationS; // Travel window for this strike only.
-      const lungeStarted = lungePx > 0 && lungeDurationS > 0 && deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad }) !== false; // Native denial still permits the strike but not distance growth.
-      debugState.lastLungeStarted = lungeStarted;
+      const lungePlanned = lungePx > 0 && lungeDurationS > 0;
+      let lungeStarted = false; // Known once the windup completes.
+      debugState.lastLungeStarted = false;
       debugState.lastRequestedLungePx = lungePx;
       debugState.lastLungeDurationS = lungeDurationS;
 
       strikePending = true;
-      window.Combat.beginStagedAction({
+      window.AttackCommit.begin({
         // Combat fires onStrike at windupS, not at windupS + strikeS.
         // Like combo attacks, resolve damage at the visual/lunge endpoint.
         playerAttackTiming: true,
@@ -169,7 +166,7 @@
         strikeS: 0,
         recoverS: Math.max(0, nextStrikeDelayS - attackDurationS),
         onComplete: () => { strikePending = false; },
-        onCancel: () => { strikePending = false; },
+        onCancel: action => { strikePending = false; if (action?.cancelledByDodge) onHoldEnd(); }, // Cancelling drops the whole stance.
         attackContext,
         onStrike: () => {
           if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
@@ -229,16 +226,23 @@
         data: {
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: strikeAngle,
-            lungePx: lungeStarted ? lungePx * (window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1) : 0, // Denied movement cannot threaten distant enemies.
+            lungePx: lungePlanned ? lungePx * (window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1) : 0, // Denied movement cannot threaten distant enemies.
             source: `Flurry Strike ${strikeIndex}`,
           }),
+        },
+      }, {
+        payment, windupS: attackDurationS * windupS / (windupS + strikeS), lungeS: lungeDurationS,
+        lunge: !lungePlanned ? null : () => {
+          lungeStarted = deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad }) !== false; // Native denial still permits the strike but not distance growth.
+          debugState.lastLungeStarted = lungeStarted;
+          if (!lungeStarted) return;
+          const grownMultiplier = nextLungeMultiplier * LUNGE_DISTANCE_GROWTH; // Advance only after actual movement is accepted, never on a cancelled or denied attempt.
+          if (Number.isFinite(grownMultiplier)) nextLungeMultiplier = grownMultiplier;
+          debugState.nextLungeMultiplier = nextLungeMultiplier;
         },
       });
 
       count += 1;
-      const grownMultiplier = nextLungeMultiplier * LUNGE_DISTANCE_GROWTH; // Advance only after actual movement is accepted, never on a stalled or denied attempt.
-      if (lungeStarted && Number.isFinite(grownMultiplier)) nextLungeMultiplier = grownMultiplier;
-      debugState.nextLungeMultiplier = nextLungeMultiplier;
       debugState.strikes = count;
       nextStrikeAt = now() + nextStrikeDelayS;
     }

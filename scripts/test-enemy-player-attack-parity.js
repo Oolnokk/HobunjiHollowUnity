@@ -38,12 +38,13 @@ runtime.Combat = {
     currentWeaponKey: () => 'hatchet',
     currentWeaponDamageType: () => 'sharp',
     weaponAbility: () => ({ damage: 14, rangePx: 34, knockbackPxS: 360 }),
-    triggerWeaponSwingVisual(durationS, opts) { visualCall = { durationS, opts }; },
+    triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual(durationS, opts) { visualCall = { durationS, opts }; },
     beginCombatLunge() {},
     getCurrentArea: () => 'farm',
   },
 };
 vm.createContext(runtime);
+require('./support/instant-attack-commit')(runtime.window);
 for (const file of ['docs/js/combat/shared-attack-pose.js', 'docs/js/combat/attack-pose-templates.js', 'docs/js/combat/combat-combo.js', 'docs/js/combat/combat-quickattacks.js']) {
   vm.runInContext(read(file), runtime, { filename: file });
 }

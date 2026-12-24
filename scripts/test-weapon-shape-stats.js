@@ -28,7 +28,7 @@ const window = {
       TILE: 32,
       hostileObjects: [],
       weaponAbility: () => ({ damage: 6, rangePx: 64, knockbackPxS: 360 }),
-      triggerWeaponSwingVisual(durationS, opts) { visual = { durationS, opts }; },
+      triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual(durationS, opts) { visual = { durationS, opts }; },
       beginCombatLunge(distancePx, durationS) { lunge = { distancePx, durationS }; },
     },
     isStaggered: () => false,
@@ -93,6 +93,7 @@ close(8 * warhammerContext.modifiers.damage * warhammerContext.modifiers.footing
 const npcPower = window.CombatAttackEvents.prepare({ attacker: {}, weaponKey: 'dagger_tinBronze', abilityId: 'pokeCombo' });
 close(npcPower.modifiers.damage, 1, 'NPC shape damage is applied in the bandit executor only');
 
+require('./support/instant-attack-commit')(window);
 load('docs/js/combat/combat-combo.js');
 registrations.pokeCombo.onTap();
 assert(staged && visual && lunge, 'real dagger combo starts gameplay, visual, and lunge together');

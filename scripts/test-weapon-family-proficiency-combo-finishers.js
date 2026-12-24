@@ -113,13 +113,14 @@ function testSpecialFinishers() {
     weaponAbility: () => ({ damage: 20, rangePx: 100, knockbackPxS: 400 }), hostileObjects: new Set([a,b]),
     getCurrentArea: () => 'test', getPlayerMeleeAimPitch: () => 0, clearVegetationInAttackCone: () => 0,
     beginCombatLunge(_distance, _duration, _start, geometry) { lungeStops.push(geometry); }, // Observe the actual movement owner's stop cone.
-    triggerWeaponSwingVisual() {}, playWeaponHitSfx() {}, showToast() {}, awardWeaponMasteryXp() {},
+    triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual() {}, playWeaponHitSfx() {}, showToast() {}, awardWeaponMasteryXp() {},
     damageCreature(enemy, amount, _x, _y, _knockback, options) {
       damage.push({ target: enemy.id, amount, special: !!options.specialComboFinisher, afflictions: options.afflictionBonuses });
       enemy.health -= amount;
     } };
   vm.createContext(runtime);
   vm.runInContext(source('docs/js/combat/combat-progression.js'), runtime);
+  require('./support/instant-attack-commit')(runtime);
   vm.runInContext(source('docs/js/combat/combat-combo.js'), runtime);
   const progression = runtime.CombatProgression;
   assert.ok(progression.choose(weapon, 'swingComboFinisher', 1, 0), 'special mastery is selectable at earned weapon rank');
