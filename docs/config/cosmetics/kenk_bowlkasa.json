@@ -127,7 +127,7 @@
                 }
               },
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa_behind.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa_mao-ao_m_behind.png"
               }
             }
           }
@@ -177,7 +177,7 @@
                 }
               },
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa_behind.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa_mao-ao_m_behind.png"
               }
             }
           }
@@ -227,7 +227,7 @@
                 }
               },
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa_behind.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa_mao-ao_m_behind.png"
               }
             }
           }
@@ -327,7 +327,7 @@
                 }
               },
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa_behind.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa_tletingan_m_behind.png"
               }
             }
           }
@@ -390,7 +390,7 @@
           "layers": {
             "back": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa-back.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa-back_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -411,7 +411,7 @@
             },
             "front": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa-front.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa-front_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -427,7 +427,7 @@
                 }
               },
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa_behind.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa_kenkari_m_behind.png"
               }
             }
           }
@@ -490,7 +490,7 @@
           "layers": {
             "back": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa-back.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa-back_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -511,7 +511,7 @@
             },
             "front": {
               "image": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa-front.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa-front_kenkari_m.png"
               },
               "spriteStyle": {
                 "base": {
@@ -527,7 +527,7 @@
                 }
               },
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa_behind.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa_kenkari_m_behind.png"
               }
             }
           }
@@ -627,7 +627,7 @@
                 }
               },
               "behindImage": {
-                "url": "./assets/cosmetics/clothes/hat/bowlkasa_behind.png"
+                "url": "./assets/cosmetics/clothes/hat/bowlkasa_mashtzarr_m_behind.png"
               }
             }
           }
