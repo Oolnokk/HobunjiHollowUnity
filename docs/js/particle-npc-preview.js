@@ -47,7 +47,7 @@
   "js/creature-genetics.js?v=20261222h14a1047",
   "js/creature-genetics-render.js?v=20261213coatInversion3",
   "config/modular-weapons.js?v=20261217h9d7babe",
-  "js/modular-weapons.js?v=20261217hbe74c3c",
+  "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
   "js/held-action-animations.js?v=20261224hddde8e4"
 ];

@@ -452,3 +452,11 @@ Family farm work has no shift timetable. Family workers earn work points by eati
 ## Household meals
 
 Meal hours are 07:00, 12:00 and 18:00 (`docs/js/family-meals.js`). Anyone in the household who sits down at a table during that hour is served: the spouse serves one dish, taken from the meal pot's queue for that meal or else cooked from the farm pantry using the next cookable favorite recipe. Players get the dish's food buffs; family get work points equal to its Gorkunash potluck score. Family head for the assigned dinner table, else the largest table or any with a free chair (chairs must be attached to the table), and are fed when the hour ends if they never reach one. The meal pot (and its pantry panel) appears in a married household's farmhouse. The pantry is separate from Farm Storage.
+
+## Ruined fort loot (`docs/js/ruined-fort-loot.js`)
+
+Fort rooms have a purpose: an armory, a larder with casks, a spit over a kitchen fire and an alchemy room. The kitchen is its own room with the fire against a wall. `RuinedFortFurnishing.purposes()` picks the rooms per site: a fort shuffles all four between its spare rooms, a lone tower gets any mix. Loot lies on authored furniture (`config/furniture-authored/fort*.json`) through the Furniture Author's surface placements and is taken by aiming at it (`FurnitureTableSystem` service `fortLoot`).
+
+- Standing art (listed in `STANDING_ART`) is bunched in mixed clusters, rests on its widest opaque row, faces any way, and never passes paint through paint. Everything else lies in single-item heaps.
+- Size varies by category: wildly for pouches and loose piles, moderately for grown things, barely for made vessels.
+- Looted weapons are recorded in `gearInventory.foundWeapons`, which smithing and modular-part unlocks skip.

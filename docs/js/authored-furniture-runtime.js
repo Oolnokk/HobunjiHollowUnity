@@ -243,6 +243,16 @@
     return anchor;
   }
 
+  const sharedSprites = new WeakMap(); // Canvas -> { geometry, material }; heaps repeat one item many times.
+  function sharedCanvasSprite(png, canvas) {
+    let shared = sharedSprites.get(canvas);
+    if (!shared) sharedSprites.set(canvas, shared = {
+      geometry: new THREE.PlaneGeometry(canvas.width / canvas.height, 1),
+      material: png.makeMaterial(THREE, png.makeCanvasTexture(THREE, canvas, 'furniture-item'), 'furniture-item', { side: THREE.DoubleSide }),
+    });
+    return shared;
+  }
+
   // Furniture Author's recognizedSurfaces + itemPlacements are the authority
   // for display positions, including Tall/Flat presets. No world-grid offsets.
   function setItemPlacements(group, data, records) {
@@ -283,6 +293,14 @@
       if (record.furnitureKey) {
         layer.add(holder);
         addFurniturePlacement(holder, record, group.userData.surfaceAncestry || [], () => group.userData.authoredItemPlacements === layer);
+        continue;
+      }
+      if (record.canvas) { // Ready-made art (already cut to its painted pixels): every copy of it shares one plane and texture.
+        const shared = sharedCanvasSprite(png, record.canvas);
+        const sprite = new THREE.Mesh(shared.geometry, shared.material);
+        if (record.placementPreset === 'tall') sprite.position.y = .5;
+        Object.assign(sprite.userData, { isSurfaceItemSprite: true, itemKey: record.itemKey, itemName: record.itemName });
+        holder.add(sprite); layer.add(holder);
         continue;
       }
       const canvas = document.createElement('canvas'); // Icon placeholder remains readable until an authored imageUrl is supplied.

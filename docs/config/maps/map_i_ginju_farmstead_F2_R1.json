@@ -35,7 +35,7 @@
       "id": "f_ginjuroom_wardrobe",
       "itemKey": "wardrobeFurniture",
       "col": 10,
-      "row": 9,
+      "row": 9, "gridRot": 180, "gridW": 2, "gridD": 1,
       "rotY": 0,
       "postX": 0,
       "postY": 0,
