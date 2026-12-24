@@ -348,7 +348,13 @@
   }
 
   // ── Schedule override ─────────────────────────────────────────────────
-  function targetFor(rec, { familyOnly = false } = {}) {
+  function targetFor(rec, options = {}) {
+    const farm = farmTargetFor(rec, options);
+    // Married to Taku'a, his mining order is part of the household's work (hired, it is handled below).
+    if (farm || !options.familyOnly || rec?.id !== budget()?.HIRED_ID || budget().isHired(rec.id)) return farm;
+    return deps?.findWalker?.(rec.id)?._doorstepVisitor || unavailable(rec.id, { family: true }) ? null : miningTarget();
+  }
+  function farmTargetFor(rec, { familyOnly = false } = {}) {
     if (!rec?.id) return null;
     // Taku'a is not family, so no family schedule asks for his farm work: route the town-wide request there.
     if (!familyOnly && budget()?.isHired?.(rec.id)) {
@@ -391,7 +397,7 @@
   // True while this worker holds, or could start, a job on the farm.
   function isWorking(id) {
     if (claims.has(id) || familyClaims.has(id)) return true;
-    return !!targetFor({ id }, { familyOnly: true });
+    return !!farmTargetFor({ id }, { familyOnly: true }); // Mining is not farm work: it must not block itself.
   }
 
   // ── Doing the work ────────────────────────────────────────────────────

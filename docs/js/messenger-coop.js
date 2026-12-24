@@ -167,18 +167,22 @@
   function render() {
     if (!panel || panel.style.display === 'none') return;
     const work = budget(), name = esc(work.HIRED_NAME), body = panel.querySelector('[data-body]');
-    if (!work.isHired(work.HIRED_ID)) { body.innerHTML = `<p>${name} is family now — assign him from Farmwork. No wages needed.</p>`; return; }
+    const hired = work.isHired(work.HIRED_ID); // Married to him: no wages, mining spends his work points.
     const floors = work.mineFloors(), mining = work.mining();
-    body.innerHTML = `
+    const wages = `
       <h3>${name}'s wages: ${work.purse()}g</h3>
       <p style="opacity:.75">He is paid per finished job (${work.GOLD_PER_POINT}g a work point), from this deposit only. Unspent wages keep until you take them back.</p>
       <p>${PAYMENTS.map(gold => `<button data-coop="pay:${gold}">Pay ${gold}g</button>`).join(' ')} <button data-coop="back">Take back</button></p>
       <p><button data-coop="jobs">🌱 Assign farm jobs</button></p>
-      <p style="opacity:.75">Add him to a plot, livestock or a processor. He waits on his wages and takes each job as it turns up, such as a crop the morning it ripens (07:00–20:00).</p>
+      <p style="opacity:.75">Add him to a plot, livestock or a processor. He waits on his wages and takes each job as it turns up, such as a crop the morning it ripens (07:00–20:00).</p>`;
+    const family = `<p>${name} is family now — assign him from Farmwork. No wages needed.</p>
+      <p>Work points: ${work.remaining(work.HIRED_ID)}/${work.capacity(work.HIRED_ID)} (from meals).</p>`;
+    body.innerHTML = `
+      ${hired ? wages : family}
       <h3>⛏ Mining</h3>
       ${floors.length ? `<p><label>Floor <select data-coop-floor><option value="0">Not mining</option>${floors.map(floor => `<option value="${floor}" ${mining?.floor === floor ? 'selected' : ''}>Floor ${floor}</option>`).join('')}</select></label>
       <label>Loads a day <select data-coop-perday>${work.MINE_PER_DAY.map(count => `<option value="${count}" ${(mining?.perDay || work.MINE_PER_DAY[1]) === count ? 'selected' : ''}>${count}</option>`).join('')}</select></label></p>
-      <p style="opacity:.75">${work.costOf('mine') * work.GOLD_PER_POINT}g a load of random ore, at most one load an hour, between farm jobs. It goes straight to your Pack.</p>`
+      <p style="opacity:.75">${hired ? work.costOf('mine') * work.GOLD_PER_POINT + 'g' : work.costOf('mine') + ' work points'} a load of random ore, at most one load an hour, between farm jobs. It goes straight to your Pack.</p>`
       : '<p style="opacity:.75">Build a mine ladder first: he only works floors your ladders reach.</p>'}`;
   }
 
@@ -191,8 +195,8 @@
 
   function commandOptionsFor(walker) {
     const work = budget();
-    if (walker?.rec?.id !== work?.HIRED_ID || !work.isHired(work.HIRED_ID)) return [];
-    return [{ id: 'hire', icon: '🪙', label: 'Hire', run: open }];
+    if (!work || walker?.rec?.id !== work.HIRED_ID) return [];
+    return [work.isHired(work.HIRED_ID) ? { id: 'hire', icon: '🪙', label: 'Hire', run: open } : { id: 'hire', icon: '⛏', label: 'Mining', run: open }];
   }
 
   const debugSnapshot = () => coop ? { tile: position(), mesh: coop.mesh, bird: perched?.avatarRef?.group || null } : null; // Headless/dev inspection of the fitting and its perched bird.

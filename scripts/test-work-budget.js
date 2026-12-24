@@ -79,4 +79,19 @@ assert.equal(inventory.gold, 62);
 
 spouseId = HIRED;
 assert.equal(budget.isHired(HIRED), false, 'married, he works for points like any family member');
+// Married to him: the same mining order runs on family work points instead of wages.
+spouseId = HIRED;
+calendar.day = 3;
+const purse = budget.purse(), ore = inventory.ore_copper || 0;
+assert.equal(budget.setMining(10, 2), true);
+assert.equal(budget.onClockHour({ hour: 9 }), null, 'no points, no mining');
+budget.feed(HIRED, 7);
+assert.ok(plots.targetFor({ id: HIRED }, { familyOnly: true }), 'spouse heads to the mine');
+assert.equal(plots.isWorking(HIRED), false, 'mining does not count as farm work');
+assert.ok(budget.onClockHour({ hour: 10 }));
+assert.ok(inventory.ore_copper > ore);
+assert.equal(budget.remaining(HIRED), 2);
+assert.equal(budget.purse(), purse, 'family are not paid wages');
+assert.equal(budget.onClockHour({ hour: 11 }), null, 'two points cannot buy a load');
+
 console.log('test-work-budget: ok');

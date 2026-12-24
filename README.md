@@ -447,7 +447,7 @@ The formula is part of the bound pack key, so pickup, custody, save/load and reg
 
 ## Delegated work: points, wages and the Messenger Bird Coop
 
-Family farm work has no shift timetable. Family workers earn work points by eating, every finished job spends some, and a worker who can't afford another job goes back to their ordinary schedule (`docs/js/work-budget.js`; jobs still only happen 07:00–20:00). Usefulness sets how many points they can hold (`10 + 20 × level`). Taku'a can be hired the same way, paid 2g a point from wages deposited in advance at the Messenger Bird Coop (`docs/js/messenger-coop.js`; also his command wheel → Hire). He can also mine ore from floors a mine ladder reaches. The coop is a fixed farm fitting: movable in the farm layout editor, never removable.
+Family farm work has no shift timetable. Family workers earn work points by eating, every finished job spends some, and a worker who can't afford another job goes back to their ordinary schedule (`docs/js/work-budget.js`; jobs still only happen 07:00–20:00). Usefulness sets how many points they can hold (`10 + 20 × level`). Taku'a can be hired the same way, paid 2g a point from wages deposited in advance at the Messenger Bird Coop (`docs/js/messenger-coop.js`; also his command wheel → Hire). He can also mine ore from floors a mine ladder reaches. Married to him, the mining order still works and costs his work points instead of wages. The coop is a fixed farm fitting: movable in the farm layout editor, never removable.
 
 ## Household meals
 

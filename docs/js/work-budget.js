@@ -2,7 +2,8 @@
 // held in a pool that is bigger with usefulness;
 // Taku'a, when hired, spends wages the player has deposited instead. Both are charged per finished job by
 // js/npc-farm-plots.js; a worker who cannot pay for another job is off duty and follows their ordinary schedule.
-// Also owns Taku'a's mining order, which fills the daytime hours he has no farm job.
+// Also owns Taku'a's mining order, which fills the daytime hours he has no farm job. Married to him, it still works
+// and costs his family work points instead of wages.
 (() => {
   'use strict';
   if (window.WorkBudget) return;
@@ -90,15 +91,15 @@
   }
   function miningActive() {
     rollDay();
-    return !!mining && isHired(HIRED_ID) && inWorkDay() && minedToday < mining.perDay && canAfford(HIRED_ID, 'mine') && mineFloors().includes(mining.floor);
+    return !!mining && inWorkDay() && minedToday < mining.perDay && canAfford(HIRED_ID, 'mine') && mineFloors().includes(mining.floor);
   }
   // Called once for every in-game hour crossed (including Sleep/Wait), so ore keeps coming while the player is away.
   function onClockHour(info) {
     rollDay();
     const hour = num(info?.hour, -1);
-    if (!mining || !isHired(HIRED_ID) || !inWorkDay(hour) || minedToday >= mining.perDay) return null;
+    if (!mining || !inWorkDay(hour) || minedToday >= mining.perDay) return null;
     if (window.NpcFarmPlots?.isWorking?.(HIRED_ID)) { debug.miningBlocked = 'farm work first'; return null; }
-    if (!canAfford(HIRED_ID, 'mine')) { debug.miningBlocked = 'out of wages'; return null; }
+    if (!canAfford(HIRED_ID, 'mine')) { debug.miningBlocked = isHired(HIRED_ID) ? 'out of wages' : 'out of work points'; return null; }
     if (!mineFloors().includes(mining.floor)) { debug.miningBlocked = 'no ladder to that floor'; return null; }
     const oreKey = window.TownMine?.rollHiredOre?.(mining.floor);
     if (!oreKey) return null;
