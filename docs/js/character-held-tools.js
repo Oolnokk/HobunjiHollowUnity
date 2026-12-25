@@ -141,8 +141,9 @@
       def._imgH = img.naturalHeight || img.height || 1;
       deps.onTextureLoaded?.(key); // The player's equipped meshes rebuild with the real aspect ratio.
       // A smith-crafted verdigris tool's in-hand mesh should show its
-      // metal/verdigris/plating, not the flat teal placeholder art.
-      if (def.metalKey) refreshMetalToolWorldTexture(key);
+      // metal/verdigris/plating, not the flat teal placeholder art; any tool may
+      // also be carved. Returns early when neither applies.
+      refreshMetalToolWorldTexture(key);
     });
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
@@ -177,10 +178,17 @@
   // changes. Reinforcement never calls this (it keeps the base-metal look).
   function refreshMetalToolWorldTexture(itemKey, refreshOptions) {
     const def = deps.TOOL_ITEM_DEFS[itemKey];
-    const opts = deps.playerMetalOptions(itemKey);
     const tex = toolTextures[itemKey];
+    // A tool whose carving was just planed off still has to be repainted clean.
+    const opts = deps.playerMetalOptions(itemKey) || (tex?.userData?.carved ? { skipMetal: true } : null);
     if (!def?.sprite || !opts || !tex) return;
+    (tex.userData ||= {}).carved = !!opts.carving;
     recolorInto(tex, def, itemKey, opts, refreshOptions);
+    const loaded = loadedToolTextures[itemKey]; // Drawn-crossbow art carries the same carving.
+    if (loaded && (opts.carving || loaded.userData?.carved)) {
+      (loaded.userData ||= {}).carved = !!opts.carving;
+      recolorInto(loaded, { ...def, sprite: def.loadedSprite }, itemKey, opts, refreshOptions);
+    }
   }
 
   // A non-player holder's view of a smithed metal item: its own recolour.

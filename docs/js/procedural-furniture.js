@@ -1533,12 +1533,24 @@ function campfireRecipe() {
   // corked reagent bottles — reuses the tapered-cylinder/disc primitives
   // rather than a bespoke model, matching every other CATALOG entry.
   CATALOG.alchemyTable = [
-    roundLeg(0, 0, .32, .16, .8, 10),
-    cyl(0, .5, 0, .78, .5, .78, .55, { segments: 18, topScaleX: 1.12, topScaleZ: 1.12, bottomScaleX: .7, bottomScaleZ: .7 }),
-    disc(0, .74, 0, .84, .05, .84, 1.35, { segments: 18 }),
-    cyl(-.34, .34, .22, .09, .3, .09, .95, { segments: 8 }),
-    cyl(.3, .3, -.28, .08, .24, .08, 1.1, { segments: 8 }),
-    cyl(.1, .28, .36, .07, .2, .07, 1.25, { segments: 8 }),
+    roundLeg(0, 0, .16, .16, .8, 10),
+    cyl(0, .25, 0, .78, .25, .78, .55, { segments: 18, topScaleX: 1.12, topScaleZ: 1.12, bottomScaleX: .7, bottomScaleZ: .7 }),
+    disc(0, .37, 0, .84, .025, .84, 1.35, { segments: 18 }),
+    cyl(-.34, .17, .22, .09, .15, .09, .95, { segments: 8 }),
+    cyl(.3, .15, -.28, .08, .12, .08, 1.1, { segments: 8 }),
+    cyl(.1, .14, .36, .07, .1, .07, 1.25, { segments: 8 }),
+  ];
+
+  // Engraving Station: a low carving bench with a clamped blank and two gouges.
+  // The authored recipe is config/furniture-authored/engravingStation.json.
+  const ENGRAVING_WOOD = { materialRole: 'wood', materialTexture: 'carved_smooth.png', materialUvMapping: 'connected-surface-stretch', materialUvMaxPatchWorldSize: 6 };
+  CATALOG.engravingStation = [
+    ...[[-.33, -.24], [.33, -.24], [-.33, .24], [.33, .24]].map(([x, z]) => box(x, .2, z, .1, .4, .1, .75, ENGRAVING_WOOD)),
+    box(0, .44, 0, .86, .09, .62, 1.1, ENGRAVING_WOOD),
+    box(-.12, .53, 0, .34, .09, .24, 1.35, ENGRAVING_WOOD),
+    box(-.33, .54, 0, .07, .11, .3, .65, ENGRAVING_WOOD),
+    cyl(.24, .51, -.08, .045, .3, .045, .6, { rx: 90, segments: 8, materialRole: 'wood', materialTexture: 'carved_smooth.png' }),
+    cyl(.34, .51, .04, .045, .26, .045, .75, { rx: 90, segments: 8, materialRole: 'wood', materialTexture: 'carved_smooth.png' }),
   ];
 
   // -- Processing furniture (used by docs/tools/building-interior-author preview) --

@@ -71,6 +71,21 @@
     };
   }
 
+  // The drawn object's outline strength (js/zone-tree-fade.js), 1 when unset.
+  function inkNode() {
+    return window.HobunjiNodePorts.fromDrawn(1, frame => frame.object?.userData?.hobunjiOutlineInk ?? 1);
+  }
+
+  // Screen-mode mask: front faces, ink strength in red.
+  function mask(THREE) {
+    const { vec4 } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { name: 'hobunji_shell_mask', side: THREE.FrontSide, fog: false, lights: false });
+    const ink = inkNode();
+    material.fragmentNode = vec4(ink, ink, ink, 1);
+    return material;
+  }
+
   function shell(THREE) {
     const { uniform, vec4 } = THREE.TSL;
     const material = new THREE.NodeMaterial();
@@ -81,7 +96,7 @@
       // The GLSL fog slots, kept for API parity; node fog reads the scene directly.
       fogColor: { value: new THREE.Color() }, fogDensity: { value: 0.00025 }, fogNear: { value: 1 }, fogFar: { value: 2000 },
     };
-    material.vertexNode = extrudedClip(THREE, material.uniforms.uThickness);
+    material.vertexNode = extrudedClip(THREE, material.uniforms.uThickness.mul(inkNode()));
     material.fragmentNode = vec4(0, 0, 0, 1); // Black, then scene fog (material.fog) like the GLSL mix.
     return material;
   }
@@ -137,5 +152,5 @@
     return material;
   }
 
-  window.OutlineNodeMaterials = { enabled, sourceMaterial, shell, target, targetFill, materialId };
+  window.OutlineNodeMaterials = { enabled, sourceMaterial, mask, shell, target, targetFill, materialId };
 })();

@@ -13,7 +13,8 @@
 // It runs ~7 times a second (tick) and owns three things per cullable:
 //   * visibility (the corridor test, with hysteresis),
 //   * the tree's occlusion-fade target (js/zone-tree-fade.js animates it),
-//   * whether its meshes stay on the SHELL_OUTLINE layer.
+//   * whether its meshes stay on the SHELL_OUTLINE layer, and in the Cloud
+//     Forest how strong that outline is (ZoneTreeFade.setOutline).
 // The same corridor gates js/cloud-forest-tree-batcher.js's baked chunks
 // (isChunkInView) and js/terrain-geometry.js's path-brick culling (CORRIDOR).
 //
@@ -31,6 +32,9 @@
     HYSTERESIS_TILES: 1,
   });
   const TICK_INTERVAL_S = 0.14;
+  // The Cloud Forest outline ramps up over this fraction of the outline radius,
+  // inward from it, instead of switching on at the radius.
+  const OUTLINE_RAMP_FRAC = 0.3;
 
   // Keep the player (and anyone/anything else) visible when foliage is
   // between them and the camera. A tree flagged as blocking the camera-player
@@ -185,7 +189,7 @@
           }
         }
         let target = blocking ? TREE_FADE_OPACITY : 1;
-        let outlineAllowed = true;
+        let ink = null; // Cloud Forest outline strength; null = ordinary on/off outline.
         // Fade toward the camera corridor's *forward and side* edges, not an
         // unrelated circle around the player. The outline budget follows the
         // same tighter envelope.
@@ -199,11 +203,13 @@
             const span = Math.max(0.001, 1 - fadeStartFrac);
             target = Math.min(target, deps.clamp((1 - edge) / span, 0, 1));
           }
-          outlineAllowed = edge <= outlineFrac;
+          ink = blocking ? 0 : deps.clamp((outlineFrac - edge) / Math.max(0.001, outlineFrac * OUTLINE_RAMP_FRAC), 0, 1);
         }
         treeFade.setTarget(obj, target, blocking);
-        setTreeOutlineEnabled(obj, !blocking && outlineAllowed);
+        if (ink === null) treeFade.clearOutline(obj);
+        setTreeOutlineEnabled(obj, ink === null ? !blocking : treeFade.setOutline(obj, ink));
       } else {
+        treeFade.hideOutline(obj);
         treeFade.reset(obj);
       }
       const fadedOut = show && hideFadedOut && treeFade.isFadedOut?.(obj) === true;

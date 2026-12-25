@@ -40,6 +40,7 @@
     colorPoolBlueFurniture: [2, 2],
     counterFurniture: [3, 1],
     alchemyTableFurniture: [1, 1],
+    engravingStationFurniture: [1, 1],
     bulletinBoardFurniture: [1, 1],
     pestleFurniture: [1, 1],
     squeezerFurniture: [2, 2],

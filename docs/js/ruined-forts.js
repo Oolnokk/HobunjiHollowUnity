@@ -1068,6 +1068,32 @@
     });
   }
 
+  // What a pet needs to get about on a fort's roofs (js/ruined-fort-pets.js):
+  // the runs of touching roof, and the ways between them and the ground (-1).
+  function petMap(zoneId) {
+    const state = currentState(zoneId), entry = meshes.get(zoneId);
+    if (!state || !entry) return null;
+    if (entry.petMap) return entry.petMap;
+    const plan = planFor(state.variant, state.seed, state.size);
+    if (!roofPieces(plan).length) return null;
+    const shift = roofShift(plan), x0 = state.anchorX + shift.x, z0 = state.anchorY + shift.z;
+    const access = accessPlan(plan, interiorFor(state.mapId).ladderSpots);
+    const runOf = piece => access.runs.findIndex(run => run.some(p => p.id === piece.id));
+    const tiles = new Map(); // "col,row" in local tiles -> { run, y }
+    access.runs.forEach((run, index) => {
+      for (const p of run) for (let z = p.y; z < p.y + p.h; z++) for (let x = p.x; x < p.x + p.w; x++) tiles.set(x + ',' + z, { run: index, y: entry.elevationY + roofTop(plan, p, x, z) });
+    });
+    const links = access.exterior.map((way, i) => ({ from: way.from ? runOf(way.from) : -1, to: runOf(way.piece),
+      points: entry.ladders[i].nodes.map(n => ({ x: n.x, y: n.y, z: n.z })) }));
+    for (const way of access.interior) { // Up through the keep and out of the hatch.
+      const to = runOf(way.piece);
+      links.push({ from: -1, to, hidden: true, points: [
+        { x: state.anchorX + plan.door.x + 0.5, y: entry.elevationY, z: state.anchorY + plan.door.y + 0.5 },
+        { x: x0 + way.hatch[0] + 0.5, y: tiles.get(way.hatch.join(',')).y, z: z0 + way.hatch[1] + 0.5 }] });
+    }
+    return (entry.petMap = { key: state.key, x0, z0, elevationY: entry.elevationY, tiles, links });
+  }
+
   // A lever or chest on this tile at the player's own height.
   function roofObjectAt(zoneId, col, row) {
     const entry = meshes.get(zoneId), list = entry?.objects.get(col + ',' + row);
@@ -1673,7 +1699,7 @@
   }
 
   root.RuinedForts = {
-    igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
     _test: { rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };

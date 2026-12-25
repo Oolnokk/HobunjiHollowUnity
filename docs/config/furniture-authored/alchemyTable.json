@@ -13,13 +13,13 @@
       "name": "Open Alchemy Cauldron",
       "transform": {
         "x": 0,
-        "y": 0.49,
+        "y": 0.245,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
         "sx": 0.82,
-        "sy": 0.58,
+        "sy": 0.29,
         "sz": 0.82
       },
       "color": "#465252",
@@ -59,13 +59,13 @@
       "name": "Cauldron Front Leg",
       "transform": {
         "x": 0,
-        "y": 0.145,
+        "y": 0.0725,
         "z": 0.235,
         "rx": 0,
         "ry": 0,
         "rz": 0,
         "sx": 0.13,
-        "sy": 0.29,
+        "sy": 0.145,
         "sz": 0.13
       },
       "color": "#465252",
@@ -105,13 +105,13 @@
       "name": "Cauldron Rear Left Leg",
       "transform": {
         "x": -0.20351,
-        "y": 0.145,
+        "y": 0.0725,
         "z": -0.1175,
         "rx": 0,
         "ry": 0,
         "rz": 0,
         "sx": 0.13,
-        "sy": 0.29,
+        "sy": 0.145,
         "sz": 0.13
       },
       "color": "#465252",
@@ -151,13 +151,13 @@
       "name": "Cauldron Rear Right Leg",
       "transform": {
         "x": 0.20351,
-        "y": 0.145,
+        "y": 0.0725,
         "z": -0.1175,
         "rx": 0,
         "ry": 0,
         "rz": 0,
         "sx": 0.13,
-        "sy": 0.29,
+        "sy": 0.145,
         "sz": 0.13
       },
       "color": "#465252",
@@ -202,7 +202,7 @@
       "attachedPartId": "part_msc11d7t_z2nkr",
       "position": {
         "x": 0,
-        "y": 0.16,
+        "y": 0.08,
         "z": 0
       },
       "rotation": {
@@ -228,7 +228,7 @@
       "attachedPartId": "part_msc11d7t_z2nkr",
       "position": {
         "x": 0,
-        "y": 0.23,
+        "y": 0.115,
         "z": 0
       },
       "rotation": {

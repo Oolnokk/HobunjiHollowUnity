@@ -107,42 +107,36 @@
 
   // A plain ladder on tile [col, row] against side `wall`.
   // Brick faces stick out unevenly (battered walls, parapets), so a ladder is
-  // measured against whatever instanced brickwork already stands along its line:
-  // how far its foot and head must move along `out` (away from the wall) to
-  // clear it. `foot` and `top` are the fixed-offset world points it starts from.
-  const RAIL_CLEARANCE = 0.06, LADDER_HALF_WIDTH = 0.29, FURTHEST_BRICK = 0.55;
-  function ladderClearance(THREE, parent, foot, top, out) {
+  // measured against the brickwork already standing behind its line: how far its
+  // foot and head must move along `out` (away from the wall, negative is into it)
+  // for the rails to rest on the masonry. `foot` and `top` are the world points it
+  // starts from; `upright` keeps both ends moving together.
+  const RAIL_REST = 0.045, LADDER_HALF_WIDTH = 0.24, PROBE_FROM = 1.2, MAX_PULL = 0.7;
+  function ladderClearance(THREE, parent, foot, top, out, upright = false) {
     parent.updateMatrixWorld?.(true);
-    const rise = top.y - foot.y, lean = (top.x - foot.x) * out.x + (top.z - foot.z) * out.z;
-    const matrix = new THREE.Matrix4(), corner = new THREE.Vector3(), samples = [];
-    parent.traverse?.(mesh => {
-      if (!mesh.isInstancedMesh) return;
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      const { min, max } = mesh.geometry.boundingBox;
-      for (let i = 0; i < mesh.count; i++) {
-        mesh.getMatrixAt(i, matrix);
-        matrix.premultiply(mesh.matrixWorld);
-        let side0 = Infinity, side1 = -Infinity, y0 = Infinity, y1 = -Infinity, far = -Infinity;
-        for (let n = 0; n < 8; n++) {
-          corner.set(n & 1 ? max.x : min.x, n & 2 ? max.y : min.y, n & 4 ? max.z : min.z).applyMatrix4(matrix);
-          const x = corner.x - foot.x, z = corner.z - foot.z, side = x * -out.z + z * out.x;
-          side0 = Math.min(side0, side); side1 = Math.max(side1, side);
-          y0 = Math.min(y0, corner.y); y1 = Math.max(y1, corner.y);
-          far = Math.max(far, x * out.x + z * out.z);
-        }
-        if (side0 > LADDER_HALF_WIDTH || side1 < -LADDER_HALF_WIDTH) continue;
-        const from = Math.max(y0, foot.y + 0.15), to = Math.min(y1, top.y + 0.3); // Not the floor underfoot.
-        if (from >= to) continue;
-        for (const y of [from, to]) {
-          const t = (y - foot.y) / rise, need = far + RAIL_CLEARANCE - lean * t;
-          if (need > 0 && need < FURTHEST_BRICK) samples.push([Math.min(1, t), need]);
-        }
+    const bricks = [], samples = [];
+    parent.traverse?.(o => { if (o.isInstancedMesh && o.name?.startsWith('Wall:')) bricks.push(o); });
+    const ray = new THREE.Raycaster(), direction = new THREE.Vector3(-out.x, 0, -out.z), origin = new THREE.Vector3();
+    ray.far = PROBE_FROM + MAX_PULL;
+    const rise = top.y - foot.y, steps = Math.max(2, Math.ceil(rise / 0.2));
+    for (let i = 0; i <= steps; i++) {
+      const y = foot.y + 0.15 + (rise - 0.3) * i / steps, t = (y - foot.y) / rise; // Clear of the floor and the rim.
+      for (const across of [-LADDER_HALF_WIDTH, 0, LADDER_HALF_WIDTH]) {
+        ray.set(origin.set(foot.x + (top.x - foot.x) * t + out.x * PROBE_FROM - out.z * across, y,
+          foot.z + (top.z - foot.z) * t + out.z * PROBE_FROM + out.x * across), direction);
+        const hit = bricks.length ? ray.intersectObjects(bricks, false)[0] : null;
+        if (hit) samples.push([t, PROBE_FROM - hit.distance + RAIL_REST]);
       }
-    });
-    let low = 0, high = 0;
-    for (const [t, need] of samples) if (t < 0.5) low = Math.max(low, need); else high = Math.max(high, need);
-    const short = samples.reduce((most, [t, need]) => Math.max(most, need - (low + (high - low) * t)), 0);
-    return { low: low + short, high: high + short };
+    }
+    if (!samples.length) return { low: 0, high: 0 };
+    let slope = 0; // Follows the batter of the wall.
+    if (!upright) {
+      const meanT = samples.reduce((sum, v) => sum + v[0], 0) / samples.length, mean = samples.reduce((sum, v) => sum + v[1], 0) / samples.length;
+      const spread = samples.reduce((sum, v) => sum + (v[0] - meanT) ** 2, 0);
+      slope = spread ? samples.reduce((sum, v) => sum + (v[0] - meanT) * (v[1] - mean), 0) / spread : 0;
+    }
+    const low = samples.reduce((most, [t, need]) => Math.max(most, need - slope * t), -Infinity); // Rests on the proudest brick.
+    return { low, high: low + slope };
   }
 
   function buildLadder(THREE, scene, { col, row, wall, floorY, height }) {
@@ -153,8 +147,7 @@
     for (let y = 0.22; y < height - 0.1; y += 0.27) ladder.add(box(THREE, materials.wood, 0.46, 0.05, 0.05, 0, y, 0));
     baked(ladder);
     const foot = { x: col + 0.5 + dx * 0.4, y: floorY, z: row + 0.5 + dz * 0.4 };
-    const clear = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz });
-    const off = Math.max(clear.low, clear.high); // Indoor ladders stay upright.
+    const off = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz }, true).low; // Indoor ladders stay upright.
     ladder.position.set(foot.x - dx * off, floorY, foot.z - dz * off);
     ladder.rotation.y = yaw;
     scene.add(ladder);

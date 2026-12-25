@@ -11,7 +11,7 @@
   "js/character-spine.js?v=20261202rigSpine1",
   "js/hat-overflow-plane.js?v=20261212rearCoordinate2",
   "js/png-plane-avatar.js?v=20261220h2bad299",
-  "js/species-pose-scaling.js?v=20261225hbd5966d",
+  "js/species-pose-scaling.js?v=20261225h8d0a908",
   "js/character-dimensions.js?v=20261126neckAudit2",
   "js/transform-dump-utils.js?v=20261017h3ce7f8d",
   "js/rig-transform-dump.js?v=20261029rigdump1",
@@ -24,7 +24,7 @@
   "js/pattern-library.js?v=20261026hPlayerDefaults5",
   "js/repo-pattern-library.js?v=20261111h873ccf1",
   "js/pattern-authoring.js?v=20261213h9617047",
-  "js/furniture-pattern-surfaces.js?v=20261224he8f61beb",
+  "js/furniture-pattern-surfaces.js?v=20261225h6de170b",
   "config/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/natural-surface-materials.js?v=20261027h1fb8ced",
   "js/faceted-rocks.js?v=20261120h4dacd76",
@@ -37,7 +37,7 @@
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
   "js/sprite-recolor.js?v=20261220hf022f0e",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
-  "js/clothing-weaving-system.js?v=20261224hd9204eb",
+  "js/clothing-weaving-system.js?v=20261225h43bc882",
   "js/npc-wardrobe.js?v=20261213materialColors2",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261217h9d7babe",
   "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261225h96630f8"
+  "js/held-action-animations.js?v=20261225h7033bf4"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

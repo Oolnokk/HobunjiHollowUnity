@@ -218,6 +218,8 @@
       if (!tree || seen.has(tree) || tree.userData?.isWildernessGrassChunk || !treeDrawn(tree, scene)) continue;
       seen.add(tree);
       if (fade?.hasFade?.(tree)) { skip('fading'); continue; }
+      // A shared batch has no per-tree ink strength.
+      if (tree.userData?._outlineEnabled !== false && fade?.hasPartialInk?.(tree)) { skip('outline-fading'); continue; }
       // Scopes run before WebGLRenderer updates scene matrices. Refresh only drawn trees, not the whole scene.
       tree.updateWorldMatrix(true, true);
       const e = tree.matrixWorld.elements;
