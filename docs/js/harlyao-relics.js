@@ -373,8 +373,8 @@
   }
 
   function unbind(boundKey) {
-    if (!requireService('unbind')) return { ok: false, reason: 'collection' };
     const relic = decodeBoundKey(boundKey);
+    if (relic?.origin !== 'Fey' && !requireService('unbind')) return { ok: false, reason: 'collection' }; // Pretending to unbind needs no license or artifact research.
     if (!relic || !((deps?.inventory?.[boundKey] || 0) > 0)) return { ok: false, reason: 'not-owned' };
     if (relic.origin === 'Fey' && !requireFeyQuest()) return { ok: false, reason: 'quest' };
     const price = unbindPrice(relic.enchantments, relic.origin); // One validated fee for the unbinding transaction.
@@ -726,7 +726,7 @@
     const captainRow = ({ boundKey, record }, verb) => {
       const price = captains.registrationPrice(record);
       const feyBlocked = record.origin === 'Fey' && !feyServiceUnlocked();
-      const licensed = window.DelversGuild?.isMember?.() === true;
+      const licensed = record.origin === 'Fey' || window.DelversGuild?.isMember?.() === true;
       return row('🗡️', esc(captains.boundLabel(record)),
         esc(describeEnchantments(record.enchantments).join(' · ')),
         [button(feyBlocked ? 'Finish The Knotworked Armament' : !licensed ? 'Guild license required' : `${verb} (${price}g)`,
@@ -743,7 +743,7 @@
     const allBound = boundRelicsInInventory(); // Kept intact while the menu hides Fey origins until the investigation is complete.
     const bound = allBound.filter(relic => relic.origin !== 'Fey' || feyServiceUnlocked());
     if (!bound.length && !feyCaptains.length) list.appendChild(note('Bring Garanki a bound relic from a Harlyao boss vault.'));
-    if (feyCaptains.length || bound.some(relic => relic.origin === 'Fey')) list.appendChild(note('Fey weapons need no registration. Under the law there are no Fey, and Fey magic is just people getting all worked up.'));
+    if (feyCaptains.length || bound.some(relic => relic.origin === 'Fey')) list.appendChild(note('Fey weapons need no license or registration. Under the law there are no Fey, and Fey magic is just people getting all worked up.'));
     for (const entry of feyCaptains) list.appendChild(captainRow(entry, 'Pretend to unbind'));
     if (!feyServiceUnlocked() && allBound.some(relic => relic.origin === 'Fey')) list.appendChild(note('Garanki does not believe the knotworked weapon is magical. Follow The Knotworked Armament to persuade him.'));
     for (const relic of bound) {
@@ -751,7 +751,7 @@
       const shape = SHAPES[relic.shape];
       list.appendChild(row(shape.icon, esc(`Bound ${shape.label}`),
         esc(describeEnchantments(relic.enchantments).join(' · ') || 'No enchantments'),
-        [button(`${relic.origin === 'Fey' ? 'Pretend to unbind' : 'Unbind'} (${price}g)`, () => unbind(relic.key), !window.ArtifactCollection?.unlocked?.('unbind') || (window.DelversGuild && !window.DelversGuild.isMember()) || (deps.inventory.gold || 0) < price)]));
+        [button(`${relic.origin === 'Fey' ? 'Pretend to unbind' : 'Unbind'} (${price}g)`, () => unbind(relic.key), (relic.origin !== 'Fey' && (!window.ArtifactCollection?.unlocked?.('unbind') || (window.DelversGuild && !window.DelversGuild.isMember()))) || (deps.inventory.gold || 0) < price)]));
     }
 
     // Cursed lich circlets

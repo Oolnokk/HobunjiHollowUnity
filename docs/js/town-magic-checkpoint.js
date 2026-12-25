@@ -56,7 +56,15 @@
   // The reserved pack namespace is the custody identity even before modular/enchantment catalogs finish restoring.
   // Full decoding remains mandatory for equipping or transferring a captain weapon's magical binding.
   function captainBoundKey(key) { return typeof key === 'string' && key.startsWith('captainBound_'); }
+  // Fey magic leaves no witchcraft imprint, so the amulet never reads it. Read the origin straight from the key because catalogs may not be restored yet.
+  function feyKey(key) {
+    if (typeof key !== 'string') return false;
+    if (key.startsWith('feyBound_')) return true;
+    if (!captainBoundKey(key)) return false;
+    try { return JSON.parse(decodeURIComponent(key.slice('captainBound_'.length)))[2] === 'Fey'; } catch (_) { return false; }
+  }
   function magicKey(key) {
+    if (feyKey(key)) return false;
     const def = deps?.ITEM_DEFS?.[key];
     return window.HarlyaoRelics?.isBoundKey?.(key) === true || captainBoundKey(key) ||
       def?.harlyaoBoundRelic === true || def?.magicalStatus === 'bound' || def?.magicalStatus === 'cursed' ||
@@ -90,6 +98,28 @@
       if (!excluded.has(id)) items.push({ id, kind: 'clothing', item, label: String(item.label || item.cosmeticId || 'Cursed clothing') });
     });
     return items;
+  }
+  function returnFeyCustody() { // Saves made before Fey weapons were exempt may still hold some in escrow.
+    if (!deps?.inventory) return false;
+    const held = read().entries;
+    const fey = held.filter(entry => entry.kind === 'inventory' && feyKey(entry.key));
+    if (!fey.length) return false;
+    for (const entry of fey) {
+      deps.inventory[entry.key] = 1;
+      window.HarlyaoRelics?.ensureBoundItemDef?.(entry.key);
+    }
+    // Pack first, ledger second: an interrupted return is retried on the next load.
+    if (!savePack() || !write({ entries: held.filter(entry => !fey.includes(entry)) })) {
+      for (const entry of fey) delete deps.inventory[entry.key];
+      savePack();
+      lastError = 'Could not save the returned Fey weapons; retry on reload.';
+      return false;
+    }
+    lastChange = 'Returned Fey weapons that no longer belong in custody.';
+    deps.showToast?.('Garanki returned your knotworked weapons. Spearhead\'s amulet cannot read them.', true);
+    window.FeyArmamentQuest?.syncFromInventory?.();
+    window.HarlyaoRelics?.render?.();
+    return true;
   }
   function reconcileCustody() {
     if (!deps?.inventory || !Array.isArray(pack())) return false;
@@ -427,7 +457,6 @@
     window.setTimeout(tryScene, 750); // Let the town transition finish fading and establish the normal camera before the gate conversation.
     return true;
   }
-  function heldInventoryKeys() { return read().entries.filter(entry => entry.kind === 'inventory' && entry.count > 0).map(entry => entry.key); } // Read-only, character-scoped custody lookup for quest recovery.
   function hasCustody() { return read().entries.length > 0; } // Allows Garanki's private Guild conversation after a lawful confiscation.
   function bindInventoryDeps(injected) { deps = injected; } // Only called by ArtifactCollection.init after the game has canonical inventory data.
   function debugSnapshot() {
@@ -439,7 +468,10 @@
       registeredCount: ledger.registered.length, pending: deps ? pending().map(entry => ({ id: entry.id, label: entry.label })) : [],
     };
   }
-  window.TownMagicCheckpoint = Object.freeze({ bindInventoryDeps, hasCustody, heldInventoryKeys, pending, confiscate, registerAndReturn, renderCustody, scene, play, onTownEntered, reconcileCustody, debugSnapshot });
-  document.addEventListener('hobunjiPlayerReady', () => { reconcileCustody(); });
+  window.TownMagicCheckpoint = Object.freeze({ bindInventoryDeps, hasCustody, returnFeyCustody, pending, confiscate, registerAndReturn, renderCustody, scene, play, onTownEntered, reconcileCustody, debugSnapshot });
+  document.addEventListener('hobunjiPlayerReady', () => {
+    reconcileCustody();
+    window.setTimeout(returnFeyCustody, 0); // After game.js has restored this character's pack.
+  });
   window.DevCompanion?.registerStateProvider?.('townMagicCheckpoint', debugSnapshot);
 })();
