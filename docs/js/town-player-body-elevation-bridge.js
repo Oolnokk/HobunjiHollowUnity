@@ -440,6 +440,34 @@
     }; // SAT half-widths permit an actor-sized square to approach an angled rail accurately.
   }
 
+  function railTouchesBox(collider, x, z, edge) {
+    const b = collider.bounds;
+    if (x + edge < b.minX || x - edge > b.maxX || z + edge < b.minZ || z - edge > b.maxZ) return false;
+    const oriented = collider.oriented; // Authored rails alone need a rotated narrow-phase after tile-index/AABB rejection.
+    if (!oriented) return true;
+    const dx = x - oriented.cx, dz = z - oriented.cz; // Actor center relative to the cached rail shape.
+    return Math.abs(dx * oriented.n1x + dz * oriented.n1z) <= oriented.r1 + edge * (Math.abs(oriented.n1x) + Math.abs(oriented.n1z))
+      && Math.abs(dx * oriented.n2x + dz * oriented.n2z) <= oriented.r2 + edge * (Math.abs(oriented.n2x) + Math.abs(oriented.n2z));
+  }
+
+  // The top of a railing can be stood on. Only the highest piece at a spot
+  // counts, so a fence's lower beam never lifts whoever walks up to it. The
+  // reach is a little over the player's width: stepping off clears the rail.
+  const RAIL_STAND_MARGIN = 0.18;
+  function railSupportAt(x, z, maxY = Infinity) {
+    if (!railCollisionCells.size) return null;
+    let top = null; // Highest live rail over this point.
+    for (let row = Math.floor(z - RAIL_STAND_MARGIN); row <= Math.floor(z + RAIL_STAND_MARGIN); row++) {
+      for (let col = Math.floor(x - RAIL_STAND_MARGIN); col <= Math.floor(x + RAIL_STAND_MARGIN); col++) {
+        for (const collider of railCollisionCells.get(cellKey(col, row)) || []) {
+          if (top !== null && collider.bounds.maxY <= top) continue;
+          if (railTouchesBox(collider, x, z, RAIL_STAND_MARGIN) && objectInActiveScene(collider.owner)) top = collider.bounds.maxY;
+        }
+      }
+    }
+    return top !== null && top <= maxY ? { y: top, kind: 'railing', id: 'railing' } : null;
+  }
+
   function railBlocksBox(x, z, half = 0, worldY = null, actorHeight = 0) {
     if (!railCollisionCells.size) return false;
     const query = ++railCollisionQuery; // A wide actor box can overlap a rail's indexed cells more than once.
@@ -452,15 +480,9 @@
           if (collider.lastQuery === query) continue;
           collider.lastQuery = query;
           if (!objectInActiveScene(collider.owner)) continue;
+          if (!railTouchesBox(collider, x, z, edge)) continue;
           const b = collider.bounds;
-          if (x + edge < b.minX || x - edge > b.maxX || z + edge < b.minZ || z - edge > b.maxZ) continue;
-          const oriented = collider.oriented; // Authored rails alone need a rotated narrow-phase after tile-index/AABB rejection.
-          if (oriented) {
-            const dx = x - oriented.cx, dz = z - oriented.cz; // Actor center relative to the cached rail shape.
-            if (Math.abs(dx * oriented.n1x + dz * oriented.n1z) > oriented.r1 + edge * (Math.abs(oriented.n1x) + Math.abs(oriented.n1z))) continue;
-            if (Math.abs(dx * oriented.n2x + dz * oriented.n2z) > oriented.r2 + edge * (Math.abs(oriented.n2x) + Math.abs(oriented.n2z))) continue;
-          }
-          if (Number.isFinite(worldY) && (worldY + Math.max(0, Number(actorHeight) || 0) < b.minY - 0.05 || worldY > b.maxY + 0.05)) continue; // Supported walkers collide with beams above their feet; airborne probes pass no actor height.
+          if (Number.isFinite(worldY) && (worldY + Math.max(0, Number(actorHeight) || 0) < b.minY - 0.05 || worldY > b.maxY - 0.01)) continue; // Supported walkers collide with beams above their feet, not with the one they stand on; airborne probes pass no actor height.
           return true;
         }
       }
@@ -472,6 +494,7 @@
     if (railCollisionProviderInstalled || !window.AreaFootprintBlockers?.register) return;
     window.AreaFootprintBlockers.register('hobunji-porch-railing-faces', {
       blocksBox: railBlocksBox, // Thin modeled railings block movement without claiming an entire walkable porch tile.
+      supportAt: railSupportAt,
     });
     railCollisionProviderInstalled = true;
   }

@@ -1373,6 +1373,7 @@
           }
         }
         if (entity._knockbackLedgeAir) beginKnockbackLedgeFall(entity);
+        if (isPlayer) window.PlayerJump?.followForcedMove?.(vx, vy); // Blown along a roof: keep its height, or fall from its open edge.
         entity.vx = (entity.x - startX) / dt; entity.vy = (entity.y - startY) / dt;
         return true;
       }
@@ -2145,6 +2146,7 @@
         silver:  { label: 'Silver Ore',  hex: '#C0C0C0', verdigrisHex: null, oxidationAmount: 0 },
         gold:    { label: 'Gold Ore',    hex: '#D4AF37', verdigrisHex: null, oxidationAmount: 0 },
       }; // Used by mine drops, inventory registration, crafting discovery, and the masked rock-texture recolor.
+      window.HobunjiMetalDefs = METAL_DEFS; // Bronze furniture and fittings take these verdigris colours.
       // Reforge (upgrade) ores — minerals, not refined metals: no smelting recipe, no
       // bars, never in METAL_DEFS. `source: 'reforge'` keeps them out of every generic
       // ore roll (see isGenericOreKey); mine deposits, ruin vaults and the lower-tier drops in
@@ -4064,8 +4066,10 @@
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy, trapSweep=false) {
         const air = entity?._knockbackLedgeAir;
         const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Own story, not the player's.
+        const onRaisedSupport = !air && entity === player && entity._freeJump?.phase === 'supported' && !!window.PlayerJump?.canOccupySupported; // Fort roofs, decks and props: collide at foot height, not with the ground below.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
+          : onRaisedSupport ? (x, y) => window.PlayerJump.canOccupySupported(x / TILE, y / TILE)
           : Number.isFinite(skeeriY) && entity.areaId === 'map_i_dev_random_ruin' && window.DevRandomRuin?.flightClear
             ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
               && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
@@ -4079,6 +4083,7 @@
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
           if(trapTactics){const contact=stopKnockbackAtTrap(trapTactics,entity,beforeLedge||swept);if(contact.trapCaptured)return contact;}
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
+          if (onRaisedSupport) return swept; // PlayerJump owns any fall from here; the terrain below is not this body's ledge.
           if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
             const startedAir = entity._knockbackLedgeAir; // Re-sweeps this same frame from the pre-edge point with only lower terrain ignored.
@@ -7336,14 +7341,14 @@
           const tile = (actor?.areaGrid || window.GridTileAccessors.getActiveGrid())?.[row]?.[col]; // Actual target terrain, including cavern and town walls.
           if (!tile || isSolid(tile.type)) return false;
           const half = walkingPath ? 0 : Math.max(.08, Math.min(.45, (actor?.visualModelWidth || def?.modelWidth || .5) * .25)); // Ground body width; route nodes use a center sample.
-          if (tile._banditTentCollisionId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tile._banditTentCollisionId,wx,wy,fromX,fromY,half)) return false; // Only the emerging bandit may traverse its own doorway.
+          if (tile._banditTentCollisionId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tile._banditTentCollisionId,wx,wy,fromX,fromY,half) && !tile.structureSolidAt) return false; // Only the emerging bandit may traverse its own doorway.
           if (half > 0 && _isZoneArea(currentArea)) {
             const terrain = actor?.areaGrid || window.GridTileAccessors.getActiveGrid(); // Check the body against tent tiles, not just its center.
             const left=Math.floor(wx/TILE-half), right=Math.floor(wx/TILE+half);
             const top=Math.floor(wy/TILE-half), bottom=Math.floor(wy/TILE+half);
             for (let r=top;r<=bottom;r++) for (let q=left;q<=right;q++) {
               if (q===col && r===row) continue;
-              const tentId=terrain?.[r]?.[q]?._banditTentCollisionId;
+              const tentId=terrain?.[r]?.[q]?.structureSolidAt ? null : terrain?.[r]?.[q]?._banditTentCollisionId; // Fort walls block by their planes, below.
               if (tentId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tentId,wx,wy,fromX,fromY,half)) return false;
             }
           }
@@ -10449,7 +10454,7 @@
             if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'reviving owner');
             if (c.watchPlayerIdle) _clearCompanionWatchIdle(c, 'reviving owner');
           }
-          if (target && !isBanditCompanion && window.RuinedForts?.canReach(currentArea, c.x, c.y, target.x, target.y) === false) target = null; // No hunting through walls or shut doors.
+          if (target && !isBanditCompanion && !window.CompanionCombatResponse.reachable(c, target, currentArea)) target = null; // No chasing through doorways, walls or shut doors.
           window.CompanionCombatResponse.syncEffectiveTarget(c, target); // Reset old retreat/route state even for Sicced or downed-focus overrides.
           if (!target && !rescueActive && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
           if (!target && !rescueActive && window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
@@ -11818,6 +11823,9 @@
         } else if (player.knockbackT <= 0) {
           if (!beginKnockbackLedgeFall(player)) window.KnockbackCollisionImpact?.cancel?.(player);
         }
+        if (window.PlayerJump?.followForcedMove?.(player.knockbackVX, player.knockbackVY, player.knockbackT)) {
+          player.knockbackT = 0; player.knockbackVX = 0; player.knockbackVY = 0; // Shoved off a raised support: gravity carries the rest.
+        }
         player.vx = player.knockbackVX;
         player.vy = player.knockbackVY;
         if (player.knockbackT <= 0) { player.vx = 0; player.vy = 0; }
@@ -11842,6 +11850,7 @@
             else beginKnockbackLedgeFall(player);
           }
         }
+        window.PlayerJump?.followForcedMove?.(Number(player.proneThrowVX) || 0, Number(player.proneThrowVY) || 0, player.proneThrowT); // A fall clears the throw itself.
         player.vx = Number(player.proneThrowVX) || 0;
         player.vy = Number(player.proneThrowVY) || 0;
         if (player.proneThrowT <= 0) {
@@ -22327,7 +22336,7 @@
         for (const [dx, dy] of [[-radius, -radius], [radius, -radius], [-radius, radius], [radius, radius]]) {
           const x = (wx + dx) / TILE, z = (wy + dy) / TILE;
           const solidTile = grid[Math.floor(z)]?.[Math.floor(x)]; // Tents and fort masonry; a roof with a known top can be walked on from above it.
-          if (solidTile?._banditTentCollisionId && !(feetY > solidTile.structureCoverTopY - 0.25)) return false;
+          if (solidTile?._banditTentCollisionId && !solidTile.structureSolidAt && !(feetY > solidTile.structureCoverTopY - 0.25)) return false; // Fort walls: AreaFootprintBlockers.
           if(window.WorldCollision?.playerBlocksBox){
             if(window.AreaFootprintBlockers?.blocksBox?.(currentArea,x,z,0,feetY+.05)||furnitureOnlyBlocksMovementAt(currentArea,x,z,feetY+.05,true,true))return false;
           }else if (furnitureBlocksMovementAt(currentArea, x, z, feetY + 0.05)) return false;
@@ -24217,7 +24226,8 @@
         const projectile = Number.isFinite(worldY); // Projectile sweeps use finite cover heights; walkers retain their full tile blockers.
         if (projectile && worldY <= tile.structureCoverTopY) return null; // Ruined fort masonry stops shots and sight below its roof.
         if (!projectile) {
-          if (tile._banditTentCollisionId) return null;
+          if (tile.structureSolidAt) { if (tile.structureSolidAt(wx / TILE, wy / TILE)) return null; } // Fort masonry: its wall planes, not the whole tile.
+          else if (tile._banditTentCollisionId) return null;
         }
         const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls or missing geometry, including unloaded jail bars.
         if (isSolid(type) && !playerFurnitureTile) {
@@ -26265,6 +26275,7 @@
       let combatSwingHeld = false;
       let combatSwingWindupSlowdown = 0; // Used by held attacks whose Neutral→Windup pose decelerates instead of advancing linearly.
       let combatSwingWindupPoseProgress = 0; // Used by Charge Breaker to read the exact visible Neutral→Windup interpolation at release.
+      let combatSwingWindupDriver = null; // Set while a lunge, not the clock, poses the held windup.
       // Fishing reuses this same pose-driven hold/release timeline through
       // triggerFishingWeaponVisual below, so the harpoon no longer maintains
       // a separate ready-pose or bespoke chop animation path.
@@ -26569,6 +26580,12 @@
       function triggerWeaponHoldVisual(durationS, opts = {}) {
         triggerWeaponSwingVisual(durationS, opts);
         combatSwingHeld = true;
+        combatSwingWindupDriver = null;
+      }
+
+      // Lets a lunge pose the held windup by distance covered (js/combat/attack-commit.js) instead of by time.
+      function driveWeaponSwingWindup(progress) {
+        combatSwingWindupDriver = combatSwingHeld ? progress : null;
       }
 
       function getWeaponSwingWindupPoseProgress() {
@@ -26629,6 +26646,7 @@
         }
         if (combatSwingHeld) toolSwingStartedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : performance.now();
         combatSwingHeld = false;
+        combatSwingWindupDriver = null;
       }
 
       // Abandons a held windup without playing the strike — e.g. the button
@@ -26637,6 +26655,7 @@
       // swing's windup) instead of carrying on into the strike.
       function cancelWeaponSwingHold() {
         combatSwingHeld = false;
+        combatSwingWindupDriver = null;
         combatSwingWindupSlowdown = 0;
         combatSwingWindupPoseProgress = 0;
         combatSwingAlignToReticle = false;
@@ -27864,7 +27883,10 @@
             ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
           if (combatSwingHeld) {
             const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            toolSwingT = Math.max(holdFloorT, toolSwingT - swingDt);
+            const driven = combatSwingWindupDriver?.();
+            toolSwingT = Number.isFinite(driven)
+              ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
+              : Math.max(holdFloorT, toolSwingT - swingDt);
           } else {
             toolSwingT = Math.max(0, toolSwingT - swingDt);
           }
@@ -34376,6 +34398,8 @@
         triggerWeaponSwingVisual,
         getWeaponAttackTimeline,
         triggerWeaponHoldVisual,
+        driveWeaponSwingWindup,
+        partialCombatPoseAtCharge,
         getWeaponSwingWindupPoseProgress,
         releaseWeaponSwingHold,
         cancelWeaponSwingHold,
@@ -34476,6 +34500,7 @@
         npcWalkers, // Exposed to the ranged debug snapshot so friendly portrait hitboxes can be inspected without making them damage targets.
         getCurrentArea: () => currentArea,
         getSightOccluders: enemySightOccluders,
+        getCameraPosition: () => camera?.position || null,
         getActiveScene: window.GridTileAccessors.getActiveScene,
         // Same live render-height lookup Combat.init supplies for named
         // animal projectiles (see its own getActorWorldY) — a shooter or
@@ -37716,6 +37741,7 @@
         save: saveMemberWorldData,
         getCamera: () => camera, // Hides the brick ceiling from overhead views.
         getPlayer: () => player, exitBuilding, // Roof ladders and levers.
+        damagePlayer: (...args) => (window.Combat?.deps?.damagePlayer || damagePlayer)(...args), damageCreature, companions: () => companionObjects, // Beast traps.
       });
       window.RuinedFortLoot?.init({ // Purpose rooms and take-able loot inside ruined forts.
         inventory, ITEM_DEFS, TOOL_ITEM_DEFS, METAL_DEFS, CREATURE_DB, EXTERIOR_ZONES, debugLog, showToast,

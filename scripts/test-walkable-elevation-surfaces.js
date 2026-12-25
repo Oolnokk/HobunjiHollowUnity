@@ -149,6 +149,12 @@ assert.equal(api.railBlocksBox(10.1,20.5,0.12,0.1,1.25), true,
   'standing collision checks the body height even when the feet are below the horizontal rails');
 assert.equal(api.railBlocksBox(10.1,20.5,0.12,1.3,1.25), false,
   'even a full-height standing probe does not collide with a rail beneath the player');
+// The top of a rail is a place to stand, and does not block whoever stands on it.
+const railTop = registeredRailProviders[0].provider.supportAt;
+assert.equal(railTop(10.1,20.5,1.0)?.y, 0.88, 'the top of a porch rail holds a jumper');
+assert.equal(railTop(10.1,20.5,0.4), null, 'a walker on the porch is not lifted onto it');
+assert.equal(railTop(10.6,20.5,1.0), null, 'only near the rail itself');
+assert.equal(api.railBlocksBox(10.1,20.5,0.17,0.88,1.25), false, 'standing on the rail is not standing in it');
 assert.equal(api.registerPieceRails(railGroup, { id: 'test-porch-rails' }, 10, 20), 1);
 assert.equal(registeredRailProviders.length, 1, 'replacing a piece does not duplicate the provider');
 
@@ -170,6 +176,11 @@ assert.equal(registeredRailProviders.length,1,'Existing house and bridge rails s
 assert.equal(api.debugSnapshot().bridgeRailColliders,1,'Mobile debug reports the precise bridge colliders');
 assert(api.railBlocksBox(30,35,.12),'Physical rail midpoint blocks actor movement');
 assert(!api.railBlocksBox(30,36,.12),'Far empty corner of rotated rail AABB remains walkable');
+assert.equal(railTop(30,35,1)?.y,.88,'An angled bridge rail holds a jumper');
+assert.equal(railTop(30,36,1),null,'The empty corner of its box does not');
+bridgeGroup.parent=null;
+assert.equal(railTop(30,35,1),null,'Rails of a scene that is not shown hold nobody');
+bridgeGroup.parent=scene;
 assert(!api.railBlocksBox(30,35,.12,1.6),'Projectiles above the rail are not stopped by its footprint');
 assert.equal(api.registerFurnitureRails(bridgeGroup),1,'Re-registering a bridge replaces its old exact rail shapes');
 assert.equal(api.unregisterFurnitureRails(bridgeGroup),1,'Town furniture teardown removes cached rail shapes');

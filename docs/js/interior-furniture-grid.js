@@ -50,6 +50,7 @@
     agingVaseFurniture: [1, 1],
     doorFurniture: [1, 1],
     woodenDoorFurniture: [1, 1],
+    barredDoorFurniture: [1, 1],
     doubleWoodenDoorFurniture: [2, 1], // Used by the two-tile authored doorway's collision/placement footprint.
   });
 

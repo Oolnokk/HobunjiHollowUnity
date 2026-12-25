@@ -21,10 +21,9 @@
     group.name = 'RuinedFortCanopies';
     root.HousePieceGen.tintShingleMaterial?.(SHINGLE_TEXTURE, SHINGLE_FILL, 'town');
     const hidden = new THREE.MeshBasicMaterial({ visible: false }); // Roof planes and ridge caps would show through missing shingles.
-    // The village shingles' own material: the carved PNG of the fence posts in roof colour.
-    let wood = null;
-    root.HousePieceGen.makeShingleModel?.('town')?.traverse(o => { if (!wood && o.isMesh && o.visible) wood = o.material; });
-    wood = wood || new THREE.MeshLambertMaterial({ color: 0x0e0d06 });
+    // Untinted timber: the carved PNG's own colours.
+    const wood = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    if (THREE.TextureLoader) new THREE.TextureLoader().load('assets/textures/carved_smooth.png', map => { wood.map = map; wood.needsUpdate = true; });
 
     // Collapsed patches, then scattered losses.
     const holes = [];
@@ -107,6 +106,10 @@
         addRoof(root.HousePieceGen.buildGroupFromPiece(THREE, join.piece, 0, 0, { ...roofOptions(), elevationY: level[0].top }), byId(join.sourceId));
       }
     }
+
+    // Upright timbers are posts a walker on the roof bumps into.
+    group.userData.posts = timbers.filter(([a, b]) => Math.abs(b.y - a.y) > 2 * Math.hypot(b.x - a.x, b.z - a.z)).map(([a, b]) => ({
+      x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, r: TIMBER_W / 2, y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) }));
 
     // One unit square timber, instanced; the PNG stretches over each face.
     if (timbers.length) {

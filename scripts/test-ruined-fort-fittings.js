@@ -46,7 +46,7 @@ const corners = o => {
 const plain = build(false), merged = build(true);
 plain.scene.updateMatrixWorld(true);
 merged.scene.updateMatrixWorld(true);
-for (const [part, materials] of [['outer', 2], ['inner', 2], ['hatch', 3]]) {
+for (const [part, materials] of [['outer', 1], ['inner', 1], ['hatch', 2]]) { // One untinted wood, plus the hatch's bronze pull.
   assert(meshes(plain[part]).length > materials, part);
   assert.strictEqual(meshes(merged[part]).length, materials, `${part}: one mesh per material`);
   assert(meshes(merged[part]).every(m => m.castShadow && m.receiveShadow), `${part} keeps its shadows`);

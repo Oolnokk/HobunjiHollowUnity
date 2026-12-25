@@ -82,7 +82,7 @@
         "sy": 0.06,
         "sz": 0.56
       },
-      "color": "#b08d57",
+      "color": "#57B38B",
       "segments": 1,
       "taperAxis": "y",
       "topScaleX": 1,
@@ -102,7 +102,7 @@
       "materialCapTexture": null,
       "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
-      "materialFillColor": "#b08d57",
+      "materialFillColor": "#57B38B",
       "surfaceOpacity": 1,
       "substanceColor": "#7c858c",
       "substanceFillOpacity": 0,
@@ -112,7 +112,6 @@
       "textureTransparent": true,
       "textureTileSize": 1,
       "materialLighting": "unlit",
-      "materialFillMode": "always",
       "materialUvMapping": "connected-surface-stretch",
       "materialUvMaxPatchWorldSize": 6
     },
@@ -131,7 +130,7 @@
         "sy": 0.44,
         "sz": 0.56
       },
-      "color": "#b08d57",
+      "color": "#57B38B",
       "segments": 1,
       "taperAxis": "y",
       "topScaleX": 1,
@@ -151,7 +150,7 @@
       "materialCapTexture": null,
       "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
-      "materialFillColor": "#b08d57",
+      "materialFillColor": "#57B38B",
       "surfaceOpacity": 1,
       "substanceColor": "#7c858c",
       "substanceFillOpacity": 0,
@@ -161,7 +160,6 @@
       "textureTransparent": true,
       "textureTileSize": 1,
       "materialLighting": "unlit",
-      "materialFillMode": "always",
       "materialUvMapping": "connected-surface-stretch",
       "materialUvMaxPatchWorldSize": 6
     },
@@ -180,7 +178,7 @@
         "sy": 0.44,
         "sz": 0.56
       },
-      "color": "#b08d57",
+      "color": "#57B38B",
       "segments": 1,
       "taperAxis": "y",
       "topScaleX": 1,
@@ -200,7 +198,7 @@
       "materialCapTexture": null,
       "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
-      "materialFillColor": "#b08d57",
+      "materialFillColor": "#57B38B",
       "surfaceOpacity": 1,
       "substanceColor": "#7c858c",
       "substanceFillOpacity": 0,
@@ -210,7 +208,6 @@
       "textureTransparent": true,
       "textureTileSize": 1,
       "materialLighting": "unlit",
-      "materialFillMode": "always",
       "materialUvMapping": "connected-surface-stretch",
       "materialUvMaxPatchWorldSize": 6
     },
@@ -278,7 +275,7 @@
         "sy": 0.05,
         "sz": 0.56
       },
-      "color": "#b08d57",
+      "color": "#57B38B",
       "segments": 1,
       "taperAxis": "y",
       "topScaleX": 1,
@@ -298,7 +295,7 @@
       "materialCapTexture": null,
       "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
-      "materialFillColor": "#b08d57",
+      "materialFillColor": "#57B38B",
       "surfaceOpacity": 1,
       "substanceColor": "#7c858c",
       "substanceFillOpacity": 0,
@@ -308,7 +305,6 @@
       "textureTransparent": true,
       "textureTileSize": 1,
       "materialLighting": "unlit",
-      "materialFillMode": "always",
       "materialUvMapping": "connected-surface-stretch",
       "materialUvMaxPatchWorldSize": 6
     },
@@ -327,7 +323,7 @@
         "sy": 0.14,
         "sz": 0.04
       },
-      "color": "#b08d57",
+      "color": "#57B38B",
       "segments": 1,
       "taperAxis": "y",
       "topScaleX": 1,
@@ -347,7 +343,7 @@
       "materialCapTexture": null,
       "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
-      "materialFillColor": "#b08d57",
+      "materialFillColor": "#57B38B",
       "surfaceOpacity": 1,
       "substanceColor": "#c9d6df",
       "substanceFillOpacity": 0,
@@ -357,7 +353,6 @@
       "textureTransparent": true,
       "textureTileSize": 1,
       "materialLighting": "unlit",
-      "materialFillMode": "always",
       "materialUvMapping": "connected-surface-stretch",
       "materialUvMaxPatchWorldSize": 6
     }
