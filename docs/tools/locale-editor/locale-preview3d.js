@@ -180,7 +180,7 @@
       THREE.TextureLoader.prototype.load = localeEditorTextureLoad;
     }
     await loadScript('../../js/terrain-preview.js?v=20261225h4073df6', () => !!window.TerrainPreview?.buildRockMoundBumpField);
-    await loadScript('../../js/procedural-furniture.js?v=20261225h9bdbb9a', () => !!window.ProceduralFurniture?.buildPartMesh);
+    await loadScript('../../js/procedural-furniture.js?v=20261225h43e50b2', () => !!window.ProceduralFurniture?.buildPartMesh);
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
     window.__hobunjiFurnitureConfigBase ||= '../../config/furniture-authored/'; // The shared loader must resolve the repository asset from this nested editor.
     await loadScript('../../js/authored-furniture-runtime.js?v=20261224h72d387a', () => !!window.AuthoredFurniture?.buildGroup);
@@ -194,7 +194,7 @@
     await loadScript('../../js/wilderness-object-footprints.js?v=20261201placementAudit5', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
     await loadScript('../../js/locale-terrain-placement.js?v=20261202localeHillAudit2', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);
-    await loadScript('../../js/zone-den-totem-features.js?v=20261210denMoteAudit2', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
+    await loadScript('../../js/zone-den-totem-features.js?v=20261225haa197a7', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
     await loadMaterialConfig();
   }
   async function ensureLifeTotemRuntime() {

@@ -98,7 +98,7 @@
       const liquid=root.userData?.lifeTotemAuthoritativeLiquidMaterial?'lifeWater':root.userData?.adventuringLiquidSource;
       if((liquid==='water'||liquid==='lifeWater')&&visibleInScene(root)){
         root.updateWorldMatrix?.(true,false); // Freshly attached or re-grounded authored liquid uses its actual world transform.
-        let sourceTile=null; // Only a world Root Totem has a synthetic checkpoint collision tile.
+        let sourceTile=root.userData?.liquidBasinTile||null; // A Life Sapling's bowl hangs over its own blocked furniture tile; a world Root Totem has a synthetic checkpoint collision tile.
         if(liquid==='lifeWater')for(let node=root;node&&node!==scene;node=node.parent){
           const loc=node.userData?.rootTotemLocation;
           if(loc?.mapId===area&&Number.isInteger(loc.x)&&Number.isInteger(loc.y)){sourceTile={x:loc.x,z:loc.y};break;}
