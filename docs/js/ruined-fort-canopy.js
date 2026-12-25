@@ -124,8 +124,10 @@
       instances.name = 'RuinedFortTimbers';
       instances.castShadow = instances.receiveShadow = true;
       instances.layers.enable(1); // Outlined like other hard-edged woodwork.
+      instances.userData.topCoatTimber = true;
       root.InstancedMeshBounds?.tag(instances);
       group.add(instances);
+      if (topCoat) root.BrickTopCoat?.apply(group, topCoat); // The shingles got theirs as they were built.
     }
     return group;
   }

@@ -82,6 +82,20 @@ roof.add(layer);
 BrickTopCoat.apply(roof, 'shiftSnow');
 assert.notEqual(layer.children[0].material, shingles, 'shingle roofs are coated too');
 
+// Moss also blotches beams and shingle sides; snow leaves beams bare.
+for (const [kind, blotchy] of [['moss', true], ['snow', false]]) {
+  const canopy = new THREE.Group(), shingleLayer = layer.clone(), beamMaterial = new THREE.MeshLambertMaterial();
+  shingleLayer.children[0].material = new THREE.MeshStandardMaterial();
+  const beam = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), beamMaterial, 1);
+  beam.userData.topCoatTimber = true;
+  canopy.add(shingleLayer, beam);
+  BrickTopCoat.apply(canopy, kind);
+  const blotched = material => material.customProgramCacheKey().includes('brick-coat') && compile(material).fragmentShader.includes('coatMask = max(');
+  assert.equal(blotched(shingleLayer.children[0].material), blotchy);
+  assert.equal(blotched(beamMaterial), blotchy);
+}
+assert.equal(compile(fort.mesh.material).fragmentShader.includes('coatMask = max('), false, 'brick sides stay bare');
+
 const gpu = load('three.webgpu.global.min.js', true);
 const node = wall(gpu.THREE, new gpu.THREE.MeshLambertMaterial());
 gpu.BrickTopCoat.apply(node.group, 'moss');
