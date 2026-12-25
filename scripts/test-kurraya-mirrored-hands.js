@@ -101,4 +101,6 @@ assert.match(editor, /instrument\.applyPlayerHeldPose\(toolHolder/, 'the editor 
 assert.match(editor, /gizmoMode === 'off' && !kurrayaRawPreview/, 'gizmo edits must stay in the raw authoring space');
 assert.match(editor, /showsGameKurraya: \(\) => kurrayaGameView/, 'the hand driver must learn which space is shown');
 
+assert.match(editor, /\.mirroredView #pose_x,[^{]*\{direction:rtl\}/, 'mirrored sliders must drag the way the instrument moves on screen');
+
 console.log('Kurraya mirrored hand checks passed.');
