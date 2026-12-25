@@ -72,6 +72,7 @@
     const material = new THREE.MeshBasicMaterial({ color: 0xffffff, map: faceted ? facetStone(THREE) : baseStone(THREE) });
     material.userData.sharedOreRockMaterial = true; // Removing one cave rock must not dispose shared resources.
     if (faceted) material.userData.facetedRockMaterial = true;
+    if (key !== 'stone') material.userData.metalShine = true; // FacetedRocks asks the natural surface for the shiny PNG too.
     materials.set(cacheKey, material);
     states.set(cacheKey, key === 'stone' ? 'stone' : 'loading');
 
@@ -82,7 +83,8 @@
         window.__farmLog?.('[ore rocks] Missing metal recolorer: ' + key, 'warn', 'assets');
       } else {
         Promise.resolve().then(() => recolorer.getRecoloredCanvas(sourceUrl(), recolorOptions(oreDefs[key], key))).then(canvas => {
-          const texture = textureOptions(new THREE.CanvasTexture(canvas), THREE);
+          const shiny = window.SpriteRecolor?.applyMetalShine?.(canvas) || canvas;
+          const texture = textureOptions(new THREE.CanvasTexture(shiny), THREE);
           texture.needsUpdate = true;
           material.map = texture;
           material.needsUpdate = true;
