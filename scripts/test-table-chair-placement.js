@@ -209,3 +209,20 @@ assert.match(game,/other\.tableAttachment \? other\.mesh\.rotation\.y/,'Collisio
 assert.match(placerCode,/Show Table Chair Debug/,'On-screen table-child diagnostics exist');
 assert.match(authorCode,/if\(tableChildCenterOnGrid\(f\)\)return true/,'Old editor origin tiles no longer delete attached chairs');
 console.log('table-chair-placement: scale-aware geometry, atomic table moves, direct placement, collision, save/restore and editor integration tests passed');
+
+// Seat slots: one per tile of each side, clockwise from the north side, no free angles.
+const round = api.slots('tableRound', 2, 2);
+assert.deepEqual(JSON.parse(JSON.stringify(round.map(slot => slot.id))), ['back:0', 'back:1', 'right:0', 'right:1', 'front:0', 'front:1', 'left:0', 'left:1']);
+assert.deepEqual(JSON.parse(JSON.stringify(round.map(slot => slot.descriptor.angleDeg))), [202.5, 157.5, 112.5, 67.5, 22.5, 337.5, 292.5, 247.5]);
+for (let i = 1; i < round.length; i++) assert.ok((round[i - 1].descriptor.angleDeg - round[i].descriptor.angleDeg + 360) % 360 === 45, 'clockwise pizza slices');
+assert.equal(api.slots('tableRound', 3, 3).length, 12, 'slice count follows the footprint');
+assert.equal(api.slots('tableLong', 4, 1).length, 10);
+assert.equal(api.slots('tableLong', 4, 1, 3).filter(slot => slot.side === 'right').length, 0, 'a long bench does not fit a short end');
+for (const slot of [...round, ...api.slots('tableLong', 4, 1)]) {
+  const size = slot.descriptor.mode === 'orbit' ? [2, 2] : [4, 1];
+  assert.deepEqual(JSON.parse(JSON.stringify(api.coverage(slot.descriptor, ...size))), { side: slot.side, ids: [slot.id] });
+}
+assert.deepEqual(JSON.parse(JSON.stringify(api.coverage(api.slots('tableRound', 2, 2, 2)[0].descriptor, 2, 2, 2).ids)), ['back:0', 'back:1']);
+assert.deepEqual(JSON.parse(JSON.stringify(api.sideCells('back', 2, 2))), [{ x: -0.5, z: -1.5 }, { x: 0.5, z: -1.5 }]);
+assert.deepEqual(JSON.parse(JSON.stringify(api.sideCells('left', 4, 1))), [{ x: -2.5, z: 0 }]);
+console.log('table-chair-placement: seat slot tests passed');

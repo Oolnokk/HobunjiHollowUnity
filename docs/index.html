@@ -213,7 +213,7 @@
   <script src="js/house-wall-fixtures.js?v=20261224h4fb3950"></script>
   <script src="js/house-balconies.js?v=20261224h2f784d1"></script>
   <script src="js/HousePieceGen.js?v=20261225hcd67e06&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
-  <script src="js/interior-scene-builder.js?v=20261224h914f890"></script>
+  <script src="js/interior-scene-builder.js?v=20261225h476ce67"></script>
   <script src="js/interior-ceilings.js?v=20261224h2d42616"></script>
   <script src="js/building-door.js?v=20261114fullentry2"></script>
   <script src="js/tile-pathfinding.js?v=20261214herdRoute7"></script>
@@ -388,7 +388,7 @@
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
   <script src="js/character-action-locks.js?v=20261224hfbb74e6"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
-  <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
+  <script src="js/npc-character-state.js?v=20261225h6716c04"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261220h7110bef"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -460,7 +460,7 @@
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
-  <script src="js/table-chair-placement.js?v=20261102chairreview3"></script>
+  <script src="js/table-chair-placement.js?v=20261225h1ed0456"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
   <script src="js/furniture-table-system.js?v=20261224hcb88d60"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
@@ -578,15 +578,16 @@
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
   <script src="js/bandit-camps.js?v=20261225h3051fc9"></script>
-  <script src="js/ruined-fort-interior.js?v=20261224hcc6562a"></script>
+  <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261224h4c5dc85"></script>
-  <script src="js/ruined-fort-locks.js?v=20261225h147b2ed"></script>
+  <script src="js/ruined-fort-locks.js?v=20261225h71e1b48"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261225h56f1a4f"></script>
-  <script src="js/ruined-forts.js?v=20261225h9046eb8"></script>
+  <script src="js/ruined-forts.js?v=20261225h2957484"></script>
+  <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -951,7 +952,7 @@
        inventory consumption stays in the existing game placement functions.
        Must load before game.js, which calls window.FurniturePlacer.init(...)
        during its own setup. -->
-  <script src="js/furniture-placer.js?v=20261208perfIntegration2"></script>
+  <script src="js/furniture-placer.js?v=20261225h94b8818"></script>
   <!-- Player-owned free persistent campfire (window.WildernessCampfire) —
        only one at a time; survives map changes/saves and also works on Town
        Mine floors, where player death destroys an underground camp.
@@ -1087,7 +1088,8 @@
   <script src="js/mine-floor-encounters.js?v=20261210grehlrGenotype1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
   <script src="js/town-mine.js?v=20261224ha96711f"></script>
   <script src="js/work-budget.js?v=0"></script>
-  <script src="js/family-meals.js?v=0"></script>
+  <script src="js/hearth-meal-pot.js?v=0"></script>
+  <script src="js/family-meals.js?v=20261225hf8276d7"></script>
   <script src="js/messenger-coop.js?v=0"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
@@ -3378,7 +3380,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261225h2ebc9a2"></script>
+  <script src="game.js?v=20261225hd11b1f4"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

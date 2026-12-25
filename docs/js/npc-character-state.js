@@ -88,7 +88,10 @@
   function holdAtCurrentSurface(walker, dt, options, poseLocked = false) {
     const root = walker.root;
     const kissNeedsKnees = window.SpouseKissMotion?.isPartner?.(walker) === true; // Spouse kisses explicitly refresh their real IK before the paired solver bends both knees.
-    if (!poseLocked || kissNeedsKnees) walker.legs?.update?.(dt, 0, !kissNeedsKnees); // Other exclusive pose owners keep their own authored legs; ordinary movement-only holds still show a neutral stance.
+    // A movement-only hold (a drink, a chore lock) must not stand a seated NPC up: keep the seat pose and its height.
+    const seat = !kissNeedsKnees && walker._seatedStationKey ? walker._seatedPose : null;
+    if (seat) { if (!poseLocked) walker.legs?.update?.(dt, 0, false, seat); }
+    else if (!poseLocked || kissNeedsKnees) walker.legs?.update?.(dt, 0, !kissNeedsKnees); // Other exclusive pose owners keep their own authored legs; ordinary movement-only holds still show a neutral stance.
     walker._legsPrevX = root.position.x;
     walker._legsPrevZ = root.position.z;
     walker._moveSpeedTiles = 0;
@@ -97,7 +100,7 @@
     } // Live walkers already resolved/normalized their sleep or seat pose before movement locks; do not overwrite it.
     const groundY = options.surfaceY?.(walker.area, Math.floor(root.position.x), Math.floor(root.position.z));
     if (!Number.isFinite(groundY)) return;
-    if (!poseLocked) root.position.y += (groundY - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Exclusive paired choreography owns the actual hop/bow elevation, not the ordinary NPC ground follower.
+    if (!poseLocked && !seat) root.position.y += (groundY - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Exclusive paired choreography owns the actual hop/bow elevation, not the ordinary NPC ground follower.
     if (walker.groundShadow) {
       walker.groundShadow.position.y = groundY - root.position.y + (Number(options.shadowSurfaceOffset?.()) || 0);
     }
@@ -127,6 +130,7 @@
     setBlackoutPose(walker, blackedOut);
     if (blackedOut) {
       clearRunLean(walker); // Blackout rotation owns the whole portrait, never compose a sprint pitch.
+      walker._seatedStationKey = null; // They slide off the seat.
       holdAtCurrentSurface(walker, dt, options);
       walker.state = 'alcohol-blackout';
       return true;

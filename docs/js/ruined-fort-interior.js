@@ -97,7 +97,7 @@
       const piece = { id, gridSize: 1, tileSize: 1, footprint: { cells: [{ x: 0, y: 0 }] }, base: { faces } };
       const group = root.HousePieceGen.buildGroupFromPiece(THREE, piece, 0, 0, {
         elevationY: 0, wallBuilder, matStone: wallBuilder.tiledBrickMaterial(0.4375 * 1.5 * 2 / 3, 0.75 * amount), // Brick behind the mortar gaps.
-        wbOpts: { backing: false, unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 4, shiftU: 0.02, shiftV: 0.02 } },
+        wbOpts: { backing: false, unitMult: 0.4375, rockScale: 1.5, ...root.InteriorSceneBuilder?.INDOOR_BRICK_FIT, brickJitter: { rotYDeg: 4, shiftU: 0.02, shiftV: 0.02 } },
       });
       group.name = id;
       shade(group, amount);
