@@ -15,7 +15,7 @@
     "function": "buildBuildingScene",
     "reason": "Defers loading-label rendering to the next paints before worker-backed den carving, mine generation or their synchronous fallbacks; each deferral runs once per scene-load request.",
     "migrationStage": "not-planned",
-    "line": 17005
+    "line": 17034
   },
   {
     "file": "docs/game.js",
@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 39272
+    "line": 39314
   },
   {
     "file": "docs/game.js",
@@ -60,7 +60,7 @@
     "function": "finish (live fade restoration)",
     "reason": "Defers the successful live-scene fade restoration to the next paint after normal gameplay is restored.",
     "migrationStage": "not-planned",
-    "line": 38990
+    "line": 39008
   },
   {
     "file": "docs/game.js",
@@ -69,7 +69,7 @@
     "function": "runCutscenePreviewScene (failure fade restoration)",
     "reason": "Defers the failed live-scene fade restoration to the next paint so gameplay cannot remain black.",
     "migrationStage": "not-planned",
-    "line": 39430
+    "line": 39472
   },
   {
     "file": "docs/js/action-arc-ui.js",

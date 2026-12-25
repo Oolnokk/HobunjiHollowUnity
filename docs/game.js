@@ -2438,7 +2438,17 @@
       // the rest of the icon pipeline (trim/rotate/effect overlay) doesn't
       // need to know the sprite wasn't a plain file load.
       const _metalToolIconRequested = new Set();
+      // Every pixel change to the player's copy of a tool: its metal finish plus
+      // any Engraving Station carving (js/wood-engraving.js).
       function metalToolRecolorOptions(itemKey) {
+        const metal = metalFinishOptions(itemKey);
+        const carving = gearInventory?.toolCarvings?.[itemKey] || null;
+        if (!carving || !TOOL_ITEM_DEFS[itemKey]?.sprite) return metal;
+        return { ...(metal || { skipMetal: true }), carving };
+      }
+      // Older non-smithed definitions carry no itemKey of their own.
+      const toolKeyOfDef = def => def?.itemKey || (gearInventory?.toolCarvings ? Object.keys(TOOL_ITEM_DEFS).find(key => TOOL_ITEM_DEFS[key] === def) : null);
+      function metalFinishOptions(itemKey) {
         const def = TOOL_ITEM_DEFS[itemKey];
         if (!def?.metalKey) return null;
         const baseMetal = METAL_DEFS[def.metalKey];
@@ -2484,6 +2494,7 @@
         return Math.round(clamped / OXIDATION_CACHE_STEP) * OXIDATION_CACHE_STEP;
       }
       function metalToolCacheKey(itemKey, opts) {
+        const carved = opts.carving ? ':carve:' + window.WoodEngraving.cacheKey(opts.carving) : '';
         const plating = toolPlating(itemKey);
         if (plating?.mode === 'pattern') {
           // The authored pattern (motif + placement) is the whole identity
@@ -2491,9 +2502,9 @@
           // A library reference is already a stable, unique-per-pattern id;
           // only a fully embedded (patternLibraryId-less) pattern needs its
           // whole JSON as the key.
-          return `toolmetal:${itemKey}:pattern:${plating.patternLibraryId || JSON.stringify(plating.pattern)}`;
+          return `toolmetal:${itemKey}:pattern:${plating.patternLibraryId || JSON.stringify(plating.pattern)}${carved}`;
         }
-        return `toolmetal:${itemKey}:${plating ? plating.mode + ':' + plating.metalKey : 'live'}:${quantizeOxidation(opts.oxidationAmount).toFixed(2)}`;
+        return `toolmetal:${itemKey}:${plating ? plating.mode + ':' + plating.metalKey : 'live'}:${quantizeOxidation(opts.oxidationAmount).toFixed(2)}${carved}`;
       }
       function ensureMetalToolIconSource(itemKey) {
         const def = TOOL_ITEM_DEFS[itemKey];
@@ -2518,24 +2529,22 @@
       // recolor for a smith-crafted one. Falls back to the plain base
       // sprite (still teal-keyed) until the async recolor above resolves.
       function metalToolImgSrc(def) {
-        if (def?.metalKey && def?.itemKey) {
-          const opts = metalToolRecolorOptions(def.itemKey);
-          if (opts) {
-            const key = metalToolCacheKey(def.itemKey, opts);
-            const cached = _metalToolDataUrlCache.get(key);
-            if (cached) return cached;
-            ensureMetalToolIconSource(def.itemKey);
-          }
+        const itemKey = toolKeyOfDef(def);
+        const opts = itemKey ? metalToolRecolorOptions(itemKey) : null;
+        if (opts) {
+          const key = metalToolCacheKey(itemKey, opts);
+          const cached = _metalToolDataUrlCache.get(key);
+          if (cached) return cached;
+          ensureMetalToolIconSource(itemKey);
         }
         return def?.modular ? '' : (def?.sprite || '');
       }
       // Plain sprite path for an ordinary tool, or a synthetic
       // ToolIconRender key for a smith-crafted verdigris tool — see above.
       function iconSpriteSourceFor(def) {
-        if (def?.metalKey && def?.itemKey) {
-          const key = ensureMetalToolIconSource(def.itemKey);
-          if (key) return key;
-        }
+        const itemKey = toolKeyOfDef(def);
+        const key = itemKey ? ensureMetalToolIconSource(itemKey) : null;
+        if (key) return key;
         return def?.sprite || null;
       }
 
@@ -2871,6 +2880,7 @@
         // mapData.furniture entries otherwise: placeable, moveable and
         // duplicateable in the Interior Editor like anything else.
         alchemyTable:  { itemKey: 'alchemyTableFurniture',  icon: '⚗️', name: 'Alchemy Cauldron',     price: 55, fw: 1, fd: 1, color: 0x6b4a8a, area: 'interior', desc: 'A home cauldron for brewing potions using the same recipes as the potion shop.' },
+        engravingStation: { itemKey: 'engravingStationFurniture', icon: '🪚', name: 'Engraving Station', price: 60, fw: 1, fd: 1, color: 0x8b6540, area: 'interior', desc: 'A carving bench for cutting patterns into wooden clothing and the wooden parts of tools.' },
         duelScheduleBoard: { itemKey:'duelScheduleBoardFurniture', icon:'📜', name:'Duel Schedule Board', price:0, fw:1, fd:1, color:0x8a6a3a, area:'interior', desc:'A posted sparring programme.', fixture:true }, // Authored shared venue notice; never sold or carried.
         bulletinBoard: { itemKey: 'bulletinBoardFurniture', icon: '📋', name: 'Bulletin Board',       price: 0,  fw: 1, fd: 1, color: 0x8a6a3a, area: 'interior', desc: 'A notice board for public tasks and favors.', fixture: true },
         // Keystone chamber on mine floors 10..90 (TownMine.placeKeystoneChamber,
@@ -2975,6 +2985,7 @@
         agingBarrelFurniture: { wood: 6, bar_nativeCopper: 2 },
         agingVaseFurniture: { stone: 6 },
         alchemyTableFurniture: { wood: 4, stone: 3, bar_nativeCopper: 2 }, // Used by Dzibim's learnable home-cauldron blueprint.
+        engravingStationFurniture: { wood: 6, stone: 2, bar_nativeCopper: 1 },
         basicBedFurniture: { wood: 6, puktukWool: 4 },
         doubleBedFurniture: { wood: 9, puktukWool: 8 },
         bedrollFurniture: { puktukWool: 3 },
@@ -4251,6 +4262,20 @@
         };
       }
 
+      function makeEngravingInteractable() {
+        return {
+          interactIcon: '🪚',
+          interactLabel: 'Carve Wood',
+          getButtons() {
+            return [{ icon: '🪚', label: 'Carve Wood', action: 'obj_engrave', style: 'primary', allowed: true }];
+          },
+          onAction(action) {
+            if (action !== 'obj_engrave' && action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
+            return window.WoodEngraving?.openStation() ? { ok: true, message: '' } : { ok: false, message: 'The engraving tools are not ready.' };
+          },
+        };
+      }
+
       // All bed placements use the same Sleep action and pass their identity to CalendarSystem.
       function makePlacedBedInteractable(o, area) {
         const bed = { id: o.id ?? null, key: o.key, areaId: area, col: o.col, row: o.row, ownerPieceId: o.ownerPieceId ?? null };
@@ -4287,6 +4312,7 @@
         if (!o) return null;
         if (o.key === 'groomingKit') return makeGroomingInteractable();
         if (o.key === 'alchemyTable') return makeAlchemyTableInteractable(); // The player's farmhouse cauldron uses the potion shop's menu.
+        if (o.key === 'engravingStation') return makeEngravingInteractable();
         if (o.key === 'hearth') return makeCookingInteractable(o.id);
         if (o.key === 'mealPot') return window.FamilyMeals?.interactableFor?.(o) || null;
         if (o.key === 'loom') return makeLoomInteractable(false); // Simple Loom keeps the ordinary one-pattern weaving rules.
@@ -4358,12 +4384,14 @@
           worldObjects.set(col + ',' + row, Object.assign(makeAlchemyTableInteractable(), {
             type: 'decorative_furniture', col, row,
           }));
+        } else if (furnitureKey === 'engravingStation') {
+          worldObjects.set(col + ',' + row, Object.assign(makeEngravingInteractable(), { type: 'decorative_furniture', col, row }));
         } else if (DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit) {
           registerSitWorldObject(furnitureKey, col, row, fw, fd, rotYDeg);
         }
       }
       function isFarmDecorativeInteractable(furnitureKey) {
-        return furnitureKey === 'alchemyTable' || !!DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit;
+        return furnitureKey === 'alchemyTable' || furnitureKey === 'engravingStation' || !!DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit;
       }
 
       function placeDecorativeFurniture(col, row, furnitureKey, source = 'bag', dimensions = null) {
@@ -12646,6 +12674,7 @@
         loomFurniture: () => makeLoomInteractable(false), // Map-authored Simple Looms share the same ordinary interaction object as player-placed ones.
         advancedLoomFurniture: () => makeLoomInteractable(true), // Map-authored Advanced Looms opt into overpass weaving through the same interaction path.
         alchemyTableFurniture: () => makeAlchemyTableInteractable(), // Town and player cauldrons share the same interactive action.
+        engravingStationFurniture: () => makeEngravingInteractable(),
         // Barn-interior fixtures — synthesizeBarnInteriorMapData bakes
         // barnId/troughIndex right onto the furniture record so these
         // factories (called with that record as their one argument) don't
@@ -37073,6 +37102,19 @@
         UNLOCKED_TOOL_SHAPES,
         TOOL_SHAPE_DEFS: HELD_SHAPE_DEFS, // Legacy dependency name retained for the smithing module.
         MELEE_WEAPON_SHAPE_DEFS,
+      });
+
+      // Engraving Station menu now lives in js/wood-engraving.js
+      window.WoodEngraving?.init({
+        getGearInventory: () => gearInventory,
+        saveGearInventory,
+        saveMemberWorldData,
+        getPackClothing: () => packClothing,
+        TOOL_ITEM_DEFS,
+        toolRecolorOptions: itemKey => metalToolRecolorOptions(itemKey),
+        onToolCarved: itemKey => { refreshMetalToolWorldTexture(itemKey); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        onClothingCarved: () => { refreshPlayerAvatar(); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        showToast,
       });
 
       window.WildernessMap?.init({
