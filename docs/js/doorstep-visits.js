@@ -9,7 +9,7 @@
 //     priority: 10,              // higher asks first on each farmhouse exit
 //     sync() {},                 // optional; also runs once a second
 //     next() {                   // null, or the visit that should appear now
-//       return { key, npcId, treeId?, tree, data? };
+//       return { key, npcId, treeId?, tree, data?, companions? };
 //     },
 //     onComplete(visit) {},      // natural dialogue end; return true when done
 //   });
@@ -18,6 +18,8 @@
 // pending visit gets one visitor, cloned from that NPC's live walker, standing
 // a few tiles out from the door the player just used. Leaving with Escape /
 // Leave keeps the visit pending, so the same visitor returns on the next exit.
+// `companions` are NPC ids standing beside the visitor (scenery: the visitor does the talking). A companion with no
+// live walker yet is shown from DoorstepVisits.init's stageNpcWalker/getStagedWalker (js/newcomer-arrival.js).
 // `tree` is ordinary Dialogue Editor data; an authored tree on the source NPC
 // with id `treeId` wins over it. Text may use {{timeOfDay}} and
 // {{playerHonorific}}.
@@ -188,7 +190,7 @@
     });
   }
 
-  function nearestWalkableSpawn(door) {
+  function nearestWalkableSpawn(door, taken = []) {
     if (!door) return null;
     const distance = Math.max(1, Number(config.preferredDistanceFromDoorTiles) || 3);
     const desiredC = Math.round(door.door.c + door.direction.dc * distance);
@@ -202,7 +204,7 @@
     }
     candidates.sort((a, b) => a.d2 - b.d2 || Math.abs(a.c - desiredC) + Math.abs(a.r - desiredR) - (Math.abs(b.c - desiredC) + Math.abs(b.r - desiredR)));
     for (const spot of candidates) {
-      if (occupiedByNpc(spot.c, spot.r)) continue;
+      if (occupiedByNpc(spot.c, spot.r) || taken.some(other => other.c === spot.c && other.r === spot.r)) continue;
       if (global.NpcPathfinding?.isNpcTileWalkable?.(config.farmhouseExteriorArea, spot.c, spot.r)) return spot;
     }
     return null;
@@ -446,9 +448,24 @@
     if (!door) return rejectSpawn(visit, 'No valid farmhouse entrance was found.');
     if (!spot) return rejectSpawn(visit, 'No unoccupied walkable tile was found near the farmhouse door.');
     if (!visit.tree && !(visit.treeId && source.rec?.dialogueTrees?.some(tree => tree?.id === visit.treeId))) return rejectSpawn(visit, 'Visit dialogue is missing.');
+    const companions = []; // Source walker and tile for each companion; all must be ready before anyone appears.
+    for (const npcId of visit.companions || []) {
+      const companion = sourceWalker(npcId) || gameDeps?.getStagedWalker?.(npcId);
+      if (!companion) {
+        const staging = gameDeps?.stageNpcWalker?.(npcId);
+        staging?.then?.(ready => {
+          if (ready && !activeVisit && currentArea() === config.farmhouseExteriorArea) onFarmhouseExit('companion-ready');
+        }).catch(error => global.__farmLog?.(`[doorstep-visits] companion ${npcId} failed: ${String(error?.message || error)}`, 'warn', 'npc'));
+        return rejectSpawn(visit, `Companion ${npcId} is not ready.`);
+      }
+      const place = nearestWalkableSpawn(door, [spot, ...companions.map(entry => entry.spot)]);
+      if (!place) return rejectSpawn(visit, 'No room beside the visitor for a companion.');
+      companions.push({ npcId, source: companion, spot: place });
+    }
     removeActiveVisitor('replace');
     const visual = cloneVisitorRoot(source, visit, spot, door);
     if (!visual?.root) return rejectSpawn(visit, 'Could not clone the NPC into the active farm scene.');
+    const companionRoots = companions.map(entry => cloneVisitorRoot(entry.source, { ...visit, npcId: entry.npcId }, entry.spot, door)?.root).filter(Boolean);
     const rec = visitorRecord(source, visit);
     const proxy = {
       root: visual.root,
@@ -480,7 +497,7 @@
     scheduleDeps.npcWalkers.push(proxy);
     recordSpawnAttempt(visit, 'Spawned successfully.');
     activeVisit = {
-      visit, source, proxy, root: visual.root, door, spot,
+      visit, source, proxy, root: visual.root, companionRoots, door, spot,
       dialogueStarted: false,
       naturalEndArmed: false,
       completed: false,
@@ -497,14 +514,16 @@
       const index = walkers.indexOf(current.proxy);
       if (index >= 0) walkers.splice(index, 1);
     }
-    current.root?.parent?.remove?.(current.root);
-    for (const skeleton of current.root?._doorstepSkeletons || []) skeleton.dispose?.(); // Releases clone-owned bone textures; shared materials/geometry stay live.
-    current.root?.traverse?.(node => {
-      // Cloned visitor meshes share the source NPC's materials/textures; do not
-      // dispose shared GPU resources here. Removing the clone is sufficient.
-      global.PNGPlaneAvatar?.meshBudget?.unregisterSkinnedPortrait?.(node); // Visitor borrows geometry; stop tracking it without disposing the source's GPU buffers.
-      node.userData && (node.userData.doorstepVisitorRemoved = true);
-    });
+    for (const root of [current.root, ...(current.companionRoots || [])]) {
+      root?.parent?.remove?.(root);
+      for (const skeleton of root?._doorstepSkeletons || []) skeleton.dispose?.(); // Releases clone-owned bone textures; shared materials/geometry stay live.
+      root?.traverse?.(node => {
+        // Cloned visitor meshes share the source NPC's materials/textures; do not
+        // dispose shared GPU resources here. Removing the clone is sufficient.
+        global.PNGPlaneAvatar?.meshBudget?.unregisterSkinnedPortrait?.(node); // Visitor borrows geometry; stop tracking it without disposing the source's GPU buffers.
+        node.userData && (node.userData.doorstepVisitorRemoved = true);
+      });
+    }
     activeVisit = null;
     global.__farmLog?.(`[doorstep-visits] visitor removed (${reason})`, 'npc');
   }

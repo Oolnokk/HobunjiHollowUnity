@@ -8107,7 +8107,7 @@
                   "species": "<unknown species>",
                   "gender": "<unknown gender>",
                   "ageBand": "<unknown age>",
-                  "role": "<unknown role>",
+                  "role": "secretary",
                   "tags": [
                         "temple",
                         "romanceable"
@@ -8274,6 +8274,58 @@
                                           "revealSpeed": "normal"
                                     }
                               ]
+                        },
+                        {
+                              "id": "tree_namui_u_hakaru_watch_desk",
+                              "label": "Namu’i — At the Watchhouse Desk",
+                              "trigger": "interact",
+                              "priority": 5,
+                              "entryNode": "n_namui_watch_desk_1",
+                              "conditions": {
+                                    "weekdays": [],
+                                    "seasons": [],
+                                    "weather": [],
+                                    "timesOfDay": [],
+                                    "encounter": [],
+                                    "maps": [
+                                          "map_i_watchhouse"
+                                    ],
+                                    "stations": [],
+                                    "playerSpecies": [],
+                                    "relationship": {
+                                          "min": null,
+                                          "max": null
+                                    }
+                              },
+                              "excludeConditions": {
+                                    "weekdays": [],
+                                    "seasons": [],
+                                    "weather": [],
+                                    "timesOfDay": [],
+                                    "encounter": [],
+                                    "maps": [],
+                                    "stations": [],
+                                    "playerSpecies": [],
+                                    "relationship": {
+                                          "min": null,
+                                          "max": null
+                                    }
+                              },
+                              "nodes": [
+                                    {
+                                          "id": "n_namui_watch_desk_1",
+                                          "type": "text",
+                                          "pos": {
+                                                "x": 60,
+                                                "y": 80
+                                          },
+                                          "text": "{{pool:Namui Desk Greetings}}",
+                                          "next": null,
+                                          "expression": "smile",
+                                          "expressionHold": 2,
+                                          "revealSpeed": "normal"
+                                    }
+                              ]
                         }
                   ],
                   "events": [],
@@ -8284,17 +8336,10 @@
                         "rules": [
                               {
                                     "from": "08:00",
-                                    "to": "12:00",
-                                    "mapId": "map_i_temple",
-                                    "stationId": "station_temple_candles",
-                                    "activity": "temple"
-                              },
-                              {
-                                    "from": "12:00",
                                     "to": "17:00",
-                                    "mapId": "map_hobunji_town",
-                                    "stationId": "station_namui_grounds",
-                                    "activity": "temple grounds"
+                                    "mapId": "map_i_watchhouse",
+                                    "stationId": "furniture_chair_map_i_watchhouse_f_watch_chair",
+                                    "activity": "working the watchhouse front desk"
                               },
                               {
                                     "from": "17:00",
@@ -8315,28 +8360,25 @@
                   },
                   "agenda": [
                         {
-                              "id": "morning-duties",
+                              "id": "watchhouse-desk",
                               "activity": "work",
                               "obligation": "duty",
-                              "window": ["08:00", "12:00"],
-                              "destinationStationId": "station_temple_candles",
-                              "destinationArea": "map_i_temple",
-                              "activityLabel": "tending the candles"
-                        },
-                        {
-                              "id": "grounds",
-                              "activity": "goToRole",
-                              "obligation": "duty",
-                              "window": ["12:00", "17:00"],
-                              "destinationRole": "temple-grounds",
-                              "destinationArea": "map_hobunji_town",
-                              "activityLabel": "tending the temple grounds"
+                              "window": [
+                                    "08:00",
+                                    "17:00"
+                              ],
+                              "destinationStationId": "furniture_chair_map_i_watchhouse_f_watch_chair",
+                              "destinationArea": "map_i_watchhouse",
+                              "activityLabel": "working the watchhouse front desk"
                         },
                         {
                               "id": "evening-duties",
                               "activity": "work",
                               "obligation": "duty",
-                              "window": ["17:00", "21:00"],
+                              "window": [
+                                    "17:00",
+                                    "21:00"
+                              ],
                               "destinationStationId": "station_temple_candles",
                               "destinationArea": "map_i_temple",
                               "activityLabel": "tending the candles"
@@ -8345,7 +8387,10 @@
                               "id": "sleep",
                               "activity": "sleep",
                               "obligation": "plan",
-                              "window": ["21:00", "08:00"],
+                              "window": [
+                                    "21:00",
+                                    "08:00"
+                              ],
                               "destinationStationId": "station_temple_bsmt_namui",
                               "destinationArea": "map_i_temple_basement_twins",
                               "activityLabel": "sleeping"
@@ -8495,15 +8540,42 @@
                                                 }
                                           }
                                     },
-                                    {"id":"pe_namui_u_hakaru_gift_hint_1","text":"<Something that indicates that I love receiving food as gifts.>"},
-                                    {"id":"pe_namui_u_hakaru_gift_hint_2","text":"<Something that indicates that I like gifts in orange, yellow, blue colors.>"},
-                                    {"id":"pe_namui_u_hakaru_gift_hint_3","text":"<Something that indicates that I like fish dishes as gifts.>"},
-                                    {"id":"pe_namui_u_hakaru_date_hint_1","text":"<Something that indicates that I like hunting creatures that are not barbarians on dates.>"},
-                                    {"id":"pe_namui_u_hakaru_date_hint_2","text":"<Something that indicates that I like fishing on dates.>"},
-                                    {"id":"pe_namui_u_hakaru_date_hint_3","text":"<Something that indicates that I like opening treasure chests on dates.>"},
-                                    {"id":"pe_namui_u_hakaru_date_hint_4","text":"<Something that indicates that I like cooking meals on dates.>"},
-                                    {"id":"pe_namui_u_hakaru_date_hint_5","text":"<Something that indicates that I like being offered drinks on dates.>"},
-                                    {"id":"pe_namui_u_hakaru_date_hint_6","text":"<Something that indicates that I like dancing on dates.>"}
+                                    {
+                                          "id": "pe_namui_u_hakaru_gift_hint_1",
+                                          "text": "<Something that indicates that I love receiving food as gifts.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_gift_hint_2",
+                                          "text": "<Something that indicates that I like gifts in orange, yellow, blue colors.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_gift_hint_3",
+                                          "text": "<Something that indicates that I like fish dishes as gifts.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_date_hint_1",
+                                          "text": "<Something that indicates that I like hunting creatures that are not barbarians on dates.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_date_hint_2",
+                                          "text": "<Something that indicates that I like fishing on dates.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_date_hint_3",
+                                          "text": "<Something that indicates that I like opening treasure chests on dates.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_date_hint_4",
+                                          "text": "<Something that indicates that I like cooking meals on dates.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_date_hint_5",
+                                          "text": "<Something that indicates that I like being offered drinks on dates.>"
+                                    },
+                                    {
+                                          "id": "pe_namui_u_hakaru_date_hint_6",
+                                          "text": "<Something that indicates that I like dancing on dates.>"
+                                    }
                               ]
                         },
                         {
@@ -8653,6 +8725,204 @@
                                                 "relationship": {
                                                       "min": 3,
                                                       "max": 5
+                                                }
+                                          },
+                                          "excludeConditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          }
+                                    }
+                              ]
+                        },
+                        {
+                              "id": "pool_namui_desk_greetings",
+                              "name": "Namui Desk Greetings",
+                              "entries": [
+                                    {
+                                          "id": "pe_namui_desk_1",
+                                          "text": "Welcome to the watchhouse, {{playerName}}. Take your time. I’m only sorting the ledgers.",
+                                          "conditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          },
+                                          "excludeConditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          }
+                                    },
+                                    {
+                                          "id": "pe_namui_desk_2",
+                                          "text": "Hi there! If you need someone on duty, I can jot your name down and they’ll come find you.",
+                                          "conditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          },
+                                          "excludeConditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          }
+                                    },
+                                    {
+                                          "id": "pe_namui_desk_3",
+                                          "text": "It’s nice to see a friendly face at the desk. How are you settling in?",
+                                          "conditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          },
+                                          "excludeConditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          }
+                                    },
+                                    {
+                                          "id": "pe_namui_desk_4",
+                                          "text": "Secretary. Me! I keep checking that the chair is really mine.",
+                                          "conditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          },
+                                          "excludeConditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          }
+                                    },
+                                    {
+                                          "id": "pe_namui_desk_5",
+                                          "text": "If anyone asks, the filing is going very well. Please don’t look in the second drawer.",
+                                          "conditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          },
+                                          "excludeConditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
+                                                }
+                                          }
+                                    },
+                                    {
+                                          "id": "pe_namui_desk_6",
+                                          "text": "Stay a moment if you like. It gets quiet in here between visitors.",
+                                          "conditions": {
+                                                "weekdays": [],
+                                                "seasons": [],
+                                                "weather": [],
+                                                "timesOfDay": [],
+                                                "encounter": [],
+                                                "maps": [],
+                                                "stations": [],
+                                                "playerSpecies": [],
+                                                "relationship": {
+                                                      "min": null,
+                                                      "max": null
                                                 }
                                           },
                                           "excludeConditions": {
