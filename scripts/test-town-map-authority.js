@@ -47,7 +47,7 @@ for (const building of map.buildings) {
 }
 assert.equal(expectedHeights.size, 665, 'Regression fixture: preserved town geometry has 665 raised cells');
 assert.deepEqual(new Set(Object.keys(map.visualHeights)), expectedHeights, 'Every elevation must match a current building footprint and margin');
-assert(Object.values(map.visualHeights).every(value => value === 0.5), 'Building foundations must use the authored half-tile lift');
+assert(Object.values(map.visualHeights).every(value => value === 0.75), 'Building foundations must use the authored 0.75-level lift');
 assert.equal(map.buildings.length, 12);
 assert.equal(map.npcStations.length, 31);
 assert.equal(map.transitions.length, 16);

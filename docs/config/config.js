@@ -5,22 +5,22 @@
   root.HOBUNJI_CONFIG = Object.freeze({
     terrain: Object.freeze({
       plateauVerticalUnit,
-      // visualHeights stores normalized values. Keep its full displacement
-      // strictly below one gameplay cliff tier.
+      // visualHeights stores levels; subtleHeightMaxDisplacement is the world
+      // height of one level. Keep level 2 (the cap) below one gameplay cliff tier.
       subtleHeightMaxDisplacement: plateauVerticalUnit * 0.24,
-      subtleHeightMin: -1,
-      subtleHeightMax: 1,
+      subtleHeightMin: -2,
+      subtleHeightMax: 2,
       subtleHeightDefault: 0,
-      subtleHeightMaxNeighborDelta: 1.99
+      subtleHeightMaxNeighborDelta: 3.98
     }),
     editor: Object.freeze({
       visualHeightBrushStrength: 0.1,
       visualHeightBrushRadius: 1,
       visualHeightBrushMode: 'literal',
       visualHeightColorStops: Object.freeze([
-        Object.freeze({ value: -1, color: '#2563eb' }),
+        Object.freeze({ value: -2, color: '#2563eb' }),
         Object.freeze({ value: 0, color: '#f8fafc' }),
-        Object.freeze({ value: 1, color: '#ef4444' })
+        Object.freeze({ value: 2, color: '#ef4444' })
       ])
     }),
     resourceRings: Object.freeze({
@@ -92,7 +92,7 @@
   });
 
   // Current authored-map preset: every building without an explicit override
-  // starts at subtle elevation level 0.5 with a one-tile radius. Normalize map
+  // starts at subtle elevation level 0.75 with a one-tile radius. Normalize map
   // JSON before terrain construction so gameplay gets the same raised surface
   // the Map Editor previews, rather than only lifting the rigid building mesh.
   // Explicit future per-building overrides still win, so this is a default/
@@ -119,7 +119,7 @@
       const radius = Number(source?.radius);
       return {
         enabled: source && hasOwn(source, 'enabled') ? !!source.enabled : true,
-        value: clamp(Number.isFinite(value) ? value : 0.5, -1, 1),
+        value: clamp(Number.isFinite(value) ? value : 0.75, -2, 2),
         radius: clamp(Number.isFinite(radius) ? Math.round(radius) : 1, 0, 64),
       };
     }
@@ -201,7 +201,7 @@
       for (const [key, raw] of Object.entries(values)) {
         const value = Number(raw);
         if (!/^-?\d+,-?\d+$/.test(key) || !Number.isFinite(value)) continue;
-        out[key] = clamp(value, -1, 1);
+        out[key] = clamp(value, -2, 2);
       }
       return out;
     }
