@@ -385,9 +385,9 @@
     headRelative: false, posteriorRelative: true, toolEndFlip: false, gripMode: 'palm-parallel',
     poses: {
       neutral: { ...copyKurrayaNotePose(), roll: 7, scale: 0.85, bodySink: 0 }, // Latest authored rest posture; Windup deliberately rolls a further -2°.
-      windup: { ...copyKurrayaNotePose(), x: 0.0261, roll: 5 },
+      windup: { ...copyKurrayaNotePose(), roll: 5 },
       strike: {
-        ...copyKurrayaNotePose(), x: 0.0268, roll: 11,
+        ...copyKurrayaNotePose(), roll: 11,
         elbows: { left: { x: 0.155, y: -0.15, z: 0.02 }, right: { x: -0.17, y: -0.28, z: 0.11 } },
         rightHand: { enabled: true, x: -0.13, y: 0.1, z: 0.085, roll: 52 },
         bodySink: 3, // Same body/leg stance sink channel used by the flute, but much subtler.
