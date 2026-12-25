@@ -240,6 +240,7 @@
             cloudForestTreeBatch: true,
             skipOcclusionFade: true,
           };
+          delete mesh.userData.hobunjiOutlineInk; // Per-tree ramp; a shared batch draws full ink.
           if (THREE.DynamicDrawUsage && mesh.instanceMatrix?.setUsage) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
           for (let i = 0; i < bucket.slots.length; i++) {
             const slot = bucket.slots[i];
