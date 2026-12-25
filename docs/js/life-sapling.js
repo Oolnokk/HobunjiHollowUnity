@@ -39,7 +39,7 @@
     nub.position.set(0, 0.02, TRUNK_Z);
     nub.layers.enable(1);
     group.add(nub);
-    const instance = { group, state: 'dormant', time: 0, growth: null, vines: [], core: [], bowl: null, liquid: null, disposed: false, options: {} };
+    const instance = { group, state: 'dormant', time: 0, growth: null, vines: [], wood: [], bowl: null, liquid: null, disposed: false, options: {} };
     group.userData.lifeSaplingInstance = instance;
     // Interior and ruin teardown dispose every geometry they own; that ends this sapling too.
     nub.geometry.addEventListener('dispose', () => dispose(instance));
@@ -69,7 +69,7 @@
     if (active?.instance === instance) active = null;
     instance.growth?.dispose();
     instance.tree?.traverse(mesh => { mesh.geometry?.dispose(); mesh.material?.dispose?.(); });
-    for (const mesh of [...instance.vines, ...instance.core, instance.bowl, instance.liquid]) mesh?.geometry.dispose();
+    for (const mesh of [...instance.vines, ...instance.wood, instance.bowl, instance.liquid]) mesh?.geometry.dispose();
   }
 
   function vineMeshes(tip, rimY) {
@@ -126,23 +126,24 @@
     try {
       const THREE = root.THREE;
       const tree = root.FoliageGenerator.buildSaplingMesh('life');
+      for (const mesh of tree.children.slice(2)) { mesh.geometry.dispose(); tree.remove(mesh); } // The living roots weave the trunk and branch only.
       instance.tree = tree;
       const tip = tree.userData.saplingBranchTip.clone();
       tip.z += TRUNK_Z;
       const growth = await root.LiveRootGrowth.createAsync({
         THREE, target: tree, rootFinish: BARK,
         recipe: { seed: 'life-sapling', floorWidth: 0.62, floorDepth: 0.62, floorY: 0.012, branchCount: 5, duration: TREE_SECONDS,
-          radius: 0.042, branchRadius: 0.036, strandLimit: 22, floorDensity: 0.45, targetDensity: 4, floorLength: 0.6, targetLength: 2.2,
-          volumeFillDepth: 0.045, shapeInset: 0.004, curl: 0.45, knotDensity: 0.5, minRootRadius: 0.016, bend: 0.3 },
+          radius: 0.03, branchRadius: 0.028, strandLimit: 22, floorDensity: 0.45, targetDensity: 4, floorLength: 0.6, targetLength: 2.2,
+          volumeFillDepth: 0.045, shapeInset: 0.004, curl: 0.45, knotDensity: 0.5, minRootRadius: 0.012, bend: 0.3 },
       });
       if (instance.disposed) { growth.dispose(); return; }
       growth.group.position.z = TRUNK_Z;
       const rimY = tip.y - BOWL_DROP;
       instance.growth = growth;
-      // A thin solid heartwood inside the woven roots, so the trunk has no see-through breaks.
-      instance.core = [...root.FoliageGenerator.buildSaplingMesh('life', 0.62).children];
-      for (const mesh of instance.core) {
-        mesh.material = growth.branches[0]?.material || mesh.material;
+      // The finished wood: smooth limbs like any other tree's, grown over the woven roots.
+      instance.wood = [...root.FoliageGenerator.buildSaplingMesh('life').children];
+      for (const mesh of instance.wood) {
+        root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'trunks', 'cylindrical-stretch', { tint: BARK.color, tintTreatment: 'body-sprite-tint' });
         mesh.position.z = TRUNK_Z;
         mesh.layers.enable(1);
         mesh.geometry.setDrawRange(0, 0);
@@ -154,7 +155,7 @@
       instance.liquid = liquidMesh();
       instance.liquid.position.set(tip.x, rimY - 0.028, tip.z);
       instance.liquid.visible = false;
-      instance.group.add(growth.group, ...instance.core, ...instance.vines, instance.bowl, instance.liquid);
+      instance.group.add(growth.group, ...instance.wood, ...instance.vines, instance.bowl, instance.liquid);
       instance.state = 'growing';
     } catch (error) {
       instance.state = 'failed';
@@ -163,12 +164,23 @@
     }
   }
 
+  // Live roots weave up out of the tile, smooth wood swells over them, and the
+  // loose strands draw back into the ground. t runs 0..1 over TREE_SECONDS.
+  function weave(instance, t) {
+    const span = (from, to) => smooth((t - from) / (to - from));
+    instance.wood.forEach((mesh, part) => { // Trunk, branch, then the roots.
+      const [from, to] = part === 0 ? [0.3, 0.7] : part === 1 ? [0.62, 0.85] : [0.25, 0.6];
+      const count = mesh.geometry.index?.count || mesh.geometry.attributes.position.count;
+      mesh.geometry.setDrawRange(0, Math.floor(count * span(from, to) / 3) * 3);
+    });
+    if (!instance.growth) return;
+    if (t >= 1) { instance.growth.dispose(); instance.growth = null; return; }
+    instance.growth.setProgress(t < 0.82 ? clamp01(t / 0.55) : clamp01((1 - t) / 0.18));
+  }
+
   function advance(instance, seconds) {
     instance.time += seconds;
-    instance.growth.update(seconds);
-    instance.growth.setProgress(clamp01(instance.time / TREE_SECONDS));
-    instance.core.forEach((mesh, part) => mesh.geometry.setDrawRange(0,
-      Math.floor(mesh.geometry.index.count * instance.growth.getPartProgress(part) / 3) * 3)); // Rises with its roots: trunk, then branch.
+    weave(instance, instance.time / TREE_SECONDS);
     // Vines only start once the tree is complete; the bowl waits for the vines.
     const vine = smooth((instance.time - TREE_SECONDS) / VINE_SECONDS);
     for (const mesh of instance.vines) mesh.geometry.setDrawRange(0, Math.floor(mesh.geometry.index.count * vine / 30) * 30);
@@ -270,5 +282,5 @@
 
   root.ProceduralFurniture?.registerBuilder(KEY, build);
   root.LifeSapling = { KEY, init, build, place, remove, respawnPoint, tryRespawn,
-    _test: { instances, tick, finish, sprout, active: () => active, WAKE_TILES, TREE_SECONDS, VINE_SECONDS, BOWL_SECONDS } };
+    _test: { instances, tick, finish, sprout, step: advance, active: () => active, WAKE_TILES, TREE_SECONDS, VINE_SECONDS, BOWL_SECONDS } };
 })(typeof window !== 'undefined' ? window : globalThis);
