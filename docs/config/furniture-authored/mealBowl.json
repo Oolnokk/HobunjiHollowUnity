@@ -61,7 +61,7 @@
    "basinDepth": 0.05,
    "liquidContainerId": "bowl",
    "liquidLevel": 0.9,
-   "surfaceOpacity": 0.9
+   "surfaceOpacity": 0.9,"materialTexture": "wibbly_surface.png","materialFillEnabled": true,"materialFillColor": "#ab6042"
   }
  ]
 }

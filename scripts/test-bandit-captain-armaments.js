@@ -412,12 +412,9 @@ for(const def of Object.values(definitions))if(def.alignment!=='Fey')assert(reac
   assert.match(cap.grantCorpseWeapon(direct), /Bound Fey-touched/);
   assert.equal(directProfile.questProgress[directQuest.QUEST_ID].stage, 0);
   assert.equal(checkpoint.confiscate().ok, true);
-  assert.equal(bag[directKey], undefined);
-  assert.match(directQuest.menuStatus().statusText, /custody/);
-  assert.equal(directQuest.dialogueTreeFor('garanki_gabu').id, 'fey_knot_custody_reclaim');
-  assert.equal(checkpoint.registerAndReturn('inventory:' + directKey).ok, true);
+  assert.equal(bag[directKey], 1, 'the amulet does not read Fey weapons');
   assert.equal(directQuest.dialogueTreeFor('garanki_gabu').id, 'fey_knot_garanki_first');
-  assert.equal(cap.registerBoundWeapon(directKey).reason, 'quest', 'reclaim never bypasses magical registration');
+  assert.equal(cap.registerBoundWeapon(directKey).reason, 'quest', 'no license is needed, but Garanki still has to be talked into it');
   gear.tools = priorTools; gear.weaponEnchantments = priorEnchantments;
   console.log('Bandit captain modular/enchantment/loot/hand-pose regression checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

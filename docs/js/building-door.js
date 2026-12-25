@@ -98,7 +98,11 @@
       const minY = Math.min(...placementCells.map(c => c.y));
       const maxX = Math.max(...placementCells.map(c => c.x));
       const maxY = Math.max(...placementCells.map(c => c.y));
+      // Which way is outdoors from the door, piece-local: south when it is open, else the first open side.
+      const solid = new Set(placementCells.map(c => c.x + ',' + c.y));
+      const [outX, outY] = [[0, 1], [-1, 0], [1, 0], [0, -1]].find(([dx, dy]) => !solid.has((authored.x + dx) + ',' + (authored.y + dy))) || [0, 1];
       return {
+        out: { x: outX, y: outY },
         bboxW: maxX - minX + 1,
         bboxD: maxY - minY + 1,
         cells: [{ x: authored.x - minX, y: authored.y - minY }],
@@ -146,6 +150,12 @@
       const bldgCentroidR = (wBMinR + wBMaxR) / 2;
       const innerPorchR = Math.abs(wPMinR - bldgCentroidR) <= Math.abs(wPMaxR - bldgCentroidR) ? wPMinR : wPMaxR;
       eRow = Math.min(clampRow, innerPorchR);
+    } else if (doorEntrance.out) {
+      // One step outside the authored door, turned with the building (same turn as rotateCell).
+      const { x, y } = doorEntrance.out, rot = ((Math.round(rotDeg / 90) * 90) % 360 + 360) % 360;
+      const [dc, dr] = rot === 90 ? [y, -x] : rot === 180 ? [-x, -y] : rot === 270 ? [-y, x] : [x, y];
+      eCol = wBMinC + dc;
+      eRow = Math.min(clampRow, wBMinR + dr);
     } else {
       eCol = Math.floor((wBMinC + wBMaxC + 1) / 2);
       eRow = Math.min(clampRow, wBMaxR + 1);

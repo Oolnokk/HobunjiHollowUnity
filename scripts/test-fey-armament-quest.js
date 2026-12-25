@@ -217,47 +217,27 @@ const captainKey = 'captainBound_' + encodeURIComponent(JSON.stringify(['banditM
 inventory[captainKey] = 1;
 const checkpoint = window.TownMagicCheckpoint;
 licensed = false;
-assert.equal(checkpoint.pending().length, 2, 'both bound weapons are detected even without a captain catalog');
-assert.equal(checkpoint.confiscate().count, 2);
-assert.equal(inventory[key], undefined);
+assert.equal(checkpoint.pending().length, 1, 'the amulet reads captain witchcraft but not Fey magic');
+assert.equal(checkpoint.confiscate().count, 1);
+assert.equal(inventory[key], 1, 'an unlicensed player keeps the Fey weapon');
 assert.equal(inventory[captainKey], undefined);
-assert.equal(quest.menuStatus().ready, false, 'escrow does not count as carried gear');
-assert.match(quest.menuStatus().objective, /joining the Delver/);
-assert.match(quest.menuStatus().statusText, /custody/);
-assert.equal(quest.dialogueTreeFor('garanki_gabu'), null, 'unlicensed player must retain the normal Guild introduction');
-const savedQuest = profile.questProgress[quest.QUEST_ID]; // Simulate a legacy save with the weapon in escrow but no quest record.
-delete profile.questProgress[quest.QUEST_ID];
-profile.characterId = 'other';
-assert.equal(quest.syncFromInventory(), false, 'another character cannot discover a Fey weapon from this character’s custody');
-delete profile.characterId;
-failSave = true;
-assert.equal(quest.syncFromInventory(), false, 'failed recovery save leaves no phantom quest');
-assert.equal(profile.questProgress[quest.QUEST_ID], undefined);
-failSave = false;
-assert.equal(quest.syncFromInventory(), true, 'existing custody recovers a missing quest record on load');
-assert.equal(profile.questProgress[quest.QUEST_ID].stage, 0);
-assert.equal(quest.syncFromInventory(), false, 'repeated loads do not reset an existing quest');
-profile.questProgress[quest.QUEST_ID] = savedQuest; // Resume the original stage-one recovery case.
+assert.equal(quest.menuStatus().ready, true);
 
-assert.equal(checkpoint.registerAndReturn('inventory:' + key).reason, 'license');
-licensed = true;
-const recovery = treeForGaranki();
-assert.equal(recovery.id, 'fey_knot_custody_reclaim');
-assert.equal(recovery.nodes[0].choices[0].actions[0].pool, 'garankiEnchanting');
-assert.equal(quest.dialogueTreeFor('jubmir'), null, 'cannot show Jubmir an item in escrow');
-assert.equal(checkpoint.registerAndReturn('inventory:' + captainKey).ok, true);
-assert.equal(quest.menuStatus().ready, false, 'ordinary captain weapons do not satisfy the Fey quest');
+// A save from before the exemption: the Fey weapon is already in escrow and comes back without a license.
+const ledger = () => Object.values(custodyStory.delversGuild.townMagicCheckpoint.members)[0];
+ledger().entries.push({ id: 'inventory:' + key, kind: 'inventory', key, count: 1, label: 'Old escrow' });
+delete inventory[key];
 failSave = true;
-assert.equal(checkpoint.registerAndReturn('inventory:' + key).ok, false, 'rejected reclaim leaves the original weapon in escrow');
+assert.equal(checkpoint.returnFeyCustody(), false, 'a rejected save leaves the weapon in escrow');
 assert.equal(inventory[key], undefined);
-assert.match(quest.menuStatus().statusText, /custody/);
-assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1);
 failSave = false;
-assert.equal(checkpoint.registerAndReturn('inventory:' + key).ok, true);
-assert.equal(inventory[key], 1, 'the exact original Fey weapon is returned, still bound');
-assert.equal(checkpoint.pending().length, 0, 'neither legally reclaimed weapon triggers another stop');
-assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1, 'reclaim preserves existing quest stage');
-assert.equal(quest.menuStatus().ready, true, 'Quest Log readiness recovers as soon as another Fey weapon is owned');
+assert.equal(checkpoint.returnFeyCustody(), true);
+assert.equal(inventory[key], 1);
+assert.equal(ledger().entries.some(entry => entry.key === key), false);
+assert.equal(checkpoint.returnFeyCustody(), false);
+licensed = true;
+assert.equal(checkpoint.registerAndReturn('inventory:' + captainKey).ok, true);
+
 const reclaimedConversation = registered.contexts[quest.QUEST_ID].treeFor({ id: 'jubmir' });
 assert.equal(showWeapon('jubmir', reclaimedConversation).ok, true);
 assert.equal(finish('jubmir', reclaimedConversation), true);

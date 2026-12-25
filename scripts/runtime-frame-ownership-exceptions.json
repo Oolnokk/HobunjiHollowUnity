@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 39357
+    "line": 39428
   },
   {
     "file": "docs/game.js",
@@ -69,7 +69,7 @@
     "function": "runCutscenePreviewScene (failure fade restoration)",
     "reason": "Defers the failed live-scene fade restoration to the next paint so gameplay cannot remain black.",
     "migrationStage": "not-planned",
-    "line": 39515
+    "line": 39584
   },
   {
     "file": "docs/js/action-arc-ui.js",

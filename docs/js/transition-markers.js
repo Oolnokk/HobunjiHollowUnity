@@ -10,6 +10,20 @@
     deps = injectedDeps;
   }
 
+  // Lays a ring on sloped ground: every vertex takes the height under it. Safe to call again after moving the ring.
+  // heightAt(x, z) is the walkable surface height at a world position.
+  function drape(ring, heightAt) {
+    const geometry = new window.THREE.RingGeometry(0.22, 0.36, 24);
+    geometry.rotateX(-Math.PI / 2);
+    const { x, z } = ring.position, centre = heightAt(x, z), points = geometry.attributes.position;
+    for (let i = 0; i < points.count; i++) points.setY(i, heightAt(x + points.getX(i), z + points.getZ(i)) - centre);
+    geometry.computeBoundingSphere();
+    ring.geometry = geometry;
+    ring.rotation.set(0, 0, 0);
+    ring.position.y = centre + 0.02;
+  }
+  const townHeightAt = baseY => (x, z) => baseY + (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x, z)) || 0);
+
   function buildTransitionMarkers() {
     if (!deps) return;
     const THREE = window.THREE;
@@ -24,9 +38,10 @@
       window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(ring);
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(t.col + 0.5, deps.tileSurfaceY(tile.type) + 0.02, t.row + 0.5);
+      if (!interior && deps.farmHeightAt) drape(ring, deps.farmHeightAt);
       (interior ? deps.interiorScene : deps.scene).add(ring);
     }
   }
 
-  window.TransitionMarkers = { init, buildTransitionMarkers };
+  window.TransitionMarkers = { init, buildTransitionMarkers, drape, townHeightAt };
 })();

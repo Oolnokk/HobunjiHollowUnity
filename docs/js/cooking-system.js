@@ -814,6 +814,7 @@
     Object.assign(store, next);
     return dish;
   }
+  const canCookFromStock = (favorite, store) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {}))); // Dry run on a copy.
   const isPantryIngredient = (key, definition = deps?.ITEM_DEFS?.[key]) =>
     data().recipes.some(recipe => recipe.slots.some(slot => ingredientMatchesSlot(definition, key, slot)));
 
@@ -1264,7 +1265,7 @@
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
     setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice, admissibleStock, addQualityStock,
     isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, stageStorageOutput, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
-    cookFromStock, isPantryIngredient, registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
+    cookFromStock, canCookFromStock, isPantryIngredient, registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
     grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,
     FOOD_DURATION_HOURS, FOOD_EFFECT_STRENGTH_TIERS, effectStrengthLabel, formatEffectStrength, ingredientEffectTotals, ingredientBuffText,
