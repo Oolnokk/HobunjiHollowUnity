@@ -73,4 +73,22 @@ kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132, { speciesId: 'kenkari', g
 assert.equal(hold.scale.x, 0.425, 'a shorter species holds a proportionally smaller Kurraya');
 assert.match(fs.readFileSync(path.join(root, 'docs/js/npc-held-equipment-v4.js'), 'utf8'), /instrument\.bodyScale\(/, 'NPC performers use the same sizing');
 
+// The instrument hangs the same (head- and instrument-relative) distance below every face, whatever the hand height says, and ignores head turns.
+let mouthY = 0.766;
+const neckJoint = new THREE.Group(); neckJoint.scale.setScalar(2 / 3);
+const avatarRoot = new THREE.Group();
+avatarRoot.userData.neckRig = { neckJoint };
+sandbox.SharedAttackPose = { mouthPixel: () => ({ x: 1, y: mouthY }) };
+sandbox.PNGPlaneAvatar = { resolveSkinnedPixelWorldPosition: () => new THREE.Vector3(0, mouthY + neckJoint.quaternion.x, 0) };
+sandbox.HeldActionAnimations = { kurrayaPlayNote: { poses: { neutral: { y: 0.08 } } } };
+neckJoint.rotation.x = 0.4;
+assert(kurraya.hangFromMouth(hold, avatarRoot, { y: 0.08 }, 0.85));
+assert(Math.abs(hold.position.y - 0.572) < 0.001, 'the reference body keeps its authored height');
+assert(neckJoint.rotation.x > 0.39, 'measuring must put the head turn back');
+const gap = mouthY - hold.position.y;
+mouthY = 0.494; neckJoint.scale.setScalar(2 / 3 * 0.6);
+kurraya.hangFromMouth(hold, avatarRoot, { y: 0.08 }, 0.85 * 0.6);
+assert(Math.abs((mouthY - hold.position.y) / 0.6 - gap) < 1e-9, 'face-to-instrument gap must match across species');
+assert.equal(kurraya.hangFromMouth(hold, null, { y: 0.08 }, 1), false, 'bodies without a portrait keep the hand-derived height');
+
 console.log('Kurraya mirrored hand checks passed.');

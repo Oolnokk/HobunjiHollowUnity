@@ -578,6 +578,38 @@
     return authored * (factor > 0 ? factor : 1);
   }
 
+  // Species pose scaling follows the hands and shoulders, which left the instrument at the waist of long-necked or tall bodies.
+  // Hang it from the mouth instead, so the gap between face and instrument neck looks the same on everyone. Holder-parent Y.
+  // The gap is chin (grows with the head) plus instrument half-height (grows with the holder); together they give the mao-ao body the hold was authored on.
+  const CHIN_PER_HEAD = 0.1, INSTRUMENT_RISE = 0.15;
+  const restMouths = new WeakMap(); // Avatar root -> mouth height and head size with the head facing forward; the instrument must not follow head turns.
+  function restMouth(avatar, parent) {
+    const pixel = window.SharedAttackPose?.mouthPixel?.(avatar), resolve = window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition;
+    if (!pixel || !resolve || !parent) return null;
+    const cached = restMouths.get(avatar);
+    if (cached && cached.parent === parent && cached.x === pixel.x && cached.y === pixel.y) return cached; // Re-measured if the authored point arrives late.
+    const joint = avatar.userData.neckRig.neckJoint, turned = joint?.quaternion?.clone();
+    joint?.quaternion?.identity();
+    const mouth = resolve(avatar, pixel);
+    parent.updateWorldMatrix(true, false);
+    const headJoint = avatar.userData.neckRig.headScaleJoint || joint;
+    const headScale = mouth && headJoint ? headJoint.getWorldScale(mouth.clone()).y / parent.getWorldScale(mouth.clone()).y : 1;
+    if (turned) { joint.quaternion.copy(turned); avatar.updateMatrixWorld(true); }
+    if (!mouth) return null;
+    const mouthY = parent.worldToLocal(mouth).y;
+    if (!Number.isFinite(mouthY) || !Number.isFinite(headScale)) return null;
+    const rest = { parent, x: pixel.x, y: pixel.y, mouthY, headScale };
+    restMouths.set(avatar, rest);
+    return rest;
+  }
+  function hangFromMouth(holder, avatar, pose, scale) {
+    const rest = avatar && holder?.parent ? restMouth(avatar, holder.parent) : null;
+    if (!rest) return false; // No neck rig: keep the hand-derived height.
+    const neutralY = Number(window.HeldActionAnimations?.kurrayaPlayNote?.poses?.neutral?.y) || 0;
+    holder.position.y = rest.mouthY - CHIN_PER_HEAD * rest.headScale - INSTRUMENT_RISE * scale + ((Number(pose?.y) || 0) - neutralY); // Authored vertical note movement still applies.
+    return true;
+  }
+
   function applyPlayerHeldPose(holder, pose, baseX, baseY, speciesPose = null, grip = null) {
     if (!holder?.position?.set || !holder?.rotation?.set || !holder?.scale?.setScalar || !pose) return false;
     if (holder.userData) holder.userData.kurrayaPose = pose; // Read by pluckHandWorld so the hand uses this exact note frame.
@@ -589,6 +621,7 @@
     const effectiveScale = bodyScale(pose, speciesPose?.speciesId, speciesPose?.gender); // Constant throughout a note.
     holder.scale.setScalar(effectiveScale);
     window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
+    hangFromMouth(holder, speciesPose?.avatar, pose, effectiveScale);
     return true;
   }
 
@@ -801,7 +834,7 @@
   }
 
   window.KurrayaInstrument = { init, buildAssembly, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, bodyScale, pluckHandWorld, seatFretHand, neckGripWorld,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, bodyScale, hangFromMouth, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,

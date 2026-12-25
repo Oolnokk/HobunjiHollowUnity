@@ -180,7 +180,7 @@ window.SharedAttackPose={anchorScaleAtPoint:(holder,grip,scale)=>anchorCalls.pus
 vm.runInNewContext(gameSource.slice(branchStart,branchEnd)+'        }',{
   isKurraya:true,window,heldItemHolder:heldTransform,_gripAnchorCache:gripCache,playerToolBaseX:-0.45,playerToolBaseY:0.45,
   playerAvatarModelHeight:0.9,playerArmLength:0.558,playerPoseOrbitScale:1,playerPoseCentroidY:0.45, // Isolated game-branch fixture: real player portrait's body-centroid orbit pivot.
-  playerFacing,playerMesh,playerPoseIdentity:()=>({speciesId:'mao-ao',gender:'male'}),
+  playerFacing,playerMesh,playerAvatarGroup:null,playerPoseIdentity:()=>({speciesId:'mao-ao',gender:'male'}),
   THREE:{MathUtils:{degToRad:value=>value*Math.PI/180}},
 });
 assert(Math.abs(heldTransform.position.x+(-0.45+0.27))<1e-9,'editor X offset must replace the old hard-coded chest pose (mirrored in game)');

@@ -661,6 +661,7 @@
       performerData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male', Number(performerData?.proceduralHandRigScaleY) || null));
     if (!pose || !setHolderPose(state, holder, pose, 'kurraya', scale)) return false;
     holder.userData.kurrayaPose = pose; // The plucking hand is placed against this same note frame (KurrayaInstrument.pluckHandWorld).
+    instrument.hangFromMouth(holder, performer, pose, scale); // Same face-to-instrument gap as the player.
     holder.scale.setScalar(scale); // Neutral owns the visual scale across the whole note.
     const avatar = performer; // The existing procedural hand driver handles grip, elbow and free plucking hand at render time.
     if (avatar) {
