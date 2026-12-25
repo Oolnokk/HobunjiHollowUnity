@@ -24553,13 +24553,14 @@
         _derivedHearthMeshes = hearths.map(h => {
           const hearthDef = DECORATIVE_FURNITURE_DEFS.hearth;
           const mesh = buildFurnitureVisual('hearth', hearthDef.color || 0x5a4a3a);
-          mesh.position.set(h.cx, 0, h.cz);
+          const sink = 0.18; // Sinks its back, side jambs included, into the sunk indoor bricks so no gap shows (visual only; h.cx/h.cz stay the footprint).
+          mesh.position.set(h.cx - Math.sin(h.yaw) * sink, 0, h.cz - Math.cos(h.yaw) * sink);
           mesh.rotation.y = h.yaw;
           _markOutline(mesh);
           interiorScene.add(mesh);
           let light = null;
           if (hearthDef.light) {
-            light = makeFurniturePointLight(hearthDef.light, h.cx, hearthDef.light.height || 0.6, h.cz);
+            light = makeFurniturePointLight(hearthDef.light, mesh.position.x, hearthDef.light.height || 0.6, mesh.position.z);
             interiorScene.add(light);
           }
           return { ...h, mesh, light };
