@@ -190,11 +190,21 @@
     });
   }
 
-  function nearestWalkableSpawn(door, taken = []) {
+  // Characters draw wider than a tile, so companions keep this far apart.
+  const COMPANION_GAP_TILES = 2;
+
+  // Where companion `index` should stand: alternating sides of the visitor, in a
+  // line across the doorway so nobody hides anybody.
+  function companionPlace(door, visitorSpot, index) {
+    const reach = (index % 2 ? -1 : 1) * (Math.floor(index / 2) + 1) * COMPANION_GAP_TILES;
+    return { c: visitorSpot.c - door.direction.dr * reach, r: visitorSpot.r + door.direction.dc * reach };
+  }
+
+  function nearestWalkableSpawn(door, taken = [], desired = null) {
     if (!door) return null;
     const distance = Math.max(1, Number(config.preferredDistanceFromDoorTiles) || 3);
-    const desiredC = Math.round(door.door.c + door.direction.dc * distance);
-    const desiredR = Math.round(door.door.r + door.direction.dr * distance);
+    const desiredC = desired ? desired.c : Math.round(door.door.c + door.direction.dc * distance);
+    const desiredR = desired ? desired.r : Math.round(door.door.r + door.direction.dr * distance);
     const radius = Math.max(0, Number(config.nearestWalkableSearchRadiusTiles) || 5);
     const candidates = [];
     for (let dr = -radius; dr <= radius; dr++) {
@@ -202,9 +212,11 @@
         candidates.push({ c: desiredC + dc, r: desiredR + dr, d2: dc * dc + dr * dr });
       }
     }
-    candidates.sort((a, b) => a.d2 - b.d2 || Math.abs(a.c - desiredC) + Math.abs(a.r - desiredR) - (Math.abs(b.c - desiredC) + Math.abs(b.r - desiredR)));
+    // A companion with a blocked place slides along the row before stepping out of it.
+    const depth = spot => desired ? Math.abs((spot.c - desiredC) * door.direction.dc + (spot.r - desiredR) * door.direction.dr) : 0;
+    candidates.sort((a, b) => depth(a) - depth(b) || a.d2 - b.d2 || Math.abs(a.c - desiredC) + Math.abs(a.r - desiredR) - (Math.abs(b.c - desiredC) + Math.abs(b.r - desiredR)));
     for (const spot of candidates) {
-      if (occupiedByNpc(spot.c, spot.r) || taken.some(other => other.c === spot.c && other.r === spot.r)) continue;
+      if (occupiedByNpc(spot.c, spot.r) || taken.some(other => Math.hypot(other.c - spot.c, other.r - spot.r) < COMPANION_GAP_TILES)) continue;
       if (global.NpcPathfinding?.isNpcTileWalkable?.(config.farmhouseExteriorArea, spot.c, spot.r)) return spot;
     }
     return null;
@@ -458,7 +470,7 @@
         }).catch(error => global.__farmLog?.(`[doorstep-visits] companion ${npcId} failed: ${String(error?.message || error)}`, 'warn', 'npc'));
         return rejectSpawn(visit, `Companion ${npcId} is not ready.`);
       }
-      const place = nearestWalkableSpawn(door, [spot, ...companions.map(entry => entry.spot)]);
+      const place = nearestWalkableSpawn(door, [spot, ...companions.map(entry => entry.spot)], companionPlace(door, spot, companions.length));
       if (!place) return rejectSpawn(visit, 'No room beside the visitor for a companion.');
       companions.push({ npcId, source: companion, spot: place });
     }
