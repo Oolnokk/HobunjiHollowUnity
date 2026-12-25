@@ -33,6 +33,8 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 .field{margin-bottom:8px}
 .fieldRow{display:flex;align-items:center;gap:8px}
 .fieldRow input[type=range]{flex:1}
+/* Kurraya game view mirrors x/yaw/roll, so these sliders run right-to-left there: drag right moves right on screen. Values and saved poses are untouched. */
+.mirroredView #pose_x,.mirroredView #pose_yaw,.mirroredView #pose_roll,.mirroredView #poseFreeRightHand_x_slider,.mirroredView #poseFreeRightHand_yaw_slider,.mirroredView #poseFreeRightHand_roll_slider{direction:rtl}
 .fieldRow .val{width:54px;flex:0 0 auto;text-align:right;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--acc)}
 .card{border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.035);padding:10px;margin:10px}
 .section{border-left:6px solid var(--sec,var(--acc));
@@ -209,6 +211,7 @@ canvas{display:block;width:100%;height:100%}
         <button id="gizmoRotateBtn" class="secondary">↻ Rotate gizmo</button>
         <span class="pill" id="editPhasePill">editing: Windup</span>
       </div>
+      <div class="help" id="kurrayaGameViewNote" hidden></div>
       <div id="activePosePanel"></div>
     </div>
     <div class="row" style="margin-top:9px">
@@ -395,7 +398,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/portrait-torso-wrap.js?v=20261220hbabd18e"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261220h2bad299"></script>
-<script src="../../js/species-pose-scaling.js?v=20261216h9eb4234"></script>
+<script src="../../js/species-pose-scaling.js?v=20261225hbd5966d"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -411,8 +414,8 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261224hde9d2cd"></script>
-<script src="../../js/kurraya-instrument.js?v=20261223h3b5153c"></script>
+<script src="../../js/held-action-animations.js?v=20261224h75482db"></script>
+<script src="../../js/kurraya-instrument.js?v=20261224h1b9192c"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
@@ -1224,6 +1227,53 @@ trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value)
 // toolHolder is what the authored pose (pos+pitch+yaw+roll) actually drives.
 toolHolder = new THREE.Object3D();
 toolBase.add(toolHolder);
+// Kurraya game view: with no gizmo active the preview shows the instrument exactly as the game holds it (mirrored, one shared
+// size, hung from the shoulders) by calling the game's own KurrayaInstrument.applyPlayerHeldPose. A gizmo shows the raw,
+// unmirrored authoring space, the same split Heavy Idle's shoulder rest uses, so drags never bake the game's correction in.
+// The mount copies the scaled body root (the game holder's parent) without joining it, keeping statue capture's body/weapon split.
+const kurrayaGameMount = new THREE.Group();
+kurrayaGameMount.name = 'editor_kurraya_game_mount';
+rig.add(kurrayaGameMount);
+let kurrayaRawPreview = false; // Set while a tool transform is being read back into pose values.
+let kurrayaGameView = false; // Which space the last applied frame used; the hand driver reads it.
+function applyKurrayaGameView(pose) {
+  const instrument = window.KurrayaInstrument;
+  kurrayaGameView = !!instrument?.applyPlayerHeldPose && currentToolKey === 'kurraya' && currentActionId === 'kurraya_play_note'
+    && !!toolPlaneMesh?.userData?.kurrayaAssembly && !!avatarModel?.parent
+    && gizmoMode === 'off' && !kurrayaRawPreview && !anim.headRelative && !toolMirrored && !handCalibrationPresentationActive;
+  instrument?.setAssemblyMirrored?.(toolPlaneMesh, kurrayaGameView);
+  const parent = kurrayaGameView ? kurrayaGameMount : toolBase;
+  if (toolHolder.parent !== parent) parent.add(toolHolder);
+  $('activePosePanel').classList.toggle('mirroredView', kurrayaGameView); // Mirrored channels drag the way the instrument moves on screen.
+  const note = $('kurrayaGameViewNote');
+  if (note) {
+    note.hidden = currentActionId !== 'kurraya_play_note';
+    const text = kurrayaGameView ? 'Showing the Kurraya as the game holds it. Its height comes from the shoulders, so Neutral Y does not move it. A gizmo switches to the raw, unmirrored authoring pose.'
+      : 'Showing the raw authoring pose, not the game view. Choose Sliders to see it as the game does.';
+    if (note.textContent !== text) note.textContent = text;
+  }
+  if (!kurrayaGameView) return false;
+  kurrayaGameMount.position.copy(characterBodyScaleRoot.position);
+  kurrayaGameMount.quaternion.copy(characterBodyScaleRoot.quaternion);
+  kurrayaGameMount.scale.copy(characterBodyScaleRoot.scale);
+  const neutral = anim.poses.neutral, data = avatarModel.userData;
+  const baseY = data.handAttachY ?? currentAvatarModelHeight / 2;
+  instrument.applyPlayerHeldPose(toolHolder, { ...pose, scale: safeNum(neutral.scale, 1) }, baseAttachX / (characterBodyScaleRoot.scale.x || 1), baseY, {
+    cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY, speciesId: currentSpeciesId, gender: currentGender,
+    modelHeight: currentAvatarModelHeight, armLength: currentArmLength, poseOrbitScale: currentPoseOrbitScale,
+    avatar: avatarModel, neutralY: neutral.y,
+  }, editorToolGrip());
+  const solver = window.HeldGroundPose, grips = window.HobunjiHandToolGrips;
+  if (solver?.enabled?.() && grips) { // The game keeps ground clearance on through the whole note, not only at Neutral.
+    const context = grips.currentGripContext?.() || 'melee', identity = { speciesId: currentSpeciesId, gender: currentGender };
+    const grip = grips.secondaryGripForTool?.(currentToolKey, context, identity) || grips.primaryGripForTool?.(currentToolKey, context, identity);
+    solver.skip('carry-preview');
+    solver.constrainCarry(toolHolder, toolPlaneMesh, { itemKey: currentToolKey, preview: true, rig: { parent: characterBodyScaleRoot },
+      posteriorLocalY: editorLegs?.standingPosteriorY, grip: grip?.position, preserveOrientation: true });
+  } else solver?.skip?.('raw-preview');
+  toolHolder.updateMatrix();
+  return true;
+}
 
 // ── 3D translate/rotate gizmo ──────────────────────────────────────────────
 // TransformControls edits the same single editPhase as the visible sliders.
@@ -1765,7 +1815,8 @@ const FREE_RIGHT_HAND_CHANNELS = ['x', 'y', 'z', 'pitch', 'yaw', 'roll']; // Ava
 function captureFreeRightHandFromGrip(phase) {
   const grips = window.HobunjiHandToolGrips;
   if (!avatarModel || !grips) return false;
-  applyPoseToRig(anim.poses[phase]);
+  kurrayaRawPreview = true; // The captured hand is stored in the unmirrored authoring space.
+  try { applyPoseToRig(anim.poses[phase]); } finally { kurrayaRawPreview = false; }
   toolHolder.updateWorldMatrix(true, false);
   avatarModel.updateWorldMatrix(true, false);
   const grip = grips.primaryGripForTool(currentToolKey, grips.currentGripContext?.(), { speciesId: currentSpeciesId, gender: currentGender });
@@ -1798,6 +1849,7 @@ function enableFreeRightHandForPhase(phase) {
 }
 window.HobunjiAttackEditorRightHand = {
   currentPose() { return window.HobunjiHandToolGrips?.sampleFreeRightHand?.(anim.poses, anim, previewT, anim.sequence) || null; },
+  showsGameKurraya: () => kurrayaGameView, // Hand driver: fret with the right hand and pluck with the left, as in game.
 };
 function renderActivePosePanel() {
   const panel = $('activePosePanel');
@@ -2099,6 +2151,7 @@ function convertHeadRelative(next) {
   const phases = Object.keys(endpoints);
   const samples = {}; // World transforms of the original authored endpoints.
   const scratchHolder = new THREE.Object3D(); // Unparented scratch for the hand inverse.
+  kurrayaRawPreview = true; // Conversion inverts the authoring transform, never the game view.
   try {
     for (const phase of phases) {
       previewT = timeForEndpoint(phase);
@@ -2164,6 +2217,7 @@ function convertHeadRelative(next) {
     anim.headRelative = previous;
     logDebug('Head relative conversion cancelled: ' + error.message);
   } finally {
+    kurrayaRawPreview = false;
     previewT = savedT;
     playing = savedPlaying;
     $('headRelative').checked = anim.headRelative;
@@ -2718,6 +2772,15 @@ function applyPoseToRig(pose) {
     }
   }
   lastAuthoredPose.x = Number(pose.x) || 0; lastAuthoredPose.y = Number(pose.y) || 0; lastAuthoredPose.z = Number(pose.z) || 0;
+  if (applyKurrayaGameView(pose)) {
+    window.HobunjiSpeciesPoseScale?.clearGripProjection?.(toolHolder.position);
+    toolHolder.updateWorldMatrix(true, false);
+    toolHolder.getWorldPosition(poseWorldDebugScratch);
+    lastScaledWorldPose.x = poseWorldDebugScratch.x; lastScaledWorldPose.y = poseWorldDebugScratch.y; lastScaledWorldPose.z = poseWorldDebugScratch.z;
+    rig.worldToLocal(poseWorldDebugScratch);
+    lastScaledRigPose.x = poseWorldDebugScratch.x; lastScaledRigPose.y = poseWorldDebugScratch.y; lastScaledRigPose.z = poseWorldDebugScratch.z;
+    return;
+  }
   const rawBaseY = editorUnscaledToolBaseY(); // Reverses the preview body scale before the shared species pose scaler applies it exactly once.
   poseOrbitScratch.set(toolBase.position.x + lastAuthoredPose.x, rawBaseY + lastAuthoredPose.y, toolBase.position.z + lastAuthoredPose.z); // Raw hand anchor plus authored displacement.
   lastRawRigPose.x = poseOrbitScratch.x; lastRawRigPose.y = poseOrbitScratch.y; lastRawRigPose.z = poseOrbitScratch.z;

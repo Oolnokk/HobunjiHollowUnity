@@ -1193,6 +1193,7 @@
     resolveAuthored,
     resolveRigScaleY,
     portraitModelHeightFor,
+    shoulderTargetsFor, // Authored left/right shoulder points; the Kurraya hangs from these.
     heightMetrics,
     shoulderOrbitGeometry, // Shared rig-derived sphere geometry for gameplay and editor diagnostics.
     ORBIT_PERCENT_SPACE,
