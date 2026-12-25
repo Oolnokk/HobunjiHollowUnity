@@ -240,11 +240,10 @@
         },
       },
       {
-        id: 'return-farm', icon: '🏡', label: deps.getCurrentArea() === 'farm' ? 'Already on Farm' : 'Return to Farm',
-        disabled: deps.getCurrentArea() === 'farm',
+        id: 'return-farm', icon: '🏡', label: 'Return to Farm', // Lands indoors by the bed, so it is useful from the yard too.
         onSelect: () => {
           window.CompanionDowned?.reviveAll?.({ reason: 'return-farm', teleport: 'deferred' }); // Teleporting to the farm revives a downed companion beside you.
-          deps.startSceneTransition(() => deps.performTravel({ target: 'farm', targetCol: 17, targetRow: 0 }));
+          deps.startSceneTransition(() => deps.performTravel({ target: 'home' }));
         },
       },
     ]);
