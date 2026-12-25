@@ -11,7 +11,7 @@ const roles={
   'placed-solid': 'advancedLoom agingBarrel agingVase alchemyTable artifactPedestal basicBed bedroll bench bookshelf bucket burdenPlinth butterChurn chairCushion chairSimple chest copperBarrel counter desk doubleBed dresser dryingRack feedGrinder hearth honeyfuzzleHouse incubator lifeTotem loom nightstand openBarrel pestle servingTable shippingBox smoker squeezer standingLamp statue stonePedestal stool tableLong tableRound tableSmall trough wardrobe washTub handMill',
   'finite-stateful-solid': 'crateStack',
   'seat-proxy-solid': 'benchlog chairstump',
-  'mechanism-or-structural': 'cliffDoor cliffGate door jailBars jailDoor woodenDoor ruinDefensePlinth ruinPassageDoor ruinPassageDoorNarrow ruinPassageDoorSlim ruinPassageDoorWide keyStatue keyStatueDispenser',
+  'mechanism-or-structural': 'cliffDoor cliffGate door jailBars jailDoor woodenDoor barredDoor ruinDefensePlinth ruinPassageDoor ruinPassageDoorNarrow ruinPassageDoorSlim ruinPassageDoorWide keyStatue keyStatueDispenser',
   'support-or-traversal': 'mineLadder nestBranch ruinClimbHoldsEndLeft ruinClimbHoldsEndRight ruinClimbHoldsMid ruinClimbHoldsSingle ruinPillarBridge ruinRopeMount townStairBridge',
   'hazard-or-mobile-object': 'campfire flamingLichHeart hronalWitchBomb kanthicWitchBomb looseCrate sightlessLichHeart tothalWitchBomb unsleepingLichHeart witchBombCeilingTube',
   'small-decoration-or-attachment': 'bowlStack bulletinBoard candleCluster candleTable generalStoreSign glowGlyphOrb hangingBanner hangingSign innSign nest rug servingPot',
