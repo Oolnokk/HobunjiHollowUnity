@@ -28,7 +28,7 @@ const nestedWorld={x:parent.position.x+Math.cos(parent.rotation.y)*nestedChair.p
 assert.ok(nestedForward.x*(10-nestedWorld.x)+nestedForward.z*(20-nestedWorld.z)>0,'nested chair parent transform preserves world-facing direction');
 const farm=fs.readFileSync('docs/js/farm-editor.js','utf8');
 assert.match(farm,/tableAttachment: obj\.tableAttachment/);
-assert.match(farm,/normalize\?\.\(tableAttachment\)/);
+assert.match(farm,/tuckIn\?\.\(tableAttachment\)/);
 assert.match(farm,/npcStationId: obj\.npcStationId/);
 const tableSystem=fs.readFileSync('docs/js/furniture-table-system.js','utf8');
 assert.match(tableSystem,/seat\.furnitureId/);
@@ -79,7 +79,7 @@ for (const tableFirst of [true, false]) {
     registerChairNpcStation: register,
   };
   restoreDecor.runInContext(context);
-  assert.deepEqual([...stations], [['saved-chair', [5, 7]]], 'restored station uses the chair center in either load order');
+  assert.deepEqual([...stations], [['saved-chair', [5, 6]]], 'restored station uses the tucked-in chair center in either load order');
 }
 const game=fs.readFileSync('docs/game.js','utf8');
 assert.match(game,/stationId = null/);
@@ -226,3 +226,9 @@ assert.deepEqual(JSON.parse(JSON.stringify(api.coverage(api.slots('tableRound', 
 assert.deepEqual(JSON.parse(JSON.stringify(api.sideCells('back', 2, 2))), [{ x: -0.5, z: -1.5 }, { x: 0.5, z: -1.5 }]);
 assert.deepEqual(JSON.parse(JSON.stringify(api.sideCells('left', 4, 1))), [{ x: -2.5, z: 0 }]);
 console.log('table-chair-placement: seat slot tests passed');
+
+// Player seats tuck in just behind the watchhouse desk chair, including ones saved farther out.
+for (const slot of [...round, ...api.slots('tableLong', 4, 1)]) assert.equal(slot.descriptor.distance, 0.1);
+assert.equal(api.tuckIn({ mode: 'edge', side: 'back', along: 0.5, distance: 0.5 }).distance, 0.1);
+assert.equal(api.tuckIn({ mode: 'orbit', angleDeg: 0, distance: 0.06 }).distance, 0.06);
+assert.equal(api.tuckIn(null), null);

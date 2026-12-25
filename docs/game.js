@@ -4607,6 +4607,11 @@
         const position = chair.mesh.position, yaw = chair.mesh.rotation.y;
         return !interiorFurnitureObjects.some(other => {
           if (other === chair || other.id === chair.id || other === table || other.area !== chair.area || other.key === 'rug') return false;
+          // Tucked-in neighbours round a table corner may brush; their separate seat slots already keep them apart.
+          if (used && other.tableId === table.id && other.tableAttachment) {
+            const theirs = window.TableChairPlacement.coverage(other.tableAttachment, tableDef?.fw || 1, tableDef?.fd || 1, DECORATIVE_FURNITURE_DEFS[other.key]?.fw || 1);
+            if (theirs && !theirs.ids.some(id => used.ids.includes(id))) return false;
+          }
           const otherDef = DECORATIVE_FURNITURE_DEFS[other.key];
           if (!otherDef || otherDef.walkable) return false;
           const size = decorativeFurnitureSize(other.key, other.rotYDeg || 0, other);
@@ -13689,7 +13694,8 @@
           const ring = new THREE.Mesh(ringGeo, ringMat);
           window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(ring);
           ring.rotation.x = -Math.PI / 2;
-          ring.position.set(t.col + 0.5, tileSurfaceYInArea(tile, mapId) + 0.02, t.row + 0.5);
+          ring.position.set(t.col + 0.5, 0, t.row + 0.5);
+          window.TransitionMarkers.drape(ring, (x, z) => surfaceYAtWorld(mapId, x, z, zGrid));
           ring.userData.mapEditorRef = { mapId, kind: 'spot', id: t.id, col: t.col, row: t.row };
           zScene.add(ring);
         }
@@ -19316,8 +19322,8 @@
           const tile = townGrid[t.row]?.[t.col];
           const ring = new THREE.Mesh(ringGeo, ringMat);
           window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(ring);
-          ring.rotation.x = -Math.PI / 2;
-          ring.position.set(t.col + 0.5, tileSurfaceY((tile?.type) || TileType.GRASS) + 0.02, t.row + 0.5);
+          ring.position.set(t.col + 0.5, 0, t.row + 0.5);
+          window.TransitionMarkers.drape(ring, window.TransitionMarkers.townHeightAt(tileSurfaceY((tile?.type) || TileType.GRASS)));
           // Used by the async building pass to move a stale linked marker
           // onto the door it belongs to without leaving an orphan ring.
           ring.userData.transitionId = t.id;
@@ -37106,6 +37112,7 @@
         interiorGrid, scene, interiorScene, tileSurfaceY,
         getGrid: () => grid,
         getWorldTransitions: () => worldTransitions,
+        farmHeightAt: farmSurfaceYAtWorld,
       });
 
       window.ZoneDenTotemFeatures?.init({

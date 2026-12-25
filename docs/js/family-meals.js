@@ -14,7 +14,7 @@
   const MEALS = [{ id: 'breakfast', hour: 7, label: 'Breakfast' }, { id: 'lunch', hour: 12, label: 'Lunch' }, { id: 'dinner', hour: 18, label: 'Dinner' }];
   const PANTRY_KEY = '__pantry', POT_KEY = '__mealPot', STATE_KEY = '__meals';
   const POT_FURNITURE = 'mealPot';
-  const TABLE_KEYS = new Set(['tableLong', 'tableRound', 'tableSmall', 'servingTable']);
+  const TABLE_KEYS = new Set(['tableLong', 'tableRound', 'tableSmall', 'servingTable', 'candleTable']);
 
   let deps = null;
   let panel = null;
@@ -110,7 +110,7 @@
     if (now - stockCache.at < 2000 && stockCache.meal === meal.id) return stockCache.value;
     const data = read();
     const value = (data.state.stamp === stampFor(meal) && !!data.state.dish) || !!stocked(data.pot[meal.id]).length
-      || (data.state.cook && cooking().favoriteRecipes.length > 0 && stocked(data.pantry).length > 0);
+      || (data.state.cook && cooking().favoriteRecipes.some(favorite => cooking().canCookFromStock(favorite, data.pantry)));
     stockCache = { at: now, meal: meal.id, value };
     return value;
   }
@@ -159,23 +159,42 @@
         if (member.id !== 'player' && !household.includes(member.id)) continue;
         serve(meal, member.id);
         const fedId = member.id === 'player' ? 'player:' + (deps.playerId?.() || '') : member.id;
-        if (served.stamp === stampFor(meal) && served.fed.has(fedId)) setBowl(member.id, table, member.chairId);
+        if (served.stamp === stampFor(meal) && served.fed.has(fedId)) setBowl(member.id, table, member.chairId, member.seatIndex);
       }
     }
   }
 
   // ── Bowls ──────────────────────────────────────────────────────────────
-  function setBowl(eaterId, table, chairId) {
+  function setBowl(eaterId, table, chairId, seatIndex = 0) {
     const api = window.AuthoredFurniture, chair = deps.furniture().find(item => item.id === chairId);
     if (bowls.has(eaterId) || !table.mesh || !chair?.mesh) return;
     if (!bowlData) { api?.load?.('mealBowl').then(data => { bowlData = data; }); return; }
     const bowl = api.buildGroup(bowlData, '#906344');
     bowl.name = 'family_meal_bowl';
-    bowl.position.copy(table.mesh.position).lerp(chair.mesh.position, 0.3); // On the table, on the eater's side of it.
-    bowl.position.y = new window.THREE.Box3().setFromObject(table.mesh).max.y; // Measured: rendered height, not authored units.
+    const spot = bowlSpot(table, chair, seatIndex);
+    bowl.position.copy(table.mesh.position);
+    bowl.position.x = spot.x; bowl.position.z = spot.z;
+    bowl.position.y = tabletopY(table.mesh, spot);
     bowl.scale.setScalar(0.75);
     deps.sceneFor(table.area).add(bowl);
     bowls.set(eaterId, bowl);
+  }
+  // A short reach straight ahead of the chair (which faces its table), shifted sideways to a bench sitter's own place.
+  const BOWL_REACH = 0.35;
+  function bowlSpot(table, chair, seatIndex) {
+    const yaw = chair.mesh.rotation.y, forward = { x: Math.sin(yaw), z: Math.cos(yaw) }, at = chair.mesh.position;
+    const seat = window.FurnitureTableSystem?.seatTransform?.(table.area, { furnitureId: chair.id, seatIndex });
+    const aside = seat ? (seat.x - at.x) * forward.z - (seat.z - at.z) * forward.x : 0;
+    return { x: at.x + forward.x * BOWL_REACH + forward.z * aside, z: at.z + forward.z * BOWL_REACH - forward.x * aside };
+  }
+  // The surface under the bowl, so a candle or centrepiece elsewhere on the table does not lift it.
+  function tabletopY(mesh, spot) {
+    const top = new window.THREE.Box3().setFromObject(mesh).max.y; // Measured: rendered height, not authored units.
+    if (!window.THREE.Raycaster) return top;
+    const solids = [];
+    mesh.traverse(child => { if (child.isMesh) solids.push(child); });
+    const ray = new window.THREE.Raycaster(new window.THREE.Vector3(spot.x, top + 1, spot.z), new window.THREE.Vector3(0, -1, 0));
+    return ray.intersectObjects(solids, false)[0]?.point.y ?? top;
   }
   function clearBowls() {
     for (const bowl of bowls.values()) bowl.parent?.remove(bowl);

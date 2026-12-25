@@ -215,7 +215,7 @@
   <script src="js/HousePieceGen.js?v=20261225hcd67e06&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
   <script src="js/interior-scene-builder.js?v=20261225h476ce67"></script>
   <script src="js/interior-ceilings.js?v=20261224h2d42616"></script>
-  <script src="js/building-door.js?v=20261114fullentry2"></script>
+  <script src="js/building-door.js?v=20261225h4bfbbe8"></script>
   <script src="js/tile-pathfinding.js?v=20261214herdRoute7"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
   <script src="js/ground-obstacle-avoidance.js?v=20261222h11392fe"></script>
@@ -460,7 +460,7 @@
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
-  <script src="js/table-chair-placement.js?v=20261225h1ed0456"></script>
+  <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
   <script src="js/furniture-table-system.js?v=20261224hcb88d60"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
@@ -916,7 +916,7 @@
        calls window.TownZoneBuildings.init(...) during its own setup (and
        reads window.TownZoneBuildings.loadHousePieceFaceTexture as one of
        window.FarmBuildings' own init deps, at that same call-time point). -->
-  <script src="js/town-zone-buildings.js?v=20261225h2954a07"></script>
+  <script src="js/town-zone-buildings.js?v=20261225h75066cc"></script>
   <!-- Same-origin live Map Editor transport + runtime bridge. Loaded before
        game.js so its private scene state can be injected during setup. -->
   <script src="js/map-live-preview.js?v=20261029maskSlots2&window=20260926rebase1"></script>
@@ -1089,7 +1089,7 @@
   <script src="js/town-mine.js?v=20261225hdde34c9"></script>
   <script src="js/work-budget.js?v=20261225he8a8818"></script>
   <script src="js/hearth-meal-pot.js?v=0"></script>
-  <script src="js/family-meals.js?v=20261225hf8276d7"></script>
+  <script src="js/family-meals.js?v=20261225h825e710"></script>
   <script src="js/newcomer-arrival.js?v=0"></script>
   <script src="js/messenger-coop.js?v=20261225h09fc8b8"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
@@ -1151,7 +1151,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
   <script src="js/zone-den-totem-features.js?v=20261225haa197a7"></script>
   <script src="js/life-sapling.js?v=1"></script> <!-- Life Sapling furniture: live-grown jug source and small ruin/fort respawn point. -->
-  <script src="js/transition-markers.js?v=20261004h46d3bfb"></script>
+  <script src="js/transition-markers.js?v=20261225h5d3a6fd"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
        (window.ZoneGrassBillboards) — pure scene-graph generation, no
        other window.* system reads; must load before game.js, which calls
