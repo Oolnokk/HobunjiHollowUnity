@@ -22189,10 +22189,11 @@
         // Physical steering is independent of intended input, aim, and facing.
         // Auto-walk already has its own path; ice, crawl and scripted motion
         // keep their existing movement rules.
-        if (window.GroundObstacleAvoidance && (playerAutoWalk || icePhysics || crawlMotion)) {
+        const onBarricade = Number.isFinite(window.BattleBarricades?.footingAt(currentArea, player.x / TILE, player.y / TILE)); // Its top is where to stop, not something to walk round.
+        if (window.GroundObstacleAvoidance && (playerAutoWalk || icePhysics || crawlMotion || onBarricade)) {
           window.GroundObstacleAvoidance.reset('foot'); // Scripted/low-traction movement must not resume an old manual route.
         }
-        const groundSteer = window.GroundObstacleAvoidance && !playerAutoWalk && !icePhysics && !crawlMotion
+        const groundSteer = window.GroundObstacleAvoidance && !playerAutoWalk && !icePhysics && !crawlMotion && !onBarricade
           ? window.GroundObstacleAvoidance?.steer('foot', currentArea, player.x, player.y,
               inputStrength > 0.001 ? ix : 0, inputStrength > 0.001 ? iy : 0, TILE, canPlayerOccupy, dt)
           : null;
@@ -22279,7 +22280,7 @@
         // tangent step. This lets held movement naturally slide around a tree
         // tile without bringing rendered-mesh collision back into movement.
         if ((nextX!==moveStartX||nextY!==moveStartY)&&Math.hypot(player.x - moveStartX, player.y - moveStartY) < 0.001
-          && !window.BattleBarricades?.footingAt(currentArea, player.x / TILE, player.y / TILE)) { // Pressed against the top of a barricade, stay put.
+          && !onBarricade) {
           tryPlayerTileSidestep(moveStartX, moveStartY, nextX, nextY, minX, maxX, minY, maxY);
         }
 
