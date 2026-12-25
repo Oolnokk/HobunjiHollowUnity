@@ -63,13 +63,13 @@ assert.equal(kurraya.seatFretHand(THREE, new THREE.Group(), gripSocket(), 0.1, i
   'without a live Kurraya the ordinary grip must be left alone');
 
 // The plucking hand keeps its place on the instrument wherever a body's height or ground clearance puts it.
-const pose = { x: 0.27, y: 0.08, z: 0.03, roll: 7, scale: 0.85 }, hold = new THREE.Group(), body = new THREE.Group();
+const pose = { x: 0.079, y: 0.175, z: 0.25, roll: 7, scale: 0.85, posteriorRelative: true }, hold = new THREE.Group(), body = new THREE.Group();
 assembly.rotation.set(0, 0, -72.398815421906 * Math.PI / 180); // Authored tilt: an identity read-back.
 hold.add(assembly); body.add(hold);
 kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132);
-hold.scale.setScalar(pose.scale); // The size the hand was authored against.
+hold.position.set(-0.014 + pose.x, 0.037 + pose.y, -0.22 + pose.z); hold.scale.setScalar(pose.scale); // The hold the hand was authored against.
 const target = new THREE.Vector3(0.12, 0.06, 0.1);
-assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target) < 1e-6, 'the reference body must keep the authored hand position exactly');
+assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target) < 1e-6, 'the reference hold must keep the authored hand position exactly');
 hold.position.y -= 0.3; hold.position.x += 0.05;
 assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target.clone().add(new THREE.Vector3(0.05, -0.3, 0))) < 1e-6,
   'the plucking hand must follow the instrument on other bodies');
@@ -84,19 +84,15 @@ body.scale.set(0.7, 0.725, 0.7); // Engh-sho
 assert(near(kurraya.bodyScale(pose, 'engh-sho', 'male', null, body) * Math.sqrt(0.7 * 0.725), 0.58), 'the rig stretch must not resize the instrument');
 assert.match(fs.readFileSync(path.join(root, 'docs/js/npc-held-equipment-v4.js'), 'utf8'), /instrument\.bodyScale\([\s\S]*?holder\.parent\)/, 'NPC performers use the same sizing');
 
-// The instrument hangs the same rendered distance below every body's authored shoulders.
-sandbox.HeldActionAnimations = { kurrayaPlayNote: { poses: { neutral: { y: 0.08 } } } };
-let shoulder = 0.28;
-sandbox.HobunjiSpeciesPoseScale = { shoulderTargetsFor: () => ({ left: { y: shoulder }, right: { y: shoulder } }) };
+// A posterior-relative pose sits at the same offset from every body's hips, with no hand or species mapping.
 const avatarRoot = new THREE.Group(); body.add(avatarRoot);
-for (const [stretch, y] of [[1.225, 0.28], [0.85, 0.384], [0.725, 0.692]]) {
-  body.scale.setScalar(stretch); shoulder = y;
-  assert(kurraya.hangFromShoulders(hold, avatarRoot, { y: 0.08 }));
-  assert(near((y - hold.position.y) * stretch, 0.13), 'shoulder-to-instrument distance must match across species');
+for (const [stretch, hip] of [[1.225, 0.2], [0.85, 0.34], [0.725, 0.6]]) {
+  body.scale.setScalar(stretch);
+  assert(kurraya.placeFromPosterior(hold, avatarRoot, pose, hip));
+  assert(near(hold.position.x, pose.x) && near(hold.position.y - hip, pose.y) && near(hold.position.z, pose.z));
 }
-assert.match(fs.readFileSync(path.join(root, 'docs/js/species-pose-scaling.js'), 'utf8').split('window.HobunjiSpeciesPoseScale = ')[1], /^\s*shoulderTargetsFor,/m,
-  'the shoulder lookup must be exported, or every body silently falls back');
-assert.equal(kurraya.hangFromShoulders(hold, null, { y: 0.08 }), false, 'bodies without a portrait keep the hand-derived height');
+assert.equal(kurraya.placeFromPosterior(hold, avatarRoot, pose, undefined), false, 'bodies without legs keep the hand-derived position');
+assert.match(fs.readFileSync(path.join(root, 'docs/js/held-action-animations.js'), 'utf8'), /posteriorRelative: true, toolEndFlip/, 'the Kurraya note is authored from the posterior');
 
 // The Attack Editor previews the game hold through the same code, and drops to the raw authoring space for gizmos and read-backs.
 const flip = new THREE.Group(); flip.userData = { kurrayaAssembly: true, kurrayaFrontHeight: 1 };

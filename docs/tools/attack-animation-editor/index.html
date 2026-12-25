@@ -222,6 +222,8 @@ canvas{display:block;width:100%;height:100%}
     <details class="advancedDetails" id="poseOrientationDetails"><summary>Weapon orientation & shoulder rest</summary>
     <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto" title="Convert all authored poses between hand and head frames without moving their weapon holders.">Head relative</label>
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
+    <label class="fieldRow"><input type="checkbox" id="posteriorRelative" style="width:auto" title="Convert all authored poses between hand and posterior origins.">Posterior relative</label>
+    <div class="help">Use the hip point as the XYZ origin, so every body carries the object at the same height above its hips. Kurraya note only for now.</div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
     <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">75%</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="75"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan is the live skinned shoulder; yellow is the fixed material point on the haft. They coincide during live preview. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
@@ -396,7 +398,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/portrait-torso-wrap.js?v=20261220hbabd18e"></script>
 <script src="../../js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
 <script src="../../js/png-plane-avatar.js?v=20261220h2bad299"></script>
-<script src="../../js/species-pose-scaling.js?v=20261225hbd5966d"></script>
+<script src="../../js/species-pose-scaling.js?v=20261225h8d0a908"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -1226,7 +1228,7 @@ trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value)
 toolHolder = new THREE.Object3D();
 toolBase.add(toolHolder);
 // Kurraya game view: with no gizmo active the preview shows the instrument exactly as the game holds it (one shared
-// size, hung from the shoulders) by calling the game's own KurrayaInstrument.applyPlayerHeldPose. A gizmo shows the raw,
+// size, placed from its authored origin) by calling the game's own KurrayaInstrument.applyPlayerHeldPose. A gizmo shows the raw,
 // authoring tilt, the same split Heavy Idle's shoulder rest uses, so drags never bake the game's correction in.
 // The mount copies the scaled body root (the game holder's parent) without joining it, keeping statue capture's body/weapon split.
 const kurrayaGameMount = new THREE.Group();
@@ -1238,14 +1240,15 @@ function applyKurrayaGameView(pose) {
   const instrument = window.KurrayaInstrument;
   kurrayaGameView = !!instrument?.applyPlayerHeldPose && currentToolKey === 'kurraya' && currentActionId === 'kurraya_play_note'
     && !!toolPlaneMesh?.userData?.kurrayaAssembly && !!avatarModel?.parent
-    && gizmoMode === 'off' && !kurrayaRawPreview && !anim.headRelative && !toolMirrored && !handCalibrationPresentationActive;
+    && (anim.posteriorRelative || (gizmoMode === 'off' && !kurrayaRawPreview)) && !anim.headRelative && !toolMirrored && !handCalibrationPresentationActive;
   instrument?.setAssemblyGameView?.(toolPlaneMesh, kurrayaGameView);
   const parent = kurrayaGameView ? kurrayaGameMount : toolBase;
   if (toolHolder.parent !== parent) parent.add(toolHolder);
+  if (gizmoProxy.parent !== parent) parent.add(gizmoProxy); // Gizmo coordinates share the holder's frame.
   const note = $('kurrayaGameViewNote');
   if (note) {
     note.hidden = currentActionId !== 'kurraya_play_note';
-    const text = kurrayaGameView ? 'Showing the Kurraya as the game holds it. Its height comes from the shoulders, so Neutral Y does not move it. A gizmo switches to the raw authoring pose.'
+    const text = kurrayaGameView ? 'Showing the Kurraya as the game holds it. A posterior-relative pose stays in this view while you drag gizmos.'
       : 'Showing the raw authoring pose, not the game view. Choose Sliders to see it as the game does.';
     if (note.textContent !== text) note.textContent = text;
   }
@@ -1258,10 +1261,10 @@ function applyKurrayaGameView(pose) {
   instrument.applyPlayerHeldPose(toolHolder, { ...pose, scale: safeNum(neutral.scale, 1) }, baseAttachX / (characterBodyScaleRoot.scale.x || 1), baseY, {
     cx: 0, cy: currentPoseCentroidY, cz: 0, floorY: 0, baseY, speciesId: currentSpeciesId, gender: currentGender,
     modelHeight: currentAvatarModelHeight, armLength: currentArmLength, poseOrbitScale: currentPoseOrbitScale,
-    avatar: avatarModel, neutralY: neutral.y,
+    avatar: avatarModel, posteriorY: editorLegs?.standingPosteriorY,
   }, editorToolGrip());
   const solver = window.HeldGroundPose, grips = window.HobunjiHandToolGrips;
-  if (solver?.enabled?.() && grips) { // The game keeps ground clearance on through the whole note, not only at Neutral.
+  if (solver?.enabled?.() && grips && !(anim.posteriorRelative && gizmoMode !== 'off')) { // A dragged holder must read back exactly. // The game keeps ground clearance on through the whole note, not only at Neutral.
     const context = grips.currentGripContext?.() || 'melee', identity = { speciesId: currentSpeciesId, gender: currentGender };
     const grip = grips.secondaryGripForTool?.(currentToolKey, context, identity) || grips.primaryGripForTool?.(currentToolKey, context, identity);
     solver.skip('carry-preview');
@@ -1401,6 +1404,10 @@ transformControls.addEventListener('objectChange', () => {
 function readHandRelativeHolderPose(p, holder, preserveGrip = false) {
   const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
   const angles = {pitch:THREE.MathUtils.radToDeg(e.x),yaw:THREE.MathUtils.radToDeg(e.y),roll:THREE.MathUtils.radToDeg(e.z)};
+  if (anim.posteriorRelative && holder.parent === kurrayaGameMount) { // Exact inverse of placeFromPosterior.
+    Object.assign(p, angles, { x: holder.position.x, y: holder.position.y - editorLegs.standingPosteriorY, z: holder.position.z });
+    return;
+  }
   // The reach clamp is not invertible. A rotation-only drag must retain the
   // requested canonical grip, not replace it with the displayed constrained point.
   if (preserveGrip && applyHandRelativeRotation(p, angles)) return;
@@ -1654,6 +1661,7 @@ anim = {
   holdFrac: 0.68,
   durationS: 0.5,
   headRelative: false, // Selected animation's reference frame, persisted through import/export and history.
+  posteriorRelative: false, // Third origin: the hip point (KurrayaInstrument.placeFromPosterior).
   toolEndFlip: false,
   worldUpright: false, // Persisted per-animation idle orientation.
   spinBasisDeg: 0,
@@ -1903,7 +1911,7 @@ function renderActivePosePanel() {
         if (!edited) { syncPosePanelFromState(editPhase); return; }
         Object.assign(pose,edited);
       } else {
-        if(f.translation&&!anim.headRelative){syncPosePanelFromState(editPhase);return;}
+        if(f.translation&&!anim.headRelative&&!anim.posteriorRelative){syncPosePanelFromState(editPhase);return;}
         pose[f.key] = f.translation ? v/100 : v; // Mouth frame only: 1 original distance unit = 100%.
       }
       focusPreviewOnPhase(editPhase);
@@ -2128,6 +2136,20 @@ function flipPose(p) {
   return flipped;
 }
 $('headRelative').onchange = () => convertHeadRelative($('headRelative').checked);
+$('posteriorRelative').onchange = () => {
+  const next = $('posteriorRelative').checked;
+  if (next === anim.posteriorRelative) return;
+  if (!avatarModel || anim.headRelative || currentActionId !== 'kurraya_play_note' || !Number.isFinite(editorLegs?.standingPosteriorY)) { $('posteriorRelative').checked = anim.posteriorRelative; return; }
+  // Shift every endpoint by the same hand-anchor/hip difference; species arm mapping is not inverted, so check Neutral after toggling.
+  const sign = next ? 1 : -1, dx = baseAttachX / (characterBodyScaleRoot.scale.x || 1), dy = (avatarModel.userData.handAttachY ?? currentAvatarModelHeight / 2) - editorLegs.standingPosteriorY;
+  for (const pose of [...Object.values(anim.poses), anim.returnNeutral].filter(Boolean)) {
+    pose.x = (Number(pose.x) || 0) + sign * dx; pose.y = (Number(pose.y) || 0) + sign * dy; pose.posteriorRelative = next;
+    delete pose.gripXPercent; delete pose.gripYPercent; delete pose.gripZPercent;
+  }
+  anim.posteriorRelative = next;
+  $('headRelative').disabled = next;
+  applyPoseToRig(anim.poses[editPhase]); syncPosePanelFromState(editPhase); refreshJsonView();
+};
 
 // Convert all authored endpoints in the currently previewed species/tool frame.
 // Nothing is written until every endpoint has a valid inverse.
@@ -2270,6 +2292,9 @@ $('shoulderLead').addEventListener('input', () => {
 });
 function syncToolEndFlipUi() {
   $('headRelative').checked = anim.headRelative === true;
+  $('headRelative').disabled = anim.posteriorRelative === true;
+  $('posteriorRelative').checked = anim.posteriorRelative === true;
+  $('posteriorRelative').disabled = currentActionId !== 'kurraya_play_note' || anim.headRelative === true;
   syncShoulderRestedUi();
   const btn = $('toolEndFlipBtn');
   if (!btn) return;
@@ -2510,7 +2535,8 @@ function applyPreset(preset) {
   }
   anim.sequence = preset.sequence || 'attack';
   anim.headRelative = preset.headRelative === true || preset.neutral?.headRelative === true;
-  for (const pose of Object.values(anim.poses)) pose.headRelative = anim.headRelative;
+  anim.posteriorRelative = preset.posteriorRelative === true || preset.neutral?.posteriorRelative === true;
+  for (const pose of Object.values(anim.poses)) { pose.headRelative = anim.headRelative; pose.posteriorRelative = anim.posteriorRelative; }
   anim.toolEndFlip = preset.toolEndFlip === true;
   anim.worldUpright = preset.worldUpright === true;
   $('worldUpright').checked = anim.worldUpright;
@@ -3544,7 +3570,7 @@ function reauthorGripEndpoints(poses, returnNeutral, calibration, forceLightY) {
 }
 function queueGripReauthor(toolKey, forceLightY) {
   pendingGripReauthor=null;
-  if (anim.headRelative) return; // Mouth/aperture positions are not hand-grip positions.
+  if (anim.headRelative || anim.posteriorRelative) return; // Mouth/aperture positions are not hand-grip positions.
   pendingGripReauthor={actionId:currentActionId,toolKey,context:anim.style==='ranged'?'ranged':'melee',
     mirrored:toolMirrored,forceLightY,poses:anim.poses,
     signature:JSON.stringify([anim.poses,anim.returnNeutral])};
@@ -3553,7 +3579,7 @@ function queueGripReauthor(toolKey, forceLightY) {
 function finishPendingGripReauthor() {
   const job=pendingGripReauthor;
   if (!job || !anim || !window.HobunjiSpeciesPoseScale?.canonicalGripReady) return false;
-  if (job.actionId!==currentActionId || anim.headRelative || job.poses!==anim.poses ||
+  if (job.actionId!==currentActionId || anim.headRelative || anim.posteriorRelative || job.poses!==anim.poses ||
       job.signature!==JSON.stringify([anim.poses,anim.returnNeutral])) {
     pendingGripReauthor=null; // Never overwrite edits or imports made while the avatar was loading.
     return false;
@@ -3573,7 +3599,7 @@ function finishPendingGripReauthor() {
 function gripPercentCalibration(stanceKey = null) {
   // Authoring values belong to the Mao reference, not the selected preview
   // species. This is what makes the same percentage portable between rigs.
-  if(!stanceKey&&anim?.headRelative)return null;
+  if(!stanceKey&&(anim?.headRelative||anim?.posteriorRelative))return null;
   const key=stanceKey==='torchHold'?'torch':$('toolSpriteSelect').value;
   const context=stanceKey?'melee':window.HobunjiHandToolGrips?.currentGripContext?.()||'melee';
   const offhand=stanceKey?stanceKey==='dualWieldOffhand':offhandAuthoringBase;
@@ -3597,7 +3623,7 @@ function syncGripPercentControls() {
   for (const axis of ['x','y','z']) {
     const slider = $('pose_'+axis), label = $('pose_'+axis+'_label');
     if (!slider || !label) continue;
-    const value = percent ? percent[axis] : anim.headRelative ? (Number(pose[axis])||0)*100 : null;
+    const value = percent ? percent[axis] : (anim.headRelative || anim.posteriorRelative) ? (Number(pose[axis])||0)*100 : null;
     slider.disabled = value===null; // Do not silently display raw distances as grip percentages during a rig rebuild.
     if (value===null) { $('pose_'+axis+'_val').textContent='—';label.textContent='Grip '+axis.toUpperCase()+' (loading)';continue; }
     slider.min = percent ? -100 : Math.min(-100,Math.floor(value));
@@ -3605,7 +3631,7 @@ function syncGripPercentControls() {
     slider.value = String(value);
     $('pose_'+axis+'_val').textContent = value.toFixed(1)+'%';
     const direction = {x:'side',y:'height',z:'forward'}[axis];
-    label.textContent = (percent ? 'Grip ' : anim.headRelative ? 'Mouth offset ' : 'Legacy offset ')+axis.toUpperCase()+' ('+direction+')';
+    label.textContent = (percent ? 'Grip ' : anim.headRelative ? 'Mouth offset ' : anim.posteriorRelative ? 'Posterior offset ' : 'Legacy offset ')+axis.toUpperCase()+' ('+direction+')';
   }
 }
 function refreshJsonView() {
@@ -3615,7 +3641,7 @@ function refreshJsonView() {
 }
 function exportGripAnimationObject() {
   const legacy=exportAnimObject();
-  if(legacy.headRelative)return legacy; // Mouth/aperture coordinates retain their own units.
+  if(legacy.headRelative||legacy.posteriorRelative)return legacy; // Mouth/aperture coordinates retain their own units.
   const calibration=gripPercentCalibration();
   return calibration&&window.HobunjiSpeciesPoseScale?.migrateLegacyAnimation?.(legacy,calibration,{reauthorBounds:true,forceLightY:false})||legacy;
 }
@@ -3632,6 +3658,7 @@ function exportAnimObject() {
     holdFrac: anim.holdFrac,
     durationS: anim.durationS,
     headRelative: anim.headRelative === true,
+    posteriorRelative: anim.posteriorRelative === true,
     toolEndFlip: anim.toolEndFlip === true,
     worldUpright: anim.worldUpright === true,
     poses: { neutral: { ...anim.poses.neutral }, windup: { ...anim.poses.windup }, strike: { ...anim.poses.strike } },
@@ -3755,6 +3782,7 @@ function loadAnimObject(data) {
   anim.holdFrac = safeNum(data.holdFrac, anim.strikeFrac);
   anim.durationS = safeNum(data.durationS, anim.durationS);
   anim.headRelative = (data.headRelative ?? data.poses?.neutral?.headRelative) === true;
+  anim.posteriorRelative = (data.posteriorRelative ?? data.poses?.neutral?.posteriorRelative) === true;
   anim.toolEndFlip = data.toolEndFlip === true;
   anim.worldUpright = data.worldUpright === true;
   $('worldUpright').checked = anim.worldUpright;
@@ -3777,6 +3805,7 @@ function loadAnimObject(data) {
   if (SharedAttackPose.isStrikePath(s.path)) anim.poses.strike.path = s.path;
   for (const [phase, raw] of [['neutral', n], ['windup', w], ['strike', s]]) {
     anim.poses[phase].headRelative = anim.headRelative;
+    anim.poses[phase].posteriorRelative = anim.posteriorRelative;
     if(Number.isFinite(raw.gripYPercent))anim.poses[phase].gripYPercent=raw.gripYPercent;
     if (phase === 'neutral' && currentActionId === 'heavy_idle') {
       anim.poses[phase].shoulderRested = (raw.shoulderRested ?? data.shoulderRested ?? actionSource?.neutral?.shoulderRested) === true;

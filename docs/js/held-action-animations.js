@@ -368,8 +368,8 @@
     },
   };
   const kurrayaSharedNotePose = { // Note phases share a position and grip relationship; roll, elbows, hand height and body sink are authored separately.
-    x: 0.27, y: 0.08, z: 0.03, pitch: 0, yaw: 0, bodyYaw: 0,
-    headRelative: false,
+    x: 0.079, y: 0.175, z: 0.25, pitch: 0, yaw: 0, bodyYaw: 0, // Offsets from the posterior; z keeps the headstock in front of the portrait.
+    headRelative: false, posteriorRelative: true,
     shoulderAim: { grip: false, palmNormal: false },
     secondaryGrip: { enabled: true, percent: 50, primaryPercent: 50 },
     dualWield: { enabled: false },
@@ -381,7 +381,7 @@
     version: 1, kind: 'hobunji_held_action_animation', name: 'Kurraya — Play Note',
     actionId: 'kurraya_play_note', style: 'thrust', sequence: 'attack',
     durationS: 0.32, windupFrac: 0.18, strikeFrac: 0.34, holdFrac: 0.62,
-    headRelative: false, toolEndFlip: false, gripMode: 'palm-parallel',
+    headRelative: false, posteriorRelative: true, toolEndFlip: false, gripMode: 'palm-parallel',
     poses: {
       neutral: { ...copyKurrayaNotePose(), roll: 7, scale: 0.85, bodySink: 0 }, // Latest authored rest posture; Windup deliberately rolls a further -2°.
       windup: { ...copyKurrayaNotePose(), roll: 5 },

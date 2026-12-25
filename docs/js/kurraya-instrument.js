@@ -68,7 +68,7 @@
   const KURRAYA_NECK_GRIP_HEIGHT = 0.23; // Fraction of the front plane's height above its centre where the fretting hand holds the neck.
 
   const FRET_HAND_SEAT = { x: 0, y: 0.2, z: -0.7, pitch: 25, yaw: 0, roll: 0 }; // Fretting hand relative to the neck grip, in hand heights along the hand's own axes: palm behind the neck, fingers hooked over its lower edge.
-  const REFERENCE_HOLD_BASE = { x: -0.205, y: 0.132 }; // Tool-hand anchor of the mao-ao body the note was authored on, avatar-local.
+  const REFERENCE_HAND_ORIGIN = { x: -0.014, y: 0.037, z: -0.22 }; // Added to a posterior-relative note pose, gives the instrument position the free hand was authored against.
 
   // The authored free right (plucking) hand, avatar-local. rendered = where the hand model's origin belongs; the socket
   // sits one calibration offset away.
@@ -90,7 +90,7 @@
     const num = value => Number(value) || 0, deg = Math.PI / 180, scale = Number(pose.scale) > 0 ? Number(pose.scale) : 1;
     assembly.updateMatrix();
     const reference = new THREE.Matrix4().compose(
-      new THREE.Vector3(REFERENCE_HOLD_BASE.x + num(pose.x), REFERENCE_HOLD_BASE.y + num(pose.y), num(pose.z)),
+      new THREE.Vector3(REFERENCE_HAND_ORIGIN.x + num(pose.x), REFERENCE_HAND_ORIGIN.y + num(pose.y), REFERENCE_HAND_ORIGIN.z + num(pose.z)),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(num(pose.pitch) * deg, num(pose.yaw) * deg, num(pose.roll) * deg, 'YXZ')),
       new THREE.Vector3(scale, scale, scale))
       .multiply(new THREE.Matrix4().compose(assembly.position, restQuaternion(THREE), assembly.scale));
@@ -433,7 +433,7 @@
       x:sample('x'),y:sample('y'),z:sample('z'),
       pitch:sample('pitch'),yaw:sample('yaw'),roll:sample('roll'),bodyYaw:sample('bodyYaw'),
       bodySink:sample('bodySink'), // Same phase easing as the editor; the player's existing leg/body composer consumes this.
-      scale:Number(phases.neutral.scale)||1,headRelative:note.headRelative===true,
+      scale:Number(phases.neutral.scale)||1,headRelative:note.headRelative===true,posteriorRelative:note.posteriorRelative===true,
     };
   }
 
@@ -595,25 +595,16 @@
     return authored * RENDERED_SIZE / AUTHORED_SCALE * (factor > 0 ? factor : 1) / stretch;
   }
 
-  // The instrument's centre hangs a fixed distance below the authored shoulder points. Species pose scaling alone put it at the
-  // waist of tletingan and engh-sho, and the face is no guide either: heads sit much higher above the shoulders on those two.
-  const SHOULDER_DROP = 0.13; // World units; a little below the 0.096 the authored hold was first measured at.
-  // The headstock plane reaches behind the instrument's face, so the whole hold sits this far (world units) in front of
-  // the authored depth; without it the portrait plane cuts off the nut.
-  const PORTRAIT_CLEARANCE = 0.18;
-  function hangFromShoulders(holder, avatar, pose, authoredNeutralY = null) {
-    const parent = holder?.parent, rig = avatar?.parent, data = avatar?.userData;
-    if (!parent || !rig || !data) return false;
-    const targets = data.instanceHandShoulders || window.HobunjiSpeciesPoseScale?.shoulderTargetsFor?.(data.speciesId, data.gender); // Floor-relative, in the avatar's parent.
-    const shoulderY = (Number(targets?.left?.y) + Number(targets?.right?.y)) / 2;
-    if (!Number.isFinite(shoulderY)) return false; // No authored shoulders: keep the hand-derived height.
+  // Posterior-relative poses (the third origin beside the hand/shoulder default and head-relative): x/y/z are the holder's
+  // offset from the body's hip point on its midline, so every species carries the object at the same place above its hips.
+  // posteriorY is the live leg rig's standingPosteriorY, in the avatar's parent frame. No arm, orbit or grip-scale mapping.
+  function placeFromPosterior(holder, avatar, pose, posteriorY) {
+    const parent = holder?.parent, rig = avatar?.parent || parent, hip = Number(posteriorY);
+    if (!parent || !Number.isFinite(hip)) return false;
     rig.updateWorldMatrix(true, false); parent.updateWorldMatrix(true, false);
-    const point = holder.position.clone().set(0, shoulderY, 0);
-    parent.worldToLocal(rig.localToWorld(point));
-    const height = point.y, stretchY = parent.getWorldScale(point).y || 1;
-    const neutralY = Number(authoredNeutralY ?? window.HeldActionAnimations?.kurrayaPlayNote?.poses?.neutral?.y) || 0; // The editor passes its unsaved Neutral.
-    holder.position.y = height - SHOULDER_DROP / stretchY + ((Number(pose?.y) || 0) - neutralY); // Authored vertical note movement still applies.
-    holder.position.z += PORTRAIT_CLEARANCE / (parent.getWorldScale(point).z || 1); // Callers re-pose the holder first, so this never accumulates.
+    const origin = holder.position.clone().set(0, hip, 0);
+    parent.worldToLocal(rig.localToWorld(origin));
+    holder.position.set(origin.x + (Number(pose?.x) || 0), origin.y + (Number(pose?.y) || 0), origin.z + (Number(pose?.z) || 0));
     return true;
   }
 
@@ -622,13 +613,13 @@
     if (holder.userData) holder.userData.kurrayaPose = pose; // Read by pluckHandWorld so the hand uses this exact note frame.
     const value = key => Number.isFinite(Number(pose[key])) ? Number(pose[key]) : 0; // All editor channels stay finite before reaching a Three.js transform.
     holder.position.set((Number(baseX) || 0) + value('x'), (Number(baseY) || 0) + value('y'), value('z'));
-    if (speciesPose) window.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position, speciesPose); // Same authored species/height/orbit mapping as the editor preview.
+    if (!pose.posteriorRelative && speciesPose) window.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position, speciesPose); // Same authored species/height/orbit mapping as the editor preview.
     const deg = Math.PI / 180;
     holder.rotation.set(value('pitch') * deg, value('yaw') * deg, value('roll') * deg, 'YXZ'); // Yaw × Pitch × Roll, identical to the editor's qYaw*qPitch*qRoll.
     const effectiveScale = bodyScale(pose, speciesPose?.speciesId, speciesPose?.gender, null, holder.parent); // Constant throughout a note.
     holder.scale.setScalar(effectiveScale);
-    window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
-    hangFromShoulders(holder, speciesPose?.avatar, pose, speciesPose?.neutralY);
+    if (pose.posteriorRelative) placeFromPosterior(holder, speciesPose?.avatar, pose, speciesPose?.posteriorY);
+    else window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
     return true;
   }
 
@@ -841,7 +832,7 @@
   }
 
   window.KurrayaInstrument = { init, buildAssembly, setAssemblyGameView, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, pluckHandPose, bodyScale, hangFromShoulders, pluckHandWorld, seatFretHand, neckGripWorld,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, pluckHandPose, bodyScale, placeFromPosterior, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,
