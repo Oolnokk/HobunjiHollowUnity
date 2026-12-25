@@ -31,7 +31,6 @@
     { name: 'Ammo Pouch', icon: '👝', amount: 2, sprite: 'pouch.png', color: 0x8a5a30 },
     { name: 'Powder Pouch', icon: '👝', amount: 2, sprite: 'pouch.png', color: 0x55606a },
     { name: 'Bolt Pouch', icon: '👝', amount: 3, sprite: 'pouch.png', color: 0x6b3a2a },
-    { name: 'Ammo Flask', icon: '🧪', amount: 1, sprite: 'throwing_flask.png', color: 0x9a6a2a },
   ];
   // Larder stock: an item key, or a processing method and its input.
   const FOODS = [['heftroot'], ['needlegrain'], ['ongyums'], ['garlink'], ['drying', 'drenkirraMeat'], ['drying', 'drenkirraMeat'],
@@ -520,11 +519,16 @@
       icon: deps.ITEM_DEFS[key].icon, loot: taken => goodsLoot(key, 1, taken, after) };
     const ammunition = SPECIAL_AMMO.map(ammo => ({ stands: true, vary: variation(ammo.sprite), icon: ammo.icon, art: () => objectSprite(ammo.sprite, ammo.color),
       loot: taken => ammoLoot(ammo, taken) }));
+    // Throwing flasks sit among the pouches as the real items, each under its own recipe's name.
+    const flasks = Object.entries(root.AlchemySystem?.RECIPE_DEFS || {}).filter(([, recipe]) => recipe.useMode === 'throw')
+      .map(([recipe]) => goods(root.AlchemySystem.ensureRecipeItemDef?.(recipe, 0), (key, n) => root.AlchemySystem.recordPotionAcquisition?.(key, n))).filter(Boolean);
+    // Pouches repeat once per flask type, so a fort offers three pouches to every flask whatever the recipe count.
+    const munitions = flasks.length ? flasks.flatMap(flask => [...ammunition, flask]) : ammunition;
     const potions = [...new Set(POTIONS)].map(recipe => goods(root.AlchemySystem?.ensureRecipeItemDef?.(recipe, 0),
       (key, n) => root.AlchemySystem.recordPotionAcquisition?.(key, n))).filter(Boolean);
     const foods = FOODS.map(itemKey).map(key => goods(key)).filter(Boolean);
     const herbs = reagents.map(key => goods(key));
-    const POOLS = { alchemy: potions.concat(potions, herbs), armory: ammunition, common: ammunition, larder: foods };
+    const POOLS = { alchemy: potions.concat(potions, herbs), armory: munitions, common: munitions, larder: foods };
     const FILL = { alchemy: 0.7, armory: 0.6, common: 0.35, larder: 0.75 };
 
     // One slot of a board: a heap of one flat thing, or a mixed cluster of standing ones.
@@ -532,7 +536,7 @@
       if (!pool.length || rng() >= fill) return [];
       const lead = pick(pool, rng);
       const sized = (entry, base) => base * (1 + (rng() * 2 - 1) * entry.vary);
-      const ammo = pool === ammunition;
+      const ammo = pool === munitions;
       if (!lead.stands) {
         const spots = heap(3 + Math.floor(rng() * 4), rng, 0.06 * scale);
         const left = spots.length - (Number(state.lootTaken?.[id]) || 0);

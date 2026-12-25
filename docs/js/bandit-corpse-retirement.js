@@ -161,6 +161,17 @@
     return fallback;
   }
 
+  // Tips the flat marker to the floor under it, so no edge of a body dips into a slope.
+  function lieOnSlope(group, terrainAt, x, z, centerY) {
+    const THREE = window.THREE, reach = 0.4;
+    // Differences bigger than a slope are a ledge or wall beside the body, not a tilt to follow.
+    const rise = (dx, dz) => { const d = terrainAt(x + dx, z + dz) - centerY; return Math.abs(d) <= 0.15 ? d : 0; };
+    const sx = (rise(reach, 0) - rise(-reach, 0)) / (reach * 2), sz = (rise(0, reach) - rise(0, -reach)) / (reach * 2);
+    if ((!sx && !sz) || !group.quaternion?.premultiply || !THREE.Quaternion) return;
+    const up = new THREE.Vector3(0, 1, 0), normal = new THREE.Vector3(-sx, 1, -sz).normalize();
+    group.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(up, normal));
+  }
+
   function retire(c) {
     const currentArea = deps?.getCurrentArea?.();
     if (!deps || !isRetirable(c, currentArea)) return false;
@@ -168,7 +179,11 @@
     const tile = deps.getTile();
     const grid = c.areaGrid;
     const col = Math.floor(c.x / tile), row = Math.floor(c.y / tile);
+    // The drawn floor can sit above the flat tile grid (tilted fort floors, zone hills), so ask the shared terrain sampler first.
+    const terrainAt = (x, z) => Number(deps.terrainYAt?.(c.areaId, x, z) ?? NaN);
+    const drawnY = Number.isFinite(c.deathSurfaceY) ? NaN : terrainAt(c.x / tile, c.y / tile);
     const surfaceY = Number.isFinite(c.deathSurfaceY) ? c.deathSurfaceY
+      : Number.isFinite(drawnY) ? drawnY
       : grid?.[row]?.[col] ? deps.tileSurfaceYInArea(grid[row][col], c.areaId) : rig.group.position.y; // Retirement must not change the corpse's story.
     const width = Math.max(0.55, Number(c.visualModelWidth) || Number(c.def?.modelWidth) || 0.8);
 
@@ -216,6 +231,7 @@
     group.add(sprite);
     group.rotation.y = snapshot ? settledBodyYaw(rig, c) : (Number(c.deathRestRotY) || 0);
     group.position.set(c.x / tile, surfaceY + 0.03, c.y / tile);
+    if (Number.isFinite(drawnY)) lieOnSlope(group, terrainAt, c.x / tile, c.y / tile, drawnY);
 
     // The hazard is entity-owned, but its particle presenter belongs to the
     // old rig. Dispose/reparent that presenter before dropping the old root.

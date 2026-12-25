@@ -8483,6 +8483,7 @@
         getDefaultScene: () => scene,
         disposeCreaturePresentation, // The same shared owner despawnCreature uses.
         tileSurfaceYInArea,
+        terrainYAt: cardTerrainYAt, // Includes fort floor tilt, zone and town contours.
       });
 
       function updateHostiles(dt) {
