@@ -87,7 +87,7 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:#9fb4cf;font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:#edf5ff}
 </style>
-<script src="../../js/panel-ui.js?v=20261224h5402f63"></script>
+<script src="../../js/panel-ui.js?v=20261225had3fb0f"></script>
 <script src="../../js/furniture-puzzle-properties.js?v=20261223h153edab"></script>
 <script src="../../js/table-chair-placement.js?v=20261102chairreview3"></script>
 <script src="../../js/map-live-preview.js?v=20261029maskSlots2"></script>
@@ -470,7 +470,7 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 <script src="../../js/surface-stretch-uv-furniture.js?v=20261212h8513859"></script>
 <script src="../../js/house-wall-fixtures.js?v=20261224h4fb3950"></script>
 <script src="../../js/HousePieceGen.js?v=20261225hcd67e06"></script>
-<script src="../../js/terrain-preview.js?v=20261206haefe791"></script>
+<script src="../../js/terrain-preview.js?v=20261225h4073df6"></script>
 <script>window.__hobunjiFurnitureConfigBase = "../../config/furniture-authored/"; window.__hobunjiFurnitureAssetBase = "../../assets/";</script>
 <script src="../../js/furniture-tile-span.js?v=20261113span1"></script>
 <script src="../../js/authored-furniture-runtime.js?v=20261224h72d387a"></script>
@@ -3082,7 +3082,7 @@ function draw() {
     const stops = HEIGHT_EDITOR.visualHeightColorStops;
     const colorAt = value => {
       const stop = value <= 0 ? stops[0] : stops[2], mid = stops[1];
-      const t = Math.abs(value), a = parseInt(mid.color.slice(1), 16), b = parseInt(stop.color.slice(1), 16);
+      const t = Math.min(1, Math.abs(value) / TerrainPreview.VISUAL_HEIGHT_MAX), a = parseInt(mid.color.slice(1), 16), b = parseInt(stop.color.slice(1), 16);
       const ch = shift => Math.round(((a >> shift) & 255) * (1-t) + ((b >> shift) & 255) * t);
       return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
     };
@@ -3092,7 +3092,7 @@ function draw() {
     }
     ctx.globalAlpha = 1;
     const x=12, y=r.height-42, width=180;
-    const grad=ctx.createLinearGradient(x,y,x+width,y); stops.forEach(s=>grad.addColorStop((s.value+1)/2,s.color));
+    const grad=ctx.createLinearGradient(x,y,x+width,y); stops.forEach(s=>grad.addColorStop((s.value / TerrainPreview.VISUAL_HEIGHT_MAX + 1) / 2, s.color));
     ctx.fillStyle=grad; ctx.fillRect(x,y,width,12); ctx.fillStyle='#fff'; ctx.font='11px system-ui';
     ctx.fillText(String(TerrainPreview.VISUAL_HEIGHT_MIN),x,y+28); ctx.fillText('0',x+width/2-3,y+28); ctx.fillText(String(TerrainPreview.VISUAL_HEIGHT_MAX),x+width-8,y+28);
   }

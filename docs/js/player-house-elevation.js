@@ -24,7 +24,7 @@
     const recomputeWater = typeof deps.recomputeWater === 'function' ? deps.recomputeWater : () => {};
     const debugLog = typeof deps.debugLog === 'function' ? deps.debugLog : () => {};
     const scene = deps.scene || null;
-    const PLAYER_HOUSE_LOGICAL_HEIGHT = 0.6; // Used when building the runtime subtle-elevation override and reporting debug state.
+    const PLAYER_HOUSE_LOGICAL_HEIGHT = 0.9; // Used when building the runtime subtle-elevation override and reporting debug state.
     const TERRAIN_EDGE_LAYER = globalThis.HobunjiRenderLayers?.MATERIAL_SEAM_ID ?? 3; // Shared material-ID layer; terrain ownership additionally requires the explicit terrain stamp.
 
     let visualHeights = {}; // Current shared-algorithm center samples, used when deforming farm terrain meshes.

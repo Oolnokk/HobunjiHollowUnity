@@ -22,8 +22,8 @@
 
   const TERRAIN_CONFIG = CONFIG?.terrain || {};
   const PLATEAU_UNIT = TERRAIN_CONFIG.plateauVerticalUnit || 2.5;
-  const VISUAL_HEIGHT_MIN = TERRAIN_CONFIG.subtleHeightMin ?? -1;
-  const VISUAL_HEIGHT_MAX = TERRAIN_CONFIG.subtleHeightMax ?? 1;
+  const VISUAL_HEIGHT_MIN = TERRAIN_CONFIG.subtleHeightMin ?? -2;
+  const VISUAL_HEIGHT_MAX = TERRAIN_CONFIG.subtleHeightMax ?? 2;
   const VISUAL_HEIGHT_DISPLACEMENT = TERRAIN_CONFIG.subtleHeightMaxDisplacement ?? PLATEAU_UNIT * 0.24;
   const NORMAL_TOP = 0.0;
   const RIVER_TOP = -0.55; // mirrors docs/game.js RIVER_TOP/STREAM_TOP — river/stream/waterfall bed depth
@@ -284,7 +284,7 @@
   function normalizeLocaleElevation(raw) {
     const height = Number(raw?.height);
     return {
-      height: Number.isFinite(height) ? Math.max(0, Math.min(VISUAL_HEIGHT_DISPLACEMENT, height)) : 0,
+      height: Number.isFinite(height) ? Math.max(0, Math.min(VISUAL_HEIGHT_DISPLACEMENT * VISUAL_HEIGHT_MAX, height)) : 0,
       weatherFollowsTerrain: raw?.weatherFollowsTerrain === true,
       excludeSnowSlush: raw?.excludeSnowSlush === true,
     };
