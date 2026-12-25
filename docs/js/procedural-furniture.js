@@ -1542,14 +1542,15 @@ function campfireRecipe() {
   ];
 
   // Engraving Station: a low carving bench with a clamped blank and two gouges.
+  // The authored recipe is config/furniture-authored/engravingStation.json.
+  const ENGRAVING_WOOD = { materialRole: 'wood', materialTexture: 'carved_smooth.png', materialUvMapping: 'connected-surface-stretch', materialUvMaxPatchWorldSize: 6 };
   CATALOG.engravingStation = [
-    leg(-.33, -.24, .4, .1, .75), leg(.33, -.24, .4, .1, .75),
-    leg(-.33, .24, .4, .1, .75), leg(.33, .24, .4, .1, .75),
-    box(0, .44, 0, .86, .09, .62, 1.1),
-    box(-.12, .53, 0, .34, .09, .24, 1.35),
-    box(-.33, .54, 0, .07, .11, .3, .65),
-    cyl(.24, .51, -.08, .045, .3, .045, .6, { rx: 90, segments: 8 }),
-    cyl(.34, .51, .04, .045, .26, .045, .75, { rx: 90, segments: 8 }),
+    ...[[-.33, -.24], [.33, -.24], [-.33, .24], [.33, .24]].map(([x, z]) => box(x, .2, z, .1, .4, .1, .75, ENGRAVING_WOOD)),
+    box(0, .44, 0, .86, .09, .62, 1.1, ENGRAVING_WOOD),
+    box(-.12, .53, 0, .34, .09, .24, 1.35, ENGRAVING_WOOD),
+    box(-.33, .54, 0, .07, .11, .3, .65, ENGRAVING_WOOD),
+    cyl(.24, .51, -.08, .045, .3, .045, .6, { rx: 90, segments: 8, materialRole: 'wood', materialTexture: 'carved_smooth.png' }),
+    cyl(.34, .51, .04, .045, .26, .045, .75, { rx: 90, segments: 8, materialRole: 'wood', materialTexture: 'carved_smooth.png' }),
   ];
 
   // -- Processing furniture (used by docs/tools/building-interior-author preview) --

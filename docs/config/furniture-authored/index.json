@@ -142,6 +142,10 @@
       "file": "config/furniture-authored/dryingRack.json"
     },
     {
+      "key": "engravingStation",
+      "file": "config/furniture-authored/engravingStation.json"
+    },
+    {
       "key": "feedGrinder",
       "file": "config/furniture-authored/feedGrinder.json"
     },
