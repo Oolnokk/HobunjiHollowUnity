@@ -23,8 +23,8 @@
   'use strict';
 
   const CONFIG = Object.freeze({
-    bleedOutSeconds: 20,        // Full bar: assisted revival threshold.
-    initialBleedOutSeconds: 10, // Natural time to land a kill or receive help.
+    bleedOutSeconds: 25,        // Full bar: assisted revival threshold.
+    initialBleedOutSeconds: 15, // Natural time to land a kill, receive help, or crawl to a downed companion and get it up.
     revivePulseSeconds: 0.5,    // One completed half-second of valid rescue.
     reviveSecondsPerPulse: 1,   // Added to the same countdown per rescue pulse.
     reviveHealthFraction: 0.5,  // Health restored by Second Wind.
@@ -76,9 +76,10 @@
     if (ride === 'mounted' || ride === 'rushingIn') window.Mounts.toggleMount(); // Starts the dismount; the player cannot ride while down.
     const hasRanged = deps.forceRangedTool?.() === true;
     lastEvent = { type: 'down', reason, hasRanged, at: Date.now() };
-    deps.showToast?.(hasRanged
+    const petHint = window.CompanionDowned?.liveDownedActors?.().length ? ' Or crawl to your fallen companion and hold Interact: once up, it will revive you.' : '';
+    deps.showToast?.((hasRanged
       ? '⚠️ You are down! Crawl and shoot — get a kill or let an ally fill your revival bar.'
-      : '⚠️ You are down with no ranged weapon! A wounded enemy dying, your companion fighting, or an ally reviving you can save you.', false);
+      : '⚠️ You are down with no ranged weapon! A wounded enemy dying, your companion fighting, or an ally reviving you can save you.') + petHint, false);
     return true;
   }
 

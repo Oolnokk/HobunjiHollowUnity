@@ -34,7 +34,7 @@
     rushSpeed: 0.12,        // companionRush: +12% run speed to a downed owner per rank.
     warmthHealth: 0.08,     // companionWarmth: +8% of max Health restored by its revive per rank.
   });
-  const OWNER_REVIVE_RATE = 1.4;     // Rally seconds per second a companion adds to its owner's countdown (which loses 1/s).
+  const OWNER_REVIVE_RATE = 3.5;     // Rally seconds per second a companion adds to its owner's countdown (which loses 1/s).
   const OWNER_REVIVE_HEALTH = 0.5;   // Matches PlayerDowned.CONFIG.reviveHealthFraction.
   const MIN_DAMAGE_TAKEN = 0.2; // Floor so stacked defense never makes a companion invulnerable.
 
