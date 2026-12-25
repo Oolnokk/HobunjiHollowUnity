@@ -10,6 +10,7 @@
   const areas=new Map(); // Area-local authored collider indices, allocated only when a collider is declared.
   const CELL=4; // Static broad-phase bucket width in world units.
   const roles=new Set(['solid','support','trigger','visual']); // Explicit intent; visual and trigger records do not block movement.
+  const PLAYER_FOOTING_STEP=.35; // World units a flying player's feet may be under a climbable surface and still scramble onto it.
   let segmentSerial=0; // One visit stamp per swept query; no candidate Set in projectile/sight hot paths.
   const stats={queries:0,staticQueries:0,staticCandidates:0,registrations:0,gridSegments:0,gridCells:0,bodySweeps:0,segmentBuckets:0,segmentCandidates:0,groundRays:0,groundFallbacks:0,groundCells:0}; // Mobile diagnostics, not a separate update loop.
   const key=(x,z)=>x+','+z;
@@ -47,7 +48,9 @@
     unregister(def.area,def.id);
     const index=areaIndex(def.area);
     const record={id:def.id,area:def.area,role:def.role,bounds:physical?{...b}:null,
-      standable:def.role==='support'||def.standable===true,blocksProjectiles:def.blocksProjectiles!==false,owner:def.owner||null,segmentVisit:0,keys:[]};
+      standable:def.role==='support'||def.standable===true,blocksProjectiles:def.blocksProjectiles!==false,owner:def.owner||null,
+      playerFooting:typeof def.playerFooting==='function'?def.playerFooting:null, // (x,z) -> surface height: solid to everyone but the player, who climbs it.
+      segmentVisit:0,keys:[]};
     index.records.set(record.id,record);
     if(physical)visitKeys(record.bounds,k=>{
       let bucket=index.buckets.get(k);if(!bucket){bucket=new Set();index.buckets.set(k,bucket);}
@@ -58,7 +61,7 @@
   }
   // Explicit static prop adapter. Call only at spawn or on geometry/state change.
   // Producers retain geometry selection, transform updates and disposal ownership.
-  function registerPhysicalProp({area,id,owner,mesh,bounds,standable=true,blocksProjectiles=true,managedCover=false}){
+  function registerPhysicalProp({area,id,owner,mesh,bounds,standable=true,blocksProjectiles=true,managedCover=false,playerFooting=null}){
     if(bounds==null){
       if(!mesh||!root.THREE?.Box3)return null;
       const box=new root.THREE.Box3().setFromObject(mesh); // Authored geometry, not a per-frame scene scan.
@@ -66,7 +69,7 @@
       bounds={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
     }
     if(!['minX','maxX','minY','maxY','minZ','maxZ'].every(k=>Number.isFinite(bounds[k]))||bounds.minX>bounds.maxX||bounds.minY>bounds.maxY||bounds.minZ>bounds.maxZ)return null;
-    const dispose=registerCollider({area,id,role:'solid',standable,blocksProjectiles,owner,bounds}); // Same identity-safe registry.
+    const dispose=registerCollider({area,id,role:'solid',standable,blocksProjectiles,owner,bounds,playerFooting}); // Same identity-safe registry.
     if(managedCover)markManagedCover(owner);
     return {dispose,bounds:{...bounds}};
   }
@@ -75,7 +78,7 @@
     root.NearbyVolumeCollision?.invalidate?.(); // Also needed when a destructible prop becomes empty.
   }
   function clearArea(area){return areas.delete(area);}
-  function staticHitCore(area,x,z,half,worldY,channel,verticalHalf=half){
+  function staticHitCore(area,x,z,half,worldY,channel,verticalHalf=half,playerFeetY=null){
     stats.staticQueries++;
     const index=areas.get(area);if(!index)return null;
     for(let bz=Math.floor((z-half)/CELL);bz<=Math.floor((z+half)/CELL);bz++){
@@ -84,6 +87,7 @@
         for(const record of bucket){
           stats.staticCandidates++;
           if(record.role!=='solid'||(channel==='projectile'&&!record.blocksProjectiles))continue;
+          if(channel==='player'&&record.playerFooting&&!(Number.isFinite(playerFeetY)&&playerFeetY<record.playerFooting(x,z)-PLAYER_FOOTING_STEP))continue; // Climbable by the player, unless airborne below its surface.
           const b=record.bounds;
           if(x+half<=b.minX||x-half>=b.maxX||z+half<=b.minZ||z-half>=b.maxZ)continue;
           if(Number.isFinite(worldY)&&(worldY+verticalHalf<=b.minY||worldY-verticalHalf>=b.maxY))continue;
@@ -98,9 +102,9 @@
   function startStaticQueryTiming(clock){
     if(typeof clock!=='function')return null;
     let calls=0,totalMs=0,maxMs=0; // Bounded aggregate for this capture only.
-    const timed=function(area,x,z,half,worldY,channel,verticalHalf){
+    const timed=function(area,x,z,half,worldY,channel,verticalHalf,playerFeetY){
       const start=clock();
-      try{return staticHitCore(area,x,z,half,worldY,channel,verticalHalf);}
+      try{return staticHitCore(area,x,z,half,worldY,channel,verticalHalf,playerFeetY);}
       finally{const elapsed=Math.max(0,clock()-start);calls++;totalMs+=elapsed;maxMs=Math.max(maxMs,elapsed);}
     };
     staticHit=timed;
@@ -259,17 +263,17 @@
   function playerBlocksBox(area,x,z,half=0,feetY=null,worldY=null){
     if(!validBox(x,z,half))return true;
     stats.queries++;
-    return !!(staticHit(area,x,z,half,worldY,'body')||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
+    return !!(staticHit(area,x,z,half,worldY,'player')||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
       ||(root.FurnitureTableSystem?.blocksPlayerBox ? root.FurnitureTableSystem.blocksPlayerBox(area,x,z,half,feetY,worldY) : root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY)));
   }
   // A raised actor occupies its entire vertical body interval, not just a
   // sphere around its feet. The native adapters retain their legacy samples.
-  function declaredBodyBlocks(area,x,z,half,feetY,actorHeight=1.25){
+  function declaredBodyBlocks(area,x,z,half,feetY,actorHeight=1.25,channel='body'){
     if(!validBox(x,z,half)||!Number.isFinite(feetY)||!Number.isFinite(actorHeight)||actorHeight<=0)return true;
     const bottom=feetY+.055; // Contact tolerance above the standing surface.
     const top=feetY+actorHeight;
     if(top<=bottom)return false;
-    return !!staticHit(area,x,z,half,(top+bottom)*.5,'body',(top-bottom)*.5);
+    return !!staticHit(area,x,z,half,(top+bottom)*.5,channel,(top-bottom)*.5,feetY);
   }
   function dynamicBlockerAt(area,x,z,half,feetY,actorHeight){
     if(!validBox(x,z,half)||!Number.isFinite(feetY))return null;

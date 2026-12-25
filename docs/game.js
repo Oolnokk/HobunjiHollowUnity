@@ -22269,7 +22269,8 @@
         // When direct tile collision stops both axes, take a tiny consistent
         // tangent step. This lets held movement naturally slide around a tree
         // tile without bringing rendered-mesh collision back into movement.
-        if ((nextX!==moveStartX||nextY!==moveStartY)&&Math.hypot(player.x - moveStartX, player.y - moveStartY) < 0.001) {
+        if ((nextX!==moveStartX||nextY!==moveStartY)&&Math.hypot(player.x - moveStartX, player.y - moveStartY) < 0.001
+          && !window.BattleBarricades?.footingAt(currentArea, player.x / TILE, player.y / TILE)) { // Pressed against the top of a barricade, stay put.
           tryPlayerTileSidestep(moveStartX, moveStartY, nextX, nextY, minX, maxX, minY, maxY);
         }
 
@@ -22316,6 +22317,7 @@
 
       function canPlayerOccupyAtHeight(wx, wy, feetY) {
         if (!Number.isFinite(feetY)) return canPlayerOccupy(wx, wy);
+        if (window.BattleBarricades?.blocksClimb(currentArea, wx / TILE, wy / TILE, feetY)) return false;
         const radius = PLAYER_RADIUS * 0.72; // Physical free-jump footprint matches normal walking.
         if (window.InteriorDoorTiles?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE)) return false;
         // Projectile-height occupancy skips some legacy 2D-only colliders.
@@ -22336,7 +22338,7 @@
         // canOccupyAt checks tile cover separately with a projectile underside
         // offset and must not be the sole authority for narrow 3D furniture.
         if(window.WorldCollision?.playerBlocksBox){
-          if(window.WorldCollision.declaredBodyBlocks(currentArea,wx/TILE,wy/TILE,radius/TILE,feetY,1.25))return false;
+          if(window.WorldCollision.declaredBodyBlocks(currentArea,wx/TILE,wy/TILE,radius/TILE,feetY,1.25,'player'))return false;
           return canOccupyAt(wx,wy,radius,footprintY,'player',feetY); // Exact body and native terrain checks use the same physical height.
         }
         if (window.WorldCollision) {
@@ -22371,6 +22373,7 @@
       }
 
       function canPlayerOccupy(wx, wy) {
+        if (window.BattleBarricades?.blocksClimb(currentArea, wx / TILE, wy / TILE)) return false; // As far up a barricade as this body goes, or its side.
         if (window.InteriorDoorTiles?.blocksBox(currentArea, wx / TILE, wy / TILE, PLAYER_RADIUS * 0.72 / TILE)) return false; // Closed interior doors stop the player only (js/interior-door-tiles.js); NPC pathing ignores them.
         if (canOccupyAt(wx, wy, PLAYER_RADIUS * 0.72, null, 'player')) return true;
         // Universal "unstuck" escape: if the player's own true position is
@@ -28454,6 +28457,9 @@
         let physicalSurfaceY = reachableSupport
           ? Math.max(ordinaryStandY, reachableSupport.bounds.topY)
           : ordinaryStandY; // Absolute porch, stair or stage top is the actual standing surface, not a render offset.
+        if ((!player._freeJump || supportedJump) && !player.climbing && !player.onBranch && !player.onClimbSurface) {
+          physicalSurfaceY = Math.max(physicalSurfaceY, window.BattleBarricades?.footingAt(currentArea, wx, wz) ?? -Infinity); // Up the back of a barricade.
+        }
         if (physicalGroundOwnedByWalk) {
           const stoodOnPreviousSupport = player._walkableStandingArea === currentArea
             && !!player._walkableStandingSupportId; // Only walking off a previously occupied registered platform triggers a falling flight.
@@ -34548,7 +34554,7 @@
           plane.updateWorldMatrix(true, false);
           const planeGeometry = plane.geometry?.parameters || {}; // Used by projectile creation to clone the current held PNG plane dimensions without changing combat pose math.
           return {
-            position: (at => window.BattleBarricades?.liftShot(player, at) || at)(plane.getWorldPosition(new THREE.Vector3())),
+            position: plane.getWorldPosition(new THREE.Vector3()),
             quaternion: plane.getWorldQuaternion(new THREE.Quaternion()),
             scale: plane.getWorldScale(new THREE.Vector3()),
             planeWidth: Number(planeGeometry.width) || TOOL_MODEL_WIDTH,
@@ -35179,6 +35185,7 @@
           return Math.max(.25,(profile?.lungePx??TILE*(C?.quickAttackData?.LUNGE_TILE_MUL||1))/TILE);
         },
         getGroundY:tacticGroundYAt,
+        getPlayerHipHeight:()=>(playerLegs?.standingPosteriorY||playerAttachmentAnchorY('posterior')||0)*(playerMesh?.scale?.y||1), // Above the feet; each species climbs a barricade to its own hips.
         getTargetFeetY:target=>{
           const dynamicY=target.shaftSupportY??target.surfaceYOverride?.(); // Same world-height authorities as creature rendering.
           const feetY=(target.onBranch||target.onPerch)?target.branchSurfaceY:target._climbLeap?.surfaceY??target._cliffClimb?.surfaceY??target.physicalFeetY??dynamicY;

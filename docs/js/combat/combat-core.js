@@ -542,6 +542,7 @@
     if (!opts.targetBox && (!target || target._denHidden || target._downed || target._deathTransitionStarted || target.stableRole === "shoulderPet" || (Number.isFinite(target.health) && target.health <= 0))) return false; // Shared physical target eligibility, not dodge admission.
     if(attacker===deps?.player&&(target?._hookCaptured||target?._hookFlight))return false; // The carried actor's damage is owned by Hook's separate contact transaction.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
+    if (target && !prepared && window.BattleBarricades?.stopsSwing(attacker, target)) return false; // Planks between them take the blow (BattleBarricades.sweepMelee).
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
     const solution = prepared?.solution || (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);
     // Repeated lunge hit probes need no persistent collider snapshots, unlike a visible strike.

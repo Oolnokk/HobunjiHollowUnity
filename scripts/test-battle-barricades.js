@@ -12,7 +12,7 @@ for (const file of ['vendor/three/three.global.min.js', 'js/world-collision.js',
 }
 const { THREE: T, BattleBarricades: B, WorldCollision, WorldEvents } = context;
 const TILE = 64, area = 'farm';
-let clock = 0, bursts = 0, blocked = () => false, gear = {}, hostiles = [];
+let hips = 0.6, clock = 0, bursts = 0, blocked = () => false, gear = {}, hostiles = [];
 context.SimClock = { now: () => clock * 1000 };
 context.HobunjiPorchSurfaceMaterial = { materialForTag: () => new T.MeshBasicMaterial() };
 context.CratePiles = { woodBurst: () => { bursts++; } };
@@ -20,7 +20,7 @@ const boxes = []; // Boxes offered to the shared melee test.
 context.Combat = { meleeHit: (actor, _t, o) => { boxes.push(o.targetBox); return Math.hypot(o.targetBox.min.x + 0.5 - actor.x / TILE, o.targetBox.min.z + 0.5 - actor.y / TILE) <= o.rangePx / TILE; } };
 const scene = new T.Scene(), player = { x: 10.5 * TILE, y: 10.5 * TILE, angle: 0, health: 100 };
 B.init({ TILE, getPlayer: () => player, getCurrentArea: () => area, getActiveScene: () => scene, getGearInventory: () => gear, getGroundY: () => 0,
-  getHostiles: () => hostiles, canPlaceBarricade: (c, r) => !blocked(c, r) && !WorldCollision.blocksBox(area, c + 0.5, r + 0.5, 0.44),
+  getHostiles: () => hostiles, getPlayerHipHeight: () => hips, canPlaceBarricade: (c, r) => !blocked(c, r) && !WorldCollision.blocksBox(area, c + 0.5, r + 0.5, 0.44),
   movePlayerTo: (x, y) => { player.x = x; player.y = y; return true; } });
 const tick = (dt, step = 0.1) => { for (let t = 0; t < dt - 1e-9; t += step) { clock += step; B.tick(step, area); } };
 const tiles = () => B.debugSnapshot().barricades.map(b => b.col + ',' + b.row);
@@ -77,7 +77,7 @@ tick(10);
 B.place(player);
 assert.equal(B.igniteTorchSegment(area, new T.Vector3(9, 0.5, 14), new T.Vector3(14, 0.5, 14)), false);
 assert.equal(B.igniteTorchSegment(area, new T.Vector3(9, 0.5, 10.5), new T.Vector3(14, 0.5, 10.5), 0.2), false, 'stopped short');
-assert.equal(B.igniteTorchSegment(area, new T.Vector3(9, 1, 10.5), new T.Vector3(14, 1, 10.5)), false, 'thrown over the top');
+assert.equal(B.igniteTorchSegment(area, new T.Vector3(9, 2, 10.5), new T.Vector3(14, 2, 10.5)), false, 'thrown over the top');
 assert.equal(B.igniteTorchSegment(area, new T.Vector3(9, 0.5, 10.5), new T.Vector3(14, 0.5, 10.5)), true);
 tick(B.TUNING.burnS - 0.5); assert.equal(tiles().length, 1);
 tick(1); assert.equal(tiles().length, 0);
@@ -97,6 +97,35 @@ for (let i = 0; i < 200 && tiles().length; i++) { tick(0.1); for (const c of hos
 assert.equal(tiles().length, 0);
 assert.equal(boar.swings, B.TUNING.hits);
 assert.equal(idle.swings, undefined);
+
+// The back is a ramp for the player alone: each body climbs until its hips clear the top.
+hostiles = []; gear = {}; tick(0.1); player.x = 10.5 * TILE; player.y = 10.5 * TILE; player.angle = 0;
+assert.equal(B.place(player), true); assert.equal(B.place(player), true);
+const climb = () => { let x = 10.8; while (!B.blocksClimb(area, x + 0.01, 10.5) && x < 12) { x += 0.01; player.x = x * TILE; } return x; };
+for (hips of [0.35, 0.6, 0.8]) {
+  player.x = 10.8 * TILE;
+  const x = climb(), feet = B.footingAt(area, x, 10.5);
+  assert.ok(Math.abs(feet + hips - B.TUNING.height - B.TUNING.hipsAboveTop) < 0.03, 'hips ' + hips);
+  assert.ok(x + 0.17 < 11.82, 'clear of the face');
+  assert.equal(WorldCollision.playerBlocksBox(area, x, 10.5, 0.16), false);
+  assert.equal(WorldCollision.declaredBodyBlocks(area, x, 10.5, 0.16, feet, 1.25, 'player'), false);
+  assert.equal(WorldCollision.declaredBodyBlocks(area, x, 10.5, 0.16, 0, 1.25, 'player'), true, 'not jumped into from below');
+  assert.equal(WorldCollision.blocksBox(area, x, 10.5, 0.16), true, 'nobody else climbs');
+  assert.equal(B.blocksClimb(area, x - 0.05, 10.5), false);
+  assert.equal(swing(), false, 'swings go over the top');
+}
+assert.equal(WorldCollision.playerBlocksBox(area, 11.9, 10.5, 0.16), true, 'the face is solid');
+const body = (x, y) => ({ body: { x, y, z: 10.5 } });
+context.RangedWeapons = { actorHitbox: a => ({ center: a.body }) };
+assert.equal(B.stopsSwing(body(12.4, 0.8), body(11.2, 0.8)), true, 'ducked behind the face');
+assert.equal(B.stopsSwing(body(12.4, 0.8), body(11.5, 2)), false, 'up on it, in reach both ways');
+assert.equal(B.stopsSwing(body(11.6, 2.2), body(12.4, 0.8)), false);
+assert.equal(B.stopsSwing(body(10.4, 0.8), body(11.2, 0.8)), false, 'no cover from behind');
+player.angle = 0.2; assert.equal(B.place(player), true, 'the row is widened from up on it');
+assert.deepEqual([...tiles()].sort(), ['11,10', '11,11', '11,9']);
+player.x = 11.5 * TILE; player.y = 8.8 * TILE;
+assert.equal(B.blocksClimb(area, 11.5, 9.05), true, 'not onto its side');
+player.x = 10.5 * TILE; player.y = 10.5 * TILE;
 
 B.place(player); B.tick(0.1, 'town');
 assert.equal(tiles().length, 0, 'left behind with the area');

@@ -1,5 +1,4 @@
-// Crouch: a toggle that ducks a character behind low cover such as a battle
-// barricade (js/combat/battle-barricades.js).
+// Crouch: a toggle that ducks a character behind low cover.
 //
 // - `actor.crouchLevel` (0 standing .. 1 crouched) is the one piece of shared
 //   state. RangedWeapons.actorHitbox lowers the real body volume by it, so
@@ -52,21 +51,17 @@
   const poseLevel = () => smooth(levelOf(actor()));
   const speedMultiplier = () => wanted ? TUNING.speedMul : 1;
 
-  // Height above the feet of a wall this body can crouch behind and fire over.
+  // Height above the feet of low cover this body ducks behind, and stands to fire over.
   const coverHeightFor = centerAboveFeet => centerAboveFeet * TUNING.coverShare;
   // How far the top of a standing body `height` tall comes down at this level.
   function bodyDrop(a, centerAboveFeet, height) {
     const level = levelOf(a);
     return level ? smooth(level) * Math.max(0, centerAboveFeet + height / 2 - coverHeightFor(centerAboveFeet) + TUNING.headroom) : 0;
   }
-  function coverHeight(a) {
-    const body = window.RangedWeapons?.actorHitbox?.(a);
-    return body?.standing ? coverHeightFor(body.standing.centerAboveFeet) : null;
-  }
 
   window.PlayerCrouch = Object.freeze({
     TUNING, init, toggle, update, stand: () => setWanted(false),
-    isCrouched: () => wanted, poseLevel, speedMultiplier, bodyDrop, coverHeight,
+    isCrouched: () => wanted, poseLevel, speedMultiplier, bodyDrop,
     debugSnapshot: () => ({ wanted, level: levelOf(actor()), actHoldS, canCrouch: deps?.canCrouch?.() === true, acting: deps?.isActing?.() === true }),
   });
 })();

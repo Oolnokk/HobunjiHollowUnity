@@ -16,10 +16,9 @@ run(0.5); assert.equal(C.poseLevel(), 0);
 assert.equal(C.toggle(), true); run(0.5);
 assert.equal(player.crouchLevel, 1); assert.equal(C.speedMultiplier(), C.TUNING.speedMul);
 
-// Whatever the body, a crouched head ends under the cover it raises, and a standing centre clears that cover.
+// Whatever the body, a crouched head ends under low cover, and a standing centre clears that cover.
 for (const [centre, height] of [[0.6, 0.6], [0.862, 0.784], [1.1, 1.0]]) {
-  win.RangedWeapons = { actorHitbox: () => ({ standing: { centerAboveFeet: centre } }) };
-  const cover = C.coverHeight(player);
+  const cover = centre * C.TUNING.coverShare;
   assert(centre + height / 2 - C.bodyDrop(player, centre, height) < cover); assert(cover < centre);
 }
 assert.equal(C.bodyDrop({}, 0.862, 0.784), 0, 'only an actor that crouches is lowered');

@@ -6,7 +6,7 @@
     flaskHolster: Object.freeze({label:'Flask Holster',icon:'🧪',description:'Drop up to two independently random stocked flasks from your loadout at your feet and dodge in your movement direction, or backward when stationary. Uses one shared flask charge per bottle.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',icon:'🪤',description:'Place up to three traps; regain one charge every 8 seconds. Catch grounded enemies for 2 seconds; enemies can dodge through. Stopped forced movement uses standard sharp collision effects.',implemented:true}),
     hook: Object.freeze({label:'Hook',icon:'🪝',description:'Hooked weapon head · catch a weaker enemy, then Action 1 sweeps them away.',implemented:true}),
-    barricade: Object.freeze({label:'Barricade',icon:'🚧',description:'Raise a chest-high tile of scrap planking in front of you: crouch behind it, stand to shoot over it; keep pressing to widen the wall. Six charges, one back every 2 seconds, six standing at once. Stops shots; falls to fire, blasts or five melee hits.',implemented:true}),
+    barricade: Object.freeze({label:'Barricade',icon:'🚧',description:'Raise a tile of scrap planking in front of you. Walk up its sloped back to fight over the top, step back to duck behind it; keep pressing to widen the wall. Six charges, one back every 2 seconds, six standing at once. Stops shots; falls to fire, blasts or five melee hits.',implemented:true}),
     quickThrow: Object.freeze({label:'Quick-throw',icon:'🗡️',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
   const UNLOCK_ITEMS = Object.freeze({
