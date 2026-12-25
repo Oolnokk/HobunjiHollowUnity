@@ -29129,6 +29129,7 @@
       ]) {
         document.getElementById(settingId)?.addEventListener('change', applyNearbyVolumeCollisionSettings);
       }
+      document.getElementById('settingCrouch')?.addEventListener('change', e => window.PlayerCrouch?.setEnabled(e.target.checked));
       document.getElementById('settingBanditCamps')?.addEventListener('change', e => {
         if (window.BanditCamps) window.BanditCamps.campsEnabled = e.target.checked;
       });
@@ -36736,6 +36737,7 @@
           || window.PlayerDowned?.isDowned?.() || window.Fishing?.state?.active || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'pose')),
         isActing: () => meleeAttackCurrentlyActive() || !!_heldThrowAimT || !!window.AlchemyFlasks?.aiming || !!window.RangedWeapons?.playerActionState?.()
           || window.Combat?.hasPlayerStagedAction?.() === true || window.Combat?.input?.hasPendingAttack?.() === true,
+        onEnabledChange: on => { if (crouchBtn) crouchBtn.hidden = !on; const box = document.getElementById('settingCrouch'); if (box) box.checked = on; },
         onChange: on => { crouchBtn?.classList.toggle('active', on); crouchBtn?.setAttribute('aria-pressed', String(on)); },
       });
       window.PlayerCrawl?.init({
@@ -37708,7 +37710,7 @@
       });
       window.RuinedForts?.init({
         TILE, NORMAL_TOP, PLATEAU_UNIT, debugLog,
-        zoneScenes: _zoneScenes, hostileObjects, despawnCreature,
+        zoneScenes: _zoneScenes, hostileObjects, despawnCreature, inventory,
         wallBuilder: houseWallBuilder,
         getCurrentArea: () => currentArea,
         save: saveMemberWorldData,

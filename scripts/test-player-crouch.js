@@ -13,6 +13,9 @@ C.init({ getPlayer: () => player, canCrouch: () => can, isActing: () => acting }
 const run = s => { for (let t = 0; t < s; t += 0.05) C.update(0.05); };
 
 run(0.5); assert.equal(C.poseLevel(), 0);
+assert.equal(C.toggle(), false, 'off by default'); run(0.5); assert.equal(C.poseLevel(), 0);
+C.setEnabled(true); assert.equal(C.toggle(), true); C.setEnabled(false); assert.equal(C.isCrouched(), false, 'switching it off stands up');
+C.setEnabled(true);
 assert.equal(C.toggle(), true); run(0.5);
 assert.equal(player.crouchLevel, 1); assert.equal(C.speedMultiplier(), C.TUNING.speedMul);
 

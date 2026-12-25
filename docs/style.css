@@ -1473,6 +1473,7 @@
       background: rgba(252,211,77,0.12);
       display: flex;
     }
+    #crouchBtn[hidden] { display: none; } /* Off by default: Settings > Dev Tools. */
     #crouchBtn.active { background: rgba(252,211,77,0.38); }
     button.abt#crouchBtn:active { transform: translate(50%, 50%) scale(0.92); }
     #crouchBtn .abt-icon { font-size: 1.3em; }

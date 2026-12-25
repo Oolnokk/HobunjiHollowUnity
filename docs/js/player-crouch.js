@@ -1,4 +1,5 @@
-// Crouch: a toggle that ducks a character behind low cover.
+// Crouch: a toggle that ducks a character behind low cover. Off unless switched on
+// under Settings > Dev Tools (Dev Mode); while off, its input and button do nothing.
 //
 // - `actor.crouchLevel` (0 standing .. 1 crouched) is the one piece of shared
 //   state. RangedWeapons.actorHitbox lowers the real body volume by it, so
@@ -18,9 +19,13 @@
     headroom: 0.03, // World units a crouched head stays under that cover.
   });
 
+  const STORAGE_KEY = 'hobunjiCrouchEnabled';
+  let enabled = false;
+  try { enabled = window.localStorage?.getItem(STORAGE_KEY) === '1'; } catch (_) {}
+
   let deps = null, wanted = false, actHoldS = 0;
 
-  function init(injected) { deps = injected; }
+  function init(injected) { deps = injected; deps.onEnabledChange?.(enabled); }
   const actor = () => deps?.getPlayer?.() || null;
 
   function setWanted(on) {
@@ -28,7 +33,14 @@
     wanted = on; actHoldS = 0;
     deps?.onChange?.(on);
   }
+  function setEnabled(on) {
+    enabled = !!on;
+    try { window.localStorage?.setItem(STORAGE_KEY, enabled ? '1' : '0'); } catch (_) {}
+    if (!enabled) setWanted(false);
+    deps?.onEnabledChange?.(enabled);
+  }
   function toggle() {
+    if (!enabled) return false;
     if (!wanted && deps?.canCrouch?.() !== true) return false;
     setWanted(!wanted);
     return true;
@@ -60,8 +72,8 @@
   }
 
   window.PlayerCrouch = Object.freeze({
-    TUNING, init, toggle, update, stand: () => setWanted(false),
+    TUNING, init, setEnabled, isEnabled: () => enabled, toggle, update, stand: () => setWanted(false),
     isCrouched: () => wanted, poseLevel, speedMultiplier, bodyDrop,
-    debugSnapshot: () => ({ wanted, level: levelOf(actor()), actHoldS, canCrouch: deps?.canCrouch?.() === true, acting: deps?.isActing?.() === true }),
+    debugSnapshot: () => ({ enabled, wanted, level: levelOf(actor()), actHoldS, canCrouch: deps?.canCrouch?.() === true, acting: deps?.isActing?.() === true }),
   });
 })();

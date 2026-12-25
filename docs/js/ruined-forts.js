@@ -686,6 +686,15 @@
     return root.DevRandomRuinDungeonChests?.rollUpgradeOre?.({ formulaTier: vaultRuinTier(stars), rewardRole: 'central' }) || null;
   }
 
+  // Barricade Boards teach the Barricade battle tactic and turn up nowhere but in
+  // a fort's chests, until the character knows the tactic or carries a set.
+  const BOARDS_CHANCE = { vault: 0.4, hidden: 0.12 };
+  function rollBoards(kind) {
+    const key = root.BattleTactics?.UNLOCK_ITEMS?.barricade?.key;
+    if (!key || root.TechniqueScrolls?.isBattleTacticUnlocked?.('barricade') || Number(deps.inventory?.[key]) > 0) return null;
+    return (root.GameRandom?.random?.() ?? Math.random()) < BOARDS_CHANCE[kind] ? { [key]: 1 } : null;
+  }
+
   // A chest picked like a bandit camp chest. `opened`/`consume` own its saved
   // state; `allowed` adds any further condition (the vault's captain).
   function buildChest(parent, { id, area, col, row, x, y, z, label, rolls, state, opened, consume, allowed = () => true, ore = null }) {
@@ -706,7 +715,7 @@
             if (!valid()) return;
             consume(); // Before reward callbacks can reenter the chest.
             mesh.visible = false;
-            root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang?.tier ?? 1, award, rolls, label, upgradeOre: ore?.(state) });
+            root.BanditCamps.awardChest({ zoneId: state.zoneId, tier: state.hideoutGang?.tier ?? 1, award, rolls, label, upgradeOre: ore?.(state), extra: rollBoards(ore ? 'vault' : 'hidden') });
             save();
           },
         });
@@ -1482,6 +1491,6 @@
   root.RuinedForts = {
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
+    _test: { rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

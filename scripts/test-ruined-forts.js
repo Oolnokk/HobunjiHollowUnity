@@ -273,4 +273,21 @@ const checkAccess = (plan, spots, label) => {
 for (let seed = 1; seed <= 40; seed++) for (let size = 0; size < SIZES.length; size++) checkAccess(layout(seed, size), INTERIOR.ladderSpots, `fort ${seed}/${size}`);
 for (let seed = 1; seed <= 60; seed++) { const plan = towerLayout(seed); if (plan.roofed) checkAccess(plan, TOWER_INTERIOR.ladderSpots, `tower ${seed}`); }
 assert(indoorWays > 50 && outdoorWays > 50, `ladders are a mix: ${indoorWays} indoors, ${outdoorWays} outdoors`);
+
+// Barricade Boards: rolled for fort chests only, and never again once owned or used.
+{
+  const key = 'battleTacticBarricade', inventory = {}, { rollBoards, BOARDS_CHANCE } = forts._test;
+  let roll = 0, known = false;
+  forts.init({ inventory });
+  window.GameRandom = { random: () => roll };
+  window.BattleTactics = { UNLOCK_ITEMS: { barricade: { key } } };
+  window.TechniqueScrolls = { isBattleTacticUnlocked: () => known };
+  for (const kind of ['vault', 'hidden']) {
+    roll = BOARDS_CHANCE[kind] - 0.01; assert.strictEqual(rollBoards(kind)[key], 1);
+    roll = BOARDS_CHANCE[kind]; assert.strictEqual(rollBoards(kind), null);
+  }
+  roll = 0; inventory[key] = 1; assert.strictEqual(rollBoards('vault'), null);
+  inventory[key] = 0; known = true; assert.strictEqual(rollBoards('vault'), null);
+  assert(!fs.readFileSync(path.join(__dirname, '../docs/config/shops/shop-stock.json'), 'utf8').includes(key), 'not sold');
+}
 console.log('ruined forts OK');

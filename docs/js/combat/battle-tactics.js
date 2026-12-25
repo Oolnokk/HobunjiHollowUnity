@@ -11,7 +11,7 @@
   });
   const UNLOCK_ITEMS = Object.freeze({
     beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'scroll',source:'General Store',verb:'Use',sellPrice:90}),
-    barricade:Object.freeze({key:'battleTacticBarricade',label:'Barricade',icon:'🚧',cat:'scroll',source:'General Store',verb:'Use',sellPrice:90}),
+    barricade:Object.freeze({key:'battleTacticBarricade',label:'Barricade Boards',icon:'🪵',cat:'scroll',source:'Ruined bandit fort chests',verb:'Use',sellPrice:90}),
     flaskHolster:Object.freeze({key:'battleTacticFlaskHolster',label:'Flask Holster',icon:'🧪',cat:'scroll',source:'Potion Shop',verb:'Use',sellPrice:90}),
     vault:Object.freeze({key:'battleTacticVaultScroll',label:'Monastic Technique: Vault',icon:'📜',cat:'scroll',source:'Rare Slagothim caravan stock',verb:'Read',sellPrice:120}),
     hook:Object.freeze({key:'battleTacticHookScroll',label:'Technique: Hook',icon:'📜',cat:'scroll',source:'Gullet Fish',verb:'Read',sellPrice:120}),

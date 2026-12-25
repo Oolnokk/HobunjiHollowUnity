@@ -577,7 +577,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261224h5fe3a6f"></script>
+  <script src="js/bandit-camps.js?v=20261225h3051fc9"></script>
   <script src="js/ruined-fort-interior.js?v=20261224hcc6562a"></script>
   <script src="js/ruined-fort-canopy.js?v=20261224h344edc7"></script>
   <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
@@ -2754,6 +2754,13 @@
             </div>
             <span class="settings-toggle"><input type="checkbox" id="settingFlipPngPortraits"><span class="toggle-slider"></span></span>
           </label>
+          <label data-dev-only class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Crouch</div>
+              <div class="settings-desc">Enables the crouch toggle (X, left stick click, or its touch button). Off by default</div>
+            </div>
+            <span class="settings-toggle"><input type="checkbox" id="settingCrouch"><span class="toggle-slider"></span></span>
+          </label>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Teleport to Den</div>
@@ -3058,7 +3065,7 @@
         <span class="abt-label">Jump</span>
       </button>
       <!-- Crouch / stand (js/player-crouch.js). Desktop: X; controller: left stick click. .active while crouched. -->
-      <button id="crouchBtn" class="abt" aria-label="Crouch or stand" aria-pressed="false">
+      <button id="crouchBtn" class="abt" aria-label="Crouch or stand" aria-pressed="false" hidden>
         <span class="abt-icon">🧎</span>
         <span class="abt-label">Crouch</span>
       </button>
