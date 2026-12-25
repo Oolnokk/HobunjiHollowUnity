@@ -73,7 +73,14 @@ const doors = window.InteriorDoorTiles;
   assert.equal(button().allowed, false, 'the door waits for bars still on the move');
   doors.tick('fort', 0.1, [[3.5, 2.5]], null);
   assert.equal(doors.blocksBox('fort', 3.5, 3.5, 0.1), true);
+  assert(x(2) !== 0 && x(3) === 0, 'two levers pulled together still move one bar at a time');
   doors.tick('fort', 2, [], null);
+  assert.equal(x(2), definition.lockBars[1].slideX);
+  assert.equal(x(3), 0, 'the next bar starts only once the last has cleared');
+  assert.equal(button().allowed, false);
+  doors.tick('fort', 0.8, [], null);
+  assert(x(3) > 0.2 && x(3) < 0.6);
+  doors.tick('fort', 1, [], null);
   assert.equal(button().label, 'Open Door');
   assert.equal(button().allowed, true);
 

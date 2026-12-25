@@ -321,13 +321,13 @@
     });
     entry.lockBars.forEach(placeBar);
   }
+  // One bar at a time: the one on the move finishes before the next pulled one starts.
   function slideBars(entry, dt) {
-    for (let i = 0; i < entry.lockBars.length; i++) {
-      const bar = entry.lockBars[i];
-      if (bar.t >= 1 || !barDrawn(entry, i)) continue; // Also catches levers pulled out on the roof.
-      bar.t = Math.min(1, bar.t + dt / BAR_SLIDE_S);
-      placeBar(bar);
-    }
+    const bar = entry.lockBars.find(b => b.t > 0 && b.t < 1)
+      || entry.lockBars.find((b, i) => b.t < 1 && barDrawn(entry, i)); // Also catches levers pulled out on the roof.
+    if (!bar) return;
+    bar.t = Math.min(1, bar.t + dt / BAR_SLIDE_S);
+    placeBar(bar);
   }
 
   function interactableFor(entry) {
