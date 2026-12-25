@@ -33,8 +33,6 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 .field{margin-bottom:8px}
 .fieldRow{display:flex;align-items:center;gap:8px}
 .fieldRow input[type=range]{flex:1}
-/* Kurraya game view mirrors x/yaw/roll, so these sliders run right-to-left there: drag right moves right on screen. Values and saved poses are untouched. */
-.mirroredView #pose_x,.mirroredView #pose_yaw,.mirroredView #pose_roll,.mirroredView #poseFreeRightHand_x_slider,.mirroredView #poseFreeRightHand_yaw_slider,.mirroredView #poseFreeRightHand_roll_slider{direction:rtl}
 .fieldRow .val{width:54px;flex:0 0 auto;text-align:right;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--acc)}
 .card{border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.035);padding:10px;margin:10px}
 .section{border-left:6px solid var(--sec,var(--acc));
@@ -415,7 +413,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
 <script src="../../js/held-action-animations.js?v=20261225h96630f8"></script>
-<script src="../../js/kurraya-instrument.js?v=20261224h1b9192c"></script>
+<script src="../../js/kurraya-instrument.js?v=20261225h723fe70"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
@@ -1227,9 +1225,9 @@ trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value)
 // toolHolder is what the authored pose (pos+pitch+yaw+roll) actually drives.
 toolHolder = new THREE.Object3D();
 toolBase.add(toolHolder);
-// Kurraya game view: with no gizmo active the preview shows the instrument exactly as the game holds it (mirrored, one shared
+// Kurraya game view: with no gizmo active the preview shows the instrument exactly as the game holds it (turned upright, one shared
 // size, hung from the shoulders) by calling the game's own KurrayaInstrument.applyPlayerHeldPose. A gizmo shows the raw,
-// unmirrored authoring space, the same split Heavy Idle's shoulder rest uses, so drags never bake the game's correction in.
+// authoring tilt, the same split Heavy Idle's shoulder rest uses, so drags never bake the game's correction in.
 // The mount copies the scaled body root (the game holder's parent) without joining it, keeping statue capture's body/weapon split.
 const kurrayaGameMount = new THREE.Group();
 kurrayaGameMount.name = 'editor_kurraya_game_mount';
@@ -1241,14 +1239,13 @@ function applyKurrayaGameView(pose) {
   kurrayaGameView = !!instrument?.applyPlayerHeldPose && currentToolKey === 'kurraya' && currentActionId === 'kurraya_play_note'
     && !!toolPlaneMesh?.userData?.kurrayaAssembly && !!avatarModel?.parent
     && gizmoMode === 'off' && !kurrayaRawPreview && !anim.headRelative && !toolMirrored && !handCalibrationPresentationActive;
-  instrument?.setAssemblyMirrored?.(toolPlaneMesh, kurrayaGameView);
+  instrument?.setAssemblyGameView?.(toolPlaneMesh, kurrayaGameView);
   const parent = kurrayaGameView ? kurrayaGameMount : toolBase;
   if (toolHolder.parent !== parent) parent.add(toolHolder);
-  $('activePosePanel').classList.toggle('mirroredView', kurrayaGameView); // Mirrored channels drag the way the instrument moves on screen.
   const note = $('kurrayaGameViewNote');
   if (note) {
     note.hidden = currentActionId !== 'kurraya_play_note';
-    const text = kurrayaGameView ? 'Showing the Kurraya as the game holds it. Its height comes from the shoulders, so Neutral Y does not move it. A gizmo switches to the raw, unmirrored authoring pose.'
+    const text = kurrayaGameView ? 'Showing the Kurraya as the game holds it. Its height comes from the shoulders, so Neutral Y does not move it. A gizmo switches to the raw authoring pose.'
       : 'Showing the raw authoring pose, not the game view. Choose Sliders to see it as the game does.';
     if (note.textContent !== text) note.textContent = text;
   }
@@ -1815,7 +1812,7 @@ const FREE_RIGHT_HAND_CHANNELS = ['x', 'y', 'z', 'pitch', 'yaw', 'roll']; // Ava
 function captureFreeRightHandFromGrip(phase) {
   const grips = window.HobunjiHandToolGrips;
   if (!avatarModel || !grips) return false;
-  kurrayaRawPreview = true; // The captured hand is stored in the unmirrored authoring space.
+  kurrayaRawPreview = true; // The captured hand is stored in the raw authoring space.
   try { applyPoseToRig(anim.poses[phase]); } finally { kurrayaRawPreview = false; }
   toolHolder.updateWorldMatrix(true, false);
   avatarModel.updateWorldMatrix(true, false);
@@ -1849,7 +1846,7 @@ function enableFreeRightHandForPhase(phase) {
 }
 window.HobunjiAttackEditorRightHand = {
   currentPose() { return window.HobunjiHandToolGrips?.sampleFreeRightHand?.(anim.poses, anim, previewT, anim.sequence) || null; },
-  showsGameKurraya: () => kurrayaGameView, // Hand driver: fret with the right hand and pluck with the left, as in game.
+  showsGameKurraya: () => kurrayaGameView, // Hand driver: place both hands on the turned instrument, as in game.
 };
 function renderActivePosePanel() {
   const panel = $('activePosePanel');
