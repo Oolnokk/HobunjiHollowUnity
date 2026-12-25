@@ -61,7 +61,7 @@
    "basinDepth": 0.12,
    "liquidContainerId": "pot",
    "liquidLevel": 0.9,
-   "surfaceOpacity": 0.9
+   "surfaceOpacity": 0.9,"materialTexture": "wibbly_surface.png","materialFillEnabled": true,"materialFillColor": "#ab6042"
   },
   {
    "id": "meal_pot_leg_0",
