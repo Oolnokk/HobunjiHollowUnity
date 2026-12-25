@@ -411,7 +411,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     if (window.CaveSiteSystem?.hideoutSitesForZone?.(zoneId)?.some(site => !site.state.hideoutGang)) return 'cave';
     const lifecycle = _banditGangConfig?.campLifecycle;
     if (Number(lifecycle?.maxCampsPerZone ?? 1) <= 0) return 'camp';
-    const fortTier = window.RuinedForts?.openSeatTier?.(zoneId, Number(lifecycle?.fortChance ?? 0));
+    const fortTier = window.RuinedForts?.openSeatTier?.(zoneId, Math.floor(Number(lifecycle?.fortsPerZone ?? 0)));
     return fortTier != null && tier >= fortTier ? 'fort' : 'camp';
   }
 

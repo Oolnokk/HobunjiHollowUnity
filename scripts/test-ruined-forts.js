@@ -240,8 +240,8 @@ for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
 let saves = 0;
 forts.init({ TILE: 32, save: () => saves++, showToast: () => {} });
 const stamp = () => ({ site: { x: 10, y: 10, w: 15, h: 15 }, anchorX: 10, anchorY: 10 });
-assert.strictEqual(forts.siteForZone('zone', 0, stamp), null, 'zero chance places nothing');
-const hideout = forts.siteForZone('zone', 1, stamp);
+assert.strictEqual(forts.sitesForZone('zone', 0, stamp).length, 0, 'zero forts places nothing');
+const [hideout] = forts.sitesForZone('zone', 1, stamp);
 assert(forts.isFortMapId(hideout.profile.mapId) && saves === 1);
 hideout.state.hideoutGang = { ranks: ['captain', 'grunt', 'grunt', 'grunt', 'grunt', 'grunt'], deadSlots: [] };
 const outside = spawnPoints(hideout.state, false), indoors = spawnPoints(hideout.state, true);
@@ -266,10 +266,20 @@ assert.strictEqual(forts.recordDeath(sentry), true);
 assert.strictEqual(forts.recordDeath(sentry), false);
 assert.deepStrictEqual(JSON.parse(JSON.stringify(hideout.state.hideoutGang.deadSlots)), [0], 'sentries are outside the gang');
 forts.restore(JSON.parse(JSON.stringify(forts.serialize())));
-const again = forts.siteForZone('zone', 0, stamp); // A saved fort returns regardless of the roll.
+const [again] = forts.sitesForZone('zone', 0, stamp); // A saved fort returns even if the count drops.
 assert.strictEqual(again.profile.mapId, hideout.profile.mapId);
 assert.deepStrictEqual(JSON.parse(JSON.stringify(again.state.hideoutGang.deadSlots)), [0]);
 assert.strictEqual(again.state.leversPulled.length, (p => p.levers.length + p.roofLevers.length)(isTower ? TOWER_INTERIOR : INTERIOR), 'pulled levers are saved');
+
+// Every zone asks for several forts; one that cannot fit a fort becomes a tower.
+const several = forts.sitesForZone('pair', 2, stamp);
+assert.strictEqual(several.length, 2);
+assert.notStrictEqual(several[0].profile.mapId, several[1].profile.mapId);
+assert(several.every(f => f.state.variant === 'fort'), 'forts first when they fit');
+const cramped = forts.sitesForZone('cramped', 2, locale => (locale.cols > 10 ? null : stamp())); // Forts are 11+ tiles wide, towers narrower.
+assert.strictEqual(cramped.map(f => f.state.variant).join(), 'tower,tower', 'towers where no fort fits');
+assert.strictEqual(forts.sitesForZone('full', 2, () => null).length, 0, 'no room, no fort');
+assert.strictEqual(forts.openSeatTier('full', 2), null, 'a zone that could not fit a fort promises none');
 
 // Roof access: every run of roof has exactly one way up, inside or out, from
 // ground the player can reach or from a lower roof.

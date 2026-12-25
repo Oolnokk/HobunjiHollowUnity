@@ -1,7 +1,8 @@
 // Ruined Forts: generated wilderness strongholds that can take a bandit camp's
 // place, the way some bandit gangs already move into caves.
 //
-// A site is either a full fort or a lone ruined tower (one lean, top sheared
+// Every wilderness zone tries for several (campLifecycle.fortsPerZone). A site
+// is a full fort, or where none fits, a lone ruined tower (one lean, top sheared
 // off on a diagonal). Fort walls and keep carry shingled canopies
 // (js/ruined-fort-canopy.js) and crossbowmen/throwers; interiors have tilted
 // brick floors and ceilings (js/ruined-fort-interior.js).
@@ -37,7 +38,6 @@
   const COURTYARD_GUARDS = 4;
   const TOWER_PREFIX = MAP_PREFIX + 'tower-';
   const INTERIOR_WALL_H = 2.2;
-  const TOWER_CHANCE = 0.35;
   const MIN_TIER = 4; // Zero-based: 5 to 8 stars only, where captains start dropping their weapons.
   const SENTRY_WEAPONS = ['crossbow', 'fishingspear', 'crossbow', 'fishingspear'];
 
@@ -957,26 +957,27 @@
   // Every roof of a fort can be stood on: one thin support slab per tile, and
   // one per tile of railing. They only support, never block, so walkers below
   // are unaffected.
-  const roofs = new Map(); // zoneId -> { key, dispose: [] }
-  function prepareRoof(zoneId) {
-    const state = currentState(zoneId), zi = deps?.zoneScenes.get(zoneId);
-    if (!state || !zi?.grid || !root.WorldCollision?.registerCollider) return;
-    const elevationY = elevationFor(zi, state), key = state.key + '|' + elevationY;
-    if (roofs.get(zoneId)?.key === key) return;
-    dropRoof(zoneId);
+  const roofs = new Map(); // state.key -> { elevationY, dispose: [] }
+  function prepareRoof(zoneId) { for (const state of currentStates(zoneId)) prepareFortRoof(state); }
+  function prepareFortRoof(state) {
+    const zoneId = state.zoneId, zi = deps?.zoneScenes.get(zoneId);
+    if (!zi?.grid || !root.WorldCollision?.registerCollider) return;
+    const elevationY = elevationFor(zi, state);
+    if (roofs.get(state.key)?.elevationY === elevationY) return;
+    dropRoof(state.key);
     const dispose = [], plan = planFor(state.variant, state.seed, state.size), shift = roofShift(plan);
     for (const piece of roofPieces(plan)) for (let z = piece.y; z < piece.y + piece.h; z++) for (let x = piece.x; x < piece.x + piece.w; x++) {
       const top = elevationY + roofTop(plan, piece, x, z), col = state.anchorX + x + shift.x, row = state.anchorY + z + shift.z;
-      dispose.push(root.WorldCollision.registerCollider({ area: zoneId, id: 'fort-roof:' + piece.id + ':' + x + ',' + z, role: 'support',
+      dispose.push(root.WorldCollision.registerCollider({ area: zoneId, id: 'fort-roof:' + state.key + ':' + piece.id + ':' + x + ',' + z, role: 'support',
         blocksProjectiles: false, bounds: { minX: col, maxX: col + 1, minY: top - 0.1, maxY: top, minZ: row, maxZ: row + 1 } }));
     }
-    for (const slab of railTops(plan)) dispose.push(root.WorldCollision.registerCollider({ area: zoneId, id: 'fort-rail:' + slab.id, role: 'support', blocksProjectiles: false,
+    for (const slab of railTops(plan)) dispose.push(root.WorldCollision.registerCollider({ area: zoneId, id: 'fort-rail:' + state.key + ':' + slab.id, role: 'support', blocksProjectiles: false,
       bounds: { minX: state.anchorX + slab.minX, maxX: state.anchorX + slab.maxX, minY: elevationY + slab.top - 0.1, maxY: elevationY + slab.top, minZ: state.anchorY + slab.minZ, maxZ: state.anchorY + slab.maxZ } }));
-    roofs.set(zoneId, { key, dispose });
+    roofs.set(state.key, { elevationY, dispose });
   }
-  function dropRoof(zoneId) {
-    for (const dispose of roofs.get(zoneId)?.dispose || []) dispose();
-    roofs.delete(zoneId);
+  function dropRoof(key) {
+    for (const dispose of roofs.get(key)?.dispose || []) dispose();
+    roofs.delete(key);
   }
 
   // A ladder as a cliff-style hold route (js/climb-system.js): a hold every half
@@ -998,7 +999,7 @@
 
   // The ladder the player is facing, from its foot or from the roof it reaches.
   function ladderTarget() {
-    const area = deps?.getCurrentArea(), entry = meshes.get(area), player = deps?.getPlayer?.();
+    const area = deps?.getCurrentArea(), entry = nearestEntry(area), player = deps?.getPlayer?.();
     if (!entry?.ladders.length || !player || player.climbing) return null;
     const feet = player._freeJump?.phase === 'supported' ? player.physicalFeetY : entry.elevationY;
     const x = player.x / deps.TILE, z = player.y / deps.TILE, faceX = Math.cos(player.angle), faceZ = Math.sin(player.angle);
@@ -1019,7 +1020,7 @@
     if (player._cliffRouteSession?.route.fortLadder) { onLadder = true; return; }
     if (!onLadder || player.climbing) return;
     onLadder = false;
-    const area = deps.getCurrentArea(), entry = meshes.get(area);
+    const area = deps.getCurrentArea(), entry = nearestEntry(area);
     if (!entry) return;
     if (player.climbSurfaceY > entry.elevationY + 0.5) root.PlayerJump?.enterRoofSupport?.({ col: Math.floor(player.x / deps.TILE), row: Math.floor(player.y / deps.TILE),
       topY: player.climbSurfaceY, area, balconyId: 'ruined-fort-roof' });
@@ -1036,7 +1037,7 @@
   // Outside ladders, trapdoors down to inside ladders, and the chests and levers out on the roof.
   function addRoofFittings(entry, plan, state) {
     const locks = root.RuinedFortLocks, interior = interiorFor(state.mapId), zoneId = state.zoneId;
-    locks?.discard(zoneId);
+    locks?.discard(zoneId, 'fort-lever:' + state.mapId + ':'); // Only this fort's: the zone may hold others.
     if (!locks || !roofPieces(plan).length) return;
     const shift = roofShift(plan);
     const place = ([x, z], y) => ({ col: state.anchorX + x, row: state.anchorY + z, y });
@@ -1061,7 +1062,7 @@
       low.x -= dx * clear.low; low.z -= dz * clear.low;
       high.x -= dx * clear.high; high.z -= dz * clear.high;
       locks.buildOuterLadder(root.THREE, entry.group, low, high);
-      entry.ladders.push(ladderRoute('fort-ladder:' + zoneId + ':' + way.piece.id, low, high, { x: -dx, z: -dz },
+      entry.ladders.push(ladderRoute('fort-ladder:' + entry.id + ':' + way.piece.id, low, high, { x: -dx, z: -dz },
         { x: top.col + 0.5 + shift.x, y: top.y, z: top.row + 0.5 + shift.z }));
     }
     stashPlan(plan, interior).roof.forEach(({ piece, tile }, i) => {
@@ -1084,8 +1085,8 @@
   // What a pet needs to get about on a fort's roofs (js/ruined-fort-pets.js):
   // the runs of touching roof, and the ways between them and the ground (-1).
   function petMap(zoneId) {
-    const state = currentState(zoneId), entry = meshes.get(zoneId);
-    if (!state || !entry) return null;
+    const entry = nearestEntry(zoneId), state = entry?.state;
+    if (!state) return null;
     if (entry.petMap) return entry.petMap;
     const plan = planFor(state.variant, state.seed, state.size);
     if (!roofPieces(plan).length) return null;
@@ -1109,11 +1110,13 @@
 
   // A lever or chest on this tile at the player's own height.
   function roofObjectAt(zoneId, col, row) {
-    const entry = meshes.get(zoneId), list = entry?.objects.get(col + ',' + row);
-    if (!list) return null;
     const player = deps.getPlayer?.();
-    const feet = player?._freeJump?.phase === 'supported' ? player.physicalFeetY : entry.elevationY;
-    return list.find(item => Math.abs(item.y - feet) < 0.45)?.object || null;
+    for (const entry of zoneEntries(zoneId)) {
+      const feet = player?._freeJump?.phase === 'supported' ? player.physicalFeetY : entry.elevationY;
+      const found = entry.objects.get(col + ',' + row)?.find(item => Math.abs(item.y - feet) < 0.45);
+      if (found) return found.object;
+    }
+    return null;
   }
 
   // Where the front door lets out. Someone who came in through a roof hatch
@@ -1144,9 +1147,11 @@
 
   // ── Runtime ───────────────────────────────────────────────────────
   let deps = null;
-  let saved = {};              // zoneId|cycle -> { zoneId, mapId, seed, site, occupantsCleared, hideoutGang }
-  const meshes = new Map();    // zoneId -> { group, zi }
-  const spawning = new Set();  // Area ids with a garrison pass in flight.
+  let saved = {};              // zoneId|cycle[|slot] -> { zoneId, mapId, seed, site, occupantsCleared, hideoutGang }
+  const meshes = new Map();    // state.key -> { zoneId, group, zi }: one built exterior per fort.
+  const obstacleGroups = new Map(); // zoneId -> Group holding each built fort's camera obstacles.
+  const spawning = new Set();  // Fort keys with a garrison pass in flight.
+  const unfit = new Set();     // Fort keys that found no room this session.
   let sinceTick = 0, brickPromise = null;
 
   function init(injected) {
@@ -1157,59 +1162,72 @@
   }
 
   function cycle() { return Number(root.CalendarSystem?.tothalCycle?.() ?? 1); }
-  function stateKey(zoneId) { return zoneId + '|' + cycle(); }
-  function currentState(zoneId) { return saved[stateKey(zoneId)] || null; }
-  function stateForMap(mapId) { return Object.values(saved).find(s => s.mapId === mapId && s.key === stateKey(s.zoneId)) || null; }
+  function stateKey(zoneId, slot = 0) { return zoneId + '|' + cycle() + (slot ? '|' + slot : ''); } // Slot 0 keeps the single-fort key, so old saves load.
+  const isCurrent = state => state.key === stateKey(state.zoneId, state.slot || 0);
+  function currentStates(zoneId) { return Object.values(saved).filter(s => s.zoneId === zoneId && isCurrent(s)); }
+  function stateForMap(mapId) { return Object.values(saved).find(s => s.mapId === mapId && isCurrent(s)) || null; }
+  const zoneEntries = zoneId => [...meshes.values()].filter(entry => entry.zoneId === zoneId);
+  // The built fort in this zone closest to the player: the one they are on or heading for.
+  function nearestEntry(zoneId) {
+    const player = deps?.getPlayer?.();
+    const distance = e => (player ? Math.hypot(e.center.x - player.x / deps.TILE, e.center.z - player.y / deps.TILE) : 0);
+    return zoneEntries(zoneId).sort((a, b) => distance(a) - distance(b))[0] || null;
+  }
   function profileFor(state) { return { zoneId: state.zoneId, mapId: state.mapId, signature: state.mapId, minTier: MIN_TIER }; }
 
   function serialize() {
     const forts = {};
-    for (const [key, state] of Object.entries(saved)) if (state.key === stateKey(state.zoneId)) forts[key] = JSON.parse(JSON.stringify(state));
+    for (const [key, state] of Object.entries(saved)) if (isCurrent(state)) forts[key] = JSON.parse(JSON.stringify(state));
     return { version: 1, forts };
   }
   function restore(data) {
     saved = data?.version === 1 && data.forts ? JSON.parse(JSON.stringify(data.forts)) : {};
-    for (const zoneId of [...meshes.keys()]) disposeZone(zoneId);
+    for (const key of [...meshes.keys()]) disposeFort(key);
     root.BanditCamps?.invalidateHideoutRegistrations?.();
   }
   function save() { deps?.save?.(); }
 
-  // Called while BanditCamps seeds a zone. `stampSite(locale, rng, site)` reserves
-  // ground (at `site` when restoring one) and returns the temporary-locale
-  // instance, or null when nothing fits. Returns the hideout site, or null.
-  function siteForZone(zoneId, chance, stampSite) {
+  // Called while BanditCamps seeds a zone. `stampSite(locale, rng, site, key)`
+  // reserves ground (at `site` when restoring one) and returns the
+  // temporary-locale instance, or null when nothing fits. Every zone tries for
+  // `count` forts; each tries the fort sizes, largest first, then a lone tower.
+  // Returns one hideout site per fort that found room.
+  function sitesForZone(zoneId, count, stampSite) {
     const world = root.__hobunjiPlayerProfile?.worldId || 'world';
-    const key = stateKey(zoneId);
-    const seed = hash(world + '|fort|' + key);
-    let state = saved[key];
-    if (!state && makeRng(seed)() >= chance) return null; // Same answer every visit this cycle.
-    const order = makeRng(seed ^ 0x7043)() < TOWER_CHANCE ? ['tower', 'fort'] : ['fort', 'tower']; // The smaller tower also covers cramped zones.
-    const choices = state ? [[state.variant || 'fort', state.size]]
-      : order.flatMap(variant => (variant === 'tower' ? [['tower', 0]] : [...SIZES.keys()].map(size => ['fort', size])));
-    let plan = null, instance = null;
-    for (const [variant, size] of choices) {
-      plan = planFor(variant, state?.seed ?? seed, size);
-      instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), state?.site || null);
-      if (instance) break;
+    const keys = Array.from({ length: count }, (_, slot) => stateKey(zoneId, slot));
+    for (const state of currentStates(zoneId)) if (!keys.includes(state.key)) keys.push(state.key); // A saved fort outlives a lowered count.
+    const sites = [];
+    // Saved forts reclaim their ground before any new one looks for room.
+    for (const key of keys.slice().sort((a, b) => !!saved[b] - !!saved[a])) {
+      let state = saved[key];
+      const slot = state?.slot ?? Math.max(0, keys.indexOf(key));
+      const seed = hash(world + '|fort|' + key);
+      const choices = state ? [[state.variant || 'fort', state.size]]
+        : [...SIZES.keys()].map(size => ['fort', size]).concat([['tower', 0]]);
+      let plan = null, instance = null;
+      for (const [variant, size] of choices) {
+        plan = planFor(variant, state?.seed ?? seed, size);
+        instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), state?.site || null, key);
+        if (instance) break;
+      }
+      if (!instance) { unfit.add(key); continue; }
+      if (!state) {
+        const prefix = plan.variant === 'tower' ? TOWER_PREFIX : MAP_PREFIX;
+        state = saved[key] = { key, slot, zoneId, variant: plan.variant, mapId: prefix + plan.seed.toString(36), seed: plan.seed, size: plan.size,
+          site: { ...instance.site }, anchorX: instance.anchorX, anchorY: instance.anchorY, occupantsCleared: false, deadSentries: [] };
+        save();
+      }
+      sites.push({ profile: profileFor(state), state, site: instance.site });
     }
-    if (!instance) return null;
-    if (!state) {
-      const prefix = plan.variant === 'tower' ? TOWER_PREFIX : MAP_PREFIX;
-      state = saved[key] = { key, zoneId, variant: plan.variant, mapId: prefix + plan.seed.toString(36), seed: plan.seed, size: plan.size,
-        site: { ...instance.site }, anchorX: instance.anchorX, anchorY: instance.anchorY, occupantsCleared: false, deadSentries: [] };
-      save();
-    }
-    return { profile: profileFor(state), state, site: instance.site };
+    return sites;
   }
 
-  // Read-only preview of siteForZone for bounty dialogue: the minimum gang tier
-  // of this zone's fort if a newly posted captain could still take it, else null.
+  // Read-only preview of sitesForZone for bounty dialogue: the minimum gang tier
+  // of a fort here that a newly posted captain could still take, else null.
   // Stamps and saves nothing.
-  function openSeatTier(zoneId, chance) {
-    const key = stateKey(zoneId), state = saved[key];
-    if (state) return state.hideoutGang ? null : MIN_TIER;
-    const world = root.__hobunjiPlayerProfile?.worldId || 'world';
-    return makeRng(hash(world + '|fort|' + key))() < chance ? MIN_TIER : null;
+  function openSeatTier(zoneId, count) {
+    const open = Array.from({ length: count }, (_, slot) => stateKey(zoneId, slot)).some(key => (saved[key] ? !saved[key].hideoutGang : !unfit.has(key)));
+    return open ? MIN_TIER : null;
   }
 
   function recordDeath(actor) {
@@ -1264,8 +1282,8 @@
   }
 
   async function garrison(state, areaId, inside) {
-    if (spawning.has(areaId)) return;
-    spawning.add(areaId);
+    if (spawning.has(state.key)) return;
+    spawning.add(state.key);
     try {
       const cfg = await root.BanditCombat.loadGangConfig();
       if (!cfg || deps.getCurrentArea() !== areaId) return;
@@ -1287,13 +1305,13 @@
     } catch (error) {
       deps.debugLog?.('Ruined fort garrison failed: ' + error.message, 'warn');
     } finally {
-      spawning.delete(areaId);
+      spawning.delete(state.key);
     }
   }
 
   async function postSentries(state, areaId) {
-    const key = areaId + ':sentries';
-    const entry = meshes.get(areaId);
+    const key = state.key + ':sentries';
+    const entry = meshes.get(state.key);
     if (spawning.has(key) || !entry || !state.hideoutGang) return;
     spawning.add(key);
     try {
@@ -1303,7 +1321,7 @@
       if (!rec) return;
       const plan = planFor(state.variant, state.seed, state.size);
       for (const [index, sentry] of plan.sentries.entries()) {
-        if (deps.getCurrentArea() !== areaId || meshes.get(areaId) !== entry) return;
+        if (deps.getCurrentArea() !== areaId || meshes.get(state.key) !== entry) return;
         if (state.deadSentries?.includes(index)) continue;
         if ([...deps.hostileObjects].some(c => c.fortMapId === state.mapId && c.fortSentry === index && c.health > 0)) continue;
         const post = { x: (state.anchorX + sentry.x) * deps.TILE, y: (state.anchorY + sentry.z) * deps.TILE,
@@ -1473,7 +1491,7 @@
     return group;
   }
 
-  function cameraObstacles(zoneId) { return meshes.get(zoneId)?.obstacles || null; }
+  function cameraObstacles(zoneId) { return obstacleGroups.get(zoneId) || null; }
 
   // Under its canopy a roof is an open room. Its undrawn wall planes (the ones
   // the timbers trace: never between two sections that join) and the underside
@@ -1513,8 +1531,9 @@
   // Camera only (sight and aim pass through the open frame), and only while the
   // player is up on a roof.
   function roofCameraWalls(area) {
-    const entry = meshes.get(area), player = deps?.getPlayer?.();
-    return entry?.canopyRoom && player?._freeJump && player.physicalFeetY > entry.elevationY + 1.4 ? [entry.canopyRoom] : [];
+    const player = deps?.getPlayer?.();
+    if (!player?._freeJump) return [];
+    return zoneEntries(area).filter(e => e.canopyRoom && player.physicalFeetY > e.elevationY + 1.4).map(e => e.canopyRoom);
   }
 
   // The outer gate is boarded over with jury-rigged planking: it blocks walkers,
@@ -1593,19 +1612,24 @@
 
   // Blasting flasks and shattercasks (a smashed crate's small shockwave is not enough).
   function onBlast({ scope, x, z, y, radius }) {
-    const entry = meshes.get(scope), gate = entry?.gate;
+    for (const entry of zoneEntries(scope)) blastGate(entry, x, z, y, radius);
+  }
+  function blastGate(entry, x, z, y, radius) {
+    const gate = entry.gate;
     if (!gate || radius <= 1.1) return;
     const dy = Number.isFinite(y) ? y - Math.max(gate.y, Math.min(gate.y + 2.05, y)) : 0;
     if (Math.hypot(x - Math.max(gate.x0, Math.min(gate.x1, x)), dy, z - gate.z) <= radius) destroyGate(entry, true);
   }
 
   function igniteTorchMelee(zoneId, matches) {
-    const entry = meshes.get(zoneId);
-    return !!entry?.gate && entry.gate.burnLeft === null && !!matches(entry.gate.target) && igniteGate(entry);
+    return zoneEntries(zoneId).some(entry => !!entry.gate && entry.gate.burnLeft === null && !!matches(entry.gate.target) && igniteGate(entry));
   }
 
   function igniteTorchSegment(zoneId, start, end, maxT = 1, radius = 0) {
-    const entry = meshes.get(zoneId), gate = entry?.gate;
+    return zoneEntries(zoneId).some(entry => torchHitsGate(entry, start, end, maxT, radius));
+  }
+  function torchHitsGate(entry, start, end, maxT, radius) {
+    const gate = entry.gate;
     if (!gate || gate.burnLeft !== null) return false;
     const T = root.THREE;
     gate.target.updateWorldMatrix(true, false);
@@ -1626,9 +1650,12 @@
     }
   }
 
-  function disposeZone(zoneId) {
-    const entry = meshes.get(zoneId);
+  function disposeFort(key) {
+    const entry = meshes.get(key);
     if (!entry) return;
+    const zoneId = entry.zoneId, group = obstacleGroups.get(zoneId);
+    group?.remove(entry.obstacles);
+    if (!group?.children.length) obstacleGroups.delete(zoneId);
     if (entry.gate) releaseGate(entry.gate);
     entry.zi.scene.remove(entry.group);
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.
@@ -1638,26 +1665,26 @@
       if (i >= 0) entry.zi.transitions.splice(i, 1);
     }
     entry.unblock?.();
-    dropRoof(zoneId);
-    root.RuinedFortLocks?.discard(zoneId);
-    meshes.delete(zoneId);
+    dropRoof(key);
+    root.RuinedFortLocks?.discard(zoneId, 'fort-lever:' + entry.state.mapId + ':');
+    meshes.delete(key);
     root.NearbyVolumeCollision?.invalidate?.();
   }
 
   async function ensureExterior(zoneId, state) {
     const zi = deps.zoneScenes.get(zoneId);
     if (!zi?.grid) return;
-    const existing = meshes.get(zoneId);
-    if (existing?.zi === zi && existing.group.parent === zi.scene && existing.key === state.key) return;
+    const existing = meshes.get(state.key);
+    if (existing?.zi === zi && existing.group.parent === zi.scene) return;
     await ensureBricks();
-    if (deps.zoneScenes.get(zoneId) !== zi || meshes.get(zoneId) !== existing) return;
-    disposeZone(zoneId);
+    if (deps.zoneScenes.get(zoneId) !== zi || meshes.get(state.key) !== existing) return;
+    disposeFort(state.key);
     const plan = planFor(state.variant, state.seed, state.size);
     const tier = zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0;
     const elevationY = deps.NORMAL_TOP + tier * deps.PLATEAU_UNIT;
     const group = batch(buildExterior(plan, state.anchorX, state.anchorY, elevationY, state.zoneId));
     zi.scene.add(group);
-    const id = 'ruined_fort_' + zoneId;
+    const id = 'ruined_fort_' + zoneId + (state.slot ? '_' + state.slot : '');
     const blocked = [...plan.solid].map(key => {
       const [x, y] = key.split(',').map(Number);
       return { c: state.anchorX + x, r: state.anchorY + y };
@@ -1667,7 +1694,7 @@
     for (const t of blocked) { const tile = zi.grid[t.r]?.[t.c]; if (tile) { tile._banditTentCollisionId = id; tile.structureSolidAt = structureSolidAt; } }
     const posts = []; // Canopy uprights, filled in when the roofs are built.
     const postAt = (x, z, half, y) => y !== null && posts.some(p => Math.abs(x - p.x) < half + p.r && Math.abs(z - p.z) < half + p.r && y > p.y0 - 0.3 && y < p.y1 - 0.1);
-    const unblock = root.AreaFootprintBlockers?.register('ruined-fort:' + zoneId, { area: zoneId,
+    const unblock = root.AreaFootprintBlockers?.register('ruined-fort:' + id, { area: zoneId,
       blocksBox: (x, z, half, worldY) => postAt(x, z, half, worldY) || solid(x - state.anchorX, z - state.anchorY, half, worldY === null ? null : worldY - elevationY) });
     for (const [x0, z0, x1, z1, bottom, top] of solidBoxes(plan)) { // Shots and sight stop against masonry, and fly over its roof.
       if (bottom > 0) continue; // The gate stays open.
@@ -1679,10 +1706,13 @@
     const transition = { id: id + '_door', label: plan.variant === 'tower' ? 'Enter the Tower' : 'Enter the Keep', area: zoneId, target: 'building', targetMapId: state.mapId,
       col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
     zi.transitions?.push(transition);
-    const entry = { group, zi, blocked, unblock, posts, transition, id, key: state.key, elevationY, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
+    const entry = { group, zi, zoneId, state, blocked, unblock, posts, transition, id, key: state.key, elevationY,
+      center: { x: state.anchorX + plan.door.x, z: state.anchorY + plan.door.y }, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
     addRoofFittings(entry, plan, state); // After batch(): the levers move.
-    prepareRoof(zoneId);
-    meshes.set(zoneId, entry);
+    prepareFortRoof(state);
+    meshes.set(state.key, entry);
+    if (!obstacleGroups.has(zoneId)) obstacleGroups.set(zoneId, new root.THREE.Group());
+    obstacleGroups.get(zoneId).add(entry.obstacles);
     addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry, state.zoneId);
     addGate(entry, plan, state);
     root.NearbyVolumeCollision?.invalidate?.();
@@ -1706,24 +1736,26 @@
       if (state) garrison(state, area, true);
       return;
     }
-    const state = currentState(area);
-    if (!state) { disposeZone(area); return; }
-    ensureExterior(area, state).catch(error => deps.debugLog?.('Ruined fort build failed: ' + error.message, 'warn'));
-    if (deps.zoneScenes.get(area)) garrison(state, area, false).then(() => postSentries(state, area));
+    const states = currentStates(area);
+    for (const entry of zoneEntries(area)) if (!states.includes(entry.state)) disposeFort(entry.key); // Last cycle's forts.
+    for (const state of states) {
+      ensureExterior(area, state).catch(error => deps.debugLog?.('Ruined fort build failed: ' + error.message, 'warn'));
+      if (deps.zoneScenes.get(area)) garrison(state, area, false).then(() => postSentries(state, area));
+    }
   }
 
   function debugSnapshot() {
-    return Object.values(saved).map(s => ({ zoneId: s.zoneId, mapId: s.mapId, site: s.site, door: meshes.get(s.zoneId)?.transition,
+    return Object.values(saved).map(s => ({ zoneId: s.zoneId, mapId: s.mapId, site: s.site, door: meshes.get(s.key)?.transition,
       gang: s.hideoutGang?.ranks.length || 0, dead: s.hideoutGang?.deadSlots.length || 0, cleared: !!s.occupantsCleared,
-      built: meshes.has(s.zoneId),
+      built: meshes.has(s.key),
       live: [...(deps?.hostileObjects || [])].filter(c => c.fortMapId === s.mapId && c.health > 0).map(c => ({ slot: c.hideoutSlot ?? 'sentry' + c.fortSentry, area: c.areaId, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE),
         ...(c.rampartPost ? { state: c.state, weapon: c.def?.rangedWeaponKey, action: c._rangedAction?.kind || null, loaded: !!c._rangedLoaded,
           height: c.avatarRef?.group?.position.y, los: c._rangedLosDebug ? (c._rangedLosDebug.clear ? 'clear' : c._rangedLosDebug.kind + ':' + c._rangedLosDebug.id) : null } : {}) })) }));
   }
 
   root.RuinedForts = { saplingSite,
-    petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
-    hasFort: zoneId => !!currentState(zoneId),
+    petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    hasFort: zoneId => currentStates(zoneId).length > 0,
     _test: { rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
