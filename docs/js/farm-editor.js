@@ -583,7 +583,7 @@
               mesh: result.mesh, light: result.light, sfxSource: result.sfxSource, area: decorArea, rotYDeg: rotYDeg || 0,
               ownerPieceId: ownerPieceId || owner.ownerPieceId, localCol: Number.isFinite(localCol) ? localCol : owner.localCol,
               localRow: Number.isFinite(localRow) ? localRow : owner.localRow, ...(dimensions || {}) };
-            restoredObject.tableId = tableId || ''; restoredObject.tableAttachment = window.TableChairPlacement?.normalize?.(tableAttachment) || null; restoredObject.npcStationId = npcStationId || null; restoredObject.surfaceItems = surfaceItems || null; restoredObject.serviceId = serviceId || '';
+            restoredObject.tableId = tableId || ''; restoredObject.tableAttachment = window.TableChairPlacement?.tuckIn?.(tableAttachment) || null; restoredObject.npcStationId = npcStationId || null; restoredObject.surfaceItems = surfaceItems || null; restoredObject.serviceId = serviceId || '';
             if ((key === 'wardrobe' || key === 'chest') && npcWardrobeFor) restoredObject.npcWardrobeFor = String(npcWardrobeFor); // Restores family wardrobe links before furniture registration.
             restoredObject.patternOverrides = patternOverrides || null;
             window.FurniturePatternSurfaces?.applyOverrides?.(restoredObject.mesh, patternOverrides);

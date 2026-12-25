@@ -4607,6 +4607,11 @@
         const position = chair.mesh.position, yaw = chair.mesh.rotation.y;
         return !interiorFurnitureObjects.some(other => {
           if (other === chair || other.id === chair.id || other === table || other.area !== chair.area || other.key === 'rug') return false;
+          // Tucked-in neighbours round a table corner may brush; their separate seat slots already keep them apart.
+          if (used && other.tableId === table.id && other.tableAttachment) {
+            const theirs = window.TableChairPlacement.coverage(other.tableAttachment, tableDef?.fw || 1, tableDef?.fd || 1, DECORATIVE_FURNITURE_DEFS[other.key]?.fw || 1);
+            if (theirs && !theirs.ids.some(id => used.ids.includes(id))) return false;
+          }
           const otherDef = DECORATIVE_FURNITURE_DEFS[other.key];
           if (!otherDef || otherDef.walkable) return false;
           const size = decorativeFurnitureSize(other.key, other.rotYDeg || 0, other);
