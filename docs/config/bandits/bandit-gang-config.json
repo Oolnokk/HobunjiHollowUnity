@@ -228,7 +228,7 @@
     "tentEscapeBurningFraction": 0.35,
     "tentBurnRapport": 10,
     "caveReplacementFraction": 0.5,
-    "fortChance": 0.5,
+    "fortsPerZone": 2,
     "simpleHydraDelaySeconds": 5
   },
   "statMultiplierByRankAndTier": {

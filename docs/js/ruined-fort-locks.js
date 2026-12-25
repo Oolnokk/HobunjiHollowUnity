@@ -86,7 +86,7 @@
     lever.add(arm);
     lever.rotation.y = yaw;
     scene.add(lever);
-    const state = { arm, angle, t: pulled ? 1 : 0, pulled };
+    const state = { id, arm, angle, t: pulled ? 1 : 0, pulled };
     if (!levers.has(area)) levers.set(area, []);
     levers.get(area).push(state);
     return {
@@ -237,8 +237,9 @@
     return hatch;
   }
 
-  // Forget the levers of a scene that is being rebuilt.
-  function discard(area) { levers.delete(area); }
+  // Forget the levers of a scene that is being rebuilt; with `prefix`, only
+  // those whose id starts with it (one fort of several in a zone).
+  function discard(area, prefix = '') { levers.set(area, (levers.get(area) || []).filter(lever => !String(lever.id).startsWith(prefix))); }
 
   function tick(area, dt) {
     for (const torch of torches.get(area) || []) torch.visual?.update(Math.min(0.05, dt));

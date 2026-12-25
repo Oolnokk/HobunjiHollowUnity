@@ -14058,6 +14058,23 @@
         refreshActionBar();
       }
 
+      // Farm teleport: indoors beside the bed, via the front door so walking out lands on the doorstep.
+      function travelHomeToBed() {
+        const setFacingAngle = angle => { facingAngle = angle; };
+        if (currentArea !== 'interior') {
+          _returnToFarmMeshes();
+          player.x = COLS * TILE * 0.5; player.y = ROWS * TILE * 0.72; // Return point if the house has no registered front door; never another map's coordinates.
+          window.FarmhouseLoginSpawn?.placeInFarmhouse({ player, TILE, enterInterior, setFacingAngle });
+        }
+        window.FarmhouseLoginSpawn?.standBesideBed({
+          player, TILE, furniture: interiorFurnitureObjects,
+          setFacingAngle: angle => { setFacingAngle(angle); snapShoulderSurfAzimuth(); }, // Shoulder cam drives facing, so the camera must turn to the bed too.
+          footprint: bed => decorativeFurnitureSize(bed.key, bed.rotYDeg || 0, bed),
+          sameRoom: (bed, col, row) => housePieceOwningInteriorCell(col, row)?.id === housePieceOwningInteriorCell(bed.col, bed.row)?.id,
+          canStandAt: (x, y) => canOccupyAt(x, y, PLAYER_RADIUS * 0.72, null, 'player', activeSurfaceYAtWorld(x / TILE, y / TILE)),
+        });
+      }
+
       function performTravel(t) {
         if (window.JailSystem?.active?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
@@ -14084,6 +14101,8 @@
           enterTown(c, r);
         } else if (t.target === 'zone') {
           return enterZone(t.targetMapId, t.targetCol, t.targetRow).then(finishTravel);
+        } else if (t.target === 'home') {
+          travelHomeToBed();
         } else { // 'farm'
           _returnToFarmMeshes();
           const c = window.FormatUtils.clamp(t.targetCol, 0, COLS - 1);

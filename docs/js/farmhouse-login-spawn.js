@@ -50,5 +50,49 @@
     return true;
   }
 
-  global.FarmhouseLoginSpawn = Object.freeze({ placeInFarmhouse, frontDoor });
+  // Stands a player who is already indoors next to their bed, facing it. The
+  // double bed (a household's shared one) wins over the starter bed, any other
+  // real bed, then a bedroll. With no usable bed the player stays where they are.
+  // deps: { player, TILE, furniture, footprint(obj) -> {fw, fd},
+  //         sameRoom(bed, c, r), canStandAt(x, y), setFacingAngle(angle) }
+  function standBesideBed(deps) {
+    const { player, TILE, furniture, footprint, sameRoom, canStandAt } = deps || {};
+    const rank = bed => bed.key === 'doubleBed' ? 0 : bed.id === 'decor_starter_bed' ? 1 : bed.key === 'basicBed' ? 2 : 3;
+    const beds = (furniture || [])
+      .filter(obj => obj.area === 'interior' && ['doubleBed', 'basicBed', 'bedroll'].includes(obj.key))
+      .sort((a, b) => rank(a) - rank(b));
+    for (const bed of beds) {
+      const { fw, fd } = footprint(bed);
+      const cx = bed.col + fw / 2, cz = bed.row + fd / 2; // Bed centre in tiles.
+      const spots = [];
+      for (let r = bed.row - 1; r <= bed.row + fd; r++) {
+        for (let c = bed.col - 1; c <= bed.col + fw; c++) {
+          const offCol = c < bed.col || c >= bed.col + fw, offRow = r < bed.row || r >= bed.row + fd;
+          if (offCol !== offRow) spots.push({ c, r }); // Edge neighbours only: no corners, nothing under the bed.
+        }
+      }
+      // The chase camera sits behind the player, so prefer the spot with the most
+      // room at its back; then the one closest to the bed.
+      const distance = s => Math.hypot(s.c + 0.5 - cx, s.r + 0.5 - cz);
+      const roomBehind = s => {
+        const d = distance(s);
+        let steps = 0;
+        while (steps < 4 && sameRoom(bed, Math.floor(s.c + 0.5 + (s.c + 0.5 - cx) / d * (steps + 1)),
+          Math.floor(s.r + 0.5 + (s.r + 0.5 - cz) / d * (steps + 1)))) steps++;
+        return steps;
+      };
+      spots.sort((a, b) => roomBehind(b) - roomBehind(a) || distance(a) - distance(b));
+      const spot = spots.find(({ c, r }) => sameRoom(bed, c, r) && canStandAt((c + 0.5) * TILE, (r + 0.5) * TILE));
+      if (!spot) continue;
+      player.x = (spot.c + 0.5) * TILE;
+      player.y = (spot.r + 0.5) * TILE;
+      const angle = Math.atan2(cz - spot.r - 0.5, cx - spot.c - 0.5);
+      player.angle = angle;
+      deps.setFacingAngle?.(angle);
+      return true;
+    }
+    return false;
+  }
+
+  global.FarmhouseLoginSpawn = Object.freeze({ placeInFarmhouse, frontDoor, standBesideBed });
 })(window);
