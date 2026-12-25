@@ -577,23 +577,23 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261225h3051fc9"></script>
+  <script src="js/bandit-camps.js?v=20261225h4cf3503"></script>
   <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261225h46e64ed"></script>
-  <script src="js/ruined-fort-locks.js?v=20261225h71e1b48"></script>
+  <script src="js/ruined-fort-locks.js?v=20261225h56326d6"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261225h56f1a4f"></script>
-  <script src="js/ruined-forts.js?v=20261225he1be999"></script>
+  <script src="js/ruined-forts.js?v=20261225h596832d"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
   <script src="js/enemy-tier-progression.js?v=20261215animalBalanceAudit2"></script>
-  <script src="js/bounty-board.js?v=20261214kenkariCulture2"></script>
+  <script src="js/bounty-board.js?v=20261225h87353b9"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-config"></script>
@@ -694,7 +694,7 @@
        via init(), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.ProceduralTasks.init(...) during its own setup. -->
-  <script src="js/procedural-tasks.js?v=20261213requestRecovery2"></script>
+  <script src="js/procedural-tasks.js?v=20261225h451dd94"></script>
   <!-- Alchemy reagent plant scatter/pick (window.ReagentPlants) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load

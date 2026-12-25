@@ -1811,10 +1811,11 @@
   }
 
   // Reserves a ruined fort's ground (js/ruined-forts.js) like a camp footprint.
-  function stampFortSite(zoneId, locale, rng, savedSite) {
+  function stampFortSite(zoneId, locale, rng, savedSite, key) {
     const view = _banditZoneView(zoneId);
     if (!view) return null;
-    if (view.ruinedFort) return view.ruinedFort; // A re-seed keeps the reservation already made.
+    const reserved = (view.ruinedForts ||= new Map()); // One reservation per fort in this zone.
+    if (reserved.has(key)) return reserved.get(key); // A re-seed keeps the reservation already made.
     const placement = locale.placement;
     const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
       rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry };
@@ -1823,7 +1824,7 @@
     const instance = window.TemporaryLocales.stamp(view, locale, options);
     if (!instance) return null;
     _syncBanditFlora(zoneId, instance.removedObjectSnapshots, false);
-    view.ruinedFort = instance;
+    reserved.set(key, instance);
     return instance;
   }
 
@@ -1839,10 +1840,10 @@
     for (const { profile, state, site } of sites) if (state.hideoutGang) registerHideout(profile, state, site, cfg);
     for (const { profile, state, site } of sites) if (!state.hideoutGang) registerHideout(profile, state, site, cfg);
     const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
-    const fort = maxCamps > 0 ? window.RuinedForts?.siteForZone?.(zoneId, Math.max(0, Math.min(1, Number(cfg.campLifecycle?.fortChance ?? 0))),
-      (locale, rng, savedSite) => stampFortSite(zoneId, locale, rng, savedSite)) : null; // A ruined fort takes one camp slot.
-    if (fort) registerHideout(fort.profile, fort.state, fort.site, cfg);
-    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction)) - (fort ? 1 : 0);
+    const forts = maxCamps > 0 ? window.RuinedForts?.sitesForZone?.(zoneId, Math.max(0, Math.floor(Number(cfg.campLifecycle?.fortsPerZone ?? 0))),
+      (locale, rng, savedSite, key) => stampFortSite(zoneId, locale, rng, savedSite, key)) || [] : []; // On top of the camps: forts take no camp slot.
+    for (const fort of forts) registerHideout(fort.profile, fort.state, fort.site, cfg);
+    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
     const retirements = pendingRetirementsForZone(zoneId);
     let unrestored = 0;
     for (const entry of retirements) {
