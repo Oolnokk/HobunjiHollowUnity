@@ -1,6 +1,6 @@
 // Life Sapling: a shabby little root-totem offshoot that stays a nub in its tile
-// until a player comes near, then grows with LiveRootGrowth. Order: the bare
-// one-branch tree, then three vines down from the branch, then the wooden bowl
+// until a player comes near, then grows the way needlegrain does (the foliage
+// mesh rebuilt at rising growth). Order: the bare one-branch tree, then three vines down from the branch, then the wooden bowl
 // swells in the vines' cradle and fills with Life Water. A grown sapling is a
 // jug source (the same as a Root Totem basin) and a small respawn point. game.js
 // calls init(); forts place one through js/ruined-fort-furnishing.js, and in
@@ -15,7 +15,8 @@
   const TRUNK_Z = -0.2;             // Trunk sits back so the branch and bowl stay over the tile.
   const BOWL_DROP = 0.46;           // Branch tip to bowl rim.
   const BOWL_RADIUS = 0.2, BOWL_DEPTH = 0.13;
-  const BARK = { color: '#4a3424', texture: 'assets/textures/wibbly_surface.png' };
+  const BARK_COLOR = '#4a3424';
+  const GROWTH_STEPS = 30;          // Distinct meshes the tree passes through while growing.
   const VINE_COLOR = '#3f5b2c';
 
   const instances = new Set();
@@ -33,13 +34,13 @@
     group.name = 'lifeSapling';
     group.userData.furnitureKey = KEY;
     group.userData.lifeSapling = true;
-    const nub = new THREE.Mesh(new THREE.SphereGeometry(0.09, 7, 5), new THREE.MeshBasicMaterial({ color: BARK.color }));
+    const nub = new THREE.Mesh(new THREE.SphereGeometry(0.09, 7, 5), new THREE.MeshBasicMaterial({ color: BARK_COLOR }));
     nub.name = 'lifeSaplingNub';
     nub.scale.set(1, 0.45, 1);
     nub.position.set(0, 0.02, TRUNK_Z);
     nub.layers.enable(1);
     group.add(nub);
-    const instance = { group, state: 'dormant', time: 0, growth: null, vines: [], wood: [], bowl: null, liquid: null, disposed: false, options: {} };
+    const instance = { group, state: 'dormant', time: 0, step: -1, vines: [], wood: [], bowl: null, liquid: null, disposed: false, options: {} };
     group.userData.lifeSaplingInstance = instance;
     // Interior and ruin teardown dispose every geometry they own; that ends this sapling too.
     nub.geometry.addEventListener('dispose', () => dispose(instance));
@@ -67,8 +68,6 @@
     instance.disposed = true;
     instances.delete(instance);
     if (active?.instance === instance) active = null;
-    instance.growth?.dispose();
-    instance.tree?.traverse(mesh => { mesh.geometry?.dispose(); mesh.material?.dispose?.(); });
     for (const mesh of [...instance.vines, ...instance.wood, instance.bowl, instance.liquid]) mesh?.geometry.dispose();
   }
 
@@ -120,35 +119,26 @@
     return mesh;
   }
 
-  // Builds everything a grown sapling is made of, all at zero growth.
-  async function sprout(instance) {
-    instance.state = 'building';
+  // The tree's limbs at one growth value, barked like any other trunk.
+  function limbs(growth01) {
+    const meshes = [...root.FoliageGenerator.buildSaplingMesh('life', growth01).children];
+    for (const mesh of meshes) {
+      root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'trunks', 'cylindrical-stretch', { tint: BARK_COLOR, tintTreatment: 'body-sprite-tint' });
+    }
+    return meshes;
+  }
+
+  // Builds everything a grown sapling is made of, with the tree at zero growth.
+  function sprout(instance) {
     try {
-      const THREE = root.THREE;
-      const tree = root.FoliageGenerator.buildSaplingMesh('life');
-      for (const mesh of tree.children.slice(2)) { mesh.geometry.dispose(); tree.remove(mesh); } // The living roots weave the trunk and branch only.
-      instance.tree = tree;
-      const tip = tree.userData.saplingBranchTip.clone();
+      const tip = root.FoliageGenerator.buildSaplingMesh('life').userData.saplingBranchTip.clone();
       tip.z += TRUNK_Z;
-      const growth = await root.LiveRootGrowth.createAsync({
-        THREE, target: tree, rootFinish: BARK, revealFloor: true,
-        recipe: { seed: 'life-sapling', floorWidth: 0.62, floorDepth: 0.62, floorY: 0.012, branchCount: 5, duration: TREE_SECONDS,
-          radius: 0.03, branchRadius: 0.028, strandLimit: 22, floorDensity: 0.45, targetDensity: 4, floorLength: 0.6, targetLength: 2.2,
-          volumeFillDepth: 0.045, shapeInset: 0.004, curl: 0.45, knotDensity: 0.5, minRootRadius: 0.012, bend: 0.3 },
-      });
-      if (instance.disposed) { growth.dispose(); return; }
-      growth.group.position.z = TRUNK_Z;
       const rimY = tip.y - BOWL_DROP;
-      instance.growth = growth;
-      // The finished wood: smooth limbs like any other tree's, grown over the woven roots.
-      const wood = root.FoliageGenerator.buildSaplingMesh('life');
-      instance.fork = wood.userData.saplingFork;
-      instance.wood = [...wood.children];
+      instance.wood = limbs(0);
+      instance.step = 0;
       for (const mesh of instance.wood) {
-        root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'trunks', 'cylindrical-stretch', { tint: BARK.color, tintTreatment: 'body-sprite-tint' });
         mesh.position.z = TRUNK_Z;
         mesh.layers.enable(1);
-        mesh.visible = false;
       }
       instance.vines = vineMeshes(tip, rimY);
       instance.bowl = bowlMesh();
@@ -157,7 +147,7 @@
       instance.liquid = liquidMesh();
       instance.liquid.position.set(tip.x, rimY - 0.028, tip.z);
       instance.liquid.visible = false;
-      instance.group.add(growth.group, ...instance.wood, ...instance.vines, instance.bowl, instance.liquid);
+      instance.group.add(...instance.wood, ...instance.vines, instance.bowl, instance.liquid);
       instance.state = 'growing';
     } catch (error) {
       instance.state = 'failed';
@@ -166,27 +156,20 @@
     }
   }
 
-  // Live roots weave up out of the tile, smooth wood swells over them, and the
-  // loose strands draw back into the ground. t runs 0..1 over TREE_SECONDS.
-  function weave(instance, t) {
-    const span = (from, to) => smooth((t - from) / (to - from));
-    // Each limb swells from where it sprouts (the branch from its fork), so it is
-    // always a whole closed shape and never a half-drawn tube.
-    instance.wood.forEach((mesh, part) => { // Trunk, branch, then the roots.
-      const [from, to] = part === 0 ? [0.3, 0.7] : part === 1 ? [0.62, 0.85] : [0.25, 0.6];
-      const size = span(from, to), fork = part === 1 ? instance.fork : null;
-      mesh.visible = size > 0;
-      mesh.scale.setScalar(Math.max(0.001, size));
-      mesh.position.set((fork?.x || 0) * (1 - size), (fork?.y || 0) * (1 - size), TRUNK_Z + (fork?.z || 0) * (1 - size));
+  // Swaps in the next size of each limb, keeping its mesh and material.
+  function grow(instance, growth01) {
+    const step = Math.round(clamp01(growth01) * GROWTH_STEPS);
+    if (step === instance.step) return;
+    instance.step = step;
+    limbs(step / GROWTH_STEPS).forEach((next, i) => {
+      instance.wood[i].geometry.dispose();
+      instance.wood[i].geometry = next.geometry;
     });
-    if (!instance.growth) return;
-    if (t >= 1) { instance.growth.dispose(); instance.growth = null; return; }
-    instance.growth.setProgress(t < 0.82 ? clamp01(t / 0.55) : clamp01((1 - t) / 0.18));
   }
 
   function advance(instance, seconds) {
     instance.time += seconds;
-    weave(instance, instance.time / TREE_SECONDS);
+    grow(instance, smooth(instance.time / TREE_SECONDS));
     // Vines only start once the tree is complete; the bowl waits for the vines.
     const vine = smooth((instance.time - TREE_SECONDS) / VINE_SECONDS);
     for (const mesh of instance.vines) mesh.geometry.setDrawRange(0, Math.floor(mesh.geometry.index.count * vine / 30) * 30);
@@ -236,7 +219,6 @@
     for (const instance of instances) {
       if (instance.state === 'failed' || !isLive(instance)) continue;
       if (instance.state === 'growing') advance(instance, seconds);
-      if (instance.state === 'building') continue;
       const at = instance.group.getWorldPosition(scratch.value);
       // Indoors in a fort the whole room activates it; anywhere else, a radius.
       if (instance.site === undefined) instance.site = root.RuinedForts?.saplingSite?.(area, at.x, at.z) || null;

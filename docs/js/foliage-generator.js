@@ -3317,8 +3317,11 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
   // A shabby bare sapling (js/life-sapling.js): one wonky trunk, one drooping
   // branch, a few surface roots, no leaves. It stands at the origin and its
   // branch reaches toward +Z. Built like the game's trees: one smooth tapered
-  // tube per limb, every tube ordered base to tip so it can be revealed.
-  function buildSaplingGroup(seedU32) {
+  // tube per limb. Grows like needlegrain: the whole plant is rebuilt at
+  // growth01, with lengths and thicknesses easing up to full size.
+  function buildSaplingGroup(seedU32, growth01 = 1) {
+    const g01 = clamp01(growth01);
+    const gLen = lerp(0.25, 1, g01), gRad = lerp(0.4, 1, g01);
     const DOWN = new T.Vector3(0, -1, 0);
     const bark = hslMat(27, 0.38, 0.2);
     const limb = (name, options) => {
@@ -3330,24 +3333,23 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       return { mesh, spine: chain.spine };
     };
     const closed = t01 => Math.min(1, Math.sqrt(Math.max(0, 1 - t01) / 0.08)); // Rounds a tip off.
-    const trunk = limb('saplingTrunk', { length: 0.58, ringSegments: 24, wonk: 0.2,
-      origin: new T.Vector3(0, -0.02, 0), direction: new T.Vector3(0, 1, 0.02),
-      radiusFn: t01 => (0.125 - t01 * 0.055 + Math.max(0, 0.35 - t01) ** 2 * 0.55) * closed(t01) });
+    const trunk = limb('saplingTrunk', { length: 0.58 * gLen, ringSegments: 24, wonk: 0.2,
+      origin: new T.Vector3(0, -0.02 * gLen, 0), direction: new T.Vector3(0, 1, 0.02),
+      radiusFn: t01 => (0.125 - t01 * 0.055 + Math.max(0, 0.35 - t01) ** 2 * 0.55) * gRad * closed(t01) });
     const fork = trunk.spine.pts[Math.round((trunk.spine.pts.length - 1) * 0.82)];
-    const branch = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 0.66, ringSegments: 22, wonk: 0.08, curl: 0.2,
+    const branch = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 0.66 * gLen, ringSegments: 22, wonk: 0.08, curl: 0.2,
       origin: fork.clone(), direction: new T.Vector3(0, 0.55, 1),
-      radiusFn: t01 => (0.064 - t01 * 0.034) * closed(t01) });
+      radiusFn: t01 => (0.064 - t01 * 0.034) * gRad * closed(t01) });
     const roots = [0, 1, 2, 3, 4].map(i => {
       const angle = i * Math.PI * 2 / 5 + (i % 2) * 0.35 + 0.5;
       const x = Math.cos(angle), z = Math.sin(angle);
-      return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: 0.34 + (i % 3) * 0.07,
+      return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: (0.34 + (i % 3) * 0.07) * gLen,
         ringSegments: 16, radialSegments: 9, wonk: 0.16, curl: 0.1,
-        origin: new T.Vector3(x * 0.05, 0.13, z * 0.05), direction: new T.Vector3(x, -0.34, z),
-        radiusFn: t01 => 0.068 * (1 - t01 * 0.88) }).mesh;
+        origin: new T.Vector3(x * 0.05 * gRad, 0.13 * gLen, z * 0.05 * gRad), direction: new T.Vector3(x, -0.34, z),
+        radiusFn: t01 => 0.068 * (1 - t01 * 0.88) * gRad }).mesh;
     });
     const group = new T.Group();
     group.add(trunk.mesh, branch.mesh, ...roots);
-    group.userData.saplingFork = fork.clone();
     group.userData.saplingBranchTip = branch.spine.pts[branch.spine.pts.length - 1].clone();
     return group;
   }
@@ -3369,8 +3371,8 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     liteTreeStats: () => ({ ..._liteStats, cachedVariants: _liteVariantCache.size }),
     setIdentityTreeMatrixFastPath: value => { identityTreeMatrixFastPath = value !== false; return identityTreeMatrixFastPath; },
     identityTreeMatrixStats: () => ({ enabled: identityTreeMatrixFastPath, ...treeMatrixStats }),
-    buildSaplingMesh(seed) {
-      return buildSaplingGroup(xfnv1a(`sapling_${seed}`));
+    buildSaplingMesh(seed, growth01 = 1) {
+      return buildSaplingGroup(xfnv1a(`sapling_${seed}`), growth01);
     },
     buildLogMesh(options) {
       return buildGeneratedLogMesh(options);

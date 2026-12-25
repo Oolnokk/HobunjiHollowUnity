@@ -799,9 +799,6 @@
     let progress = 0, direction = 0, disposed = false; // Per-instance animation state, independent of purpose/trigger.
     const apply = () => {
       const extent=smooth(progress / stageStart);
-      if(options.revealFloor)for(const mesh of floorMeshes){ // Otherwise the floor mat is permanent cover, present from the start.
-        if(!revealStrands(mesh,extent))mesh.geometry.setDrawRange(0,Math.floor(mesh.userData.fullDrawCount*extent/3)*3);
-      }
       for (let i = 0; i < branches.length; i++) {
         // Small per-branch offsets keep the growth organic without changing the authored final pose.
         const phase = clamp((extent - (i % 4) * .065) / (1 - (i % 4) * .065), 0, 1);
