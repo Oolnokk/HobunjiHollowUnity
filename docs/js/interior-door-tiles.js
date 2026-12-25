@@ -21,6 +21,8 @@
   const FURNITURE_KEY = 'woodenDoor';
   const JAIL_BAR_KEY = 'jailBars'; // Static partition uses the same carved wood as the gate.
   const JAIL_DOOR_KEY = 'jailDoor'; // Authored swinging gate, deliberately never auto-paired.
+  const BARRED_FURNITURE_KEY = 'barredDoor'; // One piece: the wooden door, its frame, and the bars that slide back into that frame.
+  const BAR_SLIDE_S = 1.6;
   const DOUBLE_FURNITURE_KEY = 'doubleWoodenDoor'; // Two-tile doors use the independently authored seven-part assembly.
   const ROTATION_DEG = Object.freeze({ south: 0, west: 90, north: 180, east: 270 }); // Same facing convention as entry-tunnel-door-furniture.js.
   const SIDES = Object.freeze({ north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] });
@@ -294,7 +296,39 @@
   }
 
   function custodyLocked(entry) { return (entry.jail && window.JailSystem?.locked?.(entry.mapId, entry.col, entry.row) === true) || !!fortLock(entry); }
-  function fortLock(entry) { return window.RuinedForts?.doorLock?.(entry.mapId, entry.col, entry.row) || null; } // Ruined fort vaults and barred doors.
+  const BARS_MOVING = Object.freeze({ label: 'The bars are sliding back', message: 'Wait for the bars to slide clear.' });
+  function fortLock(entry) { // Ruined fort vaults and barred doors.
+    return window.RuinedForts?.doorLock?.(entry.mapId, entry.col, entry.row) || (entry.lockBars?.some(bar => bar.t < 1) ? BARS_MOVING : null);
+  }
+
+  // A barred door carries `lockBars` in its definition: which part slides, how
+  // far along the frame, and the fittings that belong to it. mapData.barredDoors
+  // lists { tile: [col, row], bars: n }; a door with fewer bars leaves the rest off.
+  function barsAt(mapData, record) {
+    if (record.jail || record.tiles.length !== 1) return 0;
+    return mapData?.barredDoors?.find(({ tile }) => tile[0] === record.col && tile[1] === record.row)?.bars || 0;
+  }
+  function barredDefinition(data, count) {
+    const unused = new Set((data.lockBars || []).slice(count).flatMap(bar => bar.partIds));
+    return { ...data, lockBars: data.lockBars.slice(0, count), parts: data.parts.filter(part => !unused.has(part.id)) };
+  }
+  const barDrawn = (entry, i) => window.RuinedForts?.barDrawn?.(entry.mapId, i) !== false;
+  function placeBar(bar) { bar.mesh.position.x = bar.from + bar.slide * bar.t * bar.t * (3 - 2 * bar.t); }
+  function mountBars(entry, definition) {
+    entry.lockBars = definition.lockBars.map((bar, i) => {
+      const mesh = entry.group.userData.meshById.get(bar.partId);
+      return { mesh, from: mesh.position.x, slide: bar.slideX, t: barDrawn(entry, i) ? 1 : 0 };
+    });
+    entry.lockBars.forEach(placeBar);
+  }
+  function slideBars(entry, dt) {
+    for (let i = 0; i < entry.lockBars.length; i++) {
+      const bar = entry.lockBars[i];
+      if (bar.t >= 1 || !barDrawn(entry, i)) continue; // Also catches levers pulled out on the roof.
+      bar.t = Math.min(1, bar.t + dt / BAR_SLIDE_S);
+      placeBar(bar);
+    }
+  }
 
   function interactableFor(entry) {
     return {
@@ -337,10 +371,11 @@
     // Known before any door asset loads; map-switch doors are not between rooms.
     state.doorways = new Set(tiles.filter(r => !r.exitId).flatMap(r => r.tiles).map(t => keyOf(t.col, t.row)));
     if (!tiles.length && !bars.length) return state;
-    const [data, jailDoorData, jailBarData] = await Promise.all([
+    const [data, jailDoorData, jailBarData, barredData] = await Promise.all([
       tiles.some(record => !record.jail) ? loadDoorData() : null,
       tiles.some(record => record.jail) ? loadDoorData(JAIL_DOOR_KEY) : null,
       bars.length ? loadDoorData(JAIL_BAR_KEY) : null,
+      tiles.some(record => barsAt(mapData, record) > 0) ? loadDoorData(BARRED_FURNITURE_KEY) : null,
     ]); // Ordinary interiors never request jail assets.
     // A farmhouse rebuild can supersede this scene while the authored door
     // loads. Never let an old async completion register stale door mechanisms.
@@ -371,7 +406,8 @@
     const objectById = new Map();
     for (const record of tiles) {
       const { col: c, row: r } = record; // Coordinates used to place and register this door.
-      const definition = record.jail ? jailDoorData : record.tiles.length === 2 ? pairedData : data; // Never substitute a solid slab for a jail gate.
+      const barCount = barredData?.lockBars ? barsAt(mapData, record) : 0;
+      const definition = barCount ? barredDefinition(barredData, barCount) : record.jail ? jailDoorData : record.tiles.length === 2 ? pairedData : data; // Never substitute a solid slab for a jail gate.
       if (!definition || (record.jail && !definition.parts?.length)) continue;
       const group = window.AuthoredFurniture.buildGroup(definition, 0x8b6540);
       if (!group) continue;
@@ -392,9 +428,10 @@
       }
       entry.jail = !!record.jail;
       entry.mapId = mapId; // Used by the shared jail sentence to identify the occupied gate.
+      if (barCount) mountBars(entry, definition);
       state.doors.push(entry);
       if (!entry.jail) state.lightDoors.push(entry); // Bar gaps must not act like opaque wooden panels.
-      records.push({ id, itemKey: record.jail ? 'jailDoorFurniture' : record.tiles.length === 2 ? 'doubleWoodenDoorFurniture' : 'woodenDoorFurniture' });
+      records.push({ id, itemKey: record.jail ? 'jailDoorFurniture' : record.tiles.length === 2 ? 'doubleWoodenDoorFurniture' : barCount ? 'barredDoorFurniture' : 'woodenDoorFurniture' });
       objectById.set(id, group);
       if (!entry.exitId) for (const tile of entry.tiles) registerInteractable?.(tile.col, tile.row, interactableFor(entry)); // Map-switch doors keep the existing Enter/Leave action.
     }
@@ -420,6 +457,7 @@
     const state = maps.get(mapId);
     if (!state) return;
     for (const entry of state.doors) {
+      if (entry.lockBars) slideBars(entry, dt);
       if (custodyLocked(entry)) {
         if (entry.active) { entry.handOpened = false; entry.idleFor = 0; setOpen(entry, false); }
         continue;
@@ -445,12 +483,13 @@
     tick(area, dt, deps.getNpcTiles?.(area) || [], deps.getPlayerTile?.() || null);
   }
 
-  // x/z/half in tile units, same convention as AreaFootprintBlockers.
-  function blocksBox(area, x, z, half = 0, worldY = null) {
+  // x/z/half in tile units, same convention as AreaFootprintBlockers. opaqueOnly
+  // asks about doors that hide what is behind them, which jail bars do not.
+  function blocksBox(area, x, z, half = 0, worldY = null, opaqueOnly = false) {
     const state = maps.get(area);
     if (!state) return false;
     for (const entry of state.doors) {
-      if (entry.exitId || !isBlocked(entry)) continue; // A map-switch doorway must remain reachable even while its mesh is closed.
+      if (entry.exitId || (opaqueOnly && entry.jail) || !isBlocked(entry)) continue; // A map-switch doorway must remain reachable even while its mesh is closed.
       // Footstep callers omit worldY and retain full blocking; actual arrows can pass above/below a finite door.
       if (Number.isFinite(worldY) && Number.isFinite(entry.projectileBottomY) && Number.isFinite(entry.projectileTopY)
         && (worldY + half < entry.projectileBottomY || worldY - half > entry.projectileTopY)) continue;

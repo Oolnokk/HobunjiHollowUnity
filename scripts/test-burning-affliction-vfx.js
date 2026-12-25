@@ -168,7 +168,7 @@ const rangeEnd = combatCore.indexOf('  function spawnMeleeTrail(',rangeStart);
 assert.ok(rangeStart>=0 && rangeEnd>rangeStart);
 const player={x:0,y:0}, scene={};
 const deps={TILE:64,player,getCurrentArea:()=> 'forest',getActiveScene:()=>scene};
-windowStub.Combat.shouldPresentCombatVfx=vm.runInNewContext('(function(deps){'+combatCore.slice(rangeStart,rangeEnd)+';return shouldPresentCombatVfx;})',{})(deps);
+windowStub.Combat.shouldPresentCombatVfx=vm.runInNewContext('(function(deps){'+combatCore.slice(rangeStart,rangeEnd)+';return shouldPresentCombatVfx;})',{window:windowStub})(deps);
 Object.assign(enemy,{x:24*64+1,y:0,areaId:'forest'});
 burning.set(enemy,8);
 assert.equal(api.syncEntity(enemy,enemyGroup),false,'far enemies never allocate a burning emitter');

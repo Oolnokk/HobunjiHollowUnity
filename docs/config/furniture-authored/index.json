@@ -438,6 +438,10 @@
       "file": "config/furniture-authored/woodenDoor.json"
     },
     {
+      "key": "barredDoor",
+      "file": "config/furniture-authored/barredDoor.json"
+    },
+    {
       "key": "jailBars",
       "file": "config/furniture-authored/jailBars.json"
     },

@@ -592,6 +592,33 @@
     return true;
   }
 
+  // The game's knockback, prone-throw and wind sweeps own horizontal travel on
+  // a raised support; this keeps the body on that support afterwards, or starts
+  // a real fall once it is shoved past an open edge. Returns true when the fall
+  // took over the rest of the shove (velocity in px/s, over secondsLeft).
+  function followForcedMove(vxPxS, vyPxS, secondsLeft = 0) {
+    const player = deps?.player, state = player?._freeJump;
+    if (state?.phase !== 'supported' || !(player.health > 0)) return false;
+    const support = highestSupport(player.x / deps.TILE, player.y / deps.TILE, state.feetY + CONFIG.maxStepUp);
+    if (support && support.y >= state.feetY - CONFIG.maxStepUp) {
+      state.feetY = support.y;
+      if (support.kind === 'ground') { reset(player, 'shoved onto ground'); player.physicalFeetY = support.y; }
+      else setElevation(player, state);
+      return false;
+    }
+    const speed = Math.hypot(vxPxS, vyPxS), dirX = speed > 1e-6 ? vxPxS / speed : 0, dirY = speed > 1e-6 ? vyPxS / speed : 0;
+    state.phase = 'air';
+    state.vy = 0;
+    state.launchGround = state.feetY; // The drop is measured from the edge just left.
+    markWindFall(state, { windX: dirX, windY: dirY }, state.feetY); // Lands like a knockback off a real cliff.
+    window.KnockbackCollisionImpact?.cancel?.(player);
+    receiveKnockback(dirX, dirY, speed * Math.min(1, 9 * Math.max(0, secondsLeft))); // Airborne impulses decay at 9/s, so this covers the distance the shove had left.
+    if (player.prone) knockProne();
+    setElevation(player, state);
+    debug.lastEvent = 'shoved off raised support';
+    return true;
+  }
+
   function tick(dt) {
     const player = deps?.player, state = player?._freeJump;
     if (!state) return false;
@@ -600,7 +627,7 @@
       (player.prone && state.phase !== 'air' && state.phase !== 'supported') ||
       player.climbing || player.onBranch || player.onCliffBalcony || player.onClimbSurface ||
       (player.dodging && state.phase !== 'air' && state.phase !== 'supported' && state.source !== 'rope swing' && state.source !== 'ruin rope swing') ||
-      (player.lunging && !player.prone) || (player.knockbackT > 0 && state.phase !== 'air')) { // Airborne hits and prone must not cancel gravitational elevation.
+      (player.lunging && !player.prone) || (player.knockbackT > 0 && state.phase === 'rope')) { // Hits in the air or on a raised support, and prone, must not cancel physical elevation.
       reset(player, 'jump interrupted/area changed');
       return false; // Let the native action/movement handler proceed in this frame.
     }
@@ -615,6 +642,10 @@
       state.feetY = Number.isFinite(state.y) ? state.y : state.feetY;
       setElevation(player, state);
       return true; // Ruin rope flight shares state but keeps its special layered sweep and deadly pit checks.
+    }
+    if (state.phase === 'supported' && player.knockbackT > 0 && !player.dodging) {
+      setElevation(player, state);
+      return false; // The game's shove sweep moves the body at this height, then followForcedMove settles its support.
     }
     const nativeDodge=!!player.dodging && (state.phase==='air'||state.phase==='supported'); // Gravity/support remain here, but game.js must advance the real dodge timer and swept dash after this tick.
     let remaining = clamp(number(dt, 0), 0, CONFIG.maxFrameSeconds);
@@ -733,6 +764,9 @@
     start, startVault, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
     leaveRoofSupport,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
+    followForcedMove,
+    // Where a shove may push the body on its current raised support: the same walls and railings that stop it walking.
+    canOccupySupported: (x, z) => blockingReason(x, z, deps.player._freeJump.feetY) === null,
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
     // Independent of the local player's grounded/airborne state; always
     // honor railings for the compound NPC footprint. The native player-sized

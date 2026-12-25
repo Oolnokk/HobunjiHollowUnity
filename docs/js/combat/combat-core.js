@@ -943,6 +943,7 @@
   }
 
   const COMBAT_VFX_RANGE_TILES = 24; // Same local visual budget as other wilderness emitters; gameplay damage is never gated here.
+  // Too far away, or behind a wall or closed door: no particles for that actor.
   function shouldPresentCombatVfx(actor, scene = null) {
     const player = deps?.player;
     if (!actor || !player || actor === player) return true;
@@ -953,7 +954,7 @@
     const tile = Number(deps.TILE);
     const dx = Number(actor.x) - Number(player.x), dy = Number(actor.y) - Number(player.y);
     if (!(tile > 0) || !Number.isFinite(dx + dy)) return true; // Fail open for isolated preview/editor hosts.
-    return dx * dx + dy * dy <= (tile * COMBAT_VFX_RANGE_TILES) ** 2;
+    return dx * dx + dy * dy <= (tile * COMBAT_VFX_RANGE_TILES) ** 2 && window.RangedWeapons?.hiddenFromView?.(actor) !== true;
   }
 
   function spawnMeleeTrail(opts = {}) {
