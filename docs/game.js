@@ -18217,6 +18217,9 @@
           if (fromScene) { fromScene.remove(playerMesh); fromScene.remove(playerGroundShadow); fromScene.remove(toolHolder); }
           _currentBuildingMapId = null;
           currentArea = returnArea;
+          if (returnArea === 'town' && farmPlayerSave && !exitTransition?.outdoorSpawn) { // Ordinary doors never return to a rooftop hatch (js/town-zone-buildings.js).
+            farmPlayerSave = { ...farmPlayerSave, ...window.TownZoneBuildings.groundDoorReturn(departingMapId, farmPlayerSave.x, farmPlayerSave.y, TILE) };
+          }
           if (farmPlayerSave) {
             player.x = farmPlayerSave.x; player.y = farmPlayerSave.y;
             setPlayerFacingInstant(farmPlayerSave.angle + Math.PI, { clearLook: true, syncCamera: true });
