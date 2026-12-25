@@ -1,6 +1,6 @@
-// Snow or moss lying on the up-facing sides of WallBuilder bricks.
+// Snow or moss lying on the up-facing sides of WallBuilder bricks and roof shingles.
 //
-// One effect for every exterior brick building. It is render-only: each brick
+// One effect for every exterior brick building. It is render-only: each piece
 // keeps its geometry, and its upper faces are re-textured with the same PNG,
 // unlit like the ground's snow cap (js/environment-surface-micro-plateau.js
 // owns that texture), stretched once over the face through the brick's own UVs.
@@ -10,8 +10,8 @@
 //   moss       always covered, green         (Southern Cloud Forest forts)
 //
 // Structure builders pass `topCoat: BrickTopCoat.kindFor(area, { fort })` to
-// HousePieceGen, which calls apply(). Shingle roofs are coated too with ?roofSnow=1. Interiors and path bricks pass nothing
-// and keep the untouched shared brick material.
+// HousePieceGen, which calls apply(). Interiors and path bricks pass nothing and
+// keep the untouched shared brick material.
 (() => {
   'use strict';
   if (typeof window === 'undefined' || window.BrickTopCoat) return;
@@ -19,7 +19,7 @@
   const KINDS = Object.freeze({
     snow: Object.freeze({ tint: [1, 1, 1], amount: () => 1 }),
     shiftSnow: Object.freeze({ tint: [1, 1, 1], amount: () => window.TothalBlizzard?.currentState?.().snow || 0 }),
-    moss: Object.freeze({ tint: [0.40, 0.53, 0.20], amount: () => 1 }),
+    moss: Object.freeze({ tint: [0.33, 0.44, 0.165], amount: () => 1 }),
   });
   // A face is covered once its upward tilt (1 = level) passes a limit that
   // falls from BARE to FULL as the coat builds up; noise frays the edge.
@@ -27,9 +27,6 @@
   // The PNG's black ink border would fill most of a narrow ledge, so faces are
   // stretched over the art inside it.
   const INK_INSET = 0.1;
-
-  // Preview: `?roofSnow=1` also coats shingle roofs. Off by default.
-  const ROOFS = new URLSearchParams(window.location?.search || '').get('roofSnow') === '1';
 
   const states = {};   // kind -> { amount: { value } }, shared by every coat of that kind
   const coats = new Map(); // shared source material -> { kind: coat }; one or two brick templates only
@@ -168,7 +165,7 @@
     return false;
   }
 
-  // Coats every brick in a built structure. `owned`: its brick materials are
+  // Coats every brick and shingle in a built structure. `owned`: its materials are
   // private to it already (farm colours), so they are patched in place.
   function apply(group, kind, { owned = false, ownedShingles = owned } = {}) {
     if (!KINDS[kind] || !group?.traverse || !window.THREE) return group;
@@ -177,7 +174,7 @@
     group.traverse(mesh => {
       if (!mesh.isMesh) return;
       const brick = mesh.isInstancedMesh && mesh.parent?.userData.isWallBricks;
-      if (!brick && !(ROOFS && isShingle(mesh, group))) return;
+      if (!brick && !isShingle(mesh, group)) return;
       const change = material => ((brick ? owned : ownedShingles) ? install(material, kind) : coated(material, kind));
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(change) : change(mesh.material);
     });
@@ -196,6 +193,6 @@
   });
   window.RuntimeFrameScheduler?.register?.('brick-top-coat', update, {
     owner: 'BrickTopCoat',
-    description: 'Keeps snow on house and barn bricks in step with the Tothal Shift clock.',
+    description: 'Keeps snow on house and barn bricks and roofs in step with the Tothal Shift clock.',
   });
 })();
