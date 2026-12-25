@@ -112,6 +112,7 @@
     const frame = holder.getWorldQuaternion(new THREE.Quaternion()), unframe = frame.clone().invert();
     const local = unframe.clone().multiply(right).multiply(rightBasis);
     local.set(local.x, -local.y, -local.z, local.w);
+    local.multiply(new THREE.Quaternion(0, 1, 0, 0)); // Half-roll about the fingers: the palm faces up into the neck it sits under.
     const left = frame.clone().multiply(local).multiply(leftBasis.clone().invert()).normalize();
     const reach = new THREE.Vector3(seat.x, seat.y, seat.z).multiplyScalar(handUnit).applyQuaternion(right);
     if (offsetFor) reach.add(offsetFor(right));

@@ -44,9 +44,9 @@ for (const calibration of [new THREE.Quaternion(), halfTurn.clone(), tilt]) {
     .applyQuaternion(basis).add(new THREE.Vector3(0.011, -0.009, 0.023)).applyQuaternion(quaternion).add(position);
   for (const [x, y, z] of [[0, 0, 0], [0.05, 0, 0], [0, 0.05, 0], [0, 0, 0.05]]) {
     const point = new THREE.Vector3(x, y, z);
-    const expected = render(rightSocket, rightQ, rightBasis, -1, point); // The right model is the left one flipped in X.
+    const expected = render(rightSocket, rightQ, rightBasis, -1, new THREE.Vector3(-x, y, -z)); // Right model = left flipped in X; then a half-roll about the fingers (model Y).
     const actual = render(left.position, left.quaternion, leftBasis, 1, point);
-    assert(actual.distanceTo(new THREE.Vector3(-expected.x, expected.y, expected.z)) < 1e-6, 'the neck hand must mirror the seated right hand');
+    assert(actual.distanceTo(new THREE.Vector3(-expected.x, expected.y, expected.z)) < 1e-6, 'the neck hand must be the seated right hand mirrored, palm turned up into the neck');
   }
 }
 

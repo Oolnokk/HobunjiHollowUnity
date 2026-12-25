@@ -368,8 +368,9 @@
     },
   };
   const kurrayaSharedNotePose = { // Note phases share a position and grip relationship; roll, elbows, hand height and body sink are authored separately.
-    x: 0.27, y: 0.08, z: 0.03, pitch: 0, yaw: 0, bodyYaw: 0,
-    headRelative: false,
+    x: 0.0263, y: 0.6513, z: 0.03, pitch: 0, yaw: 0, bodyYaw: 0, // Posterior offset; y is a fraction of the spine's length.
+    headRelative: false, posteriorRelative: true,
+    posteriorHandOrigin: { x: 0.0387, y: 0.0054, z: 0, spine: 0.3171 }, // Keeps the plucking hand where it was authored.
     shoulderAim: { grip: false, palmNormal: false },
     secondaryGrip: { enabled: true, percent: 50, primaryPercent: 50 },
     dualWield: { enabled: false },
@@ -381,12 +382,12 @@
     version: 1, kind: 'hobunji_held_action_animation', name: 'Kurraya — Play Note',
     actionId: 'kurraya_play_note', style: 'thrust', sequence: 'attack',
     durationS: 0.32, windupFrac: 0.18, strikeFrac: 0.34, holdFrac: 0.62,
-    headRelative: false, toolEndFlip: false, gripMode: 'palm-parallel',
+    headRelative: false, posteriorRelative: true, toolEndFlip: false, gripMode: 'palm-parallel',
     poses: {
       neutral: { ...copyKurrayaNotePose(), roll: 7, scale: 0.85, bodySink: 0 }, // Latest authored rest posture; Windup deliberately rolls a further -2°.
-      windup: { ...copyKurrayaNotePose(), roll: 5 },
+      windup: { ...copyKurrayaNotePose(), x: 0.0261, roll: 5 },
       strike: {
-        ...copyKurrayaNotePose(), roll: 11,
+        ...copyKurrayaNotePose(), x: 0.0268, roll: 11,
         elbows: { left: { x: 0.155, y: -0.15, z: 0.02 }, right: { x: -0.17, y: -0.28, z: 0.11 } },
         rightHand: { enabled: true, x: -0.13, y: 0.1, z: 0.085, roll: 52 },
         bodySink: 3, // Same body/leg stance sink channel used by the flute, but much subtler.
