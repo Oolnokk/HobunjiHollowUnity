@@ -444,7 +444,7 @@
       if (!piece || entry.stage !== 'built' || !deps.getFarmBuildings().includes(entry)) return;
       _disposeMesh(entry._mesh);
       entry._mesh = HousePieceGen.buildGroupFromPiece(THREE, _prepareBarnPiece(piece, entry), entry.col, entry.row, {
-        wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _barnWbDefaults, farmNaturalColors: window.FarmWorldSettings?.current(),
+        topCoat: window.BrickTopCoat?.kindFor('farm'), wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: true, wbOpts: _barnWbDefaults, farmNaturalColors: window.FarmWorldSettings?.current(),
         ..._barnFaceMats(),
         rotationDeg: ((4 - rotationOf(entry)) % 4) * 90, // HousePieceGen's signed planar transform is opposite farm-grid clockwise turns.
       });

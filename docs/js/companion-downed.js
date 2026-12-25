@@ -20,6 +20,7 @@
   const CONFIG = Object.freeze({
     autoReviveSeconds: 60,       // Base wait before a downed companion gets up by itself.
     reviveSecondsPerPulse: 1,    // Extra rally time removed per half-second of direct rescue.
+    downedReviveSecondsPerPulse: 5.5, // Same, while the owner is downed too: a full 60 s rally takes ~5 s, so it fits inside the owner's bleed-out.
     totemHoldSeconds: 3,         // Base held-Interact duration on a Root Totem (also teleports the pet).
     reviveHealthFraction: 0.5,   // Health fraction restored on any revive.
     reviveReachTiles: 2.4,       // How close the reviver must be to the companion.
@@ -28,6 +29,7 @@
     aimSlackTiles: 1.6,          // Reticle slack around the companion/totem, like the corpse hold lookup.
     downedScaleY: 0.42,          // Flattened "lying down" squash reused from the attack-crouch renderer.
     reviveInvulnSeconds: 1.5,
+    downedReviveInvulnSeconds: 4, // Revived by its downed owner: time to reach them and start the return revive.
   });
 
   const downed = new Map(); // stableId -> { remainingS, totalS, name, episode }
@@ -131,11 +133,11 @@
     return { x: master.x, y: master.y };
   }
 
-  function standUp(actor, { teleport, healthFraction }) {
+  function standUp(actor, { teleport, healthFraction, invulnSeconds = CONFIG.reviveInvulnSeconds }) {
     delete actor._downed;
     actor.scaleY = 1;
     actor.health = Math.max(1, Math.round(effectiveMaxHealth(actor) * healthFraction));
-    actor.invulnUntil = performance.now() + CONFIG.reviveInvulnSeconds * 1000;
+    actor.invulnUntil = performance.now() + invulnSeconds * 1000;
     actor.retreatT = 0;
     actor._stage = null;
     actor._deathTransitionStarted = false;
@@ -157,7 +159,7 @@
       if (candidate._downed && candidate.stableId === stableId) { actor = candidate; break; }
     }
     if (actor) {
-      standUp(actor, { teleport: opts.teleport === true, healthFraction });
+      standUp(actor, { teleport: opts.teleport === true, healthFraction, invulnSeconds: opts.invulnSeconds });
       if (opts.teleport === 'deferred') actor._reviveTeleportPending = true;
       if (!opts.silent) deps.showToast?.(`🐾 ${displayName(actor, stableId)} is back on their feet.`, true);
     }
@@ -185,9 +187,20 @@
     const record = downed.get(stableId);
     if (!record || !Number.isSafeInteger(pulses) || pulses <= 0) return false;
     const multiplier = holdSecondsFor(stableId, 1, reviver); // Existing owner/anyone perks increase assistance speed.
-    record.remainingS = Math.max(0, record.remainingS - pulses * CONFIG.reviveSecondsPerPulse / multiplier);
-    if (record.remainingS <= 1e-9) return revive(stableId, { reason });
-    return false;
+    const fromDownedOwner = reviver === deps?.player && ownerDowned();
+    const perPulse = fromDownedOwner ? CONFIG.downedReviveSecondsPerPulse : CONFIG.reviveSecondsPerPulse;
+    record.remainingS = Math.max(0, record.remainingS - pulses * perPulse / multiplier);
+    if (record.remainingS > 1e-9) return false;
+    return finishDirectRevive(stableId, reason, fromDownedOwner);
+  }
+
+  // A companion helped up by its downed owner returns the favour by default,
+  // whatever standing order is selected; the command wheel can still override it.
+  function finishDirectRevive(stableId, reason, fromDownedOwner) {
+    if (!fromDownedOwner) return revive(stableId, { reason });
+    const revived = revive(stableId, { reason, invulnSeconds: CONFIG.downedReviveInvulnSeconds });
+    if (revived) window.CompanionCommandWheel?.returnRescue?.();
+    return revived;
   }
 
   function getReviveProgress(stableId) {
@@ -341,7 +354,8 @@
         const direct = window.CorpseHoldLoot?.isActiveDirectRescue?.(`companion-revive:${stableId}`);
         const actor = !direct && window.TribeCamps?.isActivelyRescuing ? liveDownedActors().find(pet => pet.stableId === stableId) : null;
         const tribal = actor && window.TribeCamps.isActivelyRescuing(actor);
-        revive(stableId, direct || tribal ? { reason: direct ? 'hold-revive' : 'tribal-rescue' } : { reason: 'auto-revive', teleport: true });
+        if (direct) finishDirectRevive(stableId, 'hold-revive', ownerDowned());
+        else revive(stableId, tribal ? { reason: 'tribal-rescue' } : { reason: 'auto-revive', teleport: true });
       }
     }
   }

@@ -384,7 +384,7 @@
     "function": "queueMinimalPerformanceUiRefresh",
     "reason": "Guarded by _minimalPerformanceUiRefreshPending, it coalesces MutationObserver bursts into a single deferred call to applyMinimalPerformanceUi() on the next frame; it does not reschedule itself.",
     "migrationStage": "not-planned",
-    "line": 132
+    "line": 200
   },
   {
     "file": "docs/js/livestock-dialogue.js",

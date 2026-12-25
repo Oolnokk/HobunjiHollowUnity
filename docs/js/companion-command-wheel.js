@@ -4,7 +4,9 @@
 //   * Fight — the companion keeps attacking, so a kill gives Second Wind.
 //   * Revive me — it breaks off, runs to its owner and fills the revival bar.
 // The order is remembered for the session, so it does not have to be picked
-// again each time the player goes down.
+// again each time the player goes down. A companion that its downed owner just
+// helped up revives them back for the rest of that downing (returnRescue),
+// unless a different order is picked on the wheel.
 //
 // game.js's companion loop asks isReviving() and, when true, hands movement to
 // tickRevive(). Revive speed/run speed/Health restored come from the training
@@ -23,6 +25,7 @@
 
   let deps = null; // { player, companionObjects, TILE, showToast, getCurrentArea }
   let order = 'fight';
+  let returningRescue = false; // This downing only: overrides the remembered order with 'revive'.
   let claimedOrder = null; // Order shown on the live claim; null while unclaimed.
   let holdTimer = null;
   let rally = 0; // Fraction of the next revival-bar second the companion has earned.
@@ -44,8 +47,13 @@
     return null;
   }
 
+  function currentOrder() { return returningRescue ? 'revive' : order; }
+
+  function returnRescue() { if (ownerDowned()) returningRescue = true; }
+
   function setOrder(next) {
     if (!ORDERS[next]) return false;
+    returningRescue = false;
     if (next !== order) rally = 0;
     order = next;
     const name = availableCompanion()?.name || 'Your companion';
@@ -59,9 +67,9 @@
       owner: OWNER_ID,
       debugId: OWNER_ID,
       lockReason: 'Choosing a companion order',
-      centerLabel: () => `${availableCompanion()?.name || 'Companion'}\n${ORDERS[order].label}`,
+      centerLabel: () => `${availableCompanion()?.name || 'Companion'}\n${ORDERS[currentOrder()].label}`,
       blocked: () => !ownerDowned() || !availableCompanion(),
-      options: () => Object.entries(ORDERS).map(([id, def]) => ({ id, ...def, active: id === order, run: () => setOrder(id) })),
+      options: () => Object.entries(ORDERS).map(([id, def]) => ({ id, ...def, active: id === currentOrder(), run: () => setOrder(id) })),
     };
   }
 
@@ -88,7 +96,7 @@
 
   function syncClaim() {
     const registry = window.WorldActionInputClaims;
-    const want = ownerDowned() && availableCompanion() ? order : null;
+    const want = ownerDowned() && availableCompanion() ? currentOrder() : null;
     if (want === claimedOrder) return;
     claimedOrder = want;
     if (!want) {
@@ -106,18 +114,18 @@
   // Once per un-paused frame.
   function update() {
     if (!deps) return;
-    if (!ownerDowned()) rally = 0;
+    if (!ownerDowned()) { rally = 0; returningRescue = false; }
     syncClaim();
   }
 
   function isReviving(actor) {
-    return order === 'revive' && ownerDowned() && isOwnCompanion(actor) && !actor._downed;
+    return currentOrder() === 'revive' && ownerDowned() && isOwnCompanion(actor) && !actor._downed;
   }
 
   // Moves the companion to its owner, then feeds the revival bar. Returns true while moving.
   function tickRevive(actor, dt, travelToward, speed) {
     const player = deps.player;
-    const stats = window.CompanionResilience?.ownerReviveStats?.(actor) || { rate: 1.4, speedMultiplier: 1, healthFraction: 0.5 };
+    const stats = window.CompanionResilience?.ownerReviveStats?.(actor) || { rate: 3.5, speedMultiplier: 1, healthFraction: 0.5 };
     if (Math.hypot(player.x - actor.x, player.y - actor.y) > REACH_TILES * deps.TILE) {
       return !!travelToward(actor, player.x, player.y, speed * stats.speedMultiplier, dt);
     }
@@ -136,9 +144,10 @@
     init,
     update,
     setOrder,
-    getOrder: () => order,
+    getOrder: currentOrder,
+    returnRescue,
     isReviving,
     tickRevive,
-    debugSnapshot: () => ({ order, claimed: claimedOrder !== null, open: wheelIsOurs(), lastRevive }),
+    debugSnapshot: () => ({ order: currentOrder(), returningRescue, claimed: claimedOrder !== null, open: wheelIsOurs(), lastRevive }),
   });
 })();

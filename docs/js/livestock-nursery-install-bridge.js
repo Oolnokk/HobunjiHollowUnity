@@ -15,13 +15,13 @@
     { globalKey: 'AnimalGrowth', src: 'js/animal-growth.js?v=20261024naming1' },
     { globalKey: 'StableAnimalProgression', src: 'js/stable-animal-progression.js?v=20261220h22653d9' },
     { globalKey: 'StableAnimalPerkAdjustments', src: 'js/stable-animal-perk-adjustments.js?v=20261206vaultAim3' },
-    { globalKey: 'CompanionResilience', src: 'js/stable-companion-resilience.js?v=20261224h1ca1382' }, // Appends offense/defense/revival perks to the tree perk-adjustments just replaced.
+    { globalKey: 'CompanionResilience', src: 'js/stable-companion-resilience.js?v=20261225h0008397' }, // Appends offense/defense/revival perks to the tree perk-adjustments just replaced.
     { globalKey: 'StableAnimalTownFamiliarity', src: 'js/stable-animal-town-familiarity.js?v=20261204bonding1' },
     { globalKey: 'StableAnimalTrainingRefinements', src: 'js/stable-animal-training-refinements.js?v=20261215animalBalanceAudit2' },
     { globalKey: 'StableAnimalXpEvents', src: 'js/stable-animal-xp-events.js?v=20261212h89239d9' },
     { globalKey: 'JubmirDabinggiHounds', src: 'js/jubmir-dabinggi-hounds.js?v=20261222hd0179b8' },
     { globalKey: 'BARN_INCUBATOR_CONFIG', src: 'config/barn-incubator-config.js?v=20261012h24b6e66' },
-    { globalKey: 'BarnIncubator', src: 'js/barn-incubator.js?v=20261220h3679df8' },
+    { globalKey: 'BarnIncubator', src: 'js/barn-incubator.js?v=20261224hb37383c' },
     { globalKey: 'FarmMenuLayout', src: 'js/farm-menu-layout.js?v=20261223h1a79610' },
     { globalKey: 'FarmGlancePalette', src: 'js/farm-glance-palette.js?v=20261218h9727714' },
     { globalKey: 'LivestockNurseryGrid', src: 'js/livestock-nursery-grid.js?v=20261122cancelAnimal2' },

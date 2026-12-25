@@ -426,6 +426,7 @@
     const rect = absoluteRect(barn, addition); // World top-left consumed by HousePieceGen.
     try {
       const mesh = window.HousePieceGen.buildGroupFromPiece(THREE, piece, rect.col, rect.row, {
+        topCoat: window.BrickTopCoat?.kindFor('farm'),
         wallBuilder: buildingDeps.houseWallBuilder || null,
         rotationDeg: { north: 0, west: 90, south: 180, east: 270 }[addition.side] || 0, // Align exterior with the same orientation as the interior nest.
         farmNaturalColors: window.FarmWorldSettings?.current(),

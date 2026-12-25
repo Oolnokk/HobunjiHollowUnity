@@ -43,6 +43,7 @@ assert.equal(d._downed, true);
 assert.equal(reg.nearestPlayer(90, 0, { aliveOnly: true }), local, 'downed player is not a live target');
 
 // Hits while down change neither the timer nor Health.
+const bleed = w.PlayerDowned?.CONFIG || { initialBleedOutSeconds: 15, bleedOutSeconds: 25 }; // Module fallbacks when PlayerDowned is not loaded.
 const t0 = rps.remainingBleedOutS(d);
 scheduled.RemotePlayerState({ deltaMs: 2000 });
 for (let i = 0; i < 8; i++) dmg.hit(d, 10, 0, 0, 0, { tag: 'sharp' });
@@ -50,7 +51,7 @@ assert.equal(rps.remainingBleedOutS(d), t0 - 2, 'only the ordinary countdown run
 assert.equal(d.health, 1);
 
 // Bleed-out ticks independently; killing revives at half health.
-assert.equal(t0, 10, 'remote player starts half full');
+assert.equal(t0, bleed.initialBleedOutSeconds, 'remote player starts on the natural timer');
 scheduled.RemotePlayerState({ deltaMs: 1000 });
 assert.equal(rps.remainingBleedOutS(d), t0 - 3);
 const events = []; rps.onEvent(e => events.push(e.type));
@@ -61,8 +62,8 @@ assert.deepEqual(events, ['revive']);
 // Direct rescue for a separate guest is independent of the local avatar.
 nowMs += 5000; dmg.hit(d, 999, 0, 0, 0, {});
 assert.equal(rps.applyRevivePulses(d, 1), false);
-assert.equal(rps.remainingBleedOutS(d), 11);
-assert.equal(rps.applyRevivePulses(d, 9), true);
+assert.equal(rps.remainingBleedOutS(d), t0 + 1);
+assert.equal(rps.applyRevivePulses(d, bleed.bleedOutSeconds - t0 - 1), true);
 assert.equal(d.health, 50);
 
 // Revive i-frames block an immediate hit; then down again and bleed out -> respawn.
@@ -89,12 +90,12 @@ assert.ok(d.x > 100, 'follows the local player');
 // Production switches to the game's exact simulation delta, never raw scheduler time as well.
 nowMs += 5000;
 dmg.hit(d, 999, 0, 0, 0, {});
-assert.equal(rps.remainingBleedOutS(d), 10);
+assert.equal(rps.remainingBleedOutS(d), t0);
 rps.useSimulationClock();
 scheduled.RemotePlayerState?.({ deltaMs: 20000 });
-assert.equal(rps.remainingBleedOutS(d), 10, 'raw scheduler cannot double-tick after ownership changes');
+assert.equal(rps.remainingBleedOutS(d), t0, 'raw scheduler cannot double-tick after ownership changes');
 rps.update(.5);
-assert.equal(rps.remainingBleedOutS(d), 9.5, 'game-simulation dt is the only countdown');
+assert.equal(rps.remainingBleedOutS(d), t0 - 0.5, 'game-simulation dt is the only countdown');
 assert(rps.noteKillBy(d));
 
 // Despawn leaves only the local player.

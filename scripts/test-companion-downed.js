@@ -206,8 +206,9 @@ player.health = 0;
 assert.equal(PD.tryDown('damage'), true);
 assert.equal(PD.isDowned(), true);
 assert.equal(player.health, 1, 'Health is pinned above zero while down');
-assert.equal(PD.debugSnapshot().remainingS, 10);
-assert.equal(PD.debugSnapshot().totalS, 20);
+const START_S = PD.CONFIG.initialBleedOutSeconds, FULL_S = PD.CONFIG.bleedOutSeconds;
+assert.equal(PD.debugSnapshot().remainingS, START_S);
+assert.equal(PD.debugSnapshot().totalS, FULL_S);
 assert.equal(PD.isDowned(), true);
 assert.equal(PD.allowsAction('tool', 'weapon'), false, 'melee is blocked while down');
 assert.equal(PD.allowsAction('tool', 'ranged'), true, 'the ranged weapon still works while down');
@@ -335,8 +336,8 @@ PD.noteKill(shot);
 assert.equal(PD.isDowned(), false, 'the player\'s own kill triggers Second Wind');
 
 player.health = 0; PD.tryDown('damage');
-PD.update(9.9);
-assert.equal(respawns.length, 0, 'still bleeding at 9.9s');
+PD.update(START_S - 0.1);
+assert.equal(respawns.length, 0, 'still bleeding just before the timer ends');
 PD.update(0.2);
 assert.deepEqual(Array.from(respawns), ['bleed-out'], 'the timer running out kills through the normal respawn path');
 assert.equal(PD.isDowned(), false);
@@ -344,19 +345,19 @@ assert.equal(PD.isDowned(), false);
 // A completed rescue pulse adds to the same countdown and does not pause it.
 player.health = 0; PD.tryDown('damage');
 PD.update(0.5); assert.equal(PD.applyRevivePulses(1), false);
-assert.equal(PD.debugSnapshot().remainingS, 10.5);
-PD.update(0.5); assert.equal(PD.debugSnapshot().remainingS, 10);
+assert.equal(PD.debugSnapshot().remainingS, START_S + 0.5);
+PD.update(0.5); assert.equal(PD.debugSnapshot().remainingS, START_S);
 for (let i = 0; i < 20 && PD.isDowned(); i++) { PD.update(0.5); PD.applyRevivePulses(1); }
 assert.equal(PD.isDowned(), false, 'full timer revives');
 assert.equal(player.health, 50);
 
-// Floating-point frame sums must not strand a full bar just short of 20.
+// Floating-point frame sums must not strand a full bar just short of its end.
 player.health = 0; PD.tryDown('damage');
 for (let pulse=0; pulse<20 && PD.isDowned(); pulse++) {
   for (let frame=0; frame<30; frame++) PD.update(1/60);
   PD.applyRevivePulses(1);
 }
-assert.equal(PD.isDowned(), false, '20 elapsed seconds of normal assistance revive even with floating-point frame sums');
+assert.equal(PD.isDowned(), false, 'ordinary-rate assistance revive even with floating-point frame sums');
 
 // Vitals-tick deaths go down; scripted deaths do not.
 player.health = 0;
@@ -527,7 +528,7 @@ console.log('companion downed / second wind: all assertions passed');
   let travelled = 0;
   assert.equal(CW.tickRevive(pet, 1, actor => { travelled++; return true; }, 100), true);
   assert.equal(travelled, 1, 'the companion runs to its owner first');
-  assert.equal(PD.debugSnapshot().remainingS, 10, 'no progress until it arrives');
+  assert.equal(PD.debugSnapshot().remainingS, START_S, 'no progress until it arrives');
   pet.x = player.x + TILE;
   const respawnsBefore = respawns.length;
   const secondsToStand = () => {
@@ -536,7 +537,7 @@ console.log('companion downed / second wind: all assertions passed');
     return seconds;
   };
   const untrained = secondsToStand();
-  assert(!PD.isDowned() && respawns.length === respawnsBefore && untrained > 20 && untrained < 30, 'an untrained companion revives slowly: ' + untrained);
+  assert(!PD.isDowned() && respawns.length === respawnsBefore && untrained > 2 && untrained < 8, 'an untrained companion needs a few seconds beside its owner: ' + untrained);
   assert.equal(player.health, 50);
   CW.update();
   assert.equal(claims.size, 0, 'the button goes away once standing');
@@ -561,6 +562,44 @@ console.log('companion downed / second wind: all assertions passed');
   assert.equal(CD.getHoldTarget(col, row)?.id, 'companion-revive:wolf1');
   assert.equal(CD.applyRevivePulses('wolf1', 1000), true);
   assert(!pet._downed && PD.isDowned(), 'the pet stands up while its owner stays down');
-  PD.reset();
+  assert.equal(CW.isReviving(pet), true);
+  CW.setOrder('fight');
+  assert.equal(CW.isReviving(pet), false, 'the wheel still overrides the return revive');
+  PD.reset(); CW.update();
+
+  // Whole mutual rescue: both down with a fresh rally timer and 'fight' as the
+  // standing order. Crawl over from facing away, hold Interact, get revived back.
+  load('docs/js/player-crawl.js');
+  context.PlayerCrawl.init({ TILE, getBaseYaw: () => Math.PI, getPlayerMesh: () => null }); // Starts facing directly away from the pet.
+  const start = { x: player.x, y: player.y }, dt = 1 / 30;
+  const mutualRescue = tiles => {
+    Object.assign(player, start, { health: 0 });
+    Object.assign(pet, { x: start.x + tiles * TILE, y: start.y, health: 0 });
+    CD.tryDown(pet); PD.tryDown('damage');
+    const deaths = respawns.length;
+    let t = 0, hold = 0;
+    context.CorpseHoldLoot = { isActiveDirectRescue: () => hold > 0 }; // The rally may expire between two pulses of a live hold.
+    while (PD.isDowned() && t < 60) {
+      t += dt;
+      CD.update(dt); PD.update(dt); CW.update();
+      if (!PD.isDowned()) break;
+      if (!pet._downed) {
+        assert.equal(CW.isReviving(pet), true, 'a pet its downed owner helped up returns the favour without an order');
+        CW.tickRevive(pet, dt, (actor, x, y, speed) => { actor.x += Math.sign(x - actor.x) * speed * dt; return true; }, 100);
+        continue;
+      }
+      const target = CD.getHoldTarget(Math.floor(pet.x / TILE), Math.floor(pet.y / TILE));
+      if (!target) { const v = context.PlayerCrawl.step(dt, 1, 0, 1); player.x += v.vx * dt; player.y += v.vy * dt; continue; }
+      const before = Math.floor((hold + 1e-9) / 0.5); hold += dt;
+      const pulses = Math.floor((hold + 1e-9) / 0.5) - before;
+      if (pulses) target.onRevivePulses(pulses);
+    }
+    const saved = respawns.length === deaths && !PD.isDowned() && !pet._downed;
+    PD.reset(); CW.update(); CD.revive('wolf1', { silent: true });
+    return { saved, t };
+  };
+  for (const tiles of [2, 5, 8]) assert(mutualRescue(tiles).saved, `an untrained pet ${tiles} tiles behind the player is a workable rescue`);
+  assert(!mutualRescue(25).saved, 'a pet far across the area is still out of reach');
+  assert.equal(CW.getOrder(), 'fight', 'the standing order is untouched after the rescue');
 }
 console.log('downed companion order + pet rescue checks passed');

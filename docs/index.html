@@ -212,7 +212,7 @@
   <script src="js/path-brick-builder.js?v=20261205pathBricks1"></script>
   <script src="js/house-wall-fixtures.js?v=20261224h4fb3950"></script>
   <script src="js/house-balconies.js?v=20261224h2f784d1"></script>
-  <script src="js/HousePieceGen.js?v=20261224h7c7de7f&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
+  <script src="js/HousePieceGen.js?v=20261225hcd67e06&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
   <script src="js/interior-scene-builder.js?v=20261224h914f890"></script>
   <script src="js/interior-ceilings.js?v=20261224h2d42616"></script>
   <script src="js/building-door.js?v=20261114fullentry2"></script>
@@ -222,7 +222,7 @@
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
-  <script src="js/format-utils.js?v=20261224h91c6eea"></script>
+  <script src="js/format-utils.js?v=20261225h1c1825c"></script>
   <!-- Default building entry tile (buildingSpawnFromExit) extracted out of
        game.js; uses window.FormatUtils.clamp and must load before game.js. -->
   <script src="js/building-entry-spawn.js?v=20261026hfbed948"></script>
@@ -267,11 +267,11 @@
        wildlifeDenList listeners) during its own setup. -->
   <script src="js/den-nest-system.js?v=20261223hf427389"></script>
   <script src="js/corpse-hold-loot.js?v=20261214reviveClock3"></script>
-  <script src="js/companion-downed.js?v=20261224h932a8cc"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
-  <script src="js/player-downed.js?v=20261224h4391985"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
-  <script src="js/player-crawl.js?v=20261124babyFollowRebase1"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
+  <script src="js/companion-downed.js?v=20261225h7d9bfdb"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
+  <script src="js/player-downed.js?v=20261225h9af35cd"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
+  <script src="js/player-crawl.js?v=20261225h2c4f62c"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
   <script src="js/player-crouch.js?v=1"></script> <!-- Crouch toggle: lowers the body volume behind cover. Initialised by game.js. -->
-  <script src="js/companion-command-wheel.js?v=20261224a"></script> <!-- Downed player's companion order (fight / revive me) on the shared command wheel. Initialised by game.js. -->
+  <script src="js/companion-command-wheel.js?v=20261225hbbfa7b4"></script> <!-- Downed player's companion order (fight / revive me) on the shared command wheel. Initialised by game.js. -->
   <!-- Key HUD row, item-scroll widget, and per-frame status-pill HUD
        refresh, extracted out of game.js; uses window.FormatUtils.
        toolEmoji/actionName/formatClock, so must load after it and before
@@ -371,7 +371,7 @@
   <script src="js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
   <script src="js/png-plane-avatar.js?v=20261220h2bad299"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
-  <script src="js/species-pose-scaling.js?v=20261216h9eb4234"></script>
+  <script src="js/species-pose-scaling.js?v=20261225hbd5966d"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
   <!-- Keeps the portrait plane's occlusion-depth redraws (used so its silhouette can
        occlude 3D held items/tools) on the same matrix as its visible draw when
@@ -380,7 +380,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261225h531e3e8"></script>
+  <script src="js/held-action-animations.js?v=20261225h96630f8"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
@@ -533,7 +533,7 @@
   <script src="js/time-consensus-hud.js?v=20261125mp3"></script> <!-- Countdown panel for the co-op revive window and sleep votes (needs TimeConsensus + RuntimeFrameScheduler at load). -->
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
-  <script src="js/remote-player-state.js?v=20261224h0f78110"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
+  <script src="js/remote-player-state.js?v=20261225h3a30876"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
   <script src="js/remote-player-avatar.js?v=20261126mp4"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
@@ -579,14 +579,14 @@
        calls window.BanditCamps.init(...) during its own setup. -->
   <script src="js/bandit-camps.js?v=20261225h3051fc9"></script>
   <script src="js/ruined-fort-interior.js?v=20261224hcc6562a"></script>
-  <script src="js/ruined-fort-canopy.js?v=20261224hcb9bb48"></script>
+  <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261224h4c5dc85"></script>
   <script src="js/ruined-fort-locks.js?v=20261225h147b2ed"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261224hd86b5b5"></script>
-  <script src="js/ruined-forts.js?v=20261225h4290a8d"></script>
+  <script src="js/ruined-forts.js?v=20261225h9046eb8"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -914,7 +914,7 @@
        calls window.TownZoneBuildings.init(...) during its own setup (and
        reads window.TownZoneBuildings.loadHousePieceFaceTexture as one of
        window.FarmBuildings' own init deps, at that same call-time point). -->
-  <script src="js/town-zone-buildings.js?v=20261222h1b3719f"></script>
+  <script src="js/town-zone-buildings.js?v=20261224h5159a5d"></script>
   <!-- Same-origin live Map Editor transport + runtime bridge. Loaded before
        game.js so its private scene state can be injected during setup. -->
   <script src="js/map-live-preview.js?v=20261029maskSlots2&window=20260926rebase1"></script>
@@ -3262,7 +3262,7 @@
   <!-- Kurraya hold-assembly + reactive-twitch visuals (window.KurrayaInstrument)
        — must load before game.js, which calls window.KurrayaInstrument.init(...)
        during its own setup, mirroring window.Fishing above. -->
-  <script src="js/kurraya-instrument.js?v=20261223h3b5153c"></script>
+  <script src="js/kurraya-instrument.js?v=20261224h1b9192c"></script>
   <!-- Music (Lyre) performance minigame (window.MusicMinigame) — must
        load before game.js, which calls window.MusicMinigame.init(...)
        during its own setup, mirroring window.Fishing above. -->
@@ -3377,7 +3377,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261225hd3110be"></script>
+  <script src="game.js?v=20261225h7dd5882"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
