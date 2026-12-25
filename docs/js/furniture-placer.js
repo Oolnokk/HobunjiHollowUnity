@@ -149,6 +149,25 @@
     return _open ? close() : open();
   }
 
+  // Chairs sit in a table's slots (deps.tableSeatSlots); blocked ones are listed, disabled, with the reason.
+  function seatSlotSelect(label) {
+    const select = document.createElement('select');
+    select.className = 'settings-small-btn';
+    select.setAttribute('aria-label', label);
+    return select;
+  }
+  function fillSeatSlots(select, tableId, itemKey, chair = null) {
+    select.textContent = '';
+    if (!tableId) return;
+    const key = Object.entries(deps.getDecorativeFurnitureDefs()).find(([, def]) => def.itemKey === itemKey)?.[0];
+    select.add(new Option('First open seat (clockwise)', ''));
+    for (const slot of deps.tableSeatSlots?.(tableId, chair?.key || key, chair?.id) || []) {
+      const option = new Option(slot.ok ? slot.label : slot.label + ' — ' + slot.reason, slot.id);
+      option.disabled = !slot.ok;
+      select.add(option);
+    }
+  }
+
   function render() {
     const hint = document.getElementById('furniturePlacerHint');
     const list = document.getElementById('furniturePlacerList');
@@ -325,48 +344,18 @@
         tableChoice.setAttribute('aria-label', 'Parent table for new ' + def.name);
         for (const table of tablesForNewChair) tableChoice.add(new Option(
           (deps.getDecorativeFurnitureDefs()[table.key]?.name || table.key) + ' (' + table.id + ')', table.id));
-        const position = document.createElement('input');
-        position.type = 'number'; position.step = '1'; position.min = '0';
-        position.className = 'settings-small-btn'; position.style.width = '5em';
-        const side = document.createElement('select');
-        side.className = 'settings-small-btn'; side.setAttribute('aria-label', 'Flat table side');
-        for (const name of ['front', 'back', 'left', 'right']) side.add(new Option(name, name));
-        const distance = document.createElement('input');
-        distance.type = 'number'; distance.step = '.05'; distance.min = '0'; distance.max = '4';
-        distance.value = '.65'; distance.style.width = '5em'; distance.className = 'settings-small-btn';
-        distance.setAttribute('aria-label', 'Distance from table edge in tiles');
+        const slotChoice = seatSlotSelect('Seat at the table for new ' + def.name);
         const confirm = document.createElement('button');
         confirm.className = 'settings-small-btn'; confirm.textContent = 'Attach New Chair';
-        function updateForm() {
-          const selected = tablesForNewChair.find(table => table.id === tableChoice.value);
-          const orbit = window.TableChairPlacement?.modeForTable?.(selected?.key) === 'orbit';
-          position.max = orbit ? '359' : '100';
-          position.value = orbit ? '0' : '50';
-          position.setAttribute('aria-label', orbit ? 'Orbit angle in degrees' : 'Position along table edge in percent');
-          position.title = position.getAttribute('aria-label');
-          side.hidden = orbit;
-        }
+        const updateForm = () => fillSeatSlots(slotChoice, tableChoice.value, def.itemKey);
         tableChoice.addEventListener('change', updateForm);
         updateForm();
         confirm.addEventListener('click', () => {
-          const table = tablesForNewChair.find(entry => entry.id === tableChoice.value);
-          const placement = Number(position.value), clearance = Number(distance.value);
-          const mode = window.TableChairPlacement?.modeForTable?.(table?.key);
-          if (!table || !position.value.trim() || !distance.value.trim()
-            || !Number.isFinite(placement) || !Number.isFinite(clearance)
-            || clearance < 0 || clearance > 4 || placement < 0
-            || placement > (mode === 'orbit' ? 359 : 100)) {
-            deps.showToast('Enter a valid table position and clearance.', false); return;
-          }
-          const descriptor = {
-            tableId: table.id, mode, distance: clearance,
-            ...(mode === 'orbit' ? { angleDeg: placement } : { side: side.value, along: placement / 100 }),
-          };
-          const result = deps.placeTableAttachedChair(def.itemKey, descriptor);
+          const result = deps.placeTableAttachedChair(def.itemKey, { tableId: tableChoice.value, slot: slotChoice.value });
           deps.showToast(result.message, result.ok);
           if (result.ok) render();
         });
-        panel.append(tableChoice, position, side, distance, confirm);
+        panel.append(tableChoice, slotChoice, confirm);
         attachButton.addEventListener('click', () => { panel.hidden = !panel.hidden; panel.style.display = panel.hidden ? 'none' : 'flex'; });
         panel.style.display = 'none';
         list.appendChild(row);
@@ -411,64 +400,22 @@
           (deps.getDecorativeFurnitureDefs()[table.key]?.name || table.key) + ' (' + table.id + ')', table.id)));
         if (obj.tableId && !tables.some(table => table.id === obj.tableId)) parent.add(new Option('Unavailable table (' + obj.tableId + ')', obj.tableId));
         parent.value = obj.tableId || '';
-        const mode = document.createElement('select');
-        mode.className = 'settings-small-btn';
-        mode.add(new Option('Orbit', 'orbit'));
-        mode.add(new Option('Table edge', 'edge'));
-        mode.disabled = true; // Table geometry chooses between an orbit and a flat-sided placement.
-        const value = document.createElement('input');
-        value.className = 'settings-small-btn';
-        value.type = 'number';
-        value.min = '0'; value.step = '1';
-        const side = document.createElement('select');
-        side.className = 'settings-small-btn';
-        side.setAttribute('aria-label', 'Table side');
-        ['front', 'back', 'left', 'right'].forEach(name => side.add(new Option(name, name)));
-        side.value = obj.tableAttachment?.side || 'front';
-        const distance = document.createElement('input');
-        distance.className = 'settings-small-btn';
-        distance.type = 'number'; distance.min = '0'; distance.max = '4'; distance.step = '.05';
-        distance.value = obj.tableAttachment?.distance ?? .65;
-        distance.setAttribute('aria-label', 'Distance from table edge, in tiles');
-        distance.style.width = '5em';
+        const slotChoice = seatSlotSelect('Seat at the table for ' + def.name);
         const apply = document.createElement('button');
         apply.className = 'settings-small-btn';
         apply.textContent = obj.tableAttachment ? 'Update attachment' : 'Apply table placement';
-        function syncShape(useCurrentValues = false) {
-          const table = tables.find(entry => entry.id === parent.value);
-          mode.value = window.TableChairPlacement?.modeForTable?.(table?.key) || 'edge';
-          value.max = mode.value === 'orbit' ? '359' : '100';
-          value.setAttribute('aria-label', mode.value === 'orbit' ? 'Orbit angle in degrees' : 'Position along table edge, percent');
-          value.title = value.getAttribute('aria-label');
-          side.disabled = mode.value === 'orbit' || !parent.value;
-          value.disabled = !parent.value;
-          distance.disabled = !parent.value;
-          mode.disabled = true;
-          if (!useCurrentValues) value.value = mode.value === 'orbit' ? '0' : '50';
-        }
-        syncShape(true);
-        value.value = mode.value === 'orbit'
-          ? (obj.tableAttachment?.mode === 'orbit' ? obj.tableAttachment.angleDeg : 0)
-          : Math.round((obj.tableAttachment?.mode === 'edge' ? obj.tableAttachment.along : .5) * 100);
-        parent.addEventListener('change', () => syncShape(false));
+        const syncSlots = () => {
+          slotChoice.disabled = !parent.value;
+          fillSeatSlots(slotChoice, parent.value, def.itemKey, obj);
+        };
+        syncSlots();
+        parent.addEventListener('change', syncSlots);
         apply.addEventListener('click', () => {
-          if (parent.value && (!value.value.trim() || !distance.value.trim()
-            || !Number.isFinite(Number(value.value)) || !Number.isFinite(Number(distance.value)))) {
-            deps.showToast('Enter a valid angle/edge position and distance.', false);
-            return;
-          }
-          const descriptor = parent.value ? {
-            tableId: parent.value, mode: mode.value,
-            ...(mode.value === 'orbit'
-              ? { angleDeg: Number(value.value) }
-              : { side: side.value, along: Number(value.value) / 100 }),
-            distance: Number(distance.value),
-          } : null;
-          const result = deps.setTableAttachment(obj.id, descriptor);
+          const result = deps.setTableAttachment(obj.id, parent.value ? { tableId: parent.value, slot: slotChoice.value } : null);
           deps.showToast(result.message, result.ok);
           render();
         });
-        controls.append(parent, mode, value, side, distance, apply);
+        controls.append(parent, slotChoice, apply);
         attachmentControls = controls;
       }
       if (obj.area === 'interior' && (obj.key === 'wardrobe' || obj.key === 'chest')) {

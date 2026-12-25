@@ -2438,7 +2438,17 @@
       // the rest of the icon pipeline (trim/rotate/effect overlay) doesn't
       // need to know the sprite wasn't a plain file load.
       const _metalToolIconRequested = new Set();
+      // Every pixel change to the player's copy of a tool: its metal finish plus
+      // any Engraving Station carving (js/wood-engraving.js).
       function metalToolRecolorOptions(itemKey) {
+        const metal = metalFinishOptions(itemKey);
+        const carving = gearInventory?.toolCarvings?.[itemKey] || null;
+        if (!carving || !TOOL_ITEM_DEFS[itemKey]?.sprite) return metal;
+        return { ...(metal || { skipMetal: true }), carving };
+      }
+      // Older non-smithed definitions carry no itemKey of their own.
+      const toolKeyOfDef = def => def?.itemKey || (gearInventory?.toolCarvings ? Object.keys(TOOL_ITEM_DEFS).find(key => TOOL_ITEM_DEFS[key] === def) : null);
+      function metalFinishOptions(itemKey) {
         const def = TOOL_ITEM_DEFS[itemKey];
         if (!def?.metalKey) return null;
         const baseMetal = METAL_DEFS[def.metalKey];
@@ -2484,6 +2494,7 @@
         return Math.round(clamped / OXIDATION_CACHE_STEP) * OXIDATION_CACHE_STEP;
       }
       function metalToolCacheKey(itemKey, opts) {
+        const carved = opts.carving ? ':carve:' + window.WoodEngraving.cacheKey(opts.carving) : '';
         const plating = toolPlating(itemKey);
         if (plating?.mode === 'pattern') {
           // The authored pattern (motif + placement) is the whole identity
@@ -2491,9 +2502,9 @@
           // A library reference is already a stable, unique-per-pattern id;
           // only a fully embedded (patternLibraryId-less) pattern needs its
           // whole JSON as the key.
-          return `toolmetal:${itemKey}:pattern:${plating.patternLibraryId || JSON.stringify(plating.pattern)}`;
+          return `toolmetal:${itemKey}:pattern:${plating.patternLibraryId || JSON.stringify(plating.pattern)}${carved}`;
         }
-        return `toolmetal:${itemKey}:${plating ? plating.mode + ':' + plating.metalKey : 'live'}:${quantizeOxidation(opts.oxidationAmount).toFixed(2)}`;
+        return `toolmetal:${itemKey}:${plating ? plating.mode + ':' + plating.metalKey : 'live'}:${quantizeOxidation(opts.oxidationAmount).toFixed(2)}${carved}`;
       }
       function ensureMetalToolIconSource(itemKey) {
         const def = TOOL_ITEM_DEFS[itemKey];
@@ -2518,24 +2529,22 @@
       // recolor for a smith-crafted one. Falls back to the plain base
       // sprite (still teal-keyed) until the async recolor above resolves.
       function metalToolImgSrc(def) {
-        if (def?.metalKey && def?.itemKey) {
-          const opts = metalToolRecolorOptions(def.itemKey);
-          if (opts) {
-            const key = metalToolCacheKey(def.itemKey, opts);
-            const cached = _metalToolDataUrlCache.get(key);
-            if (cached) return cached;
-            ensureMetalToolIconSource(def.itemKey);
-          }
+        const itemKey = toolKeyOfDef(def);
+        const opts = itemKey ? metalToolRecolorOptions(itemKey) : null;
+        if (opts) {
+          const key = metalToolCacheKey(itemKey, opts);
+          const cached = _metalToolDataUrlCache.get(key);
+          if (cached) return cached;
+          ensureMetalToolIconSource(itemKey);
         }
         return def?.modular ? '' : (def?.sprite || '');
       }
       // Plain sprite path for an ordinary tool, or a synthetic
       // ToolIconRender key for a smith-crafted verdigris tool — see above.
       function iconSpriteSourceFor(def) {
-        if (def?.metalKey && def?.itemKey) {
-          const key = ensureMetalToolIconSource(def.itemKey);
-          if (key) return key;
-        }
+        const itemKey = toolKeyOfDef(def);
+        const key = itemKey ? ensureMetalToolIconSource(itemKey) : null;
+        if (key) return key;
         return def?.sprite || null;
       }
 
@@ -2871,6 +2880,7 @@
         // mapData.furniture entries otherwise: placeable, moveable and
         // duplicateable in the Interior Editor like anything else.
         alchemyTable:  { itemKey: 'alchemyTableFurniture',  icon: '⚗️', name: 'Alchemy Cauldron',     price: 55, fw: 1, fd: 1, color: 0x6b4a8a, area: 'interior', desc: 'A home cauldron for brewing potions using the same recipes as the potion shop.' },
+        engravingStation: { itemKey: 'engravingStationFurniture', icon: '🪚', name: 'Engraving Station', price: 60, fw: 1, fd: 1, color: 0x8b6540, area: 'interior', desc: 'A carving bench for cutting patterns into wooden clothing and the wooden parts of tools.' },
         duelScheduleBoard: { itemKey:'duelScheduleBoardFurniture', icon:'📜', name:'Duel Schedule Board', price:0, fw:1, fd:1, color:0x8a6a3a, area:'interior', desc:'A posted sparring programme.', fixture:true }, // Authored shared venue notice; never sold or carried.
         bulletinBoard: { itemKey: 'bulletinBoardFurniture', icon: '📋', name: 'Bulletin Board',       price: 0,  fw: 1, fd: 1, color: 0x8a6a3a, area: 'interior', desc: 'A notice board for public tasks and favors.', fixture: true },
         // Keystone chamber on mine floors 10..90 (TownMine.placeKeystoneChamber,
@@ -2975,6 +2985,7 @@
         agingBarrelFurniture: { wood: 6, bar_nativeCopper: 2 },
         agingVaseFurniture: { stone: 6 },
         alchemyTableFurniture: { wood: 4, stone: 3, bar_nativeCopper: 2 }, // Used by Dzibim's learnable home-cauldron blueprint.
+        engravingStationFurniture: { wood: 6, stone: 2, bar_nativeCopper: 1 },
         basicBedFurniture: { wood: 6, puktukWool: 4 },
         doubleBedFurniture: { wood: 9, puktukWool: 8 },
         bedrollFurniture: { puktukWool: 3 },
@@ -3701,6 +3712,8 @@
               const isOwnCurrentTile = ignoreObj && ignoreObj.col === c && ignoreObj.row === r;
               if (!placingRug && occupyingWorldObject && !isOwnCurrentTile) return false;
             }
+            if (area === 'interior' && !placingRug && !DECORATIVE_FURNITURE_DEFS[furnitureKey]?.walkable
+                && seatClearanceClaims(c, r, ignoreId)) return false; // The space behind a seated table side stays open.
           }
         }
         return !interiorFurnitureObjects.find(o => {
@@ -3711,7 +3724,8 @@
             const attached = DECORATIVE_FURNITURE_DEFS[o.key];
             return !!(candidate && attached && window.TableChairPlacement?.overlapsFootprints?.(
               { x: col + fw / 2, z: row + fd / 2, width: candidate.fw || 1, depth: candidate.fd || 1, yaw: rotYDeg * Math.PI / 180 },
-              { x: o.mesh.position.x, z: o.mesh.position.z, width: attached.fw || 1, depth: attached.fd || 1, yaw: o.mesh.rotation.y }
+              { x: o.mesh.position.x, z: o.mesh.position.z, width: (attached.fw || 1) * window.TableChairPlacement.SEAT_BODY,
+                depth: (attached.fd || 1) * window.TableChairPlacement.SEAT_BODY, yaw: o.mesh.rotation.y }
             )); // No grid tile claimed by the attached chair, but physical overlap is still prohibited.
           }
           const { fw: ow, fd: od } = decorativeFurnitureSize(o.key, o.rotYDeg || 0, o);
@@ -4248,6 +4262,20 @@
         };
       }
 
+      function makeEngravingInteractable() {
+        return {
+          interactIcon: '🪚',
+          interactLabel: 'Carve Wood',
+          getButtons() {
+            return [{ icon: '🪚', label: 'Carve Wood', action: 'obj_engrave', style: 'primary', allowed: true }];
+          },
+          onAction(action) {
+            if (action !== 'obj_engrave' && action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
+            return window.WoodEngraving?.openStation() ? { ok: true, message: '' } : { ok: false, message: 'The engraving tools are not ready.' };
+          },
+        };
+      }
+
       // All bed placements use the same Sleep action and pass their identity to CalendarSystem.
       function makePlacedBedInteractable(o, area) {
         const bed = { id: o.id ?? null, key: o.key, areaId: area, col: o.col, row: o.row, ownerPieceId: o.ownerPieceId ?? null };
@@ -4275,7 +4303,7 @@
           const localZ = dx * Math.sin(-hearth.yaw) + dz * Math.cos(-hearth.yaw);
           return Math.abs(localX) < 1 && Math.abs(localZ) < 0.5;
         });
-        if (derivedHearth) return makeCookingInteractable();
+        if (derivedHearth) return makeCookingInteractable(derivedHearthId(derivedHearth));
         const o = interiorFurnitureObjects.find(f => {
           if (f.area !== 'interior' || f.key === 'rug') return false; // A rug under a bed/chair must never steal that furniture's interaction.
           const size = decorativeFurnitureSize(f.key, f.rotYDeg || 0, f); // Each resizable rug retains its actual tile footprint.
@@ -4284,7 +4312,8 @@
         if (!o) return null;
         if (o.key === 'groomingKit') return makeGroomingInteractable();
         if (o.key === 'alchemyTable') return makeAlchemyTableInteractable(); // The player's farmhouse cauldron uses the potion shop's menu.
-        if (o.key === 'hearth') return makeCookingInteractable();
+        if (o.key === 'engravingStation') return makeEngravingInteractable();
+        if (o.key === 'hearth') return makeCookingInteractable(o.id);
         if (o.key === 'mealPot') return window.FamilyMeals?.interactableFor?.(o) || null;
         if (o.key === 'loom') return makeLoomInteractable(false); // Simple Loom keeps the ordinary one-pattern weaving rules.
         if (o.key === 'advancedLoom') return makeLoomInteractable(true); // Advanced Loom opts the shared panel into overpass authoring and doubled overpass costs.
@@ -4355,12 +4384,14 @@
           worldObjects.set(col + ',' + row, Object.assign(makeAlchemyTableInteractable(), {
             type: 'decorative_furniture', col, row,
           }));
+        } else if (furnitureKey === 'engravingStation') {
+          worldObjects.set(col + ',' + row, Object.assign(makeEngravingInteractable(), { type: 'decorative_furniture', col, row }));
         } else if (DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit) {
           registerSitWorldObject(furnitureKey, col, row, fw, fd, rotYDeg);
         }
       }
       function isFarmDecorativeInteractable(furnitureKey) {
-        return furnitureKey === 'alchemyTable' || !!DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit;
+        return furnitureKey === 'alchemyTable' || furnitureKey === 'engravingStation' || !!DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit;
       }
 
       function placeDecorativeFurniture(col, row, furnitureKey, source = 'bag', dimensions = null) {
@@ -4528,34 +4559,102 @@
         return null;
       }
 
-      function canKeepAttachedChairHere(chair, table) {
+      // ── Table seat slots (geometry in js/table-chair-placement.js) ────────
+      // World tiles of the one-tile strip along one side of a table.
+      function tableSideTiles(table, side) {
+        const def = DECORATIVE_FURNITURE_DEFS[table.key];
+        table.mesh.updateWorldMatrix?.(true, false);
+        return (window.TableChairPlacement?.sideCells(side, def?.fw || 1, def?.fd || 1) || []).map(cell => {
+          const world = table.mesh.localToWorld(new THREE.Vector3(cell.x, 0, cell.z));
+          return { col: Math.floor(world.x), row: Math.floor(world.z) };
+        });
+      }
+
+      // A side takes seats only when its whole strip is open floor: no wall, doorway or other furniture.
+      function tableSideClear(table, side) {
+        return tableSideTiles(table, side).every(({ col, row }) => {
+          const tile = interiorGrid[row]?.[col];
+          if (!tile || tile.type === TileType.ROCK || _interiorRoomDoorTiles.has(col + ',' + row)
+            || _interiorArrivalTiles.has(col + ',' + row)) return false;
+          return !interiorFurnitureObjects.some(other => {
+            if (other === table || other.area !== table.area || other.key === 'rug' || (other.tableId === table.id && other.tableAttachment)) return false;
+            if (DECORATIVE_FURNITURE_DEFS[other.key]?.walkable) return false;
+            return decorativeFurnitureClaimsInteriorCell(other, col, row);
+          });
+        });
+      }
+
+      // Tiles kept open behind seated sides, so later furniture cannot shut a chair in.
+      function seatClearanceClaims(col, row, ignoreId) {
+        return interiorFurnitureObjects.some(chair => {
+          if (!chair.tableAttachment || chair.id === ignoreId || chair.tableId === ignoreId) return false;
+          const table = interiorFurnitureObjects.find(obj => obj.id === chair.tableId && obj.area === chair.area);
+          if (!table?.mesh) return false;
+          const def = DECORATIVE_FURNITURE_DEFS[table.key];
+          const used = window.TableChairPlacement?.coverage(chair.tableAttachment, def?.fw || 1, def?.fd || 1, DECORATIVE_FURNITURE_DEFS[chair.key]?.fw || 1);
+          return !!used && tableSideTiles(table, used.side).some(tile => tile.col === col && tile.row === row);
+        });
+      }
+
+      function canKeepAttachedChairHere(chair, table, descriptor = chair.tableAttachment) {
         const def = DECORATIVE_FURNITURE_DEFS[chair.key];
         if (!def || chair.area !== 'interior') return false;
+        const tableDef = DECORATIVE_FURNITURE_DEFS[table.key];
+        const used = window.TableChairPlacement?.coverage(descriptor, tableDef?.fw || 1, tableDef?.fd || 1, def.fw || 1);
+        if (used && !tableSideClear(table, used.side)) return false;
+        const body = window.TableChairPlacement?.SEAT_BODY || 0.7;
         const position = chair.mesh.position, yaw = chair.mesh.rotation.y;
-        const cos = Math.cos(yaw), sin = Math.sin(yaw);
-        for (const dx of [-0.49 * (def.fw || 1), 0.49 * (def.fw || 1)]) {
-          for (const dz of [-0.49 * (def.fd || 1), 0.49 * (def.fd || 1)]) {
-            const col = Math.floor(position.x + dx * cos + dz * sin);
-            const row = Math.floor(position.z - dx * sin + dz * cos);
-            const tile = interiorGrid[row]?.[col];
-            if (!tile || tile.type === TileType.ROCK
-              || _interiorRoomDoorTiles.has(col + ',' + row)
-              || _interiorArrivalTiles.has(col + ',' + row)) return false;
-          }
-        }
         return !interiorFurnitureObjects.some(other => {
-          if (other === chair || other === table || other.area !== chair.area || other.key === 'rug') return false;
+          if (other === chair || other.id === chair.id || other === table || other.area !== chair.area || other.key === 'rug') return false;
           const otherDef = DECORATIVE_FURNITURE_DEFS[other.key];
           if (!otherDef || otherDef.walkable) return false;
           const size = decorativeFurnitureSize(other.key, other.rotYDeg || 0, other);
           const centerX = other.tableAttachment ? other.mesh.position.x : other.col + size.fw / 2;
           const centerZ = other.tableAttachment ? other.mesh.position.z : other.row + size.fd / 2;
+          const shrink = other.tableAttachment ? body : 1;
           return !!window.TableChairPlacement?.overlapsFootprints?.(
-            { x: position.x, z: position.z, width: def.fw || 1, depth: def.fd || 1, yaw },
-            { x: centerX, z: centerZ, width: otherDef.fw || 1, depth: otherDef.fd || 1,
+            { x: position.x, z: position.z, width: (def.fw || 1) * body, depth: (def.fd || 1) * body, yaw },
+            { x: centerX, z: centerZ, width: (otherDef.fw || 1) * shrink, depth: (otherDef.fd || 1) * shrink,
               yaw: other.tableAttachment ? other.mesh.rotation.y : (other.rotYDeg || 0) * Math.PI / 180 }
           );
         });
+      }
+
+      // Every slot a seat of this kind could take at a table, clockwise, with why a blocked one is blocked. The
+      // placement panel and both commit paths below read this one list.
+      function tableSeatSlots(tableId, seatKey, chairId = null) {
+        const table = interiorFurnitureObjects.find(obj => obj.area === 'interior' && obj.id === tableId && /table|desk|counter/i.test(obj.key));
+        const def = DECORATIVE_FURNITURE_DEFS[seatKey];
+        const api = window.TableChairPlacement;
+        if (!table?.mesh || !def?.sit || !api) return [];
+        const tableDef = DECORATIVE_FURNITURE_DEFS[table.key];
+        const width = tableDef?.fw || 1, depth = tableDef?.fd || 1;
+        const taken = new Set();
+        for (const other of interiorFurnitureObjects) {
+          if (other.id === chairId || other.tableId !== table.id || !other.tableAttachment) continue;
+          api.coverage(other.tableAttachment, width, depth, DECORATIVE_FURNITURE_DEFS[other.key]?.fw || 1)?.ids.forEach(id => taken.add(id));
+        }
+        return api.slots(table.key, width, depth, def.fw || 1).map(slot => {
+          const ids = Array.from({ length: slot.span }, (_, i) => `${slot.side}:${slot.index + i}`);
+          let reason = ids.some(id => taken.has(id)) ? 'taken' : '';
+          if (!reason && !tableSideClear(table, slot.side)) reason = 'needs 1 clear tile on that side';
+          if (!reason) { // Probe the exact transform the commit will use.
+            const probe = { id: chairId || 'slot_probe', key: seatKey, area: 'interior', mesh: new THREE.Object3D() };
+            probe.mesh.position.copy(table.mesh.position);
+            if (!api.apply(probe.mesh, table.mesh, slot.descriptor, { width, depth })) reason = 'cannot be used';
+            else if (!canKeepAttachedChairHere(probe, table, slot.descriptor)) reason = 'blocked by furniture';
+          }
+          return { id: slot.id, label: slot.label, descriptor: slot.descriptor, ok: !reason, reason };
+        });
+      }
+
+      // The requested slot, or with none asked for the first open one clockwise.
+      function pickTableSeatSlot(tableId, seatKey, slotId, chairId = null) {
+        const list = tableSeatSlots(tableId, seatKey, chairId);
+        const slot = slotId ? list.find(entry => entry.id === slotId) : list.find(entry => entry.ok);
+        if (slot?.ok) return { ok: true, slot };
+        if (slot) return { ok: false, message: `${slot.label}: ${slot.reason}.` };
+        return { ok: false, message: list.length ? 'No seat at this table is open. Clear 1 tile along one of its sides.' : 'That seat does not fit this table.' };
       }
 
       function canTransformTableWithAttachedChairs(table, x, y, z, rotYDeg) {
@@ -4593,13 +4692,12 @@
         const table = interiorFurnitureObjects.find(obj =>
           obj.area === 'interior' && obj.id === requested?.tableId && /table|desk|counter/i.test(obj.key));
         if (!table) return { ok: false, message: 'Select an existing table.' };
-        const descriptor = window.TableChairPlacement?.normalize?.(requested);
-        if (!descriptor || descriptor.mode !== window.TableChairPlacement.modeForTable(table.key)) {
-          return { ok: false, message: 'Choose orbit placement for round tables or a side for flat tables.' };
-        }
         if (!hasFarmPermission('placeFurniture') || furnitureStock(def.itemKey, source) < 1) {
           return { ok: false, message: 'You do not have permission or an available chair.' };
         }
+        const picked = pickTableSeatSlot(table.id, key, requested?.slot);
+        if (!picked.ok) return picked;
+        const descriptor = { ...picked.slot.descriptor };
         // The new chair exists as a mesh first, not a grid occupant: this permits table-child placement in a full room.
         const result = makeDecorativeFurnitureMesh(table.col, table.row, key, interiorScene, 'interior');
         if (!result) return { ok: false, message: 'Could not build chair furniture.' };
@@ -4618,7 +4716,7 @@
           { width: tableDef?.fw || 1, depth: tableDef?.fd || 1 })
           || !canKeepAttachedChairHere(chair, table)) {
           discard();
-          return { ok: false, message: 'The attached chair would overlap a wall, doorway, or another object.' };
+          return { ok: false, message: `${picked.slot.label}: blocked.` };
         }
         if (!consumeFurnitureStock(def.itemKey, source)) {
           discard();
@@ -4634,7 +4732,7 @@
         window.FurnitureTableSystem?.registerPlacement('interior', chair, chair.mesh, def);
         window.HudUpdate.refreshItemScroll();
         window.FarmEditor.saveFarmLayout();
-        return { ok: true, message: 'Chair placed directly at the table without occupying its own grid tile.' };
+        return { ok: true, message: `Chair placed: ${picked.slot.label}.` };
       }
 
       function setFurnitureTableAttachment(id, requested) {
@@ -4668,11 +4766,9 @@
           obj.id === requested.tableId && obj.area === chair.area && obj.id !== chair.id
           && /table|desk|counter/i.test(obj.key));
         if (!table) return { ok: false, message: 'Choose a table in this room.' };
-        const descriptor = window.TableChairPlacement?.normalize?.(requested);
-        if (!descriptor) return { ok: false, message: 'The table-relative placement settings are invalid.' };
-        if (descriptor.mode !== window.TableChairPlacement.modeForTable(table.key)) {
-          return { ok: false, message: 'Use orbit placement for round tables and side placement for flat-edged tables.' };
-        }
+        const picked = pickTableSeatSlot(table.id, chair.key, requested.slot, chair.id);
+        if (!picked.ok) return picked;
+        const descriptor = { ...picked.slot.descriptor };
         const before = {
           tableId: chair.tableId, tableAttachment: chair.tableAttachment,
           position: chair.mesh.position.clone(), yaw: chair.mesh.rotation.y,
@@ -4680,18 +4776,18 @@
         const tableDef = DECORATIVE_FURNITURE_DEFS[table.key];
         const applied = window.TableChairPlacement.apply(chair.mesh, table.mesh, descriptor,
           { width: tableDef?.fw || 1, depth: tableDef?.fd || 1 });
-        if (!applied || !canKeepAttachedChairHere(chair, table)) {
+        if (!applied || !canKeepAttachedChairHere(chair, table, descriptor)) {
           chair.mesh.position.copy(before.position);
           chair.mesh.rotation.y = before.yaw;
           chair.mesh.updateWorldMatrix?.(true, false);
-          return { ok: false, message: 'The chair would overlap another object, doorway, or leave the interior floor.' };
+          return { ok: false, message: `${picked.slot.label}: blocked.` };
         }
         chair.tableId = table.id;
         chair.tableAttachment = descriptor;
         window.HobunjiFurnitureTableAttachmentMoved?.(chair);
         window.FurnitureTableSystem?.registerPlacement(chair.area, chair, chair.mesh, def);
         window.FarmEditor.saveFarmLayout();
-        return { ok: true, message: 'Chair attached. It follows the table and faces its center.' };
+        return { ok: true, message: `Chair seated: ${picked.slot.label}.` };
       }
 
       function moveDecorativeFurniture(id, col, row, options = {}) {
@@ -5541,8 +5637,8 @@
         };
       }
 
-      function makeCookingInteractable() {
-        return {
+      function makeCookingInteractable(hearthId) {
+        const base = {
           interactIcon: '🔥',
           interactLabel: 'Cook',
           getButtons() {
@@ -5553,6 +5649,15 @@
             return window.CookingSystem.openAtHearth();
           },
         };
+        // A farmhouse hearth also offers the meal pot that hangs over it (js/hearth-meal-pot.js).
+        return (hearthId && window.FamilyMeals?.hearthInteractable?.(hearthId, base)) || base;
+      }
+
+      // Chimney hearths have no furniture record, so the meal pot knows them by their house piece and chimney.
+      function derivedHearthId(hearth) { return 'chimney:' + hearth.pieceId + ':' + hearth.featureId; }
+      function mealPotHearths() {
+        return [..._derivedHearthMeshes.map(hearth => ({ id: derivedHearthId(hearth), mesh: hearth.mesh })),
+          ...interiorFurnitureObjects.filter(obj => obj.area === 'interior' && obj.key === 'hearth').map(obj => ({ id: obj.id, mesh: obj.mesh }))];
       }
 
       function makeLoomInteractable(advanced = false) {
@@ -6197,6 +6302,7 @@
         if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) return false; // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
         if (c?._downed) return false; // A downed companion is untargetable until it is revived (js/companion-downed.js).
         if (!environmentalImpact && window.Combat?.attach?.blocksDamage(c, dmgOpts, fromX, fromY)) return false; // A creature sitting on a host (honeyfuzzle Swarm) is immune to that host's attacks (js/combat/combat-attach.js).
+        if (dmgOpts?.ranged && !environmentalImpact) window.RuinedFortPets?.noteRangedHit(c, dmgOpts.attacker);
         if (dmgOpts?.ranged && !environmentalImpact) window.CreatureCliffClimb?.knockOff?.(c, 'shot while climbing', window.WorldPopupText?.isLocalCombatSource?.(dmgOpts.attacker) === true); // A projectile hit mid-climb peels an attacker off the cliff face.
         // Player melee must overlap the target vertically as well as pass its
         // existing top-down cone/range test. Ranged projectiles already run
@@ -10199,6 +10305,23 @@
         );
       }
 
+      function startCompanionBite(c, target, def) {
+        c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
+        window.Combat.telegraph.start(c, {
+          windupS: BITE_TELEGRAPH_WINDUP_S,
+          strikeS: BITE_TELEGRAPH_STRIKE_S,
+          onStrike: () => {
+            if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
+              const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c, animalAttackId: 'basic' }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
+              if (window.ActorRegistry.isPlayer(target)) window.DamageAuthority.hit(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
+              else if (window.CompanionOffense) window.CompanionOffense.damageCreature(damageCreature, c, target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions); // Shared Whistle/Sicced companion empowerment (js/combat/companion-offense.js).
+              else damageCreature(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
+              window.AudioSystem?.playCreatureClawHit(c);
+            }
+          },
+        });
+      }
+
       function updateCompanions(dt) {
         // Hat-xray toggle (see buildPlayerHatXrayOverlay/setPlayerHatXray):
         // on for exactly as long as the player has an actively-attached
@@ -10372,7 +10495,8 @@
           followDebug.distancePx = Math.round(followGoal.distance);
           followDebug.destinationX = Math.round(followGoal.x); followDebug.destinationY = Math.round(followGoal.y);
           followDebug.routeActive = !!c._cliffClimb || !!c._cliffRouteTravel; // Included in the existing mobile-friendly CompanionCombatResponse diagnostics.
-          const hardCatchup = window.CompanionFollowNavigation.isHardDistance(c, followGoal); // Check before target scans or a potentially zone-wide detour.
+          const onFortRoof = !!window.RuinedFortPets?.involves(c, master); // Pet or owner is up on a fort: ladders, not recovery snaps.
+          const hardCatchup = !onFortRoof && window.CompanionFollowNavigation.isHardDistance(c, followGoal); // Check before target scans or a potentially zone-wide detour.
           if (hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt)) {
             const catchupFacing = Math.atan2(master.y - c.y, master.x - c.x); // Face the owner after the invisible relocation.
             c.facing = catchupFacing;
@@ -10455,6 +10579,7 @@
             if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'reviving owner');
             if (c.watchPlayerIdle) _clearCompanionWatchIdle(c, 'reviving owner');
           }
+          if (!isBanditCompanion && !rescueActive && !reviveOrder) target = window.RuinedFortPets?.rangedFocus(c) || target; // Climbs after what the owner is shooting.
           if (target && !isBanditCompanion && !window.CompanionCombatResponse.reachable(c, target, currentArea)) target = null; // No chasing through doorways, walls or shut doors.
           window.CompanionCombatResponse.syncEffectiveTarget(c, target); // Reset old retreat/route state even for Sicced or downed-focus overrides.
           if (!target && !rescueActive && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
@@ -10485,6 +10610,7 @@
           const windStartX = c.x, windStartY = c.y;
           window.ResourceSystem?.beginMovementFrame?.(c);
           let moving = false, runInPlace = false, aimAngle = c.facing || 0;
+          let roofMove = null; // Set while js/ruined-fort-pets.js owns this animal's movement.
           let directBirdFlight = false; // Reuse the accepted volume sweep rather than repeating it after movement.
           if (c._knockbackLedgeFall || c.prone || c.knockbackT > 0) {
             // An interrupted animal must not resume a stale lunge after recovering.
@@ -10540,6 +10666,9 @@
             } else if (c.knockbackT <= 0) {
               if (!beginKnockbackLedgeFall(c)) window.KnockbackCollisionImpact?.cancel?.(c);
             }
+          } else if (onFortRoof && !rescueActive && (roofMove = window.RuinedFortPets.drive(c, master, reviveOrder ? null : target, dt, travelCreatureToward, startCompanionBite))) {
+            moving = roofMove.moving; aimAngle = roofMove.aim;
+            if (reviveOrder) window.CompanionCommandWheel.tickRevive(c, dt, () => moving, def.chaseSpeed); // The roof walk already moved it.
           } else if (rescueActive) {
             // Sole companion rescue locomotion/tell executor, including cliff routes.
             moving = !!window.Combat?.attach?.tickCompanionRescue(c, dt, travelCreatureToward, isCreatureSwimming(c));
@@ -10613,20 +10742,7 @@
                       aimAngle = c.facing;
                     } else {
                       if (attackId !== 'basic') window.__farmLog?.(`[wildlife] companion ${c.creatureKey} (${c.id}): "${attackId}" failed to start against target (fallback: plain bite telegraph).`, 'wildlife');
-                      c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
-                      window.Combat.telegraph.start(c, {
-                        windupS: BITE_TELEGRAPH_WINDUP_S,
-                        strikeS: BITE_TELEGRAPH_STRIKE_S,
-                        onStrike: () => {
-                          if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
-                            const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c, animalAttackId: 'basic' }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
-                            if (window.ActorRegistry.isPlayer(target)) window.DamageAuthority.hit(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
-                            else if (window.CompanionOffense) window.CompanionOffense.damageCreature(damageCreature, c, target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions); // Shared Whistle/Sicced companion empowerment (js/combat/companion-offense.js).
-                            else damageCreature(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
-                            window.AudioSystem?.playCreatureClawHit(c);
-                          }
-                        },
-                      });
+                      startCompanionBite(c, target, def);
                     }
                     st.mode = 'backingUp';
                     st.t = 0;
@@ -10668,15 +10784,15 @@
             moving = _companionFollowWanderTick(c, dt, master);
             if (moving) aimAngle = Math.atan2(c.vy, c.vx);
           }
-          if (driftIdleCreature(c, dt, windStartX, windStartY)) moving = true;
+          if (!roofMove && driftIdleCreature(c, dt, windStartX, windStartY)) moving = true;
           c.facing = aimAngle;
           c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
           c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
-          const recoveredAfterMove = !rescueActive && !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
+          const recoveredAfterMove = !onFortRoof && !rescueActive && !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
           }
-          if (def.isFlyingSpecies && c.stableRole === 'companion') {
+          if (def.isFlyingSpecies && c.stableRole === 'companion' && !roofMove) {
             const interrupted = !!(enemyPetDodge?.handled || recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
             const movedPx = moving ? Math.hypot(c.x - birdStartX, c.y - birdStartY) : 0; // Ground navigation already applied the actual collision-safe step.
             const flightClear = !interrupted && (directBirdFlight || ((movedPx > .08 || c._companionBirdMotion?.lift > 0) && companionBirdFlightClear(c, birdStartX, birdStartY, c.x, c.y))); // Same clearance owner as direct movement.
@@ -12067,6 +12183,11 @@
         player._comboPursuitFinalSweep = false; // Separate grounded cone completion receipt; cannot survive a new lunge.
         player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
         player._combatLungeDistanceCapPx = Number.isFinite(distanceCapPx) ? distanceCapPx : null; // Camera bridge consumes this same commitment; null means combat has no ceiling.
+        // A lunge off a raised support (fort roof, deck) is a flight from foot height: railings and walls
+        // collide there, an open edge is a real fall, and it lands back on whatever is underneath.
+        const supportFeetY = player._freeJump?.phase === 'supported' ? player._freeJump.feetY
+          : airborneBetweenLunges && player._lungeFromSupport ? player.lungeFlightWorldY : null;
+        player._lungeFromSupport = Number.isFinite(supportFeetY);
         player.lunging = true;
         player._lungeContact = false;
         player.lungeT = durationS;
@@ -12130,8 +12251,8 @@
         player.lungeAimPitch = lungeProfile.pitch;
         player.lungeDirectFlightStrength = lungeProfile.directFlightStrength || 0;
         player.lungeVerticalTravelUnits = lungeProfile.verticalTravelUnits || 0;
-        player.lungeFlightStartWorldY = descentFlightY ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
-        player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
+        player.lungeFlightStartWorldY = descentFlightY ?? supportFeetY ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
+        player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 || player._lungeFromSupport ? player.lungeFlightStartWorldY : null;
         player.lungeFallSpeedUnits = 0;
         player.lungeLandingPending = false;
         player.lungeHitTest = hitTest;
@@ -12149,7 +12270,7 @@
         player._cookieFinalSweep = false;
         player._comboPursuitFinalSweep = false;
         player.lungeLandingPending = Number.isFinite(player.lungeFlightWorldY)
-          && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || !!player._cookieAirborne);
+          && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || !!player._cookieAirborne || !!player._lungeFromSupport);
         if (!player.lungeLandingPending) player.lungeFlightWorldY = null;
       }
 
@@ -12553,6 +12674,7 @@
         loomFurniture: () => makeLoomInteractable(false), // Map-authored Simple Looms share the same ordinary interaction object as player-placed ones.
         advancedLoomFurniture: () => makeLoomInteractable(true), // Map-authored Advanced Looms opt into overpass weaving through the same interaction path.
         alchemyTableFurniture: () => makeAlchemyTableInteractable(), // Town and player cauldrons share the same interactive action.
+        engravingStationFurniture: () => makeEngravingInteractable(),
         // Barn-interior fixtures — synthesizeBarnInteriorMapData bakes
         // barnId/troughIndex right onto the furniture record so these
         // factories (called with that record as their one argument) don't
@@ -15729,6 +15851,7 @@
               footprintHalfDepth: seatTransform.footprintHalfDepth,
               anchorZ: seatTransform.anchorZ,
             } : undefined;
+            this._seatedPose = seatedPose; // Movement-only holds (js/npc-character-state.js) keep this pose instead of standing up.
             // Procedural leg IK is real per-frame cost (stride/lift solving
             // for both legs) that's purely visual — pointless work for an
             // NPC nobody can see because they're not in the player's
@@ -17797,7 +17920,7 @@
         const exitT = transitions.find(t => t.target === 'exit_building');
         const wallPanels = InteriorSceneBuilder.buildRoomWallPanels(cols, rows, INTERIOR_WALL_HEIGHT, exitT);
         if (wallPanels.length) {
-          const wallGroup = houseWallBuilder.build(wallPanels, { usePlaceholder: false, backing: { ends: 0.05 }, unitMult: 0.5, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } });
+          const wallGroup = houseWallBuilder.build(wallPanels, { ...InteriorSceneBuilder.DEFAULT_WB_OPTS, usePlaceholder: false });
           _markOutline(wallGroup);
           bScene.add(wallGroup);
         }
@@ -19411,7 +19534,7 @@
         farmPlayerSave = { x: player.x, y: player.y, angle: player.angle, area: currentArea };
         currentArea    = 'interior';
         const layout = window.HousePieces.computeInteriorLayout();
-        const selectedFeatureId = featureId || (window.HousePieces?.lastEnteredEntrance?.()?.pieceId === pieceId
+        const selectedFeatureId = featureId || (window.HousePieces?.lastEnteredEntrance?.() && window.HousePieces.lastEnteredEntrance().pieceId === pieceId
           ? window.HousePieces.lastEnteredEntrance().featureId : null); // Remember which independently attached door the player used.
         const door = layout.doors.find(d => d.pieceId === pieceId && d.featureId === selectedFeatureId)
           || layout.doors.find(d => d.pieceId === pieceId) || layout.doors[0];
@@ -22016,13 +22139,16 @@
           const sweepHeight=player.lungeFlightStartWorldY+player.lungeVerticalTravelUnits*eased;
           // Interpolate real flight height at each substep; never lift a dive to the obstacle's own top.
           let vaultOccupy=null;
-          if(vaultSweep&&Number.isFinite(player.lungeFlightWorldY)&&Number.isFinite(sweepHeight)){
+          const supportSweep = !!player._lungeFromSupport; // Started on a roof or deck.
+          if((vaultSweep||supportSweep)&&Number.isFinite(player.lungeFlightWorldY)&&Number.isFinite(sweepHeight)){
             const startY=player.lungeFlightWorldY,dx=desiredX-lungeStartX,dy=desiredY-lungeStartY,distSq=dx*dx+dy*dy; // Active vault only.
             vaultOccupy=(x,y)=>{
               const t=distSq>0?Math.max(0,Math.min(1,((x-lungeStartX)*dx+(y-lungeStartY)*dy)/distSq)):1;
               const flightY=startY+(sweepHeight-startY)*t;
               const floor=descendingLungeSupportY(x,y,startY); // Native support below the actual incoming feet; never snap to overhead geometry.
-              return canPlayerOccupyAtHeight(x,y,Number.isFinite(floor)?Math.max(floor,flightY):flightY);
+              const feetY=Number.isFinite(floor)?Math.max(floor,flightY):flightY;
+              // Same test as walking up there, railings included.
+              return supportSweep?window.PlayerJump.canOccupyNpcAir(x/TILE,y/TILE,feetY,window.PlayerJump.config.radius,1.25):canPlayerOccupyAtHeight(x,y,feetY);
             };
           }
           const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultOccupy||canPlayerOccupy);
@@ -22034,7 +22160,7 @@
             player.lungeFlightWorldY = player.lungeFlightStartWorldY
               + player.lungeVerticalTravelUnits * eased
               + player.lungeHopCurrent; // Same eased parameter as XZ keeps the direct component on one straight 3D line.
-            if(vaultSweep&&Number.isFinite(sweepStartY)){
+            if((vaultSweep||supportSweep)&&Number.isFinite(sweepStartY)){
               const floor=descendingLungeSupportY(player.x,player.y,sweepStartY);
               if(Number.isFinite(floor))player.lungeFlightWorldY=Math.max(floor,player.lungeFlightWorldY);
               player.physicalFeetY=player.lungeFlightWorldY; // Keep real hit geometry aligned before the staged strike.
@@ -22045,7 +22171,7 @@
             player.lunging = false;
             player.lungeHopCurrent = 0;
             const airborne = Number.isFinite(player.lungeFlightWorldY)
-              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || window.BattleTactics?.hasTransferredVault?.(player));
+              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || player._lungeFromSupport || window.BattleTactics?.hasTransferredVault?.(player));
             player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI || player._cookieAirborne; // Final movement and an early-stopped aerial cookie hold height through the staged strike.
             player._comboPursuitFinalSweep = !airborne && player.lungeHitTest?.comboPursuit === true && player.lungeHitTest.halfConeRad < Math.PI; // Grounded earned cone travel can cross a target on its final frame, just like a cookie.
             player.lungeLandingPending = airborne;
@@ -24476,13 +24602,14 @@
         _derivedHearthMeshes = hearths.map(h => {
           const hearthDef = DECORATIVE_FURNITURE_DEFS.hearth;
           const mesh = buildFurnitureVisual('hearth', hearthDef.color || 0x5a4a3a);
-          mesh.position.set(h.cx, 0, h.cz);
+          const sink = 0.18; // Sinks its back, side jambs included, into the sunk indoor bricks so no gap shows (visual only; h.cx/h.cz stay the footprint).
+          mesh.position.set(h.cx - Math.sin(h.yaw) * sink, 0, h.cz - Math.cos(h.yaw) * sink);
           mesh.rotation.y = h.yaw;
           _markOutline(mesh);
           interiorScene.add(mesh);
           let light = null;
           if (hearthDef.light) {
-            light = makeFurniturePointLight(hearthDef.light, h.cx, hearthDef.light.height || 0.6, h.cz);
+            light = makeFurniturePointLight(hearthDef.light, mesh.position.x, hearthDef.light.height || 0.6, mesh.position.z);
             interiorScene.add(light);
           }
           return { ...h, mesh, light };
@@ -24551,9 +24678,7 @@
           usePlaceholder: true,
           unitMult: 0.5,
           rockScale: 1.5,
-          preScale: [1, 1, 0.6],
-          brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 },
-          wallOpenings: houseWindowOpenings,
+          wallOpenings: houseWindowOpenings, // Brick depth and jitter come from the shared indoor defaults.
           farmNaturalColors: window.FarmWorldSettings.current(),
         });
         _markOutline(interiorWallGroup);
@@ -28555,8 +28680,9 @@
           + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
           - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
         const descentReceipt=Number.isFinite(player.lungeFlightWorldY)?window.BattleTactics?.activeLungeReceipt?.(player):null; // Only committed descent flight pays the native support probe.
-        const descentSupport=descentReceipt?window.PlayerJump?.lungeSupportAt?.(wx,wz,player.lungeFlightWorldY+0.005):null;
-        const lungeFloorY=descentReceipt?(descentSupport?.y??-Infinity):groundedTargetY;
+        const roofLunge=!!player._lungeFromSupport&&Number.isFinite(player.lungeFlightWorldY); // Its floor is physical support, not the terrain under the fort.
+        const descentSupport=descentReceipt||roofLunge?window.PlayerJump?.lungeSupportAt?.(wx,wz,player.lungeFlightWorldY+0.005):null;
+        const lungeFloorY=descentReceipt?(descentSupport?.y??-Infinity):roofLunge?(descentSupport?.y??groundedTargetY):groundedTargetY;
         if (player._cookieAirborne && Number.isFinite(player.lungeFlightWorldY)) {
           player.lungeFlightWorldY = Math.max(lungeFloorY, player.lungeFlightWorldY); // No presentation water/seat/sink offsets in a physical descent.
         }
@@ -28588,7 +28714,7 @@
             lungeFloorY,
             player.lungeFlightWorldY - player.lungeFallSpeedUnits * dt,
           );
-          if(descentReceipt)player.physicalFeetY=player.lungeFlightWorldY;
+          if(descentReceipt||roofLunge)player.physicalFeetY=player.lungeFlightWorldY;
           if (player.lungeFlightWorldY <= lungeFloorY + 0.005) {
             window.BattleTactics?.vaultLanding?.(player,lungeFloorY);
             player.lungeFlightWorldY = null;
@@ -35724,6 +35850,11 @@
         sceneFor: sceneForNpcArea,
         playerId: () => window.__hobunjiPlayerProfile?.characterId,
         placeFixture: key => placeInteriorFixtureFurniture(key),
+        removeFixture: id => removeInteriorFurnitureById(id),
+        hearths: mealPotHearths,
+        isRestoring: () => !!window.FarmEditor?.isRestoringLayout?.(),
+        markOutline: _markOutline,
+        potColor: DECORATIVE_FURNITURE_DEFS.mealPot.color,
       });
       window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
         scene, worldObjects, TileType, tileSurfaceY, showToast,
@@ -36525,6 +36656,7 @@
         getArmedFurnitureMoveId,
         setTableAttachment: setFurnitureTableAttachment,
         placeTableAttachedChair,
+        tableSeatSlots,
         getPlacedFurniture: () => [
           ...interiorFurnitureObjects.filter(o => o.area === currentArea).map(o => ({ ...o, placementKind: 'decorative' })),
           ...(currentArea === 'farm' ? [...processingFurnitureObjects].map(o => ({ ...o, key: o.furnitureKey, area: 'farm', placementKind: 'processing' })) : []),
@@ -36970,6 +37102,19 @@
         UNLOCKED_TOOL_SHAPES,
         TOOL_SHAPE_DEFS: HELD_SHAPE_DEFS, // Legacy dependency name retained for the smithing module.
         MELEE_WEAPON_SHAPE_DEFS,
+      });
+
+      // Engraving Station menu now lives in js/wood-engraving.js
+      window.WoodEngraving?.init({
+        getGearInventory: () => gearInventory,
+        saveGearInventory,
+        saveMemberWorldData,
+        getPackClothing: () => packClothing,
+        TOOL_ITEM_DEFS,
+        toolRecolorOptions: itemKey => metalToolRecolorOptions(itemKey),
+        onToolCarved: itemKey => { refreshMetalToolWorldTexture(itemKey); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        onClothingCarved: () => { refreshPlayerAvatar(); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        showToast,
       });
 
       window.WildernessMap?.init({
@@ -37746,6 +37891,7 @@
         getPlayer: () => player, exitBuilding, // Roof ladders and levers.
         damagePlayer: (...args) => (window.Combat?.deps?.damagePlayer || damagePlayer)(...args), damageCreature, companions: () => companionObjects, // Beast traps.
       });
+      window.RuinedFortPets?.init({ TILE, getCurrentArea: () => currentArea, hostileObjects }); // Companions on fort roofs.
       window.RuinedFortLoot?.init({ // Purpose rooms and take-able loot inside ruined forts.
         inventory, ITEM_DEFS, TOOL_ITEM_DEFS, METAL_DEFS, CREATURE_DB, EXTERIOR_ZONES, debugLog, showToast,
         getGearInventory: () => gearInventory,

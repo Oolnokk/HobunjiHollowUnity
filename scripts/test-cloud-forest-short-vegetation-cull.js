@@ -26,12 +26,16 @@ const state = {
 };
 const fades = new Map(); // Tracks the real module's requested tree opacity and reset.
 const fadedOut = new Set(); // Trees the fade double reports as settled at opacity 0.
+const inks = new Map(); // Requested Cloud Forest outline strength per tree.
 const windowObject = {
   ZoneTreeFade: {
     init() {},
     isFadedOut(obj) { return fadedOut.has(obj); },
     setTarget(obj, opacity, blocking) { fades.set(obj, { opacity, blocking }); },
     reset(obj) { fades.delete(obj); },
+    setOutline(obj, ink) { inks.set(obj, ink); return ink > 0; }, // Settled immediately: the ramp is the real module's job.
+    hideOutline(obj) { inks.delete(obj); },
+    clearOutline(obj) { inks.delete(obj); },
     isBetweenCameraAndPlayer2D() { return false; },
   },
 };

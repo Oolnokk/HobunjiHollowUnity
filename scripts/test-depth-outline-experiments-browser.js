@@ -43,7 +43,7 @@ const { chromium } = require('playwright');
       const clipToWorld = new T.Matrix4();
       u.tColor.value = color.texture; u.tEdgeId.value = color.texture;
       u.tEdgeIdDepth.value = color.depthTexture; u.tSceneDepth.value = color.depthTexture;
-      u.tShellMaskDepth.value = mask.depthTexture; u.uTexel.value.set(1/size,1/size);
+      u.tShellMaskDepth.value = mask.depthTexture; u.tShellMaskInk.value = mask.texture; u.uTexel.value.set(1/size,1/size);
       u.uCameraNear.value = camera.near; u.uCameraFar.value = camera.far;
       u.uOrthographic.value = 1; u.uDepthOutlinesOn.value = 1;
       function draw({depth=4,taper=false,wobble=false,pan=0,covered=false,enabled=true}={}) {
@@ -73,6 +73,11 @@ const { chromium } = require('playwright');
       for(let y=34;y<94;y++)for(let x=34;x<94;x++){
         panDiff+=at(wobble,x,y)!==at(panned,x-8,y)?1:0;panSamples++;
       }
+      // Per-object ink strength comes from the mask's colour: black means no ink.
+      const blank=new T.DataTexture(new Uint8Array([0,0,0,255]),1,1,T.RGBAFormat); blank.needsUpdate=true;
+      u.tShellMaskInk.value=blank;
+      const noInk=dark(draw(),64);
+      u.tShellMaskInk.value=mask.texture;
       camera = new T.PerspectiveCamera(2*Math.atan(.5)*180/Math.PI,1,.1,80);
       u.uOrthographic.value=0;
       const perspectiveNear=draw(), perspectiveNearTaper=draw({taper:true}), perspectiveFar=draw({depth:35}), perspectiveFarTaper=draw({depth:35,taper:true});
@@ -84,7 +89,7 @@ const { chromium } = require('playwright');
         perspectiveChanged:differs(perspectiveNear,perspectiveWobble), glError, near:dark(near,64), nearTaper:dark(nearTaper,64), far:dark(far,64), farTaper:dark(farTaper,64),
         changed:differs(near,wobble), repeat:differs(wobble,repeated), farNoise:differs(far,farWobble),
         combinedChanged:differs(combined,middleTaper), panDiff, panSamples,
-        covered:at(occluded,35,64), uncovered:at(wobble,35,64), disabled:dark(disabled,64) };
+        covered:at(occluded,35,64), uncovered:at(wobble,35,64), disabled:dark(disabled,64), noInk };
     });
     assert.deepEqual(errors,[], 'production shader must compile and render without WebGL errors');
     assert.ok(result.near>=20 && result.near<=26, JSON.stringify(result));
@@ -98,6 +103,7 @@ const { chromium } = require('playwright');
     assert.equal(result.covered,255,'foreground untagged geometry keeps its original color');
     assert.equal(result.uncovered,0,'the same pixel is ink without the foreground occluder');
     assert.equal(result.disabled,0,'master screen-ink toggle bypasses both experiments');
+    assert.equal(result.noInk,0,'zero ink strength removes the stroke');
     assert.equal(result.glError,0,'no GL error during the composite');
     assert.ok(result.perspectiveNear>=20 && result.perspectiveNear<=26,JSON.stringify(result));
     assert.equal(result.perspectiveNearTaper,result.perspectiveNear);

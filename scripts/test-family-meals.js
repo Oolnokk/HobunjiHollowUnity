@@ -49,3 +49,21 @@ hour = 10; members = [{ id: 'player', chairId: 'c' }]; meals.tick();
 assert.equal(buffs, 1, 'no service outside meal hours');
 assert.equal(meals.targetFor({ id: 'kid' }), null);
 console.log('family meals: ok');
+
+// The pot hangs over a hearth: it takes no floor tile once one exists.
+{
+  const removed = [], placedFixtures = [];
+  let hearthList = [], furniture = [{ id: 'old-pot', key: 'mealPot' }];
+  meals.init({
+    calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
+    itemDefs: () => ({}), furniture: () => furniture, furnitureSize: () => ({ fw: 1, fd: 1 }), seatFurniture: () => false,
+    playerId: () => 'me', placeFixture: key => { placedFixtures.push(key); return { id: 'new' }; },
+    hearths: () => hearthList, removeFixture: id => { removed.push(id); furniture = furniture.filter(item => item.id !== id); },
+  });
+  assert.equal(meals.ensurePot(), false, 'a house with no hearth keeps its floor pot');
+  assert.deepEqual(removed, []);
+  hearthList = [{ id: 'h1' }];
+  meals.ensurePot();
+  assert.deepEqual(removed, ['old-pot']);
+  assert.deepEqual(placedFixtures, []);
+}

@@ -388,35 +388,60 @@
 
   const backingMaskUniforms=new WeakMap(); // Overlay material -> its backing uniforms, read per draw by the node port.
   const bannerWindUniforms=new WeakMap(); // Banner material -> its wind uniforms, read per draw by the node port.
-  function installBlackTextureMask(overlay, source, materialIndex) {
-    const THREE=window.THREE, uniforms={map:{value:null},enabled:{value:0},transform:{value:new THREE.Matrix3()},size:{value:new THREE.Vector2(1,1)}}; // Shared with this overlay's shader; original texture transforms stay authoritative.
+  const backingLevels = new WeakMap(); // Base texture image -> median opaque non-ink luminance, the 1.0 anchor for relative shading.
+  function backingLevel(image) {
+    if (backingLevels.has(image)) return backingLevels.get(image);
+    let level = 0;
+    try {
+      const canvas = document.createElement('canvas'); // One small readback per base image, never per frame.
+      canvas.width = canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0, 128, 128);
+      const data = ctx.getImageData(0, 0, 128, 128).data, lums = [];
+      for (let i = 0; i < data.length; i += 4) {
+        const lum = (.2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2]) / 255;
+        if (data[i + 3] && lum > 0) lums.push(lum);
+      }
+      lums.sort((x, y) => x - y);
+      level = lums[lums.length >> 1] || 0; // Median: the typical texel keeps the chosen dye exactly; grain and ink vary around it.
+    } catch (_) { level = 0; } // Unreadable (tainted) source: keep the flat dye rather than guess.
+    backingLevels.set(image, level);
+    return level;
+  }
+
+  // shadeBacking: the overlay is an opaque dye drawn over a textured face, so it
+  // takes the covered texture's relative light/dark instead of painting it flat.
+  function installBlackTextureMask(overlay, source, materialIndex, shadeBacking = false) {
+    const THREE=window.THREE, uniforms={map:{value:null},enabled:{value:0},transform:{value:new THREE.Matrix3()},size:{value:new THREE.Vector2(1,1)},level:{value:0}}; // Shared with this overlay's shader; original texture transforms stay authoritative.
     const compile=overlay.material.onBeforeCompile,key=overlay.material.customProgramCacheKey?.bind(overlay.material); // Preserve banner wind and the canonical PNG material pipeline.
     overlay.material.onBeforeCompile=shader=>{
       compile?.call(overlay.material,shader);
-      shader.uniforms.patternBackingMap=uniforms.map;shader.uniforms.patternBackingEnabled=uniforms.enabled;shader.uniforms.patternBackingTransform=uniforms.transform;shader.uniforms.patternBackingSize=uniforms.size;
+      shader.uniforms.patternBackingMap=uniforms.map;shader.uniforms.patternBackingEnabled=uniforms.enabled;shader.uniforms.patternBackingTransform=uniforms.transform;shader.uniforms.patternBackingSize=uniforms.size;shader.uniforms.patternBackingLevel=uniforms.level;
       shader.vertexShader='attribute vec2 patternBaseSurfaceUv; varying vec2 patternBackingUv;\n'+shader.vertexShader;
       shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\npatternBackingUv = patternBaseSurfaceUv;');
-      shader.fragmentShader='uniform sampler2D patternBackingMap; uniform float patternBackingEnabled; uniform mat3 patternBackingTransform; uniform vec2 patternBackingSize; varying vec2 patternBackingUv;\n'+shader.fragmentShader;
+      shader.fragmentShader='uniform sampler2D patternBackingMap; uniform float patternBackingEnabled; uniform mat3 patternBackingTransform; uniform vec2 patternBackingSize; uniform float patternBackingLevel; varying vec2 patternBackingUv;\n'+shader.fragmentShader;
       shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>',`#include <alphatest_fragment>
         if(patternBackingEnabled > 0.5) {
           vec2 backingUv=(patternBackingTransform*vec3(patternBackingUv,1.0)).xy;
           backingUv=(floor(backingUv*patternBackingSize)+0.5)/patternBackingSize;
           vec4 backing=texture2D(patternBackingMap,backingUv,-100.0);
           if(backing.a > 0.0 && max(backing.r,max(backing.g,backing.b)) < 0.000001) discard;
+          if(patternBackingLevel > 0.0 && backing.a > 0.0) diffuseColor.rgb *= clamp(dot(backing.rgb, vec3(0.2126,0.7152,0.0722)) / patternBackingLevel, 0.18, 1.25);
         }`); // Nearest source texel at base mip: pure black fully masks every pattern mode; transparent black never masks.
     };
-    overlay.material.customProgramCacheKey=()=>`${key?.() || ''}:black-backing-mask-v1`;
+    overlay.material.customProgramCacheKey=()=>`${key?.() || ''}:black-backing-mask-v3`;
     // WebGPURenderer: the same backing discard after the alpha test (js/node-material-ports.js). Read per draw.
     backingMaskUniforms.set(overlay.material,uniforms);
     const ports=window.HobunjiNodePorts;
-    ports?.extend(overlay.material,'setupDiffuseColor','black-backing-mask-v1',function blackBackingNode(builder,base){
-      const result=base(),{If,Discard,attribute,vec3,max,floor,varying}=THREE.TSL,U=({material})=>ports.lookup(backingMaskUniforms,material);
+    ports?.extend(overlay.material,'setupDiffuseColor','black-backing-mask-v3',function blackBackingNode(builder,base){
+      const result=base(),{If,Discard,attribute,vec3,max,floor,varying,dot,clamp,diffuseColor}=THREE.TSL,U=({material})=>ports.lookup(backingMaskUniforms,material);
       const backingMap=ports.textureFromDrawn(frame=>U(frame)?.map.value),enabled=ports.fromDrawn(0,frame=>U(frame)?.enabled.value);
-      const transform=ports.fromDrawn(new THREE.Matrix3(),frame=>U(frame)?.transform.value),size=ports.fromDrawn(new THREE.Vector2(1,1),frame=>U(frame)?.size.value);
+      const transform=ports.fromDrawn(new THREE.Matrix3(),frame=>U(frame)?.transform.value),size=ports.fromDrawn(new THREE.Vector2(1,1),frame=>U(frame)?.size.value),level=ports.fromDrawn(0,frame=>U(frame)?.level.value);
       If(enabled.greaterThan(0.5),()=>{
         const backingUv=transform.mul(vec3(varying(attribute('patternBaseSurfaceUv','vec2'),'patternBackingUv'),1)).xy;
         const backing=backingMap.sample(floor(backingUv.mul(size)).add(0.5).div(size)).level(0);
         If(backing.a.greaterThan(0).and(max(backing.r,max(backing.g,backing.b)).lessThan(0.000001)),()=>{Discard();});
+        If(level.greaterThan(0).and(backing.a.greaterThan(0)),()=>{diffuseColor.rgb.mulAssign(clamp(dot(backing.rgb,vec3(0.2126,0.7152,0.0722)).div(level),0.18,1.25));});
       });
       return result;
     });
@@ -427,7 +452,9 @@
       const image=map?.image,width=image?.naturalWidth || image?.width,height=image?.naturalHeight || image?.height; // Loader completion activates masking automatically.
       uniforms.enabled.value=map&&width&&height?1:0;uniforms.map.value=map || null;
       if(uniforms.enabled.value){if(map.matrixAutoUpdate)map.updateMatrix();uniforms.transform.value.copy(map.matrix);uniforms.size.value.set(width,height);}
+      uniforms.level.value=shadeBacking&&uniforms.enabled.value?backingLevel(image):0;
       overlay.userData.furniturePattern.blackTextureMask=!!uniforms.enabled.value;
+      overlay.userData.furniturePattern.shadesBacking=uniforms.level.value>0;
     };
   }
 
@@ -639,7 +666,7 @@
       material.polygonOffset = true; material.polygonOffsetFactor = -1; material.polygonOffsetUnits = -1;
       if (part.kind === 'banner') installBannerWind(overlay, part);
       retainPatternScale(overlay, record);
-      installBlackTextureMask(overlay,mesh,materialIndex);
+      installBlackTextureMask(overlay,mesh,materialIndex,record.mode==='cloth'&&!record.backdrop); // A backed cloth already carries its own weave shading.
       mesh.add(overlay);
       let ownedTexture = null; // Material disposal releases exactly one reference to a shared GPU tile.
       let disposed = false; // Prevents asynchronous tile completion from reviving disposed preview/world objects.

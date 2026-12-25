@@ -628,7 +628,10 @@
   // wallStyle dispatch — brick (default) / generated stacked logs / cavern / canvas.
   // wbOpts defaults match game.js's INTERIOR_WALL_PANELS build() call exactly
   // (50% brick size, 4x density via rockScale, 60% depth, micro-jitter).
-  const DEFAULT_WB_OPTS = { backing: { ends: 0.05 }, unitMult: 0.5, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } };
+  // Indoor bricks are thinned and sunk, as on the ruined forts' exteriors (js/ruined-forts.js), so their fronts stand
+  // about 0.05 tiles proud of the colliding wall line and a tile-wide piece against the wall does not clip into them.
+  const INDOOR_BRICK_FIT = Object.freeze({ preScale: Object.freeze([1, 1, 0.3]), postTranslate: Object.freeze([0, 0, -0.06]) });
+  const DEFAULT_WB_OPTS = { backing: { ends: 0.05 }, unitMult: 0.5, rockScale: 1.5, ...INDOOR_BRICK_FIT, brickJitter: { rotYDeg: 4, shiftU: 0.04, shiftV: 0.03 } };
 
   function markInteriorWallSurfaceGroup(group) {
     if (group?.userData) { group.userData.surfaceFoliageRole = "walls"; group.userData.interiorWallSurfaceGroup = true; }
@@ -723,7 +726,7 @@
   }
 
   root.InteriorSceneBuilder = {
-    DEFAULT_WB_OPTS, DOORWAY_TOP_Y, furnitureFloorElevation, seatCavernFurniture, windowWallOpenings, openingExcludeQuads, buildWallPanels, buildRoomWallPanels, buildWallGroup, buildFloorMaterial, applyWallOpenings,
+    DEFAULT_WB_OPTS, INDOOR_BRICK_FIT, DOORWAY_TOP_Y, furnitureFloorElevation, seatCavernFurniture, windowWallOpenings, openingExcludeQuads, buildWallPanels, buildRoomWallPanels, buildWallGroup, buildFloorMaterial, applyWallOpenings,
     buildCavernWalls, buildCanvasWalls, buildFallbackBoxWalls, panelCornersFor,
     buildCarvedCavernMesh, buildCavernFloorMesh,
   };
