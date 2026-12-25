@@ -16,7 +16,7 @@
   // the flat-roof height they stand on and `tilt` the plane {sx, sz, cx, cz}
   // that roof runs along.
   // `intact` is for maintained buildings (js/house-balconies.js): no collapses or lost shingles.
-  function build(THREE, sections, rng, { intact = false, postHeight = POST_HEIGHT, roofHeight, shingleLength = SHINGLE_LENGTH } = {}) {
+  function build(THREE, sections, rng, { intact = false, postHeight = POST_HEIGHT, roofHeight, shingleLength = SHINGLE_LENGTH, topCoat = null } = {}) {
     const group = new THREE.Group();
     group.name = 'RuinedFortCanopies';
     root.HousePieceGen.tintShingleMaterial?.(SHINGLE_TEXTURE, SHINGLE_FILL, 'town');
@@ -92,7 +92,7 @@
         mesh.matrixAutoUpdate = false;
         group.add(mesh);
       };
-      const roofOptions = axis => ({ ...shape, shingleLength, roofOnly: true, axisOverride: axis, groundY: level[0].top, shingleVariant: 'town', keepShingle, matRoof: hidden, matFloor: hidden });
+      const roofOptions = axis => ({ ...shape, shingleLength, topCoat, roofOnly: true, axisOverride: axis, groundY: level[0].top, shingleVariant: 'town', keepShingle, matRoof: hidden, matFloor: hidden });
       const roof = (rect, axis) => root.HousePieceGen.buildGroup(THREE, rect.col, rect.col + rect.w - 1, rect.row, rect.row + rect.h - 1, roofOptions(axis));
       for (const { room, axis, roofRect, wallCuts } of plan.rooms) {
         addRoof(roof(roofRect, axis), room);

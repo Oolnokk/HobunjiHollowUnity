@@ -359,6 +359,7 @@
         if (piece) {
           g = HousePieceGen.buildGroupFromPiece(THREE, piece, bldg.gridX, bldg.gridZ, {
             shingleVariant: 'town',
+            topCoat: window.BrickTopCoat?.kindFor('town'),
             wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: !structureReady,
             wbOpts, wbGableOpts, matBoards: _boardsMat, matStone: _stoneMat, matCanvas: _canvasMat,
             rotationDeg: bldg.rotationDeg || 0, elevationY,
@@ -515,6 +516,7 @@
             const elevationY = deps.NORMAL_TOP + _buildingVisualHeight(townMap2, bldg);
             const g = HousePieceGen.buildGroupFromPiece(THREE, piece, bldg.gridX, bldg.gridZ, {
             shingleVariant: 'town',
+              topCoat: window.BrickTopCoat?.kindFor('town'),
               wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: false,
               wbOpts, wbGableOpts, matBoards: _boardsMat, matStone: _stoneMat, matCanvas: _canvasMat,
               rotationDeg: bldg.rotationDeg || 0, elevationY,
@@ -581,6 +583,7 @@
         if (piece) {
           g = HousePieceGen.buildGroupFromPiece(THREE, piece, bldg.gridX, bldg.gridZ, {
             shingleVariant: 'town',
+            topCoat: window.BrickTopCoat?.kindFor(mapId),
             wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: !structureReady,
             wbOpts, wbGableOpts, matBoards: _boardsMat, matStone: _stoneMat, matCanvas: _canvasMat,
             rotationDeg: bldg.rotationDeg || 0, elevationY,
@@ -619,6 +622,7 @@
             const elevationY = deps.NORMAL_TOP + (bldg.elevTier || 0) * deps.PLATEAU_UNIT + _buildingVisualHeight(zoneData, bldg);
             const g = HousePieceGen.buildGroupFromPiece(THREE, piece, bldg.gridX, bldg.gridZ, {
             shingleVariant: 'town',
+              topCoat: window.BrickTopCoat?.kindFor(mapId),
               wallBuilder: deps.houseWallBuilder, wbUsePlaceholder: false,
               wbOpts, wbGableOpts, matBoards: _boardsMat, matStone: _stoneMat, matCanvas: _canvasMat,
               rotationDeg: bldg.rotationDeg || 0, elevationY,

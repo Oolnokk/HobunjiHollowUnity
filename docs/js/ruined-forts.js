@@ -1272,7 +1272,7 @@
 
   // ── Exterior meshes ───────────────────────────────────────────────
   let backing = null; // Shared by every fort face behind the bricks.
-  function buildExterior(plan, anchorX, anchorY, elevationY) {
+  function buildExterior(plan, anchorX, anchorY, elevationY, zoneId) {
     const group = new root.THREE.Group();
     group.name = 'RuinedFort';
     // Where bricks are masked off, the backing shows the brick face tiled at two thirds of brick size (unitMult x rockScale), a little darker.
@@ -1281,6 +1281,7 @@
       const masks = surfaces.masks.map(m => ({ x: m.x + anchorX, y: m.y + elevationY, z: m.z + anchorY, r: m.r }));
       const built = root.HousePieceGen.buildGroupFromPiece(root.THREE, pieceRecord(id, surfaces), anchorX, anchorY, {
         elevationY,
+        topCoat: root.BrickTopCoat?.kindFor(zoneId, { fort: true }), // Snow or moss, by zone (js/brick-top-coat.js).
         wallBuilder: deps.wallBuilder,
         matStone: backing,
         wbOpts: { backing: false, unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, BRICK_DEPTH], postTranslate: [0, 0, -BRICK_SINK], brickJitter: { rotYDeg: 4, shiftU: 0.04, shiftV: 0.03 },
@@ -1349,12 +1350,12 @@
     return group;
   }
 
-  async function addCanopies(group, plan, anchorX, anchorY, elevationY, entry = null) {
+  async function addCanopies(group, plan, anchorX, anchorY, elevationY, entry = null, zoneId = null) {
     const tower = plan.variant === 'tower';
     if ((tower && !plan.roofed) || !root.RuinedFortCanopy) return;
     try {
       await root.HousePieceGen.loadShingleGlb?.('assets/models/');
-      const built = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40));
+      const built = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40), { topCoat: root.BrickTopCoat?.kindFor(zoneId, { fort: true }) });
       const posts = built.userData.posts || [];
       const canopy = batch(built);
       if (tower) { // Leans with the masonry below it.
@@ -1591,7 +1592,7 @@
     const plan = planFor(state.variant, state.seed, state.size);
     const tier = zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0;
     const elevationY = deps.NORMAL_TOP + tier * deps.PLATEAU_UNIT;
-    const group = batch(buildExterior(plan, state.anchorX, state.anchorY, elevationY));
+    const group = batch(buildExterior(plan, state.anchorX, state.anchorY, elevationY, state.zoneId));
     zi.scene.add(group);
     const id = 'ruined_fort_' + zoneId;
     const blocked = [...plan.solid].map(key => {
@@ -1619,7 +1620,7 @@
     addRoofFittings(entry, plan, state); // After batch(): the levers move.
     prepareRoof(zoneId);
     meshes.set(zoneId, entry);
-    addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry);
+    addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry, state.zoneId);
     addGate(entry, plan, state);
     root.NearbyVolumeCollision?.invalidate?.();
   }
@@ -1660,6 +1661,6 @@
   root.RuinedForts = {
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
