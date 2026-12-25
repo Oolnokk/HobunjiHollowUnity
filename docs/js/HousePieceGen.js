@@ -704,6 +704,7 @@
    * @param {object} [opts]
    *   tileSize        - world units per tile (default 1)
    *   groundY         - Y floor level (default 0)
+   *   topCoat         - BrickTopCoat kind ('snow' | 'shiftSnow' | 'moss') for exterior bricks
    *   wallBuilder     - WallBuilder instance; if set, adds brick geometry on body walls
    *   wbUsePlaceholder- passed to wallBuilder.build as usePlaceholder (default true)
    *   wbOpts          - extra opts forwarded to wallBuilder.build
@@ -815,6 +816,7 @@
     // applied only to this house's shingle material copies.
     if(opts.shingleMaterial)for(const child of group.children)
       if(child.userData?.surfaceFoliageRole==='shingles')applyAuthoredShingleFinish(THREE,child,opts.shingleMaterial);
+    _applyTopCoat(group, opts);
     // Architectural navigation follows pre-cladding wall/gable/roof faces, including actual door/window cuts.
     // Invisible, non-raycastable guides are independent of randomized brick and stacked-log geometry.
     if ((opts.surfaceGrowth || []).some(recipe => recipe.style === 'cornerFill' || recipe.style === 'wrap' || recipe.perSurface === true)) {
@@ -1371,6 +1373,13 @@
   // mesh per shared material. Materials are kept by reference, so later
   // tintShingleMaterial()/tintStructure() edits still apply. Anything unusual
   // (multi-material, groups, morphs, interleaved data) leaves the face as-is.
+  // Snow or moss on exterior bricks and shingles, after every recolor.
+  function _applyTopCoat(group, opts) {
+    if (!opts.topCoat) return;
+    var farm = !!(opts.farmNaturalColors && global.FarmWorldSettings);
+    global.BrickTopCoat?.apply(group, opts.topCoat, { owned: farm, ownedShingles: farm || !!opts.shingleMaterial });
+  }
+
   function _mergeStaticShingles(faceGroup) {
     faceGroup.updateMatrixWorld(true);
     var toFace = new THREE.Matrix4().copy(faceGroup.matrixWorld).invert();
@@ -1700,6 +1709,7 @@
     // applied only to this house's shingle material copies.
     if(opts.shingleMaterial)for(const child of group.children)
       if(child.userData?.surfaceFoliageRole==='shingles')applyAuthoredShingleFinish(THREE,child,opts.shingleMaterial);
+    _applyTopCoat(group, opts);
     // The transformed source faces, not WallBuilder bricks or generated log courses, are the navigation authority.
     if ((piece.surfaceGrowth || []).some(recipe => recipe.style === 'cornerFill' || recipe.style === 'wrap' || recipe.perSurface === true)) {
       // Group sheer authored faces by shared edges and normal angle, not material or wall/gable labels.

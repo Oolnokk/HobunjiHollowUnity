@@ -84,7 +84,7 @@
     ['BuildingGrassSuppression', 'building-grass-suppression.js?v=20261031farmworkGrass1'],
     ['PlayerHouseElevation', 'player-house-elevation.js?v=20261210processorSlope1'],
     ['FarmBuildingElevationParity', 'farm-building-elevation-parity.js?v=20260920furniture1'],
-    ['HousePieces', 'house-pieces-core.js?v=20261223hc898a97'],
+    ['HousePieces', 'house-pieces-core.js?v=20261224h937913c'],
     [null, 'house-pieces-registry-stability.js?v=20261022he201668'],
     [null, 'house-pieces-elevation-bootstrap.js?v=20261207barnrot2'],
   ];

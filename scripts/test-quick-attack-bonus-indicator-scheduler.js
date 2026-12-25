@@ -241,6 +241,13 @@ deps.hostileObjects = [near, offscreen];
 scheduledFrame({ timestamp: 1048 });
 assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().visibleTargetIds], ['near'], 'hostiles outside the camera view get no reticle');
 
+// Behind a wall or closed door counts as outside the view too.
+context.RangedWeapons = { hiddenFromView: target => target === forward };
+deps.hostileObjects = [near, forward];
+scheduledFrame({ timestamp: 1050 });
+assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().visibleTargetIds], ['near'], 'a hostile behind a wall gets no reticle');
+delete context.RangedWeapons;
+
 // Elevation: only hostiles at the player's terrain level are cued; a ledge above or a shelf below is not.
 const ledge = hostile('ledge', 96);
 ledge.avatarRef.group.id = 'ledge';
