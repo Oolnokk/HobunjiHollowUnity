@@ -1461,8 +1461,24 @@
     }
     button.abt#jumpBtn:active { transform: translate(50%, 50%) scale(0.92); }
     #jumpBtn .abt-icon { font-size: 1.3em; }
+    /* Crouch: third button on the innermost ring, below Dodge. */
+    #crouchBtn {
+      position: absolute;
+      right:  calc(-1*cos(165deg)*var(--ar0));
+      bottom: calc(   sin(165deg)*var(--ar0));
+      transform: translate(50%, 50%);
+      width: clamp(46px, calc(1.05 * var(--col)), 62px); height: clamp(46px, calc(1.05 * var(--col)), 62px);
+      color: #FCD34D;
+      border-color: rgba(252,211,77,0.58);
+      background: rgba(252,211,77,0.12);
+      display: flex;
+    }
+    #crouchBtn[hidden] { display: none; } /* Off by default: Settings > Dev Tools. */
+    #crouchBtn.active { background: rgba(252,211,77,0.38); }
+    button.abt#crouchBtn:active { transform: translate(50%, 50%) scale(0.92); }
+    #crouchBtn .abt-icon { font-size: 1.3em; }
     @media (pointer: fine) {
-      #dodgeBtn, #jumpBtn { display: none !important; }
+      #dodgeBtn, #jumpBtn, #crouchBtn { display: none !important; }
     }
     /* ── Arc Container: grid x:24 y:10 w:8 h:8 (32×18).
        Sized to exactly match the layout-spec bounding box.

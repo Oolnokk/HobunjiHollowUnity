@@ -13,7 +13,10 @@
   'use strict';
 
   const CHANNEL = 'weapon-stance-drop';
+  const CROUCH_CHANNEL = 'crouch-lean';
   const SWING_SAMPLE_FRESH_MS = 120; // A swing sample older than this means no swing is playing any more.
+  let crouching = false;
+  let crouchLegs = null, crouchLegLength = 0; // Measured once per leg rig.
   let lastDrop = 0;
   let lastReason = 'waiting';
   let lastComposer = null;
@@ -51,6 +54,24 @@
     return null; // The Kurraya's already-sampled holder pose is also its knee/body pose.
   }
 
+  // Crouch (js/player-crouch.js) folds the same knees deeper than any stance and bows the back over them.
+  // Returns the sink to ask the legs for, given what the stance alone wants.
+  function crouchSink(composer, legs, stanceUnits, level) {
+    if (!(level > 0)) { endCrouch(composer, legs); return stanceUnits; }
+    const tuning = global.PlayerCrouch.TUNING;
+    if (legs !== crouchLegs) { crouchLegs = legs; crouchLegLength = legs.motionAnatomy?.()?.[0]?.length || 0; crouching = false; }
+    if (!crouching) legs.setStanceDropLimitFraction?.(tuning.legFraction);
+    crouching = true;
+    composer.setChannel(CROUCH_CHANNEL, { priority: 4, leaseMs: 500, mode: 'additive', rotation: { pitch: tuning.leanDeg * Math.PI / 180 * level, yaw: 0, roll: 0 } });
+    return stanceUnits + Math.max(0, crouchLegLength * tuning.legFraction - stanceUnits) * level;
+  }
+  function endCrouch(composer, legs) {
+    if (!crouching) return;
+    crouching = false;
+    legs.setStanceDropLimitFraction?.();
+    composer.clearChannel(CROUCH_CHANNEL);
+  }
+
   function sync() {
     const now = performance.now(); // Shared timestamp for the current note and any higher-priority combat pose.
     if (instrumentNoteKey === 'flute') global.KurrayaInstrument?.advanceFluteNote?.(now);
@@ -67,6 +88,7 @@
       // Paired animations (festival dance, spouse kiss) own the real knees, pants and yaw.
       // A weapon/tool's idle stance must not replace their knee depth or leg twist AFTER the pose frame.
       composer.clearChannel(CHANNEL);
+      if (crouching) { composer.clearChannel(CROUCH_CHANNEL); crouching = false; }
       lastDrop = 0; // Forces the normal weapon sink to be recalculated on the first unlocked frame.
       lastReason = 'paired-pose-owned'; // Exposed in mobile diagnostics for a pose/weapon conflict.
       return;
@@ -74,6 +96,7 @@
 
     const ownsBody = global.ImpactRagdollPlayback?.isActive?.() || global.PlayerCrawl?.isActive?.(); // Ragdoll / crawl write their own leg and body pose.
     if (ownsBody || !enabled()) {
+      endCrouch(composer, legs);
       legs.setStanceDrop(0, true);
       lastReason = ownsBody ? 'body-pose-owned' : 'disabled';
     } else {
@@ -89,8 +112,10 @@
         : instrumentPose ? Math.max(0, Number(instrumentPose.bodySink) || 0)
         : engaged ? (global.SharedAttackPose?.idleBodySinkPct?.() ?? 0) : 0;
       legs.setStanceYawDeg?.(swinging ? swingBodyYawDeg : instrumentPose ? (Number(instrumentPose.bodyYaw) || 0) : (stances.idleBodyYawSnapshot?.(idleYaw).yawDeg || 0)); // Instrument Neutral must never inherit the sheathed weapon's turn.
-      legs.setStanceDrop(pct / 100 * (legs.modelHeight || 0), swinging || playingNote || instrumentKey === 'flute' || instrumentKey === 'kurraya'); // Both instruments finish their shared pose on the same frame, even after a long stall.
-      lastReason = swinging ? 'swing-pose' : playingNote ? 'instrument-note' : instrumentPose ? 'instrument-neutral' : engaged ? 'idle-stance' : 'no-stance';
+      const crouchLevel = global.PlayerCrouch?.poseLevel?.() || 0;
+      const sink = crouchSink(composer, legs, pct / 100 * (legs.modelHeight || 0), crouchLevel);
+      legs.setStanceDrop(sink, crouchLevel > 0 || swinging || playingNote || instrumentKey === 'flute' || instrumentKey === 'kurraya'); // Both instruments finish their shared pose on the same frame, even after a long stall.
+      lastReason = crouchLevel > 0 ? 'crouch' : swinging ? 'swing-pose' : playingNote ? 'instrument-note' : instrumentPose ? 'instrument-neutral' : engaged ? 'idle-stance' : 'no-stance';
     }
 
     const applied = ownsBody || !enabled() ? 0 : legs.getStanceDrop();

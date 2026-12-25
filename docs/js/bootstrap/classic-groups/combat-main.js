@@ -5,10 +5,11 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
-    "js/combat/combat-core.js?v=20261225hcdc92fc",
+    "js/combat/combat-core.js?v=20261225h6e89851",
     "js/combat/lunge-trail-renderer.js?v=script-1ac46fbfc0bfd5b3",
     "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
-    "js/combat/battle-tactics.js?v=20261223hc805ff2",
+    "js/combat/battle-barricades.js?v=1",
+    "js/combat/battle-tactics.js?v=20261224h00c9cc4",
     "js/combat/enemy-search-ai.js?v=20261220hba12a03",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261215windPronePitch2",

@@ -1449,7 +1449,8 @@
     const poseNode = riderPlane || avatarNode; // Includes the rider, saddle, and enclosing avatar transforms in the existing cache check.
     const cached = actorHitboxCache.get(actor);
     const sameFrame = Number.isFinite(frame) ? cached?.frame === frame : cached && now - cached.at < ACTOR_HITBOX_CACHE_MS; // Standalone tools keep the bounded time fallback.
-    if (sameFrame && cached.x === actor.x && cached.y === actor.y && cached.node === avatarNode
+    const crouch = actor.crouchLevel || 0;
+    if (sameFrame && cached.crouch === crouch && cached.x === actor.x && cached.y === actor.y && cached.node === avatarNode
       && hitboxPoseMatches(poseNode, cached.pose)) {
       actorHitboxReuses++;
       return cached.value;
@@ -1498,10 +1499,15 @@
     const height = portraitHeight * verticalScale;
     const depth = Math.max(HITBOX_MIN_DEPTH_TILES, width);
     const halfWidth = width / 2, halfHeight = height / 2, halfDepth = depth / 2;
+    const feetY = worldPosition.y - (avatarNode ? verticalOffset * verticalScale : 0) - halfHeight; // The avatar node is anchored at half the body's height.
+    const standingCenterAboveFeet = worldPosition.y - feetY;
+    const standing = { centerAboveFeet: standingCenterAboveFeet, topY: worldPosition.y + halfHeight }; // Before any crouch.
+    if (crouch) worldPosition.y -= window.PlayerCrouch?.bodyDrop?.(actor, standingCenterAboveFeet, height) || 0; // The pose is only drawn at render time (js/player-crouch.js).
     const box = new THREE.Box3(
       new THREE.Vector3(worldPosition.x - halfWidth, worldPosition.y - halfHeight, worldPosition.z - halfDepth),
       new THREE.Vector3(worldPosition.x + halfWidth, worldPosition.y + halfHeight, worldPosition.z + halfDepth),
     );
+    if (crouch && box.min.y < feetY) { box.min.y = feetY; worldPosition.y = (feetY + box.max.y) / 2; } // Folded down onto the floor, not through it.
     // Preserve the original body bounds and extend them to the actual rider
     // portrait. No per-projectile skin sampling: head precision is still
     // resolved only after the actor wins the collision query.
@@ -1524,10 +1530,10 @@
     const size = riderBox ? box.getSize(new THREE.Vector3()) : null; // Overall extent bounds the incoming ray for compound headshot classification.
     const value = {
       actor, box, parts, center: riderBox ? box.getCenter(new THREE.Vector3()) : worldPosition.clone(), width:size?.x ?? width, height:size?.y ?? height, depth:size?.z ?? depth,
-      portraitWidth, portraitHeight, verticalOffset,
+      portraitWidth, portraitHeight, verticalOffset, standing,
       bodyScale: { x: bodyScale.x, y: bodyScale.y, z: bodyScale.z },
     };
-    actorHitboxCache.set(actor, { at: now, frame, x: actor.x, y: actor.y, node: avatarNode,
+    actorHitboxCache.set(actor, { at: now, frame, crouch, x: actor.x, y: actor.y, node: avatarNode,
       pose: captureHitboxPose(poseNode, cached?.pose), value });
     return value;
   }
@@ -2175,6 +2181,7 @@
         window.BanditCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
         window.TribeCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
         window.RuinedForts?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
+        window.BattleBarricades?.igniteTorchSegment(p.areaId,start,end,fireLimit,projectileRadius);
         window.DevRandomRuinHitPuzzles?.contactAdventuringTorchSegment?.(start,end,fireLimit,projectileRadius);
       }
       if (coverHit && (!nearest || coverHit.t <= nearest.interval.enter) && (!shatterHit || coverHit.t <= shatterHit.t)) {
