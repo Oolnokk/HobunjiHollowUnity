@@ -2,19 +2,18 @@
 // until a player comes near, then grows with LiveRootGrowth. Order: the bare
 // one-branch tree, then three vines down from the branch, then the wooden bowl
 // swells in the vines' cradle and fills with Life Water. A grown sapling is a
-// jug source (the same as a Root Totem basin) and a small respawn point for
-// ruins and forts. game.js calls init(); ruin floors place it through
-// js/ruin-checkpoint-travel.js, forts through js/ruined-fort-furnishing.js.
+// jug source (the same as a Root Totem basin) and a small respawn point. game.js
+// calls init(); forts place one through js/ruined-fort-furnishing.js, and in
+// ruins one grows beside each lit checkpoint flame (js/ruin-checkpoint-travel.js).
 (function (root) {
   'use strict';
 
   const KEY = 'lifeSapling';
-  const WAKE_TILES = 3.4;
-  const ATTUNE_TILES = 1.4;
+  const WAKE_TILES = 3.4;           // Activation radius outdoors (a fort room is its own trigger).
   const SAME_FLOOR = 1.4;           // Ruins stack floors; a sapling answers only its own.
   const TREE_SECONDS = 2.4, VINE_SECONDS = 1.3, BOWL_SECONDS = 0.8;
   const TRUNK_Z = -0.2;             // Trunk sits back so the branch and bowl stay over the tile.
-  const BOWL_DROP = 0.56;           // Branch tip to bowl rim.
+  const BOWL_DROP = 0.46;           // Branch tip to bowl rim.
   const BOWL_RADIUS = 0.2, BOWL_DEPTH = 0.13;
   const BARK = { color: '#4a3424', texture: 'assets/textures/wibbly_surface.png' };
   const VINE_COLOR = '#3f5b2c';
@@ -48,11 +47,19 @@
     return group;
   }
 
-  // A sapling placed outside the furniture system: options { getPosition, getY, isLive }.
+  // A sapling placed outside the furniture system: options { getPosition, getY, isLive, attunes }.
+  // attunes:false leaves respawning to the caller (ruin checkpoint flames).
   function place(options = {}) {
     const group = build();
     group.userData.lifeSaplingInstance.options = options;
     return group;
+  }
+
+  function remove(group) {
+    group.parent?.remove(group);
+    const instance = group.userData.lifeSaplingInstance;
+    group.children[0]?.geometry.dispose(); // The nub's dispose listener releases everything else.
+    if (instance) dispose(instance);
   }
 
   function dispose(instance) {
@@ -125,8 +132,8 @@
       const growth = await root.LiveRootGrowth.createAsync({
         THREE, target: tree, rootFinish: BARK,
         recipe: { seed: 'life-sapling', floorWidth: 0.62, floorDepth: 0.62, floorY: 0.012, branchCount: 5, duration: TREE_SECONDS,
-          radius: 0.026, branchRadius: 0.022, strandLimit: 22, floorDensity: 0.45, targetDensity: 4, floorLength: 0.6, targetLength: 2.2,
-          volumeFillDepth: 0.045, shapeInset: 0.004, curl: 0.45, knotDensity: 0.5, minRootRadius: 0.008, bend: 0.3 },
+          radius: 0.042, branchRadius: 0.036, strandLimit: 22, floorDensity: 0.45, targetDensity: 4, floorLength: 0.6, targetLength: 2.2,
+          volumeFillDepth: 0.045, shapeInset: 0.004, curl: 0.45, knotDensity: 0.5, minRootRadius: 0.016, bend: 0.3 },
       });
       if (instance.disposed) { growth.dispose(); return; }
       growth.group.position.z = TRUNK_Z;
@@ -213,16 +220,19 @@
       if (instance.state === 'growing') advance(instance, seconds);
       if (instance.state === 'building') continue;
       const at = instance.group.getWorldPosition(scratch.value);
-      const near = (actor, range) => {
+      // Indoors in a fort the whole room activates it; anywhere else, a radius.
+      if (instance.site === undefined) instance.site = root.RuinedForts?.saplingSite?.(area, at.x, at.z) || null;
+      const site = instance.site;
+      const near = actor => {
         if (!actor || (actor !== me && root.ActorRegistry?.isElsewhere?.(actor, area))) return false;
         const p = positionOf(instance, actor);
-        return !!p && Math.hypot(p.x - at.x, p.z - at.z) <= range && !(Number.isFinite(p.y) && Math.abs(p.y - at.y) > SAME_FLOOR);
+        if (!p || (Number.isFinite(p.y) && Math.abs(p.y - at.y) > SAME_FLOOR)) return false;
+        return site ? site.contains(p.x, p.z) : Math.hypot(p.x - at.x, p.z - at.z) <= WAKE_TILES;
       };
-      if (instance.state === 'dormant') {
-        if (players.some(actor => near(actor, WAKE_TILES))) sprout(instance);
-      } else if (instance.state === 'ready' && active?.instance !== instance && near(me, ATTUNE_TILES)) {
-        const p = positionOf(instance, me); // Wake up where the player stood to attune: known good footing.
-        active = { instance, area, x: p.x, z: p.z, y: at.y };
+      if (instance.state === 'dormant' && players.some(near)) sprout(instance);
+      if (instance.options.attunes !== false && active?.instance !== instance && near(me)) {
+        const spot = site?.stand || positionOf(instance, me); // Beside it indoors; outdoors, where the player stood (known footing).
+        active = { instance, area, x: spot.x, z: spot.z, y: at.y };
         deps.toast?.('The sapling remembers you.', true);
       }
     }
@@ -233,9 +243,8 @@
     if (!active || active.area !== area || !isLive(active.instance)) return null;
     return { x: active.x, z: active.z, y: active.y };
   }
-  function release() { active = null; }
 
-  // Canonical game respawn (ruins handle their own through respawnAtCheckpoint).
+  // Canonical game respawn, for forts. Ruins wake through js/ruin-checkpoint-travel.js.
   function tryRespawn() {
     const point = deps && respawnPoint(deps.getCurrentArea?.());
     if (!point) return false;
@@ -260,6 +269,6 @@
   }
 
   root.ProceduralFurniture?.registerBuilder(KEY, build);
-  root.LifeSapling = { KEY, init, build, place, respawnPoint, release, tryRespawn,
+  root.LifeSapling = { KEY, init, build, place, remove, respawnPoint, tryRespawn,
     _test: { instances, tick, finish, sprout, active: () => active, WAKE_TILES, TREE_SECONDS, VINE_SECONDS, BOWL_SECONDS } };
 })(typeof window !== 'undefined' ? window : globalThis);

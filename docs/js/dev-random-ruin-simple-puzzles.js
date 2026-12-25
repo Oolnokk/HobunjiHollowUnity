@@ -1908,7 +1908,7 @@
 
   function respawnAtCheckpoint(reason='death') {
     if(!inRuin()||!state?.checkpoints?.active||!deps?.player)return false; // Canonical game respawn calls this for every death source; never hijack deaths after leaving the test ruin.
-    const whitePoint=globalThis.LifeSapling?.respawnPoint?.(MAP_ID)||globalThis.RuinCheckpointTravel?.activeRespawnPoint?.(); // A sapling attuned since the last brazier wins.
+    const whitePoint=globalThis.RuinCheckpointTravel?.activeRespawnPoint?.();
     let checkpoint=whitePoint?{id:'white-fire',point:whitePoint}:state.checkpoints.active; // Death, rope falls and other resets use the same saved white flame.
     const context=state.context;
     for(const composer of composers){

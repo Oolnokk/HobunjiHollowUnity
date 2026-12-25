@@ -21,6 +21,7 @@ for (let n = 1; n <= 60; n++) for (const tower of ['', 'tower-']) {
 class Node3 {
   constructor() { this.children = []; this.parent = null; this.userData = {}; this.layers = { enable() {} };
     this.position = { x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } }; this.scale = { set() {} }; }
+  remove(node) { this.children = this.children.filter(n => n !== node); node.parent = null; }
   add(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
   getWorldPosition(out) { Object.assign(out, { x: this.position.x, y: this.position.y, z: this.position.z }); return out; }
 }
@@ -36,7 +37,7 @@ const sapling = window.LifeSapling;
 
 const scene = new Node3(), elsewhere = new Node3();
 const player = { x: 0, y: 0, maxHealth: 100, health: 0, maxStamina: 80, stamina: 0 };
-let current = scene, area = 'map_i_fort_abc';
+let current = scene, area = 'map_western_slope'; // Outdoors: radius rule.
 sapling.init({ tileSize: 64, getPlayer: () => player, getCurrentArea: () => area, getScene: () => current });
 
 const group = sapling.build();
@@ -60,6 +61,31 @@ player.x = 0; player.y = 0;
 assert.strictEqual(sapling.tryRespawn(), true);
 assert.deepStrictEqual([player.x, player.y, player.health, player.stamina], [5.5 * 64, 6.4 * 64, 50, 80]);
 
-sapling.release();
-assert.strictEqual(sapling.tryRespawn(), false, 'a brazier taking over releases it');
+sapling.remove(group);
+assert.strictEqual(sapling.tryRespawn(), false, 'a removed sapling is forgotten');
+
+const beside = sapling.place({ attunes: false, isLive: () => true, getPosition: () => ({ x: 0, z: 0 }), getY: () => 0 });
+beside.userData.lifeSaplingInstance.state = 'ready';
+player.x = 0; player.y = 0;
+sapling._test.tick(0.016);
+assert.strictEqual(sapling.respawnPoint(area), null, 'a ruin sapling leaves respawning to its checkpoint flame');
+// In a fort the sapling's room activates it, and the wake-up spot is beside it.
+const site = window.RuinedForts.saplingSite;
+const mapId = 'map_i_fort_abc';
+const piece = window.RuinedForts._test.furnitureFor(mapId).find(p => p.itemKey === 'lifeSaplingFurniture');
+const found = site(mapId, piece.col + 0.5, piece.row + 0.5);
+assert.ok(found?.stand && found.contains(found.stand.x, found.stand.z), 'wake-up spot is in the sapling room');
+assert.ok(!(Math.floor(found.stand.x) === piece.col && Math.floor(found.stand.z) === piece.row), 'not inside the sapling');
+
+window.RuinedForts.saplingSite = () => ({ contains: (x, z) => x < 20, stand: { x: 6.5, z: 5.5 } });
+const roomSapling = sapling.build();
+roomSapling.position.set(5.5, 0, 5.5);
+scene.add(roomSapling);
+roomSapling.userData.lifeSaplingInstance.state = 'ready';
+player.x = 25 * 64; player.y = 5.5 * 64;
+sapling._test.tick(0.016);
+assert.strictEqual(sapling.respawnPoint(area), null, 'outside the room');
+player.x = 18 * 64;
+sapling._test.tick(0.016);
+assert.strictEqual(sapling.respawnPoint(area).x, 6.5, 'entering the room activates it from across the floor');
 console.log('life sapling test passed');

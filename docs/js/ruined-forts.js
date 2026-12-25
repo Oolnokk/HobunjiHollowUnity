@@ -609,6 +609,19 @@
   const purposesFor = mapId => root.RuinedFortFurnishing.purposes(isTowerMapId(mapId), hash(parseInt(mapId.slice((isTowerMapId(mapId) ? TOWER_PREFIX : MAP_PREFIX).length), 36) >>> 0));
   const blockedTiles = mapId => root.RuinedFortFurnishing.solidTiles(furnitureFor(mapId)).concat([interiorFor(mapId).chest], indoorStashes(mapId));
 
+  // The room a fort's Life Sapling (js/life-sapling.js) answers to, and the open
+  // floor tile beside it where a player wakes. Null outdoors.
+  function saplingSite(mapId, x, z) {
+    if (!isFortMapId(mapId)) return null;
+    const inRoom = ([x0, y0, x1, y1], px, pz) => px >= x0 && px < x1 + 1 && pz >= y0 && pz < y1 + 1;
+    const room = interiorFor(mapId).rooms.find(r => inRoom(r, x, z));
+    if (!room) return null;
+    const solid = new Set(blockedTiles(mapId).map(String)), open = [];
+    for (let r = room[1]; r <= room[3]; r++) for (let c = room[0]; c <= room[2]; c++) if (!solid.has(String([c, r]))) open.push({ x: c + 0.5, z: r + 0.5 });
+    const away = spot => Math.hypot(spot.x - x, spot.z - z);
+    return { contains: (px, pz) => inRoom(room, px, pz), stand: open.sort((a, b) => away(a) - away(b))[0] || null };
+  }
+
   // Three optional chests a fort, in the places that take the most doorways and
   // ladders to reach from the courtyard.
   const HIDDEN_CHESTS = 3;
@@ -1672,7 +1685,7 @@
           height: c.avatarRef?.group?.position.y, los: c._rangedLosDebug ? (c._rangedLosDebug.clear ? 'clear' : c._rangedLosDebug.kind + ':' + c._rangedLosDebug.id) : null } : {}) })) }));
   }
 
-  root.RuinedForts = {
+  root.RuinedForts = { saplingSite,
     igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
     _test: { rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
