@@ -140,7 +140,7 @@ assert.match(source, /const SHOULDER_PET_INWARD_CHANCE = 0\.5;/,
 assert.doesNotMatch(source, /SHOULDER_PET_IDLE_INWARD_CHANCE|SHOULDER_PET_MOVING_INWARD_CHANCE|SHOULDER_PET_MOVING_SPEED_SQ/,
   'shoulder pose selection has no idle/moving bias machinery');
 assert.match(source,
-  /if \(state\.timer <= 0\) \{[\s\S]{0,180}const facingInward = rnd\(\) < SHOULDER_PET_INWARD_CHANCE;[\s\S]{0,520}state\.timer = SHOULDER_PET_POSE_HOLD_MIN_S/,
+  /if \(state\.timer <= 0\) \{[\s\S]{0,180}const facingInward = !backLoaded && rnd\(\) < SHOULDER_PET_INWARD_CHANCE;[\s\S]{0,520}state\.timer = SHOULDER_PET_POSE_HOLD_MIN_S/,
   'a single 50/50 pose roll occurs only when the sustained hold expires');
 const sustainedTickSource = source.slice(source.indexOf('function _tickShoulderPetCuriosity'), source.indexOf('function _applyShoulderPetCuriosity'));
 assert.doesNotMatch(sustainedTickSource, /phase === 'wait'|phase === 'look'|phase === 'settle'|SHOULDER_PET_CURIOUS_LOOK_|SHOULDER_PET_CURIOUS_WAIT_/,
@@ -252,5 +252,31 @@ curiosityRuntime.apply(curiosityPet, 0.2);
 assert.equal(curiosityPet.__hobunjiShoulderFacingInward, false, 'second authored observation pose is outward');
 assert(headYawSamples[1] > headYawSamples[0], 'the head turns farther without a whole-body rotation');
 assert.equal(JSON.stringify(curiosityPet.group), fixedBody, 'both observation selections leave the root for the attachment solver');
+
+// A back-carried load forces outward layering, so an inward pet turns out at once and stays out.
+let backBurden = false;
+const loadedPose = vm.runInNewContext('(() => { ' + curiositySlice + ' return { tick: _tickShoulderPetCuriosity }; })()', {
+  window: { Shattercasks: { hasBackBurden: () => backBurden }, FormatUtils: { clamp: value => value } },
+  rnd: () => 0, // Every unloaded roll is inward.
+  SHOULDER_PET_INWARD_CHANCE: 0.5,
+  SHOULDER_PET_POSE_HOLD_MIN_S: 1.5,
+  SHOULDER_PET_POSE_HOLD_MAX_S: 3,
+  SHOULDER_PET_CURIOUS_TURN_SPEED_DEG: 180,
+  SHOULDER_PET_CURIOUS_PITCH_DEG: 5,
+  SHOULDER_PET_CURIOUS_HEAD_TURN_MIN_DEG: 14,
+  SHOULDER_PET_CURIOUS_HEAD_TURN_MAX_DEG: 24,
+  SHOULDER_PET_AWAY_HEAD_YAW_SIGN: 1,
+});
+const loadedPet = {};
+loadedPose.tick(loadedPet, 0.1);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, true, 'an unloaded carrier can roll the inward pose');
+backBurden = true;
+loadedPose.tick(loadedPet, 0.1);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, false, 'stowing a load turns the pet outward before its hold expires');
+loadedPose.tick(loadedPet, 5);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, false, 'later rolls stay outward while loaded');
+backBurden = false;
+loadedPose.tick(loadedPet, 5);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, true, 'the inward pose returns once the load is gone');
 
 console.log('Shoulder-pet curiosity regression checks passed.');

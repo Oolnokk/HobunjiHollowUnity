@@ -9865,8 +9865,10 @@
           targetYawDeg: 0,
         });
         state.timer -= dt;
+        const backLoaded = window.Shattercasks?.hasBackBurden?.() === true; // A back-carried load forces the outward portrait layering, so the pet must hold that pose too.
+        if (backLoaded && state.facingInward) state.timer = 0; // Turn outward as soon as something is stowed, not when the hold expires.
         if (state.timer <= 0) {
-          const facingInward = rnd() < SHOULDER_PET_INWARD_CHANCE; // One 50/50 pose roll only when the current multi-second hold expires.
+          const facingInward = !backLoaded && rnd() < SHOULDER_PET_INWARD_CHANCE; // One 50/50 pose roll only when the current multi-second hold expires.
           state.facingInward = facingInward;
           state.inwardChance = SHOULDER_PET_INWARD_CHANCE;
           state.phase = facingInward ? 'inward' : 'outward';
