@@ -18,7 +18,7 @@
   if (typeof window === 'undefined' || window.BrickTopCoat) return;
 
   const MOSS = [0.33, 0.44, 0.165];
-  // `patches`: also grows in blotches on every face, whichever way it points.
+  // `patches`: also grows in black-outlined blotches on every face, whichever way it points.
   // `shingles` / `timbers`: the kind those parts take instead of the brick one.
   const KINDS = Object.freeze({
     snow: Object.freeze({ tint: [1, 1, 1], amount: () => 1 }),
@@ -30,7 +30,9 @@
   // A face is covered once its upward tilt (1 = level) passes a limit that
   // falls from BARE to FULL as the coat builds up; noise frays the edge.
   const BARE = 1.2, FULL = 0.5, FRAY = 0.3, SOFT = 0.03, NOISE_PER_TILE = 5;
-  const PATCH_LIMIT = 0.56; // Noise above this is a blotch: roughly 40% of a surface.
+  // Blotches: noise above PATCH_FILL is moss, and the band from PATCH_INK up to
+  // it is the black outline around each one.
+  const PATCHES_PER_TILE = 10, PATCH_INK = 0.44, PATCH_FILL = 0.53;
   // The PNG's black ink border would fill most of a narrow ledge, so faces are
   // stretched over the art inside it.
   const INK_INSET = 0.1;
@@ -114,7 +116,10 @@
           #endif
           vec3 coat = texture2D(uBrickCoatMap, coatUv).rgb * vec3(${KINDS[kind].tint.map(n => n.toFixed(3)).join(', ')});
           float coatMask = smoothstep(coatLimit - ${SOFT.toFixed(3)}, coatLimit + ${SOFT.toFixed(3)}, coatUp);
-          ${KINDS[kind].patches ? `coatMask = max(coatMask, smoothstep(${(PATCH_LIMIT - SOFT).toFixed(3)}, ${(PATCH_LIMIT + SOFT).toFixed(3)}, brickCoatNoise3(vBrickCoatPlace * ${NOISE_PER_TILE.toFixed(1)})));` : ''}
+          ${KINDS[kind].patches ? `
+            float coatBlotch = brickCoatNoise3(vBrickCoatPlace * ${PATCHES_PER_TILE.toFixed(1)});
+            outgoingLight *= 1.0 - smoothstep(${(PATCH_INK - SOFT).toFixed(3)}, ${(PATCH_INK + SOFT).toFixed(3)}, coatBlotch);
+            coatMask = max(coatMask, smoothstep(${(PATCH_FILL - SOFT).toFixed(3)}, ${(PATCH_FILL + SOFT).toFixed(3)}, coatBlotch));` : ''}
           outgoingLight = mix(outgoingLight, coat, coatMask);
         }
         #include <opaque_fragment>`);
@@ -147,13 +152,14 @@
       // Not ports.textureFromDrawn: its placeholder would merge this with the brick map that farm tints read that way.
       const map = texture(textureUniform().value).onObjectUpdate(() => textureUniform().value);
       const coat = map.sample(this.map ? ports.drawnMapUv().mul(1 - 2 * INK_INSET).add(INK_INSET) : place).rgb.mul(vec3(...KINDS[kind].tint));
-      let mask = smoothstep(limit.sub(SOFT), limit.add(SOFT), normalWorld.y.add(noise.sub(0.5).mul(FRAY)));
+      let under = lit, mask = smoothstep(limit.sub(SOFT), limit.add(SOFT), normalWorld.y.add(noise.sub(0.5).mul(FRAY)));
       if (KINDS[kind].patches) {
-        const p = positionWorld.mul(NOISE_PER_TILE).toVar(), layer = floor(p.y).toVar(), step = vec2(37, 17);
-        const blotch = mix(noiseAt(p.xz.add(step.mul(layer))), noiseAt(p.xz.add(step.mul(layer.add(1)))), ease(fract(p.y).toVar()));
-        mask = max(mask, smoothstep(PATCH_LIMIT - SOFT, PATCH_LIMIT + SOFT, blotch));
+        const p = positionWorld.mul(PATCHES_PER_TILE).toVar(), layer = floor(p.y).toVar(), step = vec2(37, 17);
+        const blotch = mix(noiseAt(p.xz.add(step.mul(layer))), noiseAt(p.xz.add(step.mul(layer.add(1)))), ease(fract(p.y).toVar())).toVar();
+        under = lit.mul(float(1).sub(smoothstep(PATCH_INK - SOFT, PATCH_INK + SOFT, blotch)));
+        mask = max(mask, smoothstep(PATCH_FILL - SOFT, PATCH_FILL + SOFT, blotch));
       }
-      return mix(lit, coat, mask);
+      return mix(under, coat, mask);
     });
     // WebGPURenderer skips uniform updates on unmoving meshes unless their material holds a node.
     if (ports?.enabled()) material.brickCoatAmountNode = ports.fromDrawn(0, () => stateFor(kind).amount.value);
