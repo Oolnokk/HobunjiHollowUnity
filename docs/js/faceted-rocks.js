@@ -63,10 +63,10 @@
   // directly where that stack is absent; then off the generated shell.
   // tint: the rock colour (null keeps the farm rocks' own grey). Used by ore
   // rocks and by the statue ruin debris (statue-ruin-debris.js).
-  function surfaceStone(mesh, { tint = null, label = '' } = {}) {
+  function surfaceStone(mesh, { tint = null, label = '', metalShine = false } = {}) {
     const natural = window.NaturalSurfaceMaterials;
     if (typeof natural?.naturalizeMesh === 'function') {
-      natural.naturalizeMesh(mesh, 'rocks', null, tint ? { tint } : null);
+      natural.naturalizeMesh(mesh, 'rocks', null, tint ? { tint, metalShine } : null);
       stats.natural++;
     }
     if (!mesh.geometry.userData?.hobunjiSurfaceStretch) stretchToSurfaces(mesh, label || mesh.name); // The naturalize hook already unwrapped it when loaded.
@@ -90,7 +90,7 @@
       stoneGeo.computeVertexNormals();
       stone = new THREE.Mesh(stoneGeo, material);
       stone.name = name || 'faceted_ore_rock';
-      if (tint) surfaceStone(stone, { tint, label: stone.name }); // The farm rocks' call, in the ore's colour.
+      if (tint) surfaceStone(stone, { tint, label: stone.name, metalShine: !!material?.userData?.metalShine }); // The farm rocks' call, in the ore's colour.
       else { stretchToSurfaces(stone, stone.name); styleMesh(stone); } // No tint: keep the ore's metal recolour material, unwrapped.
       stone.castShadow = stone.receiveShadow = true;
       stone.userData.wildernessChunkOwnsGeometry = true;

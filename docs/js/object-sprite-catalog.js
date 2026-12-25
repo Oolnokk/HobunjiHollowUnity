@@ -103,7 +103,7 @@
       return { spriteIcon: 'pouch.png', spriteColor: seedPouchColor(key, def), spriteMode: 'direct' };
     }
     if (/\b(ore|ores)\b|(^|[_:-])ore([_:-]|$)/i.test(joined)) {
-      return { spriteIcon: 'ore.png', spriteColor: materialColor(key, def, 0x967967), spriteMode: 'direct' };
+      return { spriteIcon: 'ore.png', spriteColor: materialColor(key, def, 0x967967), spriteMode: 'direct-shine' };
     }
     if (/\b(ingots?|bars?)\b|(^|[_:-])(bar|ingot)([_:-]|$)/i.test(joined)) {
       return { spriteIcon: 'ingot.png', spriteColor: materialColor(key, def, 0xB6A18B), spriteMode: 'direct' };

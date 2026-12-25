@@ -13,7 +13,7 @@
     ['SurfaceTint', 'surface-tint.js?v=20261205he084ea6'],
     ['NaturalSurfaceMaterialConfig', '../config/natural-surface-materials.js?v=20261027h1fb8ced'],
     ['NaturalSurfaceTextureReady', 'natural-surface-texture-ready.js?v=20260915perf1'],
-    ['NaturalSurfaceMaterials', 'natural-surface-materials.js?v=20261027h1fb8ced'],
+    ['NaturalSurfaceMaterials', 'natural-surface-materials.js?v=20261225h230988e'],
     ['WildernessTerrainCleanupConfig', '../config/wilderness-terrain-cleanup.js?v=20260812a'],
     ['WildernessTerrainCleanup', 'wilderness-terrain-cleanup.js?v=20261203h8970581'],
     ['NaturalSurfaceRuntimeFixes', 'natural-surface-runtime-fixes.js?v=20261120h703e565'],

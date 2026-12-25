@@ -112,6 +112,57 @@
     directShadeFillPixels(data, [tr, tg, tb], null);
   }
 
+  // Metal ore presentation (inventory ore.png and the in-world ore rock PNGs):
+  // crush the authored two-tone shading far apart and paint hard diagonal
+  // glints plus one sparkle. Ink outlines and alpha are left untouched.
+  const METAL_SHINE = { ink: 0.08, shadow: 0.42, lit: 1.3 };
+  function applyMetalShineData(data, width, height) {
+    const lum = i => (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+    const values = [];
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 8 && lum(i) > METAL_SHINE.ink) values.push(lum(i));
+    if (!values.length) return data;
+    values.sort((a, b) => a - b);
+    const low = values[Math.floor((values.length - 1) * 0.05)], span = Math.max(0.02, values[Math.floor((values.length - 1) * 0.95)] - low);
+    const clamp01 = v => Math.max(0, Math.min(1, v));
+    const band = (u, centre, half) => clamp01((half - Math.abs(u - centre)) / 0.012 + 0.5); // Hard toon edge, lightly feathered.
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (data[i + 3] === 0 || lum(i) <= METAL_SHINE.ink) continue;
+        let t = clamp01((lum(i) - low) / span);
+        t = t * t * (3 - 2 * t);
+        const nx = x / width, ny = y / height, u = (nx + ny) / 2;
+        const streak = Math.max(band(u, 0.36, 0.045), band(u, 0.46, 0.016)) * (0.35 + 0.5 * t);
+        const dx = Math.abs(nx - 0.32), dy = Math.abs(ny - 0.3);
+        const star = clamp01(1 - (Math.sqrt(dx) + Math.sqrt(dy)) / Math.sqrt(0.11)); // Four-point sparkle.
+        const white = Math.max(streak, clamp01(star * 2.5), 0.22 * t * t);
+        const peak = Math.max(1, data[i], data[i + 1], data[i + 2]);
+        // Pale metals stop short of white so their glints still read against the face.
+        const gain = Math.min(232 / peak, METAL_SHINE.shadow + (METAL_SHINE.lit - METAL_SHINE.shadow) * t);
+        for (let c = 0; c < 3; c++) {
+          const v = Math.min(255, data[i + c] * gain);
+          data[i + c] = Math.round(v + (255 - v) * white);
+        }
+      }
+    }
+    return data;
+  }
+
+  // Returns a shined copy; the source canvas may be a shared recolor cache entry.
+  function applyMetalShine(source) {
+    const width = source?.naturalWidth || source?.width, height = source?.naturalHeight || source?.height;
+    if (!width || !height || typeof document === 'undefined') return source;
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return source;
+    ctx.drawImage(source, 0, 0, width, height);
+    const pixels = ctx.getImageData(0, 0, width, height);
+    applyMetalShineData(pixels.data, width, height);
+    ctx.putImageData(pixels, 0, 0);
+    return canvas;
+  }
+
   const PIXEL_CHUNK_BYTES = 4096*4; // Bound the cooperative fallback's inner loops.
   const canvasJob = fn => window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(fn) : fn();
 
@@ -241,6 +292,7 @@
       const imageData=ctx.getImageData(0,0,canvas.width,canvas.height);
       await recolorAsync(imageData.data,targetHex,mode,opts,priority);
       await window.PixelWorkYield?.maybeYield?.(priority);
+      if (mode === 'direct-shine') applyMetalShineData(imageData.data, canvas.width, canvas.height); // Metal ore icons.
       ctx.putImageData(imageData,0,0);
       const fillLabel = mode === 'mushroom' ? 'mushroom-cap hue-key/value-fill' : String(mode || '').startsWith('dual-keyed') ? 'dual hue-key/value-fill' : mode === 'keyed' ? 'hue-key/value-fill' : 'animal shade-fill'; // Used by mobile/debug logs to identify the active recolor path.
       window.__farmLog?.(`[sprite-recolor] ${fillLabel} ${spritePath} -> #${targetHex.toString(16).padStart(6,'0')}`,'items');
@@ -312,7 +364,7 @@
     parserOrderedScript('fishing-presentation-debug.js','fishing-presentation-debug','20261115fishStyleCounters1',()=>!!window.FishingPresentationDebug);
   }
 
-  window.SpriteRecolor={getRecoloredCanvas,iconUrlForCanvas,iconEncodeStats:()=>({...iconEncodeStats}),recolorImageData,recolorAsync,directShadeFillPixels,relativeLuminance,shadeFillConfig,DEFAULT_KEY_A,DEFAULT_KEY_B,SECONDARY_KEY_A,SECONDARY_KEY_B,KEY_HUE_TOLERANCE,DUAL_KEY_MODE_PREFIX,MUSHROOM_CAP_KEY};
+  window.SpriteRecolor={getRecoloredCanvas,applyMetalShine,applyMetalShineData,iconUrlForCanvas,iconEncodeStats:()=>({...iconEncodeStats}),recolorImageData,recolorAsync,directShadeFillPixels,relativeLuminance,shadeFillConfig,DEFAULT_KEY_A,DEFAULT_KEY_B,SECONDARY_KEY_A,SECONDARY_KEY_B,KEY_HUE_TOLERANCE,DUAL_KEY_MODE_PREFIX,MUSHROOM_CAP_KEY};
   loadFishCatalogForGame();
   loadFishingEventsForGame();
   loadAmphibiousFishingForGame();

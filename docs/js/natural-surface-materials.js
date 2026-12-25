@@ -114,9 +114,9 @@
     return surfaceCfg?.tintTreatment === 'body-sprite-tint' && isHexTint(tint);
   }
 
-  function loadBodySpriteTintTexture(path, tint, wrapMode = 'clamp') {
+  function loadBodySpriteTintTexture(path, tint, wrapMode = 'clamp', metalShine = false) {
     path = resolveTexturePath(path);
-    const cacheKey = `${path}|${wrapMode}|body-sprite-tint|${String(tint).toLowerCase()}`;
+    const cacheKey = `${path}|${wrapMode}|body-sprite-tint|${String(tint).toLowerCase()}${metalShine ? '|metal-shine' : ''}`;
     let tex = textureCache.get(cacheKey);
     if (tex) return tex;
 
@@ -164,6 +164,7 @@
         canvas = localNaturalPatternTintCanvas(image, tint);
         state = canvas === image ? 'authored-png-raw-fallback' : 'authored-png-local-tint';
       }
+      if (metalShine) canvas = window.SpriteRecolor?.applyMetalShine?.(canvas) || canvas; // Ore rocks only.
       tex.image = canvas;
       tex.userData = Object.assign({}, tex.userData, {
         hobunjiAuthoredSurfaceState: state,
@@ -393,7 +394,7 @@
     const surfaceCfg = Object.assign(cfgFor(surface), overrides || {}); // Per-mesh overrides never mutate the shared Shadewood definitions.
     const tint = resolvedTint || surfaceCfg.tint;
     return shouldUseBodySpriteTint(surfaceCfg, tint)
-      ? loadBodySpriteTintTexture(texturePath(surfaceCfg), tint, wrapMode)
+      ? loadBodySpriteTintTexture(texturePath(surfaceCfg), tint, wrapMode, !!surfaceCfg.metalShine)
       : loadBaseTexture(texturePath(surfaceCfg), wrapMode);
   }
 
