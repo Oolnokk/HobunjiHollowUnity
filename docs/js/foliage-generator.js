@@ -3347,6 +3347,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     });
     const group = new T.Group();
     group.add(trunk.mesh, branch.mesh, ...roots);
+    group.userData.saplingFork = fork.clone();
     group.userData.saplingBranchTip = branch.spine.pts[branch.spine.pts.length - 1].clone();
     return group;
   }

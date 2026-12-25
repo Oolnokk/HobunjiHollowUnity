@@ -29,7 +29,7 @@
   document.write('<script src="js/dev-random-ruin-tile-occupancy.js?v=20261130skeeriAccessAudit4"></scr' + 'ipt>');
   document.write('<script src="js/dev-random-ruin-solvability.js?v=20261114adventRuin2"></scr' + 'ipt>');
   document.write('<script src="js/live-root-network.js?v=1"></scr' + 'ipt>');
-  document.write('<script src="js/live-root-growth.js?v=20261101htempleroot1"></scr' + 'ipt>');
+  document.write('<script src="js/live-root-growth.js?v=20261225h1a83d29"></scr' + 'ipt>');
   document.write('<script src="js/live-root-mechanisms.js?v=20261031he2e77bc"></scr' + 'ipt>');
   document.write('<script src="js/stone-age-ruin-scenery.js?v=20261221h23d1e95"></scr' + 'ipt>'); // Same quarry floor, wall rockification and Temple vegetation as the author preview.
   document.write('<script src="js/dev-random-ruin-door-slabs.js?v=20261105slab1"></scr' + 'ipt>'); // Must precede the interior map: its material pass calls DevRandomRuinDoorSlabs.normalize.

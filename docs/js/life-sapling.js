@@ -131,7 +131,7 @@
       const tip = tree.userData.saplingBranchTip.clone();
       tip.z += TRUNK_Z;
       const growth = await root.LiveRootGrowth.createAsync({
-        THREE, target: tree, rootFinish: BARK,
+        THREE, target: tree, rootFinish: BARK, revealFloor: true,
         recipe: { seed: 'life-sapling', floorWidth: 0.62, floorDepth: 0.62, floorY: 0.012, branchCount: 5, duration: TREE_SECONDS,
           radius: 0.03, branchRadius: 0.028, strandLimit: 22, floorDensity: 0.45, targetDensity: 4, floorLength: 0.6, targetLength: 2.2,
           volumeFillDepth: 0.045, shapeInset: 0.004, curl: 0.45, knotDensity: 0.5, minRootRadius: 0.012, bend: 0.3 },
@@ -141,12 +141,14 @@
       const rimY = tip.y - BOWL_DROP;
       instance.growth = growth;
       // The finished wood: smooth limbs like any other tree's, grown over the woven roots.
-      instance.wood = [...root.FoliageGenerator.buildSaplingMesh('life').children];
+      const wood = root.FoliageGenerator.buildSaplingMesh('life');
+      instance.fork = wood.userData.saplingFork;
+      instance.wood = [...wood.children];
       for (const mesh of instance.wood) {
         root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'trunks', 'cylindrical-stretch', { tint: BARK.color, tintTreatment: 'body-sprite-tint' });
         mesh.position.z = TRUNK_Z;
         mesh.layers.enable(1);
-        mesh.geometry.setDrawRange(0, 0);
+        mesh.visible = false;
       }
       instance.vines = vineMeshes(tip, rimY);
       instance.bowl = bowlMesh();
@@ -168,10 +170,14 @@
   // loose strands draw back into the ground. t runs 0..1 over TREE_SECONDS.
   function weave(instance, t) {
     const span = (from, to) => smooth((t - from) / (to - from));
+    // Each limb swells from where it sprouts (the branch from its fork), so it is
+    // always a whole closed shape and never a half-drawn tube.
     instance.wood.forEach((mesh, part) => { // Trunk, branch, then the roots.
       const [from, to] = part === 0 ? [0.3, 0.7] : part === 1 ? [0.62, 0.85] : [0.25, 0.6];
-      const count = mesh.geometry.index?.count || mesh.geometry.attributes.position.count;
-      mesh.geometry.setDrawRange(0, Math.floor(count * span(from, to) / 3) * 3);
+      const size = span(from, to), fork = part === 1 ? instance.fork : null;
+      mesh.visible = size > 0;
+      mesh.scale.setScalar(Math.max(0.001, size));
+      mesh.position.set((fork?.x || 0) * (1 - size), (fork?.y || 0) * (1 - size), TRUNK_Z + (fork?.z || 0) * (1 - size));
     });
     if (!instance.growth) return;
     if (t >= 1) { instance.growth.dispose(); instance.growth = null; return; }
