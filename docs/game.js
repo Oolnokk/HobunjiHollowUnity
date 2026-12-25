@@ -13692,7 +13692,8 @@
           const ring = new THREE.Mesh(ringGeo, ringMat);
           window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(ring);
           ring.rotation.x = -Math.PI / 2;
-          ring.position.set(t.col + 0.5, tileSurfaceYInArea(tile, mapId) + 0.02, t.row + 0.5);
+          ring.position.set(t.col + 0.5, 0, t.row + 0.5);
+          window.TransitionMarkers.drape(ring, (x, z) => surfaceYAtWorld(mapId, x, z, zGrid));
           ring.userData.mapEditorRef = { mapId, kind: 'spot', id: t.id, col: t.col, row: t.row };
           zScene.add(ring);
         }
@@ -19316,8 +19317,8 @@
           const tile = townGrid[t.row]?.[t.col];
           const ring = new THREE.Mesh(ringGeo, ringMat);
           window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(ring);
-          ring.rotation.x = -Math.PI / 2;
-          ring.position.set(t.col + 0.5, tileSurfaceY((tile?.type) || TileType.GRASS) + 0.02, t.row + 0.5);
+          ring.position.set(t.col + 0.5, 0, t.row + 0.5);
+          window.TransitionMarkers.drape(ring, window.TransitionMarkers.townHeightAt(tileSurfaceY((tile?.type) || TileType.GRASS)));
           // Used by the async building pass to move a stale linked marker
           // onto the door it belongs to without leaving an orphan ring.
           ring.userData.transitionId = t.id;
@@ -37106,6 +37107,7 @@
         interiorGrid, scene, interiorScene, tileSurfaceY,
         getGrid: () => grid,
         getWorldTransitions: () => worldTransitions,
+        farmHeightAt: farmSurfaceYAtWorld,
       });
 
       window.ZoneDenTotemFeatures?.init({

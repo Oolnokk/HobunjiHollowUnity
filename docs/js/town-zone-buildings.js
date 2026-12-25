@@ -407,11 +407,8 @@
           const linkedRing = townScene2.children.find(o => o.userData?.transitionId === linkedEntry.id);
           if (linkedRing) {
             const entranceTile = deps.getTownGrid()?.[eRow]?.[eCol];
-            linkedRing.position.set(
-              eCol + 0.5,
-              deps.tileSurfaceY(entranceTile?.type || deps.TileType.GRASS) + _tileVisualHeight(townMap, eCol, eRow) + 0.02,
-              eRow + 0.5
-            );
+            linkedRing.position.set(eCol + 0.5, 0, eRow + 0.5);
+            window.TransitionMarkers.drape(linkedRing, window.TransitionMarkers.townHeightAt(deps.tileSurfaceY(entranceTile?.type || deps.TileType.GRASS)));
           }
           deps.debugLog(`Building entrance ${bldg.id}: corrected (${oldCol},${oldRow}) -> (${eCol},${eRow})`);
         }
@@ -438,8 +435,8 @@
           });
           const ring = new THREE.Mesh(_entranceRingGeo, _entranceMat);
           window.EnvironmentSurfaceMicroPlateau?.bindGroundProjection(ring);
-          ring.rotation.x = -Math.PI / 2;
-          ring.position.set(eCol + 0.5, deps.tileSurfaceY(deps.TileType.GRASS) + _tileVisualHeight(townMap, eCol, eRow) + 0.02, eRow + 0.5);
+          ring.position.set(eCol + 0.5, 0, eRow + 0.5);
+          window.TransitionMarkers.drape(ring, window.TransitionMarkers.townHeightAt(deps.tileSurfaceY(deps.TileType.GRASS)));
           townScene2.add(ring);
         }
 
