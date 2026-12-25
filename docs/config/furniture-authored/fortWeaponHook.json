@@ -26,7 +26,7 @@
     "sy": 0.2,
     "sz": 0.024
    },
-   "color": "#55565a",
+   "color": "#57B38B",
    "segments": 4,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -45,7 +45,9 @@
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
-   "tint": 1
+   "tint": 1,
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "arm",
@@ -63,7 +65,7 @@
     "sy": 0.05,
     "sz": 0.08
    },
-   "color": "#55565a",
+   "color": "#57B38B",
    "segments": 4,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -82,7 +84,9 @@
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
-   "tint": 1
+   "tint": 1,
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "side_l",
@@ -100,7 +104,7 @@
     "sy": 0.07,
     "sz": 0.09
    },
-   "color": "#55565a",
+   "color": "#57B38B",
    "segments": 4,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -119,7 +123,9 @@
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
-   "tint": 1
+   "tint": 1,
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "side_r",
@@ -137,7 +143,7 @@
     "sy": 0.07,
     "sz": 0.09
    },
-   "color": "#55565a",
+   "color": "#57B38B",
    "segments": 4,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -156,7 +162,9 @@
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
-   "tint": 1
+   "tint": 1,
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   },
   {
    "id": "front",
@@ -174,7 +182,7 @@
     "sy": 0.07,
     "sz": 0.024
    },
-   "color": "#55565a",
+   "color": "#57B38B",
    "segments": 4,
    "taperAxis": "y",
    "topScaleX": 1,
@@ -193,7 +201,9 @@
    "materialRotationDeg": 0,
    "textureTransparent": true,
    "textureTileSize": 1,
-   "tint": 1
+   "tint": 1,
+   "materialFillEnabled": true,
+   "materialFillColor": "#57B38B"
   }
  ],
  "recognizedSurfaces": [

@@ -1374,7 +1374,12 @@
     }; // Shared Combat.beginStagedAction and FeyHypedAttacks both use this same lifecycle.
     const hype = window.FeyHypedAttacks; // Shared enhanced-Stamina executor owns the two NPC stages, not a duplicate AI or render pose.
     const payment = hype?.claimNpcMelee?.(c); // Only actually spent, eligible Hyped Stamina is committed to this particular NPC melee attack.
-    if (!payment) return window.Combat.beginStagedAction(guardedOptions);
+    // Charged Breaker is a hold/release attack and keeps its own timing; the rest wind up during their lunge.
+    const holdRelease = options.data?.voiceAbilityId === 'chargedBreaker';
+    if (!payment) {
+      const action = window.Combat.beginStagedAction(guardedOptions);
+      return holdRelease ? action : window.AttackCommit?.driveByLunge?.(action, c) ?? action;
+    }
     c._banditSwingHoldS = Math.max(0, Number(c._banditSwingHoldS) || 0) / payment.tempo; // Existing SharedAttackPose holder follows its own doubled-speed attack clock.
     c._banditSwingReturnS = Math.max(0, Number(c._banditSwingReturnS) || 0) / payment.tempo;
     const firstLunge = options.feyHypedComboLunge || (c._banditLunging && (Number(c._banditLungeDistancePx) || 0) > 0
@@ -1384,7 +1389,7 @@
       c._banditLungeT /= payment.tempo;
     }
     const firstLungeDuration = options.feyHypedComboLunge ? options.feyHypedComboLunge.durationS / payment.tempo : Number(c._banditLungeDur) || 0; // Used only if the second authored strike also has a legal original lunge.
-    return hype.beginNpcMelee(c, {
+    const paid = hype.beginNpcMelee(c, {
       ...guardedOptions,
       feyHypedNpcTarget: target, // Protects the second strike from a vanished or map-transitioned enemy.
       onFeyHypedNpcEchoStart: ratio => {
@@ -1395,6 +1400,7 @@
         beginBanditLunge(c, firstLunge.distancePx * ratio + echoPursuitPx, firstLungeDuration, echoHitTest, echoHitTest ? target : null);
       }, // NPC echo movement has the same original obstacle sweeps but 2%-per-point scaled travel, as player Hyped echoes do.
     }, payment);
+    return holdRelease ? paid : window.AttackCommit?.driveByLunge?.(paid, c) ?? paid;
   }
 
   function resolvedBanditCombatTarget(c, fallbackTarget) {
@@ -1591,6 +1597,7 @@
     }
     if(c.ruinSkeletonTheme==='hronal')c._ruinTrailRemaining=0; // Each committed lunge starts its own trail.
     c._banditLunging = true;
+    c._banditLungeContact = false;
     c._banditLungeT = durationS;
     c._banditLungeDur = durationS;
     c._windBanditLungeIntegrated = false; // Preserve incremental wind displacement until the committed lunge finishes.
@@ -1643,6 +1650,7 @@
       // Stop horizontal travel but finish the leap arc so the enemy body
       // stays at the aimed elevation through the staged strike.
       c._banditLungeHitTest = null;
+      c._banditLungeContact = true; // Ends a lunge-driven windup early (AttackCommit.driveByLunge).
       c._banditLungeStartX = c.x;
       c._banditLungeStartY = c.y;
       c._banditLungeDistancePx = 0;

@@ -290,11 +290,13 @@
   }
 
   const surfaceFrame = { lift:0, distanceScale:1, blend:0, active:false, referenceSpecies:'mashtzarr', furnitureId:null }; // Frame-local overrides never mutate the player's normal species settings.
+  const SURFACE_RISE_S = 1.8, SURFACE_FALL_S = .9;
+  let surfaceRise = 0; // Linear progress behind the eased blend.
   let surfaceArea = null, surfaceTime = null; // Resets the blend on map changes and measures real elapsed camera update time.
   let surfaceTargetLift = 0, surfaceTargetDistanceScale = 1; // Cached Mashtzarr-sized framing derived when the player rig is measured.
   function updateSurfaceView(area, x, z, enabled, now) {
     if (area!==surfaceArea || !enabled) {
-      surfaceFrame.blend=0; surfaceFrame.lift=0; surfaceFrame.distanceScale=1;
+      surfaceRise=0; surfaceFrame.blend=0; surfaceFrame.lift=0; surfaceFrame.distanceScale=1;
       surfaceArea=area; surfaceTime=now;
     }
     const dt=surfaceTime==null ? 0 : Math.max(0,Math.min(.1,(now-surfaceTime)/1000)); // Frame-rate-independent easing also tolerates pause/resume.
@@ -303,8 +305,9 @@
     const heightAboveFeet = Number(probe?.height) - Number(playerRoot?.position?.y || 0); // Reject basin rims and pedestals beyond the taller species' useful reach.
     const headHeight = Number(lastSnapshot?.resolvedTargetYOffsetTiles) || .62; // Current species head target defines which surfaces need help.
     surfaceFrame.active=!!probe?.active && heightAboveFeet > headHeight && heightAboveFeet <= headHeight + surfaceTargetLift + .35; surfaceFrame.furnitureId=probe?.furnitureId || null;
-    surfaceFrame.blend+=(Number(surfaceFrame.active)-surfaceFrame.blend)*(1-Math.exp(-6*dt));
-    if (surfaceFrame.blend<.0001) surfaceFrame.blend=0;
+    // Starts barely moving and gathers speed, so brushing past a table hardly shows; settles back sooner.
+    surfaceRise=Math.max(0,Math.min(1,surfaceRise+(surfaceFrame.active ? dt/SURFACE_RISE_S : -dt/SURFACE_FALL_S)));
+    surfaceFrame.blend=surfaceRise**3*(4-3*surfaceRise);
     surfaceFrame.lift=surfaceTargetLift*surfaceFrame.blend;
     surfaceFrame.distanceScale=1+(surfaceTargetDistanceScale-1)*surfaceFrame.blend;
     return surfaceFrame;
