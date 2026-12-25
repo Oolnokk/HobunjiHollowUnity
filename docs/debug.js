@@ -24,7 +24,7 @@
   // can wrap that module's init() and capture the existing player/scene deps.
   // Keep this parser-synchronous (document.write while the page is still parsing).
   (function loadCloudForestTreeBatcherEarly() {
-    const src = 'js/cloud-forest-tree-batcher.js?v=20261119shortCorridor1';
+    const src = 'js/cloud-forest-tree-batcher.js?v=20261225h0853cde';
     if (window.CloudForestTreeBatcher || document.querySelector('script[data-cloud-forest-tree-batcher]')) return;
     if (document.readyState === 'loading') {
       document.write(`<script src="${src}" data-cloud-forest-tree-batcher="1"><\/script>`);

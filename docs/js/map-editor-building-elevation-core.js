@@ -13,6 +13,7 @@
   const RADIUS_ZERO_MIGRATION_KEY = 'hobunji_map_editor_building_elevation_level1_radius0_v2'; // Set only by the briefly-published radius-0 preset.
   const RADIUS_ONE_RESTORE_KEY = 'hobunji_map_editor_building_elevation_radius1_restore_v3'; // One-time repair for browsers that opened that radius-0 build.
   const HEIGHT_HALF_MIGRATION_KEY = 'hobunji_map_editor_building_elevation_level05_v4'; // One-time conversion from the level-1 preset to level 0.5.
+  const HEIGHT_BOOST_MIGRATION_KEY = 'hobunji_map_editor_building_elevation_level075_v5'; // One-time 1.5x lift of saved level-0.5 presets.
   const CORE_URL = '../../js/building-subtle-elevation.js'; // Loads the pure footprint/height math used by this controller and tests.
   const PANEL_ID = 'bldgSubtleElevationPanel'; // Identifies the injected Building inspector controls across native rerenders.
   const footprintLoads = new Map(); // Deduplicates piece JSON requests while several UI events target one building.
@@ -153,6 +154,30 @@
     }
     if (changed) persistWorkspace();
     try { localStorage.setItem(HEIGHT_HALF_MIGRATION_KEY, '1'); } catch (_) {}
+    return changed;
+  }
+
+  function migrateHeightBoostOnce() {
+    if (!core) return false;
+    try {
+      if (localStorage.getItem(HEIGHT_BOOST_MIGRATION_KEY) === '1') return false;
+    } catch (_) {}
+    const ws = workspace();
+    if (!Array.isArray(ws?.maps)) return false;
+
+    let changed = false;
+    for (const map of ws.maps) {
+      let mapChanged = false;
+      for (const building of (Array.isArray(map?.buildings) ? map.buildings : [])) {
+        const existing = core.normalizeOverride(building.subtleElevationOverride);
+        if (existing.value !== 0.5) continue; // Custom levels and already-lifted presets stay.
+        building.subtleElevationOverride = { ...existing, value: 0.75 };
+        mapChanged = true;
+      }
+      if (mapChanged) { core.rebuildMapVisualHeights(map); changed = true; }
+    }
+    if (changed) persistWorkspace();
+    try { localStorage.setItem(HEIGHT_BOOST_MIGRATION_KEY, '1'); } catch (_) {}
     return changed;
   }
 
@@ -298,7 +323,7 @@
         <button type="button" class="sec bseDebug" data-bse-debug>Copy debug</button>
       </div>
       <div class="bseGrid">
-        <div><label>Level (-1 to 1)</label><input type="number" min="-1" max="1" step="0.05" data-bse-value value="${override.value}"></div>
+        <div><label>Level (-2 to 2)</label><input type="number" min="-2" max="2" step="0.05" data-bse-value value="${override.value}"></div>
         <div><label>Radius (tiles)</label><input type="number" min="0" max="64" step="1" data-bse-radius value="${override.radius}"></div>
       </div>
       <p class="muted" style="margin-top:5px">Matches painting Subtle elevation over this building's exact footprint. Each radius step grows one tile farther around it, including diagonals. The building remains rigid and level.</p>
@@ -416,6 +441,7 @@
     migratePresetOnce();
     restoreRadiusOneAfterRadiusZeroPreset();
     migrateHeightHalfOnce();
+    migrateHeightBoostOnce();
     ensureDefaultsForWorkspace();
     installEventHooks();
     installObserver();

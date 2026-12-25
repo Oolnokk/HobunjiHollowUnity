@@ -609,13 +609,14 @@
       const colorC = portraitClothingColor(item?.colorC);
       const cKey = thirdTintKey(item?.slot);
       if (cKey && colorC) colors[cKey] = colorC;
-      if (baseId && (weavingHasAnyDecoration(item?.weaving) || item?.furHood || item?.furTrimColorName || item?.exorcised === true)) {
+      if (baseId && (weavingHasAnyDecoration(item?.weaving) || item?.furHood || item?.furTrimColorName || item?.exorcised === true || item?.carving)) {
         wovenDescriptors.push({
           uid: item.uid,
           slot: item.slot,
           baseCosmeticId: baseId,
           ...(item?.exorcised === true ? { exorcised: true } : {}), // A freed mask no longer glows (see NpcAvatarPreview's stripExorcisedMaskGlow).
           weaving: clone(item.weaving),
+          ...(item.carving ? { carving: clone(item.carving) } : {}),
           furTrimColorName: item.furTrimColorName || null, // Only the canonical genotype base-color name belongs to the new fur-lined article.
           furHood: clone(item.furHood), // Animal markings and trophy layers use a separate genetic payload, not user weaving slots.
           colorA: portraitClothingColor(item.colorA), // NPC authored dye-id strings and player color objects converge before runtime swap/color resolution.
@@ -1888,7 +1889,7 @@
     const needsAuthoredTrim = (descriptors || []).some(descriptor => weavingHasOptionalTrim(descriptor?.weaving)); // Avoids the manifest fetch entirely for ordinary woven-only portraits.
     const trimManifest = needsAuthoredTrim ? await clothingTrimConfig() : null;
     for (const descriptor of descriptors || []) {
-      if (!descriptor?.baseCosmeticId || (!weavingHasAnyDecoration(descriptor.weaving) && !descriptor.furHood && !descriptor.furTrimColorName)) continue;
+      if (!descriptor?.baseCosmeticId || (!weavingHasAnyDecoration(descriptor.weaving) && !descriptor.furHood && !descriptor.furTrimColorName && !descriptor.carving)) continue;
       try {
         const cfg = await cosmeticConfig(descriptor.baseCosmeticId);
         const paletteLayerMap = cfg?.palette?.layers && typeof cfg.palette.layers === 'object' ? cfg.palette.layers : null; // Used by runtime color swapping to choose the exact base-vs-trim dye for each sprite layer.
@@ -1897,7 +1898,7 @@
           const paletteKey = spritePaletteKeys.get(url) || (role && paletteLayerMap ? paletteLayerMap[role] : null); // Matches loom/icon layer classification for portrait textures.
           const variantKey = weavingHasOptionalTrim(descriptor.weaving) ? variantKeyForSourceUrl(cfg, url) : null; // Connects this raster to its exact species/gender trim authoring record.
           const trimPattern = variantKey ? authoredTrimPatternFromManifest(trimManifest, descriptor.baseCosmeticId, variantKey, view) : null;
-          if (!descriptor.furHood && !(descriptor.furTrimColorName && role === 'trim') && !weavingPatternsForRole(descriptor.weaving, naturalHoodWeavingRole(role, descriptor.furHood)).length && !trimPattern && !window.FurHoodLeatherworking?.markingsFor?.(descriptor.furHood, role)?.length) continue; // Every natural fur layer enters the runtime tint map, even when no drawn motif exists.
+          if (!descriptor.furHood && !(descriptor.furTrimColorName && role === 'trim') && !weavingPatternsForRole(descriptor.weaving, naturalHoodWeavingRole(role, descriptor.furHood)).length && !trimPattern && !window.FurHoodLeatherworking?.markingsFor?.(descriptor.furHood, role)?.length && !descriptor.carving) continue; // Every natural fur layer enters the runtime tint map, even when no drawn motif exists.
           const entry = { ...descriptor, role, paletteKey, trimPattern };
           map.set(url, entry);
           for (const behindUrl of behindViewUrlsFor(url, descriptor.baseCosmeticId)) map.set(behindUrl, entry);
@@ -2105,6 +2106,7 @@
       colorC: clothingColorHex(item?.colorC),
       furTrimColorName: item?.furTrimColorName || null, // Natural trim name is part of the icon's color-cache identity.
       furHood: item?.furHood || null, // Genotype and skin provenance are part of icon cache identity even without player patterns.
+      carving: window.WoodEngraving?.cacheKey(item?.carving) || null,
       weaving: {
         ...(weaving?.layers ? { layers: resolvedLayers } : { pattern: weaving?.pattern || null, patterns: weaving?.patterns || null }),
         crossDyePatterns: weavingUsesCrossDyePatterns(weaving), // Cross-dyed icons must not share caches with separate-Dye-C garments.
@@ -2124,7 +2126,7 @@
   async function iconSpriteForCosmetic(item, fallbackSprite = null) {
     const id = baseCosmeticId(item);
     const hybrid = isReweavableClothComponent(item); // Mixed material requires full final icon composition even without a woven pattern.
-    if (id && (festivalMaskMaterial(item) || weavingHasAnyDecoration(item?.weaving) || hybrid || item?.furHood || item?.furTrimColorName)) { // Multi-channel mask icons use the complete dyed composite.
+    if (id && (festivalMaskMaterial(item) || weavingHasAnyDecoration(item?.weaving) || hybrid || item?.furHood || item?.furTrimColorName || item?.carving)) { // Multi-channel mask icons use the complete dyed composite.
       const cacheKey = wovenIconVisualKey(item);
       if (!wovenIconDataUrlPromises.has(cacheKey)) {
         wovenIconDataUrlPromises.set(cacheKey, renderClothingLayers(id, {
@@ -2134,6 +2136,7 @@
           weaving: item.weaving,
           furTrimColorName: item.furTrimColorName || null,
           furHood: item.furHood || null,
+          carving: item.carving || null,
           view: 'front',
           metalItem: hybrid ? item : null, // Metal finish is sourced from the actual helmet, never a generic alloy default.
         }).then(({ canvas }) => {
@@ -2162,7 +2165,7 @@
   // one flat canvas. This is what actually lets a garment's base and trim
   // carry two different colors/motifs instead of one dye and one pattern
   // stamped uniformly across the whole merged silhouette.
-  async function renderClothingLayers(baseCosmeticIdValue, { primaryHex = null, secondaryHex = null, patternHex = '#ffffff', weaving = null, view = 'front', speciesId = null, gender = null, trimPatternOverride = undefined, trimDyeSlotOverride = undefined, metalItem = null, furHood = null, furTrimColorName = null, furHoodMarkingsOverride = null, furPaintMaskOnly = false, uncachedPatternPreview = false } = {}) {
+  async function renderClothingLayers(baseCosmeticIdValue, { primaryHex = null, secondaryHex = null, patternHex = '#ffffff', weaving = null, view = 'front', speciesId = null, gender = null, trimPatternOverride = undefined, trimDyeSlotOverride = undefined, metalItem = null, furHood = null, furTrimColorName = null, furHoodMarkingsOverride = null, furPaintMaskOnly = false, uncachedPatternPreview = false, carving = null } = {}) {
     if (furHood) await window.FurHoodLeatherworking?.ensureManifest?.(); // An uncached species palette is not safe to bake into a permanent Pack/Gear icon; await the source registry first.
     const playerVariant = playerSpeciesGender();
     const resolvedSpeciesId = speciesId || playerVariant.speciesId; // Pattern Editor passes an explicit species so authored trim can be positioned against every variant.
@@ -2285,7 +2288,9 @@
         ); // Second pass deliberately sits above ordinary patterns and builds its own black outline/unmerge boundary.
       }
       const protectedArt=furHood ? (furApi?.preserveProtectedColors?.(shadingSource,img,furHood,role) || img) : img; // Natural hide markings are already baked.
-      rendered.push(!furPaintMaskOnly&&furHood?.veteran ? (window.VeteranWildlife?.scarredCanvas(protectedArt,furHood.veteran,role)||protectedArt) : protectedArt); // Exact source detail survives drawn motifs and regular reweaving.
+      let finished = !furPaintMaskOnly&&furHood?.veteran ? (window.VeteranWildlife?.scarredCanvas(protectedArt,furHood.veteran,role)||protectedArt) : protectedArt; // Exact source detail survives drawn motifs and regular reweaving.
+      if (carving && window.WoodEngraving) finished = await window.WoodEngraving.carve(finished, shadingSource, carving, { kind: 'clothing' }); // Cut last, through dye and pattern alike.
+      rendered.push(finished);
     }
     if (!rendered.length) return { canvas: null, layers };
     const width = Math.max(...rendered.map(img => img.naturalWidth || img.width || 0));
@@ -3370,7 +3375,8 @@
     const {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,anchored,continuousSurface,
       inkOnly,primaryRgb,overpassRgb,outlineWidth,clearanceWidth,debugLabel,config,masks}=recipe;
     const [r,g,b]=primaryRgb; // Both paths use the same authored ink values.
-    const shadeSourceData=recipe.shadeSourceData || data; // Preserve legacy alias semantics across both dye passes.
+    // With no separate source, the overpass pass would otherwise read the primary ink as its "authored" shading.
+    const shadeSourceData=recipe.shadeSourceData || (overpassRgb && overpassIndex >= 0 ? new Uint8ClampedArray(data) : data);
     const directShadeFill = window.ColorFill?.shadeFillPixels;
     const pixelCount = width * height;
     const garmentMask = new Uint8Array(pixelCount); // Reusable patterns avoid authored dark outlines; exact direct masks instead honor every opaque garment pixel selected by manual authoring.
@@ -3503,6 +3509,7 @@
       weaving: item?.weaving,
       furTrimColorName: item?.furTrimColorName || null,
       furHood: item?.furHood || null,
+      carving: item?.carving || null,
       metalItem: window.MetalArmorSystem?.isMetalArmor?.(item) ? item : null,
     });
     return canvas;
@@ -3518,7 +3525,8 @@
     const trimPattern = descriptor?.trimPattern && weavingHasOptionalTrim(descriptor.weaving) ? { ...descriptor.trimPattern, tiling: false } : null; // Repo trim geometry is fixed and is intentionally not a third reusable pattern slot.
     const naturalHex = (descriptor?.furTrimColorName && descriptor?.role === 'trim' ? furApi?.trimHexForName?.(descriptor.furTrimColorName) : null) || furApi?.colorForRole?.(descriptor?.furHood, descriptor?.role) || null; // Base/trim/part colors are resolved directly from the saved hide, including motif-free genes.
     const keyedAnimal = furApi?.recolorAnimalPart?.(img, descriptor?.furHood, descriptor?.role) || null; // Grehlr keeps white unless coloredstripe and tints mint back from base.
-    if (!patterns.length && !trimPattern && !naturalMarkings.length && !naturalHex) return baseTintResolver(img, sourceKey, tint);
+    const carving = window.WoodEngraving && descriptor?.carving || null; // Engraving Station cut, applied after every dye and weave pass.
+    if (!patterns.length && !trimPattern && !naturalMarkings.length && !naturalHex && !carving) return baseTintResolver(img, sourceKey, tint);
     portraitPatternStats.patternedTintCalls++;
     const swapPatternColors = !descriptor?.furHood && patterns.length > 0 && weavingSwapsPatternColorsForRole(descriptor.weaving, descriptor.role); // Trim alone never swaps the underlying cloth/pattern colors.
     const patternColorHex = descriptor?.furHood ? resolvePatternHex(descriptor.colorC)
@@ -3528,7 +3536,7 @@
     const appliedTint = swapPatternColors ? portraitTintForHex(tint, patternColorHex) : naturalHex ? portraitTintForHex(tint, naturalHex) : tint;
     const tinted = keyedAnimal || baseTintResolver(img, sourceKey, appliedTint); // Only the selective Grehlr part bypasses normal whole-layer portrait tint.
     const finishFur=art=>{const protectedArt=descriptor?.furHood?(furApi?.preserveProtectedColors?.(img,art,descriptor.furHood,descriptor.role)||art):art;return descriptor?.furHood?.veteran?(window.VeteranWildlife?.scarredCanvas(protectedArt,descriptor.furHood.veteran,descriptor.role)||protectedArt):protectedArt;}; // Same scar compositor for worn sprites and icons.
-    if (!patterns.length && !trimPattern && !naturalMarkings.length) return finishFur(tinted);
+    if (!patterns.length && !trimPattern && !naturalMarkings.length && !carving) return finishFur(tinted);
     const tintKey = keyedAnimal ? `grehlr:${naturalHex || ''}:${furApi.patternColorFor?.(descriptor.furHood,'coloredstripe') || ''}`
       : appliedTint?.mode === 'shadeFill' ? `shade:${(appliedTint.rgb || []).join(',')}` : appliedTint?.mode === 'hueSatFill' ? `huesat:${appliedTint.hue}:${appliedTint.sat}` : 'none';
     const prefix = `runtime:${normalizeAssetPath(sourceKey)}:${tintKey}:swap${swapPatternColors ? 1 : 0}`;
@@ -3536,7 +3544,8 @@
     const basePatternKey = patternStackCanvasKey(tinted, patterns, colorHex, prefix);
     const trimSlot = normalizeTrimDyeSlot(descriptor?.weaving?.trim?.dyeSlot);
     const scarKey = descriptor?.furHood?.veteran ? '|scar:' + descriptor.furHood.veteran.rank + ':' + descriptor.furHood.veteran.seed : ''; // Prevent differently scarred trophies from sharing a patterned canvas.
-    const fullKey = `${basePatternKey}|natural-markings:${compactPatternCacheKey(JSON.stringify(naturalMarkings))}${scarKey}` + (trimPattern
+    const carveKey = carving ? '|carve:' + compactPatternCacheKey(window.WoodEngraving.cacheKey(carving)) : '';
+    const fullKey = `${basePatternKey}|natural-markings:${compactPatternCacheKey(JSON.stringify(naturalMarkings))}${scarKey}${carveKey}` + (trimPattern
       ? `|garment-trim:${trimSlot}:${trimColorHex}:${compactPatternCacheKey(JSON.stringify(trimPattern))}`
       : ''); // Final-cache key includes both passes so trim-only and woven+trim sprites never alias plain woven output.
     const cached = cachedPatternedCanvas(fullKey);
@@ -3568,6 +3577,7 @@
           ); // Trim goes last so it overlaps reusable motifs and receives its own independent black outline.
         }
         if (descriptor?.furHood) decorated = finishFur(decorated); // Last pass protects the immutable source swatches even from optional motifs.
+        if (carving) decorated = await window.WoodEngraving.carve(decorated, img, carving, { kind: 'clothing' });
         rememberPatternedCanvas(fullKey, decorated, pendingEpoch); // Old in-flight garment work cannot repopulate a reset cache.
         return decorated;
       })()
@@ -3805,6 +3815,12 @@
     combatActive,
     learnOwnedBlueprints,
     renderClothingLayers,
+    cosmeticConfig, // Engraving Station reads `material: wood` from the authored cosmetic.
+    baseCosmeticId,
+    renderItemPreview: async (item, carving) => (await renderClothingLayers(baseCosmeticId(item), { // One owned article, dyed and woven as worn, with a proposed cut.
+      primaryHex: clothingColorHex(item?.colorA), secondaryHex: clothingColorHex(item?.colorB, clothingColorHex(item?.colorA)),
+      patternHex: clothingColorHex(item?.colorC), weaving: item?.weaving, carving, uncachedPatternPreview: true,
+    })).canvas,
     garmentPaintSettings, // Shared canonical non-tiling weaving settings for direct hood paint and future garment-space author tools.
     garmentPaintToMotif, // Inverts the exact mesh scale/rotation/offsets before a normal motif PNG is exported.
     garmentMotifToPaint, // Restores a saved full-canvas motif to the direct-paint surface using the same transform.
@@ -3817,7 +3833,7 @@
     hasBehindView,
     iconSpriteForCosmetic,
     requiresExtendedMaskRedye: festivalMaskAccent, // Grehlr's authored third dye exists even without a woven pattern.
-    hasWovenPattern: item => !!festivalMaskMaterial(item) || !!item?.furHood || weavingHasAnyDecoration(item?.weaving), // Compatibility API means "needs the fully-composited clothing path"; trim-only garments qualify too.
+    hasWovenPattern: item => !!festivalMaskMaterial(item) || !!item?.furHood || !!item?.carving || weavingHasAnyDecoration(item?.weaving), // Compatibility API means "needs the fully-composited clothing path"; trim-only garments qualify too.
     hasAddedTrim: item => weavingHasOptionalTrim(item?.weaving),
     reweaveMaterialCost,
     woolCostForSlot: slot => WOOL_COST_BY_SLOT[slot] || 1, // Commission quotes reuse the loom's actual wool cost per garment slot.

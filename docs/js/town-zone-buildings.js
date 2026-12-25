@@ -32,8 +32,8 @@
     if (!terrain || !bldg) return 0;
     const override = bldg.subtleElevationOverride;
     if (override?.enabled && Number.isFinite(Number(override.value))) {
-      const lo = Number.isFinite(terrain.VISUAL_HEIGHT_MIN) ? terrain.VISUAL_HEIGHT_MIN : -1;
-      const hi = Number.isFinite(terrain.VISUAL_HEIGHT_MAX) ? terrain.VISUAL_HEIGHT_MAX : 1;
+      const lo = Number.isFinite(terrain.VISUAL_HEIGHT_MIN) ? terrain.VISUAL_HEIGHT_MIN : -2;
+      const hi = Number.isFinite(terrain.VISUAL_HEIGHT_MAX) ? terrain.VISUAL_HEIGHT_MAX : 2;
       const displacement = Number.isFinite(terrain.VISUAL_HEIGHT_DISPLACEMENT) ? terrain.VISUAL_HEIGHT_DISPLACEMENT : 0;
       return Math.max(lo, Math.min(hi, Number(override.value))) * displacement;
     }

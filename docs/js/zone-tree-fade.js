@@ -5,6 +5,58 @@
   const fadeByTree = new WeakMap(); // Reuses fade materials while a tree stays loaded.
   let lerpPerSec = 6; // Opacity units per second.
 
+  // Outline ink strength (Cloud Forest corridor): each tree's ink ramps over
+  // time and is multiplied by its fade opacity, then written to every mesh as
+  // userData.hobunjiOutlineInk (absent = full). js/world-render-pipeline.js's
+  // shell and screen-mask materials read it per draw.
+  const INK_PER_SEC = 1.6; // Ink units per second: about 0.6 s from none to full.
+  const inkTrees = new Set(); // Only trees whose ink is still ramping.
+  const inkByTree = new WeakMap(); // tree -> { ink, target, applied }
+
+  function applyInk(tree) {
+    const state = inkByTree.get(tree);
+    if (!state) return;
+    const fade = fadeByTree.get(tree);
+    const value = state.ink * (fade?.applied ? fade.opacity : 1);
+    if (value === state.applied) return;
+    state.applied = value;
+    tree.traverse(child => { if (child.isMesh) child.userData.hobunjiOutlineInk = value; });
+  }
+
+  // Sets where a tree's ink should ramp to; a tree not yet tracked starts with
+  // none. Returns true while the tree still needs its outline pass.
+  function setOutline(tree, target) {
+    let state = inkByTree.get(tree);
+    if (!state) inkByTree.set(tree, state = { ink: 0, target: 0, applied: -1 });
+    state.target = target;
+    if (state.ink !== target) inkTrees.add(tree);
+    applyInk(tree);
+    return state.ink > 0 || target > 0;
+  }
+
+  // The tree left the view: it fades its ink in again when it returns.
+  function hideOutline(tree) {
+    const state = inkByTree.get(tree);
+    if (!state) return;
+    inkTrees.delete(tree);
+    state.ink = state.target = 0;
+    applyInk(tree);
+  }
+
+  // Back to ordinary full-strength outlines (outside the Cloud Forest).
+  function clearOutline(tree) {
+    if (!inkByTree.has(tree)) return;
+    inkTrees.delete(tree);
+    inkByTree.delete(tree);
+    tree.traverse(child => { if (child.isMesh) delete child.userData.hobunjiOutlineInk; });
+  }
+
+  // True while the tree draws with less than full ink (never instanced then).
+  function hasPartialInk(tree) {
+    const state = inkByTree.get(tree);
+    return !!state && state.applied < 1;
+  }
+
   function init(deps) {
     if (Number.isFinite(deps.lerpPerSec)) lerpPerSec = deps.lerpPerSec;
   }
@@ -32,9 +84,11 @@
       if (child.material === faded) child.material = original;
     }
     state.applied = false;
+    applyInk(tree);
   }
 
   function forget(tree) {
+    clearOutline(tree);
     reset(tree);
     const state = fadeByTree.get(tree);
     if (!state) return;
@@ -56,6 +110,7 @@
         faded.depthWrite = !blocking && original.depthWrite;
         child.material = faded;
       }
+      applyInk(tree);
       return;
     }
     if (state.blocking !== blocking) {
@@ -72,11 +127,20 @@
   function updateAnimation(dt) {
     const step = lerpPerSec * dt; // Maximum opacity change this frame.
     if (!(step > 0)) return;
+    const inkStep = INK_PER_SEC * dt;
+    for (const tree of inkTrees) {
+      const state = inkByTree.get(tree);
+      const delta = state.target - state.ink;
+      state.ink = Math.abs(delta) <= inkStep ? state.target : state.ink + Math.sign(delta) * inkStep;
+      applyInk(tree);
+      if (state.ink === state.target) inkTrees.delete(tree);
+    }
     for (const tree of activeTrees) {
       const state = fadeByTree.get(tree);
       const delta = state.target - state.opacity; // Signed distance to the current fade target.
       state.opacity = Math.abs(delta) <= step ? state.target : state.opacity + Math.sign(delta) * step;
       for (const { faded } of state.materials) faded.opacity = state.opacity;
+      applyInk(tree);
       if (state.opacity !== state.target) continue;
       if (state.target === 1) reset(tree);
       else activeTrees.delete(tree);
@@ -122,7 +186,7 @@
   }
 
   window.ZoneTreeFade = {
-    init, setTarget, reset, forget, updateAnimation, isBetweenCameraAndPlayer2D, isFadedOut, hasFade,
+    init, setTarget, reset, forget, updateAnimation, setOutline, hideOutline, clearOutline, hasPartialInk, isBetweenCameraAndPlayer2D, isFadedOut, hasFade,
     snapshot: () => ({ animating: activeTrees.size }),
   };
 })();

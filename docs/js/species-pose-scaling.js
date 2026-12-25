@@ -686,7 +686,7 @@
     return translation?{...pose,[channel]:raw[channel]}:{...pose,[channel]:value,...raw};
   }
   function clampAuthoredGripPose(pose, calibration, overrides = null) {
-    if (pose?.headRelative || calibration?.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
+    if (pose?.headRelative || pose?.posteriorRelative || calibration?.space !== GRIP_ORBIT_PERCENT_SPACE) return null;
     const percent = authoredGripPercent(pose,calibration);
     if (!percent) return null;
     const target = {};
@@ -810,7 +810,7 @@
     return out;
   }
   function canonicalPercentForPose(pose,toolKey,context='melee',mirrorBlend=1,offhand=false,out=null) {
-    if(!pose||pose.headRelative)return null;
+    if(!pose||pose.headRelative||pose.posteriorRelative)return null;
     if(finitePoint(pose.gripPercent))return writePoint(out,pose.gripPercent.x,pose.gripPercent.y,pose.gripPercent.z);
     const calibration=canonicalGripCalibrationFor(toolKey,context,1,offhand);
     if(!calibration)return null;
@@ -847,7 +847,7 @@
     return same;
   }
   function compileGripKeyframes(poses,styleNeutral,options={}) {
-    if(!poses||poses.headRelative||poses.neutral?.headRelative)return null;
+    if(!poses||poses.headRelative||poses.neutral?.headRelative||poses.neutral?.posteriorRelative)return null;
     const tool=options.toolKey,context=options.context||'melee',sign=options.sign===-1?-1:1;
     const power=Number.isFinite(options.power)?options.power:1;
     const baseMirror=options.baseMirror??1,offhand=!!options.offhand;
@@ -858,7 +858,7 @@
     const result={}; // Four canonical endpoints including opposite-side recovery.
     for(const phase of ['neutral','windup','strike','returnNeutral']){
       const raw=phase==='returnNeutral'?(options.returnNeutral||poses.returnNeutral||merged):poses[phase]||merged;
-      if(raw.headRelative)return null;
+      if(raw.headRelative||raw.posteriorRelative)return null;
       const endpoint={...raw};
       for(const key of gripPoseChannels){
         const neutral=Number(merged[key])||0, value=Number(raw[key]??neutral);
@@ -1009,7 +1009,7 @@
 
   function projectCounterpart(point,holderPosition,pose,offhand=true) {
     const frame=holderFrames.get(holderPosition); // World frame in play, rig frame in editor.
-    if(!frame?.active || frame.generation!==gripGeneration || !pose || pose.headRelative)return false;
+    if(!frame?.active || frame.generation!==gripGeneration || !pose || pose.headRelative || pose.posteriorRelative)return false;
     const options=Object.assign(frame.counterpart,frame.source); // Reused across hand updates.
     options.gripScale=1;
     options.gripTargetPose=null;
@@ -1027,7 +1027,7 @@
     if(!options.counterpart)clearGripProjection(owner);
     if(!point)return false;
     const pose=options.gripPose, key=options.gripToolKey;
-    if(!pose||!key||pose.headRelative)return false;
+    if(!pose||!key||pose.headRelative||pose.posteriorRelative)return false;
     const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
     const mirror=options.gripMirrorBlend??pose.mirrorBlend??1;
     const percent=canonicalPercentForPose(pose,key,context,mirror,offhand,gripPercentScratch);
@@ -1074,7 +1074,7 @@
   // with the existing path/timing/undo code; the stored percent export is the
   // same point independent of which species is being previewed.
   function readCanonicalGripPose(point,pose,options,out=null) {
-    if(!pose||pose.headRelative)return null;
+    if(!pose||pose.headRelative||pose.posteriorRelative)return null;
     const context=options.gripContext||'melee',offhand=!!options.gripOffhand;
     const calibration=canonicalGripCalibrationFor(options.gripToolKey,context,options.gripMirrorBlend??1,offhand);
     const grip=resolvedGrip(options.gripToolKey,context,options.speciesId,options.gender,offhand);
@@ -1094,7 +1094,7 @@
   function migrateLegacyAnimation(animation, calibration, { reauthorBounds = false, forceLightY = true } = {}) {
     if (!validCalibration(calibration) || !animation || animation.translationSpace ||
         !LEGACY_ANIMATION_KINDS.has(animation.kind) || (animation.version ?? 1) !== 1 ||
-        animation.headRelative || animation.poses?.neutral?.headRelative) return null;
+        animation.headRelative || animation.posteriorRelative || animation.poses?.neutral?.headRelative) return null;
     const poses = {};
     // Explicit authoring migration (rather than lossless compatibility import)
     // emits bounded grip coordinates suitable for the new animation format.
@@ -1103,7 +1103,7 @@
       ? clampAuthoredGripPose(pose,calibration,overrides)?.percent
       : legacyPoseToOrbitPercent(pose,calibration);
     for (const [phase, pose] of Object.entries(animation.poses || {})) {
-      if (pose?.headRelative) return null;
+      if (pose?.headRelative || pose?.posteriorRelative) return null;
       const percent = convert(pose);
       if (!percent) return null; // Require fully resolved channels, not sparse legacy templates.
       poses[phase] = { ...clone(pose), ...percent };
@@ -1129,12 +1129,12 @@
         animation.version !== (animation.translationSpace === GRIP_ORBIT_PERCENT_SPACE ? 3 : 2)) return null;
     const poses = {};
     for (const [phase, pose] of Object.entries(animation.poses || {})) {
-      if (pose?.headRelative) return null;
+      if (pose?.headRelative || pose?.posteriorRelative) return null;
       const raw = orbitPercentToLegacyPose(pose, animation.migrationCalibration);
       if (!raw) return null;
       poses[phase] = { ...clone(pose), ...raw };
     }
-    if (!poses.neutral || !poses.windup || !poses.strike || animation.headRelative) return null;
+    if (!poses.neutral || !poses.windup || !poses.strike || animation.headRelative || animation.posteriorRelative) return null;
     const { sourceKind, sourceVersion, migrationCalibration, translationSpace, ...rest } = animation;
     const legacy = { ...clone(rest), kind:sourceKind, version:sourceVersion, poses };
     if (rest.returnNeutral != null) {

@@ -11,11 +11,11 @@
 })(typeof self !== 'undefined' ? self : globalThis, function () {
   'use strict';
 
-  const MIN_VALUE = -1;
-  const MAX_VALUE = 1;
+  const MIN_VALUE = -2;
+  const MAX_VALUE = 2;
   const MAX_RADIUS = 64;
   const DEFAULT_ENABLED = true;
-  const DEFAULT_VALUE = 0.5;
+  const DEFAULT_VALUE = 0.75;
   const DEFAULT_RADIUS = 1;
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));

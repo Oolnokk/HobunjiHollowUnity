@@ -16,6 +16,7 @@
         uCameraNear: { value: 0.1 }, uCameraFar: { value: 200 },
         uSeamOutlinesOn: { value: 0 },
         tShellMaskDepth: { value: null }, // Depth of only the curved, shell-tagged geometry.
+        tShellMaskInk: { value: null }, // Same target's colour: per-object ink strength in red.
         uDepthOutlinesOn: { value: 0 }, // Uniform branch: no extra samples in shell/none modes.
         uOrthographic: { value: 0 },
         uDepthOutlineDistanceTaper: { value: 0 }, // Experimental, screen ink only.
@@ -43,6 +44,7 @@
         uniform float uCameraNear, uCameraFar;
         uniform float uSeamOutlinesOn;
         uniform highp sampler2D tShellMaskDepth;
+        uniform sampler2D tShellMaskInk;
         uniform float uDepthOutlinesOn, uOrthographic, uDepthFogMode;
         uniform float uDepthOutlineDistanceTaper, uDepthOutlineWobble;
         uniform highp mat4 uOutlineClipToWorld;
@@ -157,6 +159,7 @@
           float fog = 0.0;
           if (uDepthFogMode > 1.5) fog = 1.0 - exp(-uDepthFogDensity * uDepthFogDensity * centerDepth * centerDepth);
           else if (uDepthFogMode > 0.5) fog = smoothstep(uDepthFogNear, uDepthFogFar, centerDepth);
+          if (edge > 0.0) edge *= texture2D(tShellMaskInk, vUv).r;
           return mix(color, uDepthFogColor * fog, edge);
         }
         void main() {
@@ -228,6 +231,7 @@
     const u = {
       tColor: textureUniform(false), tEdgeId: textureUniform(false),
       tEdgeIdDepth: textureUniform(true), tSceneDepth: textureUniform(true), tShellMaskDepth: textureUniform(true),
+      tShellMaskInk: textureUniform(false),
       uTexel: uniform(new THREE.Vector2(1, 1)),
       uCameraNear: uniform(0.1), uCameraFar: uniform(200),
       uSeamOutlinesOn: uniform(0), uDepthOutlinesOn: uniform(0), uOrthographic: uniform(0),
@@ -314,7 +318,7 @@
             }).ElseIf(u.uDepthFogMode.greaterThan(0.5), () => {
               fog.assign(smoothstep(u.uDepthFogNear, u.uDepthFogFar, centerDepth));
             });
-            color.assign(mix(color, u.uDepthFogColor.mul(fog), edge));
+            color.assign(mix(color, u.uDepthFogColor.mul(fog), edge.mul(u.tShellMaskInk.node.sample(texUv).r)));
           });
         });
       });

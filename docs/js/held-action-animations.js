@@ -368,8 +368,9 @@
     },
   };
   const kurrayaSharedNotePose = { // Note phases share a position and grip relationship; roll, elbows, hand height and body sink are authored separately.
-    x: 0.27, y: 0.08, z: 0.03, pitch: 0, yaw: 0, bodyYaw: 0,
-    headRelative: false,
+    x: 0.0263, y: 0.6513, z: 0.03, pitch: 0, yaw: 0, bodyYaw: 0, // Posterior offset; y is a fraction of the spine's length.
+    headRelative: false, posteriorRelative: true,
+    posteriorHandOrigin: { x: 0.0387, y: 0.0054, z: 0, spine: 0.3171 }, // Keeps the plucking hand where it was authored.
     shoulderAim: { grip: false, palmNormal: false },
     secondaryGrip: { enabled: true, percent: 50, primaryPercent: 50 },
     dualWield: { enabled: false },
@@ -381,7 +382,7 @@
     version: 1, kind: 'hobunji_held_action_animation', name: 'Kurraya — Play Note',
     actionId: 'kurraya_play_note', style: 'thrust', sequence: 'attack',
     durationS: 0.32, windupFrac: 0.18, strikeFrac: 0.34, holdFrac: 0.62,
-    headRelative: false, toolEndFlip: false, gripMode: 'palm-parallel',
+    headRelative: false, posteriorRelative: true, toolEndFlip: false, gripMode: 'palm-parallel',
     poses: {
       neutral: { ...copyKurrayaNotePose(), roll: 7, scale: 0.85, bodySink: 0 }, // Latest authored rest posture; Windup deliberately rolls a further -2°.
       windup: { ...copyKurrayaNotePose(), roll: 5 },
@@ -419,11 +420,11 @@
     new URL('config/hand-shoulder-points.js?v=20260818b', docsBase).href,
     new URL('config/hand-shoulder-pose-profiles.js?v=20261215bowAllPoseFollow5', docsBase).href,
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
-    new URL('js/hand-tool-grips.js?v=20261224h6e96189', docsBase).href,
+    new URL('js/hand-tool-grips.js?v=20261225h998b18e', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
     new URL('js/dual-wield-weapon-visuals.js?v=20261216h9def61e', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261220ha7a1594', docsBase).href,
-    new URL('js/hand-shoulder-pose-runtime.js?v=20261223h4ca80d1', docsBase).href,
+    new URL('js/hand-shoulder-pose-runtime.js?v=20261225h60c5a00', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
@@ -438,7 +439,7 @@
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/arm-elbow-limits.js?v=1', docsBase).href, // Elbow joint limits + automatic elbow placement, read by the shoulder aim below.
     new URL('js/procedural-hand-shoulder-aim.js?v=20261220hef49750', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261224hbf6de73', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261225h56987d9', docsBase).href,
   ];
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {
     // These standalone tools do not load the gameplay rig ledger. Share the
