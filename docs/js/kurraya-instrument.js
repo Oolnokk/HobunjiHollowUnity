@@ -60,16 +60,11 @@
     rotationDeg: { x: 90, y: -1.987846675914698e-16, z: -178.43603708156874 },
     scaleRelativeToFront: 0.46 / 0.46, // Both parts were authored at the same 0.46 plane scale — kept as an explicit ratio rather than assuming equal.
   };
-  // Of the assembly's authored attachment tilt (x≈0°, y≈5.2°, z≈-72.4°),
-  // Z is the one clearly off a clean 90°-multiple — chooseKurrayaTwitchAxis
-  // in the reference mockup picks exactly this axis for this exact fit.
-  const KURRAYA_REST_ROTATION = { x: 0, y: 5.212597280558908 * Math.PI / 180, z: -72.398815421906 * Math.PI / 180 };
+  // The assembly's authored attachment tilt is the z slant alone. The mockup fit it came from also carried a y turn of
+  // about 5.2°, which angled the nut back into the portrait and had to be undone by hand in the editor; it is left out.
+  const KURRAYA_REST_ROTATION = { x: 0, y: 0, z: -72.398815421906 * Math.PI / 180 };
   const KURRAYA_TWITCH_AXIS = 'z';
-  // In game the instrument is held on the authored side (left hand on the neck, right hand plucking) with the authored
-  // slant across the chest. Only its depth differs: the neck runs almost parallel to the flat portrait, the nut tipped a
-  // little forward. KURRAYA_REST_ROTATION stays the Attack Editor's raw authoring tilt; both hands were authored against it,
-  // so in game they are turned along with the instrument.
-  const KURRAYA_GAME_ROTATION = { x: 0, y: -3 * Math.PI / 180, z: KURRAYA_REST_ROTATION.z };
+  // In game the instrument is held exactly at that tilt: left hand on the neck, right hand plucking.
   const KURRAYA_NECK_GRIP_HEIGHT = 0.23; // Fraction of the front plane's height above its centre where the fretting hand holds the neck.
 
   const FRET_HAND_SEAT = { x: 0, y: 0.2, z: -0.7, pitch: 25, yaw: 0, roll: 0 }; // Fretting hand relative to the neck grip, in hand heights along the hand's own axes: palm behind the neck, fingers hooked over its lower edge.
@@ -85,17 +80,10 @@
       .applyQuaternion(quaternion).add(new THREE.Vector3(num(pose.x), num(pose.y), num(pose.z)));
     return { rendered, quaternion };
   }
-  const restQuaternion = (THREE, rest) => new THREE.Quaternion().setFromEuler(new THREE.Euler(rest.x, rest.y, rest.z));
-  // World-space turn from the authored tilt to the in-game tilt, about this holder's own frame.
-  function instrumentTurn(THREE, holder) {
-    holder.updateWorldMatrix(true, false);
-    const frame = holder.getWorldQuaternion(new THREE.Quaternion());
-    return frame.clone().multiply(restQuaternion(THREE, KURRAYA_GAME_ROTATION))
-      .multiply(restQuaternion(THREE, KURRAYA_REST_ROTATION).invert()).multiply(frame.invert());
-  }
+  const restQuaternion = (THREE) => new THREE.Quaternion().setFromEuler(new THREE.Euler(KURRAYA_REST_ROTATION.x, KURRAYA_REST_ROTATION.y, KURRAYA_REST_ROTATION.z));
   // The free hand is authored avatar-local on the reference body, but the instrument moves with species height and ground
   // clearance. Keep the hand's authored place ON THE INSTRUMENT: express it against the reference body's hold for this same
-  // note pose and the authored tilt, then read it back from the live, turned instrument.
+  // note pose, then read it back from the live instrument.
   function pluckHandWorld(THREE, holder, rendered) {
     const assembly = liveAssembly(holder), pose = holder?.userData?.kurrayaPose;
     if (!assembly || !pose) return null;
@@ -105,7 +93,7 @@
       new THREE.Vector3(REFERENCE_HOLD_BASE.x + num(pose.x), REFERENCE_HOLD_BASE.y + num(pose.y), num(pose.z)),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(num(pose.pitch) * deg, num(pose.yaw) * deg, num(pose.roll) * deg, 'YXZ')),
       new THREE.Vector3(scale, scale, scale))
-      .multiply(new THREE.Matrix4().compose(assembly.position, restQuaternion(THREE, KURRAYA_REST_ROTATION), assembly.scale));
+      .multiply(new THREE.Matrix4().compose(assembly.position, restQuaternion(THREE), assembly.scale));
     assembly.updateWorldMatrix(true, false);
     return assembly.localToWorld(rendered.clone().applyMatrix4(reference.invert()));
   }
@@ -117,7 +105,7 @@
     const neck = neckGripWorld(holder, new THREE.Vector3());
     if (!neck) return false;
     const seat = FRET_HAND_SEAT, deg = Math.PI / 180;
-    const right = instrumentTurn(THREE, holder).multiply(socket.quaternion)
+    const right = socket.quaternion.clone()
       .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(seat.pitch * deg, seat.yaw * deg, seat.roll * deg, 'YXZ')));
     const frame = holder.getWorldQuaternion(new THREE.Quaternion()), unframe = frame.clone().invert();
     const local = unframe.clone().multiply(right).multiply(rightBasis);
@@ -421,8 +409,7 @@
   // Game view = as played. The Attack Editor flips between the two: game view, or raw authoring while a gizmo is active.
   function setAssemblyGameView(group, gameView) {
     if (!group?.userData?.kurrayaAssembly || group.userData.kurrayaGameView === !!gameView) return;
-    const rest = gameView ? KURRAYA_GAME_ROTATION : KURRAYA_REST_ROTATION;
-    group.rotation.set(rest.x, rest.y, rest.z);
+    group.rotation.set(KURRAYA_REST_ROTATION.x, KURRAYA_REST_ROTATION.y, KURRAYA_REST_ROTATION.z);
     if (gameView) group.userData.kurrayaNeckY = group.userData.kurrayaFrontHeight * KURRAYA_NECK_GRIP_HEIGHT;
     else delete group.userData.kurrayaNeckY; // Only the game view takes the fretting/plucking hand placement.
     group.userData.kurrayaGameView = !!gameView;
@@ -479,7 +466,7 @@
     }
     const axis=twitchState.axis; // Compatible fallback for pages not yet loading the new held-animation asset.
     if(twitchState.active)group.rotation[axis]=twitchState.base;
-    else twitchState.base=KURRAYA_GAME_ROTATION[axis];
+    else twitchState.base=KURRAYA_REST_ROTATION[axis];
     twitchState.active=true;
     twitchState.amplitude=Math.min(0.22,(Number(twitchState.amplitude)||0.04)+0.06+Math.random()*0.025);
     twitchState.startedAt=performance.now();
@@ -854,7 +841,7 @@
   }
 
   window.KurrayaInstrument = { init, buildAssembly, setAssemblyGameView, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, pluckHandPose, instrumentTurn, bodyScale, hangFromShoulders, pluckHandWorld, seatFretHand, neckGripWorld,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, pluckHandPose, bodyScale, hangFromShoulders, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,

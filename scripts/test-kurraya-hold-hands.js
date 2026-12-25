@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// The in-game Kurraya hold: left hand on the neck, right hand plucking, neck almost parallel to the portrait and in front. The two hand
+// The in-game Kurraya hold: left hand on the neck, right hand plucking, neck parallel to the portrait and in front. The two hand
 // models carry different built-in turns, so the neck hand is checked as RENDERED, not just by socket angles.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -38,7 +38,7 @@ for (const calibration of [new THREE.Quaternion(), halfTurn.clone(), tilt]) {
   const left = gripSocket();
   assert.equal(kurraya.seatFretHand(THREE, holder, left, 0.1, rightBasis, leftBasis, offsetFor), true);
   const seatQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(25 * Math.PI / 180, 0, 0, 'YXZ'));
-  const rightQ = kurraya.instrumentTurn(THREE, holder).multiply(tilt).multiply(seatQ);
+  const rightQ = tilt.clone().multiply(seatQ);
   const rightSocket = neck.clone().add(new THREE.Vector3(0, 0.2, -0.7).multiplyScalar(0.1).applyQuaternion(rightQ));
   const render = (position, quaternion, basis, scaleX, point) => point.clone().multiply(new THREE.Vector3(scaleX, 1, 1))
     .applyQuaternion(basis).add(new THREE.Vector3(0.011, -0.009, 0.023)).applyQuaternion(quaternion).add(position);
@@ -64,7 +64,7 @@ assert.equal(kurraya.seatFretHand(THREE, new THREE.Group(), gripSocket(), 0.1, i
 
 // The plucking hand keeps its place on the instrument wherever a body's height or ground clearance puts it.
 const pose = { x: 0.27, y: 0.08, z: 0.03, roll: 7, scale: 0.85 }, hold = new THREE.Group(), body = new THREE.Group();
-assembly.rotation.set(0, 5.212597280558908 * Math.PI / 180, -72.398815421906 * Math.PI / 180); // Authored tilt: an identity read-back.
+assembly.rotation.set(0, 0, -72.398815421906 * Math.PI / 180); // Authored tilt: an identity read-back.
 hold.add(assembly); body.add(hold);
 kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132);
 hold.scale.setScalar(pose.scale); // The size the hand was authored against.
@@ -102,10 +102,10 @@ assert.equal(kurraya.hangFromShoulders(hold, null, { y: 0.08 }), false, 'bodies 
 const flip = new THREE.Group(); flip.userData = { kurrayaAssembly: true, kurrayaFrontHeight: 1 };
 kurraya.setAssemblyGameView(flip, true);
 assert.equal(flip.scale.x, 1, 'the game hold is not mirrored'); assert(flip.userData.kurrayaNeckY > 0);
-assert(flip.rotation.y < 0 && flip.rotation.y > -10 * Math.PI / 180, 'the neck runs almost parallel to the portrait, nut tipped forward');
+assert.equal(flip.rotation.y, 0, 'no baked y turn: the neck stays parallel to the portrait');
 const gameSlant = flip.rotation.z;
 kurraya.setAssemblyGameView(flip, false);
-assert.equal(flip.rotation.z, gameSlant, 'the game keeps the authored slant across the chest'); assert.equal(flip.userData.kurrayaNeckY, undefined);
+assert.equal(flip.rotation.z, gameSlant, 'the game and the raw authoring view share one tilt'); assert.equal(flip.rotation.y, 0); assert.equal(flip.userData.kurrayaNeckY, undefined);
 const editor = fs.readFileSync(path.join(root, 'docs/tools/attack-animation-editor/index.html'), 'utf8');
 assert.match(editor, /instrument\.applyPlayerHeldPose\(toolHolder/, 'the editor preview must use the game hold, not a copy of it');
 assert.match(editor, /gizmoMode === 'off' && !kurrayaRawPreview/, 'gizmo edits must stay in the raw authoring space');

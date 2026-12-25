@@ -412,7 +412,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261225h96630f8"></script>
+<script src="../../js/held-action-animations.js?v=20261225h7033bf4"></script>
 <script src="../../js/kurraya-instrument.js?v=20261225h723fe70"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -1225,7 +1225,7 @@ trackedAvatarRebuild($('avatarSpecies').value, $('avatarGender').value)
 // toolHolder is what the authored pose (pos+pitch+yaw+roll) actually drives.
 toolHolder = new THREE.Object3D();
 toolBase.add(toolHolder);
-// Kurraya game view: with no gizmo active the preview shows the instrument exactly as the game holds it (turned upright, one shared
+// Kurraya game view: with no gizmo active the preview shows the instrument exactly as the game holds it (one shared
 // size, hung from the shoulders) by calling the game's own KurrayaInstrument.applyPlayerHeldPose. A gizmo shows the raw,
 // authoring tilt, the same split Heavy Idle's shoulder rest uses, so drags never bake the game's correction in.
 // The mount copies the scaled body root (the game holder's parent) without joining it, keeping statue capture's body/weapon split.
@@ -1846,7 +1846,7 @@ function enableFreeRightHandForPhase(phase) {
 }
 window.HobunjiAttackEditorRightHand = {
   currentPose() { return window.HobunjiHandToolGrips?.sampleFreeRightHand?.(anim.poses, anim, previewT, anim.sequence) || null; },
-  showsGameKurraya: () => kurrayaGameView, // Hand driver: place both hands on the turned instrument, as in game.
+  showsGameKurraya: () => kurrayaGameView, // Hand driver: place both hands on the instrument, as in game.
 };
 function renderActivePosePanel() {
   const panel = $('activePosePanel');

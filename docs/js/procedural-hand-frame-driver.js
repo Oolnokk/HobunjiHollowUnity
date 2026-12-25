@@ -900,7 +900,7 @@
       let primary = handSocketAfterGripMode(record, primarySocket); // Preserve the ordinary raw-socket contract for 1H/2H and diagnostics.
       const freeHand = freeRightHandFor(record, toolKey); // A free note keyframe is avatar-local instead of attached to the instrument mesh.
       let fretSocket = null; // Left neck-hand socket, only while a Kurraya shows its game hold.
-      // In game the left hand frets the neck and the authored free right hand plucks, both carried with the turned instrument.
+      // In game the left hand frets the neck and the authored free right hand plucks, both carried with the instrument.
       const gameKurraya = toolKey === 'kurraya' && (!inAttackEditor() || global.HobunjiAttackEditorRightHand?.showsGameKurraya?.() === true) && !!freeHand && !!record.avatarRoot?.localToWorld;
       const modelCalibration = modelCalibrationForRecord(record);
       if (gameKurraya) {
@@ -915,7 +915,7 @@
         global.KurrayaInstrument.seatFretHand(record.THREE, toolHolder, fretSocket, handHeightForRecord(record), rightBasis, leftBasis, offsetFor);
         const pluck = global.KurrayaInstrument.pluckHandPose(record.THREE, freeHand, c);
         const authored = avatarTurn.clone().multiply(pluck.quaternion);
-        primary.quaternion.copy(global.KurrayaInstrument.instrumentTurn(record.THREE, toolHolder).multiply(authored));
+        primary.quaternion.copy(authored);
         const rendered = global.KurrayaInstrument.pluckHandWorld(record.THREE, toolHolder, pluck.rendered) || avatar.localToWorld(pluck.rendered.clone());
         primary.position.copy(rendered.sub(offsetFor(primary.quaternion)));
       }
