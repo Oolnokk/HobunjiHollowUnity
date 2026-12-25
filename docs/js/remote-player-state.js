@@ -16,7 +16,7 @@
   // the player (or their companion) revives them at half Health; running out
   // of time respawns them.
 
-  const DEFAULTS = { bleedOutSeconds: 20, initialBleedOutSeconds: 10, reviveSecondsPerPulse: 1, reviveHealthFraction: 0.5, hitPenaltyMaxSeconds: 1, hitPenaltyWindowSeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
+  const DEFAULTS = { bleedOutSeconds: 25, initialBleedOutSeconds: 15, reviveSecondsPerPulse: 1, reviveHealthFraction: 0.5, hitPenaltyMaxSeconds: 1, hitPenaltyWindowSeconds: 2, reviveInvulnSeconds: 1.5, downedHealth: 1 };
   const cfg = () => ({ ...DEFAULTS, ...(window.PlayerDowned?.CONFIG || {}) });
   const clockNow = () => (window.SimClock ? window.SimClock.now() : performance.now());
 

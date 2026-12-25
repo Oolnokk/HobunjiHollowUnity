@@ -244,10 +244,11 @@ win.NearbyVolumeCollision = { segmentSightHit: () => obstructed ? { t: .5 } : nu
 assert(!buttons().some(b => /Revive Guest/.test(b.label)), 'no through-wall rescue');
 obstructed = false;
 assert(route('interactA', buttons()[0], 'controller:X'));
-win.CorpseHoldLoot.update(.49); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), 10);
-win.CorpseHoldLoot.update(.01); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), 11);
+const guestStartS = win.RemotePlayerState.remainingBleedOutS(guest);
+win.CorpseHoldLoot.update(.49); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), guestStartS);
+win.CorpseHoldLoot.update(.01); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), guestStartS + 1);
 obstructed = true; win.CorpseHoldLoot.update(.5); obstructed = false;
-win.CorpseHoldLoot.update(.5); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), 11, 'obstruction cancels gesture without erasing completed pulses');
+win.CorpseHoldLoot.update(.5); assert.equal(win.RemotePlayerState.remainingBleedOutS(guest), guestStartS + 1, 'obstruction cancels gesture without erasing completed pulses');
 release();
 assert(route('interactA', buttons()[0], 'controller:X'));
 for (let i=0; i<18 && win.RemotePlayerState.isDowned(guest); i++) {

@@ -32,13 +32,14 @@
   const CFG = Object.freeze({
     rollDeg: 68,            // Lean onto the left side; the head ends up propped slightly above the ground.
     lowerY: -0.2,           // Body lowering at full blend (model units); keeps the propped flank on the ground.
-    cycleSeconds: 0.8,      // One reach + grab + pull.
-    strideTiles: 0.45,      // Ground covered per pull; ~ the hand's travel in arm lengths ((reach - pull) * arm length ~0.26 tiles) so the planted hand does not slip.
+    cycleSeconds: 0.45,     // One reach + grab + pull. Speed is strideTiles / cycleSeconds: ~1.3 tiles/s, enough to reach a nearby downed companion inside the bleed-out (js/player-downed.js).
+    npcCycleSeconds: 0.8,   // Crawling infants (poseNpc) keep their own slower arm cycle.
+    strideTiles: 0.58,      // Ground covered per pull; the hand itself travels ~0.44 tiles ((reach - pull) * arm length ~0.26 tiles), so going much higher makes the planted hand visibly slip.
     grabEnd: 0.08,          // Cycle share [0, grabEnd): hand planted at full reach, fingers clench, the body has not started moving.
     pullEnd: 0.62,          // [grabEnd, pullEnd): the pull; the remainder is the reach swing.
     coneDeg: 55,            // Input within this of the reach axis is crawlable; wider inputs pivot first.
-    steerDegPerS: 150,      // Heading follow rate inside the cone.
-    pivotDegPerS: 130,      // Pivot rate outside the cone (a 180° u-turn takes ~1.4 s).
+    steerDegPerS: 240,      // Heading follow rate inside the cone.
+    pivotDegPerS: 240,      // Pivot rate outside the cone (a 180° u-turn takes ~0.75 s).
     blendInS: 0.35,
     blendOutS: 0.3,
     weaponShift: 0.2,       // Tool holder shift toward the heading while leaning (the top shoulder moves toward the head).
@@ -245,7 +246,7 @@
     }
     if (Number.isFinite(heading)) entry.heading += wrap(heading - entry.heading) * Math.min(1, dt * 8);
     entry.activity += ((moving ? 1 : 0) - entry.activity) * Math.min(1, dt * 8);
-    if (entry.activity > 0.01) entry.phase = (entry.phase + dt * entry.activity / CFG.cycleSeconds) % 1;
+    if (entry.activity > 0.01) entry.phase = (entry.phase + dt * entry.activity / CFG.npcCycleSeconds) % 1;
     const bob = Math.sin(entry.phase * TAU * 2) * 0.012 * entry.activity;
     const sway = Math.sin(entry.phase * TAU) * 3 * DEG * entry.activity;
     // The infant rig is floor-relative; rotate about that floor anchor and scale
