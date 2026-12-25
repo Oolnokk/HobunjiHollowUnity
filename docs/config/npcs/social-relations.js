@@ -108,24 +108,14 @@
       whenPreferredAbsent: 'solitude',
       solitudeWeight: 5,
     }),
+    // Leaf and Pahu choose whichever inn seat suits the company present.
+    leaf: Object.freeze({ alwaysReactive: true }),
+    pahu: Object.freeze({ alwaysReactive: true }),
   });
 
   const DEFAULT_FIXED_SEAT_ROLE_REDIRECTS = Object.freeze({
-    // Leaf and Pahu used to target these exact inn stools. The seating bridge
-    // treats those authored targets as "sit somewhere in this inn" instead,
-    // preserving the schedule beat while making the chair choice reactive.
-    leaf: Object.freeze({
-      stationIds: ['furniture_chair_map_i_inn_15_11'],
-      area: 'map_i_inn',
-      role: 'sit',
-    }),
-    pahu: Object.freeze({
-      stationIds: ['furniture_chair_map_i_inn_4_8', 'furniture_chair_map_i_inn_3_11'],
-      area: 'map_i_inn',
-      role: 'sit',
-    }),
-
-    // The Spirit Communion floor-ring stations are now redirected by
+    // Schedules name rooms rather than stools, so no authored seat needs
+    // redirecting. The Spirit Communion floor-ring stations are redirected by
     // npc-social-seating-bridge.js to the active layout's real bench seats.
   });
 

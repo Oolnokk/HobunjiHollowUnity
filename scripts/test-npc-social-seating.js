@@ -98,7 +98,7 @@ let result = sandbox.window.NpcActivities.resolveDestination(
   { id: 'legacy', activity: 'legacyScheduleActivity' },
   { rec: { id: 'leaf' }, now: { day, nowMin: 15 * 60 }, mockTarget: fixedLeaf });
 assert.equal(result.target.stationId, 'furniture_chair_map_i_inn_5_10', 'Leaf should choose a free stool near Pahu instead of the authored fixed stool');
-assert.equal(result.target.socialSeatSource, 'fixed-seat-redirect');
+assert.equal(result.target.socialSeatSource, 'npc-seat-preference');
 
 // The new Namu'i <-> Sloomi friendship affects ordinary role-based seating.
 snapshots = {

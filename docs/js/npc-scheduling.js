@@ -578,6 +578,20 @@
   // resolveNpcScheduleTarget) so that name could become the new
   // agenda/planner-aware bridge below without disturbing this function's
   // own logic at all.
+  // A rule with `seatRole` names a room, not a chair: the seat is picked from
+  // whatever that room has registered once it is loaded, then held.
+  const heldRuleSeats = new Map(); // npcId|area|role -> stationId
+  function pickRoomSeat(rec, role, area, options) {
+    const free = findStationsByRole(role, { area, deferUnoccupied: options.deferUnoccupied })
+      .filter(s => !window.FurnitureTableSystem?.isSeatTaken?.(area, s, rec?.id))
+      .sort((a, b) => a.stationId.localeCompare(b.stationId));
+    if (!free.length) return null;
+    const key = `${rec?.id}|${area}|${role}`;
+    const seat = free.find(s => s.stationId === heldRuleSeats.get(key))
+      || free[hashNpcIdToIndex(rec?.id, free.length)];
+    heldRuleSeats.set(key, seat.stationId);
+    return seat;
+  }
   function resolveLegacyNpcScheduleTarget(rec, options = {}) {
     const hooks = rec?.scheduleHooks || {};
     const now = currentGameMinutes();
@@ -587,8 +601,10 @@
       const end   = parseNpcTimeMinutes(rule.end   ?? rule.to);
       const ruleActive = isNowWithinNpcRuleWindow(now, start, end)
         && isNpcRuleActiveOnDay(rule, weekdayOfNpcRuleStart(now, start, end)); // Early-morning tail belongs to the preceding scheduled weekday.
-      if (ruleActive && rule.stationId) {
-        const stationTarget = resolveNpcStationTarget(rule.stationId, options);
+      if (ruleActive && (rule.stationId || rule.seatRole)) {
+        const seatArea = rule.seatRole && deps.normalizeNpcArea(rule.area ?? rule.mapId ?? hooks.defaultMapId ?? 'town');
+        const stationTarget = rule.seatRole ? pickRoomSeat(rec, rule.seatRole, seatArea, options)
+          : resolveNpcStationTarget(rule.stationId, options);
         if (stationTarget) return { ...stationTarget, routeId: rule.routeId || null, activity: rule.activity || '' };
         // The station's building scene may simply not have been visited/loaded
         // yet this session (its npcStations only register once it loads) —
@@ -598,9 +614,10 @@
         const deferredCavern = shouldDeferCavernLoad(missingArea);
         const deferScene = deferredCavern || (options.deferUnoccupied && shouldDeferUnoccupiedLoad(missingArea)); // Used to prevent remote den carving and to report why the station is still unregistered.
         if (deps.isBuildingArea(missingArea) && !deferScene && !deps.buildingScenes.has(missingArea)) deps.loadBuildingScene(missingArea);
-        const warnKey = `${rec?.id || 'npc'}|${rule.stationId}`;
+        const wanted = rule.stationId || `any ${rule.seatRole} seat`;
+        const warnKey = `${rec?.id || 'npc'}|${wanted}`;
         if (logScheduleKeyOnce(warnKey)) {
-          window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: stationId "${rule.stationId}" not found (${deferredCavern ? 'cave scene deferred until player entry' : deferScene ? 'unoccupied scene deferred until player entry' : `warming up ${missingArea}`})`, 'warn');
+          window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: stationId "${wanted}" not found (${deferredCavern ? 'cave scene deferred until player entry' : deferScene ? 'unoccupied scene deferred until player entry' : `warming up ${missingArea}`})`, 'warn');
         }
       }
       const c = rule.c ?? rule.position?.c;

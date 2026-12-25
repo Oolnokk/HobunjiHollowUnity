@@ -149,12 +149,12 @@
       ],
       "whenPresent": {
         "mapId": "map_i_carpenters",
-        "stationId": "furniture_chair_map_i_carpenters_13_10",
+        "seatRole": "khibu-living-room",
         "activity": "visiting family"
       },
       "fallback": {
         "mapId": "map_i_inn",
-        "stationId": "furniture_chair_map_i_inn_16_8",
+        "seatRole": "sit",
         "activity": "avoiding Kinami"
       }
     }

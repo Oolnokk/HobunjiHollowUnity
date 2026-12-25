@@ -173,7 +173,7 @@
     }
 
     const personal = config.npcSeatPreferences?.[rec?.id];
-    if (personal?.alwaysReactive) {
+    if (personal?.alwaysReactive && beat?.activity !== 'work' && beat?.activity !== 'goToStation') { // A job's own seat is never traded away.
       return { role: 'sit', area: target.area, source: 'npc-seat-preference' };
     }
 

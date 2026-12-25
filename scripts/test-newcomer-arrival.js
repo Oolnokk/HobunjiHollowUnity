@@ -58,3 +58,12 @@ for (const id of ['takua_ao_hakaru', 'namui_u_hakaru']) {
 }
 assert.equal(npcs.find(n => n.id === 'namui_u_hakaru').scheduleHooks.rules[0].mapId, 'map_i_watchhouse');
 console.log('newcomer arrival ok');
+
+// Only a job's own seat is named in a schedule; other seating names a room and
+// is picked at runtime.
+{
+  const read = file => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', file), 'utf8');
+  const text = read('docs/config/npcs/hobunji-starter-npc-database.json') + read('docs/config/npcs/schedule-overrides.json');
+  require('node:assert/strict').deepEqual([...new Set(text.match(/furniture_chair_[A-Za-z0-9_]+/g))],
+    ['furniture_chair_map_i_watchhouse_f_watch_chair']);
+}
