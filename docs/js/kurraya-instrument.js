@@ -396,14 +396,20 @@
     );
     group.add(top);
 
-    const rest = preview ? KURRAYA_REST_ROTATION : mirroredRestRotation(); // Editor previews pass `preview` and stay unmirrored.
-    group.rotation.set(rest.x, rest.y, rest.z);
-    if (!preview) {
-      group.scale.x = -1; // With the negated y/z rest tilt this is an exact reflection across the midline.
-      group.userData.kurrayaNeckY = frontH * KURRAYA_NECK_GRIP_HEIGHT;
-    }
     group.userData.kurrayaAssembly = true;
+    group.userData.kurrayaFrontHeight = frontH;
+    setAssemblyMirrored(group, !preview); // Editor previews pass `preview` and start in the unmirrored authoring space.
     return group;
+  }
+  // Mirrored = as played in game. The Attack Editor flips between the two: game view, or raw authoring while a gizmo is active.
+  function setAssemblyMirrored(group, mirrored) {
+    if (!group?.userData?.kurrayaAssembly || group.userData.kurrayaMirrored === !!mirrored) return;
+    const rest = mirrored ? mirroredRestRotation() : KURRAYA_REST_ROTATION;
+    group.rotation.set(rest.x, rest.y, rest.z);
+    group.scale.x = mirrored ? -1 : 1; // With the negated y/z rest tilt this is an exact reflection across the midline.
+    if (mirrored) group.userData.kurrayaNeckY = group.userData.kurrayaFrontHeight * KURRAYA_NECK_GRIP_HEIGHT;
+    else delete group.userData.kurrayaNeckY; // Only the mirrored assembly takes the fretting/plucking hand placement.
+    group.userData.kurrayaMirrored = !!mirrored;
   }
 
   // The editor and runtime use the identical easing path. Only the neutral
@@ -589,7 +595,7 @@
   // The instrument's centre hangs a fixed distance below the authored shoulder points. Species pose scaling alone put it at the
   // waist of tletingan and engh-sho, and the face is no guide either: heads sit much higher above the shoulders on those two.
   const SHOULDER_DROP = 0.096; // World units, measured on the kenkari and mao-ao holds that look right.
-  function hangFromShoulders(holder, avatar, pose) {
+  function hangFromShoulders(holder, avatar, pose, authoredNeutralY = null) {
     const parent = holder?.parent, rig = avatar?.parent, data = avatar?.userData;
     if (!parent || !rig || !data) return false;
     const targets = data.instanceHandShoulders || window.HobunjiSpeciesPoseScale?.shoulderTargetsFor?.(data.speciesId, data.gender); // Floor-relative, in the avatar's parent.
@@ -599,7 +605,7 @@
     const point = holder.position.clone().set(0, shoulderY, 0);
     parent.worldToLocal(rig.localToWorld(point));
     const height = point.y, stretchY = parent.getWorldScale(point).y || 1;
-    const neutralY = Number(window.HeldActionAnimations?.kurrayaPlayNote?.poses?.neutral?.y) || 0;
+    const neutralY = Number(authoredNeutralY ?? window.HeldActionAnimations?.kurrayaPlayNote?.poses?.neutral?.y) || 0; // The editor passes its unsaved Neutral.
     holder.position.y = height - SHOULDER_DROP / stretchY + ((Number(pose?.y) || 0) - neutralY); // Authored vertical note movement still applies.
     return true;
   }
@@ -615,7 +621,7 @@
     const effectiveScale = bodyScale(pose, speciesPose?.speciesId, speciesPose?.gender, null, holder.parent); // Constant throughout a note.
     holder.scale.setScalar(effectiveScale);
     window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
-    hangFromShoulders(holder, speciesPose?.avatar, pose);
+    hangFromShoulders(holder, speciesPose?.avatar, pose, speciesPose?.neutralY);
     return true;
   }
 
@@ -827,7 +833,7 @@
     return {active:fluteState.active,mounted:!!fluteState.root?.parent,visible:!!fluteState.root?.visible,ready:!!fluteState.root?.children.length,anchorStatus:fluteState.anchorStatus,loads:fluteState.loads,failures:fluteState.failures,noteCount:fluteState.noteCount,noteActive:fluteState.noteStartedAt!==null,error:fluteState.lastError};
   }
 
-  window.KurrayaInstrument = { init, buildAssembly, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
+  window.KurrayaInstrument = { init, buildAssembly, setAssemblyMirrored, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
     beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, bodyScale, hangFromShoulders, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,

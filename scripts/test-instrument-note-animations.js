@@ -284,7 +284,7 @@ assert.equal(shoulder.currentElbow('right',playerAvatar).z,0.1,'Flute mouth-held
 api.endFlute();
 
 class Group {
-  constructor() { this.children=[]; this.rotation={set:(x,y,z)=>Object.assign(this.rotation,{x,y,z})}; this.position={x:0,y:0,z:0}; this.userData={}; this.name=''; }
+  constructor() {this.scale={x:1,y:1,z:1}; this.children=[]; this.rotation={set:(x,y,z)=>Object.assign(this.rotation,{x,y,z})}; this.position={x:0,y:0,z:0}; this.userData={}; this.name=''; }
   add(node) { this.children.push(node); }
 }
 class Mesh {

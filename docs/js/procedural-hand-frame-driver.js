@@ -118,6 +118,8 @@
   function findEditorToolHolder(record) {
     const bodyRoot = record?.avatarRoot?.parent;
     if (!bodyRoot) return null;
+    const registered = global.HobunjiAttackEditorToolContext?.toolHolder; // The editor names its holder; it changes parent between Kurraya game view and raw authoring.
+    if (registered?.parent && bodyRoot.parent && registered.parent.parent === bodyRoot.parent) return registered;
     const searchRoots = [bodyRoot];
     if (bodyRoot.parent?.isObject3D) searchRoots.push(bodyRoot.parent); // Attack Editor keeps the CharacterRigScale-owned body one level below the unscaled weapon/body-yaw rig, matching gameplay ownership.
     for (const searchRoot of searchRoots) {
@@ -898,7 +900,7 @@
       let primary = handSocketAfterGripMode(record, primarySocket); // Preserve the ordinary raw-socket contract for 1H/2H and diagnostics.
       const freeHand = freeRightHandFor(record, toolKey); // A free note keyframe is avatar-local instead of attached to the instrument mesh.
       // Kurraya is played mirrored in game: the right hand frets the neck and the authored free hand plucks on the left.
-      const mirroredKurraya = toolKey === 'kurraya' && !inAttackEditor() && !!freeHand && !!record.avatarRoot?.localToWorld;
+      const mirroredKurraya = toolKey === 'kurraya' && (!inAttackEditor() || global.HobunjiAttackEditorRightHand?.showsGameKurraya?.() === true) && !!freeHand && !!record.avatarRoot?.localToWorld;
       if (mirroredKurraya) global.KurrayaInstrument.seatFretHand(record.THREE, toolHolder, primary, handHeightForRecord(record));
       if (!mirroredKurraya && freeHand && freeHand.influence > 0.0001 && record.avatarRoot?.localToWorld) {
         const avatar = record.avatarRoot; // Editor 3D gizmos and capture use avatarModel-local XYZ, NOT the rig's parent. Avatar roots have a vertical portrait offset: using rig.parent here displaced every authored live hand.

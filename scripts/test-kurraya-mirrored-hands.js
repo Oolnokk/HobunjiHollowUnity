@@ -89,4 +89,16 @@ assert.match(fs.readFileSync(path.join(root, 'docs/js/species-pose-scaling.js'),
   'the shoulder lookup must be exported, or every body silently falls back');
 assert.equal(kurraya.hangFromShoulders(hold, null, { y: 0.08 }), false, 'bodies without a portrait keep the hand-derived height');
 
+// The Attack Editor previews the game hold through the same code, and drops to the raw authoring space for gizmos and read-backs.
+const flip = new THREE.Group(); flip.userData = { kurrayaAssembly: true, kurrayaFrontHeight: 1 };
+kurraya.setAssemblyMirrored(flip, true);
+assert.equal(flip.scale.x, -1); assert(flip.userData.kurrayaNeckY > 0);
+const mirroredTilt = flip.rotation.z;
+kurraya.setAssemblyMirrored(flip, false);
+assert.equal(flip.scale.x, 1); assert.equal(flip.rotation.z, -mirroredTilt); assert.equal(flip.userData.kurrayaNeckY, undefined);
+const editor = fs.readFileSync(path.join(root, 'docs/tools/attack-animation-editor/index.html'), 'utf8');
+assert.match(editor, /instrument\.applyPlayerHeldPose\(toolHolder/, 'the editor preview must use the game hold, not a copy of it');
+assert.match(editor, /gizmoMode === 'off' && !kurrayaRawPreview/, 'gizmo edits must stay in the raw authoring space');
+assert.match(editor, /showsGameKurraya: \(\) => kurrayaGameView/, 'the hand driver must learn which space is shown');
+
 console.log('Kurraya mirrored hand checks passed.');
