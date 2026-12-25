@@ -6197,6 +6197,7 @@
         if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) return false; // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
         if (c?._downed) return false; // A downed companion is untargetable until it is revived (js/companion-downed.js).
         if (!environmentalImpact && window.Combat?.attach?.blocksDamage(c, dmgOpts, fromX, fromY)) return false; // A creature sitting on a host (honeyfuzzle Swarm) is immune to that host's attacks (js/combat/combat-attach.js).
+        if (dmgOpts?.ranged && !environmentalImpact) window.RuinedFortPets?.noteRangedHit(c, dmgOpts.attacker);
         if (dmgOpts?.ranged && !environmentalImpact) window.CreatureCliffClimb?.knockOff?.(c, 'shot while climbing', window.WorldPopupText?.isLocalCombatSource?.(dmgOpts.attacker) === true); // A projectile hit mid-climb peels an attacker off the cliff face.
         // Player melee must overlap the target vertically as well as pass its
         // existing top-down cone/range test. Ranged projectiles already run
@@ -10199,6 +10200,23 @@
         );
       }
 
+      function startCompanionBite(c, target, def) {
+        c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
+        window.Combat.telegraph.start(c, {
+          windupS: BITE_TELEGRAPH_WINDUP_S,
+          strikeS: BITE_TELEGRAPH_STRIKE_S,
+          onStrike: () => {
+            if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
+              const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c, animalAttackId: 'basic' }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
+              if (window.ActorRegistry.isPlayer(target)) window.DamageAuthority.hit(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
+              else if (window.CompanionOffense) window.CompanionOffense.damageCreature(damageCreature, c, target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions); // Shared Whistle/Sicced companion empowerment (js/combat/companion-offense.js).
+              else damageCreature(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
+              window.AudioSystem?.playCreatureClawHit(c);
+            }
+          },
+        });
+      }
+
       function updateCompanions(dt) {
         // Hat-xray toggle (see buildPlayerHatXrayOverlay/setPlayerHatXray):
         // on for exactly as long as the player has an actively-attached
@@ -10372,7 +10390,8 @@
           followDebug.distancePx = Math.round(followGoal.distance);
           followDebug.destinationX = Math.round(followGoal.x); followDebug.destinationY = Math.round(followGoal.y);
           followDebug.routeActive = !!c._cliffClimb || !!c._cliffRouteTravel; // Included in the existing mobile-friendly CompanionCombatResponse diagnostics.
-          const hardCatchup = window.CompanionFollowNavigation.isHardDistance(c, followGoal); // Check before target scans or a potentially zone-wide detour.
+          const onFortRoof = !!window.RuinedFortPets?.involves(c, master); // Pet or owner is up on a fort: ladders, not recovery snaps.
+          const hardCatchup = !onFortRoof && window.CompanionFollowNavigation.isHardDistance(c, followGoal); // Check before target scans or a potentially zone-wide detour.
           if (hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt)) {
             const catchupFacing = Math.atan2(master.y - c.y, master.x - c.x); // Face the owner after the invisible relocation.
             c.facing = catchupFacing;
@@ -10455,6 +10474,7 @@
             if (c.treasureCue) _clearCompanionTreasureCue(c, dt, 'reviving owner');
             if (c.watchPlayerIdle) _clearCompanionWatchIdle(c, 'reviving owner');
           }
+          if (!isBanditCompanion && !rescueActive && !reviveOrder) target = window.RuinedFortPets?.rangedFocus(c) || target; // Climbs after what the owner is shooting.
           if (target && !isBanditCompanion && !window.CompanionCombatResponse.reachable(c, target, currentArea)) target = null; // No chasing through doorways, walls or shut doors.
           window.CompanionCombatResponse.syncEffectiveTarget(c, target); // Reset old retreat/route state even for Sicced or downed-focus overrides.
           if (!target && !rescueActive && window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
@@ -10485,6 +10505,7 @@
           const windStartX = c.x, windStartY = c.y;
           window.ResourceSystem?.beginMovementFrame?.(c);
           let moving = false, runInPlace = false, aimAngle = c.facing || 0;
+          let roofMove = null; // Set while js/ruined-fort-pets.js owns this animal's movement.
           let directBirdFlight = false; // Reuse the accepted volume sweep rather than repeating it after movement.
           if (c._knockbackLedgeFall || c.prone || c.knockbackT > 0) {
             // An interrupted animal must not resume a stale lunge after recovering.
@@ -10540,6 +10561,9 @@
             } else if (c.knockbackT <= 0) {
               if (!beginKnockbackLedgeFall(c)) window.KnockbackCollisionImpact?.cancel?.(c);
             }
+          } else if (onFortRoof && !rescueActive && (roofMove = window.RuinedFortPets.drive(c, master, reviveOrder ? null : target, dt, travelCreatureToward, startCompanionBite))) {
+            moving = roofMove.moving; aimAngle = roofMove.aim;
+            if (reviveOrder) window.CompanionCommandWheel.tickRevive(c, dt, () => moving, def.chaseSpeed); // The roof walk already moved it.
           } else if (rescueActive) {
             // Sole companion rescue locomotion/tell executor, including cliff routes.
             moving = !!window.Combat?.attach?.tickCompanionRescue(c, dt, travelCreatureToward, isCreatureSwimming(c));
@@ -10613,20 +10637,7 @@
                       aimAngle = c.facing;
                     } else {
                       if (attackId !== 'basic') window.__farmLog?.(`[wildlife] companion ${c.creatureKey} (${c.id}): "${attackId}" failed to start against target (fallback: plain bite telegraph).`, 'wildlife');
-                      c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
-                      window.Combat.telegraph.start(c, {
-                        windupS: BITE_TELEGRAPH_WINDUP_S,
-                        strikeS: BITE_TELEGRAPH_STRIKE_S,
-                        onStrike: () => {
-                          if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
-                            const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c, animalAttackId: 'basic' }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
-                            if (window.ActorRegistry.isPlayer(target)) window.DamageAuthority.hit(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
-                            else if (window.CompanionOffense) window.CompanionOffense.damageCreature(damageCreature, c, target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions); // Shared Whistle/Sicced companion empowerment (js/combat/companion-offense.js).
-                            else damageCreature(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
-                            window.AudioSystem?.playCreatureClawHit(c);
-                          }
-                        },
-                      });
+                      startCompanionBite(c, target, def);
                     }
                     st.mode = 'backingUp';
                     st.t = 0;
@@ -10668,15 +10679,15 @@
             moving = _companionFollowWanderTick(c, dt, master);
             if (moving) aimAngle = Math.atan2(c.vy, c.vx);
           }
-          if (driftIdleCreature(c, dt, windStartX, windStartY)) moving = true;
+          if (!roofMove && driftIdleCreature(c, dt, windStartX, windStartY)) moving = true;
           c.facing = aimAngle;
           c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
           c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
-          const recoveredAfterMove = !rescueActive && !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
+          const recoveredAfterMove = !onFortRoof && !rescueActive && !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
           }
-          if (def.isFlyingSpecies && c.stableRole === 'companion') {
+          if (def.isFlyingSpecies && c.stableRole === 'companion' && !roofMove) {
             const interrupted = !!(enemyPetDodge?.handled || recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
             const movedPx = moving ? Math.hypot(c.x - birdStartX, c.y - birdStartY) : 0; // Ground navigation already applied the actual collision-safe step.
             const flightClear = !interrupted && (directBirdFlight || ((movedPx > .08 || c._companionBirdMotion?.lift > 0) && companionBirdFlightClear(c, birdStartX, birdStartY, c.x, c.y))); // Same clearance owner as direct movement.
@@ -12067,6 +12078,11 @@
         player._comboPursuitFinalSweep = false; // Separate grounded cone completion receipt; cannot survive a new lunge.
         player._cookieAirborne = hitTest?.halfConeRad >= Math.PI && airborneBetweenLunges; // Preserve inherited flight through early contact.
         player._combatLungeDistanceCapPx = Number.isFinite(distanceCapPx) ? distanceCapPx : null; // Camera bridge consumes this same commitment; null means combat has no ceiling.
+        // A lunge off a raised support (fort roof, deck) is a flight from foot height: railings and walls
+        // collide there, an open edge is a real fall, and it lands back on whatever is underneath.
+        const supportFeetY = player._freeJump?.phase === 'supported' ? player._freeJump.feetY
+          : airborneBetweenLunges && player._lungeFromSupport ? player.lungeFlightWorldY : null;
+        player._lungeFromSupport = Number.isFinite(supportFeetY);
         player.lunging = true;
         player._lungeContact = false;
         player.lungeT = durationS;
@@ -12130,8 +12146,8 @@
         player.lungeAimPitch = lungeProfile.pitch;
         player.lungeDirectFlightStrength = lungeProfile.directFlightStrength || 0;
         player.lungeVerticalTravelUnits = lungeProfile.verticalTravelUnits || 0;
-        player.lungeFlightStartWorldY = descentFlightY ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
-        player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
+        player.lungeFlightStartWorldY = descentFlightY ?? supportFeetY ?? (player._cookieAirborne ? player.lungeFlightWorldY : playerMesh.position.y);
+        player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 || player._lungeFromSupport ? player.lungeFlightStartWorldY : null;
         player.lungeFallSpeedUnits = 0;
         player.lungeLandingPending = false;
         player.lungeHitTest = hitTest;
@@ -12149,7 +12165,7 @@
         player._cookieFinalSweep = false;
         player._comboPursuitFinalSweep = false;
         player.lungeLandingPending = Number.isFinite(player.lungeFlightWorldY)
-          && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || !!player._cookieAirborne);
+          && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || !!player._cookieAirborne || !!player._lungeFromSupport);
         if (!player.lungeLandingPending) player.lungeFlightWorldY = null;
       }
 
@@ -22016,13 +22032,16 @@
           const sweepHeight=player.lungeFlightStartWorldY+player.lungeVerticalTravelUnits*eased;
           // Interpolate real flight height at each substep; never lift a dive to the obstacle's own top.
           let vaultOccupy=null;
-          if(vaultSweep&&Number.isFinite(player.lungeFlightWorldY)&&Number.isFinite(sweepHeight)){
+          const supportSweep = !!player._lungeFromSupport; // Started on a roof or deck.
+          if((vaultSweep||supportSweep)&&Number.isFinite(player.lungeFlightWorldY)&&Number.isFinite(sweepHeight)){
             const startY=player.lungeFlightWorldY,dx=desiredX-lungeStartX,dy=desiredY-lungeStartY,distSq=dx*dx+dy*dy; // Active vault only.
             vaultOccupy=(x,y)=>{
               const t=distSq>0?Math.max(0,Math.min(1,((x-lungeStartX)*dx+(y-lungeStartY)*dy)/distSq)):1;
               const flightY=startY+(sweepHeight-startY)*t;
               const floor=descendingLungeSupportY(x,y,startY); // Native support below the actual incoming feet; never snap to overhead geometry.
-              return canPlayerOccupyAtHeight(x,y,Number.isFinite(floor)?Math.max(floor,flightY):flightY);
+              const feetY=Number.isFinite(floor)?Math.max(floor,flightY):flightY;
+              // Same test as walking up there, railings included.
+              return supportSweep?window.PlayerJump.canOccupyNpcAir(x/TILE,y/TILE,feetY,window.PlayerJump.config.radius,1.25):canPlayerOccupyAtHeight(x,y,feetY);
             };
           }
           const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultOccupy||canPlayerOccupy);
@@ -22034,7 +22053,7 @@
             player.lungeFlightWorldY = player.lungeFlightStartWorldY
               + player.lungeVerticalTravelUnits * eased
               + player.lungeHopCurrent; // Same eased parameter as XZ keeps the direct component on one straight 3D line.
-            if(vaultSweep&&Number.isFinite(sweepStartY)){
+            if((vaultSweep||supportSweep)&&Number.isFinite(sweepStartY)){
               const floor=descendingLungeSupportY(player.x,player.y,sweepStartY);
               if(Number.isFinite(floor))player.lungeFlightWorldY=Math.max(floor,player.lungeFlightWorldY);
               player.physicalFeetY=player.lungeFlightWorldY; // Keep real hit geometry aligned before the staged strike.
@@ -22045,7 +22064,7 @@
             player.lunging = false;
             player.lungeHopCurrent = 0;
             const airborne = Number.isFinite(player.lungeFlightWorldY)
-              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || window.BattleTactics?.hasTransferredVault?.(player));
+              && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || player._lungeFromSupport || window.BattleTactics?.hasTransferredVault?.(player));
             player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI || player._cookieAirborne; // Final movement and an early-stopped aerial cookie hold height through the staged strike.
             player._comboPursuitFinalSweep = !airborne && player.lungeHitTest?.comboPursuit === true && player.lungeHitTest.halfConeRad < Math.PI; // Grounded earned cone travel can cross a target on its final frame, just like a cookie.
             player.lungeLandingPending = airborne;
@@ -28555,8 +28574,9 @@
           + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
           - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
         const descentReceipt=Number.isFinite(player.lungeFlightWorldY)?window.BattleTactics?.activeLungeReceipt?.(player):null; // Only committed descent flight pays the native support probe.
-        const descentSupport=descentReceipt?window.PlayerJump?.lungeSupportAt?.(wx,wz,player.lungeFlightWorldY+0.005):null;
-        const lungeFloorY=descentReceipt?(descentSupport?.y??-Infinity):groundedTargetY;
+        const roofLunge=!!player._lungeFromSupport&&Number.isFinite(player.lungeFlightWorldY); // Its floor is physical support, not the terrain under the fort.
+        const descentSupport=descentReceipt||roofLunge?window.PlayerJump?.lungeSupportAt?.(wx,wz,player.lungeFlightWorldY+0.005):null;
+        const lungeFloorY=descentReceipt?(descentSupport?.y??-Infinity):roofLunge?(descentSupport?.y??groundedTargetY):groundedTargetY;
         if (player._cookieAirborne && Number.isFinite(player.lungeFlightWorldY)) {
           player.lungeFlightWorldY = Math.max(lungeFloorY, player.lungeFlightWorldY); // No presentation water/seat/sink offsets in a physical descent.
         }
@@ -28588,7 +28608,7 @@
             lungeFloorY,
             player.lungeFlightWorldY - player.lungeFallSpeedUnits * dt,
           );
-          if(descentReceipt)player.physicalFeetY=player.lungeFlightWorldY;
+          if(descentReceipt||roofLunge)player.physicalFeetY=player.lungeFlightWorldY;
           if (player.lungeFlightWorldY <= lungeFloorY + 0.005) {
             window.BattleTactics?.vaultLanding?.(player,lungeFloorY);
             player.lungeFlightWorldY = null;
@@ -37746,6 +37766,7 @@
         getPlayer: () => player, exitBuilding, // Roof ladders and levers.
         damagePlayer: (...args) => (window.Combat?.deps?.damagePlayer || damagePlayer)(...args), damageCreature, companions: () => companionObjects, // Beast traps.
       });
+      window.RuinedFortPets?.init({ TILE, getCurrentArea: () => currentArea, hostileObjects }); // Companions on fort roofs.
       window.RuinedFortLoot?.init({ // Purpose rooms and take-able loot inside ruined forts.
         inventory, ITEM_DEFS, TOOL_ITEM_DEFS, METAL_DEFS, CREATURE_DB, EXTERIOR_ZONES, debugLog, showToast,
         getGearInventory: () => gearInventory,
