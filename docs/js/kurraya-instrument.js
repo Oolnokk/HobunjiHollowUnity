@@ -571,42 +571,36 @@
     return playerKurrayaNote.notePose || action.poses.neutral; // Holder, free hand and body share the same sampled note frame.
   }
 
-  // Instrument size for a body: the authored Neutral scale times the shared per-species tool factor (Attack Editor: Species scale multiplier).
-  function bodyScale(pose, speciesId, gender, rigScaleY = null) {
+  // One rendered instrument size for every body: what the male kenkari holds. `parent` (the holder's parent) carries the
+  // species rig stretch, so it is divided out; leaving it in made the "same" instrument differ by up to 1.7x between species.
+  // The shared tool factor still applies, so the Attack Editor's Tool scale / Species scale multiplier (0 = one size) stay usable.
+  const RENDERED_SIZE = 0.58, AUTHORED_SCALE = 0.85; // World scale of the assembly at the authored Neutral scale.
+  function bodyScale(pose, speciesId, gender, rigScaleY = null, parent = null) {
     const authored = Number(pose?.scale) > 0 ? Number(pose.scale) : 1;
     const factor = Number(window.HobunjiHandToolGrips?.effectiveToolScaleForTool?.('kurraya', speciesId, gender, rigScaleY));
-    return authored * (factor > 0 ? factor : 1);
+    let stretch = 1;
+    if (parent?.getWorldScale) {
+      const world = parent.getWorldScale(parent.position.clone());
+      stretch = Math.sqrt(Math.abs(world.x * world.y)) || 1; // Uneven rigs (wide or tall) keep the same visible area.
+    }
+    return authored * RENDERED_SIZE / AUTHORED_SCALE * (factor > 0 ? factor : 1) / stretch;
   }
 
-  // Species pose scaling follows the hands and shoulders, which left the instrument at the waist of long-necked or tall bodies.
-  // Hang it from the mouth instead, so the gap between face and instrument neck looks the same on everyone. Holder-parent Y.
-  // The gap is chin (grows with the head) plus instrument half-height (grows with the holder); together they give the mao-ao body the hold was authored on.
-  const CHIN_PER_HEAD = 0.1, INSTRUMENT_RISE = 0.15;
-  const restMouths = new WeakMap(); // Avatar root -> mouth height and head size with the head facing forward; the instrument must not follow head turns.
-  function restMouth(avatar, parent) {
-    const pixel = window.SharedAttackPose?.mouthPixel?.(avatar), resolve = window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition;
-    if (!pixel || !resolve || !parent) return null;
-    const cached = restMouths.get(avatar);
-    if (cached && cached.parent === parent && cached.x === pixel.x && cached.y === pixel.y) return cached; // Re-measured if the authored point arrives late.
-    const joint = avatar.userData.neckRig.neckJoint, turned = joint?.quaternion?.clone();
-    joint?.quaternion?.identity();
-    const mouth = resolve(avatar, pixel);
-    parent.updateWorldMatrix(true, false);
-    const headJoint = avatar.userData.neckRig.headScaleJoint || joint;
-    const headScale = mouth && headJoint ? headJoint.getWorldScale(mouth.clone()).y / parent.getWorldScale(mouth.clone()).y : 1;
-    if (turned) { joint.quaternion.copy(turned); avatar.updateMatrixWorld(true); }
-    if (!mouth) return null;
-    const mouthY = parent.worldToLocal(mouth).y;
-    if (!Number.isFinite(mouthY) || !Number.isFinite(headScale)) return null;
-    const rest = { parent, x: pixel.x, y: pixel.y, mouthY, headScale };
-    restMouths.set(avatar, rest);
-    return rest;
-  }
-  function hangFromMouth(holder, avatar, pose, scale) {
-    const rest = avatar && holder?.parent ? restMouth(avatar, holder.parent) : null;
-    if (!rest) return false; // No neck rig: keep the hand-derived height.
+  // The instrument's centre hangs a fixed distance below the authored shoulder points. Species pose scaling alone put it at the
+  // waist of tletingan and engh-sho, and the face is no guide either: heads sit much higher above the shoulders on those two.
+  const SHOULDER_DROP = 0.096; // World units, measured on the kenkari and mao-ao holds that look right.
+  function hangFromShoulders(holder, avatar, pose) {
+    const parent = holder?.parent, rig = avatar?.parent, data = avatar?.userData;
+    if (!parent || !rig || !data) return false;
+    const targets = data.instanceHandShoulders || window.HobunjiSpeciesPoseScale?.shoulderTargetsFor?.(data.speciesId, data.gender); // Floor-relative, in the avatar's parent.
+    const shoulderY = (Number(targets?.left?.y) + Number(targets?.right?.y)) / 2;
+    if (!Number.isFinite(shoulderY)) return false; // No authored shoulders: keep the hand-derived height.
+    rig.updateWorldMatrix(true, false); parent.updateWorldMatrix(true, false);
+    const point = holder.position.clone().set(0, shoulderY, 0);
+    parent.worldToLocal(rig.localToWorld(point));
+    const height = point.y, stretchY = parent.getWorldScale(point).y || 1;
     const neutralY = Number(window.HeldActionAnimations?.kurrayaPlayNote?.poses?.neutral?.y) || 0;
-    holder.position.y = rest.mouthY - CHIN_PER_HEAD * rest.headScale - INSTRUMENT_RISE * scale + ((Number(pose?.y) || 0) - neutralY); // Authored vertical note movement still applies.
+    holder.position.y = height - SHOULDER_DROP / stretchY + ((Number(pose?.y) || 0) - neutralY); // Authored vertical note movement still applies.
     return true;
   }
 
@@ -618,10 +612,10 @@
     if (speciesPose) window.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position, speciesPose); // Same authored species/height/orbit mapping as the editor preview.
     const deg = Math.PI / 180;
     holder.rotation.set(value('pitch') * deg, -value('yaw') * deg, -value('roll') * deg, 'YXZ'); // Yaw × Pitch × Roll, identical to the editor's qYaw*qPitch*qRoll.
-    const effectiveScale = bodyScale(pose, speciesPose?.speciesId, speciesPose?.gender); // Constant throughout a note.
+    const effectiveScale = bodyScale(pose, speciesPose?.speciesId, speciesPose?.gender, null, holder.parent); // Constant throughout a note.
     holder.scale.setScalar(effectiveScale);
     window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
-    hangFromMouth(holder, speciesPose?.avatar, pose, effectiveScale);
+    hangFromShoulders(holder, speciesPose?.avatar, pose);
     return true;
   }
 
@@ -834,7 +828,7 @@
   }
 
   window.KurrayaInstrument = { init, buildAssembly, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, bodyScale, hangFromMouth, pluckHandWorld, seatFretHand, neckGripWorld,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, bodyScale, hangFromShoulders, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,

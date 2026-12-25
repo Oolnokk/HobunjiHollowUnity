@@ -27523,7 +27523,7 @@
               speciesId: identity.speciesId, gender: identity.gender,
               modelHeight: playerAvatarModelHeight, armLength: playerArmLength,
               poseOrbitScale: playerPoseOrbitScale,
-              avatar: playerAvatarGroup, // The instrument hangs from this portrait's mouth height.
+              avatar: playerAvatarGroup, // The instrument hangs from this body's shoulders.
             }, _gripAnchorCache.get(gripKey)); // Editor scales about the primary grip; not about the sprite centre.
             playerMesh.rotation.y = playerFacing + THREE.MathUtils.degToRad(Number(pose.bodyYaw) || 0); // Body yaw is authored per note rather than inherited from a weapon stance.
           }

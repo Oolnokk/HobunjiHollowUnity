@@ -58,6 +58,7 @@ const pose = { x: 0.27, y: 0.08, z: 0.03, roll: 7, scale: 0.85 }, hold = new THR
 assembly.rotation.set(0, -0.09, 1.26); assembly.scale.x = -1;
 hold.add(assembly); body.add(hold);
 kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132);
+hold.scale.setScalar(pose.scale); // The size the hand was authored against.
 const target = new THREE.Vector3(0.12, 0.06, 0.1);
 assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target) < 1e-6, 'the reference body must keep the authored hand position exactly');
 hold.position.y -= 0.3; hold.position.x += 0.05;
@@ -66,29 +67,26 @@ assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target.clone().add
 assert.match(fs.readFileSync(path.join(root, 'docs/js/kurraya-instrument.js'), 'utf8'), /root: assembly, groundPoseIdle: true/,
   'ground clearance must not switch off during a note, or the instrument jumps on every pluck');
 
-// Instruments are sized to their player through the shared per-species tool factor.
-sandbox.HobunjiHandToolGrips = { effectiveToolScaleForTool: (key, speciesId) => key === 'kurraya' && speciesId === 'kenkari' ? 0.5 : 1 };
-assert.equal(kurraya.bodyScale(pose, 'mao-ao', 'male'), 0.85, 'the reference body keeps the authored size');
-kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132, { speciesId: 'kenkari', gender: 'male' });
-assert.equal(hold.scale.x, 0.425, 'a shorter species holds a proportionally smaller Kurraya');
-assert.match(fs.readFileSync(path.join(root, 'docs/js/npc-held-equipment-v4.js'), 'utf8'), /instrument\.bodyScale\(/, 'NPC performers use the same sizing');
+// One rendered instrument size for every body, whatever stretch the species rig puts on the holder's parent.
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+body.scale.set(1.225, 1.225, 1.225); // Kenkari
+assert(near(kurraya.bodyScale(pose, 'kenkari', 'male', null, body) * 1.225, 0.58));
+body.scale.set(0.7, 0.725, 0.7); // Engh-sho
+assert(near(kurraya.bodyScale(pose, 'engh-sho', 'male', null, body) * Math.sqrt(0.7 * 0.725), 0.58), 'the rig stretch must not resize the instrument');
+assert.match(fs.readFileSync(path.join(root, 'docs/js/npc-held-equipment-v4.js'), 'utf8'), /instrument\.bodyScale\([\s\S]*?holder\.parent\)/, 'NPC performers use the same sizing');
 
-// The instrument hangs the same (head- and instrument-relative) distance below every face, whatever the hand height says, and ignores head turns.
-let mouthY = 0.766;
-const neckJoint = new THREE.Group(); neckJoint.scale.setScalar(2 / 3);
-const avatarRoot = new THREE.Group();
-avatarRoot.userData.neckRig = { neckJoint };
-sandbox.SharedAttackPose = { mouthPixel: () => ({ x: 1, y: mouthY }) };
-sandbox.PNGPlaneAvatar = { resolveSkinnedPixelWorldPosition: () => new THREE.Vector3(0, mouthY + neckJoint.quaternion.x, 0) };
+// The instrument hangs the same rendered distance below every body's authored shoulders.
 sandbox.HeldActionAnimations = { kurrayaPlayNote: { poses: { neutral: { y: 0.08 } } } };
-neckJoint.rotation.x = 0.4;
-assert(kurraya.hangFromMouth(hold, avatarRoot, { y: 0.08 }, 0.85));
-assert(Math.abs(hold.position.y - 0.572) < 0.001, 'the reference body keeps its authored height');
-assert(neckJoint.rotation.x > 0.39, 'measuring must put the head turn back');
-const gap = mouthY - hold.position.y;
-mouthY = 0.494; neckJoint.scale.setScalar(2 / 3 * 0.6);
-kurraya.hangFromMouth(hold, avatarRoot, { y: 0.08 }, 0.85 * 0.6);
-assert(Math.abs((mouthY - hold.position.y) / 0.6 - gap) < 1e-9, 'face-to-instrument gap must match across species');
-assert.equal(kurraya.hangFromMouth(hold, null, { y: 0.08 }, 1), false, 'bodies without a portrait keep the hand-derived height');
+let shoulder = 0.28;
+sandbox.HobunjiSpeciesPoseScale = { shoulderTargetsFor: () => ({ left: { y: shoulder }, right: { y: shoulder } }) };
+const avatarRoot = new THREE.Group(); body.add(avatarRoot);
+for (const [stretch, y] of [[1.225, 0.28], [0.85, 0.384], [0.725, 0.692]]) {
+  body.scale.setScalar(stretch); shoulder = y;
+  assert(kurraya.hangFromShoulders(hold, avatarRoot, { y: 0.08 }));
+  assert(near((y - hold.position.y) * stretch, 0.096), 'shoulder-to-instrument distance must match across species');
+}
+assert.match(fs.readFileSync(path.join(root, 'docs/js/species-pose-scaling.js'), 'utf8').split('window.HobunjiSpeciesPoseScale = ')[1], /^\s*shoulderTargetsFor,/m,
+  'the shoulder lookup must be exported, or every body silently falls back');
+assert.equal(kurraya.hangFromShoulders(hold, null, { y: 0.08 }), false, 'bodies without a portrait keep the hand-derived height');
 
 console.log('Kurraya mirrored hand checks passed.');

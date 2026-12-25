@@ -238,7 +238,7 @@
         rangedGripMode: null,
       },
       kurraya: {
-        heightMultiplier: 1, // Instruments are sized to their player: full calculated-height difference (mao-ao is 1).
+        heightMultiplier: 0, // Same instrument size for every species; see RENDERED_SIZE in js/kurraya-instrument.js.
         customGripAxis: { enabled: false, start: { x: 0, y: 0, z: 0 }, end: { x: 0, y: 0, z: 0.5 } }, // Keep artist-authored Kurraya endpoints opt-in; do not silently enable the 3D axis.
         primaryGripSpan: { enabled: false, startZ: 0, endZ: 0.5 }, // Main-hand range requires explicit authoring and opt-in.
         secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0.5 }, // Offhand range is independently controlled.

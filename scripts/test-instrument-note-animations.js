@@ -187,11 +187,11 @@ assert(Math.abs(heldTransform.position.x+(-0.45+0.27))<1e-9,'editor X offset mus
 assert(Math.abs(heldTransform.position.y-(0.45+0.08))<1e-9,'editor Y offset must replace the old hard-coded chest pose');
 assert(Math.abs(heldTransform.rotation.z+11*Math.PI/180)<1e-9,'editor Strike roll must reach the outer holder');
 assert.equal(heldTransform.rotation.order,'YXZ','editor pose yaw/pitch/roll composition must match the game');
-assert.equal(heldTransform.scale.x,0.85,'authored Neutral scale must apply to the holder');
+assert(Math.abs(heldTransform.scale.x-0.58)<1e-9,'the shared instrument size must apply to the holder');
 assert.equal(anchorCalls.length,1,'the scaled instrument must pivot around the editor grip');
 assert.equal(anchorCalls[0].holder,heldTransform,'grip scale correction must move the actual held-item holder');
 assert.equal(anchorCalls[0].grip,authoredGrip,'gameplay must reuse the same Kurraya primary grip as the editor');
-assert.equal(anchorCalls[0].scale,0.85,'the grip pivot uses the authored Neutral scale');
+assert.equal(anchorCalls[0].scale,heldTransform.scale.x,'the grip pivot uses the rendered holder scale');
 assert.equal(playerMesh.rotation.y,playerFacing,'instrument body yaw must not inherit an unrelated weapon swing');
 assert.equal(speciesPoseOptions.speciesId,'mao-ao','live pose must use the editor species scaling path');
 assert.equal(speciesPoseOptions.baseY,0.45,'live pose must use the unscaled floor-relative hand anchor');
