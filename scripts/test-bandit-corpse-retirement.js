@@ -397,3 +397,13 @@ console.log('bandit corpse retirement: ok');
   assert.equal(w.mod.tick(NOW),1);
   assert.equal(c.avatarRef.group.position.y,12.03);
 }
+// A tilted fort floor lies above the flat tile grid; the marker rests on what is drawn.
+{
+  const w=makeWorld({game:{banditCorpseRetire:{keepFull:0}}});
+  w.mod.init({ corpseObjects:w.corpseObjects, getPlayer:()=>w.player, getTile:()=>TILE, getCurrentArea:()=>w.area, getDefaultScene:()=>w.scene,
+    disposeCreaturePresentation:c=>{ c.scene.remove(c.avatarRef.group); c.avatarRef.dispose(); }, tileSurfaceYInArea:()=>0,
+    terrainYAt:(area,x)=>0.05*x });
+  const c=w.corpse('tilted-floor',{x:4*TILE});
+  assert.equal(w.mod.tick(NOW),1);
+  assert(Math.abs(c.avatarRef.group.position.y-0.23)<1e-9,'marker sits on the sloped floor, not the flat grid');
+}
