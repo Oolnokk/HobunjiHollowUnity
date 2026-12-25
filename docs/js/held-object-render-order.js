@@ -1043,7 +1043,7 @@
     const drawOrder = item => {
       if (!orderCache.has(item)) {
         const face = pairFace(item);
-        // A stowed load uses the carrier's rear/burden/front sandwich even when the pet turns inward.
+        // A stowed load uses the carrier's rear/burden/front sandwich; the pet holds its outward pose meanwhile (game.js curiosity tick).
         let stage = null; // Local order of the carry, pet, or owner face inside the carrier's actor slot.
         if (face === 'held-baby') stage = Number(item.renderOrder) || 1.4; // Before both carrier faces.
         else if (face === 'stowed-burden') {

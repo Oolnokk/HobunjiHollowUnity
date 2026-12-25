@@ -2110,7 +2110,7 @@
         grappleFlail: { label: 'Grapple-Flail', icon: '🪝', sprite: 'assets/toolsprites/grapple-flail_handle.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', shapeKey: 'grappleFlail', metalKey: 'tinBronze' }, // Unique rope flail; reuses the same shaft-attached weapon assembly and hit logic.
         hachutuTorchFlail: { label: 'Hachutu Torch-Flail', icon: '🔥', sprite: 'assets/toolsprites/hachutu_torch-flail_handle.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', shapeKey: 'hachutuTorchFlail', metalKey: 'tinBronze' }, // Legacy unique-item key (kept for saves/dev grants); the smithable shape of the same name now crafts hachutuTorchFlail_<metal>. The haft remains its original grip/hitbox mesh.
         hachutuTorchStaff: { label: 'Hachutu Torch-Staff', icon: '🔥', sprite: 'assets/toolsprites/hachutu_torch-staff.png', slots: ['weapon'], animStyle: 'sweep', dmgType: 'sharp', weaponIdleClass: 'light', shapeKey: 'hachutuTorchStaff' }, // Legacy unique-item key (kept for saves/dev grants); the smithable shape of the same name now crafts hachutuTorchStaff_<metal>. B'shuakauitl melee stance/attacks; this bare key has no metalKey, so it never grows verdigris.
-        kurraya:      { label: 'Kurraya',       icon: '🎵', sprite: 'assets/toolsprites/kurraya_front.png',        slots: ['instrument'], animStyle: 'strum' },
+        kurraya:      { label: 'Kurraya',       icon: '🎵', sprite: 'assets/toolsprites/kurraya_front.png',        slots: ['instrument'], animStyle: 'strum', keepsShoulderPetOutward: true }, // Set keepsShoulderPetOutward on any instrument whose held art needs the outward shoulder pose.
       };
 
       // ── Metal registry (crafted bars, the verdigris hierarchy) ─────────
@@ -9856,6 +9856,12 @@
         }
       }
 
+      function _isShoulderPetHeldOutward() {
+        if (window.Shattercasks?.hasBackBurden?.() === true) return true; // A back-carried load forces the outward portrait layering.
+        const instrumentKey = window.MusicMinigame?.state?.instrumentKey || (heldItemHolder.visible ? _heldItemKey : null); // Being played, or just held out.
+        return TOOL_ITEM_DEFS[instrumentKey]?.keepsShoulderPetOutward === true;
+      }
+
       function _tickShoulderPetCuriosity(c, dt) {
         const state = c.shoulderCuriosity || (c.shoulderCuriosity = {
           phase: 'unselected',
@@ -9870,8 +9876,10 @@
           targetYawDeg: 0,
         });
         state.timer -= dt;
+        const holdOutward = _isShoulderPetHeldOutward();
+        if (holdOutward && state.facingInward) state.timer = 0; // Turn outward as soon as the load or instrument appears, not when the hold expires.
         if (state.timer <= 0) {
-          const facingInward = rnd() < SHOULDER_PET_INWARD_CHANCE; // One 50/50 pose roll only when the current multi-second hold expires.
+          const facingInward = !holdOutward && rnd() < SHOULDER_PET_INWARD_CHANCE; // One 50/50 pose roll only when the current multi-second hold expires.
           state.facingInward = facingInward;
           state.inwardChance = SHOULDER_PET_INWARD_CHANCE;
           state.phase = facingInward ? 'inward' : 'outward';

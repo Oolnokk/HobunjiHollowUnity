@@ -140,7 +140,7 @@ assert.match(source, /const SHOULDER_PET_INWARD_CHANCE = 0\.5;/,
 assert.doesNotMatch(source, /SHOULDER_PET_IDLE_INWARD_CHANCE|SHOULDER_PET_MOVING_INWARD_CHANCE|SHOULDER_PET_MOVING_SPEED_SQ/,
   'shoulder pose selection has no idle/moving bias machinery');
 assert.match(source,
-  /if \(state\.timer <= 0\) \{[\s\S]{0,180}const facingInward = rnd\(\) < SHOULDER_PET_INWARD_CHANCE;[\s\S]{0,520}state\.timer = SHOULDER_PET_POSE_HOLD_MIN_S/,
+  /if \(state\.timer <= 0\) \{[\s\S]{0,180}const facingInward = !holdOutward && rnd\(\) < SHOULDER_PET_INWARD_CHANCE;[\s\S]{0,520}state\.timer = SHOULDER_PET_POSE_HOLD_MIN_S/,
   'a single 50/50 pose roll occurs only when the sustained hold expires');
 const sustainedTickSource = source.slice(source.indexOf('function _tickShoulderPetCuriosity'), source.indexOf('function _applyShoulderPetCuriosity'));
 assert.doesNotMatch(sustainedTickSource, /phase === 'wait'|phase === 'look'|phase === 'settle'|SHOULDER_PET_CURIOUS_LOOK_|SHOULDER_PET_CURIOUS_WAIT_/,
@@ -211,13 +211,14 @@ assert.match(probeSource,
 
 // Exercise the actual gameplay curiosity functions: root motion must not reappear
 // when old saves contain nonzero lean values or the observation pose changes.
-const curiositySlice = source.slice(source.indexOf('function _tickShoulderPetCuriosity'), source.indexOf('function _isPlayerGenuinelyIdle'));
+const curiositySlice = source.slice(source.indexOf('function _isShoulderPetHeldOutward'), source.indexOf('function _isPlayerGenuinelyIdle'));
 assert(curiositySlice.includes('function _applyShoulderPetCuriosity'), 'head-only curiosity gameplay source was found');
 const curiosityRandom = [0.1, 0, 0, 0.5]; // Fixed inward roll, hold, yaw and pitch to make the first pose deterministic.
 const headYawSamples = []; // Records only the head-bone yaw updates from the live curiosity driver.
 const headPitchSamples = []; // Records only the head-bone pitch updates from the live curiosity driver.
 const curiosityRuntime = vm.runInNewContext('(() => { ' + curiositySlice
   + ' return { apply: _applyShoulderPetCuriosity }; })()', {
+  heldItemHolder: { visible: false }, _heldItemKey: null, TOOL_ITEM_DEFS: {},
   window: { FormatUtils: { clamp: (value, low, high) => Math.max(low, Math.min(high, value)) },
     ShoulderPetObservationFlip: { recordPose() {} } },
   rnd: () => curiosityRandom.shift() ?? 0.5,
@@ -252,5 +253,46 @@ curiosityRuntime.apply(curiosityPet, 0.2);
 assert.equal(curiosityPet.__hobunjiShoulderFacingInward, false, 'second authored observation pose is outward');
 assert(headYawSamples[1] > headYawSamples[0], 'the head turns farther without a whole-body rotation');
 assert.equal(JSON.stringify(curiosityPet.group), fixedBody, 'both observation selections leave the root for the attachment solver');
+
+// A back-carried load forces outward layering, so an inward pet turns out at once and stays out.
+let backBurden = false;
+const heldHolder = { visible: false };
+const musicState = { instrumentKey: null };
+const loadedPose = vm.runInNewContext('(() => { ' + curiositySlice + ' return { tick: _tickShoulderPetCuriosity }; })()', {
+  heldItemHolder: heldHolder, _heldItemKey: 'kurraya', TOOL_ITEM_DEFS: { kurraya: { keepsShoulderPetOutward: true }, flute: {} },
+  window: { MusicMinigame: { state: musicState }, Shattercasks: { hasBackBurden: () => backBurden }, FormatUtils: { clamp: value => value } },
+  rnd: () => 0, // Every unloaded roll is inward.
+  SHOULDER_PET_INWARD_CHANCE: 0.5,
+  SHOULDER_PET_POSE_HOLD_MIN_S: 1.5,
+  SHOULDER_PET_POSE_HOLD_MAX_S: 3,
+  SHOULDER_PET_CURIOUS_TURN_SPEED_DEG: 180,
+  SHOULDER_PET_CURIOUS_PITCH_DEG: 5,
+  SHOULDER_PET_CURIOUS_HEAD_TURN_MIN_DEG: 14,
+  SHOULDER_PET_CURIOUS_HEAD_TURN_MAX_DEG: 24,
+  SHOULDER_PET_AWAY_HEAD_YAW_SIGN: 1,
+});
+const loadedPet = {};
+loadedPose.tick(loadedPet, 0.1);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, true, 'an unloaded carrier can roll the inward pose');
+backBurden = true;
+loadedPose.tick(loadedPet, 0.1);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, false, 'stowing a load turns the pet outward before its hold expires');
+loadedPose.tick(loadedPet, 5);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, false, 'later rolls stay outward while loaded');
+backBurden = false;
+loadedPose.tick(loadedPet, 5);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, true, 'the inward pose returns once the load is gone');
+heldHolder.visible = true;
+loadedPose.tick(loadedPet, 0.1);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, false, 'holding a Kurraya out turns the pet outward');
+heldHolder.visible = false;
+loadedPose.tick(loadedPet, 5);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, true, 'a put-away Kurraya releases the pose');
+musicState.instrumentKey = 'kurraya';
+loadedPose.tick(loadedPet, 0.1);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, false, 'playing the Kurraya keeps the pet outward');
+musicState.instrumentKey = 'flute';
+loadedPose.tick(loadedPet, 5);
+assert.equal(loadedPet.__hobunjiShoulderFacingInward, true, 'an unflagged instrument does not hold the pose');
 
 console.log('Shoulder-pet curiosity regression checks passed.');
