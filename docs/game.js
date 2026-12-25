@@ -3701,6 +3701,8 @@
               const isOwnCurrentTile = ignoreObj && ignoreObj.col === c && ignoreObj.row === r;
               if (!placingRug && occupyingWorldObject && !isOwnCurrentTile) return false;
             }
+            if (area === 'interior' && !placingRug && !DECORATIVE_FURNITURE_DEFS[furnitureKey]?.walkable
+                && seatClearanceClaims(c, r, ignoreId)) return false; // The space behind a seated table side stays open.
           }
         }
         return !interiorFurnitureObjects.find(o => {
@@ -3711,7 +3713,8 @@
             const attached = DECORATIVE_FURNITURE_DEFS[o.key];
             return !!(candidate && attached && window.TableChairPlacement?.overlapsFootprints?.(
               { x: col + fw / 2, z: row + fd / 2, width: candidate.fw || 1, depth: candidate.fd || 1, yaw: rotYDeg * Math.PI / 180 },
-              { x: o.mesh.position.x, z: o.mesh.position.z, width: attached.fw || 1, depth: attached.fd || 1, yaw: o.mesh.rotation.y }
+              { x: o.mesh.position.x, z: o.mesh.position.z, width: (attached.fw || 1) * window.TableChairPlacement.SEAT_BODY,
+                depth: (attached.fd || 1) * window.TableChairPlacement.SEAT_BODY, yaw: o.mesh.rotation.y }
             )); // No grid tile claimed by the attached chair, but physical overlap is still prohibited.
           }
           const { fw: ow, fd: od } = decorativeFurnitureSize(o.key, o.rotYDeg || 0, o);
@@ -4275,7 +4278,7 @@
           const localZ = dx * Math.sin(-hearth.yaw) + dz * Math.cos(-hearth.yaw);
           return Math.abs(localX) < 1 && Math.abs(localZ) < 0.5;
         });
-        if (derivedHearth) return makeCookingInteractable();
+        if (derivedHearth) return makeCookingInteractable(derivedHearthId(derivedHearth));
         const o = interiorFurnitureObjects.find(f => {
           if (f.area !== 'interior' || f.key === 'rug') return false; // A rug under a bed/chair must never steal that furniture's interaction.
           const size = decorativeFurnitureSize(f.key, f.rotYDeg || 0, f); // Each resizable rug retains its actual tile footprint.
@@ -4284,7 +4287,7 @@
         if (!o) return null;
         if (o.key === 'groomingKit') return makeGroomingInteractable();
         if (o.key === 'alchemyTable') return makeAlchemyTableInteractable(); // The player's farmhouse cauldron uses the potion shop's menu.
-        if (o.key === 'hearth') return makeCookingInteractable();
+        if (o.key === 'hearth') return makeCookingInteractable(o.id);
         if (o.key === 'mealPot') return window.FamilyMeals?.interactableFor?.(o) || null;
         if (o.key === 'loom') return makeLoomInteractable(false); // Simple Loom keeps the ordinary one-pattern weaving rules.
         if (o.key === 'advancedLoom') return makeLoomInteractable(true); // Advanced Loom opts the shared panel into overpass authoring and doubled overpass costs.
@@ -4528,34 +4531,102 @@
         return null;
       }
 
-      function canKeepAttachedChairHere(chair, table) {
+      // ── Table seat slots (geometry in js/table-chair-placement.js) ────────
+      // World tiles of the one-tile strip along one side of a table.
+      function tableSideTiles(table, side) {
+        const def = DECORATIVE_FURNITURE_DEFS[table.key];
+        table.mesh.updateWorldMatrix?.(true, false);
+        return (window.TableChairPlacement?.sideCells(side, def?.fw || 1, def?.fd || 1) || []).map(cell => {
+          const world = table.mesh.localToWorld(new THREE.Vector3(cell.x, 0, cell.z));
+          return { col: Math.floor(world.x), row: Math.floor(world.z) };
+        });
+      }
+
+      // A side takes seats only when its whole strip is open floor: no wall, doorway or other furniture.
+      function tableSideClear(table, side) {
+        return tableSideTiles(table, side).every(({ col, row }) => {
+          const tile = interiorGrid[row]?.[col];
+          if (!tile || tile.type === TileType.ROCK || _interiorRoomDoorTiles.has(col + ',' + row)
+            || _interiorArrivalTiles.has(col + ',' + row)) return false;
+          return !interiorFurnitureObjects.some(other => {
+            if (other === table || other.area !== table.area || other.key === 'rug' || (other.tableId === table.id && other.tableAttachment)) return false;
+            if (DECORATIVE_FURNITURE_DEFS[other.key]?.walkable) return false;
+            return decorativeFurnitureClaimsInteriorCell(other, col, row);
+          });
+        });
+      }
+
+      // Tiles kept open behind seated sides, so later furniture cannot shut a chair in.
+      function seatClearanceClaims(col, row, ignoreId) {
+        return interiorFurnitureObjects.some(chair => {
+          if (!chair.tableAttachment || chair.id === ignoreId || chair.tableId === ignoreId) return false;
+          const table = interiorFurnitureObjects.find(obj => obj.id === chair.tableId && obj.area === chair.area);
+          if (!table?.mesh) return false;
+          const def = DECORATIVE_FURNITURE_DEFS[table.key];
+          const used = window.TableChairPlacement?.coverage(chair.tableAttachment, def?.fw || 1, def?.fd || 1, DECORATIVE_FURNITURE_DEFS[chair.key]?.fw || 1);
+          return !!used && tableSideTiles(table, used.side).some(tile => tile.col === col && tile.row === row);
+        });
+      }
+
+      function canKeepAttachedChairHere(chair, table, descriptor = chair.tableAttachment) {
         const def = DECORATIVE_FURNITURE_DEFS[chair.key];
         if (!def || chair.area !== 'interior') return false;
+        const tableDef = DECORATIVE_FURNITURE_DEFS[table.key];
+        const used = window.TableChairPlacement?.coverage(descriptor, tableDef?.fw || 1, tableDef?.fd || 1, def.fw || 1);
+        if (used && !tableSideClear(table, used.side)) return false;
+        const body = window.TableChairPlacement?.SEAT_BODY || 0.7;
         const position = chair.mesh.position, yaw = chair.mesh.rotation.y;
-        const cos = Math.cos(yaw), sin = Math.sin(yaw);
-        for (const dx of [-0.49 * (def.fw || 1), 0.49 * (def.fw || 1)]) {
-          for (const dz of [-0.49 * (def.fd || 1), 0.49 * (def.fd || 1)]) {
-            const col = Math.floor(position.x + dx * cos + dz * sin);
-            const row = Math.floor(position.z - dx * sin + dz * cos);
-            const tile = interiorGrid[row]?.[col];
-            if (!tile || tile.type === TileType.ROCK
-              || _interiorRoomDoorTiles.has(col + ',' + row)
-              || _interiorArrivalTiles.has(col + ',' + row)) return false;
-          }
-        }
         return !interiorFurnitureObjects.some(other => {
-          if (other === chair || other === table || other.area !== chair.area || other.key === 'rug') return false;
+          if (other === chair || other.id === chair.id || other === table || other.area !== chair.area || other.key === 'rug') return false;
           const otherDef = DECORATIVE_FURNITURE_DEFS[other.key];
           if (!otherDef || otherDef.walkable) return false;
           const size = decorativeFurnitureSize(other.key, other.rotYDeg || 0, other);
           const centerX = other.tableAttachment ? other.mesh.position.x : other.col + size.fw / 2;
           const centerZ = other.tableAttachment ? other.mesh.position.z : other.row + size.fd / 2;
+          const shrink = other.tableAttachment ? body : 1;
           return !!window.TableChairPlacement?.overlapsFootprints?.(
-            { x: position.x, z: position.z, width: def.fw || 1, depth: def.fd || 1, yaw },
-            { x: centerX, z: centerZ, width: otherDef.fw || 1, depth: otherDef.fd || 1,
+            { x: position.x, z: position.z, width: (def.fw || 1) * body, depth: (def.fd || 1) * body, yaw },
+            { x: centerX, z: centerZ, width: (otherDef.fw || 1) * shrink, depth: (otherDef.fd || 1) * shrink,
               yaw: other.tableAttachment ? other.mesh.rotation.y : (other.rotYDeg || 0) * Math.PI / 180 }
           );
         });
+      }
+
+      // Every slot a seat of this kind could take at a table, clockwise, with why a blocked one is blocked. The
+      // placement panel and both commit paths below read this one list.
+      function tableSeatSlots(tableId, seatKey, chairId = null) {
+        const table = interiorFurnitureObjects.find(obj => obj.area === 'interior' && obj.id === tableId && /table|desk|counter/i.test(obj.key));
+        const def = DECORATIVE_FURNITURE_DEFS[seatKey];
+        const api = window.TableChairPlacement;
+        if (!table?.mesh || !def?.sit || !api) return [];
+        const tableDef = DECORATIVE_FURNITURE_DEFS[table.key];
+        const width = tableDef?.fw || 1, depth = tableDef?.fd || 1;
+        const taken = new Set();
+        for (const other of interiorFurnitureObjects) {
+          if (other.id === chairId || other.tableId !== table.id || !other.tableAttachment) continue;
+          api.coverage(other.tableAttachment, width, depth, DECORATIVE_FURNITURE_DEFS[other.key]?.fw || 1)?.ids.forEach(id => taken.add(id));
+        }
+        return api.slots(table.key, width, depth, def.fw || 1).map(slot => {
+          const ids = Array.from({ length: slot.span }, (_, i) => `${slot.side}:${slot.index + i}`);
+          let reason = ids.some(id => taken.has(id)) ? 'taken' : '';
+          if (!reason && !tableSideClear(table, slot.side)) reason = 'needs 1 clear tile on that side';
+          if (!reason) { // Probe the exact transform the commit will use.
+            const probe = { id: chairId || 'slot_probe', key: seatKey, area: 'interior', mesh: new THREE.Object3D() };
+            probe.mesh.position.copy(table.mesh.position);
+            if (!api.apply(probe.mesh, table.mesh, slot.descriptor, { width, depth })) reason = 'cannot be used';
+            else if (!canKeepAttachedChairHere(probe, table, slot.descriptor)) reason = 'blocked by furniture';
+          }
+          return { id: slot.id, label: slot.label, descriptor: slot.descriptor, ok: !reason, reason };
+        });
+      }
+
+      // The requested slot, or with none asked for the first open one clockwise.
+      function pickTableSeatSlot(tableId, seatKey, slotId, chairId = null) {
+        const list = tableSeatSlots(tableId, seatKey, chairId);
+        const slot = slotId ? list.find(entry => entry.id === slotId) : list.find(entry => entry.ok);
+        if (slot?.ok) return { ok: true, slot };
+        if (slot) return { ok: false, message: `${slot.label}: ${slot.reason}.` };
+        return { ok: false, message: list.length ? 'No seat at this table is open. Clear 1 tile along one of its sides.' : 'That seat does not fit this table.' };
       }
 
       function canTransformTableWithAttachedChairs(table, x, y, z, rotYDeg) {
@@ -4593,13 +4664,12 @@
         const table = interiorFurnitureObjects.find(obj =>
           obj.area === 'interior' && obj.id === requested?.tableId && /table|desk|counter/i.test(obj.key));
         if (!table) return { ok: false, message: 'Select an existing table.' };
-        const descriptor = window.TableChairPlacement?.normalize?.(requested);
-        if (!descriptor || descriptor.mode !== window.TableChairPlacement.modeForTable(table.key)) {
-          return { ok: false, message: 'Choose orbit placement for round tables or a side for flat tables.' };
-        }
         if (!hasFarmPermission('placeFurniture') || furnitureStock(def.itemKey, source) < 1) {
           return { ok: false, message: 'You do not have permission or an available chair.' };
         }
+        const picked = pickTableSeatSlot(table.id, key, requested?.slot);
+        if (!picked.ok) return picked;
+        const descriptor = { ...picked.slot.descriptor };
         // The new chair exists as a mesh first, not a grid occupant: this permits table-child placement in a full room.
         const result = makeDecorativeFurnitureMesh(table.col, table.row, key, interiorScene, 'interior');
         if (!result) return { ok: false, message: 'Could not build chair furniture.' };
@@ -4618,7 +4688,7 @@
           { width: tableDef?.fw || 1, depth: tableDef?.fd || 1 })
           || !canKeepAttachedChairHere(chair, table)) {
           discard();
-          return { ok: false, message: 'The attached chair would overlap a wall, doorway, or another object.' };
+          return { ok: false, message: `${picked.slot.label}: blocked.` };
         }
         if (!consumeFurnitureStock(def.itemKey, source)) {
           discard();
@@ -4634,7 +4704,7 @@
         window.FurnitureTableSystem?.registerPlacement('interior', chair, chair.mesh, def);
         window.HudUpdate.refreshItemScroll();
         window.FarmEditor.saveFarmLayout();
-        return { ok: true, message: 'Chair placed directly at the table without occupying its own grid tile.' };
+        return { ok: true, message: `Chair placed: ${picked.slot.label}.` };
       }
 
       function setFurnitureTableAttachment(id, requested) {
@@ -4668,11 +4738,9 @@
           obj.id === requested.tableId && obj.area === chair.area && obj.id !== chair.id
           && /table|desk|counter/i.test(obj.key));
         if (!table) return { ok: false, message: 'Choose a table in this room.' };
-        const descriptor = window.TableChairPlacement?.normalize?.(requested);
-        if (!descriptor) return { ok: false, message: 'The table-relative placement settings are invalid.' };
-        if (descriptor.mode !== window.TableChairPlacement.modeForTable(table.key)) {
-          return { ok: false, message: 'Use orbit placement for round tables and side placement for flat-edged tables.' };
-        }
+        const picked = pickTableSeatSlot(table.id, chair.key, requested.slot, chair.id);
+        if (!picked.ok) return picked;
+        const descriptor = { ...picked.slot.descriptor };
         const before = {
           tableId: chair.tableId, tableAttachment: chair.tableAttachment,
           position: chair.mesh.position.clone(), yaw: chair.mesh.rotation.y,
@@ -4680,18 +4748,18 @@
         const tableDef = DECORATIVE_FURNITURE_DEFS[table.key];
         const applied = window.TableChairPlacement.apply(chair.mesh, table.mesh, descriptor,
           { width: tableDef?.fw || 1, depth: tableDef?.fd || 1 });
-        if (!applied || !canKeepAttachedChairHere(chair, table)) {
+        if (!applied || !canKeepAttachedChairHere(chair, table, descriptor)) {
           chair.mesh.position.copy(before.position);
           chair.mesh.rotation.y = before.yaw;
           chair.mesh.updateWorldMatrix?.(true, false);
-          return { ok: false, message: 'The chair would overlap another object, doorway, or leave the interior floor.' };
+          return { ok: false, message: `${picked.slot.label}: blocked.` };
         }
         chair.tableId = table.id;
         chair.tableAttachment = descriptor;
         window.HobunjiFurnitureTableAttachmentMoved?.(chair);
         window.FurnitureTableSystem?.registerPlacement(chair.area, chair, chair.mesh, def);
         window.FarmEditor.saveFarmLayout();
-        return { ok: true, message: 'Chair attached. It follows the table and faces its center.' };
+        return { ok: true, message: `Chair seated: ${picked.slot.label}.` };
       }
 
       function moveDecorativeFurniture(id, col, row, options = {}) {
@@ -5541,8 +5609,8 @@
         };
       }
 
-      function makeCookingInteractable() {
-        return {
+      function makeCookingInteractable(hearthId) {
+        const base = {
           interactIcon: '🔥',
           interactLabel: 'Cook',
           getButtons() {
@@ -5553,6 +5621,15 @@
             return window.CookingSystem.openAtHearth();
           },
         };
+        // A farmhouse hearth also offers the meal pot that hangs over it (js/hearth-meal-pot.js).
+        return (hearthId && window.FamilyMeals?.hearthInteractable?.(hearthId, base)) || base;
+      }
+
+      // Chimney hearths have no furniture record, so the meal pot knows them by their house piece and chimney.
+      function derivedHearthId(hearth) { return 'chimney:' + hearth.pieceId + ':' + hearth.featureId; }
+      function mealPotHearths() {
+        return [..._derivedHearthMeshes.map(hearth => ({ id: derivedHearthId(hearth), mesh: hearth.mesh })),
+          ...interiorFurnitureObjects.filter(obj => obj.area === 'interior' && obj.key === 'hearth').map(obj => ({ id: obj.id, mesh: obj.mesh }))];
       }
 
       function makeLoomInteractable(advanced = false) {
@@ -15728,6 +15805,7 @@
               footprintHalfDepth: seatTransform.footprintHalfDepth,
               anchorZ: seatTransform.anchorZ,
             } : undefined;
+            this._seatedPose = seatedPose; // Movement-only holds (js/npc-character-state.js) keep this pose instead of standing up.
             // Procedural leg IK is real per-frame cost (stride/lift solving
             // for both legs) that's purely visual — pointless work for an
             // NPC nobody can see because they're not in the player's
@@ -17796,7 +17874,7 @@
         const exitT = transitions.find(t => t.target === 'exit_building');
         const wallPanels = InteriorSceneBuilder.buildRoomWallPanels(cols, rows, INTERIOR_WALL_HEIGHT, exitT);
         if (wallPanels.length) {
-          const wallGroup = houseWallBuilder.build(wallPanels, { usePlaceholder: false, backing: { ends: 0.05 }, unitMult: 0.5, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } });
+          const wallGroup = houseWallBuilder.build(wallPanels, { ...InteriorSceneBuilder.DEFAULT_WB_OPTS, usePlaceholder: false });
           _markOutline(wallGroup);
           bScene.add(wallGroup);
         }
@@ -19410,7 +19488,7 @@
         farmPlayerSave = { x: player.x, y: player.y, angle: player.angle, area: currentArea };
         currentArea    = 'interior';
         const layout = window.HousePieces.computeInteriorLayout();
-        const selectedFeatureId = featureId || (window.HousePieces?.lastEnteredEntrance?.()?.pieceId === pieceId
+        const selectedFeatureId = featureId || (window.HousePieces?.lastEnteredEntrance?.() && window.HousePieces.lastEnteredEntrance().pieceId === pieceId
           ? window.HousePieces.lastEnteredEntrance().featureId : null); // Remember which independently attached door the player used.
         const door = layout.doors.find(d => d.pieceId === pieceId && d.featureId === selectedFeatureId)
           || layout.doors.find(d => d.pieceId === pieceId) || layout.doors[0];
@@ -24550,9 +24628,7 @@
           usePlaceholder: true,
           unitMult: 0.5,
           rockScale: 1.5,
-          preScale: [1, 1, 0.6],
-          brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 },
-          wallOpenings: houseWindowOpenings,
+          wallOpenings: houseWindowOpenings, // Brick depth and jitter come from the shared indoor defaults.
           farmNaturalColors: window.FarmWorldSettings.current(),
         });
         _markOutline(interiorWallGroup);
@@ -35723,6 +35799,11 @@
         sceneFor: sceneForNpcArea,
         playerId: () => window.__hobunjiPlayerProfile?.characterId,
         placeFixture: key => placeInteriorFixtureFurniture(key),
+        removeFixture: id => removeInteriorFurnitureById(id),
+        hearths: mealPotHearths,
+        isRestoring: () => !!window.FarmEditor?.isRestoringLayout?.(),
+        markOutline: _markOutline,
+        potColor: DECORATIVE_FURNITURE_DEFS.mealPot.color,
       });
       window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
         scene, worldObjects, TileType, tileSurfaceY, showToast,
@@ -36524,6 +36605,7 @@
         getArmedFurnitureMoveId,
         setTableAttachment: setFurnitureTableAttachment,
         placeTableAttachedChair,
+        tableSeatSlots,
         getPlacedFurniture: () => [
           ...interiorFurnitureObjects.filter(o => o.area === currentArea).map(o => ({ ...o, placementKind: 'decorative' })),
           ...(currentArea === 'farm' ? [...processingFurnitureObjects].map(o => ({ ...o, key: o.furnitureKey, area: 'farm', placementKind: 'processing' })) : []),

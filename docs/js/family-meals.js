@@ -4,6 +4,7 @@
 // food buffs; family members get work points equal to its Gorkunash potluck score (js/work-budget.js). Family members
 // make for the dinner table (else the largest table, else any with a free chair); one who never reaches a chair is
 // fed when the hour ends, so a blocked path or an unloaded farmhouse cannot stop all farmwork.
+// The pot itself hangs over a hearth (js/hearth-meal-pot.js); it only stands on the floor in a house with no hearth.
 // The pantry, pot queue and menu settings live in the world's Farm Storage record under their own keys, so they
 // belong to the farm and never mix with ordinary storage stock. Also owns the meal pot panel and the bowl meshes.
 (() => {
@@ -149,6 +150,7 @@
 
   // Twice a second during a meal hour: serve whoever has actually sat down, and set their bowl in front of them.
   function tick() {
+    if (deps) syncPot();
     const meal = deps && spouseId() && currentMeal();
     if (!meal) { if (bowls.size) clearBowls(); return; }
     const household = family();
@@ -192,13 +194,41 @@
   }
 
   // ── Meal pot fitting ───────────────────────────────────────────────────
-  // Every married household gets one, set down on a clear farmhouse tile; it can be moved like any fixture.
+  // Every married household gets one, hung over a hearth (js/hearth-meal-pot.js). Without any hearth it is set down
+  // on a clear farmhouse tile instead, and moves onto the first hearth the house gets.
+  const hearths = () => deps.hearths?.() || [];
+  const floorPot = () => deps.furniture().find(item => item.key === POT_FURNITURE);
+  let savedHearth = { at: 0, id: '' }; // The pot is re-checked twice a second; storage is read far less often.
+
+  function savedHearthId() {
+    const now = Date.now();
+    if (now - savedHearth.at > 5000) savedHearth = { at: now, id: read().state.hearthId || '' };
+    return savedHearth.id;
+  }
+
+  function syncPot() {
+    const married = !!spouseId();
+    if (married && hearths().length && !deps.isRestoring?.()) {
+      const legacy = floorPot(); // Saves from before the pot hung over a hearth.
+      if (legacy) deps.removeFixture?.(legacy.id);
+    }
+    window.HearthMealPot?.sync(married);
+  }
+
   function ensurePot() {
-    if (!deps || !spouseId() || deps.furniture().some(item => item.key === POT_FURNITURE)) return false;
+    if (!deps || !spouseId()) return false;
+    if (hearths().length) { syncPot(); return false; }
+    if (floorPot()) return false;
     const placed = deps.placeFixture(POT_FURNITURE);
     if (!placed?.id) return false;
     deps.showToast?.('🍲 A meal pot was set up in your farmhouse. Stock its pantry so your spouse can cook.', true);
     return true;
+  }
+
+  // Adds the Meals / "Move pot here" button to a hearth's Cook interaction.
+  function hearthInteractable(hearthId, base) {
+    if (!deps || !window.HearthMealPot) return base;
+    return window.HearthMealPot.interactable(hearthId, base, { active: !!spouseId(), openMeals: open });
   }
 
   function interactableFor(item) {
@@ -309,11 +339,15 @@
 
   function init(injected) {
     deps = injected || {};
+    window.HearthMealPot?.init?.({
+      hearths, savedId: savedHearthId, color: deps.potColor, markOutline: deps.markOutline,
+      saveId: id => { configure({ hearthId: id }); savedHearth = { at: Date.now(), id }; deps.saveNow?.(); },
+    });
     window.RuntimeFrameScheduler?.register?.('family-meals', tick, { everyMs: 500, owner: 'FamilyMeals', description: 'Serves household members who sit down at a table during a meal hour.' });
   }
 
   window.FamilyMeals = {
-    MEALS, init, onClockHour, tick, serve, targetFor, ensurePot, interactableFor, transfer, configure, open, close,
+    MEALS, init, onClockHour, tick, serve, targetFor, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
     snapshot: () => ({ ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug } }),
   };
 })();
