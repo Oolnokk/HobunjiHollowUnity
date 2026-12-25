@@ -244,7 +244,7 @@
         disabled: deps.getCurrentArea() === 'farm',
         onSelect: () => {
           window.CompanionDowned?.reviveAll?.({ reason: 'return-farm', teleport: 'deferred' }); // Teleporting to the farm revives a downed companion beside you.
-          deps.startSceneTransition(() => deps.performTravel({ target: 'farm', targetCol: 17, targetRow: 0 }));
+          deps.startSceneTransition(() => deps.performTravel({ target: 'home' }));
         },
       },
     ]);
