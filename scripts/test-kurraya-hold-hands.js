@@ -68,7 +68,8 @@ assembly.rotation.set(0, 0, -72.398815421906 * Math.PI / 180); // Authored tilt:
 hold.add(assembly); body.add(hold);
 kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132);
 pose.posteriorHandOrigin = { x: -0.014, y: 0.037, z: -0.22 };
-hold.position.set(-0.014 + pose.x, 0.037 + pose.y, -0.22 + pose.z); hold.scale.setScalar(pose.scale); // The hold the hand was authored against.
+pose.posteriorHandOrigin.spine = 0.4;
+hold.position.set(-0.014 + pose.x, 0.037 + pose.y * 0.4, -0.22 + pose.z); hold.scale.setScalar(pose.scale); // The hold the hand was authored against.
 const target = new THREE.Vector3(0.12, 0.06, 0.1);
 assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target) < 1e-6, 'the reference hold must keep the authored hand position exactly');
 hold.position.y -= 0.3; hold.position.x += 0.05;
@@ -87,10 +88,11 @@ assert.match(fs.readFileSync(path.join(root, 'docs/js/npc-held-equipment-v4.js')
 
 // A posterior-relative pose sits at the same offset from every body's hips, with no hand or species mapping.
 const avatarRoot = new THREE.Group(); body.add(avatarRoot);
+avatarRoot.userData.neckRig = { spineBase: { y: 0.3 }, spinePosteriorY: -0.1 }; // A 0.4 spine.
 for (const [stretch, hip] of [[1.225, 0.2], [0.85, 0.34], [0.725, 0.6]]) {
   body.scale.setScalar(stretch);
   assert(kurraya.placeFromPosterior(hold, avatarRoot, pose, hip));
-  assert(near(hold.position.x, pose.x) && near(hold.position.y - hip, pose.y) && near(hold.position.z, pose.z));
+  assert(near(hold.position.x, pose.x) && near(hold.position.y - hip, pose.y * 0.4) && near(hold.position.z, pose.z));
 }
 assert.equal(kurraya.placeFromPosterior(hold, avatarRoot, pose, undefined), false, 'bodies without legs keep the hand-derived position');
 // By default the hold hangs below the shoulders, the same rendered distance on every body.

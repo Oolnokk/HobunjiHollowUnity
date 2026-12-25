@@ -92,7 +92,7 @@
     assembly.updateMatrix();
     const origin = (pose.posteriorRelative && pose.posteriorHandOrigin) || REFERENCE_HOLD_BASE;
     const reference = new THREE.Matrix4().compose(
-      new THREE.Vector3(num(origin.x) + num(pose.x), num(origin.y) + num(pose.y), num(origin.z) + num(pose.z)),
+      new THREE.Vector3(num(origin.x) + num(pose.x), num(origin.y) + num(pose.y) * (pose.posteriorRelative ? Number(origin.spine) || 1 : 1), num(origin.z) + num(pose.z)),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(num(pose.pitch) * deg, num(pose.yaw) * deg, num(pose.roll) * deg, 'YXZ')),
       new THREE.Vector3(scale, scale, scale))
       .multiply(new THREE.Matrix4().compose(assembly.position, restQuaternion(THREE), assembly.scale));
@@ -616,15 +616,27 @@
   }
 
   // Posterior-relative poses (the third origin beside the hand/shoulder default and head-relative): x/y/z are the holder's
-  // offset from the body's hip point on its midline, so every species carries the object at the same place above its hips.
-  // posteriorY is the live leg rig's standingPosteriorY, in the avatar's parent frame. No arm, orbit or grip-scale mapping.
+  // offset from the body's hip point on its midline; y is a fraction of the spine (hip to neck base, stretch included), so
+  // long and short backs carry the object at the same place along them. posteriorY is the live leg rig's standingPosteriorY,
+  // in the avatar's parent frame. No arm, orbit or grip-scale mapping.
+  function spineLengthIn(parent, avatar) { // Spine length in `parent` units.
+    const neck = avatar?.userData?.neckRig;
+    const stretch = Math.max(0, Number(neck?.neckReachAppliedY) || 0); // A head hung low (mashtzarr) does not shorten the back.
+    const local = Number(neck?.spineBase?.y) + stretch - Number(neck?.spinePosteriorY);
+    if (!(local > 0) || !parent) return null;
+    avatar.updateWorldMatrix(true, false); parent.updateWorldMatrix(true, false);
+    const scale = avatar.position.clone();
+    const world = Math.abs(avatar.getWorldScale(scale).y);
+    return local * world / (Math.abs(parent.getWorldScale(scale).y) || 1);
+  }
   function placeFromPosterior(holder, avatar, pose, posteriorY) {
     const parent = holder?.parent, rig = avatar?.parent || parent, hip = Number(posteriorY);
-    if (!parent || !Number.isFinite(hip)) return false;
+    const spine = spineLengthIn(parent, avatar);
+    if (!parent || !Number.isFinite(hip) || spine === null) return false;
     rig.updateWorldMatrix(true, false); parent.updateWorldMatrix(true, false);
     const origin = holder.position.clone().set(0, hip, 0);
     parent.worldToLocal(rig.localToWorld(origin));
-    holder.position.set(origin.x + (Number(pose?.x) || 0), origin.y + (Number(pose?.y) || 0), origin.z + (Number(pose?.z) || 0));
+    holder.position.set(origin.x + (Number(pose?.x) || 0), origin.y + (Number(pose?.y) || 0) * spine, origin.z + (Number(pose?.z) || 0));
     return true;
   }
 
@@ -834,7 +846,7 @@
     }
     if(root.parent!==scene)scene.add(root); // Reparent on farm, town or ruin transitions.
     fluteState.frame.cameraPosition=camera?.position || null;
-    window.SharedAttackPose.placeAtMouth(root,fluteState.frame,pose,Number(pose.scale)||1,null);
+    window.SharedAttackPose.placeAtMouth(root,fluteState.frame,pose,(Number(pose.scale)||1)*(window.HobunjiHandToolGrips?.speciesSizeFor?.(avatar.userData?.speciesId)||1),null);
     root.visible=true;
     fluteState.anchorStatus='anchored';
   }
@@ -855,7 +867,7 @@
   }
 
   window.KurrayaInstrument = { init, buildAssembly, setAssemblyGameView, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, pluckHandPose, bodyScale, hangFromShoulders, placeFromPosterior, pluckHandWorld, seatFretHand, neckGripWorld,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, pluckHandPose, bodyScale, hangFromShoulders, spineLengthIn, placeFromPosterior, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,

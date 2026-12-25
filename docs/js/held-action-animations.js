@@ -419,7 +419,7 @@
     new URL('config/hand-shoulder-points.js?v=20260818b', docsBase).href,
     new URL('config/hand-shoulder-pose-profiles.js?v=20261215bowAllPoseFollow5', docsBase).href,
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
-    new URL('js/hand-tool-grips.js?v=20261224h6e96189', docsBase).href,
+    new URL('js/hand-tool-grips.js?v=20261225h998b18e', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
     new URL('js/dual-wield-weapon-visuals.js?v=20261216h9def61e', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261220ha7a1594', docsBase).href,

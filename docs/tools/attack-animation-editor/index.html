@@ -223,7 +223,7 @@ canvas{display:block;width:100%;height:100%}
     <label class="fieldRow"><input type="checkbox" id="headRelative" style="width:auto" title="Convert all authored poses between hand and head frames without moving their weapon holders.">Head relative</label>
     <div class="help">Use the visible head as the XYZ origin. Offsets bypass arm/orbit scaling; ranged aim pivots at the head.</div>
     <label class="fieldRow"><input type="checkbox" id="posteriorRelative" style="width:auto" title="Convert all authored poses between hand and posterior origins.">Posterior relative</label>
-    <div class="help">Use the hip point as the XYZ origin, so every body carries the object at the same height above its hips. Kurraya note only for now.</div>
+    <div class="help">Use the hip point as the XYZ origin. Y is a percentage of the spine's length (hip to neck). Kurraya note only for now.</div>
     <label class="fieldRow" id="shoulderRestedRow" style="display:none"><input type="checkbox" id="shoulderRested" style="width:auto">Shoulder rested (head-plane limit)</label>
     <div class="field" id="shoulderPivotRow" style="display:none"><label>Shoulder pivot <span id="shoulderPivotVal">75%</span></label><input type="range" id="shoulderPivot" min="0" max="100" step="1" value="75"><div class="help">0% left shoulder · 50% midpoint · 100% right shoulder. Cyan is the live skinned shoulder; yellow is the fixed material point on the haft. They coincide during live preview. Saved with this animation.</div></div>
     <div class="field" id="shoulderLeadRow" style="display:none"><label>Shoulder rotation lead <span id="shoulderLeadVal">5°</span></label><input type="range" id="shoulderLead" min="0" max="30" step="1" value="5"></div>
@@ -1407,7 +1407,7 @@ function readHandRelativeHolderPose(p, holder, preserveGrip = false) {
   const e = new THREE.Euler().setFromQuaternion(holder.quaternion, 'YXZ'); // Inverse of qYaw*qPitch*qRoll.
   const angles = {pitch:THREE.MathUtils.radToDeg(e.x),yaw:THREE.MathUtils.radToDeg(e.y),roll:THREE.MathUtils.radToDeg(e.z)};
   if (anim.posteriorRelative && holder.parent === kurrayaGameMount) { // Exact inverse of placeFromPosterior.
-    Object.assign(p, angles, { x: holder.position.x, y: holder.position.y - editorLegs.standingPosteriorY, z: holder.position.z });
+    Object.assign(p, angles, { x: holder.position.x, y: (holder.position.y - editorLegs.standingPosteriorY) / window.KurrayaInstrument.spineLengthIn(holder.parent, avatarModel), z: holder.position.z });
     return;
   }
   // The reach clamp is not invertible. A rotation-only drag must retain the
@@ -2153,14 +2153,16 @@ $('posteriorRelative').onchange = () => {
     return kurrayaGameMount.worldToLocal(toolHolder.getWorldPosition(new THREE.Vector3())); // Raw gizmo view: keep what is visible.
   };
   const targets = poses.map(placed);
+  const spine = window.KurrayaInstrument.spineLengthIn(kurrayaGameMount, avatarModel);
+  if (!(spine > 0)) { $('posteriorRelative').checked = anim.posteriorRelative === true; return; }
   setGizmoMode('off'); // The hand-anchored origin is only exact on screen in the Sliders (game) view.
   const solved = poses.map((pose, i) => {
     const out = { ...pose, posteriorRelative: next }, target = targets[i];
     delete out.gripXPercent; delete out.gripYPercent; delete out.gripZPercent; delete out.posteriorHandOrigin;
     if (next) {
-      out.x = target.x; out.y = target.y - editorLegs.standingPosteriorY; out.z = target.z;
+      out.x = target.x; out.y = (target.y - editorLegs.standingPosteriorY) / spine; out.z = target.z;
       const anchor = { x: -0.205, y: 0.132, z: 0 }; // KurrayaInstrument's hand anchor: keeps the free hand on the same strings.
-      out.posteriorHandOrigin = { x: anchor.x + (Number(pose.x) || 0) - out.x, y: anchor.y + (Number(pose.y) || 0) - out.y, z: anchor.z + (Number(pose.z) || 0) - out.z };
+      out.posteriorHandOrigin = { x: anchor.x + (Number(pose.x) || 0) - out.x, y: anchor.y + (Number(pose.y) || 0) - out.y * spine, z: anchor.z + (Number(pose.z) || 0) - out.z, spine };
     } else {
       anim.posteriorRelative = false;
       for (let n = 0; n < 30; n++) { // The species arm mapping has no closed inverse here; step until the holder lands.
@@ -3657,7 +3659,7 @@ function syncGripPercentControls() {
     slider.value = String(value);
     $('pose_'+axis+'_val').textContent = value.toFixed(1)+'%';
     const direction = {x:'side',y:'height',z:'forward'}[axis];
-    label.textContent = (percent ? 'Grip ' : anim.headRelative ? 'Mouth offset ' : anim.posteriorRelative ? 'Posterior offset ' : 'Legacy offset ')+axis.toUpperCase()+' ('+direction+')';
+    label.textContent = (percent ? 'Grip ' : anim.headRelative ? 'Mouth offset ' : anim.posteriorRelative ? (axis.toLowerCase() === 'y' ? 'Spine length % ' : 'Posterior offset ') : 'Legacy offset ')+axis.toUpperCase()+' ('+direction+')';
   }
 }
 function refreshJsonView() {

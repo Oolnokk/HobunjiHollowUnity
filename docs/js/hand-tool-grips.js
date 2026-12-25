@@ -3857,6 +3857,29 @@
     return height==null?null:height*profile.heightFraction/(profile.b-profile.a);
   }
 
+  // Global per-species size for everything a body holds (all tools, weapons and instruments; player, NPCs and editor).
+  // Committed values go in SPECIES_SIZE_DEFAULTS; the Attack Editor's slider stores a local override that the game on the
+  // same site reads too. It grows the item around its primary grip, through the height factor below.
+  const SPECIES_SIZE_DEFAULTS = Object.freeze({});
+  const SPECIES_SIZE_KEY = 'hobunji.speciesHeldScale.v1';
+  let speciesSizeOverrides = {};
+  try { speciesSizeOverrides = JSON.parse(global.localStorage?.getItem(SPECIES_SIZE_KEY) || '{}') || {}; } catch (_) {}
+  const sizeKey = speciesId => speciesId === 'mammakh' ? 'mammakhbuur' : speciesId; // Mammakh's body ships under the older asset id.
+  function speciesSizeFor(id) {
+    const speciesId = sizeKey(id);
+    const value = Number(speciesSizeOverrides[speciesId] ?? SPECIES_SIZE_DEFAULTS[speciesId]);
+    return value > 0 ? value : 1;
+  }
+  function setSpeciesSize(speciesId, value) {
+    const size = Number(value);
+    speciesId = sizeKey(speciesId);
+    if (!speciesId || !(size > 0)) return;
+    if (size === (SPECIES_SIZE_DEFAULTS[speciesId] ?? 1)) delete speciesSizeOverrides[speciesId];
+    else speciesSizeOverrides[speciesId] = size;
+    try { global.localStorage?.setItem(SPECIES_SIZE_KEY, JSON.stringify(speciesSizeOverrides)); } catch (_) {}
+    notify();
+  }
+
   function heightFactorForTool(value, speciesId, gender, rigScaleY = null) {
     const multiplier=heightMultiplierForTool(value); // Zero is an exact early out; no character dimension lookup in the normal weapon path.
     if(multiplier===0)return 1;
@@ -3864,7 +3887,7 @@
   }
 
   function effectiveToolScaleForTool(value, speciesId, gender, rigScaleY = null) {
-    return toolScaleForTool(value)*heightFactorForTool(value,speciesId,gender,rigScaleY);
+    return toolScaleForTool(value)*heightFactorForTool(value,speciesId,gender,rigScaleY)*speciesSizeFor(speciesId);
   }
 
   // The base toolScale scales the item about its own origin (unchanged legacy
@@ -3874,7 +3897,7 @@
   // in the visual's parent (tool-holder) space at base * ((1 - hf) * g + hf * p).
   function heldItemPlacementForTool(value, context = currentGripContext(), identity = null) {
     const baseScale = toolScaleForTool(value);
-    const heightFactor = heightFactorForTool(value, identity?.speciesId, identity?.gender, identity?.rigScaleY);
+    const heightFactor = heightFactorForTool(value, identity?.speciesId, identity?.gender, identity?.rigScaleY) * speciesSizeFor(identity?.speciesId);
     const grip = authoredPrimaryGripForTool(value, context).position;
     const k = baseScale * (1 - heightFactor);
     return {
@@ -4595,6 +4618,9 @@
     if (editorUi.axisStatus.textContent !== axisStatusText) editorUi.axisStatus.textContent = axisStatusText;
     editorUi.scalePair.set(normalizeToolScale(entry?.toolScale));
     editorUi.heightPair.set(heightMultiplierForTool(editorCurrentToolKey()));
+    const previewSpecies = editorScaleIdentity().speciesId, sizeSpecies = document.getElementById('handSpeciesSizeSpecies');
+    if (sizeSpecies && sizeSpecies.dataset.preview !== previewSpecies) { sizeSpecies.dataset.preview = previewSpecies; sizeSpecies.value = previewSpecies; } // Follows the preview until another is picked.
+    if (sizeSpecies) editorUi.sizePair.set(speciesSizeFor(sizeSpecies.value));
     const length = lengthProfileForTool(editorCurrentToolKey()); // Avoid replacing an in-progress text edit.
     editorUi.lengthAuthor?.refresh(editorCurrentToolKey(),length); // The canvas keeps its unsaved draft during unrelated pose refreshes.
     editorUi.heightPair.range.disabled = editorUi.heightPair.number.disabled = false;
@@ -4665,6 +4691,13 @@
       <div id="handToolScaleFields"></div>`;
     host.insertBefore(scalePanel, status);
     const scaleFields = scalePanel.querySelector('#handToolScaleFields');
+    const sizeSpecies = document.createElement('select'); // Own list: not every species that needs a size has a preview body.
+    sizeSpecies.id = 'handSpeciesSizeSpecies';
+    for (const [id, label] of [['mao-ao', 'Mao-ao'], ['engh-sho', 'Engh-sho'], ['kenkari', 'Kenkari'], ['rakakoan', 'Rakakoan'], ['tletingan', 'Tletingan'], ['nuhongan', 'Nuhongan'], ['longoran', 'Longoran'], ['mashtzarr', 'Mashtzarr'], ['mammakhbuur', 'Mammakh']]) sizeSpecies.add(new Option(label, id));
+    const sizeLabel = document.createElement('label'); sizeLabel.textContent = 'Global size override: species';
+    scaleFields.append(sizeLabel, sizeSpecies);
+    const sizePair = editorFieldPair(scaleFields, 'handSpeciesSize', 'Size of everything that species holds (all tools and instruments)', 1, 0.5, 2.5, 0.01, value => setSpeciesSize(sizeSpecies.value, value));
+    sizeSpecies.addEventListener('change', () => sizePair.set(speciesSizeFor(sizeSpecies.value)));
     const scalePair = editorFieldPair(scaleFields, 'handToolScale', 'Base tool scale', 1, 0.1, 3, 0.01, value => mutate(() => { ensureTool(editorCurrentToolKey()).toolScale = normalizeToolScale(value); }));
     const heightPair = editorFieldPair(scaleFields, 'handToolHeightMultiplier', 'Species scale multiplier', DEFAULT_HEIGHT_MULTIPLIER, 0, 3, 0.01, value => mutate(() => { ensureTool(editorCurrentToolKey()).heightMultiplier = normalizeHeightMultiplier(value); }));
 
@@ -4789,7 +4822,7 @@
       pose[phase] = { enabled, dual, percent, primaryPercent, offhandEnabled, offhandCustom, offhandFields, offhandPairs };
     }
     spanEnabled.addEventListener('change', () => mutate(() => { currentSpan().enabled = spanEnabled.checked; }));
-    editorUi = { scalePanel, scalePair, heightPair, lengthAuthor, panel, axisEnabled, axisFields, axisStatus, axisPairs, mainEnabled, mainStartPair, mainEndPair, spanEnabled, startPair, endPair, pose, status: panel.querySelector('#handSecondarySpanStatus') };
+    editorUi = { scalePanel, scalePair, heightPair, sizePair, lengthAuthor, panel, axisEnabled, axisFields, axisStatus, axisPairs, mainEnabled, mainStartPair, mainEndPair, spanEnabled, startPair, endPair, pose, status: panel.querySelector('#handSecondarySpanStatus') };
 
     document.getElementById('toolSpriteSelect')?.addEventListener('change', () => setTimeout(syncEditorSpanUi, 0));
     document.getElementById('handGripContextSelect')?.addEventListener('change', () => {
@@ -4878,7 +4911,7 @@
     toolKeyFor, isDualWieldWeapon, weaponHandModeForTool, setEditorIdlePreview, setEditorSingleHandPreview, getEditorIdlePreview: () => editorHandPreview === 'pair', editorToolChanged, ensureTool, toolScaleForTool, apertureForTool, apertureHolderPointForTool, primaryGripHolderPointForTool, heightMultiplierForTool, lengthProfileForTool, groundProfileForTool, actualCharacterHeight, measuredScaleForTool, maoaoBaseScaleForTool, isWeaponScaleTool, characterHeightRatio, characterHeightReady, heightFactorForTool, effectiveToolScaleForTool,
     heldItemPlacementForTool, itemPointToHolder, holderPointToItem, applyHeldItemPlacement, DEFAULT_HEIGHT_MULTIPLIER, normalizeGripContext, currentGripContext,
     authoredPrimaryGripForTool, customGripAxisForTool, gripPointOnAxis, sampleFreeRightHand, primaryGripForTool, offhandPrimaryGripForTool, dualWieldOffhandGripOffsetForTool, spinPivotOffsetForTool, primaryGripSpanForTool, secondaryGripSpanForTool, secondaryGripForTool, dualWieldStateForTool, offhandIdleStateForTool, usesLegacyOffhandIdle,
-    currentSecondaryGripAnimationState, currentDualWieldAnimationState, animationGripAt, gripModeForTool, setGripMode, replace, mutate, saveLocal, loadLocal, clearLocal, applyPrimaryGripVisuals, debugForTool,
+    currentSecondaryGripAnimationState, currentDualWieldAnimationState, animationGripAt, gripModeForTool, setGripMode, speciesSizeFor, setSpeciesSize, replace, mutate, saveLocal, loadLocal, clearLocal, applyPrimaryGripVisuals, debugForTool,
     editorSecondaryGripStateSnapshot, restoreEditorSecondaryGripState, loadEditorAnimationGrip, decorateEditorAnimationGrip,
     getDebug() {
       const snapshot = global.WeaponToolStances?.debugSnapshot?.() || null;
