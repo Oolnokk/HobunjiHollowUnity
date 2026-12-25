@@ -84,7 +84,7 @@
     ['js/player-body-attachment-bridge.js?v=20261221h2011705', () => !!window.PlayerBodyAttachmentBridge],
     ['js/front-hat-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiFrontHatHeadFacing],
     ['js/hat-xray-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiHatXrayHeadFacing],
-    ['js/town-player-body-elevation-bridge.js?v=20261119h0403352', () => !!window.HobunjiTownBodyElevationBridge],
+    ['js/town-player-body-elevation-bridge.js?v=20261225h72bac22', () => !!window.HobunjiTownBodyElevationBridge],
     ['js/animal-subtle-elevation-bridge.js?v=20261213floodPose2', () => !!window.HobunjiAnimalSubtleElevation],
     ['js/porch-surface-material.js?v=20261223h86953a6', () => !!window.HobunjiPorchSurfaceMaterial],
     ['js/drunk-locomotion.js?v=20261117hRigDrunk1', () => !!window.HobunjiDrunkWalk],

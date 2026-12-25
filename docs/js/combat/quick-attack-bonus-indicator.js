@@ -229,6 +229,7 @@
         viewSphere.radius = Math.max(metrics.width, metrics.height) * 0.5;
         if (!frustum.intersectsSphere(viewSphere)) continue;
       }
+      if (window.RangedWeapons?.hiddenFromView?.(target)) continue; // Behind a wall or closed door is off-screen too.
       evaluated.anchor = anchor;
       evaluated.paintedBodyAnchor = !!paintedAnchor; // Keep the humanoid cue centered instead of roaming toward a padded corner.
       evaluated.ready = !cooling && conditionReady;
@@ -565,6 +566,7 @@
       viewSphere.center.copy(anchor);
       viewSphere.radius = 0;
       if (frustum && !frustum.intersectsSphere(viewSphere)) return;
+      if (window.RangedWeapons?.hiddenFromView?.(target)) return;
       attachSight({ target, root, scene, anchor }, { deps }, performance.now(), 0);
       sight = sights.get(target);
     }

@@ -1,15 +1,13 @@
 // The captain's chamber in a ruined fort is held shut by sliding wooden bars.
 // Each lever elsewhere in the fort draws one bar back. js/ruined-forts.js owns
-// which levers are pulled (it is saved with the fort); this draws the bars,
-// levers, ladders and roof hatches, and animates them. Loaded before js/ruined-forts.js.
+// which levers are pulled (it is saved with the fort); this draws the levers,
+// ladders and roof hatches, and animates them. The bars are parts of the door
+// itself (barredDoor, js/interior-door-tiles.js). Loaded before js/ruined-forts.js.
 (function (root) {
   'use strict';
 
-  const SLIDE_S = 1.6, SLIDE_DIST = 1.35; // A drawn bar ends up wholly beside the doorway.
-  const BAR_HEIGHTS = [0.95, 0.55, 0.2];  // Bar 1 is the top one.
   const WALL = { n: [0, -1, 0], s: [0, 1, Math.PI], w: [-1, 0, Math.PI / 2], e: [1, 0, -Math.PI / 2] }; // dx, dz, yaw facing the room.
 
-  let bars = null;      // { mapId, pulled, list: [{ group, from, to, t }] }
   const levers = new Map(); // area -> [{ arm, t, pulled }]
   let materials = null;
 
@@ -49,27 +47,6 @@
   const floorArmAngle = t => -0.6 + 1.2 * t; // A free-standing lever throws from one side to the other.
 
   const ready = THREE => (materials ||= { wood: material(THREE), bronze: bronzeMaterial(THREE), pitch: material(THREE, 0x4a2f18) });
-
-  // The captain's door at [col, row], barred from its south side. Bar i is
-  // drawn back once pulled(i).
-  function buildBars(THREE, scene, { mapId, door, count, floorAt, pulled }) {
-    ready(THREE);
-    const [c, r] = door, y = floorAt(c + 0.5, r + 0.5);
-    bars = { mapId, pulled, list: [] };
-    const frame = new THREE.Group();
-    frame.name = 'RuinedFortBars';
-    for (let i = 0; i < count; i++) {
-      const bar = new THREE.Group(), side = i % 2 ? -1 : 1, height = y + BAR_HEIGHTS[i];
-      bar.add(box(THREE, materials.wood, 1.3, 0.16, 0.12, 0, 0, 0));
-      for (const x of [-0.45, 0.45]) bar.add(box(THREE, materials.bronze, 0.09, 0.19, 0.14, x, 0, 0));
-      for (const x of [-0.62, 0.62]) frame.add(box(THREE, materials.wood, 0.12, 0.08, 0.2, c + 0.5 + x, height - 0.12, r + 1.08)); // Brackets it rests in.
-      const from = c + 0.5, to = from + side * SLIDE_DIST, done = pulled(i);
-      bar.position.set(done ? to : from, height, r + 1.12);
-      frame.add(bar);
-      bars.list.push({ group: bar, from, to, t: done ? 1 : 0 });
-    }
-    scene.add(frame);
-  }
 
   // Is there masonry behind the whole height of a wall plate, not just a low parapet?
   function wallBacks(THREE, parent, { x, y, z }, dx, dz) {
@@ -272,11 +249,6 @@
 
   function tick(area, dt) {
     for (const torch of torches.get(area) || []) torch.visual?.update(Math.min(0.05, dt));
-    if (bars?.mapId === area) bars.list.forEach((bar, i) => {
-      if (bar.t >= 1 || !bars.pulled(i)) return; // Also catches levers pulled out on the roof.
-      bar.t = Math.min(1, bar.t + dt / SLIDE_S);
-      bar.group.position.x = bar.from + (bar.to - bar.from) * bar.t * bar.t * (3 - 2 * bar.t);
-    });
     for (const lever of levers.get(area) || []) {
       if (!lever.pulled || lever.t >= 1) continue;
       lever.t = Math.min(1, lever.t + dt / 0.35);
@@ -284,5 +256,5 @@
     }
   }
 
-  root.RuinedFortLocks = { buildBars, buildLever, buildLadder, buildOuterLadder, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
+  root.RuinedFortLocks = { buildLever, buildLadder, buildOuterLadder, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
 })(typeof window !== 'undefined' ? window : globalThis);
