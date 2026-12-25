@@ -108,6 +108,10 @@ function makeStaticParts(front,back,head,backHead,profile,pose,finish,role,weapo
   const bodyWidth=snapshot?.body?.width??nominalWidth*sizeMultiplier;
   const bodyHeight=snapshot?.body?.height??nominalHeight*sizeMultiplier;
   const bodyCenterY=native?.bodyCenterY??snapshot?.body?.centerY??clamp(frame?.placementRatio??.5,.1,.9)*bodyHeight;
+  if(pose.posteriorRelative&&pose.posteriorHandOrigin){ // Statues place x/y from the hand: undo the hip/spine-relative authoring (-0.205/0.132 is KurrayaInstrument's hold base).
+    const origin=pose.posteriorHandOrigin;
+    pose={...pose,x:num(origin.x)+num(pose.x)+.205,y:num(origin.y)+num(pose.y)*(num(origin.spine)||1)-.132};
+  }
   const drop=clamp(num(pose.bodySink),0,25)*bodyHeight/100;
   const bodyYaw=clamp(num(pose.bodyYaw),-360,360);
   const p=[

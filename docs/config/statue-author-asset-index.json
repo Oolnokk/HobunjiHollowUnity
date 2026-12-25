@@ -290,12 +290,12 @@
             "z": 0.20097787335814782,
             "pitch": -89.9999982924527,
             "yaw": -14.999999999999993,
-            "bodyYaw": 0,
             "roll": 0,
-            "scale": 0.68,
-            "headRelative": false,
-            "bodySink": 0,
+            "bodyYaw": 0,
             "flailLengthScale": 1,
+            "scale": 0.68,
+            "bodySink": 0,
+            "headRelative": false,
             "shoulderAim": {
               "grip": true,
               "palmNormal": true
@@ -306,9 +306,6 @@
               "primaryPercent": 50
             },
             "dualWield": {
-              "enabled": false
-            },
-            "offhandIdle": {
               "enabled": false
             },
             "elbows": {
@@ -322,6 +319,9 @@
                 "y": -0.06015679313571905,
                 "z": 0.03473534109483975
               }
+            },
+            "offhandIdle": {
+              "enabled": false
             }
           },
           "windup": {
@@ -1024,13 +1024,20 @@
         "style": "thrust",
         "poses": {
           "neutral": {
-            "x": 0.27,
-            "y": 0.08,
+            "x": 0.0263,
+            "y": 0.6513,
             "z": 0.03,
             "pitch": 0,
             "yaw": 0,
             "bodyYaw": 0,
             "headRelative": false,
+            "posteriorRelative": true,
+            "posteriorHandOrigin": {
+              "x": 0.0387,
+              "y": 0.0054,
+              "z": 0,
+              "spine": 0.3171
+            },
             "shoulderAim": {
               "grip": false,
               "palmNormal": false
@@ -1062,13 +1069,20 @@
             "bodySink": 0
           },
           "windup": {
-            "x": 0.27,
-            "y": 0.08,
+            "x": 0.0263,
+            "y": 0.6513,
             "z": 0.03,
             "pitch": 0,
             "yaw": 0,
             "bodyYaw": 0,
             "headRelative": false,
+            "posteriorRelative": true,
+            "posteriorHandOrigin": {
+              "x": 0.0387,
+              "y": 0.0054,
+              "z": 0,
+              "spine": 0.3171
+            },
             "shoulderAim": {
               "grip": false,
               "palmNormal": false
@@ -1098,13 +1112,20 @@
             "roll": 5
           },
           "strike": {
-            "x": 0.27,
-            "y": 0.08,
+            "x": 0.0263,
+            "y": 0.6513,
             "z": 0.03,
             "pitch": 0,
             "yaw": 0,
             "bodyYaw": 0,
             "headRelative": false,
+            "posteriorRelative": true,
+            "posteriorHandOrigin": {
+              "x": 0.0387,
+              "y": 0.0054,
+              "z": 0,
+              "spine": 0.3171
+            },
             "shoulderAim": {
               "grip": false,
               "palmNormal": false

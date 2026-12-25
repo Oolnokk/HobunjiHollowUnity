@@ -60,58 +60,66 @@
     rotationDeg: { x: 90, y: -1.987846675914698e-16, z: -178.43603708156874 },
     scaleRelativeToFront: 0.46 / 0.46, // Both parts were authored at the same 0.46 plane scale — kept as an explicit ratio rather than assuming equal.
   };
-  // Of the assembly's authored attachment tilt (x≈0°, y≈5.2°, z≈-72.4°),
-  // Z is the one clearly off a clean 90°-multiple — chooseKurrayaTwitchAxis
-  // in the reference mockup picks exactly this axis for this exact fit.
-  const KURRAYA_REST_ROTATION = { x: 0, y: 5.212597280558908 * Math.PI / 180, z: -72.398815421906 * Math.PI / 180 };
+  // The assembly's authored attachment tilt is the z slant alone. The mockup fit it came from also carried a y turn of
+  // about 5.2°, which angled the nut back into the portrait and had to be undone by hand in the editor; it is left out.
+  const KURRAYA_REST_ROTATION = { x: 0, y: 0, z: -72.398815421906 * Math.PI / 180 };
   const KURRAYA_TWITCH_AXIS = 'z';
-  // In game the whole authored hold is mirrored across the performer's midline: right hand on the neck,
-  // left hand plucking. The Attack Editor keeps authoring in the original (unmirrored) space.
+  // In game the instrument is held exactly at that tilt: left hand on the neck, right hand plucking.
   const KURRAYA_NECK_GRIP_HEIGHT = 0.23; // Fraction of the front plane's height above its centre where the fretting hand holds the neck.
 
   const FRET_HAND_SEAT = { x: 0, y: 0.2, z: -0.7, pitch: 25, yaw: 0, roll: 0 }; // Fretting hand relative to the neck grip, in hand heights along the hand's own axes: palm behind the neck, fingers hooked over its lower edge.
-  const REFERENCE_HOLD_BASE = { x: -0.205, y: 0.132 }; // Tool-hand anchor of the mao-ao body the note was authored on, avatar-local.
+  const REFERENCE_HOLD_BASE = { x: -0.205, y: 0.132, z: 0 }; // Tool-hand anchor of the mao-ao body the note was authored on, avatar-local.
 
-  function mirroredRestRotation() { return { x: KURRAYA_REST_ROTATION.x, y: -KURRAYA_REST_ROTATION.y, z: -KURRAYA_REST_ROTATION.z }; }
-  // Turns the authored free RIGHT hand (avatar-local) into the LEFT hand that renders as its reflection across the
-  // midline. Negating yaw/roll alone is not enough: the two hand models carry different built-in turns (the right one an
-  // extra half-turn), so that showed the palm instead of the back. Bases are model alignment + side turn, from
-  // rig.copyGripWristBasis; calibrationPosition is the model's offset from its socket, reflected with it.
-  function mirrorFreeHand(THREE, pose, rightBasis, leftBasis, calibrationPosition = null) {
+  // The authored free right (plucking) hand, avatar-local. rendered = where the hand model's origin belongs; the socket
+  // sits one calibration offset away.
+  function pluckHandPose(THREE, pose, calibrationPosition = null) {
     if (!THREE || !pose) return null;
     const num = value => Number(value) || 0, deg = Math.PI / 180;
-    const authored = new THREE.Quaternion().setFromEuler(new THREE.Euler(num(pose.pitch) * deg, num(pose.yaw) * deg, num(pose.roll) * deg, 'YXZ'));
-    const quaternion = authored.clone().multiply(rightBasis);
-    quaternion.set(quaternion.x, -quaternion.y, -quaternion.z, quaternion.w).multiply(leftBasis.clone().invert()).normalize();
+    const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(num(pose.pitch) * deg, num(pose.yaw) * deg, num(pose.roll) * deg, 'YXZ'));
     const rendered = new THREE.Vector3(num(calibrationPosition?.x), num(calibrationPosition?.y), num(calibrationPosition?.z))
-      .applyQuaternion(authored).add(new THREE.Vector3(num(pose.x), num(pose.y), num(pose.z)));
-    rendered.x = -rendered.x;
-    return { rendered, quaternion }; // rendered = where the hand model's origin belongs, avatar-local; the socket sits one calibration offset away.
+      .applyQuaternion(quaternion).add(new THREE.Vector3(num(pose.x), num(pose.y), num(pose.z)));
+    return { rendered, quaternion };
   }
+  const restQuaternion = (THREE) => new THREE.Quaternion().setFromEuler(new THREE.Euler(KURRAYA_REST_ROTATION.x, KURRAYA_REST_ROTATION.y, KURRAYA_REST_ROTATION.z));
   // The free hand is authored avatar-local on the reference body, but the instrument moves with species height and ground
   // clearance. Keep the hand's authored place ON THE INSTRUMENT: express it against the reference body's hold for this same
-  // note pose, then read it back from the live instrument. On the reference body this is an identity.
+  // note pose, then read it back from the live instrument.
+  // A posterior-relative pose carries posteriorHandOrigin (written by the editor's conversion) in place of the hand anchor.
   function pluckHandWorld(THREE, holder, rendered) {
     const assembly = liveAssembly(holder), pose = holder?.userData?.kurrayaPose;
     if (!assembly || !pose) return null;
     const num = value => Number(value) || 0, deg = Math.PI / 180, scale = Number(pose.scale) > 0 ? Number(pose.scale) : 1;
     assembly.updateMatrix();
+    const origin = (pose.posteriorRelative && pose.posteriorHandOrigin) || REFERENCE_HOLD_BASE;
     const reference = new THREE.Matrix4().compose(
-      new THREE.Vector3(-(REFERENCE_HOLD_BASE.x + num(pose.x)), REFERENCE_HOLD_BASE.y + num(pose.y), num(pose.z)),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(num(pose.pitch) * deg, -num(pose.yaw) * deg, -num(pose.roll) * deg, 'YXZ')),
-      new THREE.Vector3(scale, scale, scale)).multiply(assembly.matrix);
+      new THREE.Vector3(num(origin.x) + num(pose.x), num(origin.y) + num(pose.y) * (pose.posteriorRelative ? Number(origin.spine) || 1 : 1), num(origin.z) + num(pose.z)),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(num(pose.pitch) * deg, num(pose.yaw) * deg, num(pose.roll) * deg, 'YXZ')),
+      new THREE.Vector3(scale, scale, scale))
+      .multiply(new THREE.Matrix4().compose(assembly.position, restQuaternion(THREE), assembly.scale));
     assembly.updateWorldMatrix(true, false);
     return assembly.localToWorld(rendered.clone().applyMatrix4(reference.invert()));
   }
-  // Moves the fretting hand's socket onto the neck. The socket is the middle of the hand, so putting it on the neck itself
-  // made the flat neck cut through the palm; seat it in the hand's own frame instead. handUnit = rendered hand height.
-  function seatFretHand(THREE, holder, socket, handUnit) {
+  // Moves the fretting LEFT hand onto the neck. `socket` arrives as the authored primary grip, which is shaped for a right
+  // hand: seat it as one (the socket is the middle of the hand, so on the neck itself the flat neck would cut the palm),
+  // then render its reflection across the holder. The two hand models carry different built-in turns, hence the bases
+  // (from rig.copyGripWristBasis). handUnit = rendered hand height; offsetFor(q) = world calibration offset at that turn.
+  function seatFretHand(THREE, holder, socket, handUnit, rightBasis, leftBasis, offsetFor = null) {
     const neck = neckGripWorld(holder, new THREE.Vector3());
     if (!neck) return false;
-    const seat = FRET_HAND_SEAT;
-    socket.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(
-      seat.pitch * Math.PI / 180, seat.yaw * Math.PI / 180, seat.roll * Math.PI / 180, 'YXZ')));
-    socket.position.copy(neck).add(new THREE.Vector3(seat.x, seat.y, seat.z).multiplyScalar(handUnit).applyQuaternion(socket.quaternion));
+    const seat = FRET_HAND_SEAT, deg = Math.PI / 180;
+    const right = socket.quaternion.clone()
+      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(seat.pitch * deg, seat.yaw * deg, seat.roll * deg, 'YXZ')));
+    const frame = holder.getWorldQuaternion(new THREE.Quaternion()), unframe = frame.clone().invert();
+    const local = unframe.clone().multiply(right).multiply(rightBasis);
+    local.set(local.x, -local.y, -local.z, local.w);
+    local.multiply(new THREE.Quaternion(0, 1, 0, 0)); // Half-roll about the fingers: the palm faces up into the neck it sits under.
+    const left = frame.clone().multiply(local).multiply(leftBasis.clone().invert()).normalize();
+    const reach = new THREE.Vector3(seat.x, seat.y, seat.z).multiplyScalar(handUnit).applyQuaternion(right);
+    if (offsetFor) reach.add(offsetFor(right));
+    reach.applyQuaternion(unframe); reach.x = -reach.x; reach.applyQuaternion(frame);
+    socket.quaternion.copy(left);
+    socket.position.copy(neck).add(reach);
+    if (offsetFor) socket.position.sub(offsetFor(left));
     return true;
   }
   // World position of the neck grip on a live assembly (or on a holder wrapping one).
@@ -398,18 +406,16 @@
 
     group.userData.kurrayaAssembly = true;
     group.userData.kurrayaFrontHeight = frontH;
-    setAssemblyMirrored(group, !preview); // Editor previews pass `preview` and start in the unmirrored authoring space.
+    setAssemblyGameView(group, !preview); // Editor previews pass `preview` and start in the raw authoring space.
     return group;
   }
-  // Mirrored = as played in game. The Attack Editor flips between the two: game view, or raw authoring while a gizmo is active.
-  function setAssemblyMirrored(group, mirrored) {
-    if (!group?.userData?.kurrayaAssembly || group.userData.kurrayaMirrored === !!mirrored) return;
-    const rest = mirrored ? mirroredRestRotation() : KURRAYA_REST_ROTATION;
-    group.rotation.set(rest.x, rest.y, rest.z);
-    group.scale.x = mirrored ? -1 : 1; // With the negated y/z rest tilt this is an exact reflection across the midline.
-    if (mirrored) group.userData.kurrayaNeckY = group.userData.kurrayaFrontHeight * KURRAYA_NECK_GRIP_HEIGHT;
-    else delete group.userData.kurrayaNeckY; // Only the mirrored assembly takes the fretting/plucking hand placement.
-    group.userData.kurrayaMirrored = !!mirrored;
+  // Game view = as played. The Attack Editor flips between the two: game view, or raw authoring while a gizmo is active.
+  function setAssemblyGameView(group, gameView) {
+    if (!group?.userData?.kurrayaAssembly || group.userData.kurrayaGameView === !!gameView) return;
+    group.rotation.set(KURRAYA_REST_ROTATION.x, KURRAYA_REST_ROTATION.y, KURRAYA_REST_ROTATION.z);
+    if (gameView) group.userData.kurrayaNeckY = group.userData.kurrayaFrontHeight * KURRAYA_NECK_GRIP_HEIGHT;
+    else delete group.userData.kurrayaNeckY; // Only the game view takes the fretting/plucking hand placement.
+    group.userData.kurrayaGameView = !!gameView;
   }
 
   // The editor and runtime use the identical easing path. Only the neutral
@@ -430,7 +436,7 @@
       x:sample('x'),y:sample('y'),z:sample('z'),
       pitch:sample('pitch'),yaw:sample('yaw'),roll:sample('roll'),bodyYaw:sample('bodyYaw'),
       bodySink:sample('bodySink'), // Same phase easing as the editor; the player's existing leg/body composer consumes this.
-      scale:Number(phases.neutral.scale)||1,headRelative:note.headRelative===true,
+      scale:Number(phases.neutral.scale)||1,headRelative:note.headRelative===true,posteriorRelative:note.posteriorRelative===true,posteriorHandOrigin:phases.neutral.posteriorHandOrigin,
     };
   }
 
@@ -463,7 +469,7 @@
     }
     const axis=twitchState.axis; // Compatible fallback for pages not yet loading the new held-animation asset.
     if(twitchState.active)group.rotation[axis]=twitchState.base;
-    else twitchState.base=mirroredRestRotation()[axis];
+    else twitchState.base=KURRAYA_REST_ROTATION[axis];
     twitchState.active=true;
     twitchState.amplitude=Math.min(0.22,(Number(twitchState.amplitude)||0.04)+0.06+Math.random()*0.025);
     twitchState.startedAt=performance.now();
@@ -595,7 +601,8 @@
   // The instrument's centre hangs a fixed distance below the authored shoulder points. Species pose scaling alone put it at the
   // waist of tletingan and engh-sho, and the face is no guide either: heads sit much higher above the shoulders on those two.
   const SHOULDER_DROP = 0.096; // World units, measured on the kenkari and mao-ao holds that look right.
-  function hangFromShoulders(holder, avatar, pose, authoredNeutralY = null) {
+  const HEIGHT_REFERENCE_Y = 0.08; // The authored Neutral Y that hangs exactly SHOULDER_DROP below the shoulders.
+  function hangFromShoulders(holder, avatar, pose) {
     const parent = holder?.parent, rig = avatar?.parent, data = avatar?.userData;
     if (!parent || !rig || !data) return false;
     const targets = data.instanceHandShoulders || window.HobunjiSpeciesPoseScale?.shoulderTargetsFor?.(data.speciesId, data.gender); // Floor-relative, in the avatar's parent.
@@ -605,8 +612,32 @@
     const point = holder.position.clone().set(0, shoulderY, 0);
     parent.worldToLocal(rig.localToWorld(point));
     const height = point.y, stretchY = parent.getWorldScale(point).y || 1;
-    const neutralY = Number(authoredNeutralY ?? window.HeldActionAnimations?.kurrayaPlayNote?.poses?.neutral?.y) || 0; // The editor passes its unsaved Neutral.
-    holder.position.y = height - SHOULDER_DROP / stretchY + ((Number(pose?.y) || 0) - neutralY); // Authored vertical note movement still applies.
+    holder.position.y = height - SHOULDER_DROP / stretchY + ((Number(pose?.y) || 0) - HEIGHT_REFERENCE_Y);
+    return true;
+  }
+
+  // Posterior-relative poses (the third origin beside the hand/shoulder default and head-relative): x/y/z are the holder's
+  // offset from the body's hip point on its midline; y is a fraction of the spine (hip to neck base, stretch included), so
+  // long and short backs carry the object at the same place along them. posteriorY is the live leg rig's standingPosteriorY,
+  // in the avatar's parent frame. No arm, orbit or grip-scale mapping.
+  function spineLengthIn(parent, avatar) { // Spine length in `parent` units.
+    const neck = avatar?.userData?.neckRig;
+    const stretch = Math.max(0, Number(neck?.neckReachAppliedY) || 0); // A head hung low (mashtzarr) does not shorten the back.
+    const local = Number(neck?.spineBase?.y) + stretch - Number(neck?.spinePosteriorY);
+    if (!(local > 0) || !parent) return null;
+    avatar.updateWorldMatrix(true, false); parent.updateWorldMatrix(true, false);
+    const scale = avatar.position.clone();
+    const world = Math.abs(avatar.getWorldScale(scale).y);
+    return local * world / (Math.abs(parent.getWorldScale(scale).y) || 1);
+  }
+  function placeFromPosterior(holder, avatar, pose, posteriorY) {
+    const parent = holder?.parent, rig = avatar?.parent || parent, hip = Number(posteriorY);
+    const spine = spineLengthIn(parent, avatar);
+    if (!parent || !Number.isFinite(hip) || spine === null) return false;
+    rig.updateWorldMatrix(true, false); parent.updateWorldMatrix(true, false);
+    const origin = holder.position.clone().set(0, hip, 0);
+    parent.worldToLocal(rig.localToWorld(origin));
+    holder.position.set(origin.x + (Number(pose?.x) || 0), origin.y + (Number(pose?.y) || 0) * spine, origin.z + (Number(pose?.z) || 0));
     return true;
   }
 
@@ -614,14 +645,17 @@
     if (!holder?.position?.set || !holder?.rotation?.set || !holder?.scale?.setScalar || !pose) return false;
     if (holder.userData) holder.userData.kurrayaPose = pose; // Read by pluckHandWorld so the hand uses this exact note frame.
     const value = key => Number.isFinite(Number(pose[key])) ? Number(pose[key]) : 0; // All editor channels stay finite before reaching a Three.js transform.
-    holder.position.set(-((Number(baseX) || 0) + value('x')), (Number(baseY) || 0) + value('y'), value('z')); // Mirrored: see KURRAYA_NECK_GRIP_HEIGHT.
-    if (speciesPose) window.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position, speciesPose); // Same authored species/height/orbit mapping as the editor preview.
+    holder.position.set((Number(baseX) || 0) + value('x'), (Number(baseY) || 0) + value('y'), value('z'));
+    if (!pose.posteriorRelative && speciesPose) window.HobunjiSpeciesPoseScale?.transformPosePoint?.(holder.position, speciesPose); // Same authored species/height/orbit mapping as the editor preview.
     const deg = Math.PI / 180;
-    holder.rotation.set(value('pitch') * deg, -value('yaw') * deg, -value('roll') * deg, 'YXZ'); // Yaw × Pitch × Roll, identical to the editor's qYaw*qPitch*qRoll.
+    holder.rotation.set(value('pitch') * deg, value('yaw') * deg, value('roll') * deg, 'YXZ'); // Yaw × Pitch × Roll, identical to the editor's qYaw*qPitch*qRoll.
     const effectiveScale = bodyScale(pose, speciesPose?.speciesId, speciesPose?.gender, null, holder.parent); // Constant throughout a note.
     holder.scale.setScalar(effectiveScale);
-    window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
-    hangFromShoulders(holder, speciesPose?.avatar, pose, speciesPose?.neutralY);
+    if (pose.posteriorRelative) placeFromPosterior(holder, speciesPose?.avatar, pose, speciesPose?.posteriorY);
+    else {
+      window.SharedAttackPose?.anchorScaleAtPoint?.(holder, grip, effectiveScale); // Editor pivots scaled instruments on this same authored main-hand grip.
+      hangFromShoulders(holder, speciesPose?.avatar, pose);
+    }
     return true;
   }
 
@@ -813,7 +847,7 @@
     }
     if(root.parent!==scene)scene.add(root); // Reparent on farm, town or ruin transitions.
     fluteState.frame.cameraPosition=camera?.position || null;
-    window.SharedAttackPose.placeAtMouth(root,fluteState.frame,pose,Number(pose.scale)||1,null);
+    window.SharedAttackPose.placeAtMouth(root,fluteState.frame,pose,(Number(pose.scale)||1)*(window.HobunjiHandToolGrips?.speciesSizeFor?.(avatar.userData?.speciesId)||1),null);
     root.visible=true;
     fluteState.anchorStatus='anchored';
   }
@@ -833,8 +867,8 @@
     return {active:fluteState.active,mounted:!!fluteState.root?.parent,visible:!!fluteState.root?.visible,ready:!!fluteState.root?.children.length,anchorStatus:fluteState.anchorStatus,loads:fluteState.loads,failures:fluteState.failures,noteCount:fluteState.noteCount,noteActive:fluteState.noteStartedAt!==null,error:fluteState.lastError};
   }
 
-  window.KurrayaInstrument = { init, buildAssembly, setAssemblyMirrored, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
-    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, mirrorFreeHand, bodyScale, hangFromShoulders, pluckHandWorld, seatFretHand, neckGripWorld,
+  window.KurrayaInstrument = { init, buildAssembly, setAssemblyGameView, newTwitchState, triggerTwitch, updateTwitch, npcNoteProgress, npcNotePose,
+    beginPlayerKurraya, playPlayerKurrayaNote, endPlayerKurraya, playerHeldPose, applyPlayerHeldPose, playerRightHandPose, playerGripAnimationState, playerKurrayaHandTarget, pluckHandPose, bodyScale, hangFromShoulders, spineLengthIn, placeFromPosterior, pluckHandWorld, seatFretHand, neckGripWorld,
     beginFlute, playFluteNote, endFlute, fluteHandTarget, notePoseAt, fluteDiagnostics, prepareFluteCanvas,
     advanceFluteNote, fluteNotePose: () => fluteState.notePose,
     advancePlayerKurrayaNote, kurrayaNotePose: () => playerKurrayaNote.notePose,

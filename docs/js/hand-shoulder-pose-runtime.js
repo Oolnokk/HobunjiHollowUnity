@@ -372,11 +372,8 @@
 
     const instrument = playingInstrumentFor(avatarRoot);
     if (instrument) {
-      const mirrored = instrument.key === 'kurraya'; // The in-game Kurraya hold is mirrored, so each arm uses the other side's authored elbow.
-      const point = elbowAt(instrument.progress, instrument.action, instrument.action.poses, instrument.action.sequence,
-        mirrored ? (side === 'left' ? 'right' : 'left') : side);
-      return mirrored ? mirrorElbowPoint(point, -1) : point;
-    } // Authored plucking/flute elbow targets drive the same timeline as the holder and right hand.
+      return elbowAt(instrument.progress, instrument.action, instrument.action.poses, instrument.action.sequence, side); // Authored plucking/flute elbow targets drive the same timeline as the holder and right hand.
+    }
     const owned = avatarRoot?.userData;
     if (owned?.proceduralHandToolHolder?.parent && owned.proceduralHandPreviewStance) {
       return elbowPointFromPose(owned.proceduralHandPreviewStance, side);

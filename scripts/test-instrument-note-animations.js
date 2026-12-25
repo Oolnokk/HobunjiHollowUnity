@@ -66,21 +66,26 @@ for (const [key, action] of Object.entries({flutePlayNote,kurrayaPlayNote})) {
 }
 assert.equal(flutePlayNote.headRelative, true, 'flute remains mouth anchored');
 assert.equal(kurrayaPlayNote.headRelative, false, 'Kurraya stays in its normal held-tool space');
+assert.equal(kurrayaPlayNote.posteriorRelative, true, 'Kurraya is placed from the hips, as authored');
+const posterior={posteriorRelative:true,posteriorHandOrigin:{x:0.0387,y:0.0054,z:0,spine:0.3171}};
 const suppliedNotePose = { // Every channel in the latest authored export is checked, including intentionally different rolls.
   neutral:{
-    x:0.27,y:0.08,z:0.03,pitch:0,yaw:0,roll:7,bodyYaw:0,scale:0.85,headRelative:false,
+    ...posterior,
+    x:0.0263,y:0.6513,z:0.03,pitch:0,yaw:0,roll:7,bodyYaw:0,scale:0.85,headRelative:false,
     shoulderAim:{grip:false,palmNormal:false},secondaryGrip:{enabled:true,percent:50,primaryPercent:50},
     dualWield:{enabled:false},elbows:{left:{x:0.155,y:-0.195,z:0}},
     rightHand:{enabled:true,x:-0.13,y:0.07,z:0.085,roll:52},bodySink:0,
   },
   windup:{
-    x:0.27,y:0.08,z:0.03,pitch:0,yaw:0,bodyYaw:0,roll:5,headRelative:false,
+    ...posterior,
+    x:0.0263,y:0.6513,z:0.03,pitch:0,yaw:0,bodyYaw:0,roll:5,headRelative:false,
     shoulderAim:{grip:false,palmNormal:false},secondaryGrip:{enabled:true,percent:50,primaryPercent:50},
     dualWield:{enabled:false},elbows:{left:{x:0.155,y:-0.195,z:0}},
     rightHand:{enabled:true,x:-0.13,y:0.07,z:0.085,roll:52},
   },
   strike:{
-    x:0.27,y:0.08,z:0.03,pitch:0,yaw:0,bodyYaw:0,roll:11,headRelative:false,
+    ...posterior,
+    x:0.0263,y:0.6513,z:0.03,pitch:0,yaw:0,bodyYaw:0,roll:11,headRelative:false,
     shoulderAim:{grip:false,palmNormal:false},secondaryGrip:{enabled:true,percent:50,primaryPercent:50},
     dualWield:{enabled:false},elbows:{left:{x:0.155,y:-0.15,z:0.02},right:{x:-0.17,y:-0.28,z:0.11}},
     rightHand:{enabled:true,x:-0.13,y:0.1,z:0.085,roll:52},bodySink:3,
@@ -173,6 +178,12 @@ const branchStart=gameSource.indexOf('        if (isKurraya) {\n          // The
 const branchEnd=gameSource.indexOf('        } else if (isThrowFlaskItem(item)',branchStart);
 assert(branchStart>=0&&branchEnd>branchStart,'game must delegate the held Kurraya pose to the shared instrument owner');
 const playerFacing=Math.PI/3, playerMesh={rotation:{y:0}}; // World-facing player with a real held-item parent.
+// Identity-transform body with a 0.4 spine and hips at 0.35, the frame a posterior-relative note is placed in.
+const bodyFrame={position:{clone:()=>({})},updateWorldMatrix(){},getWorldScale:()=>({x:1,y:1,z:1}),localToWorld:v=>v,worldToLocal:v=>v};
+const avatarGroup={...bodyFrame,parent:bodyFrame,position:{clone:()=>({})},userData:{neckRig:{spineBase:{y:0.3},spinePosteriorY:-0.1}}};
+heldTransform.parent=bodyFrame;
+heldTransform.position.clone=()=>({set(x,y,z){return Object.assign(this,{x,y,z});}});
+window.PlayerBodyTransformComposer={getPosteriorY:()=>0.35};
 const authoredGrip={x:0.15,y:0,z:0}; // Editor's cached primary grip pivot is handed to the game unchanged.
 const gripCache=new Map([['kurraya|melee|mao-ao|male',authoredGrip]]); // Avoids a grip query on every game frame.
 const anchorCalls=[]; // The shared editor scale-pivot helper must be called with the same holder and grip.
@@ -180,21 +191,17 @@ window.SharedAttackPose={anchorScaleAtPoint:(holder,grip,scale)=>anchorCalls.pus
 vm.runInNewContext(gameSource.slice(branchStart,branchEnd)+'        }',{
   isKurraya:true,window,heldItemHolder:heldTransform,_gripAnchorCache:gripCache,playerToolBaseX:-0.45,playerToolBaseY:0.45,
   playerAvatarModelHeight:0.9,playerArmLength:0.558,playerPoseOrbitScale:1,playerPoseCentroidY:0.45, // Isolated game-branch fixture: real player portrait's body-centroid orbit pivot.
-  playerFacing,playerMesh,playerAvatarGroup:null,playerPoseIdentity:()=>({speciesId:'mao-ao',gender:'male'}),
+  playerFacing,playerMesh,playerAvatarGroup:avatarGroup,playerPoseIdentity:()=>({speciesId:'mao-ao',gender:'male'}),
   THREE:{MathUtils:{degToRad:value=>value*Math.PI/180}},
 });
-assert(Math.abs(heldTransform.position.x+(-0.45+0.27))<1e-9,'editor X offset must replace the old hard-coded chest pose (mirrored in game)');
-assert(Math.abs(heldTransform.position.y-(0.45+0.08))<1e-9,'editor Y offset must replace the old hard-coded chest pose');
-assert(Math.abs(heldTransform.rotation.z+11*Math.PI/180)<1e-9,'editor Strike roll must reach the outer holder');
+assert(Math.abs(heldTransform.position.x-0.0263)<1e-9,'editor X offset is measured from the body midline');
+assert(Math.abs(heldTransform.position.y-(0.35+0.6513*0.4))<1e-9,'editor Y is a fraction of the spine above the hips');
+assert(Math.abs(heldTransform.rotation.z-11*Math.PI/180)<1e-9,'editor Strike roll must reach the outer holder');
 assert.equal(heldTransform.rotation.order,'YXZ','editor pose yaw/pitch/roll composition must match the game');
 assert(Math.abs(heldTransform.scale.x-0.58)<1e-9,'the shared instrument size must apply to the holder');
-assert.equal(anchorCalls.length,1,'the scaled instrument must pivot around the editor grip');
-assert.equal(anchorCalls[0].holder,heldTransform,'grip scale correction must move the actual held-item holder');
-assert.equal(anchorCalls[0].grip,authoredGrip,'gameplay must reuse the same Kurraya primary grip as the editor');
-assert.equal(anchorCalls[0].scale,heldTransform.scale.x,'the grip pivot uses the rendered holder scale');
+assert.equal(anchorCalls.length,0,'a hip-placed instrument is not re-pivoted about the hand grip');
 assert.equal(playerMesh.rotation.y,playerFacing,'instrument body yaw must not inherit an unrelated weapon swing');
-assert.equal(speciesPoseOptions.speciesId,'mao-ao','live pose must use the editor species scaling path');
-assert.equal(speciesPoseOptions.baseY,0.45,'live pose must use the unscaled floor-relative hand anchor');
+assert.equal(speciesPoseOptions,null,'a hip-placed note skips the hand orbit and species grip mapping');
 clock.ms=playerNoteStart+kurrayaPlayNote.durationS*1000+1;
 api.advancePlayerKurrayaNote(clock.ms);
 assert.equal(api.playerHeldPose().roll,7,'finished note must return to the editor Neutral rather than retaining Strike');
@@ -268,14 +275,14 @@ const playerAvatar={parent:playerMesh},npcAvatar={parent:{}};
 api.beginPlayerKurraya();
 assert.equal(shoulder.currentWeights('right',playerAvatar).grip,0,'Kurraya Neutral must honor the editor shoulder grip toggle');
 assert.equal(shoulder.currentWeights('left',playerAvatar).palmNormal,0,'Kurraya Neutral must honor the editor left-hand shoulder toggle');
-assert.equal(shoulder.currentElbow('right',playerAvatar).x,-0.155,'mirrored Kurraya Neutral must put the authored left elbow on the right arm');
+assert.equal(shoulder.currentElbow('left',playerAvatar).x,0.155,'Kurraya Neutral must keep the authored neck-hand elbow on the left arm');
 assert.equal(shoulder.currentElbow('right',npcAvatar),null,'player musical elbows must not transfer to NPCs');
 assert.equal(shoulder.currentWeights('right',npcAvatar).grip,1,'non-player shoulders remain in their own idle pose');
 api.playPlayerKurrayaNote();
 const elbowStart=clock.ms;
 clock.ms=elbowStart+kurrayaPlayNote.durationS*1000*kurrayaPlayNote.strikeFrac;
 api.advancePlayerKurrayaNote(clock.ms);
-assert(Math.abs(shoulder.currentElbow('left',playerAvatar).y+0.28)<1e-9,'Kurraya Strike must raise and aim the authored plucking elbow on the left arm');
+assert(Math.abs(shoulder.currentElbow('right',playerAvatar).y+0.28)<1e-9,'Kurraya Strike must raise and aim the authored plucking elbow on the right arm');
 api.endPlayerKurraya();
 api.beginFlute();
 assert.equal(api.activePlayerInstrument(),'flute','Flute must own the same shared elbow/shoulder timeline');

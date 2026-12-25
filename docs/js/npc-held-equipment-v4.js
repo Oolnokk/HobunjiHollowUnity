@@ -207,8 +207,8 @@
     const holderParent = holder?.parent || walker?.root;
     if (!three || !sourceParent || !holderParent || !pose) return false;
     const anchor = anchorFor(walker);
-    const bag = scratch(), mirrored = gripToolKey === 'kurraya', p = bag.p.set((mirrored ? -1 : 1) * (anchor.x + (Number(pose.x) || 0)), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
-    const q = poseQuaternion(mirrored ? { ...pose, yaw: -(Number(pose.yaw) || 0), roll: -(Number(pose.roll) || 0) } : pose, !separatedBodyYaw); // Fallback only: if no body wrapper exists yet, preserve the old combined orientation temporarily.
+    const bag = scratch(), p = bag.p.set((anchor.x + (Number(pose.x) || 0)), anchor.y + (Number(pose.y) || 0), Number(pose.z) || 0);
+    const q = poseQuaternion(pose, !separatedBodyYaw); // Fallback only: if no body wrapper exists yet, preserve the old combined orientation temporarily.
     if (!q) return false;
     sourceParent.updateWorldMatrix?.(true, false);
     holderParent.updateWorldMatrix?.(true, false);
@@ -661,7 +661,8 @@
       performerData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male', Number(performerData?.proceduralHandRigScaleY) || null, holder.parent));
     if (!pose || !setHolderPose(state, holder, pose, 'kurraya', scale)) return false;
     holder.userData.kurrayaPose = pose; // The plucking hand is placed against this same note frame (KurrayaInstrument.pluckHandWorld).
-    instrument.hangFromShoulders(holder, performer, pose); // Same height below the shoulders as the player.
+    if (pose.posteriorRelative) instrument.placeFromPosterior(holder, performer, pose, walker.legs?.standingPosteriorY); // Same hip origin as the player.
+    else instrument.hangFromShoulders(holder, performer, pose); // Same height below the shoulders as the player.
     holder.scale.setScalar(scale); // Neutral owns the visual scale across the whole note.
     const avatar = performer; // The existing procedural hand driver handles grip, elbow and free plucking hand at render time.
     if (avatar) {
