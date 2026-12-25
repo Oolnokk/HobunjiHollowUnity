@@ -720,26 +720,31 @@
     renderDelverCredit(list);
     // Captain registration uses Garanki's existing licensed services without requiring artifact donations.
     const captains = window.BanditCaptainArmaments;
-    const captainWeapons = captains?.boundWeaponsInInventory?.() || [];
+    const boundCaptains = captains?.boundWeaponsInInventory?.() || [];
+    const captainWeapons = boundCaptains.filter(entry => entry.record.origin !== 'Fey');
+    const feyCaptains = boundCaptains.filter(entry => entry.record.origin === 'Fey'); // Fey magic is never registered; these list with the bound relics below.
+    const captainRow = ({ boundKey, record }, verb) => {
+      const price = captains.registrationPrice(record);
+      const feyBlocked = record.origin === 'Fey' && !feyServiceUnlocked();
+      const licensed = window.DelversGuild?.isMember?.() === true;
+      return row('🗡️', esc(captains.boundLabel(record)),
+        esc(describeEnchantments(record.enchantments).join(' · ')),
+        [button(feyBlocked ? 'Finish The Knotworked Armament' : !licensed ? 'Guild license required' : `${verb} (${price}g)`,
+          () => captains.registerBoundWeapon(boundKey), !licensed || feyBlocked || !Number.isFinite(price) || (deps.inventory.gold || 0) < price)]);
+    };
     if (captainWeapons.length) {
       list.appendChild(heading('Captain weapon registration'));
       list.appendChild(note("A Delver's Guild license permits re-registration. Garanki learns the weapon's enchantments when its binding is transferred to you."));
-      for (const { boundKey, record } of captainWeapons) {
-        const price = captains.registrationPrice(record);
-        const feyBlocked = record.origin === 'Fey' && !feyServiceUnlocked();
-        const licensed = window.DelversGuild?.isMember?.() === true;
-        list.appendChild(row('🗡️', esc(captains.boundLabel(record)),
-          esc(describeEnchantments(record.enchantments).join(' · ')),
-          [button(feyBlocked ? 'Finish The Knotworked Armament' : !licensed ? 'Guild license required' : `Re-register (${price}g)`,
-            () => captains.registerBoundWeapon(boundKey), !licensed || feyBlocked || !Number.isFinite(price) || (deps.inventory.gold || 0) < price)]));
-      }
+      for (const entry of captainWeapons) list.appendChild(captainRow(entry, 'Re-register'));
     }
     // Bound relics
     list.appendChild(heading(feyServiceUnlocked() ? 'Bound relics · Harlyao and Fey' : 'Bound relics · Harlyao'));
     if (!window.ArtifactCollection?.unlocked?.('unbind')) list.appendChild(note('Donate your first artifact to unlock weapon unbinding.'));
     const allBound = boundRelicsInInventory(); // Kept intact while the menu hides Fey origins until the investigation is complete.
     const bound = allBound.filter(relic => relic.origin !== 'Fey' || feyServiceUnlocked());
-    if (!bound.length) list.appendChild(note('Bring Garanki a bound relic from a Harlyao boss vault.'));
+    if (!bound.length && !feyCaptains.length) list.appendChild(note('Bring Garanki a bound relic from a Harlyao boss vault.'));
+    if (feyCaptains.length || bound.some(relic => relic.origin === 'Fey')) list.appendChild(note('Fey weapons need no registration. Under the law there are no Fey, and Fey magic is just people getting all worked up.'));
+    for (const entry of feyCaptains) list.appendChild(captainRow(entry, 'Pretend to unbind'));
     if (!feyServiceUnlocked() && allBound.some(relic => relic.origin === 'Fey')) list.appendChild(note('Garanki does not believe the knotworked weapon is magical. Follow The Knotworked Armament to persuade him.'));
     for (const relic of bound) {
       const price = unbindPrice(relic.enchantments, relic.origin);
