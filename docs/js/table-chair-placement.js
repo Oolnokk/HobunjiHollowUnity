@@ -25,6 +25,65 @@
   function modeForTable(key) {
     return /round/i.test(String(key || '')) ? 'orbit' : 'edge';
   }
+  // ── Seat slots ─────────────────────────────────────────────────────────
+  // Players pick slots, never free angles or distances. Each table side is cut into one slot per tile of its length
+  // (pizza slices of that side's quarter turn on a round table), listed clockwise seen from above, starting at the
+  // north (local -z) side. A seat wider than one tile takes that many neighbouring slots on one side.
+  const SIDE_ORDER = Object.freeze(['back', 'right', 'front', 'left']); // Clockwise.
+  const SIDE_ANGLE = Object.freeze({ back: 180, right: 90, front: 0, left: 270 }); // localPosition's atan2(x, z) angles.
+  const SIDE_NAMES = Object.freeze({ back: 'North', right: 'East', front: 'South', left: 'West' }); // For an unrotated table.
+  const ORBIT_DISTANCE = 0.6, EDGE_DISTANCE = 0.5;
+  // Share of a seat's tile footprint its mesh really fills (chairs are about half a tile), used for clearance tests.
+  const SEAT_BODY = 0.7;
+  const sideLength = (side, width, depth) => Math.max(1, Math.round(side === 'back' || side === 'front' ? width : depth));
+
+  function slots(tableKey, width, depth, seatWidth = 1) {
+    const mode = modeForTable(tableKey), span = Math.max(1, Math.round(finite(seatWidth, 1))), out = [];
+    for (const side of SIDE_ORDER) {
+      const count = sideLength(side, width, depth);
+      for (let index = 0; index + span <= count; index++) { // index counts clockwise along the side.
+        const middle = (index + span / 2) / count;
+        const descriptor = mode === 'orbit'
+          ? { mode, angleDeg: (SIDE_ANGLE[side] - (middle - 0.5) * 90 + 360) % 360, distance: ORBIT_DISTANCE }
+          : { mode, side, along: side === 'back' || side === 'right' ? middle : 1 - middle, distance: EDGE_DISTANCE };
+        out.push({ id: `${side}:${index}`, side, index, span, count, descriptor,
+          label: `${SIDE_NAMES[side]} side${count > span ? `, seat ${index + 1}` : ''}` });
+      }
+    }
+    return out;
+  }
+
+  // Which side and slots a saved attachment covers (also for chairs placed before slots existed).
+  function coverage(descriptor, width, depth, seatWidth = 1) {
+    const placement = normalize(descriptor);
+    if (!placement) return null;
+    let side, middle;
+    if (placement.mode === 'orbit') {
+      side = ['front', 'right', 'back', 'left'][Math.floor(((placement.angleDeg + 45) % 360) / 90)];
+      let offset = placement.angleDeg - SIDE_ANGLE[side];
+      if (offset > 180) offset -= 360;
+      if (offset < -180) offset += 360;
+      middle = 0.5 - offset / 90;
+    } else {
+      side = placement.side;
+      middle = side === 'back' || side === 'right' ? placement.along : 1 - placement.along;
+    }
+    const count = sideLength(side, width, depth), span = Math.min(count, Math.max(1, Math.round(finite(seatWidth, 1))));
+    const first = Math.max(0, Math.min(count - span, Math.round(middle * count - span / 2)));
+    return { side, ids: Array.from({ length: span }, (_, i) => `${side}:${first + i}`) };
+  }
+
+  // Table-local centres of the one-tile-deep strip that must be clear along a side.
+  function sideCells(side, width, depth) {
+    const count = sideLength(side, width, depth);
+    return Array.from({ length: count }, (_, i) => {
+      const along = i + 0.5 - count / 2;
+      if (side === 'back') return { x: along, z: -depth / 2 - 0.5 };
+      if (side === 'front') return { x: along, z: depth / 2 + 0.5 };
+      return { x: (side === 'right' ? 1 : -1) * (width / 2 + 0.5), z: along };
+    });
+  }
+
   function localPosition(descriptor, width, depth) {
     const placement = normalize(descriptor);
     if (!placement) return null;
@@ -56,7 +115,13 @@
       Math.max(0.1, finite(footprint.depth, 1)) * sz);
     if (!placement) return false;
     const target = table.localToWorld(new window.THREE.Vector3(placement.x / sx, 0, placement.z / sz));
-    const center = table.getWorldPosition(new window.THREE.Vector3());
+    // Round tables: face the centre. Flat tables: sit square to the edge, so neighbours never turn into each other.
+    const normal = normalize(descriptor);
+    const center = normal.mode === 'edge'
+      ? table.localToWorld(new window.THREE.Vector3(
+        normal.side === 'front' || normal.side === 'back' ? placement.x / sx : 0, 0,
+        normal.side === 'left' || normal.side === 'right' ? placement.z / sz : 0))
+      : table.getWorldPosition(new window.THREE.Vector3());
     const currentWorld = chair.getWorldPosition ? chair.getWorldPosition(new window.THREE.Vector3()) : chair.position;
     target.y = currentWorld.y; // Seating height comes from the existing furniture grounding, never the tabletop.
     let localTarget = target, localCenter = center;
@@ -114,5 +179,5 @@
     }
     return moved;
   }
-  window.TableChairPlacement = Object.freeze({ normalize, modeForTable, localPosition, overlapsFootprints, apply, refreshArea });
+  window.TableChairPlacement = Object.freeze({ normalize, modeForTable, slots, coverage, sideCells, SEAT_BODY, localPosition, overlapsFootprints, apply, refreshArea });
 })();
