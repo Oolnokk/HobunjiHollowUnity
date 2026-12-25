@@ -61,6 +61,7 @@
     MEMBERS_MIN: 3,
     MEMBERS_MAX: 4,
     MEMBER_SPACING_TILES: 1.4,
+    MEMBER_MIN_SEPARATION_TILES: 1, // No two traders are ever given spots closer than this, across every caravan sharing an area.
     MATERIALIZE_RADIUS_TILES: 70,
     RELEASE_RADIUS_TILES: 90,
     COMPASS_RADIUS_TILES: 60,
@@ -762,6 +763,36 @@
     return roll < .1 ? 'longoran' : roll < .4 ? 'nuhongan' : 'tletingan';
   }
 
+  // Lore: each trader wears two dye colors taken from aspects of their soul.
+  // Seeded apart from the caravan rng so it never shifts stock or species rolls,
+  // and derivable for members saved before soul dyes existed.
+  function rollSoulDyes(seedText) {
+    const ids = (window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []).filter(dye => (dye.group || 'cloth') === 'cloth').map(dye => dye.id);
+    return ids.length < 2 ? [] : shuffled(seededRng(`${seedText}:soul-dyes`), ids).slice(0, 2);
+  }
+
+  // Primary color of each garment slot (0 = first soul dye, 1 = second), chosen so
+  // even a sparse outfit shows both; the trim/pattern channels take the other one.
+  const SOUL_DYE_BY_TINT = Object.freeze({ CLOTH: 0, HOOD: 0, MASK: 0, PANTS: 1, TORSO: 1, HAT: 1 });
+
+  function applySoulDyes(roster, soulDyes) {
+    if (soulDyes?.length !== 2) return roster;
+    const prior = roster.appliedDyes || {};
+    const dyes = { ...prior };
+    for (const [tint, first] of Object.entries(SOUL_DYE_BY_TINT)) {
+      dyes[tint] = soulDyes[first];
+      dyes[`${tint}_B`] = dyes[`${tint}_C`] = soulDyes[1 - first];
+    }
+    // Leather, fiber and varnished pieces are not cloth: their main channel keeps its material finish.
+    for (const id of (roster.equippedCosmetics || [])) {
+      if ((window.ClothingDyeGroups?.groupFor?.(id) || 'cloth') === 'cloth') continue;
+      const tint = /mask/.test(id) ? 'MASK' : /bandolier/.test(id) ? 'TORSO' : 'HAT';
+      if (prior[tint]) dyes[tint] = prior[tint]; else delete dyes[tint];
+    }
+    roster.appliedDyes = dyes;
+    return roster;
+  }
+
   function createCaravan(day) {
     const id = `caravan_${day}_${++state.seq}`;
     const rng = seededRng(`${worldSeedLabel()}:${id}`);
@@ -771,7 +802,8 @@
     for (let i = 0; i < memberCount; i++) {
       const gender = 'male'; // Slagothim caravan merchants are exclusively male; other Slagothim remain unrestricted.
       const speciesId = rollTraderSpecies(rng); // Target 60% Tletingan, 30% Nuhongan, 10% Longoran.
-      members.push({ index: i, gender, speciesId, name: memberName(`${worldSeedLabel()}:${id}:${i}`, gender), roster: null });
+      const seedText = `${worldSeedLabel()}:${id}:${i}`;
+      members.push({ index: i, gender, speciesId, name: memberName(seedText, gender), soulDyes: rollSoulDyes(seedText), roster: null });
     }
     return {
       id, day, legs, destination, members,
@@ -916,6 +948,8 @@
     const roster = member.roster || { appearance: { speciesId, gender: member.gender, cosmetics: {} }, equippedCosmetics: [], appliedDyes: {} };
     // Equip real trousers before building the walker; cached rosters retain their existing garment and dye.
     window.PantsGarmentRenderer?.ensureNpcPants?.(roster);
+    if (member.soulDyes?.length !== 2) member.soulDyes = rollSoulDyes(`${worldSeedLabel()}:${caravan.id}:${member.index}`);
+    applySoulDyes(roster, member.soulDyes); // After pants, so every worn cloth piece (including older saved rosters) follows the rule.
     const greeting = pick(Math.random, [
       'Goods from past the southern road, friend. Have a look.',
       'Hobunji Hollow is growing. Good — growing towns buy.',
@@ -1033,26 +1067,70 @@
     return { x: fallback?.x ?? x, z: fallback?.z ?? z };
   }
 
-  // Desired tile-space position for one member: single file behind the
-  // leader while walking, a loose ring around the leader while stopped.
-  function memberTarget(caravan, index, route, nowHours = worldHours()) {
-    const lead = pointAt(route, caravan.dist);
-    if (isStopped(caravan, nowHours ?? 0)) {
-      if (index === 0) return { ...safeMemberPoint(route, lead.x, lead.z), moving: false };
-      const angle = (index / Math.max(1, caravan.members.length - 1)) * Math.PI * 2;
-      return { ...safeMemberPoint(route, lead.x + Math.cos(angle) * 1.2, lead.z + Math.sin(angle) * 1.2), moving: false };
+  // Snapping blocked spots to open ground can send two traders to the same tile,
+  // so each spot is also kept clear of every spot already handed out.
+  function spacedMemberPoint(route, x, z, taken) {
+    const min = TUNING.MEMBER_MIN_SEPARATION_TILES - 1e-6;
+    const clear = point => taken.every(other => Math.hypot(point.x - other.x, point.z - other.z) >= min);
+    const safe = safeMemberPoint(route, x, z);
+    const grid = route?.grid;
+    if (clear(safe) || !grid) return safe;
+    let best = null, bestDistance = Infinity;
+    for (let r = Math.floor(safe.z) - 4; r <= Math.floor(safe.z) + 4; r++) {
+      for (let c = Math.floor(safe.x) - 4; c <= Math.floor(safe.x) + 4; c++) {
+        const point = { x: c + 0.5, z: r + 0.5 };
+        const distance = Math.hypot(point.x - x, point.z - z);
+        if (distance >= bestDistance || !passable(grid, c, r) || isReservedMarketTile(grid, c, r) || !clear(point)) continue;
+        best = point; bestDistance = distance;
+      }
     }
-    const along = pointAt(route, caravan.dist - index * TUNING.MEMBER_SPACING_TILES);
-    const side = index === 0 ? 0 : (index % 2 ? 0.35 : -0.35);
-    return { ...safeMemberPoint(route, along.x - along.dz * side, along.z + along.dx * side), dx: along.dx, dz: along.dz, moving: true };
+    return best || safe;
+  }
+
+  // Desired tile-space positions for one caravan: single file behind the
+  // leader while walking, a loose ring around the leader while stopped.
+  function formationFor(caravan, route, nowHours, taken) {
+    const lead = pointAt(route, caravan.dist);
+    const stopped = isStopped(caravan, nowHours ?? 0);
+    return caravan.members.map((member, index) => {
+      let x = lead.x, z = lead.z, heading = null;
+      if (stopped && index > 0) {
+        const angle = (index / Math.max(1, caravan.members.length - 1)) * Math.PI * 2;
+        x += Math.cos(angle) * 1.2; z += Math.sin(angle) * 1.2;
+      } else if (!stopped) {
+        heading = pointAt(route, caravan.dist - index * TUNING.MEMBER_SPACING_TILES);
+        const side = index === 0 ? 0 : (index % 2 ? 0.35 : -0.35);
+        x = heading.x - heading.dz * side; z = heading.z + heading.dx * side;
+      }
+      const spot = spacedMemberPoint(route, x, z, taken);
+      taken.push(spot);
+      return heading ? { ...spot, dx: heading.dx, dz: heading.dz, moving: true } : { ...spot, moving: false };
+    });
+  }
+
+  // Caravans claim spots in spawn order, so two sharing a market don't pile up.
+  function memberTargets(caravan, route, nowHours = worldHours()) {
+    const taken = [];
+    for (const other of state.caravans) {
+      if (other === caravan) break;
+      if (caravanArea(other) !== caravanArea(caravan)) continue;
+      const otherRoute = legRoute(other);
+      if (otherRoute) formationFor(other, otherRoute, nowHours, taken);
+    }
+    return formationFor(caravan, route, nowHours, taken);
+  }
+
+  function memberTarget(caravan, index, route, nowHours = worldHours()) {
+    return memberTargets(caravan, route, nowHours)[index];
   }
 
   function steerWalkers(caravan, dt, nowHours, playerTile) {
     const route = legRoute(caravan);
     if (!route || !caravan._walkers) return;
     const area = caravanArea(caravan);
+    const targets = memberTargets(caravan, route, nowHours);
     caravan._walkers.forEach((walker, index) => {
-      const target = memberTarget(caravan, index, route, nowHours);
+      const target = targets[index];
       const root = walker.root;
       const dx = target.x - root.position.x, dz = target.z - root.position.z;
       const gap = Math.hypot(dx, dz);
@@ -1063,7 +1141,9 @@
       }
       // Steering interpolates between safe targets; a turn can otherwise cut
       // across a blocked building corner between those positions.
-      const safe = safeMemberPoint(route, root.position.x, root.position.z);
+      let safe = safeMemberPoint(route, root.position.x, root.position.z);
+      // Pushed back without getting any closer (a corner in the way): go to the assigned spot instead of bunching up there.
+      if (gap > 0.01 && (safe.x !== root.position.x || safe.z !== root.position.z) && Math.hypot(target.x - safe.x, target.z - safe.z) >= gap - 1e-4) safe = target;
       root.position.x = safe.x; root.position.z = safe.z;
       root.position.y = num(deps.npcSurfaceY?.(area, Math.floor(root.position.x), Math.floor(root.position.z)), root.position.y);
       let facing = null;
@@ -1363,7 +1443,7 @@
       seq: state.seq,
       caravans: state.caravans.map(caravan => ({
         id: caravan.id, day: caravan.day, legs: caravan.legs, destination: caravan.destination,
-        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, speciesId: member.speciesId || member.roster?.appearance?.speciesId || 'tletingan', name: member.name, roster: member.roster || null, houndGenotypes: member.houndGenotypes || [] })),
+        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, speciesId: member.speciesId || member.roster?.appearance?.speciesId || 'tletingan', name: member.name, soulDyes: member.soulDyes || [], roster: member.roster || null, houndGenotypes: member.houndGenotypes || [] })),
         legIndex: caravan.legIndex, dist: caravan.dist, pauseIdx: caravan.pauseIdx, pauseLeft: caravan.pauseLeft,
         stock: caravan.stock, eggStockReady: !!caravan.eggStockReady, announced: caravan.announced, passNoticeLeg: caravan.passNoticeLeg,
       })),
@@ -1387,6 +1467,7 @@
             ? memberName(`${worldSeedLabel()}:${raw.id}:${index}`, 'male')
             : String(member.name || FALLBACK_NAMES[index % FALLBACK_NAMES.length]),
           roster: member.roster?.appearance?.gender === 'male' ? member.roster : null,
+          soulDyes: Array.isArray(member.soulDyes) ? member.soulDyes : [],
           houndGenotypes: Array.isArray(member.houndGenotypes) ? member.houndGenotypes : [],
         })),
         legIndex: clamp(Math.floor(num(raw.legIndex, 0)), 0, raw.legs.length - 1),
@@ -1573,6 +1654,6 @@
     awardBanditTentRapport,
     spawnCaravan, // Dev/testing: force a caravan in at the southern road now.
     debugSnapshot,
-    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, ensureEggStock, buildItinerary, createCaravan, rollMemberRoster, memberRecord, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
+    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, ensureEggStock, buildItinerary, createCaravan, rollMemberRoster, memberRecord, rollSoulDyes, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
   });
 })();
