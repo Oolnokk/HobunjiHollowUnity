@@ -394,6 +394,7 @@
     return { label: def.label, sprite: def.sprite, note, assembly: assembly?.flail ? assembly : null, options: {
       targetHex: metal.hex, verdigrisHex: clean ? null : base.verdigrisHex,
       oxidationAmount: clean ? 0 : pattern ? 1 : amount, authoredPattern: pattern,
+      carving: fresh ? null : window.WoodEngraving?.toolCarving(itemKey) || null,
     } };
   }
 

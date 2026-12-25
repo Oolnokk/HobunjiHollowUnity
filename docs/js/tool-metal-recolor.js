@@ -914,7 +914,7 @@
       clamp01(opts.oxidationAmount).toFixed(3), opts.seed ?? DEFAULT_OXIDATION_SEED, opts.blotchCount ?? DEFAULT_BLOTCH_COUNT,
       opts.outlineWidth ?? DEFAULT_OUTLINE_WIDTH, opts.hueToleranceDeg ?? DEFAULT_HUE_TOL_DEG,
       opts.saturationTolerance ?? DEFAULT_SAT_TOL, opts.alphaMin ?? DEFAULT_ALPHA_MIN, opts.saturationMode || 'target',
-      patterns.length ? JSON.stringify(patterns) : '', _cacheGeneration].join('|');
+      patterns.length ? JSON.stringify(patterns) : '', window.WoodEngraving?.cacheKey(opts.carving) || '', opts.skipMetal ? 1 : 0, _cacheGeneration].join('|');
   }
 
   function getRecoloredCanvas(spritePath, opts = {}) {
@@ -964,6 +964,8 @@
       alphaMin,
       saturationMode,
       authoredPatternKey,
+      window.WoodEngraving?.cacheKey(opts.carving) || '',
+      opts.skipMetal ? 1 : 0,
     ].join('|');
 
     debugLog(opts, 'recolor request', requestInfo);
@@ -997,7 +999,7 @@
       const nonMetalMask = img.modularNonMetalMask; // Living Torch-Staff shafts are visually nonmetal, although their forged HEAD remains plated.
       const beforeMetal = nonMetalMask?.length === canvas.width * canvas.height
         ? new Uint8ClampedArray(imageData.data) : null; // Original source colors are restored only where the visible shaft wins the layer ordering.
-      recolorAndOxidize(imageData, {
+      if (!opts.skipMetal) recolorAndOxidize(imageData, {
         ...opts,
         sourceHex,
         seed,
@@ -1020,6 +1022,10 @@
         } // Keep the entire authored shaft and its off-white fire markers unplated, regardless of hue or verdigris patterns.
       }
       ctx.putImageData(imageData, 0, 0);
+      return opts.carving && window.WoodEngraving
+        ? window.WoodEngraving.carve(canvas, img, opts.carving, { kind: 'tool', spritePath }) // Wood is located on the untouched source art.
+        : canvas;
+    }).then(canvas => {
       if (requestGeneration === _cacheGeneration) {
         _canvasCache.set(cacheKey, canvas);
         while (_canvasCache.size > MAX_CANVAS_CACHE_ENTRIES) _canvasCache.delete(_canvasCache.keys().next().value); // Bounded cache survives long authoring sessions.
