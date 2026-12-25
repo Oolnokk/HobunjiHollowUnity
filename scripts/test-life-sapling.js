@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+'use strict';
+// Life Sapling: every fort and tower gets one, and a grown sapling attunes the
+// player and wakes them beside it, only while its own scene is running.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
+const load = (file, extra = {}) => vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8'),
+  { window, console, performance, ...extra });
+for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js']) load(file);
+
+for (let n = 1; n <= 60; n++) for (const tower of ['', 'tower-']) {
+  const mapId = `map_i_fort_${tower}${(n * 7919 + 5).toString(36)}`;
+  const saplings = window.RuinedForts._test.furnitureFor(mapId).filter(p => p.itemKey === 'lifeSaplingFurniture');
+  assert.strictEqual(saplings.length, 1, `${mapId}: expected one Life Sapling, got ${saplings.length}`);
+}
+
+class Node3 {
+  constructor() { this.children = []; this.parent = null; this.userData = {}; this.layers = { enable() {} };
+    this.position = { x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } }; this.scale = { set() {} }; }
+  add(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
+  getWorldPosition(out) { Object.assign(out, { x: this.position.x, y: this.position.y, z: this.position.z }); return out; }
+}
+window.THREE = {
+  Group: Node3,
+  Mesh: class extends Node3 { constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; } },
+  SphereGeometry: class { addEventListener(type, fn) { this[type] = fn; } dispose() { this.dispose_?.(); } },
+  MeshBasicMaterial: class {},
+  Vector3: class {},
+};
+load('life-sapling.js');
+const sapling = window.LifeSapling;
+
+const scene = new Node3(), elsewhere = new Node3();
+const player = { x: 0, y: 0, maxHealth: 100, health: 0, maxStamina: 80, stamina: 0 };
+let current = scene, area = 'map_i_fort_abc';
+sapling.init({ tileSize: 64, getPlayer: () => player, getCurrentArea: () => area, getScene: () => current });
+
+const group = sapling.build();
+group.position.set(5.5, 0, 5.5);
+scene.add(group);
+group.userData.lifeSaplingInstance.state = 'ready'; // Growth itself needs the real renderer.
+
+assert.strictEqual(sapling.tryRespawn(), false, 'no respawn before attuning');
+player.x = 12 * 64; player.y = 5.5 * 64;
+sapling._test.tick(0.016);
+assert.strictEqual(sapling.respawnPoint(area), null, 'too far to attune');
+player.x = 5.5 * 64; player.y = 6.4 * 64;
+sapling._test.tick(0.016);
+assert.ok(sapling.respawnPoint(area), 'attunes when close');
+assert.strictEqual(sapling.respawnPoint('farm'), null, 'only answers its own map');
+current = elsewhere;
+assert.strictEqual(sapling.respawnPoint(area), null, 'ignored while its scene is not running');
+current = scene;
+
+player.x = 0; player.y = 0;
+assert.strictEqual(sapling.tryRespawn(), true);
+assert.deepStrictEqual([player.x, player.y, player.health, player.stamina], [5.5 * 64, 6.4 * 64, 50, 80]);
+
+sapling.release();
+assert.strictEqual(sapling.tryRespawn(), false, 'a brazier taking over releases it');
+console.log('life sapling test passed');

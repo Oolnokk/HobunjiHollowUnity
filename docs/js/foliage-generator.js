@@ -3314,6 +3314,37 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       hangChance: forest ? .42 : .55, hangLength: forest ? 1.4 : 1.8 }];
   }
 
+  // A shabby bare sapling (js/life-sapling.js): one wonky trunk, one drooping
+  // branch, no leaves. It stands at the origin and its branch reaches toward +Z.
+  function buildSaplingGroup(seedU32, thickness = 1) {
+    const bark = hslMat(27, 0.38, 0.2);
+    const tube = (name, chain) => {
+      chain.geom.computeVertexNormals();
+      const mesh = new T.Mesh(chain.geom, bark);
+      mesh.name = name;
+      return mesh;
+    };
+    const trunk = buildWonkyChain({
+      seedU32, length: 1.5, ringSegments: 16, radialSegments: 7,
+      origin: new T.Vector3(0, 0, 0), direction: new T.Vector3(0, 1, 0.02),
+      bend: 0.3, wonk: 0.34, wonkScale: 1.9, twist: 0.6, curl: 0,
+      gravityDir: new T.Vector3(0, -1, 0), noiseAmt: 0.5, noiseScale: 1.4, noiseOctaves: 2,
+      radiusFn: t01 => (0.105 - t01 * 0.062 + Math.max(0, 0.12 - t01) * 0.35) * thickness, // Flared foot.
+    });
+    const fork = trunk.spine.pts[trunk.spine.pts.length - 3];
+    const branch = buildWonkyChain({
+      seedU32: seedU32 ^ 0xB0B5, length: 0.66, ringSegments: 11, radialSegments: 6,
+      origin: fork.clone(), direction: new T.Vector3(0, 0.55, 1),
+      bend: 0.2, wonk: 0.12, wonkScale: 1.7, twist: 0.3, curl: 0.2,
+      gravityDir: new T.Vector3(0, -1, 0), noiseAmt: 0.45, noiseScale: 1.5, noiseOctaves: 1,
+      radiusFn: t01 => (0.05 - t01 * 0.03) * thickness,
+    });
+    const group = new T.Group();
+    group.add(tube('saplingTrunk', trunk), tube('saplingBranch', branch));
+    group.userData.saplingBranchTip = branch.spine.pts[branch.spine.pts.length - 1].clone();
+    return group;
+  }
+
   // ─── Public API ───────────────────────────────────────────────────────────
   const api = { // Public builders and their runtime-scoped caches.
     forThree(runtime) {
@@ -3331,6 +3362,9 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     liteTreeStats: () => ({ ..._liteStats, cachedVariants: _liteVariantCache.size }),
     setIdentityTreeMatrixFastPath: value => { identityTreeMatrixFastPath = value !== false; return identityTreeMatrixFastPath; },
     identityTreeMatrixStats: () => ({ enabled: identityTreeMatrixFastPath, ...treeMatrixStats }),
+    buildSaplingMesh(seed, thickness) {
+      return buildSaplingGroup(xfnv1a(`sapling_${seed}`), thickness);
+    },
     buildLogMesh(options) {
       return buildGeneratedLogMesh(options);
     },

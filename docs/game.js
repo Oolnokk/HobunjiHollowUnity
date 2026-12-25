@@ -2898,6 +2898,7 @@
         // and reflectable through the Map Editor like anything else, rather
         // than the old hardcoded town-sign-furniture-config.js placements.
         generalStoreSign: { itemKey: 'generalStoreSignFurniture', icon: '🪧', name: 'General Store Sign', price: 0, fw: 1, fd: 1, color: 0x8b6540, area: 'any', desc: "Funji & Son's General Store hanging sign.", fixture: true },
+        lifeSapling: { itemKey: 'lifeSaplingFurniture', icon: '🌱', name: 'Life Sapling', price: 0, fw: 1, fd: 1, color: 0x4a3424, area: 'any', fixture: true, desc: 'A shabby little root-totem offshoot that grows a bowl of Life Water. You can wake beside it.' }, // Built and run by js/life-sapling.js.
         innSign:          { itemKey: 'innSignFurniture',          icon: '🪧', name: 'Inn Sign',            price: 0, fw: 1, fd: 1, color: 0x8b6540, area: 'any', desc: 'The Inn hanging sign.', fixture: true },
       };
 
@@ -6432,6 +6433,15 @@
         getFarmRootTotem: () => window.TownMine?.farmRootTotem?.(COLS, ROWS),
       }); // Shared registry is initialized once and can be used by future sacred-ground mechanics.
 
+      window.LifeSapling?.init?.({
+        tileSize: TILE,
+        getPlayer: () => player,
+        getCurrentArea: () => currentArea,
+        getScene: () => window.GridTileAccessors.getActiveScene(),
+        snapCamera: () => _snapCameraTarget(),
+        toast: (message, good) => showToast(message, good),
+      });
+
       function respawnPlayer(reason = 'death') {
         window.HipGrip?.releaseAll(player,'respawn'); // A new life cannot inherit a previous life’s attachments.
         window.ResourceSystem?.clearTimedDebuff?.(player, 'knockdown'); // No death/checkpoint may carry timed immobilization into the next life.
@@ -6450,6 +6460,7 @@
           return;
         }
         window.CompanionDowned?.reviveAll?.({ reason: 'player-respawn', teleport: 'deferred' }); // A downed companion rises and rejoins the owner once they have been moved by the branches below.
+        if (window.LifeSapling?.tryRespawn?.()) return; // An attuned Life Sapling in this map (forts) wins over mine/totem/farm recovery.
         if (window.TownMine?.floorFromMapId?.(currentArea)) {
           window.WildernessCampfire?.clearMineCampfireOnDeath?.(); // Mine death ends the one underground camp, while wilderness camps survive.
           _returnToFarmMeshes();
@@ -24237,7 +24248,7 @@
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
           // An explicitly aimed jug refill can enter only its own checkpoint's coarse rock marker.
           // Other footprint, cliff, building, door and terrain checks still run.
-          const ownBasinMarker = channel === 'projectile' && liquidSourceTile?.x === col && liquidSourceTile?.z === row && tile.rockKind === 'rootTotem';
+          const ownBasinMarker = channel === 'projectile' && liquidSourceTile?.x === col && liquidSourceTile?.z === row && (tile.rockKind === 'rootTotem' || tile.npcFurnitureCollider === true); // Root Totem, or the furniture tile a Life Sapling stands in.
           if (!ownBasinMarker && coverTopY != null && worldY <= coverTopY + 0.01) return null;
         }
         // Auto-reserved plateau cliff-face ring — impassable except where a

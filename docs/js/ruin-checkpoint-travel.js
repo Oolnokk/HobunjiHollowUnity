@@ -79,6 +79,7 @@
     function becomeCheckpoint(id){
       const next=records.get(id);
       if(!next||next.kind!=='small'||disposed)return false;
+      root.LifeSapling?.release?.(); // The most recently touched return point wins.
       if(activeId===id)return false; // Proximity can last many frames, but save writes must not.
       if(activeId&&records.get(activeId)?.kind==='small')render(records.get(activeId),false);
       activeId=id;render(next,true);
@@ -112,7 +113,7 @@
       }
       return false;
     }
-    function roomCheckpoint(room,y,id,heightAt=null,entrySide=null){
+    function roomCheckpoint(room,y,id,heightAt=null,entrySide=null,make=null){
       if(!room)return null;
       const nearX=entrySide==='W'?room.x+room.w-1.5:room.x+1.5;
       const farX=entrySide==='W'?room.x+1.5:room.x+room.w-1.5;
@@ -163,7 +164,7 @@
       }
       checkpointPlacement.push({id,rejected,position:at,preferred:point(...positions[0],supportAt(...positions[0]))});
       if(!at){root.__farmLog?.('[ruin-checkpoint] No clear supported location for '+id,'warn');return null;}
-      const record=fixture(id,'small',at,.72);
+      const record=make?make(at,room):fixture(id,'small',at,.72);
       if(record)placementClear?.addBox?.({minX:at.x-.42,maxX:at.x+.42,minZ:at.z-.42,maxZ:at.z+.42,minY:at.y,maxY:at.y+.85});
       return record;
     }
@@ -197,6 +198,18 @@
     const placementClear=placement?.reservations?.(rec.scene,THREE,ruin.controls);
     for(const floor of plan.floors)for(const wing of floor.wings||[])
       roomCheckpoint(wing.rooms?.[0],floor.y,'wing:'+wing.id,null,wing.side); // One automatic return point at the beginning of each composed wing.
+    function sapling(at,room){ // A Life Sapling (js/life-sapling.js) deeper in: jug refill and a nearer return point.
+      if(!root.LifeSapling)return null;
+      const holder=root.LifeSapling.place({getPosition:getPlayerPosition,getY:getPlayerY,
+        isLive:()=>!disposed&&root.DevRandomRuin?.getRuntimeContext?.()?.scene===rec.scene});
+      holder.position.set(at.x,at.y,at.z);
+      holder.rotation.y=Math.atan2(room.x+room.w/2-at.x,room.z+room.d/2-at.z); // Branch reaches into the room.
+      holder.userData.devRuinFootprintIgnore=true;group.add(holder);
+      return holder;
+    }
+    for(const floor of plan.floors)for(const wing of floor.wings||[]){
+      if(wing.rooms?.length>1)roomCheckpoint(wing.rooms[wing.rooms.length-1],floor.y,'sapling:'+wing.id,null,wing.side,sapling);
+    }
     for(const record of ruin.nativeV50Runtime?.records||[]){
       const first=record.analysis?.stages?.[0];
       const loc=first&&root.RuinV50NativeFloors?.nativeRoom?.(first,record.place);
