@@ -865,6 +865,11 @@
           continue; // Never advance a committed attack against the player's new entrance coordinates.
         }
       }
+      // Killing her in the cave finishes this mother off: her outdoor bird must not keep hunting.
+      if (!state.wandering && !state.captive && window.TzatzulNestEncounter?.motherDead?.(bird.tzatzulNestMapId)) {
+        if (state.phase !== 'in-nest') enterNest(bird);
+        continue;
+      }
       if (state.wandering && updateWanderer(bird, state, step, stormShelter)) continue;
       if (state.wandering) {
         if (state.captive) releaseCaptive(state.captive, 'carrier knocked from perch');

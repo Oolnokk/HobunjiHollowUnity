@@ -248,6 +248,7 @@
     }
     owned.clear(); rooms.clear(); lastArea = null;
   }
+  function motherDead(mapId) { return !!saved.get(mapId)?.completed; }
   function owns(bird) { return owned.has(bird) && !!bird._tzNestMother && healthy(bird); }
   function ensure(mapId = deps?.getCurrentArea?.()) {
     if (!window.TzatzulNestInterior?.isNestMap?.(mapId)) return null;
@@ -394,6 +395,6 @@
       complete:room.completed, lastEvent:room.lastEvent,
     })) };
   }
-  window.TzatzulNestEncounter=Object.freeze({init,update,owns,ensure,resolveTerrainImpact,clearAirPath,recordOrbitDive,debugSnapshot,buildNest,storeVictim,serialize,restore,stageEggCollection,
+  window.TzatzulNestEncounter=Object.freeze({init,update,owns,ensure,motherDead,resolveTerrainImpact,clearAirPath,recordOrbitDive,debugSnapshot,buildNest,storeVictim,serialize,restore,stageEggCollection,
     __test:Object.freeze({nearestObstacle,impactDamage})});
 })();
