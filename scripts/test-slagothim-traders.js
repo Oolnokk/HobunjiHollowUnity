@@ -151,6 +151,41 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   assert.ok(route.every(index => grid.cost[index] >= 0), 'route never crosses blocked tiles');
 }
 
+// ── Trader spacing and soul dyes ─────────────────────────────────────
+{
+  // Buildings and vendor stations crowd the market, so several ring spots snap to open ground.
+  const { T, calendar, window } = makeHarness({ townBuildings: [{ gridX: 19, gridZ: 18, footprintW: 3, footprintD: 5 }],
+    marketStations: [[23, 20], [24, 20], [23, 21]].map(([col, row], i) => ({ id: `station_market_${i}`, col, row })) });
+  window.SCRATCHBONES_CONFIG = { game: { dyes: { catalog: ['red', 'blue', 'gold', 'teal', 'plum'].map(k => ({ id: `dye:CLOTH:${k}`, group: 'cloth' })).concat({ id: 'dye:LEATHER:tan', group: 'leather' }) } } };
+  window.ClothingDyeGroups = { groupFor: id => id === 'bandolier1' ? 'leather' : 'cloth' };
+  const hours = (calendar.day + calendar.time01) * 24;
+  const first = T.__test.createCaravan(10), second = T.__test.createCaravan(10);
+  T.__test.state.caravans.push(first, second);
+  const spots = [];
+  for (const caravan of [first, second]) {
+    const route = T.__test.legRoute(caravan, 1);
+    caravan.legIndex = 1; caravan.dist = route.length; caravan.pauseLeft = 1;
+    for (const member of caravan.members) spots.push(T.__test.memberTarget(caravan, member.index, route, hours));
+  }
+  spots.forEach((a, i) => spots.slice(i + 1).forEach(b => assert.ok(
+    Math.hypot(a.x - b.x, a.z - b.z) >= T.TUNING.MEMBER_MIN_SEPARATION_TILES - 1e-6, 'no two traders share a spot, within or across caravans')));
+  T.__test.state.caravans.length = 0;
+
+  const member = first.members[0];
+  assert.equal(new Set(member.soulDyes).size, 2, 'two distinct soul dyes are rolled at spawn');
+  assert.ok(member.soulDyes.every(id => id.startsWith('dye:CLOTH:')), 'soul dyes are cloth dyes');
+  member.roster = { appearance: { speciesId: 'tletingan', gender: 'male' }, equippedCosmetics: ['bandolier1', 'fine_hood'],
+    appliedDyes: { TORSO: 'dye:LEATHER:tan', HOOD: 'dye:CLOTH:other', CLOTH: 'dye:CLOTH:other', PANTS: 'dye:CLOTH:other' } };
+  const dyes = T.__test.memberRecord(first, member).appliedDyes;
+  for (const [key, id] of Object.entries(dyes)) if (key !== 'TORSO') assert.ok(member.soulDyes.includes(id), `${key} uses a soul dye`);
+  assert.equal(dyes.TORSO, 'dye:LEATHER:tan', 'leather keeps its material finish');
+  assert.notEqual(dyes.HOOD, dyes.HOOD_B, 'two-color cloth shows both soul dyes');
+  assert.notEqual(dyes.CLOTH, dyes.PANTS, 'single-color pieces show both soul dyes');
+  const legacy = { ...first.members[1], soulDyes: [] };
+  T.__test.memberRecord(first, legacy);
+  assert.deepEqual(legacy.soulDyes, first.members[1].soulDyes, 'older saves derive the same stable pair');
+}
+
 // ── Authored market and footprint safety ───────────────────────────
 {
   const building = { gridX: 13, gridZ: 13, footprintW: 5, footprintD: 5 }; // Occupies the old average-of-gates market point.
