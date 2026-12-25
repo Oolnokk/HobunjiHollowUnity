@@ -260,6 +260,24 @@ try{
   assert.equal(doorReload.owner.getState().activeCheckpoint,'sanctum-door','saved door checkpoint restores after actual door unlock without revisiting it');
   assert.equal(doorReload.writes.length,0,'restoring door checkpoint never triggers another save');
   doorReload.owner.dispose();
+  // With saplings loaded, one grows beside each lit flame and takes over as the wake-up spot.
+  const planted=[];
+  globalThis.LifeSapling={place:()=>{const holder=new Node();holder.rotation={y:0};planted.push(holder);return holder;},remove:()=>{}};
+  doorUnlocked=true;location={x:2,y:0,z:3};
+  const grove=spawn();
+  assert.equal(planted.length,0,'nothing grows before a flame is lit');
+  location={x:10.5,z:10.5,y:0};grove.owner.tick();grove.owner.tick();
+  assert.equal(planted.length,1,'one sapling per lit flame');
+  const wake=grove.owner.activeRespawnPoint(),tree=planted[0].position;
+  assert(Math.hypot(wake.x-tree.x,wake.z-tree.z)<=.66,'wake beside the sapling');
+  assert(Math.hypot(tree.x-10.5,tree.z-10.5)<=1.6,'sapling stands next to the flame');
+  assert(grove.owner.registerDoorCheckpoint(site,3.2));
+  const torch=grove.owner.getState().checkpoints.find(c=>c.id==='sanctum-door');
+  location={x:torch.x,y:torch.y,z:torch.z};grove.owner.tick();
+  assert.equal(planted.length,2);
+  assert(Math.abs(planted[1].position.x-site.x)>3.2/2+1,'door sapling is off to the side, never in front of the Great Door');
+  assert(Math.abs(planted[1].position.x-site.x)>Math.abs(torch.x-site.x),'and further along than the torch');
+  grove.owner.dispose();delete globalThis.LifeSapling;
   const raised=spawn(true);
   const plateau=raised.owner.getState().checkpoints.find(c=>c.id==='native:0');
   assert(plateau&&plateau.y===7.5,'native V50 checkpoints stand on the actual plateau, not floor.y');

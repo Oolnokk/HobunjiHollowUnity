@@ -167,6 +167,7 @@
     for (const [c, r] of (interior.reserved || []).concat([interior.chest])) taken.add(key(c, r));
     const out = [], blocked = new Set([...(interior.stashes || []), interior.chest].map(([c, r]) => key(c, r))); // Chests and pieces.
     const uses = purposes(tower, seed), layouts = tower ? TOWER_PURPOSES : FORT_PURPOSES;
+    const walls = []; // Per room, for the one piece placed after everything else.
     plan.forEach((room, index) => {
       const [x0, y0, x1, y1] = interior.rooms[index];
       const flip = !!room.mirror && !!(((seed >>> 0) >>> (index % 24)) & 1);
@@ -196,17 +197,23 @@
       const againstWall = itemKey => {
         for (let row = y0; row <= y1; row++) for (let col = x0; col <= x1; col++) {
           for (const [rotY, backed] of [[0, row === y0], [180, row === y1], [90, col === x0]]) {
-            if (backed && place(itemKey, col, row, rotY)) return;
+            if (backed && place(itemKey, col, row, rotY)) return true;
           }
           const west = footprint(itemKey, col, row, 270);
-          if (col + west.w - 1 === x1 && place(itemKey, col, row, 270)) return;
+          if (col + west.w - 1 === x1 && place(itemKey, col, row, 270)) return true;
         }
+        return false;
       };
+      walls[index] = againstWall;
       // A room's purpose is furnished first; its ordinary pieces fit round that.
       const wanted = USES.filter(use => uses[use] === index).flatMap(use => layouts[index][use]);
       for (const spec of wanted) if (!place(...mirrored(...spec))) againstWall(spec[0]);
       for (const spec of room.pieces) place(...mirrored(...spec));
     });
+    // One Life Sapling a site (js/life-sapling.js): by the way in if it fits, else the next room that takes it.
+    const entry = interior.rooms.findIndex(([x0, y0, x1, y1]) => interior.exit[0] >= x0 && interior.exit[0] <= x1
+      && interior.exit[1] - 1 >= y0 && interior.exit[1] - 1 <= y1);
+    [entry, ...walls.keys()].some(index => walls[index]?.('lifeSaplingFurniture'));
     const tables = new Set(out.filter(p => TABLES.has(p.itemKey)).flatMap(tilesOf).map(([c, r]) => key(c, r)));
     return out.filter(p => p.itemKey !== 'chairSimpleFurniture' || tables.has(key(...front(p))));
   }

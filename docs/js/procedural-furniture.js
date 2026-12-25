@@ -1194,7 +1194,12 @@
     mat.needsUpdate = true;
   }
 
+  // Pieces whose owner module builds them at runtime (js/life-sapling.js).
+  const BUILDERS = {};
+  function registerBuilder(key, build) { BUILDERS[key] = build; }
+
   function buildFurnitureGroup(key, baseColor) {
+    if (BUILDERS[key]) return BUILDERS[key](baseColor);
     const group = new THREE.Group();
     group.name = 'procedural_furniture_' + key;
     const recipe = CATALOG[key];
@@ -1645,6 +1650,7 @@ function campfireRecipe() {
     paintStatueSurfaceCells, // Pure typed-array raster mapping also used by deterministic authored-surface tests.
     hangingSignSupportPart,
     buildFurnitureGroup,
+    registerBuilder,
     buildPartMesh,
     createRoundedSphereGeometry,
     configureBillboardSurface,

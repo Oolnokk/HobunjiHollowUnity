@@ -72,7 +72,38 @@
       record.lit=lit;record.anchor.visible=lit;record.light.active=lit;
       record.holder.userData.fireHazard = lit; // Lit shaft/wing/checkpoint braziers can light the held adventuring torch.
       root.CloudForestFog?.refreshLightingOverlay?.();
+      if(lit)plantSapling(record);
     }
+    // The flame records progress and travel; the Life Sapling (js/life-sapling.js)
+    // that grows beside it once lit is where the player actually wakes.
+    function plantSapling(record){
+      const spot=record.saplingSpot;
+      if(!spot||record.sapling||!root.LifeSapling)return;
+      const holder=root.LifeSapling.place({attunes:false,getPosition:getPlayerPosition,getY:getPlayerY,
+        isLive:()=>!disposed&&root.DevRandomRuin?.getRuntimeContext?.()?.scene===rec.scene});
+      holder.position.set(spot.at.x,spot.at.y,spot.at.z);holder.rotation.y=spot.yaw;
+      holder.userData.devRuinFootprintIgnore=true;group.add(holder);
+      record.sapling=holder;
+    }
+    // Takes the first clear candidate [x,z]; the wake-up spot is on the flame's side of it.
+    function reserveSapling(record,candidates,clear,yaw=null){
+      if(!root.LifeSapling)return false; // Without saplings the flame itself stays the wake-up spot.
+      const y=record.at.y;
+      for(const [x,z] of candidates){
+        if(![[0,0],[-.25,-.25],[-.25,.25],[.25,-.25],[.25,.25]].every(([dx,dz])=>floorCanStand(x+dx,z+dz,y)))continue;
+        if(clear?.(x,z,y,.36,1.2)===false
+          ||root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.36,y+.35)===true
+          ||root.DynamicSurfaces?.blockerAt?.(x,z,{radius:.36,actorHeight:.85,y,worldY:y}))continue;
+        const dx=record.at.x-x,dz=record.at.z-z,d=Math.hypot(dx,dz)||1,step=Math.min(d,.65);
+        record.saplingSpot={at:point(x,z,y),stand:point(x+dx/d*step,z+dz/d*step,y),
+          yaw:yaw??Math.atan2(dx,dz)}; // The branch reaches toward the flame unless told otherwise.
+        clear?.addBox?.({minX:x-.36,maxX:x+.36,minZ:z-.36,maxZ:z+.36,minY:y,maxY:y+1.2});
+        return true;
+      }
+      root.__farmLog?.('[ruin-checkpoint] No room for a Life Sapling beside '+record.id,'warn');
+      return false;
+    }
+    const around=at=>[1.15,1.5].flatMap(r=>[0,1,2,3,4,5,6,7].map(i=>[at.x+Math.cos(i*Math.PI/4)*r,at.z+Math.sin(i*Math.PI/4)*r]));
     function remember(){
       if(!disposed)onProgressChange?.(); // Explicit state transitions only: never serialize during the render tick.
     }
@@ -202,11 +233,12 @@
       const loc=first&&root.RuinV50NativeFloors?.nativeRoom?.(first,record.place);
       if(loc)roomCheckpoint(loc,record.floorY??(plan.floors[record.floor]?.y||0),'native:'+record.floor,record.supportYAt);
     }
+    for(const record of records.values())if(record.kind!=='source')reserveSapling(record,around(record.at),placementClear);
     if(waterBasins){
       // Checkpoints and existing wing/native challenges are all mounted first.
       const free=placementClear||waterApi.reservations(rec.scene,THREE,ruin.controls); // Reuse the same snapshot, extended with each new checkpoint.
       const clear=(x,z,y)=>free(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,y+.35)
-        &&![...records.values()].some(r=>Math.abs(r.at.y-y)<.8&&Math.hypot(r.at.x-x,r.at.z-z)<1.35);
+        &&![...records.values()].some(r=>[r.at,r.saplingSpot?.at].some(at=>at&&Math.abs(at.y-y)<.8&&Math.hypot(at.x-x,at.z-z)<1.35));
       for(const floor of plan.floors)for(const wing of floor.wings||[]){
         for(const room of wing.rooms||[]){
           waterBasins.room(group,{bounds:waterApi.roomBounds(room),seed:ruin.seed,id:'wing-'+wing.id+'-'+room.id,
@@ -371,6 +403,11 @@
         record.light.x=record.holder.position.x;record.light.z=record.holder.position.z;
         if(basinAt)waterBasins.add(group,basinAt,'sanctum-door'); // Keep the real checkpoint and refill source opposite one another.
         holdAction(record,null,()=>toShaft(false));
+        // Further along the wall than the torch, so it never stands in front of the Great Door.
+        const sign=Math.sign((x-site.x)*t.x+(z-site.z)*t.z)||1;
+        reserveSapling(record,[[1.9,.8],[1.9,1.35],[2.6,.8],[2.6,1.35],[3.3,1.1]].map(([along,out])=>
+          [site.x+t.x*sign*(width/2+along)+n.x*out,site.z+t.z*sign*(width/2+along)+n.z*out]),
+          placement?.reservations?.(rec.scene,THREE,ruin.controls),Math.atan2(n.x,n.z));
         restoreDeferredDoorCheckpoint();
         return true;
       }
@@ -414,6 +451,7 @@
       for(const record of records.values()){
         const visible=record.at.y<=p.y+.8; // Match wing meshes: never render an upper-floor checkpoint through the floor below.
         if(record.holder.visible!==visible)record.holder.visible=visible;
+        if(record.sapling&&record.sapling.visible!==visible)record.sapling.visible=visible;
       }
       for(const record of shaftBraziers)
         if(!unlockedShaftIds.has(record.id)&&closeEnough(p,record.at,2.1))igniteShaft(record);
@@ -427,8 +465,8 @@
       if(t-lastBlink>80){const step=Math.min(.05,Math.max(0,Number(dt)||((t-lastBlink)/1000)));lastBlink=t;for(const f of flames)f.update?.(step);} 
     }
     function activeRespawnPoint(){
-      const at=records.get(activeId)?.at;
-      return !disposed&&at?point(at.x,at.z,at.y):null; // The white shaft/small brazier is authoritative for every ruin death.
+      const record=records.get(activeId),at=record?.saplingSpot?.stand||record?.at;
+      return !disposed&&at?point(at.x,at.z,at.y):null; // The attuned flame's sapling is where every ruin death wakes.
     }
     function serializeProgress(){
       return {shaftLit,activeCheckpoint:activeId,
@@ -444,6 +482,7 @@
       if(liveOwner===owner)liveOwner=null;
       for(const c of controls){const index=ruin.controls.indexOf(c);if(index>=0)ruin.controls.splice(index,1);}
       for(const f of flames)f.dispose?.();
+      for(const record of records.values())if(record.sapling)root.LifeSapling?.remove(record.sapling);
       for(const source of ignitionSources)source.holder.parent?.remove(source.holder); // Platform props have parents outside the checkpoint group's render tree.
       waterBasins?.dispose();
       bowl.dispose();foot.dispose();stone.dispose?.();

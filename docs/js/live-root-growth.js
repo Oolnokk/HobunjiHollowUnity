@@ -189,11 +189,12 @@
   function nearestStrandPoint(THREE, growth, destination, worldParent) {
     let nearest=null,dist=Infinity;
     for(const mesh of growthMeshes(growth)){
-      const attr=mesh.geometry.getAttribute('position'),step=Math.max(6,Math.floor(attr.count/1800/6)*6);
-      for(let i=0;i+5<attr.count;i+=step){
+      const sides=mesh.userData.strandReveal?.strands[0]?.radial||5,stride=sides+1;
+      const attr=mesh.geometry.getAttribute('position'),step=Math.max(stride,Math.floor(attr.count/1800/stride)*stride);
+      for(let i=0;i+sides<attr.count;i+=step){
         const p=new THREE.Vector3();
-        for(let j=0;j<5;j++)p.add(new THREE.Vector3().fromBufferAttribute(attr,i+j));
-        p.multiplyScalar(.2);
+        for(let j=0;j<sides;j++)p.add(new THREE.Vector3().fromBufferAttribute(attr,i+j));
+        p.multiplyScalar(1/sides);
         mesh.localToWorld(p); // Wrapped meshes are in target-local coordinates; bridge controls live in root-group space.
         worldParent.worldToLocal(p);
         const d=p.distanceToSquared(destination);
@@ -203,46 +204,91 @@
     return nearest||destination.clone();
   }
 
-  function smoothFurnitureStrands(THREE,mesh){
+  // Radius factor near a tube end: a rounded closed tip about `reach` long (as a fraction of the tube).
+  const roundEnd=(t,reach)=>{const x=clamp(t/Math.max(.001,Math.min(.3,reach)),0,1);return Math.sqrt(x*(2-x));};
+  const SMOOTH_SIDES=8; // Round enough that a strand has no visible flat faces.
+  // Unit circle of one ring, seam vertex included (same orientation as THREE.TubeGeometry).
+  const RING_COS=Float64Array.from({length:SMOOTH_SIDES+1},(_,i)=>-Math.cos(i/SMOOTH_SIDES*Math.PI*2));
+  const RING_SIN=Float64Array.from({length:SMOOTH_SIDES+1},(_,i)=>Math.sin(i/SMOOTH_SIDES*Math.PI*2));
+  // Rebuilds every strand of a mesh as an evenly spaced, relaxed, round tube. This runs on
+  // whole rooms of roots while they load, so it works on plain typed arrays (no vectors,
+  // temporary geometries or normal recalculation). `reveal` is false for static cover.
+  function smoothStrands(THREE,mesh,spacing=.04,reveal=true){
     const source=mesh.geometry,position=source?.getAttribute?.('position'),uv=source?.getAttribute?.('uv'); // Foliage tubes retain six vertices per ring and restart their length UV for every strand.
     if(!position||!uv||!source.index?.array||position.count%6)return false;
-    const boundaries=[0],rings=position.count/6; // Recover independent strands without guessing from spatial proximity or joining unrelated furniture parts.
+    const from=position.array,rings=position.count/6,boundaries=[0]; // Recover independent strands without guessing from spatial proximity or joining unrelated furniture parts.
     for(let ring=1;ring<rings;ring++)if(uv.getY(ring*6)<uv.getY((ring-1)*6)-.5)boundaries.push(ring);
     boundaries.push(rings);
-    const plans=[];let vertexCount=0,indexCount=0; // Bound reconstruction to 128 smooth segments per original strand.
-    for(let strand=0;strand<boundaries.length-1;strand++){
-      const points=[],radii=[]; // Read the final inward-shrinkwrapped centerline, rather than the original exterior guide.
-      for(let ring=boundaries[strand];ring<boundaries[strand+1];ring++){
-        const center=new THREE.Vector3();for(let spoke=0;spoke<5;spoke++)center.add(new THREE.Vector3().fromBufferAttribute(position,ring*6+spoke));center.multiplyScalar(.2);
-        let radius=0;for(let spoke=0;spoke<5;spoke++)radius+=center.distanceTo(new THREE.Vector3().fromBufferAttribute(position,ring*6+spoke))/5;
-        if(!points.length||center.distanceToSquared(points[points.length-1])>1e-10){points.push(center);radii.push(radius);}
-      }
-      if(points.length<2)continue;
-      if(points[0].y>points[points.length-1].y){points.reverse();radii.reverse();} // A strand grows from its lower end within the existing support-first part stages.
-      const softened=points.map((point,i)=>i===0||i===points.length-1?point:point.clone().multiplyScalar(.6).addScaledVector(points[i-1],.2).addScaledVector(points[i+1],.2)); // Soften shrinkwrap corner jumps before transporting the cross sections again.
-      const curve=new THREE.CatmullRomCurve3(softened,false,'centripetal'),length=curve.getLength(),segments=Math.min(128,Math.max(12,Math.ceil(length/.06))); // Fine, bounded spacing removes the old polygonal spine.
-      plans.push({curve,radii,length,segments,vertexStart:vertexCount,indexStart:indexCount,radial:5,ringCount:segments+1,startTime:mesh.userData.networkDetail ? .45 : 0,endTime:1});vertexCount+=(segments+1)*6;indexCount+=segments*30;
+    const cx=new Float64Array(rings),cy=new Float64Array(rings),cz=new Float64Array(rings),cr=new Float64Array(rings); // Ring centres and radii of the finished (shrinkwrapped) source.
+    for(let ring=0;ring<rings;ring++){
+      let x=0,y=0,z=0,radius=0;const base=ring*18;
+      for(let v=base;v<base+15;v+=3){x+=from[v]/5;y+=from[v+1]/5;z+=from[v+2]/5;}
+      for(let v=base;v<base+15;v+=3){const dx=from[v]-x,dy=from[v+1]-y,dz=from[v+2]-z;radius+=Math.sqrt(dx*dx+dy*dy+dz*dz)/5;}
+      cx[ring]=x;cy[ring]=y;cz[ring]=z;cr[ring]=radius;
     }
-    if(!plans.length)return false;
-    const positions=new Float32Array(vertexCount*3),uvs=new Float32Array(vertexCount*2),indices=new (vertexCount>65535?Uint32Array:Uint16Array)(indexCount); // One batched geometry preserves the existing draw-call count.
-    for(const plan of plans){
-      const tube=new THREE.TubeGeometry(plan.curve,plan.segments,1,5,false),tubePositions=tube.getAttribute('position'); // Rebuild ring orientation along the finished spine instead of translating stale exterior rings.
-      for(let ring=0;ring<=plan.segments;ring++){
-        const t=ring/plan.segments,center=plan.curve.getPointAt(t),sample=t*(plan.radii.length-1),left=Math.floor(sample),right=Math.min(plan.radii.length-1,left+1); // Interpolate the authored radius variation along the strand.
-        const fade=Math.min(.2,Math.max(.06,.10/Math.max(.01,plan.length))),radius=(plan.radii[left]+(plan.radii[right]-plan.radii[left])*(sample-left))*smooth(t/fade)*smooth((1-t)/fade); // Both ends finish at a point instead of leaving open saw-cut tubes.
-        for(let spoke=0;spoke<6;spoke++){
-          const local=ring*6+spoke,index=plan.vertexStart+local; // TubeGeometry uses the same seam-duplicated six-vertex ring as the source foliage.
-          positions[index*3]=center.x+(tubePositions.getX(local)-center.x)*radius;positions[index*3+1]=center.y+(tubePositions.getY(local)-center.y)*radius;positions[index*3+2]=center.z+(tubePositions.getZ(local)-center.z)*radius;
-          uvs[index*2]=spoke/5;uvs[index*2+1]=t;
+    const plans=[];let vertexCount=0,indexCount=0;
+    for(let strand=0;strand<boundaries.length-1;strand++){
+      const first=boundaries[strand],end=boundaries[strand+1],count=end-first;
+      if(count<2)continue;
+      const reverse=cy[first]>cy[end-1],order=i=>reverse?end-1-i:first+i; // A strand grows from its lower end within the existing support-first part stages.
+      const along=new Float64Array(count);
+      for(let i=1;i<count;i++){const a=order(i-1),b=order(i),dx=cx[b]-cx[a],dy=cy[b]-cy[a],dz=cz[b]-cz[a];along[i]=along[i-1]+Math.sqrt(dx*dx+dy*dy+dz*dz);}
+      const length=along[count-1];
+      if(!(length>1e-5))continue;
+      const segments=Math.min(128,Math.max(12,Math.ceil(length/spacing))),points=new Float64Array((segments+1)*3),radii=new Float64Array(segments+1);
+      for(let i=0,right=1;i<=segments;i++){ // Resample evenly: the source rings are sparse and turn sharply.
+        const distance=length*i/segments;
+        while(right<count-1&&along[right]<distance)right++;
+        const a=order(right-1),b=order(right),t=clamp((distance-along[right-1])/Math.max(1e-9,along[right]-along[right-1]),0,1);
+        points[i*3]=cx[a]+(cx[b]-cx[a])*t;points[i*3+1]=cy[a]+(cy[b]-cy[a])*t;points[i*3+2]=cz[a]+(cz[b]-cz[a])*t;
+        radii[i]=cr[a]+(cr[b]-cr[a])*t;
+      }
+      for(let pass=0;pass<12;pass++){ // Relax the corners (ends stay put) so the strand bends instead of kinking.
+        let px=points[0],py=points[1],pz=points[2];
+        for(let v=3;v<segments*3;v+=3){
+          const x=points[v],y=points[v+1],z=points[v+2];
+          points[v]=x*.5+(px+points[v+3])*.25;points[v+1]=y*.5+(py+points[v+4])*.25;points[v+2]=z*.5+(pz+points[v+5])*.25;
+          px=x;py=y;pz=z;
         }
       }
-      for(let i=0;i<tube.index.count;i++)indices[plan.indexStart+i]=tube.index.array[i]+plan.vertexStart;
-      tube.dispose();
+      plans.push({points,radii,length,segments,vertexStart:vertexCount,indexStart:indexCount,radial:SMOOTH_SIDES,ringCount:segments+1,startTime:mesh.userData.networkDetail ? .45 : 0,endTime:1});
+      vertexCount+=(segments+1)*(SMOOTH_SIDES+1);indexCount+=segments*SMOOTH_SIDES*6;
     }
-    const geometry=new THREE.BufferGeometry(); // Only live furniture receives this finish; pre-grown vegetation remains caller-owned and untouched.
-    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geometry.setIndex(new THREE.BufferAttribute(indices,1));geometry.computeVertexNormals();geometry.computeBoundingSphere();
+    if(!plans.length)return false;
+    const positions=new Float32Array(vertexCount*3),normals=new Float32Array(vertexCount*3),uvs=new Float32Array(vertexCount*2),indices=new (vertexCount>65535?Uint32Array:Uint16Array)(indexCount); // One batched geometry preserves the existing draw-call count.
+    for(const plan of plans){
+      const {points,radii,segments,vertexStart,indexStart}=plan;
+      let nx=0,ny=0,nz=0,vertex=vertexStart,index=indexStart;
+      for(let ring=0;ring<=segments;ring++){
+        const prev=Math.max(0,ring-1)*3,next=Math.min(segments,ring+1)*3;
+        let tx=points[next]-points[prev],ty=points[next+1]-points[prev+1],tz=points[next+2]-points[prev+2],d=Math.sqrt(tx*tx+ty*ty+tz*tz)||1;
+        tx/=d;ty/=d;tz/=d;
+        let dot=nx*tx+ny*ty+nz*tz;nx-=tx*dot;ny-=ty*dot;nz-=tz*dot;d=Math.sqrt(nx*nx+ny*ny+nz*nz); // Carry the previous ring's frame along, so the tube never twists.
+        if(d<1e-6){ // First ring (or a full reversal): any direction across the tangent.
+          if(Math.abs(ty)<.9){nx=-tz;ny=0;nz=tx;}else{nx=0;ny=tz;nz=-ty;}
+          d=Math.sqrt(nx*nx+ny*ny+nz*nz)||1;
+        }
+        nx/=d;ny/=d;nz/=d;
+        const bx=ty*nz-tz*ny,by=tz*nx-tx*nz,bz=tx*ny-ty*nx;
+        const t=ring/segments,reach=radii[ring]*1.6/plan.length,radius=radii[ring]*roundEnd(t,reach)*roundEnd(1-t,reach); // Short rounded tips: neither open saw cuts nor long blade points.
+        for(let spoke=0;spoke<=SMOOTH_SIDES;spoke++,vertex++){
+          const c=RING_COS[spoke],q=RING_SIN[spoke],x=c*nx+q*bx,y=c*ny+q*by,z=c*nz+q*bz,v=vertex*3;
+          normals[v]=x;normals[v+1]=y;normals[v+2]=z;
+          positions[v]=points[ring*3]+x*radius;positions[v+1]=points[ring*3+1]+y*radius;positions[v+2]=points[ring*3+2]+z*radius;
+          uvs[vertex*2]=spoke/SMOOTH_SIDES;uvs[vertex*2+1]=t;
+        }
+      }
+      for(let ring=1;ring<=segments;ring++)for(let spoke=1;spoke<=SMOOTH_SIDES;spoke++){
+        const a=vertexStart+(SMOOTH_SIDES+1)*(ring-1)+spoke-1,b=a+SMOOTH_SIDES+1;
+        indices[index++]=a;indices[index++]=b;indices[index++]=a+1;indices[index++]=b;indices[index++]=b+1;indices[index++]=a+1;
+      }
+      plan.points=plan.radii=null;
+    }
+    const geometry=new THREE.BufferGeometry(); // Every strand this system generates gets this finish; a caller-supplied growthSource stays untouched.
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geometry.setIndex(new THREE.BufferAttribute(indices,1));geometry.computeBoundingSphere();
     mesh.geometry=geometry;source.dispose();
-    prepareStrandReveal(mesh,plans);return true;
+    if(reveal)prepareStrandReveal(mesh,plans);
+    return true;
   }
   function prepareStrandReveal(mesh,strands){
     const geometry=mesh.geometry,position=geometry?.getAttribute?.('position'),index=geometry?.index; // Reveal complete consecutive tube sections, never horizontal slices through arbitrary triangles.
@@ -471,9 +517,9 @@
   // Both animated roots and completed woven nests use this exact tapered tube builder.
   function taperedBranchGeometry(THREE, curve, segments, radius) {
     const geometry = new THREE.TubeGeometry(curve, segments, radius, 6, false);
-    const position = geometry.getAttribute('position');
+    const position = geometry.getAttribute('position'), reach = radius * 1.6 / Math.max(.001, curve.getLength?.() || 1);
     for (let ring = 0; ring <= segments; ring++) {
-      const center = curve.getPointAt(ring / segments), taper = 1 - .63 * smooth(ring / segments);
+      const t = ring / segments, center = curve.getPointAt(t), taper = (1 - .63 * smooth(t)) * roundEnd(t, reach) * roundEnd(1 - t, reach * .6); // Closed tips at both ends.
       for (let spoke = 0; spoke <= 6; spoke++) {
         const i = ring * 7 + spoke;
         const x = center.x + (position.getX(i) - center.x) * taper;
@@ -749,9 +795,16 @@
       end:stageStart+(part.depth+1)*stageLength
     }));
     const shapeMeshes=growthMeshes(targetGrowth);
+    // Raw Wrap tubes are faceted and open-ended (they read as torn scraps), so the
+    // floor mat gets the same smooth finish as the shape roots.
+    const floorMeshes=options.growthSource?[]:growthMeshes(floorGrowth).filter(mesh=>!shapeMeshes.includes(mesh));
+    for(const mesh of floorMeshes){
+      smoothStrands(THREE,mesh,.04,false); // Permanent cover: no reveal bookkeeping.
+      mesh.userData.fullDrawCount=mesh.geometry.index?mesh.geometry.index.count:mesh.geometry.attributes.position.count;
+    }
     for(const mesh of shapeMeshes){
       mesh.userData.networkDetail=!!network&&!mesh.userData.rootNetwork;
-      if(!mesh.userData.rootNetwork&&!smoothFurnitureStrands(THREE,mesh))orderGrowthByHeight(mesh); // Minimal external geometry adapters retain the legacy fallback.
+      if(!mesh.userData.rootNetwork&&!smoothStrands(THREE,mesh))orderGrowthByHeight(mesh); // Minimal external geometry adapters retain the legacy fallback.
       mesh.userData.fullDrawCount=mesh.geometry.index?
         mesh.geometry.index.count:mesh.geometry.attributes.position.count;
     }
@@ -915,6 +968,8 @@
         options.onProgress?.({part:recipe.kind+' / '+recipe.style,layer:index+1,layers:recipes.length});
       }
       checkCancelled();
+      // Same smooth finish as live growth (coarser rings: room covers are large and static).
+      if(THREE.CatmullRomCurve3&&THREE.TubeGeometry)for(const mesh of growthMeshes(targetGrowth))if(mesh.userData.surfaceGrowthTexture!==undefined)smoothStrands(THREE,mesh,.08,false);
       const partPlan=planFurnitureGrowth(THREE,target,Number(options.floorY)||0,.1); // Retain the existing guide/scenery mesh records without animation stages.
       const api={group,target,targetGrowth,partPlan,getProgress:()=>1,
         getDiagnostics:()=>({progress:1,vegetationKind:'temple-mixed',recipeCount:recipes.length,vegetationRecipes:recipes,
