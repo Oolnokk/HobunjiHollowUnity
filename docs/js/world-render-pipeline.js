@@ -256,9 +256,71 @@
     });
   }
 
+  // Per-object outline strength, 0..1 (js/zone-tree-fade.js ramps Cloud Forest
+  // trees); everything else is 1.
+  const outlineInkOf = object => object?.userData?.hobunjiOutlineInk ?? 1;
+
+  // Screen mode: the mask's depth picks the outlined pixels, its red channel
+  // carries each object's ink strength to the composite.
+  function createShellMaskMaterial(THREE) {
+    if (window.OutlineNodeMaterials?.enabled(THREE)) return window.OutlineNodeMaterials.mask(THREE);
+    const material = new THREE.ShaderMaterial({
+      side: THREE.FrontSide, skinning: true, morphTargets: true,
+      uniforms: { uInk: { value: 1 } },
+      vertexShader: `
+        #include <common>
+        #include <morphtarget_pars_vertex>
+        #include <skinning_pars_vertex>
+        #include <logdepthbuf_pars_vertex>
+        void main() {
+          #include <skinbase_vertex>
+          #include <begin_vertex>
+          #include <morphtarget_vertex>
+          #include <skinning_vertex>
+          #include <project_vertex>
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: `
+        uniform float uInk;
+        #include <logdepthbuf_pars_fragment>
+        void main() {
+          #include <logdepthbuf_fragment>
+          gl_FragColor = vec4(uInk, uInk, uInk, 1.0);
+        }
+      `,
+    });
+    material.onBeforeRender = (renderer, scene, camera, geometry, object) => {
+      const ink = outlineInkOf(object);
+      if (material.uniforms.uInk.value === ink) return;
+      material.uniforms.uInk.value = ink;
+      material.uniformsNeedUpdate = true;
+    };
+    return material;
+  }
+
+  // Shell mode: a partial ink strength thins the hull instead. The object's own
+  // hook runs first and may have set uThickness (hand/feet parity adapters), so
+  // scale that value and undo only our own write on the next draw.
+  function installShellInk(material) {
+    if (!material.uniforms?.uThickness || material.isNodeMaterial) return; // The TSL twin scales in its own graph.
+    let scaled = null, unscaled = 0;
+    material.onBeforeRender = (renderer, scene, camera, geometry, object) => {
+      const uniform = material.uniforms.uThickness;
+      if (scaled !== null && uniform.value === scaled) { uniform.value = unscaled; material.uniformsNeedUpdate = true; }
+      scaled = null;
+      const ink = outlineInkOf(object);
+      if (ink >= 1) return;
+      unscaled = uniform.value;
+      uniform.value = scaled = unscaled * ink;
+      material.uniformsNeedUpdate = true;
+    };
+  }
+
   function createOutlineMaterials() {
     shellOutlineMat = createShellOutlineMaterial(THREE);
-    shellMaskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.FrontSide, skinning: true, morphTargets: true });
+    installShellInk(shellOutlineMat);
+    shellMaskMaterial = createShellMaskMaterial(THREE);
     shellMaskMaterial.userData ||= {};
     shellMaskMaterial.userData.hobunjiScreenOutlineMask = true; // Existing matrix-reuse owner identifies this secondary pass.
 
@@ -802,6 +864,7 @@
     _postMat.uniforms.uSeamOutlinesOn.value = seamOn ? 1 : 0;
     _postMat.uniforms.uDepthOutlinesOn.value = generatedOutlineMode === 'screen' && shellMaskRT ? 1 : 0;
     _postMat.uniforms.tShellMaskDepth.value = shellMaskRT?.depthTexture || _mainRT.depthTexture;
+    _postMat.uniforms.tShellMaskInk.value = shellMaskRT?.texture || _mainRT.texture; // Read only with screen ink on.
     _postMat.uniforms.uOrthographic.value = camera.isOrthographicCamera ? 1 : 0;
     const screenInk = _postMat.uniforms.uDepthOutlinesOn.value === 1; // Same for early and final ink resolves.
     _postMat.uniforms.uDepthOutlineDistanceTaper.value = screenInk && depthOutlineDistanceTaper ? 1 : 0;
