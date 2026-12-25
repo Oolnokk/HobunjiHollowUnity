@@ -755,7 +755,10 @@
   }
   function rollHiredOre(floor, random = Math.random) {
     if (!readyConfig || !hireableFloors().includes(floor)) return null;
-    return structuralOreKey(random, readyConfig.oreTierOreKeys?.[tierForFloor(floor) - 1] || ['copper'], readyConfig);
+    const tier = tierForFloor(floor);
+    const upgradeOre = reforgeOreKeyForTier(tier); // The floor band's upgrade ore, which his loads can bring up too.
+    if (upgradeOre && random() < Number(readyConfig.hiredUpgradeOreChance ?? 0.2)) return upgradeOre;
+    return structuralOreKey(random, readyConfig.oreTierOreKeys?.[tier - 1] || ['copper'], readyConfig);
   }
 
   async function buildLadderTier(tier) {

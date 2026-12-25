@@ -204,7 +204,7 @@
       return { area: 'map_i_temple', c: 9, r: 11, activity: kind === 'communion' ? 'attending Spirit Communion with you' : 'praying together' }; // Known central aisle; works before distant interior seating is loaded.
     }
     if (kind === 'family') {
-      const station = window.NpcScheduling?.resolveNpcStationTarget?.('furniture_chair_map_i_carpenters_13_10') || pickStation('sit', 'map_i_carpenters');
+      const station = pickStation('khibu-living-room', 'map_i_carpenters') || pickStation('sit', 'map_i_carpenters');
       return station ? { ...station, activity: 'visiting the Khibu family with you' } : { area: 'map_i_carpenters', c: 12, r: 10, activity: 'visiting the Khibu family with you' };
     }
     if (kind === 'inn') {

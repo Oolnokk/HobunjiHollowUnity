@@ -2,15 +2,18 @@
 // Its mesh is config/furniture-authored/messengerCoop.json (the jail partition shrunk into a cage). The coop's messages
 // A pingdort sits on the perch beam, its authored shoulder grip pinned to the beam's top, looking about like a
 // shoulder pet (without the inward/outward flip), curled by the same perched deformation. The coop's messages
-// are for later uses; today it pays Taku'a: deposit wages, set his mining order, and send him to farm work
-// (ledger and mining live in js/work-budget.js). The panel also opens from Taku'a's command wheel.
+// are for later uses; today it reaches Taku'a: pick a recipient (compact portrait list), expand them, Hire, then the
+// tabbed work panel (Farmwork / Mining, add more in WORK_TABS). Ledger and mining live in js/work-budget.js; who has
+// arrived in town is js/newcomer-arrival.js. The panel also opens from Taku'a's command wheel.
+// Styled like the main menu (#menuPanel / .mp-tab), with the Relations tab's portrait rows.
 (() => {
   'use strict';
   if (window.MessengerCoop) return;
 
   const ID = 'messenger_coop';
   const FURNITURE_KEY = 'messengerCoop';
-  const DEFAULT_TILE = col => ({ col: 6, row: col - 3 }); // Beside the Shipping and Supply Boxes.
+  const OLD_DEFAULT_TILE = rows => ({ col: 6, row: rows - 3 }); // Saves that never moved it from here follow the new default.
+  const DEFAULT_TILE = () => deps.houseFront?.() || OLD_DEFAULT_TILE(deps.rows()); // By the front door, like a mailbox.
   const PAYMENTS = [50, 200, 500];
   let deps = null;
   let coop = null;
@@ -114,8 +117,9 @@
   function restore(saved) {
     if (!deps) return;
     if (!coop) coop = build();
-    const fallback = DEFAULT_TILE(deps.rows());
-    const wanted = Array.isArray(saved) ? { col: saved[0], row: saved[1] } : fallback;
+    const old = OLD_DEFAULT_TILE(deps.rows());
+    const moved = Array.isArray(saved) && !(saved[0] === old.col && saved[1] === old.row);
+    const wanted = moved ? { col: saved[0], row: saved[1] } : DEFAULT_TILE();
     const tile = nearestFree(wanted.col, wanted.row);
     put(tile.col, tile.row);
   }
@@ -130,6 +134,49 @@
   const position = () => coop ? [coop.col, coop.row] : null;
   const piece = () => coop ? { id: ID, kind: 'coop', col: coop.col, row: coop.row, w: 1, h: 1, label: coop.label } : null;
 
+  // Who can be sent a message. Each option opens something; add recipients and options here.
+  const RECIPIENTS = [{
+    id: 'takua_ao_hakaru',
+    name: () => deps.getNpcName?.('takua_ao_hakaru') || budget().HIRED_NAME,
+    available: () => window.NewcomerArrival?.introduced?.() !== false,
+    note: () => budget().isHired(budget().HIRED_ID) ? 'Looking for work' : 'Family',
+    options: () => [{ id: 'hire', label: budget().isHired(budget().HIRED_ID) ? '🪙 Hire' : '🧰 Assign work', run: () => { view = 'work'; } }],
+  }];
+  // The work panel's tabs. `locked` returns why a tab cannot be opened yet, or '' when it can.
+  const WORK_TABS = [
+    { id: 'farm', label: '🌱 Farmwork', locked: () => '', html: farmHtml },
+    { id: 'mine', label: '⛏ Mining', locked: () => budget().mineFloors().length ? '' : 'Build your first mine ladder to unlock mining.', html: miningHtml },
+  ];
+
+  let view = 'list', expanded = null, recipient = null, tab = 'farm';
+  const portraits = new Map(); // npc id -> chathead data URL ('' while rendering).
+
+  const CSS = `
+    #messengerCoopPanel{position:fixed;inset:0;z-index:18000;display:none;align-items:center;justify-content:center;padding:12px;
+      background:var(--game-ui-backdrop,rgba(0,0,0,.18));backdrop-filter:blur(1.5px);font-family:var(--gameplay-font-family,'DM Mono',monospace);
+      color:var(--text,#f0ffe6);text-shadow:var(--game-ui-text-outline,0 1px 2px #000)}
+    #messengerCoopPanel section{width:min(430px,96vw);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;
+      background:var(--game-ui-surface,rgba(8,18,13,.42));border:1px solid var(--game-ui-line-bright,rgba(255,255,255,.22));
+      border-radius:var(--r,14px);box-shadow:var(--game-ui-shadow,0 10px 34px rgba(0,0,0,.3));backdrop-filter:blur(8px)}
+    #messengerCoopPanel header{display:flex;align-items:center;gap:6px;padding:4px 8px;min-height:34px;
+      background:rgba(255,255,255,.025);border-bottom:1px solid var(--border,rgba(255,255,255,.13))}
+    #messengerCoopPanel h2{margin:0;flex:1;font-size:11px;font-weight:400;letter-spacing:.05em;text-transform:uppercase;color:var(--accent,#f9e28a)}
+    #messengerCoopPanel button,#messengerCoopPanel select{font:inherit;font-size:11px;color:inherit;text-shadow:inherit;cursor:pointer;
+      background:rgba(255,255,255,.05);border:1px solid var(--border,rgba(255,255,255,.13));border-radius:8px;padding:5px 9px}
+    #messengerCoopPanel select{background:rgba(8,18,13,.85)}
+    #messengerCoopPanel .mc-body{padding:6px 8px;overflow:auto;min-height:0;font-size:11px}
+    #messengerCoopPanel .mc-tabs{display:flex;overflow-x:auto;flex-shrink:0;border-bottom:1px solid var(--border,rgba(255,255,255,.13))}
+    #messengerCoopPanel .mc-tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;white-space:nowrap;
+      text-transform:uppercase;letter-spacing:.05em;font-size:10px;color:var(--muted,#8aad8f);padding:7px 10px}
+    #messengerCoopPanel .mc-tabs button[aria-selected="true"]{color:var(--accent,#f9e28a);border-bottom-color:var(--accent,#f9e28a)}
+    #messengerCoopPanel .mc-tabs button[aria-disabled="true"]{opacity:.45}
+    #messengerCoopPanel .mc-person{display:flex;align-items:center;gap:6px;width:100%;text-align:left;padding:3px 5px;margin-bottom:2px}
+    #messengerCoopPanel .mc-face{width:26px;height:26px;border-radius:50%;object-fit:cover;flex-shrink:0;display:grid;place-items:center;background:rgba(255,255,255,.06)}
+    #messengerCoopPanel .mc-person b{flex:1;font-weight:400;font-size:12px}
+    #messengerCoopPanel small,#messengerCoopPanel .mc-muted{color:var(--muted,#8aad8f);font-size:10px}
+    #messengerCoopPanel .mc-options{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 4px 37px}
+    #messengerCoopPanel p{margin:5px 0}`;
+
   function ensurePanel() {
     if (panel) return panel;
     panel = document.createElement('div');
@@ -137,56 +184,117 @@
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('data-ctrl-panel', '');
-    panel.style.cssText = 'position:fixed;inset:0;z-index:18000;background:rgba(8,10,13,.82);display:none;align-items:center;justify-content:center;padding:18px;font:14px system-ui;color:#eee';
-    panel.innerHTML = '<style>#messengerCoopPanel button,#messengerCoopPanel select{font:inherit;color:#eee;background:#3a3f45;border:1px solid #777;border-radius:8px;padding:7px 11px;margin:0 2px 4px 0;cursor:pointer}</style><section style="width:min(520px,96vw);max-height:88vh;overflow:auto;background:#24272b;border:2px solid #8b6540;border-radius:12px;padding:18px;box-shadow:0 18px 60px #000"><div style="display:flex;align-items:center;gap:12px"><h2 style="margin:0;flex:1">🕊️ Messenger Bird Coop</h2><button data-ctrl-cancel data-close style="font-size:20px">Close</button></div><div data-body></div></section>';
+    panel.innerHTML = `<style>${CSS}</style><section><header><button data-coop="list" data-back aria-label="Back to recipients">‹</button><h2></h2><button data-ctrl-cancel data-close aria-label="Close">✕</button></header><div class="mc-tabs" role="tablist" data-ctrl-tabs></div><div class="mc-body"></div></section>`;
     panel.addEventListener('click', event => {
       if (event.target === panel || event.target.closest?.('[data-close]')) return close();
       const button = event.target.closest?.('[data-coop]');
-      if (!button) return;
-      const [action, value] = button.dataset.coop.split(':');
-      if (action === 'pay') report(budget().deposit(Number(value)));
-      else if (action === 'back') report(budget().withdraw());
-      else if (action === 'jobs') {
-        if (!window.FarmworkUI?.canOpen?.()) return report({ ok: false, message: 'Pay some wages first, then assign jobs from your farm.' });
-        close(); window.FarmworkUI.open();
-        return;
-      }
-      render();
+      if (button) act(...button.dataset.coop.split(':'));
     });
     panel.addEventListener('change', () => {
-      const floor = Number(panel.querySelector('[data-coop-floor]')?.value) || 0;
-      budget().setMining(floor, Number(panel.querySelector('[data-coop-perday]')?.value) || undefined);
+      const floorSelect = panel.querySelector('[data-coop-floor]');
+      if (!floorSelect) return;
+      budget().setMining(Number(floorSelect.value) || 0, Number(panel.querySelector('[data-coop-perday]')?.value) || undefined);
       render();
     });
     document.body.appendChild(panel);
     return panel;
   }
 
+  function act(action, value) {
+    if (action === 'list') { view = 'list'; recipient = null; }
+    else if (action === 'person') expanded = expanded === value ? null : value;
+    else if (action === 'option') {
+      const entry = RECIPIENTS.find(item => item.id === expanded);
+      const option = entry?.options().find(item => item.id === value);
+      if (option && entry.available()) { recipient = entry.id; tab = 'farm'; option.run(); }
+    } else if (action === 'tab') {
+      const next = WORK_TABS.find(item => item.id === value);
+      if (!next) return;
+      const why = next.locked();
+      if (why) return report({ ok: false, message: why });
+      tab = value;
+    } else if (action === 'pay') report(budget().deposit(Number(value)));
+    else if (action === 'back') report(budget().withdraw());
+    else if (action === 'jobs') {
+      if (!window.FarmworkUI?.canOpen?.()) return report({ ok: false, message: 'Pay some wages first, then assign jobs from your farm.' });
+      close(); window.FarmworkUI.open();
+      return;
+    }
+    render();
+  }
+
   const report = result => deps.showToast?.(result.message, result.ok);
+
+  // Same chathead renderer as the Relations tab; re-renders the list once the portrait is ready.
+  function faceHtml(id) {
+    const cached = portraits.get(id);
+    if (cached) return `<img class="mc-face" src="${cached}" alt="">`;
+    const profile = deps.getNpcProfile?.(id);
+    if (cached === undefined && profile && window.AmbientDialogue?.renderChatheadImage) {
+      portraits.set(id, '');
+      const canvas = document.createElement('canvas');
+      canvas.width = 64; canvas.height = 64;
+      window.AmbientDialogue.renderChatheadImage(canvas, profile, { seatId: id })
+        .then(ok => { if (ok) { portraits.set(id, canvas.toDataURL()); render(); } else portraits.delete(id); })
+        .catch(() => portraits.delete(id));
+    }
+    return '<span class="mc-face" role="img" aria-label="">💬</span>';
+  }
+
+  function listHtml() {
+    const people = RECIPIENTS.filter(entry => entry.available());
+    if (!people.length) return '<p class="mc-muted">There is nobody to send word to yet.</p>';
+    return people.map(entry => {
+      const open = expanded === entry.id;
+      return `<button class="mc-person" data-coop="person:${entry.id}" aria-expanded="${open}">${faceHtml(entry.id)}<b>${esc(entry.name())}</b><small>${esc(entry.note())}</small><small>${open ? '▾' : '▸'}</small></button>`
+        + (open ? `<div class="mc-options">${entry.options().map(option => `<button data-coop="option:${option.id}">${esc(option.label)}</button>`).join('')}</div>` : '');
+    }).join('');
+  }
+
+  // Wages pay for every kind of work, so both tabs start with them. Married to him, there are none.
+  function wagesHtml() {
+    const work = budget(), name = esc(work.HIRED_NAME);
+    if (!work.isHired(work.HIRED_ID)) return `<p>${name} is family now. No wages needed.</p><p>Work points: ${work.remaining(work.HIRED_ID)}/${work.capacity(work.HIRED_ID)} (from meals).</p>`;
+    return `<p><b>Wages: ${work.purse()}g</b></p>
+      <p>${PAYMENTS.map(gold => `<button data-coop="pay:${gold}">Pay ${gold}g</button>`).join(' ')} <button data-coop="back">Take back</button></p>
+      <p class="mc-muted">Paid per finished job (${work.GOLD_PER_POINT}g a work point), from this deposit only. Unspent wages keep until you take them back.</p>`;
+  }
+
+  function farmHtml() {
+    return `${wagesHtml()}<p><button data-coop="jobs">🌱 Assign farm jobs</button></p>
+      <p class="mc-muted">Add him to a plot, livestock or a processor. He takes each job as it turns up, such as a crop the morning it ripens (07:00–20:00).</p>`;
+  }
+
+  function miningHtml() {
+    const work = budget(), hired = work.isHired(work.HIRED_ID);
+    const floors = work.mineFloors(), mining = work.mining();
+    return `${wagesHtml()}
+      <p><label>Floor <select data-coop-floor><option value="0">Not mining</option>${floors.map(floor => `<option value="${floor}" ${mining?.floor === floor ? 'selected' : ''}>Floor ${floor}</option>`).join('')}</select></label>
+      <label>Loads a day <select data-coop-perday>${work.MINE_PER_DAY.map(count => `<option value="${count}" ${(mining?.perDay || work.MINE_PER_DAY[1]) === count ? 'selected' : ''}>${count}</option>`).join('')}</select></label></p>
+      <p class="mc-muted">${hired ? work.costOf('mine') * work.GOLD_PER_POINT + 'g' : work.costOf('mine') + ' work points'} a load of ore from that floor, including its upgrade ore. At most one load an hour, between farm jobs. It goes straight to your Pack.</p>`;
+  }
 
   function render() {
     if (!panel || panel.style.display === 'none') return;
-    const work = budget(), name = esc(work.HIRED_NAME), body = panel.querySelector('[data-body]');
-    const hired = work.isHired(work.HIRED_ID); // Married to him: no wages, mining spends his work points.
-    const floors = work.mineFloors(), mining = work.mining();
-    const wages = `
-      <h3>${name}'s wages: ${work.purse()}g</h3>
-      <p style="opacity:.75">He is paid per finished job (${work.GOLD_PER_POINT}g a work point), from this deposit only. Unspent wages keep until you take them back.</p>
-      <p>${PAYMENTS.map(gold => `<button data-coop="pay:${gold}">Pay ${gold}g</button>`).join(' ')} <button data-coop="back">Take back</button></p>
-      <p><button data-coop="jobs">🌱 Assign farm jobs</button></p>
-      <p style="opacity:.75">Add him to a plot, livestock or a processor. He waits on his wages and takes each job as it turns up, such as a crop the morning it ripens (07:00–20:00).</p>`;
-    const family = `<p>${name} is family now — assign him from Farmwork. No wages needed.</p>
-      <p>Work points: ${work.remaining(work.HIRED_ID)}/${work.capacity(work.HIRED_ID)} (from meals).</p>`;
-    body.innerHTML = `
-      ${hired ? wages : family}
-      <h3>⛏ Mining</h3>
-      ${floors.length ? `<p><label>Floor <select data-coop-floor><option value="0">Not mining</option>${floors.map(floor => `<option value="${floor}" ${mining?.floor === floor ? 'selected' : ''}>Floor ${floor}</option>`).join('')}</select></label>
-      <label>Loads a day <select data-coop-perday>${work.MINE_PER_DAY.map(count => `<option value="${count}" ${(mining?.perDay || work.MINE_PER_DAY[1]) === count ? 'selected' : ''}>${count}</option>`).join('')}</select></label></p>
-      <p style="opacity:.75">${hired ? work.costOf('mine') * work.GOLD_PER_POINT + 'g' : work.costOf('mine') + ' work points'} a load of random ore, at most one load an hour, between farm jobs. It goes straight to your Pack.</p>`
-      : '<p style="opacity:.75">Build a mine ladder first: he only works floors your ladders reach.</p>'}`;
+    const person = view === 'work' ? RECIPIENTS.find(entry => entry.id === recipient && entry.available()) : null;
+    if (!person) view = 'list';
+    let active = WORK_TABS.find(item => item.id === tab);
+    if (!active || active.locked()) active = WORK_TABS[0];
+    tab = active.id;
+    panel.querySelector('h2').textContent = person ? person.name() : '🕊️ Send Word';
+    panel.querySelector('[data-back]').style.display = person ? '' : 'none';
+    const tabs = panel.querySelector('.mc-tabs');
+    tabs.style.display = person ? 'flex' : 'none';
+    tabs.innerHTML = person ? WORK_TABS.map(item => {
+      const why = item.locked();
+      return `<button role="tab" data-coop="tab:${item.id}" aria-selected="${item.id === tab}" aria-disabled="${!!why}" title="${esc(why)}">${item.label}${why ? ' 🔒' : ''}</button>`;
+    }).join('') : '';
+    panel.querySelector('.mc-body').innerHTML = person ? active.html() : listHtml();
   }
 
-  function open() {
+  function open(options) {
+    view = 'list'; recipient = null;
+    expanded = options?.recipient || null;
     ensurePanel().style.display = 'flex';
     document.exitPointerLock?.();
     render();
@@ -196,7 +304,8 @@
   function commandOptionsFor(walker) {
     const work = budget();
     if (!work || walker?.rec?.id !== work.HIRED_ID) return [];
-    return [work.isHired(work.HIRED_ID) ? { id: 'hire', icon: '🪙', label: 'Hire', run: open } : { id: 'hire', icon: '⛏', label: 'Mining', run: open }];
+    const run = () => open({ recipient: work.HIRED_ID });
+    return [work.isHired(work.HIRED_ID) ? { id: 'hire', icon: '🪙', label: 'Hire', run } : { id: 'hire', icon: '🧰', label: 'Work', run }];
   }
 
   const debugSnapshot = () => coop ? { tile: position(), mesh: coop.mesh, bird: perched?.avatarRef?.group || null } : null; // Headless/dev inspection of the fitting and its perched bird.

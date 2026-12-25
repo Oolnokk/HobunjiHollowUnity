@@ -651,6 +651,7 @@
       to: _scheduleTimeString(to),
       mapId: target.mapId,
       stationId: target.stationId,
+      seatRole: target.seatRole, // Any free seat of this role in mapId, picked at runtime.
       activity: target.activity || '',
       sourceStationId: choice.replaceStationId,
       generatedScheduleOverride: choice.id,
@@ -684,7 +685,7 @@
         const next = _makePresenceRule(choice, day, from, to, visiting);
         const prev = generated[generated.length - 1];
         if (prev && prev.day === next.day && prev.to === next.from && prev.mapId === next.mapId
-          && prev.stationId === next.stationId && prev.activity === next.activity) {
+          && prev.stationId === next.stationId && prev.seatRole === next.seatRole && prev.activity === next.activity) {
           prev.to = next.to;
         } else {
           generated.push(next);

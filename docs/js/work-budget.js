@@ -112,6 +112,7 @@
     deps.inventory[itemKey] = num(deps.inventory[itemKey]) + count;
     minedToday += 1;
     charge(HIRED_ID, 'mine');
+    window.TownMine?.recordHeldOres?.([oreKey]); // First sight of an ore unlocks its recipes.
     debug.miningBlocked = ''; debug.lastMine = { itemKey, count, floor: mining.floor };
     deps.refreshInventory?.();
     deps.showToast?.(`⛏ ${HIRED_NAME} sent up ${count}× ${deps.itemLabel?.(itemKey) || oreKey} from Floor ${mining.floor}.`, true);

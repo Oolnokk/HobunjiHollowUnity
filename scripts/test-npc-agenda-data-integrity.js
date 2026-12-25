@@ -93,6 +93,13 @@ for (const f of mapFiles) {
     const fid = `furniture_chair_${areaId}_${furn.col}_${furn.row}`;
     stationIds.add(fid);
     for (const r of (furn.roles || [])) addRole(r, fid);
+    // A piece with its own id registers as furniture_chair_<area>_<id> at
+    // runtime (furnitureNpcStationId in game.js).
+    if (furn.id) {
+      const namedId = `furniture_chair_${areaId}_${furn.id}`;
+      stationIds.add(namedId);
+      for (const r of (furn.roles || [])) addRole(r, namedId);
+    }
   }
 }
 // Runtime-registered stations that intentionally live outside any map file

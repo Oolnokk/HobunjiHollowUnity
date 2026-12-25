@@ -84,7 +84,7 @@ const kabokuRules = byId('kaboku_kunji').scheduleHooks.rules;
 assert(!kabokuRules.some(rule => rule.stationId === 'station_kaboku_avoid'), 'old outdoor Kaboku avoidance station is gone');
 const generatedKaboku = kabokuRules.filter(rule => rule.generatedScheduleOverride === 'kaboku_afternoon_family_or_inn');
 assert(generatedKaboku.length >= 7, 'Kaboku gets day-aware social destination rules');
-assert(generatedKaboku.some(rule => rule.stationId === 'furniture_chair_map_i_carpenters_13_10' && rule.activity === 'visiting family'), 'Kaboku visits a family stool when Dzahiri or Nashka is there');
+assert(generatedKaboku.some(rule => rule.seatRole === 'khibu-living-room' && rule.activity === 'visiting family'), 'Kaboku visits a family stool when Dzahiri or Nashka is there');
 assert.equal(kabokuRules[0].stationId, 'station_kaboku_dayoff', 'Kaboku day-off rule keeps higher priority');
 
 const absentDb = JSON.parse(JSON.stringify(db));
@@ -94,7 +94,7 @@ for (const watchedId of ['dzahiri_khibu', 'nashka_khibu']) {
 }
 const absentKaboku = apply(absentDb, overrides).npcs.find(npc => npc.id === 'kaboku_kunji');
 assert(absentKaboku.scheduleHooks.rules.some(rule => rule.generatedScheduleOverride === 'kaboku_afternoon_family_or_inn'
-  && rule.stationId === 'furniture_chair_map_i_inn_16_8' && rule.activity === 'avoiding Kinami'),
+  && rule.seatRole === 'sit' && rule.mapId === 'map_i_inn' && rule.activity === 'avoiding Kinami'),
   'Kaboku falls back to an inn stool when neither family member is at the Khibu house');
 
 const twice = apply(composed, overrides);

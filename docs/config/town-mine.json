@@ -12,6 +12,7 @@
     "doorRow": 2,
     "rotationDeg": 180
   },
+  "hiredUpgradeOreChance": 0.2,
   "oreTierOreKeys": [
     [
       "copper"

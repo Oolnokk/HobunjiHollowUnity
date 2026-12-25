@@ -14945,6 +14945,7 @@
           && zone?.transitions?.some(t => t.id === 'sp_ncl_tent'));
       }
       function resolveScheduledNpcSpawnTarget(rec) {
+        if (window.NewcomerArrival?.isAbsent?.(rec?.id)) return null; // Not arrived yet (js/newcomer-arrival.js).
         if (rec?.id === 'garanki_gabu' && !garankiCampReady()) return null;
         const deferUnoccupied = window.OffAreaNpcTick?.canParkRecord?.(rec);
         return resolveNpcScheduleTarget(rec, { deferUnoccupied });
@@ -14980,7 +14981,7 @@
           if (rec?.id) scheduledNpcRecords.set(rec.id, rec);
           const target = resolveScheduledNpcSpawnTarget(rec);
           npcSpawnDiagnostics.set(rec.id, { stage: target ? 'Queued for avatar build' : 'No schedule target', error: null });
-          if (!target) { if (!window.NpcScheduling.hasPresenceSchedule(rec)) deferred.push(rec); continue; }
+          if (!target) { if (!window.NpcScheduling.hasPresenceSchedule(rec) && !window.NewcomerArrival?.isAbsent?.(rec.id)) deferred.push(rec); continue; }
           spawnable.push({ rec, target });
         }
         if (!extraRecords && dbNpcs.length) festivalNpcRecordsReady = true; // Records are all registered; avatar builds need not finish.
@@ -15069,6 +15070,32 @@
           if (attempt + 1 < MAX_ATTEMPTS) _retrySpawnDeferredNpcs(stillDeferred, attempt + 1);
           else console.warn('[NPC] Gave up waiting for a schedule target after retries:', stillDeferred.map(r => r.id));
         }, 1000);
+      }
+
+      // Hidden rigs for NPCs who have not arrived yet, so a doorstep introduction can show them. Never in npcWalkers.
+      const stagedNpcWalkers = new Map(); // npc id -> walker, or the promise building it.
+      function stageNpcWalker(npcId) {
+        const held = stagedNpcWalkers.get(npcId);
+        if (held) return Promise.resolve(held);
+        const rec = scheduledNpcRecords.get(npcId);
+        const target = rec && resolveNpcScheduleTarget(rec);
+        if (!target) return Promise.resolve(null);
+        const build = makeNpcWalker(rec, target).then(walker => {
+          if (!walker) { stagedNpcWalkers.delete(npcId); return null; }
+          walker.root.visible = false;
+          stagedNpcWalkers.set(npcId, walker);
+          return walker;
+        }, error => { stagedNpcWalkers.delete(npcId); throw error; });
+        stagedNpcWalkers.set(npcId, build);
+        return build;
+      }
+      const getStagedNpcWalker = npcId => { const held = stagedNpcWalkers.get(npcId); return held && !held.then ? held : null; };
+      function releaseStagedNpcWalkers() {
+        for (const [npcId, held] of stagedNpcWalkers) {
+          if (held.then) continue;
+          despawnNpcVisitor(held, true);
+          stagedNpcWalkers.delete(npcId);
+        }
       }
 
       // A missing festival guest or doorstep visitor can be rebuilt from the
@@ -16110,7 +16137,11 @@
             }
             if (this.stationToolMesh) { this.stationToolMesh.parent?.remove(this.stationToolMesh); this.stationToolMesh = null; this.stationToolKey = ''; this.stationToolFlip = false; this.stationKurrayaTwitch = null; }
             if (this.catchupDur > 0) { this.catchupDur -= dt; if (this.catchupDur <= 0) { this.catchupDur = 0; this.catchup = 1; } }
-            if (!target.routeId && this.canBeelineDecision(seatTransform ? tx - 0.5 : target.c, seatTransform ? tz - 0.5 : target.r, target.pose === 'sit' || target.pose === 'lie')) {
+            // A chair drawn up between two tiles puts its seat against the table,
+            // where the body radius fails every sweep: from the chair's own tile,
+            // the sit-down step goes straight to the seat.
+            const sittingDown = !!seatTransform?.furnitureId && Math.floor(root.position.x) === target.c && Math.floor(root.position.z) === target.r;
+            if (sittingDown || (!target.routeId && this.canBeelineDecision(seatTransform ? tx - 0.5 : target.c, seatTransform ? tz - 0.5 : target.r, target.pose === 'sit' || target.pose === 'lie'))) {
               this.state = 'beeline'; this.routeNode = this.routeTarget = this.routePath = this._gridPath = null; this._routePathTargetKey = null;
               this.moveToward(tx, tz, dt);
             } else if (this.state === 'grid-path') {
@@ -35870,6 +35901,12 @@
       window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
         scene, worldObjects, TileType, tileSurfaceY, showToast,
         rows: () => window.FarmExpansion?.bounds?.rows ?? ROWS,
+        houseFront: () => { // Just beside the path from the front door, like a mailbox.
+          const house = housePieces.find(piece => piece.id === 'house_starter');
+          return house ? { col: house.col + Math.floor(house.w / 2) - 1, row: house.row + house.h } : null;
+        },
+        getNpcProfile: id => npcWalkers.find(walker => !walker._doorstepVisitor && walker.rec?.id === id)?.profile,
+        getNpcName: id => scheduledNpcRecords.get(id)?.name,
         saveLayout: () => window.FarmEditor.saveFarmLayout(),
         getCurrentArea: () => currentArea,
         observeAsShoulderPet: _applyShoulderPetCuriosity, // Head glances only; the inward flip lives in the shoulder attachment, which the coop bird has none of.
@@ -35885,6 +35922,7 @@
       });
       window.DoorstepVisits?.init?.({
         ensureNpcWalker: ensureScheduledNpcWalker, // Rebuilds an absent source NPC before retrying the same farmhouse visit.
+        stageNpcWalker, getStagedWalker: getStagedNpcWalker, // Companions who are not in town yet.
         getNpcSpawnDiagnostics: npcId => {
           const rec = scheduledNpcRecords.get(npcId); // Reads the same database record used by ordinary NPC spawning.
           const target = rec ? resolveNpcScheduleTarget(rec) : null; // Checks today's authoritative schedule without spawning anything.
@@ -35897,6 +35935,11 @@
         },
         save: saveMemberWorldData,
         getPlayerTile: () => ({ c: player.x / TILE, r: player.y / TILE }), // Feet position in the same tile units as HousePieces door tiles.
+      });
+      window.NewcomerArrival?.init?.({ // Taku'a and Namu'i's second-week arrival (js/newcomer-arrival.js).
+        getDay: () => calendar.day,
+        ensureWalker: ensureScheduledNpcWalker, stageWalker: npcId => stageNpcWalker(npcId).catch(error => console.warn('[newcomer-arrival] staging failed', npcId, error)),
+        releaseStaged: releaseStagedNpcWalkers,
       });
       async function spawnNamedSparringTarget(practice, profileId = null) {
           const npcId = profileId || 'oddclaw_unumanuk'; // Ordinary tutorials keep their original training configuration.
