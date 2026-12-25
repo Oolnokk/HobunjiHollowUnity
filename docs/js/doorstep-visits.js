@@ -190,8 +190,8 @@
     });
   }
 
-  // Characters draw wider than a tile, so companions keep this far apart.
-  const COMPANION_GAP_TILES = 2;
+  // Neighbouring tiles in one row: close together without overlapping.
+  const COMPANION_GAP_TILES = 1;
 
   // Where companion `index` should stand: alternating sides of the visitor, in a
   // line across the doorway so nobody hides anybody.
@@ -200,7 +200,18 @@
     return { c: visitorSpot.c - door.direction.dr * reach, r: visitorSpot.r + door.direction.dc * reach };
   }
 
-  function nearestWalkableSpawn(door, taken = [], desired = null) {
+  function freeSpawnTile(spot) {
+    return !occupiedByNpc(spot.c, spot.r) && !!global.NpcPathfinding?.isNpcTileWalkable?.(config.farmhouseExteriorArea, spot.c, spot.r);
+  }
+
+  // The visitor's tile: the nearest one with room for the whole row, so a single
+  // blocked tile moves the group over instead of pushing one companion away.
+  function visitorSpawn(door, companionCount) {
+    const fitsRow = spot => Array.from({ length: companionCount }, (_, i) => companionPlace(door, spot, i)).every(freeSpawnTile);
+    return (companionCount && nearestWalkableSpawn(door, [], null, fitsRow)) || nearestWalkableSpawn(door);
+  }
+
+  function nearestWalkableSpawn(door, taken = [], desired = null, fits = null) {
     if (!door) return null;
     const distance = Math.max(1, Number(config.preferredDistanceFromDoorTiles) || 3);
     const desiredC = desired ? desired.c : Math.round(door.door.c + door.direction.dc * distance);
@@ -216,6 +227,7 @@
     const depth = spot => desired ? Math.abs((spot.c - desiredC) * door.direction.dc + (spot.r - desiredR) * door.direction.dr) : 0;
     candidates.sort((a, b) => depth(a) - depth(b) || a.d2 - b.d2 || Math.abs(a.c - desiredC) + Math.abs(a.r - desiredR) - (Math.abs(b.c - desiredC) + Math.abs(b.r - desiredR)));
     for (const spot of candidates) {
+      if (fits && !fits(spot)) continue;
       if (occupiedByNpc(spot.c, spot.r) || taken.some(other => Math.hypot(other.c - spot.c, other.r - spot.r) < COMPANION_GAP_TILES)) continue;
       if (global.NpcPathfinding?.isNpcTileWalkable?.(config.farmhouseExteriorArea, spot.c, spot.r)) return spot;
     }
@@ -440,7 +452,7 @@
     if (!scheduleDeps?.npcWalkers) return rejectSpawn(visit, 'NPC scheduling is not initialized.');
     const source = sourceWalker(visit.npcId);
     const door = doorJustExited();
-    const spot = nearestWalkableSpawn(door);
+    const spot = visitorSpawn(door, (visit.companions || []).length);
     if (!source) {
       // A scheduled NPC may have failed its initial avatar build or exhausted
       // station warm-up retries. Recover the authoritative actor, then retry
