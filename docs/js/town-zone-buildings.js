@@ -718,7 +718,19 @@
     deps.debugLog(`_spawnZoneDecorFurniture(${mapId}): built ${decorDefs.length} decor + ${furnitureDefs.length} furniture props`);
   }
 
+  // A rooftop hatch (roofAccess) also enters its building, so the remembered
+  // doorway can be a spot on the roof. Walking out of a ground door from there
+  // would put the player inside the shell; return the building's front door instead.
+  function groundDoorReturn(mapId, x, y, tile) {
+    const spots = deps?.getWorldTownTransitions?.() || [];
+    const col = Math.floor(x / tile), row = Math.floor(y / tile); // Remembered return point, also checked for older saves.
+    if (!spots.some(t => t.roofAccess && t.targetMapId === mapId && t.col === col && t.row === row)) return null;
+    const door = spots.find(t => !t.roofAccess && t.targetMapId === mapId && t.area === 'town');
+    return door ? { x: (door.col + 0.5) * tile, y: (door.row + 0.5) * tile, angle: -Math.PI / 2 } : null; // Exit flips this to face away from the door.
+  }
+
   window.TownZoneBuildings = {
+    groundDoorReturn,
     grassContext: () => deps, // Late-loaded grass suppression can recover the already-initialized scene/map adapters.
     init,
     detectTownBuildings,
