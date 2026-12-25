@@ -18,7 +18,7 @@ assert.match(
 assert.match(index, /js\/bounty-board\.js\?v=[A-Za-z0-9_.-]+/, 'the bounty-board change must bypass the cached script');
 assert.match(
   proceduralTasks,
-  /spearhead_unumanuk:[\s\S]{0,1800}ask:[\s\S]{0,1200}victimless crimes\.`;[\s\S]{0,300}accept:[\s\S]{0,500}return `Great\./,
+  /spearhead_unumanuk:[\s\S]{0,1800}ask:[\s\S]{0,1200}victimless crimes\.`;[\s\S]{0,300}accept:[\s\S]{0,900}`Great\./,
   'Spearhead must not say the acceptance-only Great line before the player accepts',
 );
 assert.match(

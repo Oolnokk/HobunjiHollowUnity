@@ -83,8 +83,10 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
   let deps = null;
   let _banditGangConfigPromise = null; // Preloads the weighted species config used when a bounty must invent a future captain.
 
+  let _banditGangConfig = null; // Resolved copy, so siteKind can read the fort odds synchronously.
+
   function _loadBanditGangConfig() {
-    if (!_banditGangConfigPromise) _banditGangConfigPromise = window.BanditCombat.loadGangConfig();
+    if (!_banditGangConfigPromise) _banditGangConfigPromise = window.BanditCombat.loadGangConfig().then(cfg => (_banditGangConfig = cfg));
     return _banditGangConfigPromise;
   }
 
@@ -395,6 +397,24 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     };
   }
 
+  // Where a bounty captain is (or will be once the zone is staged), so dialogue
+  // can describe it: 'camp', 'cave' or 'fort'. A live record is authoritative.
+  // Otherwise this follows BanditCamps' adoption order for a new pin: an unclaimed
+  // cave hideout first, then an unclaimed ruined fort, else a tent camp.
+  function siteKind({ zoneId, captainName, tier } = {}) {
+    const rec = (window.BanditCamps?.campInstances?.get(zoneId) || [])
+      .find(r => r.captainName === captainName && !r.captainDefeated);
+    if (rec) {
+      if (!rec.hideoutMapId) return 'camp';
+      return window.RuinedForts?.isFortMapId?.(rec.hideoutMapId) ? 'fort' : 'cave';
+    }
+    if (window.CaveSiteSystem?.hideoutSitesForZone?.(zoneId)?.some(site => !site.state.hideoutGang)) return 'cave';
+    const lifecycle = _banditGangConfig?.campLifecycle;
+    if (Number(lifecycle?.maxCampsPerZone ?? 1) <= 0) return 'camp';
+    const fortTier = window.RuinedForts?.openSeatTier?.(zoneId, Number(lifecycle?.fortChance ?? 0));
+    return fortTier != null && tier >= fortTier ? 'fort' : 'camp';
+  }
+
   // Frees a reserved-but-declined bounty so its zone becomes available
   // again to the next request or wanted-poster refresh.
   function cancelPosting(taskId) {
@@ -483,6 +503,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     maybeRefreshPosting: maybeRefreshBountyPosting,
     take: takeBountyTask,
     reserveForRequest,
+    siteKind,
     cancelPosting,
     updateTracking: updateBountyTracking,
     recordCaptainDeath, createCaptainIdentity,

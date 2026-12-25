@@ -342,8 +342,20 @@
       },
       accept: (task, nick) => {
         const experienced = task.experienced;
-        const pronoun = task.captainGender === 'female' ? 'her' : task.captainGender === 'male' ? 'him' : 'them';
-        return `Great. Since you're ${experienced ? 'not a stranger to the process' : 'new'}, I'll send you after one of the ${experienced ? 'more' : 'less'} dangerous gangs in the area. Head into the ${task.zoneLabel} and track down ${task.captainName}'s camp or hideout. Kill ${pronoun} and we can strike that one off the list. Burning any tents you find would also be appreciated.`;
+        const they = task.captainGender === 'female' ? 'she' : task.captainGender === 'male' ? 'he' : 'they';
+        const them = task.captainGender === 'female' ? 'her' : task.captainGender === 'male' ? 'him' : 'them';
+        const theyAre = they === 'they' ? "they're" : `${they}'s`;
+        const theyArent = they === 'they' ? "they aren't" : `${they} isn't`;
+        const intro = `Great. Since you're ${experienced ? 'not a stranger to the process' : 'new'}, I'll send you after one of the ${experienced ? 'more' : 'less'} dangerous gangs in the area.`;
+        const outro = `Kill ${them} and we can strike that one off the list.`;
+        const kind = window.BountyBoard?.siteKind?.(task) || 'camp';
+        if (kind === 'cave') {
+          return `${intro} The bounty on ${task.captainName} has climbed so high that ${they === 'they' ? "they've" : theyAre} gone into hiding, so ${theyArent} out doing much banditry at the moment. Word is ${theyAre} lying low in a cave hideout somewhere in the ${task.zoneLabel}. Root ${them} out. ${outro}`;
+        }
+        if (kind === 'fort') {
+          return `${intro} ${task.captainName} is holed up in an old imperial fort in the ${task.zoneLabel}. Don't mistake that for hiding, though. That fort is ${they === 'they' ? 'their' : them === 'her' ? 'her' : 'his'} seat of power, and it'll be well defended, so be careful in there. ${outro}`;
+        }
+        return `${intro} Head into the ${task.zoneLabel} and track down ${task.captainName}'s camp. ${outro} Burning any tents you find would also be appreciated.`;
       },
     },
   };

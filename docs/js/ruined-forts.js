@@ -1202,6 +1202,16 @@
     return { profile: profileFor(state), state, site: instance.site };
   }
 
+  // Read-only preview of siteForZone for bounty dialogue: the minimum gang tier
+  // of this zone's fort if a newly posted captain could still take it, else null.
+  // Stamps and saves nothing.
+  function openSeatTier(zoneId, chance) {
+    const key = stateKey(zoneId), state = saved[key];
+    if (state) return state.hideoutGang ? null : MIN_TIER;
+    const world = root.__hobunjiPlayerProfile?.worldId || 'world';
+    return makeRng(hash(world + '|fort|' + key))() < chance ? MIN_TIER : null;
+  }
+
   function recordDeath(actor) {
     const state = stateForMap(actor?.fortMapId);
     if (state && Number.isInteger(actor.fortSentry)) { // Sentries are outside the gang: nobody has to reach them to clear the fort.
@@ -1712,7 +1722,7 @@
   }
 
   root.RuinedForts = { saplingSite,
-    petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
     _test: { rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
