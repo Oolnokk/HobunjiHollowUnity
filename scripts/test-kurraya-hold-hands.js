@@ -67,6 +67,7 @@ const pose = { x: 0.079, y: 0.175, z: 0.25, roll: 7, scale: 0.85, posteriorRelat
 assembly.rotation.set(0, 0, -72.398815421906 * Math.PI / 180); // Authored tilt: an identity read-back.
 hold.add(assembly); body.add(hold);
 kurraya.applyPlayerHeldPose(hold, pose, -0.205, 0.132);
+pose.posteriorHandOrigin = { x: -0.014, y: 0.037, z: -0.22 };
 hold.position.set(-0.014 + pose.x, 0.037 + pose.y, -0.22 + pose.z); hold.scale.setScalar(pose.scale); // The hold the hand was authored against.
 const target = new THREE.Vector3(0.12, 0.06, 0.1);
 assert(kurraya.pluckHandWorld(THREE, hold, target).distanceTo(target) < 1e-6, 'the reference hold must keep the authored hand position exactly');
@@ -92,7 +93,14 @@ for (const [stretch, hip] of [[1.225, 0.2], [0.85, 0.34], [0.725, 0.6]]) {
   assert(near(hold.position.x, pose.x) && near(hold.position.y - hip, pose.y) && near(hold.position.z, pose.z));
 }
 assert.equal(kurraya.placeFromPosterior(hold, avatarRoot, pose, undefined), false, 'bodies without legs keep the hand-derived position');
-assert.match(fs.readFileSync(path.join(root, 'docs/js/held-action-animations.js'), 'utf8'), /posteriorRelative: true, toolEndFlip/, 'the Kurraya note is authored from the posterior');
+// By default the hold hangs below the shoulders, the same rendered distance on every body.
+let shoulder = 0.28;
+sandbox.HobunjiSpeciesPoseScale = { shoulderTargetsFor: () => ({ left: { y: shoulder }, right: { y: shoulder } }) };
+for (const [stretch, y] of [[1.225, 0.28], [0.85, 0.384], [0.725, 0.692]]) {
+  body.scale.setScalar(stretch); shoulder = y;
+  assert(kurraya.hangFromShoulders(hold, avatarRoot, { y: 0.08 }));
+  assert(near((y - hold.position.y) * stretch, 0.096), 'shoulder-to-instrument distance must match across species');
+}
 
 // The Attack Editor previews the game hold through the same code, and drops to the raw authoring space for gizmos and read-backs.
 const flip = new THREE.Group(); flip.userData = { kurrayaAssembly: true, kurrayaFrontHeight: 1 };
