@@ -2605,7 +2605,7 @@
     const geometryHit = sceneGeometrySightBlock(segment);
     if (geometryHit) return geometryHit;
     const coverQuery = window.NearbyVolumeCollision?.segmentSightHit || window.NearbyVolumeCollision?.segmentHit;
-    const coverHit = coverQuery?.call(window.NearbyVolumeCollision, segment.start, segment.end, radiusWorld) || null; // Prefer the setting-independent sight query; older isolated previews can still use the projectile query.
+    const coverHit = def.structuralOnly ? null : coverQuery?.call(window.NearbyVolumeCollision, segment.start, segment.end, radiusWorld) || null; // Prefer the setting-independent sight query; older isolated previews can still use the projectile query.
     if (coverHit && coverHit.t < 0.985) return { clear: false, kind: 'cover', id: coverHit.object?.name || coverHit.key || coverHit.kind || 'cover' };
     const supportT = dynamicSupportHitT(segment.start, segment.end, radiusWorld); // Stacked floor slabs occlude genuine sightlines.
     if (supportT !== null && supportT < 0.985) return { clear: false, kind: 'floor', id: 'elevated-floor' };
@@ -2641,7 +2641,7 @@
         const x = c.x + ux * travel;
         const y = c.y + uy * travel;
         const rayWorldY = segment.start.y + dWorldY * (travel / distancePx); // AI visibility uses the same finite-height cover check as projectile flight.
-        if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x / deps.TILE, y / deps.TILE, radiusWorld, rayWorldY)) {
+        if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x / deps.TILE, y / deps.TILE, radiusWorld, rayWorldY, !!def.structuralOnly)) {
           return { clear: false, kind: 'door', id: 'closed-interior-door' }; // Closed authored doors are separate from the terrain grid and need their own opaque test.
         }
         if(groundAtT!==undefined){
@@ -2704,6 +2704,38 @@
     }; // Area, actor identity, and vertical pose prevent stale LOS across doors, target switches, or climbing.
     observer._enemyVisibilityLosDebug = { ...result, at: now }; // Available to mobile combat diagnostics without allocating a full scene report.
     return !!result.clear;
+  }
+
+  // Is an actor hidden from the player by a wall, a floor or a closed door?
+  // Presentation (particles, the Quick Attack cue) treats that as off-screen.
+  // Hidden needs both views blocked: from the player's own body, and from the
+  // camera to the middle, head and either side of the actor. That way a camera
+  // swinging behind a wall never drops the cues of someone in plain view. Small
+  // cover (trees, props) and barred jail doors hide nobody.
+  const HIDDEN_CACHE_MS = 160, HIDDEN_QUERY = { projectileRadiusPx: 0, losTerrainStepTiles: 0.25, ignoreActors: true, structuralOnly: true };
+  const _viewer = { x: 0, y: 0, center: null, __targetableHitbox() { return this; } };
+  const _viewed = { x: 0, y: 0, center: null, __targetableHitbox() { return this; } };
+  function hiddenFromView(actor) {
+    const player = deps?.player;
+    if (!player || !actor || actor === player || !deps.worldSurfaceY || !Number.isFinite(actor.x + actor.y)) return false;
+    const now = performance.now(), area = deps.getCurrentArea?.() ?? null, cached = actor._hiddenFromView;
+    if (cached && cached.area === area && now - cached.at < HIDDEN_CACHE_MS) return cached.hidden;
+    const hidden = !computeBanditLos(player, actor, HIDDEN_QUERY).clear && !cameraSees(actor);
+    actor._hiddenFromView = { at: now, area, hidden };
+    return hidden;
+  }
+  function cameraSees(actor) {
+    const from = deps.getCameraPosition?.(), center = actorHitbox(actor)?.center;
+    if (!from || !center) return false; // No camera to ask: the player's own view decides.
+    _viewer.center = (_viewer.center || new THREE.Vector3()).copy(from);
+    _viewer.x = from.x * deps.TILE; _viewer.y = from.z * deps.TILE;
+    const dx = center.x - from.x, dz = center.z - from.z, flat = Math.hypot(dx, dz) || 1;
+    for (const [side, up] of [[0, 0], [0, 0.35], [-0.3, 0], [0.3, 0]]) {
+      _viewed.center = (_viewed.center || new THREE.Vector3()).set(center.x - dz / flat * side, center.y + up, center.z + dx / flat * side);
+      _viewed.x = _viewed.center.x * deps.TILE; _viewed.y = _viewed.center.z * deps.TILE;
+      if (computeBanditLos(_viewer, _viewed, HIDDEN_QUERY).clear) return true;
+    }
+    return false;
   }
 
   function repositionBanditForLos(c, targetPlayer, def, dt, los, staged = false) {
@@ -3088,7 +3120,7 @@
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
-    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, segmentHitboxInterval, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight,
+    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, segmentHitboxInterval, headshotForImpact, hasLineOfSight, hasTerrainLineOfSight, hiddenFromView,
     focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,

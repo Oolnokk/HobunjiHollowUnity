@@ -314,8 +314,10 @@
     const end = alongX ? x1 : z1;
     const run = (from, to) => {
       if (to - from <= 0.05) return;
-      const rail = []; // A railing: it stops whoever walks the roof, and can be jumped.
-      addBox(out, seed, ...(alongX ? [from, z0, to, z1] : [x0, from, x1, to]), y0, y1, { outline: rail });
+      const rail = []; // A railing: it stops whoever walks the roof, and can be jumped or stood on.
+      rail.box = alongX ? [from, z0, to, z1] : [x0, from, x1, to];
+      rail.deckAt = (x, z) => out.transform([x, y0, z]); // Where that point of its foot ends up once the roof tilts and leans.
+      addBox(out, seed, ...rail.box, y0, y1, { outline: rail });
       (out.rails ||= []).push(rail);
     };
     let from = alongX ? x0 : z0;
@@ -388,7 +390,7 @@
   function wallCollision(plan) {
     const mass = (kind, quads) => {
       const all = quads.flat(), mid = axis => all.reduce((sum, v) => sum + v[axis], 0) / all.length, ys = all.map(v => v[1]);
-      return { kind, quads, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map() };
+      return { kind, quads, deckAt: quads.deckAt, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map() };
     };
     const masses = exteriorPieces(plan).flatMap(({ surfaces }) => [
       ...(surfaces.outline ? [mass('wall', surfaces.outline)] : []),
@@ -436,7 +438,9 @@
     // feet: a height above the fort's ground, or null for a walker on it. A roof can be walked on from above.
     return (x, z, half = 0, feet = null) => masses.some(m => {
       if (m.kind === 'rail') { // Only for someone up on that roof, until a jump carries them over.
-        if (feet === null || feet < m.base - 0.3 || feet > m.top - 0.1) return false;
+        if (feet === null) return false;
+        const deck = m.deckAt(x, z)[1]; // Measured here: along a tilted roof the two ends of one rail differ by a step.
+        if (feet < deck - 0.3 || feet > deck + PARAPET_H - 0.03) return false;
       } else if (feet !== null && feet > m.top - (m.kind === 'wall' ? 0.25 : 0.1)) return false;
       const h = m.kind !== 'wall' ? (m.base + m.top) / 2 : feet === null ? BODY_H : Math.max(BODY_H, Math.min(feet + 0.5, m.top - 0.2));
       return overlaps(ringAt(m, h), x, z, half);
@@ -703,6 +707,7 @@
     return {
       schema: 'hobunji_building_interior.v1', id: mapId, name: isTowerMapId(mapId) ? 'Ruined Tower' : 'Ruined Fort',
       cols: interior.cols, rows: interior.rows, floor: floorTiles(interior), doorTiles: interior.doors,
+      barredDoors: [{ tile: interior.barred, bars: leverCount(mapId) }], // The captain's door: js/interior-door-tiles.js draws and slides its bars.
       colliders: [], // Furniture tiles come from js/interior-furniture-grid.js, which lets the player stand on the pieces; chests and loot stands collide by shape.
       furniture: furnitureFor(mapId).filter(piece => !root.RuinedFortLoot?.isLootPiece(piece)) // Larder, casks and weapon table are drawn by js/ruined-fort-loot.js.
         .map(({ itemKey, col, row, rotY }, i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY })),
@@ -870,13 +875,11 @@
     })));
   }
 
-  // Bars, levers and ladders inside; the lever count includes those on the roof.
+  // Levers and ladders inside; the lever count includes those on the roof.
   function buildFittings(mapId, scene, registerInteractable) {
     const interior = interiorFor(mapId), locks = root.RuinedFortLocks, total = leverCount(mapId);
     const floorY = (c, r) => floorHeightAt(mapId, c + 0.5, r + 0.5);
     locks.discard(mapId);
-    locks.buildBars(root.THREE, scene, { mapId, door: interior.barred, count: total,
-      floorAt: (x, z) => floorHeightAt(mapId, x, z), pulled: i => leverPulled(mapId, i) });
     interior.levers.forEach(([col, row, wall], i) => registerInteractable?.(col, row, locks.buildLever(root.THREE, scene, {
       area: mapId, id: 'fort-lever:' + mapId + ':' + i, col, row, wall, floorY: floorY(col, row), total,
       slideFrom: { area: mapId, x: interior.barred[0] + 0.5, z: interior.barred[1] + 0.5, y: floorY(...interior.barred) + 0.6 }, // The captain's door.
@@ -911,8 +914,27 @@
 
   const elevationFor = (zi, state) => deps.NORMAL_TOP + (zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0) * deps.PLATEAU_UNIT;
 
-  // Every roof of a fort can be stood on: one thin support slab per tile. They
-  // only support, never block, so walkers below are unaffected.
+  // The railing tops as slabs to stand on, one per tile of their run. Each
+  // reaches past a player's width and the wonk of the bricks, so stepping off
+  // clears the masonry instead of dropping them inside it.
+  const RAIL_STAND_MARGIN = 0.17 + WONK + 0.02;
+  function railTops(plan) {
+    const slabs = [];
+    for (const { id, surfaces } of exteriorPieces(plan)) for (const [i, rail] of (surfaces.rails || []).entries()) {
+      const [x0, z0, x1, z1] = rail.box, alongX = x1 - x0 > z1 - z0, end = alongX ? x1 : z1;
+      for (let a = alongX ? x0 : z0; a < end - 0.001;) {
+        const b = Math.min(end, Math.floor(a + 0.001) + 1), x = alongX ? (a + b) / 2 : (x0 + x1) / 2, z = alongX ? (z0 + z1) / 2 : (a + b) / 2;
+        const at = rail.deckAt(x, z), halfX = (alongX ? b - a : x1 - x0) / 2 + RAIL_STAND_MARGIN, halfZ = (alongX ? z1 - z0 : b - a) / 2 + RAIL_STAND_MARGIN;
+        slabs.push({ id: id + ':' + i + ':' + slabs.length, top: at[1] + PARAPET_H, minX: at[0] - halfX, maxX: at[0] + halfX, minZ: at[2] - halfZ, maxZ: at[2] + halfZ });
+        a = b;
+      }
+    }
+    return slabs;
+  }
+
+  // Every roof of a fort can be stood on: one thin support slab per tile, and
+  // one per tile of railing. They only support, never block, so walkers below
+  // are unaffected.
   const roofs = new Map(); // zoneId -> { key, dispose: [] }
   function prepareRoof(zoneId) {
     const state = currentState(zoneId), zi = deps?.zoneScenes.get(zoneId);
@@ -926,6 +948,8 @@
       dispose.push(root.WorldCollision.registerCollider({ area: zoneId, id: 'fort-roof:' + piece.id + ':' + x + ',' + z, role: 'support',
         blocksProjectiles: false, bounds: { minX: col, maxX: col + 1, minY: top - 0.1, maxY: top, minZ: row, maxZ: row + 1 } }));
     }
+    for (const slab of railTops(plan)) dispose.push(root.WorldCollision.registerCollider({ area: zoneId, id: 'fort-rail:' + slab.id, role: 'support', blocksProjectiles: false,
+      bounds: { minX: state.anchorX + slab.minX, maxX: state.anchorX + slab.maxX, minY: elevationY + slab.top - 0.1, maxY: elevationY + slab.top, minZ: state.anchorY + slab.minZ, maxZ: state.anchorY + slab.maxZ } }));
     roofs.set(zoneId, { key, dispose });
   }
   function dropRoof(zoneId) {
@@ -1635,8 +1659,8 @@
   }
 
   root.RuinedForts = {
-    igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, siteForZone, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => !!currentState(zoneId),
-    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, addCanopies, canopyRoomProxy },
+    _test: { player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

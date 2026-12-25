@@ -801,6 +801,7 @@
   }
 
   function stopLungeAtCurrentPosition(liveDeps, player) {
+    player._lungeContact = true; // Every stop here is an attack-volume contact; attack-commit.js reads it to skip ahead.
     if ((Number(player.lungeDirectFlightStrength) || 0) > 0.01) {
       // A direct-flight lunge has already entered its attack volume. Freeze
       // the entire 3D line here until impact instead of letting the vertical

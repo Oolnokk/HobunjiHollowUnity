@@ -1372,6 +1372,7 @@
           }
         }
         if (entity._knockbackLedgeAir) beginKnockbackLedgeFall(entity);
+        if (isPlayer) window.PlayerJump?.followForcedMove?.(vx, vy); // Blown along a roof: keep its height, or fall from its open edge.
         entity.vx = (entity.x - startX) / dt; entity.vy = (entity.y - startY) / dt;
         return true;
       }
@@ -4064,8 +4065,10 @@
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy, trapSweep=false) {
         const air = entity?._knockbackLedgeAir;
         const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Own story, not the player's.
+        const onRaisedSupport = !air && entity === player && entity._freeJump?.phase === 'supported' && !!window.PlayerJump?.canOccupySupported; // Fort roofs, decks and props: collide at foot height, not with the ground below.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
+          : onRaisedSupport ? (x, y) => window.PlayerJump.canOccupySupported(x / TILE, y / TILE)
           : Number.isFinite(skeeriY) && entity.areaId === 'map_i_dev_random_ruin' && window.DevRandomRuin?.flightClear
             ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
               && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
@@ -4079,6 +4082,7 @@
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
           if(trapTactics){const contact=stopKnockbackAtTrap(trapTactics,entity,beforeLedge||swept);if(contact.trapCaptured)return contact;}
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
+          if (onRaisedSupport) return swept; // PlayerJump owns any fall from here; the terrain below is not this body's ledge.
           if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
             const startedAir = entity._knockbackLedgeAir; // Re-sweeps this same frame from the pre-edge point with only lower terrain ignored.
@@ -11818,6 +11822,9 @@
         } else if (player.knockbackT <= 0) {
           if (!beginKnockbackLedgeFall(player)) window.KnockbackCollisionImpact?.cancel?.(player);
         }
+        if (window.PlayerJump?.followForcedMove?.(player.knockbackVX, player.knockbackVY, player.knockbackT)) {
+          player.knockbackT = 0; player.knockbackVX = 0; player.knockbackVY = 0; // Shoved off a raised support: gravity carries the rest.
+        }
         player.vx = player.knockbackVX;
         player.vy = player.knockbackVY;
         if (player.knockbackT <= 0) { player.vx = 0; player.vy = 0; }
@@ -11842,6 +11849,7 @@
             else beginKnockbackLedgeFall(player);
           }
         }
+        window.PlayerJump?.followForcedMove?.(Number(player.proneThrowVX) || 0, Number(player.proneThrowVY) || 0, player.proneThrowT); // A fall clears the throw itself.
         player.vx = Number(player.proneThrowVX) || 0;
         player.vy = Number(player.proneThrowVY) || 0;
         if (player.proneThrowT <= 0) {
@@ -26262,6 +26270,7 @@
       let combatSwingHeld = false;
       let combatSwingWindupSlowdown = 0; // Used by held attacks whose Neutral→Windup pose decelerates instead of advancing linearly.
       let combatSwingWindupPoseProgress = 0; // Used by Charge Breaker to read the exact visible Neutral→Windup interpolation at release.
+      let combatSwingWindupDriver = null; // Set while a lunge, not the clock, poses the held windup.
       // Fishing reuses this same pose-driven hold/release timeline through
       // triggerFishingWeaponVisual below, so the harpoon no longer maintains
       // a separate ready-pose or bespoke chop animation path.
@@ -26566,6 +26575,12 @@
       function triggerWeaponHoldVisual(durationS, opts = {}) {
         triggerWeaponSwingVisual(durationS, opts);
         combatSwingHeld = true;
+        combatSwingWindupDriver = null;
+      }
+
+      // Lets a lunge pose the held windup by distance covered (js/combat/attack-commit.js) instead of by time.
+      function driveWeaponSwingWindup(progress) {
+        combatSwingWindupDriver = combatSwingHeld ? progress : null;
       }
 
       function getWeaponSwingWindupPoseProgress() {
@@ -26626,6 +26641,7 @@
         }
         if (combatSwingHeld) toolSwingStartedAtMs = Number.isFinite(options.startedAtMs) ? options.startedAtMs : performance.now();
         combatSwingHeld = false;
+        combatSwingWindupDriver = null;
       }
 
       // Abandons a held windup without playing the strike — e.g. the button
@@ -26634,6 +26650,7 @@
       // swing's windup) instead of carrying on into the strike.
       function cancelWeaponSwingHold() {
         combatSwingHeld = false;
+        combatSwingWindupDriver = null;
         combatSwingWindupSlowdown = 0;
         combatSwingWindupPoseProgress = 0;
         combatSwingAlignToReticle = false;
@@ -27861,7 +27878,10 @@
             ? (window.Combat?.getPlayerAttackFrameDelta?.(dt, toolSwingStartedAtMs) ?? dt) : dt; // Non-combat tools keep their native clock.
           if (combatSwingHeld) {
             const holdFloorT = toolSwingDur * (1 - combatSwingWindupFrac);
-            toolSwingT = Math.max(holdFloorT, toolSwingT - swingDt);
+            const driven = combatSwingWindupDriver?.();
+            toolSwingT = Number.isFinite(driven)
+              ? toolSwingDur * (1 - combatSwingWindupFrac * window.FormatUtils.clamp(driven, 0, 1))
+              : Math.max(holdFloorT, toolSwingT - swingDt);
           } else {
             toolSwingT = Math.max(0, toolSwingT - swingDt);
           }
@@ -34366,6 +34386,8 @@
         triggerWeaponSwingVisual,
         getWeaponAttackTimeline,
         triggerWeaponHoldVisual,
+        driveWeaponSwingWindup,
+        partialCombatPoseAtCharge,
         getWeaponSwingWindupPoseProgress,
         releaseWeaponSwingHold,
         cancelWeaponSwingHold,
@@ -34466,6 +34488,7 @@
         npcWalkers, // Exposed to the ranged debug snapshot so friendly portrait hitboxes can be inspected without making them damage targets.
         getCurrentArea: () => currentArea,
         getSightOccluders: enemySightOccluders,
+        getCameraPosition: () => camera?.position || null,
         getActiveScene: window.GridTileAccessors.getActiveScene,
         // Same live render-height lookup Combat.init supplies for named
         // animal projectiles (see its own getActorWorldY) — a shooter or
