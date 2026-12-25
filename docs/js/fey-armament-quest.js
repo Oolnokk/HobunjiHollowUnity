@@ -37,7 +37,6 @@
     return typeof key === 'string' && ((key.startsWith('feyBound_') && window.HarlyaoRelics?.decodeBoundKey?.(key)?.origin === 'Fey') ||
       (key.startsWith('captainBound_') && window.BanditCaptainArmaments?.decodeBoundKey?.(key)?.origin === 'Fey'));
   }
-  function heldFeyWeaponKeys() { return (window.TownMagicCheckpoint?.heldInventoryKeys?.() || []).filter(isBoundFeyWeapon); } // Garanki's escrow is not physical possession.
   function ownedFeyWeaponKeys() {
     const keys = new Set(); // Deduplicates bound inventory and gear references during load/migration.
     for (const [key, quantity] of Object.entries(inventoryDeps?.inventory || {})) {
@@ -66,15 +65,6 @@
     const current = state(); // The Quest Log checks actual ownership rather than a readiness snapshot from the last save.
     const active = current?.status === 'active';
     const ready = active && hasWeapon(); // Selling, losing, or reacquiring the weapon changes readiness immediately.
-    const inCustody = active && !ready && heldFeyWeaponKeys().length > 0; // Distinguishes legal escrow from a genuinely lost weapon.
-    const licensed = window.DelversGuild?.isMember?.() === true;
-    if (inCustody) return {
-      active, ready, objective: licensed
-        ? 'Reclaim your Fey-knotworked weapon from Garanki Gabu, then continue your investigation.'
-        : 'Speak to Garanki Gabu about joining the Delver’s Guild, then reclaim your Fey-knotworked weapon.',
-      detail: 'Reclaim the original weapon before showing it to the next person.',
-      statusText: 'Weapon in Garanki’s custody — reclaim it still bound; no unbinding is required.',
-    };
     return {
       active, ready,
       objective: active && !ready
@@ -117,7 +107,7 @@
   }
   function maybeStart(options = {}) {
     const store = questStore();
-    if (!store || store[QUEST_ID] || (!hasWeapon() && !(options.includeCustody === true && heldFeyWeaponKeys().length))) return false;
+    if (!store || store[QUEST_ID] || !hasWeapon()) return false;
     store[QUEST_ID] = { status: 'active', stage: 0, progress: descriptor(0) };
     if (options.deferSave === true) {
       if (profile()) profile().questProgress = store; // The acquisition path saves the weapon and quest in one member write.
@@ -132,7 +122,7 @@
   }
   function syncFromInventory() {
     if (!inventoryDeps || !profile()) return false;
-    return maybeStart({ includeCustody: true }); // Restored pack, gear or character-scoped escrow can recover an undiscovered Fey weapon.
+    return maybeStart(); // A restored pack or gear can recover an undiscovered Fey weapon.
   }
   function advance(expectedStage, weaponKey) {
     const current = state();
@@ -267,17 +257,12 @@
     return null;
   }
 
-  function canRecoverCustody(npcId) {
-    return npcId === 'garanki_gabu' && window.DelversGuild?.isMember?.() === true && heldFeyWeaponKeys().length > 0;
-  }
-
   function canOffer(npcId) {
     if (npcId !== 'garanki_gabu' && npcId !== 'jubmir') return false; // Avoid inventory scans for unrelated villagers.
     const current = state();
     if (current?.status !== 'active') return false;
     const stage = stageForNpc(npcId, current);
-    if (stage === null && npcId !== 'garanki_gabu') return false;
-    return hasWeapon() ? stage !== null : canRecoverCustody(npcId);
+    return stage !== null && hasWeapon();
   }
 
   function dialogueTreeFor(npcId, options = {}) {
@@ -285,19 +270,9 @@
     const current = state();
     if (current?.status !== 'active') return null;
     const stage = stageForNpc(npcId, current);
-    if (stage === null && npcId !== 'garanki_gabu') return null;
+    if (stage === null) return null;
     const keys = ownedFeyWeaponKeys(); // Snapshot once on dialogue entry; selection and completion revalidate ownership.
-    if (!keys.length) {
-      // Keep the ordinary Guild introduction available to unlicensed characters; licensed characters get a direct route to escrow.
-      if (!canRecoverCustody(npcId)) return null;
-      return { id: 'fey_knot_custody_reclaim', trigger: 'interact', priority: 130, entryNode: 'fey_knot_custody_choice', nodes: [
-        { id: 'fey_knot_custody_choice', type: 'choice', text: 'Your confiscated weapon is here with the other belongings Spearhead sent me. Your license permits you to reclaim it.', choices: [
-          { label: 'Review confiscated belongings.', actions: [{ type: 'openShop', pool: 'garankiEnchanting' }] },
-          ordinaryChatChoice(),
-          { label: 'Another time.', next: null },
-        ] },
-      ] };
-    }
+    if (!keys.length) return null;
     if (stage === 0) return offerTree(garankiFirstTree(), npcId, stage, keys);
     if (stage === 1) return offerTree(jubmirTree(), npcId, stage, keys);
     if (stage === 2) return offerTree(garankiReturnTree(), npcId, stage, keys);
@@ -337,7 +312,7 @@
   function debugSnapshot() {
     const current = state();
     return { questId: QUEST_ID, status: current?.status || 'not-started', stage: current?.stage ?? null,
-      objective: current?.progress?.objective || null, ownedWeapons: ownedFeyWeaponKeys(), heldWeapons: heldFeyWeaponKeys(), unlocked: completed(),
+      objective: current?.progress?.objective || null, ownedWeapons: ownedFeyWeaponKeys(), unlocked: completed(),
       dialogueInstalled, inventoryBound: !!inventoryDeps, questStoreBound: !!questDeps };
   }
 

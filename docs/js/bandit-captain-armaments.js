@@ -329,7 +329,9 @@
       ...Object.entries(record.enchantments.flourishes).map(([slot, id]) => defs[id].displayName + ' (' + slot.toUpperCase() + ' Flourish · Formula '+(record.enchantments.formulas?.[id]||1)+')')];
     const def = { label, icon: '🗡️', cat: 'material', sellPrice: 90 + 30 * (record.enchantments.base.length + Object.keys(record.enchantments.flourishes).length),
       tags: [record.origin, 'Bound'], magicalStatus: 'bound', uniqueInventoryKey: true,
-      desc: 'Still bound to its former owner. It cannot be equipped until Garanki Gabu re-registers it. Registration teaches him its enchantments: ' + enchantmentLabels.join('; ') + '.' };
+      desc: 'Still bound to its former owner. It cannot be equipped until Garanki Gabu ' + (record.origin === 'Fey'
+        ? 'agrees to pretend to unbind it. It needs no license or registration: under the law there are no Fey. Going through the motions teaches him its enchantments: '
+        : 're-registers it. Registration teaches him its enchantments: ') + enchantmentLabels.join('; ') + '.' };
     deps.ITEM_DEFS[key] = def;
     if (Array.isArray(deps.inventoryItems) && !deps.inventoryItems.some(entry => entry.key === key))
       deps.inventoryItems.push({ key, icon: def.icon, label: label.toUpperCase(), max: 1 });
@@ -375,7 +377,7 @@
   function registerBoundWeapon(boundKey) {
     const record = decodeBoundKey(boundKey), g = gear(), es = window.EnchantmentSystem;
     if (!record || !g || deps?.inventory?.[boundKey] !== 1 || g.tools?.[record.key] || window.HarlyaoRelics?.isDelverRedeemed?.(record.key,boundKey)) return { ok: false, reason: 'not-owned' };
-    if (window.DelversGuild?.isMember?.() !== true) return { ok: false, reason: 'license' };
+    if (record.origin !== 'Fey' && window.DelversGuild?.isMember?.() !== true) return { ok: false, reason: 'license' }; // Fey magic is not legally magic.
     if (record.origin === 'Fey' && window.FeyArmamentQuest?.completed?.() !== true) return { ok: false, reason: 'quest' };
     const price = registrationPrice(record);
     if (!Number.isFinite(price) || price < 0 || !es?.unlockFromState) return { ok: false, reason: 'unavailable' };
@@ -397,13 +399,14 @@
       return { ok: true, toolKey: record.key, learned, price };
     } }) || { ok: false, reason: 'unavailable' };
     if (!result.ok) {
-      if (result.reason === 'gold') deps.showToast?.('Garanki requires ' + price + 'g to re-register this weapon.', false);
+      if (result.reason === 'gold') deps.showToast?.('Garanki requires ' + price + 'g to ' + (record.origin === 'Fey' ? 'pretend to unbind' : 're-register') + ' this weapon.', false);
       return result;
     }
     registerDefinition(record.key, record);
     deps.buildInventoryGrid?.(); deps.buildEquipmentSlots?.();
-    es.logEvent?.(result.learned.length ? 'Garanki learned: ' + result.learned.join(', ') : 'Garanki re-registered a captain weapon');
-    deps.showToast?.('Weapon re-registered to you.' + (result.learned.length ? ' Garanki learned: ' + result.learned.join(', ') : ''), true);
+    const fey = record.origin === 'Fey';
+    es.logEvent?.(result.learned.length ? 'Garanki learned: ' + result.learned.join(', ') : 'Garanki ' + (fey ? 'pretended to unbind a Fey weapon' : 're-registered a captain weapon'));
+    deps.showToast?.((fey ? 'Garanki pretends to unbind it. The weapon answers to you now.' : 'Weapon re-registered to you.') + (result.learned.length ? ' Garanki learned: ' + result.learned.join(', ') : ''), true);
     window.HarlyaoRelics?.render?.();
     return result;
   }
