@@ -2709,6 +2709,7 @@
     const collider=window.Combat?.meleeColliderVolume?.(opts.actor,opts);
     if(!collider)return;
     window.CratePiles?.sweepMelee?.(collider,opts);
+    window.BattleBarricades?.sweepMelee(opts);
     const stamp=Number(opts.actor?.lungeOriginMs); // Shared attack identity for suppressing a repeated lunge/strike on the same burden.
     for(const vase of allActive().values()) {
       // Hanging Soursap must be plucked from its branch or knocked down by a

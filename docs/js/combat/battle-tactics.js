@@ -6,10 +6,12 @@
     flaskHolster: Object.freeze({label:'Flask Holster',icon:'🧪',description:'Drop up to two independently random stocked flasks from your loadout at your feet and dodge in your movement direction, or backward when stationary. Uses one shared flask charge per bottle.',implemented:true}),
     beastTrap: Object.freeze({label:'Beast Trap',icon:'🪤',description:'Place up to three traps; regain one charge every 8 seconds. Catch grounded enemies for 2 seconds; enemies can dodge through. Stopped forced movement uses standard sharp collision effects.',implemented:true}),
     hook: Object.freeze({label:'Hook',icon:'🪝',description:'Hooked weapon head · catch a weaker enemy, then Action 1 sweeps them away.',implemented:true}),
+    barricade: Object.freeze({label:'Barricade',icon:'🚧',description:'Raise a tile of scrap planking in front of you. Walk up its sloped back to fight over the top, step back to duck behind it; keep pressing to widen the wall. Six charges, one back every 2 seconds, six standing at once. Stops shots; falls to fire, blasts or five melee hits.',implemented:true}),
     quickThrow: Object.freeze({label:'Quick-throw',icon:'🗡️',description:'One-handed throwable weapon · automatic ranged headshot; half melee damage until the offhand weapon returns in 10 seconds.',implemented:true}),
   });
   const UNLOCK_ITEMS = Object.freeze({
     beastTrap:Object.freeze({key:'battleTacticBeastTrap',label:'Beast Trap',icon:'🪤',cat:'scroll',source:'General Store',verb:'Use',sellPrice:90}),
+    barricade:Object.freeze({key:'battleTacticBarricade',label:'Barricade Boards',icon:'🪵',cat:'scroll',source:'Ruined bandit fort chests',verb:'Use',sellPrice:90}),
     flaskHolster:Object.freeze({key:'battleTacticFlaskHolster',label:'Flask Holster',icon:'🧪',cat:'scroll',source:'Potion Shop',verb:'Use',sellPrice:90}),
     vault:Object.freeze({key:'battleTacticVaultScroll',label:'Monastic Technique: Vault',icon:'📜',cat:'scroll',source:'Rare Slagothim caravan stock',verb:'Read',sellPrice:120}),
     hook:Object.freeze({key:'battleTacticHookScroll',label:'Technique: Hook',icon:'📜',cat:'scroll',source:'Gullet Fish',verb:'Read',sellPrice:120}),
@@ -28,7 +30,7 @@
   const trapVisualPool = []; // Reuse up to three detached authored groups; avoids repeated mesh/material construction.
   let renderedHudKey = null; // Scalar display identity: unchanged simulation ticks do no DOM work.
   let pendingFall = null, resolvingTrapImpact = false; // Defer self-impact until native landing has completed; suppress recursive trap impacts.
-  function init(injected) { deps = injected; window.AuthoredFurniture?.load?.('beastTrap'); } // Warm the authored furniture cache before the first deployment.
+  function init(injected) { deps = injected; window.BattleBarricades?.init?.(injected); window.AuthoredFurniture?.load?.('beastTrap'); } // Warm the authored furniture cache before the first deployment.
   function shapes(key, definition) {
     const modular = window.ModularWeapons?.decode?.(key);
     if (modular) {
@@ -45,7 +47,7 @@
   }
   function eligibility(id,key=deps?.currentWeaponKey?.()) {
     if(!TACTICS[id]||!key)return false;
-    if(id==='beastTrap'||id==='flaskHolster')return true;
+    if(id==='beastTrap'||id==='flaskHolster'||id==='barricade')return true;
     const t=traits(key,deps?.getWeaponDefinition?.(key));
     return id==='vault'?t.pole:id==='hook'?t.hooked:id==='quickThrow'?t.throwable:true;
   }
@@ -290,7 +292,8 @@
     const usesFlaskCharges=mode==='ranged'||id==='flaskHolster'; // Same HUD pool for either way of throwing.
     const legacyStatus=usesFlaskCharges&&!flask?.chargeDisplayCode?flask?.chargeStatus?.():null;
     const code=usesFlaskCharges?(flask?.chargeDisplayCode?.()??(legacyStatus?legacyStatus.charges*101+Math.min(99,Math.floor(100*legacyStatus.rechargeProgress)): -1)):
-      id==='beastTrap'?trapCharges*101+Math.min(99,Math.floor(100*trapRecharge/TRAP.rechargeS)):-1;
+      id==='beastTrap'?trapCharges*101+Math.min(99,Math.floor(100*trapRecharge/TRAP.rechargeS)):
+      id==='barricade'?(window.BattleBarricades?.chargeDisplayCode()??-1):-1;
     // No strings, status objects, or DOM reads on unchanged normal frames.
     if(combatButton?.isConnected&&renderedHudKey&&renderedHudKey.mode===mode&&renderedHudKey.id===id&&renderedHudKey.icon===icon&&renderedHudKey.code===code)return;
     if(!combatButton?.isConnected){
@@ -304,7 +307,7 @@
     renderedHudKey={mode,id,icon,code};
     const showCharges=code>=0;
     const charges=showCharges?Math.floor(code/101):0;
-    const maxCharges=usesFlaskCharges?(legacyStatus?.maxCharges??6):TRAP.maxCharges;
+    const maxCharges=usesFlaskCharges?(legacyStatus?.maxCharges??6):id==='barricade'?window.BattleBarricades.TUNING.maxCharges:TRAP.maxCharges;
     const fraction=showCharges?charges+'/'+maxCharges:'';
     const label=mode==='ranged'?'Ranged flask'+(showCharges?' · '+fraction+' charges':''):definition?definition.label+(showCharges?' · '+fraction+' charges':''):'Battle tactic or ranged flask';
     if(combatIcon.textContent!==icon)combatIcon.textContent=icon;
@@ -532,12 +535,17 @@
     playTrapPlacementSfx(trap);
     lastEvent={kind:'trap-deployed',x,y};refreshCombatArch();return true;
   }
+  function startBarricade(actor){
+    if(window.BattleBarricades?.place(actor)!==true)return false;
+    refreshCombatArch();return true;
+  }
   function tick(dt,area,attackDt=dt,deferFlight=false) {
     syncTrapOwner(); // Reset all transient tactics before any action from the previous character can advance.
     tickQuickThrow(quickThrow?.phase==='windup'?attackDt:dt);
     tickHook(dt,area,attackDt,deferFlight);
     if(pendingFall){const p=pendingFall;pendingFall=null;if(p.area===area&&p.actor.health>0)deps.resolveFall?.(p.actor,p.drop,false);}
     if(vault&&(!validVault(vault.actor)||(vault.landingY===null&&(!vault.transferred?vault.actor._freeJump?.vault!==vault:!vault.actor.lunging&&!Number.isFinite(vault.actor.lungeFlightWorldY)&&vault.actor._freeJump?.vault!==vault))))vault=null;
+    window.BattleBarricades?.tick(dt,area); // Before tickTraps, which refreshes the shared charge HUD.
     tickTraps(dt,area);
   }
   const TRAP_COLLISION=Object.freeze({kind:'metal',label:'Beast Trap',bladedHazard:true}); // Exactly the ordinary bladed surface profile.
@@ -642,10 +650,10 @@
     syncTrapOwner();
     const id=selected(),actor=deps?.getPlayer?.();
     if(!actor||!available(id)||!eligibility(id)||deps.canActivate?.()!==true||deps.canStartTactic?.()===false){deps?.showToast?.('Battle tactic unavailable');return false;}
-    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):id==='flaskHolster'?window.AlchemyFlasks?.throwRandomLoadoutFlaskAtFeet?.(deps.dodgeForFlaskTactic)===true:false;
+    const ok=id==='vault'?startVault(actor):id==='beastTrap'?startTrap(actor):id==='barricade'?startBarricade(actor):id==='hook'?startHook(actor):id==='quickThrow'?startQuickThrow(actor):id==='flaskHolster'?window.AlchemyFlasks?.throwRandomLoadoutFlaskAtFeet?.(deps.dodgeForFlaskTactic)===true:false;
     if(ok){if(id==='flaskHolster'){lastEvent={kind:'flask-holster',x:actor.x,y:actor.y};refreshCombatArch();}deps.onActivated?.(id);}else deps.showToast?.(TACTICS[id].label+' unavailable');
     return ok;
   }
   window.BattleTactics={init,TACTICS,UNLOCK_ITEMS,isUnlocked,traits,eligibility,selected,assign,activateSelected,noteVaultHeight,beginComboVault,finishComboVault,attackStarted,vaultGravity,takeVaultForLunge,noteHit,attackFinished,vaultLanding,cancelVault,tick,trapOwnsMovement,interceptWalk,interceptKnockback,interceptLunge,preventKnockback,
-    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>!!activeLungeReceipt(actor),activeLungeReceipt,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),trapRadiusTiles:TRAP.radiusTiles,trapHoldSeconds:TRAP.heldS,traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred,natural:vault.natural===true,dropStartY:vault.dropStartY??null,landingY:vault.landingY,hitDrop:vault.hitDrop??null}:null})};
+    quickThrowOffhandMissing,quickThrowGesture,meleeDamageMultiplier,ownsAttackWindup:()=>quickThrow?.phase==='windup'||!!(hook&&!hook.target),hookOwnsMovement,hookOwnsAttacks,startHookThrow,releaseHook,weakHookTarget,hookVisualTick,hasHook:()=>!!hook||!!hookFlight,hasHookFlight:()=>!!hookFlight,advanceHookFlight:tickHookFlight,hasTransferredVault:actor=>!!activeLungeReceipt(actor),activeLungeReceipt,hasTrap:()=>traps.length>0,trapChargeStatus,debugSnapshot:()=>({selected:selected(),lastEvent,lastTrapAudioError,hookCollision:deps?.hookCollisionDiagnostics?.()||null,quickThrow:quickThrow?{key:quickThrow.key,phase:quickThrow.phase,elapsed:quickThrow.elapsed,remaining:Math.max(0,quickThrow.remaining),meleeDamageMultiplier:meleeDamageMultiplier(quickThrow.actor)}:null,hook:hook?{area:hook.area,key:hook.key,target:hook.target?.id||null,action:hook.throwAction?.id||null,releasePending:hook.releasePending}:null,hookFlight:hookFlight?{target:hookFlight.target.id||null,distance:hookFlight.distance,traveled:hookFlight.traveled,elapsed:hookFlight.elapsed}:null,trap:traps.length?{area:traps[0].area,remaining:traps[0].remaining,target:traps[0].target?.id||null}:null,trapCharges:trapChargeStatus(),barricades:window.BattleBarricades?.debugSnapshot()||null,trapRadiusTiles:TRAP.radiusTiles,trapHoldSeconds:TRAP.heldS,traps:traps.map(t=>({area:t.area,x:t.x,y:t.y,remaining:t.remaining,target:t.target?.id||null})),vault:vault?{height:vault.height,peakY:vault.peakY,downward:vault.downward,hit:vault.hit?.id||null,transferred:vault.transferred,natural:vault.natural===true,dropStartY:vault.dropStartY??null,landingY:vault.landingY,hitDrop:vault.hitDrop??null}:null})};
 })();

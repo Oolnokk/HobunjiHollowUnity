@@ -34,6 +34,8 @@
     const baseY = Number.isFinite(surface) ? surface
       : Number.isFinite(continuous) ? continuous : deps.tileSurfaceYInArea?.(tile, area);
     if (!Number.isFinite(baseY)||window.DynamicSurfaces?.pointInPit?.(x,z,0,baseY)) return null;
+    const ramp = window.BattleBarricades?.footingAt?.(area, x, z); // A barricade's back is climbed, landed on and jumped from.
+    if (Number.isFinite(ramp) && ramp > baseY && ramp <= maxSupportY) return ramp;
     const groundY = window.HobunjiWalkableElevation?.worldSurfaceTopAt?.(x, z, baseY, area, maxSupportY) ?? baseY; // Ignore raised decks that are still overhead.
     return window.DynamicSurfaces?.samplePressurePlate?.(area, x, z, groundY, Math.min(maxSupportY, groundY + CONFIG.maxStepUp))?.y ?? groundY; // Only a local step belongs to ordinary ground; elevated plates remain independent dynamic supports.
   }
@@ -149,7 +151,7 @@
     }
     // Clearing one low piece of cover does not exempt any other blocker.
     const footprintCenterY = feetY + radius + 0.055; // Raised-platform walking uses a body volume ABOVE the floor, never a sphere straddling its own slab.
-    if (window.WorldCollision?.declaredBodyBlocks?.(area,x,z,radius,feetY,actorHeight)) return 'declared body obstruction';
+    if (window.WorldCollision?.declaredBodyBlocks?.(area,x,z,radius,feetY,actorHeight,'player')) return 'declared body obstruction';
     if (window.WorldCollision?.playerBlocksBox ? window.WorldCollision.playerBlocksBox(area,x,z,radius,feetY,footprintCenterY) : window.WorldCollision ? window.WorldCollision.blocksBox(area, x, z, radius, footprintCenterY) : window.AreaFootprintBlockers?.blocksBox?.(area, x, z, radius, footprintCenterY))
       return 'solid footprint';
     if (window.WorldCollision ? window.WorldCollision.dynamicBlockerAt(area, x, z, radius, feetY, actorHeight) : window.DynamicSurfaces?.blockerAt?.(x, z, {

@@ -235,7 +235,7 @@
   <!-- Input-binding load/save/label helpers extracted out of game.js; must
        load before game.js, which calls window.InputBindings.init(...) and
        window.InputBindings.loadInputBindings() during its own setup. -->
-  <script src="js/input-bindings.js?v=20261213combatTactics1"></script>
+  <script src="js/input-bindings.js?v=20261224h2ece47d"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
   <script src="js/world-action-input-claims.js?v=20261213combatLoot1"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
@@ -270,6 +270,7 @@
   <script src="js/companion-downed.js?v=20261225h7d9bfdb"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261225h9af35cd"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
   <script src="js/player-crawl.js?v=20261225h2c4f62c"></script> <!-- Procedural left-side lean crawl for the downed player; driven by player-downed.js. -->
+  <script src="js/player-crouch.js?v=1"></script> <!-- Crouch toggle: lowers the body volume behind cover. Initialised by game.js. -->
   <script src="js/companion-command-wheel.js?v=20261225hbbfa7b4"></script> <!-- Downed player's companion order (fight / revive me) on the shared command wheel. Initialised by game.js. -->
   <!-- Key HUD row, item-scroll widget, and per-frame status-pill HUD
        refresh, extracted out of game.js; uses window.FormatUtils.
@@ -287,7 +288,7 @@
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
   <script src="js/adventuring-jug-world.js?v=20261223h01f60a7"></script>
-  <script src="js/adventuring-tools.js?v=20261224h339ada8"></script> <!-- Adventure tools; torch and later unlocks. -->
+  <script src="js/adventuring-tools.js?v=20261224h1be4b23"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
        game.js. The feature manifest owns its ordered scripts and cache versions.
@@ -337,7 +338,7 @@
   <script src="debug.js?v=20261222h79ded7a"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261214constitutionAudit2"></script>
-  <script src="config/scratchbones-config.js?v=20261224h70aedde"></script>
+  <script src="config/scratchbones-config.js?v=20261224h5c83df0"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -379,14 +380,14 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261224h75482db"></script>
+  <script src="js/held-action-animations.js?v=20261225h96630f8"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261222h79040f7"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261224hfbb74e6"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
@@ -566,7 +567,7 @@
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
   <script src="js/movement-block-debug.js?v=20261206preciseAudit3"></script>
   <script src="js/area-footprint-blockers.js?v=20261207analytical2"></script>
-  <script src="js/world-collision.js?v=20261207analytical2"></script> <!-- Canonical collision queries; native providers register as before. -->
+  <script src="js/world-collision.js?v=20261224h4959742"></script> <!-- Canonical collision queries; native providers register as before. -->
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
   <!-- Ranged combat and HUD reticles, bandits, ghouls, minions, maskbound guardians and liches. Edit js/bootstrap/classic-groups/combat-enemies.js instead of this entrypoint. -->
@@ -576,7 +577,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261224h5fe3a6f"></script>
+  <script src="js/bandit-camps.js?v=20261225h3051fc9"></script>
   <script src="js/ruined-fort-interior.js?v=20261224hcc6562a"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
@@ -584,8 +585,8 @@
   <script src="js/ruined-fort-furnishing.js?v=20261224h4c5dc85"></script>
   <script src="js/ruined-fort-locks.js?v=20261225h71e1b48"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
-  <script src="js/ruined-fort-loot.js?v=20261224hd86b5b5"></script>
-  <script src="js/ruined-forts.js?v=20261225h2cad937"></script>
+  <script src="js/ruined-fort-loot.js?v=20261225h56f1a4f"></script>
+  <script src="js/ruined-forts.js?v=20261225h2957484"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -676,7 +677,7 @@
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
   <script src="js/corpse-posed-pants-snapshot.js?v=20261212overwearHand1"></script>
-  <script src="js/bandit-corpse-retirement.js?v=20261127corpsefloor1"></script>
+  <script src="js/bandit-corpse-retirement.js?v=20261225hd902ccf"></script>
   <!-- An old zone's bandits are released so the zone cache can evict it, and its camps
        re-seed on the next visit (window.ZoneBanditRelease); game.js calls init(...) and
        releaseZone(...) from trimZoneCache. -->
@@ -784,7 +785,7 @@
   <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261225he5f62f6"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261225h0affc50"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261208sharedRockAudit2"></script>
@@ -1123,7 +1124,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261223h28b90bc"></script>
+  <script src="js/shattercasks.js?v=20261224h0f8e904"></script>
   <script src="js/crate-piles.js?v=20261224h77f9ebd"></script>
   <script src="js/hronal-witch-bombs.js?v=20261224h986dc5d"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -2755,6 +2756,13 @@
             </div>
             <span class="settings-toggle"><input type="checkbox" id="settingFlipPngPortraits"><span class="toggle-slider"></span></span>
           </label>
+          <label data-dev-only class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Crouch</div>
+              <div class="settings-desc">Enables the crouch toggle (X, left stick click, or its touch button). Off by default</div>
+            </div>
+            <span class="settings-toggle"><input type="checkbox" id="settingCrouch"><span class="toggle-slider"></span></span>
+          </label>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Teleport to Den</div>
@@ -3057,6 +3065,11 @@
       <button id="jumpBtn" class="abt" aria-label="Jump or climb">
         <span class="abt-icon">🧗</span>
         <span class="abt-label">Jump</span>
+      </button>
+      <!-- Crouch / stand (js/player-crouch.js). Desktop: X; controller: left stick click. .active while crouched. -->
+      <button id="crouchBtn" class="abt" aria-label="Crouch or stand" aria-pressed="false" hidden>
+        <span class="abt-icon">🧎</span>
+        <span class="abt-label">Crouch</span>
       </button>
     </div>
     <!-- Outer arch anchor (tool dial + item dial) — same corner as action arch -->
@@ -3365,7 +3378,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261225h30e739f"></script>
+  <script src="game.js?v=20261225h8fc0b1e"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

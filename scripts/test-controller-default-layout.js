@@ -20,7 +20,8 @@ const expectedController = {
   action8: null,
   swapTarget: null,
   lockOn: 'Button11', // Right stick click toggles lock-on.
-  toggleMount: 'Button10',
+  crouch: 'Button10', // Left stick click.
+  toggleMount: 'Button13',
   perceptionMode: 'Button14',
   weaponSwitch: 'Button3',
   utilityMenu: 'Button12',

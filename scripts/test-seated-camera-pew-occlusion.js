@@ -18,6 +18,7 @@ const neighbor = makeRoot(neighborPew); // A distinct pew must still block the c
 const wall = { userData: { cameraObstacle: true }, parent: null }; // Architecture must also keep blocking.
 const obstacles = [occupiedRoot, occupiedChild, occupiedChunk, neighbor, wall]; // Cached scene obstacles from the actual collector.
 const context = {
+  window: {},
   sitInteraction: { furnitureKey: 'benchLong', col: activePew.col, row: activePew.row, phase: 'active' },
   DECORATIVE_FURNITURE_DEFS: { benchLong: { itemKey: 'benchLongFurniture' } },
   PROCESSING_FURNITURE_DEFS: {},
