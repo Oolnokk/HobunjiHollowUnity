@@ -65,10 +65,11 @@
   // in the reference mockup picks exactly this axis for this exact fit.
   const KURRAYA_REST_ROTATION = { x: 0, y: 5.212597280558908 * Math.PI / 180, z: -72.398815421906 * Math.PI / 180 };
   const KURRAYA_TWITCH_AXIS = 'z';
-  // In game the instrument is held on the authored side (left hand on the neck, right hand plucking) but turned until the
-  // neck stands almost parallel to the torso. KURRAYA_REST_ROTATION stays the Attack Editor's raw authoring tilt; both
-  // hands were authored against it, so in game they are turned along with the instrument.
-  const KURRAYA_GAME_ROTATION = { x: 0, y: KURRAYA_REST_ROTATION.y, z: -19 * Math.PI / 180 }; // About 12 degrees off vertical once the authored note roll is added.
+  // In game the instrument is held on the authored side (left hand on the neck, right hand plucking) with the authored
+  // slant across the chest. Only its depth differs: the neck runs almost parallel to the flat portrait, the nut tipped a
+  // little forward. KURRAYA_REST_ROTATION stays the Attack Editor's raw authoring tilt; both hands were authored against it,
+  // so in game they are turned along with the instrument.
+  const KURRAYA_GAME_ROTATION = { x: 0, y: -3 * Math.PI / 180, z: KURRAYA_REST_ROTATION.z };
   const KURRAYA_NECK_GRIP_HEIGHT = 0.23; // Fraction of the front plane's height above its centre where the fretting hand holds the neck.
 
   const FRET_HAND_SEAT = { x: 0, y: 0.2, z: -0.7, pitch: 25, yaw: 0, roll: 0 }; // Fretting hand relative to the neck grip, in hand heights along the hand's own axes: palm behind the neck, fingers hooked over its lower edge.
@@ -609,7 +610,10 @@
 
   // The instrument's centre hangs a fixed distance below the authored shoulder points. Species pose scaling alone put it at the
   // waist of tletingan and engh-sho, and the face is no guide either: heads sit much higher above the shoulders on those two.
-  const SHOULDER_DROP = 0.13; // World units; low enough that the upright neck stays clear of the face.
+  const SHOULDER_DROP = 0.13; // World units; a little below the 0.096 the authored hold was first measured at.
+  // The headstock plane reaches behind the instrument's face, so the whole hold sits this far (world units) in front of
+  // the authored depth; without it the portrait plane cuts off the nut.
+  const PORTRAIT_CLEARANCE = 0.18;
   function hangFromShoulders(holder, avatar, pose, authoredNeutralY = null) {
     const parent = holder?.parent, rig = avatar?.parent, data = avatar?.userData;
     if (!parent || !rig || !data) return false;
@@ -622,6 +626,7 @@
     const height = point.y, stretchY = parent.getWorldScale(point).y || 1;
     const neutralY = Number(authoredNeutralY ?? window.HeldActionAnimations?.kurrayaPlayNote?.poses?.neutral?.y) || 0; // The editor passes its unsaved Neutral.
     holder.position.y = height - SHOULDER_DROP / stretchY + ((Number(pose?.y) || 0) - neutralY); // Authored vertical note movement still applies.
+    holder.position.z += PORTRAIT_CLEARANCE / (parent.getWorldScale(point).z || 1); // Callers re-pose the holder first, so this never accumulates.
     return true;
   }
 

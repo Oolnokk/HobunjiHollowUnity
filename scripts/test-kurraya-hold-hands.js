@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// The in-game Kurraya hold: left hand on the neck, right hand plucking, neck almost parallel to the torso. The two hand
+// The in-game Kurraya hold: left hand on the neck, right hand plucking, neck almost parallel to the portrait and in front. The two hand
 // models carry different built-in turns, so the neck hand is checked as RENDERED, not just by socket angles.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -102,9 +102,10 @@ assert.equal(kurraya.hangFromShoulders(hold, null, { y: 0.08 }), false, 'bodies 
 const flip = new THREE.Group(); flip.userData = { kurrayaAssembly: true, kurrayaFrontHeight: 1 };
 kurraya.setAssemblyGameView(flip, true);
 assert.equal(flip.scale.x, 1, 'the game hold is not mirrored'); assert(flip.userData.kurrayaNeckY > 0);
-assert(Math.abs(flip.rotation.z) < 25 * Math.PI / 180, 'the neck stands almost parallel to the body in game');
+assert(flip.rotation.y < 0 && flip.rotation.y > -10 * Math.PI / 180, 'the neck runs almost parallel to the portrait, nut tipped forward');
+const gameSlant = flip.rotation.z;
 kurraya.setAssemblyGameView(flip, false);
-assert(flip.rotation.z < -Math.PI / 3); assert.equal(flip.userData.kurrayaNeckY, undefined);
+assert.equal(flip.rotation.z, gameSlant, 'the game keeps the authored slant across the chest'); assert.equal(flip.userData.kurrayaNeckY, undefined);
 const editor = fs.readFileSync(path.join(root, 'docs/tools/attack-animation-editor/index.html'), 'utf8');
 assert.match(editor, /instrument\.applyPlayerHeldPose\(toolHolder/, 'the editor preview must use the game hold, not a copy of it');
 assert.match(editor, /gizmoMode === 'off' && !kurrayaRawPreview/, 'gizmo edits must stay in the raw authoring space');
