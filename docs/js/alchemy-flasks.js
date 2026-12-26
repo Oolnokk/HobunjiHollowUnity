@@ -776,16 +776,17 @@
     const radiusTiles = splashRadius(projectile.definition, playerOwned, projectile.flaskmasterRadius); // NPCs have no trinket, while player flight retains release-time potency.
     if(projectile.definition.application==='groundFire'){
       window.PersistentGroundFire?.ignite?.({area:projectile.area,x:projectile.target.x,z:projectile.target.z,y:projectile.target.y,
-        radius:radiusTiles,projectDown:true,source:'fireFlask',killCreditAttacker});
+        radius:radiusTiles,seconds:6,burn:2.5,projectDown:true,source:'fireFlask',killCreditAttacker}); // At most half a Flame Shattercask's patch (12 s, 5 burn per tick).
     }
     let affected = 0; // Impact diagnostic count.
     const applySplash = () => {
       if(projectile.definition.application==='blast'){
+        // Unupgraded base strengths stay at or below half a Shattercask's (34 damage, 220 knockback, 24 Footing, full shard buildup).
         const factor=window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier)*(projectile.flaskmasterPower||1)*(playerOwned?window.AlchemySystem.empowerFactor(projectile.definition):1); // Same potion potency, equipment and perk scaling as other flasks.
         affected=window.Shattercasks?.blastFromFlask?.(projectile.area,projectile.target.x,projectile.target.z,{
           y:projectile.target.y,radius:radiusTiles,terrainRadius:projectile.definition.splashRadius,
-          damage:projectile.definition.amount*factor,minimumDamage:4*factor,knockbackPxS:140*factor,
-          footingDamage:14*factor,afflictionScale:.55*factor,reason:'Blasting Flask',
+          damage:projectile.definition.amount*factor,minimumDamage:4*factor,knockbackPxS:110*factor,
+          footingDamage:12*factor,afflictionScale:.5*factor,reason:'Blasting Flask',
           responsibleActor,killCreditAttacker,sourceId:projectile.itemKey,
           extraTargets:deps.getSplashEntities?.(projectile.area,x,y,radiusTiles*tile) // Reuse ordinary flask companion eligibility.
         })||0;

@@ -121,7 +121,7 @@
     return null;
   }
   function tileCount(){let count=0;for(const zone of zones)count+=zone.cells.size;return count;}
-  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null,projectDown=false,ignitionRadius=null}={}) {
+  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null,projectDown=false,ignitionRadius=null,burn=5}={}) {
     const px=Number(x),pz=Number(z),floorY=Number(y);
     if(!String(area||'')||![px,pz,floorY].every(Number.isFinite)||String(area)!==String(deps?.getCurrentArea?.()||''))return false;
     area=String(area);source=String(source);
@@ -156,10 +156,11 @@
       const old=lookupCell(area,tx,tz,sy);
       if(old){
         old.remaining=Math.max(old.remaining,ttl);
+        old.burns.set(burn,Math.max(old.burns.get(burn)||0,fireElapsed+ttl)); // Each strength expires on its own, so weak fire never prolongs strong fire.
         if(ordinary)old.ordinaryRemaining=Math.max(old.ordinaryRemaining,ttl);
         if(source!=='ruin-skeleton-lunge')old.source=source;
         if(creditOpts&&creditUntil>(old.creditUntil||0)){old.creditUntil=creditUntil;old.creditOpts=creditOpts;} // Merge ownership only from a real team ignition.
-      }else patch.cells.set(tileKey(tx,tz),{x:tx,z:tz,y:sy,remaining:ttl,ordinaryRemaining:ordinary?ttl:0,source,creditUntil,creditOpts,anchor:null,visual:null});
+      }else patch.cells.set(tileKey(tx,tz),{x:tx,z:tz,y:sy,remaining:ttl,ordinaryRemaining:ordinary?ttl:0,source,burns:new Map([[burn,fireElapsed+ttl]]),creditUntil,creditOpts,anchor:null,visual:null});
       touched++;
     }
     if(patch.cells.size){
@@ -311,7 +312,9 @@
         const feetY=actor.physicalFeetY??(actor===player?ruin?.getPlayerSupportY?.():actor.shaftSupportY??actor.surfaceYOverride?.()??actor.surfaceY??(actor.avatarRef?.group?.position?.y-(actor.halfHeight||0)));
         if(Number.isFinite(feetY)&&Math.abs(feetY-cell.y)>FLOOR_TOLERANCE)continue;
         (burned ||= new Set()).add(actor); // Preserve lazy allocation from main's performance audit.
-        const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',5); // Actual applied buildup on the existing periodic damage pass.
+        let strength=0; // Strongest ignition still burning on this tile.
+        for(const [amount,until] of cell.burns)if(until>=fireElapsed&&amount>strength)strength=amount;
+        const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',strength); // Actual applied buildup on the existing periodic damage pass.
         if(cell.creditUntil>fireElapsed)window.PlayerDowned?.recordDamageContribution?.(actor,cell.creditOpts,added);
       }
     }

@@ -147,6 +147,7 @@
       trailColors: [{ id: 'poisonedHealth' }, { id: 'poisonedStamina' }, { id: 'poisonedFooting' }],
     }),
     // Shattershot: the projectile bursts where it lands and is never left wedged. Unlocked by its pouch.
+    // Every burst strength stays at or below half of its unupgraded flask's.
     blastShattershot: Object.freeze({
       id: 'blastShattershot', label: 'Blast Shattershot', icon: '💣', shatter: 'blast', requiresPouch: true,
       flaskRecipeId: 'blastingFlask', radiusTiles: 0.9,
@@ -155,7 +156,7 @@
     }),
     flameShattershot: Object.freeze({
       id: 'flameShattershot', label: 'Flame Shattershot', icon: '🎇', shatter: 'groundFire', requiresPouch: true,
-      flaskRecipeId: 'fireFlask', radiusTiles: 0.8, fireSeconds: 4,
+      flaskRecipeId: 'fireFlask', radiusTiles: 0.55, fireSeconds: 3, fireBurn: 1.25,
       desc: 'Shatters on impact into a tiny, short-lived fire patch. Thrown weapons leave nothing wedged behind.',
       trailColors: [{ id: 'fire', color: 0xff7a28 }],
     }),
@@ -2138,7 +2139,7 @@
       const amount = Number(flask?.amount) || 18;
       window.Shattercasks?.blastFromFlask?.(area, x, z, {
         y, radius: ammo.radiusTiles, terrainRadius: ammo.radiusTiles, silent: true, // The quieter shatter cue above replaces the flask boom.
-        damage: amount * share * RANGED_POWER_SCALE, minimumDamage: 4 * share * RANGED_POWER_SCALE, knockbackPxS: 140 * share * RANGED_POWER_SCALE, footingDamage: 14 * share * RANGED_POWER_SCALE, afflictionScale: 0.55 * share * RANGED_POWER_SCALE,
+        damage: amount * share * RANGED_POWER_SCALE, minimumDamage: 4 * share * RANGED_POWER_SCALE, knockbackPxS: 110 * share * RANGED_POWER_SCALE, footingDamage: 12 * share * RANGED_POWER_SCALE, afflictionScale: 0.5 * share * RANGED_POWER_SCALE,
         reason: ammo.label, responsibleActor: attacker, killCreditAttacker: attacker, sourceId: p.itemKey,
         extraTargets: deps.companionObjects || window.Combat?.deps?.companionObjects,
       });
@@ -2147,7 +2148,7 @@
       const lit = p.shatterGroup?.firePoints;
       if (!lit?.some(point => point.area === area && Math.hypot(point.x - x, point.y - y, point.z - z) < 1)) {
         lit?.push({ area, x, y, z });
-        window.PersistentGroundFire?.ignite?.({ area, x, z, y, radius: ammo.radiusTiles, seconds: ammo.fireSeconds, projectDown: true, source: 'fireFlask', killCreditAttacker: attacker });
+        window.PersistentGroundFire?.ignite?.({ area, x, z, y, radius: ammo.radiusTiles, seconds: ammo.fireSeconds, burn: ammo.fireBurn, projectDown: true, source: 'fireFlask', killCreditAttacker: attacker });
       }
     }
     window.AlchemyFlasks?.shatterBurst?.(ammo.flaskRecipeId, { area, x, y, z, radiusTiles: ammo.radiusTiles });

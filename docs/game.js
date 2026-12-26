@@ -8957,7 +8957,7 @@
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their chase wrapper; the early seam also cancels pending rolls on interrupted ground actors.
           const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
-          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c)));
+          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c) || window.EnemyDodge?.isAlight?.(c)));
           const dodgeResult = earlyDodge && !c._knockbackLedgeFall && !jugEscape && !(c.combatTutorialTarget && !c.combatTutorialHostile)
             ? window.EnemyDodge?.update?.(c, entityDt, targetPlayer, !c._animalSleeping && !visuallyLodSleeping && (c.state === 'chase' || c.state === 'patrol-chase' || (!c.isBandit && distToPlayer <= TILE * 8))) : null;
           if ((c._knockbackLedgeFall || jugEscape) && dodgeInFlight) window.EnemyDodge?.cancel?.(c); // Physical fall/jug escape wins without leaving a frozen roll.
