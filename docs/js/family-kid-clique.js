@@ -95,6 +95,7 @@
     const target = walker?.currentScheduleTarget;
     if (!target || window.RomanceSystem?.isOnDateWith?.(spouseId)) return null;
     const attending = target.communityScheduleId // Temple Service and any later community gathering.
+      || target.familyEvent // Spirit Communion (js/family-agenda.js).
       || EVENT_OVERRIDES.has(target.overrideOwner)
       || window.RomanceSystem?.isSpouseOuting?.() // Communion, prayer or festival trip with the player.
       || (target.area === TEMPLE && walker.rec?.scheduleHooks?.workBuildingId !== 'temple'); // A temple worker's ordinary shift is not an occasion.
@@ -104,7 +105,7 @@
   function eventTarget(rec) {
     if (!deps || !rec?.isChild) return null;
     const child = members().find(entry => entry.id === rec.id);
-    if (!child || withPlayer(child)) return null;
+    if (!child || withPlayer(child) || window.FamilyMeals?.targetFor?.({ id: child.id })) return null; // Meals come before events.
     const event = spouseEvent();
     if (!event) return null;
     const spot = near(event.target, child);

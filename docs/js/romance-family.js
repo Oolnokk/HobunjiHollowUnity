@@ -799,6 +799,8 @@
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'napping' } : null;
     }
+    const meal = window.FamilyMeals?.targetFor?.({ id: child.id }); // Meals come first (js/family-agenda.js).
+    if (meal) return meal;
     const vat = vatObject(child);
     // Daily squeezing starts at the 06:00 rollover. A real unfinished batch
     // takes priority over sleep/free time so the child can actually reach it.
@@ -808,8 +810,6 @@
       const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
       if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat', vatId: vat.id };
     }
-    const meal = window.FamilyMeals?.targetFor?.({ id: child.id }); // Sit down to eat during a meal hour (js/family-meals.js).
-    if (meal) return meal;
     if (hour >= 20 || hour < 7) {
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'sleeping' } : null;
@@ -1041,12 +1041,12 @@
   }
 
   // ── Spouse override hook (egg rest and baby care) ────────────────────
-  function spouseTargetOverride(rec, { bedSpot } = {}) {
+  function spouseTargetOverride(rec, { bedSpot, babyCare: includeBabyCare = true } = {}) {
     if (spouseHoldingEgg() && fam.pregnancy.spouseId === rec.id) {
       const bed = (bedSpot || H.bedSpot)();
       return bed ? { ...bed, activity: 'keeping the egg warm in bed', stationId: 'spouse_egg_bed' } : null;
     }
-    const babyCare = window.FamilyBabyCare?.spouseTarget?.(rec, { bedSpot }); // Nursery time precedes idle wandering, not assigned farmwork.
+    const babyCare = includeBabyCare && window.FamilyBabyCare?.spouseTarget?.(rec, { bedSpot }); // Nursery time precedes idle wandering, not assigned farmwork.
     if (babyCare) return babyCare;
     return null;
   }
