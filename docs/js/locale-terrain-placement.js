@@ -559,6 +559,11 @@
     const isolation = compiled.locale.placement?.preferIsolation ? (context.isolation || (context.isolation = isolationField(context))) : null; // Built once for the late cave search, never per candidate.
     let tested = 0;
     let valid = 0;
+    const placed = [...(context.workspace.runtimeClearings || []),
+      ...(context.workspace.localeInstances || []).flatMap(instance => footprintPolicy.localePlacementBoxes(instance).slice(0, 1))];
+    const spreadAt = (anchorC, anchorR) => !placed.length ? 0 : placementRules.gapToNearest({
+      x: anchorC + compiled.footprint.minC, y: anchorR + compiled.footprint.minR,
+      w: compiled.footprint.maxC - compiled.footprint.minC + 1, h: compiled.footprint.maxR - compiled.footprint.minR + 1 }, placed);
     const step = Math.max(1, compiled.scale); // Source-tile alignment preserves the same grid phase as legacy pre-density locale stamping.
     const minAnchorC = -compiled.bounds.minC;
     const minAnchorR = -compiled.bounds.minR;
@@ -574,7 +579,7 @@
         }
         valid++;
         const tie = candidateTie(context.seed, compiled.locale.id, anchorC, anchorR);
-        const ranked = { anchorC, anchorR, tie, ...result };
+        const ranked = { anchorC, anchorR, tie, spread: spreadAt(anchorC, anchorR), ...result };
         if (isolation) ranked.isolation = isolationRank(isolation, compiled, anchorC, anchorR);
         if (scorer) {
           // Keep the 40 largest seeded tie values, not the first 40 scan-order
@@ -587,7 +592,8 @@
             if (ranked.tie > sightCandidates[lowest].tie) sightCandidates[lowest] = ranked;
           }
         }
-        if (isolation ? preferIsolatedSite(ranked, best) : (!best || ranked.score > best.score + 1e-9 || (Math.abs(ranked.score - best.score) <= 1e-9 && ranked.tie > best.tie))) best = ranked;
+        if (isolation ? preferIsolatedSite(ranked, best) : (!best || ranked.score > best.score + 1e-9 || (Math.abs(ranked.score - best.score) <= 1e-9
+            && (ranked.spread > best.spread || (ranked.spread === best.spread && ranked.tie > best.tie))))) best = ranked;
       }
     }
     if (scorer && sightCandidates.length) {
@@ -602,7 +608,7 @@
         const r = candidate.anchorR + (connector?.row != null ? Number(connector.row) : (compiled.footprint.minR + compiled.footprint.maxR) * .5) * compiled.scale;
         candidate.visibility = scorer.sampleVisibility(sightOptions, c, r);
         candidate.discoveryScore = candidate.score + candidate.visibility.concealmentScore * 12
-          + Math.min(candidate.visibility.nearbyObserverCount, 3) * .1 + candidate.tie * .15;
+          + Math.min(candidate.visibility.nearbyObserverCount, 3) * .1 + candidate.tie * .15 + Math.min(candidate.spread, 60) * .1;
         if (!selected || candidate.discoveryScore > selected.discoveryScore) selected = candidate;
       }
       best = selected;
@@ -944,7 +950,13 @@
       seed: String(options.seed || root.generatedFrom?.seed || workspace.generatedAt || 'terrain-locale'),
     }; // Shared placement context avoids rebuilding plateau lookup maps for every locale.
     const diagnostics = []; // Workspace diagnostics power the Wilderness Lab overlay and mobile-visible debugging.
-    const ordered = (locales || []).filter(hasTerrainRules).slice().sort((a, b) => Number(!!a.placement?.placeLast) - Number(!!b.placement?.placeLast)); // Banubu claims the last valid cliff after every other generated landmark.
+    // Camp and fort ground set aside by the generator is already spoken for.
+    context.claimed = new Set();
+    for (const clearing of workspace.runtimeClearings || []) {
+      for (let r = clearing.y - 1; r <= clearing.y + clearing.h; r++) for (let c = clearing.x - 1; c <= clearing.x + clearing.w; c++) context.claimed.add(sourceKey(c, r));
+    }
+    const ordered = (locales || []).filter(hasTerrainRules).slice().sort((a, b) => Number(!!a.placement?.placeLast) - Number(!!b.placement?.placeLast)
+      || placementRules.biggestFirst(a, b)); // Biggest first; Banubu still claims the last valid cliff after every other generated landmark.
     for (const locale of ordered) {
       const result = placeOne(context, locale, options);
       diagnostics.push(result.diagnostic);

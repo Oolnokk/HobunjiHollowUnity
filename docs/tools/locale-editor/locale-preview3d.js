@@ -188,13 +188,13 @@
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
     await loadScript('../../js/portrait-utils.js?v=20261224hc40ac8c', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);
-    await loadScript('../../js/wilderness-placement-rules.js?v=20261203consolidationPlacement2', () => !!window.WildernessPlacementRules?.sourceAreaFree);
+    await loadScript('../../js/wilderness-placement-rules.js?v=20261226hb67036d', () => !!window.WildernessPlacementRules?.sourceAreaFree);
     await loadScript('../../js/den-cliff-placement.js?v=20261201placement3', () => !!window.DenCliffPlacement?.findSites); // Den-entrance templates fit dens into cliffs inside the generator.
-    await loadScript('../../js/wilderness-map-generator.js?v=20261223h6ef8b44', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
-    await loadScript('../../js/wilderness-object-footprints.js?v=20261201placementAudit5', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
-    await loadScript('../../js/locale-terrain-placement.js?v=20261202localeHillAudit2', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
+    await loadScript('../../js/wilderness-map-generator.js?v=20261226h761002f', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
+    await loadScript('../../js/wilderness-object-footprints.js?v=20261226he956e14', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
+    await loadScript('../../js/locale-terrain-placement.js?v=20261226h666ca95', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);
-    await loadScript('../../js/zone-den-totem-features.js?v=20261225haa197a7', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
+    await loadScript('../../js/zone-den-totem-features.js?v=20261226h3eeaab8', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
     await loadMaterialConfig();
   }
   async function ensureLifeTotemRuntime() {

@@ -599,8 +599,9 @@
           committedMeleeReticleTarget.point={...predictedPoint};
           stagedCommit.target=cloneReticleTarget(committedMeleeReticleTarget);
         }
-        player.lungeFlightStartWorldY = Number.isFinite(flightStart) ? flightStart : (Number.isFinite(baseY) ? baseY : (player.lungeFlightStartWorldY || 0));
-        player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 ? player.lungeFlightStartWorldY : null;
+        player.lungeFlightStartWorldY = Number.isFinite(flightStart) ? flightStart
+          : player._lungeFromSupport ? player.lungeFlightStartWorldY : (Number.isFinite(baseY) ? baseY : (player.lungeFlightStartWorldY || 0));
+        player.lungeFlightWorldY = player.lungeDirectFlightStrength > 0 || player._lungeFromSupport ? player.lungeFlightStartWorldY : null; // Roof lunges keep their height at any pitch, or the body drops through the roof.
         if (cookie) player._cookieAirborne = Number.isFinite(inheritedFlightY) || !!vault || Math.abs(player.lungeVerticalTravelUnits) > .01;
         player.lungeFallSpeedUnits = 0;
         if (player.lungeHitTest && Number.isFinite(Number(hitTest?.rangePx))) {

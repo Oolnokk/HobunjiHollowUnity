@@ -385,6 +385,7 @@
   const _banditZoneWorkInFlight = new Set();
   const _seededBanditZones = new Set(); // Hideout-only registrations must not suppress later exterior seeding.
   const _pendingCampCollapseZones = new Set(); // Only zones with a confirmed outdoor captain death need turnover checks.
+  const lastClearedSites = new Map(); // Zone -> footprint of its last cleared outdoor camp.
   const retirementLedger = new Map(); // World/cycle-scoped receipts for defeated outdoor camps, including unloaded ones.
   let retirementIdentity = null; // Read world metadata once per world/terrain cycle, never on each camp tick.
   let retirementWorld = null, retirementCycle = null, retirementDirty = false, nextRetirementWrite = 0;
@@ -399,9 +400,10 @@
     const identity = world + '|' + cycle;
     if (identity === retirementIdentity) return true;
     retirementIdentity = identity; retirementWorld = world; retirementCycle = cycle;
-    retirementLedger.clear(); retirementRevision++; retirementDirty = false; retirementNeedsMemberSave = false; nextRetirementWrite = 0;
+    retirementLedger.clear(); lastClearedSites.clear(); retirementRevision++; retirementDirty = false; retirementNeedsMemberSave = false; nextRetirementWrite = 0;
     const saved = window.WorldMetaStore.loadBanditRetirements(world);
     if (saved?.version === 1 && saved.cycle === cycle && Array.isArray(saved.camps)) {
+      for (const [zoneId, site] of Object.entries(saved.lastSites || {})) lastClearedSites.set(zoneId, site);
       for (const entry of saved.camps) {
         const site = entry?.site;
         if (typeof entry?.id !== 'string' || typeof entry.zoneId !== 'string' || typeof entry.localeId !== 'string' ||
@@ -419,7 +421,7 @@
   }
 
   function retirementSnapshot() {
-    return { version: 1, cycle: retirementCycle, camps: [...retirementLedger.values()] };
+    return { version: 1, cycle: retirementCycle, camps: [...retirementLedger.values()], lastSites: Object.fromEntries(lastClearedSites) };
   }
 
   // The ordinary member serializer (including direct folder snapshots) joins
@@ -492,7 +494,10 @@
     }
     if (!removed.length) return true; // Legacy isolated runtime tests and unsaved camps still retire normally.
     if (Date.now() < nextRetirementWrite) return false;
-    for (const receipt of removed) retirementLedger.delete(receipt.id);
+    for (const receipt of removed) {
+      retirementLedger.delete(receipt.id);
+      lastClearedSites.set(receipt.zoneId, { ...receipt.site }); // Saved in the same write as the removal.
+    }
     retirementRevision++; retirementDirty = true;
     if (flushRetirements()) return true;
     for (const receipt of removed) retirementLedger.set(receipt.id, receipt);
@@ -1631,22 +1636,30 @@
     return Math.max(1, Math.floor(Number(window.WildernessChunks?.constants?.CHUNK_TILES) || 16));
   } // Canonical chunk size shared with the streamed wilderness renderer.
   const BANDIT_MIN_ENTRY_DISTANCE_FLOOR = 6; // Last-resort entry buffer when the authored distance leaves no site.
-  function tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks) {
+  // `lastSite` is where the zone's last cleared camp stood: its replacement
+  // goes anywhere else, and only returns there if nothing else fits.
+  function tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks, lastSite = null) {
     const authoredEntryDistance = Math.max(0, Number(placement.minDistanceFromEntry) || 0);
     const entryDistances = [...new Set([authoredEntryDistance, Math.round(authoredEntryDistance / 2), Math.min(authoredEntryDistance, BANDIT_MIN_ENTRY_DISTANCE_FLOOR)])];
-    for (const minDistanceFromEntry of entryDistances) {
-      const instance = tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry);
+    for (const awayFrom of lastSite ? [lastSite, null] : [null]) for (const nearEntry of [true, false]) for (const minDistanceFromEntry of entryDistances) {
+      const instance = tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry, nearEntry, awayFrom);
       if (instance) return instance;
     }
     return null;
   } // Keeps camps well away from the arrival road, relaxing only when the zone has no farther site.
-  function tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry) {
+  function tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry, nearEntry, awayFrom) {
     let instance = null;
     for (const clearance of [placement.clearanceTiles ?? 2, 1, 0]) {
       instance = window.TemporaryLocales.stamp(view, localeDef, {
         clearanceTiles: clearance,
         requiresFlatGround: placement.requiresFlatGround !== false,
         minDistanceFromEntry,
+        spread: true,
+        padUses: ['near', 'open'],
+        // Never relaxed: a camp under a fort's walls joins its sentries' fight.
+        acceptSite: site => clearOfForts(view, CAMP_TO_FORT_TILES)(site)
+          && !(awayFrom && site.x < awayFrom.x + awayFrom.w && site.x + site.w > awayFrom.x && site.y < awayFrom.y + awayFrom.h && site.y + site.h > awayFrom.y)
+          && (!nearEntry || !view.entry || Math.hypot(site.x + site.w / 2 - view.entry.x, site.y + site.h / 2 - view.entry.y) <= CAMP_MAX_ENTRY_TILES),
         clearableTypes: _BANDIT_CLEARABLE_TYPES,
         rng: deps.rnd,
         avoidPoints,
@@ -1683,12 +1696,12 @@
         window.__farmLog?.('[bandits] saved defeated camp footprint unavailable; holding its slot until turnover.', 'warn');
         return null; // Never invent a replacement captain because an old footprint is no longer safe.
       }
-    } else instance = tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks);
+    } else instance = tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks, lastClearedSites.get(zoneId));
 
     // The authored distance buffer is cosmetic spacing. It may relax, but the
     // same-chunk rule never does: every retry still carries avoidChunks.
-    if (!instance && avoidPoints.length) instance = tryStampBanditCamp(view, localeDef, placement, caveAvoid, avoidChunks); // Relax tribe spacing before relaxing Banubu's secluded cave.
-    if (!instance && caveAvoid.length) instance = tryStampBanditCamp(view, localeDef, placement, [], avoidChunks); // Never sacrifice a valid bandit camp just because the optional cave buffer is too large.
+    if (!instance && avoidPoints.length) instance = tryStampBanditCamp(view, localeDef, placement, caveAvoid, avoidChunks, lastClearedSites.get(zoneId)); // Relax tribe spacing before relaxing Banubu's secluded cave.
+    if (!instance && caveAvoid.length) instance = tryStampBanditCamp(view, localeDef, placement, [], avoidChunks, lastClearedSites.get(zoneId)); // Never sacrifice a valid bandit camp just because the optional cave buffer is too large.
 
     // Bandit placement may consume *surplus* Porakaneki hunting camps when chunk
     // space is constrained, but PorakanekiCamps enforces a hard one-camp floor per
@@ -1810,15 +1823,32 @@
     return instance;
   }
 
+  // Open ground kept around a ruined fort. Idle bandits are simulated until the
+  // player is 18 tiles away (js/wilderness-simulation-lod.js), so two forts must
+  // be more than twice that apart for only one garrison to be awake; the rest is
+  // slack for a guard chasing toward the other. A camp only has to sit outside
+  // the reach of the wall sentries, who shoot about 14 tiles.
+  const FORT_TO_FORT_TILES = 48, CAMP_TO_FORT_TILES = 24;
+  // Danger rises with distance from the entrance and forts only hold high-star
+  // gangs, so the tent camp is the low-level one and stays this close to it.
+  const CAMP_MAX_ENTRY_TILES = 47;
+  function clearOfForts(view, gapTiles) {
+    return site => [...(view.ruinedForts?.values() || [])].every(({ site: fort }) => Math.hypot(
+      Math.max(0, fort.x - (site.x + site.w), site.x - (fort.x + fort.w)),
+      Math.max(0, fort.y - (site.y + site.h), site.y - (fort.y + fort.h))) >= gapTiles);
+  }
+
   // Reserves a ruined fort's ground (js/ruined-forts.js) like a camp footprint.
-  function stampFortSite(zoneId, locale, rng, savedSite, key) {
+  // `crowded` skips the spacing, for a saved fort that has nowhere else to go.
+  function stampFortSite(zoneId, locale, rng, savedSite, key, crowded = false) {
     const view = _banditZoneView(zoneId);
     if (!view) return null;
     const reserved = (view.ruinedForts ||= new Map()); // One reservation per fort in this zone.
     if (reserved.has(key)) return reserved.get(key); // A re-seed keeps the reservation already made.
     const placement = locale.placement;
     const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
-      rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry };
+      rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry,
+      spread: true, padUses: savedSite ? null : ['far', 'open'], acceptSite: crowded ? null : clearOfForts(view, FORT_TO_FORT_TILES) };
     if (savedSite) Object.assign(options, { minDistanceFromEntry: 0, searchRadiusTiles: 0,
       preferredPoint: { col: savedSite.x + savedSite.w / 2, row: savedSite.y + savedSite.h / 2 } });
     const instance = window.TemporaryLocales.stamp(view, locale, options);
@@ -1841,7 +1871,7 @@
     for (const { profile, state, site } of sites) if (!state.hideoutGang) registerHideout(profile, state, site, cfg);
     const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
     const forts = maxCamps > 0 ? window.RuinedForts?.sitesForZone?.(zoneId, Math.max(0, Math.floor(Number(cfg.campLifecycle?.fortsPerZone ?? 0))),
-      (locale, rng, savedSite, key) => stampFortSite(zoneId, locale, rng, savedSite, key)) || [] : []; // On top of the camps: forts take no camp slot.
+      (...site) => stampFortSite(zoneId, ...site)) || [] : []; // On top of the camps: forts take no camp slot.
     for (const fort of forts) registerHideout(fort.profile, fort.state, fort.site, cfg);
     const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
     const retirements = pendingRetirementsForZone(zoneId);
@@ -1891,6 +1921,7 @@
       window.BanditCaptainArmaments?.discard?.(actor);
     }
     for (const rec of clearedRecs) {
+      if (rec.instance.site) lastClearedSites.set(zoneId, { ...rec.instance.site });
       clearPreparedCamp(rec);
       _perceivedThreats.delete('camp:' + rec.instance.id);
       _banditCampBannerInside.delete(rec.instance.id);

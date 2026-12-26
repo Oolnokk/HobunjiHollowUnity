@@ -456,7 +456,15 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     assert(longAxisDistance > Math.max(cols, rows) / 2, `real opposing-end placement on ${cols}x${rows}`);
     const poraChunks = new Set(pora.reservedCampChunks(zone)); // Includes Porakaneki's seasonal chief reservation.
     const omgChunks = new Set(omg.reservedCampChunks(zone)); // Includes Omgurku's seasonal chief reservation.
-    assert([...poraChunks].every(chunk => !omgChunks.has(chunk)), 'rival hunting/chief camps never share a streamed wilderness chunk');
+    // The chiefs are never here in the same season and share one site; hunting camps stay apart.
+    const chunksOf = site => {
+      const size = pora.debugSnapshot().chunkSizeTiles, keys = [];
+      for (let y = Math.floor(site.y / size); y <= Math.floor((site.y + site.h - 1) / size); y++)
+        for (let x = Math.floor(site.x / size); x <= Math.floor((site.x + site.w - 1) / size); x++) keys.push(x + ',' + y);
+      return keys;
+    };
+    assert(chunksOf(poraSite).every(chunk => !omgChunks.has(chunk)) && chunksOf(omgSite).every(chunk => !poraChunks.has(chunk)),
+      'rival hunting camps never share a streamed wilderness chunk with the other tribe');
   }
 
   // In heavily obstructed wilderness, both tribes still get their minimum

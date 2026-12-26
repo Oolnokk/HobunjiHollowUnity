@@ -121,6 +121,7 @@
   }
 
   function hillSiteIsWalkable(map, children, col, row, blockers, occupiedTotems, ownRootTotemId = null) {
+    if (map.runtimeClearings?.some(z => col >= z.x - 2 && row >= z.y - 2 && col < z.x + z.w + 2 && row < z.y + z.h + 2)) return false; // Camp and fort ground stays free.
     const center = tileAt(map, col, row); // Compare the whole hill with its center's plateau ownership.
     if (!center) return false;
     const plateau = center.plateau || null;
@@ -204,6 +205,8 @@
   }
 
   function relocateRootTotems(workspace, options = {}) {
+    const clearedMap = rootMap(workspace);
+    if (clearedMap) Object.defineProperty(clearedMap, 'runtimeClearings', { value: workspace.runtimeClearings || [], configurable: true, writable: true }); // Not saved with the map.
     const map = rootMap(workspace); // Root exported map supplies the final post-density tile grid.
     const totems = Array.isArray(workspace?.rootTotems) ? workspace.rootTotems : []; // Mutated in place so all downstream layout/render/respawn users see the safer coordinates.
     const clearance = Math.max(1, Number(options.clearanceTiles) || configuredClearanceTiles()); // Shared minimum spacing for static combat POIs.

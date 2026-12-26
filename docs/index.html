@@ -479,7 +479,7 @@
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
   <script src="js/map-boundary-guard.js?v=1"></script>
   <script src="js/terrain-preview.js?v=20261225h4073df6"></script>
-  <script src="js/wilderness-placement-rules.js?v=20261203consolidationPlacement2"></script>
+  <script src="js/wilderness-placement-rules.js?v=20261226hb67036d"></script>
   <script src="js/den-cliff-placement.js?v=20261201placement3"></script>
   <script src="js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
@@ -489,7 +489,7 @@
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
        scans an already-generated wilderness zone for a site instead of
        reserving one before generation; used by bandit camps. -->
-  <script src="js/temporary-locales.js?v=20261205gateStage1"></script>
+  <script src="js/temporary-locales.js?v=20261226h1e129b9"></script>
   <!-- Banubu's quest dialogue defaults load before LocalDBOverrides so the
        editor/runtime database composition can replace his generic chatter. -->
   <script src="js/banubu-quest-content.js?v=20260925banubuvisual2"></script>
@@ -577,7 +577,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261225h4cf3503"></script>
+  <script src="js/bandit-camps.js?v=20261226hed95e21"></script>
   <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
@@ -586,7 +586,7 @@
   <script src="js/ruined-fort-locks.js?v=20261226h3580f7a"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261226h6b27013"></script>
-  <script src="js/ruined-forts.js?v=20261226h918978e"></script>
+  <script src="js/ruined-forts.js?v=20261226h6610221"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -1149,7 +1149,7 @@
   <script src="js/key-statues.js?v=20261224h0ec7bb7"></script>
   <script src="js/dungeon-fire.js?v=20261213tribalAudit2"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
-  <script src="js/zone-den-totem-features.js?v=20261225haa197a7"></script>
+  <script src="js/zone-den-totem-features.js?v=20261226h3eeaab8"></script>
   <script src="js/life-sapling.js?v=20261226h8d059da"></script> <!-- Life Sapling furniture: live-grown jug source and small ruin/fort respawn point. -->
   <script src="js/transition-markers.js?v=20261225h5d3a6fd"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
@@ -3389,7 +3389,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261226h60f0c10"></script>
+  <script src="game.js?v=20261226h63063f1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

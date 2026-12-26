@@ -147,6 +147,8 @@
       const source=rootMap.tiles[Math.floor(cx)+','+Math.floor(cz)];
       const groupId=source?.plateau,parent=mapsByGroup.get(groupId);
       if(!parent)return null;
+      // Camp and fort ground reserved by the generator stays level, with room round it.
+      if((workspace.runtimeClearings||[]).some(z=>shape.some(([c,r])=>c>=z.x-4&&r>=z.y-4&&c<z.x+z.w+4&&r<z.y+z.h+4)))return null;
       // The footprint belongs to a single existing plateau; neighboring
       // terraces are fine, but roads, rivers and cave entrances remain untouched.
       for(const [c,r] of shape){

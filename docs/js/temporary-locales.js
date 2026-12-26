@@ -195,6 +195,13 @@
       candidates.sort((a, b) => ((a.x - targetX) ** 2 + (a.y - targetY) ** 2)
         - ((b.x - targetX) ** 2 + (b.y - targetY) ** 2));
     }
+    // `spread` takes the site farthest from every other locale instead of a
+    // random one; the jitter keeps yearly layouts from repeating exactly.
+    const placed=opts.spread&&!preferred?root.WildernessObjectFootprints?.placedLocaleBoxes?.(zone):null;
+    if(placed?.length){
+      for(const c of candidates)c.spread=root.WildernessPlacementRules.gapToNearest({x:c.x,y:c.y,w,h},placed)*(0.85+rng()*0.15);
+      candidates.sort((a,b)=>b.spread-a.spread);
+    }
     let siteChecks=0; // Limit optional geometry checks to terrain-valid candidates.
     for (const c of candidates) {
       if (touchesAvoidedChunk(c.x, c.y)) continue;
@@ -249,8 +256,56 @@
   // Returns an "instance" record — the caller (bandit-gang-generator.js)
   // is expected to persist this alongside its own bookkeeping (which tents
   // are still alive, etc) and hand it back to release() later.
+  // One big pad serves every camp that names it (`sharedPad`): they are never
+  // occupied at once, so `shareWith`, another holder, does not block it. The
+  // pad is theirs by design, so spacing rules that pick open ground do not apply.
+  // Worlds without pads fall back to the holder's own site.
+  function findSharedSite(zone, locale, opts) {
+    const holder = opts.shareWith, footprints = root.WildernessObjectFootprints, bbox = footprintBBox(locale);
+    const pad = ((zone.sourceLayout || zone).runtimeClearings || []).find(c => c.use === opts.sharedPad);
+    // Stand exactly where the holder stands, unless it is somehow off the pad.
+    const held = holder?.site;
+    const exact = held && (!pad || (held.x >= pad.x - 1 && held.y >= pad.y - 1 && held.x + held.w <= pad.x + pad.w + 1 && held.y + held.h <= pad.y + pad.h + 1));
+    const target = exact ? held : pad;
+    if (!target || !bbox) return null;
+    const clearance = exact ? held.clearance : opts.clearanceTiles ?? 2;
+    if (holder) footprints?.releaseTemporaryLocale?.(zone, holder);
+    const site = findSite(zone, locale, { clearableTypes: opts.clearableTypes, requiresFlatGround: opts.requiresFlatGround,
+      clearanceTiles: clearance, rng: opts.rng, preferredPoint: { col: target.x + target.w / 2, row: target.y + target.h / 2 },
+      searchRadiusTiles: exact ? 0 : Math.max(0, Math.min(pad.w - bbox.w, pad.h - bbox.h) / 2 - clearance) + 1 });
+    if (holder) footprints?.reserveTemporaryLocale?.(zone, holder);
+    return site;
+  }
+
+  // The generator's reusable pads that this footprint fits, in the order the
+  // caller prefers their uses, smallest first and shuffled among equals.
+  function findPadSite(zone, locale, opts) {
+    const bbox = footprintBBox(locale), rng = opts.rng || Math.random;
+    if (!bbox) return null;
+    const margin = (opts.clearanceTiles ?? 2) * 2, w = bbox.w + margin, h = bbox.h + margin;
+    const rank = pad => { const i = opts.padUses.indexOf(pad.use); return i < 0 ? opts.padUses.length : i; };
+    const pads = ((zone.sourceLayout || zone).runtimeClearings || []).filter(pad => pad.w >= w && pad.h >= h && pad.use !== 'big') // The big pad is the chiefs'.
+      
+      .map(pad => ({ pad, roll: rng() })).sort((a, b) => rank(a.pad) - rank(b.pad) || a.pad.w - b.pad.w || a.roll - b.roll);
+    for (const { pad } of pads) {
+      const site = findSite(zone, locale, { ...opts, preferredPoint: { col: pad.x + pad.w / 2, row: pad.y + pad.h / 2 },
+        searchRadiusTiles: Math.min(pad.w - w, pad.h - h) / 2 + 1 });
+      if (site) return site;
+    }
+    return null;
+  }
+
   function stamp(zone, locale, opts = {}) {
-    const site = findSite(zone, locale, opts);
+    // Reserved pads are tried first (`padUses`); every other rule still applies,
+    // and the open search follows.
+    let site = opts.sharedPad ? findSharedSite(zone, locale, opts) : null;
+    if (!site && opts.padUses) site = findPadSite(zone, locale, opts);
+    if (!site) { // Elsewhere, leave the pads free while there is any other room.
+      const held = (zone.sourceLayout || zone).runtimeClearings || [];
+      if (held.length) site = findSite(zone, locale, { ...opts, acceptSite: spot => (!opts.acceptSite || opts.acceptSite(spot))
+        && held.every(c => spot.x >= c.x + c.w || spot.y >= c.y + c.h || spot.x + spot.w <= c.x || spot.y + spot.h <= c.y) });
+    }
+    site ||= findSite(zone, locale, opts);
     if (!site) return null;
     const { x: spotX, y: spotY, w: paddedW, h: paddedH, clearance, bbox } = site;
     const anchorX = spotX + clearance - bbox.minC;
@@ -375,7 +430,7 @@
 // later zone adapters wrap its generator methods without bypassing it.
 if (typeof document !== 'undefined' && document.currentScript) {
   const localeTerrainSrc = new URL('locale-terrain-placement.js', document.currentScript.src).href; // Shared fixed-locale terrain matcher used by the game and Wilderness Lab.
-  const cloudRuntimeSrc = new URL('cloud-forest-runtime.js?v=20261205treeWall1', document.currentScript.src).href;
+  const cloudRuntimeSrc = new URL('cloud-forest-runtime.js?v=20261226h7aa4a0b', document.currentScript.src).href;
   const entryCorridorSrc = new URL('wilderness-entry-corridor.js?v=20261205gateStage1', document.currentScript.src).href;
   // The earlier wilderness-generation script group already loaded/installed this module with a versioned URL.
   // Never load it a second time from an unversioned URL: older browser caches could silently replace its API.

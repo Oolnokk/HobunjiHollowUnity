@@ -166,8 +166,13 @@ async function main() {
   assert.equal(away.bountyDeaths, 1, 'recovery settles a matching bounty missed by the previous member save');
   away.tick(); assert.equal(away.bountyDeaths, 1, 'recovery is idempotent');
   assert.equal(away.saved().camps.length, 0);
+  const last = away.saved().lastSites[zone]; // Written with the removal, so a reload cannot forget it.
+  assert.deepEqual(JSON.parse(JSON.stringify(last)), JSON.parse(JSON.stringify(saved.camps[0].site)));
   away.setArea(zone); ms += 10000; await away.seed();
   assert.equal(away.records().length, 1);
+  const next = away.records()[0].instance.site;
+  assert(next.x >= last.x + last.w || next.x + next.w <= last.x || next.y >= last.y + last.h || next.y + next.h <= last.y,
+    'the replacement camp stands somewhere else');
   assert.notEqual(away.records()[0].instance.id, id);
   assert.equal(away.records()[0].captainDefeated, undefined);
   assert.equal(away.records()[0].reserveByRank.captain, 1);

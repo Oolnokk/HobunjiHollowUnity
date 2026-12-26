@@ -136,6 +136,13 @@
     return !!sceneryReservationCells.get(sourceLayout(zone))?.has(col + ',' + row); // Lightweight camp views use the source layout's precomputed permanent rock reservations.
   }
 
+  // Every locale already on a map: the generator's own and the stamped camps and forts.
+  function placedLocaleBoxes(zone) {
+    const layout = sourceLayout(zone);
+    return [...(layout?.localeInstances || []).flatMap(instance => localePlacementBoxes(instance).slice(0, 1)),
+      ...(temporaryLocaleSites.get(layout)?.values() || [])];
+  }
+
   // Enumerate existing reservations once per search, rather than asking every
   // tile to scan every camp or constructing a competing reservation registry.
   function visitPlacementReservations(zone, mark) {
@@ -171,5 +178,5 @@
     return { objects: ids.size, tiles };
   }
 
-  return { isBoulder, boulderCells, localePlacementBoxes, localeBlocksSite, reserveScenery, isSceneryReserved, reserveTemporaryLocale, releaseTemporaryLocale, isTemporaryLocaleReserved, visitPlacementReservations, clearExportedObjects };
+  return { isBoulder, boulderCells, placedLocaleBoxes, localePlacementBoxes, localeBlocksSite, reserveScenery, isSceneryReserved, reserveTemporaryLocale, releaseTemporaryLocale, isTemporaryLocaleReserved, visitPlacementReservations, clearExportedObjects };
 });

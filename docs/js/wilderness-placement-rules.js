@@ -25,6 +25,18 @@
     return canPlaceBuried(tile,types);
   }
 
+  // Locales are placed biggest first, each as far as it can get from those
+  // already down, so the large ones claim room before small ones fill in.
+  const footprintSize=locale=>Object.keys(locale?.tiles||{}).length;
+  const biggestFirst=(a,b)=>footprintSize(b)-footprintSize(a)||String(a.id).localeCompare(String(b.id));
+  // Open ground between a rectangle and the nearest of `boxes` (Infinity with none).
+  function gapToNearest(rect,boxes){
+    let best=Infinity;
+    for(const box of boxes||[])best=Math.min(best,Math.hypot(Math.max(0,box.x-(rect.x+rect.w),rect.x-(box.x+box.w)),
+      Math.max(0,box.y-(rect.y+rect.h),rect.y-(box.y+box.h))));
+    return best;
+  }
+
   function inside(col,row,cols,rows,margin=0){
     return Number.isInteger(col)&&Number.isInteger(row)
       &&col>=margin&&row>=margin&&col<cols-margin&&row<rows-margin;
@@ -278,7 +290,7 @@
   }
 
   return Object.freeze({canPlaceBuried,canKeepBuried,inside,clearOf,blockedBuriedTiles,
-    sourceTileAllowed,sourceAreaFree,footprintBBox,rectsOverlap,copseTerrainAllowed,
+    sourceTileAllowed,sourceAreaFree,footprintBBox,footprintSize,biggestFirst,gapToNearest,rectsOverlap,copseTerrainAllowed,
     temporaryTerrainAllowed,temporaryOccupantAllowed,denBoundary,denCliffFootprintAllowed,
     denCliffApproachAllowed,runtimeDenTerrainAllowed,denConnectivityAllowed,waterwayKind,
     canCoverExportedTerrain,flatScatterAllowed,visitAuthoredReservations,stampCampAuthoredReservations,findFlatEmptyTiles,runtimePlacementReserved,reservedPointMask,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});

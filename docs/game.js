@@ -11628,6 +11628,7 @@
               wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || [],
               ambushStations: workspace.ambushStations || [],
               localeInstances,
+              runtimeClearings: workspace.runtimeClearings || [],
             };
             queueTothalZoneTurnover(zoneId, replacementLayout, pendingResearchStations);
             debugLog(`Tothal Shift: ${zoneId} reshaped (entry ${workspace.entry?.side ?? '?'} at ${workspace.entry?.col ?? '?'},${workspace.entry?.row ?? '?'})`);
