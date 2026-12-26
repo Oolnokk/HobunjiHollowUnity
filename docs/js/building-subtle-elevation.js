@@ -15,7 +15,7 @@
   const MAX_VALUE = 2;
   const MAX_RADIUS = 64;
   const DEFAULT_ENABLED = true;
-  const DEFAULT_VALUE = 0.75;
+  const DEFAULT_VALUE = 0.9; // 0.54 world units: above the full flood sheet (0.5), so foundations stay dry like the farmhouse.
   const DEFAULT_RADIUS = 1;
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));

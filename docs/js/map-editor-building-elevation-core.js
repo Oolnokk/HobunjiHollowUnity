@@ -13,7 +13,7 @@
   const RADIUS_ZERO_MIGRATION_KEY = 'hobunji_map_editor_building_elevation_level1_radius0_v2'; // Set only by the briefly-published radius-0 preset.
   const RADIUS_ONE_RESTORE_KEY = 'hobunji_map_editor_building_elevation_radius1_restore_v3'; // One-time repair for browsers that opened that radius-0 build.
   const HEIGHT_HALF_MIGRATION_KEY = 'hobunji_map_editor_building_elevation_level05_v4'; // One-time conversion from the level-1 preset to level 0.5.
-  const HEIGHT_BOOST_MIGRATION_KEY = 'hobunji_map_editor_building_elevation_level075_v5'; // One-time 1.5x lift of saved level-0.5 presets.
+  const HEIGHT_BOOST_MIGRATION_KEY = 'hobunji_map_editor_building_elevation_level090_v6'; // One-time lift of saved 0.5 / 0.75 presets above the flood sheet.
   const CORE_URL = '../../js/building-subtle-elevation.js'; // Loads the pure footprint/height math used by this controller and tests.
   const PANEL_ID = 'bldgSubtleElevationPanel'; // Identifies the injected Building inspector controls across native rerenders.
   const footprintLoads = new Map(); // Deduplicates piece JSON requests while several UI events target one building.
@@ -170,8 +170,8 @@
       let mapChanged = false;
       for (const building of (Array.isArray(map?.buildings) ? map.buildings : [])) {
         const existing = core.normalizeOverride(building.subtleElevationOverride);
-        if (existing.value !== 0.5) continue; // Custom levels and already-lifted presets stay.
-        building.subtleElevationOverride = { ...existing, value: 0.75 };
+        if (existing.value !== 0.5 && existing.value !== 0.75) continue; // Custom levels and already-lifted presets stay.
+        building.subtleElevationOverride = { ...existing, value: 0.9 };
         mapChanged = true;
       }
       if (mapChanged) { core.rebuildMapVisualHeights(map); changed = true; }

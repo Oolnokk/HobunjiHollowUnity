@@ -92,7 +92,7 @@
   });
 
   // Current authored-map preset: every building without an explicit override
-  // starts at subtle elevation level 0.75 with a one-tile radius. Normalize map
+  // starts at subtle elevation level 0.9 with a one-tile radius. Normalize map
   // JSON before terrain construction so gameplay gets the same raised surface
   // the Map Editor previews, rather than only lifting the rigid building mesh.
   // Explicit future per-building overrides still win, so this is a default/
@@ -119,7 +119,7 @@
       const radius = Number(source?.radius);
       return {
         enabled: source && hasOwn(source, 'enabled') ? !!source.enabled : true,
-        value: clamp(Number.isFinite(value) ? value : 0.75, -2, 2),
+        value: clamp(Number.isFinite(value) ? value : 0.9, -2, 2),
         radius: clamp(Number.isFinite(radius) ? Math.round(radius) : 1, 0, 64),
       };
     }

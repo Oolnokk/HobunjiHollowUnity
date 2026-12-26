@@ -80,7 +80,7 @@
     ['TerrainRenderChunks', 'terrain-render-chunks.js?v=20261220hf389ce7'],
     // Terrain Jigsaw still exists for other opaque terrain. This final wrapper remains as a safety net for old/untagged natural surfaces before spatial chunking and drawing.
     ['NaturalSurfaceStretchPostJigsaw', naturalSurfaceScript('natural-surface-stretch-post-jigsaw.js')],
-    ['BuildingSubtleElevation', 'building-subtle-elevation.js?v=20261225h1026424'],
+    ['BuildingSubtleElevation', 'building-subtle-elevation.js?v=20261226h76619cf'],
     ['BuildingGrassSuppression', 'building-grass-suppression.js?v=20261031farmworkGrass1'],
     ['PlayerHouseElevation', 'player-house-elevation.js?v=20261225h4f9e594'],
     ['FarmBuildingElevationParity', 'farm-building-elevation-parity.js?v=20260920furniture1'],

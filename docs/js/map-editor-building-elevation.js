@@ -9,7 +9,7 @@
 
   if (!/\/tools\/map-editor(?:\/index\.html)?\/?$/.test(location.pathname)) return;
 
-  const BASE_CONTROLLER_URL = '../../js/map-editor-building-elevation-core.js?v=20261225he3ef344'; // Loaded before the walkable-furniture UI so existing building elevation behavior remains authoritative.
+  const BASE_CONTROLLER_URL = '../../js/map-editor-building-elevation-core.js?v=20261226h768596e'; // Loaded before the walkable-furniture UI so existing building elevation behavior remains authoritative.
   const WORKSPACE_KEY = 'hobunji_map_editor_workspace_v1'; // Used to persist per-instance walkableElevation metadata in the editor's existing workspace.
   const WALKABLE_ELEVATION_KEY = 'walkableElevation'; // Read by HobunjiWalkableElevation at runtime to opt one placed furniture instance into geometry-derived support.
   const BUTTON_ID = 'walkableFurnitureElevationBtn'; // Used to keep one exterior-editor entry button across map/list rerenders.
