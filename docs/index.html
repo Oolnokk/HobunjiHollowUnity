@@ -335,7 +335,7 @@
        blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
-  <script src="debug.js?v=20261225h64b8a45"></script>
+  <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261226h7f21eb2"></script>
   <script src="config/scratchbones-config.js?v=20261224h5c83df0"></script>
@@ -977,7 +977,7 @@
   <script src="js/weather-wind.js?v=20261119katabaticWind2Tothal1127"></script> <!-- Authoritative per-zone wind strength shared by fog, foliage and BGS. -->
   <script src="js/emissive-light-orbs.js?v=20261128kanthicAudit5"></script> <!-- Blizzard-style glow circles above darkness/fog for emissive fake lights (mask eyes). -->
   <!-- Load after WeatherFX exists, but before game.js calls WeatherFX.init(), so daylight windows always capture the real overlay dependencies. -->
-  <script src="js/daylight-window-runtime.js?v=20261212ha92ee36"></script>
+  <script src="js/daylight-window-runtime.js?v=20261226h410df45"></script>
   <!-- Farmhouse windows mirror one ordinary inventory-owned wall object across the exterior/interior 2x coordinate systems and expose their silhouettes to both wall builders. -->
   <script src="js/house-window-linkage.js?v=20261101interiorfixture1"></script>
   <script src="js/daylight-window-overlay-scheduler.js?v=20260926rebase1"></script>
@@ -986,7 +986,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261224h8499f6c"></script>
+  <script src="js/cloud-forest-fog.js?v=20261226h31bf687"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads

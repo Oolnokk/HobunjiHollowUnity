@@ -812,9 +812,10 @@
     return Math.hypot(e.x - c.x, e.y - c.y);
   }
 
-  function projectInteriorLightMask(x, y, z, tiles, context, rangeTiles = tiles) {
+  function projectInteriorLightMask(x, y, z, tiles, context, rangeTiles = tiles, pinToSource = false) {
     let projectedX = x, projectedY = y, projectedZ = z;
     let rangeStrength = 1; // Smoothly retires the farmhouse's player-relative light pools at their existing range.
+    let playerPlane = false; // Room pools are flattened onto the player's depth; source-pinned glows keep true perspective.
     const activeScene = lightingDeps.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.();
     if (activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true) {
       const camera = lightingDeps.camera;
@@ -831,13 +832,19 @@
       if (!(rangeTiles > 0) || distanceSquared >= rangeTiles * rangeTiles) return null; // Keep the authored world-space range; the pane's visual radius can be smaller.
       const fadeStart = rangeTiles * 0.75; // Preserve the inner three quarters of the authored reach.
       if (distanceSquared > fadeStart * fadeStart) rangeStrength = 1 - smoothstep01((Math.sqrt(distanceSquared) - fadeStart) / (rangeTiles - fadeStart));
+      if (pinToSource) {
+        camera.getWorldPosition(lightCameraPosition);
+        pinToSource = (x - lightCameraPosition.x) * lightViewDirection.x + (y - lightCameraPosition.y) * lightViewDirection.y + (z - lightCameraPosition.z) * lightViewDirection.z > 0; // Behind the camera there is no pane to pin to; keep the room-light behavior.
+      }
+      playerPlane = !pinToSource; // A glow painted on a visible pane must not slide off it toward the screen edges.
       const lateralX = lightToSource.dot(lightCamRight);
       const lateralY = lightToSource.dot(lightCamUp);
       projectedX = playerX + lightCamRight.x * lateralX + lightCamUp.x * lateralY;
       projectedY = playerY + lightCamRight.y * lateralX + lightCamUp.y * lateralY;
       projectedZ = playerZ + lightCamRight.z * lateralX + lightCamUp.z * lateralY;
+      if (pinToSource) { projectedX = x; projectedY = y; projectedZ = z; }
     }
-    const mask = projectLightMask(projectedX, projectedY, projectedZ, tiles, context, activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true);
+    const mask = projectLightMask(projectedX, projectedY, projectedZ, tiles, context, playerPlane);
     if (!mask) return null;
     mask.coverage *= rangeStrength;
     return mask;
@@ -2062,7 +2069,7 @@
       if (transmission <= 0.005) continue;
       const paneGlowRadius = Math.max(WINDOW_PANE_GLOW_RADIUS, finiteOr(source.paneGlowRadius, WINDOW_PANE_GLOW_RADIUS)); // Wider cavern mouths reuse the same reveal without changing any authored window.
       const paneRange = Math.max(paneGlowRadius, finiteOr(source.radiusTiles, 2.8) * INTERIOR_LIGHT_RADIUS_MULTIPLIER); // Keep the small pane glow visible throughout the window's actual room-light range, including at night.
-      const pane = projectInteriorLightMask(ambientWindowScratch.x, ambientWindowScratch.y, ambientWindowScratch.z, paneGlowRadius, ctx, paneRange);
+      const pane = projectInteriorLightMask(ambientWindowScratch.x, ambientWindowScratch.y, ambientWindowScratch.z, paneGlowRadius, ctx, paneRange, true); // Pinned to the glass itself, unlike the room pool below.
       if (pane) {
         drawWindowRevealCircle(ctx, pane.center, pane.radius, WINDOW_PANE_GLOW_STRENGTH * transmission * pane.coverage, 0.55); // Pane glow: day and night, no spread.
         windowMaskStats.glows += 1;
