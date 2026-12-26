@@ -1634,13 +1634,13 @@
   function tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks) {
     const authoredEntryDistance = Math.max(0, Number(placement.minDistanceFromEntry) || 0);
     const entryDistances = [...new Set([authoredEntryDistance, Math.round(authoredEntryDistance / 2), Math.min(authoredEntryDistance, BANDIT_MIN_ENTRY_DISTANCE_FLOOR)])];
-    for (const minDistanceFromEntry of entryDistances) {
-      const instance = tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry);
+    for (const nearEntry of [true, false]) for (const minDistanceFromEntry of entryDistances) {
+      const instance = tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry, nearEntry);
       if (instance) return instance;
     }
     return null;
   } // Keeps camps well away from the arrival road, relaxing only when the zone has no farther site.
-  function tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry) {
+  function tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry, nearEntry) {
     let instance = null;
     for (const clearance of [placement.clearanceTiles ?? 2, 1, 0]) {
       instance = window.TemporaryLocales.stamp(view, localeDef, {
@@ -1648,7 +1648,10 @@
         requiresFlatGround: placement.requiresFlatGround !== false,
         minDistanceFromEntry,
         spread: true,
-        acceptSite: clearOfForts(view, CAMP_TO_FORT_TILES), // Never relaxed: a camp under a fort's walls joins its sentries' fight.
+        clearingKind: 'camp',
+        // Never relaxed: a camp under a fort's walls joins its sentries' fight.
+        acceptSite: site => clearOfForts(view, CAMP_TO_FORT_TILES)(site)
+          && (!nearEntry || !view.entry || Math.hypot(site.x + site.w / 2 - view.entry.x, site.y + site.h / 2 - view.entry.y) <= CAMP_MAX_ENTRY_TILES),
         clearableTypes: _BANDIT_CLEARABLE_TYPES,
         rng: deps.rnd,
         avoidPoints,
@@ -1818,6 +1821,9 @@
   // slack for a guard chasing toward the other. A camp only has to sit outside
   // the reach of the wall sentries, who shoot about 14 tiles.
   const FORT_TO_FORT_TILES = 48, CAMP_TO_FORT_TILES = 24;
+  // Danger rises with distance from the entrance and forts only hold high-star
+  // gangs, so the tent camp is the low-level one and stays this close to it.
+  const CAMP_MAX_ENTRY_TILES = 40;
   function clearOfForts(view, gapTiles) {
     return site => [...(view.ruinedForts?.values() || [])].every(({ site: fort }) => Math.hypot(
       Math.max(0, fort.x - (site.x + site.w), site.x - (fort.x + fort.w)),
@@ -1834,7 +1840,7 @@
     const placement = locale.placement;
     const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
       rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry,
-      spread: true, acceptSite: crowded ? null : clearOfForts(view, FORT_TO_FORT_TILES) };
+      spread: true, clearingKind: savedSite ? null : 'fort', acceptSite: crowded ? null : clearOfForts(view, FORT_TO_FORT_TILES) };
     if (savedSite) Object.assign(options, { minDistanceFromEntry: 0, searchRadiusTiles: 0,
       preferredPoint: { col: savedSite.x + savedSite.w / 2, row: savedSite.y + savedSite.h / 2 } });
     const instance = window.TemporaryLocales.stamp(view, locale, options);

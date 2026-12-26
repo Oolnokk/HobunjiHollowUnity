@@ -559,7 +559,8 @@
     const isolation = compiled.locale.placement?.preferIsolation ? (context.isolation || (context.isolation = isolationField(context))) : null; // Built once for the late cave search, never per candidate.
     let tested = 0;
     let valid = 0;
-    const placed = (context.workspace.localeInstances || []).flatMap(instance => footprintPolicy.localePlacementBoxes(instance).slice(0, 1));
+    const placed = [...(context.workspace.runtimeClearings || []),
+      ...(context.workspace.localeInstances || []).flatMap(instance => footprintPolicy.localePlacementBoxes(instance).slice(0, 1))];
     const spreadAt = (anchorC, anchorR) => !placed.length ? 0 : placementRules.gapToNearest({
       x: anchorC + compiled.footprint.minC, y: anchorR + compiled.footprint.minR,
       w: compiled.footprint.maxC - compiled.footprint.minC + 1, h: compiled.footprint.maxR - compiled.footprint.minR + 1 }, placed);
@@ -949,6 +950,11 @@
       seed: String(options.seed || root.generatedFrom?.seed || workspace.generatedAt || 'terrain-locale'),
     }; // Shared placement context avoids rebuilding plateau lookup maps for every locale.
     const diagnostics = []; // Workspace diagnostics power the Wilderness Lab overlay and mobile-visible debugging.
+    // Camp and fort ground set aside by the generator is already spoken for.
+    context.claimed = new Set();
+    for (const clearing of workspace.runtimeClearings || []) {
+      for (let r = clearing.y - 1; r <= clearing.y + clearing.h; r++) for (let c = clearing.x - 1; c <= clearing.x + clearing.w; c++) context.claimed.add(sourceKey(c, r));
+    }
     const ordered = (locales || []).filter(hasTerrainRules).slice().sort((a, b) => Number(!!a.placement?.placeLast) - Number(!!b.placement?.placeLast)
       || placementRules.biggestFirst(a, b)); // Biggest first; Banubu still claims the last valid cliff after every other generated landmark.
     for (const locale of ordered) {

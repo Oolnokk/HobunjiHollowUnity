@@ -256,8 +256,32 @@
   // Returns an "instance" record — the caller (bandit-gang-generator.js)
   // is expected to persist this alongside its own bookkeeping (which tents
   // are still alive, etc) and hand it back to release() later.
+  // A site another instance already holds, taken on purpose: two camps that are
+  // never occupied at once stand on the same ground.
+  function findSharedSite(zone, locale, opts) {
+    const holder = opts.shareWith, footprints = root.WildernessObjectFootprints, held = holder.site;
+    footprints?.releaseTemporaryLocale?.(zone, holder);
+    const site = findSite(zone, locale, { clearableTypes: opts.clearableTypes, requiresFlatGround: opts.requiresFlatGround,
+      clearanceTiles: held.clearance, preferredPoint: { col: held.x + held.w / 2, row: held.y + held.h / 2 }, searchRadiusTiles: 0 });
+    footprints?.reserveTemporaryLocale?.(zone, holder);
+    return site;
+  }
+
   function stamp(zone, locale, opts = {}) {
-    const site = findSite(zone, locale, opts);
+    // Ground the generator set aside for this kind of camp (`clearingKind`) is
+    // tried first; every other rule still applies, and the open search follows.
+    let site = opts.shareWith ? findSharedSite(zone, locale, opts) : null;
+    for (const clearing of (!site && opts.clearingKind && (zone.sourceLayout || zone).runtimeClearings) || []) {
+      if (clearing.kind !== opts.clearingKind) continue;
+      site = findSite(zone, locale, { ...opts, preferredPoint: { col: clearing.x + clearing.w / 2, row: clearing.y + clearing.h / 2 }, searchRadiusTiles: 3 });
+      if (site) break;
+    }
+    if (!site) { // Elsewhere, leave other camps' reserved ground free while there is any other room.
+      const held = ((zone.sourceLayout || zone).runtimeClearings || []).filter(c => c.kind !== opts.clearingKind);
+      if (held.length) site = findSite(zone, locale, { ...opts, acceptSite: spot => (!opts.acceptSite || opts.acceptSite(spot))
+        && held.every(c => spot.x >= c.x + c.w || spot.y >= c.y + c.h || spot.x + spot.w <= c.x || spot.y + spot.h <= c.y) });
+    }
+    site ||= findSite(zone, locale, opts);
     if (!site) return null;
     const { x: spotX, y: spotY, w: paddedW, h: paddedH, clearance, bbox } = site;
     const anchorX = spotX + clearance - bbox.minC;
@@ -382,7 +406,7 @@
 // later zone adapters wrap its generator methods without bypassing it.
 if (typeof document !== 'undefined' && document.currentScript) {
   const localeTerrainSrc = new URL('locale-terrain-placement.js', document.currentScript.src).href; // Shared fixed-locale terrain matcher used by the game and Wilderness Lab.
-  const cloudRuntimeSrc = new URL('cloud-forest-runtime.js?v=20261205treeWall1', document.currentScript.src).href;
+  const cloudRuntimeSrc = new URL('cloud-forest-runtime.js?v=20261226h7aa4a0b', document.currentScript.src).href;
   const entryCorridorSrc = new URL('wilderness-entry-corridor.js?v=20261205gateStage1', document.currentScript.src).href;
   // The earlier wilderness-generation script group already loaded/installed this module with a versioned URL.
   // Never load it a second time from an unversioned URL: older browser caches could silently replace its API.

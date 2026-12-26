@@ -220,14 +220,14 @@
     "backstabRetrySeconds": 2.5
   },
   "campLifecycle": {
-    "_comment": "How many simultaneous camps a wilderness zone with bandit_camp locales can host, and camp-clearing state used by docs/js/temporary-locales.js release()/re-stamp.",
-    "maxCampsPerZone": 2,
+    "_comment": "How many tent camps a wilderness zone with bandit_camp locales hosts (one, the low-level camp kept near the entrance; ruined forts and cave hideouts are extra), and camp-clearing state used by docs/js/temporary-locales.js release()/re-stamp.",
+    "maxCampsPerZone": 1,
     "tentsCountTowardClear": true,
     "tentBurnSeconds": 8,
     "tentEscapeReserveFraction": 0.5,
     "tentEscapeBurningFraction": 0.35,
     "tentBurnRapport": 10,
-    "caveReplacementFraction": 0.5,
+    "caveReplacementFraction": 0,
     "fortsPerZone": 2,
     "simpleHydraDelaySeconds": 5
   },

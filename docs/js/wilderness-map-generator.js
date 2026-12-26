@@ -3709,12 +3709,86 @@
     return carrier;
   }
 
+  // Camps and forts are stamped at runtime, so their ground is claimed here,
+  // in the same biggest-first order as the authored landmarks, before paths,
+  // trees or rocks can fill it. `tiles` is the side of each patch and `area`
+  // the camp's own footprint, both in final (scaled) tiles; distances too.
+  // Where no ground is flat enough, the flattest patch is levelled. The Mire's
+  // islands are only reshaped for the chief camp.
+  const RUNTIME_CLEARING_ZONES = Object.freeze(['map_northern_cliffs', 'map_southern_cloud_forest', 'map_western_slope', 'map_eastern_mire']);
+  const RUNTIME_CLEARINGS = Object.freeze([
+    // The two tribes' chiefs are never in one zone in the same season, so they share
+    // a site. Both keep a small camp in every zone all year, so those cannot.
+    { kind: 'chief', id: 'chief_camp', area: 441, tiles: 27, minEntry: 14, levelIslands: true },
+    { kind: 'fort', id: 'ruined_fort_a', area: 225, tiles: 16, minEntry: 48, apart: { fort: 48 } },
+    { kind: 'fort', id: 'ruined_fort_b', area: 225, tiles: 16, minEntry: 48, apart: { fort: 48 } },
+    { kind: 'tribe', id: 'tribe_camp_a', area: 169, tiles: 18, minEntry: 14 },
+    { kind: 'tribe', id: 'tribe_camp_b', area: 169, tiles: 18, minEntry: 14, apart: { tribe: 32 } },
+    // The low-level camp: kept near the entrance, where danger is lowest.
+    { kind: 'camp', id: 'locale_bandit_camp_small', area: 72, tiles: 14, minEntry: 28, maxEntry: 40, apart: { fort: 24 } },
+  ]);
+
+  function reserveRuntimeClearing(spec, placed) {
+    const scale = settings.generationScale;
+    const size = Math.ceil(spec.tiles / scale);
+    const rim = 2;
+    const level = !map.archipelago || spec.levelIslands;
+    const margin = level ? 6 : rim; // Levelling stays off the border escarpments and entry road mouth.
+    let best = null;
+    for (let y = margin; y <= settings.height - size - margin; y += 1) {
+      for (let x = margin; x <= settings.width - size - margin; x += 1) {
+        const entryDist = map.entry ? Math.hypot(x + size / 2 - map.entry.x, y + size / 2 - map.entry.y) * scale : Infinity;
+        if (map.entry && (entryDist < spec.minEntry || entryDist > (spec.maxEntry || Infinity))) continue;
+        const rect = { x, y, w: size, h: size };
+        if ((map.runtimeClearings || []).some(other => placementRules.gapToNearest(rect, [other]) * scale < (spec.apart?.[other.kind] || 0))) continue;
+        const centre = tileAt(x + (size >> 1), y + (size >> 1));
+        let cost = 0;
+        // The rim is checked too: the fold turns a cliff edge beside the patch
+        // into slope tiles, which a camp cannot stand on.
+        for (let yy = y - rim; yy < y + size + rim && cost < Infinity; yy++) for (let xx = x - rim; xx < x + size + rim; xx++) {
+          const tile = tileAt(xx, yy);
+          if (!tile) { cost = Infinity; break; }
+          const rough = (tile.water || tile.waterfall || tile.ramp || tile.cliffSkirt || tile.borderEscarpment ? 3 : 0)
+            + Math.abs(tileHeight(tile) - tileHeight(centre));
+          const inside = xx >= x && yy >= y && xx < x + size && yy < y + size;
+          if ((inside && (tile.occupiedBy || tile.path)) || (rough && (!level || tile.occupiedBy))) { cost = Infinity; break; }
+          cost += rough;
+        }
+        if (cost === Infinity) continue;
+        // Flattest first; among equally flat patches the one farthest from the rest.
+        const gap = placed.length ? Math.min(placementRules.gapToNearest(rect, placed), 100) : 0;
+        const score = -cost * 1000 + gap * (0.85 + rng() * 0.15) + rng() * 0.01;
+        if (!best || score > best.score) best = { x, y, score, cost, height: tileHeight(centre) };
+      }
+    }
+    if (!best) { logDebug(`runtime clearing ${spec.id}: no flat ground`); return; }
+    if (best.cost > 0) {
+      for (let y = best.y - rim; y < best.y + size + rim; y++) for (let x = best.x - rim; x < best.x + size + rim; x++) {
+        Object.assign(tileAt(x, y), { elevation: best.height, height: best.height, water: false, waterfall: false, terrain: 'grass', ramp: false, navRamp: false, rampId: null, rampProgress: null, cliffSkirt: false, borderEscarpment: false, distantBoundaryLandscape: false });
+      }
+      // Levelling moves cliff edges and plateau ownership around the patch.
+      applyManualPlateauPaintingRules();
+      generateCliffSkirts();
+    }
+    markOccupied({ id: `locale_reserve_${spec.id}`, x: best.x, y: best.y, w: size, h: size });
+    for (let y = best.y; y < best.y + size; y++) for (let x = best.x; x < best.x + size; x++) tileAt(x, y).runtimeClearing = true;
+    const clearing = { kind: spec.kind, x: best.x, y: best.y, w: size, h: size };
+    placed.push(clearing);
+    (map.runtimeClearings ||= []).push(clearing);
+  }
+
   function stampLocales() {
     // Den-entrance templates (category den_entrance) are never stamped; they
     // carry the cliff-fit rules placeAnimalDens reads (see js/den-cliff-placement.js).
     const locales = (settings.locales || []).filter(locale => locale?.category !== 'den_entrance' && locale?.category !== 'life_totem').slice().sort(placementRules.biggestFirst);
     const placed = []; // Painted rectangles so far; each later locale keeps away from them.
-    for (const locale of locales) stampLocale(locale, placed);
+    const scaledArea = settings.generationScale ** 2; // Authored footprints are painted before the export doubles them.
+    const queue = locales.map(locale => ({ id: locale.id, area: placementRules.footprintSize(locale) * scaledArea, run: () => stampLocale(locale, placed) }));
+    if (RUNTIME_CLEARING_ZONES.includes(settings.zoneMapId)) {
+      for (const spec of RUNTIME_CLEARINGS) queue.push({ id: spec.id, area: spec.area, run: () => reserveRuntimeClearing(spec, placed) });
+    }
+    queue.sort((a, b) => b.area - a.area || String(a.id).localeCompare(String(b.id)));
+    for (const item of queue) item.run();
     logDebug(`locales stamped: ${locales.filter(l => (map.objects || []).some(o => o.localeMeta?.localeId === l.id)).length}/${locales.length}`);
   }
 
@@ -3891,7 +3965,7 @@
     for (const sector of sectorOrder) {
       if (placed >= desired) break;
       const tile = chooseSectorLandmarkCandidate(sector.sx, sector.sy, sectorsX, sectorsY);
-      if (!tile) continue;
+      if (!tile || tile.runtimeClearing || tileAt(tile.x, tile.y + 1)?.runtimeClearing) continue; // A tall statue must not lean into camp ground.
       const pathAnchor = nearestFreeWalkableNeighbor(tile.x, tile.y);
       addObject({
         type: 'statue',
@@ -4191,7 +4265,7 @@
         if (blockingObject && blockingObject.blocksMovement !== false && ['structure', 'caveOpening', 'animalDen'].includes(blockingObject.type)) continue;
         if (blockingObject && blockingObject.blocksMovement !== false && !allowOccupied) continue;
         if (nextTile.water && !nextTile.bridge && !nextTile.navBridge && !allowWater) continue;
-        const occupiedCost = blockingObject && blockingObject.blocksMovement !== false ? 45 : 0;
+        const occupiedCost = (blockingObject && blockingObject.blocksMovement !== false) || nextTile.runtimeClearing ? 45 : 0; // Paths go round camp and fort ground.
         const waterCost = nextTile.water && !nextTile.bridge && !nextTile.navBridge ? 16 : 0;
         const heightDiff = Math.abs(tileHeight(nextTile) - tileHeight(currentTile));
         const usesRamp = currentTile.ramp || nextTile.ramp || currentTile.navRamp || nextTile.navRamp;
@@ -4308,6 +4382,7 @@
   function markVisiblePath(path) {
     for (const p of path) {
       const tile = tileAt(p.x, p.y);
+      if (tile.runtimeClearing && !tile.water) continue; // The road stops at camp ground rather than splitting it.
       tile.path = true;
       if (tile.water) tile.bridge = true;
     }
@@ -4448,7 +4523,7 @@
     for (let sy = 0; sy < sectorsY && placed < desired; sy++) {
       for (let sx = 0; sx < sectorsX && placed < desired; sx++) {
         const tile = chooseSectorLandmarkCandidate(sx, sy, sectorsX, sectorsY);
-        if (!tile) continue;
+        if (!tile || tile.runtimeClearing) continue;
         const pathAnchor = nearestFreeWalkableNeighbor(tile.x, tile.y);
         addObject({
           type: 'rootTotem',
@@ -5747,16 +5822,6 @@
   }
 
   function placeFloraAndResources() {
-    placeCopses();
-
-    placeLogsAndStumps();
-
-    placeRepeated('bush', settings.bushes, {
-      // Renders as a full tree in tree zones too (see TREE_LIKE_OBJECT_TYPES) — same spacing rule as copse.
-      areaOptions: { filter: (x, y) => !hasNearbyTreeObject(x, y) },
-      make: (x, y) => ({ type: 'bush', x, y, w: 1, h: 1, blocksMovement: true, note: 'bright green star' })
-    });
-
     placeRepeated('foragePlant', settings.forage, {
       make: (x, y, w, h, index) => withRarity({
         type: 'foragePlant',
@@ -5791,6 +5856,21 @@
         }, 'diggableRockOre', { oreKind });
       }
     });
+  }
+
+
+  // Trees, rocks and purposeless landmarks fill whatever is left, last of all.
+  // (Nest trees are picked from these trees later, at runtime.)
+  function placeScenery() {
+    placeCopses();
+
+    placeLogsAndStumps();
+
+    placeRepeated('bush', settings.bushes, {
+      // Renders as a full tree in tree zones too (see TREE_LIKE_OBJECT_TYPES) — same spacing rule as copse.
+      areaOptions: { filter: (x, y) => !hasNearbyTreeObject(x, y) },
+      make: (x, y) => ({ type: 'bush', x, y, w: 1, h: 1, blocksMovement: true, note: 'bright green star' })
+    });
 
     placeRepeated('undiggableBoulder', settings.boulders, {
       dims: () => {
@@ -5801,8 +5881,13 @@
       areaOptions: { filter: (x, y, w, h) => areaElevationSpread(x, y, w, h) <= 2 },
       make: (x, y, w, h) => ({ type: 'undiggableBoulder', x, y, w, h, blocksMovement: true, note: 'dark gray multi-tile hexagon' })
     });
-  }
 
+    placeRepeated('statue', settings.statues, {
+      dims: () => chance(0.30) ? { w: 1, h: 2 } : { w: 1, h: 1 },
+      areaOptions: { filter: (x, y, w, h) => areaElevationSpread(x, y, w, h) <= 1 },
+      make: (x, y, w, h) => ({ type: 'statue', x, y, w, h, blocksMovement: true, note: 'dark gray obelisk/diamond statue' })
+    });
+  }
 
   function placeAnimalFoodSources() {
     placeRepeated('fruitBush', settings.fruitBushes, {
@@ -6192,12 +6277,6 @@
     }
     if (placedPillars < settings.pillars) warn(`submergedPillar: placed ${placedPillars}/${settings.pillars}; not enough clear water tiles`);
     logDebug(`submergedPillar: placed ${placedPillars}/${settings.pillars}`);
-
-    placeRepeated('statue', settings.statues, {
-      dims: () => chance(0.30) ? { w: 1, h: 2 } : { w: 1, h: 1 },
-      areaOptions: { filter: (x, y, w, h) => areaElevationSpread(x, y, w, h) <= 1 },
-      make: (x, y, w, h) => ({ type: 'statue', x, y, w, h, blocksMovement: true, note: 'dark gray obelisk/diamond statue' })
-    });
   }
 
   function sanitizeObjectForExport(object) {
@@ -8782,6 +8861,7 @@
     placePillarsAndStatues();
     placeFloraAndResources();
     placeAnimalFoodSources();
+    placeScenery();
     validateAndRepairReachability();
     placeDifficultyRewards();
     markNorthwardScannerWaterfalls(); // marks late-painted river waterfalls
@@ -8789,6 +8869,8 @@
     buildAnimalActivity();
     const workspace = buildHobunjiMapExport();
     if (map.archipelago) workspace.archipelago = clonePlain(map.archipelago);
+    const clearingScale = settings.generationScale; // Final-tile rectangles the runtime camps and forts stamp into.
+    workspace.runtimeClearings = (map.runtimeClearings || []).map(c => ({ kind: c.kind, x: c.x * clearingScale, y: c.y * clearingScale, w: c.w * clearingScale, h: c.h * clearingScale }));
     workspace.entry = map.entry ? { col: map.entry.x, row: map.entry.y, side: map.entry.side } : null;
     workspace.tradeExit = map.tradeExit ? { col: map.tradeExit.x, row: map.tradeExit.y, side: map.tradeExit.side } : null;
     workspace.warnings = map.warnings.slice();

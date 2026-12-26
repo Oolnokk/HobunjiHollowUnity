@@ -857,6 +857,11 @@
     return camp.id;
   }
 
+  function chiefSiteToShare(zoneId) {
+    const seasons = cfg?.chiefCamp?.seasonZoneMap || {};
+    const rival = earlierTribes().find(tribe => Object.entries(tribe.chiefSeasonZoneMap?.() || {}).every(([season, zone]) => seasons[season] !== zone));
+    return rival?.chiefReservation?.(zoneId) || null;
+  }
   function banditCampAvoidPoints(zoneId, minDistance) {
     if (!(minDistance > 0)) return [];
     const recs = window.BanditCamps?.campInstances?.get?.(zoneId);
@@ -897,6 +902,7 @@
       chunkSizeTiles: streamChunkSizeTiles(),
       instanceId,
       spread: true,
+      clearingKind: 'tribe',
     }; // Shared options ensure the soft-distance retry never relaxes the hard rival-camp chunk exclusion.
     let instance = window.TemporaryLocales.stamp(zoneState.view, smallLocaleDef, stampOptions);
     if (!instance && minimumFallback && caveAvoid.length) {
@@ -937,6 +943,9 @@
       chunkSizeTiles: streamChunkSizeTiles(),
       instanceId: `${KEY}_chief_reservation_${zoneId}`,
       spread: true,
+      clearingKind: 'chief',
+      // The other tribe's chief is never here in the same season, so one site serves both.
+      shareWith: chiefSiteToShare(zoneId),
     });
     if (zoneState.chiefReservation) state.stamps += 1;
 
@@ -3194,6 +3203,8 @@
     reduceHuntingCampsForBandit,
     occupiedSites,
     reservedSites,
+    chiefSeasonZoneMap: () => cfg?.chiefCamp?.seasonZoneMap || {},
+    chiefReservation: zoneId => state.zones.get(zoneId)?.chiefReservation || null,
     hasSharedEnemyNearby,
     regionalHuntWindows,
     travellingHunters,
