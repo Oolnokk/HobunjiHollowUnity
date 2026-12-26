@@ -1,5 +1,18 @@
 # Performance investigation log
 
+## 26 Dec 2026 (follow-up): steady render cost, repeated scene walks
+
+Same 8 s trace as the entry below. Rendering is 43 ms of the 79 ms game loop per frame: main scene 22, render scopes 5.8, outline mask 4.3, PNG depth 2.7, world text 2.5. Across all passes three's scene projection is 8.5 ms per frame, because each pass walks the graph again.
+
+**Changed (the drawn image is meant to be identical).**
+- **Projection loop in the WebGPU bundle** (`r128-source-patches.mjs`). A mesh is recognised before the Group/LOD/Light/Sprite lookups, and hidden children or childless children on no camera layer are passed over without a call. Node, 6,000 mixed nodes: main layer 2.25-2.75 -> 1.8-1.85 ms, sparse layer 0.71-0.74 -> 0.49-0.57 ms, identical render lists.
+- **World text pass.** It walked the whole scene (1.9 of its 2.5 ms) to find text meshes it already had a list of. It now projects only that list, swapped in from `scene.onBeforeRender` so render hooks and matrix updates see the real scene. Score notes, text with children, ancestors on the text layer and stale matrices keep the full walk. Counter: `flatWorldTextPasses`.
+- **`WildernessDistanceCull`** (2.5 ms). A mesh inside the player's distance by N tiles cannot be hidden until the player walks N tiles, so it is not tested again until then, or for 0.75-1.5 s. A near mesh that moves away is drawn up to that much longer; hidden meshes are still tested every frame. In the Southern Cloud Forest (headless WebGPU) this skipped about 60% of tests. Counter: `settledSkips`.
+
+`scripts/test-webgpu-scene-projection.js` compares the projection with three's own rules. No frame time was measured on the player's machine; from the trace the three together should save roughly 4-5 ms of a 79 ms frame.
+
+**Still open.** Draw submission: about 6.5 ms per frame for transparent objects and 5.6 ms for opaque ones in the main pass. Matrix walk 4.8 ms, of which 1.6 ms is visible static scenery. `ZonePropRenderBatches` re-checks every batched member every frame, 1.6 ms. The outline mask and PNG depth passes still walk every root the prune keeps.
+
 ## 26 Dec 2026: recurring spikes near a ruined fort (cliff-entry floods, item wheel rebuild, fire scan)
 
 Input: an 8 s Chrome trace from the player (WebGPU, wilderness zone with a ruined fort, hostiles and companions). 71 real frames, mean 88 ms, all main-thread bound; the GPU process was busy 1.5 s of the 8. Same steady frame as the 24 Dec trace: rendering is a median 42 ms of it and is not changed here. The first 2.6 s of the main thread is Chrome starting its profiler. `rAF` counts from the trace (448) are scheduler callbacks, not frames.
