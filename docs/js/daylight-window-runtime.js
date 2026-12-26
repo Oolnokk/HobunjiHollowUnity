@@ -180,6 +180,7 @@
       pane.position.copy(frame.center).addScaledVector(frame.normal, 0.002);
       const basis = new THREE.Matrix4().makeBasis(frame.basisU, frame.basisV, frame.normal); // Aligns PlaneGeometry with the authoring surface frame.
       pane.quaternion.setFromRotationMatrix(basis);
+      partMesh.renderOrder = -1; // The tinted overlay must always draw after its authored pane; distance sorting flips them near screen edges.
       partMesh.add(pane);
       const descriptor = {
         mesh: pane,
