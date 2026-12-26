@@ -817,6 +817,8 @@
     if (!child.vatId) {
       const chore = window.NpcFarmPlots?.targetFor?.({ id: child.id }, { familyOnly: true }); // Toddlers may work on the farm, but never visit town.
       if (chore) return chore;
+      const clique = window.FamilyKidClique?.playTarget?.(child, childTownTarget); // Kids near each other form a temporary follow-the-leader group (js/family-kid-clique.js).
+      if (clique) return clique;
       if (phase === 'child') {
         const townTarget = childTownTarget(child);
         if (townTarget) return townTarget;
@@ -1372,6 +1374,7 @@
     unsubscribeObservationXp = window.SkillSystem?.onAward?.(awardObservationXp) || null;
     window.NpcScheduling?.registerTargetOverride?.('romance-family-vat', activeVatScheduleOverride, 20); // Below festival ceremony priority (100).
     window.NpcScheduling?.registerTargetOverride?.('romance-family', scheduleOverride);
+    window.FamilyKidClique?.init?.({ family: () => fam, helpers: H, phaseOf });
     window.addEventListener('hobunji-time-passage', onTimePassage);
     registerDoorstep();
     registerDevCompanionPanel();

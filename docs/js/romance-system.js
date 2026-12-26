@@ -888,6 +888,7 @@
     endDate,
     activeDate,
     isOnDateWith,
+    isSpouseOuting: () => !!activeSpouseOuting(), // Family children tag along (js/family-kid-clique.js).
     dateHoursLeft,
     commandOptionsFor,
     onActivity,
