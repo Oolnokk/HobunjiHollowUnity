@@ -43,6 +43,16 @@
     return group;
   }
 
+  // Bakes several finished fittings of one parent together: one mesh per material for the lot.
+  function bakeTogether(THREE, parent, fittings) {
+    if (fittings.length < 2) return null;
+    const group = new THREE.Group();
+    group.name = 'RuinedFortFittings';
+    group.add(...fittings);
+    parent.add(baked(group));
+    return group;
+  }
+
   const armAngle = t => 0.25 + 1.6 * t; // Up to down and forward, never back into the wall it is seated on.
   const floorArmAngle = t => -0.6 + 1.2 * t; // A free-standing lever throws from one side to the other.
 
@@ -254,5 +264,5 @@
     }
   }
 
-  root.RuinedFortLocks = { buildLever, buildLadder, buildOuterLadder, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
+  root.RuinedFortLocks = { buildLever, buildLadder, buildOuterLadder, bakeTogether, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
 })(typeof window !== 'undefined' ? window : globalThis);

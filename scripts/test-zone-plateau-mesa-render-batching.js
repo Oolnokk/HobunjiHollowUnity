@@ -1,32 +1,22 @@
 #!/usr/bin/env node
 'use strict';
 
-// Executes docs/js/zone-plateau-mesa.js's render batching against real
-// three r128: small mesas that share final materials/tags are drawn through
+// Executes docs/js/zone-plateau-mesa.js's render batching against the
+// bundled three.js: small mesas that share final materials/tags are drawn through
 // one batch mesh per spatial bucket, the hidden sources keep their exact
 // geometry (occlusion raycasts still use them), the batch carries exactly
 // the sources' triangles, meshes a later Jigsaw pass may still rewrite are
 // left alone, and a rebuild disposes the old batches.
-//
-// Needs `three@0.128.0` (CI installs it in the "Install browser" step).
-// Without it the test reports a skip instead of failing.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-function loadThree() {
-  const candidates = [process.env.THREE_MIN_JS, 'three/build/three.min.js'].filter(Boolean);
-  for (const candidate of candidates) {
-    try { return require(candidate.startsWith('three/') ? require.resolve(candidate, { paths: [process.cwd(), __dirname] }) : candidate); } catch (_) { /* try next */ }
-  }
-  return null;
-}
-const THREE = loadThree();
-if (!THREE) {
-  console.log('SKIPPED plateau mesa render batching: three@0.128.0 is not installed (npm install --no-save three@0.128.0).');
-  process.exit(0);
-}
+const threeHost = { console, performance, setTimeout, clearTimeout, navigator: {}, self: {} };
+threeHost.window = threeHost;
+vm.createContext(threeHost);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs/vendor/three/three.global.min.js'), 'utf8'), threeHost);
+const THREE = threeHost.THREE;
 
 const context = { THREE, console: { log() {}, warn: console.warn }, setTimeout, Math, JSON, Map, Set, Object, Array, Number, Float32Array, Int32Array, Uint16Array, Uint32Array };
 context.window = context;
@@ -37,7 +27,7 @@ const api = context.ZonePlateauMesa;
 const grassMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
 const rockMat = new THREE.MeshBasicMaterial({ color: 0x888888 });
 const TileType = { GRASS: 'grass', ROCK: 'rock', RAMP: 'ramp' };
-const ROWS = 60, COLS = 60;
+const ROWS = 120, COLS = 120;
 const grid = Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => ({ type: 'grass', elevTier: 0 })));
 const zoneScenes = new Map();
 const deps = {
@@ -53,7 +43,7 @@ const deps = {
 };
 api.init(deps);
 
-// Several small mesas spread over two 24-tile buckets plus one far away.
+// Several small mesas spread over two 48-tile buckets plus one far away.
 const mesas = [];
 const addMesa = (minC, minR, w, d) => {
   const maskWorldKeys = new Set();
@@ -61,8 +51,8 @@ const addMesa = (minC, minR, w, d) => {
   mesas.push({ minC, minR, maxC: minC + w - 1, maxR: minR + d - 1, fromTier: 0, toTier: 1, maskWorldKeys });
 };
 addMesa(2, 2, 3, 3); addMesa(8, 3, 2, 4); addMesa(14, 10, 4, 3); addMesa(3, 15, 3, 2); // bucket 0,0
-addMesa(30, 4, 3, 3); addMesa(36, 8, 4, 4); // bucket 1,0
-addMesa(50, 50, 3, 3); // alone in its bucket -> stays its own mesh
+addMesa(54, 4, 3, 3); addMesa(60, 8, 4, 4); // bucket 1,0
+addMesa(50, 100, 3, 3); // alone in its bucket -> stays its own mesh
 addMesa(10, 30, 3, 3); // not jigsaw-final -> must stay its own mesh
 
 const mapId = 'map_test_zone';

@@ -224,9 +224,11 @@
       fireScene=scene;fireScanAt=now;fireFurniture=[];
       scene?.traverse?.(object=>{
         // Recognize conventional physical fire furniture, not magical seals, checkpoint flames or eye glow.
-        const key=String(object.userData?.authoredFurnitureKey||object.userData?.ruinFurnitureKey||object.name||'');
-        if(object.userData?.ordinaryFire===true)return; // Explicit sanctum sources already entered above; never double-count.
-        if(Object.prototype.hasOwnProperty.call(object.userData||{},'fireHazard')&&!/ruin-(small|shaft)|lich|magic|blue|checkpoint|rune/i.test(key)&&/campfire|bonfire|fireplace|torch|fire.source|sconce|brazier|candle/i.test(key))fireFurniture.push(object);
+        const data=object.userData;
+        if(!data||!Object.prototype.hasOwnProperty.call(data,'fireHazard'))return; // Nearly every node stops here, before any name matching.
+        if(data.ordinaryFire===true)return; // Explicit sanctum sources already entered above; never double-count.
+        const key=String(data.authoredFurnitureKey||data.ruinFurnitureKey||object.name||'');
+        if(!/ruin-(small|shaft)|lich|magic|blue|checkpoint|rune/i.test(key)&&/campfire|bonfire|fireplace|torch|fire.source|sconce|brazier|candle/i.test(key))fireFurniture.push(object);
       });
     }
     for(const object of fireFurniture){

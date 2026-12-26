@@ -1,55 +1,55 @@
-// Wilderness tree instancing for drawing only (window.WildernessTreeInstancer).
+// Wilderness tree batching for drawing only (window.WildernessTreeInstancer).
 //
 // Procedural wilderness trees/bushes (FoliageGenerator variants: shadewood,
-// crowned pine, dead trees, bushes, stumps) are one group per tile, each a
-// clone of a few cached variants: every trunk/vine/leaf mesh of a variant
-// shares one geometry and, while the tree is opaque, one natural-surface
-// material (NaturalSurfaceMaterials caches them). Drawn one by one that was
-// 3-4 draws per tree per pass, again in every held/x-ray replay — the
-// device report's "WildernessChunk_*" draws.
+// crowned pine, dead trees, bushes, stumps) are one group per tile with 3-5
+// meshes each. Opaque ones share a few cached natural-surface materials
+// (NaturalSurfaceMaterials), but not a few geometries. Drawn one by one they
+// were the largest share of a Cloud Forest frame's draws, once in the main
+// pass and again in the outline mask.
 //
-// This render scope (js/world-render-pipeline.js, order 250) draws them as
-// one InstancedMesh per 8x8-tile cell and shared (geometry, material, layers,
-// renderOrder, shadow flags) for the frame only, then restores the originals, which stay the
-// authority for gameplay: corridor culling, felling, climbing, raycasts,
-// hive prompts. Only trees the corridor cull draws and that are not fading
-// take part: a fading tree has its own transparent material clone
-// (js/zone-tree-fade.js) and keeps drawing itself, so occlusion and edge
-// fades are unchanged. The per-mesh SHELL_OUTLINE layer is part of the
-// batch key, so the corridor's outline budget still applies per tree.
-// Instance matrices are refreshed before collection, including newly streamed
-// trees that have not yet rendered. Instanced meshes carry InstancedMeshBounds
-// tags, so the instanced view cull and the held replay cull still work.
+// This render scope (js/world-render-pipeline.js, order 250) draws them as one
+// BatchedMesh per material and draw state (layers, renderOrder, shadow flags,
+// vertex layout), whatever their shape or place. three.js then does its
+// per-object work (bindings, node updates, pipeline state) once per batch and
+// issues one bare draw command per tree part. The originals are hidden for the
+// frame only and stay the authority for gameplay: corridor culling, felling,
+// climbing, raycasts, hive prompts.
+//
+// Only what the main camera sees takes part, tested per part here, so a batch
+// never adds triangles to the main pass. Everything else, and every fading tree
+// (own transparent material clones, js/zone-tree-fade.js) or tree with partial
+// ink, keeps drawing itself. The SHELL_OUTLINE layer is part of the batch key,
+// so the corridor's outline budget still applies per tree. Held-gear replays,
+// which draw only a small region, skip a batch none of whose members is in it.
 //
 // Members hidden here are flagged userData.hobunjiDrawProxyHidden while
 // hidden, so a pass that masks specific meshes (Perception Mode) can still
 // draw them.
 //
-// OFF BY DEFAULT. On the user's GTX 1060 it measured as a net loss
-// (treeInstancingOff: -6 ms a frame and -350k triangles): the batches span the
-// whole vegetation corridor, so neither Three's frustum cull nor the held/x-ray
-// replay cull could drop the trees outside a pass's view or scissor. Spatial
-// cells and cached grouping keys address that measured failure, but the new
-// variant remains opt-in until a real-device A/B confirms a gain.
-// Opt in through Render optimizations or benchmark variant treeInstancingOn.
+// History: the first version instanced identical (geometry, material) pairs
+// over the whole corridor and lost ~6 ms on the user's GTX 1060 (off-screen
+// trees drawn, every corridor tree regrouped each frame); a second one split
+// that into 8x8-tile cells, where two identical trees almost never meet.
+// Toggle: Settings -> Render optimizations; benchmark variant treeInstancingOff.
 (() => {
   'use strict';
 
   if (window.WildernessTreeInstancer) return;
 
-  const STORAGE_KEY = 'hobunjiTreeInstancingOptIn'; // Preserve the player's explicit opt-in; default remains off.
-  const CELL_TILES = 8; // Same spatial scale as static prop and dense-tree chunk batching.
-  const RETIRED_MAX = 64; // Bound inactive instance buffers even during a long walk.
-  const RETIRE_AFTER_FRAMES = 30; // Brief reuse window for fades and outline-budget changes.
-  const keyCache = new WeakMap(); // Mesh -> last cell and live draw-state key.
+  const STORAGE_KEY = 'hobunjiTreeBatching'; // '0' = switched off by the player. The older opt-in keys belonged to the slower versions.
+  const RETIRE_AFTER_FRAMES = 300; // A part unseen this long gives its place in the batch back.
+  const MIN_INSTANCES = 64; // Smallest batch; it is rebuilt at twice the need when full.
+  const keyCache = new WeakMap(); // Mesh -> its draw state and the batch that state belongs to.
   const PROXY_FLAG = 'hobunjiDrawProxyHidden';
   let enabled = (() => {
-    try { return localStorage.getItem(STORAGE_KEY) === '1'; } catch (_) { return false; }
+    try { return localStorage.getItem(STORAGE_KEY) !== '0'; } catch (_) { return true; }
   })();
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
+  const treeRadius = new WeakMap(); // tree -> { scale, radius } reach of all its meshes from its origin, in world units.
   let lastScene = null;
-  const stats = { frames: 0, trees: 0, members: 0, batches: 0, cells: 0, drawsSaved: 0, uploads: 0,
-    keyHits: 0, keyBuilds: 0, retired: 0, disposed: 0, skipped: {}, enabled };
+  let frustum = null, projection = null, sphere = null; // Reused camera test.
+  const stats = { frames: 0, trees: 0, offCamera: 0, members: 0, batches: 0, drawsSaved: 0, slots: 0, matrixWrites: 0,
+    geometriesAdded: 0, rebuilds: 0, keyBuilds: 0, disposed: 0, skipped: {}, enabled };
   const prototypeHook = () => window.THREE?.Object3D?.prototype?.onBeforeRender;
 
   function skip(reason) { stats.skipped[reason] = (stats.skipped[reason] || 0) + 1; }
@@ -68,7 +68,7 @@
     if (!mesh.geometry || !mesh.material || Array.isArray(mesh.material)) return 'material';
     if (mesh.material.transparent) return 'transparent';
     if (mesh.material.visible === false || mesh.material.opacity !== 1) return 'material-visibility';
-    if (mesh.frustumCulled === false) return 'uncullable'; // Do not newly cull an explicitly uncullable source.
+    if (mesh.frustumCulled === false) return 'uncullable';
     if (mesh.material.isShaderMaterial || mesh.material.isRawShaderMaterial || mesh.material.hobunjiNodePort // WebGPURenderer TSL twins too.
       || (mesh.material.isNodeMaterial && (mesh.material.positionNode || mesh.material.vertexNode || mesh.material.fragmentNode))
       || mesh.material.onBeforeCompile !== window.THREE?.Material?.prototype?.onBeforeCompile
@@ -76,7 +76,9 @@
     if (mesh.children?.length) return 'children'; // Hiding a source must never hide independently drawn descendants.
     if (mesh.customDepthMaterial || mesh.customDistanceMaterial) return 'custom-depth';
     if (mesh.geometry.morphAttributes?.position?.length) return 'morph';
-    const e = mesh.matrixWorld.elements; // Three r128 instancing cannot flip winding per negatively scaled member.
+    const range = mesh.geometry.drawRange;
+    if (range && (range.start > 0 || Number.isFinite(range.count))) return 'draw-range'; // A batch copies whole geometries.
+    const e = mesh.matrixWorld.elements; // One batch cannot flip winding per negatively scaled member.
     const det = e[0]*(e[5]*e[10]-e[9]*e[6])-e[4]*(e[1]*e[10]-e[9]*e[2])+e[8]*(e[1]*e[6]-e[5]*e[2]);
     if (!(det > 0) || !Number.isFinite(det)) return 'mirrored-or-invalid';
     if (mesh.onBeforeRender !== prototypeHook()
@@ -97,26 +99,45 @@
     }
   }
 
-  function batchKey(mesh, cellX, cellZ) {
+  // Vertex layout a BatchedMesh can hold together; null for interleaved data.
+  const layouts = new WeakMap(); // geometry -> layout string
+  function layoutOf(geometry) {
+    let layout = layouts.get(geometry);
+    if (layout !== undefined) return layout;
+    layout = geometry.index ? 'i' : 'n';
+    for (const name of Object.keys(geometry.attributes).sort()) {
+      const attribute = geometry.attributes[name];
+      if (!attribute.isBufferAttribute || attribute.isInstancedBufferAttribute) { layout = null; break; }
+      layout += `;${name}:${attribute.itemSize}:${+!!attribute.normalized}:${attribute.array.constructor.name}`;
+    }
+    layouts.set(geometry, layout);
+    return layout;
+  }
+
+  // The batch this mesh belongs in. Cached until its draw state changes.
+  function batchOf(mesh, record) {
     const data = mesh.userData;
     const mask = mesh.layers.mask, order = mesh.renderOrder || 0;
     const cast = !!mesh.castShadow, receive = !!mesh.receiveShadow;
     const noOutline = data.noOutline, billboard = data.isBillboard, surface = data.naturalSurface;
     let entry = keyCache.get(mesh);
-    if (entry && entry.cellX === cellX && entry.cellZ === cellZ
-      && entry.geometry === mesh.geometry && entry.material === mesh.material
+    if (entry && !entry.batch.disposed && entry.geometry === mesh.geometry && entry.material === mesh.material
       && entry.mask === mask && entry.order === order && entry.cast === cast && entry.receive === receive
-      && entry.noOutline === noOutline && entry.billboard === billboard && entry.surface === surface) {
-      stats.keyHits++;
-      return entry.key;
+      && entry.noOutline === noOutline && entry.billboard === billboard && entry.surface === surface) return entry.batch;
+    const layout = layoutOf(mesh.geometry);
+    if (!layout) return null;
+    // Flags can be objects; their identity is kept, not their text.
+    const key = `${mesh.material.uuid}|${mask}|${order}|${+cast}${+receive}|${flagId(noOutline)}|${flagId(billboard)}|${flagId(surface)}|${layout}`;
+    let batch = record.batches.get(key);
+    if (!batch) {
+      batch = { key, mesh: null, slots: new Map(), geometryIds: new Map(), members: [], lastUsed: stats.frames, disposed: false,
+        instances: 0, vertices: 0, indices: 0, usedVertices: 0, usedIndices: 0 };
+      record.batches.set(key, batch);
     }
-    // Natural-surface metadata can be an object; preserve its identity rather
-    // than serialising different objects to the same string.
-    const key = `${cellX},${cellZ}|${mesh.geometry.uuid}|${mesh.material.uuid}|${mask}|${order}|${+cast}${+receive}|${flagId(noOutline)}|${flagId(billboard)}|${flagId(surface)}`;
-    entry = {cellX,cellZ,geometry:mesh.geometry,material:mesh.material,mask,order,cast,receive,noOutline,billboard,surface,key};
-    keyCache.set(mesh,entry);
+    entry = { batch, geometry: mesh.geometry, material: mesh.material, mask, order, cast, receive, noOutline, billboard, surface };
+    keyCache.set(mesh, entry);
     stats.keyBuilds++;
-    return key;
+    return batch;
   }
   const flagIds = new WeakMap(); // Object-valued source flags must not alias.
   let nextFlagId = 0;
@@ -146,58 +167,168 @@
   function disposeRecord(scene) {
     const record = records.get(scene);
     if (!record) return;
-    for (const batch of record.batches.values()) { batch.mesh.dispose?.(); stats.disposed++; } // Instance buffers only; source geometry/material are shared.
+    for (const batch of record.batches.values()) dropBatch(record, batch);
     record.holder.parent?.remove(record.holder);
     records.delete(scene);
   }
 
-  function makeBatchMesh(THREE, sample, capacity) {
-    const mesh = new THREE.InstancedMesh(sample.geometry, sample.material, capacity);
-    mesh.name = 'wilderness_tree_instance_batch';
+  // Frees the batch's own buffers; the trees' geometries and materials are only borrowed.
+  function releaseMesh(record, batch) {
+    if (!batch.mesh) return;
+    record.holder.remove(batch.mesh);
+    batch.mesh.dispose();
+    batch.mesh = null;
+    batch.slots.clear();
+    batch.geometryIds.clear();
+    batch.usedVertices = batch.usedIndices = 0;
+    stats.disposed++;
+  }
+  function dropBatch(record, batch) {
+    releaseMesh(record, batch);
+    batch.members.length = 0;
+    batch.disposed = true;
+    record.batches.delete(batch.key);
+  }
+
+  function makeBatchMesh(THREE, sample, batch) {
+    const mesh = new THREE.BatchedMesh(batch.instances, batch.vertices, batch.indices, sample.material);
+    mesh.name = 'wilderness_tree_batch';
     mesh.layers.mask = sample.layers.mask;
     mesh.renderOrder = sample.renderOrder || 0;
     mesh.castShadow = !!sample.castShadow;
     mesh.receiveShadow = !!sample.receiveShadow;
-    mesh.frustumCulled = false; // r128 would cull by the base geometry; InstancedMeshBounds covers every instance.
+    mesh.frustumCulled = mesh.perObjectFrustumCulled = false; // Members are already tested against the main camera.
+    mesh.sortObjects = false; // Opaque; and a sort would re-upload the draw list in every pass.
+    mesh.matrixAutoUpdate = false; // Identity: member matrices are world matrices.
     mesh.raycast = () => {}; // The hidden originals stay the raycast authority.
     const data = sample.userData || {};
     Object.assign(mesh.userData, { wildernessTreeInstances: true, vegetation: true, hobunjiNeverDistanceCull: true,
-      hobunjiRenderProxy: true, geometryAutoLODExclude: true }); // Add-time surface and LOD passes must not mutate the shared variant.
+      hobunjiRenderProxy: true, geometryAutoLODExclude: true }); // Add-time surface and LOD passes must not touch the merged copy.
     for (const key of ['noOutline', 'isBillboard', 'naturalSurface']) if (data[key] !== undefined) mesh.userData[key] = data[key];
-    window.InstancedMeshBounds?.tag?.(mesh);
     return mesh;
   }
 
-  function sameMembers(a, b) {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  // Makes room for this frame's members, rebuilding the batch when it is full.
+  const incoming = new Set(); // Reused: geometries the batch does not hold yet.
+  function ensureRoom(THREE, record, batch) {
+    const members = batch.members;
+    let vertices = 0, indices = 0, instances = batch.slots.size;
+    incoming.clear();
+    for (const mesh of members) {
+      const slot = batch.slots.get(mesh);
+      if (!slot) instances++;
+      if (slot?.geometry === mesh.geometry || batch.geometryIds.has(mesh.geometry) || incoming.has(mesh.geometry)) continue;
+      incoming.add(mesh.geometry);
+      vertices += mesh.geometry.attributes.position.count;
+      indices += mesh.geometry.index?.count || 0;
+    }
+    incoming.clear();
+    if (batch.mesh && instances <= batch.instances && batch.usedVertices + vertices <= batch.vertices && batch.usedIndices + indices <= batch.indices) return;
+    if (batch.mesh) { releaseMesh(record, batch); stats.rebuilds++; }
+    vertices = indices = 0;
+    for (const mesh of members) {
+      if (incoming.has(mesh.geometry)) continue;
+      incoming.add(mesh.geometry);
+      vertices += mesh.geometry.attributes.position.count;
+      indices += mesh.geometry.index?.count || 0;
+    }
+    incoming.clear();
+    batch.instances = Math.max(MIN_INSTANCES, 1 << Math.ceil(Math.log2(members.length * 2)));
+    batch.vertices = vertices * 2;
+    batch.indices = indices * 2;
+    batch.mesh = makeBatchMesh(THREE, members[0], batch);
+    batch.mesh.userData.hobunjiBatchMembers = members; // The live list: held-gear replays cull the batch by its members (js/held-object-render-order.js).
+    record.holder.add(batch.mesh);
+  }
+
+  function geometryId(batch, geometry) {
+    let id = batch.geometryIds.get(geometry);
+    if (id === undefined) {
+      batch.geometryIds.set(geometry, id = batch.mesh.addGeometry(geometry));
+      batch.usedVertices += geometry.attributes.position.count;
+      batch.usedIndices += geometry.index?.count || 0;
+      stats.geometriesAdded++;
+    }
+    return id;
+  }
+
+  // Shows exactly this frame's members at their world matrices; writes only what changed.
+  function fillBatch(batch) {
+    const target = batch.mesh;
+    for (const mesh of batch.members) {
+      let slot = batch.slots.get(mesh);
+      if (slot && slot.geometry !== mesh.geometry) {
+        target.setGeometryIdAt(slot.id, geometryId(batch, mesh.geometry));
+        slot.geometry = mesh.geometry;
+      }
+      if (!slot) {
+        slot = { id: target.addInstance(geometryId(batch, mesh.geometry)), geometry: mesh.geometry, matrix: null, stamp: 0 };
+        batch.slots.set(mesh, slot);
+      }
+      if (!slot.matrix || !slot.matrix.equals(mesh.matrixWorld)) {
+        if (slot.matrix) slot.matrix.copy(mesh.matrixWorld); else slot.matrix = mesh.matrixWorld.clone();
+        target.setMatrixAt(slot.id, slot.matrix);
+        stats.matrixWrites++;
+      }
+      slot.stamp = stats.frames;
+      target.setVisibleAt(slot.id, true);
+    }
+    for (const [mesh, slot] of batch.slots) {
+      if (slot.stamp === stats.frames) continue;
+      if (stats.frames - slot.stamp > RETIRE_AFTER_FRAMES) { target.deleteInstance(slot.id); batch.slots.delete(mesh); } // Do not retain unloaded trees.
+      else target.setVisibleAt(slot.id, false);
+    }
+  }
+
+  function setCamera(THREE, camera) {
+    if (!camera?.projectionMatrix) return false;
+    frustum ||= new THREE.Frustum();
+    projection ||= new THREE.Matrix4();
+    sphere ||= new THREE.Sphere();
+    camera.updateMatrixWorld?.();
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
     return true;
   }
 
-  // Writes the members' world matrices; skipped when members and their matrices are unchanged.
-  function fillBatch(batch, members) {
-    const array = batch.mesh.instanceMatrix.array;
-    let changed = !sameMembers(batch.members, members);
-    if (!changed) {
-      for (let i = 0; i < members.length && !changed; i++) {
-        const e = members[i].matrixWorld.elements, o = i * 16;
-        for (let k = 0; k < 16; k++) if (array[o + k] !== Math.fround(e[k])) { changed = true; break; } // The buffer is float32.
-      }
+  // False only when no mesh of the tree can be on camera. A tree seen for the
+  // first time, or rescaled, is measured; a wrong answer only means it draws itself.
+  function treeOnCamera(tree) {
+    tree.updateWorldMatrix(true, false);
+    const e = tree.matrixWorld.elements;
+    const scale = Math.hypot(e[0], e[1], e[2]) + Math.hypot(e[4], e[5], e[6]) + Math.hypot(e[8], e[9], e[10]);
+    let reach = treeRadius.get(tree);
+    if (!reach || reach.scale !== scale) {
+      tree.updateWorldMatrix(false, true);
+      let radius = 0;
+      tree.traverse(node => {
+        if (!node.isMesh || !node.geometry) return;
+        if (!node.geometry.boundingSphere) node.geometry.computeBoundingSphere();
+        sphere.copy(node.geometry.boundingSphere).applyMatrix4(node.matrixWorld);
+        const c = sphere.center;
+        radius = Math.max(radius, Math.hypot(c.x - e[12], c.y - e[13], c.z - e[14]) + sphere.radius);
+      });
+      treeRadius.set(tree, reach = { scale, radius });
     }
-    batch.mesh.count = members.length;
-    if (!changed) return;
-    for (let i = 0; i < members.length; i++) array.set(members[i].matrixWorld.elements, i * 16);
-    batch.mesh.instanceMatrix.needsUpdate = true;
-    batch.members = members.slice();
-    stats.uploads++;
+    sphere.center.set(e[12], e[13], e[14]);
+    sphere.radius = reach.radius;
+    return frustum.intersectsSphere(sphere);
+  }
+  function meshOnCamera(mesh) {
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    return frustum.intersectsSphere(sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld));
   }
 
+  // Reused every frame.
+  const scratch = [], hidden = [];
+  const seen = new Set(); // Defensive: a residency rebuild may momentarily repeat an entry.
+
   // Render scope: returns a restore function, or null when nothing is batched.
-  function suspendForRender(scene, { isZone = false } = {}) {
+  function suspendForRender(scene, { isZone = false, camera = null } = {}) {
     const THREE = window.THREE;
     if (lastScene && lastScene !== scene) { disposeRecord(lastScene); lastScene = null; }
-    stats.trees = stats.members = stats.batches = stats.cells = stats.drawsSaved = stats.retired = 0;
-    if (!enabled || !isZone || !scene?.isScene || !THREE?.InstancedMesh) {
+    stats.trees = stats.offCamera = stats.members = stats.batches = stats.drawsSaved = stats.slots = 0;
+    if (!enabled || !isZone || !scene?.isScene || !THREE?.BatchedMesh) {
       if (lastScene) { disposeRecord(lastScene); lastScene = null; }
       return null;
     }
@@ -209,42 +340,13 @@
     stats.frames++;
     stats.skipped = {};
     const fade = window.ZoneTreeFade;
-    const groups = new Map();
-    let trees = 0;
-    const scratch = [];
-    const seen = new Set(); // Defensive: a residency rebuild may momentarily repeat an entry.
-    const cells = new Set(); // Distinct occupied spatial buckets in the current corridor.
-    for (const tree of cullables) {
-      if (!tree || seen.has(tree) || tree.userData?.isWildernessGrassChunk || !treeDrawn(tree, scene)) continue;
-      seen.add(tree);
-      if (fade?.hasFade?.(tree)) { skip('fading'); continue; }
-      // A shared batch has no per-tree ink strength.
-      if (tree.userData?._outlineEnabled !== false && fade?.hasPartialInk?.(tree)) { skip('outline-fading'); continue; }
-      // Scopes run before WebGLRenderer updates scene matrices. Refresh only drawn trees, not the whole scene.
-      tree.updateWorldMatrix(true, true);
-      const e = tree.matrixWorld.elements;
-      if (!Number.isFinite(e[12]) || !Number.isFinite(e[14])) { skip('invalid-cell'); continue; }
-      const cellX = Math.floor(e[12] / CELL_TILES), cellZ = Math.floor(e[14] / CELL_TILES);
-      scratch.length = 0;
-      let groupOrder = 0;
-      for (let node = tree; node && node !== scene; node = node.parent) {
-        if (node.isGroup && node.renderOrder !== 0) { groupOrder = node.renderOrder; break; }
-      }
-      collectMembers(tree, scratch, groupOrder);
-      if (!scratch.length) continue;
-      trees++;
-      cells.add(cellX + ',' + cellZ);
-      for (const mesh of scratch) {
-        const key = batchKey(mesh, cellX, cellZ);
-        let group = groups.get(key);
-        if (!group) groups.set(key, group = []);
-        group.push(mesh);
-      }
-    }
+    const cull = setCamera(THREE, camera);
     const record = recordFor(scene);
     lastScene = scene;
-    const hidden = [];
-    let batchesUsed = 0;
+    for (const batch of record.batches.values()) batch.members.length = 0;
+    hidden.length = 0;
+    seen.clear();
+    let trees = 0, batchesUsed = 0;
     let restored = false; // Idempotent restore also handles interrupted scope setup.
     const restore = () => {
       if (restored) return;
@@ -253,50 +355,52 @@
         mesh.visible = true;
         delete mesh.userData[PROXY_FLAG];
       }
+      hidden.length = 0;
       record.holder.visible = false;
     };
     try {
-      for (const [key, members] of groups) {
-        if (members.length < 2) continue; // A lone mesh gains nothing.
-        let batch = record.batches.get(key);
-        if (batch && batch.capacity < members.length) {
-          record.batches.delete(key); // If allocation fails, a disposed batch cannot be reused next frame.
-          record.holder.remove(batch.mesh);
-          batch.mesh.dispose?.();
-          stats.disposed++;
-          batch = null;
+      for (const tree of cullables) {
+        if (!tree || tree.userData?.isWildernessGrassChunk || seen.has(tree) || !treeDrawn(tree, scene)) continue;
+        seen.add(tree);
+        if (fade?.hasFade?.(tree)) { skip('fading'); continue; }
+        // A shared batch has no per-tree ink strength.
+        if (tree.userData?._outlineEnabled !== false && fade?.hasPartialInk?.(tree)) { skip('outline-fading'); continue; }
+        if (cull && !treeOnCamera(tree)) { stats.offCamera++; continue; }
+        // Scopes run before the renderer updates scene matrices. Refresh only these trees, not the whole scene.
+        tree.updateWorldMatrix(!cull, true);
+        scratch.length = 0;
+        let groupOrder = 0;
+        for (let node = tree; node && node !== scene; node = node.parent) {
+          if (node.isGroup && node.renderOrder !== 0) { groupOrder = node.renderOrder; break; }
         }
-        if (!batch) {
-          const capacity = Math.max(8, 1 << Math.ceil(Math.log2(members.length)));
-          batch = { mesh: makeBatchMesh(THREE, members[0], capacity), capacity, members: [] };
-          record.batches.set(key, batch); // Register before add-time hooks so failure cleanup owns the new buffer.
-          record.holder.add(batch.mesh);
+        collectMembers(tree, scratch, groupOrder);
+        if (scratch.length) trees++;
+        for (const mesh of scratch) {
+          if (cull && !meshOnCamera(mesh)) continue;
+          const batch = batchOf(mesh, record);
+          if (batch) batch.members.push(mesh); else skip('layout');
         }
-        fillBatch(batch, members);
+      }
+      for (const batch of record.batches.values()) {
+        const members = batch.members;
+        if (members.length < 2) { // A lone mesh gains nothing.
+          if (batch.mesh) batch.mesh.visible = false;
+          members.length = 0;
+          if (stats.frames - batch.lastUsed > RETIRE_AFTER_FRAMES) dropBatch(record, batch);
+          continue;
+        }
+        ensureRoom(THREE, record, batch);
+        fillBatch(batch);
         batch.mesh.visible = true;
         batch.lastUsed = stats.frames;
         batchesUsed++;
+        stats.slots += batch.slots.size;
         for (const mesh of members) {
           hidden.push(mesh); // Restore owns the source before mutating presentation state.
           mesh.visible = false;
           mesh.userData[PROXY_FLAG] = true;
         }
       }
-      let retired = 0;
-      for (const [key, batch] of record.batches) {
-        if ((groups.get(key)?.length || 0) >= 2) continue;
-        batch.mesh.visible = false;
-        batch.mesh.count = 0;
-        batch.members.length = 0; // Do not retain unloaded source trees through a retired buffer.
-        if (stats.frames - batch.lastUsed > RETIRE_AFTER_FRAMES || retired >= RETIRED_MAX) {
-          record.holder.remove(batch.mesh);
-          batch.mesh.dispose?.();
-          stats.disposed++;
-          record.batches.delete(key);
-        } else retired++;
-      }
-      stats.retired = retired;
-      stats.cells = cells.size;
       stats.trees = trees;
       stats.members = hidden.length;
       stats.batches = batchesUsed;
@@ -308,7 +412,7 @@
       restore(); // The pipeline cannot restore a scope whose setup threw before returning.
       disposeRecord(scene);
       lastScene = null;
-      stats.trees = stats.members = stats.batches = stats.cells = stats.drawsSaved = stats.retired = 0;
+      stats.trees = stats.members = stats.batches = stats.drawsSaved = stats.slots = 0;
       throw error;
     }
   }
@@ -324,7 +428,7 @@
 
   window.WildernessTreeInstancer = Object.freeze({
     STORAGE_KEY,
-    CELL_TILES, RETIRED_MAX, RETIRE_AFTER_FRAMES,
+    RETIRE_AFTER_FRAMES,
     PROXY_FLAG,
     suspendForRender,
     setEnabled,

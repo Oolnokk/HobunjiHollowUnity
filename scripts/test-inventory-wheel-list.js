@@ -58,13 +58,32 @@ rebuildsOn('a new manually held item', () => { held = { kind: 'clothing', uid: 1
 const provider = win.ItemProcessing.isWheelEligible;
 rebuildsOn('a replaced eligibility provider', () => { win.ItemProcessing.isWheelEligible = key => provider(key); }, null);
 
-// The safety refresh: rebuilt after REFRESH_MS even when nothing visible changed (late-loaded data).
-let before = builds(); frame++; clock += W.REFRESH_MS + 1;
-W.getStackItems();
-assert.equal(builds(), before + 1, 'rebuilt once REFRESH_MS has passed');
+// The safety refresh: after REFRESH_MS the eligibility answers are rechecked a few per frame, without a rebuild...
+let before = builds();
+for (let i = 0; i < 8; i++) { inventory['matX' + i] = 1; ITEM_DEFS['matX' + i] = { icon: 'x', label: 'Mat X' + i }; }
+frame++; W.getStackItems();
+assert.equal(builds(), ++before);
+frame++; clock += W.REFRESH_MS + 1;
+let asked = eligibilityCalls.length;
+W.getStackItems(); W.getStackItems();
+assert.equal(eligibilityCalls.length, asked + 4, 'one bounded slice per frame');
+for (let i = 0; i < 5; i++) { frame++; clock += 16; W.getStackItems(); }
+assert.equal(eligibilityCalls.length, asked + Object.keys(inventory).length - 1, 'every owned item asked once, then rest');
+assert.equal(builds(), before, 'unchanged answers rebuild nothing');
+// ...and a changed answer (late-loaded data) rebuilds it.
+let lateLoaded = false;
+win.ItemProcessing.isWheelEligible = key => (key === 'matX7' && lateLoaded) || provider(key);
+frame++; W.getStackItems(); before = builds(); lateLoaded = true;
+clock += W.REFRESH_MS + 1;
+for (let i = 0; i < 5; i++) { frame++; clock += 16; W.getStackItems(); }
+assert.equal(builds(), before + 1, 'a changed eligibility answer rebuilds the list');
+assert.ok(keysOf(W.getStackItems()).includes('matX7'));
+// A label edited in place is picked up by the rare full rebuild.
+before = builds(); frame++; clock += W.REBUILD_MS + 1; W.getStackItems();
+assert.equal(builds(), before + 1, 'rebuilt once REBUILD_MS has passed');
 
 // Within one frame the list is always reused (several consumers read it per frame).
-before = builds(); frame++; clock += W.REFRESH_MS + 1;
+before = builds(); frame++; clock += W.REBUILD_MS + 1;
 W.getStackItems(); W.getStackItems(); W.getStackItems();
 assert.equal(builds(), before + 1, 'one build per frame at most');
 

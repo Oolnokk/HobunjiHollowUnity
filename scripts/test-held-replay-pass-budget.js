@@ -299,12 +299,15 @@ const sharing = new Function(block('  function hideOrdinaryDepthRedraws(', '  fu
     const first=hideOrdinaryDepthRedraws(scene,[cutout],[],[ground],[scene,cutout,ground,normal,hiddenChild,hooked],1);
     const second=hideOrdinaryDepthRedraws(scene,[cutout],[],[ground],null,1);
     const empty=hideOrdinaryDepthRedraws(scene,[],[],[],[scene,normal,hiddenChild],1);
-    return {first,second,empty,normal,walks,shared:ordinaryDepthSceneWalksAvoided};
+    const treeBatch=leaf();treeBatch.isBatchedMesh=true;treeBatch.onBeforeRender=()=>{};treeBatch.userData={hobunjiBatchMembers:[normal]};
+    const batched=hideOrdinaryDepthRedraws(scene,[],[],[],[scene,treeBatch],1);
+    return {batched,first,second,empty,normal,walks,shared:ordinaryDepthSceneWalksAvoided};
   `)();
 assert.deepEqual([...sharing.first.hidden.keys()],[sharing.normal],'same-frame snapshot preserves missing ground and cutouts');
 assert.deepEqual([...sharing.second.hidden.keys()],[sharing.normal],'ordinary full walk is equivalent');
 assert.equal(sharing.first.hasDrawables,true,'unknown custom draw hook retains the depth draw');
 assert.equal(sharing.empty.hasDrawables,false,'fully redundant visible leaves need no depth submission');
+assert.equal(sharing.batched.hasDrawables,false,'a tree batch is as redundant as the trees it stands in for, despite three.js\'s own hook on it');
 assert.equal(sharing.walks,1);
-assert.equal(sharing.shared,2);
+assert.equal(sharing.shared,3);
 console.log('conditional ordinary-depth visibility sharing passed');

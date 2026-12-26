@@ -504,14 +504,15 @@
   // scene, hidden, so everything that holds them (camera-occlusion and
   // enemy-sight raycasts, _zoneMesaMeshGroups, rebuildZoneMesaMeshes) keeps
   // working on exactly the same objects; only the GPU-facing copy changes.
-  const BATCH_TILES = 24; // Used as the spatial bucket edge so batches stay frustum-cullable instead of one zone-wide mesh.
+  const BATCH_TILES = 48; // Used as the spatial bucket edge so batches stay frustum-cullable instead of one zone-wide mesh. At 24 a wide view of Northern Cliffs took 56 draws, at 48 about 14, for ~30% more triangles.
   const BATCH_MAX_SOURCE_TRIANGLES = 6000; // Largest mesa that is merged with its neighbors; bigger ones are split instead.
   // A mesa above that size used to stay one draw. The largest tiers (up to
   // ~37k triangles) and the zone's cliff-handhold decals (~25k) each span
   // most of a zone, so neither the camera nor a scissored held/shell depth
   // replay could ever drop them: they were submitted whole in every pass.
   // They are now cut into the same BATCH_TILES cells as the merged batches,
-  // with the source hidden behind them exactly like a batched source.
+  // with the source hidden behind them exactly like a batched source. An opaque
+  // part joins the merged batch of its cell; transparent ones stay on their own.
   let bakedTierBatchingEnabled = true; // Debug A/B switch: ZonePlateauMesa.setBakedTierBatchingEnabled(false), applied at the next (re)build.
   let largeMesaSplitEnabled = true; // Debug A/B switch: ZonePlateauMesa.setLargeMesaSplitEnabled(false), applied at the next (re)build.
   const _mesaBatchesByMap = new Map(); // mapId -> render-only batch meshes, disposed when that zone's mesas are rebuilt.
@@ -619,7 +620,6 @@
       materials.map(m => m.uuid).join(','),
       Array.isArray(mesh.material) ? 'multi' : 'single',
       attributeSignature(g),
-      g.index ? 'indexed' : 'flat',
       mesh.layers.mask, mesh.renderOrder, mesh.castShadow ? 1 : 0, mesh.receiveShadow ? 1 : 0, mesh.frustumCulled ? 1 : 0,
       userDataSignature(mesh.userData),
     ].join('#');
@@ -815,6 +815,11 @@
     const hidden = [];
     const sourceStates=new Map(); // Verify source ownership before publishing a staged replacement.
     const buckets = new Map(); // batchKey|bx,bz -> source meshes
+    const addToBucket = (key, x, z, mesh) => {
+      const bucketKey = `${key}|${x},${z}`;
+      if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
+      buckets.get(bucketKey).push(mesh);
+    };
     const large = []; // Sources too big to merge; split into per-cell render meshes below.
     for (const mesh of meshes) {
       if (!mesh?.isMesh || !mesh.geometry || mesh.parent !== zScene || mesh.userData?.cliffGenerated) continue; // Mini-cliff inverted silhouettes must retain their own mesh and raycast/occlusion tags.
@@ -850,37 +855,51 @@
       if (!key) { batchStats.skipped++; continue; }
       if (!g.boundingBox) g.computeBoundingBox();
       const center = g.boundingBox.getCenter(scratch.vec).applyMatrix4(mesh.matrixWorld);
-      const bucketKey = `${key}|${Math.floor(center.x / BATCH_TILES)},${Math.floor(center.z / BATCH_TILES)}`;
-      if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
-      buckets.get(bucketKey).push(mesh);
+      addToBucket(key, Math.floor(center.x / BATCH_TILES), Math.floor(center.z / BATCH_TILES), mesh);
+    }
+    let splitParts = 0;
+    const parted = new Set(); // Detached per-cell parts of a large source: copied into a batch, or drawn as they are.
+    for (const source of large) {
+      const parts = yield* splitMesaGeometry(source, Array.isArray(source.material),scratch);
+      const key = batchKeyFor(source); // Null for a transparent source: merging would change its blend order.
+      if (!parts) { // Fits one cell: already as cullable as a part would be.
+        if (key) {
+          source.geometry.boundingBox || source.geometry.computeBoundingBox();
+          const center = source.geometry.boundingBox.getCenter(scratch.vec).applyMatrix4(source.matrixWorld);
+          addToBucket(key, Math.floor(center.x / BATCH_TILES), Math.floor(center.z / BATCH_TILES), source);
+        } else batchStats.skipped++;
+        continue;
+      }
+      for (const { cell, geometry } of parts) {
+        const part = makeMesaRenderMesh(source, geometry, `${source.name || mapId + '_mesa'}__render_split_${cell}`, mapId);
+        part.userData.plateauMesaRenderSplit = true;
+        if (key) { parted.add(part); addToBucket(key, ...cell.split('_'), part); }
+        else { batches.push(part); splitParts++; }
+      }
+      hidden.push(source);
+      yield;
+      batchStats.splitMeshes++;
     }
     let bucketIndex = 0;
     for (const [bucketKey, sources] of buckets) {
       bucketIndex++;
-      if (sources.length < 2) continue;
+      if (sources.length < 2) {
+        if (parted.has(sources[0])) { batches.push(sources[0]); splitParts++; }
+        continue;
+      }
       const first = sources[0];
       const multiMaterial = Array.isArray(first.material);
       const geometry = yield* mergeBatchGeometry(sources, multiMaterial,scratch);
       const cell = bucketKey.slice(bucketKey.lastIndexOf('|') + 1).replace(',', '_');
       const batch = makeMesaRenderMesh(first, geometry, `${mapId}_mesa_render_batch_${cell}_${bucketIndex}`, mapId);
-      for (const source of sources) hidden.push(source);
+      delete batch.userData.plateauMesaRenderSplit;
+      for (const source of sources) {
+        if (parted.has(source)) source.geometry.dispose(); // Copied; its large source is already hidden.
+        else hidden.push(source);
+      }
       batches.push(batch);
       yield;
       batchStats.batchedMeshes += sources.length;
-    }
-    let splitParts = 0;
-    for (const source of large) {
-      const parts = yield* splitMesaGeometry(source, Array.isArray(source.material),scratch);
-      if (!parts) { batchStats.skipped++; continue; } // Fits one cell: already as cullable as a part would be.
-      for (const { cell, geometry } of parts) {
-        const part = makeMesaRenderMesh(source, geometry, `${source.name || mapId + '_mesa'}__render_split_${cell}`, mapId);
-        part.userData.plateauMesaRenderSplit = true;
-        batches.push(part);
-      }
-      hidden.push(source);
-      yield;
-      batchStats.splitMeshes++;
-      splitParts += parts.length;
     }
     batchStats.splitParts += splitParts;
     batchStats.batches += batches.length - splitParts;

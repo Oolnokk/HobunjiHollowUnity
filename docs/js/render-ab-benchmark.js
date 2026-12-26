@@ -647,7 +647,6 @@
     depthOutlineDistanceTaper: ['Visual change; requires screen-space depth outlines.'],
     depthOutlineWobble: ['Visual change; requires screen-space depth outlines.'],
     staticWallMatrices: ['Requires visible static Cloud Forest walls.', () => window.DenseForestWallBatches?.staticMatrixSnapshot?.().skippedBranches],
-    treeInstancing: ['Requires eligible procedural trees or bushes.', () => window.WildernessTreeInstancer?.snapshot?.().members, true],
     slushSinglePass: ['Requires level Coldmuck slush touching a wet replay.', () => window.HeldObjectRenderOrder?.performanceCounters?.().slushSinglePassDraws],
     mixedWaterPrune: ['Requires water tint and gear in the same replay.', () => window.HeldObjectRenderOrder?.performanceCounters?.().mixedWaterPrunedFrames],
     replayRegistryMemo: ['Requires active held-gear or wet portrait replays.', () => window.HeldObjectRenderOrder?.performanceCounters?.().registryAncestorHits],

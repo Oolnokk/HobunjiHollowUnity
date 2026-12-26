@@ -30,6 +30,8 @@
   let geometryBoxBuilds=0,geometryBoxReuses=0,propPreparedBoxReuses=0; // Never undo a staged merge by rescanning its just-published vertices.
   let instanceSphere = null; // Reused target for the existing authoritative InstancedMeshBounds registry.
   let hiddenHistory = new WeakMap(); // Per-mesh hysteresis, independent of logical Object3D.visible.
+  const SETTLED_MS = 750, SETTLED_SPREAD = 16; // A near mesh is re-tested at least this often, spread over up to 750 ms more so they never all fall due together.
+  let decisionEpoch = 0, settledSkips = 0; // Bumped when the threshold or switch changes; settledSkips counts meshes passed over.
   let enabled = true; // Mobile A/B setting through setEnabled; defaults on in outdoor wilderness.
   let distanceTiles = DEFAULT_DISTANCE_TILES; // Editable threshold via setDistanceTiles for device-specific comparisons.
   let activeRestore = null; // Recovery if the previous render scope was interrupted.
@@ -409,7 +411,17 @@
     const budgets = profile ? new Map() : null;
     measureRestore = !!profile;
     try {
-      for (const list of [candidates,props]) for (const { mesh, kind } of list) {
+      const playerX = playerPosition.x, playerZ = playerPosition.z;
+      let serial = 0;
+      for (const list of [candidates,props]) for (const entry of list) {
+        serial++;
+        // A mesh this far inside the player's distance cannot be hidden until the player has walked the difference.
+        // If it moves meanwhile it is only drawn a little longer than needed; nothing is ever hidden on an old decision.
+        if (entry.settledUntil > now && entry.settledEpoch === decisionEpoch && !profile) {
+          const dx = playerX - entry.settledX, dz = playerZ - entry.settledZ;
+          if (dx * dx + dz * dz < entry.settledSlack * entry.settledSlack) { settledSkips++; continue; }
+        }
+        const { mesh, kind } = entry;
         let start = profile ? performance.now() : 0;
         const visible = actuallyVisibleInScene(mesh, scene);
         if (profile) measured.ancestorMs += performance.now() - start;
@@ -430,6 +442,12 @@
         if (profile) { measured.distanceMs += performance.now() - start; start = performance.now(); }
         const hide = playerDistance > limit && cameraDistance > limit;
         hiddenHistory.set(mesh, hide);
+        if (playerDistance < limit) {
+          entry.settledSlack = limit - playerDistance;
+          entry.settledX = playerX; entry.settledZ = playerZ;
+          entry.settledUntil = now + SETTLED_MS + (serial % SETTLED_SPREAD) * (SETTLED_MS / SETTLED_SPREAD);
+          entry.settledEpoch = decisionEpoch;
+        } else entry.settledUntil = 0;
         if (profile) {
           measured.decisionMs += performance.now() - start;
           // Next evaluation uses the threshold selected by the new history.
@@ -482,6 +500,7 @@
     restore();
     enabled = value !== false;
     stats.enabled = enabled;
+    decisionEpoch++;
     hiddenHistory = new WeakMap(); // Reset hysteresis when toggling the comparison baseline.
     return enabled;
   }
@@ -491,6 +510,7 @@
     if (!Number.isFinite(distance) || distance < 32 || distance > 250) return distanceTiles;
     distanceTiles = distance;
     stats.distanceTiles = distance;
+    decisionEpoch++;
     hiddenHistory = new WeakMap(); // Changing the threshold must not inherit stale hide decisions.
     return distanceTiles;
   }
@@ -498,7 +518,7 @@
   window.WildernessDistanceCull = Object.freeze({
     measurementCounters: () => ({ ...measured }),
     suspendForRender, setEnabled, setDistanceTiles, reset: restore,noteSceneTopology,
-    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,propPreparedBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans,scanSlices,scanSliceMaxMs,scanNodes,propBatchRefreshes,propBatchRefreshMs, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
+    snapshot: () => ({ ...stats, settledSkips, geometryBoxBuilds,geometryBoxReuses,propPreparedBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans,scanSlices,scanSliceMaxMs,scanNodes,propBatchRefreshes,propBatchRefreshMs, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.

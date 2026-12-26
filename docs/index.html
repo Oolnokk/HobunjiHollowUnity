@@ -156,7 +156,7 @@
        Storage and IndexedDB before any actual game or save writer is loaded. -->
   <script src="js/precreator-arena.js?v=20261222h8f4e924"></script>
   <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
-  <script src="js/all-settings-reset.js?v=20261212resetAllAudit4"></script>
+  <script src="js/all-settings-reset.js?v=20261226hd8e13ab"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
        r128 compatibility layer). Built by scripts/three-vendor; see docs/architecture/webgpu-migration.md.
        WebGPU is preferred when the API is exposed; ?renderer=webgl (or localStorage hobunjiRenderer=webgl)
@@ -170,7 +170,7 @@
       }
       // Unsupported/insecure environments keep the classic path; WebGPURenderer handles adapter-level WebGL2 fallback.
       window.__hobunjiRendererChoice = choices.includes(choice) ? choice : (navigator.gpu ? 'webgpu' : 'webgl');
-      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261206singlePass1"></scr' + 'ipt>');
+      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261226h4317e2a"></scr' + 'ipt>');
     })();
   </script>
   <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261206singlePass1"></scr' + 'ipt>');</script>
@@ -329,7 +329,7 @@
        further down game.js. Doesn't touch the DOM (see player-vitals.js's
        comment above and the plan notes on that bug class). -->
   <script src="js/item-processing.js?v=20261219heb53ede"></script>
-  <script src="js/inventory-wheel-list.js?v=20261213rangedFlaskInput5"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
+  <script src="js/inventory-wheel-list.js?v=20261226h2f0e167"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <!-- Non-blocking: a plain rel="stylesheet" here holds back every script below it until the third-party host answers, so a slow or
        blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
@@ -580,13 +580,13 @@
   <script src="js/bandit-camps.js?v=20261226hdb4b010"></script>
   <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
-  <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
+  <script src="js/jury-rigged-walls.js?v=20261226h56985e4"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261226h6d5f295"></script>
-  <script src="js/ruined-fort-locks.js?v=20261226h3580f7a"></script>
+  <script src="js/ruined-fort-locks.js?v=20261226h24fc54d"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261226h6b27013"></script>
-  <script src="js/ruined-forts.js?v=20261226h6610221"></script>
+  <script src="js/ruined-forts.js?v=20261226h7861b38"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -625,7 +625,7 @@
   <!-- Banubu's Tea Grinder delegates trait legality/targeting to AlchemySystem
        but outputs cooking Tea Blends, so it must load after both systems. -->
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
-  <script src="js/persistent-ground-fire.js?v=20261226h11c9b8e"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
+  <script src="js/persistent-ground-fire.js?v=20261226hcfb3567"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
   <script src="js/alchemy-flasks.js?v=20261226h08267f0"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
@@ -788,7 +788,7 @@
   <script src="js/player-jump.js?v=20261225h0affc50"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
-  <script src="js/creature-cliff-climb.js?v=20261208sharedRockAudit2"></script>
+  <script src="js/creature-cliff-climb.js?v=20261226hb6216e8"></script>
   <script src="js/companion-follow-navigation.js?v=20261226h638af29"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.
        Pure data/math with no dependencies, so load order doesn't matter.
@@ -1100,8 +1100,8 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261212h5f20a8d"></script>
-  <script src="js/wilderness-bedrock.js?v=20261112h1f025e5"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261226h46d36ea"></script>
+  <script src="js/wilderness-bedrock.js?v=20261226h70a626e"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
        wilderness waterways use the same builder through ZoneTerrainFeatures. -->

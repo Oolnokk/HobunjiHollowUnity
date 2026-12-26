@@ -268,6 +268,29 @@ for (const kind of ['creature', 'npc']) {
     now += retryMs;
     assert.equal(attempt(), true, 'approach can resume after a transient collision');
 
+    // An entry that stays unreachable from the same tile is searched less and less often, up to 4.8 s apart.
+    creature._cliffEntryPath = null; creature._cliffEntryFailure = null;
+    const findPath = win.TilePathfinding.findPath;
+    let floods = 0;
+    win.TilePathfinding.findPath = () => { floods++; return null; };
+    const gaps = [];
+    for (let i = 0; i < 5; i++) {
+      assert.equal(attempt(), false);
+      assert.equal(floods, i + 1);
+      gaps.push(creature._cliffEntryFailure.retryAt - now);
+      now = creature._cliffEntryFailure.retryAt - 1;
+      assert.equal(attempt(), false);
+      assert.equal(floods, i + 1, 'no search before the lease ends');
+      now++;
+    }
+    assert.deepEqual(gaps, [1200, 2400, 4800, 4800, 4800]);
+    creature.x += 1;
+    assert.equal(attempt(), false);
+    assert.equal(floods, 6, 'another tile searches at once');
+    assert.equal(creature._cliffEntryFailure.retryAt - now, 1200, 'and starts over at the short delay');
+    creature.x -= 1; creature._cliffEntryPath = null; creature._cliffEntryFailure = null;
+    win.TilePathfinding.findPath = findPath;
+
     creature.x = 4.5; creature.y = 1.5;
     creature._cliffEntryPath = null;
     edge = { route: { id: 1, nodes: [{ x: 4.95, z: 1.95 }] }, entry: 0 }; // Authored off-center entry in the actor's current tile.
