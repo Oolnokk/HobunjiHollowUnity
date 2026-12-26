@@ -3346,16 +3346,16 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       const x = Math.cos(angle), z = Math.sin(angle);
       return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: (0.36 + (i % 3) * 0.06) * gLen,
         ringSegments: 16, radialSegments: 9, wonk: 0.16, curl: 0.1,
-        origin: new T.Vector3(x * 0.07 * gRad, 0.13 * gLen, z * 0.07 * gRad), direction: new T.Vector3(x, -0.34, z),
-        radiusFn: t01 => 0.06 * (1 - t01 * 0.87) * gRad }).mesh;
+        origin: new T.Vector3(x * 0.08 * gRad, 0.13 * gLen, z * 0.08 * gRad), direction: new T.Vector3(x, -0.34, z),
+        radiusFn: t01 => 0.09 * (1 - t01 * 0.87) * gRad }).mesh;
     });
-    // Crown: short rising branches to the sides and back, each ending in a clump of Shadewood leaves.
+    // Crown: rising branches to the sides and back, three quarters the length and width of the bough, each ending in a clump of Shadewood leaves.
     const clumps = [];
     const crown = [-0.15, -1.57, -2.99].map((angle, i) => {
-      const branch = limb('saplingCrown' + (i + 1), { seedU32: seedU32 ^ (0x900 + i * 97), length: (0.22 + (i % 2) * 0.08) * gLen,
-        ringSegments: 10, radialSegments: 7, wonk: 0.1, curl: 0.1,
-        origin: along(0.86 + i * 0.04).clone(), direction: new T.Vector3(Math.cos(angle) * 0.8, 0.85, Math.sin(angle) * 0.8),
-        radiusFn: t01 => (0.042 - t01 * 0.024) * gRad * closed(t01) });
+      const branch = limb('saplingCrown' + (i + 1), { seedU32: seedU32 ^ (0x900 + i * 97), length: 0.66 * 0.75 * gLen,
+        ringSegments: 18, wonk: 0.08, curl: 0.1,
+        origin: along(0.86 + i * 0.04).clone(), direction: new T.Vector3(Math.cos(angle) * 0.8, 0.95, Math.sin(angle) * 0.8),
+        radiusFn: t01 => (0.074 - t01 * 0.038) * 0.75 * gRad * closed(t01) });
       clumps.push(branch.spine.pts[branch.spine.pts.length - 1]);
       return branch.mesh;
     });
