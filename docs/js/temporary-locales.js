@@ -195,6 +195,13 @@
       candidates.sort((a, b) => ((a.x - targetX) ** 2 + (a.y - targetY) ** 2)
         - ((b.x - targetX) ** 2 + (b.y - targetY) ** 2));
     }
+    // `spread` takes the site farthest from every other locale instead of a
+    // random one; the jitter keeps yearly layouts from repeating exactly.
+    const placed=opts.spread&&!preferred?root.WildernessObjectFootprints?.placedLocaleBoxes?.(zone):null;
+    if(placed?.length){
+      for(const c of candidates)c.spread=root.WildernessPlacementRules.gapToNearest({x:c.x,y:c.y,w,h},placed)*(0.85+rng()*0.15);
+      candidates.sort((a,b)=>b.spread-a.spread);
+    }
     let siteChecks=0; // Limit optional geometry checks to terrain-valid candidates.
     for (const c of candidates) {
       if (touchesAvoidedChunk(c.x, c.y)) continue;

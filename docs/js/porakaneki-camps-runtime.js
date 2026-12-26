@@ -896,6 +896,7 @@
       avoidChunks: banditCampAvoidChunks(zoneId),
       chunkSizeTiles: streamChunkSizeTiles(),
       instanceId,
+      spread: true,
     }; // Shared options ensure the soft-distance retry never relaxes the hard rival-camp chunk exclusion.
     let instance = window.TemporaryLocales.stamp(zoneState.view, smallLocaleDef, stampOptions);
     if (!instance && minimumFallback && caveAvoid.length) {
@@ -935,6 +936,7 @@
       avoidChunks: banditCampAvoidChunks(zoneId),
       chunkSizeTiles: streamChunkSizeTiles(),
       instanceId: `${KEY}_chief_reservation_${zoneId}`,
+      spread: true,
     });
     if (zoneState.chiefReservation) state.stamps += 1;
 

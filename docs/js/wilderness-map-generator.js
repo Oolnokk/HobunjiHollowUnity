@@ -3448,7 +3448,7 @@
     return best;
   }
 
-  function secretLocaleSite(bbox, paddedW, paddedH, clearance, locale, placementFilter) {
+  function secretLocaleSite(bbox, paddedW, paddedH, clearance, locale, placementFilter, placed) {
     const scorer = typeof globalThis !== 'undefined' ? globalThis.WildernessSeclusion : null; // Browser generation shares the same LOS rule as cave entrances.
     const fallback = !scorer && typeof require === 'function' ? require('./wilderness-seclusion.js') : null; // Node headless generator uses that identical scorer.
     const visibility = scorer || fallback;
@@ -3474,13 +3474,29 @@
       if (!distances.has(keyXY(Math.floor(cx), Math.floor(cy)))) continue;
       const sight = visibility.sampleVisibility(options,cx,cy);
       const entryDistance = Math.hypot(cx-map.entry.x,cy-map.entry.y);
-      const score = sight.concealmentScore*12 + Math.min(entryDistance,35)*.08 + rng()*.6; // Sightline hiding beats sheer remoteness.
+      const spread = placed.length ? Math.min(placementRules.gapToNearest({x,y,w:paddedW,h:paddedH},placed),60)*.1 : 0;
+      const score = sight.concealmentScore*12 + spread + Math.min(entryDistance,35)*.08 + rng()*.6; // Sightline hiding beats sheer remoteness.
       if (score > winnerScore) { winnerScore=score; winner={x,y,seclusion:sight}; }
     }
     return winner;
   }
 
-  function stampLocale(locale) {
+  // The valid clearing farthest from the locales already down (jittered, so
+  // shifts differ), out of a bounded random sample.
+  function spreadFreeArea(w, h, filter, placed) {
+    let best = null, bestGap = -1;
+    for (let attempt = 0, valid = 0; attempt < 2500 && valid < 120; attempt++) {
+      const x = randInt(0, settings.width - w), y = randInt(0, settings.height - h);
+      if (!areaFree(x, y, w, h) || !filter(x, y, w, h)) continue;
+      if (!placed.length) return { x, y };
+      valid++;
+      const gap = placementRules.gapToNearest({ x, y, w, h }, placed) * (0.85 + rng() * 0.15);
+      if (gap > bestGap) { bestGap = gap; best = { x, y }; }
+    }
+    return best;
+  }
+
+  function stampLocale(locale, placed) {
     const bbox = localeFootprintBBox(locale);
     if (!bbox) { warn(`locale ${locale.id}: no footprint tiles, skipped`); return null; }
     const placement = locale.placement || {};
@@ -3517,7 +3533,7 @@
     const shiftSecret = (locale.category === 'great_fey_shrine' || placement.preferSeclusion === true)
       && placement.preferSeclusion !== false && !placement.alwaysVisibleOnMap
       && !placement.sameSectorAsEntry; // Fixed or introductory story spaces retain their authored placement contracts.
-    let spot = shiftSecret ? secretLocaleSite(bbox,paddedW,paddedH,clearance,locale,placementFilter) : null;
+    let spot = shiftSecret ? secretLocaleSite(bbox,paddedW,paddedH,clearance,locale,placementFilter,placed) : null;
     // Some locales (the Researcher's Tent, thematically camped near the
     // trailhead) need to land in the same one of nine equal sectors as the
     // zone's entry gate, wherever that ends up this shift -- rather than
@@ -3539,7 +3555,7 @@
         spot = bestFreeAreaInRect(0, 0, settings.width, settings.height, paddedW, paddedH, { filter: placementFilter }, map.entry);
       }
     }
-    if (!spot) spot = randomFreeArea(paddedW, paddedH, { filter: placementFilter }, 2500);
+    if (!spot) spot = spreadFreeArea(paddedW, paddedH, placementFilter, placed);
     if (!spot && settings.requiredLocaleId === locale.id) {
       spot = { x: Math.floor((settings.width - paddedW) / 2), y: Math.floor((settings.height - paddedH) / 2) }; // Required miniature stage carves a central clearing when natural terrain has no large flat site.
       for (let y = spot.y; y < spot.y + paddedH; y++) for (let x = spot.x; x < spot.x + paddedW; x++) {
@@ -3555,6 +3571,7 @@
 
     // Reserve the padded area so every subsequent placement pass steers clear.
     markOccupied({ id: `locale_reserve_${locale.id}`, x: spot.x, y: spot.y, w: paddedW, h: paddedH });
+    placed.push({ x: spot.x, y: spot.y, w: paddedW, h: paddedH });
 
     // requiresFlatGround only verified the *raw* height here was uniform --
     // it says nothing about whether these tiles carry a plateauGroupId from
@@ -3695,8 +3712,9 @@
   function stampLocales() {
     // Den-entrance templates (category den_entrance) are never stamped; they
     // carry the cliff-fit rules placeAnimalDens reads (see js/den-cliff-placement.js).
-    const locales = (settings.locales || []).filter(locale => locale?.category !== 'den_entrance' && locale?.category !== 'life_totem').slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    for (const locale of locales) stampLocale(locale);
+    const locales = (settings.locales || []).filter(locale => locale?.category !== 'den_entrance' && locale?.category !== 'life_totem').slice().sort(placementRules.biggestFirst);
+    const placed = []; // Painted rectangles so far; each later locale keeps away from them.
+    for (const locale of locales) stampLocale(locale, placed);
     logDebug(`locales stamped: ${locales.filter(l => (map.objects || []).some(o => o.localeMeta?.localeId === l.id)).length}/${locales.length}`);
   }
 
