@@ -414,6 +414,25 @@ assert.equal(childRec.childBodyScale, undefined, 'grown children use the shared 
 assert.equal(fam.toddlingFooting(child), 0);
 clock.hour = 12;
 assert.equal(fam.childTarget(child).area, 'farm', 'grown children leave the house during the day');
+{ // Family children say Mama/Papa, never a parent's name.
+  const hadAmbient = W.AmbientDialogue; // Restored below; only the address resolver is under test.
+  const hadProfile = W.__hobunjiPlayerProfile;
+  delete W.AmbientDialogue;
+  run('docs/js/ambient-dialogue.js');
+  const say = target => W.AmbientDialogue.resolveTargetName({ rec: childRec }, target);
+  assert.equal(say({ id: 'tooth_hatayap', name: 'Tooth Hatayap' }), 'Mama', 'a child greets her mother as Mama, not Tooth');
+  assert.equal(say({ id: 'someone_else', name: 'Leaf Example' }), 'Leaf', 'unrelated villagers keep their own names');
+  const playerGender = W.__hobunjiPlayerProfile.appearance.gender;
+  assert.equal(say({ id: 'player' }), playerGender === 'female' ? 'Mama' : 'Papa', 'the player parent gets a parent title too');
+  assert.equal(W.RomanceFamily.parentTitleFor('tooth_hatayap', 'player'), '', 'non-children get no parent title');
+  const savedDay = clock.rawDay;
+  const talk = [];
+  for (let i = 0; i < 4; i++) { clock.rawDay = savedDay + i; talk.push(fam.childTree(child).nodes[0].text); }
+  clock.rawDay = savedDay;
+  assert.ok(talk.includes("Mama says I'm getting really tall."), 'Talk lines use the parent title');
+  W.AmbientDialogue = hadAmbient;
+  W.__hobunjiPlayerProfile = hadProfile;
+}
 assert.ok(childRec.tags.includes('villager'), 'grown children participate in villager social schedules');
 const townRules = W.SCRATCHBONES_CONFIG.game.romance.family.childTown; // Force deterministic town social tests without relying on day hashes.
 townRules.visitPercent = 100;
