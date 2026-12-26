@@ -1,5 +1,11 @@
 # Performance investigation log
 
+## 26 Dec 2026 (visual check): tree batches were redrawn in held-gear replays
+
+A check with a weapon in hand, close behind a trunk, found background trunks changing shade (up to 775 pixels over 24/255 at 480x270) **only when "Disable water / slush replays" is switched off**; with the default the replays never run and trees match (2 such pixels). `hideOrdinaryDepthRedraws` drops ordinary meshes whose depth the base draw already wrote, but keeps any mesh with an `onBeforeRender` hook, and every `BatchedMesh` has three.js's own. Tree batches are now dropped like their members (0-16 pixels over six close views).
+
+**Trap.** Earlier parity runs had no weapon out and the default setting, so no replay ran. Check `HeldObjectRenderOrder.snapshot().scissoredReplays` rises before trusting a held-gear comparison. Ruined forts were also compared old against new from six fixed cameras: same picture.
+
 ## 26 Dec 2026 (draw counts, part 2): Northern Cliffs terrain and ruined forts
 
 Same reasoning as the entry below: draws, not triangles, are what the player's CPU pays for.

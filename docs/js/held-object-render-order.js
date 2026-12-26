@@ -4047,7 +4047,8 @@
       (scene.onAfterRender && scene.onAfterRender !== objectProto.onAfterRender));
     const visit = object => {
       if ((object.isMesh || object.isSprite) && !object.children?.length && !required.has(object)
-          && !(object.onBeforeRender && object.onBeforeRender !== objectProto.onBeforeRender)) {
+          && (!(object.onBeforeRender && object.onBeforeRender !== objectProto.onBeforeRender)
+            || (object.isBatchedMesh === true && object.userData?.hobunjiBatchMembers))) { // A tree batch's only hook is three.js's own; its members would be skipped here too.
         redundant.push(object);
         return;
       }
