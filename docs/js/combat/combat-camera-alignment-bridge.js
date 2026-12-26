@@ -140,12 +140,20 @@
     const ray = exactReticleRay(liveDeps, rawInteractionRay, rawAimRay);
     if (!ray) return null;
     const currentArea = liveDeps?.getCurrentArea?.();
+    // The ray starts at the camera, behind the player. An enemy standing between the two is under the reticle
+    // but not in front of the player: aiming at its box would launch the lunge backwards.
+    const player = liveDeps?.player;
+    const tile = Number(liveDeps?.TILE) || 64;
+    const playerDepth = (Number(player?.x) / tile - ray.origin.x) * ray.direction.x
+      + (Number(player?.y) / tile - ray.origin.z) * ray.direction.z; // Ground-plane comparison: a pitched ray must not discard a target above or below.
+    const groundSq = ray.direction.x ** 2 + ray.direction.z ** 2;
     let best = null;
     for (const target of liveDeps?.hostileObjects || []) {
       if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
       const box = window.RangedWeapons?.actorHitbox?.(target)?.box;
       const interval = rayBoxInterval(ray, box);
       if (!interval || (best && interval.enter >= best.rayDistance)) continue;
+      if (groundSq > EPSILON && interval.enter * groundSq <= playerDepth) continue; // NaN (no player position) keeps the target.
       best = {
         point: pointOnRay(ray, interval.enter),
         rayDistance: interval.enter,

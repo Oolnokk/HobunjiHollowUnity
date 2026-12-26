@@ -24221,7 +24221,16 @@
           const targetDepth = (mobileAutoAimWorld.x - ox) * direction.x
             + (mobileAutoAimWorld.y - oy) * direction.y
             + (mobileAutoAimWorld.z - oz) * direction.z;
-          if (Number.isFinite(targetDepth) && targetDepth > 0.05) rayDistance = targetDepth;
+          // Right after a lock-on swap the camera is still turning, so the new target can sit nearer the camera
+          // than the player, or far off the ray. Its depth would then put the point behind (or beside) the player
+          // and launch the next lunge backwards; keep the horizon until the ray actually leads to the target.
+          const depthBeyondPlayer = targetDepth - alongToPlayer;
+          const targetOffRay = Math.hypot(
+            mobileAutoAimWorld.x - ox - direction.x * targetDepth,
+            mobileAutoAimWorld.y - oy - direction.y * targetDepth,
+            mobileAutoAimWorld.z - oz - direction.z * targetDepth,
+          );
+          if (targetDepth > 0.05 && depthBeyondPlayer > 0 && targetOffRay <= depthBeyondPlayer) rayDistance = targetDepth;
         }
         return {
           point: {
