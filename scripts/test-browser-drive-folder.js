@@ -239,7 +239,20 @@ async function runSuite(source, NativeURL, NativeBlob, crypto) {
     http=async()=>{throw Error('sensitive raw diagnostic');};
     await rejects(()=>s.request('https://www.googleapis.com/drive/v3/files'),'network request failed');
   }
-  return 20;
+  {
+    const {s,rows}=fixture();
+    rows.delete(first);rows.delete(dir); // A new player's empty Drive folder.
+    s.meta=async id=>({...rows.get(id)});
+    await s.useSaveSubfolder();
+    const made=s.id;
+    check(made!==root&&rows.get(made).name==='Hobunji Hollow Saves'&&rows.get(made).parents[0]===root,'empty Drive folder gets a save subfolder');
+    s.id=root;s.name='Hobunji';await s.useSaveSubfolder();
+    check(s.id===made,'existing Drive save subfolder is reused');
+    const existing=fixture();
+    await existing.s.useSaveSubfolder();
+    check(existing.s.id===root,'an existing Drive save folder is used as picked');
+  }
+  return 21;
 }
 if(require.main===module)runSuite(fs.readFileSync('docs/js/browser-drive-folder.js','utf8'),URL,Blob,webcrypto)
   .then(n=>console.log('browser Drive folder: '+n+' regression groups passed'))

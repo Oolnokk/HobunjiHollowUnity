@@ -9,6 +9,7 @@
   const SCOPE = 'https://www.googleapis.com/auth/drive'; // Existing PC-authored child files need more than drive.file.
   const FOLDER = 'application/vnd.google-apps.folder'; // Reject shortcuts and Google-native documents.
   const FIELDS = 'id,name,mimeType,size,modifiedTime,version,parents,trashed,driveId,capabilities(canEdit,canAddChildren)'; // Version is the conflict authority.
+  const SAVE_SUBFOLDER = 'Hobunji Hollow Saves'; // Same subfolder name LocalSaveFolder creates for local folders.
   const DIRS = new Set(['characters','worlds','farm-layouts','patterns','recovery']); // Exact portable-save directories.
   const COMMIT_MARKER = 'hobunji-write-in-progress.json'; // Visible to the shared folder core on every platform.
   const ROOT_FILES = new Set(['manifest.json','hobunji-save.json',COMMIT_MARKER]); // No arbitrary Drive file access.
@@ -117,6 +118,19 @@
       if (root.id !== this.id || root.trashed || root.mimeType !== FOLDER || !root.capabilities?.canAddChildren || root.driveId)
         throw Error('Choose a writable dedicated folder in My Drive. Shared drives are not supported by this save transport.');
       this.name = root.name;
+    }
+    async useSaveSubfolder() {
+      if (this.name === SAVE_SUBFOLDER) return;
+      const rows = await this.list(this.id);
+      if (rows.some(row => ROOT_FILES.has(row.name) || DIRS.has(row.name))) return; // Already a save folder.
+      let row = await this.child(this.id,SAVE_SUBFOLDER);
+      if (!row) {
+        await this.json(url(BASE,{fields:FIELDS}),'POST',{name:SAVE_SUBFOLDER,parents:[this.id],mimeType:FOLDER});
+        row = await this.child(this.id,SAVE_SUBFOLDER);
+      }
+      if (row?.mimeType !== FOLDER) throw Error('Could not create the save subfolder in Google Drive.');
+      this.id = row.id;
+      await this.verifyRoot();
     }
     async list(parent, name) {
       if (!validId(parent)) throw Error('Invalid Drive parent.');
@@ -455,7 +469,7 @@
       cancel.onclick=()=>finish(fail('AbortError','Folder selection canceled.'));
       local.onclick=()=>{try{const picked=window.showDirectoryPicker({mode:'readwrite'});Promise.resolve(picked).then(h=>finish(null,h),e=>finish(e));}catch(e){finish(e);}};
       status.textContent='Loading Google authorization…';
-      loadGIS().then(()=>{if(!closed){connect.disabled=false;status.textContent='Paste a folder link and public client ID. Connect does not write save files.';}},e=>{if(!closed)status.textContent=e.message;});
+      loadGIS().then(()=>{if(!closed){connect.disabled=false;status.textContent='Paste a folder link and public client ID. Connect may add a “Hobunji Hollow Saves” subfolder but writes no save files.';}},e=>{if(!closed)status.textContent=e.message;});
       connect.onclick=async()=>{
         let id,clientId;
         try{id=folderId(folder.value);clientId=client.value.trim();if(!validClient(clientId))throw Error('Enter the public OAuth Web client ID from Google Cloud, not a secret.');}
@@ -465,6 +479,7 @@
         try{
           session.auth=await authorize(clientId);session.writable=false;
           await session.verifyRoot();
+          if(!existing) await session.useSaveSubfolder();
           const current=await session.tree(); // Validate dedicated folder and duplicate names before accepting selection.
           // Reauthorization can resume only an unchanged, fully committed in-memory baseline.
           if(existing && !session.tainted && !current.has(COMMIT_MARKER) && session.equalTrees(session.baseline,current)) session.writable=true;
