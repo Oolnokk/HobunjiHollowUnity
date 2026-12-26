@@ -34,6 +34,7 @@
   // through doorways; toddlers have to stay close.
   function createGroups() {
     return window.SocialGroups.create({
+      kind: 'family-kids',
       walker: id => deps.helpers.findWalker(id),
       available: id => { const child = byId(id); return !!child && !withPlayer(child); },
       leaderOf: ids => leaderOf(ids.map(byId), deps.helpers.rawDay())?.id,
@@ -114,6 +115,7 @@
 
   function init(injected) {
     deps = injected;
+    social?.clear();
     social = createGroups();
     window.NpcScheduling?.registerTargetOverride?.(EVENT_OWNER, eventTarget, EVENT_PRIORITY);
   }

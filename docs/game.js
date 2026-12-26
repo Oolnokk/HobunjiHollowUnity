@@ -8987,7 +8987,7 @@
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           const facingBeforeAi = c.facing; // Detect a turn already applied by an attack/behavior owner this tick.
-          let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
+          let moving = false, aimAngle = c.facing || 0, forageResult = null, packPoint = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their chase wrapper; the early seam also cancels pending rolls on interrupted ground actors.
           const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
           const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c) || window.EnemyDodge?.isAlight?.(c)));
@@ -9384,6 +9384,12 @@
                 aimAngle = moving ? Math.atan2(c.vy, c.vx) : idleCreatureAimAngle(c.groupRot);
               }
             }
+          } else if ((packPoint = window.DenPackGroups?.followPoint(c, hostileObjects, TILE))) { // Pack followers trail their leader (js/den-pack-groups.js).
+            c.state = 'patrolling'; // Same active-hours state, so prey sighting keeps working while following.
+            if (Math.hypot(c.x - packPoint.x, c.y - packPoint.y) > TILE * 0.8) {
+              moving = travelCreatureToward(c, packPoint.x, packPoint.y, def.moveSpeed, entityDt);
+              if (moving) aimAngle = creatureTravelAim(c);
+            } else aimAngle = idleCreatureAimAngle(c.groupRot);
           } else if (c.patrolPoints && c.patrolPoints.length) {
             // Active hours: a predator loops continuously between its
             // assigned patrol waypoints (see assignWildlifeStation — the

@@ -95,6 +95,7 @@
   // (js/social-groups.js); at the venue everyone takes their own place.
   const walkerOf = id => window.NpcActivityPlanner?.walkerFor?.(id);
   const social = window.SocialGroups?.create({
+    kind: 'weekend-friends',
     walker: walkerOf,
     available: id => window.RomanceSystem?.getSpouse?.()?.npcId !== id && !window.NpcFollowing?.isCompanion?.(id),
     leaderOf: ids => { const day=window.CalendarSystem.getRawDay(); return ids.reduce((best,id) => window.NpcAgenda.dailySeed(id,day,'clique-leader')<window.NpcAgenda.dailySeed(best,day,'clique-leader')?id:best); },
