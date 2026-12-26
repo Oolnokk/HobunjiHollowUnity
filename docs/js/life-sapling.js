@@ -1,22 +1,24 @@
-// Life Sapling: a shabby little root-totem offshoot that stays a nub in its tile
-// until a player comes near, then grows the way needlegrain does (the foliage
-// mesh rebuilt at rising growth). Order: the bare one-branch tree, then three vines down from the branch, then the wooden bowl
-// swells in the vines' cradle and fills with Life Water. A grown sapling is a
-// jug source (the same as a Root Totem basin) and a small respawn point. game.js
-// calls init(); forts place one through js/ruined-fort-furnishing.js, and in
-// ruins one grows beside each lit checkpoint flame (js/ruin-checkpoint-travel.js).
+// Life Sapling: a baby Root Totem two tiles long. Until a player comes near it is
+// a single glowing seed in its trunk tile; then it grows the way needlegrain does
+// (the foliage mesh rebuilt at rising growth): the leafy tree with its arcing
+// bough, then three vines down from the bough, then the glowing wooden bowl swells
+// in the vines' cradle and fills with Life Water. A grown sapling is a jug source
+// (the same as a Root Totem basin) and a small respawn point. game.js calls
+// init(); forts place one through js/ruined-fort-furnishing.js, and in ruins one
+// grows beside each lit checkpoint flame (js/ruin-checkpoint-travel.js).
 (function (root) {
   'use strict';
 
   const KEY = 'lifeSapling';
   const WAKE_TILES = 3.4;           // Activation radius outdoors (a fort room is its own trigger).
   const SAME_FLOOR = 1.4;           // Ruins stack floors; a sapling answers only its own.
-  const TREE_SECONDS = 2.4, VINE_SECONDS = 1.3, BOWL_SECONDS = 0.8;
-  const TRUNK_Z = -0.2;             // Trunk sits back so the branch and bowl stay over the tile.
-  const BOWL_DROP = 0.46;           // Branch tip to bowl rim.
-  const BOWL_RADIUS = 0.2, BOWL_DEPTH = 0.13;
+  const SEED_SECONDS = 0.6, SPLIT_SECONDS = 0.25; // The seed pulses, then shrinks away as the trunk rises.
+  const TREE_SECONDS = 0.7, VINE_SECONDS = 0.35, BOWL_SECONDS = 0.25;
+  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough arcs out to hang the bowl toward the other tile (+Z).
+  const BOWL_DROP = 0.62;           // Branch tip to bowl rim.
+  const BOWL_RADIUS = 0.27, BOWL_DEPTH = 0.175;
   const BARK_COLOR = '#4a3424';
-  const GROWTH_STEPS = 30;          // Distinct meshes the tree passes through while growing.
+  const GROWTH_STEPS = 14;          // Distinct meshes the tree passes through while growing.
   const VINE_COLOR = '#3f5b2c';
 
   const instances = new Set();
@@ -28,22 +30,81 @@
   const clamp01 = v => Math.max(0, Math.min(1, v));
   const smooth = v => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 
+  const glowColor = () => config()?.colors.liquid || '#7fe7c4'; // The Root Totem bottles' colour.
+
+  let haloTexture = null; // One soft radial mask shared by every seed and bowl.
+  function addHalo(parent, size) {
+    const THREE = root.THREE;
+    if (!THREE.Sprite || !root.document) return;
+    if (!haloTexture) {
+      const canvas = root.document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      const context = canvas.getContext('2d'), gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gradient.addColorStop(0, 'rgba(255,255,255,1)');
+      gradient.addColorStop(0.25, 'rgba(255,255,255,0.6)');
+      gradient.addColorStop(1, 'rgba(255,255,255,0)');
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, 64, 64);
+      haloTexture = new THREE.CanvasTexture(canvas);
+    }
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture, color: glowColor(), opacity: 0.55,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    halo.name = 'lifeSaplingHalo';
+    halo.scale.set(size, size, 1);
+    halo.raycast = () => {};
+    parent.add(halo);
+  }
+
+  // The Root Totem bottles' own light. Added once the sapling is in the running
+  // scene: the light registry forgets a light it finds outside one.
+  function lightUp(instance) {
+    if (instance.light !== undefined) return;
+    markForSense(instance);
+    const settings = config()?.bottle.light;
+    instance.light = settings ? root.DeadzoneBillboard?.addConfiguredPointLight?.(instance.group, settings, 'lifeSaplingGlowLight') || null : null;
+    if (instance.state === 'ready') lightBowl(instance);
+    else instance.light?.position.set(0, 0.08, TRUNK_Z);
+  }
+  // A seed is only a few pixels from another room, so Sense Mode gets a bigger
+  // stand-in: on no layer, hence never drawn otherwise. Added after furnishing,
+  // so the outline passes never tag it.
+  function markForSense(instance) {
+    const THREE = root.THREE;
+    if (instance.state !== 'dormant' || !THREE.SphereGeometry) return;
+    const proxy = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: glowColor() }));
+    proxy.name = 'lifeSaplingSenseSeed';
+    proxy.userData.noOutline = true;
+    proxy.layers.mask = 0;
+    proxy.position.set(0, 0.16, TRUNK_Z);
+    instance.group.add(proxy);
+    instance.senseProxy = proxy;
+  }
+  // Read by js/perception-mode.js.
+  function senseTargets(scene) {
+    return [...instances].filter(instance => topOf(instance.group) === scene).map(instance => instance.group);
+  }
+  function lightBowl(instance) {
+    const at = instance.liquid?.position;
+    if (at) instance.light?.position.set(at.x, at.y + 0.08, at.z);
+  }
+
   function build() {
     const THREE = root.THREE;
     const group = new THREE.Group();
     group.name = 'lifeSapling';
     group.userData.furnitureKey = KEY;
     group.userData.lifeSapling = true;
-    const nub = new THREE.Mesh(new THREE.SphereGeometry(0.09, 7, 5), new THREE.MeshBasicMaterial({ color: BARK_COLOR }));
-    nub.name = 'lifeSaplingNub';
-    nub.scale.set(1, 0.45, 1);
-    nub.position.set(0, 0.02, TRUNK_Z);
-    nub.layers.enable(1);
-    group.add(nub);
-    const instance = { group, state: 'dormant', time: 0, step: -1, vines: [], wood: [], bowl: null, liquid: null, disposed: false, options: {} };
+    const seed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({ color: glowColor(), transparent: true, depthWrite: false })); // No depth: the edge pass would ink it.
+    seed.name = 'lifeSaplingSeed';
+    seed.material.toneMapped = false;
+    seed.userData.noOutline = true;
+    seed.position.set(0, 0, TRUNK_Z); // Half sunk into the floor.
+    addHalo(seed, 0.42);
+    group.add(seed);
+    const instance = { group, seed, state: 'dormant', time: 0, step: -1, vines: [], wood: [], bowl: null, liquid: null, disposed: false, options: {} };
     group.userData.lifeSaplingInstance = instance;
     // Interior and ruin teardown dispose every geometry they own; that ends this sapling too.
-    nub.geometry.addEventListener('dispose', () => dispose(instance));
+    seed.geometry.addEventListener('dispose', () => dispose(instance));
     instances.add(instance);
     return group;
   }
@@ -59,7 +120,7 @@
   function remove(group) {
     group.parent?.remove(group);
     const instance = group.userData.lifeSaplingInstance;
-    group.children[0]?.geometry.dispose(); // The nub's dispose listener releases everything else.
+    group.children[0]?.geometry.dispose(); // The seed's dispose listener releases everything else.
     if (instance) dispose(instance);
   }
 
@@ -68,7 +129,7 @@
     instance.disposed = true;
     instances.delete(instance);
     if (active?.instance === instance) active = null;
-    for (const mesh of [...instance.vines, ...instance.wood, instance.bowl, instance.liquid]) mesh?.geometry.dispose();
+    for (const mesh of [...instance.vines, ...instance.wood, instance.bowl, instance.liquid, instance.senseProxy]) mesh?.geometry.dispose();
   }
 
   function vineMeshes(tip, rimY) {
@@ -83,7 +144,7 @@
         out(BOWL_RADIUS * 0.92, rimY - BOWL_DEPTH * 0.55), out(BOWL_RADIUS * 0.45, rimY - BOWL_DEPTH - 0.012),
         out(0.012, rimY - BOWL_DEPTH - 0.028),
       ]);
-      const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.014, 5, false), material);
+      const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.02, 5, false), material);
       root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'vines', 'strand-stretch', { tint: VINE_COLOR, tintTreatment: 'body-sprite-tint' });
       mesh.name = 'lifeSaplingVine' + (i + 1);
       mesh.layers.enable(1);
@@ -99,8 +160,8 @@
       [R * 0.9, 0.006], [R * 0.82, -D * 0.25], [R * 0.6, -D * 0.62], [0.001, -D * 0.72]]
       .map(([x, y]) => new THREE.Vector2(x, y));
     const material = root.ProceduralFurniture?.makePartMaterial?.({
-      color: '#8b6540', materialTexture: 'carved_smooth.png', materialLighting: 'unlit', materialFillMode: 'never',
-    }) || new THREE.MeshBasicMaterial({ color: '#8b6540' });
+      color: glowColor(), materialTexture: 'carved_smooth.png', materialLighting: 'unlit', materialFillMode: 'never',
+    }) || new THREE.MeshBasicMaterial({ color: glowColor() });
     const mesh = new THREE.Mesh(new THREE.LatheGeometry(profile, 18), material);
     mesh.name = 'lifeSaplingBowl';
     mesh.layers.enable(1);
@@ -116,6 +177,7 @@
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'lifeSaplingWater';
     mesh.userData.noOutline = true;
+    addHalo(mesh, 0.95); // Shows once the bowl fills.
     return mesh;
   }
 
@@ -123,6 +185,7 @@
   function limbs(growth01) {
     const meshes = [...root.FoliageGenerator.buildSaplingMesh('life', growth01).children];
     for (const mesh of meshes) {
+      if (mesh.name === 'saplingLeaves') continue; // Keeps the canopy's own leaf PNG.
       root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'trunks', 'cylindrical-stretch', { tint: BARK_COLOR, tintTreatment: 'body-sprite-tint' });
     }
     return meshes;
@@ -138,9 +201,11 @@
       instance.step = 0;
       for (const mesh of instance.wood) {
         mesh.position.z = TRUNK_Z;
-        mesh.layers.enable(1);
+        if (mesh.name !== 'saplingLeaves') mesh.layers.enable(1);
+        mesh.visible = false; // Still a seed.
       }
       instance.vines = vineMeshes(tip, rimY);
+      for (const mesh of instance.vines) mesh.visible = false;
       instance.bowl = bowlMesh();
       instance.bowl.position.set(tip.x, rimY, tip.z);
       instance.bowl.visible = false;
@@ -169,11 +234,18 @@
 
   function advance(instance, seconds) {
     instance.time += seconds;
-    grow(instance, smooth(instance.time / TREE_SECONDS));
+    const time = instance.time - SEED_SECONDS; // Time since the seed split.
+    const leaving = clamp01(time / SPLIT_SECONDS);
+    instance.seed.visible = leaving < 1;
+    if (instance.senseProxy) instance.senseProxy.visible = time <= 0; // The tree shows for itself.
+    instance.seed.scale.setScalar((1 + 0.35 * Math.sin(clamp01(instance.time / SEED_SECONDS) * Math.PI * 2)) * Math.max(0.001, 1 - leaving));
+    if (time <= 0) return;
+    for (const mesh of [...instance.wood, ...instance.vines]) mesh.visible = true;
+    grow(instance, smooth(time / TREE_SECONDS));
     // Vines only start once the tree is complete; the bowl waits for the vines.
-    const vine = smooth((instance.time - TREE_SECONDS) / VINE_SECONDS);
+    const vine = smooth((time - TREE_SECONDS) / VINE_SECONDS);
     for (const mesh of instance.vines) mesh.geometry.setDrawRange(0, Math.floor(mesh.geometry.index.count * vine / 30) * 30);
-    const swell = smooth((instance.time - TREE_SECONDS - VINE_SECONDS) / BOWL_SECONDS);
+    const swell = smooth((time - TREE_SECONDS - VINE_SECONDS) / BOWL_SECONDS);
     instance.bowl.visible = swell > 0;
     instance.bowl.scale.setScalar(Math.max(0.001, swell));
     if (swell >= 1) ripen(instance);
@@ -185,13 +257,12 @@
     instance.liquid.userData.adventuringLiquidSource = 'lifeWater'; // Read by js/adventuring-jug-world.js.
     const at = instance.liquid.getWorldPosition(new root.THREE.Vector3());
     instance.liquid.userData.liquidBasinTile = { x: Math.floor(at.x), z: Math.floor(at.z) }; // Lets an aimed refill in past this piece's own tile.
-    const light = config().basin.light;
-    root.DeadzoneBillboard?.addConfiguredPointLight?.(instance.liquid, { ...light, intensity: 0.6, distance: 1.5 }, 'lifeSaplingWaterLight');
+    lightBowl(instance); // The seed's light moves up into the bowl.
   }
 
   // Skips the growth animation (dev and tests).
   function finish(instance) {
-    if (instance.state === 'growing') advance(instance, TREE_SECONDS + VINE_SECONDS + BOWL_SECONDS);
+    if (instance.state === 'growing') advance(instance, SEED_SECONDS + TREE_SECONDS + VINE_SECONDS + BOWL_SECONDS);
   }
 
   function localPlayer() { return deps?.getPlayer?.() || null; }
@@ -218,6 +289,7 @@
     scratch.value ||= new root.THREE.Vector3();
     for (const instance of instances) {
       if (instance.state === 'failed' || !isLive(instance)) continue;
+      lightUp(instance);
       if (instance.state === 'growing') advance(instance, seconds);
       const at = instance.group.getWorldPosition(scratch.value);
       // Indoors in a fort the whole room activates it; anywhere else, a radius.
@@ -269,6 +341,6 @@
   }
 
   root.ProceduralFurniture?.registerBuilder(KEY, build);
-  root.LifeSapling = { KEY, init, build, place, remove, respawnPoint, tryRespawn,
-    _test: { instances, tick, finish, sprout, step: advance, active: () => active, WAKE_TILES, TREE_SECONDS, VINE_SECONDS, BOWL_SECONDS } };
+  root.LifeSapling = { KEY, init, build, place, remove, senseTargets, respawnPoint, tryRespawn,
+    _test: { instances, tick, finish, sprout, step: advance, active: () => active, WAKE_TILES, SEED_SECONDS, TREE_SECONDS, VINE_SECONDS, BOWL_SECONDS } };
 })(typeof window !== 'undefined' ? window : globalThis);

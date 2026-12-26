@@ -2908,7 +2908,7 @@
         // and reflectable through the Map Editor like anything else, rather
         // than the old hardcoded town-sign-furniture-config.js placements.
         generalStoreSign: { itemKey: 'generalStoreSignFurniture', icon: '🪧', name: 'General Store Sign', price: 0, fw: 1, fd: 1, color: 0x8b6540, area: 'any', desc: "Funji & Son's General Store hanging sign.", fixture: true },
-        lifeSapling: { itemKey: 'lifeSaplingFurniture', icon: '🌱', name: 'Life Sapling', price: 0, fw: 1, fd: 1, color: 0x4a3424, area: 'any', fixture: true, desc: 'A shabby little root-totem offshoot that grows a bowl of Life Water. You can wake beside it.' }, // Built and run by js/life-sapling.js.
+        lifeSapling: { itemKey: 'lifeSaplingFurniture', icon: '🌱', name: 'Life Sapling', price: 0, fw: 1, fd: 2, color: 0x4a3424, area: 'any', fixture: true, desc: 'A young root-totem offshoot that grows a bowl of Life Water. You can wake beside it.' }, // Built and run by js/life-sapling.js.
         innSign:          { itemKey: 'innSignFurniture',          icon: '🪧', name: 'Inn Sign',            price: 0, fw: 1, fd: 1, color: 0x8b6540, area: 'any', desc: 'The Inn hanging sign.', fixture: true },
       };
 

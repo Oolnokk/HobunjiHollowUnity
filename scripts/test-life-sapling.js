@@ -75,7 +75,30 @@ const mapId = 'map_i_fort_abc';
 const piece = window.RuinedForts._test.furnitureFor(mapId).find(p => p.itemKey === 'lifeSaplingFurniture');
 const found = site(mapId, piece.col + 0.5, piece.row + 0.5);
 assert.ok(found?.stand && found.contains(found.stand.x, found.stand.z), 'wake-up spot is in the sapling room');
-assert.ok(!(Math.floor(found.stand.x) === piece.col && Math.floor(found.stand.z) === piece.row), 'not inside the sapling');
+assert.ok(found.contains(9.5, 23.5) === (piece.row >= 19), 'stepping in at the front door counts as entering the entry hall');
+const taken = window.RuinedFortFurnishing.tilesOf(piece).map(String);
+assert.ok(!taken.includes(String([Math.floor(found.stand.x), Math.floor(found.stand.z)])), 'not inside the sapling');
+// Two tiles, trunk tile against a room wall, bowl out in the room wherever that fits.
+let inward = 0, total = 0;
+for (let n = 1; n <= 300; n++) for (const tower of ['', 'tower-']) {
+  const id = `map_i_fort_${tower}${(n * 7919 + 5).toString(36)}`;
+  const tree = window.RuinedForts._test.furnitureFor(id).find(p => p.itemKey === 'lifeSaplingFurniture');
+  const tiles = window.RuinedFortFurnishing.tilesOf(tree);
+  assert.strictEqual(tiles.length, 2, `${id}: two tiles`);
+  const a = tree.rotY * Math.PI / 180, dir = [Math.round(Math.sin(a)), Math.round(Math.cos(a))];
+  const trunk = tiles.slice().sort((p, q) => (p[0] - q[0]) * dir[0] + (p[1] - q[1]) * dir[1])[0];
+  const interior = window.RuinedForts._test[tower ? 'TOWER_INTERIOR' : 'INTERIOR'];
+  const [x0, y0, x1, y1] = interior.rooms.find(([ax, ay, bx, by]) => trunk[0] >= ax && trunk[0] <= bx && trunk[1] >= ay && trunk[1] <= by);
+  const walls = [trunk[0] === x0 && [1, 0], trunk[0] === x1 && [-1, 0], trunk[1] === y0 && [0, 1], trunk[1] === y1 && [0, -1]].filter(Boolean);
+  assert.ok(walls.length, `${id}: trunk tile against a wall`);
+  total++;
+  if (walls.some(([x, z]) => x === dir[0] && z === dir[1])) inward++;
+}
+assert.strictEqual(inward, total, 'the bowl always reaches into the room');
+for (let n = 1; n <= 300; n++) for (const [prefix, spot] of [['', [11, 19]], ['tower-', [7, 8]]]) {
+  const tree = window.RuinedForts._test.furnitureFor(`map_i_fort_${prefix}${(n * 7919 + 5).toString(36)}`).find(p => p.itemKey === 'lifeSaplingFurniture');
+  assert.deepStrictEqual([tree.col, tree.row, tree.rotY], [...spot, 0], 'always in the same corner');
+}
 
 window.RuinedForts.saplingSite = () => ({ contains: (x, z) => x < 20, stand: { x: 6.5, z: 5.5 } });
 const roomSapling = sapling.build();

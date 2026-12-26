@@ -24,6 +24,7 @@
 
   const RANGE_TILES = 14; // Highlight radius for ordinary actors and interactables.
   const LANDMARK_RANGE_TILES = Object.freeze({ caves: 24, camps: 24, cliffDoors: 12, herbClusters: 12 }); // Distinct radii used by collectTargets for discoverable wilderness features.
+  const LIFE_SAPLING_RANGE_TILES = 40; // Reaches across a whole fort, so its sapling shows from any room.
   const REFRESH_MS = 150; // Target re-collection cadence; the render pass itself runs every frame.
   const INFO_REFRESH_MS = 400;
   const MAX_INTERACTABLE_SIZE_TILES = 3.5; // Whole buildings/walls stay unlit; their doors are separate small objects.
@@ -37,6 +38,7 @@
     farmSelected: '#35dcff', // Farmwork uses the same mask/glow with its own color language.
     farmAssignable: '#b58aff',
     blossomStart: '#ffffff', // Live blossom swatch overrides the neutral fallback per target.
+    life: '#7fe7c4', // Life Saplings, in their Life Water colour.
   });
   let deps = null;
   let active = false;
@@ -271,6 +273,7 @@
       if (kind === 'blossomStarts') consider(entry.root, 'blossomStart', { color: entry.color }, Math.SQRT2 * (Number(window.WildernessChunks?.constants?.CHUNK_TILES) || 16) + 2); // All positions in the same streaming chunk remain discoverable.
       else consider(entry, 'interact');
     }
+    for (const root of window.LifeSapling?.senseTargets?.(scene) || []) consider(root, 'life', undefined, LIFE_SAPLING_RANGE_TILES);
     for (const crop of sources.crops || []) {
       consider(crop.root, crop.tile?.cropReady ? 'interact' : 'friendly', { crop });
     }

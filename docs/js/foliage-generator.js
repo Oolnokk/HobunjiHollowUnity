@@ -3314,16 +3314,17 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       hangChance: forest ? .42 : .55, hangLength: forest ? 1.4 : 1.8 }];
   }
 
-  // A shabby bare sapling (js/life-sapling.js): one wonky trunk, one drooping
-  // branch, a few surface roots, no leaves. It stands at the origin and its
-  // branch reaches toward +Z. Built like the game's trees: one smooth tapered
-  // tube per limb. Grows like needlegrain: the whole plant is rebuilt at
-  // growth01, with lengths and thicknesses easing up to full size.
+  // A baby Root Totem (js/life-sapling.js): one wonky trunk, one long branch that
+  // arcs out and droops toward +Z to hang the bowl, separate surface roots and a
+  // small leafy crown set back from the arc. The trunk stands at the origin.
+  // Built like the game's trees: one smooth tapered tube per limb. Grows like
+  // needlegrain: the whole plant is rebuilt at growth01.
   function buildSaplingGroup(seedU32, growth01 = 1) {
     const g01 = clamp01(growth01);
-    const gLen = lerp(0.25, 1, g01), gRad = lerp(0.4, 1, g01);
+    const gLen = lerp(0.25, 1, g01) * 1.4, gRad = lerp(0.4, 1, g01); // 1.4: full-size scale.
     const DOWN = new T.Vector3(0, -1, 0);
     const bark = hslMat(27, 0.38, 0.2);
+    const rand = mulberry32(seedU32 ^ 0x1EAF);
     const limb = (name, options) => {
       const chain = buildWonkyChain({ seedU32, radialSegments: 12, bend: 0.2, wonkScale: 1.6, twist: 0.4, curl: 0,
         gravityDir: DOWN, noiseAmt: 0.14, noiseScale: 1.1, noiseOctaves: 1, ...options });
@@ -3335,22 +3336,68 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const closed = t01 => Math.min(1, Math.sqrt(Math.max(0, 1 - t01) / 0.08)); // Rounds a tip off.
     const trunk = limb('saplingTrunk', { length: 0.58 * gLen, ringSegments: 24, wonk: 0.2,
       origin: new T.Vector3(0, -0.02 * gLen, 0), direction: new T.Vector3(0, 1, 0.02),
-      radiusFn: t01 => (0.125 - t01 * 0.055 + Math.max(0, 0.35 - t01) ** 2 * 0.55) * gRad * closed(t01) });
-    const fork = trunk.spine.pts[Math.round((trunk.spine.pts.length - 1) * 0.82)];
-    const branch = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 0.66 * gLen, ringSegments: 22, wonk: 0.08, curl: 0.2,
-      origin: fork.clone(), direction: new T.Vector3(0, 0.55, 1),
-      radiusFn: t01 => (0.064 - t01 * 0.034) * gRad * closed(t01) });
+      radiusFn: t01 => (0.128 - t01 * 0.055) * gRad * closed(t01) });
+    const along = t01 => trunk.spine.pts[Math.round((trunk.spine.pts.length - 1) * t01)];
+    const bough = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 0.66 * gLen, ringSegments: 22, wonk: 0.08, curl: 0.4,
+      origin: along(0.82).clone(), direction: new T.Vector3(0, 0.55, 1),
+      radiusFn: t01 => (0.074 - t01 * 0.038) * gRad * closed(t01) });
     const roots = [0, 1, 2, 3, 4].map(i => {
       const angle = i * Math.PI * 2 / 5 + (i % 2) * 0.35 + 0.5;
       const x = Math.cos(angle), z = Math.sin(angle);
-      return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: (0.34 + (i % 3) * 0.07) * gLen,
+      return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: (0.36 + (i % 3) * 0.06) * gLen,
         ringSegments: 16, radialSegments: 9, wonk: 0.16, curl: 0.1,
-        origin: new T.Vector3(x * 0.05 * gRad, 0.13 * gLen, z * 0.05 * gRad), direction: new T.Vector3(x, -0.34, z),
-        radiusFn: t01 => 0.068 * (1 - t01 * 0.88) * gRad }).mesh;
+        origin: new T.Vector3(x * 0.08 * gRad, 0.13 * gLen, z * 0.08 * gRad), direction: new T.Vector3(x, -0.34, z),
+        radiusFn: t01 => 0.09 * (1 - t01 * 0.87) * gRad }).mesh;
     });
+    // Crown: branches to both sides and the back that rise then arch over like a
+    // Shadewood's, three quarters the length and width of the bough, each under
+    // one big Shadewood frond that follows the bend and hangs past the tip. The
+    // back branch climbs steeply so it stays off the wall behind the trunk.
+    const fronds = [];
+    // A tapered tube along an arc: up and out from the trunk, then over and down.
+    const arch = (name, from, angle, reach, peak, drop) => {
+      const at = (r, y) => new T.Vector3(from.x + Math.cos(angle) * r * gLen, from.y + y * gLen, from.z + Math.sin(angle) * r * gLen);
+      const curve = new T.CatmullRomCurve3([from.clone(), at(reach * 0.28, peak * 0.68), at(reach * 0.66, peak), at(reach, peak - drop)]);
+      const geometry = new T.TubeGeometry(curve, 22, 1, 10, false), position = geometry.attributes.position;
+      for (let v = 0; v < position.count; v++) {
+        const t = Math.floor(v / 11) / 22, core = curve.getPointAt(t); // 11 vertices a ring.
+        const radius = (0.074 - t * 0.038) * 0.75 * gRad * closed(t);
+        position.setXYZ(v, core.x + (position.getX(v) - core.x) * radius, core.y + (position.getY(v) - core.y) * radius,
+          core.z + (position.getZ(v) - core.z) * radius);
+      }
+      geometry.computeVertexNormals();
+      const mesh = new T.Mesh(geometry, bark);
+      mesh.name = name;
+      return { mesh, spine: curve };
+    };
+    const crown = [[-0.2, 0.46, 0.36, 0.17], [-1.57, 0.24, 0.55, 0.12], [-2.94, 0.46, 0.36, 0.17]].map(([angle, reach, peak, drop], i) => {
+      const branch = arch('saplingCrown' + (i + 1), along(0.86 + i * 0.04), angle, reach, peak, drop);
+      const spine = branch.spine;
+      const end = spine.getPointAt(1), heading = spine.getTangentAt(1);
+      const past = end.clone().addScaledVector(heading, 0.24 * gLen);
+      past.y -= 0.09 * gLen;
+      const rib = new T.CatmullRomCurve3([...[0.2, 0.4, 0.55, 0.7, 0.85].map(t => spine.getPointAt(t)), end, past]);
+      const width = (0.78 + rand() * 0.08) * lerp(0.05, 1, g01); // As wide as the branch is long, like a Shadewood's.
+      const card = new T.PlaneGeometry(1, 1, 2, 16); // Its top edge (the frond's stalk) lies toward the trunk.
+      const position = card.attributes.position, uv = card.attributes.uv;
+      for (let v = 0; v < position.count; v++) {
+        const t = 1 - uv.getY(v), across = uv.getX(v) - 0.5;
+        const at = rib.getPointAt(t), dir = rib.getTangentAt(t);
+        const side = new T.Vector3(-dir.z, 0, dir.x).normalize();
+        at.addScaledVector(side, across * width);
+        position.setXYZ(v, at.x, at.y + 0.075 * gLen - Math.abs(across) * width * 0.42, at.z);
+      }
+      card.computeVertexNormals();
+      fronds.push(card);
+      return branch.mesh;
+    });
+    const leaves = new T.Mesh(mergeGeomsWithUV(fronds), getLeafCardMaterial(TREE_PRESETS.shadewood));
+    for (const card of fronds) card.dispose();
+    leaves.name = 'saplingLeaves';
+    leaves.userData.noOutline = true; // Flat alpha-cutout cards, like every tree canopy.
     const group = new T.Group();
-    group.add(trunk.mesh, branch.mesh, ...roots);
-    group.userData.saplingBranchTip = branch.spine.pts[branch.spine.pts.length - 1].clone();
+    group.add(trunk.mesh, bough.mesh, ...crown, ...roots, leaves);
+    group.userData.saplingBranchTip = bough.spine.pts[bough.spine.pts.length - 1].clone();
     return group;
   }
 

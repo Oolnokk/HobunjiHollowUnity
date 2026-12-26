@@ -614,12 +614,15 @@
   function saplingSite(mapId, x, z) {
     if (!isFortMapId(mapId)) return null;
     const inRoom = ([x0, y0, x1, y1], px, pz) => px >= x0 && px < x1 + 1 && pz >= y0 && pz < y1 + 1;
-    const room = interiorFor(mapId).rooms.find(r => inRoom(r, x, z));
+    const interior = interiorFor(mapId), room = interior.rooms.find(r => inRoom(r, x, z));
     if (!room) return null;
+    // Its doorway tiles count too, so it sprouts the moment the room is entered.
+    const thresholds = interior.doors.concat([interior.exit])
+      .filter(([c, r]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => inRoom(room, c + dx + 0.5, r + dy + 0.5)));
     const solid = new Set(blockedTiles(mapId).map(String)), open = [];
     for (let r = room[1]; r <= room[3]; r++) for (let c = room[0]; c <= room[2]; c++) if (!solid.has(String([c, r]))) open.push({ x: c + 0.5, z: r + 0.5 });
     const away = spot => Math.hypot(spot.x - x, spot.z - z);
-    return { contains: (px, pz) => inRoom(room, px, pz), stand: open.sort((a, b) => away(a) - away(b))[0] || null };
+    return { contains: (px, pz) => inRoom(room, px, pz) || thresholds.some(([c, r]) => c === Math.floor(px) && r === Math.floor(pz)), stand: open.sort((a, b) => away(a) - away(b))[0] || null };
   }
 
   // Three optional chests a fort, in the places that take the most doorways and
@@ -684,7 +687,7 @@
 
   // Where the wall torches hang: up to two to a room, away from doorways, levers,
   // ladders and anything tall standing against the wall.
-  const TALL = /wardrobe|bookshelf|statue|crateStack|campfire|fortFoodShelf|fortCaskStack|standingLamp/;
+  const TALL = /lifeSapling|wardrobe|bookshelf|statue|crateStack|campfire|fortFoodShelf|fortCaskStack|standingLamp/;
   function torchSpots(mapId) {
     const interior = interiorFor(mapId), rng = makeRng(hash(mapId + ':torches'));
     const tall = furnitureFor(mapId).filter(f => TALL.test(f.itemKey))
@@ -723,7 +726,9 @@
       barredDoors: [{ tile: interior.barred, bars: leverCount(mapId) }], // The captain's door: js/interior-door-tiles.js draws and slides its bars.
       colliders: [], // Furniture tiles come from js/interior-furniture-grid.js, which lets the player stand on the pieces; chests and loot stands collide by shape.
       furniture: furnitureFor(mapId).filter(piece => !root.RuinedFortLoot?.isLootPiece(piece)) // Larder, casks and weapon table are drawn by js/ruined-fort-loot.js.
-        .map(({ itemKey, col, row, rotY }, i) => ({ id: 'fort_f' + i, itemKey, col, row, rotY })),
+        .map(({ itemKey, col, row, rotY }, i) => ({ id: 'fort_f' + i, itemKey, col, row,
+          // The two-tile Life Sapling turns its collision footprint with it.
+          ...(itemKey === 'lifeSaplingFurniture' ? { gridRot: rotY } : { rotY }) })),
       exits: [{ id: 'exit_fort_door', label: isTowerMapId(mapId) ? 'Out to the Rubble' : 'Out to the Courtyard', tiles: [interior.exit] }],
       customFloor: true, ceiling: { enabled: false }, environment: { wallHeight: INTERIOR_WALL_H }, wallHeight: INTERIOR_WALL_H,
     };

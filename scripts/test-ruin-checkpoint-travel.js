@@ -269,15 +269,32 @@ try{
   location={x:10.5,z:10.5,y:0};grove.owner.tick();grove.owner.tick();
   assert.equal(planted.length,1,'one sapling per lit flame');
   const wake=grove.owner.activeRespawnPoint(),tree=planted[0].position;
-  assert(Math.hypot(wake.x-tree.x,wake.z-tree.z)<=.66,'wake beside the sapling');
-  assert(Math.hypot(tree.x-10.5,tree.z-10.5)<=1.6,'sapling stands next to the flame');
+  assert(Math.hypot(wake.x-tree.x,wake.z-tree.z)<=1.6,'wake beside the sapling');
+  assert(Math.hypot(tree.x-10.5,tree.z-10.5)<=2.1,'sapling stands next to the flame');
   assert(grove.owner.registerDoorCheckpoint(site,3.2));
   const torch=grove.owner.getState().checkpoints.find(c=>c.id==='sanctum-door');
   location={x:torch.x,y:torch.y,z:torch.z};grove.owner.tick();
   assert.equal(planted.length,2);
   assert(Math.abs(planted[1].position.x-site.x)>3.2/2+1,'door sapling is off to the side, never in front of the Great Door');
   assert(Math.abs(planted[1].position.x-site.x)>Math.abs(torch.x-site.x),'and further along than the torch');
-  grove.owner.dispose();delete globalThis.LifeSapling;
+  grove.owner.dispose();
+  // With masonry nearby the trunk tile backs onto it and the bowl reaches away, or along it.
+  const WALL=8.5; // Everything west of this is solid.
+  const trunkAndBowl=holder=>[-.5,.5].map(k=>({x:holder.position.x+Math.sin(holder.rotation.y)*k,z:holder.position.z+Math.cos(holder.rotation.y)*k}));
+  const walledSapling=blocked=>{
+    globalThis.DevRandomRuinTileOccupancy={solidAt:(x,z,half=0)=>x-half<WALL||(half>.1&&blocked(x,z))}; // Blockers are props, not masonry.
+    planted.length=0;location={x:2,y:0,z:3};
+    const walled=spawn();location={x:10.5,z:10.5,y:0};walled.owner.tick();walled.owner.tick();
+    const tiles=trunkAndBowl(planted[0]);walled.owner.dispose();delete globalThis.DevRandomRuinTileOccupancy;
+    return tiles;
+  };
+  let [trunk,bowl]=walledSapling(()=>false);
+  assert(Math.abs(trunk.x-(WALL+.5))<=.11,'trunk tile touches the wall');
+  assert(bowl.x-trunk.x>.99,'bowl reaches out into the room');
+  [trunk,bowl]=walledSapling(x=>x>9.9&&x<10.1); // Nothing may stand just beyond the wall tiles.
+  assert(Math.abs(trunk.x-(WALL+.5))<=.11,'trunk still backs onto the wall');
+  assert(Math.abs(bowl.x-trunk.x)<.01&&Math.abs(bowl.z-trunk.z)>.99,'bowl turns along the wall when it cannot reach out');
+  delete globalThis.LifeSapling;
   const raised=spawn(true);
   const plateau=raised.owner.getState().checkpoints.find(c=>c.id==='native:0');
   assert(plateau&&plateau.y===7.5,'native V50 checkpoints stand on the actual plateau, not floor.y');
