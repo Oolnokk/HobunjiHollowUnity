@@ -326,6 +326,8 @@
 
   function conditionedPlayerNicknameFor(walker) {
     const rec = walker?.rec; // Used to find this NPC's conditioned Nicknames phrase pool.
+    const parentTitle = window.RomanceFamily?.parentTitleFor?.(rec?.id, 'player'); // The player's own children say Mama/Papa at any favor.
+    if (parentTitle) return parentTitle;
     const intimateNickname = window.CharacterNicknames?.isAffectionateSpeaker?.(rec?.id)
       ? window.CharacterNicknames.forRelationship(configuredPlayerGreetingName(), 'affectionate', configuredPlayerGender()) : null; // Most recent date and spouse outrank conditioned address pools.
     if (intimateNickname) return intimateNickname;
@@ -355,6 +357,8 @@
     const targetId = target?.id; // Directional nickname and social-graph lookup key.
     const authored = state.settings.npcNicknames?.[speakerId]?.[targetId]; // Family/personal names such as Dad, Mom, Sis and Tak always win.
     if (String(authored || '').trim()) return String(authored).trim();
+    const parentTitle = window.RomanceFamily?.parentTitleFor?.(speakerId, targetId); // Runtime-born children cannot appear in the authored nickname table.
+    if (parentTitle) return parentTitle;
     const name = firstNameWord(target?.name); // Neutral NPC greeting retains its previous given-name behavior.
     if (/^(?:Father|Eldress)\s+\S/i.test(String(target?.name || '').trim())) return name; // Honorifics are titles, not syllables: Namu'i still calls Father Hunundi 'Father'.
     const bond = window.CharacterNicknames?.npcBond?.(speakerId, targetId); // Canonical social relationship tags also cover partners who do not share a greeting group.
