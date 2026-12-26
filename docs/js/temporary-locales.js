@@ -256,14 +256,24 @@
   // Returns an "instance" record — the caller (bandit-gang-generator.js)
   // is expected to persist this alongside its own bookkeeping (which tents
   // are still alive, etc) and hand it back to release() later.
-  // A site another instance already holds, taken on purpose: two camps that are
-  // never occupied at once stand on the same ground.
+  // One big pad serves every camp that names it (`sharedPad`): they are never
+  // occupied at once, so `shareWith`, another holder, does not block it. The
+  // pad is theirs by design, so spacing rules that pick open ground do not apply.
+  // Worlds without pads fall back to the holder's own site.
   function findSharedSite(zone, locale, opts) {
-    const holder = opts.shareWith, footprints = root.WildernessObjectFootprints, held = holder.site;
-    footprints?.releaseTemporaryLocale?.(zone, holder);
+    const holder = opts.shareWith, footprints = root.WildernessObjectFootprints, bbox = footprintBBox(locale);
+    const pad = ((zone.sourceLayout || zone).runtimeClearings || []).find(c => c.use === opts.sharedPad);
+    // Stand exactly where the holder stands, unless it is somehow off the pad.
+    const held = holder?.site;
+    const exact = held && (!pad || (held.x >= pad.x - 1 && held.y >= pad.y - 1 && held.x + held.w <= pad.x + pad.w + 1 && held.y + held.h <= pad.y + pad.h + 1));
+    const target = exact ? held : pad;
+    if (!target || !bbox) return null;
+    const clearance = exact ? held.clearance : opts.clearanceTiles ?? 2;
+    if (holder) footprints?.releaseTemporaryLocale?.(zone, holder);
     const site = findSite(zone, locale, { clearableTypes: opts.clearableTypes, requiresFlatGround: opts.requiresFlatGround,
-      clearanceTiles: held.clearance, preferredPoint: { col: held.x + held.w / 2, row: held.y + held.h / 2 }, searchRadiusTiles: 0 });
-    footprints?.reserveTemporaryLocale?.(zone, holder);
+      clearanceTiles: clearance, rng: opts.rng, preferredPoint: { col: target.x + target.w / 2, row: target.y + target.h / 2 },
+      searchRadiusTiles: exact ? 0 : Math.max(0, Math.min(pad.w - bbox.w, pad.h - bbox.h) / 2 - clearance) + 1 });
+    if (holder) footprints?.reserveTemporaryLocale?.(zone, holder);
     return site;
   }
 
@@ -274,7 +284,8 @@
     if (!bbox) return null;
     const margin = (opts.clearanceTiles ?? 2) * 2, w = bbox.w + margin, h = bbox.h + margin;
     const rank = pad => { const i = opts.padUses.indexOf(pad.use); return i < 0 ? opts.padUses.length : i; };
-    const pads = ((zone.sourceLayout || zone).runtimeClearings || []).filter(pad => pad.w >= w && pad.h >= h)
+    const pads = ((zone.sourceLayout || zone).runtimeClearings || []).filter(pad => pad.w >= w && pad.h >= h && pad.use !== 'big') // The big pad is the chiefs'.
+      
       .map(pad => ({ pad, roll: rng() })).sort((a, b) => rank(a.pad) - rank(b.pad) || a.pad.w - b.pad.w || a.roll - b.roll);
     for (const { pad } of pads) {
       const site = findSite(zone, locale, { ...opts, preferredPoint: { col: pad.x + pad.w / 2, row: pad.y + pad.h / 2 },
@@ -287,7 +298,7 @@
   function stamp(zone, locale, opts = {}) {
     // Reserved pads are tried first (`padUses`); every other rule still applies,
     // and the open search follows.
-    let site = opts.shareWith ? findSharedSite(zone, locale, opts) : null;
+    let site = opts.sharedPad ? findSharedSite(zone, locale, opts) : null;
     if (!site && opts.padUses) site = findPadSite(zone, locale, opts);
     if (!site) { // Elsewhere, leave the pads free while there is any other room.
       const held = (zone.sourceLayout || zone).runtimeClearings || [];

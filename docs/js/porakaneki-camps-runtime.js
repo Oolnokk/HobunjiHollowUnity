@@ -859,7 +859,8 @@
 
   function chiefSiteToShare(zoneId) {
     const seasons = cfg?.chiefCamp?.seasonZoneMap || {};
-    const rival = earlierTribes().find(tribe => Object.entries(tribe.chiefSeasonZoneMap?.() || {}).every(([season, zone]) => seasons[season] !== zone));
+    const rival = tribeRuntimes.find(tribe => tribe.tribeId !== KEY && // Either may have stamped first: a rebuilt zone restamps one alone.
+      Object.entries(tribe.chiefSeasonZoneMap?.() || {}).every(([season, zone]) => seasons[season] !== zone));
     return rival?.chiefReservation?.(zoneId) || null;
   }
   function banditCampAvoidPoints(zoneId, minDistance) {
@@ -943,8 +944,8 @@
       chunkSizeTiles: streamChunkSizeTiles(),
       instanceId: `${KEY}_chief_reservation_${zoneId}`,
       spread: true,
-      padUses: ['big'],
-      // The other tribe's chief is never here in the same season, so one site serves both.
+      sharedPad: 'big',
+      // The other tribe's chief is never here in the same season, so one pad serves both.
       shareWith: chiefSiteToShare(zoneId),
     });
     if (zoneState.chiefReservation) state.stamps += 1;

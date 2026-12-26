@@ -66,6 +66,22 @@ const first = sandbox.TemporaryLocales.stamp(ground(), camp, { padUses: ['near',
 const next = sandbox.TemporaryLocales.stamp(ground(), camp, { padUses: ['near', 'open'],
   acceptSite: site => padOf(site) !== padOf(first) }).site;
 assert(pads[padOf(first)].use === 'near' && pads[padOf(next)].use === 'near' && padOf(first) !== padOf(next), 'the replacement moves to the other near pad');
+// Both chiefs stamp the one big pad, whichever goes first, even where their
+// spacing rules would turn open ground down.
+{
+  sandbox.WildernessObjectFootprints = require('../docs/js/wilderness-object-footprints.js');
+  const chief = read('config/locales/locale_porakaneki_camp_chief.json');
+  const layout = { runtimeClearings: [{ use: 'big', x: 4, y: 4, w: 28, h: 28 }] };
+  const view = () => ({ ...ground(), runtimeClearings: undefined, sourceLayout: layout });
+  const options = { sharedPad: 'big', clearanceTiles: 3, avoidPoints: [{ col: 18, row: 18, minDistance: 30 }] };
+  const one = sandbox.TemporaryLocales.stamp(view(), chief, { ...options, instanceId: 'one' });
+  const two = sandbox.TemporaryLocales.stamp(view(), chief, { ...options, instanceId: 'two', shareWith: one });
+  assert(one && two, 'both chief camps are placed');
+  assert.deepEqual([two.site.x, two.site.y], [one.site.x, one.site.y], 'on the same ground');
+  sandbox.WildernessObjectFootprints.releaseTemporaryLocale(view(), one);
+  const again = sandbox.TemporaryLocales.stamp(view(), chief, { ...options, instanceId: 'one', shareWith: two });
+  assert.deepEqual([again?.site.x, again?.site.y], [two.site.x, two.site.y], 'and again when one is rebuilt');
+}
 // Sharing that site is only safe while no season puts both chiefs in one zone.
 const [porakanekiSeasons, omgurkuSeasons] = ['porakaneki', 'omgurku'].map(tribe => read(`config/${tribe}-camp.json`).chiefCamp.seasonZoneMap);
 for (const season of Object.keys(porakanekiSeasons)) assert.notEqual(porakanekiSeasons[season], omgurkuSeasons[season], `${season}: chiefs in different zones`);
