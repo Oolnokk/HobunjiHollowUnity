@@ -536,10 +536,10 @@
   // furniture, cliff-door caves) draw as merged 8x8-tile batches.
   registerRenderScope({ id: 'zone-prop-batches', owner: 'zone-prop-render-batches.js', order: 200,
     suspend: ctx => window.ZonePropRenderBatches?.suspendForRender?.(ctx.scene, { isZone: ctx.isZone }) });
-  // Procedural wilderness trees/bushes the corridor cull draws (and that are
-  // not fading) draw as one InstancedMesh per shared variant part.
+  // Procedural wilderness trees/bushes on camera (and not fading) draw as one
+  // BatchedMesh per shared material.
   registerRenderScope({ id: 'wilderness-tree-instancing', owner: 'wilderness-tree-instancer.js', order: 250,
-    suspend: ctx => window.WildernessTreeInstancer?.suspendForRender?.(ctx.scene, { isZone: ctx.isZone }) });
+    suspend: ctx => window.WildernessTreeInstancer?.suspendForRender?.(ctx.scene, { isZone: ctx.isZone, camera: ctx.camera }) });
   // The Cloud Forest's dense shadewood wall: drawn, non-fading chunk parts
   // draw as one InstancedMesh per part across chunks (background scenery, so
   // never inside a held/x-ray replay).

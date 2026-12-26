@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name => fs.readFileSync('docs/js/' + name + '.js', 'utf8'));
 function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {}) {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
-  let trees = true, slush = initialSlush, slushDraws = 0, visual = false;
+  let walls = true, slush = initialSlush, slushDraws = 0, visual = false;
   let mixed = false, mixedFrames = 0; // Synthetic mixed-water traversal.
   let opaque = false; // Optional game-owned no-replay mode.
   let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false, dry = false, missingCounters = false; // Synthetic wet transactions and eligibility counters.
@@ -34,10 +34,9 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
     __hobunjiGameRenderer: renderer,
     HobunjiRenderer: { backendOf: () => 'webgpu-webgl2' },
     RenderQualityGovernor: { isEnabled: () => governor, setEnabled(v) { governor = v; } },
-    WildernessTreeInstancer: {
-      enabled: () => trees,
-      snapshot: () => ({ members: 0 }), // A checkbox flip does not prove actual work.
-      setEnabled(v, { persist }) { trees = v; changes.push(['trees', v]); if (persist) storageWrites.push(v); },
+    DenseForestWallBatches: {
+      staticMatrixSnapshot: () => ({ enabled: walls, skippedBranches: 0 }), // A checkbox flip does not prove actual work.
+      setStaticMatrixEnabled(v) { walls = v; changes.push(['walls', v]); return v; },
     },
     HeldObjectRenderOrder: {
       ...(opaqueOwner ? { isOpaqueWaterNoReplays: () => opaque, setOpaqueWaterNoReplays: v => { opaque = v; } } : {}),
@@ -80,7 +79,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
     return promise;
   };
   function assertRestored() {
-    assert.equal(trees, true);
+    assert.equal(walls, true);
     assert.equal(slush, false);
     assert.equal(mixed, false);
     assert.equal(governor, true);
@@ -117,7 +116,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   assert(f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'slushSinglePass'));
   assert(!f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'propBatches'));
   f.setOutline('shell');
-  const options = { ids: ['slushSinglePass', 'treeInstancing', 'depthOutlineDistanceTaper', 'missing'], framesPerWindow: 12, warmupFrames: 4 };
+  const options = { ids: ['slushSinglePass', 'staticWallMatrices', 'depthOutlineDistanceTaper', 'missing'], framesPerWindow: 12, warmupFrames: 4 };
   const run = f.window.RenderABBenchmark.runOptIns(options);
   await assert.rejects(f.window.RenderABBenchmark.runOptIns(options), /already running/);
   const r = await f.pump(run);
@@ -125,7 +124,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   assert.equal(r.backend, 'webgpu-webgl2');
   assert.equal(r.controlNoise.length, 2);
   assert.equal(r.noise.medianMs, 0);
-  const wet = r.rows.find(x => x.id === 'slushSinglePass'), trees = r.rows.find(x => x.id === 'treeInstancing');
+  const wet = r.rows.find(x => x.id === 'slushSinglePass'), walls = r.rows.find(x => x.id === 'staticWallMatrices');
   assert.equal(wet.activity, 'observed');
   for (const w of wet.windows) {
     assert.equal(w.on.slush.combined, w.on.slush.wet);
@@ -139,7 +138,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   assert.equal(wet.delta.p95Ms, -5);
   assert.equal(wet.delta.driverMs, -2);
   assert.equal(wet.windows.map(w => w.order).join(','), 'AB,BA');
-  assert.equal(trees.activity, 'not exercised');
+  assert.equal(walls.activity, 'not exercised');
   assert(r.skipped.some(x => x.id === 'depthOutlineDistanceTaper' && x.reason.includes('screen-space')));
   assert(r.skipped.some(x => x.id === 'missing'));
   assert.equal(f.changes.filter(x => x[0] === 'slush').map(x => x[1]).join(','), 'true,false');

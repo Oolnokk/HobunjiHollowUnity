@@ -66,6 +66,7 @@
   let suppressedMaterialIdPasses = 0; // Debug counter: material-seam source draws blocked by wrappedRender().
   let suppressedCompositeActivations = 0; // Debug counter: post composites whose non-shell uniforms were zeroed.
   let finalWorldTextOverlayPasses = 0; // Debug counter: final canvas draws containing only popup/dialogue text planes.
+  let flatWorldTextPasses = 0; // Text passes projected from their own mesh list instead of the whole scene.
   let scoreActorDepthPasses = 0; // Number of active exterior-score frames that retained player/NPC silhouettes above cliff-visible notes.
   let scoreActorDepthMeshes = 0; // Last frame's real actor meshes drawn into the depth-only score mask, exposed to mobile Pixel Probe.
   let scoreActorRootProvider = null; // game.js supplies authoritative live player, NPC, hostile and animal roots; consulted only when a puzzle score is visible.
@@ -510,9 +511,11 @@
       // different scene. Check live ancestry before touching render layers.
       if (!isWorldTextOverlayMesh(object)) continue;
       let visible = true;
+      let flat = !object.children?.length; // Drawable without walking its ancestors: no children, and no ancestor Group that would order it.
       let node = object;
       while (node && node !== scene) {
         if (node.visible === false) visible = false;
+        if (node.isGroup && (node.layers?.mask & (1 << WORLD_TEXT_OVERLAY_LAYER))) flat = false;
         node = node.parent;
       }
       if (node !== scene) {
@@ -520,7 +523,7 @@
         continue;
       }
       if (!visible || scene.visible === false) continue;
-      entries.push({ object, originalLayerMask: object.layers.mask, originalVisible: true });
+      entries.push({ object, originalLayerMask: object.layers.mask, originalVisible: true, flat });
     }
     return entries;
   }
@@ -631,6 +634,29 @@
     return { meshes: layerStates.length, restore };
   }
 
+  // The text pass knows every mesh it draws, so three need not search the whole
+  // scene for them. The scene lists only those meshes while it is projected:
+  // from scene.onBeforeRender (after render hooks and the matrix update, which
+  // must see the real children) until the returned function restores it.
+  const flatTextChildren = []; // Reused each frame; never the scene's own array.
+  function projectOnlyWorldText(scene, entries) {
+    const children = scene.children;
+    const ownHook = Object.getOwnPropertyDescriptor(scene, 'onBeforeRender');
+    const previousHook = scene.onBeforeRender;
+    for (const entry of entries) flatTextChildren.push(entry.object);
+    scene.onBeforeRender = function worldTextOnlyBeforeRender(...args) {
+      previousHook?.apply(this, args);
+      scene.children = flatTextChildren;
+    };
+    flatWorldTextPasses++;
+    return function restoreSceneChildren() {
+      scene.children = children;
+      if (ownHook) Object.defineProperty(scene, 'onBeforeRender', ownHook);
+      else delete scene.onBeforeRender;
+      flatTextChildren.length = 0;
+    };
+  }
+
   // Render only reserved layer 6 onto the already-composited canvas. Parent Groups
   // may remain on layer 0; three.js still traverses their children and applies the
   // camera layer test to each renderable child. Removing the scene background is
@@ -719,7 +745,11 @@
             camera.layers.set(WORLD_TEXT_OVERLAY_LAYER);
           }
         }
-        baseRenderOf(renderer).call(renderer, scene, camera); // Ordinary popup/dialogue text remains depth-independent.
+        // Reused matrices only: a matrix walk needs the real hierarchy.
+        const restoreChildren = reuseSceneMatrices && !scoreNotes.length && pending.entries.every(entry => entry.flat === true)
+          ? projectOnlyWorldText(scene, pending.entries) : null;
+        try { baseRenderOf(renderer).call(renderer, scene, camera); } // Ordinary popup/dialogue text remains depth-independent.
+        finally { restoreChildren?.(); }
       } finally {
         mask?.restore();
         for (const [material, depthTest] of scoreMaterialStates) material.depthTest = depthTest;
@@ -1116,6 +1146,7 @@
         suppressedCompositeActivations,
         withheldWorldTextBasePasses,
         finalWorldTextOverlayPasses,
+        flatWorldTextPasses,
         latestScoreChange: 'Final world text follows painterly/perception; active Scratchbone ink and halos respect actor silhouettes, with ordinary text above them.',
         scoreActorDepthPasses,
         scoreActorDepthMeshes,

@@ -290,6 +290,7 @@
     group.name = 'world_rain_planes';
     group.userData.isBillboard = true;
     ensureLayerCount(3);
+    registerMergeScope();
   }
 
   function advanceTexture(layer, dt, speedMultiplier) {
@@ -537,6 +538,93 @@
     else updateCameraLayers(dt, context);
   }
 
+  // One draw for all sheets (render scope 'rain-sheet-merge', order 120).
+  // Visible sheets are consecutive in the draw order and differ only in
+  // placement, UV scroll and opacity, so they are written into one mesh, back
+  // to front, with the opacity as vertex alpha. The sheets stay the authority
+  // and are hidden only while drawing. Blizzard sheets use several textures
+  // and keep drawing themselves.
+  let mergeEnabled = true, merged = null, scopeRegistered = false;
+  let mergedFrames = 0, mergedSheets = 0; // Diagnostics.
+  const drawOrder = []; // Reused: this frame's visible sheets in the order the renderer would draw them.
+  const byDrawOrder = (a, b) => a.mesh.renderOrder - b.mesh.renderOrder || b.viewDepth - a.viewDepth || a.mesh.id - b.mesh.id;
+
+  function mergedMesh(THREE, sheetCount) {
+    if (merged && merged.capacity >= sheetCount) return merged;
+    const capacity = Math.max(24, sheetCount);
+    const geometry = new THREE.BufferGeometry();
+    for (const [name, itemSize] of [['position', 3], ['uv', 2], ['color', 4]]) {
+      geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(capacity * 4 * itemSize).fill(1), itemSize).setUsage(THREE.DynamicDrawUsage));
+    }
+    const index = [];
+    for (let i = 0; i < capacity; i++) index.push(i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 2, i * 4 + 3, i * 4 + 1); // PlaneGeometry's winding.
+    geometry.setIndex(index);
+    const material = merged?.mesh.material || new THREE.MeshBasicMaterial({ map: rainSourceTexture, transparent: true, vertexColors: true,
+      side: THREE.DoubleSide, forceSinglePass: true, depthTest: true, depthWrite: false, fog: true });
+    if (merged) { merged.mesh.parent?.remove(merged.mesh); merged.mesh.geometry.dispose(); }
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'world_rain_sheets_merged';
+    Object.assign(mesh.userData, { isBillboard: true, hobunjiRenderProxy: true });
+    mesh.frustumCulled = false; // Rows surround the camera.
+    mesh.matrixAutoUpdate = false; // Corners are world positions.
+    mesh.visible = false;
+    group.add(mesh);
+    return merged = { mesh, capacity };
+  }
+
+  function suspendForRender(scene, camera) {
+    if (!mergeEnabled || !group?.visible || scene !== attachedScene || !camera?.matrixWorldInverse) return null;
+    const view = camera.matrixWorldInverse.elements;
+    drawOrder.length = 0;
+    for (const layer of layers) {
+      if (!layer.mesh.visible) continue;
+      const at = layer.mesh.position;
+      layer.viewDepth = -(view[2] * at.x + view[6] * at.y + view[10] * at.z + view[14]);
+      if (layer.material.map !== layers[0].material.map) return null;
+      drawOrder.push(layer);
+    }
+    if (drawOrder.length < 2) return null;
+    drawOrder.sort(byDrawOrder);
+    const { mesh } = mergedMesh(deps.THREE, drawOrder.length);
+    const { position, uv, color } = mesh.geometry.attributes;
+    let v = 0;
+    for (const layer of drawOrder) {
+      layer.mesh.updateMatrix();
+      const m = layer.mesh.matrix.elements, t = layer.uvTransform.elements, alpha = layer.material.opacity;
+      for (let corner = 0; corner < 4; corner++, v++) {
+        const u = corner & 1, w = corner < 2 ? 1 : 0, x = u - 0.5, y = w - 0.5; // PlaneGeometry(1, 1) corners.
+        position.array[v * 3] = m[0] * x + m[4] * y + m[12];
+        position.array[v * 3 + 1] = m[1] * x + m[5] * y + m[13];
+        position.array[v * 3 + 2] = m[2] * x + m[6] * y + m[14];
+        uv.array[v * 2] = t[0] * u + t[3] * w + t[6];
+        uv.array[v * 2 + 1] = t[1] * u + t[4] * w + t[7];
+        color.array[v * 4 + 3] = alpha;
+      }
+    }
+    position.needsUpdate = uv.needsUpdate = color.needsUpdate = true;
+    mesh.geometry.setDrawRange(0, drawOrder.length * 6);
+    const sheet = drawOrder[0].material;
+    if (mesh.material.map !== sheet.map) { mesh.material.map = sheet.map; mesh.material.needsUpdate = true; }
+    mesh.material.color.copy(sheet.color);
+    mesh.renderOrder = drawOrder[0].mesh.renderOrder;
+    for (const layer of drawOrder) layer.mesh.visible = false;
+    mesh.visible = true;
+    mergedFrames++;
+    mergedSheets = drawOrder.length;
+    return restoreSheets;
+  }
+  function restoreSheets() {
+    for (const layer of drawOrder) layer.mesh.visible = true;
+    merged.mesh.visible = false;
+  }
+  function registerMergeScope() {
+    if (scopeRegistered || !window.WorldRenderPipeline?.registerRenderScope) return;
+    scopeRegistered = true;
+    window.WorldRenderPipeline.registerRenderScope({ id: 'rain-sheet-merge', owner: 'rain-planes.js', order: 120,
+      suspend: ctx => suspendForRender(ctx.scene, ctx.camera) });
+  }
+  const setMergeEnabled = value => (mergeEnabled = value !== false);
+
   function setSettings(patch = {}) {
     if (patch.mode === 'camera' || patch.mode === 'rows') settings.mode = patch.mode;
     if (typeof patch.lockRowZ === 'boolean') settings.lockRowZ = patch.lockRowZ;
@@ -581,6 +669,7 @@
       precipitationGroupCount,
       strength: Math.max(deps?.calendar?.rainStrength || 0, (window.TothalBlizzard?.stormIntensityFor?.(area) || 0) * 6),
       tothalStorm: window.TothalBlizzard?.stormIntensityFor?.(area) || 0,
+      sheetMerge: { enabled: mergeEnabled, frames: mergedFrames, sheets: mergedSheets },
       precipitationRenderer: blizzardActive ? 'rain-logic+blizzard-content' : group?.visible && activeContentKind === 'sleet' ? 'rain-logic+sleet-content' : 'rain',
       precipitationLayout: settings.mode === 'rows' ? 'player-centered-camera-yaw-rows' : 'camera-sheets',
       rowYawRadians: rowYaw,
@@ -610,7 +699,7 @@
       content: group?.visible ? activeContentKind : null, layout: settings.mode,
       pooledLayers: layers.length, rowReassignments, rowAssignmentPasses };
   }
-  window.RainPlanes = { init, update, setSettings, getSettings, getDebugState, hitchContext };
+  window.RainPlanes = { init, update, setSettings, getSettings, getDebugState, hitchContext, setMergeEnabled, mergeEnabled: () => mergeEnabled };
 })();
 
 // sky-dome.js must wrap CalendarSystem/WeatherFX/RainPlanes before game.js initializes them.

@@ -26,7 +26,7 @@
     'hobunji_disable_backdrop_blur_v1', 'hobunji_force_hidden_panels_v1',
     'hobunji_gpu_sync_diagnostic_v1', 'hobunji_cloud_forest_tree_wall_v1',
     'hobunjiMaxFrameDtMs', 'hobunjiFacetedRocks', 'hobunjiStatueDebris',
-    'hobunjiTreeInstancingOptIn', 'hobunjiWildernessResidency',
+    'hobunjiTreeInstancingOptIn', 'hobunjiTreeBatching', 'hobunjiWildernessResidency',
     'hobunjiOffAreaNpcTick', 'hobunjiRemoteAreaTick', 'hobunji.xrayHierarchy.v1',
     'hobunji.xrayHierarchy.diagnostics.v1',
     // Developer controls and UI preferences, even when hidden.

@@ -11,8 +11,8 @@
 // InstancedMesh per (geometry, material, layers, render order, shadow flags),
 // holding all of those chunks' instances, and hides the per-chunk meshes.
 //
-// Why this is not the tree-instancing loss (WildernessTreeInstancer, off by
-// default): those batches defeated the held/x-ray replay cull and regrouped
+// Why this is not the first tree instancer's loss (wilderness-tree-instancer.js,
+// History): those batches defeated the held/x-ray replay cull and regrouped
 // every frame. The wall is backgroundScenery, which the replays ignore (xray
 // rule background.gearDepth), so its batches never enter a replay; and a batch
 // is rebuilt only when its member set, a member's instance count or matrices,
