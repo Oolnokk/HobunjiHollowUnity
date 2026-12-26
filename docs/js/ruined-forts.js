@@ -614,12 +614,15 @@
   function saplingSite(mapId, x, z) {
     if (!isFortMapId(mapId)) return null;
     const inRoom = ([x0, y0, x1, y1], px, pz) => px >= x0 && px < x1 + 1 && pz >= y0 && pz < y1 + 1;
-    const room = interiorFor(mapId).rooms.find(r => inRoom(r, x, z));
+    const interior = interiorFor(mapId), room = interior.rooms.find(r => inRoom(r, x, z));
     if (!room) return null;
+    // Its doorway tiles count too, so it sprouts the moment the room is entered.
+    const thresholds = interior.doors.concat([interior.exit])
+      .filter(([c, r]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => inRoom(room, c + dx + 0.5, r + dy + 0.5)));
     const solid = new Set(blockedTiles(mapId).map(String)), open = [];
     for (let r = room[1]; r <= room[3]; r++) for (let c = room[0]; c <= room[2]; c++) if (!solid.has(String([c, r]))) open.push({ x: c + 0.5, z: r + 0.5 });
     const away = spot => Math.hypot(spot.x - x, spot.z - z);
-    return { contains: (px, pz) => inRoom(room, px, pz), stand: open.sort((a, b) => away(a) - away(b))[0] || null };
+    return { contains: (px, pz) => inRoom(room, px, pz) || thresholds.some(([c, r]) => c === Math.floor(px) && r === Math.floor(pz)), stand: open.sort((a, b) => away(a) - away(b))[0] || null };
   }
 
   // Three optional chests a fort, in the places that take the most doorways and
