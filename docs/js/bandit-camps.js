@@ -1647,6 +1647,7 @@
         clearanceTiles: clearance,
         requiresFlatGround: placement.requiresFlatGround !== false,
         minDistanceFromEntry,
+        acceptSite: clearOfForts(view), // Never relaxed: a camp under a fort's walls joins its sentries' fight.
         clearableTypes: _BANDIT_CLEARABLE_TYPES,
         rng: deps.rnd,
         avoidPoints,
@@ -1810,15 +1811,26 @@
     return instance;
   }
 
+  // Open ground kept between a ruined fort and another fort or a camp. Wall
+  // sentries shoot about 14 tiles, so this leaves each place its own fight.
+  const FORT_SPACING_TILES = 24;
+  function clearOfForts(view) {
+    return site => [...(view.ruinedForts?.values() || [])].every(({ site: fort }) => Math.hypot(
+      Math.max(0, fort.x - (site.x + site.w), site.x - (fort.x + fort.w)),
+      Math.max(0, fort.y - (site.y + site.h), site.y - (fort.y + fort.h))) >= FORT_SPACING_TILES);
+  }
+
   // Reserves a ruined fort's ground (js/ruined-forts.js) like a camp footprint.
-  function stampFortSite(zoneId, locale, rng, savedSite, key) {
+  // `crowded` skips the spacing, for a saved fort that has nowhere else to go.
+  function stampFortSite(zoneId, locale, rng, savedSite, key, crowded = false) {
     const view = _banditZoneView(zoneId);
     if (!view) return null;
     const reserved = (view.ruinedForts ||= new Map()); // One reservation per fort in this zone.
     if (reserved.has(key)) return reserved.get(key); // A re-seed keeps the reservation already made.
     const placement = locale.placement;
     const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
-      rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry };
+      rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry,
+      acceptSite: crowded ? null : clearOfForts(view) };
     if (savedSite) Object.assign(options, { minDistanceFromEntry: 0, searchRadiusTiles: 0,
       preferredPoint: { col: savedSite.x + savedSite.w / 2, row: savedSite.y + savedSite.h / 2 } });
     const instance = window.TemporaryLocales.stamp(view, locale, options);
@@ -1841,7 +1853,7 @@
     for (const { profile, state, site } of sites) if (!state.hideoutGang) registerHideout(profile, state, site, cfg);
     const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
     const forts = maxCamps > 0 ? window.RuinedForts?.sitesForZone?.(zoneId, Math.max(0, Math.floor(Number(cfg.campLifecycle?.fortsPerZone ?? 0))),
-      (locale, rng, savedSite, key) => stampFortSite(zoneId, locale, rng, savedSite, key)) || [] : []; // On top of the camps: forts take no camp slot.
+      (...site) => stampFortSite(zoneId, ...site)) || [] : []; // On top of the camps: forts take no camp slot.
     for (const fort of forts) registerHideout(fort.profile, fort.state, fort.site, cfg);
     const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
     const retirements = pendingRetirementsForZone(zoneId);

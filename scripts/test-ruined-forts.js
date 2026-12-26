@@ -281,6 +281,17 @@ assert.strictEqual(cramped.map(f => f.state.variant).join(), 'tower,tower', 'tow
 assert.strictEqual(forts.sitesForZone('full', 2, () => null).length, 0, 'no room, no fort');
 assert.strictEqual(forts.openSeatTier('full', 2), null, 'a zone that could not fit a fort promises none');
 
+// A saved fort that stands too close to another moves, keeping its state; with
+// nowhere else to go it stays put.
+const at = x => ({ site: { x, y: 0, w: 15, h: 15 }, anchorX: x, anchorY: 0 });
+const [kept] = forts.sitesForZone('near', 1, () => at(0));
+const spaced = (locale, rng, savedSite, key, crowded) => (savedSite ? (crowded ? at(savedSite.x) : null) : at(100));
+const [moved] = forts.sitesForZone('near', 1, spaced);
+assert.strictEqual(moved.profile.mapId, kept.profile.mapId);
+assert.strictEqual(moved.state.anchorX, 100, 'a crowded saved fort moves');
+const [stayed] = forts.sitesForZone('near', 1, (locale, rng, savedSite, key, crowded) => (savedSite && crowded ? at(savedSite.x) : null));
+assert.strictEqual(stayed.state.anchorX, 100, 'no spaced ground: it stays');
+
 // Roof access: every run of roof has exactly one way up, inside or out, from
 // ground the player can reach or from a lower roof.
 let indoorWays = 0, outdoorWays = 0;

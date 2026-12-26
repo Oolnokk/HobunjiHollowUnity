@@ -1187,9 +1187,10 @@
   }
   function save() { deps?.save?.(); }
 
-  // Called while BanditCamps seeds a zone. `stampSite(locale, rng, site, key)`
-  // reserves ground (at `site` when restoring one) and returns the
-  // temporary-locale instance, or null when nothing fits. Every zone tries for
+  // Called while BanditCamps seeds a zone. `stampSite(locale, rng, site, key,
+  // crowded)` reserves ground (at `site` when restoring one, apart from other
+  // forts unless `crowded`) and returns the temporary-locale instance, or null
+  // when nothing fits. A saved fort that now stands too close moves. Every zone tries for
   // `count` forts; each tries the fort sizes, largest first, then a lone tower.
   // Returns one hideout site per fort that found room.
   function sitesForZone(zoneId, count, stampSite) {
@@ -1204,13 +1205,19 @@
       const seed = hash(world + '|fort|' + key);
       const choices = state ? [[state.variant || 'fort', state.size]]
         : [...SIZES.keys()].map(size => ['fort', size]).concat([['tower', 0]]);
-      let plan = null, instance = null;
+      let plan = null, instance = null, moved = false;
       for (const [variant, size] of choices) {
         plan = planFor(variant, state?.seed ?? seed, size);
         instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), state?.site || null, key);
+        if (!instance && state?.site) { // Too near another fort: new ground if there is any, else the old.
+          instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), null, key);
+          moved = !!instance;
+          if (!instance) instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), state.site, key, true);
+        }
         if (instance) break;
       }
       if (!instance) { unfit.add(key); continue; }
+      if (moved) relocate(state, instance);
       if (!state) {
         const prefix = plan.variant === 'tower' ? TOWER_PREFIX : MAP_PREFIX;
         state = saved[key] = { key, slot, zoneId, variant: plan.variant, mapId: prefix + plan.seed.toString(36), seed: plan.seed, size: plan.size,
@@ -1220,6 +1227,17 @@
       sites.push({ profile: profileFor(state), state, site: instance.site });
     }
     return sites;
+  }
+
+  // Whatever was already raised or spawned at the old spot goes; tick() rebuilds it.
+  function relocate(state, instance) {
+    disposeFort(state.key);
+    for (const c of [...(deps?.hostileObjects || [])].filter(c => c.fortMapId === state.mapId)) {
+      deps.hostileObjects.delete(c);
+      deps.despawnCreature?.(c);
+    }
+    Object.assign(state, { site: { ...instance.site }, anchorX: instance.anchorX, anchorY: instance.anchorY });
+    save();
   }
 
   // Read-only preview of sitesForZone for bounty dialogue: the minimum gang tier
