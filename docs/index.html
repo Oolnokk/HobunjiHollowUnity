@@ -2149,6 +2149,13 @@
       <!-- ── Settings pane ──────────────────────────────── -->
       <div class="mp-pane" id="mpSettings">
         <div class="settings-pane">
+          <div data-ctrl-subtab id="settingsSectionDisplay" aria-label="Display" hidden>
+            <div class="settings-section-title">Display</div>
+            <div class="settings-row">
+              <div><div class="settings-name">Fullscreen</div><div class="settings-desc">Fill the whole screen.</div></div>
+              <button type="button" class="settings-small-btn" id="settingFullscreenBtn">Enter fullscreen</button>
+            </div>
+          </div>
           <div data-ctrl-subtab id="settingsSectionResetAll" aria-label="Reset All Settings">
             <div class="settings-row settings-row--stacked">
               <div class="settings-label">
@@ -2393,13 +2400,6 @@
               <button type="button" id="settingMusicTrackGainReset" class="settings-small-btn">Reference</button>
             </div>
           </div>
-          </div>
-          <div data-ctrl-subtab id="settingsSectionDisplay" aria-label="Display" hidden>
-            <div class="settings-section-title">Display</div>
-            <div class="settings-row">
-              <div><div class="settings-name">Fullscreen</div><div class="settings-desc">Fill the whole screen.</div></div>
-              <button type="button" class="settings-small-btn" id="settingFullscreenBtn">Enter fullscreen</button>
-            </div>
           </div>
           <div data-ctrl-subtab id="settingsSectionAudio" aria-label="Audio">
           <div class="settings-section-title" style="margin-top:10px">Audio</div>

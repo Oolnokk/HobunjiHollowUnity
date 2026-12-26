@@ -83,7 +83,7 @@
     mpInventory: ['invGridArea', 'invEquipSection', 'invKeySection', 'invPackClothing'],
     mpFarm: ['farmSectionLayout', 'farmSectionLivestock', 'farmPageProduction', 'farmSectionStorage', 'farmPageBuildings', 'farmPageHousehold', 'farmSectionProductionBuildings', 'farmSectionFoodProcessing', 'farmSectionDew', 'farmSectionBuildings', 'farmSectionCustomize', 'farmSectionFurniture', 'farmSectionAppearance', 'farmSectionFamily', 'farmhandsSection'],
     mpTasks: ['tasksSectionQuestLog', 'tasksSectionRumors', 'tasksSectionWanted'],
-    mpSettings: ['settingsSectionAudio', 'settingsSectionDisplay', 'settingsSection7', 'settingsSection6', 'settingsSection0', 'settingsSection8', 'settingsSection1', 'settingsSection9', 'settingsSection10', 'settingsSection11', 'settingsSection2', 'settingsSection3', 'settingsSection4', 'settingsSection5'],
+    mpSettings: ['settingsSectionDisplay', 'settingsSectionAudio', 'settingsSection7', 'settingsSection6', 'settingsSection0', 'settingsSection8', 'settingsSection1', 'settingsSection9', 'settingsSection10', 'settingsSection11', 'settingsSection2', 'settingsSection3', 'settingsSection4', 'settingsSection5'],
   });
   const subtabsByGroup = new Map(); // Active section ownership also keeps hidden siblings restorable after rebuilds and modal handoffs.
   const lastSubtabByGroupKey = new Map(); // Keeps each menu pane's last controller section across close/reopen and DOM replacement.
