@@ -28,6 +28,7 @@
 
   // Flags a profile whose renders must record runs. Renders of every other profile are unchanged.
   function mark(profile, record) {
+    global.PortraitYoungBody?.mark(profile, record); // Babies and toddlers also wear the shared young body.
     if (profile && record && global.PNGPlaneAvatar?.isChildAvatar?.({ npcRecord: record })) profile.portraitHeadLayers = true;
     return profile;
   }

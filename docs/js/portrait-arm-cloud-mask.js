@@ -282,9 +282,10 @@
     const fighter = profile?.fighter || null;
     if (!fighter) return null;
     const fighters = global.getPortraitFighters?.() || [];
-    return fighters.find(candidate => candidate?.id === fighter.id)
+    const resolved = fighters.find(candidate => candidate?.id === fighter.id)
       || (fighter.headUrl ? fighters.find(candidate => candidate?.headUrl === fighter.headUrl) : null)
       || fighter;
+    return global.PortraitYoungBody?.bodyFor(profile, resolved, fighters) || resolved; // Cut the arms that are actually drawn.
   }
 
   function xformFor(layer) {

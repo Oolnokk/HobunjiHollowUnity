@@ -15,6 +15,7 @@ The portrait remains authored 2D artwork. Do **not** introduce a 3D beard, head 
 - `portrait-utils.js` records the ordinary draw order as alternating head/body runs. The composite canvas stays complete, and everything that measures a portrait still reads it. A new draw stage must call `part('head' | 'body', …)` in both the front and behind views.
 - Code that copies portrait pixels to another canvas must also call `PortraitHeadLayers.copy(target, source)`; code that builds a child's profile must call `PortraitHeadLayers.mark(profile, record)` before rendering.
 - Every plane keeps the portrait's full size, coordinates, grid and skeleton. Head art uses the ordinary portrait skin, including its head-scale falloff below the neck; body art uses the same skin with no head scale. Do not refit or reshape either one.
+- Babies and toddlers of every species wear the Kenkari torso and painted arms of their own gender, in their species' colours. `js/portrait-young-body.js` owns this and its per-species, per-gender offsets (`x`, `y`, `sx`, `sy`); torso clothing, overwear and pauldrons use their Kenkari variants and the same offset. Draw new body art through `drawBodyPart` in `portrait-utils.js`.
 - Adults keep the single plane. Statues of children also use the single composite.
 
 - Facial-hair cosmetics may author `hoodCutoutMask` (200×200 run-length encoded pixels) requesting removal of front-hood pixels. A hood cosmetic may independently author `beardCutoutAllowedMask` in the same logical portrait coordinates.
