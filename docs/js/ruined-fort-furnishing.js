@@ -18,7 +18,7 @@
   // Unrotated footprints, matching the furniture definitions in game.js.
   const SIZE = {
     bedrollFurniture: [1, 2], benchFurniture: [2, 1], benchLongFurniture: [3, 1], bookshelfFurniture: [2, 1],
-    deskFurniture: [2, 1], wardrobeFurniture: [2, 1], rugFurniture: [2, 2],
+    deskFurniture: [2, 1], wardrobeFurniture: [2, 1], rugFurniture: [2, 2], lifeSaplingFurniture: [1, 2],
     fortFoodShelfFurniture: [2, 1], fortCaskStackFurniture: [2, 1], // Drawn by js/ruined-fort-loot.js.
   };
   const WALKABLE = new Set(['rugFurniture']);
@@ -31,9 +31,9 @@
   const at = (key, col, row, facing = 'south') => [key + 'Furniture', col, row, facing];
 
   const FORT = [
-    { mirror: true, pieces: [ // Entry hall: a guard post on one side, a waiting bench on the other.
+    { pieces: [ // Entry hall: a guard post on the left, a waiting bench on the right below the Life Sapling's corner.
       at('standingLamp', 7, 19), at('tableSmall', 7, 20), at('chairSimple', 7, 21, 'north'), at('crateStack', 7, 22),
-      at('benchLong', 11, 20, 'west'),
+      at('bench', 11, 21, 'west'),
     ] },
     { mirror: true, pieces: [ // Great hall: meals in the corners, the cross of walkways open. Cooking has its own room.
       at('chairSimple', 6, 13, 'east'), at('tableSmall', 7, 13), at('chairSimple', 7, 14, 'north'),
@@ -167,7 +167,10 @@
     for (const [c, r] of (interior.reserved || []).concat([interior.chest])) taken.add(key(c, r));
     const out = [], blocked = new Set([...(interior.stashes || []), interior.chest].map(([c, r]) => key(c, r))); // Chests and pieces.
     const uses = purposes(tower, seed), layouts = tower ? TOWER_PURPOSES : FORT_PURPOSES;
-    const walls = []; // Per room, for the one piece placed after everything else.
+    // One Life Sapling a site (js/life-sapling.js), always in the same corner so it
+    // can be found: trunk at the right-hand end of the far wall of the first room
+    // with space for it (a fort's entry hall, a tower's guardroom), bowl toward you.
+    const saplingRoom = tower ? 1 : 0;
     plan.forEach((room, index) => {
       const [x0, y0, x1, y1] = interior.rooms[index];
       const flip = !!room.mirror && !!(((seed >>> 0) >>> (index % 24)) & 1);
@@ -204,16 +207,12 @@
         }
         return false;
       };
-      walls[index] = againstWall;
+      if (index === saplingRoom) place('lifeSaplingFurniture', x1, y0, FACE.south);
       // A room's purpose is furnished first; its ordinary pieces fit round that.
       const wanted = USES.filter(use => uses[use] === index).flatMap(use => layouts[index][use]);
       for (const spec of wanted) if (!place(...mirrored(...spec))) againstWall(spec[0]);
       for (const spec of room.pieces) place(...mirrored(...spec));
     });
-    // One Life Sapling a site (js/life-sapling.js): by the way in if it fits, else the next room that takes it.
-    const entry = interior.rooms.findIndex(([x0, y0, x1, y1]) => interior.exit[0] >= x0 && interior.exit[0] <= x1
-      && interior.exit[1] - 1 >= y0 && interior.exit[1] - 1 <= y1);
-    [entry, ...walls.keys()].some(index => walls[index]?.('lifeSaplingFurniture'));
     const tables = new Set(out.filter(p => TABLES.has(p.itemKey)).flatMap(tilesOf).map(([c, r]) => key(c, r)));
     return out.filter(p => p.itemKey !== 'chairSimpleFurniture' || tables.has(key(...front(p))));
   }
