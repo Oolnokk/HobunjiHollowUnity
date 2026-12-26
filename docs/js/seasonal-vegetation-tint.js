@@ -129,6 +129,7 @@
 
   function looksLikeGrassSurfaceMaterial(material) {
     if (!(material?.isMeshBasicMaterial || material?.isMeshLambertMaterial) || !material.map) return false;
+    if (material.map.userData?.furnitureTexture) return false; // Furniture shares wavy_surface.png (window panes); it is never grass.
     const src = normalizeUrl(textureSourceUrl(material.map));
     return !!src && /(^|\/)assets\/textures\//.test(src) && grassTextureNames.has(fileNameFromUrl(src));
   }
