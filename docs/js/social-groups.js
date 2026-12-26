@@ -81,7 +81,9 @@
     // Drop members who got busy, grew apart or ran out of time.
     function refresh(group, now) {
       if (now >= group.until || now < group.since) {
-        for (const id of group.ids) { mine.delete(id); restUntil.set(id, now + restHours); }
+        // The rest counts from when the group ran out, not from when someone next
+        // looked: a group left over from an earlier outing must not block this one.
+        for (const id of group.ids) { mine.delete(id); if (now >= group.since) restUntil.set(id, group.until + restHours); }
         group.ids.clear();
         disband(group.key);
         return null;

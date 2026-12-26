@@ -24,4 +24,14 @@ alpha.health=0;now=1000;
 assert.equal(point(big),null,'sturdiest takes over');assert.equal(point(small).leaderId,'big');
 assert.equal(W.DenPackGroups.followPoint({...small,id:'g',creatureKey:'grehlr'},pack,64),null,'grehlr stay solitary');
 assert.equal(point({...small,def:{diet:'herbivore'}}),null);
+// A group left over from an earlier outing must not make its members rest now.
+let hour=13;
+const bodies={a:{area:'x',root:{position:{x:0,z:0}}},b:{area:'x',root:{position:{x:1,z:0}}}};
+const near=S.create({walker:id=>bodies[id],leaderOf:ids=>ids[0],gameHour:()=>hour,hash:()=>0});
+const meet=()=>{near.groupOf('a',['a','b']);return near.groupOf('b',['a','b']);};
+assert(meet(),'forms');
+hour=14.2;assert.equal(meet(),null,'rests just after running out');
+hour=15;assert(meet(),'reforms');
+hour=200;assert(meet(),'a stale group does not block the next outing');
+hour=9;assert(meet(),'nor does a clock set backwards');
 console.log('Social group registry, succession and den packs passed.');

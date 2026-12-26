@@ -7,7 +7,7 @@
     "js/npc-social-stimuli.js?v=20261219hab24891",
     "js/npc-activity-planner.js?v=20261220h445da19",
     "js/npc-scheduling.js?v=20261225ha6dd4de",
-    "js/social-groups.js?v=1",
+    "js/social-groups.js?v=2",
     "js/den-pack-groups.js?v=1",
     "js/weekend-npc-cliques.js?v=20261226h18abb55",
     "js/npc-farm-plots.js?v=20261224h85bf2eb",
