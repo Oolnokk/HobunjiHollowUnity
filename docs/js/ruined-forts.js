@@ -1766,7 +1766,7 @@
     return Object.values(saved).map(s => ({ zoneId: s.zoneId, mapId: s.mapId, site: s.site, door: meshes.get(s.key)?.transition,
       gang: s.hideoutGang?.ranks.length || 0, dead: s.hideoutGang?.deadSlots.length || 0, cleared: !!s.occupantsCleared,
       built: meshes.has(s.key),
-      live: [...(deps?.hostileObjects || [])].filter(c => c.fortMapId === s.mapId && c.health > 0).map(c => ({ slot: c.hideoutSlot ?? 'sentry' + c.fortSentry, area: c.areaId, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE),
+      live: [...(deps?.hostileObjects || [])].filter(c => c.fortMapId === s.mapId && c.health > 0).map(c => ({ slot: c.hideoutSlot ?? 'sentry' + c.fortSentry, area: c.areaId, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE), asleep: !!c._wildernessLodSleeping,
         ...(c.rampartPost ? { state: c.state, weapon: c.def?.rangedWeaponKey, action: c._rangedAction?.kind || null, loaded: !!c._rangedLoaded,
           height: c.avatarRef?.group?.position.y, los: c._rangedLosDebug ? (c._rangedLosDebug.clear ? 'clear' : c._rangedLosDebug.kind + ':' + c._rangedLosDebug.id) : null } : {}) })) }));
   }

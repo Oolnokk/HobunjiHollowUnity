@@ -1647,7 +1647,7 @@
         clearanceTiles: clearance,
         requiresFlatGround: placement.requiresFlatGround !== false,
         minDistanceFromEntry,
-        acceptSite: clearOfForts(view), // Never relaxed: a camp under a fort's walls joins its sentries' fight.
+        acceptSite: clearOfForts(view, CAMP_TO_FORT_TILES), // Never relaxed: a camp under a fort's walls joins its sentries' fight.
         clearableTypes: _BANDIT_CLEARABLE_TYPES,
         rng: deps.rnd,
         avoidPoints,
@@ -1811,13 +1811,16 @@
     return instance;
   }
 
-  // Open ground kept between a ruined fort and another fort or a camp. Wall
-  // sentries shoot about 14 tiles, so this leaves each place its own fight.
-  const FORT_SPACING_TILES = 24;
-  function clearOfForts(view) {
+  // Open ground kept around a ruined fort. Idle bandits are simulated until the
+  // player is 18 tiles away (js/wilderness-simulation-lod.js), so two forts must
+  // be more than twice that apart for only one garrison to be awake; the rest is
+  // slack for a guard chasing toward the other. A camp only has to sit outside
+  // the reach of the wall sentries, who shoot about 14 tiles.
+  const FORT_TO_FORT_TILES = 48, CAMP_TO_FORT_TILES = 24;
+  function clearOfForts(view, gapTiles) {
     return site => [...(view.ruinedForts?.values() || [])].every(({ site: fort }) => Math.hypot(
       Math.max(0, fort.x - (site.x + site.w), site.x - (fort.x + fort.w)),
-      Math.max(0, fort.y - (site.y + site.h), site.y - (fort.y + fort.h))) >= FORT_SPACING_TILES);
+      Math.max(0, fort.y - (site.y + site.h), site.y - (fort.y + fort.h))) >= gapTiles);
   }
 
   // Reserves a ruined fort's ground (js/ruined-forts.js) like a camp footprint.
@@ -1830,7 +1833,7 @@
     const placement = locale.placement;
     const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
       rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry,
-      acceptSite: crowded ? null : clearOfForts(view) };
+      acceptSite: crowded ? null : clearOfForts(view, FORT_TO_FORT_TILES) };
     if (savedSite) Object.assign(options, { minDistanceFromEntry: 0, searchRadiusTiles: 0,
       preferredPoint: { col: savedSite.x + savedSite.w / 2, row: savedSite.y + savedSite.h / 2 } });
     const instance = window.TemporaryLocales.stamp(view, locale, options);
