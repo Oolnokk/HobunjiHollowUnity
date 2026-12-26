@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/combat/projectile-broadphase.js?v=script-97b5faf4d99d309f",
     "js/combat/projectile-trail-renderer.js?v=script-e7e557a62b13f590",
-    "js/combat/ranged-weapons.js?v=20261226h21757ab",
+    "js/combat/ranged-weapons.js?v=20261226h302b9ed",
     "js/combat/ranged-hud-reticle.js?v=20261212utilityCircle2",
     "js/combat/melee-hud-reticle.js?v=20261215reticleReach1",
     "js/combat/enemy-loadout-rules.js?v=20261213classFlurry1",

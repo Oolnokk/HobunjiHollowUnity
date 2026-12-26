@@ -147,7 +147,7 @@
       trailColors: [{ id: 'poisonedHealth' }, { id: 'poisonedStamina' }, { id: 'poisonedFooting' }],
     }),
     // Shattershot: the projectile bursts where it lands and is never left wedged. Unlocked by its pouch.
-    // Every burst strength stays at or below half of its unupgraded flask's.
+    // Every burst strength stays at or below half of its Potency 1 flask's.
     blastShattershot: Object.freeze({
       id: 'blastShattershot', label: 'Blast Shattershot', icon: '💣', shatter: 'blast', requiresPouch: true,
       flaskRecipeId: 'blastingFlask', radiusTiles: 0.9,
@@ -156,7 +156,7 @@
     }),
     flameShattershot: Object.freeze({
       id: 'flameShattershot', label: 'Flame Shattershot', icon: '🎇', shatter: 'groundFire', requiresPouch: true,
-      flaskRecipeId: 'fireFlask', radiusTiles: 0.55, fireSeconds: 3, fireBurn: 1.25,
+      flaskRecipeId: 'fireFlask', radiusTiles: 0.45, fireSeconds: 3, fireBurn: 1.25,
       desc: 'Shatters on impact into a tiny, short-lived fire patch. Thrown weapons leave nothing wedged behind.',
       trailColors: [{ id: 'fire', color: 0xff7a28 }],
     }),
@@ -2136,10 +2136,10 @@
     }
     const flask = window.AlchemySystem?.RECIPE_DEFS?.[ammo.flaskRecipeId];
     if (ammo.shatter === 'blast') {
-      const amount = Number(flask?.amount) || 18;
+      const amount = Number(flask?.amount) || 8;
       window.Shattercasks?.blastFromFlask?.(area, x, z, {
         y, radius: ammo.radiusTiles, terrainRadius: ammo.radiusTiles, silent: true, // The quieter shatter cue above replaces the flask boom.
-        damage: amount * share * RANGED_POWER_SCALE, minimumDamage: 4 * share * RANGED_POWER_SCALE, knockbackPxS: 110 * share * RANGED_POWER_SCALE, footingDamage: 12 * share * RANGED_POWER_SCALE, afflictionScale: 0.5 * share * RANGED_POWER_SCALE,
+        damage: amount * share * RANGED_POWER_SCALE, minimumDamage: 1.9 * share * RANGED_POWER_SCALE, knockbackPxS: 52 * share * RANGED_POWER_SCALE, footingDamage: 5.75 * share * RANGED_POWER_SCALE, afflictionScale: 0.24 * share * RANGED_POWER_SCALE,
         reason: ammo.label, responsibleActor: attacker, killCreditAttacker: attacker, sourceId: p.itemKey,
         extraTargets: deps.companionObjects || window.Combat?.deps?.companionObjects,
       });
