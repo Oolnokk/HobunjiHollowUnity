@@ -3980,6 +3980,7 @@ async function preloadAllPortraitSprites(cosmeticsData) {
 window.setPortraitConfig = setPortraitConfig;
 window.resolvePortraitAssetUrl = resolvePortraitAssetUrl; // Shared by material processors that must resolve source art through the same asset root as portrait rendering.
 window.getPortraitFighters = () => FIGHTERS;
+window.getPortraitSpeciesParents = speciesId => _speciesParentChain(speciesId); // Nearest first, from the species files' parentSpecies.
 window.preloadAllPortraitSprites = preloadAllPortraitSprites;
 window.preloadPortraitAsset = loadImg; // Startup full preload uses the same authored source cache as profile rendering.
 window.getPortraitXformPreset = getPortraitXformPreset;

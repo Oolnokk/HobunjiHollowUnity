@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 'use strict';
-// Babies and toddlers wear the Kenkari body of their own gender, fitted per species (docs/js/portrait-young-body.js).
+// Babies and toddlers wear a Kenkari body, fitted per species (docs/js/portrait-young-body.js).
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const root = path.resolve(__dirname, '../docs'), read = file => fs.readFileSync(path.join(root, 'js', file), 'utf8');
 const window = { PNGPlaneAvatar: { isChildAvatar: ({ npcRecord }) => npcRecord.role === 'child' } };
+const parents = { longoran: ['tletingan'], rakakoan: ['kenkari'], mammakhbuur: ['mashtzarr'] };
+window.getPortraitSpeciesParents = id => parents[id] || [];
 vm.runInNewContext(read('portrait-young-body.js'), { window });
 const api = window.PortraitYoungBody;
 
@@ -13,14 +15,17 @@ for (const [record, young] of [[child('baby'), true], [child('toddler'), true], 
 const grown = api.mark({}, child('toddler'));
 assert.equal(api.mark(grown, child('child')).portraitYoungBody, undefined, 'growing up restores the species body');
 
-const fighters = ['mao_ao', 'kenkari', 'mashtzarr', 'longoran', 'rakakoan'].flatMap(speciesId => ['male', 'female'].map(gender => ({ speciesId, gender })));
+const fighters = ['mao_ao', 'kenkari', 'mashtzarr', 'longoran', 'rakakoan', 'mammakhbuur'].flatMap(speciesId => ['male', 'female'].map(gender => ({ speciesId, gender })));
 const find = (speciesId, gender) => fighters.find(f => f.speciesId === speciesId && f.gender === gender), young = { portraitYoungBody: true };
-for (const gender of ['male', 'female']) assert.equal(api.bodyFor(young, find('mao_ao', gender), fighters), find('kenkari', gender), 'male for male, female for female');
+for (const fighter of fighters) {
+  const male = fighter.gender === 'male' && ['kenkari', 'rakakoan', 'mashtzarr', 'mammakhbuur'].includes(fighter.speciesId);
+  assert.equal(api.bodyFor(young, fighter, fighters), find('kenkari', male ? 'male' : 'female'), `${fighter.speciesId} ${fighter.gender}`);
+}
 assert.equal(api.bodyFor({}, find('mao_ao', 'male'), fighters), find('mao_ao', 'male'));
 const helper = { speciesId: 'mao_ao', gender: 'male' };
 assert.equal(api.bodyFor(young, helper, fighters), helper, 'one-off helper fighters keep their own torso');
 
-const wearer = find('mao_ao', 'male'), body = find('kenkari', 'male'), fit = api.offsetFor('mao_ao', 'male');
+const wearer = find('mao_ao', 'male'), body = find('kenkari', 'female'), fit = api.offsetFor('mao_ao', 'male');
 const front = api.transformFor(young, wearer, body), back = api.transformFor(young, wearer, body, true);
 const at = (t, x, y) => [t.a * x + t.e, t.d * y + t.f];
 const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${a} vs ${b}`));
