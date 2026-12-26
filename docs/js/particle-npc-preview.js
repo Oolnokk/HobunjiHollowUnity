@@ -9,7 +9,7 @@
   "js/character-rig-scale.js?v=20261221h4ee5f20",
   "js/portrait-breathing.js?v=20261214hed78731",
   "js/character-spine.js?v=20261202rigSpine1",
-  "js/hat-overflow-plane.js?v=20261212rearCoordinate2",
+  "js/hat-overflow-plane.js?v=20261226ha1a5875",
   "js/png-plane-avatar.js?v=20261220h2bad299",
   "js/species-pose-scaling.js?v=20261225h8d0a908",
   "js/character-dimensions.js?v=20261126neckAudit2",

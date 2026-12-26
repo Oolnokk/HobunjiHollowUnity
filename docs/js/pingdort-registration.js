@@ -109,6 +109,7 @@
     registerShoulderRest();
     return window.FlyingShoulderRest?.attach?.(actor,avatar,headRig,KIND)||false;
   }
+  const MESSENGER_COAT_HEX='#8a5f3c'; // Brown fur worn by the messenger birds (coop perch and mail courier).
   const SOURCE_COAT_HEX='#9dc09c'; // Approximate native sage-green pigment used as the existing animal shade-fill's luminance anchor.
   function recoloredImages(images,hex){
     const shadeFill=window.CreatureGeneticsRender?.recolorPixels; // Reuse the exact body-color math used by CreatureGeneticsRender for Stable and Farm.
@@ -132,6 +133,14 @@
       ctx.putImageData(frame,0,0);out[pose]=canvas;
     }
     return out;
+  }
+  // Still perched card in a chosen coat, for owners that build a plain animal plane instead of a flight rig.
+  // Resolves the authored PNG URL if the recolor is unavailable, so the bird always appears.
+  async function perchedSpriteUrl(hex){
+    try{
+      const perched=await loadImage(SPRITES.perched);
+      return recoloredImages({perched},hex)?.perched.toDataURL()||SPRITES.perched;
+    }catch(error){debug.failures++;debug.lastError=String(error);return SPRITES.perched;}
   }
   async function createRig(genotype=null){
     const {settings,images}=await loadRig();
@@ -174,6 +183,6 @@
   }
   configureLivestock(); // Must run before game.js snapshots LIVESTOCK_ITEM_KINDS and resources.
   registerShoulderRest(); // At load (js/flying-shoulder-rest.js precedes this file), so saved shoulder pets get the curl before wildlife init.
-  window.PingdortRegistration=Object.freeze({KIND,FERTILE_EGG,FARM_EGG,ZONES,SPRITES,PRESENTATION,register,configureLivestock,loadRig,createRig,shoulderHeadRig,attachShoulderRest,
+  window.PingdortRegistration=Object.freeze({KIND,FERTILE_EGG,FARM_EGG,ZONES,SPRITES,PRESENTATION,register,configureLivestock,loadRig,createRig,perchedSpriteUrl,MESSENGER_COAT_HEX,shoulderHeadRig,attachShoulderRest,
     debugSnapshot:()=>({...debug})});
 })();

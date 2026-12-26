@@ -1,6 +1,6 @@
 'use strict';
 // Regression for the blank Full Character Scale workspace and config.js THREE-before-load crash.
-const assert = require('node:assert/strict'); // Checks startup failures and unchanged road-height transforms.
+const assert = require('node:assert/strict'); // Checks startup failures and untouched road transforms.
 const fs = require('node:fs'); // Inspects the actual shipped modules, not an inline copy of their logic.
 const vm = require('node:vm'); // Runs early configuration with THREE intentionally missing.
 const { URL } = require('node:url'); // Supplies a real URL constructor to the isolated browser bootstrap fixture.
@@ -39,15 +39,8 @@ const road = {
 const scene = { children: [road], userData: {}, add(...objects) { this.children.push(...objects); return this; } };
 world.TownZoneBuildings = { init() {}, spawnTownBuildings() {} }; // Test the real late-bound global API wrapper.
 world.TownZoneBuildings.init({ getTownScene: () => scene, getTownZone: () => world.__hobunjiTownElevationMap });
-world.TownZoneBuildings.refreshTownVisualHeightFollowers();
-assert(precision(matrices[13], 2.2), 'first road uses original 2 plus sampled height .2');
-assert(precision(matrices[29], 4.5), 'second road uses original 4 plus sampled height .5');
-assert(precision(matrices[21], 2), 'nonuniform authored instance scale is unchanged');
-assert(mesh.instanceMatrix.needsUpdate, 'GPU instance buffer invalidated');
-matrices[21] = 99; // A rerun must restore the authored base transform, not retain an accidental edit.
-world.TownZoneBuildings.refreshTownVisualHeightFollowers();
-assert(precision(matrices[13], 2.2) && precision(matrices[29], 4.5), 'refresh never accumulates elevation offsets');
-assert(precision(matrices[21], 2), 'rerun restores source rotation and scale');
+world.TownZoneBuildings.spawnTownBuildings(); // Floor lift must tolerate startup without Three.js.
+assert(precision(matrices[13], 2) && precision(matrices[29], 4), 'config leaves road bricks to zone-grass-billboards.js');
 assert.equal(world.HobunjiTownSubtleElevation.groundYAt(1, 2), null,
   'optional raycast stays safe when Three.js has not been loaded');
 

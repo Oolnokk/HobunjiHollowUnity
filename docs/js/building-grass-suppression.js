@@ -312,14 +312,17 @@
     }
     const descriptor = Object.getOwnPropertyDescriptor(window, name); // Existing configurable descriptor is replaced with a one-time patching accessor.
     if (descriptor && !descriptor.configurable) return;
-    let value;
+    // Chain any accessor already waiting on this global (config.js hooks
+    // TownZoneBuildings to lift the town floor); replacing it silently drops it.
+    const priorGet = descriptor?.get, priorSet = descriptor?.set;
+    let value = descriptor?.value;
     Object.defineProperty(window, name, {
       configurable: true,
       enumerable: descriptor?.enumerable ?? true,
-      get() { return value; },
+      get() { return priorGet ? priorGet.call(window) : value; },
       set(next) {
-        value = next;
-        patch(next);
+        if (priorSet) priorSet.call(window, next); else value = next;
+        patch(priorGet ? priorGet.call(window) : value);
       },
     });
   }

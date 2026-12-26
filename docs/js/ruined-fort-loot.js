@@ -25,6 +25,9 @@
   const METAL_WEIGHTS = [['nativeCopper', 12], ['lowTinBronze', 18], ['tinBronze', 22], ['highTinBronze', 20], ['arsenicalBronze', 16], ['leadedBronze', 12]];
   const TABLE_ONLY = new Set(['dagger', 'fishingmace']);
   const SIDEWAYS = new Set(['fishingspear', 'bshuakauitl', 'plainsSword']); // Two-holder rack.
+  // What must clear the bricks behind each holder: its weapon's reach across and up.
+  const SEAT = { fortWeaponRack: { halfWidth: 0.62, seat: { proud: true, lifts: [-0.12, 0, 0.12], steps: 5 } },
+    fortWeaponHook: { halfWidth: 0.16, seat: { proud: true, lifts: [-0.7, -0.45, -0.2, 0, 0.3], steps: 1 } } };
   const HEAD_UP = new Set(['hatchet', 'workhammer', 'warhammer', 'kylie', 'warCleaver']); // Turned over; the rest hang blade down.
 
   const SPECIAL_AMMO = [
@@ -202,6 +205,9 @@
     return open;
   }
 
+  // Whether a wall spot is at the end of its wall, where a rack's long weapon would run into the side wall.
+  const cornered = ([x0, y0, x1, y1], [c, r, wall]) => (wall === 'n' || wall === 's' ? c === x0 || c === x1 : r === y0 || r === y1);
+
   // Which walls take shelves and weapon holders. Depends only on the map, so the
   // torches can keep off them. tall: tiles with tall furniture against the wall.
   function wallPlan(mapId, interior, uses, tall) {
@@ -210,7 +216,9 @@
     const out = [], used = new Set(); // Wall faces (tile + side) already taken.
     const take = (room, limit, kind, purpose) => {
       let taken = 0;
-      for (const [col, row, wall] of wallSpots(interior, room, busy, rng)) {
+      const spots = wallSpots(interior, room, busy, rng);
+      if (kind === 'weapon') spots.sort((a, b) => cornered(interior.rooms[room], a) - cornered(interior.rooms[room], b));
+      for (const [col, row, wall] of spots) {
         if (taken >= limit) break;
         if (used.has(col + ',' + row + wall)) continue;
         used.add(col + ',' + row + wall);
@@ -442,10 +450,10 @@
 
   // Where a wall-backed piece stands: on the wall face of `col,row`, clear of the bricks.
   // Where a fitting goes so that its back, `back` behind its origin, meets the masonry.
-  function against(scene, floorY, col, row, wall, height, along = 0, back = 0) {
+  function against(scene, floorY, col, row, wall, height, along = 0, back = 0, halfWidth = 0.39, seat) {
     const [dx, dz, rotY] = WALL[wall];
     const x = col + 0.5 + Math.abs(dz) * along, z = row + 0.5 + Math.abs(dx) * along;
-    const reach = (root.RuinedFortLocks?.wallSeat?.(root.THREE, scene, { x, y: floorY + height, z }, dx, dz, 0.39) ?? 0.5) - back;
+    const reach = (root.RuinedFortLocks?.wallSeat?.(root.THREE, scene, { x, y: floorY + height, z }, dx, dz, halfWidth, seat) ?? 0.5) - back;
     return { x: x + dx * reach, z: z + dz * reach, rotY };
   }
 
@@ -494,6 +502,10 @@
     }
 
     const jobs = [];
+    const holderAt = (spot, key) => {
+      const floorY = floorAt(spot.col, spot.row);
+      return { ...against(scene, floorY, spot.col, spot.row, spot.wall, HOOK_Y, 0, 0, SEAT[key].halfWidth, SEAT[key].seat), y: floorY + HOOK_Y, col: spot.col, row: spot.row };
+    };
     onWall.forEach((weapon, i) => {
       const spot = weaponWalls[i], rack = weapon.place === 'rack';
       if (isTaken(weapon.id)) return; // The empty holder stays.
@@ -505,12 +517,11 @@
         v: drop, normal: rack ? 0.055 : 0.078, preset: 'flat', icon: weapon.def.icon,
         rotation: { x: 0, y: 0, z: turn }, half: rack ? 0.45 : 0.16, high: rack ? 0.3 : 0.9, low: rack ? -0.15 : -0.45,
       }).then(record => { record.scale = length; return record; }); // Authored height is the weapon's length, however it is turned.
-      jobs.push(stand(weapon.id, rack ? 'fortWeaponRack' : 'fortWeaponHook',
-        { ...against(scene, floorAt(spot.col, spot.row), spot.col, spot.row, spot.wall, HOOK_Y), y: floorAt(spot.col, spot.row) + HOOK_Y, col: spot.col, row: spot.row }, [item]));
+      const holder = rack ? 'fortWeaponRack' : 'fortWeaponHook';
+      jobs.push(stand(weapon.id, holder, holderAt(spot, holder), [item]));
     });
     // An unused weapon holder still hangs, so the armory reads as one.
-    weaponWalls.slice(onWall.length).forEach((spot, i) => jobs.push(stand('empty' + i, 'fortWeaponHook',
-      { ...against(scene, floorAt(spot.col, spot.row), spot.col, spot.row, spot.wall, HOOK_Y), y: floorAt(spot.col, spot.row) + HOOK_Y, col: spot.col, row: spot.row }, [])));
+    weaponWalls.slice(onWall.length).forEach((spot, i) => jobs.push(stand('empty' + i, 'fortWeaponHook', holderAt(spot, 'fortWeaponHook'), [])));
 
     // ── Shelf stock ─────────────────────────────────────────────────
     const reagents = Object.keys(root.AlchemySystem?.REAGENT_DEFS || {}).filter(key => deps.ITEM_DEFS[key]);

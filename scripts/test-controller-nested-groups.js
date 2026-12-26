@@ -148,8 +148,10 @@ const rebuild = async target => { for (const observer of observers) observer([{ 
   replacementA.disabled = true; await rebuild(replacementGroup);
   assert.equal(ui.focusedElement(), replacementGroup, 'a section remains reachable for reading when all its actions are disabled');
   press('confirm');
-  assert.equal(ui.focusedElement(), replacementGroup, 'read-only group keeps its highlight when entered');
+  assert.equal(ui.focusedElement(), replacementA, 'a disabled button can be highlighted and read inside its section');
+  const clicksBefore = replacementA.clicks; // Confirm must never activate it.
   press('confirm');
+  assert.equal(replacementA.clicks, clicksBefore, 'Confirm does not activate a disabled button');
   assert.equal(ui.debugState().groupDepth, 1, 'repeated Confirm cannot recursively enter a read-only group');
   press('cancel');
   press('cancel'); assert.equal(close.clicks, 1, 'root Back uses the existing close action');
