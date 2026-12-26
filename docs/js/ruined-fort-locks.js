@@ -158,23 +158,27 @@
   // flame, and a fire source a torch can be lit from.
   const torches = new Map(); // area -> [{ visual, light }]
   // How far into (dx, dz) a fitting's back has to sit to meet the masonry: rays
-  // from the tile at three points across it, keeping the deepest so no part of
-  // it hangs in the air. Falls back to the tile's edge.
-  function wallSeat(THREE, parent, { x, y, z }, dx, dz, halfWidth) {
+  // from the tile at points across it (and at `lifts` above and below), keeping
+  // the deepest so no part of it hangs in the air. `proud` keeps the nearest
+  // instead, for thin fittings that the standing-out bricks would swallow.
+  // Falls back to the tile's edge.
+  function wallSeat(THREE, parent, { x, y, z }, dx, dz, halfWidth, { proud = false, lifts = [0], steps = 1 } = {}) {
     const bricks = [];
     parent.updateMatrixWorld?.(true);
     parent.traverse?.(o => { if (o.isInstancedMesh && o.name?.startsWith('Wall:')) bricks.push(o); });
-    let deepest = null;
+    let found = null;
     if (bricks.length) {
       const ray = new THREE.Raycaster(), direction = new THREE.Vector3(dx, 0, dz), origin = new THREE.Vector3();
-      for (const across of [-halfWidth, 0, halfWidth]) {
-        ray.set(origin.set(x + Math.abs(dz) * across, y, z + Math.abs(dx) * across), direction);
+      for (const lift of lifts) for (let i = -steps; i <= steps; i++) {
+        const across = halfWidth * i / steps;
+        ray.set(origin.set(x + Math.abs(dz) * across, y + lift, z + Math.abs(dx) * across), direction);
         ray.far = 1;
         const hit = ray.intersectObjects(bricks, false)[0];
-        if (hit) deepest = Math.max(deepest ?? 0, hit.distance);
+        // A much nearer hit is a side wall met by a ray past the corner, not the wall behind.
+        if (hit && (!proud || hit.distance > 0.25)) found = found === null ? hit.distance : (proud ? Math.min : Math.max)(found, hit.distance);
       }
     }
-    return (deepest ?? 0.5) + 0.02;
+    return (found ?? 0.5) + (proud ? 0 : 0.02);
   }
 
   function buildTorches(THREE, scene, area, spots) {
