@@ -104,6 +104,17 @@ assert(Math.abs(converged.point.x-(converged.point.y-1)*0.1)<1e-9,'point remains
 elevated.mobileArchCombatAim={angle:0};
 assert(elevated._computePlayerPerspectiveTarget().rayDistance>150,'manual attack returns to horizon depth');
 elevated.mobileArchCombatAim=null;
+// Lock-on just swapped to another enemy and the camera is still turning: the aim point must never land
+// behind or beside the player, or the next lunge is launched backwards.
+{
+  const aim=vm.runInContext('mobileAutoAimWorld',elevated),saved=[aim.x,aim.y,aim.z],savedRay=elevated.currentPlayerAimRay;
+  elevated.currentPlayerAimRay=()=>({origin:{x:-4,y:0.55,z:0},direction:{x:1,y:0,z:0}}); // Camera four tiles behind the player.
+  const depthFor=(x,z)=>{aim.x=x;aim.y=0.55;aim.z=z;return elevated._computePlayerPerspectiveTarget().rayDistance;};
+  assert(depthFor(-2,1)>150,'a new target between the camera and the player keeps the forward horizon');
+  assert(depthFor(0.2,3)>150,'a new target off to the side keeps the forward horizon');
+  assert.equal(depthFor(2,0.1),6,'a target the camera has turned onto still sets the convergence depth');
+  [aim.x,aim.y,aim.z]=saved;elevated.currentPlayerAimRay=savedRay;
+}
 elevated.target.blocked=true;
 for(let i=0;i<90;i++)elevated.updateMobileAutoTargetCamera(1/60);
 assert.equal(vm.runInContext('mobileAutoElevatedTarget',elevated),null,'persistent obstruction clears the elevated lock view');
