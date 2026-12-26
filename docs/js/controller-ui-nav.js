@@ -39,7 +39,8 @@
   //                     panels in this game need this on precisely nothing,
   //                     since almost everything here is already a <button>.
   //   data-ctrl-inspect allows a disabled control to be highlighted/read;
-  //                     Confirm still cannot activate it.
+  //                     Confirm still cannot activate it. Disabled buttons
+  //                     get this automatically.
   //   data-ctrl-group   optional, makes a nested section one selectable group.
   //                     Confirm enters; Back returns to the whole section.
   //                     Existing menu sections, inventories, perk trees and
@@ -82,7 +83,7 @@
     mpInventory: ['invGridArea', 'invEquipSection', 'invKeySection', 'invPackClothing'],
     mpFarm: ['farmSectionLayout', 'farmSectionLivestock', 'farmPageProduction', 'farmSectionStorage', 'farmPageBuildings', 'farmPageHousehold', 'farmSectionProductionBuildings', 'farmSectionFoodProcessing', 'farmSectionDew', 'farmSectionBuildings', 'farmSectionCustomize', 'farmSectionFurniture', 'farmSectionAppearance', 'farmSectionFamily', 'farmhandsSection'],
     mpTasks: ['tasksSectionQuestLog', 'tasksSectionRumors', 'tasksSectionWanted'],
-    mpSettings: ['settingsSectionAudio', 'settingsSection7', 'settingsSection6', 'settingsSection0', 'settingsSection8', 'settingsSection1', 'settingsSection9', 'settingsSection10', 'settingsSection11', 'settingsSection2', 'settingsSection3', 'settingsSection4', 'settingsSection5'],
+    mpSettings: ['settingsSectionAudio', 'settingsSectionDisplay', 'settingsSection7', 'settingsSection6', 'settingsSection0', 'settingsSection8', 'settingsSection1', 'settingsSection9', 'settingsSection10', 'settingsSection11', 'settingsSection2', 'settingsSection3', 'settingsSection4', 'settingsSection5'],
   });
   const subtabsByGroup = new Map(); // Active section ownership also keeps hidden siblings restorable after rebuilds and modal handoffs.
   const lastSubtabByGroupKey = new Map(); // Keeps each menu pane's last controller section across close/reopen and DOM replacement.
@@ -198,6 +199,7 @@
   const lastFocusedByGroup = new WeakMap(); // Remembers the control selected when leaving an entered section.
   const knownPanels = new Set(); // Reused by visibility reconciliation so gameplay never scans the entire DOM for panel roots.
   let currentTarget = null;
+  let currentWasDisabled = false; // A selection the player chose while locked may stay locked across a rebuild.
   let lastBlockedActivation = null; // Exposed by debugState() so a controller-only player can see why an off-screen Confirm was ignored.
   let lastCancelRoute = null; // Mobile diagnostics show whether Back left a nest, clicked a close button or delegated Escape.
   let focusPath = null; // Remembers the active control through in-panel DOM rebuilds.
@@ -300,7 +302,9 @@
     if (!el || el.nodeType !== 1) return false;
     if (el.hasAttribute('data-ctrl-transparent')) return false;
     if (el.closest('[data-ctrl-skip]')) return false;
-    if (isDisabled(el) && !el.hasAttribute('data-ctrl-inspect')) return false;
+    // Disabled buttons stay selectable so a controller can read what is locked or unaffordable (and scroll to it);
+    // Confirm still cannot activate them.
+    if (isDisabled(el) && !el.hasAttribute('data-ctrl-inspect') && !el.matches('button, [role="button"]')) return false;
     if (el.hasAttribute('tabindex') && Number(el.getAttribute('tabindex')) < 0 && !el.hasAttribute('data-ctrl-item') && !el.matches(GROUP_SELECTOR)) return false;
     return isVisible(el);
   }
@@ -387,7 +391,7 @@
     if (!isGroup(target)) return target;
     if (subtabsByGroup.has(target) && target.closest?.('#menuPanel')) return target; // Actual page owners remain enterable even with one visible action.
     const children = directTargets(target, panel); // A single route is transparent; read-only sections remain selectable for inspection.
-    return children.length === 1 && !children[0].hasAttribute('data-ctrl-group-open') ? projectSingleChild(children[0], panel) : target;
+    return children.length === 1 && !isDisabled(children[0]) && !children[0].hasAttribute('data-ctrl-group-open') ? projectSingleChild(children[0], panel) : target;
   }
 
   function navigationTargets(panel) {
@@ -534,8 +538,9 @@
     // Never default-focus the panel's own close/cancel button — a stray A
     // press on first opening a panel shouldn't be able to instantly back
     // back out of it again.
-    const preferred = targets.filter(el => !isPanelCloseControl(el));
-    const pool = preferred.length ? preferred : targets;
+    const open = targets.filter(el => !isPanelCloseControl(el));
+    const enabled = open.filter(el => !isDisabled(el)); // Start on something usable when there is one.
+    const pool = enabled.length ? enabled : open.length ? open : targets;
     if (!pool.length) return null;
     return pool.reduce((best, el) => {
       if (!best) return el;
@@ -591,6 +596,7 @@
     passiveRecoveredTarget = null; // Explicit navigation and panel/category changes supersede a passive rebuild recovery.
     if (currentTarget && currentTarget !== el) navClassRemove(currentTarget, 'ctrl-nav-focus');
     currentTarget = el || null;
+    currentWasDisabled = !!el && isDisabled(el);
     if (!currentTarget) { focusPath = null; return; }
     rememberFocusPath(currentTarget);
     if (!currentTarget.classList.contains('ctrl-nav-focus')) navClassAdd(currentTarget, 'ctrl-nav-focus');
@@ -613,7 +619,9 @@
       if (!currentTarget.classList.contains('ctrl-nav-focus')) navClassAdd(currentTarget, 'ctrl-nav-focus');
       return;
     }
-    setFocus(recoverFocusTarget(panel, targets) || pickDefaultTarget(panel, targets) || navigationRoot(panel), { scroll: !passive && !scrolledSelection });
+    // Using up an action (last perk point, last item) hands focus to a usable neighbour, not the now-disabled button.
+    const usable = currentWasDisabled ? targets : targets.filter(target => !isDisabled(target));
+    setFocus(recoverFocusTarget(panel, usable) || recoverFocusTarget(panel, targets) || pickDefaultTarget(panel, targets) || navigationRoot(panel), { scroll: !passive && !scrolledSelection });
     if (passive) passiveRecoveredTarget = currentTarget; // Passive DOM repair must never drag a shop, inventory or other menu away from its reading position.
   }
 
@@ -826,7 +834,10 @@
     }
     if (isDisabled(currentTarget)) return; // Inspectable locked effects can glow without bypassing purchase prerequisites.
     if (currentTarget.tagName === 'SELECT' || (currentTarget.tagName === 'INPUT' && currentTarget.type === 'range')) { currentTarget.focus(); return; }
-    if (isTextEditable(currentTarget)) { currentTarget.blur(); return; }
+    if (isTextEditable(currentTarget)) {
+      if (!window.ControllerKeyboard?.open(currentTarget)) currentTarget.blur(); // js/controller-keyboard.js
+      return;
+    }
     if (currentTarget.tagName === 'INPUT' && (currentTarget.type === 'checkbox' || currentTarget.type === 'radio')) {
       clickOnScreen(currentTarget, 'confirm');
       return;
@@ -967,7 +978,7 @@
     }
     const group = packFilterGroup || findTabGroup(panel);
     if (!group) return;
-    const items = Array.from(group.children).filter(el => !el.hidden && (isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el) && !isDisabled(el))));
+    const items = Array.from(group.children).filter(el => !el.hidden && !isDisabled(el) && (isNavTarget(el) || (el.matches?.(NAV_SELECTOR) && isVisible(el))));
     if (!items.length || (packFilterGroup && items.length === 1)) return;
     let idx = items.findIndex(el => el === currentTarget || el.classList.contains('active'));
     if (idx < 0) idx = 0;

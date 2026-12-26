@@ -61,7 +61,7 @@
       if (!categories.has(id)) categories.set(id,[]);
       categories.get(id).push(choice);
     }
-    let html='<label for="festivalOfferingFilter"><strong>Find an offering</strong></label><input data-ctrl-skip id="festivalOfferingFilter" data-offering-filter class="festival-offering-search" type="search" placeholder="Search items, traits or fortunes" value="'+esc(offeringFilter)+'" autocomplete="off">';
+    let html='<label for="festivalOfferingFilter"><strong>Find an offering</strong></label><input id="festivalOfferingFilter" data-offering-filter class="festival-offering-search" type="search" placeholder="Search items, traits or fortunes" value="'+esc(offeringFilter)+'" autocomplete="off">';
     html+='<p class="festival-note">Use A to enter a fortune category and select an offering, then A to confirm; B returns to your previous selection. Different animal genotypes, including hidden carriers, remain separate. Identical genotypes may stack. One offering replaces the previous fortune.</p>';
     for (const [id,rows] of categories) {
       const firstCategory = id === categories.keys().next().value; // The first group starts controller focus above the long inventory grid.

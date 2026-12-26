@@ -203,9 +203,13 @@ function createWindow() {
     show: false, backgroundColor: '#12191b', icon: desktopIcon,
     webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false,
+      preload: path.join(__dirname, 'game-preload.cjs'),
     },
   });
   mainWindow = win;
+  for (const state of ['enter-full-screen', 'leave-full-screen']) {
+    win.on(state, () => win.webContents.send('hobunji:fullscreen', state === 'enter-full-screen'));
+  }
   closeGuard = createWindowCloseGuard({
     win, dialog,
     saveBeforeClose: () => saveGameBeforeExit(win), // Existing folder/browser final-save policy remains authoritative.
@@ -235,6 +239,15 @@ function createWindow() {
   void win.loadURL(gameLaunchUrl(process.argv));
 }
 
+// Settings → Display fullscreen button (game-preload.cjs). Only the game window may drive it.
+function handleGameFullscreen(channel, action) {
+  ipcMain.handle(channel, event => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed() || event.sender !== win.webContents || !isGameUrl(event.sender.getURL())) return false;
+    return action(win);
+  });
+}
+
 // Never run two separate desktop processes against the same local save profile.
 const singleInstance = app.requestSingleInstanceLock(); // A second launch focuses the existing window instead of starting another writer.
 if (!singleInstance) {
@@ -248,6 +261,12 @@ if (!singleInstance) {
   app.whenReady().then(() => {
   app.setAppUserModelId(isFriendsEdition ? 'com.oolnokk.hobunjihollow.tester' : 'com.oolnokk.hobunjihollow');
   registerAssets();
+  handleGameFullscreen('hobunji:is-fullscreen', win => win.isFullScreen());
+  handleGameFullscreen('hobunji:toggle-fullscreen', win => {
+    const next = !win.isFullScreen();
+    win.setFullScreen(next);
+    return next;
+  });
   folderPermissions = configureSaveFolderPermissions({
     session: session.defaultSession, dialog, getGameWindow: () => mainWindow,
   });

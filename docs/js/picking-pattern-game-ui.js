@@ -17,6 +17,7 @@
   function openEditor(onClose) {
     const overlay = document.createElement('div');
     overlay.id = 'pickingPatternEditor';
+    overlay.setAttribute('data-ctrl-panel', ''); // Controller B can close it.
     overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;background:#090e17';
     const frame = document.createElement('iframe');
     frame.src = EDITOR_SRC;

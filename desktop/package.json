@@ -30,6 +30,7 @@
       "window-close-guard.cjs",
       "update-controller.cjs",
       "update-preload.cjs",
+      "game-preload.cjs",
       "update.html",
       "update-ui.js",
       "package.json"
