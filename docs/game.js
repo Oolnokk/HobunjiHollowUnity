@@ -15426,6 +15426,7 @@
           appliedDyes: rec?.appliedDyes || {},
         }));
         if (!profile) return null;
+        window.PortraitHeadLayers?.mark(profile, rec); // Babies, toddlers and children: head art scales on its own planes (js/portrait-head-layers.js).
 
         const namedAnimalKind = window.NamedAnimalNpc?.creatureKindForProfile?.(profile, { npcRecord: rec }) || null; // Creature identity is resolved before NPC-specific presentation so animals inherit their species pipeline first.
         const namedAnimalDef = namedAnimalKind ? CREATURE_DB[namedAnimalKind] || null : null; // Reuses the exact wildlife size/speed/sprite definition instead of parallel NPC constants.

@@ -147,7 +147,7 @@
   });
 
   const imageCache = new Map();
-  const activeArmClipsByCanvas = new WeakMap();
+  const activeArmClipsByCanvas = new WeakMap(); // Keyed by the canvas being rendered; a child's layer runs name it as hobunjiPortraitTarget.
   const armClipStateCache = new Map(); // Reuses expensive source-pixel arm cuts across repeated portrait redraws and area transitions.
   const armClipCacheStats = { hits: 0, misses: 0, builds: 0 }; // Exposed by debugSnapshot() so mobile profiling can confirm the cache is actually winning.
   const ARM_CLIP_CACHE_LIMIT = 64; // Bounds cached processed arm canvases while still covering every authored species/gender/profile variant in normal play.
@@ -573,7 +573,7 @@
   const originalDrawPortraitLayer = global.drawPortraitLayer;
   if (typeof originalDrawPortraitLayer === 'function' && !originalDrawPortraitLayer.__hobunjiArmCloudClip) {
     const clippedDrawPortraitLayer = function drawPortraitLayerWithArmCloudClip(ctx, image, xform, tint, sourceKey) {
-      const state = activeArmClipsByCanvas.get(ctx?.canvas);
+      const state = activeArmClipsByCanvas.get(ctx?.canvas?.hobunjiPortraitTarget || ctx?.canvas);
       const clipped = state?.clips?.get(String(sourceKey || ''));
       if (!clipped) return originalDrawPortraitLayer.call(this, ctx, image, xform, tint, sourceKey);
       return originalDrawPortraitLayer.call(this, ctx, clipped, xform, tint, `${sourceKey}#${state.cacheSuffix}`);
@@ -589,7 +589,7 @@
       ctx, image, xform, tint, breathingComposer, speciesId, gender, nowMs,
       phaseOffsetMs, seatId, staticDeform, sourceKey
     ) {
-      const state = activeArmClipsByCanvas.get(ctx?.canvas);
+      const state = activeArmClipsByCanvas.get(ctx?.canvas?.hobunjiPortraitTarget || ctx?.canvas);
       const clipped = state?.clips?.get(String(sourceKey || ''));
       if (!clipped) {
         return originalDrawPortraitLayerWarped.call(

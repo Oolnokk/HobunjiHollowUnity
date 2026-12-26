@@ -158,6 +158,7 @@
     if (index < 0 || !skeleton.boneInverses?.[index]) return false;
     const rest = skeleton.boneInverses[index].clone().multiply(plane.bindMatrix);
     rest.decompose(group.position, group.quaternion, group.scale);
+    for (const mesh of group.children) mesh.position.z += Math.sign(mesh.position.z) * (rig.portraitLayers?.frontZ || 0); // Children: in front of the separate head planes too.
     bone.add(group);
     return true;
   }

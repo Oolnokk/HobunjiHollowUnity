@@ -803,6 +803,12 @@
     const portraitSize = Math.max(64, Number(frontCanvas.width) || 200);
     const backCanvas = Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize });
     const headCanvas = Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize });
+    const childRecord = window.HobunjiOnboarding?.creatorSessionInfo?.()?.child ? { role: 'child' } : null;
+    const childFront = childRecord && window.PortraitHeadLayers ? Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize }) : null;
+    if (childFront) { // Child sessions need the head/body layers recorded; the 2D creator canvas was painted without them.
+      window.PortraitHeadLayers.mark(profile, childRecord);
+      await window.NpcAvatarPreview.renderProfileToCanvas(childFront, profile, { forceEyesOpen: true });
+    }
     await window.NpcAvatarPreview.renderProfileToCanvas(backCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
     await window.NpcAvatarPreview.renderProfileToCanvas(headCanvas, profile, { onlyHeadSprite: true, forceEyesOpen: true });
     if (buildGeneration !== previewBuildGeneration || previewScene !== sceneState || !sceneState.canvas.isConnected) return;
@@ -814,7 +820,7 @@
 
     const avatarCfg = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar || {};
     const baseWidth = Number(avatarCfg.worldModelWidth) > 0 ? Number(avatarCfg.worldModelWidth) : 0.9;
-    const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, frontCanvas, {
+    const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, childFront || frontCanvas, {
       backCanvas,
       headCanvas,
       neckRig: true,
@@ -826,7 +832,7 @@
       modelHeight: baseWidth,
       name: `${group.name}_portrait`,
       userData: { source: 'onboarding-character-creator', nonInteractive: true },
-      ...(window.HobunjiOnboarding?.creatorSessionInfo?.()?.child ? { npcRecord: { role: 'child' } } : {}), // In-game dream-child sessions preview real child proportions (PNGPlaneAvatar.childScaleFor).
+      ...(childRecord ? { npcRecord: childRecord } : {}), // In-game dream-child sessions preview real child proportions (PNGPlaneAvatar.childScaleFor).
     });
     model.userData.proceduralHandParent = group;
     model.userData.rigAvatarProfile = profile;

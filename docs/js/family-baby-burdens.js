@@ -50,6 +50,26 @@
     return { x: Number(scale?.x) || 1, y: Number(scale?.y) || 1, z: Number(scale?.z) || 1,
       offsetX: Number(offset?.x) || 0, offsetY: Number(offset?.y) || 0, offsetZ: Number(offset?.z) || 0 };
   }
+  // The infant's separate head/clothing planes (js/portrait-head-layers.js), baked in the same pose as the body plane.
+  function addLayerProxies(THREE, group, model, base) {
+    for (const layer of window.PNGPlaneAvatar?.portraitLayerMeshes?.(model) || []) {
+      const posed = window.PNGPlaneAvatar.meshBudget?.bakeStaticPortraitForCarry?.(THREE, layer);
+      if (!posed?.geometry) continue;
+      const mesh = new THREE.Mesh(posed.geometry, layer.material.map((source, index) => {
+        const material = makeFaceMaterial(THREE, source.map, index ? 'baby_carry_back' : 'baby_carry_front');
+        material.visible = source.visible;
+        return material;
+      }));
+      mesh.name = 'baby_carried_portrait_layer';
+      mesh.position.copy(base.position);
+      mesh.userData.noOutline = true;
+      mesh.userData.hobunjiFamilyBabyPhysicalCarry = true;
+      group.add(mesh);
+      window.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh);
+      window.HobunjiPortraitOutlineParity?.installMeshHook?.(mesh);
+    }
+  }
+  function layerVersion(data) { return data?.neckRig?.portraitLayers?.version || 0; }
   function createProxy(child, walker) {
     const THREE = window.THREE, { model, data, front, back } = portraitArt(walker);
     if (!THREE?.Group || !THREE?.Mesh || !THREE?.PlaneGeometry || !front) return null;
@@ -84,6 +104,7 @@
       // Color layering disables stowed depth writes; use the existing PNG depth-only replay and visible-pose adapter.
       window.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh);
       window.HobunjiPortraitOutlineParity?.installMeshHook?.(mesh);
+      addLayerProxies(THREE, group, model, mesh);
     } else {
       const geometry = new THREE.PlaneGeometry(width, height); // Simple fallback for rigid or not-yet-rigged NPCs.
       for (const [texture, rear] of [[front, false], [back, true]]) {
@@ -112,7 +133,7 @@
       familyBabyArtMode: baked?.geometry ? 'posed-rig' : 'flat-portrait',
       familyBabyRearArt: data.backTextureUsesSilhouette ? 'colored-front-fallback' : 'authored-back',
     });
-    proxySources.set(group, { model, geometry: skinned?.geometry || null, headPose }); // Bone offset changes must also refresh rigid carry art. // Reference-only invalidation never pollutes save/debug serialization.
+    proxySources.set(group, { model, geometry: skinned?.geometry || null, headPose, layers: layerVersion(data) }); // Bone offset changes must also refresh rigid carry art. // Reference-only invalidation never pollutes save/debug serialization.
     return group;
   }
   function disposeVisual(group) {
@@ -133,7 +154,7 @@
     const height = Math.max(.05, Number(data.portraitModelHeight) || width);
     const head = headPoseOf(data), source = data.neckRig?.skinnedPlane?.geometry || null;
     const original = proxySources.get(group);
-    const rebuilt = original?.model !== model || original?.geometry !== source
+    const rebuilt = original?.model !== model || original?.geometry !== source || original?.layers !== layerVersion(data)
       || original?.headPose.x !== head.x || original?.headPose.y !== head.y
       || original?.headPose.z !== head.z
       || original?.headPose.offsetX !== head.offsetX || original?.headPose.offsetY !== head.offsetY

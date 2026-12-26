@@ -336,6 +336,7 @@
     const ctx = target.getContext('2d'); // Full-canvas copy keeps clothing, dyes, face, and current authored portrait composition intact.
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(source, 0, 0, target.width, target.height);
+    window.PortraitHeadLayers?.copy(target, source); // Children's head/body runs travel with the pixels.
     return true;
   }
 

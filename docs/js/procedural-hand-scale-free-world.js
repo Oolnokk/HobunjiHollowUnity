@@ -255,6 +255,7 @@
     const userData = avatarRoot?.userData, head = childHeadScaleX(userData);
     if (!childArmSpanSignature(avatarRoot)) return 1;
     const compile = global.PNGPlaneAvatar?.compilePortraitNeckTurnSample;
+    const layered = !!userData.neckRig?.portraitLayers; // Head on its own planes: this child's shoulders no longer spread, only the adult's did.
     const neckX = Number(userData.neckRig?.neckLocal?.x), profile = characterProfileForRig({ speciesId, gender });
     if (!compile || !Number.isFinite(neckX)) return 1;
     const metrics = metricsForAvatarRoot(avatarRoot, profile);
@@ -272,11 +273,16 @@
         x = (point.x / 200 - .5) * metrics.modelWidth; y = (.5 - point.y / 200) * metrics.modelHeight;
       }
       const sample = armSpanSamples[side];
-      compile(avatarRoot, { x, y, z: 0 }, sample); // [4] weighted x and [7] weight belong to the head-scale bone.
       span.rest += sign * x;
+      if (layered) {
+        global.PNGPlaneAvatar.adultHeadScaleSample(avatarRoot, { x, y }, sample);
+        span.scaled += sign * (sample[0] - neckX * sample[1]);
+        continue;
+      }
+      compile(avatarRoot, { x, y, z: 0 }, sample); // [4] weighted x and [7] weight belong to the head-scale bone.
       span.scaled += sign * (sample[4] - neckX * sample[7]);
     }
-    const adultSpan = span.rest + (head.adult - 1) * span.scaled, childSpan = span.rest + (head.child - 1) * span.scaled;
+    const adultSpan = span.rest + (head.adult - 1) * span.scaled, childSpan = span.rest + (layered ? 0 : (head.child - 1) * span.scaled);
     const factor = childSpan / adultSpan;
     return Number.isFinite(factor) && factor > 0 ? factor : 1;
   }

@@ -169,7 +169,7 @@
     const config=global.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{};
     const width=Number(config.worldModelWidth)||.9;
     const options={backCanvas:back,headCanvas:baseHead,profile,npcRecord:npc,appearance:npc.appearance,speciesId,gender,
-      modelWidth:width,modelHeight:width,neckRig:true,meshBudget:'npc',name:'statue_native_avatar'};
+      modelWidth:width,modelHeight:width,neckRig:true,meshBudget:'npc',portraitLayers:false,name:'statue_native_avatar'};
     const floor=new THREE.Group();floor.userData.hobunjiCharacterRigScaleRoot=true;
     const model=avatar.buildSinglePlaneAvatarModel(THREE,front,options);
     let legs=null,hands=null,pants=null,stance=null;

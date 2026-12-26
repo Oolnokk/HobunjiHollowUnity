@@ -9,8 +9,8 @@
   "js/character-rig-scale.js?v=20261221h4ee5f20",
   "js/portrait-breathing.js?v=20261214hed78731",
   "js/character-spine.js?v=20261202rigSpine1",
-  "js/hat-overflow-plane.js?v=20261226ha1a5875",
-  "js/png-plane-avatar.js?v=20261220h2bad299",
+  "js/hat-overflow-plane.js?v=20261226h8c02fcd",
+  "js/png-plane-avatar.js?v=20261226h794e7bd",
   "js/species-pose-scaling.js?v=20261225h8d0a908",
   "js/character-dimensions.js?v=20261126neckAudit2",
   "js/transform-dump-utils.js?v=20261017h3ce7f8d",
@@ -38,7 +38,7 @@
   "js/sprite-recolor.js?v=20261225h3d55395",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261225h43bc882",
-  "js/npc-wardrobe.js?v=20261213materialColors2",
+  "js/npc-wardrobe.js?v=20261226hb211ec4",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
   "js/pants-garment-renderer.js?v=20261226h7c3a4f7",
@@ -72,6 +72,7 @@
     await prepare();
     const T=global.THREE,profile=global.NpcAvatarPreview.buildProfileFromNpcExport(record);
     if(!profile)throw new Error('Could not build the authored NPC profile.');
+    global.PortraitHeadLayers?.mark(profile,record);
     const cfg=global.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{},width=cfg.worldModelWidth??.9,size=cfg.previewPortraitCanvasSize??200;
     const bake=async opts=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=size;await global.NpcAvatarPreview.renderProfileToCanvas(canvas,profile,{forceEyesOpen:true,...opts});return canvas;};
     const front=await bake({}),head=await bake({onlyHeadSprite:true}),back=await bake({portraitView:'behind'});

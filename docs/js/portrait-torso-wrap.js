@@ -41,6 +41,7 @@
   const stateByMaterial=new WeakMap(); // Portrait material (or clone) -> its portrait's shape state.
   const frozenByMaterial=new WeakMap(); // Ghost-only copies of the canonical shape uniforms; no references to live actors.
   const stateByMesh=new WeakMap();
+  const layerByMaterial=new WeakMap(); // Child head-layer material -> {joint,x,y}: the head-scale bone and its pivot (js/portrait-head-layers.js).
   const patched=new WeakSet();
   const stats={portraits:0,materials:0,cpuSamples:0};
   const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
@@ -137,10 +138,11 @@
     '\treturn hobunjiShrinkwrap( z, p, hobunjiTorsoWrapS1, hobunjiTorsoWrapSW.y );',
     '}',
   ].join('\n');
-  const VERTEX_APPLY='transformed.z += hobunjiTorsoWrapZ( transformed.xy ); // Portrait torso wrap (js/portrait-torso-wrap.js), bind space.\n';
+  const LAYER_UNIFORM='uniform vec4 hobunjiTorsoWrapMap; // Bind xy -> posed body-plane xy (scale.xy, offset.zw); identity except on child head layers.\n';
+  const VERTEX_APPLY='transformed.z += hobunjiTorsoWrapZ( transformed.xy * hobunjiTorsoWrapMap.xy + hobunjiTorsoWrapMap.zw ); // Portrait torso wrap (js/portrait-torso-wrap.js), bind space.\n';
   function injectVertex(source){
     for(const anchor of ['#include <skinning_vertex>','#include <project_vertex>']){
-      if(source.includes(anchor))return GLSL+'\n'+source.replace(anchor,VERTEX_APPLY+anchor);
+      if(source.includes(anchor))return LAYER_UNIFORM+GLSL+'\n'+source.replace(anchor,VERTEX_APPLY+anchor);
     }
     return null;
   }
@@ -167,11 +169,16 @@
     const spheres=!!(S0&&S1&&SW&&writeSpheres(s,S0,S1,SW));
     return !!(s&&(params.enabled||spheres));
   }
+  // A head layer is scaled after the curve is added, so it must read the curve where its pixels end up on the body plane.
+  function writeMap(layer,M){
+    if(!layer)return M.set(1,1,0,0);
+    const s=layer.joint.scale,p=layer.joint.position;
+    return M.set(s.x,s.y,layer.x*(1-s.x)+p.x,layer.y*(1-s.y)+p.y);
+  }
   function patchMaterial(THREE,material){
     if(!material||patched.has(material))return material;
     patched.add(material);stats.materials++;
-    const A=new THREE.Vector4(),B=new THREE.Vector4(),S0=new THREE.Vector4(),S1=new THREE.Vector4(),SW=new THREE.Vector4();
-
+    const A=new THREE.Vector4(),B=new THREE.Vector4(),S0=new THREE.Vector4(),S1=new THREE.Vector4(),SW=new THREE.Vector4(),M=new THREE.Vector4();
     const previous=material.onBeforeCompile;
     material.onBeforeCompile=function torsoWrapCompile(shader,renderer){
       previous?.call(this,shader,renderer);
@@ -181,6 +188,7 @@
       // Read on every uniform upload: the bend sign follows the live camera without a per-frame hook.
       shader.uniforms.hobunjiTorsoWrapA={get value(){return frozenByMaterial.get(owner)?.[0]||writeA(stateByMaterial.get(owner),A);}};
       shader.uniforms.hobunjiTorsoWrapB={get value(){return frozenByMaterial.get(owner)?.[1]||writeB(stateByMaterial.get(owner),B);}};
+      shader.uniforms.hobunjiTorsoWrapMap={get value(){return writeMap(layerByMaterial.get(owner),M);}};
       const spheres=()=>{writeSpheres(stateByMaterial.get(owner),S0,S1,SW);};
       shader.uniforms.hobunjiTorsoWrapS0={get value(){const f=frozenByMaterial.get(owner);if(f)return f[2];spheres();return S0;}};
       shader.uniforms.hobunjiTorsoWrapS1={get value(){const f=frozenByMaterial.get(owner);if(f)return f[3];spheres();return S1;}}; // spheresFor caches, so three calls cost one blend.
@@ -194,6 +202,7 @@
     if(typeof baseClone==='function')material.clone=function torsoWrapClone(){
       const copy=patchMaterial(THREE,baseClone.call(this)),s=stateByMaterial.get(this);
       if(s)stateByMaterial.set(copy,s);
+      const layer=layerByMaterial.get(this);if(layer)layerByMaterial.set(copy,layer);
       const frozen=frozenByMaterial.get(this);if(frozen)frozenByMaterial.set(copy,frozen.map(v=>v.clone()));
       return copy;
     };
@@ -226,6 +235,14 @@
     for(const material of [].concat(mesh.material||[])){patchMaterial(THREE,material);stateByMaterial.set(material,state);}
     return true;
   }
+  // An extra portrait plane (js/portrait-head-layers.js) on `base`'s surface. `layer` {joint,x,y}: it scales with that bone around (x,y).
+  function attachLayer(THREE,mesh,base,layer=null){
+    const state=stateByMesh.get(base);
+    if(!state||!mesh)return false;
+    stateByMesh.set(mesh,state); // One shape, one camera side for the whole stack.
+    for(const material of [].concat(mesh.material||[])){patchMaterial(THREE,material);stateByMaterial.set(material,state);if(layer)layerByMaterial.set(material,layer);}
+    return true;
+  }
   function setParams(next={}){
     if('enabled' in next)params.enabled=next.enabled!==false;
     if(Number.isFinite(Number(next.depth)))params.depth=clamp(Number(next.depth),0,.3);
@@ -236,7 +253,7 @@
   }
 
   global.HobunjiPortraitTorsoWrap=Object.freeze({
-    DEFAULTS,GLSL,attach,setParams,shaderValues,freezeMaterialPose,getParams:()=>({...params}),
+    DEFAULTS,GLSL,attach,attachLayer,setParams,shaderValues,freezeMaterialPose,getParams:()=>({...params}),
     offsetZ,addWorldOffset,bendSign,stateKey,isAttached:mesh=>stateByMesh.has(mesh),
     shapeOf:mesh=>stateByMesh.get(mesh)||null, // Read-only per-portrait dims (lab gizmos).
     debug:()=>({...params,...stats}),

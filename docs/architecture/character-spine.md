@@ -48,7 +48,7 @@ Runtime humanoid meshes retain the full source PNG coordinate system and origina
 Babies, toddlers and children keep the adult ratio of waistband width to arm-target span. Two rules hold it, both owned by `HobunjiCharacterPortraitAnchorSpace` (`js/procedural-hand-scale-free-world.js`):
 
 - Arm-target X follows the child's authored **width**, Y its **height** (`portraitScaleMultiplier` carries only the height).
-- The drawn shoulders lie partly in the head-scale falloff, so a child's larger head also spreads the arm targets that ride them. `childArmSpanFactor` measures that spread against the adult's and the pants fit multiplies the waistband by it, keeping its centre. It is 1 for adults.
+- An adult's drawn shoulders lie partly in the head-scale falloff, so the head scale also moves the arm targets that ride them. A child's head is on its own plane (`js/portrait-head-layers.js`), so its shoulders stay at rest. `childArmSpanFactor` compares the child's span with the adult's spread and the pants fit multiplies the waistband by it, keeping its centre. It is 1 for adults. A child on the single composite (statues) is measured with its own head spread instead.
 
 ## Waistband neck turns
 

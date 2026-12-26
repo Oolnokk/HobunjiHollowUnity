@@ -362,14 +362,15 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261224hc40ac8c"></script>
+  <script src="js/portrait-utils.js?v=20261226h53ce116"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
-  <script src="js/hat-overflow-plane.js?v=20261226ha1a5875"></script>
-  <script src="js/portrait-torso-wrap.js?v=20261220hbabd18e"></script>
+  <script src="js/hat-overflow-plane.js?v=20261226h8c02fcd"></script>
+  <script src="js/portrait-torso-wrap.js?v=20261226h5856da9"></script>
+  <script src="js/portrait-head-layers.js?v=1"></script>
   <script src="js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
-  <script src="js/png-plane-avatar.js?v=20261220h2bad299"></script>
+  <script src="js/png-plane-avatar.js?v=20261226h794e7bd"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261225h8d0a908"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -387,7 +388,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261224hfbb74e6"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261226h99430d5"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261225h6716c04"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
@@ -466,7 +467,7 @@
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
   <script src="js/authored-furniture-runtime.js?v=20261224h72d387a"></script>
-  <script src="js/statue-native-avatar.js?v=20261224h7d49521"></script>
+  <script src="js/statue-native-avatar.js?v=20261226ha8ced9f"></script>
   <script src="js/statue-rig-snapshot.js?v=20261215sharedCarving1"></script>
   <script src="js/statue-carving.js?v=20261225h38fc0f3"></script>
   <!-- Preserve authored sign decals when house fixtures render at town load. -->
@@ -524,7 +525,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261224h1411708"></script>
+  <script src="onboarding.js?v=20261226h63c5d53"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -1180,7 +1181,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261226hf15e298"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
-  <script src="js/world-portrait-life.js?v=20261220h4bb17bd"></script>
+  <script src="js/world-portrait-life.js?v=20261226hbd19011"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -3361,7 +3362,7 @@
   <script src="js/character-age-rig-config.js?v=20261127infantHead65"></script> <!-- Applies explicit Animation Author age proportions before family walkers initialize. -->
   <script src="config/family-baby-carry-pose.js?v=20261123babyMidpoint7"></script>
   <script src="js/family-baby-limbs.js?v=20261202rigAnimal1"></script> <!-- Kicking hands/feet cloned from the hidden baby walker onto the carried proxy. -->
-  <script src="js/family-baby-burdens.js?v=20261213heldChildDepth3"></script>
+  <script src="js/family-baby-burdens.js?v=20261226h1627e88"></script>
   <script src="js/family-baby-ambient-voice.js?v=20261122decoupledVoice1"></script> <!-- Voice adapter; physical baby carry code unchanged. -->
   <script src="js/family-baby-follow.js?v=20261202rigNpcLean1"></script> <!-- Uses shared companion navigation and downed crawl curves. -->
   <script src="js/family-baby-care.js?v=20261224h35f1e6f"></script>
@@ -3389,7 +3390,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261226h63063f1"></script>
+  <script src="game.js?v=20261226hc41ab8a"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

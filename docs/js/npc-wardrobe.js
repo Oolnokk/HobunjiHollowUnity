@@ -522,6 +522,7 @@
       ? window.ClothingWeavingSystem.decorateAvatarDataWithWovenItems(baseExport, effectiveClothing)
       : baseExport;
     const profile = window.NpcAvatarPreview.buildProfileFromNpcExport(decorateAppearance(renderedExport));
+    window.PortraitHeadLayers?.mark(profile, rec); // Children's portraits also record their head/body layers.
     if (!profile) { if (strict) throw new Error('NPC portrait profile could not be built.'); return false; }
     const generation = (portraitRenderGenerations.get(walker) || 0) + 1; // Current request's sole permission to commit portrait pixels.
     portraitRenderGenerations.set(walker, generation);
@@ -544,6 +545,7 @@
         if (!context) throw new Error('NPC portrait live canvas is unavailable.');
         context.clearRect(0, 0, live.width, live.height);
         context.drawImage(staged, 0, 0);
+        window.PortraitHeadLayers?.copy(live, staged); // Children's head/body runs travel with the pixels.
       };
       commitCanvas(walker.avatarFrontCanvas, front);
       if (back) commitCanvas(walker.avatarBackCanvas, back);

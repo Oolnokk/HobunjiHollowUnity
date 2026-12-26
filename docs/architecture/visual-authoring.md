@@ -10,6 +10,13 @@ Authored with `docs/tools/beard-hood-cutout/` (Tools hub → Assets → Beard + 
 
 The portrait remains authored 2D artwork. Do **not** introduce a 3D beard, head rig, new X-ray layer, or extra portrait silhouette planes for beard/hood interactions.
 
+**One exception, children only:** babies, toddlers and children draw head art (head, eyes, hair, beard, mask, hood, hat) and body art (torso, arms, clothing, pauldrons, tail) on separate stacked portrait planes, so their larger heads scale without dragging the shoulders or squashing hair, hoods and beards. `js/portrait-head-layers.js` is the only owner.
+
+- `portrait-utils.js` records the ordinary draw order as alternating head/body runs. The composite canvas stays complete, and everything that measures a portrait still reads it. A new draw stage must call `part('head' | 'body', …)` in both the front and behind views.
+- Code that copies portrait pixels to another canvas must also call `PortraitHeadLayers.copy(target, source)`; code that builds a child's profile must call `PortraitHeadLayers.mark(profile, record)` before rendering.
+- Head art below the neck pivot scales with the head but does not swing with head turns. `fitHead` compresses it only as far as needed to stay above the feet, and lowers a skull that would otherwise lift off the body.
+- Adults keep the single plane. Statues of children also use the single composite.
+
 - Facial-hair cosmetics may author `hoodCutoutMask` (200×200 run-length encoded pixels) requesting removal of front-hood pixels. A hood cosmetic may independently author `beardCutoutAllowedMask` in the same logical portrait coordinates.
 - A **missing** hood permission mask is backward-compatible: beard requests may remove any occupied front-hood pixel. An explicit **empty** mask protects all front-hood pixels. Painted partial masks permit only marked hood pixels to be removed.
 - At each valid overlap, permission granted means erase the **front hood** there. Permission refused means erase the **beard pixel** instead. Transparent hood pixels are never considered conflicts, and hoods tagged `hides-facial-hair` retain complete beard hiding. Rear hood art is unaffected.

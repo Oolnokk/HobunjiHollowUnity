@@ -1103,6 +1103,7 @@
       if (!ctx) return false;
       ctx.clearRect(0, 0, live.width, live.height);
       ctx.drawImage(slot.canvas, 0, 0);
+      window.PortraitHeadLayers?.copy(live, slot.canvas); // Children's head/body runs travel with the pixels.
       window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(group, live);
       return true;
     } finally {

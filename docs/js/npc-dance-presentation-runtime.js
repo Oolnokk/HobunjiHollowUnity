@@ -407,6 +407,7 @@
     const ctx = target.getContext('2d');
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(scratch, 0, 0, target.width, target.height);
+    global.PortraitHeadLayers?.copy(target, scratch); // Children's head/body runs travel with the pixels.
     return !!global.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(
       walker.avatarGroup,
       target,
