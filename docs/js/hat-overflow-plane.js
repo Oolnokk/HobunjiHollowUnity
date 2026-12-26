@@ -94,12 +94,20 @@
 
   const emptyRaycast = function () {};
 
+  // The overflow is attached after the avatar was already tagged by
+  // markPngPlane(), so it has to join the PNG depth replay itself, or depth and
+  // shell outlines of buildings behind it ink over the hat. Registering when
+  // first drawn (not when built) keeps the registry from dropping a mesh whose
+  // avatar is not in a scene yet. Repeat calls are a Set lookup.
+  function joinPngDepthReplay() { window.PngPlaneOutlineOccluder?.registerDepthMesh(this); }
+
   function markOverflowMesh(THREE, mesh) {
     mesh.userData.noOutline = true; // The hat PNG owns its silhouette ink.
     mesh.userData.hatOverflowPlane = true;
     mesh.userData.excludeFromAvatarBounds = true;
     mesh.frustumCulled = false;
     mesh.raycast = emptyRaycast; // Never a hit target; picking keeps using the portrait plane.
+    mesh.onBeforeRender = joinPngDepthReplay; // Lets the hat hide outlines behind it.
     mesh.geometry.boundingBox = new THREE.Box3(); // Empty: Box3.setFromObject / bounds measurements skip it.
     mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0);
     mesh.renderOrder = 3; // After the portrait plane (renderOrder 2).
