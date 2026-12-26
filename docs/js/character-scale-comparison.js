@@ -910,6 +910,9 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     const overall = overallFactorFor(entry); // Adult drafts apply outside stage composition, which starts from the neutral adult stage.
     if (ageMode === 'adult' && overall !== 1) Object.assign(composed, scaledAdult(composed, overall));
     if (ageMode !== 'adult' || overall !== 1) composed.ageComposed = true; // Derived preview multipliers can exceed the adult authoring bounds; both leg and portrait height follow the same factor.
+    const headPerWidth = scale => (Number(scale.head) || 1) / (Number(scale.x) || 1);
+    if (entry.model?.userData) entry.model.userData.hobunjiPreviewChildHeadX = ageMode === 'adult' ? null
+      : { adult: headPerWidth(authored), child: headPerWidth(composed) }; // Lets the pants keep the adult waistband-to-arm ratio, as gameplay children do.
     // Gameplay builds the child body scale into modelWidth/modelHeight and uses childHeadFactor=head/body at the neck.
     // This editor starts with a neutral adult portrait and applies the mathematically equivalent floor-parent transform.
     window.HobunjiCharacterRigScale?.applyToParent?.(entry.group, entry.species, entry.gender, composed,

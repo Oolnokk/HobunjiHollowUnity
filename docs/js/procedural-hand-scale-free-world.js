@@ -68,6 +68,14 @@
     };
   }
 
+  // Children are authored with independent width and height, and portraitScaleMultiplier carries only the HEIGHT. Sideways
+  // anchor coordinates must follow the width the portrait (and so the waistband) is drawn at, or a child's arm targets
+  // close in on a waist that stayed wide. 1 for adults, whose portraits scale uniformly.
+  function widthPerHeightFor(userData) {
+    const axes = userData?.childBodyAxes;
+    return positive(axes?.width, 1) / positive(axes?.height, positive(axes?.width, 1));
+  }
+
   function metricsForAvatarRoot(avatarRoot, profile) {
     const anatomy = profileAnatomy(profile);
     const userData = avatarRoot?.userData || {};
@@ -75,7 +83,7 @@
     const modelHeight = positive(userData.portraitModelHeight, modelWidth);
     const currentScale = positive(userData.portraitScaleMultiplier, anatomy.portraitScale);
     const placementRatio = finite(userData.portraitVerticalPlacementRatio, anatomy.placementRatio);
-    return { modelWidth, modelHeight, currentScale, adultScale: anatomy.portraitScale, placementRatio };
+    return { modelWidth, modelHeight, currentScale, widthPerHeight: widthPerHeightFor(userData), adultScale: anatomy.portraitScale, placementRatio };
   }
 
   function actorScaleFactor(metrics) {
@@ -85,9 +93,10 @@
   function adultMetrics(metrics) {
     const factor = actorScaleFactor(metrics);
     return {
-      modelWidth: positive(metrics?.modelWidth, .9) / factor,
+      modelWidth: positive(metrics?.modelWidth, .9) / (factor * positive(metrics?.widthPerHeight, 1)),
       modelHeight: positive(metrics?.modelHeight, .9) / factor,
       currentScale: positive(metrics?.adultScale, 1),
+      widthPerHeight: 1,
       adultScale: positive(metrics?.adultScale, 1),
       placementRatio: finite(metrics?.placementRatio, .5),
     };
@@ -139,7 +148,7 @@
     const placementDelta = finite(metrics.placementRatio, .5) - finite(binding.referencePlacementRatio, .5);
     const reference = positionOf(binding.referencePosition);
     return {
-      x: reference.x * factor,
+      x: reference.x * factor * positive(metrics.widthPerHeight, 1),
       y: reference.y * factor + positive(metrics.modelHeight, .9) * placementDelta,
       z: reference.z * factor,
     };
@@ -160,7 +169,7 @@
     const placementDelta = finite(metrics.placementRatio, .5) - finite(existing.referencePlacementRatio, .5);
     const displayed = positionOf(displayedPosition);
     existing.referencePosition = {
-      x: displayed.x / factor,
+      x: displayed.x / (factor * positive(metrics.widthPerHeight, 1)),
       y: (displayed.y - positive(metrics.modelHeight, .9) * placementDelta) / factor,
       z: displayed.z / factor,
     };
@@ -184,7 +193,7 @@
         referencePlacementRatio: anatomy.placementRatio,
         referenceModelHeight: positive(metrics?.modelHeight, .9) / factor,
         referencePosition: {
-          x: displayed.x / factor,
+          x: displayed.x / (factor * positive(metrics?.widthPerHeight, 1)),
           y: displayed.y / factor,
           z: displayed.z / factor,
         },
@@ -221,6 +230,57 @@
     mirroredPosteriorBindings.set(profile, { json, ratio, written });
   }
 
+  // Relative X scale of the head bone, for this character as an adult and as the child it is now. Null for adults.
+  // The Full Character Scale editor previews ages on an adult portrait and publishes the same pair itself.
+  function childHeadScaleX(userData) {
+    if (userData?.hobunjiPreviewChildHeadX) return userData.hobunjiPreviewChildHeadX;
+    const runtime = userData?.childBodyAxes ? userData.hobunjiCharacterRigHeadRuntime : null;
+    if (!runtime) return null;
+    const adult = positive(runtime.headScale, 1) / positive(runtime.bodyScaleX, 1);
+    return { adult, child: adult * positive(runtime.childHeadFactorX, 1) };
+  }
+
+  // Cheap change signature for consumers caching childArmSpanFactor; 0 for adults.
+  function childArmSpanSignature(avatarRoot) {
+    const head = childHeadScaleX(avatarRoot?.userData);
+    return head && Math.abs(head.child - head.adult) > 1e-9 ? head.child / head.adult : 0;
+  }
+
+  // How much wider (or narrower) a child's arm-target to arm-target span is than the adult's, measured against portrait
+  // width. The shoulders are painted partly inside the head-scale falloff, and a child's head bone scales differently from
+  // its body, so the drawn shoulders and the arm targets riding them do not shrink in step with the body. Anything that must
+  // keep an adult proportion to the arms (the pants waistband) multiplies its width by this. 1 for adults.
+  const armSpanSamples = { left: new Float64Array(8), right: new Float64Array(8) };
+  function childArmSpanFactor(avatarRoot, speciesId, gender) {
+    const userData = avatarRoot?.userData, head = childHeadScaleX(userData);
+    if (!childArmSpanSignature(avatarRoot)) return 1;
+    const compile = global.PNGPlaneAvatar?.compilePortraitNeckTurnSample;
+    const neckX = Number(userData.neckRig?.neckLocal?.x), profile = characterProfileForRig({ speciesId, gender });
+    if (!compile || !Number.isFinite(neckX)) return 1;
+    const metrics = metricsForAvatarRoot(avatarRoot, profile);
+    const mirror = global.PNGPlaneAvatar.getPortraitsFlipped?.() === true ? -1 : 1;
+    const span = { rest: 0, scaled: 0 }; // Rest width, and the head-weighted part of it that grows with the head bone.
+    for (const side of ['left', 'right']) {
+      const name = `${side}HandShoulder`, sign = side === 'left' ? 1 : -1;
+      let x, y; // Portrait-plane local, before skinning.
+      if (profile?.anchors?.[name]?.position) {
+        const anchor = resolveAnchor(profile, name, metrics);
+        x = anchor.x * mirror; y = anchor.y - metrics.placementRatio * metrics.modelHeight;
+      } else {
+        const point = global.HobunjiHandShoulderPoints?.pointFor?.(speciesId, gender, side); // Legacy 200px authoring, as in procedural-hand-shoulder-aim.js.
+        if (!global.HobunjiHandShoulderPoints?.isAuthored?.(point)) return 1;
+        x = (point.x / 200 - .5) * metrics.modelWidth; y = (.5 - point.y / 200) * metrics.modelHeight;
+      }
+      const sample = armSpanSamples[side];
+      compile(avatarRoot, { x, y, z: 0 }, sample); // [4] weighted x and [7] weight belong to the head-scale bone.
+      span.rest += sign * x;
+      span.scaled += sign * (sample[4] - neckX * sample[7]);
+    }
+    const adultSpan = span.rest + (head.adult - 1) * span.scaled, childSpan = span.rest + (head.child - 1) * span.scaled;
+    const factor = childSpan / adultSpan;
+    return Number.isFinite(factor) && factor > 0 ? factor : 1;
+  }
+
   const portraitAnchorSpace = {
     version: PORTRAIT_BINDING_VERSION,
     coordinateSpace: 'character-portrait-pre-deadzone',
@@ -228,6 +288,8 @@
     metricsForAvatarRoot,
     actorScaleFactor,
     adultMetrics,
+    childArmSpanFactor,
+    childArmSpanSignature,
     ensureStoredBinding,
     bindPosteriorFromDisplayed,
     captureBindingFromDisplayed,
@@ -464,6 +526,7 @@
         modelWidth: positive(modelMetrics.modelWidth, actor?.model?.userData?.portraitModelWidth || .9),
         modelHeight: positive(modelMetrics.modelHeight, actor?.model?.userData?.portraitModelHeight || .9),
         currentScale,
+        widthPerHeight: widthPerHeightFor(actor?.model?.userData),
         adultScale: anatomy.portraitScale,
         placementRatio: finite(actor?.model?.userData?.portraitVerticalPlacementRatio, anatomy.placementRatio),
       };

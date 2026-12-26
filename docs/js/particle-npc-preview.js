@@ -41,7 +41,7 @@
   "js/npc-wardrobe.js?v=20261213materialColors2",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
-  "js/pants-garment-renderer.js?v=20261213hea14175",
+  "js/pants-garment-renderer.js?v=20261226h7c3a4f7",
   "js/perp-rotation.js?v=20261129perchedAudit1",
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
   "js/creature-genetics.js?v=20261222h14a1047",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261217h9d7babe",
   "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261225h7033bf4"
+  "js/held-action-animations.js?v=20261226h1d8b91c"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}
