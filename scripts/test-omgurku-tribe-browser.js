@@ -133,9 +133,14 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
       const withoutOmgurkuCamp=zones.filter(id=>!(omgState.zones[id]?.smallCampCount>0)); // Report any map with no hunting camp.
       const overlap=zones.flatMap(id=>{
         const occupied=new Set(pora.reservedCampChunks(id)); // Compare reservations within each wilderness map.
+        // The chiefs are never there in the same season and share one pad on purpose.
+        const chief=pora.chiefReservation(id)?.site,size=window.WildernessChunks.constants.CHUNK_TILES; // Same span reservedCampChunks uses.
+        if(chief)for(let y=Math.floor(chief.y/size);y<=Math.floor((chief.y+chief.h-1)/size);y++)
+          for(let x=Math.floor(chief.x/size);x<=Math.floor((chief.x+chief.w-1)/size);x++)occupied.delete(x+','+y);
         return omg.reservedCampChunks(id).filter(key=>occupied.has(key)).map(key=>id+':'+key);
       });
-      return {tribes:window.TribeCamps.list().map(t=>t.tribeId),missing,withoutOmgurkuCamp,overlap,
+      const splitChiefs=zones.filter(id=>{const a=pora.chiefReservation(id)?.site,b=omg.chiefReservation(id)?.site;return a&&b&&(a.x!==b.x||a.y!==b.y);});
+      return {tribes:window.TribeCamps.list().map(t=>t.tribeId),missing,withoutOmgurkuCamp,overlap,splitChiefs,
         omgSmall:omgState.totalSmallCamps,poraSmall:poraState.totalSmallCamps,
         chiefs:[poraState.chiefZoneId,omgState.chiefZoneId]};
     },wildernessZones);
@@ -143,7 +148,8 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     assert.deepEqual(camps.missing,[],'both tribe camp networks initialize on all four generated wilderness maps');
     assert.deepEqual(camps.withoutOmgurkuCamp,[],'every wilderness map keeps at least one Omgurku hunting camp');
     assert(Math.abs(camps.omgSmall-camps.poraSmall)<=4,`rival tribes get comparable hunting camps (${camps.omgSmall} Omgurku / ${camps.poraSmall} Porakaneki)`);
-    assert.deepEqual(camps.overlap,[],'Omgurku camps never share a stream chunk with Porakaneki camps');
+    assert.deepEqual(camps.overlap,[],'Omgurku hunting camps never share a stream chunk with Porakaneki camps');
+    assert.deepEqual(camps.splitChiefs,[],'both chief camps use the same pad');
     assert(camps.chiefs.every(id=>wildernessZones.includes(id)),'both chief camps have wilderness maps');
     assert.notEqual(camps.chiefs[0],camps.chiefs[1],'the two chief camps are on different maps');
     logStage('Wilderness camp placement verified');
