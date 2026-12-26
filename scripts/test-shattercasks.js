@@ -561,6 +561,16 @@ async function scenario(reloading=false,coop=false,mineGround=null,flameOnly=fal
     'retired simultaneous sprays retain separate GPU instance buffers');
   const thirdGroup=new Node();thirdGroup.position.set(4.5,0,3.5);
   const writesBeforeReuse=reusableMeshes.map(mesh=>mesh.matrixWrites);
+    { // Empower Flasks reaches the player's own Shattercasks at half its flask strength; NPC strikes get none.
+      const priorPerks=game.PerkSystem; game.PerkSystem={rank:(skill,id)=>skill==='alchemy'&&id==='empowerFlasks'?2:0};
+      assert(game.Shattercasks.detonate({id:'empowered-cask',kind:'shattercask',mapId:area,col:4,row:3,group:new THREE.Group()},'melee',player));
+      let snap=game.Shattercasks.debugSnapshot().lastBlastAttribution;
+      assert(Math.abs(snap.power-1.15)<1e-9 && Math.abs(snap.radius-1.1)<1e-9,'rank 2 adds 15% strength and 10% reach');
+      assert(game.Shattercasks.detonate({id:'npc-cask',kind:'shattercask',mapId:area,col:4,row:3,group:new THREE.Group()},'melee',{id:'npc'}));
+      snap=game.Shattercasks.debugSnapshot().lastBlastAttribution;
+      assert(snap.power===1 && snap.radius===1,'NPC strikes never inherit the player perk');
+      game.PerkSystem=priorPerks;
+    }
   assert(game.Shattercasks.detonate({id:'performance-reused',kind:'shattercask',mapId:area,col:4,row:3,
     group:thirdGroup,exploded:false,carried:false},'regression'));
   assert(reusableMeshes.some((mesh,index)=>mesh.matrixWrites>writesBeforeReuse[index]),
