@@ -196,6 +196,25 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert.equal(animal.avatarRef.group.rotation.order,'XYZ');
   activeThreat=null;
 
+  // A burning combatant rolls with no attacker at all, off the burning ground, and sheds the fire.
+  let burning = 20;
+  windowStub.ResourceSystem.getAffliction = (_entity, id) => id === 'burningHealth' ? burning : 0;
+  windowStub.KnockbackCollisionImpact = { coolBurningOnDodge() { burning -= 12; } };
+  windowStub.PersistentGroundFire = { intersects: (_area, x) => x >= 70 / 64 - 1e-9 }; // Only ground to the west is clear.
+  const alight = { id: 'burning-wolf', health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100, x: 70, y: 0, facing: 0 };
+  windowStub.ResourceSystem.initEntity(alight);
+  windowStub.EnemyDodge.applyConfig({ reactionSByRank: { grunt: 0.3 } });
+  assert.equal(windowStub.EnemyDodge.update(alight, 0.1, null, false), null, 'catching fire is not answered instantly');
+  assert(windowStub.EnemyDodge.update(alight, 0.25, null, false)?.handled, 'fire alone starts a roll');
+  assert(alight.dodgeDirX < 0, 'the roll leaves the burning ground');
+  assert.equal(burning, 8);
+  windowStub.EnemyDodge.cancel(alight);
+  burning = 4;
+  alight._enemyDodgeCooldownT = 0;
+  assert.equal(windowStub.EnemyDodge.update(alight, 1, null, false), null, 'a small burn is ignored');
+  burning = 20; alight.stamina = 0;
+  assert.equal(windowStub.EnemyDodge.update(alight, 1, null, false), null, 'no Stamina, no roll');
+
   const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Verifies the shared active-windup registry remains the authority.
   assert.match(core, /currentPlayerMeleeThreat/);
   for (const file of ['combat-combo.js', 'combat-quickattacks.js', 'combat-flurry.js', 'combat-charged-breaker.js', 'combat-counter-shield.js']) {

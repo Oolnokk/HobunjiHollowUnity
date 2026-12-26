@@ -20,6 +20,7 @@
     iframeMs: 380,
     lungeThreatFraction: 0.72,
     reachPaddingTiles: 0.18,
+    fireRollThreshold: 8, // Burning plus Kindling buildup that makes a combatant roll to shed it.
   });
 
   let deps = null; // Captured from BanditCombat.init and used by swept movement, stamina, and deterministic AI rolls.
@@ -42,7 +43,7 @@
 
   function applyConfig(config = {}) {
     const next = { ...tuning, chanceByRank: { ...tuning.chanceByRank }, reactionSByRank: { ...tuning.reactionSByRank } }; // Keeps readers from observing a partially applied config.
-    for (const key of ['reactionDelayS', 'cooldownS', 'staminaCost', 'speedPxS', 'durationS', 'iframeMs', 'lungeThreatFraction', 'reachPaddingTiles', 'commitLeadS', 'fullWindowS', 'windowChanceMul', 'maxChance']) {
+    for (const key of ['reactionDelayS', 'cooldownS', 'staminaCost', 'speedPxS', 'durationS', 'iframeMs', 'lungeThreatFraction', 'reachPaddingTiles', 'commitLeadS', 'fullWindowS', 'windowChanceMul', 'maxChance', 'fireRollThreshold']) {
       const value = Number(config[key]); // Candidate authored number validated before it can replace a safe fallback.
       if (Number.isFinite(value) && value >= 0) next[key] = value;
     }
@@ -257,10 +258,46 @@
     return { handled: true, moving: !!entity._enemyDodge, aimAngle: state.animal ? state.heading : targetPlayer ? Math.atan2(targetPlayer.y - entity.y, targetPlayer.x - entity.x) : entity.facing || 0 };
   }
 
+  function isAlight(entity) {
+    const read = id => Number(window.ResourceSystem?.getAffliction?.(entity, id)) || 0;
+    return !!entity && entity.health > 0 && read('burningHealth') + read('kindlingHealth') >= tuning.fireRollThreshold;
+  }
+
+  // Bearing for a roll that sheds fire: off burning ground first, then the longest clear run.
+  function chooseFireRollDirection(entity) {
+    const travelPx = tuning.speedPxS * tuning.durationS * Math.max(0, Number(armorStats(entity)?.dodgeEfficacy) || 1)
+      * (window.ResourceSystem?.timedDebuffModifier?.(entity, 'dodgeLungeDistance') ?? 1);
+    let best = null;
+    for (let i = 0; i < 8; i++) {
+      const bearing = (Number(entity.facing) || 0) + Math.PI / 2 + i * Math.PI / 4; // Sideways first.
+      const raw = { x: Math.cos(bearing), y: Math.sin(bearing) };
+      const intent = window.ResourceSystem?.movementIntent?.(entity, raw.x, raw.y) || raw;
+      const motion = window.ResourceSystem?.composeMovement?.(entity, intent.x * travelPx, intent.y * travelPx, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: travelPx });
+      const swept = deps.sweptMove(entity.x, entity.y, entity.x + (motion?.x ?? intent.x * travelPx), entity.y + (motion?.y ?? intent.y * travelPx), (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32));
+      const clearDistance = Math.hypot(swept.x - entity.x, swept.y - entity.y);
+      if (clearDistance < Math.min(deps.TILE * 0.18, travelPx * 0.35)) continue;
+      const onFire = !!window.PersistentGroundFire?.intersects?.(entity.areaId, swept.x / deps.TILE, swept.y / deps.TILE);
+      if (!best || (best.onFire && !onFire) || (best.onFire === onFire && clearDistance > best.clearDistance + 0.01)) best = { x: intent.x, y: intent.y, sign: 1, clearDistance, onFire };
+    }
+    return best;
+  }
+
+  // A burning combatant rolls on its own, after the same reaction time it needs to read an attack.
+  function maybeFireRoll(entity, dt) {
+    if (!isAlight(entity)) { entity._fireRollWaitS = 0; return null; }
+    entity._fireRollWaitS = (Number(entity._fireRollWaitS) || 0) + Math.max(0, dt);
+    if (entity._fireRollWaitS < reactionS(entity) || entity._enemyDodgeCooldownT > 0 || busyWithOwnAction(entity)) return null;
+    if (Number.isFinite(entity.stamina) && entity.stamina < tuning.staminaCost) return null; // A winded combatant keeps burning.
+    const direction = chooseFireRollDirection(entity);
+    if (!direction || !beginDodge(entity, { id: -(++stagedThreatSerial), source: 'on-fire' }, direction)) return null;
+    entity._fireRollWaitS = 0;
+    return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
+  }
+
   function maybeReact(entity, dt, targetPlayer, allowThreat = true) {
     if (!deps || !entity) return null;
     const hasDodge = !!(entity._enemyDodge || entity._enemyDodgePending); // Idle distant wildlife needs no threat or status queries.
-    if (!hasDodge && !allowThreat && !(entity._enemyDodgeCooldownT > 0)) return null;
+    if (!hasDodge && !allowThreat && !(entity._enemyDodgeCooldownT > 0) && !isAlight(entity)) return null;
     if (blockedDodge(entity)) { if (hasDodge) cancel(entity); return null; }
     if (entity._enemyDodgeCooldownT > 0) entity._enemyDodgeCooldownT = Math.max(0, entity._enemyDodgeCooldownT - dt);
     const active = updateActiveDodge(entity, dt, targetPlayer);
@@ -285,6 +322,9 @@
       if (!beginDodge(entity, live)) return null;
       return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
     }
+
+    const fireRoll = maybeFireRoll(entity, dt); // Independent of any attacker, so idle and patrolling combatants react too.
+    if (fireRoll) return fireRoll;
 
     if (!allowThreat || entity._enemyDodgeCooldownT > 0 || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return null;
     const threat = window.Combat?.currentPlayerMeleeThreat?.(); // Shared player windup metadata; absent outside a real authored melee attack.
@@ -395,6 +435,6 @@
     return { version: VERSION, ready: !!deps, tuning: { ...tuning, chanceByRank: { ...tuning.chanceByRank }, reactionSByRank: { ...tuning.reactionSByRank } }, dodgeCount, lastEvent, enemies };
   }
 
-  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, timeToImpactS, warningChanceMultiplier, facingChanceMultiplier, stageDodge, tryTrapDodge, update: maybeReact });
+  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, timeToImpactS, warningChanceMultiplier, facingChanceMultiplier, stageDodge, tryTrapDodge, isAlight, update: maybeReact });
   window.__enemyDodgeDebug = debugSnapshot;
 })();
