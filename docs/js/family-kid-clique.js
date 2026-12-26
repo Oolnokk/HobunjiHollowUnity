@@ -12,15 +12,7 @@
   const AROUND = [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [2, 0], [-2, 0], [0, 2], [1, -1], [-1, -1]];
   // Where around the farmhouse door the leader takes the group, one pick per two-hour block.
   const FARM_PLAY = [[0, 0], [4, 1], [-4, 1], [2, 4], [-2, 4], [5, 3], [-5, 3]];
-  const JOIN_TILES = 5; // Kids this close can group up.
-  const LEAVE_TILES = 8; // A toddler left further behind than this drops out.
-  const REST_HOURS = 0.5; // After a group breaks up its kids play on their own for a while.
-  const SEEN_MS = 3000; // A kid counts as free only while their routine keeps asking for playtime.
-  // Never saved: groups are temporary.
-  const groups = new Map(); // child id → { ids:Set, since, until }
-  const restUntil = new Map();
-  const freeSeen = new Map();
-  let deps = null;
+  let deps = null, social = null;
 
   const members = () => deps.family().children.filter(child => deps.phaseOf(child) !== 'basket');
 
@@ -37,53 +29,22 @@
     return best;
   }
 
-  const gameHour = () => deps.helpers.rawDay() * 24 + deps.helpers.clockHour();
-  const isFree = child => Date.now() - (freeSeen.get(child.id) ?? -Infinity) < SEEN_MS && !withPlayer(child);
-  function within(a, b, tiles) {
-    const wa = deps.helpers.findWalker(a.id), wb = deps.helpers.findWalker(b.id);
-    const pa = wa?.root?.position, pb = wb?.root?.position;
-    return !!(pa && pb) && wa.area === wb.area && Math.hypot(pa.x - pb.x, pa.z - pb.z) <= tiles;
+  const byId = id => deps.family().children.find(child => child.id === id);
+  // Temporary groups (js/social-groups.js). Children keep up with a child leader
+  // through doorways; toddlers have to stay close.
+  function createGroups() {
+    return window.SocialGroups.create({
+      walker: id => deps.helpers.findWalker(id),
+      available: id => { const child = byId(id); return !!child && !withPlayer(child); },
+      leaderOf: ids => leaderOf(ids.map(byId), deps.helpers.rawDay())?.id,
+      gameHour: () => deps.helpers.rawDay() * 24 + deps.helpers.clockHour(),
+      hash: text => deps.helpers.hashInt(text),
+      keepsUp: (id, leadId) => deps.phaseOf(byId(id)) === 'child' && deps.phaseOf(byId(leadId)) === 'child',
+    });
   }
-
-  function disband(group, now) {
-    for (const id of group.ids) { groups.delete(id); restUntil.set(id, now + REST_HOURS); }
-  }
-  // Drop members who got busy, grew apart or ran out of time. Children keep up
-  // with a child leader through doorways; toddlers have to stay close.
-  function refresh(group, now) {
-    if (now >= group.until || now < group.since) { disband(group, now); return null; }
-    const kids = members().filter(child => group.ids.has(child.id) && isFree(child));
-    const lead = leaderOf(kids, deps.helpers.rawDay());
-    const kept = lead ? kids.filter(child => child === lead || within(child, lead, LEAVE_TILES)
-      || (deps.phaseOf(child) === 'child' && deps.phaseOf(lead) === 'child')) : [];
-    for (const id of group.ids) if (!kept.some(child => child.id === id)) groups.delete(id);
-    group.ids = new Set(kept.map(child => child.id));
-    if (kept.length < 2) { for (const id of group.ids) groups.delete(id); return null; }
-    return { group, kids: kept, lead };
-  }
-  const resting = (id, now) => now < (restUntil.get(id) ?? -Infinity) && (restUntil.get(id) - now) <= REST_HOURS;
-
-  // The child's current group, forming or joining one with whoever is near.
   function groupOf(child) {
-    const now = gameHour();
-    freeSeen.set(child.id, Date.now());
-    const current = groups.get(child.id);
-    const live = current && refresh(current, now);
-    if (live?.group.ids.has(child.id)) return live;
-    if (resting(child.id, now)) return null;
-    for (const other of members()) {
-      if (other === child || !isFree(other) || resting(other.id, now)) continue;
-      const theirs = groups.get(other.id);
-      const found = theirs && refresh(theirs, now);
-      if (theirs && !found) continue;
-      if (!within(child, found ? found.lead : other, JOIN_TILES)) continue;
-      // A group lasts one to two game hours.
-      const group = found?.group || { ids: new Set([other.id]), since: now, until: now + 1 + (deps.helpers.hashInt(`${other.id}:${child.id}:${now}`) % 100) / 100 };
-      group.ids.add(child.id);
-      for (const id of group.ids) groups.set(id, group);
-      return refresh(group, now);
-    }
-    return null;
+    const found = social.groupOf(child.id, members().map(kid => kid.id));
+    return found && { lead: byId(found.leaderId) };
   }
 
   function near(spot, child) {
@@ -153,11 +114,10 @@
 
   function init(injected) {
     deps = injected;
-    groups.clear(); restUntil.clear(); freeSeen.clear();
+    social = createGroups();
     window.NpcScheduling?.registerTargetOverride?.(EVENT_OWNER, eventTarget, EVENT_PRIORITY);
   }
 
   window.FamilyKidClique = Object.freeze({ init, playTarget, eventTarget,
-    snapshot: () => [...new Set(groups.values())].map(group => ({ members: [...group.ids], until: group.until,
-      leader: leaderOf(members().filter(child => group.ids.has(child.id)), deps.helpers.rawDay())?.id })) });
+    snapshot: () => (social?.snapshot() || []).map(group => ({ members: group.ids, until: group.until, leader: group.leaderId })) });
 })();

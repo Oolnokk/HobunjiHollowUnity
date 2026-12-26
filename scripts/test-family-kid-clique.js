@@ -2,7 +2,8 @@
 'use strict';
 const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
 const W={};
-vm.runInContext(fs.readFileSync('docs/js/family-kid-clique.js','utf8'),vm.createContext({window:W}));
+const context=vm.createContext({window:W});
+for(const file of ['social-groups','family-kid-clique'])vm.runInContext(fs.readFileSync('docs/js/'+file+'.js','utf8'),context);
 let provider,priority,day=1,spouseTarget=null,outing=false,companion=null;
 const fam={children:[]};
 const walker={rec:{id:'spouse',name:'Sloomi',scheduleHooks:{}},get currentScheduleTarget(){return spouseTarget}};

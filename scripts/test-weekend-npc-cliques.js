@@ -7,7 +7,7 @@ const occupied=new Set();
 const W={NpcScheduling:{registerTargetOverride:(id,fn,priority)=>{assert.equal(id,'weekend-cliques');assert(priority<0);W.provider=fn}},
   FurnitureTableSystem:{isSeatTaken:(area,seat)=>occupied.has(seat.furnitureId)}};
 const context=vm.createContext({window:W,THREE:{Color:class {setHSL(){return this}}},performance:{now:()=>now},URLSearchParams});
-for(const file of ['calendar-system','npc-agenda','weekend-npc-cliques','offarea-npc-tick']) vm.runInContext(read('docs/js/'+file+'.js'),context);
+for(const file of ['calendar-system','npc-agenda','social-groups','weekend-npc-cliques','offarea-npc-tick']) vm.runInContext(read('docs/js/'+file+'.js'),context);
 const weekday=W.CalendarSystem.weekdayNameForDay;
 W.CalendarSystem.getRawDay=()=>day;
 W.CalendarSystem.getHour=()=>hour;
@@ -57,6 +57,22 @@ occupied.clear();
 assert.equal(W.provider({id:'sloomi',dead:true}),null);
 W.WaterSystem={isTownFloodEmergency:()=>true};assert.equal(W.provider({id:'sloomi'}),null);delete W.WaterSystem;
 W.RomanceSystem={getSpouse:()=>({npcId:'sloomi'})};assert.equal(W.provider({id:'sloomi'}),null);delete W.RomanceSystem;
+
+// Friends near each other follow the group's leader until the venue is reached.
+day=1;hour=13;
+while(!['Anan','Tothu','Uung'].includes(weekday(day))||W.WeekendNpcCliques.buildPlans(day)[0][0]!=='river')day++;
+const bodies=new Map(groups[0].members.map((id,i)=>[id,{area:'town',root:{position:{x:5+i,z:5}}}]));
+W.NpcActivityPlanner={walkerFor:id=>bodies.get(id)};
+const ask=()=>groups[0].members.map(id=>W.provider({id}));
+ask();const walking=ask(),followers=walking.filter(t=>t.groupLeaderId);
+assert.equal(followers.length,2,'one leader, two followers');
+assert(followers.every(t=>t.area==='town'&&t.weekendClique==='smithy-friends'&&Math.abs(t.r-5)<=1));
+const lead=followers[0].groupLeaderId,goal=walking[groups[0].members.indexOf(lead)];
+assert(!goal.groupLeaderId);
+bodies.get(lead).root.position={x:goal.c+.5,z:goal.r+.5};
+for(const body of bodies.values())body.root.position={...bodies.get(lead).root.position};
+assert(ask().every(t=>!t.groupLeaderId),'arrival: everyone takes their own place');
+delete W.NpcActivityPlanner;
 
 let decisions=0,moves=0,landingSeen=null,destination={area:'town',c:2,r:3,pose:'stand'};
 const walker={area:'home',rec:{id:'sloomi',agenda:[{}]},root:{position:{}}};
