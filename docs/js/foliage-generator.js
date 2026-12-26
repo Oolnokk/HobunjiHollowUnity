@@ -3314,9 +3314,9 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       hangChance: forest ? .42 : .55, hangLength: forest ? 1.4 : 1.8 }];
   }
 
-  // A baby Root Totem (js/life-sapling.js): a thin trunk braided by two young
+  // A baby Root Totem (js/life-sapling.js): a stout little trunk braided by two young
   // strands, separate surface roots, a small leafy crown, and one long bough
-  // reaching toward +Z to hold the bowl a tile away. The trunk stands at the
+  // reaching toward +Z to hang the bowl right above the roots. The trunk stands at the
   // origin. Built like the game's trees: one smooth tapered tube per limb. Grows
   // like needlegrain: the whole plant is rebuilt at growth01.
   function buildSaplingGroup(seedU32, growth01 = 1) {
@@ -3336,28 +3336,28 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const closed = t01 => Math.min(1, Math.sqrt(Math.max(0, 1 - t01) / 0.08)); // Rounds a tip off.
     const trunk = limb('saplingTrunk', { length: 0.98 * gLen, ringSegments: 24, wonk: 0.12, bend: 0.1,
       origin: new T.Vector3(0, -0.02 * gLen, 0), direction: new T.Vector3(0, 1, 0),
-      radiusFn: t01 => (0.058 - t01 * 0.026) * gRad * closed(t01) });
+      radiusFn: t01 => (0.098 - t01 * 0.04) * gRad * closed(t01) });
     const along = t01 => trunk.spine.pts[Math.round((trunk.spine.pts.length - 1) * t01)];
     const braid = [0, 1].map(i => {
       const points = Array.from({ length: 15 }, (_, k) => {
-        const t = k / 14, angle = i * Math.PI + t * Math.PI * 3.2, out = lerp(0.058, 0.032, t) * gRad;
+        const t = k / 14, angle = i * Math.PI + t * Math.PI * 3.2, out = lerp(0.092, 0.056, t) * gRad;
         const at = along(lerp(0.16, 0.9, t));
         return new T.Vector3(at.x + Math.cos(angle) * out, at.y, at.z + Math.sin(angle) * out);
       });
-      const mesh = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points), 40, 0.017 * gRad, 5, false), bark);
+      const mesh = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points), 40, 0.03 * gRad, 6, false), bark);
       mesh.name = 'saplingBraid' + (i + 1);
       return mesh;
     });
-    const bough = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 1.1 * gLen, ringSegments: 26, wonk: 0.05, bend: 0.06, curl: 0.12,
+    const bough = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 0.46 * gLen, ringSegments: 18, wonk: 0.05, bend: 0.06, curl: 0.12,
       origin: along(0.78).clone(), direction: new T.Vector3(0, 0.3, 1),
-      radiusFn: t01 => (0.036 - t01 * 0.018) * gRad * closed(t01) });
+      radiusFn: t01 => (0.064 - t01 * 0.028) * gRad * closed(t01) });
     const roots = [0, 1, 2, 3, 4].map(i => {
       const angle = i * Math.PI * 2 / 5 + (i % 2) * 0.22 + 0.5;
       const x = Math.cos(angle), z = Math.sin(angle);
-      return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: (0.44 + (i % 3) * 0.06) * gLen,
+      return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: (0.48 + (i % 3) * 0.06) * gLen,
         ringSegments: 16, radialSegments: 8, wonk: 0.14, curl: 0.08,
-        origin: new T.Vector3(x * 0.03 * gRad, 0.11 * gLen, z * 0.03 * gRad), direction: new T.Vector3(x, -0.3, z),
-        radiusFn: t01 => 0.033 * (1 - t01 * 0.85) * gRad }).mesh;
+        origin: new T.Vector3(x * 0.06 * gRad, 0.13 * gLen, z * 0.06 * gRad), direction: new T.Vector3(x, -0.3, z),
+        radiusFn: t01 => 0.05 * (1 - t01 * 0.86) * gRad }).mesh;
     });
     // Crown: short rising branches, each ending in a clump of Shadewood leaves.
     const clumps = [];
@@ -3366,7 +3366,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       const branch = limb('saplingCrown' + (i + 1), { seedU32: seedU32 ^ (0x900 + i * 97), length: (0.3 + (i % 2) * 0.08) * gLen,
         ringSegments: 10, radialSegments: 7, wonk: 0.1, curl: 0.1,
         origin: along(0.82 + i * 0.05).clone(), direction: new T.Vector3(Math.cos(angle) * 0.85, 0.75, Math.sin(angle) * 0.85),
-        radiusFn: t01 => (0.022 - t01 * 0.014) * gRad * closed(t01) });
+        radiusFn: t01 => (0.042 - t01 * 0.024) * gRad * closed(t01) });
       clumps.push(branch.spine.pts[branch.spine.pts.length - 1]);
       return branch.mesh;
     });

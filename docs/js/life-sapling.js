@@ -12,7 +12,7 @@
   const WAKE_TILES = 3.4;           // Activation radius outdoors (a fort room is its own trigger).
   const SAME_FLOOR = 1.4;           // Ruins stack floors; a sapling answers only its own.
   const TREE_SECONDS = 0.7, VINE_SECONDS = 0.35, BOWL_SECONDS = 0.25;
-  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough carries the bowl over the other one (+Z).
+  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough hangs the bowl over the roots on the +Z (room) side.
   const BOWL_DROP = 0.46;           // Branch tip to bowl rim.
   const BOWL_RADIUS = 0.2, BOWL_DEPTH = 0.13;
   const BARK_COLOR = '#4a3424';
