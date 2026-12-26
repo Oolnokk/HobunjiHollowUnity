@@ -781,12 +781,12 @@
     let affected = 0; // Impact diagnostic count.
     const applySplash = () => {
       if(projectile.definition.application==='blast'){
-        // Even at Potency 5 with Empower Flasks II (x2.08) these stay at or below half a Shattercask's (34 damage, 220 knockback, 24 Footing, full shard buildup).
+        // Even at Potency 5 (x1.6; perk and gear buffs not counted) these stay at or below half a Shattercask's (34 damage, 220 knockback, 24 Footing, full shard buildup).
         const factor=window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier)*(projectile.flaskmasterPower||1)*(playerOwned?window.AlchemySystem.empowerFactor(projectile.definition):1); // Same potion potency, equipment and perk scaling as other flasks.
         affected=window.Shattercasks?.blastFromFlask?.(projectile.area,projectile.target.x,projectile.target.z,{
           y:projectile.target.y,radius:radiusTiles,terrainRadius:projectile.definition.splashRadius,
-          damage:projectile.definition.amount*factor,minimumDamage:1.9*factor,knockbackPxS:52*factor,
-          footingDamage:5.75*factor,afflictionScale:.24*factor,reason:'Blasting Flask',
+          damage:projectile.definition.amount*factor,minimumDamage:2.5*factor,knockbackPxS:68*factor,
+          footingDamage:7.5*factor,afflictionScale:.31*factor,reason:'Blasting Flask',
           responsibleActor,killCreditAttacker,sourceId:projectile.itemKey,
           extraTargets:deps.getSplashEntities?.(projectile.area,x,y,radiusTiles*tile) // Reuse ordinary flask companion eligibility.
         })||0;

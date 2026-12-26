@@ -156,7 +156,7 @@
     }),
     flameShattershot: Object.freeze({
       id: 'flameShattershot', label: 'Flame Shattershot', icon: '🎇', shatter: 'groundFire', requiresPouch: true,
-      flaskRecipeId: 'fireFlask', radiusTiles: 0.45, fireSeconds: 3, fireBurn: 1.25,
+      flaskRecipeId: 'fireFlask', radiusTiles: 0.55, fireSeconds: 3, fireBurn: 1.25,
       desc: 'Shatters on impact into a tiny, short-lived fire patch. Thrown weapons leave nothing wedged behind.',
       trailColors: [{ id: 'fire', color: 0xff7a28 }],
     }),
@@ -2136,10 +2136,10 @@
     }
     const flask = window.AlchemySystem?.RECIPE_DEFS?.[ammo.flaskRecipeId];
     if (ammo.shatter === 'blast') {
-      const amount = Number(flask?.amount) || 8;
+      const amount = Number(flask?.amount) || 10.5;
       window.Shattercasks?.blastFromFlask?.(area, x, z, {
         y, radius: ammo.radiusTiles, terrainRadius: ammo.radiusTiles, silent: true, // The quieter shatter cue above replaces the flask boom.
-        damage: amount * share * RANGED_POWER_SCALE, minimumDamage: 1.9 * share * RANGED_POWER_SCALE, knockbackPxS: 52 * share * RANGED_POWER_SCALE, footingDamage: 5.75 * share * RANGED_POWER_SCALE, afflictionScale: 0.24 * share * RANGED_POWER_SCALE,
+        damage: amount * share * RANGED_POWER_SCALE, minimumDamage: 2.5 * share * RANGED_POWER_SCALE, knockbackPxS: 68 * share * RANGED_POWER_SCALE, footingDamage: 7.5 * share * RANGED_POWER_SCALE, afflictionScale: 0.31 * share * RANGED_POWER_SCALE,
         reason: ammo.label, responsibleActor: attacker, killCreditAttacker: attacker, sourceId: p.itemKey,
         extraTargets: deps.companionObjects || window.Combat?.deps?.companionObjects,
       });

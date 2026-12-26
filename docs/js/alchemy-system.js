@@ -75,12 +75,12 @@
 
     fireFlask: recipe('fireFlask','senses','afflict','fire',{
       baseBatch:2,label:'Fire Flask',icon:'🔥',useMode:'throw',application:'groundFire',
-      splashRadius:0.95,amount:6,particleColors:['#ff9b28','#ff4b1e'],
+      splashRadius:1.15,amount:8,particleColors:['#ff9b28','#ff4b1e'],
       desc:'Shatters into a lingering burning patch. Fire catches on stone sconces and creatures.'
     }),
     blastingFlask: recipe('blastingFlask','bones','afflict','fire',{
       baseBatch:2,label:'Blasting Flask',icon:'💥',useMode:'throw',application:'blast',
-      splashRadius:2,amount:8,particleColors:['#d8b783','#b66a32'],particleIntensity:1.2,
+      splashRadius:2,amount:10.5,particleColors:['#d8b783','#b66a32'],particleIntensity:1.2,
       desc:'Bursts into a small explosive shockwave, knocking creatures back and breaking harvestable rocks and trees into rubble.'
     }),
     hemorrhageFlask: recipe('hemorrhageFlask', 'blood', 'afflict', 'fire', { baseBatch: 2, label: 'Hemorrhage Flask', icon: '🧨', useMode: 'throw', application: 'affliction', afflictionId: 'bleedingHealth', amount: 48, splashRadius: 1.45, particleColors: ['#b3132b', '#ff5668'], particleIntensity: 1.35, desc: 'Applies a large amount of Bleeding Health in a splash.' }),
