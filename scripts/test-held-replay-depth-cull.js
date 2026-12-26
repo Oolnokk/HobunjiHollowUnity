@@ -83,4 +83,18 @@ inst.position.set(0, 0, -30); inst.updateMatrixWorld(true);
 hidden = cull.cullReplayGroup(camera, [inst], limit);
 assert.equal(hidden.size, 0, 'untagged instanced meshes are not depth-culled');
 
+// A draw-only tree batch is judged by the source meshes it stands in for.
+const batch = members => { const m = new THREE.BatchedMesh(4, 16, 24, new THREE.MeshBasicMaterial()); m.frustumCulled = false; m.userData.hobunjiBatchMembers = members; return m; };
+let mixed = batch([front, behindGear]), far = batch([behindGear, plane(-9)]);
+hidden = cull.cullReplayGroup(camera, [mixed, far], limit);
+assert.deepEqual([hidden.has(mixed), hidden.has(far)], [false, true], 'kept while one member may cover the gear, hidden when all lie beyond it');
+const inScissor = new Set([behindGear]);
+alwaysInside.intersectsObject = object => inScissor.has(object);
+mixed = batch([front, plane(1)]); far = batch([front, behindGear]);
+hidden = cull.cullReplayGroup(camera, [mixed, far], Infinity);
+assert.deepEqual([hidden.has(mixed), hidden.has(far)], [true, false], 'hidden when no member is in the replay region');
+far.visible = true;
+hidden = cull.cullReplayGroup(camera, [far], limit);
+assert.equal(hidden.has(far), true, 'a member outside the region does not keep a batch whose only member inside lies beyond the gear');
+
 console.log('held replay depth cull checks passed');

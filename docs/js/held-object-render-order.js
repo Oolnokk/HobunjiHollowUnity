@@ -2711,6 +2711,7 @@
   }
 
   function isReplayCullable(object) {
+    if (object.isBatchedMesh === true && object.userData?.hobunjiBatchMembers) return !object.children.length; // Judged by its members (batchMembers).
     if (object.frustumCulled === false || object.children.length) return false; // Hiding a parent would hide children that may be in view.
     if (object.isSprite && object.userData?.hobunjiHeldOverlayParticle === true) return false; // Moving enchantment motes inherit the held blade's expanded scissor but must not be hidden by the replay's extra object-frustum cull.
     if (object.isSprite) return true;
@@ -2730,6 +2731,13 @@
     // draw. Keeps every avatar portrait (they publish the contract too) cullable in the normal case.
     return !!parity && parity.hook === object?.onBeforeRender && !!parity.visibleMatrixWorld && parity.isFresh?.() === true
       && !(object.matrixWorld && parity.visibleMatrixWorld.equals?.(object.matrixWorld));
+  }
+
+  // Source meshes a draw-only batch stands in for this frame (js/wilderness-tree-instancer.js),
+  // each at its own world matrix. The batch is judged by them: a replay draws it
+  // only when it would have drawn one of them.
+  function batchMembers(object) {
+    return object.isBatchedMesh === true && !object.children.length ? object.userData?.hobunjiBatchMembers || null : null;
   }
 
   // InstancedMeshes cannot normally leave a replay: r128 bounds them by their
@@ -2967,6 +2975,11 @@
 
   function replayFrustumIntersects(object, instanceSphere = undefined) {
     if (object.isSprite) return replayCullFrustum.intersectsSprite(object);
+    const members = batchMembers(object);
+    if (members) {
+      for (const member of members) if (replayCullFrustum.intersectsObject(member)) return true;
+      return false;
+    }
     // The union cull may have already obtained this instanced world sphere.
     const sphere = instanceSphere === undefined ? instancedReplaySphere(object) : instanceSphere;
     return sphere ? replayCullFrustum.intersectsSphere(sphere) : replayCullFrustum.intersectsObject(object);
@@ -3019,6 +3032,11 @@
   let depthCullSphere = null, depthCullCenter = null; // Created on first use.
   function beyondDepthLimit(object, camera, depthLimit) {
     if (object.isSprite) return false;
+    const members = batchMembers(object);
+    if (members) { // Beyond the gear only if every member inside this replay is.
+      for (const member of members) if (replayCullFrustum.intersectsObject(member) && !beyondDepthLimit(member, camera, depthLimit)) return false;
+      return true;
+    }
     if (!depthCullSphere) { depthCullSphere = new THREE.Sphere(); depthCullCenter = new THREE.Vector3(); }
     let sphere = instancedReplaySphere(object);
     if (!sphere) {

@@ -1,5 +1,30 @@
 # Performance investigation log
 
+## 26 Dec 2026 (draw counts): trees batched per material, rain drawn as one mesh
+
+In the player's trace all draws together take 12.9 ms per frame (`_renderObjectDirect`, every pass), spread over dozens of small three.js steps, so the lever is fewer draws (~37 us each if the frame has the ~350 draws estimated from headless counts).
+
+**Changed.**
+- **`WildernessTreeInstancer` now draws one `BatchedMesh` per material and draw state**, for trees on the main camera only, and is **on by default**. The two earlier versions merged only identical (geometry, material) pairs: corridor-wide it drew off-screen trees and lost 6 ms, in 8x8 cells two identical trees almost never met (4 draws saved). three.js does its per-object work once per batch, then one bare `drawIndexed` per part.
+- **Held-gear replays judge a batch by its members** (`userData.hobunjiBatchMembers`): it is redrawn only if one of its trees would have been. Without this every batch joined every replay, which is what sank the first version.
+- **Rain sheets** (17 consecutive transparent draws, one texture) are written into one mesh, back to front, with the opacity as vertex alpha. Blizzard sheets use several textures and are not merged.
+
+**Measured** (headless WebGPU, Southern Cloud Forest, same frozen frame rendered with each switch):
+
+| spot | before | rain merged | trees batched | both |
+|---|---|---|---|---|
+| open path (101, 30) | 264 | 248 | 253 | 237 |
+| dense, near a camp (104, 80) | 798 | 782 | 767 | 751 |
+
+The tree scope costs 0.10 ms per frame at the dense spot. Pixels differing by more than 2/255: trees 0.011% and 0%, rain 0.2% and 0.07%; six isolated near-black pixels differ more (painterly rounding). Hiding the rain or the trees changes 15-53%, so the comparison does see them. **No frame time on the player's device yet**; benchmark variant `treeInstancingOff`, toggles "Batch wilderness trees" and "Merge rain sheets".
+
+**Measurement traps.** `drawImage` from the WebGPU canvas returned blank pixels, which made every comparison read 0%; `toDataURL` in the same task works. Always include a control that must differ. Prop batches are built one per rendered frame, so a slow headless run shows camps mostly unbatched (the 798 above includes ~150 tent-panel draws that a device merges within seconds).
+
+**Still open.**
+- About half the on-camera Cloud Forest trees are permanently partly faded (corridor-edge fade, one opacity and material clone per tree): 27-54 draws that cannot share an opaque batch.
+- Path bricks (`PathBrickSurfaceChunk` and the town path): 11-14 instanced draws sharing one geometry and material.
+- Northern Cliffs: mesa tier parts (~105 draws, two materials) and 29 bedrock chunks (one material).
+
 ## 26 Dec 2026 (follow-up): steady render cost, repeated scene walks
 
 Same 8 s trace as the entry below. Rendering is 43 ms of the 79 ms game loop per frame: main scene 22, render scopes 5.8, outline mask 4.3, PNG depth 2.7, world text 2.5. Across all passes three's scene projection is 8.5 ms per frame, because each pass walks the graph again.
