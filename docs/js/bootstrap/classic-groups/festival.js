@@ -18,7 +18,7 @@
     "js/festival-duels.js?v=20261207habd0bba",
     "js/festival-system.js?v=20261213maskRoots1",
     "js/festival-dialogue.js?v=20261208clock60Audit2",
-    "js/festival-ui.js?v=20261212contestIntegrityAudit2"
+    "js/festival-ui.js?v=20261226h9a9643c"
 ]; // Independently versioned modules loaded before game.js.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // document.write keeps classic scripts ordered and blocking; async injection would change startup semantics.

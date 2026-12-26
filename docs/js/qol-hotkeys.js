@@ -142,6 +142,7 @@
     overlay = document.createElement('div');
     overlay.id = 'qolOverlay';
     overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true'); // Lets controller-ui-nav.js take focus.
     overlay.setAttribute('aria-label', title);
     overlay.innerHTML = `<div class="qol-card"><div class="qol-head"><h2>${escapeHtml(title)}</h2>`
       + extraButtons.map(btn => `<button type="button" data-qol-btn="${escapeHtml(btn.id)}">${escapeHtml(btn.label)}</button>`).join('')

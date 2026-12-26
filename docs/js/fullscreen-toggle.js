@@ -176,6 +176,27 @@
     return fullscreenElement() ? leaveFullscreen() : enterFullscreen();
   }
 
+  // Settings → Display button. The desktop app (desktop/game-preload.cjs) toggles
+  // its native window, which works from a controller; browsers only honour the
+  // Fullscreen API after a key, click or tap.
+  function bindSettingsButton() {
+    const button = document.getElementById('settingFullscreenBtn');
+    if (!button) return;
+    const desktop = window.hobunjiDesktop;
+    if (!desktop && !supportsFullscreen()) return;
+    document.getElementById('settingsSectionDisplay').hidden = false;
+    const label = active => { button.textContent = active ? 'Exit fullscreen' : 'Enter fullscreen'; };
+    if (desktop) {
+      desktop.onFullscreenChange(label);
+      desktop.isFullscreen().then(label);
+    } else {
+      for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, () => label(!!fullscreenElement()));
+    }
+    button.addEventListener('click', () => { if (desktop) desktop.toggleFullscreen().then(label); else void toggleFullscreen(); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindSettingsButton, { once: true });
+  else bindSettingsButton();
+
   function isTypingTarget(target) {
     const tag = target?.tagName?.toLowerCase?.();
     return tag === 'input' || tag === 'textarea' || tag === 'select' || !!target?.isContentEditable;
