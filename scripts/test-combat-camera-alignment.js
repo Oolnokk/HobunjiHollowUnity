@@ -396,6 +396,25 @@ player.lunging=false;
 windowStub.ResourceSystem={movementMultiplier:()=>2};
 windowStub.Combat.deps.beginCombatLunge(128,.4,0,{rangePx:96});
 assert.equal(windowStub._lastProfile.distancePx,256,'combat still permits boosted lunges');
+// The camera ray starts behind the player. An enemy between the camera and the player is under the
+// reticle but must not become the lunge's aim point, which threw the player backwards at full distance.
+{
+  const boxes = new Map();
+  const enemyAt = x => { const enemy = { health: 10 }; boxes.set(enemy, { min: { x, y: 2, z: 2.5 }, max: { x: x + 1, y: 3, z: 3.5 } }); return enemy; };
+  const previousHitbox = windowStub.RangedWeapons.actorHitbox;
+  windowStub.RangedWeapons.actorHitbox = (actor, ...rest) => boxes.has(actor) ? { box: boxes.get(actor) } : previousHitbox?.(actor, ...rest);
+  const behind = enemyAt(-1), ahead = enemyAt(5);
+  const lungeWith = hostiles => {
+    meleeDeps.hostileObjects = hostiles; player.lunging = false;
+    windowStub.Combat.deps.beginCombatLunge(128, .4, 0, { rangePx: 96 });
+    return windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge;
+  };
+  assert.equal(lungeWith([behind]).targetSource, 'shared-perspective-point', 'an enemy behind the player is not an aim point');
+  assert(player.lungeDirX > .99, 'the lunge still goes forward past an enemy behind the player');
+  assert.equal(lungeWith([behind, ahead]).targetPoint.x, 5, 'the enemy in front is chosen over a nearer one behind');
+  assert(player.lungeDirX > .99);
+  delete meleeDeps.hostileObjects; windowStub.RangedWeapons.actorHitbox = previousHitbox; player.lunging = false;
+}
 assert(game.includes('getCombatLungeDistanceCap: (distancePx, hitTest, mobility, horizontalOnly, reticle)'));
 assert(game.includes('if (isPlayerInCombat()) return Infinity;'));
 console.log('Shared perspective-point movement/combat alignment checks passed.');

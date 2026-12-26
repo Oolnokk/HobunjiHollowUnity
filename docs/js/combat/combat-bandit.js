@@ -2304,6 +2304,7 @@
     { name: 'rear', offset: Math.PI },
   ]); // Static target-relative sectors; all bandits reuse this four-element definition.
   const BANDIT_STANDOFF_RANGE_MUL = 1.8;
+  const BANDIT_SECTOR_PATIENCE_S = 1.2; // In-reach, off-cooldown time spent circling for a sector before attacking from wherever the fighter stands.
   function banditPersonalSpacePx() { return deps.TILE * 0.85; } // Reuse the established world-scale body spacing; evaluated only after init supplies deps.
   const BANDIT_STRAFE_ANGLE_AMPLITUDE_RAD = 30 * Math.PI / 180; // Stable authored 30° idle sway for close-in and queued melee fighters.
   const BANDIT_STRAFE_HZ = 0.14; // Authored slow formation breathing cadence, reused by waiting-ring decisions.
@@ -3130,7 +3131,12 @@
     const attackPermission = !banditDirectional(c) || (!committedOwner && !priorityBlocked); // Even the current owner cannot start another swing before its counter's strike resolves.
     const sectorAngle = slot && slot.sector != null ? banditFacingSlotAngle(slot, targetPlayer) : null;
     const positionAngle = Math.atan2(c.y - targetPlayer.y, c.x - targetPlayer.x);
-    const inSector = sectorAngle == null || Math.abs(deps.angleDiff(positionAngle, sectorAngle)) <= Math.PI / 3; // A bandit must reach roughly its assigned quadrant before committing a strike.
+    const reachedSector = sectorAngle == null || Math.abs(deps.angleDiff(positionAngle, sectorAngle)) <= Math.PI / 3; // Normally a bandit reaches roughly its assigned quadrant before committing a strike.
+    // Sectors turn with the target, so an opponent who keeps turning to watch this bandit moves its sector
+    // away as fast as it circles. Flanking is therefore only a bounded preference: once patience runs out
+    // (reset when an attack fires), or while a combo is already under way, it may strike from anywhere.
+    if (!reachedSector && distToPlayer <= engageRangePx && c.attackCooldownT <= 0) c._banditSectorWaitS = (c._banditSectorWaitS || 0) + dt;
+    const inSector = reachedSector || continuingCombo || c._banditSectorWaitS >= BANDIT_SECTOR_PATIENCE_S;
     // attackCooldownS (0.95-1.15s) runs noticeably longer than the
     // post-attack retreat step (deps.JUMP_BACK_DUR_S, 0.4s), and retreating
     // only backs up one tile -- well short of engageRangePx once lunge
@@ -3262,6 +3268,7 @@
     }
     if (!fired) fired = fireBanditComboStep(c, def, loadout, targetPlayer);
     c._banditTactic = fired ? attackChoice : 'attack-blocked';
+    if (fired) c._banditSectorWaitS = 0;
     if (!fired) releaseBanditAttackTurn(c, targetPlayer); // A rejected ability must not monopolize this target's one committed attack.
     if (!fired) window.FeyHypedAttacks?.clearCredit?.(c, 'npcMelee'); // No authored attack started: its enhanced points cannot leak into an unrelated future action.
     // The staged action just created above (inside whichever fire*
