@@ -902,7 +902,7 @@
       chunkSizeTiles: streamChunkSizeTiles(),
       instanceId,
       spread: true,
-      clearingKind: 'tribe',
+      padUses: ['open', 'far'],
     }; // Shared options ensure the soft-distance retry never relaxes the hard rival-camp chunk exclusion.
     let instance = window.TemporaryLocales.stamp(zoneState.view, smallLocaleDef, stampOptions);
     if (!instance && minimumFallback && caveAvoid.length) {
@@ -943,7 +943,7 @@
       chunkSizeTiles: streamChunkSizeTiles(),
       instanceId: `${KEY}_chief_reservation_${zoneId}`,
       spread: true,
-      clearingKind: 'chief',
+      padUses: ['big'],
       // The other tribe's chief is never here in the same season, so one site serves both.
       shareWith: chiefSiteToShare(zoneId),
     });

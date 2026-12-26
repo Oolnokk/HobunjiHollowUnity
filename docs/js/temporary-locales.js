@@ -267,17 +267,30 @@
     return site;
   }
 
-  function stamp(zone, locale, opts = {}) {
-    // Ground the generator set aside for this kind of camp (`clearingKind`) is
-    // tried first; every other rule still applies, and the open search follows.
-    let site = opts.shareWith ? findSharedSite(zone, locale, opts) : null;
-    for (const clearing of (!site && opts.clearingKind && (zone.sourceLayout || zone).runtimeClearings) || []) {
-      if (clearing.kind !== opts.clearingKind) continue;
-      site = findSite(zone, locale, { ...opts, preferredPoint: { col: clearing.x + clearing.w / 2, row: clearing.y + clearing.h / 2 }, searchRadiusTiles: 3 });
-      if (site) break;
+  // The generator's reusable pads that this footprint fits, in the order the
+  // caller prefers their uses, smallest first and shuffled among equals.
+  function findPadSite(zone, locale, opts) {
+    const bbox = footprintBBox(locale), rng = opts.rng || Math.random;
+    if (!bbox) return null;
+    const margin = (opts.clearanceTiles ?? 2) * 2, w = bbox.w + margin, h = bbox.h + margin;
+    const rank = pad => { const i = opts.padUses.indexOf(pad.use); return i < 0 ? opts.padUses.length : i; };
+    const pads = ((zone.sourceLayout || zone).runtimeClearings || []).filter(pad => pad.w >= w && pad.h >= h)
+      .map(pad => ({ pad, roll: rng() })).sort((a, b) => rank(a.pad) - rank(b.pad) || a.pad.w - b.pad.w || a.roll - b.roll);
+    for (const { pad } of pads) {
+      const site = findSite(zone, locale, { ...opts, preferredPoint: { col: pad.x + pad.w / 2, row: pad.y + pad.h / 2 },
+        searchRadiusTiles: Math.min(pad.w - w, pad.h - h) / 2 + 1 });
+      if (site) return site;
     }
-    if (!site) { // Elsewhere, leave other camps' reserved ground free while there is any other room.
-      const held = ((zone.sourceLayout || zone).runtimeClearings || []).filter(c => c.kind !== opts.clearingKind);
+    return null;
+  }
+
+  function stamp(zone, locale, opts = {}) {
+    // Reserved pads are tried first (`padUses`); every other rule still applies,
+    // and the open search follows.
+    let site = opts.shareWith ? findSharedSite(zone, locale, opts) : null;
+    if (!site && opts.padUses) site = findPadSite(zone, locale, opts);
+    if (!site) { // Elsewhere, leave the pads free while there is any other room.
+      const held = (zone.sourceLayout || zone).runtimeClearings || [];
       if (held.length) site = findSite(zone, locale, { ...opts, acceptSite: spot => (!opts.acceptSite || opts.acceptSite(spot))
         && held.every(c => spot.x >= c.x + c.w || spot.y >= c.y + c.h || spot.x + spot.w <= c.x || spot.y + spot.h <= c.y) });
     }

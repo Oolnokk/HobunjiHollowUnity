@@ -3709,23 +3709,29 @@
     return carrier;
   }
 
-  // Camps and forts are stamped at runtime, so their ground is claimed here,
-  // in the same biggest-first order as the authored landmarks, before paths,
-  // trees or rocks can fill it. `tiles` is the side of each patch and `area`
-  // the camp's own footprint, both in final (scaled) tiles; distances too.
+  // Camps and forts are stamped at runtime, so reusable pads of level ground are
+  // claimed here, in the same biggest-first order as the authored landmarks,
+  // before paths, trees or rocks can fill them. A pad is not tied to a camp
+  // type: anything that fits may take it, and a replacement camp moves to another.
+  // `use` only says who looks there first. `tiles` is the side of a pad and
+  // `area` its place in the order; sizes and distances are final (scaled) tiles.
   // Where no ground is flat enough, the flattest patch is levelled. The Mire's
-  // islands are only reshaped for the chief camp.
-  const RUNTIME_CLEARING_ZONES = Object.freeze(['map_northern_cliffs', 'map_southern_cloud_forest', 'map_western_slope', 'map_eastern_mire']);
-  const RUNTIME_CLEARINGS = Object.freeze([
-    // The two tribes' chiefs are never in one zone in the same season, so they share
-    // a site. Both keep a small camp in every zone all year, so those cannot.
-    { kind: 'chief', id: 'chief_camp', area: 441, tiles: 27, minEntry: 14, levelIslands: true },
-    { kind: 'fort', id: 'ruined_fort_a', area: 225, tiles: 16, minEntry: 48, apart: { fort: 48 } },
-    { kind: 'fort', id: 'ruined_fort_b', area: 225, tiles: 16, minEntry: 48, apart: { fort: 48 } },
-    { kind: 'tribe', id: 'tribe_camp_a', area: 169, tiles: 18, minEntry: 14 },
-    { kind: 'tribe', id: 'tribe_camp_b', area: 169, tiles: 18, minEntry: 14, apart: { tribe: 32 } },
-    // The low-level camp: kept near the entrance, where danger is lowest.
-    { kind: 'camp', id: 'locale_bandit_camp_small', area: 72, tiles: 14, minEntry: 28, maxEntry: 40, apart: { fort: 24 } },
+  // islands are only reshaped for the big pad.
+  const RUNTIME_PAD_ZONES = Object.freeze(['map_northern_cliffs', 'map_southern_cloud_forest', 'map_western_slope', 'map_eastern_mire']);
+  // Medium pads wait for the authored landmarks: those are one of a kind (the
+  // Researcher's Tent must exist), while a pad can level ground anywhere.
+  const medium = (id, use, extra) => ({ id, use, area: 0, tiles: 18, ...extra });
+  const RUNTIME_PADS = Object.freeze([
+    { id: 'pad_big', use: 'big', area: 441, tiles: 27, minEntry: 14, levelIslands: true }, // Chief camps.
+    // Far from the entrance and each other: room for the two ruined forts.
+    medium('pad_far_a', 'far', { minEntry: 48, apart: { far: 48 } }),
+    medium('pad_far_b', 'far', { minEntry: 48, apart: { far: 48 } }),
+    // Near the entrance, where danger is lowest: the tent camp moves among these.
+    medium('pad_near_a', 'near', { minEntry: 28, maxEntry: 47, apart: { far: 24 } }),
+    medium('pad_near_b', 'near', { minEntry: 28, maxEntry: 47, apart: { far: 24 } }),
+    medium('pad_near_c', 'near', { minEntry: 28, maxEntry: 47, apart: { far: 24 } }),
+    medium('pad_open_a', 'open', { minEntry: 14 }), // Hunting camps.
+    medium('pad_open_b', 'open', { minEntry: 14 }),
   ]);
 
   function reserveRuntimeClearing(spec, placed) {
@@ -3740,7 +3746,7 @@
         const entryDist = map.entry ? Math.hypot(x + size / 2 - map.entry.x, y + size / 2 - map.entry.y) * scale : Infinity;
         if (map.entry && (entryDist < spec.minEntry || entryDist > (spec.maxEntry || Infinity))) continue;
         const rect = { x, y, w: size, h: size };
-        if ((map.runtimeClearings || []).some(other => placementRules.gapToNearest(rect, [other]) * scale < (spec.apart?.[other.kind] || 0))) continue;
+        if ((map.runtimeClearings || []).some(other => placementRules.gapToNearest(rect, [other]) * scale < (spec.apart?.[other.use] || 0))) continue;
         const centre = tileAt(x + (size >> 1), y + (size >> 1));
         let cost = 0;
         // The rim is checked too: the fold turns a cliff edge beside the patch
@@ -3764,7 +3770,7 @@
     if (!best) { logDebug(`runtime clearing ${spec.id}: no flat ground`); return; }
     if (best.cost > 0) {
       for (let y = best.y - rim; y < best.y + size + rim; y++) for (let x = best.x - rim; x < best.x + size + rim; x++) {
-        Object.assign(tileAt(x, y), { elevation: best.height, height: best.height, water: false, waterfall: false, terrain: 'grass', ramp: false, navRamp: false, rampId: null, rampProgress: null, cliffSkirt: false, borderEscarpment: false, distantBoundaryLandscape: false });
+        if (!tileAt(x, y).occupiedBy) Object.assign(tileAt(x, y), { elevation: best.height, height: best.height, water: false, waterfall: false, terrain: 'grass', ramp: false, navRamp: false, rampId: null, rampProgress: null, cliffSkirt: false, borderEscarpment: false, distantBoundaryLandscape: false });
       }
       // Levelling moves cliff edges and plateau ownership around the patch.
       applyManualPlateauPaintingRules();
@@ -3772,7 +3778,7 @@
     }
     markOccupied({ id: `locale_reserve_${spec.id}`, x: best.x, y: best.y, w: size, h: size });
     for (let y = best.y; y < best.y + size; y++) for (let x = best.x; x < best.x + size; x++) tileAt(x, y).runtimeClearing = true;
-    const clearing = { kind: spec.kind, x: best.x, y: best.y, w: size, h: size };
+    const clearing = { use: spec.use, x: best.x, y: best.y, w: size, h: size };
     placed.push(clearing);
     (map.runtimeClearings ||= []).push(clearing);
   }
@@ -3784,8 +3790,8 @@
     const placed = []; // Painted rectangles so far; each later locale keeps away from them.
     const scaledArea = settings.generationScale ** 2; // Authored footprints are painted before the export doubles them.
     const queue = locales.map(locale => ({ id: locale.id, area: placementRules.footprintSize(locale) * scaledArea, run: () => stampLocale(locale, placed) }));
-    if (RUNTIME_CLEARING_ZONES.includes(settings.zoneMapId)) {
-      for (const spec of RUNTIME_CLEARINGS) queue.push({ id: spec.id, area: spec.area, run: () => reserveRuntimeClearing(spec, placed) });
+    if (RUNTIME_PAD_ZONES.includes(settings.zoneMapId)) {
+      for (const spec of RUNTIME_PADS) queue.push({ id: spec.id, area: spec.area, run: () => reserveRuntimeClearing(spec, placed) });
     }
     queue.sort((a, b) => b.area - a.area || String(a.id).localeCompare(String(b.id)));
     for (const item of queue) item.run();
@@ -8870,7 +8876,7 @@
     const workspace = buildHobunjiMapExport();
     if (map.archipelago) workspace.archipelago = clonePlain(map.archipelago);
     const clearingScale = settings.generationScale; // Final-tile rectangles the runtime camps and forts stamp into.
-    workspace.runtimeClearings = (map.runtimeClearings || []).map(c => ({ kind: c.kind, x: c.x * clearingScale, y: c.y * clearingScale, w: c.w * clearingScale, h: c.h * clearingScale }));
+    workspace.runtimeClearings = (map.runtimeClearings || []).map(c => ({ use: c.use, x: c.x * clearingScale, y: c.y * clearingScale, w: c.w * clearingScale, h: c.h * clearingScale }));
     workspace.entry = map.entry ? { col: map.entry.x, row: map.entry.y, side: map.entry.side } : null;
     workspace.tradeExit = map.tradeExit ? { col: map.tradeExit.x, row: map.tradeExit.y, side: map.tradeExit.side } : null;
     workspace.warnings = map.warnings.slice();
