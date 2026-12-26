@@ -668,7 +668,7 @@
   // node), chained by offset, with the head-turn bone (index NECK_BONE) and head-scale bone (HEAD_BONE) hanging off the last node. They are the
   // only body bones: no torso bone, no spine bone. Every skinned portrait carries them at rest so a hunch can be applied after build; without the
   // module they collapse to the plane origin and carry no weight.
-  const SPLINE_NODE_COUNT = 7, OFFSET_BONE = SPLINE_NODE_COUNT, NECK_BONE = SPLINE_NODE_COUNT + 1, HEAD_BONE = SPLINE_NODE_COUNT + 2, STILL_HEAD_BONE = SPLINE_NODE_COUNT + 3; // The last index exists only on children's head layers.
+  const SPLINE_NODE_COUNT = 7, OFFSET_BONE = SPLINE_NODE_COUNT, NECK_BONE = SPLINE_NODE_COUNT + 1, HEAD_BONE = SPLINE_NODE_COUNT + 2;
   // The extra nonrotating bone absorbs species head placement without widening the neck bend.
   const spineLayoutFor = (baseX, baseY, modelHeight, posteriorY, pivotX = baseX, pivotY = baseY) => window.HobunjiCharacterSpine?.layoutFor?.(baseX, baseY, modelHeight, posteriorY, pivotX, pivotY)
     || { nodes: Array.from({ length: SPLINE_NODE_COUNT }, () => ({ x: 0, y: 0, z: 0 })), offsets: Array.from({ length: SPLINE_NODE_COUNT }, () => ({ x: 0, y: 0, z: 0 })), neck: { x: pivotX, y: pivotY, z: 0 } };
@@ -1323,25 +1323,12 @@
 
   function buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, options = {}) {
     const fullSegmentsX = Math.max(4, Math.round(Number(options.segmentsX) || 28));
-    let fullSegmentsY = Math.max(6, Math.round(Number(options.segmentsY) || 36));
+    const fullSegmentsY = Math.max(6, Math.round(Number(options.segmentsY) || 36));
     const pixelWidth = Math.max(1, Number(options.pixelWidth) || 1); // Original source size, never cropped dimensions.
     const pixelHeight = Math.max(1, Number(options.pixelHeight) || 1);
     const band = neckBlendBand(neckLocal.y, modelHeight, pixelHeight);
-    const headLayer = options.headLayer || null; // Rigid child head plane { turnScale }: drawn turnScale times larger, so its bend band shrinks to match the body's on screen.
-    if (headLayer) {
-      const shrink = px => Math.max(.01, Math.min(pixelHeight - .01, band.pivotPx + (px - band.pivotPx) / headLayer.turnScale));
-      band.topPx = shrink(band.topPx); band.bottomPx = Math.max(band.topPx + .01, shrink(band.bottomPx));
-    }
     const blendHeight = band.height;
     const fullRows = neckBlendRows(fullSegmentsY, pixelHeight, band.topPx, band.bottomPx);
-    let gridRows = fullRows;
-    if (headLayer?.fits) { // Rows at the fit's kinks, so the remapped edges land exactly.
-      const kinks = [headLayer.fits.front, headLayer.fits.back].flatMap(fit => fit?.rows || []).filter(px => px > 0 && px < pixelHeight);
-      gridRows = Array.from(fullRows);
-      for (const px of kinks) if (!gridRows.some(row => Math.abs(row - px) < 1e-3)) gridRows.push(px);
-      gridRows.sort((a, b) => a - b);
-      fullSegmentsY = gridRows.length - 1;
-    }
     // Only omit complete exterior cells of the ORIGINAL grid. Visible vertices
     // keep their original positions, UVs, weights and neck-band spacing.
     let firstColumn = 0, lastColumn = fullSegmentsX, firstRow = 0, lastRow = fullSegmentsY;
@@ -1352,12 +1339,12 @@
       const inset = Math.min(bounds.left, pixelWidth - bounds.right);
       firstColumn = Math.max(0, Math.min(Math.floor(inset / pixelWidth * fullSegmentsX), Math.floor((fullSegmentsX - 4) / 2)));
       lastColumn = fullSegmentsX - firstColumn;
-      while (firstRow + 1 < lastRow && gridRows[firstRow + 1] <= bounds.top) firstRow++;
-      while (lastRow - 1 > firstRow && gridRows[lastRow - 1] >= bounds.bottom) lastRow--;
+      while (firstRow + 1 < lastRow && fullRows[firstRow + 1] <= bounds.top) firstRow++;
+      while (lastRow - 1 > firstRow && fullRows[lastRow - 1] >= bounds.bottom) lastRow--;
       while (lastRow - firstRow < 6) { if (firstRow > 0) firstRow--; else if (lastRow < fullSegmentsY) lastRow++; else break; }
     }
     const segmentsX = lastColumn - firstColumn, segmentsY = lastRow - firstRow;
-    const rowPixels = gridRows.slice(firstRow, lastRow + 1);
+    const rowPixels = fullRows.slice(firstRow, lastRow + 1);
     const cropped = segmentsX !== fullSegmentsX || segmentsY !== fullSegmentsY; // Actual savings at this density.
     // The seven real spine nodes still carry head-height placement. Blend rotation
     // and scale against those nodes, not against one long pseudo-neck bone.
@@ -1369,17 +1356,10 @@
     const toModelY = pixelY => modelHeight / 2 - (pixelY / pixelHeight) * modelHeight;
     const appendVertex = (pixelX, pixelY, normalZ) => {
       const x = toModelX(pixelX);
-      const fit = headLayer?.fits?.[normalZ > 0 ? 'front' : 'back'];
-      const y = toModelY(fit ? fit.map(pixelY) : pixelY);
+      const y = toModelY(pixelY);
       positions.push(x, y, options.layerZ ? options.layerZ * normalZ : 0); // Stacked child layers step toward the viewer of each face.
       normals.push(0, 0, normalZ);
       uvs.push(options.reversePortraitU ? 1 - pixelX / pixelWidth : pixelX / pixelWidth, 1 - pixelY / pixelHeight);
-      if (headLayer) {
-        const turn = neckBlendWeight(neckLocal.y + (y - neckLocal.y) * headLayer.turnScale, neckLocal.y, blendHeight, modelHeight, true);
-        skinIndices.push(HEAD_BONE, STILL_HEAD_BONE, 0, 0);
-        skinWeights.push(turn, 1 - turn, 0, 0);
-        return;
-      }
       humanoidSpineSkinAt(y, neckLocal.y, modelHeight, pixelX, headBoundsPx, blendHeight, blendHeight, options.spineBaseY, options.posteriorY, skin);
       skinIndices.push(skin.a, NECK_BONE, HEAD_BONE, skin.b);
       skinWeights.push(skin.wa, skin.turn, skin.scale, skin.wb);
@@ -1598,12 +1578,10 @@
     group.name = config.name || 'npc_avatar_skinned_plane_assembly_group';
     group.add(skinnedPlane);
     const portraitLayers = config.childHeadLayers ? window.PortraitHeadLayers.attach(THREE, {
-      skinnedPlane, bones: skeleton.bones, headOffsetJoint, headScaleJoint, neckLocal, modelWidth, modelHeight, headCanvas: config.headCanvas,
-      fits: config.childHeadLayers.fitsFor(pivotPx, pxW, pxH * (0.5 + config.placementRatio)), // Floor row: the plane hangs placementRatio below its root, which stands half a portrait up.
-      buildGeometry: ({ head, z, fits }) => buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, {
-        pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: gatedHeadBounds, posteriorY, spineBaseY: spineBase.y, layerZ: z,
-        headLayer: head ? { turnScale: config.childHeadLayers.turnScale, fits } : null, ...portraitGrid('npc'),
-        ...(head ? { segmentsX: 24, segmentsY: 24 } : {}), // Enlarged cells must still hug the curved body, at every density setting.
+      skinnedPlane, headScaleJoint, neckLocal, modelHeight, headCanvas: config.headCanvas,
+      buildGeometry: ({ head, z }) => buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, { // The base plane's own grid and coordinates; only head art keeps the head-scale falloff.
+        pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: head && gatedHeadBounds ? { ...gatedHeadBounds, bodyLayer: false } : gatedHeadBounds,
+        posteriorY, spineBaseY: spineBase.y, layerZ: z, ...portraitGrid(config.meshBudget),
       }),
       makeTexture: (canvas, face, options) => trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(canvas, options), `npc_avatar_${face}_layer_texture`), face),
       makeMaterial: (texture, name) => makeSpriteMaterial(THREE, texture, name),
@@ -2133,9 +2111,9 @@
     return out[3] + out[7] > 1e-7;
   }
 
-  // Head-scale share an ADULT portrait would give a rest-plane point, for children whose body plane carries none
-  // (js/portrait-head-layers.js): out = [weighted x, weight], interpolated over the same grid triangle.
-  function adultHeadScaleSample(root, point, out) {
+  // Head-scale share a rest-plane point has on a child's head plane (the body plane carries none):
+  // out = [weighted x, weight], interpolated over the same grid triangle.
+  function headPlaneScaleSample(root, point, out) {
     out[0] = out[1] = 0;
     const rig = root?.userData?.neckRig, geo = rig?.skinnedPlane?.geometry;
     const width = Number(root?.userData?.portraitModelWidth), height = Number(root?.userData?.portraitModelHeight), pixelWidth = Number(root?.userData?.sourceCanvas?.width);
@@ -2294,8 +2272,10 @@
     const headLayer = rig.portraitLayers?.meshForPixel(pixelX, pixelY, pixelWidth, pixelHeight); // Children: face landmarks sit on the separate head plane.
     headLayer?.skeleton.update();
     if (headLayer && sampleSkinnedPortraitSurface(headLayer, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) {
-      const scale = rig.headScaleJoint.scale;
-      return window.HobunjiPortraitTorsoWrap?.addWorldOffset(skinnedPlane, neckLocalX(rig) * (1 - scale.x) + bindX * scale.x, rig.neckLocal.y * (1 - scale.y) + bindY * scale.y, localPoint) || localPoint;
+      const scale = rig.headScaleJoint.scale, sample = pixelPositionScratch.headScale ||= [0, 0], bind = pixelPositionScratch.headBind ||= { x: 0, y: 0 };
+      bind.x = bindX; bind.y = bindY;
+      const weight = headPlaneScaleSample(portraitRoot, bind, sample) ? sample[1] : 1; // Same share the layer's skin gives this pixel.
+      return window.HobunjiPortraitTorsoWrap?.addWorldOffset(skinnedPlane, bindX + weight * (neckLocalX(rig) - bindX) * (1 - scale.x), bindY + weight * (rig.neckLocal.y - bindY) * (1 - scale.y), localPoint) || localPoint;
     }
     const wrapX = localPoint.x, wrapY = localPoint.y; // Bind-space point for the torso wrap's depth offset (js/portrait-torso-wrap.js).
     const torsoWrap = window.HobunjiPortraitTorsoWrap;
@@ -2470,7 +2450,7 @@
     const anchorZ = options.anchorZ ?? cfg().anchorZ ?? 0;
     const suppliedBack = options.backCanvas || options.backImage || null;
     const childHeadLayers = childDimensions && options.neckRig === true && options.portraitLayers !== false
-      ? childHeadLayerPlan(sourceCanvas, suppliedBack, childDimensions, speciesId, gender) : null; // Head art on its own planes; null = the ordinary single composite.
+      ? childHeadLayerPlan(sourceCanvas, suppliedBack) : null; // Head art on its own planes; null = the ordinary single composite.
     let textures = childHeadLayers ? buildTextureSet(THREE, childHeadLayers.front, childHeadLayers.back) : buildTextureSet(THREE, sourceCanvas, suppliedBack);
     const root = new THREE.Group();
     root.name = options.name || 'Temporary_NPC_Portrait_Model';
@@ -2611,20 +2591,11 @@
     return root;
   }
 
-  // The two body canvases of a recorded child portrait, plus how much larger than the body its head is drawn.
-  function childHeadLayerPlan(front, back, child, speciesId, gender) {
+  // The two body canvases of a recorded child portrait.
+  function childHeadLayerPlan(front, back) {
     const api = window.PortraitHeadLayers, frontLevels = api?.levelsOf?.(front), backLevels = api?.levelsOf?.(back);
     if (!frontLevels || (back && !backLevels)) return null;
-    const adult = window.HobunjiCharacterRigScale?.scaleFor?.(speciesId, gender);
-    const ratio = child.headFactor * (Number(adult?.head) || 1) / (Number(adult?.y) || 1);
-    const turnScale = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
-    return {
-      front: frontLevels.get(0), back: backLevels?.get(0) || null, turnScale,
-      fitsFor: (pivot, width, floor) => ({
-        front: api.fitHead(frontLevels, { width, pivot, scale: turnScale, floor }),
-        back: api.fitHead(backLevels || frontLevels, { width, pivot, scale: turnScale, floor, mirrored: !!backLevels }),
-      }),
-    };
+    return { front: frontLevels.get(0), back: backLevels?.get(0) || null };
   }
 
   function refreshSinglePlaneAvatarModel(root, sourceCanvas, options = {}) {
@@ -2711,7 +2682,6 @@
     makeSpriteMaterial,
     refreshSinglePlaneAvatarModel,
     linkPortraitCoverageRoot,
-    adultHeadScaleSample,
     portraitLayerMeshes: root => root?.userData?.neckRig?.portraitLayers?.meshes || [], // Children's extra head/body planes (js/portrait-head-layers.js); empty for everyone else.
     portraitFaceMeshes: root => portraitCoverageRoots.get(root) || (root?.userData?.neckRig?.skinnedPlane ? [root.userData.neckRig.skinnedPlane] : (root?.userData?.portraitAssembly?.children || []).filter(mesh => mesh.isMesh)), // Exact live faces, including extracted hostile meshes.
     buildAnimalPlaneAvatarModel,

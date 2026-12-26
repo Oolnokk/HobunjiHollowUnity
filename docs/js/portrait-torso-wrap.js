@@ -138,8 +138,10 @@
     '\treturn hobunjiShrinkwrap( z, p, hobunjiTorsoWrapS1, hobunjiTorsoWrapSW.y );',
     '}',
   ].join('\n');
-  const LAYER_UNIFORM='uniform vec4 hobunjiTorsoWrapMap; // Bind xy -> posed body-plane xy (scale.xy, offset.zw); identity except on child head layers.\n';
-  const VERTEX_APPLY='transformed.z += hobunjiTorsoWrapZ( transformed.xy * hobunjiTorsoWrapMap.xy + hobunjiTorsoWrapMap.zw ); // Portrait torso wrap (js/portrait-torso-wrap.js), bind space.\n';
+  const LAYER_UNIFORM='uniform vec4 hobunjiTorsoWrapMap; // Bind xy -> posed body-plane xy (scale.xy, offset.zw); identity except on child head layers.\n'
+    +'#ifdef USE_SKINNING\n#define HOBUNJI_WRAP_XY mix( transformed.xy, transformed.xy * hobunjiTorsoWrapMap.xy + hobunjiTorsoWrapMap.zw, skinWeight.z )\n' // Weight slot z is the head-scale bone (png-plane-avatar.js).
+    +'#else\n#define HOBUNJI_WRAP_XY transformed.xy\n#endif\n';
+  const VERTEX_APPLY='transformed.z += hobunjiTorsoWrapZ( HOBUNJI_WRAP_XY ); // Portrait torso wrap (js/portrait-torso-wrap.js), bind space.\n';
   function injectVertex(source){
     for(const anchor of ['#include <skinning_vertex>','#include <project_vertex>']){
       if(source.includes(anchor))return LAYER_UNIFORM+GLSL+'\n'+source.replace(anchor,VERTEX_APPLY+anchor);

@@ -43,13 +43,6 @@ The runtime geometry and Attack Animation Editor now call `humanoidSpineSkinAt`;
 
 Runtime humanoid meshes retain the full source PNG coordinate system and original neck-adaptive grid. They omit only complete exterior cells outside the padded, symmetric union of the front/rear portrait and known expression variants. A species/gender/source-size envelope grows as additional appearances are built; existing meshes validate omitted strips on texture uploads and expand without changing bones or texture coordinates if new visible pixels appear. Unreadable canvases keep full coverage. The existing developer portrait-density readout reports actual cropped meshes, saved triangles, expansion counts, and mean upload-check cost. The independent three-bone author remains full-canvas; the full-spine gameplay/attack-editor geometry shares the bounded builder. Indexed geometry is intentionally a separate optimization.
 
-## Children: waistband and arm targets
-
-Babies, toddlers and children keep the adult ratio of waistband width to arm-target span. Two rules hold it, both owned by `HobunjiCharacterPortraitAnchorSpace` (`js/procedural-hand-scale-free-world.js`):
-
-- Arm-target X follows the child's authored **width**, Y its **height** (`portraitScaleMultiplier` carries only the height).
-- An adult's drawn shoulders lie partly in the head-scale falloff, so the head scale also moves the arm targets that ride them. A child's head is on its own plane (`js/portrait-head-layers.js`), so its shoulders stay at rest. `childArmSpanFactor` compares the child's span with the adult's spread and the pants fit multiplies the waistband by it, keeping its centre. It is 1 for adults. A child on the single composite (statues) is measured with its own head spread instead.
-
 ## Waistband neck turns
 
 The garment's existing portrait-space spine shift also carries the waist through neck rotation. The upper garment caches homogeneous neck/head-scale samples from the actual portrait skin triangles, with the same native or editor-override weight curve extended beyond the crop. A rotation-only bone-matrix difference adds displacement to the existing spine shift, fading via the established waistband-to-knee mask. Both GPU and CPU pants paths consume the same shift, including the pre-deformation overlay-mask coordinates. Ordinary waists outside the neck band compile to no active samples; unchanged rotations do not upload a new buffer. The editor applies its final neck rotation before the procedural legs update.

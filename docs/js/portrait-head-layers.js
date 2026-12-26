@@ -2,8 +2,8 @@
 //
 // An adult portrait is one composite PNG on one skinned plane, and the head-scale bone's
 // falloff reaches a little past the head. A child's head is up to several times its body
-// scale, so that falloff used to pull shoulders and clothes along with it and squash the
-// lower edges of hoods and long beards. Children instead get the same art as an ordered stack:
+// scale, so on one plane that falloff also pulled shoulders and clothes along. Children
+// instead get the same art as an ordered stack:
 //
 //   ... back hair (head) < torso/arms/clothes (body) < face/hair/beard/hood/hat (head) < ...
 //
@@ -11,8 +11,8 @@
 //    paints the usual full composite. The composite stays the source for every measurement.
 //  * png-plane-avatar.js puts the first body run on the ordinary skinned plane (which then has
 //    no head-scale influence at all) and this module hangs one plane per remaining run on it.
-//    Head runs scale rigidly with the head-scale bone and turn with the neck; body runs share
-//    the body skin.
+//    Every plane has the portrait's full size, coordinates, grid and skeleton. Head runs use the
+//    ordinary portrait skin, head-scale falloff included; body runs use it without head scale.
 //
 // Runs alternate, so level k relative to the first body run is head when odd, body when even.
 // Every level rides the same torso-wrapped surface, one small step apart along the portrait
@@ -98,68 +98,13 @@
     return new Map(runs.map((run, index) => [index - base, run.canvas]));
   }
 
-  // ── Fitting a much larger head onto a small body ────────────────
-  // All in source pixel rows (down is positive). Scaling about the neck pivot is right for most art, but at a baby's
-  // extreme ratios two things show: a skull painted to end above the pivot lifts off the body, and beards, tusks or hood
-  // drapes painted below it would pass through the floor. Each face gets the smallest vertical remap that prevents that.
-  const FIT_ALPHA = 48, NECK_HALF_WIDTH = .09, NECK_SOLID = .85, SEAM_OVERLAP = .03, DRAPE_FLOOR = .88;
-  function rowExtent(canvases, x0, x1, solid = 0) { // solid: share of the span a row must fill (0 = any three pixels, so a stray fringe pixel is not an edge).
-    let top = Infinity, bottom = -1;
-    for (const canvas of canvases) {
-      const { width, height } = canvas, data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
-      const from = Math.max(0, Math.floor(x0 * width)), to = Math.min(width, Math.ceil(x1 * width)), needed = Math.max(3, Math.round((to - from) * solid));
-      for (let y = 0; y < height; y++) {
-        let count = 0;
-        for (let x = from; x < to && count < needed; x++) if (data[(y * width + x) * 4 + 3] > FIT_ALPHA) count++;
-        if (count === needed) { top = Math.min(top, y); bottom = Math.max(bottom, y + 1); }
-      }
-    }
-    return bottom < 0 ? null : { top, bottom };
-  }
-  // `pivot` {x, y} px, `scale` head size over body size, `floor` px row of the ground. mirrored: the canvas is flipped onto the plane.
-  // Returns null (no change) or { rows, map(row) }, `rows` being the kinks the mesh grid must contain.
-  function fitHead(levels, { width, pivot, scale, floor, mirrored = false }) {
-    if (!levels || !(scale > 1)) return null;
-    let head, neckHead, neckBody;
-    try {
-      const pick = odd => [...levels].filter(([level]) => (level % 2 !== 0) === odd).map(([, canvas]) => canvas);
-      const cx = (mirrored ? width - pivot.x : pivot.x) / width;
-      head = rowExtent(pick(true), 0, 1);
-      neckHead = rowExtent(pick(true), cx - NECK_HALF_WIDTH, cx + NECK_HALF_WIDTH, NECK_SOLID);
-      neckBody = rowExtent(pick(false), cx - NECK_HALF_WIDTH, cx + NECK_HALF_WIDTH, NECK_SOLID);
-    } catch (_) { return null; } // Unreadable art: plain scaling.
-    if (!head) return null;
-    const drapeRoom = Math.max(0, (floor - pivot.y) * DRAPE_FLOOR), drape = Math.max(0, head.bottom - pivot.y) * scale;
-    const drapeScale = drape > drapeRoom ? drapeRoom / drape : 1;
-    const low = neckHead?.bottom, wanted = neckBody ? pivot.y + (neckBody.top + SEAM_OVERLAP * width - pivot.y) / scale : 0; // Row the skull must reach, before scaling.
-    const seam = low < pivot.y && wanted > low ? { mid: (neckHead.top + low) / 2, low, to: Math.min(pivot.y, wanted) } : null;
-    if (drapeScale === 1 && !seam) return null;
-    return {
-      rows: seam ? [seam.mid, seam.low, pivot.y] : [pivot.y],
-      map(row) {
-        if (row > pivot.y) return pivot.y + (row - pivot.y) * drapeScale;
-        if (!seam || row <= seam.mid) return row;
-        if (row <= seam.low) return seam.mid + (row - seam.mid) * (seam.to - seam.mid) / (seam.low - seam.mid);
-        return seam.to + (row - seam.low) * (pivot.y - seam.to) / Math.max(1e-6, pivot.y - seam.low);
-      },
-    };
-  }
-
   // ── World side ──────────────────────────────────────────────────
 
-  // spec: { skinnedPlane, bones, headOffsetJoint, headScaleJoint, neckLocal, modelWidth, modelHeight, headCanvas, fits: { front, back },
-  //         buildGeometry({ head, z, fits }), makeTexture(canvas, face, options), makeMaterial(texture, name), drawVariant(target, source, options) }
+  // spec: { skinnedPlane, headScaleJoint, neckLocal, modelHeight, headCanvas,
+  //         buildGeometry({ head, z }), makeTexture(canvas, face, options), makeMaterial(texture, name), drawVariant(target, source, options) }
   function attach(THREE, spec) {
     const { skinnedPlane, headScaleJoint } = spec;
     const step = STEP_BASE + STEP_HEIGHT * spec.modelHeight;
-    // Art below the neck pivot (beard, hood drape) scales with the head but does not swing with a head
-    // turn, exactly like the adult blend. Sharing the vectors keeps both head bones one pose for every writer.
-    const still = new THREE.Bone();
-    still.name = `${headScaleJoint.name}_still`;
-    for (const key of ['position', 'scale']) Object.defineProperty(still, key, { value: headScaleJoint[key], configurable: true, enumerable: true, writable: false });
-    spec.headOffsetJoint.add(still);
-    skinnedPlane.updateMatrixWorld(true); // The skeleton takes its bind pose from world matrices as it is constructed.
-    const headSkeleton = new THREE.Skeleton([...spec.bones, still]);
     const levels = new Map(); // level -> { mesh, faces: { front, back } }
     const api = { step, version: 0, meshes: [], headMesh: null, frontZ: step * 5 }; // frontZ: in front of every head level (hat overflow).
 
@@ -175,7 +120,7 @@
       let entry = levels.get(level);
       if (entry) return entry;
       const head = level % 2 !== 0;
-      const geometry = spec.buildGeometry({ head, z: level * step, fits: head ? spec.fits : null });
+      const geometry = spec.buildGeometry({ head, z: level * step });
       const materials = [materialFor(level, 'front'), materialFor(level, 'back')];
       const mesh = new THREE.SkinnedMesh(geometry, materials);
       mesh.name = `${skinnedPlane.name}_${head ? 'head' : 'body'}_layer_${level}`;
@@ -192,7 +137,7 @@
       skinnedPlane.add(mesh);
       mesh.bindMode = skinnedPlane.bindMode;
       mesh.updateMatrixWorld(true);
-      if (head) mesh.bind(headSkeleton, skinnedPlane.bindMatrix); else mesh.bind(skinnedPlane.skeleton, skinnedPlane.bindMatrix);
+      mesh.bind(skinnedPlane.skeleton, skinnedPlane.bindMatrix);
       global.HobunjiPortraitTorsoWrap?.attachLayer?.(THREE, mesh, skinnedPlane, head ? { joint: headScaleJoint, x: spec.neckLocal.x, y: spec.neckLocal.y } : null);
       if (skinnedPlane.userData.isPngPlane) global.PngPlaneOutlineOccluder?.markPngPlane?.(mesh); // Outfit gained a level after the avatar was tagged.
       entry = { mesh, materials, textures: [null, null] };
@@ -242,5 +187,5 @@
     return api;
   }
 
-  global.PortraitHeadLayers = Object.freeze({ mark, recorder, copy, levelsOf, fitHead, attach });
+  global.PortraitHeadLayers = Object.freeze({ mark, recorder, copy, levelsOf, attach });
 })(typeof window === 'undefined' ? globalThis : window);

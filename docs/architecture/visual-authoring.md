@@ -14,7 +14,7 @@ The portrait remains authored 2D artwork. Do **not** introduce a 3D beard, head 
 
 - `portrait-utils.js` records the ordinary draw order as alternating head/body runs. The composite canvas stays complete, and everything that measures a portrait still reads it. A new draw stage must call `part('head' | 'body', …)` in both the front and behind views.
 - Code that copies portrait pixels to another canvas must also call `PortraitHeadLayers.copy(target, source)`; code that builds a child's profile must call `PortraitHeadLayers.mark(profile, record)` before rendering.
-- Head art below the neck pivot scales with the head but does not swing with head turns. `fitHead` compresses it only as far as needed to stay above the feet, and lowers a skull that would otherwise lift off the body.
+- Every plane keeps the portrait's full size, coordinates, grid and skeleton. Head art uses the ordinary portrait skin, including its head-scale falloff below the neck; body art uses the same skin with no head scale. Do not refit or reshape either one.
 - Adults keep the single plane. Statues of children also use the single composite.
 
 - Facial-hair cosmetics may author `hoodCutoutMask` (200×200 run-length encoded pixels) requesting removal of front-hood pixels. A hood cosmetic may independently author `beardCutoutAllowedMask` in the same logical portrait coordinates.

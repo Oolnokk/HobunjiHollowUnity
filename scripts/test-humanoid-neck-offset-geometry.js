@@ -27,7 +27,7 @@ for (const name of [
 ]) vm.runInContext(extract(name), ctx);
 ctx.window = ctx; // Run the exact shared seven-node interpolation, not a fixture that puts every torso vertex on spine node 6.
 vm.runInContext(fs.readFileSync('docs/js/character-spine.js', 'utf8'), ctx);
-vm.runInContext(`const OFFSET_BONE = 7, NECK_BONE = 8, HEAD_BONE = 9, STILL_HEAD_BONE = 10;
+vm.runInContext(`const OFFSET_BONE = 7, NECK_BONE = 8, HEAD_BONE = 9;
 const spineNodeWeightsAt = (y, base, height, posterior) => window.HobunjiCharacterSpine.nodeWeightsAt(y, base, height, posterior);`, ctx);
 vm.runInContext(extract('buildSkinnedPlaneGeometry'), ctx);
 for (const name of ['portraitAlphaBounds', 'unionPortraitBounds', 'portraitCoverageBounds', 'portraitFitsBounds', 'fitsWithProof', 'findPortraitSurfaceTriangle']) vm.runInContext(extract(name), ctx);
@@ -185,21 +185,25 @@ assert.deepEqual({...ctx.portraitCoverageBounds([front],'test-species','female')
 assert.equal(ctx.portraitCoverageBounds([{width:200,height:200,getContext(){throw Error('unreadable');}}],'test-species','female'),null,'unreadable alpha selects full fallback');
 const single = ctx.buildSkinnedPlaneGeometry(THREE,1,1,neck,{...opts,cropBoundsPx:envelope,frontOnly:true});
 assert.equal(single.attributes.position.count,single.userData.planeCellCount*6);
-// A child's head plane: the fit's kink rows join the grid, only positions move, and the body plane carries no head scale.
+// A child's planes: head art keeps the ordinary portrait's coordinates and skin exactly; body art only loses the head scale.
 {
-  const spec = { pixelWidth: 200, pixelHeight: 200, segmentsX: 24, segmentsY: 24 }, at = { x: 0, y: .1, z: 0 }; // Pivot row 80.
-  const fit = { rows: [33.3, 61.7, 80], map: row => row > 80 ? 80 + (row - 80) * .5 : row };
-  const plain = ctx.buildSkinnedPlaneGeometry(THREE, 1, 1, at, { ...spec, headLayer: { turnScale: 2 } });
-  const fitted = ctx.buildSkinnedPlaneGeometry(THREE, 1, 1, at, { ...spec, headLayer: { turnScale: 2, fits: { front: fit, back: null } } });
-  assert.ok(fitted.userData.fullSegmentsY > plain.userData.fullSegmentsY, 'kink rows are added');
-  const position = fitted.attributes.position, uv = fitted.attributes.uv, front = position.count / 2;
-  let compressed = 0;
-  for (let i = 0; i < position.count; i++) {
-    const row = (1 - uv.getY(i)) * 200, y = .5 - (i < front ? fit.map(row) : row) / 200;
-    assert.ok(Math.abs(position.getY(i) - y) < 1e-4, 'each face follows its own fit; UVs never move');
-    if (i < front && row > 81) compressed++;
+  const at = { x: 0, y: .1, z: 0 }, head = { left: 70, right: 125 };
+  const spec = { pixelWidth: 200, pixelHeight: 200, segmentsX: 20, segmentsY: 30, spineBaseY: .09, posteriorY: -.35 };
+  const build = extra => ctx.buildSkinnedPlaneGeometry(THREE, 1, 1, at, { ...spec, ...extra }).attributes;
+  const ordinary = build({ headBoundsPx: head }), headPlane = build({ headBoundsPx: { ...head, bodyLayer: false }, layerZ: .01 }), bodyPlane = build({ headBoundsPx: { ...head, bodyLayer: true } });
+  assert.deepEqual([...headPlane.uv.array], [...ordinary.uv.array]);
+  assert.deepEqual([...headPlane.skinIndex.array], [...ordinary.skinIndex.array]);
+  assert.deepEqual([...headPlane.skinWeight.array], [...ordinary.skinWeight.array], 'same head-scale falloff as the single plane');
+  let scaled = 0;
+  for (let i = 0; i < ordinary.position.count; i++) {
+    for (const plane of [headPlane, bodyPlane]) {
+      assert.equal(plane.position.getX(i), ordinary.position.getX(i));
+      assert.equal(plane.position.getY(i), ordinary.position.getY(i));
+    }
+    scaled += ordinary.skinWeight.array[i * 4 + 2];
+    assert.equal(bodyPlane.skinWeight.array[i * 4 + 2], 0, 'clothes and body never take the head scale');
   }
-  assert.ok(compressed > 0);
+  assert.ok(scaled > 0);
 }
 
 console.log('Bounded portrait coverage, exact retained geometry, original UV lookup, mirrored margins and growth guard passed');

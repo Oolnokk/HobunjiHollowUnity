@@ -914,7 +914,6 @@
       const x = Number(factors?.x), y = Number(factors?.y); // Body width/height scales from the existing character-rig owner.
       return x > 0 && y > 0 && Number.isFinite(x) && Number.isFinite(y) ? (x + y) / (2 * x) : 1;
     };
-    const armSpanSignature = () => global.HobunjiCharacterPortraitAnchorSpace?.childArmSpanSignature?.(avatarGroup) || 0; // 0 for adults; changes when a child's head/body proportion does.
     const authoredWaist = hasAuthoredWaist(authoredRecord); // Explicit valid waistlines win; missing values automatically fit the torso.
     if (!authoredWaist) {
       const seedSpline = hasAuthoredWaist(autoSeed) ? autoSeed.portraitBeltSpline : Core.defaultBeltAtPosterior(posteriorPortraitY(THREE, avatarGroup, plane, nodes)); // Reuse historical anatomical starting proportions when available.
@@ -944,7 +943,6 @@
       legRollGain: Math.min(4, Math.max(1, Number(character.legRollGain) || 2)),
       openingWidthScale: 1, // Last applied X compensation; independent foot axes can change even without changing leg length.
       fitAnatomyRevision: null, // GLB replacements and late torso-only scans invalidate the neutral fit.
-      fitArmSpanSignature: 0, // Child head/body proportion the waistband was last fitted for.
       measuredFit: null, // Mobile diagnostic: requested and achieved neutral mesh widths.
       maskMapping: data.maskMapping, footLift, rest: null, restRaw: null, rotationScale: { left: 1, right: 1 }, restFrames: { left: {}, right: {} },
       maskUniforms: { uPantsDepthBias: { value: 0 }, uPantsMask: { value: null }, uPantsMaskOn: { value: 0 }, uPantsMaskO: { value: new THREE.Vector2(data.maskMapping.ox, data.maskMapping.oy) }, uPantsMaskInv: { value: new THREE.Vector4(...data.maskMapping.inv) } },
@@ -1396,7 +1394,7 @@
       if (moved === null) { handle.invalidPoseFrames++; return; } // Retain the last valid CPU buffer/GPU uniforms; retry next tick.
       // The normal update owns all neutral fitting. Render-only calls never even resolve a scale profile.
       const widthScale = renderOnly ? handle.openingWidthScale : (fitCuffs ? legHandle.getFootWidthScaleX?.() ?? openingWidthRatioForFeet() : openingWidthRatioForFeet());
-      if (!renderOnly && (Math.abs(widthScale - handle.openingWidthScale) > 1e-6 || (legHandle.anatomyRevision?.() ?? null) !== handle.fitAnatomyRevision || armSpanSignature() !== handle.fitArmSpanSignature)) {
+      if (!renderOnly && (Math.abs(widthScale - handle.openingWidthScale) > 1e-6 || (legHandle.anatomyRevision?.() ?? null) !== handle.fitAnatomyRevision)) {
         if (legHandle.getRestStance && !handle.captureRest()) return; // Do not commit an invalid neutral fit.
         handle.alignToRest(); // Rebuild from untouched art after a real anatomy change.
         rebuildSpineShift(spineProfile()); // The prior hunch offsets were sampled from the OLD rest vertices.
@@ -1603,12 +1601,7 @@
       }
       // Independent neutral fits: exact horizontal waist edges and independent foot-local X widths.
       const measuredBounds = authoredWaist ? null : legHandle.getTorsoBeltBounds?.(); // Isolated base art is only a fallback for missing profiles.
-      const torsoBounds = authoredBounds || measuredBounds || (torsoFit && { left: torsoFit.center - torsoFit.width / 2, right: torsoFit.center + torsoFit.width / 2 });
-      // Children keep the adult waistband : arm-target span ratio (js/procedural-hand-scale-free-world.js owns the span).
-      handle.fitArmSpanSignature = armSpanSignature();
-      const armSpan = handle.fitArmSpanSignature && torsoBounds ? global.HobunjiCharacterPortraitAnchorSpace.childArmSpanFactor(avatarGroup, speciesId, gender) : 1;
-      const spread = torsoBounds ? (torsoBounds.right - torsoBounds.left) * (armSpan - 1) / 2 : 0;
-      const bounds = torsoBounds && { left: torsoBounds.left - spread, right: torsoBounds.right + spread };
+      const bounds = authoredBounds || measuredBounds || (torsoFit && { left: torsoFit.center - torsoFit.width / 2, right: torsoFit.center + torsoFit.width / 2 });
       const beltSamples = handle.splineSpec.belt.samples;
       let waistTarget = null;
       if (bounds) {
