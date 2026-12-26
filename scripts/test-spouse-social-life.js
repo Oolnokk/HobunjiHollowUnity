@@ -30,7 +30,9 @@ const graph = [ // Real social-relationship edges, including a partner of a dire
 ];
 const contexts = new Map(); // Captures DialogueContent's real feature-owned context registration.
 const actions = new Map(); // Captures dialogue actions so accepting an invitation executes game logic.
+let engh = true; // Whether either spouse is Engh-sho (js/family-agenda.js).
 const w = {
+  FamilyAgenda: { observes: () => engh },
   SCRATCHBONES_CONFIG: { game: {
     romance: { spouse: { sleepHours: { start: 22, end: 7 }, dialogue: {
       greetings: ['Hello, {targetName}.'], byNpc: {} } } },
@@ -102,6 +104,7 @@ active.prayer = true;
 assert.equal(social.outingAvailable('prayer'), false, 'an already-active weekly prayer is not suggested');
 clock.hour = 1;
 assert.equal(social.selectAdvice('aliri_ginju').kind, 'communion', 'communion invitation is night-only on Anan');
+engh = false; assert.equal(social.outingAvailable('communion'), false, 'a couple with no Engh-sho does not keep Communion'); engh = true;
 assert.equal(romance._test.scheduleOverride({ id: 'aliri_ginju' }).activity, 'sleeping', 'spouse has a real bed without an outing');
 const communionTarget = social.destinationFor('communion'); // The actual nighttime station is used by the tested schedule override.
 assert.equal(romance.startSpouseOuting('communion', communionTarget), true);
