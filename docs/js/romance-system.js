@@ -623,6 +623,8 @@
     if (meal) return meal;
     const chore = window.NpcFarmPlots?.targetFor?.(rec, { familyOnly: true }); // Assigned household fieldwork still wins during festival hours.
     if (chore) return chore;
+    const service = window.NpcCommunitySchedules?.resolveTarget?.(rec); // Temple Service: taken here so a visitor-era schedule (Jubmir) can't keep a married spouse away.
+    if (service) return service;
     if (festivalGoing) {
       if (rec.id === 'jubmir') return window.SpouseSocialLife?.destinationFor?.('festival') || null; // His former visitor absence must not hide a married Jubmir from festivals.
       return null; // Ordinary residents follow the town's shared festival agenda through the actual closing hour.

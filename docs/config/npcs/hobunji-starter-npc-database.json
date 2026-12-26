@@ -1843,7 +1843,8 @@
                   "tags": [
                         "ginju_farmstead",
                         "farmstead resident",
-                        "romanceable"
+                        "romanceable",
+                        "villager"
                   ],
                   "bio": "Gorobi and Gikali's daughter; dutiful and a little competitive about the family farm, though she warms up fast to her new 'rival.' Keeps an eye on her little brother Gantami.",
                   "relationship": {
@@ -4691,7 +4692,8 @@
                   "tags": [
                         "general_store",
                         "bard",
-                        "romanceable"
+                        "romanceable",
+                        "villager"
                   ],
                   "bio": "Furunji's son and expected heir to the general store, but a bard at heart with no interest in inheriting it.",
                   "relationship": {
@@ -5939,7 +5941,8 @@
                   "tags": [
                         "smithy",
                         "apprentice smith",
-                        "romanceable"
+                        "romanceable",
+                        "villager"
                   ],
                   "bio": "Kzubug's adopted Slagothim apprentice; soft-spoken most of the time, but turns fierce if anyone she cares about is hurt, physically or emotionally. Doesn't know who her birth parents were.",
                   "relationship": {
@@ -7014,7 +7017,8 @@
                   "tags": [
                         "inn",
                         "visitor",
-                        "romanceable"
+                        "romanceable",
+                        "villager"
                   ],
                   "bio": "The only Slagothim trader still making the barely-profitable bi-weekly journey to Hobunji, because he genuinely cares about its people.",
                   "relationship": {
@@ -8105,7 +8109,8 @@
                   "role": "secretary",
                   "tags": [
                         "temple",
-                        "romanceable"
+                        "romanceable",
+                        "villager"
                   ],
                   "bio": "Wanted Kenkari twin with a sizable bounty on her head who longs for an honest, ordinary life.",
                   "relationship": {
@@ -8950,7 +8955,8 @@
                   "role": "<unknown role>",
                   "tags": [
                         "temple",
-                        "romanceable"
+                        "romanceable",
+                        "villager"
                   ],
                   "bio": "Wanted Kenkari twin, brother to Namu'i, hoping to find honest work to pay off his bounty.",
                   "relationship": {
