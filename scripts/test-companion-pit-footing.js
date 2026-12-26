@@ -22,6 +22,10 @@ assert.equal(nav.blocksPitStep(c, 3 * TILE, 1.5 * TILE), false, 'a bridge over t
 assert.equal(nav.blocksPitStep({ ...c, isCompanion: false }, 3 * TILE, 3 * TILE), false, 'wildlife keeps its own pit rules');
 assert.equal(nav.blocksPitStep({ ...c, _airborneProbe: true }, 3 * TILE, 3 * TILE), false, 'flight may cross');
 
+// Family babies move through a companion-shaped actor (js/family-baby-follow.js), so the same veto holds them.
+assert.match(fs.readFileSync('docs/js/family-baby-follow.js', 'utf8'), /_familyBabyFollower: true, isCompanion: true/);
+assert.equal(nav.blocksPitStep({ ...c, _familyBabyFollower: true }, 3 * TILE, 3 * TILE), true, 'a crawling baby is refused too');
+
 assert.equal(nav.keepOnFooting(c), false); // Records solid footing.
 c.x = 4 * TILE; c.knockbackT = 0.2;
 assert.equal(nav.keepOnFooting(c), false, 'mid-knockback is left alone');
