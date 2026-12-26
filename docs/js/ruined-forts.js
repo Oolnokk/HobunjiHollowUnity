@@ -390,13 +390,20 @@
   function wallCollision(plan) {
     const mass = (kind, quads) => {
       const all = quads.flat(), mid = axis => all.reduce((sum, v) => sum + v[axis], 0) / all.length, ys = all.map(v => v[1]);
-      return { kind, quads, deckAt: quads.deckAt, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map() };
+      const xs = all.map(v => v[0]), zs = all.map(v => v[2]), minX = Math.min(...xs) - 1e-6, maxX = Math.max(...xs) + 1e-6;
+      let minZ = Math.min(...zs);
+      if (maxX > plan.door.x - 0.1 && minX < plan.door.x + 1.1) minZ = Math.min(minZ, plan.door.y + 0.2); // ringAt pulls the doorway in this far.
+      return { kind, quads, deckAt: quads.deckAt, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map(),
+        minX, maxX, minZ: minZ - 1e-6, maxZ: Math.max(...zs) + 1e-6 }; // Every ring of the mass lies inside these.
     };
     const masses = exteriorPieces(plan).flatMap(({ surfaces }) => [
       ...(surfaces.outline ? [mass('wall', surfaces.outline)] : []),
       ...(surfaces.rails || []).map(q => mass('rail', q)),
       ...(surfaces.rubble || []).map(q => mass('rubble', q)),
     ]);
+    // Every walker in the zone asks this, many times per path search, and most stand nowhere near a wall.
+    const fort = { minX: Math.min(...masses.map(m => m.minX)), maxX: Math.max(...masses.map(m => m.maxX)), minZ: Math.min(...masses.map(m => m.minZ)), maxZ: Math.max(...masses.map(m => m.maxZ)) };
+    const near = (b, x, z, half) => x + half >= b.minX && x - half <= b.maxX && z + half >= b.minZ && z - half <= b.maxZ;
     function ringAt(mass, h) {
       const key = Math.round(h * 4);
       let ring = mass.rings.get(key);
@@ -436,7 +443,8 @@
       return inside;
     }
     // feet: a height above the fort's ground, or null for a walker on it. A roof can be walked on from above.
-    return (x, z, half = 0, feet = null) => masses.some(m => {
+    return (x, z, half = 0, feet = null) => near(fort, x, z, half) && masses.some(m => {
+      if (!near(m, x, z, half)) return false;
       if (m.kind === 'rail') { // Only for someone up on that roof, until a jump carries them over.
         if (feet === null) return false;
         const deck = m.deckAt(x, z)[1]; // Measured here: along a tilted roof the two ends of one rail differ by a step.

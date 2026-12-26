@@ -1,5 +1,26 @@
 # Performance investigation log
 
+## 26 Dec 2026: recurring spikes near a ruined fort (cliff-entry floods, item wheel rebuild, fire scan)
+
+Input: an 8 s Chrome trace from the player (WebGPU, wilderness zone with a ruined fort, hostiles and companions). 71 real frames, mean 88 ms, all main-thread bound; the GPU process was busy 1.5 s of the 8. Same steady frame as the 24 Dec trace: rendering is a median 42 ms of it and is not changed here. The first 2.6 s of the main thread is Chrome starting its profiler. `rAF` counts from the trace (448) are scheduler callbacks, not frames.
+
+**1. Cliff-entry searches: ~50 ms in one frame, five times, about every 1.6 s.**
+- An animal whose climb entry cannot be reached floods the whole padded search box (`walkToEntry` -> `findPath`) and repeated that every 1.2 s from the same tile, forever.
+- Change: the same entry failing again from the same tile doubles the wait, 1.2 -> 2.4 -> 4.8 s, the rule the ground detour planner in game.js already uses. Another tile, entry or rebuilt route still searches at once.
+
+**2. Ruined fort wall collision had no broad phase: 240 ms of the 8 s, half of the searches above.**
+- Every `blocksBox` query anywhere in the zone clipped the box against every wall, rail and rubble outline of the fort.
+- Change: `wallCollision` rejects by the fort's bounds, then by each mass's. 960,000 random queries over forts and towers of every size gave the same answers as before. Node: 6.8 -> 0.6 us per query on and beside the fort, 7.8 -> 0.14 us over a search box around it.
+
+**3. Item wheel safety refresh: 5-8 ms in one frame, about every 0.6 s.**
+- Change: the eligibility answers are re-asked four items per frame and the list is rebuilt only if one changed (or every 10 s, for labels edited in place). Changes to owned items, definitions, catalog and held item still rebuild at once.
+
+**4. `plasmFireSources` scene scan: ~5 ms every 0.8 s in storm weather.** The name string and regexes ran for every scene node; the `fireHazard` test now comes first. About half of the scan is the traversal itself and remains.
+
+Nothing here was re-measured on the player's machine. Expect fewer 130-170 ms frames, not a much better median.
+
+**Seen, not changed.** `RangedWeapons.hiddenFromView` for the Quick Attack cue costs up to 27 ms in a frame (five sight traces per hidden target, several targets expiring together); part of it was the fort collision above. Sight raycasts (`sceneGeometrySightBlock`) 180 ms of the 8 s. `InventoryWheelList.sameInputs` 0.9 ms per frame. `save-startup-gate.js` re-parsed the save metadata once, 26 ms.
+
 ## 24 Dec 2026: "Loading sprite art" never finishing at low frame rates; ruined fort ladder draws
 
 Input: a 20 s Chrome trace from a player on build 5d8c6ee (WebGPU, a zone with a ruined fort, bandits and companions): p50 81 ms, p95 121 ms per frame, CPU bound. The corner status kept showing sprites loading.

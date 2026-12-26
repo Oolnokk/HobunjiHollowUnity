@@ -11,9 +11,11 @@
 // (checkTransitionSpots → refreshActionBar). The list only changes when the
 // owned keys, their definitions, the item catalog, the manually held item or
 // the eligibility provider change, and every read checks all of those; so a
-// valid list is now reused across frames, and rebuilt at least every
-// REFRESH_MS anyway for what those checks cannot see (late-loaded recipe or
-// alchemy data, a definition edited in place). setCrossFrameEnabled(false)
+// valid list is now reused across frames. What those checks cannot see
+// (late-loaded recipe or alchemy data, a definition edited in place) is
+// covered by a recheck of the eligibility answers starting every REFRESH_MS,
+// RECHECK_PER_FRAME items a frame, that rebuilds only if one changed: the
+// full rebuild cost 5-8 ms in one frame and now runs every REBUILD_MS. setCrossFrameEnabled(false)
 // (Settings → Render optimizations → "Reuse the item wheel list across
 // frames") restores the once-per-frame rebuild.
 (() => {
@@ -21,9 +23,11 @@
   if (window.InventoryWheelList) return;
 
   const REFRESH_MS = 500;
+  const RECHECK_PER_FRAME = 4;
+  const REBUILD_MS = 10000; // A label or icon edited in place changes no answer, so still start over now and then.
   let deps = null; // { inventory, ITEM_DEFS, inventoryItems, getInventoryStackKeys, getManualHeldItem, getFrameSerial }
   let crossFrame = true;
-  const cache = { frame: -1, builtAt: -Infinity, keys: [], defs: [], catalog: [], held: null, eligible: null, stacks: [], reads: 0, builds: 0, crossFrameReuses: 0 };
+  const cache = { frame: -1, builtAt: -Infinity, keys: [], defs: [], owned: [], answers: [], recheck: 0, rebuiltAt: -Infinity, catalog: [], held: null, eligible: null, stacks: [], reads: 0, builds: 0, crossFrameReuses: 0 };
   const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 
   function init(injected) {
@@ -48,14 +52,25 @@
     return true;
   }
 
+  // Re-asks a few of the eligibility questions behind the cached list; false once an answer differs.
+  function recheckSome(eligible) {
+    const { owned, answers } = cache;
+    const end = Math.min(owned.length, cache.recheck + RECHECK_PER_FRAME);
+    for (; cache.recheck < end; cache.recheck++) {
+      if (!!eligible(owned[cache.recheck], cache.recheck, owned) !== answers[cache.recheck]) return false; // Same arguments as filter() below.
+    }
+    if (end >= owned.length) { cache.recheck = 0; cache.builtAt = now(); } // Sweep complete: valid for another REFRESH_MS.
+    return true;
+  }
+
   function getStackItems() {
     const { inventory, ITEM_DEFS, inventoryItems } = deps;
     const eligible = window.ItemProcessing.isWheelEligible; // A replacement eligibility provider also invalidates the list.
     const held = deps.getManualHeldItem();
     const frame = deps.getFrameSerial();
     cache.reads++;
-    const fresh = cache.frame === frame || (crossFrame && now() - cache.builtAt < REFRESH_MS);
-    if (fresh && sameInputs(eligible, held)) {
+    if ((cache.frame === frame || crossFrame) && sameInputs(eligible, held)
+      && (cache.frame === frame || now() - cache.builtAt < REFRESH_MS || (cache.builtAt > -Infinity && now() - cache.rebuiltAt < REBUILD_MS && recheckSome(eligible)))) {
       if (cache.frame !== frame) { cache.crossFrameReuses++; cache.frame = frame; }
       return cache.stacks;
     }
@@ -63,14 +78,17 @@
     // the inventory grid (see its own comment in item-processing.js, and selectInventoryItem's Hold button).
     const itemsByKey = new Map(); // Reuses the first catalog entry, matching the previous Array.find behavior.
     inventoryItems.forEach(item => { if (!itemsByKey.has(item.key)) itemsByKey.set(item.key, item); });
-    cache.stacks = deps.getInventoryStackKeys('all').filter(eligible).map(key => itemsByKey.get(key) || {
+    const owned = deps.getInventoryStackKeys('all');
+    const answers = owned.map((key, index) => !!eligible(key, index, owned));
+    cache.owned = owned; cache.answers = answers; cache.recheck = 0;
+    cache.stacks = owned.filter((key, index) => answers[index]).map(key => itemsByKey.get(key) || {
       key,
       icon: ITEM_DEFS[key].icon,
       label: ITEM_DEFS[key].label.toUpperCase(),
       max: 99,
     });
     cache.frame = frame;
-    cache.builtAt = now();
+    cache.builtAt = cache.rebuiltAt = now();
     const keys = Object.keys(inventory).filter(key => key !== 'gold' && ITEM_DEFS[key] && (inventory[key] || 0) > 0); // Allocate only on cache rebuild.
     cache.keys = keys;
     cache.defs = keys.map(key => ITEM_DEFS[key]);
@@ -82,7 +100,7 @@
   }
 
   window.InventoryWheelList = Object.freeze({
-    REFRESH_MS,
+    REFRESH_MS, REBUILD_MS,
     init,
     getStackItems,
     invalidate() { cache.frame=-1;cache.builtAt=-Infinity; }, // Rare late registration of an otherwise unchanged alchemy payload.

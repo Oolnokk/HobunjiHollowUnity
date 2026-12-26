@@ -56,7 +56,7 @@ const callsBeforeFrames = eligibilityCalls;
 for (let i = 0; i < 5; i++) { context.gameFrameSerial++; wheelClock += 16; assert.equal(wheel(), beforeFrame, 'reused on the next frames'); }
 assert.equal(eligibilityCalls, callsBeforeFrames, 'without reclassifying any recipe');
 context.gameFrameSerial++; wheelClock += wheelList.REFRESH_MS + 1;
-assert.notEqual(wheel(), beforeFrame, 'and reclassified once REFRESH_MS has passed, for changes no input check can see');
+assert.equal(wheel(), beforeFrame, 'unchanged answers keep the list after REFRESH_MS');
 context.window.ItemProcessing.isWheelEligible = key => !!defs[key].isCookedFood;
 assert.deepEqual(keys(), []);
 defs.newFood.isCookedFood = true; // In-place recipe registration: no owned key, definition or catalog identity changed.
