@@ -12,9 +12,9 @@
   const WAKE_TILES = 3.4;           // Activation radius outdoors (a fort room is its own trigger).
   const SAME_FLOOR = 1.4;           // Ruins stack floors; a sapling answers only its own.
   const TREE_SECONDS = 0.7, VINE_SECONDS = 0.35, BOWL_SECONDS = 0.25;
-  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough hangs the bowl over the roots on the +Z (room) side.
-  const BOWL_DROP = 0.46;           // Branch tip to bowl rim.
-  const BOWL_RADIUS = 0.2, BOWL_DEPTH = 0.13;
+  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough arcs out to hang the bowl toward the other tile (+Z).
+  const BOWL_DROP = 0.62;           // Branch tip to bowl rim.
+  const BOWL_RADIUS = 0.27, BOWL_DEPTH = 0.175;
   const BARK_COLOR = '#4a3424';
   const GROWTH_STEPS = 14;          // Distinct meshes the tree passes through while growing.
   const VINE_COLOR = '#3f5b2c';
@@ -83,7 +83,7 @@
         out(BOWL_RADIUS * 0.92, rimY - BOWL_DEPTH * 0.55), out(BOWL_RADIUS * 0.45, rimY - BOWL_DEPTH - 0.012),
         out(0.012, rimY - BOWL_DEPTH - 0.028),
       ]);
-      const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.014, 5, false), material);
+      const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.02, 5, false), material);
       root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'vines', 'strand-stretch', { tint: VINE_COLOR, tintTreatment: 'body-sprite-tint' });
       mesh.name = 'lifeSaplingVine' + (i + 1);
       mesh.layers.enable(1);
