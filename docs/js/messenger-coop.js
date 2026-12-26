@@ -23,14 +23,15 @@
   const BIRD_WIDTH = 0.48, BIRD_ASPECT = 1000 / 1617; // Native pingdort card (js/pingdort-registration.js PRESENTATION).
 
   // Puts the bird's shoulderGrip rig point exactly on top of the authored perch beam.
-  function seatBird(built, data) {
+  async function seatBird(built, data) {
     const THREE = window.THREE;
     const beam = data.parts.find(part => part.id === PERCH_PART)?.transform;
     const grip = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.[BIRD]?.anchors?.shoulderGrip?.position;
     if (!beam || !grip || !window.PNGPlaneAvatar?.buildAnimalPlaneAvatarModel) return;
     const authored = window.CreatureGeneticsRender?.headRigForKind?.(BIRD) || undefined;
     const headRig = window.PingdortRegistration.shoulderHeadRig(authored); // Same deformable skin a shoulder pet gets.
-    const avatarRef = window.PNGPlaneAvatar.buildAnimalPlaneAvatarModel(THREE, window.PingdortRegistration.SPRITES.perched, {
+    const sprite = await window.PingdortRegistration.perchedSpriteUrl(window.PingdortRegistration.MESSENGER_COAT_HEX); // Brown messenger coat.
+    const avatarRef = window.PNGPlaneAvatar.buildAnimalPlaneAvatarModel(THREE, sprite, {
       name: 'messenger_coop_pingdort', creatureId: BIRD, modelWidth: BIRD_WIDTH, modelHeight: BIRD_WIDTH * BIRD_ASPECT,
       headRig,
     });

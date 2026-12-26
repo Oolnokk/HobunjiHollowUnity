@@ -135,7 +135,7 @@
     let rig = null, scroll = null, texture = null;
     try {
       const canvas = await art();
-      rig = await global.PingdortRegistration.createRig(); // Native authored wing bones, pose art and camera correction.
+      rig = await global.PingdortRegistration.createRig({ base: { color: global.PingdortRegistration.MESSENGER_COAT_HEX } }); // Brown-coated native authored wing bones, pose art and camera correction.
       if (loading !== request || request.owner !== identity() || request.area !== deps.getArea() || !deps.canFly()) { rig.dispose(); rig = null; return; }
       const scene = deps.getScene(), THREE = deps.THREE, png = global.HobunjiSpritePngSurface;
       const origin = new THREE.Vector3(); // Scratch target reused for this flight's entire lifetime.
