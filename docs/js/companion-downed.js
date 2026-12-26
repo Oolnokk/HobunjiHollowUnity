@@ -89,6 +89,7 @@
     actor.health = 0;
     actor.vx = 0; actor.vy = 0;
     actor.knockbackT = 0; actor.prone = false;
+    window.CompanionFollowNavigation?.keepOnFooting?.(actor, true); // Knocked out over a pit: lie where the owner can reach.
     actor.state = 'idle';
     actor.treasureCue = null; actor.watchPlayerIdle = false;
     actor.scaleY = CONFIG.downedScaleY;
