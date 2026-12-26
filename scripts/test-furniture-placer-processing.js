@@ -113,7 +113,7 @@ const gameSource = fs.readFileSync('docs/game.js', 'utf8');
 const actionArcSource = fs.readFileSync('docs/js/action-arc-ui.js', 'utf8');
 const indexSource = fs.readFileSync('docs/index.html', 'utf8');
 assert.match(gameSource,
-  /processingKey\s*\? placeProcessingFurniture\(col, row, processingKey(?:, furniturePlacementSource)?\)/,
+  /processingKey\s*\? placeProcessingFurniture\(col, row, processingKey(?:, furniturePlacementSource)?(?:, rotYDeg)?\)/,
   'placement clicks route processing items through the existing processor placement function');
 assert.match(fs.readFileSync('docs/js/farm-surface-sample.js', 'utf8'),
   /function farmSurfaceYAtWorld\(worldX, worldZ\)[\s\S]{0,2200}tileSurface \+ exactLift - centerLift/,
@@ -125,7 +125,7 @@ assert.match(gameSource,
   /function makeProcessingFurniture\(col, row, furnitureKey[\s\S]{0,500}farmSurfaceYAtWorld\(col \+ 0\.5, row \+ 0\.5\)/,
   'processing furniture uses the shared farm surface at creation');
 assert.match(gameSource,
-  /function moveProcessingFurniture\(id, col, row\)[\s\S]{0,900}farmSurfaceYAtWorld\(col \+ 0\.5, row \+ 0\.5\)/,
+  /function moveProcessingFurniture\(id, col, row(?:, rotYDeg = null)?\)[\s\S]{0,900}farmSurfaceYAtWorld\(col \+ 0\.5, row \+ 0\.5\)/,
   'processing furniture re-samples farm elevation when moved');
 assert.match(gameSource,
   /function makeDecorativeFurnitureMesh\(col, row, furnitureKey[\s\S]{0,900}furnitureSurfaceYAtWorld\(area, centerX, centerZ\)/,
@@ -174,7 +174,7 @@ assert.match(gameSource,
   /function showFurniturePlacementGhost\(col, row\)[\s\S]{0,1600}const isProcessing = spec\.kind === 'processing';[\s\S]{0,220}canPlaceFurnitureAt\(anchorCol, anchorRow, spec\.ignoreObject\)/,
   'processing furniture previews use the existing farm placement validation');
 assert.match(gameSource,
-  /function commitFurniturePlacementAt\(col, row\)[\s\S]{0,3200}placeDecorativeFurniture\(rugRect\?\.col \?\? col, rugRect\?\.row \?\? row, decorKey, furniturePlacementSource, rugRect\)/,
+  /function commitFurniturePlacementAt\(col, row\)[\s\S]{0,3200}placeDecorativeFurniture\(rugRect\?\.col \?\? col, rugRect\?\.row \?\? row, decorKey, furniturePlacementSource, rugRect, rotYDeg\)/,
   'armed placement commits through one shared tile-targeted placement function');
 assert.match(gameSource,
   /if \(furniturePlacementModeArmed\(\)\) \{[\s\S]{0,420}getReticleTile\(\)[\s\S]{0,260}commitFurniturePlacementAt/,

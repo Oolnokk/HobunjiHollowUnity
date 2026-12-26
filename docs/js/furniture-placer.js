@@ -47,7 +47,7 @@
     }
     window.WallOrnamentPlacement?.finishPlayerAdjustment?.();
     deps.armFurniturePlacement(itemKey, 'storage');
-    deps.showToast('Aim and press Action 1 to place from farm storage. Action 2 cancels.', true);
+    deps.showToast('Aim and press Action 1 to place from farm storage. Action 3 rotates, Action 2 cancels.', true);
     return true;
   }
 
@@ -183,9 +183,9 @@
         : 'Aim at an interior ground tile, then press Action 1 to confirm. Action 2 cancels.';
     } else if (hint) {
       hint.textContent = moveArmedId
-        ? 'Aim and press Action 1 to move furniture; rugs use two opposite corners to resize.'
+        ? 'Aim and press Action 1 to move furniture, Action 3 to rotate it; rugs use two opposite corners to resize.'
         : (owned.length || placed.length)
-          ? 'Choose furniture once, aim with the reticle, and press Action 1. Windows are placed only outside and snap to fixed 2-tile wall slots.'
+          ? 'Choose furniture once, aim with the reticle, press Action 3 to rotate, and press Action 1 to place. Windows are placed only outside and snap to fixed 2-tile wall slots.'
           : "You don't own or have any furniture placed here yet.";
     }
     list.innerHTML = '';
