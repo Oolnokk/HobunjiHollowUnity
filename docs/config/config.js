@@ -92,7 +92,7 @@
   });
 
   // Current authored-map preset: every building without an explicit override
-  // starts at subtle elevation level 0.75 with a one-tile radius. Normalize map
+  // starts at subtle elevation level 0.9 with a one-tile radius. Normalize map
   // JSON before terrain construction so gameplay gets the same raised surface
   // the Map Editor previews, rather than only lifting the rigid building mesh.
   // Explicit future per-building overrides still win, so this is a default/
@@ -119,7 +119,7 @@
       const radius = Number(source?.radius);
       return {
         enabled: source && hasOwn(source, 'enabled') ? !!source.enabled : true,
-        value: clamp(Number.isFinite(value) ? value : 0.75, -2, 2),
+        value: clamp(Number.isFinite(value) ? value : 0.9, -2, 2),
         radius: clamp(Number.isFinite(radius) ? Math.round(radius) : 1, 0, 64),
       };
     }
@@ -285,9 +285,8 @@
 // Town visualHeights compatibility hook.
 //
 // The original runtime visual-height pass only handled wilderness/zone terrain.
-// Town's floor, player grounding, grass blades and WallBuilder road bricks use
-// separate render paths. Keep them all on the same TerrainPreview height field
-// without creating a second terrain surface or a competing road-elevation map.
+// Town's floor and player grounding use separate render paths. Keep both on the
+// same TerrainPreview height field without creating a second terrain surface.
 (function installTownVisualHeightCompatibility(root) {
   'use strict';
   if (typeof document === 'undefined') return;
@@ -394,92 +393,8 @@
     return changedMeshes;
   }
 
-  function isGrassBillboardTileGroup(group) {
-    if (!group?.isGroup || group.children.length < 8) return false;
-    return group.children.every(cross => cross?.isGroup && cross.children.length === 2 && cross.children.every(mesh => mesh?.isMesh && mesh.material?.isShaderMaterial));
-  }
-
-  function elevateGrassGroup(group, map) {
-    if (!isGrassBillboardTileGroup(group)) return 0;
-    let count = 0;
-    for (const cross of group.children) {
-      if (!Number.isFinite(cross.userData.hobunjiTownGrassBaseY)) cross.userData.hobunjiTownGrassBaseY = Number(cross.position.y) || 0;
-      cross.position.y = cross.userData.hobunjiTownGrassBaseY + sampleHeight(map, cross.position.x, cross.position.z);
-      count++;
-    }
-    group.userData.hobunjiTownGrassElevated = true;
-    return count;
-  }
-
-  function elevateTownGrass() {
-    const scene = capturedDeps?.getTownScene?.(), map = visualHeightMap();
-    if (!scene || !map) return 0;
-    let count = 0;
-    for (const obj of scene.children || []) count += elevateGrassGroup(obj, map);
-    return count;
-  }
-
-  function isRoadChunk(group) {
-    return !!(group?.isGroup && group.name === 'PathBrickSurfaceChunk' && group.userData?.cullSphere);
-  }
-
-  function elevateRoadChunk(group, map) {
-    if (!isRoadChunk(group) || !map) return 0;
-    let moved = 0;
-    group.traverse(inst => {
-      if (!inst?.isInstancedMesh || !inst.count) return;
-      if (!inst.userData.hobunjiTownRoadBaseMatrices || inst.userData.hobunjiTownRoadBaseMatrices.length !== inst.instanceMatrix.array.length) {
-        inst.userData.hobunjiTownRoadBaseMatrices = new Float32Array(inst.instanceMatrix.array);
-      }
-      const base = inst.userData.hobunjiTownRoadBaseMatrices;
-      const target = inst.instanceMatrix.array; // Three.js column-major instance transforms; only translation-Y changes.
-      target.set(base); // Restore original rotations/scales too, avoiding drift if the same chunk is refreshed repeatedly.
-      for (let i = 0; i < inst.count; i++) {
-        const offset = i * 16; // Translation occupies offsets 12..14 in a Matrix4; matches old decompose/compose exactly.
-        target[offset + 13] = base[offset + 13] + sampleHeight(map, base[offset + 12], base[offset + 14]);
-        moved++;
-      }
-      inst.instanceMatrix.needsUpdate = true;
-      inst.computeBoundingSphere?.();
-    });
-    group.userData.hobunjiTownRoadElevated = true;
-    return moved;
-  }
-
-  function elevateTownRoads() {
-    const scene = capturedDeps?.getTownScene?.(), map = visualHeightMap();
-    if (!scene || !map) return 0;
-    let count = 0;
-    for (const obj of scene.children || []) count += elevateRoadChunk(obj, map);
-    return count;
-  }
-
-  function patchTownSceneAdd() {
-    const scene = capturedDeps?.getTownScene?.();
-    if (!scene || scene.userData.hobunjiTownElevationAddPatched) return;
-    const originalAdd = scene.add;
-    scene.add = function (...objects) {
-      const result = originalAdd.apply(this, objects);
-      const map = visualHeightMap();
-      if (map) {
-        for (const obj of objects) {
-          elevateRoadChunk(obj, map); // catches async path chunks as soon as WallBuilder adds them
-          elevateGrassGroup(obj, map); // harmless fallback if grass is rebuilt later
-        }
-      }
-      return result;
-    };
-    scene.userData.hobunjiTownElevationAddPatched = true;
-  }
-
-  function refreshTownVisuals() {
-    deformTownFloor();
-    patchTownSceneAdd();
-    const grass = elevateTownGrass();
-    const road = elevateTownRoads();
-    if (grass || road) capturedDeps?.debugLog?.(`Town subtle elevation: raised ${grass} grass crosses and ${road} road-brick instances`);
-  }
-
+  // Town grass billboards and road bricks follow the same height field in
+  // js/zone-grass-billboards.js; lifting them here too would double them.
   // Kept for debug/API callers that explicitly want the exact rendered floor.
   // This is intentionally no longer on the gameplay hot path: Three.js raycasts
   // a merged BufferGeometry by walking its triangles, which is far too costly
@@ -568,11 +483,10 @@
       return originalInit.call(this, injectedDeps);
     };
     api.spawnTownBuildings = function (...args) {
-      refreshTownVisuals();
+      deformTownFloor();
       return originalSpawnTownBuildings.apply(this, args);
     };
     api.deformTownFloorForVisualHeights = deformTownFloor;
-    api.refreshTownVisualHeightFollowers = refreshTownVisuals;
     api.__hobunjiTownVisualHeightCompatibility = true;
     return api;
   }
@@ -580,7 +494,7 @@
   root.HobunjiTownSubtleElevation = {
     sampleHeightAt(x, z) { return sampleHeight(visualHeightMap(), x, z); },
     groundYAt,
-    refresh: refreshTownVisuals,
+    refresh: deformTownFloor,
   };
 
   // config.js loads before both modules. Intercept their single global

@@ -75,7 +75,7 @@
       { id: 'increasePrecision', name: 'Increase Precision', tier: 1, maxRank: 3, desc: r => `Odds of brewing a specifically targeted potion are increased ${r * 3}%.` },
       { id: 'increasePotionDuration', name: 'Increase Potion Duration', tier: 1, maxRank: 3, desc: r => `Timed potion/flask effects last ${r * 15}% longer.` },
       { id: 'herbalist', name: 'Herbalist', tier: 2, maxRank: 5, desc: r => `You can mix potions at any campfire, at ${r * 20}% of your precision level.` },
-      { id: 'empowerFlasks', name: 'Empower Flasks', tier: 3, maxRank: 2, desc: r => `Flasks are ${r * 15}% stronger, splash ${r * 10}% wider, and each brew yields ${r === 1 ? 'double' : 'triple'} the flasks.` },
+      { id: 'empowerFlasks', name: 'Empower Flasks', tier: 3, maxRank: 2, desc: r => `Flasks are ${r * 15}% stronger, splash ${r * 10}% wider, and each brew yields ${r === 1 ? 'double' : 'triple'} the flasks. Shattercasks gain ${r * 7.5}% strength and ${r * 5}% reach.` },
       { id: 'empowerHealingCures', name: 'Empower Healing Potions and Cures', tier: 3, maxRank: 2, desc: r => `Healing potions and cures are ${r * 15}% stronger, and each brew yields ${r === 1 ? 'double' : 'triple'} the potions.` },
       { id: 'empowerBuffPotions', name: 'Empower Buff Potions', tier: 3, maxRank: 3, desc: r => `Buff potions are ${r * 15}% stronger.` },
     ],

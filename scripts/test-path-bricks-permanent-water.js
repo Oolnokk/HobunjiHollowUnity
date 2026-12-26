@@ -104,21 +104,4 @@ assert.equal(raisedMesh.instanceMatrix.array[28], 5.5, 'Compaction keeps the dry
 assert.deepEqual(raisedMesh.instanceMatrix.array.slice(0, 12),
   new Float32Array(laidFlat(3.5, 4.5, Math.PI / 6).elements.slice(0, 12)), 'Preserves the brick orientation');
 
-const townApi = { init() {}, spawnTownBuildings() {} }; // The current town config installs its real scene-add and refresh hooks here.
-const townMap = { cols: 9, rows: 9, visualHeights: { '3,4': 0.5 } };
-const town = {
-  document: {}, TownZoneBuildings: townApi,
-  TerrainPreview: { sampleVisualHeight: (heights, x, z) => heights[Math.floor(x) + ',' + Math.floor(z)] ?? 0 },
-};
-vm.runInNewContext(fs.readFileSync('docs/config/config.js', 'utf8'), town, { filename: 'config.js' });
-townApi.init({ getTownZone: () => townMap, getTownScene: () => scene });
-townApi.spawnTownBuildings();
-assert.equal(raisedMesh.instanceMatrix.array[13], 5.5, 'Existing road bricks receive the authored town height');
-assert.equal(raisedMesh.instanceMatrix.array[29], 5, 'A brick outside the authored hill keeps its base height');
-const [lateChunk] = terrain.buildAllPathBrickChunks(raisedRoad, scene);
-const [lateMesh] = lateChunk.children;
-assert.equal(lateMesh.instanceMatrix.array[13], 5.5, 'Road chunks added after town initialization receive the same height');
-town.HobunjiTownSubtleElevation.refresh();
-assert.equal(lateMesh.instanceMatrix.array[13], 5.5, 'Refresh never adds the town height twice');
-
-console.log('Path paving: spline, water clipping, plateau heights and town hill registration passed.');
+console.log('Path paving: spline, water clipping, plateau heights passed.');

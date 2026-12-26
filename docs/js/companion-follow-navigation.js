@@ -87,6 +87,58 @@
   function area() { return deps?.getCurrentArea?.(); }
   function activeGrid(c) { return c?.areaGrid || deps?.getActiveGrid?.() || null; }
   function tileAt(grid, x, y, tile) { return grid?.[Math.floor(y / tile)]?.[Math.floor(x / tile)] || null; }
+  // Open pits: creatures have no gravity, so a walking pet would keep its last floor height over a hole.
+  const PIT_FOOTING_TOLERANCE = 0.35; // Same-story support band; a lower deck does not hold the pet up.
+  function footingY(c) {
+    const own = c.shaftSupportY ?? c.surfaceYOverride?.(); // Same height authorities the renderer uses.
+    if (own != null && Number.isFinite(Number(own))) return Number(own);
+    const cell = deps?.TILE && tileAt(activeGrid(c), c.x, c.y, deps.TILE);
+    const y = cell ? deps.surfaceYForTile?.(cell, c.areaId || area()) : 0;
+    return Number.isFinite(y) ? y : 0;
+  }
+  function overOpenPit(x, z, floor) {
+    const DS = window.DynamicSurfaces;
+    return !!DS?.pointInPit?.(x, z, 0, floor) && !DS.sampleSupport?.(x, z,
+      { minY: floor - PIT_FOOTING_TOLERANCE, maxY: floor + PIT_FOOTING_TOLERANCE, pad: 0 }); // Bridges and slabs stay walkable.
+  }
+  function airborne(c) {
+    return c.knockbackT > 0 || c._knockbackLedgeFall || c._knockbackLedgeAir || c.proneThrowT > 0 || c._cliffClimb ||
+      c._cliffRouteTravel || c._climbLeap || c._animalAttack || c.onBranch ||
+      c._companionBirdMotion?.mode === 'flight' || c._companionBirdMotion?.lift > 0; // Its current motion owner holds it up.
+  }
+  // Ground-step veto for game.js's shared creature entry test.
+  function blocksPitStep(c, px, py) {
+    const tile = deps?.TILE;
+    if (!c?.isCompanion || c._airborneProbe || !(tile > 0)) return false;
+    const floor = footingY(c);
+    return overOpenPit(px / tile, py / tile, floor) && !overOpenPit(c.x / tile, c.y / tile, floor); // Never pin one already over air.
+  }
+  // Backstop for lunges, knockback and knockdowns, which move a pet without a walking step.
+  function keepOnFooting(c, settleNow = false) {
+    const tile = deps?.TILE, DS = window.DynamicSurfaces;
+    if (!c?.isCompanion || !(tile > 0) || !DS?.pointInPit || (!settleNow && airborne(c))) return false;
+    const floor = footingY(c), x = c.x / tile, z = c.y / tile, where = c.areaId || area();
+    if (!overOpenPit(x, z, floor)) {
+      if (!DS.pointInPit(x, z, 0, floor)) c._pitSafeFooting = { x: c.x, y: c.y, floor, area: where }; // Fixed ground only, never a moving deck.
+      return false;
+    }
+    let safe = c._pitSafeFooting;
+    if (!safe || safe.area !== where || overOpenPit(safe.x / tile, safe.y / tile, safe.floor)) {
+      const master = c.master || deps.player; // Entered the area already over the hole: stand with the owner.
+      const y = master && (floorForOwner(master, where) ?? floor);
+      if (!master || overOpenPit(master.x / tile, master.y / tile, y)) return false; // Owner mid-crossing; retry next frame.
+      safe = { x: master.x, y: master.y, floor: y };
+    }
+    c.x = safe.x; c.y = safe.y; c.vx = 0; c.vy = 0;
+    c.knockbackT = 0; c.knockbackVX = 0; c.knockbackVY = 0;
+    c._travelPath = null; c._travelPathTarget = null; c.wanderTarget = null;
+    if (c.shaftSupportY != null) c.shaftSupportY = safe.floor;
+    const group = c.avatarRef?.group; // Snap the portrait too, so it does not glide back across the gap.
+    group?.position?.set?.(c.x / tile, safe.floor + (c.groundLift ?? c.halfHeight ?? 0), c.y / tile);
+    debug.pitRescues = (debug.pitRescues || 0) + 1;
+    return true;
+  }
+
   function groundDestination(master) {
     const landing = !!master?.climbing && Number.isFinite(master.climbEndX) && Number.isFinite(master.climbEndY);
     return { x: landing ? master.climbEndX : master?.x, y: landing ? master.climbEndY : master?.y };
@@ -400,7 +452,7 @@
     return true;
   }
 
-  window.CompanionFollowNavigation = Object.freeze({
+  window.CompanionFollowNavigation = Object.freeze({ blocksPitStep, keepOnFooting,
     init, goal, descentState, isHardDistance, tickRecovery, findCaveSpawn,
     debugSnapshot: () => ({ ...debug }),
     tuning: Object.freeze({ FAR_TILES, HARD_FAR_TILES, HARD_COOLDOWN_SECONDS, STALL_SECONDS, RETRY_SECONDS, COOLDOWN_SECONDS, PROGRESS_TILES }),

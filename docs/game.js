@@ -7436,6 +7436,7 @@
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         if (wx < window.GridTileAccessors.getActiveMinCol() * TILE || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return false;
         if (window.DevRandomRuin?.shaftCreatureCanEnter?.(actor, wx, wy, walkingPath) === false) return false;
+        if (window.CompanionFollowNavigation?.blocksPitStep?.(actor, wx, wy)) return false; // Pets never walk out over a death pit.
         const col = Math.floor(wx / TILE), row = Math.floor(wy / TILE);
         // A player's pet obeys this room's walls and shut doors (not those of the grid it was built with,
         // which may predate the building scene). One already in a doorway may step out of it.
@@ -7910,7 +7911,10 @@
           const tile = gridNow?.[Math.floor(z)]?.[Math.floor(x)];
           // An interrupted bird must be able to return to the same walkable story.
           if (!tile || tile.mapBoundary || tile.incline || isSolid(tile.type) || !Number.isFinite(fromFloor) || !Number.isFinite(floor) || Math.abs(floor - fromFloor) > .55) return false;
-          if (!creatureCanEnterTile(c.def, wx, wy, fromX, fromY, c)) return false;
+          c._airborneProbe = true; // A flying bird may cross open pits.
+          const enterable = creatureCanEnterTile(c.def, wx, wy, fromX, fromY, c);
+          c._airborneProbe = false;
+          if (!enterable) return false;
           // Probe both the grounded-to-flight ascent and full body at cruise height.
           const feet = floor + .65;
           if (feet + height + .15 > ceiling) return false;
@@ -8957,7 +8961,7 @@
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their chase wrapper; the early seam also cancels pending rolls on interrupted ground actors.
           const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
-          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c)));
+          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c) || window.EnemyDodge?.isAlight?.(c)));
           const dodgeResult = earlyDodge && !c._knockbackLedgeFall && !jugEscape && !(c.combatTutorialTarget && !c.combatTutorialHostile)
             ? window.EnemyDodge?.update?.(c, entityDt, targetPlayer, !c._animalSleeping && !visuallyLodSleeping && (c.state === 'chase' || c.state === 'patrol-chase' || (!c.isBandit && distToPlayer <= TILE * 8))) : null;
           if ((c._knockbackLedgeFall || jugEscape) && dodgeInFlight) window.EnemyDodge?.cancel?.(c); // Physical fall/jug escape wins without leaving a frozen roll.
@@ -10826,6 +10830,7 @@
             followDebug.birdLift = birdMotion?.lift || 0;
           }
 
+          if (!roofMove) window.CompanionFollowNavigation.keepOnFooting?.(c); // Lunges and knockback must not leave a pet standing on air.
           if (c._animalAttack?.id === 'rearKick' && !window.VoorgAssRearKick?.isHoldingKickPose?.(c)) _restoreCompanionHead(c, dt); // Companions release old gaze during windup, not during their frozen hoof pose.
           updateCreatureMesh(c, dt, aimAngle);
           if (c._animalAttack?.state?.acceleratingCharge) updateCreatureAnimFrame(c, dt, c.x !== birdStartX || c.y !== birdStartY); // Running Charge also uses the native distance-driven run frames on companions.
