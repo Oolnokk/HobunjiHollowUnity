@@ -53,4 +53,10 @@ for (const [part, materials] of [['outer', 1], ['inner', 1], ['hatch', 2]]) { //
   assert(meshes(merged[part]).every(m => !/shingle/i.test(m.name)), `${part} is not mistaken for roofing`);
   assert.deepStrictEqual(corners(merged[part]), corners(plain[part]), `${part}: every timber stays put with its own texture face`);
 }
+
+// Every fixed fitting of a fort is then baked together, still without moving a vertex.
+const together = window.RuinedFortLocks.bakeTogether(THREE, merged.scene, [merged.outer, merged.inner, merged.hatch]);
+merged.scene.updateMatrixWorld(true);
+assert.strictEqual(meshes(together).length, 2, 'one mesh per material for all of them');
+assert.deepStrictEqual(corners(merged.scene), corners(plain.scene), 'baked together, every timber stays put');
 console.log('ok - ruined fort ladders and hatches draw once per material');

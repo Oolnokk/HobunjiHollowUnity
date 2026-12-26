@@ -1055,10 +1055,10 @@
     const shift = roofShift(plan);
     const place = ([x, z], y) => ({ col: state.anchorX + x, row: state.anchorY + z, y });
     const onRoof = (piece, tile) => place(tile, entry.elevationY + roofTop(plan, piece, ...tile));
-    const access = accessPlan(plan, interior.ladderSpots);
+    const access = accessPlan(plan, interior.ladderSpots), fixed = []; // Hatches and ladders: nothing here moves or is picked by its mesh.
     for (const way of access.interior) {
       const at = onRoof(way.piece, way.hatch);
-      locks.buildHatch(root.THREE, entry.group, at.col + 0.5 + shift.x, at.y, at.row + 0.5 + shift.z);
+      fixed.push(locks.buildHatch(root.THREE, entry.group, at.col + 0.5 + shift.x, at.y, at.row + 0.5 + shift.z));
       const down = { id: entry.id + '_hatch_' + way.piece.id, label: 'Climb Down', area: zoneId, target: 'building', targetMapId: state.mapId,
         col: at.col, row: at.row, targetCol: way.spot.at[0], targetRow: way.spot.at[1], roofTopY: at.y };
       entry.zi.transitions?.push(down);
@@ -1074,10 +1074,11 @@
       const clear = locks.ladderClearance(root.THREE, entry.group, low, high, { x: -dx, z: -dz });
       low.x -= dx * clear.low; low.z -= dz * clear.low;
       high.x -= dx * clear.high; high.z -= dz * clear.high;
-      locks.buildOuterLadder(root.THREE, entry.group, low, high);
+      fixed.push(locks.buildOuterLadder(root.THREE, entry.group, low, high));
       entry.ladders.push(ladderRoute('fort-ladder:' + entry.id + ':' + way.piece.id, low, high, { x: -dx, z: -dz },
         { x: top.col + 0.5 + shift.x, y: top.y, z: top.row + 0.5 + shift.z }));
     }
+    locks.bakeTogether?.(root.THREE, entry.group, fixed);
     stashPlan(plan, interior).roof.forEach(({ piece, tile }, i) => {
       const at = onRoof(piece, tile);
       const chest = hiddenChest(entry.group, state, 'roof' + i, { area: zoneId, col: at.col, row: at.row, x: at.col + 0.5 + shift.x, y: at.y, z: at.row + 0.5 + shift.z });
@@ -1430,12 +1431,13 @@
     for (const mesh of found) {
       const local = new T.Matrix4().multiplyMatrices(toGroup, mesh.matrixWorld);
       if (mesh.isInstancedMesh) {
-        const key = mesh.geometry.uuid + '|' + mesh.material.uuid + '|' + mesh.layers.mask;
-        if (!bricks.has(key)) bricks.set(key, { source: mesh, matrices: [] });
+        const key = mesh.geometry.uuid + '|' + mesh.material.uuid + '|' + mesh.layers.mask + '|' + !!mesh.instanceColor;
+        if (!bricks.has(key)) bricks.set(key, { source: mesh, matrices: [], colors: [] });
         for (let i = 0; i < mesh.count; i++) {
           const m = new T.Matrix4();
           mesh.getMatrixAt(i, m);
           bricks.get(key).matrices.push(m.premultiply(local));
+          if (mesh.instanceColor) { const shade = new T.Color(); mesh.getColorAt(i, shade); bricks.get(key).colors.push(shade); }
         }
         mesh.parent.remove(mesh);
         mesh.dispose?.();
@@ -1447,9 +1449,10 @@
     }
     root.HousePieceGen.mergeStaticMeshes?.(plain);
     group.add(plain);
-    for (const { source, matrices } of bricks.values()) {
+    for (const { source, matrices, colors } of bricks.values()) {
       const mesh = new T.InstancedMesh(source.geometry, source.material, matrices.length);
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+      colors.forEach((shade, i) => mesh.setColorAt(i, shade));
       mesh.name = source.name;
       mesh.castShadow = source.castShadow;
       mesh.receiveShadow = source.receiveShadow;

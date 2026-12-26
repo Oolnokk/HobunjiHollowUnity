@@ -1,5 +1,30 @@
 # Performance investigation log
 
+## 26 Dec 2026 (draw counts, part 2): Northern Cliffs terrain and ruined forts
+
+Same reasoning as the entry below: draws, not triangles, are what the player's CPU pays for.
+
+**Changed.**
+- **Mesa batches use 48-tile cells (was 24), and the opaque parts of a split large tier join the merged batch of their cell** instead of drawing beside it (`zone-plateau-mesa.js`). Transparent decal parts stay separate.
+- **The bedrock slab is drawn whole.** Its 24-tile split cost up to 29 draws to save a few thousand triangles; the 12 Nov entry already named it as the first thing to revisit.
+- **A ruined fort's boards share one box geometry** (`jury-rigged-walls.js`). Every deck made its own copy, so the fort's own `batch()` never matched them. `batch()` now also copies instance colors.
+- **A fort's hatches and outside ladders are baked together**, one mesh per material (`RuinedFortLocks.bakeTogether`). Levers still draw themselves; they move.
+
+**Measured** (headless WebGPU, Northern Cliffs, all prop batches built, every pass counted; before -> after):
+
+| spot | mesa + decals | bedrock | fort timber | fort boards | triangles, whole frame |
+|---|---|---|---|---|---|
+| row 60 | 39 -> 20 | 18 -> 1 | 26 -> 9 | 26 -> 4 | 661 k -> 781 k |
+| row 90, wide view by a fort | 87 -> 28 | 29 -> 1 | 33 -> 14 | 30 -> 4 | 770 k -> 918 k |
+
+Whole frame at row 90: 512 -> 419 draws, although the second run happened to have 39 more unrelated draws (creatures and weather differ between runs). Boards (595) and timber vertices (4,872) are unchanged in number.
+
+**Pixels**, same frozen frame drawn from the batches and from the source meshes: Cloud Forest identical; Northern Cliffs 3.4% over 2/255 against 3.3% between two identical repeats (something there animates per draw).
+
+**Cost.** ~19% more triangles in a wide view (GPU was 8-17% busy on the player's machines), and the mesa batch build takes 59 six-ms slices instead of 38 after arriving, during which the sources draw as before. **Not measured on a device.** `BATCH_TILES` is the knob if a phone turns out to be GPU-bound.
+
+The two mesa batching tests had been skipping themselves (no `three` package) and now run on the bundled three.js.
+
 ## 26 Dec 2026 (draw counts): trees batched per material, rain drawn as one mesh
 
 In the player's trace all draws together take 12.9 ms per frame (`_renderObjectDirect`, every pass), spread over dozens of small three.js steps, so the lever is fewer draws (~37 us each if the frame has the ~350 draws estimated from headless counts).
@@ -23,7 +48,6 @@ The tree scope costs 0.10 ms per frame at the dense spot. Pixels differing by mo
 **Still open.**
 - About half the on-camera Cloud Forest trees are permanently partly faded (corridor-edge fade, one opacity and material clone per tree): 27-54 draws that cannot share an opaque batch.
 - Path bricks (`PathBrickSurfaceChunk` and the town path): 11-14 instanced draws sharing one geometry and material.
-- Northern Cliffs: mesa tier parts (~105 draws, two materials) and 29 bedrock chunks (one material).
 
 ## 26 Dec 2026 (follow-up): steady render cost, repeated scene walks
 
