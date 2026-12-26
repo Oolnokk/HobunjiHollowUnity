@@ -85,20 +85,57 @@
       holder.userData.devRuinFootprintIgnore=true;group.add(holder);
       record.sapling=holder;
     }
-    // Takes the first clear candidate [x,z]; the wake-up spot is on the flame's side of it.
-    function reserveSapling(record,candidates,clear,yaw=null){
+    // Masonry, as opposed to a mere drop: what a sapling's trunk may stand against.
+    function wallAt(x,z,y){
+      for(const entry of ruin.shaftGrids?.values?.()||[]){
+        if(entry.contains&&!entry.contains(x,z))continue;
+        const grid=entry.grid,level=grid.yToLevel(y+.04);
+        if(grid.inBounds(grid.xToCol(x),grid.zToRow(z),level)&&grid.isSolid?.(grid.xToCol(x),grid.zToRow(z),level))return true;
+      }
+      return root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.02,y+.35)===true;
+    }
+    // A sapling is two tiles: the trunk against a wall, the bowl out into the room,
+    // or along the wall where that is blocked. Candidates are [x,z] near the flame,
+    // or (with wall, the direction into the wall) trunk spots already against one.
+    function reserveSapling(record,candidates,clear,wall=null){
       if(!root.LifeSapling)return false; // Without saplings the flame itself stays the wake-up spot.
       const y=record.at.y;
+      const open=(x,z)=>[[0,0],[-.25,-.25],[-.25,.25],[.25,-.25],[.25,.25]].every(([dx,dz])=>floorCanStand(x+dx,z+dz,y))
+        &&clear?.(x,z,y,.36,1.2)!==false
+        &&root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.36,y+.35)!==true
+        &&!root.DynamicSurfaces?.blockerAt?.(x,z,{radius:.36,actorHeight:.85,y,worldY:y});
+      const trunks=[]; // [x,z,wall direction]
       for(const [x,z] of candidates){
-        if(![[0,0],[-.25,-.25],[-.25,.25],[.25,-.25],[.25,.25]].every(([dx,dz])=>floorCanStand(x+dx,z+dz,y)))continue;
-        if(clear?.(x,z,y,.36,1.2)===false
-          ||root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.36,y+.35)===true
-          ||root.DynamicSurfaces?.blockerAt?.(x,z,{radius:.36,actorHeight:.85,y,worldY:y}))continue;
-        const dx=record.at.x-x,dz=record.at.z-z,d=Math.hypot(dx,dz)||1,step=Math.min(d,.65);
-        record.saplingSpot={at:point(x,z,y),stand:point(x+dx/d*step,z+dz/d*step,y),
-          yaw:yaw??Math.atan2(dx,dz)}; // The branch reaches toward the flame unless told otherwise.
-        clear?.addBox?.({minX:x-.36,maxX:x+.36,minZ:z-.36,maxZ:z+.36,minY:y,maxY:y+1.2});
+        if(wall){trunks.push([x,z,wall]);continue;}
+        for(const [wx,wz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+          for(let t=.3;t<=3;t+=.1){
+            if(!wallAt(x+wx*t,z+wz*t,y))continue;
+            trunks.push([x+wx*(t-.55),z+wz*(t-.55),[wx,wz]]); // Centre of the tile touching that wall.
+            break;
+          }
+        }
+      }
+      const take=(x,z,bx,bz)=>{
+        const mx=(x+bx)/2,mz=(z+bz)/2;
+        const stand=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz])=>[bx+dx*.8,bz+dz*.8])
+          .filter(([sx,sz])=>Math.hypot(sx-x,sz-z)>.75&&open(sx,sz))
+          .sort((a,b)=>Math.hypot(a[0]-record.at.x,a[1]-record.at.z)-Math.hypot(b[0]-record.at.x,b[1]-record.at.z))[0];
+        record.saplingSpot={at:point(mx,mz,y),trunk:point(x,z,y),bowl:point(bx,bz,y),
+          stand:stand?point(stand[0],stand[1],y):point(record.at.x,record.at.z,y),
+          yaw:Math.atan2(bx-x,bz-z)}; // Local +Z runs from the trunk to the bowl.
+        for(const [cx,cz] of [[x,z],[bx,bz]])clear?.addBox?.({minX:cx-.36,maxX:cx+.36,minZ:cz-.36,maxZ:cz+.36,minY:y,maxY:y+1.2});
         return true;
+      };
+      for(const turns of [w=>[[-w[0],-w[1]]],w=>[[w[1],-w[0]],[-w[1],w[0]]]]){
+        for(const [x,z,w] of trunks){
+          if(!open(x,z))continue;
+          for(const [dx,dz] of turns(w))if(open(x+dx,z+dz))return take(x,z,x+dx,z+dz);
+        }
+      }
+      // Open ledges have no wall to lean on: any two clear tiles beside the flame.
+      for(const [x,z] of candidates){
+        const d=Math.hypot(record.at.x-x,record.at.z-z)||1,dx=(record.at.x-x)/d,dz=(record.at.z-z)/d;
+        for(const [ax,az] of [[-dz,dx],[dz,-dx],[-dx,-dz]])if(open(x,z)&&open(x+ax,z+az))return take(x,z,x+ax,z+az);
       }
       root.__farmLog?.('[ruin-checkpoint] No room for a Life Sapling beside '+record.id,'warn');
       return false;
@@ -405,9 +442,9 @@
         holdAction(record,null,()=>toShaft(false));
         // Further along the wall than the torch, so it never stands in front of the Great Door.
         const sign=Math.sign((x-site.x)*t.x+(z-site.z)*t.z)||1;
-        reserveSapling(record,[[1.9,.8],[1.9,1.35],[2.6,.8],[2.6,1.35],[3.3,1.1]].map(([along,out])=>
+        reserveSapling(record,[[1.9,.55],[2.6,.55],[3.3,.55],[1.9,.8],[2.6,.8]].map(([along,out])=>
           [site.x+t.x*sign*(width/2+along)+n.x*out,site.z+t.z*sign*(width/2+along)+n.z*out]),
-          placement?.reservations?.(rec.scene,THREE,ruin.controls),Math.atan2(n.x,n.z));
+          placement?.reservations?.(rec.scene,THREE,ruin.controls),[-n.x,-n.z]);
         restoreDeferredDoorCheckpoint();
         return true;
       }

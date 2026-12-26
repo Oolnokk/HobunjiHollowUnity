@@ -49,6 +49,7 @@
     smokerFurniture: [2, 2],
     agingBarrelFurniture: [1, 1],
     agingVaseFurniture: [1, 1],
+    lifeSaplingFurniture: [1, 2], // Trunk tile, then the tile its bowl hangs over.
     doorFurniture: [1, 1],
     woodenDoorFurniture: [1, 1],
     barredDoorFurniture: [1, 1],

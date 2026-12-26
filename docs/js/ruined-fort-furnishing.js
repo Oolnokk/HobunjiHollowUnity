@@ -18,7 +18,7 @@
   // Unrotated footprints, matching the furniture definitions in game.js.
   const SIZE = {
     bedrollFurniture: [1, 2], benchFurniture: [2, 1], benchLongFurniture: [3, 1], bookshelfFurniture: [2, 1],
-    deskFurniture: [2, 1], wardrobeFurniture: [2, 1], rugFurniture: [2, 2],
+    deskFurniture: [2, 1], wardrobeFurniture: [2, 1], rugFurniture: [2, 2], lifeSaplingFurniture: [1, 2],
     fortFoodShelfFurniture: [2, 1], fortCaskStackFurniture: [2, 1], // Drawn by js/ruined-fort-loot.js.
   };
   const WALKABLE = new Set(['rugFurniture']);
@@ -204,7 +204,24 @@
         }
         return false;
       };
-      walls[index] = againstWall;
+      // The Life Sapling is two tiles: its trunk against a wall, its bowl out in the
+      // room, or along the wall where that would block the way.
+      walls[index] = () => {
+        const sides = [[row => row === y0, 0], [row => row === y1, 180], [(row, col) => col === x0, 90], [(row, col) => col === x1, 270]];
+        for (const turns of [[0], [90, 270]]) {
+          for (let row = y0; row <= y1; row++) for (let col = x0; col <= x1; col++) {
+            for (const [onWall, inward] of sides) {
+              if (!onWall(row, col)) continue;
+              for (const turn of turns) {
+                const rotY = (inward + turn) % 360, a = rotY * Math.PI / 180;
+                const bowl = [col + Math.round(Math.sin(a)), row + Math.round(Math.cos(a))];
+                if (place('lifeSaplingFurniture', Math.min(col, bowl[0]), Math.min(row, bowl[1]), rotY)) return true;
+              }
+            }
+          }
+        }
+        return false;
+      };
       // A room's purpose is furnished first; its ordinary pieces fit round that.
       const wanted = USES.filter(use => uses[use] === index).flatMap(use => layouts[index][use]);
       for (const spec of wanted) if (!place(...mirrored(...spec))) againstWall(spec[0]);
@@ -213,7 +230,7 @@
     // One Life Sapling a site (js/life-sapling.js): by the way in if it fits, else the next room that takes it.
     const entry = interior.rooms.findIndex(([x0, y0, x1, y1]) => interior.exit[0] >= x0 && interior.exit[0] <= x1
       && interior.exit[1] - 1 >= y0 && interior.exit[1] - 1 <= y1);
-    [entry, ...walls.keys()].some(index => walls[index]?.('lifeSaplingFurniture'));
+    [entry, ...walls.keys()].some(index => walls[index]?.());
     const tables = new Set(out.filter(p => TABLES.has(p.itemKey)).flatMap(tilesOf).map(([c, r]) => key(c, r)));
     return out.filter(p => p.itemKey !== 'chairSimpleFurniture' || tables.has(key(...front(p))));
   }

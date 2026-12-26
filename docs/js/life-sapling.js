@@ -1,6 +1,6 @@
-// Life Sapling: a shabby little root-totem offshoot that stays a nub in its tile
+// Life Sapling: a baby Root Totem two tiles long, a nub in its trunk tile
 // until a player comes near, then grows the way needlegrain does (the foliage
-// mesh rebuilt at rising growth). Order: the bare one-branch tree, then three vines down from the branch, then the wooden bowl
+// mesh rebuilt at rising growth). Order: the leafy tree with its long bough, then three vines down from the branch, then the wooden bowl
 // swells in the vines' cradle and fills with Life Water. A grown sapling is a
 // jug source (the same as a Root Totem basin) and a small respawn point. game.js
 // calls init(); forts place one through js/ruined-fort-furnishing.js, and in
@@ -11,12 +11,12 @@
   const KEY = 'lifeSapling';
   const WAKE_TILES = 3.4;           // Activation radius outdoors (a fort room is its own trigger).
   const SAME_FLOOR = 1.4;           // Ruins stack floors; a sapling answers only its own.
-  const TREE_SECONDS = 2.4, VINE_SECONDS = 1.3, BOWL_SECONDS = 0.8;
-  const TRUNK_Z = -0.2;             // Trunk sits back so the branch and bowl stay over the tile.
+  const TREE_SECONDS = 0.7, VINE_SECONDS = 0.35, BOWL_SECONDS = 0.25;
+  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough carries the bowl over the other one (+Z).
   const BOWL_DROP = 0.46;           // Branch tip to bowl rim.
   const BOWL_RADIUS = 0.2, BOWL_DEPTH = 0.13;
   const BARK_COLOR = '#4a3424';
-  const GROWTH_STEPS = 30;          // Distinct meshes the tree passes through while growing.
+  const GROWTH_STEPS = 14;          // Distinct meshes the tree passes through while growing.
   const VINE_COLOR = '#3f5b2c';
 
   const instances = new Set();
@@ -123,6 +123,7 @@
   function limbs(growth01) {
     const meshes = [...root.FoliageGenerator.buildSaplingMesh('life', growth01).children];
     for (const mesh of meshes) {
+      if (mesh.name === 'saplingLeaves') continue; // Keeps the canopy's own leaf PNG.
       root.NaturalSurfaceMaterials?.naturalizeMesh(mesh, 'trunks', 'cylindrical-stretch', { tint: BARK_COLOR, tintTreatment: 'body-sprite-tint' });
     }
     return meshes;
@@ -138,7 +139,7 @@
       instance.step = 0;
       for (const mesh of instance.wood) {
         mesh.position.z = TRUNK_Z;
-        mesh.layers.enable(1);
+        if (mesh.name !== 'saplingLeaves') mesh.layers.enable(1);
       }
       instance.vines = vineMeshes(tip, rimY);
       instance.bowl = bowlMesh();
