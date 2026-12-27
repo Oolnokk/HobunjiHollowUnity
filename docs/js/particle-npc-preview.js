@@ -5,12 +5,12 @@
   const scripts=[
   "js/GLTFLoader.js",
   "config/attachment-rig-profiles.js?v=20261223h7a64857",
-  "config/character-rig-scale-defaults.js?v=20261221h798d033",
-  "js/character-rig-scale.js?v=20261221h4ee5f20",
+  "config/character-rig-scale-defaults.js?v=20261227h9749238",
+  "js/character-rig-scale.js?v=20261227h47afc11",
   "js/portrait-breathing.js?v=20261214hed78731",
   "js/character-spine.js?v=20261202rigSpine1",
-  "js/hat-overflow-plane.js?v=20261226ha1a5875",
-  "js/png-plane-avatar.js?v=20261220h2bad299",
+  "js/hat-overflow-plane.js?v=20261227h30ad211",
+  "js/png-plane-avatar.js?v=20261227hf4efa6b",
   "js/species-pose-scaling.js?v=20261225h8d0a908",
   "js/character-dimensions.js?v=20261126neckAudit2",
   "js/transform-dump-utils.js?v=20261017h3ce7f8d",
@@ -38,7 +38,7 @@
   "js/sprite-recolor.js?v=20261225h3d55395",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
   "js/clothing-weaving-system.js?v=20261227h2f68a33",
-  "js/npc-wardrobe.js?v=20261227h5ecea9d",
+  "js/npc-wardrobe.js?v=20261227hf34a6e7",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
   "js/pants-garment-renderer.js?v=20261227hff5f4b4",
@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261217h9d7babe",
   "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
-  "js/held-action-animations.js?v=20261227hbcbbcb7"
+  "js/held-action-animations.js?v=20261227h92362b5"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}
@@ -73,6 +73,7 @@
     const T=global.THREE,profile=global.NpcAvatarPreview.buildProfileFromNpcExport(record);
     if(!profile)throw new Error('Could not build the authored NPC profile.');
     const cfg=global.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar||{},width=cfg.worldModelWidth??.9,size=cfg.previewPortraitCanvasSize??200;
+    global.PortraitHeadResize?.mark(profile,record);
     const bake=async opts=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=size;await global.NpcAvatarPreview.renderProfileToCanvas(canvas,profile,{forceEyesOpen:true,...opts});return canvas;};
     const front=await bake({}),head=await bake({onlyHeadSprite:true}),back=await bake({portraitView:'behind'});
     const root=new T.Group();root.name='particle_npc_reference';root.userData.hobunjiCharacterRigScaleRoot=true;
