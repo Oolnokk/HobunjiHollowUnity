@@ -14,7 +14,7 @@
 // creature routing come from two WorldCollision boxes: the face, and the ramp's space.
 //
 // - Each accepted swing or resolved NPC knockback impact bites one hole out of
-//   the planks. Three hits break a wall regardless of damage. Enemies hack at
+//   the planks. Five hits break a wall regardless of damage. Enemies hack at
 //   a barricade that stops them reaching someone.
 // - Fire (torches, thrown torches, burning ground) and real blasts destroy one.
 // - Shots only stop: nothing here listens to projectile damage. The player's
@@ -22,13 +22,13 @@
 (() => {
   'use strict';
   const TUNING = Object.freeze({
-    maxCharges: 6, rechargeS: 60, // One minute per spent charge; reserves reward restrained deployment.
+    maxCharges: 6, rechargeS: 20, // Twenty seconds per spent charge; reserves reward restrained deployment.
     maxActive: 6, // Raising another collapses the oldest.
     height: 1.65, // World units. The tallest playable character, the male Longoran, stands 1.56.
     slantDeg: 22, // The back panel's lean from upright.
     ridge: 0.15, // How far the face stands above where that panel meets it.
     hipsAboveTop: 0.06, // Where a climber stops.
-    hits: 3, // Weapon swings and NPC knockback impacts share this durability.
+    hits: 5, // Weapon swings and NPC knockback impacts share this durability.
     burnS: 5,
     crateBlastRadius: 1.1, // Same cut as the fort gate: a smashed crate's puff is not a blast.
     fireOverSlack: 0.3, // World units under the highest climb from which shots still pass over.

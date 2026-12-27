@@ -38,9 +38,9 @@ assert.equal(B.chargeStatus().charges, 0);
 player.angle = Math.PI / 2;
 assert.equal(B.place(player), false, 'no charge, no barricade, and nothing evicted');
 assert.equal(tiles().length, 6);
-assert.equal(B.TUNING.rechargeS, 60);
-tick(59);
-assert.equal(B.chargeStatus().charges, 0, 'spam leaves no charge for nearly a minute');
+assert.equal(B.TUNING.rechargeS, 20);
+tick(19);
+assert.equal(B.chargeStatus().charges, 0, 'spam leaves no charge for nearly 20 seconds');
 assert.ok(Math.abs(B.chargeStatus().rechargeSeconds - 1) < 1e-7);
 tick(1);
 assert.equal(B.chargeStatus().charges, 1);
@@ -109,7 +109,7 @@ function shove(actor, from, to, front = true) {
 }
 gear = {}; tick(.1); player.x = 10.5 * TILE; player.angle = 0;
 assert.equal(B.place(player), true);
-assert.equal(B.TUNING.hits, 3);
+assert.equal(B.TUNING.hits, 5);
 const npc = { health: 100, areaId: area };
 const beforeImpact = bursts;
 assert.equal(WorldCollision.impactDescriptorAt(area, 11.95, 10.5, .18, 3), null, 'a body above the wall does not hit it');
@@ -130,10 +130,14 @@ shove({ health: 100, areaId: area, remotePlayer: true }, 13, 10);
 assert.equal(B.debugSnapshot().barricades[0].hits, 1, 'a co-op player does not consume NPC impact durability');
 shove(npc, 10, 13, false);
 assert.equal(B.debugSnapshot().barricades[0].hits, 2);
+for (let i = 3; i < B.TUNING.hits; i++) {
+  shove(npc, 13, 10);
+  assert.equal(B.debugSnapshot().barricades[0].hits, i);
+}
 shove({ health: 100, areaId: area }, 13, 10);
-assert.equal(tiles().length, 0, 'three distinct impacts break the wall');
+assert.equal(tiles().length, 0, 'five distinct impacts break the wall');
 assert.equal(B.debugSnapshot().lastEvent.reason, 'knockback');
-assert.equal(B.debugSnapshot().lastEvent.hits, 3);
+assert.equal(B.debugSnapshot().lastEvent.hits, 5);
 assert.equal(WorldCollision.blocksBox(area, 11.5, 10.5, 0.2), false);
 assert.ok(losses.footing > 0 && losses.bleedingHealth > 0 && losses.woundedStamina > 0);
 // Count ordinary attacks and collisions against one shared hit budget.
@@ -141,13 +145,17 @@ assert.equal(B.place(player), true);
 assert.equal(swing(), true);
 shove(npc, 13, 10);
 assert.equal(B.debugSnapshot().barricades[0].hits, 2);
+for (let i = 3; i < B.TUNING.hits; i++) {
+  assert.equal(swing(), true);
+  assert.equal(B.debugSnapshot().barricades[0].hits, i);
+}
 assert.equal(swing(), true);
 assert.equal(tiles().length, 0);
 // The same hit budget applies to bandit cave walls, without consuming charges.
 let caveDestroyed = 0;
 const beforeFixed = B.chargeStatus().charges;
 assert.ok(B.raiseFixed({ area, col: 11, row: 10, dx: 1, dz: 0, onDestroyed: reason => { assert.equal(reason, 'knockback'); caveDestroyed++; } }));
-for (let i = 0; i < 3; i++) shove(npc, 13, 10);
+for (let i = 0; i < B.TUNING.hits; i++) shove(npc, 13, 10);
 assert.equal(caveDestroyed, 1);
 assert.equal(B.chargeStatus().charges, beforeFixed);
 gear = {}; tick(.1); // Restore a full pool for the remaining fixtures.
