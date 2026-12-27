@@ -166,6 +166,7 @@ gameWindow.GameplayInputRouter = {isInCombat:()=>combat};
 gameWindow.ChestLockpicking = {open(options){lockOptions=options;return true;}};
 gameWindow.TrinketSystem = {
   DEFINITIONS:{wanderersAnklet:{}},
+  collectionStatus(){return {remaining:3,packed:0};}, // Original bonus test represents a player still able to collect anklets.
   claimLoot(bundle){if(!bundle.trinket_wanderersAnklet)return [];delete bundle.trinket_wanderersAnklet;awards.push('anklet');return ['Anklet'];}
 };
 api.setDeps({
