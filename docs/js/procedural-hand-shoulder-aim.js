@@ -423,6 +423,7 @@
         pixel.owner=rig;pixel.percent=percent;pixel.plane=plane;pixel.flipped=flipped;
         pixel.width=width;pixel.height=height;pixel.pxW=pxW;pixel.pxH=pxH;
         pixel.x=pixel.y=null;pixel.depth=0;pixel.lastLocal=null;
+        pixel.surface='body'; // A shoulder is torso even where head art covers it.
         // Bind in the compositor's uncomposed frame, even when the first
         // resolve happens during wind, a run lean, or another render effect.
         const rigidFrame = plane || avatarRoot;

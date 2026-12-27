@@ -14,20 +14,20 @@
 (() => {
   'use strict';
 
-  const VERSION = 45; // Dec 27: adult body scales restored; Tletingan male re-proportioned by hand. v44: Dec 26: adult portrait bodies at 1:1, as painted, except Engh-sho, Longoran and Nuhongan. v43: Dec 21: Mashtzarr width/height/leg length/head/offset and hand-foot axes from Full Character Scale export (12). v42: Dec 14: Mashtzarr width/height/head/hand-foot axes from rig export (34). v41: Dec 14: Mashtzarr proportions from rig export (33) at each gender's previous height; 0.65 hand/foot axes. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
+  const VERSION = 46; // Dec 27: Mashtzarr male re-proportioned by hand with separate, rigid head art. v45: Dec 27: adult body scales restored; Tletingan male re-proportioned by hand. v44: Dec 26: adult portrait bodies at 1:1, as painted, except Engh-sho, Longoran and Nuhongan. v43: Dec 21: Mashtzarr width/height/leg length/head/offset and hand-foot axes from Full Character Scale export (12). v42: Dec 14: Mashtzarr width/height/head/hand-foot axes from rig export (34). v41: Dec 14: Mashtzarr proportions from rig export (33) at each gender's previous height; 0.65 hand/foot axes. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
   // character floor frame: hands hang along y (length), feet point along z (length).
   const LONGORAN_HAND_SCALE_AXES = Object.freeze({ x: 0.72, y: 1, z: 0.8 });
   const LONGORAN_FOOT_SCALE_AXES = Object.freeze({ x: 0.7, y: 0.85, z: 1 });
-  // Dec 27: Mashtzarr and Mammakhbuur body, legs and head are reset to neutral for re-authoring: the old values were set
-  // while the head was still part of the body art. Hand and foot sizes are kept.
+  // Dec 27: Mashtzarr female and Mammakhbuur body, legs and head are reset to neutral for re-authoring: the old values
+  // were set while the head was still part of the body art. Hand and foot sizes are kept. Mashtzarr male is re-authored.
   const MASHTZARR_PART_SCALE_AXES = Object.freeze({ // Export (12) hand and foot axes per gender.
     male: Object.freeze({ x: 0.8905, y: 0.8905, z: 0.8905 }),
     female: Object.freeze({ x: 0.936, y: 0.936, z: 0.936 }),
   });
-  const MASHTZARR_MALE = Object.freeze({ x: 1, y: 1, legLength: 1, head: 1, offsetY: 0, hand: 1.1954956896551723, foot: 1.4047074353448277 }); // Export (12); hand/foot unchanged from rig export (34).
+  const MASHTZARR_MALE = Object.freeze({ x: 0.95, y: 0.7937, legLength: 1.3481, head: 0.9093, offsetY: 0, hand: 1.1954956896551723, foot: 1.4047074353448277 }); // Body from export (14); hand/foot from rig export (34).
   const MASHTZARR_FEMALE = Object.freeze({ x: 1, y: 1, legLength: 1, head: 1, offsetY: 0, hand: 1.027801724137931, foot: 1.081896551724138 }); // Export (12); hand/foot unchanged from rig export (34).
   const mashtzarrScale = v => Object.freeze({ x: v.x, y: v.y, legLength: v.legLength, head: v.head, offsetY: v.offsetY });
   const mashtzarrLimbs = v => Object.freeze([v.hand, v.foot]);

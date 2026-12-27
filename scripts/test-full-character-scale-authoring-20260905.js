@@ -29,7 +29,7 @@ for (const [species,genders] of Object.entries(approved)) for (const [gender,imp
   const saved = canonical.uploadedScaleRestoreValues[key];
   assert(saved,key+' is included in approved imported profiles');
   // Dec 27: male Tletingan's body was re-proportioned by hand; its limbs still derive from the upload.
-  const body = /^(mashtzarr|mammakhbuur)::/.test(key) ? { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 } : key === 'tletingan::male' ? { x: 0.75, y: 0.6288, legLength: 1.0549, head: 0.7059, offsetY: -0.03 } : imported;
+  const body = key === 'mashtzarr::male' ? {x:0.95,y:0.7937,legLength:1.3481,head:0.9093,offsetY:0} : /^(mashtzarr::female|mammakhbuur::)/.test(key) ? { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 } : key === 'tletingan::male' ? { x: 0.75, y: 0.6288, legLength: 1.0549, head: 0.7059, offsetY: -0.03 } : imported;
   for (const field of ['x','y','legLength','head','offsetY'])
     close(saved[field],body[field],key+' '+field+' matches uploaded source exactly');
   const extremityMultiplier = ['mao-ao', 'mao-ao-skeleton'].includes(species) ? 1.1 : 1; // Dec 12 explicitly enlarged Mao'ao and its transform-equivalent skeleton by 10%.

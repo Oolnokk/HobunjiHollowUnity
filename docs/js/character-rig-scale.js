@@ -386,7 +386,17 @@
     const distributeToSpine = !!rig.headOffsetJoint && !!rig.headScaleJoint
       && Array.isArray(rig.splineNodes) && rig.splineNodes.length === spineApi?.splineNodes
       && typeof spineApi?.applyNeckReach === 'function'; // Only complete seven-node, separately placed game rigs can spread head offsets through the spine; mock/legacy partial rigs keep their prior behavior.
-    if (distributeToSpine) {
+    if (distributeToSpine && rig.portraitLayers) {
+      // Head art is on its own planes: the head moves rigidly and the torso is never stretched to reach it.
+      spineApi.applyNeckReach(rig, 0, modelHeight, composedHunch);
+      applyHeadYOffset(offsetTarget, clampOffset(baseOffset), modelHeight);
+      if (found.node?.userData && rig.appliedSpineProfile) {
+        if (composedHunch > 0) found.node.userData.hobunjiSpine = rig.appliedSpineProfile;
+        else delete found.node.userData.hobunjiSpine;
+      }
+      rig.scaledNeckLocal = { ...(rig.neckLocal || {}), y: (Number(rig.neckLocal?.y) || 0) + clampOffset(baseOffset) * modelHeight,
+        deltaY: clampOffset(baseOffset) * modelHeight, relativeHeadScaleY: relativeHeadY };
+    } else if (distributeToSpine) {
       // The 10-bone head-scale joint hangs off the neck joint at the chin pivot,
       // so head size never moves the chin: only the authored head height
       // stretches/compresses the spine. Adding the centroid-based chin delta

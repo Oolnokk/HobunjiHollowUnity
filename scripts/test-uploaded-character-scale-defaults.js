@@ -21,7 +21,7 @@ for(const [species,genders] of Object.entries(uploaded)) for(const [gender,sourc
   const key=species+'::'+gender;
   const approved=config.uploadedScaleRestoreValues[key];
   // Dec 27: male Tletingan's body was re-proportioned by hand; its limbs still derive from the upload.
-  const body=/^(mashtzarr|mammakhbuur)::/.test(key) ? { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 } : key==='tletingan::male'?{ x: 0.75, y: 0.6288, legLength: 1.0549, head: 0.7059, offsetY: -0.03 }:source;
+  const body=key === 'mashtzarr::male' ? {x:0.95,y:0.7937,legLength:1.3481,head:0.9093,offsetY:0} : /^(mashtzarr::female|mammakhbuur::)/.test(key) ? { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 } : key==='tletingan::male'?{ x: 0.75, y: 0.6288, legLength: 1.0549, head: 0.7059, offsetY: -0.03 }:source;
   assert(approved, 'missing uploaded identity '+key);
   for(const [from,to] of [['x','x'],['y','y'],['legLength','legLength'],['head','head'],['offsetY','offsetY']])
     assert.equal(approved[to],body[from],key+' '+to+' exactly preserves imported value');

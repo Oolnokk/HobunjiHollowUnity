@@ -1157,6 +1157,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       appearance: presentation.appearance, name: `${entry.group?.name || entry.key}_pants`,
     }) || null;
     const front = frontCanvas || entry.frontCanvas;
+    pants?.readyPromise?.then?.(() => { if (!pants.disposed && entry.feet?.pants === pants) pants.update?.(); }).catch(() => {}); // Late garment art arrives after the initial fit.
     if (pants && front && entry.avatarProfile && Renderer.buildOverlayMask) {
       Renderer.buildOverlayMask(front, entry.avatarProfile, { forceEyesOpen: true }).then(mask => {
         if (pants.disposed || entry.feet?.pants !== pants) return;
@@ -1295,6 +1296,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
 
   function syncLegPortraitAlignment(entry) {
     if (entry?.group && entry.feet) window.ProceduralLegAnimation?.alignPortraitWithLegs?.(entry.group, entry.feet); // One shared game/editor hip anchor, with no duplicate fallback geometry.
+    entry?.feet?.pants?.update?.(); // Preview legs never tick: refit the garment after the hip and leg scales it was attached under have changed.
   }
 
   function scheduleHandResize(entry) {

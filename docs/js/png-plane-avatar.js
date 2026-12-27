@@ -654,6 +654,10 @@
 
   function humanoidSpineSkinAt(y, neckY, modelHeight, pixelX, bounds, turnHeight, scaleHeight, spineBaseY, posteriorY, out) {
     humanoidBlendWeightsAt(y, neckY, modelHeight, pixelX, bounds, turnHeight, scaleHeight, false, out);
+    // Split portraits: a head plane is one rigid piece on the head bone, so head size, offset and turn act on all of its
+    // art alike (keeping its painted aspect); a body plane never follows the head.
+    if (bounds?.headLayer) { out.a = out.b = out.wa = out.wb = out.turn = 0; out.scale = 1; return out; }
+    if (bounds?.bodyLayer) { out.body += out.turn; out.turn = 0; }
     const spline = spineNodeWeightsAt(y, Number.isFinite(spineBaseY) ? spineBaseY : neckY, modelHeight, posteriorY);
     out.a = spline.a; out.b = spline.b;
     out.wa = out.body * (1 - spline.wb);
@@ -1581,7 +1585,7 @@
     const portraitLayers = config.headLayers ? window.PortraitHeadLayers.attach(THREE, {
       skinnedPlane, headScaleJoint, neckLocal, modelHeight, headCanvas: config.headCanvas,
       buildGeometry: ({ head, z }) => buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, { // The base plane's own grid and coordinates; only head art keeps the head-scale falloff.
-        pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: head && gatedHeadBounds ? { ...gatedHeadBounds, bodyLayer: false } : gatedHeadBounds,
+        pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: head ? { ...gatedHeadBounds, bodyLayer: false, headLayer: true } : gatedHeadBounds,
         posteriorY, spineBaseY: spineBase.y, layerZ: z, ...portraitGrid(config.meshBudget),
       }),
       makeTexture: (canvas, face, options) => trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(canvas, options), `npc_avatar_${face}_layer_texture`), face),
@@ -2112,24 +2116,6 @@
     return out[3] + out[7] > 1e-7;
   }
 
-  // Head-scale share a rest-plane point has on a child's head plane (the body plane carries none):
-  // out = [weighted x, weight], interpolated over the same grid triangle.
-  function headPlaneScaleSample(root, point, out) {
-    out[0] = out[1] = 0;
-    const rig = root?.userData?.neckRig, geo = rig?.skinnedPlane?.geometry;
-    const width = Number(root?.userData?.portraitModelWidth), height = Number(root?.userData?.portraitModelHeight), pixelWidth = Number(root?.userData?.sourceCanvas?.width);
-    if (!geo || !rig.headBoundsPx || !(width > 0 && height > 0 && pixelWidth > 0)) return false;
-    const triangle = findPortraitSurfaceTriangle(geo, point.x / width + .5, .5 - point.y / height);
-    if (!triangle) return false;
-    const pos = geo.attributes.position, neckY = rig.neckLocal.y, band = Number(geo.userData.blendHeight), bounds = { ...rig.headBoundsPx, bodyLayer: false };
-    [triangle.a, triangle.b, triangle.c].forEach((share, k) => {
-      const x = pos.getX(triangle.first + k), y = pos.getY(triangle.first + k);
-      const w = share * headScaleWeightAt(y, neckY, height, (x / width + .5) * pixelWidth, bounds, neckBlendWeight(y, neckY, band, height, true), band);
-      out[0] += x * w; out[1] += w;
-    });
-    return true;
-  }
-
   function sampleSkinnedPortraitSurface(mesh,u,v,out,scratch){
     const geo=mesh.geometry,triangle=findPortraitSurfaceTriangle(geo,u,v);
     if(!triangle)return false;
@@ -2270,13 +2256,12 @@
     pixelPositionScratch ||= { // Reused across sequential pixel queries; every caller keeps its own returned/output vector.
       bindPoint: localPoint.clone(), deformed: localPoint.clone(), bonePoint: localPoint.clone(), boneMatrix: skinnedPlane.bindMatrix.clone(),
     };
-    const headLayer = rig.portraitLayers?.meshForPixel(pixelX, pixelY, pixelWidth, pixelHeight); // Face landmarks sit on the separate head plane.
+    // Body anchors (shoulders, waist, perch) say so, and stay on the torso even where head art is painted over them.
+    const headLayer = sourcePixel.surface === 'body' ? null : rig.portraitLayers?.meshForPixel(pixelX, pixelY, pixelWidth, pixelHeight); // Face landmarks sit on the separate head plane.
     headLayer?.skeleton.update();
     if (headLayer && sampleSkinnedPortraitSurface(headLayer, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) {
-      const scale = rig.headScaleJoint.scale, sample = pixelPositionScratch.headScale ||= [0, 0], bind = pixelPositionScratch.headBind ||= { x: 0, y: 0 };
-      bind.x = bindX; bind.y = bindY;
-      const weight = headPlaneScaleSample(portraitRoot, bind, sample) ? sample[1] : 1; // Same share the layer's skin gives this pixel.
-      return window.HobunjiPortraitTorsoWrap?.addWorldOffset(skinnedPlane, bindX + weight * (neckLocalX(rig) - bindX) * (1 - scale.x), bindY + weight * (rig.neckLocal.y - bindY) * (1 - scale.y), localPoint) || localPoint;
+      const scale = rig.headScaleJoint.scale; // The head plane scales as one piece about the neck pivot.
+      return window.HobunjiPortraitTorsoWrap?.addWorldOffset(skinnedPlane, bindX + (neckLocalX(rig) - bindX) * (1 - scale.x), bindY + (rig.neckLocal.y - bindY) * (1 - scale.y), localPoint) || localPoint;
     }
     const wrapX = localPoint.x, wrapY = localPoint.y; // Bind-space point for the torso wrap's depth offset (js/portrait-torso-wrap.js).
     const torsoWrap = window.HobunjiPortraitTorsoWrap;
