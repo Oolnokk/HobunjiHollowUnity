@@ -192,6 +192,25 @@ assert.equal(manualBonus.inventory.combatManualComboWhirl,1,'first earned bonus 
 assert.equal(manualBonus.inventory.combatManualComboCyclone,1,'second earned bonus awards a different manual');
 assert.equal(manualBonus.claimed.length,1,'manual bonus does not also grant a trinket');
 assert.equal(manualBonus.manualRolls.length,2,'bonus manual rolls originate only from buried treasure');
+const heldManual = harness(0); // Reading can happen later; a Pack copy must also exclude that lesson from new bonuses.
+heldManual.inventory.combatManualComboWhirl = 1;
+heldManual.dig().onAction('obj_open_treasure_chest');
+heldManual.setComboChance(.15);
+heldManual.setLootRandom(.01);
+heldManual.started[0].onSuccess({bonusDrops:1});
+assert.equal(heldManual.inventory.combatManualComboWhirl,1,'previously held manual is not duplicated');
+assert.equal(heldManual.inventory.combatManualComboCyclone,1,'an undiscovered alternative replaces the held manual');
+const exhaustedManuals = harness(0); // An exhausted manual catalog falls back to regular bonuses.
+exhaustedManuals.inventory.combatManualComboWhirl = 1;
+exhaustedManuals.inventory.combatManualComboCyclone = 1;
+exhaustedManuals.dig().onAction('obj_open_treasure_chest');
+exhaustedManuals.setComboChance(.15);
+exhaustedManuals.setLootRandom(.01);
+exhaustedManuals.started[0].onSuccess({bonusDrops:1});
+assert.equal(exhaustedManuals.inventory.combatManualComboWhirl,1,'exhausted catalog cannot duplicate the first manual');
+assert.equal(exhaustedManuals.inventory.combatManualComboCyclone,1,'exhausted catalog cannot duplicate the second manual');
+assert.equal(exhaustedManuals.claimed.length,2,'a failed manual selection returns that earned bonus to the trinket pool');
+
 const noBonus = harness(0);
 noBonus.dig().onAction('obj_open_treasure_chest');
 noBonus.started[0].onSuccess({bonusDrops:0});
