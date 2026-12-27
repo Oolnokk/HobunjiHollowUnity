@@ -85,6 +85,11 @@
           return true;
         }
 
+        if (window.JailWorkDetail?.offer?.(rec, dc)) { // The watch captain, when an upstanding player asks about prisoners.
+          lastDecision = 'work-detail';
+          return true;
+        }
+
         if (rec?.id === 'spearhead_unumanuk' && window.CombatTutorial?.active()) {
           lastDecision = 'combat-tutorial';
           window.DialogueContent?.beginNpcConversation(rec); // Resume active coaching unless a finished task was just handed in; never replace training with a new request/favor.

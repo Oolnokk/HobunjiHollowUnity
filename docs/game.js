@@ -4287,8 +4287,11 @@
         const allowed = () => !sitInteraction && !dialogueOpen && !window.FarmAnimals.isHarvesting() && (window.Mounts?.rideState ?? 'none') === 'none';
         return {
           interactIcon: '😴', interactLabel: 'Sleep', bed,
-          getButtons: () => [{ icon: '😴', label: 'Sleep', action: 'obj_interact', style: 'primary', allowed: allowed() }],
+          getButtons: () => [{ icon: '😴', label: 'Sleep', action: 'obj_interact', style: 'primary', allowed: allowed() },
+            ...(window.JailSystem?.isBed?.(area, o.id) && window.JailSystem.servableHours()
+              ? [{ icon: '⏳', label: 'Serve Sentence', action: 'obj_serve_time', style: 'secondary', allowed: allowed() }] : [])],
           onAction(action) {
+            if (action === 'obj_serve_time' && allowed()) { void window.JailSystem.serveTime(); return { ok: true, message: '', deferMemberSave: true }; }
             if (action !== 'obj_interact' || !allowed()) return { ok: false, message: 'Cannot lie down right now.' };
             const opened = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage?.({ bed });
             return opened ? { ok: true, message: '', deferMemberSave: true } : { ok: false, message: 'Sleep is not available right now.' };
@@ -26330,6 +26333,21 @@
         hour: () => window.CalendarSystem.getAbsoluteGameHour(),
         save: includeGear => saveMemberWorldData(true, includeGear === true), toast: showToast, owner: guardOwner,
         canPlace: () => gameStarted && !paused && !menuOpen && !dialogueOpen && sceneTransDir === 0 && !cutscenePreviewActive,
+        custodies: () => window.TimeConsensus?.shouldGate?.() // Alone, only your own term counts.
+          ? window.ActorRegistry.getPlayers().map(entity => window.ActorRegistry.isLocalPlayer(entity) ? window.JailSystem.remainingHours() : (entity.jailRemainingHours || 0))
+          : [window.JailSystem.remainingHours()],
+        skipHours: hours => window.CalendarSystem.serveHours(hours),
+        enterSite: async (site, valid, boot) => {
+          const enter = () => {
+            if (!valid()) return false;
+            if (sitInteraction) endSitInteraction();
+            enterTown(site.col, site.row);
+            return true;
+          };
+          if (boot) return enter();
+          if (sceneTransDir !== 0 || dialogueOpen) return false;
+          return await new Promise(resolve => startSceneTransition(() => resolve(enter())));
+        },
         prepareCell: async f => {
           await loadBuildingScene(f.mapId);
           const room = _buildingScenes.get(f.mapId);
@@ -26351,13 +26369,20 @@
           return await new Promise(resolve => startSceneTransition(() => resolve(enter())));
         },
       });
+      const jailYard = { area: 'town', col: 54, row: 43, bounds: { minX: 51, maxX: 58, minZ: 40, maxZ: 46 } }; // Work-detail rock yard.
+      window.JailWorkDetail?.init({
+        players: () => window.ActorRegistry.getPlayers(), localPlayer: () => window.ActorRegistry.getLocalPlayer(),
+        isLocal: entity => window.ActorRegistry.isLocalPlayer(entity),
+        unclothed: () => !!gearInventory?.clothing && !Object.values(gearInventory.clothing).some(item => item?.cosmeticId && item.archived !== true),
+        townScene: () => townScene, groundY: (c, r) => npcSurfaceY('town', c, r), markOutline: _markOutline, interactables: _buildingInteractables,
+      });
       window.JailSystem?.registerFacility('watchhouse-west', {
         mapId: 'map_i_watchhouse', col: 7, row: 4, gateCol: 7, gateRow: 6,
-        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_a_roll'],
+        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_a_roll'], workSite: jailYard,
       });
       window.JailSystem?.registerFacility('watchhouse-east', {
         mapId: 'map_i_watchhouse', col: 12, row: 4, gateCol: 12, gateRow: 6,
-        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'],
+        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'], workSite: jailYard,
       });
       window.GuardSystem?.init({
         area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness, owner: guardOwner,

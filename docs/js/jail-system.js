@@ -10,7 +10,8 @@
     if (!id || !facility?.mapId || !b ||
         ![facility.col, facility.row, facility.gateCol, facility.gateRow, b.minX, b.maxX, b.minZ, b.maxZ].every(Number.isFinite) ||
         b.minX >= b.maxX || b.minZ >= b.maxZ) return false;
-    facilities.set(id, Object.freeze({ ...facility, bounds: Object.freeze({ ...b }), bedIds: Object.freeze([...(facility.bedIds || [])]) }));
+    const site = facility.workSite;
+    facilities.set(id, Object.freeze({ ...facility, workSite: site ? Object.freeze({ ...site, bounds: Object.freeze({ ...site.bounds }) }) : null, bounds: Object.freeze({ ...b }), bedIds: Object.freeze([...(facility.bedIds || [])]) }));
     return true;
   }
   function isBed(mapId, id) {
@@ -25,8 +26,9 @@
     return !!f && active() && mapId === f.mapId && col === f.gateCol && row === f.gateRow;
   }
   function inside(area, p) {
-    const f = facility(), b = f?.bounds;
-    return !!b && area === f.mapId && !!p && p.x >= b.minX && p.x < b.maxX && p.z >= b.minZ && p.z < b.maxZ;
+    const f = facility(), at = sentence?.detail && f?.workSite; // A work detail moves the fence to the rock yard.
+    const b = at ? at.bounds : f?.bounds;
+    return !!b && area === (at ? at.area : f.mapId) && !!p && p.x >= b.minX && p.x < b.maxX && p.z >= b.minZ && p.z < b.maxZ;
   }
   function serialize() { return sentence ? { ...sentence } : null; }
   function restore(data) {
@@ -62,7 +64,7 @@
     if (!f) return false;
     entering = true;
     try {
-      const ok = await deps?.enterCell?.(f, valid, boot);
+      const ok = sentence.detail && f.workSite ? await deps?.enterSite?.(f.workSite, valid, boot) : await deps?.enterCell?.(f, valid, boot);
       if (!valid()) return false;
       last = ok ? 'in custody' : 'cell unavailable';
       if (ok && sentence.releaseHour == null && Number.isFinite(hour())) { sentence.releaseHour = hour() + sentence.durationHours; persist(); }
@@ -73,7 +75,36 @@
       return false;
     } finally { if (token === generation) { entering = false; retryAt = performance.now() + 2000; } }
   }
+  function remainingHours() { return active() ? (sentence.releaseHour == null ? sentence.durationHours : Math.max(0, sentence.releaseHour - hour())) : 0; }
+  const onDetail = () => active() && sentence.detail === true;
+  // Out to the work site, or back to the cell (js/jail-work-detail.js decides who may ask).
+  function setDetail(out) {
+    if (!active() || !facility()?.workSite || onDetail() === !!out) return false;
+    sentence.detail = !!out;
+    persist(); retryAt = 0;
+    void place();
+    return true;
+  }
+  function shorten(hours) {
+    if (!active() || !(hours > 0)) return false;
+    if (sentence.releaseHour == null) sentence.durationHours = Math.max(0.01, sentence.durationHours - hours);
+    else sentence.releaseHour -= hours;
+    persist();
+    return true;
+  }
+  // Hours every player in the world can skip together: the shortest remaining term, or 0 while anyone is free.
+  function servableHours() {
+    if (!active() || sentence.detail) return 0;
+    const terms = deps?.custodies?.() || [remainingHours()];
+    return terms.length && terms.every(term => term > 0) ? Math.ceil(Math.min(remainingHours(), ...terms)) : 0;
+  }
+  async function serveTime() {
+    const hours = servableHours();
+    if (!hours) { deps?.toast?.('Time can only be served out when every player is in custody.', false); return false; }
+    return await deps?.skipHours?.(hours) === true;
+  }
   function scan(now, area, p) {
+    window.JailWorkDetail?.sync?.();
     if (dirty && now >= saveRetryAt) persist();
     if (!sentence) return;
     if (!active()) {
@@ -83,5 +114,6 @@
     } else if (!inside(area, p) && !entering && now >= retryAt && deps?.canPlace?.()) void place();
   }
   window.JailSystem = Object.freeze({ init, registerFacility, isBed, prepare, sentenceFor, active, inside, locked, serialize, restore, place, scan,
-    getDebug: () => ({ sentence: serialize(), remainingHours: active() ? (sentence.releaseHour == null ? sentence.durationHours : Math.max(0, sentence.releaseHour - hour())) : 0, entering, dirty, last }) });
+    remainingHours, onDetail, setDetail, shorten, servableHours, serveTime,
+    getDebug: () => ({ sentence: serialize(), remainingHours: remainingHours(), entering, dirty, last }) });
 })();

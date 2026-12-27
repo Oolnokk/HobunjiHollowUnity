@@ -714,7 +714,7 @@
   <!-- Bound Harlyao relic weapons + Garanki Gabu's unbinding/enchanting panel. -->
   <script src="js/artifact-collection.js?v=20261207knotChoice2"></script>
   <script src="js/menu-panel-renderers.js?v=20261116decouple1"></script> <!-- One tab renderer per panel; no duplicate menu dispatch in game.js. -->
-  <script src="js/npc-dialogue-entry-router.js?v=20261213requestRecovery2"></script> <!-- Contextual turn-ins, story priority, favors and merchant entry. -->
+  <script src="js/npc-dialogue-entry-router.js?v=20261227hdcd7eb7"></script> <!-- Contextual turn-ins, story priority, favors and merchant entry. -->
   <script src="js/quest-progress-store.js?v=20261116decouple1"></script> <!-- Per-member active quest state; canonical game save still serializes. -->
   <script src="js/gear-member-transaction.js?v=20261116decouple1"></script> <!-- Atomic Garanki gear/inventory write via CharacterMetaSave. -->
   <script src="js/harlyao-relics.js?v=20261225h980b770"></script>
@@ -736,7 +736,7 @@
        relative to the other systems above doesn't matter; must load before
        game.js, which calls window.CalendarSystem.init(...) during its own
        setup. -->
-  <script src="js/calendar-system.js?v=20261214tothalMidnightMerge3"></script>
+  <script src="js/calendar-system.js?v=20261227h3910f78"></script>
   <script src="js/tothal-blizzard.js?v=20261214tothalMidnightMerge3"></script> <!-- Deterministic Tothal storm timing shared by weather and sheltering AI. -->
   <!-- Resolves a map/interior's active alternate `layouts` entry (see
        docs/config/maps/map_i_temple.json's spirit_communion layout) against
@@ -3265,7 +3265,8 @@
   <script src="js/name-nicknames.js?v=20261219hc45bcb6"></script> <!-- Shared first-syllable forms for friendship, dates and marriage. -->
   <script src="js/ambient-vocabulary-rules.js?v=20261122doorstepDialect1"></script> <!-- Shared semantic vocabulary rules. -->
   <script src="js/ambient-vocabulary.js?v=20261123vocabDecoupled3"></script> <!-- Floating speech only. -->
-  <script src="js/jail-system.js?v=20261213guardCustodyMerge1"></script>
+  <script src="js/jail-system.js?v=20261227h2f4f010"></script>
+  <script src="js/jail-work-detail.js?v=1"></script>
   <script src="js/guard-system.js?v=20261213guardCustodyAudit3"></script>
   <script src="js/public-indecency.js?v=20261213guardCustodyMerge1"></script>
   <script src="js/town-theft.js?v=1"></script>
