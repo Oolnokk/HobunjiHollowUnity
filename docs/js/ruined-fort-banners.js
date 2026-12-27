@@ -8,7 +8,11 @@
   'use strict';
 
   const WIDTH = 0.92, HEIGHT = 2.3; // The watchhouse banner is 0.4 x 1.0.
-  const STANDOFF = 0.16;            // Rod to the wall face under it.
+  // Rod to the wall face at its height: far enough out that the battered foot of
+  // an upright wall never props the cloth, so only a tipped one takes it off plumb.
+  const STANDOFF = 0.3;
+  const ROD = 0.09;                 // Thickness of the rod; the cloth starts under it.
+  const NOTCH = 0.13;               // Top corners cut away beside the rod, as a share of the width.
   const GAP = 0.05;                 // Cloth never comes nearer the wall than this.
   const GUST = 0.14, WIDE = 0.6;    // Swing out from rest against a wall, and at most where it hangs free.
   const RECIPE = 'config/furniture-authored/watchhouseWallBanner.json';
@@ -56,8 +60,9 @@
       }
       return true;
     };
-    let low = -WIDE;
-    while (low < 1.2 && !clear(low)) low += 0.02;
+    let step = -30;
+    while (step < 60 && !clear(step * 0.02)) step++;
+    const low = step * 0.02; // Whole steps, so plumb is exactly zero.
     const rest = Math.max(0, low), room = rest - low; // Plumb unless the wall holds it out.
     const high = rest + Math.max(GUST, Math.min(WIDE, room));
     return { low, rest, high };
@@ -86,7 +91,17 @@
     ctx.drawImage(source, 0, 0);
     const edge = ragEdge(rng, w, h);
     const trace = () => edge.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    const snip = w * NOTCH;
+    const corners = [[[0, snip], [snip, 0], [0, 0]], [[w - snip, 0], [w, snip], [w, 0]]]; // [cut from, cut to, corner]
     ctx.globalCompositeOperation = 'destination-out';
+    for (const [from, to, corner] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(...from);
+      ctx.lineTo(...to);
+      ctx.lineTo(...corner);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.beginPath();
     trace();
     ctx.lineTo(w, h + 1);
@@ -102,6 +117,13 @@
     ctx.stroke();
     ctx.lineWidth = w * 0.07;
     ctx.strokeRect(0, 0, w, h);
+    ctx.lineWidth = w * 0.09;
+    for (const [from, to] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(...from);
+      ctx.lineTo(...to);
+      ctx.stroke();
+    }
     ctx.globalCompositeOperation = 'source-over';
     return canvas;
   }
@@ -160,9 +182,9 @@
       const pivot = new T.Group();
       pivot.position.copy(rod);
       pivot.rotation.y = Math.atan2(out.x, out.z); // Local +z is away from the wall.
-      const beam = new T.Mesh(new T.BoxGeometry(site.width + 0.16, 0.09, 0.09), wood);
+      const beam = new T.Mesh(new T.BoxGeometry(site.width + 0.16, ROD, ROD), wood);
       const geometry = new T.PlaneGeometry(site.width, site.height);
-      geometry.translate(0, -site.height / 2, 0);
+      geometry.translate(0, -site.height / 2 - ROD / 2, 0);
       const texture = textureOf(T, raggify(source, rng));
       const options = { side: T.DoubleSide, alphaTest: 0.5 };
       const material = root.HobunjiSpritePngSurface?.makeMaterial?.(T, texture, 'fort-banner', options) || new T.MeshBasicMaterial({ ...options, map: texture });
@@ -180,9 +202,16 @@
         sheet.updateMatrixWorld(true);
       };
       beam.raycast = sheet.raycast = () => {}; // Cloth stops neither arrows nor the camera.
-      pivot.add(beam, sheet);
+      const arm = new T.BoxGeometry(ROD, ROD, STANDOFF); // Holds the rod off the wall, one at each end.
+      const arms = [-1, 1].map(end => {
+        const bracket = new T.Mesh(arm, wood);
+        bracket.position.set(end * (site.width / 2 + 0.04), 0, -STANDOFF / 2);
+        bracket.raycast = () => {};
+        return bracket;
+      });
+      pivot.add(beam, sheet, ...arms);
       banners.add(pivot);
-      owned.push(texture, material, geometry, beam.geometry);
+      owned.push(texture, material, geometry, beam.geometry, arm);
     }
     banners.userData.dispose = () => { for (const item of owned) item.dispose(); };
     group.add(banners);
