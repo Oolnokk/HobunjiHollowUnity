@@ -452,7 +452,7 @@
           }
           const metal = (!deps.getLootPools || _rollTreasureChance('metalBars', 1)) ? _rollTreasureMetalKeys(true)[0] : null; // Earned bars favor higher eligible metals without bypassing authored conditions or Town Value.
           const itemKey = metal && deps.metalBarItemKey(metal);
-          if (itemKey) {
+          if (itemKey && (Number(deps.inventory[itemKey]) || 0) < window.InventoryStacks.MAX_TOTAL) {
             const before = Math.max(0, Number(deps.inventory[itemKey]) || 0);
             const add = () => { deps.inventory[itemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, before + 1); }; // The inventory proxy emits the actual credited bonus quantity.
             if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(add); else add();
