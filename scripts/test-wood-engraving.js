@@ -33,7 +33,7 @@ assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
 const flat = new Uint8ClampedArray(width * height * 4).fill(200);
 window.WoodEngraving.cutPixels(flat, wood, carved, width, height);
 const values = Array.from(carved.keys()).filter(p => carved[p]).map(p => flat[p * 4]);
-const dark = values.filter(v => v < 190).length; // Halfway between the band (201) and the core (178).
+const dark = values.filter(v => v < 180).length; // Same zone threshold, shifted by the new standard's 10-level reduction in lift.
 assert(dark > 0 && values.length - dark > dark, `band ${values.length - dark} vs core ${dark}`);
 
 // A generated line runs on through the sprite's soft ink edge, not into wood or air.
@@ -66,11 +66,31 @@ assert.strictEqual(r2(2), 240, 'uncarved wood is untouched');
 assert(r2(15) - r2(14) >= 50, 'the 60-step shadow survives');
 assert(Math.abs(r2(16) - r2(15)) <= 3, 'the highlight is planed away');
 // Carve depth is a saved per-carving choice: deeper is darker, and it re-keys caches.
-const { liftFor, depthOf, cacheKey } = window.WoodEngraving;
-assert(liftFor({ depth: 100 }) < liftFor({}) && liftFor({}) < liftFor({ depth: 10 }));
+const { liftFor, depthOf, cacheKey, scaleOf, carvingPattern } = window.WoodEngraving;
+assert.strictEqual(depthOf({ depth: 10 }), 70);
+assert.strictEqual(depthOf({ depth: 50 }), 70);
+assert.strictEqual(depthOf(null), 70);
+assert.strictEqual(liftFor({}), 14, 'matches the old 70% lift');
+assert(liftFor({ depth: 100 }) < liftFor({ depth: 80 }) && liftFor({ depth: 80 }) < liftFor({ depth: 70 }));
 assert.strictEqual(depthOf({ depth: 999 }), 100);
 assert.strictEqual(depthOf({ depth: 'x' }), depthOf(null));
 assert.notStrictEqual(cacheKey({ patternLibraryId: 'a', depth: 20 }), cacheKey({ patternLibraryId: 'a', depth: 80 }));
+assert.strictEqual(cacheKey({ patternLibraryId: 'a', depth: 20 }), cacheKey({ patternLibraryId: 'a', depth: 70 }));
+const authored = Object.freeze({ motifThinPx: -3, meshScale: 1.5, motifUrl: 'test.png' });
+window.PatternLibrary = { getById: () => authored };
+const saved = { patternLibraryId: 'a', meshScale: .4 };
+assert.strictEqual(scaleOf({ patternLibraryId: 'a' }), 1.5, 'older saves retain authored scale');
+assert.strictEqual(scaleOf({ ...saved, meshScale: 99 }), 3.2);
+assert.strictEqual(scaleOf({ ...saved, meshScale: 'bad' }), 1);
+const garmentPattern = carvingPattern(saved, 'clothing');
+assert.strictEqual(garmentPattern.motifThinPx, 5, 'hidden thinning adds to authored signed adjustment');
+assert.strictEqual(garmentPattern.meshScale, .4, 'minimum visible scale stays valid');
+assert.strictEqual(garmentPattern.usageScaleMultiplier, .6, 'hidden scale is applied after the visible clamp');
+assert(Math.abs(carvingPattern(saved, 'tool').usageScaleMultiplier - 1.8) < 1e-9, 'tool compensation is retained');
+assert.strictEqual(carvingPattern({ pattern: {} }, 'clothing').motifThinPx, 8);
+assert.strictEqual(authored.motifThinPx, -3, 'library motif remains unchanged');
+assert.strictEqual(authored.meshScale, 1.5);
+assert.notStrictEqual(cacheKey(saved), cacheKey({ ...saved, meshScale: 2 }), 'scale is part of the visual cache key');
 console.log('wood engraving: ok');
 
 // Black ink is left out of the cell stencil, so it walls cells off from each other.
