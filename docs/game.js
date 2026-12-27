@@ -35859,7 +35859,7 @@
           const seedKey = cropData[crop]?.seedKey;
           return !!seedKey && (Number(_loadWorldStorage()?.[seedKey]) || 0) > 0;
         },
-        applyFarmJob: (job, c, r, crop, plotId, workerId = null) => { // Family-worker identity is used only for harvest quality; players earn no XP from delegated work.
+        applyFarmJob: (job, c, r, crop, plotId, workerId = null) => { // Delegated yields go to shared storage with worker quality, never player XP.
           const tile = grid[r]?.[c];
           if (!tile) return false;
           // The persisted editor is authoritative, even when a worker has an older claim.
@@ -35885,16 +35885,24 @@
             tile.crop = crop; tile.cropAge = 0; tile.cropReady = false; tile.stress = '';
           } else if (job === 'harvest') {
             const data = cropData[tile.crop] || (window.CropVarieties?.ensure?.(tile.crop) && cropData[tile.crop]); // Match manual harvesting for dynamically bred crop varieties.
-            if (!workerId || !tile.cropReady || !data?.cropKey) return false;
-            const key = data.cropKey; // Ready crops harvested by family go to the quality-aware Pack, not the quality-blind Farm Storage.
-            const cap = window.InventoryStacks?.MAX_TOTAL || 999;
-            if ((Number(inventory[key]) || 0) >= cap) return false; // A full bag must not silently destroy a harvest.
-            const stars = window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1; // The worker's level—not the player's Farming mastery—sets its quality.
-            inventory[key] = (Number(inventory[key]) || 0) + 1;
-            window.CookingSystem?.recordItemQuality?.(key, stars, 1);
+            if (!workerId || !tile.cropReady || !data?.cropKey || !hasFarmPermission('storage')) return false;
+            const previousStock = _loadWorldStorage(); // Detached shared ledger; Pack capacity and ownership never enter this path.
+            const nextStock = { ...previousStock }; // Stage the exact worker grade without touching personal quality buckets.
+            const stars = window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1;
+            if (!window.CookingSystem?.stageStorageOutput?.(nextStock, data.cropKey, stars, 1) || !_saveWorldStorage(nextStock)) return false;
+            const previousCrop = { crop: tile.crop, cropAge: tile.cropAge, cropReady: tile.cropReady, fertilized: tile.fertilized, stress: tile.stress }; // Restore the ripe plant if its removal cannot be saved.
             tile.crop = CropType.NONE; tile.cropAge = 0; tile.cropReady = false;
             tile.fertilized = false; tile.stress = '';
-            saveMemberWorldData(); // Persist Pack contents as well as the saved farm tile.
+            if (window.FarmEditor.saveFarmLayout() === false) {
+              if (_saveWorldStorage(previousStock)) Object.assign(tile, previousCrop);
+              else window.__farmLog?.('Farmwork harvest rollback failed; credited crop left harvested to prevent another credit.', 'error');
+              return false;
+            }
+            markTileDirty(c, r);
+            if (currentArea === 'farm') window.WaterSystem.recomputeWater(false);
+            window.NpcFarmPlots?.invalidateFamilyChoreJobs?.(); // Fresh ingredients become visible to assigned processors.
+            window.FarmPanel?.refreshProductionViews?.();
+            return true;
           } else return false;
           markTileDirty(c, r);
           if (currentArea === 'farm') window.WaterSystem.recomputeWater(false);
@@ -37782,6 +37790,7 @@
         _saveWorldBreedingPairs,
         loadWorldLivestock: _loadWorldLivestock,
         saveWorldLivestock: _saveWorldLivestock,
+        saveLivestockAndStorage: (list, stock) => window.WorldMetaStore.saveLivestockAndStorage(_tothalWorldId(), list, stock), // Delegate resource cooldown and shared goods in one world write.
         saveFarmLayout: window.FarmEditor.saveFarmLayout,
         getBarnTiers: () => BARN_TIERS,
         getPlayerData: () => _playerData,
