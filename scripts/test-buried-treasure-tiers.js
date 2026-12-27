@@ -47,6 +47,8 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const meshes = new Map(); // Rendered mesh groups retained for cleanup.
   const started = []; // Captures the real lock options offered at interaction time.
   const claimed = []; // Captures actual trinket ownership calls, distinct from inventory stacks.
+  const trinketCapacity = {}; // Override per-trinket collection capacity for lockpick bonus regressions.
+  const manualRolls = []; // Records independent combo-manual bonus attempts.
   const acquired = []; // Captures alchemy bottle acquisition provenance.
   const flushed = []; // Captures the canonical save flush made after a successful lock.
   const inventory = {}; // Rewards must reach this inventory exactly once.
@@ -62,6 +64,8 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
     THREE: { Group, Mesh, BoxGeometry: class {}, MeshLambertMaterial: Material, TextureLoader },
     window: {
       InventoryStacks: { MAX_TOTAL: 999 },
+      ComboManeuvers: { discoverySources: ['buriedTreasure','gulletFish'] },
+      TechniqueScrolls: { rollComboManeuverManualKey({source}) { manualRolls.push(source); return 'combatManualComboWhirl'; } },
       ConditionRegistry: { entryEligible: () => true },
       ChestLockpicking: { open(options) { started.push(options); return true; } },
       HobunjiRuntimeSave: { flushNow() { flushed.push(true); return { ok: true, captured: true }; } },
@@ -74,6 +78,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
       LootRolling: { rollMasteryPool(id) { masteryRolls.push(id); return { ['masteryScroll:sharp:2:test']: 1 }; } },
       TrinketSystem: {
         DEFINITIONS: Object.fromEntries(Object.values(trinketIdsByTier).flat().map(id => [id, { id }])),
+        collectionStatus(id) { return trinketCapacity[id] || { remaining: 10, packed: 0 }; },
         claimLoot(bundle, source) { const id = Object.keys(bundle)[0].slice('trinket_'.length); claimed.push([id, source]); return ['💍 ' + id]; },
       },
       HarlyaoRelics: {
@@ -91,7 +96,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const api = context.window.WildTreasure; // The actual browser-facing API under test.
   const deps = {
     calendar, rnd: () => lootRandom, getLootPools: () => ({
-      treasureChest: { entries: [{ id: 'metalBars', chance: disableMetals ? 0 : 1 }, { id: 'potion', chance: 0 }, { id: 'clothing', chance: 0 }, { id: 'combatManual', chance: 0 }] },
+      treasureChest: { entries: [{ id: 'metalBars', chance: disableMetals ? 0 : 1 }, { id: 'potion', chance: 0 }, { id: 'clothing', chance: 0 }, { id: 'combatManual', chance: 0 }, { id: 'comboManeuverManual', chance: 0 }] },
     }), lootShopWorldState: () => ({}),
     VERDIGRIS_METAL_KEYS: ['tin'], MYSTERY_DYE_ITEM_KEY_BY_POOL: { test: 'dyeTest' },
     metalBarItemKey: metal => metal + 'Bar', METAL_DEFS: { tin: { label: 'Tin' } },
@@ -110,7 +115,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   api.ensureZone(mapId);
   const placement = persist.get(mapId).placements[0]; // Reads the actual saved placement, not test-generated loot.
   return {
-    api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls,
+    api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls, trinketCapacity, manualRolls,
     setLootRandom(value) { lootRandom = value; },
     setTownValue(value) { townValue = value; },
     dig() { tile.type = TILE.TRENCH; api.syncZoneInteractivity(mapId); return objects.get(mapId)?.get('0,0'); },
@@ -161,6 +166,27 @@ for (const [roll,tier] of [[0,1],[.62,2],[.87,3],[.97,4]]) {
   assert.equal(h.claimed.length,2,'tier '+tier+' can award an additional trinket for lockpicking');
   assert.equal(h.inventory.tinBar,tier,'bonus trinket is one extra reward, not an additional metal roll');
 }
+const capped = harness(0); // A flawless lock must not hand out Pack duplicates beyond collection capacity.
+capped.trinketCapacity.wanderersAnklet = {remaining:1, packed:1};
+capped.trinketCapacity.herbalistsPendant = {remaining:0, packed:0};
+capped.dig().onAction('obj_open_treasure_chest');
+capped.setLootRandom(.2); // Fail the bonus manual's 15% roll; otherwise this would earn a low-tier bonus trinket.
+capped.started[0].onSuccess({bonusDrops:2});
+assert.equal(capped.claimed.length,1,'capped trinket pools do not award duplicate lockpick bonus trinkets');
+assert.equal(capped.inventory.tinBar,3,'both capped trinket bonuses become actual metal rewards');
+assert.equal(capped.manualRolls.length,2,'each earned lockpick bonus independently checks for a manual');
+const manualBonus = harness(0);
+manualBonus.dig().onAction('obj_open_treasure_chest');
+manualBonus.setLootRandom(.01); // A winning bonus roll grants a manual instead of trinket or metal.
+manualBonus.started[0].onSuccess({bonusDrops:2});
+assert.equal(manualBonus.inventory.combatManualComboWhirl,2,'two earned bonus chances may award two manuals');
+assert.equal(manualBonus.claimed.length,1,'manual bonus does not also grant a trinket');
+assert.equal(manualBonus.manualRolls.length,2,'bonus manual rolls originate only from buried treasure');
+const noBonus = harness(0);
+noBonus.dig().onAction('obj_open_treasure_chest');
+noBonus.started[0].onSuccess({bonusDrops:0});
+assert.equal(noBonus.manualRolls.length,0,'ordinary chest opening does not reroll its saved manual');
+
 const disabledMetals = harness(0.999, null, true); // Simulates an editor-authored metalBars entry explicitly disabled while rolling a rare Ancient chest.
 assert.equal(disabledMetals.placement.tier, 4);
 assert.equal(disabledMetals.placement.loot.metalKeys.length, 0, 'higher-tier extra bars respect a disabled base metal loot roll');
