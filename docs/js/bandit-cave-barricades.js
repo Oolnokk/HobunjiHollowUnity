@@ -12,8 +12,10 @@
 (() => {
   'use strict';
   const SENTRY_WEAPONS = ['crossbow', 'fishingspear'];
-  const MAX_WALLS = 2, MAX_WALL_TILES = 14, POSTS_PER_WALL = 2;
-  const MIN_STAGE_TILES = 12, MIN_STAGE_DEPTH = 4, STAGE_SPAWNS = [3, 3, 4]; // Front stage first.
+  const MAX_WALLS = 3, MAX_WALL_TILES = 18;
+  const MIN_STAGE_TILES = 12, MIN_STAGE_SHARE = 0.15, MIN_STAGE_DEPTH = 4; // No stage smaller than this part of the floor.
+  // By wall count, front first: bandits per stage, and shooters per wall.
+  const STAGE_SPAWNS = { 1: [4, 6], 2: [3, 3, 4], 3: [3, 3, 2, 2] }, WALL_POSTS = { 1: [2], 2: [2, 2], 3: [2, 1, 1] };
   const OUTSIDE_DEPTHS = [4, 5, 3], OUTSIDE_SIDES = [[-2, -1], [1, 2]], OUTSIDE_NEAR = 30; // Tiles; the gap between the pairs is the way in.
   const key = (col, row) => col + ',' + row;
   const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -39,19 +41,28 @@
     // Only ring tiles that lead further in need planking; a dead end on the ring is no way past.
     const gate = d => rings[d].filter(t => STEPS.some(([dc, dr]) => depth.get(key(t.col + dc, t.row + dr)) === d + 1));
     const fits = d => gate(d).length <= MAX_WALL_TILES && gate(d).every(t => !blockedKeys.has(key(t.col, t.row)));
-    const cuts = [];
-    for (let slot = 1; slot <= MAX_WALLS; slot++) { // Aim for even thirds of the floor, narrowest neck near each.
-      const target = before.at(-1) * slot / (MAX_WALLS + 1), from = cuts.length ? cuts.at(-1) + MIN_STAGE_DEPTH : MIN_STAGE_DEPTH;
-      let best = null, bestScore = Infinity;
-      for (let d = from; d < rings.length - 2; d++) {
-        const near = before[d] - (cuts.length ? before[cuts.at(-1) + 1] : 0), far = before.at(-1) - before[d + 1];
-        if (near < MIN_STAGE_TILES || far < MIN_STAGE_TILES || !fits(d)) continue;
-        const score = gate(d).length * before.at(-1) * 0.08 + Math.abs(before[d] - target);
-        if (score < bestScore) { best = d; bestScore = score; }
+    const total = before.at(-1), minStage = Math.max(MIN_STAGE_TILES, total * MIN_STAGE_SHARE);
+    const candidates = rings.map((_, d) => d).filter(d => d >= MIN_STAGE_DEPTH && d < rings.length - 2 && fits(d));
+    const sizes = picks => [...picks, rings.length].map((d, i) => (d < rings.length ? before[d] : total) - (i ? before[picks[i - 1] + 1] : 0));
+    let cuts = null, bestScore = Infinity;
+    // As many walls as leave every stage big enough; among those, short walls and even stages.
+    const search = (count, picks, from) => {
+      if (picks.length === count) {
+        const stages = sizes(picks);
+        if (stages.at(-1) < minStage) return;
+        const score = picks.reduce((sum, d) => sum + gate(d).length * total * 0.02, 0)
+          + stages.reduce((sum, n) => sum + Math.abs(n - total / (count + 1)), 0);
+        if (score < bestScore) { bestScore = score; cuts = [...picks]; }
+        return;
       }
-      if (best !== null) cuts.push(best);
-    }
-    if (!cuts.length) return null;
+      for (let i = from; i < candidates.length; i++) {
+        const d = candidates[i], last = picks.at(-1);
+        if (last !== undefined && d < last + MIN_STAGE_DEPTH) continue;
+        if (before[d] - (last === undefined ? 0 : before[last + 1]) >= minStage) search(count, [...picks, d], i + 1);
+      }
+    };
+    for (let count = MAX_WALLS; count && !cuts; count--) search(count, [], 0);
+    if (!cuts) return null;
     const walls = cuts.flatMap((d, wall) => gate(d).map(t => {
       const [dx, dz] = STEPS.find(([dc, dr]) => depth.get(key(t.col + dc, t.row + dr)) === d - 1); // The face looks back at the entrance.
       return { col: t.col, row: t.row, dx, dz, wall };
@@ -60,22 +71,22 @@
     return { walls, stages };
   }
 
-  // Spawn list in gang-slot order: the captain (slot 0) deepest, then the wall
-  // shooters, then everyone else front to back.
+  // Spawn list in gang-slot order. A gang can be as few as five, so the order is
+  // who matters most: the captain (deepest), the front line, a shooter on each
+  // wall, then everyone else.
   function stageSpawns(layout, pick) {
-    const counts = layout.stages.length === 2 ? [4, 6] : STAGE_SPAWNS;
-    const melee = layout.stages.map((tiles, i) => pick(tiles, counts[i]).map(t => ({ col: t.col, row: t.row })));
+    const count = layout.stages.length - 1;
+    const melee = layout.stages.map((tiles, i) => pick(tiles, STAGE_SPAWNS[count][i]).map(t => ({ col: t.col, row: t.row })));
     const posts = [];
-    for (let wall = layout.stages.length - 2; wall >= 0; wall--) {
-      const line = layout.walls.filter(w => w.wall === wall);
-      const chosen = line.length > POSTS_PER_WALL ? [line[0], line.at(-1)] : line;
-      for (const w of chosen) { // Each shooter comes out of the stage behind the wall.
-        const spawn = melee[wall + 1].pop();
-        if (spawn) posts.push({ ...spawn, post: { col: w.col, row: w.row } });
-      }
+    for (let wall = 0; wall < count; wall++) {
+      const line = layout.walls.filter(w => w.wall === wall), n = Math.min(WALL_POSTS[count][wall], line.length);
+      posts.push(Array.from({ length: n }, (_, i) => line[n > 1 ? i * (line.length - 1) : line.length >> 1]).map(w => {
+        const spawn = melee[wall + 1].pop(); // Each shooter comes out of the stage behind the wall.
+        return spawn && { ...spawn, post: { col: w.col, row: w.row } };
+      }).filter(Boolean));
     }
-    const captain = melee.at(-1).shift();
-    return [captain, ...posts, ...melee.flat()].filter(Boolean);
+    const captain = melee.at(-1).shift(), front = melee[0];
+    return [captain, ...front.slice(0, 2), ...posts.map(p => p[0]), ...front.slice(2), ...posts.flatMap(p => p.slice(1)), ...melee.slice(1).flat()].filter(Boolean);
   }
 
   // ── Runtime ──────────────────────────────────────────────────────
