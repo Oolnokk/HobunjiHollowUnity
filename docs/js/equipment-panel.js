@@ -693,6 +693,7 @@
       physicalMassKg: Number.isFinite(Number(item.physicalMassKg)) ? Number(item.physicalMassKg) : null,
       dyeable: item.dyeable === false ? false : undefined,
       exorcised: item.exorcised === true ? true : undefined, // A freed mask stays quiet once it moves into gear.
+      stolen: item.stolen ? { ...item.stolen } : undefined, // Wearing stolen clothes does not launder them (js/town-theft.js).
     };
     window.MetalArmorSystem?.normalizeItem?.(entry);
     ensureArticleDyeIds(entry);
@@ -1125,6 +1126,7 @@
     let learnedDyeCount = 0; // Used to tell the player whether the duplicate taught this article any new shades.
     if (existingItem) {
       learnedDyeCount = mergeArticleDyes(existingItem, item);
+      if (item.stolen) existingItem.stolen ||= item.stolen; // Merging into an owned article keeps the theft on record.
       equippedItem = existingItem;
     } else {
       gearInventory.clothingItems.push(item);
@@ -1264,7 +1266,8 @@
         const spouseWardrobe = window.NpcWardrobe?.getActiveSpouseWardrobeTarget?.(); // Only a currently open, assigned spouse wardrobe exposes this direct Pack action.
         if (spouseWardrobe) mkBtn(`Move to ${spouseWardrobe.name}'s Wardrobe`, 'equip', () => transferPackClothingToNpcWardrobe(spouseWardrobe.npcId, uid));
       }
-      if (salePrice > 0) {
+      if (item.stolen) mkBtn('Stolen — no honest buyer', 'secondary', () => deps.showToast('Stolen goods cannot be sold until laundered.', false));
+      if (salePrice > 0 && !item.stolen) {
         mkBtn('Sell (' + salePrice + 'g)', 'sell', () => {
           const owned = deps.getPackClothing(); // Read the current saved articles, not a stale detail-panel snapshot.
           const saleIndex = owned.findIndex(c => c?.uid === uid); // A sale removes one physical garment even in an unmigrated duplicate-ID save.

@@ -194,7 +194,7 @@
     return hound;
   }
 
-  function makeBag() {
+  function makeBag(walker) {
     const THREE = window.THREE, furniture = window.ProceduralFurniture, authored = window.AuthoredFurniture;
     if (!THREE?.Group || !furniture?.buildPartMesh || !authored?.peek) return null;
     const data = authored.peek(BAG_KEY); // Existing furniture cache; geometry is built only once per live trader.
@@ -210,6 +210,7 @@
       }
       return null;
     }
+    const black = window.SlagothimTraders?.carriesBlackPack?.(walker) === true; // The trader who fences stolen goods (js/town-theft.js).
     const group = new THREE.Group();
     group.name = 'trader_bag_burden';
     group.userData.npcOnlyBurden = true; // Never register as a player pickup or throw object.
@@ -219,7 +220,7 @@
       for (const part of data.parts) {
         const mesh = furniture.buildPartMesh(part, 0x91673e);
         // The generic textured furniture path resets color to white. Restore the authored canvas tint for trader luggage only.
-        mesh.material?.color?.set?.(part.color || '#91673e');
+        mesh.material?.color?.set?.(black ? '#242026' : part.color || '#91673e');
         mesh.userData.npcOnlyBurden = true; // Real curved 3D geometry must not be classified as portrait PNG by a later retag.
         group.add(mesh); // Own geometry immediately, including if outline configuration throws.
         if (window.HobunjiOutlines?.markShellOutline) window.HobunjiOutlines.markShellOutline(mesh);
@@ -337,7 +338,7 @@
     const walker = entry.walker, body = walker._npcCharacterRigRoot || walker.root;
     const api = window.Shattercasks, THREE = window.THREE;
     if (!body?.add || !api?.solveCarryMount || !THREE?.Vector3) return;
-    if (!entry.bag) entry.bag = makeBag();
+    if (!entry.bag) entry.bag = makeBag(walker);
     if (!entry.bag) return;
     const carryable = entry.bag.userData.authoredCarryable, back = carryable.backCarry;
     const portraitRelative = back.coordinateSpace === 'portrait-relative'; // Opt-in; older authored luggage keeps its posterior mount.

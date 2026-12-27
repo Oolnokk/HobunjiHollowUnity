@@ -655,5 +655,8 @@
     await Promise.all(jobs);
   }
 
-  root.RuinedFortLoot = { init, decorate, wallPlan, weaponRolls, heap, cluster, stands, variation, baseRow, settle, isLootPiece: piece => !!FLOOR[piece.itemKey], COMMON, RARE, SHAPE_WEIGHTS };
+  // Shelf-stock layout and art, shared with the town shop shelves (js/town-shop-displays.js).
+  const kit = Object.freeze({ SHELF_HEIGHTS, SLOT_U, placement, itemSprite, weaponSprite, arrangeBoard, against, stands, heap, cluster, heapRotation, makeRng, hash });
+
+  root.RuinedFortLoot = { kit, init, decorate, wallPlan, weaponRolls, heap, cluster, stands, variation, baseRow, settle, isLootPiece: piece => !!FLOOR[piece.itemKey], COMMON, RARE, SHAPE_WEIGHTS };
 })(typeof window !== 'undefined' ? window : globalThis);

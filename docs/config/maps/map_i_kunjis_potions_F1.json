@@ -5,7 +5,6 @@
     { "id": "fmqf81czaziwb", "itemKey": "pestleFurniture", "col": 8, "row": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0 },
     { "id": "fmqf821dtft2z", "itemKey": "handMillFurniture", "col": 9, "row": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0 },
     { "id": "fmqf949thrwvs", "itemKey": "stoolFurniture", "col": 4, "row": 6, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 0.5, "postSY": 0.5, "postSZ": 0.5 },
-    { "id": "fmqf94qzpdvua", "itemKey": "bookshelfFurniture", "col": 2, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1 },
     { "id": "fmqg911qpldqz", "itemKey": "tableSmallFurniture", "col": 1, "row": 7, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1.071857, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 7, "gridD": 1 },
     { "id": "fmqz1alchtbl0", "itemKey": "alchemyTableFurniture", "col": 5, "row": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1 }
   ],
@@ -35,5 +34,10 @@
     { "id": "station_kaboku_dayoff", "label": "Enjoying a Rare Day Off", "col": 3, "row": 9, "rotY": 0, "pose": "sit", "furnitureKey": "benchFurniture", "seatIndex": 0, "toolKey": "", "toolIntervalSec": 0, "toolAnimStyle": "" },
     { "id": "station_kinami_dayoff", "label": "Enjoying a Rare Day Off", "col": 7, "row": 9, "rotY": 0, "pose": "sit", "furnitureKey": "benchFurniture", "seatIndex": 1, "toolKey": "", "toolIntervalSec": 0, "toolAnimStyle": "" }
   ],
-  "npcPaths": []
+  "npcPaths": [],
+  "shopShelves": [
+    {"col": 1, "row": 5, "wall": "n"},
+    {"col": 2, "row": 5, "wall": "n"},
+    {"col": 3, "row": 5, "wall": "n"}
+  ]
 }

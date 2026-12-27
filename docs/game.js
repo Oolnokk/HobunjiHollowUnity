@@ -11226,6 +11226,8 @@
         member.minedRockState = serializeZoneMinedRockState();
         member.townMineState = window.TownMine?.serialize?.() || null;
         member.slagothimTradersState = window.SlagothimTraders?.serialize?.() || null;
+        member.townTheftState = window.TownTheft?.serialize?.() || null; // Stolen goods and any open bounty.
+        member.townShopState = window.TownShopDisplays?.serialize?.() || null; // What was taken off the shops today.
         member.nohuknukWildernessState = window.NohuknukWilderness?.serialize?.() || null; // Persists his logical snowfield position after an unseen burrow.
         member.tzatzulNestState = window.TzatzulNestEncounter?.serialize?.() || null;
         member.caveSiteState = window.CaveSiteSystem?.serialize?.() || null;
@@ -17118,6 +17120,7 @@
       function discardBuildingScene(mapId, options = {}) {
         if(mapId==='map_i_watchhouse_arena')window.FestivalDuels?.setClubBoard?.(null); // No ghost interaction on scene discard.
         window.HarlyaoNightMarch?.beforeDenDiscard?.(mapId); // Return temporary shelter residents before ordinary cave teardown owns its native occupants.
+        window.TownShopDisplays?.discard(mapId); // Its displays belong to this scene generation.
         invalidatePendingBuildingLoad(mapId); // Live layout swaps invalidate a pending older interior, not just cached geometry.
         const info = _buildingScenes.get(mapId);
         if (!info?.scene) { _buildingScenes.delete(mapId); return; }
@@ -17724,6 +17727,9 @@
             }
           }
           await window.RuinedForts?.decorateInterior?.(mapId, bScene, (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable)); // Tilted brick floors, brick ceiling and vault chest.
+          await window.TownShopDisplays?.decorate({ mapId, mapData, scene: bScene, alive: () => !ticket.cancelled, // Shop shelves and mannequins.
+            floorAt: (c, r) => tileSurfaceYInArea(bGrid?.[r]?.[c], mapId),
+            registerInteractable: (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable) });
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
           if (mapData.tribalLogs?.length) {
             const tribalLogs = await window.TribalGreatCamps.buildLogs(mapData, bScene, { PLATEAU_UNIT, NORMAL_TOP, ensureCurrent: ensureCurrentBuildingLoad, markOutline: _markOutline });
@@ -20982,8 +20988,10 @@
               selectInventoryItem(key, skipGridUpdate);
             });
           }
-          if (def.sellPrice > 0 && count > 0) {
-            mkBtn(isHide ? `Sell Stack (${count} hides = ${fullStackPrice}g)` : `Sell Stack (${count} × ${unitPrice}g = ${fullStackPrice}g)`, 'sell', () => {
+          const sellCount = Math.min(count, window.TownTheft?.sellableCount?.(key, inventory[key] || 0) ?? count); // Stolen units wait for laundering.
+          if (def.sellPrice > 0 && count > 0 && sellCount < count) mkBtn(`Stolen ×${count - sellCount} — no honest buyer`, '', () => showToast('Stolen goods cannot be sold until laundered.', false));
+          if (def.sellPrice > 0 && sellCount > 0) {
+            if (sellCount === count) mkBtn(isHide ? `Sell Stack (${count} hides = ${fullStackPrice}g)` : `Sell Stack (${count} × ${unitPrice}g = ${fullStackPrice}g)`, 'sell', () => {
               if (!consumeSelected(count)) return;
               const earned = fullStackPrice; // Exact selected hide values or the existing quality-tier valuation.
               inventory.gold = (inventory.gold || 0) + earned;
@@ -26366,6 +26374,28 @@
         isPublicExterior: area => area === 'town' || _isZoneArea(area), // Farm and farmhouse remain private.
         publicOverride: area => _rawMapDataByMapId.get(area)?.publicIndecency, // Authored maps may opt in or out.
       });
+      // Stolen goods, their arrest and favor cost live in js/town-theft.js; shop shelves and mannequins in js/town-shop-displays.js.
+      window.TownTheft?.init({
+        ready: () => gameStarted && !cutscenePreviewActive, inventory, getPackClothing: () => packClothing, getGear: () => gearInventory,
+        getFarmStorage: () => _loadWorldStorage(), getCurrentArea: () => currentArea, playerPosition: guardPlayerPosition,
+        getWalkers: () => npcWalkers, canWitness: guardCanWitness, npcRecords: () => [...scheduledNpcRecords.values()],
+        playerName: () => (_playerData || window.__hobunjiPlayerProfile)?.nickname || (_playerData || window.__hobunjiPlayerProfile)?.name || 'neighbor',
+        ITEM_DEFS, TOOL_ITEM_DEFS, clampInventoryStack, showToast, closeDialogue: () => { if (dialogueOpen) closeNpcDialogue(); },
+        refresh: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); window.EquipmentPanel.buildPackClothingSection(); },
+        save: includeGear => saveMemberWorldData(false, includeGear),
+      });
+      window.TownShopDisplays?.init({
+        day: () => calendar.day, inventory, ITEM_DEFS, TOOL_ITEM_DEFS, getGear: () => gearInventory, getPackClothing: () => packClothing,
+        getShopStock: () => window.LootRolling.getShopStock(), lootShopWorldState: () => window.LootRolling.lootShopWorldState(),
+        getClothingPieces: () => STORE_CLOTHING_PIECES, clothingSpriteForCosmetic: id => window.EquipmentPanel.clothingSpriteForCosmetic(id),
+        markOutline: group => { _markOutline(group); _markFurnitureEdgeId(group); }, showToast,
+        refresh: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); window.EquipmentPanel.buildPackClothingSection(); refreshActionBar(); },
+        save: () => saveMemberWorldData(false, true), debugLog: (...args) => window.__farmLog?.(...args),
+      });
+      window.PixelProbeReports?.register?.('town-theft', () => [
+        'Town theft: ' + JSON.stringify(window.TownTheft?.getDebug?.()),
+        'Shop displays: ' + JSON.stringify(window.TownShopDisplays?.getDebug?.()),
+      ]);
       window.PixelProbeReports?.register?.('public-indecency', () => [
         'Public indecency: ' + JSON.stringify(window.PublicIndecency?.getDebug?.()),
         'Guard pursuit: ' + JSON.stringify(window.GuardSystem?.getDebug?.()),
@@ -30561,6 +30591,7 @@
         window.WeatherFX.chooseWeatherForDay();
         window.FarmEditor.saveFarmLayout();
         window.NpcFarmPlots?.onNewDay?.();
+        window.TownShopDisplays?.onNewDay?.(); // Shop shelves and mannequins restock daily.
         // Breeding is ticked hourly (see onClockHour), not
         // here — by the time a day rolls over, every one of its
         // hours has already been credited by the clock pipeline.
@@ -31634,7 +31665,7 @@
             ? `<span class="alcohol-swig-badge">${b.swigFraction}</span>` : '';
           const markup = keyBadge + // Compare the last base markup because icon decorators intentionally modify the live children.
             `<span class="abt-icon">${b.icon}${swigBadge}</span>` +
-            `<span class="abt-label">${b.label}</span>`;
+            `<span class="abt-label"${b.labelColor ? ` style="color:${b.labelColor}"` : ''}>${b.label}</span>`;
           if (actionChanged || el._abtMarkup !== markup) {
             el.innerHTML = markup;
             el._abtMarkup = markup;
@@ -37067,6 +37098,8 @@
           if (_isBuildingArea(currentArea)) {
             const indoorReviveTarget = window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row); // Same reach and aim rules as its prompt.
             if (indoorReviveTarget) return indoorReviveTarget;
+            const mannequin = window.TownShopDisplays?.holdTarget(currentArea, reticle.col, reticle.row); // Stealing an outfit holds like searching a body.
+            if (mannequin) return mannequin;
           }
           const obj = getCorpseObjectForAction('obj_loot_corpse', reticle.col, reticle.row);
           if (obj?.holdSeconds > 0) return obj;
@@ -38373,6 +38406,8 @@
         restoreZoneMinedRockState(playerData.minedRockState);
         window.TownMine?.restore?.(playerData.townMineState);
         window.SlagothimTraders?.restore?.(playerData.slagothimTradersState);
+        window.TownTheft?.restore?.(playerData.townTheftState);
+        window.TownShopDisplays?.restore?.(playerData.townShopState);
         window.NohuknukWilderness?.restore?.(playerData.nohuknukWildernessState); // Restore position before the next visible wilderness encounter.
         window.TzatzulNestEncounter?.restore?.(playerData.tzatzulNestState);
         window.CaveSiteSystem?.restore?.(playerData.caveSiteState);

@@ -121,6 +121,8 @@
     let moved = 0;
     if (!isBoxSide(shippingSelected.side)) {
       if (!canShipKey(key)) { deps.showToast(panel.text.cannotShip, false); return; }
+      qty = Math.min(qty, sellable(key, count)); // A shipped good is a sold good.
+      if (qty < 1) { deps.showToast('Stolen goods cannot be shipped.', false); return; }
       moved = shippingBoxObject.depositItem(key, qty);
       if (moved > 0) deps.showToast(`${config().object.icon} ${config().interactionUi.shipVerb}${moved}× ${deps.ITEM_DEFS[key].label}`, true);
     } else {
@@ -302,12 +304,14 @@
     return window.TownMine?.applySaleBonus?.(amount) ?? amount;
   }
 
+  const sellable = (key, count) => window.TownTheft?.sellableCount?.(key, count) ?? count;
+
   function getSellableInventory(onlyKey) {
     if (!deps) return [];
     const fallbackIcon = panelCfg().iconFallback;
     const keys = onlyKey == null ? Object.keys(deps.ITEM_DEFS) : [onlyKey]; // Preserve catalog order on open; a sale requotes only its own row.
     return keys.flatMap(key => {
-      const count = Math.max(0, Number(deps.inventory[key]) || 0);
+      const count = sellable(key, Math.max(0, Number(deps.inventory[key]) || 0)); // Stolen units cannot be sold until laundered.
       const def = deps.ITEM_DEFS[key];
       if (count < 1 || !def || window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key]) return []; // Never run rarity/source pricing for unowned items.
       const price = Number(getShipPrice(key));
@@ -324,7 +328,7 @@
   function sellInventoryAtStore(key, quantity = 1, { refreshPack = true } = {}) {
     if (!deps || window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key]) return { moved: 0, earned: 0 };
     const started = storeNow(); // Used for transaction-phase diagnostics without changing persistence semantics.
-    const available = Math.max(0, Number(deps.inventory[key]) || 0);
+    const available = sellable(key, Math.max(0, Number(deps.inventory[key]) || 0));
     const requested = quantity === storeCfg().stackQuantityToken ? available : Math.max(1, Math.floor(Number(quantity) || 1));
     const moved = Math.min(available, requested);
     if (moved < 1) return { moved: 0, earned: 0 };
