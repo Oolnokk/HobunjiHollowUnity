@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+'use strict';
+// Carved masses darken toward their edges and keep a solid black outline.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const window = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/wood-engraving.js'), 'utf8'), { window, Uint8Array, Float32Array });
+
+const width = 30, height = 30;
+const data = new Uint8ClampedArray(width * height * 4);
+for (let i = 0; i < data.length; i += 4) data.set([160, 120, 80, 255], i);
+const wood = new Uint8Array(width * height).fill(1);
+const carved = new Uint8Array(width * height);
+for (let y = 5; y < 25; y++) for (let x = 5; x < 25; x++) carved[y * width + x] = 1;
+const outline = new Uint8Array(width * height);
+outline[5 * width + 15] = 1;
+
+const red = (x, y) => data[(y * width + x) * 4];
+assert.strictEqual(window.WoodEngraving.cutPixels(data, wood, carved, width, height, { outline, rim: 1, band: 4 }), 400);
+assert.strictEqual(red(15, 5), 0, 'outline pixels are black');
+assert(red(23, 15) < red(19, 15), 'masses darken toward the edge');
+assert(red(6, 15) < red(23, 15), 'the upper-left wall is deepest in shadow');
+assert(red(15, 15) < 160, 'the floor is darker than pale wood');
+assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
+console.log('wood engraving: ok');
+
+// Black ink is left out of the cell stencil, so it walls cells off from each other.
+const art = new Uint8ClampedArray([90, 70, 50, 255, 0, 0, 0, 255, 40, 160, 170, 255, 90, 70, 50, 0]);
+assert.deepStrictEqual(Array.from(window.WoodEngraving.cellStencil(art)).filter((_, i) => i % 4 === 3), [255, 0, 255, 0]);
+console.log('wood engraving cells: ok');
