@@ -567,8 +567,9 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         </section>
         <div id="maaFullScaleAdultFields">
         ${scaleRow('X', 'Width', 10, 400, 0.5, 100, 'Body width scale')}
-        ${scaleRow('Height', 'Height', 10, 400, 0.5, 100, 'Total stature relative to the unscaled avatar; beltline changes do not change overall height')}
-        ${scaleRow('Beltline', 'Beltline height', 0.1, 99.9, 0.1, 50, 'Beltline height as a percent of floor-to-head stature; higher values give longer legs and a shorter torso')}
+        ${scaleRow('Height', 'Height', 10, 400, 0.5, 100, 'Total stature; scales portrait height and beltline height together')}
+        ${scaleRow('Portrait', 'Portrait height', 10, 400, 0.1, 100, 'Height of the portrait; the beltline stays where it is above the ground')}
+        ${scaleRow('Beltline', 'Beltline height', 1, 400, 0.1, 40, 'Height of the beltline above the ground; feet stay planted and the portrait keeps its size')}
         <fieldset><legend>Hand geometry</legend>
         ${['X', 'Y', 'Z'].map(axis => scaleRow('Hand' + axis, 'Hand ' + axis, 10, 400, .01, 100, 'Scale both hands along ' + axis)).join('')}
         </fieldset>
@@ -582,7 +583,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         <label class="maaToggleLine" style="margin:8px 0"><input id="maaFullScaleShowSpine" type="checkbox" checked> Show live spine and neck attachment</label>
         <div class="maaSmall maaMuted" style="margin-bottom:8px">Spine: green pelvis → orange vertebrae → violet shoulder/neck base; cyan marks the scaled head attachment. The selected avatar is highlighted, and hunch edits update the bones without changing the portrait art.</div>
         <div class="scaleActions"><button id="maaFullScaleExport" type="button" class="good">Export scale JSON</button><button id="maaFullScaleFrame" type="button" class="secondary">Frame lineup</button><button id="maaFullScaleFocus" type="button" class="secondary" disabled>Focus selected</button><button id="maaFullScaleMatchMainAdults" type="button" class="secondary" title="Apply all 26 uploaded adult Width, Height/Beltline, Head, offsets and hand/foot values without altering age stages or NPC posture">Apply uploaded character scales</button><button id="maaFullScaleReset" type="button" class="secondary">Reset all to repo defaults</button></div>
-        <div id="maaFullScaleStatus" class="scaleStatus">Height controls total floor-to-head stature. Beltline height (%) is the hip/posterior junction measured upward from the feet, as a percent of that total. The legs and portrait are derived together, preserving planted feet and existing saved proportions.</div>`;
+        <div id="maaFullScaleStatus" class="scaleStatus">Beltline height and Portrait height are both measured with the feet on the ground; the legs fill the space under the beltline. Height scales the two together.</div>`;
       workspace.appendChild(panel);
       panel.querySelector('#maaFullScaleMatchMainAdults').addEventListener('click', applyUploadedAdultScales); // Re-import the user-approved 26-profile baseline without erasing NPC age or Longoran spine posture.
       panel.querySelector('#maaFullScaleReset').addEventListener('click', resetAllToRepoDefaults);
@@ -806,7 +807,8 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     setSliderValue('Head', rawHead * 100); // Never show the internal neck runtime factor as the user's raw-PNG Head value, even for one tick.
     const dimensions = window.HobunjiCharacterRigScale?.heightBeltlineFor?.(scale, beltlineGeometryFor(entry));
     setSliderValue('Height', clampPercent((dimensions?.height || scale.y || 1) * 100));
-    setSliderValue('Beltline', Math.max(.1, Math.min(99.9, (dimensions?.beltline || entry.beltlineBaseFraction || .5) * 100))); // Display the actual floor-to-hip percentage after migration from legacy Y/legLength.
+    setSliderValue('Portrait', clampPercent((scale.y || 1) * 100));
+    setSliderValue('Beltline', Math.max(1, Math.min(400, (dimensions ? dimensions.height * dimensions.beltline : .4) * 100))); // Floor-to-hip height, sole contact included.
     syncPartAxes(entry);
     setSliderValue('OffsetY', clampOffsetPercent(scale.offsetY * 100));
     setSliderValue('Age', clampAgePercent(currentAgeFraction(entry) * 100));
@@ -1318,7 +1320,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     }
     ageConvergenceBasis = null; stageBasisCache=null; // Adult authoring changes the reference for every species, not just this preview.
     applyPreviewProportions(selected, scale); // Use the exact persisted slider scale without discarding the global age mode.
-    if (['x', 'y', 'legLength', 'height', 'beltline', 'footScale'].includes(changedField))
+    if (['x', 'y', 'legLength', 'height', 'beltline', 'portraitHeight', 'beltlineHeight', 'footScale'].includes(changedField))
       selected.feet?.update?.(0, 0, false, null); // Recheck planted soles only when geometry changes; Head and Hand edits need no gait work.
     if (ageMode !== 'adult' && (ageValues().widthConvergence > 0 || ageValues().heightConvergence > 0)) queueAgeRender('widthConvergence'); // Recompute all actors once, since the reference changed.
     syncLegPortraitAlignment(selected); // Hip and painted torso stay attached under separate Leg length and Portrait height edits.
@@ -1476,7 +1478,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       data[descriptor.species][descriptor.gender] = {
         ...(dimensions ? {
           height: Math.round(dimensions.height * 10000) / 10000,
-          beltlineHeightPercent: Math.round(dimensions.beltline * 1000000) / 10000, // Actual floor-to-hip %, including sole-contact height.
+          beltlineHeight: Math.round(dimensions.height * dimensions.beltline * 10000) / 10000, // Floor-to-hip height, including sole contact; same unit as height.
         } : {}),
         x: Math.round(scale.x * 10000) / 10000,
         y: Math.round(scale.y * 10000) / 10000, // Legacy field: same value as portraitHeight, for older consumers.
@@ -1499,7 +1501,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 0);
-    status('Exported Height and Beltline height (%), with backward-compatible portrait/leg factors for gameplay and Rig imports.');
+    status('Exported Height, Beltline height and Portrait height, with backward-compatible portrait/leg factors for gameplay and Rig imports.');
   }
 
   function rememberPartRuntimeDefaults(species, gender) {

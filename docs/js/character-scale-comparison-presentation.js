@@ -282,7 +282,7 @@ body[data-animation-author-mode="${MODE}"] #${HEAD_NUMBER_ID}{min-width:0;width:
 
     // Width/Height/Beltline/Head-Y are owned by the capture-phase input guard. This fallback
     // preserves raw-PNG Head display on older tool builds without reinterpreting its value.
-    if (!['maaFullScaleRangeX','maaFullScaleNumX','maaFullScaleRangeHeight','maaFullScaleNumHeight','maaFullScaleRangeBeltline','maaFullScaleNumBeltline','maaFullScaleRangeOffsetY','maaFullScaleNumOffsetY'].includes(id)) return;
+    if (!['maaFullScaleRangeX','maaFullScaleNumX','maaFullScaleRangeHeight','maaFullScaleNumHeight','maaFullScaleRangeBeltline','maaFullScaleNumBeltline','maaFullScaleRangePortrait','maaFullScaleNumPortrait','maaFullScaleRangeOffsetY','maaFullScaleNumOffsetY'].includes(id)) return;
     const identity = selectedIdentity();
     if (!identity) return;
     const range = document.getElementById(HEAD_RANGE_ID);

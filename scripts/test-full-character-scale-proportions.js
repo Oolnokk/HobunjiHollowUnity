@@ -17,13 +17,13 @@ const headAdapter = fs.readFileSync('docs/js/character-scale-comparison-presenta
 for (const axis of ['X', 'Height', 'Beltline', 'Hand', 'Foot', 'Head', 'OffsetY', 'Age']) {
   assert.match(comparison, new RegExp("scaleRow\\('"+axis+"'"), 'editor has the '+axis+' control');
 }
-assert.doesNotMatch(comparison, /scaleRow\('PortraitHeight'|scaleRow\('LegLength'/, 'the separate old Portrait/Leg sliders have been replaced by total Height and Beltline percentage');
+assert.doesNotMatch(comparison, /scaleRow\('PortraitHeight'|scaleRow\('LegLength'/, 'legs are never authored directly: Portrait height and Beltline height own the two lengths');
 assert.doesNotMatch(comparison, /function applyBodyHeadSliders\(/,
   'old all-fields slider writer must be removed: single-field input guard owns all dimension changes');
 assert.match(comparison, /HobunjiFullScaleBodyInputGuard\?\.applyScaleField/,
   'mobile preview must report an unavailable guard rather than falling back to destructive legacy writes');
 assert.match(headAdapter, /maaFullScaleRangeHeight/, 'raw-PNG Head adapter observes total Height without writing the internal runtime head factor');
-assert.match(guardSource, /maaFullScaleRangeBeltline/, 'mobile input guard owns Beltline percentage while keeping legacy leg factors internal');
+assert.match(guardSource, /maaFullScaleRangeBeltline/, 'mobile input guard owns Beltline height while keeping legacy leg factors internal');
 assert.match(guardSource, /maaFullScaleRangeHand/, 'mobile input guard owns hand size');
 assert.match(guardSource, /maaFullScaleRangeFoot/, 'mobile input guard owns foot size');
 assert.match(comparison, /refreshFromScaleChange,/, 'host input guard has a live preview callback');

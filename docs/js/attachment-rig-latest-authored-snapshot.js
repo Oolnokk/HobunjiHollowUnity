@@ -36,7 +36,7 @@
     new URL('shoulder-camera-reset-button.js?v=20261007h767d135', base).href,
     new URL('character-scale-comparison-host-bridge.js?v=20261226h5200821', base).href,
     new URL('character-scale-comparison.js?v=20261226h246b315', base).href,
-    new URL('character-scale-comparison-body-input-guard.js?v=20261126neckAudit2', base).href,
+    new URL('character-scale-comparison-body-input-guard.js?v=20261227hd71072e', base).href,
     new URL('character-scale-comparison-presentation.js?v=20261227hdfc3505', base).href,
     new URL('animation-author-rig-gameplay-appearance.js?v=20261017a', base).href,
   ];
