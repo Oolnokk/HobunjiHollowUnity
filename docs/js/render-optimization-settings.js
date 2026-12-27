@@ -81,7 +81,9 @@
       write: on => window.PNGPlaneAvatar.meshBudget.setFrozenEnabled(on) },
     ...[ // Walking-portrait breathing (js/world-portrait-life.js); defaults come from game.portrait.worldLife.
       { id: 'portraitPlayerBreathing', key: 'playerBreathing', name: 'Player portrait breathes', on: true,
-        desc: 'Off: your portrait still blinks and changes expression, but stops recompositing about six times a second to breathe.' },
+        desc: 'Off: your portrait still blinks and changes expression, but stops redrawing several times a second to breathe.' },
+      { id: 'portraitBreathFrames', key: 'breathFrames', name: 'Reuse player breathing frames', on: true,
+        desc: 'Keep each finished step of your portrait\'s breath and show it again on later breaths. Off: the whole portrait is redrawn for every step.' },
       { id: 'portraitNpcBreathRange', key: 'limitNpcBreathRange', name: 'Only nearby NPCs breathe', on: true,
         desc: 'NPCs farther than the slider (in tiles) keep blinking and changing expression but do not breathe. Off: every NPC within 5 tiles breathes.',
         slider: { key: 'breathTiles', min: 0.5, max: 5, step: 0.5, unit: ' tiles', default: 2 } },

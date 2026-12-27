@@ -338,7 +338,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261226h7f21eb2"></script>
-  <script src="config/scratchbones-config.js?v=20261224h5c83df0"></script>
+  <script src="config/scratchbones-config.js?v=20261227h0b4ba93"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -362,7 +362,7 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261224hc40ac8c"></script>
+  <script src="js/portrait-utils.js?v=20261227h6c55806"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
@@ -582,7 +582,7 @@
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261226h56985e4"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
-  <script src="js/ruined-fort-furnishing.js?v=20261226h6d5f295"></script>
+  <script src="js/ruined-fort-furnishing.js?v=20261227h2324970"></script>
   <script src="js/ruined-fort-locks.js?v=20261226h24fc54d"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261226h6b27013"></script>
@@ -744,7 +744,7 @@
   <script src="js/festival-calendar.js?v=20261204hachutukaraStageAudit4"></script>
   <script src="js/map-layout-system.js?v=20261129jailAudit2"></script>
   <!-- Gives interior furniture an authored tile footprint/quarter-turn transform and derives occupied-tile collision before the scene consumes the effective layout. -->
-  <script src="js/interior-furniture-grid.js?v=20261226he9c1321"></script>
+  <script src="js/interior-furniture-grid.js?v=20261227hd06c3ab"></script>
   <!-- Keeps authored seat anchors/surfaces on the same post-placement transform as interior-editor furniture visuals. -->
   <script src="js/seat-surface-placement-transform.js?v=20261210ananPew1"></script>
   <!-- Relationships menu tab render (window.RelationshipsPanel) —
@@ -958,7 +958,7 @@
        Mine floors, where player death destroys an underground camp.
        Self-contained aside from deps injected via init(); must load before game.js, which calls
        window.WildernessCampfire.init(...) during its own setup. -->
-  <script src="js/wilderness-campfire.js?v=20261210hc5d3c75"></script>
+  <script src="js/wilderness-campfire.js?v=20261227h9bfe350"></script>
   <!-- Per-tile grid water simulation (rain/absorption/flow/siltation) and
        the merged dynamic-water mesh renderer (window.WaterSystem). Must
        load before game.js — unusually early among these, in fact: game.js
@@ -1088,8 +1088,9 @@
   <script src="js/mine-floor-encounters.js?v=20261210grehlrGenotype1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
   <script src="js/town-mine.js?v=20261225hdde34c9"></script>
   <script src="js/work-budget.js?v=20261225he8a8818"></script>
-  <script src="js/hearth-meal-pot.js?v=0"></script>
-  <script src="js/family-meals.js?v=20261225h825e710"></script>
+  <script src="js/meal-prompt.js?v=0"></script>
+  <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
+  <script src="js/family-meals.js?v=20261227h86bfffd"></script>
   <script src="js/newcomer-arrival.js?v=0"></script>
   <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
@@ -1180,7 +1181,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261226hf15e298"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
-  <script src="js/world-portrait-life.js?v=20261220h4bb17bd"></script>
+  <script src="js/world-portrait-life.js?v=20261227h700a25c"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -3391,7 +3392,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261226hd626841"></script>
+  <script src="game.js?v=20261227h31ac27f"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

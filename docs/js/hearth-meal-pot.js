@@ -55,7 +55,7 @@
   }
 
   // Adds the pot's buttons to a hearth's ordinary Cook interaction.
-  function interactable(hearthId, base, { active, openMeals }) {
+  function interactable(hearthId, base, { active, openMeals, extras = () => [] }) {
     if (!active) return base;
     const here = current()?.id === hearthId;
     if (!here && list().length < 2) return base;
@@ -63,8 +63,10 @@
       : { icon: '🍲', label: 'Move pot here', action: 'obj_pot_here', style: 'secondary', allowed: true };
     return {
       ...base,
-      getButtons: () => [...base.getButtons(), extra],
+      getButtons: () => [...base.getButtons(), extra, ...(here ? extras().map(entry => entry.button) : [])],
       onAction(action) {
+        const added = here && extras().find(entry => entry.button.action === action);
+        if (added) return added.run();
         if (action === 'obj_meal' && here) { openMeals(); return { ok: true, message: 'Opened the meal pot.' }; }
         if (action === 'obj_pot_here' && !here) {
           deps.saveId(hearthId);

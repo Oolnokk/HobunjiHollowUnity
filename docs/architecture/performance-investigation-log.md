@@ -1,5 +1,13 @@
 # Performance investigation log
 
+## 27 Dec 2026: the player's 2D breathing redrew the whole portrait on every refresh
+
+Input: a 9 s trace from the player after the draw-count work (118 frames, mean 75 ms; dry open forest, so not a like-for-like comparison with the earlier rainy fort fight at 107 ms). `tickPlayer` recomposited the portrait 29 times, about 14 ms each and up to 50 ms: `negotiateBeardHood` 166 ms of `getImageData`, `portraitFitsBounds` 177 ms. A breathing hood is warped by a continuously changing amount, so neither the beard/hood result cache nor the coverage proof could ever match.
+
+- `world-portrait-life.js`: the default breathing is one displacement field times a scalar (`PortraitGpuBreathing.decompose`). The scalar is rounded to 1/32 and each finished composite is kept (LRU, 80 canvases, about 13 MB) and copied in on later breaths. The copies are immutable sources, so the coverage check reuses its proof. Emotes and other animations still use the full recomposite. A gear change drops the frames; one drawn while a layer image was missing is redrawn after 10 s.
+- Measured in Chromium at 200x200 with a hood and beard, per refresh: 9.7 ms before, 4.7 ms during the first breath, 1.1 ms afterwards (blinks still composite once per face and step). Against an exact recomposite of the same instant, 34 of 40,000 pixels differ on average; breathing itself changes about 4,800.
+- Toggle: `Reuse player breathing frames`. NPCs who breathe in 2D right in front of the player are unchanged.
+
 ## 26 Dec 2026 (visual check): tree batches were redrawn in held-gear replays
 
 A check with a weapon in hand, close behind a trunk, found background trunks changing shade (up to 775 pixels over 24/255 at 480x270) **only when "Disable water / slush replays" is switched off**; with the default the replays never run and trees match (2 such pixels). `hideOrdinaryDepthRedraws` drops ordinary meshes whose depth the base draw already wrote, but keeps any mesh with an `onBeforeRender` hook, and every `BatchedMesh` has three.js's own. Tree batches are now dropped like their members (0-16 pixels over six close views).

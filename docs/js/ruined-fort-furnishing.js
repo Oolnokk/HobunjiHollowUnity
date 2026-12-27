@@ -48,8 +48,8 @@
       at('wardrobe', 2, 17, 'north'), at('stool', 4, 17, 'north'),
     ] },
     { pieces: [] }, // Storeroom: what it stores is a purpose, below.
-    { mirror: true, pieces: [ // Captain's chamber: desk off the door line facing it, bed far off, statues flank the vault.
-      at('statue', 7, 4), at('statue', 11, 4), at('bedroll', 5, 4, 'east'), at('standingLamp', 13, 4),
+    { mirror: true, pieces: [ // Captain's chamber: desk off the door line facing it, bed far off.
+      at('bedroll', 5, 4, 'east'), at('standingLamp', 13, 4),
       at('rug', 6, 6), at('chairSimple', 11, 5), at('desk', 11, 6), at('chairSimple', 11, 7, 'north'),
       at('wardrobe', 5, 8, 'north'), at('crateStack', 13, 8),
     ] },
@@ -70,7 +70,7 @@
       at('tableSmall', 6, 10), at('chairSimple', 7, 10, 'west'),
     ] },
     { pieces: [ // Captain's chamber.
-      at('bedroll', 1, 3, 'east'), at('statue', 6, 3), at('standingLamp', 7, 3), at('chairSimple', 7, 4),
+      at('bedroll', 1, 3, 'east'), at('standingLamp', 7, 3), at('chairSimple', 7, 4),
       at('desk', 6, 5), at('wardrobe', 1, 6, 'north'),
     ] },
     { pieces: [at('crateStack', 3, 0), at('crateStack', 5, 0)] },

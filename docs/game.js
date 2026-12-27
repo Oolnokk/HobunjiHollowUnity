@@ -24041,6 +24041,12 @@
         strikeFired = false;
         pendingAction = null;
 
+        if (activeAction === 'obj_use_hatch') {
+          const transition = hatchButton() && _pendingSpotTransition; // Revalidate on press; capture before the fade.
+          if (transition) startSceneTransition(() => performTravel(transition));
+          return;
+        }
+
         // Immediate world-object interactions (area travel is routed separately).
         if (activeAction.startsWith('obj_')) {
           const _o = resolveObjActionTarget(activeAction);
@@ -30790,13 +30796,23 @@
           menuOpen, dialogueOpen, paused, farmEditMode,
           locks:window.CharacterActionLocks?.getDebug?.() || []};
       }
+      // Rooftop trapdoors are climbed like ladders: an Interact A/B world action, never Enter / Travel.
+      const isHatchSpot = transition => Number.isFinite(transition?.roofTopY) || transition?.roofAccess === true;
+      function hatchButton() {
+        const t = _pendingSpotTransition;
+        if (!isHatchSpot(t) || !areaNavigationAvailable() || _spotLastArea !== _travelAreaOf(currentArea)
+            || t.col !== Math.floor(player.x / TILE) || t.row !== Math.floor(player.y / TILE) || !canUseRoofSpot(t, currentArea)
+            || (t.requiresKeyItem && !window.KeyItemSystem?.has?.(t.requiresKeyItem))) return null;
+        const label = (currentArea === 'town' ? window.TownZoneBuildings.entranceLabel(t) : null) || t.label || 'Climb Down';
+        return { icon: '🪜', label, action: 'obj_use_hatch', style: 'primary', allowed: true, worldInteraction: true };
+      }
       function areaNavigationButton(context = null) {
         if (!areaNavigationAvailable()) return null;
         const t = _pendingSpotTransition; // Revalidate the live threshold on press.
         const pc = Math.floor(player.x / TILE), pr = Math.floor(player.y / TILE);
         const reticle = context?.reticle || getReticleTile();
         const decorate = button => ({ ...button, inputAction: 'action3', navigationAction: true, worldInteraction: true });
-        if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
+        if (t && !isHatchSpot(t) && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
             && (!t.tribalTent || window.TribalGreatCamps?.transitionAt?.(currentArea, pc, pr) === t)
             && (!t.requiresKeyItem || window.KeyItemSystem?.has?.(t.requiresKeyItem))) {
           const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
@@ -30879,6 +30895,8 @@
             supplied=supplied.filter(button=>!toolActions.weapon.includes(button.action));
             supplied.push(hookThrowButton());
           }
+          const hatch = hatchButton();
+          if (hatch) supplied = [hatch, ...supplied]; // First, so it takes Interact A while standing on the trapdoor.
           const localDoor = areaNavigationButton(context); // Independent of NPC, held-tool and object early returns.
           const ruinDoor = !localDoor && areaNavigationAvailable() && currentArea === 'map_i_dev_random_ruin'
             ? (supplied.find(button => button.navigationAction) || window.DevRandomRuinInteractions?.getDoorActionButtons?.()[0]) : null;
@@ -35994,6 +36012,17 @@
         isRestoring: () => !!window.FarmEditor?.isRestoringLayout?.(),
         markOutline: _markOutline,
         potColor: DECORATIVE_FURNITURE_DEFS.mealPot.color,
+        onFarm: () => currentArea === 'farm' || currentArea === 'interior',
+        busy: () => !window.__hobunjiGameStarted || dialogueOpen || cutscenePreviewActive || farmEditMode || sceneTransDir !== 0 || isPlayerInCombat()
+          || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
+        npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
+      });
+      window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
+        hold: () => {
+          const before = [menuOpen, paused];
+          menuOpen = paused = true;
+          return () => { [menuOpen, paused] = before; };
+        },
       });
       window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
         scene, worldObjects, TileType, tileSurfaceY, showToast,

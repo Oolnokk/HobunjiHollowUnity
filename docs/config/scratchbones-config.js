@@ -1682,6 +1682,7 @@ window.SCRATCHBONES_CONFIG = {
         "farTiles": 5,                 // ...out to this (capped at 5), every interval * midIntervalMul.
         "midIntervalMul": 4,
         "playerBreathing": true,       // Player portrait breathes (2D, or GPU when gpuBreathing is on).
+        "breathFrames": true,          // Keep the player's finished 2D breath steps and reuse them on later breaths.
         "limitNpcBreathRange": true,   // NPCs breathe only within breathTiles (false: anywhere inside farTiles).
         "breathTiles": 2,
         "limitNpcBreathCone": true,    // ...and only inside breathConeDeg of the player's facing (false: any direction).

@@ -33,7 +33,7 @@
     "function": "runFade",
     "reason": "Defers writing the fade element's target opacity to the next paint so the CSS transition actually animates instead of jumping instantly; runs once per fade stage.",
     "migrationStage": "not-planned",
-    "line": 39449
+    "line": 39682
   },
   {
     "file": "docs/game.js",
@@ -42,7 +42,7 @@
     "function": "runZoom",
     "reason": "Eases the preview camera's zoom toward a target percentage over the stage's authored duration and stops once t reaches 1.",
     "migrationStage": "not-planned",
-    "line": 39614
+    "line": 39701
   },
   {
     "file": "docs/game.js",
@@ -60,7 +60,7 @@
     "function": "finish (live fade restoration)",
     "reason": "Defers the successful live-scene fade restoration to the next paint after normal gameplay is restored.",
     "migrationStage": "not-planned",
-    "line": 39157
+    "line": 39226
   },
   {
     "file": "docs/game.js",

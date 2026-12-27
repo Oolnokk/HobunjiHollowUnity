@@ -103,7 +103,7 @@ function makeCanvas() {
   return canvas;
 }
 const renders = [], uploads = [];
-let blinkNow = false;
+let blinkNow = false, incomplete = false, clockMs = 1e6;
 const plane = { isSkinnedMesh: true, geometry: planeGeometry(1, 1, 8, 8), material: [{}, {}], userData: {} };
 const avatar = { group: { userData: { frontTexture: {}, speciesId: 'mao', gender: 'm', neckRig: { available: true, skinnedPlane: plane } } }, frontCanvas: makeCanvas(), profile: {}, generation: 1 };
 window.THREE = THREE;
@@ -176,7 +176,9 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   const npcStart = npcRenders();
   window.NpcAvatarPreview.renderProfileToCanvas = (canvas, profile, options) => {
     const face = `${options.breathingComposer.getExpression(options.seatId)}|${options.blinkOverride ? 1 : 0}`;
-    renders.push({ face, seat: options.seatId, legacy: options.breathingComposer === composer });
+    const points = options.breathingComposer.getInterpolatedPoints('mao', 'm', clockMs, 0, options.seatId);
+    renders.push({ face, seat: options.seatId, legacy: options.breathingComposer === composer, static: points === null, points, at: clockMs });
+    canvas.hobunjiPortraitIncomplete = incomplete; canvas.hobunjiPortraitDrawnAtMs = clockMs;
     canvas.face = face; canvas.hobunjiBlinkHeadUrl = 'npc-head.png';
     canvas.hobunjiBreathingRects = [{ x: 4, y: 8, w: 40, h: 36 }];
     return Promise.resolve(true);
@@ -195,8 +197,40 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   // Default (no vertex method): the player breathes in 2D; NPCs only right in front of the player.
   window.SCRATCHBONES_CONFIG = {};
   const before = renders.length;
+  // Each breath step is composed once and reused; the points are the live warp to within half a step.
+  const playerFrames = () => renders.filter(r => r.seat === 'player' || !r.seat).length; // The combat-frown pre-bake has its own seat.
+  const first = playerFrames();
+  const realNow = context.Date.now;
+  const clock = vm.runInContext('Date', context); clock.now = () => clockMs;
+  const breathe = async cycles => { for (let t = 0; t < 10000 * cycles; t += 40) { clockMs += 40; life.tickPlayer(1); await flush(); } };
+  await breathe(1);
+  const frames = renders.slice(before).filter(r => r.seat === 'player');
+  assert(frames.length > 20 && frames.length <= 33, `one breath is drawn as at most 33 frames (${frames.length})`);
+  assert(frames.every(r => !r.legacy && !r.static), 'they carry the 2D body warp');
+  for (const { points, at } of frames) composer.getInterpolatedPoints('mao', 'm', at, 0, 'player').forEach(([x, y], i) => {
+    assert(Math.max(Math.abs(x - points[i][0]), Math.abs(y - points[i][1])) * 200 < 0.1, 'within a tenth of a portrait pixel of the exact breath');
+  });
+  const uploadsBefore = uploads.length;
+  await breathe(2);
+  assert.equal(playerFrames(), first + frames.length, 'later breaths redraw nothing');
+  assert(uploads.length > uploadsBefore + 60, 'while the portrait keeps moving');
+  avatar.generation++;
+  clockMs += 40; life.tickPlayer(1); await flush();
+  assert.equal(playerFrames(), first + frames.length + 1, 'a gear change drops the kept frames');
+  incomplete = true; avatar.generation++;
+  const partial = playerFrames();
   life.tickPlayer(1); await flush();
-  assert(renders.length === before + 1 && renders.at(-1).legacy, 'the player keeps 2D breathing');
+  incomplete = false;
+  const twoBreaths = async () => { for (const ms of [1250, 18750]) { clockMs += ms; life.tickPlayer(1); await flush(); } }; // Away from the step and back to it.
+  await twoBreaths();
+  assert.equal(playerFrames(), partial + 3, 'a frame drawn without all its art is drawn again later');
+  await twoBreaths();
+  assert.equal(playerFrames(), partial + 3, 'and then kept');
+  life.setOption('breathFrames', false);
+  life.tickPlayer(1); await flush();
+  assert(renders.at(-1).legacy, 'switched off: every refresh is recomposited');
+  life.setOption('breathFrames', null);
+  clock.now = realNow;
   const npcAt = (id, x, z) => ({ rec: { id }, area: 'farm', root: { position: { x, z } }, profile: {}, avatarFrontCanvas: makeCanvas(),
     avatarGroup: { userData: { frontTexture: {}, speciesId: 'mao', gender: 'f' } } });
   const lastFor = id => renders.filter(r => r.seat === id).at(-1);
@@ -242,7 +276,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert(playerRenders.length <= 1, 'and stops recompositing every tick');
   life.setOption('playerBreathing', null);
   life.tickPlayer(1); await flush();
-  assert(renders.at(-1).seat === 'player' && renders.at(-1).legacy, 'player breathing back on: 2D again');
+  assert(life.snapshot().playerVariantApplied.split('|').length === 3, 'player breathing back on: breath frames again');
   assert.equal(life.setOption('notAnOption', 1), undefined, 'unknown keys are refused');
   console.log('portrait GPU breathing: ok');
 })().catch(error => { console.error(error); process.exit(1); });

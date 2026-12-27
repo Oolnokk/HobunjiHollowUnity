@@ -154,8 +154,10 @@
     return tiles;
   }
 
+  const FLOOR_ITEMS = new Set(['rugFurniture']); // Flat floor decor (def.walkable in game.js) never claims a tile.
+
   function providesCollision(piece) {
-    return !!piece && !piece.nonColliding && !piece.walkableElevation;
+    return !!piece && !piece.nonColliding && !piece.walkableElevation && !FLOOR_ITEMS.has(String(piece.itemKey || piece.key || ''));
   }
 
   function isDynamicMechanism(piece) {

@@ -33,6 +33,8 @@
   let favoriteRecipes = []; // Per-character assembled ingredient combinations, saved without fixed quality tiers.
   let activeFavoriteId = null; // Used to refill a loaded favorite with the best available stars after each cooking batch.
   let cookTimer = null; // Used to prevent duplicate cooks during the hearth animation.
+  let pantryEnabled = false; // A farmhouse hearth may also cook from the household pantry (js/family-meals.js); campfires may not.
+  let pantryStore = null; // Detached pantry snapshot, only while the cooking menu is open.
   let maxIngredientsLimit = null; // Used by the Foraging Survivalist perk to cap recipes when cooking away from an indoor hearth.
 
   const data = () => window.HobunjiCookingData || { items: {}, recipes: [] }; // Used to keep this module inert if content fails to load.
@@ -487,12 +489,12 @@
     for (const slot of recipe.slots) {
       const choices = ingredientCandidates(slot)
         .filter(([key]) => !desired || key === desired[slot.id])
-        .flatMap(([key]) => availableQualityEntries(key).map(entry => ({ key, stars: entry.stars, count: entry.count })))
-        .sort((a, b) => b.stars - a.stars || a.key.localeCompare(b.key));
-      const chosen = choices.find(entry => (used[entry.key + ':' + entry.stars] || 0) < entry.count);
+        .flatMap(([key]) => ingredientEntries(key))
+        .sort((a, b) => Number(!!a.pantry) - Number(!!b.pantry) || b.stars - a.stars || a.key.localeCompare(b.key)); // The Pack first, then the pantry.
+      const chosen = choices.find(entry => (used[stockId(entry)] || 0) < entry.count);
       if (!chosen) continue;
-      result[slot.id] = { key: chosen.key, stars: chosen.stars };
-      used[chosen.key + ':' + chosen.stars] = (used[chosen.key + ':' + chosen.stars] || 0) + 1;
+      result[slot.id] = { key: chosen.key, stars: chosen.stars, ...(chosen.pantry ? { pantry: true } : {}) };
+      used[stockId(chosen)] = (used[stockId(chosen)] || 0) + 1;
     }
     return result;
   }
@@ -544,9 +546,23 @@
       definition.cookingCategories?.some(category => slot.accepts.includes(category));
   }
 
+  // Re-read on every open, render and cook, never per slot: the pantry lives in the saved farm record.
+  function refreshPantry() {
+    pantryStore = pantryEnabled ? window.FamilyMeals?.pantryStock?.() || null : null;
+    if (pantryStore) hydrateStorageDefinitions(pantryStore);
+  }
+  const pantryCount = key => Math.max(0, Number(pantryStore?.[key]) || 0);
+  const stockId = entry => `${entry.pantry ? 'pantry' : 'pack'}:${entry.key}:${entry.stars}`;
+  // Every usable grade of one ingredient, from the Pack and (marked `pantry`) from the household pantry.
+  function ingredientEntries(key) {
+    const own = (deps.inventory[key] || 0) > 0 ? availableQualityEntries(key).map(entry => ({ key, ...entry })) : [];
+    const stored = pantryCount(key) ? storageQualityEntries(pantryStore, key).map(entry => ({ key, ...entry, pantry: true })) : [];
+    return [...own, ...stored];
+  }
+
   function ingredientCandidates(slot) {
     return Object.entries(deps.ITEM_DEFS).filter(([key, definition]) =>
-      (deps.inventory[key] || 0) > 0 && ingredientMatchesSlot(definition, key, slot)
+      ((deps.inventory[key] || 0) > 0 || pantryCount(key) > 0) && ingredientMatchesSlot(definition, key, slot)
     ).sort(([, a], [, b]) => String(a.label).localeCompare(String(b.label))); // Used to populate each category-constrained slot picker.
   }
 
@@ -678,14 +694,12 @@
     recipe.slots.forEach(slot => {
       const selected = slots[slot.id];
       if (!selected) return;
-      const id = `${selected.key}:${selected.stars}`;
-      required[id] = (required[id] || 0) + 1;
+      const id = stockId(selected);
+      required[id] = required[id] || { selected, amount: 0 };
+      required[id].amount++;
     });
-    return Object.entries(required).every(([id, amount]) => {
-      const separator = id.lastIndexOf(':');
-      const key = id.slice(0, separator), stars = Number(id.slice(separator + 1));
-      return (reconcileQuality(key)[stars] || 0) >= amount;
-    });
+    return Object.values(required).every(({ selected, amount }) =>
+      (ingredientEntries(selected.key).find(entry => stockId(entry) === stockId(selected))?.count || 0) >= amount);
   }
 
   function effectTotals(recipe = selectedRecipe(), slots = selectedSlots) {
@@ -793,13 +807,14 @@
 
   // A saved favorite cooked out of someone else's ledger (the farm pantry, js/family-meals.js): best grades first,
   // nothing enters the Pack. `store` is a detached storage snapshot the caller saves; it is only changed on success.
-  function cookFromStock(favorite, store) {
-    const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
-    if (!recipe || !store || (recipe.lockedByDefault && !unlockedRecipeIds.has(recipe.id))) return null;
-    hydrateStorageDefinitions(store);
+  const recipeKnown = recipe => !recipe.lockedByDefault || unlockedRecipeIds.has(recipe.id);
+
+  // Fills `recipe` out of a detached storage snapshot, one unit per slot, taking the key `pick(slot, stock)` names.
+  // The snapshot is only changed on success.
+  function cookStock(recipe, store, pick) {
     const next = { ...store }, batchSlots = {};
     for (const slot of recipe.slots) {
-      const key = favorite.ingredients?.[slot.id];
+      const key = pick(slot, next);
       if (!key) { if (slot.required) return null; continue; }
       if (!ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot)) return null;
       const groups = takeStorageQuality(next, key, 1);
@@ -814,12 +829,48 @@
     Object.assign(store, next);
     return dish;
   }
+
+  function cookFromStock(favorite, store) {
+    const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
+    if (!recipe || !store || !recipeKnown(recipe)) return null;
+    hydrateStorageDefinitions(store);
+    return cookStock(recipe, store, slot => favorite.ingredients?.[slot.id]);
+  }
+
+  // Any known recipe made only from ingredients no saved favorite calls for, so the household never eats into them.
+  // Finished meals come before bases (bread, noodles, mayonnaise), rotating from `start`.
+  function cookSpare(store, start = 0) {
+    if (!store) return null;
+    hydrateStorageDefinitions(store);
+    const reserved = new Set(favoriteRecipes.flatMap(entry => Object.values(entry.ingredients)));
+    const pick = (slot, stock) => Object.keys(stock)
+      .filter(key => !key.startsWith('__') && stock[key] > 0 && !reserved.has(key) && ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot))
+      .sort((a, b) => stock[b] - stock[a] || a.localeCompare(b))[0]; // Use up the largest surplus first.
+    const known = data().recipes.filter(recipeKnown);
+    for (const bases of [false, true]) {
+      const group = known.filter(recipe => !!recipe.inventoryCategories?.length === bases);
+      for (let step = 0; step < group.length; step++) {
+        const index = (start + step) % group.length;
+        const dish = cookStock(group[index], store, pick);
+        if (dish) return { dish, next: (index + 1) % group.length };
+      }
+    }
+    return null;
+  }
   const canCookFromStock = (favorite, store) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {}))); // Dry run on a copy.
+  const canCookSpare = store => !!cookSpare(JSON.parse(JSON.stringify(store || {})));
+  function favoriteLabel(favorite) {
+    const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
+    if (!recipe) return '';
+    const names = recipe.slots.map(slot => favorite.ingredients?.[slot.id]).filter(Boolean).map(key => deps.ITEM_DEFS[key]?.label || key);
+    return `${recipe.name} (${names.join(', ')})`;
+  }
   const isPantryIngredient = (key, definition = deps?.ITEM_DEFS?.[key]) =>
     data().recipes.some(recipe => recipe.slots.some(slot => ingredientMatchesSlot(definition, key, slot)));
 
   function cook() {
     if (cookTimer !== null) return;
+    refreshPantry();
     const recipe = selectedRecipe();
     const favorite = favoriteRecipes.find(entry => entry.id === activeFavoriteId && entry.recipeId === recipe?.id);
     if (favorite) selectedSlots = bestAvailableSelection(recipe, favorite.ingredients);
@@ -833,6 +884,7 @@
     const button = document.querySelector('[data-cook-now]'); // Used to show the prototype's short hearth cooking state.
     if (button) { button.disabled = true; button.textContent = '🔥 Cooking…'; }
     cookTimer = setTimeout(() => {
+      refreshPantry();
       if (!selectionIsValid(recipe, batchSlots)) {
         cookTimer = null;
         deps.showToast('One of those ingredients is no longer available.', false);
@@ -852,12 +904,20 @@
         render();
         return;
       }
-      const saved = [];
+      const saved = [], fromPack = [], fromPantry = [];
       selections.forEach(({ selected }) => {
         const saveChance = window.SkillSystem?.craftIngredientSaveChance?.() || 0; // Used for Cooking's independent per-ingredient save roll.
         if ((deps.random || Math.random)() < saveChance) saved.push(deps.ITEM_DEFS[selected.key]?.label || selected.key);
-        else consumeQuality(selected.key, selected.stars, 1);
+        else (selected.pantry ? fromPantry : fromPack).push(selected);
       });
+      // The pantry is committed first: if the farm record cannot be saved, nothing at all is spent.
+      if (fromPantry.length && !window.FamilyMeals?.takeFromPantry?.(fromPantry)) {
+        cookTimer = null;
+        deps.showToast('The pantry could not be updated. Nothing was used.', false);
+        render();
+        return;
+      }
+      fromPack.forEach(selected => consumeQuality(selected.key, selected.stars, 1));
       const effectText = Object.entries(effects).map(([effect, amount]) => formatEffectStrength(effect, amount)).join(', ');
       registerCookedDefinition(key, definition);
       addQualityStock(key, stars, admitted); // Both servings share the same completed dish quality/effects; stock and quality now use one mutation authority.
@@ -948,6 +1008,25 @@
     window.EffectBuffBar?.refresh(true);
     window.SkillSystem?.render?.();
     return true;
+  }
+
+  // The running timed food buffs (Fey-sight has no timer and is not one), for the meal-bowl choice.
+  function currentFoodEffects(now = currentGameHour()) {
+    if (!Number.isFinite(now)) return [];
+    hydratePendingFoodTimers(now);
+    return activeFoodEffects.filter(effect => effect.expiresAtGameHour > now)
+      .map(effect => ({ key: effect.key, stacks: effect.stacks, remainingHours: effect.expiresAtGameHour - now }));
+  }
+  function refreshFoodEffects(now = currentGameHour()) {
+    if (!currentFoodEffects(now).length) return false;
+    for (const effect of activeFoodEffects) if (effect.expiresAtGameHour > now) effect.expiresAtGameHour = now + FOOD_DURATION_HOURS;
+    window.EffectBuffBar?.refresh(true);
+    return true;
+  }
+  function replaceFoodEffects(effects, now = currentGameHour()) {
+    if (!Number.isFinite(now)) return false;
+    activeFoodEffects = [];
+    return applyFoodEffects(effects, now);
   }
 
   function consumeFood(key, selectedStars = null, options = {}) {
@@ -1146,6 +1225,7 @@
   function renderRecipeList() {
     const list = document.querySelector('[data-recipe-list]');
     if (!list) return;
+    refreshPantry();
     const query = document.querySelector('[data-recipe-search]')?.value.trim().toLowerCase() || ''; // Used to filter the 17 prototype recipes.
     list.innerHTML = data().recipes.filter(recipeAllowed).filter(recipe => !query || `${recipe.name} ${recipe.description}`.toLowerCase().includes(query))
       .sort((a, b) => Number(favoriteRecipes.some(f => f.recipeId === b.id)) - Number(favoriteRecipes.some(f => f.recipeId === a.id)))
@@ -1166,11 +1246,12 @@
     const root = document.querySelector('[data-recipe-detail]');
     const recipe = selectedRecipe();
     if (!root || !recipe) return;
+    refreshPantry();
     const slots = recipe.slots.map(slot => {
       const selected = selectedSlots[slot.id];
       const candidates = ingredientCandidates(slot);
       return `<section class="cooking-slot"><div class="cooking-slot-heading"><div><strong>${esc(slot.label)}</strong><small>${slot.accepts.map(category => data().categoryLabels[category] || category).join(' · ')}</small></div>${selected ? `<button type="button" data-clear-slot="${esc(slot.id)}">Clear</button>` : ''}</div>
-        ${selected ? `<div class="cooking-picked"><span>${esc(deps.ITEM_DEFS[selected.key]?.icon || '🥕')}</span><strong>${esc(deps.ITEM_DEFS[selected.key]?.label || selected.key)}</strong>${ingredientBuffMarkup(deps.ITEM_DEFS[selected.key], selected.stars, slot.contributesEffects !== false)}<em>${'★'.repeat(selected.stars)}${'☆'.repeat(5 - selected.stars)}</em></div>` : `<div class="cooking-picker">${candidates.flatMap(([key, definition]) => availableQualityEntries(key).map(entry => `<button type="button" data-pick-slot="${esc(slot.id)}" data-pick-key="${esc(key)}" data-pick-stars="${entry.stars}"><span>${esc(definition.icon || '🥕')}</span><strong>${esc(definition.label)}</strong>${ingredientBuffMarkup(definition, entry.stars, slot.contributesEffects !== false)}<em>${'★'.repeat(entry.stars)}${'☆'.repeat(5 - entry.stars)} ×${entry.count}</em></button>`)).join('') || '<p class="cooking-empty">No matching ingredient in your bag yet.</p>'}</div>`}
+        ${selected ? `<div class="cooking-picked"><span>${esc(deps.ITEM_DEFS[selected.key]?.icon || '🥕')}</span><strong>${esc(deps.ITEM_DEFS[selected.key]?.label || selected.key)}</strong>${ingredientBuffMarkup(deps.ITEM_DEFS[selected.key], selected.stars, slot.contributesEffects !== false)}<em>${'★'.repeat(selected.stars)}${'☆'.repeat(5 - selected.stars)}${selected.pantry ? ' · 🏠 Pantry' : ''}</em></div>` : `<div class="cooking-picker">${candidates.flatMap(([key, definition]) => ingredientEntries(key).map(entry => `<button type="button" data-pick-slot="${esc(slot.id)}" data-pick-key="${esc(key)}" data-pick-stars="${entry.stars}"${entry.pantry ? ' data-pick-pantry' : ''}><span>${esc(definition.icon || '🥕')}</span><strong>${esc(definition.label)}</strong>${ingredientBuffMarkup(definition, entry.stars, slot.contributesEffects !== false)}<em>${'★'.repeat(entry.stars)}${'☆'.repeat(5 - entry.stars)} ×${entry.count}${entry.pantry ? ' · 🏠 Pantry' : ''}</em></button>`)).join('') || `<p class="cooking-empty">No matching ingredient in your bag${pantryStore ? ' or pantry' : ''} yet.</p>`}</div>`}
       </section>`;
     }).join('');
     const effects = effectTotals(recipe);
@@ -1186,7 +1267,7 @@
       return `<div class="cooking-favorite-row"><button type="button" data-load-favorite="${esc(entry.id)}">${activeFavoriteId === entry.id ? '★ ' : '☆ '}${esc(names)} <small>${available ? 'Ready' : 'Missing ingredients'}</small></button><button type="button" data-remove-favorite="${esc(entry.id)}" aria-label="Remove saved combination">×</button></div>`;
     }).join('')}</div>` : '';
     root.innerHTML = `<div class="cooking-recipe-head"><h3>${esc(recipe.name)}</h3><p>${esc(recipe.description)}</p></div>${favoriteMarkup}${slots}<div class="cooking-preview"><strong>Meal effects</strong><div>${effectMarkup}</div><small>Cooking itself: ×${(window.ItemProcessing?.processBuffMultiplier?.('cooking') || 1).toFixed(2)} buff strength (0.75 in-game h).</small></div><div class="cooking-footer"><button type="button" data-auto-fill>Auto-fill best</button><button type="button" data-favorite-assembly ${selectionIsValid(recipe) ? '' : 'disabled'}>${isFavorite ? '★ Unfavorite combination' : '☆ Favorite combination'}</button><button type="button" class="cooking-primary" data-cook-now ${readyToCook && cookTimer === null ? '' : 'disabled'}>🔥 Cook</button></div>`;
-    root.querySelectorAll('[data-pick-slot]').forEach(button => button.addEventListener('click', () => { selectedSlots[button.dataset.pickSlot] = { key: button.dataset.pickKey, stars: Number(button.dataset.pickStars) }; activeFavoriteId = null; renderDetail(); renderDebug(); }));
+    root.querySelectorAll('[data-pick-slot]').forEach(button => button.addEventListener('click', () => { selectedSlots[button.dataset.pickSlot] = { key: button.dataset.pickKey, stars: Number(button.dataset.pickStars), ...(button.dataset.pickPantry !== undefined ? { pantry: true } : {}) }; activeFavoriteId = null; renderDetail(); renderDebug(); }));
     root.querySelectorAll('[data-clear-slot]').forEach(button => button.addEventListener('click', () => { delete selectedSlots[button.dataset.clearSlot]; activeFavoriteId = null; renderDetail(); renderDebug(); }));
     root.querySelector('[data-auto-fill]')?.addEventListener('click', () => { activeFavoriteId = null; selectedSlots = bestAvailableSelection(recipe); renderDetail(); renderDebug(); });
     root.querySelector('[data-favorite-assembly]')?.addEventListener('click', toggleFavorite);
@@ -1216,6 +1297,7 @@
 
   function render() {
     repairPreservedInventory(); // Retry after late catalog registration, including saves from older builds.
+    refreshPantry();
     if (!selectedRecipeId) selectedRecipeId = data().recipes[0]?.id || null;
     const favorite = favoriteRecipes.find(entry => entry.id === activeFavoriteId);
     const recipe = favorite && data().recipes.find(entry => entry.id === favorite.recipeId);
@@ -1228,6 +1310,8 @@
   function openAtHearth(options = {}) {
     maxIngredientsLimit = Number.isFinite(options.maxIngredients) ? Math.max(1, Math.floor(options.maxIngredients)) : null; // Used by campfire cooking (Survivalist perk); unset for the ordinary indoor hearth.
     if (maxIngredientsLimit && selectedRecipeId && !recipeAllowed(data().recipes.find(recipe => recipe.id === selectedRecipeId) || {})) selectedRecipeId = null;
+    pantryEnabled = options.pantry !== false;
+    selectedSlots = {}; // A choice from the last visit may point at stock that is not reachable here.
     ensureUi();
     const layer = document.getElementById('hobunjiCookingLayer');
     const kicker = layer.querySelector('.cooking-kicker');
@@ -1243,6 +1327,8 @@
   function close() {
     const layer = document.getElementById('hobunjiCookingLayer');
     maxIngredientsLimit = null;
+    pantryEnabled = false;
+    pantryStore = null;
     if (!layer?.classList.contains('open')) return;
     layer.classList.remove('open');
     layer.setAttribute('aria-hidden', 'true');
@@ -1265,7 +1351,7 @@
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
     setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice, admissibleStock, addQualityStock,
     isQualityTrackedItem, isFarmFoodStock, storedFoodLabel, storageQualityEntries, takeStorageQuality, stageStorageOutput, transferFarmFood, hydrateStorageDefinition, hydrateStorageDefinitions,
-    cookFromStock, canCookFromStock, isPantryIngredient, registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
+    cookFromStock, canCookFromStock, cookSpare, canCookSpare, favoriteLabel, currentFoodEffects, refreshFoodEffects, replaceFoodEffects, isPantryIngredient, registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects, foodUseKind, consumeFood, applyFoodEffects,
     grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,
     FOOD_DURATION_HOURS, FOOD_EFFECT_STRENGTH_TIERS, effectStrengthLabel, formatEffectStrength, ingredientEffectTotals, ingredientBuffText,

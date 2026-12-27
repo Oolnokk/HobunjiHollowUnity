@@ -19,6 +19,9 @@ const win = {
     favoriteRecipes: [{ recipeId: 'stew' }],
     cookFromStock: (favorite, pantry) => { if (!pantry.root) return null; pantry.root--; cooked++; return { label: 'Stew', stars: 3, effects: { vigor: 2 }, definition: { festivalContestScore: 11.6 } }; },
     canCookFromStock: (favorite, pantry) => pantry.root > 0,
+    cookSpare: pantry => { const dish = win.CookingSystem.cookFromStock(null, pantry); return dish && { dish, next: 0 }; },
+    canCookSpare: pantry => pantry.root > 0,
+    currentFoodEffects: () => [],
     applyFoodEffects: () => { buffs++; return true; },
   },
 };
@@ -30,7 +33,7 @@ meals.init({
   playerId: () => 'me', placeFixture: () => null,
 });
 store = { __pantry: { pebble: 5 } };
-assert.equal(meals.targetFor({ id: 'kid' }), null, 'nobody sits down to a pantry that cannot make a favorite');
+assert.equal(meals.targetFor({ id: 'kid' }), null, 'nobody sits down to a pantry that cannot make a meal');
 store = { __pantry: { root: 5 } };
 meals.configure({}); // Drops the short stock cache.
 
