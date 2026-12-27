@@ -409,6 +409,23 @@
     if (claims) claims.left = claims.right = null;
   }
 
+  // Scripted gesture seam (cutscene throws): claim one hand and put it at a world pose. releaseScriptedHands returns it to idle.
+  function poseHand(walker, side, position, quaternion) {
+    const rig = rigFor(walker);
+    if (!rig?.placeHandWorld) return false;
+    const claims = ensureClaims(rig);
+    if (claims) claims[side] = 'scripted-gesture';
+    rig.setSideVisible?.(side, true);
+    rig.placeHandWorld(side, position, quaternion);
+    return true;
+  }
+
+  // The hand's current frame, for gestures that keep the species' authored wrist orientation.
+  function handQuaternion(walker, target) {
+    const hand = handFrame(walker);
+    return hand ? target.copy(hand.quaternion) : target.identity();
+  }
+
   function attachPrimaryHand(walker, holder, key, owner) {
     const rig = rigFor(walker), hand = handFrame(walker), socket = worldFrame(holder);
     if (!rig?.placeHandWorld || !hand || !socket) return false;
@@ -869,6 +886,9 @@
     liveWalkers,
     registerWalker: wrapWalker, // Called by the existing collision-aware roster owner.
     unregisterWalker(walker) { if (!cinematicWalkers.has(walker)) disposeState(stateByWalker.get(walker)); },
+    poseHand,
+    handQuaternion,
+    releaseScriptedHands: releaseClaims,
     getWorldHolder: walker => stateByWalker.get(walker)?.holder || null, // Swim presentation follows the live scene-sibling watchman weapon.
     async attachCutsceneWalker(walker) { cinematicWalkers.add(walker); const state = wrapWalker(walker); const loadout = watchmanLoadoutFor(walker); if (state && loadout) await buildWatchman(state, loadout); },
     updateCutsceneWalker(walker) { const state = stateByWalker.get(walker); if (state) updateState(state); },

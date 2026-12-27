@@ -181,8 +181,10 @@ for (const id of ['map_i_unumanuk_household', 'map_i_watchhouse', 'map_i_carpent
   const a = analyse(id);
   const cellRooms = id === 'map_i_watchhouse' ? new Set(['7,5','12,5'].map(tile=>a.roomOf.get(tile))) : new Set(); // Intentional jail rooms are not public rooms.
   if(id==='map_i_watchhouse')assert.ok(cellRooms.size===2&&!cellRooms.has(undefined),'the watchhouse has two distinct cell rooms');
-  assert.ok(a.rooms-cellRooms.size <= 3, `${id} has at most three public rooms (found ${a.rooms-cellRooms.size})`);
-  assert.ok(a.m.doorTiles.length <= 2, `${id} has only the doors separating its public spaces`);
+  const officeRooms = id === 'map_i_watchhouse' ? 1 : 0; // Spearhead's private office, behind its own door.
+  if (officeRooms) assert.ok(a.roomOf.get('17,5') !== undefined && a.m.doorTiles.some(t => String(t) === '17,8'), 'the watchhouse office is a room with its own door');
+  assert.ok(a.rooms-cellRooms.size-officeRooms <= 3, `${id} has at most three public rooms (found ${a.rooms-cellRooms.size-officeRooms})`);
+  assert.ok(a.m.doorTiles.length-officeRooms <= 2, `${id} has only the doors separating its public spaces`);
 }
 assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple room');
 

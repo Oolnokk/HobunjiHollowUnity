@@ -39039,7 +39039,7 @@
         updateCameraPosition();
 
         if (liveMode) {
-          const cutsceneNpcIds = new Set((payload.actors || []).map(actor => actor.npcId).filter(Boolean)); // Canonical ids whose normal scheduled walkers must not appear behind their cinematic doubles.
+          const cutsceneNpcIds = new Set([...(payload.actors || []).map(actor => actor.npcId), ...(payload.hideNpcIds || [])].filter(Boolean)); // Scheduled walkers that must not appear: those with cinematic doubles, plus villagers the scene wants out of sight.
           for (const walker of npcWalkers) {
             if (!cutsceneNpcIds.has(walker?.rec?.id) || !walker?.root) continue;
             hiddenLiveWalkers.push({ walker, visible: walker.root.visible }); // Restored exactly on finish/error so schedules keep running without visual duplication.
@@ -39159,6 +39159,7 @@
         const stagesById  = new Map((payload.stages || []).map(s => [s.id, s]));
         const stageOrder  = (payload.stages || []).map(s => s.id);
         let running = true;
+        const customCleanups = []; // Disposers registered by custom beats; finish() runs them.
 
         const getResolvedNext = (stageId, requestedNext) => {
           if (requestedNext === '__end__') return null;
@@ -39245,6 +39246,7 @@
           if (!running) return;
           running = false;
           if (dialogueOpen) closeLine();
+          for (const cleanup of customCleanups.splice(0)) cleanup(); // Props and overlays from custom beats never outlive their scene.
           for (const actor of entities.values()) if (actor.rec?.id === 'banubu') window.BanubuQuestline?.onDialogueNode?.(null,{npc:actor.rec,walker:actor.walker,ended:true});
           window.CinematicCameraRuntime?.deactivate?.();
           cutscenePreviewActive = false;
@@ -39436,6 +39438,7 @@
           if (stage.type === 'combat') return runCombat(stage);
           if (stage.type === 'fade') return runFade(stage);
           if (stage.type === 'zoom') return runZoom(stage);
+          if (stage.type === 'custom') return runCustom(stage);
 
           dialogueAddressedActorId = stage.addressedActorId || 'player';
           const speakerActor  = actorsById.get(stage.speakerId);
@@ -39693,6 +39696,17 @@
             });
             cutscenePreviewAdvance = () => {};
           }, (stage.duration || 0) * 1000);
+        }
+
+        // Scene-specific beats (paper props, picture inserts...) live with their
+        // story module, which registers window.CutsceneCustomStages[stage.action].
+        // blocking:false lets the beat run alongside the following cards.
+        function runCustom(stage) {
+          const handler = window.CutsceneCustomStages?.[stage.action];
+          const next = () => continueTo(getResolvedNext(stage.id, stage.next));
+          const context = { stage, entities, area, scene: targetScene, isRunning: () => running, cleanups: customCleanups };
+          const done = Promise.resolve().then(() => handler?.(context)).catch(error => window.__farmLog?.(`[cutscene] custom beat "${stage.action}" failed: ${error?.message || error}`, 'error'));
+          if (stage.blocking === false) next(); else done.then(() => { if (running) next(); });
         }
 
         function runFade(stage) {
@@ -39974,6 +39988,11 @@
           }
         },
         run: (payload, options = {}) => runCutscenePreview(payload, { ...options, live: true }), // Plays Director-format payloads as real gameplay cinematics with cleanup/restoration.
+        currentArea: () => currentArea,
+        npcArea: id => findNpcWalker(id)?.area || null, // Where a villager is right now, for scenes that need them present.
+        // True when a story scene may take over: in play, settled in an area, nothing else holding the player.
+        canStart: () => gameStarted && !paused && !menuOpen && !dialogueOpen && !cutscenePreviewActive && sceneTransDir === 0 && !_layoutSwapInProgress
+          && (!_isBuildingArea(currentArea) || !!_buildingScenes.get(currentArea)) && !window.CharacterActionLocks?.isLocked?.('player', 'actions'),
         isActive: () => cutscenePreviewActive, // Gameplay HUD owners can check the director without allocating a debug snapshot.
         debugSnapshot: () => ({ active: !!cutscenePreviewActive, currentArea, stageId: cutscenePreviewStageId, zoomPercent: cutscenePreviewZoomPercent, horizontalCameraSqueeze: _cameraHorizontalDebug, orbit: window.CinematicCameraRuntime?.activeCamera?.()?.orbitDebug || null, farmFraming: (() => { const shot = window.CinematicCameraRuntime?.activeCamera?.(); return shot?.id?.startsWith('farm_introduction_') ? { intendedPosition: shot.position, intendedTarget: shot.target, intendedFov: shot.fovDeg, actualPosition: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, actualFov: camera.fov } : null; })(), latestChange: 'Rescue now uses a temporary generated Cloud Forest mini-wilderness with the authored locale and full mini-map residency; cleaned up after playback. Fight uses the rescue wide shot; Spearhead enters from outside the prior view; moving humanoids animate legs; final player stance yaw obeys body/neck deadzones; tighter surveyor shots and rear chair with departure hiding; collision-clear far-edge farm and whole-house cuts, moving two-character follow shot and facade view after both arrivals; intro wind-only audio.' }), // Mobile/debug-panel callers can inspect live cinematic ownership without a console.
       });
