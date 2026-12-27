@@ -7,7 +7,7 @@
 //     cord grips, bindings and black ink are deliberately not listed.
 //   * clothing — every non-outline pixel of a cosmetic authored `material: wood`,
 //     except its purple pixel-dye cords.
-// Carved masses darken toward their middles and get the same thick black pattern
+// Carved masses step darker toward their middles and get the same thick black pattern
 // outline as weaving/verdigris. Shading only multiplies the pixel underneath,
 // but inside a cut the source art's own shading is mostly flattened out. Each
 // black-outline-enclosed cell gets the pattern at its own x offset.
@@ -23,6 +23,9 @@
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
   const CARVED_SHADING_KEPT = .12; // Share of the source art's own light and shade that survives inside a cut (other patterning keeps all of it).
+  // Brightness multipliers inside a cut, outside in. None exceeds the wood itself.
+  const CARVED_LIP = .95, CARVED_BAND = .74, CARVED_CORE = .5;
+  const CARVED_CORE_SHARE = .3; // Most of a mass inside its lip that may take the darkest tone.
   const OUTLINE_MAX = 32; // Authored ink is darker than this; it is never carved.
   const HAFT = ['#3f3c36', '#46433b', '#504c43', '#59554b', '#3f3c35'];
   const DARK_HAFT = ['#413929', '#2c271c', '#2d281d'];
@@ -125,34 +128,65 @@
     return carved.map((value, p) => value || (wood[p] && distance[p] <= radius) ? 1 : 0);
   }
 
+  // Pixel lists of each 4-connected region of `mask`.
+  function regions(mask, width) {
+    const seen = new Uint8Array(mask.length);
+    const found = [];
+    for (let start = 0; start < mask.length; start++) {
+      if (!mask[start] || seen[start]) continue;
+      const cell = [start];
+      seen[start] = 1;
+      for (let n = 0; n < cell.length; n++) {
+        const p = cell[n], x = p % width;
+        for (const q of [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, p - width, p + width]) {
+          if (q >= 0 && mask[q] && !seen[q]) { seen[q] = 1; cell.push(q); }
+        }
+      }
+      found.push(cell);
+    }
+    return found;
+  }
+
   // Average colour of each connected run of wood, per pixel, so flattening a cut
   // never drags a dark grip and a pale shaft toward one shared tone.
   function cellTones(data, wood, width) {
     const tones = new Array(wood.length);
-    for (let start = 0; start < wood.length; start++) {
-      if (!wood[start] || tones[start]) continue;
-      const tone = [0, 0, 0], cell = [start];
-      tones[start] = tone;
-      for (let n = 0; n < cell.length; n++) {
-        const p = cell[n], x = p % width;
-        for (let c = 0; c < 3; c++) tone[c] += data[p * 4 + c];
-        for (const q of [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, p - width, p + width]) {
-          if (q >= 0 && wood[q] && !tones[q]) { tones[q] = tone; cell.push(q); }
-        }
-      }
-      for (let c = 0; c < 3; c++) tone[c] /= cell.length;
+    for (const cell of regions(wood, width)) {
+      const tone = [0, 0, 0];
+      for (const p of cell) for (let c = 0; c < 3; c++) tone[c] += data[p * 4 + c] / cell.length;
+      for (const p of cell) tones[p] = tone;
     }
     return tones;
   }
 
+  // Tone of every visible carved pixel: a light lip beside the outline, a broad
+  // mid-dark band, then a small darkest core. The core is sized per mass, so the
+  // band always covers more of it than the core does, however wide the motif is.
+  function carvedTones(carved, outline, depth, width, lipDepth) {
+    const factors = new Float32Array(carved.length);
+    for (const mass of regions(carved, width)) {
+      const inner = [];
+      for (const p of mass) {
+        if (outline?.[p]) continue;
+        factors[p] = CARVED_LIP;
+        if (depth[p] > lipDepth) inner.push(p);
+      }
+      if (!inner.length) continue;
+      const sorted = inner.map(p => depth[p]).sort((m, n) => m - n);
+      const coreAbove = sorted[Math.floor((sorted.length - 1) * (1 - CARVED_CORE_SHARE))];
+      for (const p of inner) factors[p] = depth[p] > coreAbove ? CARVED_CORE : CARVED_BAND;
+    }
+    return factors;
+  }
+
   // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darker
-  // than the wood around it, deepening toward its middle, with extra shadow on
+  // than the wood around it, stepping down toward its middle, with extra shadow on
   // the upper-left wall; `outline` pixels are then inked solid black. `rim` is how
-  // far the outline reaches into a mass, so the gradient starts inside it.
+  // far the outline reaches into a mass, so the tones start inside it.
   function cutPixels(data, wood, carved, width, height, { outline = null, rim = 0, band = 4 } = {}) {
-    const edge = .95, middle = .52; // Light beside the outline so it stays readable; never brighter than the wood.
     const depth = carvedDepth(carved, width, height);
     const tones = cellTones(data, wood, width); // Read before any pixel is changed.
+    const factors = carvedTones(carved, outline, depth, width, rim + Math.max(1, Math.round(band / 4)));
     const wall = Math.max(1, Math.round(rim + band / 2));
     const carvedAt = (x, y) => x >= 0 && y >= 0 && x < width && y < height && !!carved[y * width + x];
     let cut = 0;
@@ -162,8 +196,7 @@
       let factor = 1;
       if (carved[p]) {
         cut++;
-        const t = Math.max(0, Math.min(1, (depth[p] - rim - 1) / band));
-        factor = edge + (middle - edge) * t * t * (3 - 2 * t);
+        factor = factors[p];
         if (!carvedAt(x - wall, y - wall)) factor *= .85;
         for (let c = 0; c < 3; c++) data[i + c] = tones[p][c] + (data[i + c] - tones[p][c]) * CARVED_SHADING_KEPT;
       } else if (carvedAt(x - wall, y - wall)) factor = 1.25; // Lower-right lip catches light.

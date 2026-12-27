@@ -30,6 +30,12 @@ for (let i = 0; i < darkArt.length; i += 4) darkArt.set([60, 50, 40, 255], i);
 window.WoodEngraving.cutPixels(darkArt, wood, carved, width, height, { rim: 1, band: 4 });
 assert(darkArt[(15 * width + 15) * 4] < 60, 'dark wood is darkened too, never brightened');
 assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
+// Across a wide mass the mid-dark band covers more than the darkest core.
+const flat = new Uint8ClampedArray(width * height * 4).fill(200);
+window.WoodEngraving.cutPixels(flat, wood, carved, width, height, { rim: 1, band: 4 });
+const tally = {};
+for (let y = 12; y < 25; y++) for (let x = 12; x < 25; x++) { const v = flat[(y * width + x) * 4]; tally[v] = (tally[v] || 0) + 1; }
+assert(tally[148] > tally[100] && tally[100] > 0, `band ${tally[148]} vs core ${tally[100]}`);
 console.log('wood engraving: ok');
 
 // The art's own highlight is muted inside a cut and left alone outside it.
