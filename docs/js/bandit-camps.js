@@ -2163,11 +2163,17 @@
     for (let i=0; i<bonusCount; i++) {
       const extraPool = deps.rollLootPool('banditChest', {zoneId, encounterTier: tier, bonusReward:true});
       const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
-      const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
-      const options = trinkets.length ? trinkets : candidates;
+      const trinketSystem = window.TrinketSystem; // Shared collection authority for fort and bandit chest bonus rewards.
+      const trinkets = candidates.filter(([key]) => {
+        if (!key.startsWith('trinket_')) return false;
+        const status = trinketSystem?.collectionStatus?.(key.slice(8)); // Count registered and Pack copies before granting another bonus.
+        return status && status.remaining > status.packed;
+      });
+      const nonTrinkets = candidates.filter(([key]) => !key.startsWith('trinket_')); // A capped trinket cannot consume a flawless lock bonus.
+      const options = trinkets.length ? trinkets : nonTrinkets;
       const random = () => window.GameRandom?.random?.() ?? Math.random(); // Existing single bonus draw.
-      const preferred = trinkets.length ? window.TrinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
-      const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
+      const preferred = trinkets.length ? trinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
+      const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus stays one actual reward, even after the collection is full.
       const extra = {[choice[0]]: choice[1]};
       const grant = () => {
         const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
