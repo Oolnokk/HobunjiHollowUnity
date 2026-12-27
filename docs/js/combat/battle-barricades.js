@@ -17,7 +17,8 @@
 //   swings decides the outcome, never their damage. Enemies hack at a barricade
 //   that stops them reaching someone.
 // - Fire (torches, thrown torches, burning ground) and real blasts destroy one.
-// - Shots only stop: nothing here listens to projectile damage.
+// - Shots only stop: nothing here listens to projectile damage. The player's
+//   own, fired from up on the back panel, pass over the wall they stand on.
 (() => {
   'use strict';
   const TUNING = Object.freeze({
@@ -30,6 +31,7 @@
     hits: 5, // Melee swings to bring one down.
     burnS: 5,
     crateBlastRadius: 1.1, // Same cut as the fort gate: a smashed crate's puff is not a blast.
+    fireOverSlack: 0.3, // World units under the highest climb from which shots still pass over.
     swingGapS: 0.12, // One swing reaches sweepMelee through several passes in the same instant.
   });
   const INSET = 0.07; // Planks stand just inside the tile, so neighbours' boards do not overlap.
@@ -309,14 +311,14 @@
     }
     return lit;
   }
-  function igniteTorchSegment(area, start, end, maxT = 1, radius = 0) {
+  function igniteTorchSegment(area, start, end, maxT = 1, radius = 0, pass = null) {
     if (!barricades.length) return false;
     const T = window.THREE, box = new T.Box3(), point = new T.Vector3();
     const finish = start.clone().lerp(end, Math.max(0, Math.min(1, maxT)));
     const reach = finish.distanceTo(start), ray = new T.Ray(start, finish.sub(start).normalize());
     let nearest = null, best = reach + 1e-4;
     for (const b of barricades) {
-      if (b.area !== area || b.burnLeft !== null) continue;
+      if (b.area !== area || b.burnLeft !== null || pass?.has(b.id)) continue;
       box.copy(b.box).expandByScalar(Math.max(0.04, radius || 0));
       const d = box.containsPoint(start) ? 0 : ray.intersectBox(box, point)?.distanceTo(start) ?? Infinity;
       if (d <= best) { nearest = b; best = d; }
@@ -426,11 +428,28 @@
     const tile = tilePx(), x = actor.x / tile, z = actor.y / tile, b = at(Math.floor(x), Math.floor(z));
     return !!b && rampRise(local(b, x, z).depth) > SIDE_STEP;
   };
-  // Depth at which this body's hips clear the top.
-  function climbDepth() {
+  // How high this body climbs: until its hips clear the top.
+  function climbRise() {
     const hips = Number(deps?.getPlayerHipHeight?.()) || 0.5;
-    return RAMP_FOOT + slant * Math.max(0, Math.min(RAMP_TOP, TUNING.height + TUNING.hipsAboveTop - hips));
+    return Math.max(0, Math.min(RAMP_TOP, TUNING.height + TUNING.hipsAboveTop - hips));
   }
+  const climbDepth = () => RAMP_FOOT + slant * climbRise();
+
+  // ── Firing from on top ───────────────────────────────────────────
+  // The barricades of the wall the player is up on; empty for anyone else.
+  function firingOver(actor) {
+    if (!barricades.length || !actor || actor !== deps?.getPlayer?.()) return [];
+    const tile = tilePx(), x = actor.x / tile, z = actor.y / tile, b = at(Math.floor(x), Math.floor(z));
+    if (!b || b.area !== deps.getCurrentArea() || rampRise(local(b, x, z).depth) < climbRise() - TUNING.fireOverSlack) return [];
+    return barricades.filter(o => o.area === b.area && o.dx === b.dx && o.dz === b.dz && (b.dx ? o.col === b.col : o.row === b.row));
+  }
+  // Collider ids a shot this actor looses now flies past, or null.
+  function shotPass(actor) {
+    const wall = firingOver(actor);
+    return wall.length ? new Set(wall.map(b => b.id)) : null;
+  }
+  // The same wall, for the reticle: its planks must not pull the aim onto themselves.
+  const aimIgnoreRoots = actor => firingOver(actor).map(b => b.group).filter(Boolean);
   // Would walking to (x, z) carry the player higher than they climb, or onto a ramp through its side?
   // `feetY`: airborne, where only clearing the top gets past that height.
   function blocksClimb(area, x, z, feetY = null) {
@@ -453,6 +472,6 @@
     return meshes;
   }
 
-  window.BattleBarricades = { TUNING, init, place, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, chargeStatus, chargeDisplayCode,
+  window.BattleBarricades = { TUNING, init, place, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
     debugSnapshot: () => ({ lastEvent, ...chargeStatus(), barricades: barricades.map(b => ({ id: b.id, area: b.area, col: b.col, row: b.row, dx: b.dx, dz: b.dz, y: b.y, height: b.height, hits: b.hits, burnLeft: b.burnLeft, planks: b.pieces.length })) }) };
 })();

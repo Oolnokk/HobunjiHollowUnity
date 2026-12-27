@@ -11,6 +11,7 @@
   const CELL=4; // Static broad-phase bucket width in world units.
   const roles=new Set(['solid','support','trigger','visual']); // Explicit intent; visual and trigger records do not block movement.
   const PLAYER_FOOTING_STEP=.35; // World units a flying player's feet may be under a climbable surface and still scramble onto it.
+  let ignored=null; // Collider ids the running shot sweep flies past (see ignoring()).
   let segmentSerial=0; // One visit stamp per swept query; no candidate Set in projectile/sight hot paths.
   const stats={queries:0,staticQueries:0,staticCandidates:0,registrations:0,gridSegments:0,gridCells:0,bodySweeps:0,segmentBuckets:0,segmentCandidates:0,groundRays:0,groundFallbacks:0,groundCells:0}; // Mobile diagnostics, not a separate update loop.
   const key=(x,z)=>x+','+z;
@@ -86,7 +87,7 @@
         const bucket=index.buckets.get(key(bx,bz));if(!bucket)continue;
         for(const record of bucket){
           stats.staticCandidates++;
-          if(record.role!=='solid'||(channel==='projectile'&&!record.blocksProjectiles))continue;
+          if(record.role!=='solid'||(channel==='projectile'&&!record.blocksProjectiles)||ignored?.has(record.id))continue;
           if(channel==='player'&&record.playerFooting&&!(Number.isFinite(playerFeetY)&&playerFeetY<record.playerFooting(x,z)-PLAYER_FOOTING_STEP))continue; // Climbable by the player, unless airborne below its surface.
           const b=record.bounds;
           if(x+half<=b.minX||x-half>=b.maxX||z+half<=b.minZ||z-half>=b.maxZ)continue;
@@ -178,6 +179,11 @@
     for(let node=object;node;node=node.parent)if(node===owner)return true;
     return false;
   }
+  // Runs one synchronous query pass as if the listed colliders were absent.
+  function ignoring(ids,run){
+    const before=ignored;ignored=ids;
+    try{return run();}finally{ignored=before;}
+  }
   function segmentHit(area,start,end,radius=0,ignoreOwner=null){
     return declaredSegmentHit(area,start,end,radius,radius,ignoreOwner,false);
   }
@@ -207,7 +213,7 @@
       const bucket=index.buckets.get(key(bx,bz));if(!bucket)continue;
       for(const record of bucket){
         if(record.segmentVisit===stamp)continue;record.segmentVisit=stamp;
-        if(record.role!=='solid'||(!body&&!record.blocksProjectiles)||belongsToOwner(record.owner,ignoreOwner))continue;
+        if(record.role!=='solid'||(!body&&!record.blocksProjectiles)||belongsToOwner(record.owner,ignoreOwner)||ignored?.has(record.id))continue;
         stats.segmentCandidates++;
         const b=record.bounds;
         let enter=0,exit=Math.min(1,best);
@@ -240,7 +246,7 @@
     let best=null;
     for(const record of bucket){
       const b=record.bounds;
-      if(!record.standable||b.maxY>maxY||b.maxY<minY||x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ)continue;
+      if(!record.standable||ignored?.has(record.id)||b.maxY>maxY||b.maxY<minY||x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ)continue;
       if(!best||b.maxY>best.y)best={id:record.id,y:b.maxY,kind:'declared'};
     }
     return best;
@@ -355,5 +361,5 @@
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
       latestChange:'WorldCollision: exact camera/shot ground traversal and declared-volume flight sweeps; native collision retained.'};
   }
-  return Object.freeze({gridSegmentFirst,heightBandEntry,gridGroundSegmentHit,registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({ignoring,gridSegmentFirst,heightBandEntry,gridGroundSegmentHit,registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });

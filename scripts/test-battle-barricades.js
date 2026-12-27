@@ -113,7 +113,21 @@ for (hips of [0.35, 0.6, 0.8]) {
   assert.equal(WorldCollision.blocksBox(area, x, 10.5, 0.16), true, 'nobody else climbs');
   assert.equal(B.blocksClimb(area, x - 0.05, 10.5), false);
   assert.equal(swing(), false, 'swings go over the top');
+  // Shots from up there fly past the wall stood on: its face, its top and its planks.
+  const pass = B.shotPass(player);
+  assert.equal(pass.size, 2);
+  const down = [new T.Vector3(x, B.TUNING.height + 0.05, 10.5), new T.Vector3(14, 0.4, 10.5)];
+  assert.ok(WorldCollision.segmentHit(area, ...down, 0.05), 'the face is in the way of a falling shot');
+  assert.equal(WorldCollision.ignoring(pass, () => WorldCollision.segmentHit(area, ...down, 0.05)), null);
+  assert.equal(WorldCollision.ignoring(pass, () => WorldCollision.blocksBox(area, 11.93, 10.5, 0.05, 0.8, 'projectile')), false);
+  assert.equal(WorldCollision.ignoring(pass, () => WorldCollision.sampleSupport(11.93, 10.5, { area })), null);
+  assert.equal(B.aimIgnoreRoots(player).length, 2);
+  assert.ok(WorldCollision.segmentHit(area, ...down, 0.05), 'only for that pass');
+  assert.equal(B.igniteTorchSegment(area, ...down, 1, 0.05, pass), false, 'a thrown torch goes over too');
+  assert.equal(B.shotPass({ ...player }), null, 'nobody else');
 }
+player.x = 10.5 * TILE;
+assert.equal(B.shotPass(player), null, 'not from the ground');
 assert.equal(WorldCollision.playerBlocksBox(area, 11.9, 10.5, 0.16, 0), true, 'the face is solid from the ground');
 assert.equal(WorldCollision.playerBlocksBox(area, 12.1, 10.5, 0.16, 0), true, 'and from the front');
 assert.ok(Math.abs(B.footingAt(area, 11.93, 10.5) - (B.TUNING.height - B.TUNING.ridge)) < 1e-6, 'the back panel meets the face just under its top');
