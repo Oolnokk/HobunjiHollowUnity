@@ -133,7 +133,8 @@
           }
           continue;
         }
-        let runs = [[span[0], span[0] + (span[1] - span[0]) * (0.9 + rng() * 0.17)]];
+        const [short, long] = panel.reach || [0.9, 1.07]; // How far up the panel a board stops, as fractions of it.
+        let runs = [[span[0], span[0] + (span[1] - span[0]) * (short + rng() * (long - short))]];
         for (const o of openings) {
           if (middle < o.u0 || middle > o.u1) continue;
           runs = runs.flatMap(([a, b]) => [[a, Math.min(b, o.v0)], [Math.max(a, o.v1), b]]);

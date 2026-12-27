@@ -106,15 +106,17 @@ for (hips of [0.35, 0.6, 0.8]) {
   player.x = 10.8 * TILE;
   const x = climb(), feet = B.footingAt(area, x, 10.5);
   assert.ok(Math.abs(feet + hips - B.TUNING.height - B.TUNING.hipsAboveTop) < 0.03, 'hips ' + hips);
-  assert.ok(x + 0.17 < 11.82, 'clear of the face');
-  assert.equal(WorldCollision.playerBlocksBox(area, x, 10.5, 0.16), false);
+  assert.ok(x < 11.93, 'behind the planks');
+  assert.equal(WorldCollision.playerBlocksBox(area, x, 10.5, 0.16, feet), false, 'the face does not stop a climber');
   assert.equal(WorldCollision.declaredBodyBlocks(area, x, 10.5, 0.16, feet, 1.25, 'player'), false);
   assert.equal(WorldCollision.declaredBodyBlocks(area, x, 10.5, 0.16, 0, 1.25, 'player'), true, 'not jumped into from below');
   assert.equal(WorldCollision.blocksBox(area, x, 10.5, 0.16), true, 'nobody else climbs');
   assert.equal(B.blocksClimb(area, x - 0.05, 10.5), false);
   assert.equal(swing(), false, 'swings go over the top');
 }
-assert.equal(WorldCollision.playerBlocksBox(area, 11.9, 10.5, 0.16), true, 'the face is solid');
+assert.equal(WorldCollision.playerBlocksBox(area, 11.9, 10.5, 0.16, 0), true, 'the face is solid from the ground');
+assert.equal(WorldCollision.playerBlocksBox(area, 12.1, 10.5, 0.16, 0), true, 'and from the front');
+assert.ok(Math.abs(B.footingAt(area, 11.93, 10.5) - (B.TUNING.height - B.TUNING.ridge)) < 1e-6, 'the back panel meets the face just under its top');
 const body = (x, y) => ({ body: { x, y, z: 10.5 } });
 context.RangedWeapons = { actorHitbox: a => ({ center: a.body }) };
 assert.equal(B.stopsSwing(body(12.4, 0.8), body(11.2, 0.8)), true, 'ducked behind the face');

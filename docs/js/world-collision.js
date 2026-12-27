@@ -263,7 +263,7 @@
   function playerBlocksBox(area,x,z,half=0,feetY=null,worldY=null){
     if(!validBox(x,z,half))return true;
     stats.queries++;
-    return !!(staticHit(area,x,z,half,worldY,'player')||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
+    return !!(staticHit(area,x,z,half,worldY,'player',half,feetY)||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
       ||(root.FurnitureTableSystem?.blocksPlayerBox ? root.FurnitureTableSystem.blocksPlayerBox(area,x,z,half,feetY,worldY) : root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY)));
   }
   // A raised actor occupies its entire vertical body interval, not just a
