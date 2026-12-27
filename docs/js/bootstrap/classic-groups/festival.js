@@ -14,7 +14,7 @@
     "js/festival-blossom-petals.js?v=20261119petalFallAudit2",
     "js/festival-blossom-hunt.js?v=20261208tileFrontier1",
     "js/festival-blossom-start-cue.js?v=20261119swatchDecal3",
-    "js/festival-blossom-ceremony.js?v=20261126h6301742",
+    "js/festival-blossom-ceremony.js?v=20261227hc57d19c",
     "js/festival-duels.js?v=20261207habd0bba",
     "js/festival-system.js?v=20261213maskRoots1",
     "js/festival-dialogue.js?v=20261208clock60Audit2",
