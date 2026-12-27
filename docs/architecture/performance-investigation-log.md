@@ -1,5 +1,33 @@
 # Performance investigation log
 
+## 27 Dec 2026 (forts): four garrisons per zone, and forts built after the loading screen
+
+Input: a 19 s trace from the player (build ff15399, a fight outside a ruined fort): about 8 fps in every second, median frame 97 ms, main-thread bound. `Commit` is 6.3 ms of thread time per frame against 1.1 in the 13 Dec trace; that is not explained yet. `CpuProfiler::StartProfiling` (about 2 s) is not game work.
+
+Three builds were run headless (WebGPU on SwiftShader, Northern Cliffs; pure JS inside `runFrame`, native calls and one-off building/chunk builds left out): a5c2195 (before forts), 5d8c6ee (24 Dec), ff15399.
+
+| ms per frame | before forts | 24 Dec | 27 Dec | this change |
+|---|---|---|---|---|
+| zone entry | 83 | 88 | 90 | 88 |
+| at a fort | - | 87 | 133 | 107 |
+| `updateHostiles` at a fort | - | 8.0 | 33.2 | 17.2 |
+| of it, `computeBanditLos` | - | 0 | 16.3 | 7.2 |
+| `walkScene` at a fort | - | 4.9 | 10.0 | 7.1 |
+| scene nodes, entry / fort | 3,895 / - | 4,225 / 4,346 | 6,460 / 7,763 | 3,699 / 5,076 |
+
+One run each, random worlds, 20-64 frames, so small differences mean nothing; in the 24 Dec run no guard had noticed the player. An empty arena and one with ten grunts showed no function that got slower between builds.
+
+**Cause.** Forts per zone went from 1-2 to 4, and `RuinedForts.tick` created every garrison in the zone (24 bandits in that run) wherever the player stood. Distant ones sleep, but their hidden rigs were still walked by every matrix update. Awake ones trace sight rays.
+
+**Changed.**
+- Guards and sentries are created once a player is within 40 tiles of the fort (they are hidden beyond 18 anyway).
+- `hidden-static-matrix-skip.js` passes over a sleeping bandit's rig after one walk (`userData.dormantActor`, set by `wilderness-simulation-lod.js`).
+- `DynamicSurfaces.sweep`: a sight ray works out each surface's bounds once, not once per 0.2-tile step (3.5 -> 0.3 ms).
+- `acceleratedRaycast` rejects a mesh by its bounding sphere before checking its draw range.
+- `RuinedForts.preparingArrival` holds the loading screen until fort exteriors, roofs and banners are built. `tick` does not run behind that screen, so all of it used to happen in the first seconds of play. Co-op has no covered arrival and still builds them in play.
+
+**Seen, not changed.** An NPC's schedule can build a whole town interior while the player is in the wilderness: the temple took 2.1 s of JS in 10-120 ms pieces, 1.5 s of it `applySurfaceGrowth`. Nothing here was measured on the player's machine.
+
 ## 27 Dec 2026: the player's 2D breathing redrew the whole portrait on every refresh
 
 Input: a 9 s trace from the player after the draw-count work (118 frames, mean 75 ms; dry open forest, so not a like-for-like comparison with the earlier rainy fort fight at 107 ms). `tickPlayer` recomposited the portrait 29 times, about 14 ms each and up to 50 ms: `negotiateBeardHood` 166 ms of `getImageData`, `portraitFitsBounds` 177 ms. A breathing hood is warped by a continuously changing amount, so neither the beard/hood result cache nor the coverage proof could ever match.

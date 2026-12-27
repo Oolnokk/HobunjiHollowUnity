@@ -240,6 +240,15 @@ for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
 
 let saves = 0;
 forts.init({ TILE: 32, save: () => saves++, showToast: () => {} });
+{ // Guards are only made for a fort some player is near; an area with no scene never holds the loading screen.
+  const at = x => ({ TILE: 32, save() {}, showToast() {}, zoneScenes: new Map(), getPlayer: () => ({ x: x * 32, y: 15 * 32 }) });
+  forts.init(at(50));
+  assert(forts._test.playerNear({ anchorX: 10, anchorY: 10 }, 'zone'));
+  assert.strictEqual(forts.preparingArrival('zone'), false);
+  forts.init(at(60));
+  assert(!forts._test.playerNear({ anchorX: 10, anchorY: 10 }, 'zone'));
+  forts.init({ TILE: 32, save: () => saves++, showToast: () => {} });
+}
 const stamp = () => ({ site: { x: 10, y: 10, w: 15, h: 15 }, anchorX: 10, anchorY: 10 });
 assert.strictEqual(forts.sitesForZone('zone', 0, stamp).length, 0, 'zero forts places nothing');
 const [hideout] = forts.sitesForZone('zone', 1, stamp);

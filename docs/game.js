@@ -29772,7 +29772,7 @@
         updateCameraPosition();
         window.RuntimeFrameScheduler.checkpoint('pre-render');
         renderWorldPasses(now);
-        if (!rigsPending && staticReady && !arrivalArtPending && !window.BanditCamps?.isZonePreparing?.(currentArea)) loader.markAreaPrepared?.(generation);
+        if (!rigsPending && staticReady && !arrivalArtPending && !window.BanditCamps?.isZonePreparing?.(currentArea) && !window.RuinedForts?.preparingArrival?.(currentArea)) loader.markAreaPrepared?.(generation);
       }
 
       window.RigMapChangeReset?.init({ getCurrentArea: () => currentArea, npcWalkers });

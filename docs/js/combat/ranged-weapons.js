@@ -1103,6 +1103,10 @@
 
   // Elevated floors are DynamicSurfaces support planes, not necessarily voxel solids.
   function dynamicSupportHitT(start, end, radiusWorld) {
+    const sweep = window.DynamicSurfaces?.sweep;
+    return sweep ? sweep(() => sweptSupportHitT(start, end, radiusWorld)) : sweptSupportHitT(start, end, radiusWorld);
+  }
+  function sweptSupportHitT(start, end, radiusWorld) {
     const sample = (window.WorldCollision || window.DynamicSurfaces)?.sampleSupport;
     if (typeof sample !== 'function') return null;
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;

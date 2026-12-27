@@ -61,6 +61,17 @@ head.scale.y = 1; plane.updateMatrixWorld();
 assert.equal(painted.length, 2);
 assert.equal(api.sync(new Canvas(), null), false, 'unrecorded pixels never replace the art');
 
+// A blink or breath hands over front art only: the back texture must not be rebuilt and uploaded again.
+painted.length = 0;
+api.sync(portrait, portrait);
+assert.deepEqual(painted.map(p => p.face), ['front', 'back']);
+painted.length = 0;
+api.sync(portrait, null);
+assert.deepEqual(painted.map(p => p.face), ['front']);
+painted.length = 0;
+head.scale.y = .75; plane.updateMatrixWorld();
+assert.deepEqual(painted.map(p => p.face), ['front', 'back'], 'a new head size still redraws both faces');
+
 // Wiring: every place that copies portrait pixels carries the runs, and the player records too.
 for (const file of ['world-portrait-life.js', 'npc-wardrobe.js', 'dialogue-content.js', 'npc-dance-presentation-runtime.js']) assert.match(read(file), /PortraitHeadResize\?\.copy\(/, file);
 assert.match(read('../game.js'), /PortraitHeadResize\?\.mark\(profile\)/);

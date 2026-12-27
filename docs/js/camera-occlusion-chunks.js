@@ -179,12 +179,14 @@
         && (!geometry.index || ArrayBuffer.isView(geometry.index.array));
     }
 
-    function eligible(mesh) {
+    function eligible(mesh) { return boundedByGeometry(mesh) && drawAligned(mesh.geometry); }
+
+    // The geometry's bounding sphere holds everything this mesh can be hit on.
+    function boundedByGeometry(mesh) {
       const geometry = mesh.geometry;
       if (!geometry?.isBufferGeometry || !geometry.attributes?.position || mesh.material === undefined) return false;
       if (mesh.isSkinnedMesh || mesh.isInstancedMesh) return false;
-      if (geometry.morphAttributes?.position?.length) return false;
-      return drawAligned(geometry);
+      return !geometry.morphAttributes?.position?.length;
     }
 
     // three raycasts only geometry.drawRange (intersected with material groups).
@@ -377,7 +379,7 @@
         const position = geometry.attributes.position, index = geometry.index;
         if (known.position === position && known.positionCount === position.count && known.indexCount === (index === null ? 0 : index.count)) return original.call(this, raycaster, intersects);
       }
-      if (!stats.enabled || !(raycaster.far < ACCEL_MAX_BOUNDED_FAR) || !eligible(this)) return original.call(this, raycaster, intersects);
+      if (!stats.enabled || !(raycaster.far < ACCEL_MAX_BOUNDED_FAR) || !boundedByGeometry(this)) return original.call(this, raycaster, intersects);
       const origin = raycaster.ray.origin, far = raycaster.far, direction = raycaster.ray.direction;
       // Raycaster requires a unit direction; three's own sphere rejection is only exact for one, so a malformed
       // ray keeps three's untouched behavior rather than a different (chunk-sized) rejection.
@@ -387,6 +389,7 @@
       // [0, far]: a mesh nowhere near the boom costs one sphere test, and never triggers a chunk build.
       if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
       if (!segmentTouchesSphere(origin, direction, far, sphere.copy(geometry.boundingSphere).applyMatrix4(this.matrixWorld))) return;
+      if (!drawAligned(geometry)) return original.call(this, raycaster, intersects); // After the reject: most meshes are nowhere near the ray.
       const info = infoFor(this);
       if (info === null) return original.call(this, raycaster, intersects);
       stats.chunkedCalls++;

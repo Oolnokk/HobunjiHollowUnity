@@ -43,6 +43,13 @@ delete bandit._banditTentExit;
 tick();
 assert.equal(sleeping(), true, 'normal distant sleep resumes once the exit is complete');
 
+const group = { visible: true, userData: {} }; // The matrix walk's cue (js/hidden-static-matrix-skip.js) follows sleep and wake.
+bandit.avatarRef = { group };
+bandit.state = 'chase'; tick();
+assert.equal(group.userData.dormantActor, null);
+bandit.state = 'idle'; tick();
+assert.deepEqual({ ...group.userData.dormantActor }, { walked: false });
+
 assert.equal(reg.distanceToNearestPlayer(0, 0), 0);
 assert.equal(reg.distanceToNearestPlayer(5, 0, { areaId: 'nowhere', strict: true }), Infinity);
 console.log('simulation LOD multiplayer tests passed');
