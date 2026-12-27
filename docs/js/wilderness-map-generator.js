@@ -3747,6 +3747,8 @@
         if (map.entry && (entryDist < spec.minEntry || entryDist > (spec.maxEntry || Infinity))) continue;
         const rect = { x, y, w: size, h: size };
         if ((map.runtimeClearings || []).some(other => placementRules.gapToNearest(rect, [other]) * scale < (spec.apart?.[other.use] || 0))) continue;
+        // Levelling must not move the cliff a den is cut into.
+        if (spec.denGap && (map.objects || []).some(o => o.type === 'animalDen' && placementRules.gapToNearest(rect, [o]) * scale < spec.denGap)) continue;
         const centre = tileAt(x + (size >> 1), y + (size >> 1));
         let cost = 0;
         // The rim is checked too: the fold turns a cliff edge beside the patch
@@ -3781,6 +3783,20 @@
     const clearing = { use: spec.use, x: best.x, y: best.y, w: size, h: size };
     placed.push(clearing);
     (map.runtimeClearings ||= []).push(clearing);
+  }
+
+  // A second pass, once camps have their pads and dens have their cliffs but
+  // before any tree or rock goes down: ground for two more ruined forts
+  // (campLifecycle.fortsPerZone). A map without the room simply gets fewer.
+  const EXTRA_FORT_PADS = Object.freeze(['pad_fort_a', 'pad_fort_b'].map(id =>
+    medium(id, 'fort', { minEntry: 48, apart: { far: 48, fort: 48, near: 24, open: 24, big: 24 }, denGap: 12 })));
+  function reserveExtraFortClearings() {
+    if (!RUNTIME_PAD_ZONES.includes(settings.zoneMapId)) return;
+    const shared = rng;
+    rng = makeRng(settings.seed + ':fort-pads'); // Leaves the draws behind later scenery as they were.
+    const placed = (map.runtimeClearings || []).slice();
+    for (const spec of EXTRA_FORT_PADS) reserveRuntimeClearing(spec, placed);
+    rng = shared;
   }
 
   function stampLocales() {
@@ -8859,6 +8875,7 @@
     stampLocales(); // hand-authored locales get first pick of open ground
     placeCaves();
     placeAnimalDens();
+    reserveExtraFortClearings();
     placeVeteranLandmarkAnchors();
     placeRootTotems();
     generatePaths();

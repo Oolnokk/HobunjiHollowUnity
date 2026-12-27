@@ -5,7 +5,8 @@
 // is a full fort, or where none fits, a lone ruined tower (one lean, top sheared
 // off on a diagonal). Fort walls and keep carry shingled canopies
 // (js/ruined-fort-canopy.js) and crossbowmen/throwers; interiors have tilted
-// brick floors and ceilings (js/ruined-fort-interior.js).
+// brick floors and ceilings (js/ruined-fort-interior.js). Every full fort is
+// badly damaged in one of several ways (js/ruined-fort-damage.js).
 //
 // A fort is a list of rectangular house pieces (curtain walls, corner towers,
 // gate towers, a keep, side ranges) around a central courtyard, built through
@@ -63,7 +64,7 @@
   // each size, largest first: [width, depth].
   const SIZES = [[15, 14], [13, 12], [11, 11]];
 
-  function layout(seed, size = 0) {
+  function layout(seed, size = 0, damage = null) {
     const rng = makeRng(seed);
     const [W, H] = SIZES[size];
     const gx = Math.floor(W / 2);
@@ -125,12 +126,28 @@
     // One crossbowman or thrower per side, so every approach is watched.
     // Along a section they stand mid-bay, clear of the canopy's posts (one every two tiles or less).
     const midBay = length => { const bays = Math.ceil(length / 2); return (Math.floor(bays / 2) + 0.5) / bays; };
-    const sentries = [['wall_w', 0.5, null], ['wall_e', 0.5, null], ['keep', null, 0.12], ['gate_e', 0.5, 0.5]].map(([id, fixedU, fixedV]) => {
-      const piece = pieces.find(q => q.id === id);
+    const plan = root.RuinedFortDamage?.apply({ variant: 'fort', seed, size, W, H, pieces, sections, solid, door, courtyard, gate: { x: gx - 1, y: H - 1, w: 3 } }, damage)
+      || { variant: 'fort', seed, size, W, H, pieces, sections, solid, door, courtyard, gate: { x: gx - 1, y: H - 1, w: 3 } };
+    // A sentry whose section fell leaves a hole in the list: saved deaths go by index.
+    plan.sentries = [['wall_w', 0.5, null], ['wall_e', 0.5, null], ['keep', null, 0.12], ['gate_e', 0.5, 0.5]].map(([id, fixedU, fixedV]) => {
+      const piece = plan.pieces.find(q => q.id === id);
+      if (!piece) return null;
       const u = fixedU ?? midBay(piece.w), v = fixedV ?? midBay(piece.h);
       return { piece, x: piece.x + piece.w * u, z: piece.y + piece.h * v };
     });
-    return { variant: 'fort', seed, size, W, H, pieces, sections, solid, door, courtyard, sentries, gate: { x: gx - 1, y: H - 1, w: 3 } };
+    // Roof levers whose tower fell stand in the open among its rubble instead.
+    plan.groundLevers = {};
+    const open = plan.courtyard.filter(t => t.y < plan.H - 1 && Math.abs(t.x - plan.door.x) > 1);
+    // Clear of standing masonry where possible, so a ladder still has somewhere to foot.
+    const hugs = t => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => plan.solid.has((t.x + dx) + ',' + (t.y + dy)));
+    const spare = open.some(t => !hugs(t)) ? open.filter(t => !hugs(t)) : open;
+    const pickLever = makeRng(seed ^ 0x1e7e);
+    for (const id of Object.keys(FIXED_LEVERS)) {
+      if (plan.pieces.some(q => q.id === id) || !spare.length) continue;
+      const [t] = spare.splice(Math.floor(pickLever() * spare.length), 1);
+      plan.groundLevers[id] = [t.x, t.y];
+    }
+    return plan;
   }
 
   function roofY(piece, x, z) {
@@ -209,7 +226,10 @@
     return out;
   }
 
-  function planFor(variant, seed, size) { return variant === 'tower' ? towerLayout(seed) : layout(seed, size); }
+  function planFor(variant, seed, size, damage) { return variant === 'tower' ? towerLayout(seed) : layout(seed, size, damage); }
+  // Forts saved before damage existed keep their footprint: a whole-footprint kind.
+  const damageOf = state => state.damage ?? (state.seed % (root.RuinedFortDamage?.WHOLE || 1));
+  const planOf = state => planFor(state.variant, state.seed, state.size, damageOf(state));
 
   // The stampable footprint: plain reserved ground plus one approach row
   // before the gate, with no locale objects.
@@ -332,18 +352,20 @@
   // One house piece: body, short roof wall, and a dark doorway when it has one.
   function pieceSurfaces(plan, piece, gaps) {
     const out = { faces: [], masks: [] };
-    out.transform = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]]
+    const stand = p => (p[1] >= piece.height - 0.001 ? [p[0], p[1] + roofY(piece, p[0], p[2]) - piece.height, p[2]]
       : flare(p, piece.x, piece.y, piece.x + piece.w, piece.y + piece.h, piece.height));
+    out.transform = p => settled(plan, stand(p), piece);
     const seed = plan.seed;
     const x0 = piece.x, z0 = piece.y, x1 = piece.x + piece.w, z1 = piece.y + piece.h, top = piece.height;
     if (piece.door === 's') {
-      const l = plan.door.x, r = l + 1, lintel = 1.5;
+      const l = plan.door.x, r = l + 1; // The doorway keeps its height however far the keep has sunk.
+      const lintel = Math.min(top - 0.1, 1.5 - (root.RuinedFortDamage?.sunk(plan, l + 0.5, z1, piece) || 0));
       addBox(out, seed, x0, z0, x1, z1, 0, top, { skip: 'st', outline: true });
       addSurface(out, seed, [[x0, 0, z1], [l, 0, z1], [l, top, z1], [x0, top, z1]], { outline: true });
       addSurface(out, seed, [[r, 0, z1], [x1, 0, z1], [x1, top, z1], [r, top, z1]], { outline: true });
       addSurface(out, seed, [[l, lintel, z1], [r, lintel, z1], [r, top, z1], [l, top, z1]], { noMask: true });
       out.faces.push({ id: 'door', tag: 'doorOpening', v: [[l, 0, z1 - 0.18], [r, 0, z1 - 0.18], [r, lintel, z1 - 0.18], [l, lintel, z1 - 0.18]]
-        .map(p => [p[0], p[1], p[2] + FLARE * (1 - p[1] / top)]) }); // Follows the battered wall.
+        .map(p => settled(plan, [p[0], p[1], p[2] + FLARE * (1 - p[1] / top)], piece)) }); // Follows the battered wall.
     } else addBox(out, seed, x0, z0, x1, z1, 0, top, { skip: 't', outline: true });
     addDeck(out, x0, z0, x1, z1, top);
     const y1 = top + PARAPET_H;
@@ -361,12 +383,28 @@
     const { x, y, w } = plan.gate;
     const x0 = x, x1 = x + w, z0 = y, z1 = y + 1;
     const arch = plan.sections.find(s => s.id === 'gatehouse');
-    out.transform = p => (p[1] >= WALL_H - 0.001 ? [p[0], p[1] + roofY(arch, p[0], p[2]) - WALL_H, p[2]]
+    const stand = p => (p[1] >= WALL_H - 0.001 ? [p[0], p[1] + roofY(arch, p[0], p[2]) - WALL_H, p[2]]
       : flare(p, -1, z0, -1, z1, WALL_H)); // Front and back only; its ends rest on the gate towers.
-    addBox(out, plan.seed, x0, z0, x1, z1, 1.9, WALL_H, { skip: 'ewt' });
+    out.transform = p => settled(plan, stand(p), arch);
+    const under = Math.min(1.96, 1.9 - (root.RuinedFortDamage?.sunk(plan, x + w / 2, z1, arch) || 0)); // Still clears a walker's head.
+    addBox(out, plan.seed, x0, z0, x1, z1, under, WALL_H, { skip: 'ewt' });
     addDeck(out, x0, z0, x1, z1, WALL_H);
-    addSurface(out, plan.seed, [[x0, 1.9, z0], [x1, 1.9, z0], [x1, 1.9, z1], [x0, 1.9, z1]], { noMask: true }); // Underside.
+    addSurface(out, plan.seed, [[x0, under, z0], [x1, under, z0], [x1, under, z1], [x0, under, z1]], { noMask: true }); // Underside.
     addParapet(out, plan.seed, 's', gaps, x0, z1 - PARAPET_T, x1, z1, WALL_H, WALL_H + PARAPET_H);
+    return out;
+  }
+
+  const settled = (plan, p, section) => root.RuinedFortDamage?.settle(plan, p, section) || p;
+
+  // Broken stumps and stones where sections fell or were torn away.
+  function rubbleSurfaces(plan) {
+    const out = { faces: [], masks: [], rubble: [] };
+    const busy = new Set(Object.values(plan.groundLevers).map(String));
+    for (const [x0, z0, x1, z1, high] of root.RuinedFortDamage.rubble(plan, makeRng(plan.seed ^ 0xfa11), busy)) {
+      const stone = [];
+      addBox(out, plan.seed, x0, z0, x1, z1, 0, high, { noMask: true, outline: stone });
+      if (high >= 0.2) out.rubble.push(stone);
+    }
     return out;
   }
 
@@ -380,19 +418,22 @@
   function exteriorPieces(plan) {
     if (plan.variant === 'tower') return [{ id: 'tower', surfaces: towerSurfaces(plan) }];
     const gaps = parapetGaps(plan);
-    return plan.pieces.map(piece => ({ id: piece.id, surfaces: pieceSurfaces(plan, piece, gaps) }))
-      .concat({ id: 'gate_arch', surfaces: gateSurfaces(plan, gaps) });
+    const out = plan.pieces.map(piece => ({ id: piece.id, surfaces: pieceSurfaces(plan, piece, gaps) }));
+    if (plan.gate) out.push({ id: 'gate_arch', surfaces: gateSurfaces(plan, gaps) });
+    if (plan.damage) out.push({ id: 'fallen', surfaces: rubbleSurfaces(plan) });
+    return out;
   }
 
   // ── Wall collision ────────────────────────────────────────────────
   // Each mass is solid inside the outline its own wonked, flared, leaning wall
   // faces make at the walker's height. Local tiles and heights.
+  const DOOR_SLACK = 0.35; // Door jambs lean with their wall.
   function wallCollision(plan) {
     const mass = (kind, quads) => {
       const all = quads.flat(), mid = axis => all.reduce((sum, v) => sum + v[axis], 0) / all.length, ys = all.map(v => v[1]);
       const xs = all.map(v => v[0]), zs = all.map(v => v[2]), minX = Math.min(...xs) - 1e-6, maxX = Math.max(...xs) + 1e-6;
       let minZ = Math.min(...zs);
-      if (maxX > plan.door.x - 0.1 && minX < plan.door.x + 1.1) minZ = Math.min(minZ, plan.door.y + 0.2); // ringAt pulls the doorway in this far.
+      if (maxX > plan.door.x - DOOR_SLACK && minX < plan.door.x + 1 + DOOR_SLACK) minZ = Math.min(minZ, plan.door.y + 0.2); // ringAt pulls the doorway in this far.
       return { kind, quads, deckAt: quads.deckAt, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map(),
         minX, maxX, minZ: minZ - 1e-6, maxZ: Math.max(...zs) + 1e-6 }; // Every ring of the mass lies inside these.
     };
@@ -415,7 +456,7 @@
           const q = lerp3(low, high, Math.max(0, Math.min(1, (h - low[1]) / (high[1] - low[1] || 1))));
           let z = q[2];
           // The front-door tile stays deep enough to stand on.
-          if (q[0] > plan.door.x - 0.1 && q[0] < plan.door.x + 1.1 && z > plan.door.y && z < plan.door.y + 1) z = Math.min(z, plan.door.y + 0.2);
+          if (q[0] > plan.door.x - DOOR_SLACK && q[0] < plan.door.x + 1 + DOOR_SLACK && z > plan.door.y && z < plan.door.y + 1) z = Math.min(z, plan.door.y + 0.2);
           ring.push([q[0], z]);
         }
       }
@@ -450,7 +491,8 @@
         const deck = m.deckAt(x, z)[1]; // Measured here: along a tilted roof the two ends of one rail differ by a step.
         if (feet < deck - 0.3 || feet > deck + PARAPET_H - 0.03) return false;
       } else if (feet !== null && feet > m.top - (m.kind === 'wall' ? 0.25 : 0.1)) return false;
-      const h = m.kind !== 'wall' ? (m.base + m.top) / 2 : feet === null ? BODY_H : Math.max(BODY_H, Math.min(feet + 0.5, m.top - 0.2));
+      const h = m.kind !== 'wall' ? (m.base + m.top) / 2 // A sunken wall can stand lower than a walker's waist and still stops them.
+        : feet === null ? Math.min(BODY_H, m.top - 0.05) : Math.max(Math.min(BODY_H, m.top - 0.05), Math.min(feet + 0.5, m.top - 0.2));
       return overlaps(ringAt(m, h), x, z, half);
     });
   }
@@ -463,12 +505,32 @@
   const roofPieces = plan => (plan.variant === 'tower' ? (plan.roofed ? [towerRoof(plan)] : []) : plan.sections);
   const FIXED_LEVERS = { tower_sw: [0, 1], tower_se: [1, 1] }; // Lever tiles that ladders leave free.
 
+  // The tile each outdoor lever stands on: on its tower, or in that tower's rubble.
+  function leverTiles(plan) {
+    return Object.entries(FIXED_LEVERS).map(([id, [dx, dz]]) => {
+      const p = plan.pieces.find(q => q.id === id);
+      return p ? [p.x + dx, p.y + dz] : plan.groundLevers[id];
+    }).filter(Boolean);
+  }
+
+  // Where an outdoor lever goes: its own tower's roof, or (when that tower fell,
+  // or no ladder can reach it) a tile of open ground. Returns { piece, tile }.
+  function leverSite(plan, access, lever) {
+    const piece = plan.pieces.find(p => p.id === lever.tower);
+    const run = piece && access.runs.find(r => r.includes(piece));
+    if (run && access.interior.concat(access.exterior).some(w => run.includes(w.piece))) return { piece, tile: [piece.x + lever.at[0], piece.y + lever.at[1]] };
+    if (plan.groundLevers[lever.tower]) return { piece: null, tile: plan.groundLevers[lever.tower] };
+    const used = new Set(access.exterior.flatMap(w => [w.foot.join(','), w.top.join(',')]).concat(leverTiles(plan).map(String)));
+    used.add(plan.door.x + ',' + plan.door.y);
+    const open = plan.courtyard.filter(t => !used.has(t.x + ',' + t.y));
+    const t = open[hash(plan.seed + lever.tower) % open.length];
+    return t ? { piece: null, tile: [t.x, t.y] } : null;
+  }
+
   function accessPlan(plan, spots) {
     const rng = makeRng(plan.seed ^ 0x1adde), pieces = roofPieces(plan), interior = [], exterior = [];
     const pick = list => list[Math.floor(rng() * list.length)];
-    const used = new Set(plan.variant === 'fort' ? Object.entries(FIXED_LEVERS).map(([id, [dx, dz]]) => {
-      const p = pieces.find(q => q.id === id); return (p.x + dx) + ',' + (p.y + dz);
-    }) : []);
+    const used = new Set(plan.variant === 'fort' ? leverTiles(plan).map(String) : []);
     const tilesIn = p => Array.from({ length: p.w * p.h }, (_, i) => [p.x + i % p.w, p.y + Math.floor(i / p.w)]);
     const free = (x, z) => !used.has(x + ',' + z);
     const sides = ([x, z]) => [[x, z + 1], [x + 1, z], [x - 1, z], [x, z - 1]];
@@ -589,27 +651,46 @@
     return floor;
   }
 
-  const floorCache = new Map(); // mapId -> corner heights
+  // How each room of a damaged fort has tipped; null in a tower, which leans its own way.
+  function liesFor(mapId) {
+    if (isTowerMapId(mapId) || !root.RuinedFortDamage) return null;
+    return root.RuinedFortDamage.rooms(planForMap(mapId), INTERIOR.rooms);
+  }
+  // The interior as furnishers see it: also which wall of each room leans in over the floor.
+  const dressed = mapId => ({ ...interiorFor(mapId), overhang: liesFor(mapId)?.map(lie => lie.overhang) });
+  // Bends a level-built group of this interior onto its floor, or null if it needs none.
+  function drapeFor(mapId) {
+    const lies = liesFor(mapId), interior = interiorFor(mapId);
+    return lies && (group => root.RuinedFortDamage.drape(root.THREE, group, { list: interior.rooms, lies, doors: interior.doors.concat([interior.exit]),
+      sample: (x, z) => floorHeightAt(mapId, Math.max(0, Math.min(interior.cols, x)), Math.max(0, Math.min(interior.rows, z))) }));
+  }
+  // Is this wall spot beside a doorway, where the jamb stands where a fitting would go?
+  const besideDoor = (interior, c, r, wall) => [...interior.doors, interior.exit].some(([x, y]) =>
+    Math.abs(x - c) + Math.abs(y - r) < 2 || (wall === 'n' || wall === 's' ? Math.abs(x - c) <= 1 && Math.abs(y - r) <= 1 : Math.abs(y - r) <= 1 && Math.abs(x - c) <= 1));
+
+  const floorCache = new Map(); // mapId|falls -> corner heights
 
   function floorFor(mapId) {
-    let heights = floorCache.get(mapId);
+    const lies = liesFor(mapId), key = mapId + '|' + (lies ? lies.map(l => l.sx + ',' + l.sz).join() : '');
+    let heights = floorCache.get(key);
     if (!heights) {
       const interior = interiorFor(mapId);
       const lean = isTowerMapId(mapId) ? leanFor(parseInt(mapId.slice(TOWER_PREFIX.length), 36) >>> 0) : null;
-      heights = root.RuinedFortInterior.cornerHeights(mapId, interior.cols, interior.rows, areasFor(interior), lean);
-      floorCache.set(mapId, heights);
+      heights = root.RuinedFortInterior.cornerHeights(mapId, interior.cols, interior.rows, areasFor(interior), lean, lies);
+      floorCache.set(key, heights);
     }
     return heights;
   }
 
   const furnitureCache = new Map(); // mapId -> pieces (js/ruined-fort-furnishing.js)
   function furnitureFor(mapId) {
-    let pieces = furnitureCache.get(mapId);
+    const key = mapId + '|' + (stateForMap(mapId)?.damage ?? '') + '|' + (stateForMap(mapId)?.size ?? '');
+    let pieces = furnitureCache.get(key);
     if (!pieces) {
       const interior = interiorFor(mapId), tower = isTowerMapId(mapId);
       const seed = parseInt(mapId.slice((tower ? TOWER_PREFIX : MAP_PREFIX).length), 36) >>> 0;
-      pieces = root.RuinedFortFurnishing.furnish({ ...interior, reserved: interior.levers.concat(interior.spawns, interior.ladderSpots.map(l => l.at), interior.stashes, [interior.captain]) }, tower, hash(seed));
-      furnitureCache.set(mapId, pieces);
+      pieces = root.RuinedFortFurnishing.furnish({ ...dressed(mapId), reserved: interior.levers.concat(interior.spawns, interior.ladderSpots.map(l => l.at), interior.stashes, [interior.captain]) }, tower, hash(seed));
+      furnitureCache.set(key, pieces);
     }
     return pieces;
   }
@@ -658,10 +739,7 @@
     };
     const cost = stepsFrom('ground');
     const taken = new Set(access.interior.flatMap(w => [w.hatch, w.arrive]).concat(access.exterior.flatMap(w => [w.top, w.foot])).map(String));
-    if (plan.variant === 'fort') for (const [id, [dx, dz]] of Object.entries(FIXED_LEVERS)) {
-      const p = plan.pieces.find(q => q.id === id);
-      taken.add([p.x + dx, p.y + dz].join(','));
-    }
+    if (plan.variant === 'fort') for (const tile of leverTiles(plan)) taken.add(tile.join(','));
     const spots = interior.stashes.map(tile => ({ tile, at: 'room' + roomOf(tile) }));
     access.runs.forEach((run, i) => {
       const way = access.interior.concat(access.exterior).find(w => run.includes(w.piece) || run.includes(w.from));
@@ -689,7 +767,8 @@
   function planForMap(mapId) {
     const tower = isTowerMapId(mapId);
     const seed = parseInt(mapId.slice((tower ? TOWER_PREFIX : MAP_PREFIX).length), 36) >>> 0;
-    return planFor(tower ? 'tower' : 'fort', seed, stateForMap(mapId)?.size ?? 0);
+    const state = stateForMap(mapId);
+    return planFor(tower ? 'tower' : 'fort', seed, state?.size ?? 0, damageOf({ seed, damage: state?.damage }));
   }
   const indoorStashes = mapId => stashPlan(planForMap(mapId), interiorFor(mapId)).indoor;
 
@@ -701,14 +780,14 @@
     const tall = furnitureFor(mapId).filter(f => TALL.test(f.itemKey))
       .flatMap(f => root.RuinedFortFurnishing.tilesOf(f)).map(([c, r]) => c + ',' + r);
     const busy = new Set(tall);
-    for (const s of root.RuinedFortLoot?.wallPlan(mapId, interior, purposesFor(mapId), tall) || []) busy.add(s.col + ',' + s.row); // Shelves and weapon holders hang there.
+    for (const s of root.RuinedFortLoot?.wallPlan(mapId, dressed(mapId), purposesFor(mapId), tall) || []) busy.add(s.col + ',' + s.row); // Shelves and weapon holders hang there.
     for (const [c, r] of interior.levers.concat(interior.ladderSpots.map(l => l.at))) busy.add(c + ',' + r);
-    const nearDoor = (c, r) => [...interior.doors, interior.exit].some(([x, y]) => Math.abs(x - c) + Math.abs(y - r) < 2);
-    return interior.rooms.flatMap(([x0, y0, x1, y1]) => {
+    const overhang = dressed(mapId).overhang;
+    return interior.rooms.flatMap(([x0, y0, x1, y1], room) => {
       const free = [];
       for (let c = x0; c <= x1; c++) free.push([c, y0, 'n'], [c, y1, 's']);
       for (let r = y0; r <= y1; r++) free.push([x0, r, 'w'], [x1, r, 'e']);
-      const open = free.filter(([c, r]) => !busy.has(c + ',' + r) && !nearDoor(c, r));
+      const open = free.filter(([c, r, wall]) => !busy.has(c + ',' + r) && wall !== overhang?.[room] && !besideDoor(interior, c, r, wall));
       const picked = [], wanted = (x1 - x0 + 1) * (y1 - y0 + 1) >= 12 ? 2 : 1;
       while (picked.length < wanted && open.length) {
         const [next] = open.splice(Math.floor(rng() * open.length), 1);
@@ -923,7 +1002,7 @@
     const state = stateForMap(mapId);
     if (!state) return;
     buildTraps(mapId, scene, state);
-    const plan = planFor(state.variant, state.seed, state.size);
+    const plan = planOf(state);
     for (const way of accessPlan(plan, interior.ladderSpots).interior) {
       const [col, row] = way.spot.at;
       const ladder = locks.buildLadder(root.THREE, scene, { col, row, wall: way.spot.wall, floorY: floorY(col, row), height: INTERIOR_WALL_H });
@@ -935,17 +1014,20 @@
           if (action !== 'obj_fort_climb' || !zi?.grid) return { ok: false, message: 'The hatch is jammed.' };
           const [x, z] = way.arrive;
           deps.exitBuilding({ outdoorSpawn: { area: state.zoneId, col: state.anchorX + x, row: state.anchorY + z,
-            roofTopY: elevationFor(zi, state) + roofTop(plan, way.piece, x, z) } });
+            roofTopY: elevationFor(zi, state) + roofPoint(plan, way.piece, x, z)[1] } });
           return { ok: true };
         },
       });
     }
   }
 
-  // Height of a roof above the fort's ground at a tile.
-  const roofTop = (plan, piece, x, z) => roofY(piece, x + 0.5, z + 0.5);
-  // A lone tower's deck leans with its masonry.
-  const roofShift = plan => (plan.variant === 'tower' ? { x: plan.lean.x * plan.leanAmount * RUIN_TOWER_H, z: plan.lean.z * plan.leanAmount * RUIN_TOWER_H } : { x: 0, z: 0 });
+  // The middle of a roof tile once tilted, sunk and leaning: [x, height above
+  // the fort's ground, z] in local tiles. A lone tower's deck leans with its masonry.
+  function roofPoint(plan, piece, x, z) {
+    const height = roofY(piece, x + 0.5, z + 0.5);
+    if (plan.variant !== 'tower') return settled(plan, [x + 0.5, height, z + 0.5], piece);
+    return [x + 0.5 + plan.lean.x * plan.leanAmount * RUIN_TOWER_H, height, z + 0.5 + plan.lean.z * plan.leanAmount * RUIN_TOWER_H];
+  }
 
   const elevationFor = (zi, state) => deps.NORMAL_TOP + (zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0) * deps.PLATEAU_UNIT;
 
@@ -978,9 +1060,9 @@
     const elevationY = elevationFor(zi, state);
     if (roofs.get(state.key)?.elevationY === elevationY) return;
     dropRoof(state.key);
-    const dispose = [], plan = planFor(state.variant, state.seed, state.size), shift = roofShift(plan);
+    const dispose = [], plan = planOf(state);
     for (const piece of roofPieces(plan)) for (let z = piece.y; z < piece.y + piece.h; z++) for (let x = piece.x; x < piece.x + piece.w; x++) {
-      const top = elevationY + roofTop(plan, piece, x, z), col = state.anchorX + x + shift.x, row = state.anchorY + z + shift.z;
+      const [px, py, pz] = roofPoint(plan, piece, x, z), top = elevationY + py, col = state.anchorX + px - 0.5, row = state.anchorY + pz - 0.5;
       dispose.push(root.WorldCollision.registerCollider({ area: zoneId, id: 'fort-roof:' + state.key + ':' + piece.id + ':' + x + ',' + z, role: 'support',
         blocksProjectiles: false, bounds: { minX: col, maxX: col + 1, minY: top - 0.1, maxY: top, minZ: row, maxZ: row + 1 } }));
     }
@@ -1052,13 +1134,13 @@
     const locks = root.RuinedFortLocks, interior = interiorFor(state.mapId), zoneId = state.zoneId;
     locks?.discard(zoneId, 'fort-lever:' + state.mapId + ':'); // Only this fort's: the zone may hold others.
     if (!locks || !roofPieces(plan).length) return;
-    const shift = roofShift(plan);
-    const place = ([x, z], y) => ({ col: state.anchorX + x, row: state.anchorY + z, y });
-    const onRoof = (piece, tile) => place(tile, entry.elevationY + roofTop(plan, piece, ...tile));
+    // col/row is the tile; x/z the settled world point above it.
+    const place = ([x, z], y, px = x + 0.5, pz = z + 0.5) => ({ col: state.anchorX + x, row: state.anchorY + z, y, x: state.anchorX + px, z: state.anchorY + pz });
+    const onRoof = (piece, tile) => { const [px, py, pz] = roofPoint(plan, piece, ...tile); return place(tile, entry.elevationY + py, px, pz); };
     const access = accessPlan(plan, interior.ladderSpots), fixed = []; // Hatches and ladders: nothing here moves or is picked by its mesh.
     for (const way of access.interior) {
       const at = onRoof(way.piece, way.hatch);
-      fixed.push(locks.buildHatch(root.THREE, entry.group, at.col + 0.5 + shift.x, at.y, at.row + 0.5 + shift.z));
+      fixed.push(locks.buildHatch(root.THREE, entry.group, at.x, at.y, at.z));
       const down = { id: entry.id + '_hatch_' + way.piece.id, label: 'Climb Down', area: zoneId, target: 'building', targetMapId: state.mapId,
         col: at.col, row: at.row, targetCol: way.spot.at[0], targetRow: way.spot.at[1], roofTopY: at.y };
       entry.zi.transitions?.push(down);
@@ -1070,24 +1152,25 @@
       const edge = { x: state.anchorX + way.foot[0] + 0.5 + dx * 0.5, z: state.anchorY + way.foot[1] + 0.5 + dz * 0.5 };
       const reach = way.from ? 0.3 : FLARE + 0.3; // Clear of the battered wall foot.
       const low = { x: edge.x - dx * reach, y: foot.y, z: edge.z - dz * reach };
-      const high = { x: edge.x + shift.x - dx * 0.05, y: top.y, z: edge.z + shift.z - dz * 0.05 };
+      const high = { x: edge.x + top.x - top.col - 0.5 - dx * 0.05, y: top.y, z: edge.z + top.z - top.row - 0.5 - dz * 0.05 };
       const clear = locks.ladderClearance(root.THREE, entry.group, low, high, { x: -dx, z: -dz });
       low.x -= dx * clear.low; low.z -= dz * clear.low;
       high.x -= dx * clear.high; high.z -= dz * clear.high;
       fixed.push(locks.buildOuterLadder(root.THREE, entry.group, low, high));
       entry.ladders.push(ladderRoute('fort-ladder:' + entry.id + ':' + way.piece.id, low, high, { x: -dx, z: -dz },
-        { x: top.col + 0.5 + shift.x, y: top.y, z: top.row + 0.5 + shift.z }));
+        { x: top.x, y: top.y, z: top.z }));
     }
     locks.bakeTogether?.(root.THREE, entry.group, fixed);
     stashPlan(plan, interior).roof.forEach(({ piece, tile }, i) => {
       const at = onRoof(piece, tile);
-      const chest = hiddenChest(entry.group, state, 'roof' + i, { area: zoneId, col: at.col, row: at.row, x: at.col + 0.5 + shift.x, y: at.y, z: at.row + 0.5 + shift.z });
+      const chest = hiddenChest(entry.group, state, 'roof' + i, { area: zoneId, col: at.col, row: at.row, x: at.x, y: at.y, z: at.z });
       if (chest) addObject(entry, at.col, at.row, at.y, chest);
     });
     const total = leverCount(state.mapId);
     interior.roofLevers.forEach((lever, i) => {
-      const piece = plan.pieces.find(p => p.id === lever.tower), index = interior.levers.length + i;
-      const at = onRoof(piece, [piece.x + lever.at[0], piece.y + lever.at[1]]);
+      const site = leverSite(plan, access, lever), index = interior.levers.length + i;
+      if (!site) return;
+      const at = site.piece ? onRoof(site.piece, site.tile) : place(site.tile, entry.elevationY);
       const keep = plan.pieces.find(p => p.id === 'keep'); // Outdoors the captain's door is somewhere in the keep.
       addObject(entry, at.col, at.row, at.y, locks.buildLever(root.THREE, entry.group, {
         area: zoneId, id: 'fort-lever:' + state.mapId + ':' + index, col: at.col, row: at.row, wall: lever.wall, floorY: at.y, total,
@@ -1102,14 +1185,16 @@
     const entry = nearestEntry(zoneId), state = entry?.state;
     if (!state) return null;
     if (entry.petMap) return entry.petMap;
-    const plan = planFor(state.variant, state.seed, state.size);
+    const plan = planOf(state);
     if (!roofPieces(plan).length) return null;
-    const shift = roofShift(plan), x0 = state.anchorX + shift.x, z0 = state.anchorY + shift.z;
+    // A tower's deck sits off its ground tiles by its lean; a fort's segments lean too little to matter here.
+    const first = roofPieces(plan)[0], [leanX, , leanZ] = plan.variant === 'tower' ? roofPoint(plan, first, first.x, first.y) : [first.x + 0.5, 0, first.y + 0.5];
+    const x0 = state.anchorX + leanX - first.x - 0.5, z0 = state.anchorY + leanZ - first.y - 0.5;
     const access = accessPlan(plan, interiorFor(state.mapId).ladderSpots);
     const runOf = piece => access.runs.findIndex(run => run.some(p => p.id === piece.id));
     const tiles = new Map(); // "col,row" in local tiles -> { run, y }
     access.runs.forEach((run, index) => {
-      for (const p of run) for (let z = p.y; z < p.y + p.h; z++) for (let x = p.x; x < p.x + p.w; x++) tiles.set(x + ',' + z, { run: index, y: entry.elevationY + roofTop(plan, p, x, z) });
+      for (const p of run) for (let z = p.y; z < p.y + p.h; z++) for (let x = p.x; x < p.x + p.w; x++) tiles.set(x + ',' + z, { run: index, y: entry.elevationY + roofPoint(plan, p, x, z)[1] });
     });
     const links = access.exterior.map((way, i) => ({ from: way.from ? runOf(way.from) : -1, to: runOf(way.piece),
       points: entry.ladders[i].nodes.map(n => ({ x: n.x, y: n.y, z: n.z })) }));
@@ -1138,8 +1223,13 @@
   function doorPoint(mapId) {
     const state = isFortMapId(mapId) && stateForMap(mapId);
     if (!state) return null;
-    const plan = planFor(state.variant, state.seed, state.size);
+    const plan = planOf(state);
     return { area: state.zoneId, col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
+  }
+
+  // Called with the interior's finished brick walls, to tip them with the floor.
+  function settleInterior(mapId, walls) {
+    if (isFortMapId(mapId)) drapeFor(mapId)?.(walls);
   }
 
   // Called once game.js has built the walls and furniture of a fort interior.
@@ -1148,12 +1238,12 @@
     await ensureBricks();
     const interior = interiorFor(mapId);
     const group = root.RuinedFortInterior.decorate(root.THREE, scene, {
-      rooms: areasFor(interior), doors: interior.doors, heights: floorFor(mapId), cols: interior.cols, rows: interior.rows, wallHeight: INTERIOR_WALL_H, wallBuilder: deps.wallBuilder,
+      rooms: areasFor(interior), doors: interior.doors, heights: floorFor(mapId), cols: interior.cols, rows: interior.rows, wallHeight: INTERIOR_WALL_H, wallBuilder: deps.wallBuilder, drape: drapeFor(mapId),
     });
     ceiling = { mapId, group };
     placeChests(mapId, scene, registerInteractable);
     buildFittings(mapId, scene, registerInteractable);
-    await root.RuinedFortLoot?.decorate({ mapId, scene, interior, purposes: purposesFor(mapId), pieces: furnitureFor(mapId), state: stateForMap(mapId),
+    await root.RuinedFortLoot?.decorate({ mapId, scene, interior: dressed(mapId), purposes: purposesFor(mapId), pieces: furnitureFor(mapId), state: stateForMap(mapId),
       floorAt: (col, row) => floorHeightAt(mapId, col + 0.5, row + 0.5), registerInteractable, alive: () => ceiling?.group === group });
   }
 
@@ -1203,42 +1293,76 @@
 
   // Called while BanditCamps seeds a zone. `stampSite(locale, rng, site, key,
   // crowded)` reserves ground (at `site` when restoring one, apart from other
-  // forts unless `crowded`) and returns the temporary-locale instance, or null
-  // when nothing fits. A saved fort that now stands too close moves. Every zone tries for
-  // `count` forts; each tries the fort sizes, largest first, then a lone tower.
-  // Returns one hideout site per fort that found room.
+  // forts unless `crowded` is true, or by at least `crowded` tiles when it is a
+  // number) and returns the temporary-locale instance, or null when nothing
+  // fits. A saved fort that now stands too close moves. Every zone tries for
+  // `count` forts. Each tries a whole fort, largest size first; where none fits,
+  // up to RAGGED_PER_SLOT torn ones with smaller footprints; failing that, a
+  // lone tower. Returns one hideout site per fort that found room.
+  const RAGGED_PER_SLOT = 2, RAGGED_GAP = 8, SIBLING = 100; // Extra ragged forts take slots 100+, 200+...
   function sitesForZone(zoneId, count, stampSite) {
     const world = root.__hobunjiPlayerProfile?.worldId || 'world';
     const keys = Array.from({ length: count }, (_, slot) => stateKey(zoneId, slot));
     for (const state of currentStates(zoneId)) if (!keys.includes(state.key)) keys.push(state.key); // A saved fort outlives a lowered count.
     const sites = [];
-    // Saved forts reclaim their ground before any new one looks for room.
-    for (const key of keys.slice().sort((a, b) => !!saved[b] - !!saved[a])) {
+    const damage = root.RuinedFortDamage, whole = damage?.WHOLE || 0, torn = damage ? damage.KINDS.length - whole : 0;
+    const turn = hash(world + '|damage|' + zoneId + '|' + cycle()); // Neighbours take different kinds in turn.
+    const sizes = (variantDamage) => [...SIZES.keys()].map(size => ['fort', size, variantDamage]);
+    const raggedChoices = from => Array.from({ length: torn }, (_, i) => whole + (from + i) % torn).flatMap(sizes);
+
+    // Stamps the first choice with room, restoring `state` or making a new one.
+    function place(key, slot, choices, gap) {
       let state = saved[key];
-      const slot = state?.slot ?? Math.max(0, keys.indexOf(key));
       const seed = hash(world + '|fort|' + key);
-      const choices = state ? [[state.variant || 'fort', state.size]]
-        : [...SIZES.keys()].map(size => ['fort', size]).concat([['tower', 0]]);
-      let plan = null, instance = null, moved = false;
-      for (const [variant, size] of choices) {
-        plan = planFor(variant, state?.seed ?? seed, size);
-        instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), state?.site || null, key);
+      let plan = null, instance = null, moved = false, chosen = null;
+      for (const [variant, size, kind] of choices) {
+        plan = planFor(variant, state?.seed ?? seed, size, kind);
+        chosen = kind;
+        const rng = () => makeRng(plan.seed ^ 0x51f0);
+        instance = stampSite(localeDef(plan), rng(), state?.site || null, key, state?.gap ?? false);
         if (!instance && state?.site) { // Too near another fort: new ground if there is any, else the old.
-          instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), null, key);
+          instance = stampSite(localeDef(plan), rng(), null, key);
           moved = !!instance;
-          if (!instance) instance = stampSite(localeDef(plan), makeRng(plan.seed ^ 0x51f0), state.site, key, true);
+          if (!instance) instance = stampSite(localeDef(plan), rng(), state.site, key, true);
+        }
+        if (!instance && !state && gap) { // A ragged sibling may stand closer than whole forts do.
+          instance = stampSite(localeDef(plan), rng(), null, key, gap);
+          if (instance) moved = 'near';
         }
         if (instance) break;
       }
-      if (!instance) { unfit.add(key); continue; }
-      if (moved) relocate(state, instance);
+      if (!instance) return null;
       if (!state) {
         const prefix = plan.variant === 'tower' ? TOWER_PREFIX : MAP_PREFIX;
         state = saved[key] = { key, slot, zoneId, variant: plan.variant, mapId: prefix + plan.seed.toString(36), seed: plan.seed, size: plan.size,
+          ...(plan.variant === 'fort' && chosen != null ? { damage: chosen } : {}), ...(moved === 'near' ? { gap } : {}),
           site: { ...instance.site }, anchorX: instance.anchorX, anchorY: instance.anchorY, occupantsCleared: false, deadSentries: [] };
         save();
-      }
+      } else if (moved) relocate(state, instance);
       sites.push({ profile: profileFor(state), state, site: instance.site });
+      return state;
+    }
+
+    // Saved forts reclaim their ground before any new one looks for room.
+    for (const key of keys.slice().sort((a, b) => !!saved[b] - !!saved[a])) {
+      const state = saved[key];
+      if (state) {
+        if (!place(key, state.slot || 0, [[state.variant || 'fort', state.size, damageOf(state)]])) unfit.add(key);
+        continue;
+      }
+      const slot = keys.indexOf(key);
+      const kind = whole ? (turn + slot) % whole : null;
+      const ragged = torn ? raggedChoices(turn + slot) : [];
+      const made = place(key, slot, sizes(kind).concat(ragged, [['tower', 0]]));
+      if (!made) { unfit.add(key); continue; }
+      if (!(made.damage >= whole && torn)) continue;
+      const used = new Set([made.damage]);
+      for (let n = 1; n < RAGGED_PER_SLOT; n++) {
+        const extra = slot + SIBLING * n;
+        const next = place(stateKey(zoneId, extra), extra, raggedChoices(turn + slot + n).filter(choice => !used.has(choice[2])), RAGGED_GAP);
+        if (!next) break;
+        used.add(next.damage);
+      }
     }
     return sites;
   }
@@ -1258,7 +1382,8 @@
   // of a fort here that a newly posted captain could still take, else null.
   // Stamps and saves nothing.
   function openSeatTier(zoneId, count) {
-    const open = Array.from({ length: count }, (_, slot) => stateKey(zoneId, slot)).some(key => (saved[key] ? !saved[key].hideoutGang : !unfit.has(key)));
+    const open = Array.from({ length: count }, (_, slot) => stateKey(zoneId, slot)).some(key => (saved[key] ? !saved[key].hideoutGang : !unfit.has(key)))
+      || currentStates(zoneId).some(state => !state.hideoutGang); // Ragged siblings seat captains too.
     return open ? MIN_TIER : null;
   }
 
@@ -1297,7 +1422,7 @@
     const gang = state.hideoutGang;
     const guards = courtyardSlots(gang);
     if (!inside) {
-      const plan = planFor(state.variant, state.seed, state.size);
+      const plan = planOf(state);
       const step = Math.max(1, Math.floor(plan.courtyard.length / Math.max(1, guards.length)));
       return guards.map((slot, i) => {
         const t = plan.courtyard[(i * step + Math.floor(step / 2)) % plan.courtyard.length];
@@ -1351,13 +1476,13 @@
       if (!cfg || deps.getCurrentArea() !== areaId) return;
       const rec = root.BanditCamps.registerHideout(profileFor(state), state, state.site, cfg);
       if (!rec) return;
-      const plan = planFor(state.variant, state.seed, state.size);
+      const plan = planOf(state);
       for (const [index, sentry] of plan.sentries.entries()) {
         if (deps.getCurrentArea() !== areaId || meshes.get(state.key) !== entry) return;
-        if (state.deadSentries?.includes(index)) continue;
+        if (!sentry || state.deadSentries?.includes(index)) continue;
         if ([...deps.hostileObjects].some(c => c.fortMapId === state.mapId && c.fortSentry === index && c.health > 0)) continue;
-        const post = { x: (state.anchorX + sentry.x) * deps.TILE, y: (state.anchorY + sentry.z) * deps.TILE,
-          surfaceY: entry.elevationY + roofY(sentry.piece, sentry.x, sentry.z) + 0.04 };
+        const [px, py, pz] = settled(plan, [sentry.x, roofY(sentry.piece, sentry.x, sentry.z), sentry.z], sentry.piece);
+        const post = { x: (state.anchorX + px) * deps.TILE, y: (state.anchorY + pz) * deps.TILE, surfaceY: entry.elevationY + py + 0.04 };
         const entity = await root.BanditCamps.spawnHideoutMember(rec, index, post.x, post.y, { areaId, fortMapId: state.mapId,
           rank: 'grunt', defOverride: { rangedWeaponKey: SENTRY_WEAPONS[index % SENTRY_WEAPONS.length] },
           extra: { hideoutSlot: null, fortSentry: index, rampartPost: post, ruinWaveAwareness: true } }); // Watches all round, not just its facing cone.
@@ -1416,7 +1541,8 @@
         tilt: { sx: 0, sz: 0, cx: anchorX + 3.5, cz: anchorY + 3.5 } }];
     }
     return plan.sections.map(q => ({ id: q.id, roofAxis: q.roofAxis, roofless: q.roofless, col: anchorX + q.x, row: anchorY + q.y, w: q.w, h: q.h, top: elevationY + q.height,
-      tilt: { sx: q.tilt.sx, sz: q.tilt.sz, cx: anchorX + q.tilt.cx, cz: anchorY + q.tilt.cz } }));
+      tilt: { sx: q.tilt.sx, sz: q.tilt.sz, cx: anchorX + q.tilt.cx, cz: anchorY + q.tilt.cz },
+      ...(plan.damage ? { plane: root.RuinedFortDamage.planeOf(q), run: plan.sections.findIndex(o => o.tilt === q.tilt) } : {}) }));
   }
 
   // A fort is dozens of house pieces, each with its own brick batch per face:
@@ -1445,7 +1571,16 @@
         mesh.parent.remove(mesh);
         local.decompose(mesh.position, mesh.quaternion, mesh.scale);
         plain.add(mesh);
+        // A sheared placement (a sunk, leaning roof) does not survive being split into position, turn and scale.
+        const rebuilt = new T.Matrix4().compose(mesh.position, mesh.quaternion, mesh.scale);
+        if (rebuilt.elements.some((v, i) => Math.abs(v - local.elements[i]) > 1e-4)) {
+          mesh.geometry = mesh.geometry.clone().applyMatrix4(local);
+          mesh.position.set(0, 0, 0);
+          mesh.quaternion.identity();
+          mesh.scale.set(1, 1, 1);
+        }
       }
+      mesh.matrixAutoUpdate = true;
     }
     root.HousePieceGen.mergeStaticMeshes?.(plain);
     group.add(plain);
@@ -1470,7 +1605,9 @@
     if ((tower && !plan.roofed) || !root.RuinedFortCanopy) return;
     try {
       await root.HousePieceGen.loadShingleGlb?.('assets/models/');
-      const built = root.RuinedFortCanopy.build(root.THREE, canopySections(plan, anchorX, anchorY, elevationY), makeRng(plan.seed ^ 0xca40), { topCoat: root.BrickTopCoat?.kindFor(zoneId, { fort: true }) });
+      const sections = canopySections(plan, anchorX, anchorY, elevationY)
+        .map(s => (s.plane ? { ...s, lie: root.RuinedFortDamage.worldMatrix(root.THREE, s.plane, anchorX, anchorY, elevationY) } : s)); // Sinks and leans with its masonry.
+      const built = root.RuinedFortCanopy.build(root.THREE, sections, makeRng(plan.seed ^ 0xca40), { topCoat: root.BrickTopCoat?.kindFor(zoneId, { fort: true }) });
       const posts = built.userData.posts || [];
       const canopy = batch(built);
       if (tower) { // Leans with the masonry below it.
@@ -1484,6 +1621,48 @@
       if (entry) entry.canopyRoom = canopyRoomProxy(plan, anchorX, anchorY, elevationY);
     } catch (error) {
       deps.debugLog?.('Ruined fort canopies unavailable: ' + error.message, 'warn');
+    }
+  }
+
+  // Banners on the towers' outer walls and beside the door, hung against the
+  // wall as it really stands (js/ruined-fort-banners.js), clear of any ladder.
+  async function addBanners(group, plan, anchorX, anchorY, elevationY, entry = null) {
+    const Banners = root.RuinedFortBanners;
+    if (!Banners) return;
+    const tower = plan.variant === 'tower';
+    const ladders = tower ? [] : accessPlan(plan, INTERIOR.ladderSpots).exterior.map(way => way.foot);
+    const blocked = s => ladders.some(([c, r]) => {
+      const dx = c + 0.5 - s.x, dz = r + 0.5 - s.z, out = dx * s.nx + dz * s.nz, along = Math.abs(dx * s.nz) + Math.abs(dz * s.nx);
+      return out > -0.6 && out < 1.2 && along < s.width / 2 + 0.45;
+    });
+    const list = Banners.sites(plan, RUIN_TOWER_H).map(site => {
+      for (const shift of [0, -1.1, 1.1]) { // Move along the wall rather than hang through a ladder.
+        const moved = { ...site, x: site.x + Math.abs(site.nz) * shift, z: site.z + Math.abs(site.nx) * shift };
+        const along = site.nz ? moved.x - site.box.x : moved.z - site.box.y, length = site.nz ? site.box.w : site.box.h;
+        if (along >= site.width / 2 && along <= length - site.width / 2 && !blocked(moved)) return moved;
+      }
+      return null;
+    }).filter(Boolean);
+    for (const site of list) { // Below a tilted or broken wall top.
+      site.top = tower ? Math.min(RUIN_TOWER_H, plan.roofed ? RUIN_TOWER_H : shearHeight(plan, site.x, site.z) - 0.4)
+        : Math.min(site.piece.height, roofY(site.piece, site.x, site.z)) - 0.1;
+      // How the sinking tipped this wall's courses, along the banner's own left to right.
+      const plane = !tower && plan.damage ? root.RuinedFortDamage.planeOf(site.piece) : null;
+      site.slope = plane ? plane.gx * site.nz - plane.gz * site.nx : 0;
+    }
+    const wallAt = (site, depth) => {
+      const p = [site.x, site.top - depth, site.z], { piece } = site;
+      const q = tower ? towerSurfaces(plan).transform(p)
+        : settled(plan, flare(p, piece.x, piece.y, piece.x + piece.w, piece.y + piece.h, piece.height), piece);
+      return [q[0] + anchorX, q[1] + elevationY, q[2] + anchorY];
+    };
+    try {
+      const banners = await Banners.hang(root.THREE, group, list, wallAt, makeRng(plan.seed ^ 0xba99));
+      if (!entry || !banners) return;
+      if (meshes.get(entry.key) === entry) entry.banners = banners;
+      else banners.userData.dispose(); // The fort went while the cloth was being dyed.
+    } catch (error) {
+      deps.debugLog?.('Ruined fort banners unavailable: ' + error.message, 'warn');
     }
   }
 
@@ -1504,20 +1683,22 @@
       return [[1, 5.58, 6, 6], [1, 1, 6, 1.42], [1, 1.42, 1.42, 5.58], [5.58, 1.42, 6, 5.58]].map(([x0, z0, x1, z1]) =>
         [x0, z0, x1, z1, 0, plan.roofed ? RUIN_TOWER_H : Math.max(1.75, shearHeight(plan, (x0 + x1) / 2, (z0 + z1) / 2)), lean]);
     }
-    const g = plan.gate;
-    return plan.pieces.map(q => [q.x, q.y, q.x + q.w, q.y + q.h, 0, roofY(q, q.x + q.w / 2, q.y + q.h / 2)])
-      .concat([[g.x, g.y, g.x + g.w, g.y + 1, 1.9, WALL_H]]);
+    // A damaged fort's boxes carry their segment's plane (8th entry), which sinks and leans them.
+    const g = plan.gate, plane = id => (plan.damage ? root.RuinedFortDamage.planeOf(plan.sections.find(s => s.id === id)) : null);
+    return plan.pieces.map(q => [q.x, q.y, q.x + q.w, q.y + q.h, 0, roofY(q, q.x + q.w / 2, q.y + q.h / 2), null, plane(q.id)])
+      .concat(g ? [[g.x, g.y, g.x + g.w, g.y + 1, 1.9, WALL_H, null, plane('gatehouse')]] : []);
   }
 
   function obstacleProxies(plan, anchorX, anchorY, elevationY) {
     const group = new root.THREE.Group();
     group.name = 'RuinedFortObstacles';
     const unseen = new root.THREE.MeshBasicMaterial({ visible: false }); // Raycast only; bricks are too costly to test.
-    for (const [x0, z0, x1, z1, bottom, top, lean] of solidBoxes(plan)) {
+    for (const [x0, z0, x1, z1, bottom, top, lean, plane] of solidBoxes(plan)) {
       const geometry = new root.THREE.BoxGeometry(x1 - x0 + FLARE, top - bottom, z1 - z0 + FLARE); // Half the batter, all round.
       geometry.translate(anchorX + (x0 + x1) / 2, (bottom + top) / 2, anchorY + (z0 + z1) / 2);
       if (lean) geometry.applyMatrix4(new root.THREE.Matrix4().set(1, lean.x, 0, 0, 0, 1, 0, 0, 0, lean.z, 1, 0, 0, 0, 0, 1));
       geometry.translate(0, elevationY, 0);
+      if (plane) geometry.applyMatrix4(root.RuinedFortDamage.worldMatrix(root.THREE, plane, anchorX, anchorY, elevationY));
       geometry.computeBoundingSphere();
       group.add(new root.THREE.Mesh(geometry, unseen));
     }
@@ -1537,7 +1718,11 @@
     const positions = [];
     for (const s of roofed) {
       const { sx, sz, cx, cz } = s.tilt;
-      const at = (x, z, up) => [x, s.top + sx * (x - cx) + sz * (z - cz) + up, z];
+      const lie = s.plane && root.RuinedFortDamage.worldMatrix(root.THREE, s.plane, anchorX, anchorY, elevationY), point = new root.THREE.Vector3();
+      const at = (x, z, up) => {
+        point.set(x, s.top + sx * (x - cx) + sz * (z - cz) + up, z);
+        return (lie ? point.applyMatrix4(lie) : point).toArray();
+      };
       const quad = (a, b, c, d) => positions.push(...a, ...b, ...c, ...a, ...c, ...d);
       const wall = (x0, z0, x1, z1) => quad(at(x0, z0, 0), at(x1, z1, 0), at(x1, z1, PLATE_HEIGHT), at(x0, z0, PLATE_HEIGHT));
       for (let c = s.col; c < s.col + s.w; c++) {
@@ -1577,7 +1762,7 @@
   function addGate(entry, plan, state) {
     const T = root.THREE;
     if (!plan.gate || state.gateDestroyed || !root.JuryRiggedWalls) return;
-    const g = plan.gate, y = entry.elevationY;
+    const g = plan.gate, y = entry.elevationY; // The boarding went up after the fort settled, so it stands true.
     const x0 = state.anchorX + g.x - 0.12, x1 = state.anchorX + g.x + g.w + 0.12, z = state.anchorY + g.y + 1;
     const group = root.JuryRiggedWalls.buildGroup(T, [{ id: 'fort_gate', corners: [
       [x0, y, z + 0.2], [x1, y, z + 0.2], [x1, y + 2.05, z + 0.05], [x0, y + 2.05, z + 0.05]] }], { seed: state.seed });
@@ -1692,6 +1877,7 @@
     if (!group?.children.length) obstacleGroups.delete(zoneId);
     if (entry.gate) releaseGate(entry.gate);
     entry.zi.scene.remove(entry.group);
+    entry.banners?.userData.dispose();
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.
     for (const t of entry.blocked) { const tile = entry.zi.grid?.[t.r]?.[t.c]; if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; delete tile.structureSolidAt; } }
     for (const transition of [entry.transition].concat(entry.hatches)) {
@@ -1713,7 +1899,7 @@
     await ensureBricks();
     if (deps.zoneScenes.get(zoneId) !== zi || meshes.get(state.key) !== existing) return;
     disposeFort(state.key);
-    const plan = planFor(state.variant, state.seed, state.size);
+    const plan = planOf(state);
     const tier = zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0;
     const elevationY = deps.NORMAL_TOP + tier * deps.PLATEAU_UNIT;
     const group = batch(buildExterior(plan, state.anchorX, state.anchorY, elevationY, state.zoneId));
@@ -1730,10 +1916,11 @@
     const postAt = (x, z, half, y) => y !== null && posts.some(p => Math.abs(x - p.x) < half + p.r && Math.abs(z - p.z) < half + p.r && y > p.y0 - 0.3 && y < p.y1 - 0.1);
     const unblock = root.AreaFootprintBlockers?.register('ruined-fort:' + id, { area: zoneId,
       blocksBox: (x, z, half, worldY) => postAt(x, z, half, worldY) || solid(x - state.anchorX, z - state.anchorY, half, worldY === null ? null : worldY - elevationY) });
-    for (const [x0, z0, x1, z1, bottom, top] of solidBoxes(plan)) { // Shots and sight stop against masonry, and fly over its roof.
+    for (const [x0, z0, x1, z1, bottom, height, , plane] of solidBoxes(plan)) { // Shots and sight stop against masonry, and fly over its roof.
       if (bottom > 0) continue; // The gate stays open.
       for (let r = Math.floor(z0); r < Math.ceil(z1); r++) for (let c = Math.floor(x0); c < Math.ceil(x1); c++) {
         const tile = zi.grid[state.anchorY + r]?.[state.anchorX + c];
+        const top = height + (plane ? plane.c + plane.gx * (c + 0.5) + plane.gz * (r + 0.5) : 0);
         if (tile) tile.structureCoverTopY = Math.max(tile.structureCoverTopY ?? -Infinity, elevationY + top);
       }
     }
@@ -1748,6 +1935,7 @@
     if (!obstacleGroups.has(zoneId)) obstacleGroups.set(zoneId, new root.THREE.Group());
     obstacleGroups.get(zoneId).add(entry.obstacles);
     addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry, state.zoneId);
+    addBanners(group, plan, state.anchorX, state.anchorY, elevationY, entry);
     addGate(entry, plan, state);
     root.NearbyVolumeCollision?.invalidate?.();
   }
@@ -1761,7 +1949,10 @@
     const area = deps.getCurrentArea();
     root.RuinedFortLocks?.tick(area, dt);
     root.RuinedFortTraps?.tick(area, dt);
-    if (ceiling?.mapId === area) ceiling.group.visible = (deps.getCamera?.()?.position.y ?? 0) < INTERIOR_WALL_H; // Never roofs over an overhead view.
+    if (ceiling?.mapId === area) { // Never roofs over an overhead view.
+      const eye = deps.getCamera?.()?.position;
+      ceiling.group.visible = (eye?.y ?? 0) < INTERIOR_WALL_H + (eye ? floorHeightAt(area, eye.x, eye.z) : 0);
+    }
     sinceTick += dt;
     if (sinceTick < 0.5) return;
     sinceTick = 0;
@@ -1788,8 +1979,8 @@
   }
 
   root.RuinedForts = { saplingSite,
-    petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
+    petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
-    _test: { rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
+    _test: { addBanners, leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

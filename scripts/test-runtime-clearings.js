@@ -17,6 +17,7 @@ const zones = read('config/porakaneki-camp.json').wildernessZones;
 const seeds = (process.argv[2] || 'a,b').split(',');
 const totals = {};
 let swappable = 0, maps = 0; // Maps with a second near pad for the next tent camp.
+let fortPads = 0; // The two extra forts' pads, over the maps that can hold any.
 let rough = 0; // Patches a plateau edge face reaches into; the camp then looks elsewhere.
 for (const zoneId of zones) for (const seed of seeds) {
   const workspace = generator.generateZoneWorkspace(zoneId, `clearing-${seed}`, locales);
@@ -30,6 +31,8 @@ for (const zoneId of zones) for (const seed of seeds) {
   assert.equal(uses('big'), 1, `${zoneId} ${seed}: the chief camps share one pad`);
   if (zoneId !== 'map_eastern_mire') assert(uses('far') === 2 && uses('open') === 2 && uses('near') >= 1,
     `${zoneId} ${seed}: forts, hunting camps and a moving tent camp have pads ${JSON.stringify(clearings.map(c => c.use))}`);
+  assert(uses('fort') <= 2, `${zoneId} ${seed}: at most two extra fort pads`);
+  if (zoneId !== 'map_eastern_mire') fortPads += uses('fort');
   for (const c of clearings) {
     totals[c.use] = (totals[c.use] || 0) + 1;
     const heights = new Set();
@@ -49,6 +52,7 @@ for (const zoneId of zones) for (const seed of seeds) {
     }
   }
 }
+assert(fortPads >= maps * 1.5, `${fortPads} extra fort pads over ${maps} maps`);
 assert(swappable >= maps * 0.8, `${swappable}/${maps} maps can move the tent camp between near pads`);
 const patches = Object.values(totals).reduce((a, b) => a + b, 0);
 assert(rough <= Math.ceil(patches * 0.03), `${rough}/${patches} patches have slope tiles`);
