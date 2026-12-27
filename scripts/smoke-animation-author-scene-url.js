@@ -337,11 +337,11 @@ async function main() {
     }
     console.log('Kiss reversed-role height and shoulder reach:', JSON.stringify(tallerFirst));
 
-    // Pahu at half-size is deliberately beyond the normal kneeling-only
+    // Pahu at 63% size is deliberately beyond the normal kneeling-only, but still has legs long enough to hop.
     // range. Test the actual procedural leg IK, not merely the math solver.
     const jumpPreview = await page.evaluate(() => {
       const api = window.MultiAvatarAnimationAuthor;
-      if (!api.__testScaleNpcAndRebuildKiss('pahu', .5)) throw Error('Rescaled kiss preset could not be rebuilt');
+      if (!api.__testScaleNpcAndRebuildKiss('pahu', .63)) throw Error('Rescaled kiss preset could not be rebuilt');
       const pair = api.kissPairDiagnostics();
       if (!pair.posteriorJump || pair.jumpWorld <= .01) throw Error('A 2x taller spouse must select the posterior-supported hop: ' + JSON.stringify(pair));
       const slider = document.getElementById('maaScrubber');

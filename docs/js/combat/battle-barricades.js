@@ -2,7 +2,8 @@
 // planking (js/jury-rigged-walls.js) raised in front of the character.
 //
 // Each is an upright face on the far side of its tile, taller than any playable
-// character, with a steep panel leaning on its back that stops short of the top.
+// character, with a steep panel leaning on its back that meets it just under the
+// top, leaving the face standing proud as a short ridge.
 // The player walks up that panel: height follows from position, so stepping
 // forward rises to fire over the wall and one step back ducks behind it. Every
 // species stops where its own hips sit just above the top (blocksClimb), and
@@ -16,7 +17,8 @@
 //   swings decides the outcome, never their damage. Enemies hack at a barricade
 //   that stops them reaching someone.
 // - Fire (torches, thrown torches, burning ground) and real blasts destroy one.
-// - Shots only stop: nothing here listens to projectile damage.
+// - Shots only stop: nothing here listens to projectile damage. The player's
+//   own, fired from up on the back panel, pass over the wall they stand on.
 (() => {
   'use strict';
   const TUNING = Object.freeze({
@@ -24,17 +26,20 @@
     maxActive: 6, // Raising another collapses the oldest.
     height: 1.65, // World units. The tallest playable character, the male Longoran, stands 1.56.
     slantDeg: 22, // The back panel's lean from upright.
-    rampTop: 1.42, // Where that panel ends, short of the top.
+    ridge: 0.15, // How far the face stands above where that panel meets it.
     hipsAboveTop: 0.06, // Where a climber stops.
     hits: 5, // Melee swings to bring one down.
     burnS: 5,
     crateBlastRadius: 1.1, // Same cut as the fort gate: a smashed crate's puff is not a blast.
+    fireOverSlack: 0.3, // World units under the highest climb from which shots still pass over.
     swingGapS: 0.12, // One swing reaches sweepMelee through several passes in the same instant.
   });
   const INSET = 0.07; // Planks stand just inside the tile, so neighbours' boards do not overlap.
   const BODY_RADIUS = 0.18; // Tiles: just over the player's walking footprint.
-  const FACE = Object.freeze({ from: 0.82, to: 0.97 }); // The upright face's depth in its tile, measured from the back.
-  const RAMP_FOOT = 0.04, SIDE_STEP = 0.35; // Depth the panel starts at; how high a step onto it from the side may be.
+  const FACE = Object.freeze({ from: 0.9, to: 0.97 }); // The upright face's depth in its tile, measured from the back: its planks only.
+  const PEAK = FACE.to - 0.04; // Depth of the face's planks.
+  const MEET = PEAK - 0.035; // Where the back panel's top rests against the back of them, without poking through.
+  const SIDE_STEP = 0.35; // How high a step onto the panel from the side may be.
   const BITE_RADIUS = 0.3, MIN_REMNANT = 0.14; // World units: plank removed per hit, and the shortest stub worth keeping.
   const BREACH = Object.freeze({ stuckS: 0.7, reachTiles: 0.75, driftTiles: 0.3, cooldownS: 1.1 }); // Enemies held up by a barricade.
 
@@ -75,9 +80,11 @@
 
   // ── Placement ────────────────────────────────────────────────────
   const slant = Math.tan(TUNING.slantDeg * Math.PI / 180);
+  const RAMP_TOP = TUNING.height - TUNING.ridge;
+  const RAMP_FOOT = MEET - RAMP_TOP * slant; // Depth the panel starts at, so that its top lands on the face.
   // Position inside a barricade's tile: depth from its back edge, and distance along the wall.
   const local = (b, x, z) => ({ depth: b.dx ? (b.dx > 0 ? x - b.col : b.col + 1 - x) : (b.dz > 0 ? z - b.row : b.row + 1 - z), side: b.dx ? z - b.row : x - b.col });
-  const rampRise = depth => Math.max(0, Math.min(TUNING.rampTop, (depth - RAMP_FOOT) / slant));
+  const rampRise = depth => Math.max(0, Math.min(RAMP_TOP, (depth - RAMP_FOOT) / slant));
   // The tile box between two depths, on the ground plane.
   function depthBounds(b, from, to) {
     const span = (origin, d) => d > 0 ? [origin + from, origin + to] : d < 0 ? [origin + 1 - to, origin + 1 - from] : [origin, origin + 1];
@@ -142,9 +149,9 @@
     const scene = deps.getActiveScene?.();
     if (scene && window.JuryRiggedWalls) buildVisual(b, scene);
     const solid = def => { const made = window.WorldCollision?.registerPhysicalProp?.({ area, owner: b.target, ...def }); if (made) b.disposers.push(made.dispose); };
-    solid({ id: b.id, bounds: { ...depthBounds(b, FACE.from, FACE.to), minY: ground - 0.3, maxY: b.box.max.y } }); // Sunk a little, so uneven ground leaves no gap to shoot under.
-    solid({ id: b.id + '_ramp', blocksProjectiles: false, standable: false, bounds: { ...depthBounds(b, 0, FACE.from), minY: ground - 0.3, maxY: ground + TUNING.rampTop },
-      playerFooting: (x, z) => b.y + rampRise(local(b, x, z).depth) });
+    const playerFooting = (x, z) => b.y + rampRise(local(b, x, z).depth); // The face too: the peak is close enough to touch it.
+    solid({ id: b.id, bounds: { ...depthBounds(b, FACE.from, FACE.to), minY: ground - 0.3, maxY: b.box.max.y }, playerFooting }); // Sunk a little, so uneven ground leaves no gap to shoot under.
+    solid({ id: b.id + '_ramp', blocksProjectiles: false, standable: false, bounds: { ...depthBounds(b, 0, FACE.from), minY: ground - 0.3, maxY: b.box.max.y }, playerFooting });
     barricades.push(b);
     return b;
   }
@@ -153,10 +160,11 @@
     const T = window.THREE, top = b.y + b.height, foot = b.y - 0.06;
     // A point `depth` into the tile and `along` the wall, counted so that panels wind towards the side they face.
     const point = (depth, along, y) => [b.x + b.dx * (depth - 0.5) + b.dz * along, y, b.z + b.dz * (depth - 0.5) - b.dx * along];
-    const half = 0.5 - INSET / 2, rampTop = b.y + TUNING.rampTop, front = FACE.to - 0.04;
-    b.group = window.JuryRiggedWalls.buildGroup(T, [
-      { id: 'face', corners: [point(front, -half, foot), point(front, half, foot), point(front, half, top), point(front, -half, top)] },
-      { id: 'ramp', corners: [point(RAMP_FOOT, half, foot), point(RAMP_FOOT, -half, foot), point(RAMP_FOOT + TUNING.rampTop * slant, -half, rampTop), point(RAMP_FOOT + TUNING.rampTop * slant, half, rampTop)] },
+    const half = 0.5 - INSET / 2;
+    const rampTop = b.y + RAMP_TOP;
+    b.group = window.JuryRiggedWalls.buildGroup(T, [ // No short boards: the ramp has to reach the face, and the face to stand above it.
+      { id: 'face', reach: [1, 1.04], corners: [point(PEAK, -half, foot), point(PEAK, half, foot), point(PEAK, half, top), point(PEAK, -half, top)] },
+      { id: 'ramp', reach: [1, 1.01], corners: [point(RAMP_FOOT, half, foot), point(RAMP_FOOT, -half, foot), point(MEET, -half, rampTop), point(MEET, half, rampTop)] },
     ], { seed: b.id });
     b.group.name = 'BattleBarricade';
     b.boards = b.group.children.find(child => child.isInstancedMesh);
@@ -303,14 +311,14 @@
     }
     return lit;
   }
-  function igniteTorchSegment(area, start, end, maxT = 1, radius = 0) {
+  function igniteTorchSegment(area, start, end, maxT = 1, radius = 0, pass = null) {
     if (!barricades.length) return false;
     const T = window.THREE, box = new T.Box3(), point = new T.Vector3();
     const finish = start.clone().lerp(end, Math.max(0, Math.min(1, maxT)));
     const reach = finish.distanceTo(start), ray = new T.Ray(start, finish.sub(start).normalize());
     let nearest = null, best = reach + 1e-4;
     for (const b of barricades) {
-      if (b.area !== area || b.burnLeft !== null) continue;
+      if (b.area !== area || b.burnLeft !== null || pass?.has(b.id)) continue;
       box.copy(b.box).expandByScalar(Math.max(0.04, radius || 0));
       const d = box.containsPoint(start) ? 0 : ray.intersectBox(box, point)?.distanceTo(start) ?? Infinity;
       if (d <= best) { nearest = b; best = d; }
@@ -412,7 +420,7 @@
     const b = barricades.length ? at(Math.floor(x), Math.floor(z)) : null;
     if (!b || b.area !== area) return null;
     const { depth } = local(b, x, z);
-    return depth <= FACE.from ? b.y + rampRise(depth) : null;
+    return depth <= PEAK ? b.y + rampRise(depth) : null;
   }
   const climbedBy = actor => {
     const player = deps?.getPlayer?.();
@@ -420,11 +428,28 @@
     const tile = tilePx(), x = actor.x / tile, z = actor.y / tile, b = at(Math.floor(x), Math.floor(z));
     return !!b && rampRise(local(b, x, z).depth) > SIDE_STEP;
   };
-  // Depth at which this body's hips clear the top.
-  function climbDepth() {
+  // How high this body climbs: until its hips clear the top.
+  function climbRise() {
     const hips = Number(deps?.getPlayerHipHeight?.()) || 0.5;
-    return RAMP_FOOT + slant * Math.max(0, Math.min(TUNING.rampTop, TUNING.height + TUNING.hipsAboveTop - hips));
+    return Math.max(0, Math.min(RAMP_TOP, TUNING.height + TUNING.hipsAboveTop - hips));
   }
+  const climbDepth = () => RAMP_FOOT + slant * climbRise();
+
+  // ── Firing from on top ───────────────────────────────────────────
+  // The barricades of the wall the player is up on; empty for anyone else.
+  function firingOver(actor) {
+    if (!barricades.length || !actor || actor !== deps?.getPlayer?.()) return [];
+    const tile = tilePx(), x = actor.x / tile, z = actor.y / tile, b = at(Math.floor(x), Math.floor(z));
+    if (!b || b.area !== deps.getCurrentArea() || rampRise(local(b, x, z).depth) < climbRise() - TUNING.fireOverSlack) return [];
+    return barricades.filter(o => o.area === b.area && o.dx === b.dx && o.dz === b.dz && (b.dx ? o.col === b.col : o.row === b.row));
+  }
+  // Collider ids a shot this actor looses now flies past, or null.
+  function shotPass(actor) {
+    const wall = firingOver(actor);
+    return wall.length ? new Set(wall.map(b => b.id)) : null;
+  }
+  // The same wall, for the reticle: its planks must not pull the aim onto themselves.
+  const aimIgnoreRoots = actor => firingOver(actor).map(b => b.group).filter(Boolean);
   // Would walking to (x, z) carry the player higher than they climb, or onto a ramp through its side?
   // `feetY`: airborne, where only clearing the top gets past that height.
   function blocksClimb(area, x, z, feetY = null) {
@@ -447,6 +472,6 @@
     return meshes;
   }
 
-  window.BattleBarricades = { TUNING, init, place, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, chargeStatus, chargeDisplayCode,
+  window.BattleBarricades = { TUNING, init, place, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
     debugSnapshot: () => ({ lastEvent, ...chargeStatus(), barricades: barricades.map(b => ({ id: b.id, area: b.area, col: b.col, row: b.row, dx: b.dx, dz: b.dz, y: b.y, height: b.height, hits: b.hits, burnLeft: b.burnLeft, planks: b.pieces.length })) }) };
 })();

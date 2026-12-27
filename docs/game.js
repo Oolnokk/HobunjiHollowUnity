@@ -23778,6 +23778,7 @@
           if (sitInteraction.phase !== 'active') return;
           if (activeAction === 'obj_stand') endSitInteraction();
           else if (activeAction === 'obj_eat_meal') window.FestivalSystem?.toggleSeatedMeal?.();
+          else if (activeAction === 'obj_meal_choice') window.FamilyMeals?.chooseFromBowl?.();
           else if (activeAction === 'calendar_wait') window.CalendarSystem?.openTimePassage?.('wait');
           else if (activeAction === 'temple_pray') window.TemplePrayerRestBlessings?.openMenu?.();
           return;
@@ -31495,7 +31496,8 @@
         // Every action supplied by an aimed world object is a world
         // interaction even if its id predates the obj_* naming convention.
         const objectActionIds = actionContext.objectActionIds; // Already captured during computeActionButtons; do not call getButtons a second time.
-        const isWorldInteraction = button => !sitInteraction && !ropeRide && !button?.controlState && (button?.worldInteraction
+        const seatedBowl = sitInteraction ? seatedWorldButton() : null;
+        const isWorldInteraction = button => (!sitInteraction || button === seatedBowl) && !ropeRide && !button?.controlState && (button?.worldInteraction
           || worldInputForButton(button, archLayout.slots.indexOf(button))
           || button?.contextualHeldItem
           || objectActionIds.has(button?.action)
@@ -31516,7 +31518,7 @@
         // melee-detonates it). Merged here so this stays the one prompt owner.
         const promptOnlyButtons = sitInteraction || ropeRide || archInteractionButton || btns.some(button=>button.controlState) ? null : (window.Shattercasks?.promptButtons?.() || null);
         const supplementalWorldButtons = worldRows ? worldPromptButtons(worldRows) : [];
-        const supplemental = supplementalWorldButtons.length ? supplementalWorldButtons : promptOnlyButtons;
+        const supplemental = seatedBowl ? [seatedBowl] : supplementalWorldButtons.length ? supplementalWorldButtons : promptOnlyButtons;
         const promptButtons = supplemental ? btns.concat(supplemental) : btns;
         const interactionButton = archInteractionButton || supplemental?.[0] || null;
         if (interactionButton) {
@@ -31535,7 +31537,7 @@
         window.WorldPopupText?.syncInteractionPrompts?.({
           buttons: promptButtons,
           root: interactionRoot,
-          enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused && !ropeRide,
+          enabled: (!sitInteraction || !!seatedBowl) && !menuOpen && !dialogueOpen && !paused && !ropeRide,
           scene: window.GridTileAccessors.getActiveScene(),
           promptInputs,
           showInputHints: true,
@@ -32692,9 +32694,14 @@
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat,
         isContextOverride: action=>!!ridingRopeControl() && (action==='action1'||action==='action2') }); // Block direct weapon input while the rope owns the two slots.
 
+      function seatedWorldButton() {
+        if (sitInteraction?.phase !== 'active' || menuOpen || dialogueOpen || paused || farmEditMode || sceneTransDir !== 0 || window.ControllerUI?.isActive?.()) return null;
+        return window.FamilyMeals?.bowlButton?.() || null;
+      }
+
       function prepareWorldInput(actionId) {
         if(areaLoadingGeneration()||window._desktopSelectionArc?.entryControllerStick?.())return null;
-        if (sitInteraction) return null; // Sitting relinquishes all world input offers, even overlapping bindings.
+        if (sitInteraction) return actionId === 'interactA' || actionId === 'interactB' ? seatedWorldButton() : null; // Only the meal bowl takes world input while seated.
         if (ridingRopeControl()) return null; // Overlapping world bindings relinquish their press to the exclusive rope arch.
         if (actionId === 'enterTravel') {
           if (!areaNavigationAvailable() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
@@ -36018,6 +36025,11 @@
         busy: () => !window.__hobunjiGameStarted || dialogueOpen || cutscenePreviewActive || farmEditMode || sceneTransDir !== 0 || isPlayerInCombat()
           || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
         npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
+        walker: id => npcWalkers.find(walker => !walker._doorstepVisitor && walker.rec?.id === id), // Table service watches the spouse arrive.
+        seatedAim: () => {
+          const pointer = isDesktop && activeCameraMode !== SHOULDER_SURF_MODE;
+          return { pointer, ray: window.InteractionTargeting.sampleCameraRay(camera, pointer ? _mouseNDC : currentCombatReticleNDC(), _shoulderSurfReticleRaycaster) };
+        },
       });
       window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
         hold: () => {

@@ -1196,16 +1196,148 @@
     return first;
   }
 
-  function terrainImpactForStep(p) {
-    const start = _projectileHitStart.set(p.prevX / deps.TILE, p.prevWorldY, p.prevY / deps.TILE);
-    const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
-    const radiusWorld = projectileCollisionRadiusWorld(p); // Terrain, floors, walls, and doors all sweep the visible opaque projectile width.
+  // A shot loosed from up on a barricade flies past that wall (BattleBarricades.shotPass).
+  const pastColliders = (ids, run) => ids ? window.WorldCollision.ignoring(ids, run) : run();
+  function terrainImpactForSegment(start, end, radiusWorld) {
     const shaftT = shaftCoverT(start, end, radiusWorld); // True voxel wall collision across stories.
     const floorT = dynamicSupportHitT(start, end, radiusWorld); // Registered support slabs intercept shots across stories.
     let first = steppedTerrainImpact(start, end, radiusWorld);
     if (shaftT !== null && (!first || shaftT <= first.t)) first = { kind: 'solid-tile', t: shaftT };
     if (floorT !== null && (!first || floorT < first.t)) first = { kind: 'floor', t: floorT };
     return first;
+  }
+
+  function terrainImpactForStep(p) {
+    const start = _projectileHitStart.set(p.prevX / deps.TILE, p.prevWorldY, p.prevY / deps.TILE);
+    const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
+    const radiusWorld = projectileCollisionRadiusWorld(p);
+    return pastColliders(p.passIds, () => terrainImpactForSegment(start, end, radiusWorld)); // Terrain, floors, walls, and doors all sweep the visible opaque projectile width.
+  }
+
+  // Thrown payloads (flasks, carried burdens) fly and collide like thrown weapons but
+  // drop far harder. The caller owns the visual and what happens at the contact point.
+  const THROWN_PAYLOAD = Object.freeze({
+    speedPxS: 900, // Thrown-weapon launch speed.
+    dropStartTiles: 1, gravityWorldS2: 22, // Heavy: thrown weapons hold true for 6 tiles and fall at 8.5.
+    radiusWorld: 0.12, stepS: 1 / 60, maxS: 6,
+  });
+  const _payloadStart = new THREE.Vector3(), _payloadEnd = new THREE.Vector3();
+
+  function createThrownFlight({ origin, direction, owner = null, team = 'player', areaId = null, radius = THROWN_PAYLOAD.radiusWorld, ignoreObject = null } = {}) {
+    if (!deps || !origin || !direction) return null;
+    const length = Math.hypot(direction.x, direction.y, direction.z);
+    if (!(length > AIM_EPSILON)) return null;
+    const speed = THROWN_PAYLOAD.speedPxS / deps.TILE / length;
+    return { owner, team, radius, ignoreObject, passIds: window.BattleBarricades?.shotPass(owner) || null, areaId: areaId ?? deps.getCurrentArea(), x: origin.x, y: origin.y, z: origin.z,
+      vx: direction.x * speed, vy: direction.y * speed, vz: direction.z * speed, traveled: 0, ageS: 0 };
+  }
+
+  function thrownContact(f, start, end, actors) {
+    const radius = f.radius;
+    const terrain = pastColliders(f.passIds, () => terrainImpactForSegment(start, end, radius));
+    let first = terrain ? { kind: terrain.kind, t: terrain.t } : null;
+    const limit = first?.t ?? 1;
+    const take = (hit, t) => { if (hit && t <= limit + AIM_EPSILON && (!first || t <= first.t)) first = { ...hit, t }; };
+    const cover = pastColliders(f.passIds, () => window.NearbyVolumeCollision?.segmentHit?.(start, end, radius, false, f.ignoreObject) || null); // Also reads declared colliders.
+    if (cover) take({ kind: 'cover', coverHit: cover }, cover.t);
+    const cask = window.Shattercasks?.projectileHit?.(start, end, radius, limit, f.areaId, f.ignoreObject) || null;
+    if (cask) take({ kind: 'shattercask', shatterHit: cask }, cask.t);
+    if (actors) { // Same admission as weapon projectiles: players strike hostiles; hostiles strike players, pets and each other.
+      const hostile = nearestHostileHit(start, end, radius, f.areaId, f.owner);
+      if (hostile) take({ kind: 'actor', actor: hostile.creature }, hostile.interval.enter);
+      if (f.team !== 'player') {
+        for (const pl of deps.players || window.ActorRegistry?.getPlayers?.() || [deps.player]) {
+          if (!pl || pl === f.owner || !projectileTargetEligible(pl, f.areaId, true)) continue;
+          const interval = segmentHitboxInterval(start, end, actorHitbox(pl), radius);
+          if (interval) take({ kind: 'actor', actor: pl }, interval.enter);
+        }
+        const pet = nearestPlayerCompanionHit(start, end, radius, f.areaId);
+        if (pet) take({ kind: 'actor', actor: pet.creature }, pet.interval.enter);
+      }
+    }
+    return first;
+  }
+
+  // Moves the flight forward and returns the first contact, or null while airborne.
+  function advanceThrownFlight(f, dt, actors = true) {
+    let left = Math.max(0, dt);
+    while (left > 1e-9) {
+      const h = Math.min(THROWN_PAYLOAD.stepS, left); left -= h;
+      f.ageS += h;
+      const start = _payloadStart.set(f.x, f.y, f.z);
+      // Drop onset uses 3D distance, so a steep lob still comes back down.
+      const g = f.traveled >= THROWN_PAYLOAD.dropStartTiles ? THROWN_PAYLOAD.gravityWorldS2 : 0;
+      const end = _payloadEnd.set(f.x + f.vx * h, f.y + f.vy * h - 0.5 * g * h * h, f.z + f.vz * h);
+      f.vy -= g * h;
+      f.traveled += start.distanceTo(end);
+      const contact = thrownContact(f, start, end, actors);
+      f.x = start.x + (end.x - start.x) * (contact?.t ?? 1);
+      f.y = start.y + (end.y - start.y) * (contact?.t ?? 1);
+      f.z = start.z + (end.z - start.z) * (contact?.t ?? 1);
+      if (!contact && f.ageS < THROWN_PAYLOAD.maxS) continue;
+      const result = contact || { kind: 'expired', t: 1 };
+      result.point = { x: f.x, y: f.y, z: f.z };
+      if (result.kind === 'ground') { // The sweep stops a radius above the floor; report the floor itself.
+        const ground = deps.worldSurfaceY(f.x * deps.TILE, f.z * deps.TILE);
+        if (Number.isFinite(ground)) result.point.y = ground;
+      }
+      return result;
+    }
+    return null;
+  }
+
+  // advanceThrownFlight plus the world's own reaction to being struck.
+  function stepThrownFlight(f, dt) {
+    const contact = advanceThrownFlight(f, dt);
+    if (contact?.coverHit) contact.coverHit.onImpact?.();
+    if (contact?.shatterHit) window.Shattercasks.hitProjectile(contact.shatterHit, f.team === 'player', f.owner || deps.player, { knockbackPxS: 0, direction: { x: f.vx, z: f.vz } });
+    return contact;
+  }
+
+  // Where this throw would land right now. No side effects; `actors: false` predicts world geometry only.
+  function predictThrownFlight(options, { actors = true } = {}) {
+    const f = createThrownFlight(options);
+    if (!f) return null;
+    const contact = advanceThrownFlight(f, THROWN_PAYLOAD.maxS + THROWN_PAYLOAD.stepS, actors);
+    return contact && { ...contact, timeS: f.ageS };
+  }
+
+  // NPC throws: the launch pitch whose dropping path passes through the aim point
+  // (45 degrees, the longest lob, when it is out of reach).
+  function thrownLobDirection(origin, point) {
+    const dx = point.x - origin.x, dz = point.z - origin.z, distance = Math.hypot(dx, dz), rise = point.y - origin.y;
+    if (!(distance > AIM_EPSILON)) return thrownAimDirection(origin, point);
+    const speed = THROWN_PAYLOAD.speedPxS / deps.TILE, straight = THROWN_PAYLOAD.dropStartTiles;
+    const heightAt = pitch => {
+      const cos = Math.cos(pitch), sin = Math.sin(pitch), straightX = straight * cos;
+      if (distance <= straightX) return distance * Math.tan(pitch);
+      const t = (distance - straightX) / (speed * cos);
+      return straight * sin + speed * sin * t - 0.5 * THROWN_PAYLOAD.gravityWorldS2 * t * t;
+    };
+    let low = Math.atan2(rise, distance), high = Math.max(low, Math.PI / 4);
+    if (heightAt(high) > rise) {
+      for (let i = 0; i < 20; i++) { const mid = (low + high) / 2; if (heightAt(mid) < rise) low = mid; else high = mid; }
+    }
+    return new THREE.Vector3(dx / distance * Math.cos(high), Math.sin(high), dz / distance * Math.cos(high));
+  }
+
+  // Hand-to-aim-point launch direction. A hostile under the camera ray takes the aim, as for thrown weapons.
+  function thrownAimDirection(origin, point, ray = null) {
+    const from = new THREE.Vector3(origin.x, origin.y, origin.z);
+    let target = new THREE.Vector3(point.x, point.y, point.z);
+    const camera = ray ? normalizedAimRay(ray) : null;
+    if (camera) {
+      const end = camera.origin.clone().addScaledVector(camera.direction, camera.origin.distanceTo(target));
+      let nearest = null;
+      for (const hostile of deps.hostileObjects) {
+        if (!projectileTargetEligible(hostile, deps.getCurrentArea())) continue;
+        const interval = segmentHitboxInterval(camera.origin, end, actorHitbox(hostile), THROWN_PAYLOAD.radiusWorld);
+        if (interval && (!nearest || interval.enter < nearest.enter)) nearest = interval;
+      }
+      if (nearest) target = camera.origin.clone().lerp(end, (nearest.enter + nearest.exit) / 2);
+    }
+    const direction = target.sub(from);
+    return direction.lengthSq() > AIM_EPSILON ? direction.normalize() : null;
   }
 
   function embedProjectile(p, impact) {
@@ -1282,6 +1414,7 @@
     const trailColors = projectileTrailColors(afflictionBonuses, ammoPayload?.trailColors);
     const p = {
       itemKey, def, team, owner, mesh,
+      passIds: window.BattleBarricades?.shotPass(owner) || null, // Decided at release; stepping down mid-flight changes nothing.
       visual: mesh.userData.visual, facePivot: mesh.userData.facePivot,
       dungeonFire: shotOptions?.dungeonFire === true, // Only the first projectile in a player volley receives this one-shot enchantment.
       x: spawnX, y: spawnY, prevX: spawnX, prevY: spawnY, worldY, prevWorldY: worldY,
@@ -2161,7 +2294,8 @@
     const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
     const projectileRadius = projectileCollisionRadiusWorld(p); // Same opaque-pixel hitbox used by terrain, actors and breakable cover.
     const segmentLimit = Math.max(0, Math.min(1, Number(maxSegmentT) || 0));
-    const rawCoverHit = window.NearbyVolumeCollision?.segmentHit?.(start, end, projectileRadius) || null;
+    const findCover = () => window.NearbyVolumeCollision?.segmentHit?.(start, end, projectileRadius) || null; // Reads declared colliders too.
+    const rawCoverHit = p.passIds ? window.WorldCollision.ignoring(p.passIds, findCover) : findCover();
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const impactAt = t => { // Contact-specific damage and knockback; never sample the end-of-frame distance.
@@ -2182,7 +2316,7 @@
         window.BanditCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
         window.TribeCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
         window.RuinedForts?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
-        window.BattleBarricades?.igniteTorchSegment(p.areaId,start,end,fireLimit,projectileRadius);
+        window.BattleBarricades?.igniteTorchSegment(p.areaId,start,end,fireLimit,projectileRadius,p.passIds);
         window.DevRandomRuinHitPuzzles?.contactAdventuringTorchSegment?.(start,end,fireLimit,projectileRadius);
       }
       if (coverHit && (!nearest || coverHit.t <= nearest.interval.enter) && (!shatterHit || coverHit.t <= shatterHit.t)) {
@@ -3036,12 +3170,12 @@
     if (shotDistance > def.rangeTiles * RANGE_FALLOFF_DISTANCE_MULTIPLIER) return null;
 
     const targetPoint = start.clone().lerp(end, first.t); // Only the segment BEFORE the first candidate may obstruct it.
-    const cover = window.NearbyVolumeCollision?.segmentHit?.(start, targetPoint, radiusWorld);
-    if (cover && cover.t < 1 - AIM_EPSILON) return null;
-    if (shaftCoverT(start, targetPoint, radiusWorld) !== null) return null;
-    if (dynamicSupportHitT(start, targetPoint, radiusWorld) !== null) return null;
-    if (steppedTerrainImpact(start, targetPoint, radiusWorld)) return null;
-    return first.kind;
+    const blocked = pastColliders(window.BattleBarricades?.shotPass(deps.player), () => {
+      const cover = window.NearbyVolumeCollision?.segmentHit?.(start, targetPoint, radiusWorld); // Also reads declared colliders.
+      return (cover && cover.t < 1 - AIM_EPSILON) || shaftCoverT(start, targetPoint, radiusWorld) !== null
+        || dynamicSupportHitT(start, targetPoint, radiusWorld) !== null || !!steppedTerrainImpact(start, targetPoint, radiusWorld);
+    });
+    return blocked ? null : first.kind;
   }
   function wouldHitTarget(){
     const now=performance.now();
@@ -3093,6 +3227,7 @@
 
   window.RangedWeapons = {
     actorDebuffEntries,
+    createThrownFlight, stepThrownFlight, predictThrownFlight, thrownAimDirection, thrownLobDirection,
     init, applyConfig, traceLiquidSegment, throwAdventuringTorch, launchQuickThrow, startPlayerAction, cancelPlayerAction, playerActionLabel,
     triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold, playerAttackSpeed,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.
