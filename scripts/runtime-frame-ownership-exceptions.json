@@ -555,7 +555,7 @@
     "function": "openStandalone",
     "reason": "Single RAF defers focusing the freshly-opened standalone shipping dialog to the next paint after the DOM has been built/updated; not a loop.",
     "migrationStage": "not-planned",
-    "line": 358
+    "line": 428
   },
   {
     "file": "docs/js/ui-element-editor.js",
