@@ -39038,7 +39038,7 @@
         updateCameraPosition();
 
         if (liveMode) {
-          const cutsceneNpcIds = new Set((payload.actors || []).map(actor => actor.npcId).filter(Boolean)); // Canonical ids whose normal scheduled walkers must not appear behind their cinematic doubles.
+          const cutsceneNpcIds = new Set([...(payload.actors || []).map(actor => actor.npcId), ...(payload.hideNpcIds || [])].filter(Boolean)); // Scheduled walkers that must not appear: those with cinematic doubles, plus villagers the scene wants out of sight.
           for (const walker of npcWalkers) {
             if (!cutsceneNpcIds.has(walker?.rec?.id) || !walker?.root) continue;
             hiddenLiveWalkers.push({ walker, visible: walker.root.visible }); // Restored exactly on finish/error so schedules keep running without visual duplication.

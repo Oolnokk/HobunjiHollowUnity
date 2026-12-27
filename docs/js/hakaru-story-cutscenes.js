@@ -24,7 +24,7 @@
   const TEMPLE = Object.freeze(['map_i_temple', 'map_i_temple_basement', 'map_i_temple_basement_twins', 'map_i_temple_basement_hunundi']);
   const SCENES = Object.freeze({
     argument: Object.freeze({ mapId: 'map_i_temple_basement_twins', places: TEMPLE, together: TWINS, hearts: 2, flag: 'hakaruArgumentSeen' }),
-    papers: Object.freeze({ mapId: 'map_i_watchhouse', places: Object.freeze(['map_i_watchhouse']), hearts: 3, flag: 'hakaruPapersSeen', after: 'argument' }),
+    papers: Object.freeze({ mapId: 'map_i_watchhouse', places: Object.freeze(['map_i_watchhouse']), hearts: 4, flag: 'hakaruPapersSeen', after: 'argument' }),
   });
 
   const debug = { playing: null, lastPlayed: null, lastError: null, imageLoaded: null };
@@ -88,6 +88,7 @@
   function buildPapersScene(records, player) {
     return {
       version: 6, title: 'Hakaru — old paperwork', mapId: SCENES.papers.mapId,
+      hideNpcIds: [TWINS[0]], // Namu'i works the front desk here by day; she must not watch her own notice burn.
             actors: [
         { id: 'player', name: String(player?.nickname || 'Farmer'), isPlayer: true, worldC: 17, worldR: 7, rotation: 180, pose: 'standing' },
         { id: 'spearhead', name: 'Spearhead', npcId: SPEARHEAD, npcRecord: records.get(SPEARHEAD), worldC: 17, worldR: 5, rotation: 180, pose: 'standing' },

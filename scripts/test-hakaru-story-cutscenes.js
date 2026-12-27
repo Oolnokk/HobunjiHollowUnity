@@ -27,15 +27,15 @@ const revisit = async next => { area = 'town'; poll(); area = next; poll(); awai
 
 (async () => {
   assert.strictEqual(story.dueScene('map_i_temple'), null, 'strangers see nothing');
-  hearts = 3;
+  hearts = 4;
   assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene waits for the argument');
   assert.strictEqual(story.dueScene('map_i_temple'), 'argument', 'twins in different temple rooms still count');
   npcAreas.namui_u_hakaru = 'map_i_watchhouse';
   assert.strictEqual(story.dueScene('map_i_temple'), null, 'both twins must be inside the temple');
   npcAreas.namui_u_hakaru = 'map_i_temple_basement_hunundi';
-  seen.hakaruArgumentSeen = true; hearts = 2;
-  assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene needs the heart after the argument');
-  delete seen.hakaruArgumentSeen; hearts = 3;
+  seen.hakaruArgumentSeen = true; hearts = 3;
+  assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene needs four hearts');
+  delete seen.hakaruArgumentSeen; hearts = 4;
 
   await revisit('map_i_temple');
   assert.strictEqual(played.length, 1);
@@ -57,6 +57,7 @@ const revisit = async next => { area = 'town'; poll(); area = next; poll(); awai
     }
     assert.strictEqual(new Set(scene.stages.map(stage => stage.id)).size, scene.stages.length, 'stage ids are unique');
   }
+  assert(played[1].hideNpcIds.includes('namui_u_hakaru'), "Namu'i is out of sight for the paperwork");
   const ids = played[1].stages.map(stage => stage.id);
   assert(ids.indexOf('papers_image') < ids.indexOf('papers_read'), 'the picture shows before the translation');
 
