@@ -406,7 +406,7 @@
   <!-- In-game pants garment: skinned onto the procedural legs (rig data in config/pants-rigs.js, maths in js/pants-rig-core.js) -->
   <script src="config/pants-rigs.js?v=20261212kenkariAuthored2"></script>
   <script src="js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
-  <script src="js/pants-garment-renderer.js?v=20261213hea14175"></script>
+  <script src="js/pants-garment-renderer.js?v=20261227hff5f4b4"></script>
   <!-- Keeps the feet's outline/material-ID passes on the same matrix as their visible
        draw when PlayerBodyTransformComposer is composing a render-time body delta
        (mirrors procedural-hand-outline-parity.js's fix for the same class of bug). -->
@@ -567,7 +567,7 @@
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
   <script src="js/movement-block-debug.js?v=20261206preciseAudit3"></script>
   <script src="js/area-footprint-blockers.js?v=20261207analytical2"></script>
-  <script src="js/world-collision.js?v=20261224h4959742"></script> <!-- Canonical collision queries; native providers register as before. -->
+  <script src="js/world-collision.js?v=20261227hba323fa"></script> <!-- Canonical collision queries; native providers register as before. -->
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
   <!-- Ranged combat and HUD reticles, bandits, ghouls, minions, maskbound guardians and liches. Edit js/bootstrap/classic-groups/combat-enemies.js instead of this entrypoint. -->
@@ -580,7 +580,7 @@
   <script src="js/bandit-camps.js?v=20261227lockpick2932"></script>
   <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
-  <script src="js/jury-rigged-walls.js?v=20261226h56985e4"></script>
+  <script src="js/jury-rigged-walls.js?v=20261227hc7d3486"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261227h2324970"></script>
   <script src="js/ruined-fort-locks.js?v=20261226h24fc54d"></script>
@@ -1016,7 +1016,7 @@
        load before game.js, which calls window.ShippingPanel.init(...)
        during its own setup, and also wires boot-time shipping-tab button
        listeners through window.ShippingPanel.* directly. -->
-  <script src="js/shipping-panel.js?v=20261218hd7f38ca"></script>
+  <script src="js/shipping-panel.js?v=20261227h3b527f9"></script>
   <!-- Settings tab's input-binding rows (window.InputSettingsPanel) — pure
        DOM/state, no other window.* system reads; must load before game.js,
        which calls window.InputSettingsPanel.init(...) and an immediate
@@ -1090,7 +1090,7 @@
   <script src="js/work-budget.js?v=20261225he8a8818"></script>
   <script src="js/meal-prompt.js?v=0"></script>
   <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
-  <script src="js/family-meals.js?v=20261227h86bfffd"></script>
+  <script src="js/family-meals.js?v=20261227had49858"></script>
   <script src="js/newcomer-arrival.js?v=0"></script>
   <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
@@ -1923,7 +1923,7 @@
           <div class="ship-footer" id="shipLeftFooter">Select a player item.</div>
         </div>
 
-        <div class="ship-pane ship-mid">
+        <div class="ship-pane ship-mid" id="shipTransferControls" data-ctrl-detail-panel>
           <div class="ship-transfer-title">Transfer</div>
           <div class="ship-preview"><div class="ship-preview-icon" id="shipPreviewIcon">📦</div><div class="ship-preview-name" id="shipPreviewName">Select item</div></div>
           <div class="ship-direction" id="shipDirection">↔</div>
@@ -1934,7 +1934,7 @@
           </div>
           <button class="ship-transfer-btn" id="shipTransferOne">Move 1</button>
           <button class="ship-transfer-btn" id="shipTransferHalf">Move Half</button>
-          <button class="ship-transfer-btn" id="shipTransferStack">Move Stack</button>
+          <button class="ship-transfer-btn" id="shipTransferStack" data-ctrl-default>Move Stack</button>
           <button class="ship-close-btn" id="shipCloseBtn">Close</button>
         </div>
 

@@ -57,8 +57,10 @@ assert(press('action1','standing'));seat.phase='out';end('standing');assert.equa
 seat.phase='active';waitAvailable=true;
 const game=read('docs/game.js');
 assert.match(game,/if \(sitInteraction\) return context\?\.worldOnly \? \[\] : window\.GameplayInputRouter\.projectControlOverflow/);
-assert.match(game,/if \(sitInteraction\) return null; \/\/ Sitting relinquishes all world input offers/);
-assert.match(game,/enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused/);
+// Sitting relinquishes every world input offer except "Eat" on the player's own meal bowl.
+assert.match(game,/if \(sitInteraction\) return actionId === 'interactA' \|\| actionId === 'interactB' \? seatedWorldButton\(\) : null;/);
+assert.match(game,/function seatedWorldButton\(\) \{[^}]*return window\.FamilyMeals\?\.bowlButton\?\.\(\) \|\| null;/);
+assert.match(game,/enabled: \(!sitInteraction \|\| !!seatedBowl\) && !menuOpen && !dialogueOpen && !paused/);
 assert.match(game,/_seatedPressExecutor = physicalGameplayExecutor\(id,/);
 assert.match(game,/physicalGameplayExecutor\(actionId,source\)/);
 assert.match(read('docs/js/calendar-system.js'),/if \(window\.GameplayInputRouter\?\.seatedControlsOwned\) return/);
