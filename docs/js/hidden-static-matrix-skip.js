@@ -97,6 +97,12 @@
     const children = this.children;
     for (let i = 0, n = children.length; i < n; i++) {
       const child = children[i];
+      // A dormant bandit (js/wilderness-simulation-lod.js) is hidden and does not move until it wakes, which clears the record.
+      const nap = child.visible === false ? child.userData?.dormantActor : null;
+      if (nap && !fullWalk) {
+        if (nap.walked) { skippedThisWalk++; continue; }
+        nap.walked = true; // Its matrices are computed once after it falls asleep.
+      }
       if (isStaticRoot(child)) walkStatic(child, force);
       else child.updateMatrixWorld(force);
     }

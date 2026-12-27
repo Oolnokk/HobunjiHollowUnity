@@ -67,6 +67,10 @@
   }
 
   function setBanditVisuals(c, visible) {
+    // Lets the render-time matrix walk pass over a dormant rig (js/hidden-static-matrix-skip.js). A new record per sleep, so one last walk follows any move.
+    for (const root of [c.avatarRef?.group, c.groundShadow, c._banditToolHolder, c._banditRangedToolHolder]) {
+      if (root?.userData) root.userData.dormantActor = visible ? null : { walked: false };
+    }
     if (c.avatarRef?.group) c.avatarRef.group.visible = visible;
     if (c.groundShadow) c.groundShadow.visible = visible;
     if (c._banditToolHolder) c._banditToolHolder.visible = visible;

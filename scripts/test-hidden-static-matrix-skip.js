@@ -93,6 +93,18 @@ renderBatched();
 assert.equal(door.matrixWorld.elements[14], 10.5, 'a visible child of a static batch group still updates');
 assert.ok(api.isStaticRoot(house));
 
+// A dormant bandit: walked once after falling asleep, then passed over until it wakes.
+const rig = new THREE.Group(), bone = new THREE.Object3D(); rig.add(bone); scene.add(rig);
+const awake = render();
+rig.position.x = 7; rig.visible = false; rig.userData.dormantActor = { walked: false };
+assert.equal(render(), awake, 'the first walk after falling asleep still computes the rig');
+assert.equal(bone.matrixWorld.elements[12], 7, 'so its last move is kept');
+assert.equal(render(), awake - 2, 'later walks skip the whole rig');
+rig.position.x = 8; rig.visible = true; rig.userData.dormantActor = null; render();
+assert.equal(bone.matrixWorld.elements[12], 8, 'a woken bandit is walked before it is drawn');
+rig.position.x = 9; rig.visible = false; rig.userData.dormantActor = { walked: false }; render();
+assert.equal(bone.matrixWorld.elements[12], 9, 'sleeping again somewhere else starts over');
+
 api.setEnabled(false);
 assert.equal(hook.appliesTo({ worldScene: true, scene }), false, 'A/B switch restores the native walk');
 assert.equal(hook.appliesTo({ worldScene: false, scene }), false);
