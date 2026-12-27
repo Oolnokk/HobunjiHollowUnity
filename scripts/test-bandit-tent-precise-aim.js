@@ -18,6 +18,7 @@ const instrumented = source.replace(marker, `
     meshes: _banditCampMeshes,
     aim: aimedBanditTent,
     ignite: igniteAimedTentWithTorch,
+    awardChest, // Exercised by the capped-trinket bonus regression without a synthetic loot implementation.
   };
 ${marker}`);
 
@@ -196,4 +197,8 @@ assert.equal(tentB.chestOpened,true);
 assert.equal(gameWindow.BanditCamps.chestObjectAt(zone,4,2),null);
 lockOptions.onSuccess({bonusDrops:1});
 assert.equal(awards.length,1,'stale success cannot pay twice');
+gameWindow.TrinketSystem.collectionStatus=()=>({remaining:0,packed:0}); // The sole trinket is already at its collection limit.
+api.awardChest({zoneId:zone,tier:1,award:{bonusDrops:1}});
+assert.equal(awards.length,1,'capped trinket cannot consume a bandit or fort chest bonus');
+assert.equal(inventory.gold,11,'eligible non-trinket bonus rewards replace capped trinkets');
 console.log('precise torch aim and locked bandit chest contracts passed');
