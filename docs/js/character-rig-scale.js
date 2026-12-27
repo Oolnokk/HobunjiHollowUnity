@@ -389,7 +389,8 @@
     if (distributeToSpine && rig.portraitLayers) {
       // Head art is on its own planes: the head moves rigidly and the torso is never stretched to reach it.
       spineApi.applyNeckReach(rig, 0, modelHeight, composedHunch);
-      applyHeadYOffset(offsetTarget, clampOffset(baseOffset), modelHeight);
+      applyHeadYOffset(offsetTarget, 0, modelHeight); // The neck pivot stays put: moving it would drag the body art that bends with the head.
+      applyHeadYOffset(target, clampOffset(baseOffset), modelHeight); // js/portrait-head-layers.js moves only the head art.
       if (found.node?.userData && rig.appliedSpineProfile) {
         if (composedHunch > 0) found.node.userData.hobunjiSpine = rig.appliedSpineProfile;
         else delete found.node.userData.hobunjiSpine;
@@ -603,6 +604,11 @@
     if (found?.rig?.scaledNeckLocal) delete found.rig.scaledNeckLocal; // Resetting an authored scale also clears derived scaled-head contact diagnostics.
     if (found?.rig?.neckReachAppliedY != null && typeof window.HobunjiCharacterSpine?.applyNeckReach === 'function') {
       window.HobunjiCharacterSpine.applyNeckReach(found.rig, 0, Number(found.modelHeight) || 1, 0); // Clear all scale-induced spine stretch and hunch when resetting a scale preview.
+    }
+    if (target && target !== offsetTarget && Number.isFinite(target.userData?.hobunjiHeadOffsetBaseY)) { // Split portraits keep the offset here.
+      if (compositor) compositor.setSolvedAxis(target, 'position', 'y', target.userData.hobunjiHeadOffsetBaseY);
+      else target.position.y = target.userData.hobunjiHeadOffsetBaseY;
+      target.updateMatrix?.();
     }
     if (offsetTarget) {
       if (Number.isFinite(offsetTarget.userData?.hobunjiHeadOffsetBaseY)) {

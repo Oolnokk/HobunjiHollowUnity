@@ -654,10 +654,6 @@
 
   function humanoidSpineSkinAt(y, neckY, modelHeight, pixelX, bounds, turnHeight, scaleHeight, spineBaseY, posteriorY, out) {
     humanoidBlendWeightsAt(y, neckY, modelHeight, pixelX, bounds, turnHeight, scaleHeight, false, out);
-    // Split portraits: a head plane is one rigid piece on the head bone, so head size, offset and turn act on all of its
-    // art alike (keeping its painted aspect); a body plane never follows the head.
-    if (bounds?.headLayer) { out.a = out.b = out.wa = out.wb = out.turn = 0; out.scale = 1; return out; }
-    if (bounds?.bodyLayer) { out.body += out.turn; out.turn = 0; }
     const spline = spineNodeWeightsAt(y, Number.isFinite(spineBaseY) ? spineBaseY : neckY, modelHeight, posteriorY);
     out.a = spline.a; out.b = spline.b;
     out.wa = out.body * (1 - spline.wb);
@@ -1360,8 +1356,10 @@
     const toModelX = pixelX => -modelWidth / 2 + (pixelX / pixelWidth) * modelWidth;
     const toModelY = pixelY => modelHeight / 2 - (pixelY / pixelHeight) * modelHeight;
     const appendVertex = (pixelX, pixelY, normalZ) => {
-      const x = toModelX(pixelX);
-      const y = toModelY(pixelY);
+      let x = toModelX(pixelX);
+      let y = toModelY(pixelY);
+      const head = options.headTransform; // Split-portrait head art is sized and placed here, then bends exactly like the body at that spot.
+      if (head) { x = neckLocal.x + (x - neckLocal.x) * head.sx; y = neckLocal.y + (y - neckLocal.y) * head.sy + head.dy; }
       positions.push(x, y, options.layerZ ? options.layerZ * normalZ : 0); // Stacked child layers step toward the viewer of each face.
       normals.push(0, 0, normalZ);
       uvs.push(options.reversePortraitU ? 1 - pixelX / pixelWidth : pixelX / pixelWidth, 1 - pixelY / pixelHeight);
@@ -1584,8 +1582,8 @@
     group.add(skinnedPlane);
     const portraitLayers = config.headLayers ? window.PortraitHeadLayers.attach(THREE, {
       skinnedPlane, headScaleJoint, neckLocal, modelHeight, headCanvas: config.headCanvas,
-      buildGeometry: ({ head, z }) => buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, { // The base plane's own grid and coordinates; only head art keeps the head-scale falloff.
-        pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: head ? { ...gatedHeadBounds, bodyLayer: false, headLayer: true } : gatedHeadBounds,
+      buildGeometry: ({ z, transform }) => buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, { // The base plane's own grid, coordinates and skin, so layers stay flat against each other when the head turns.
+        pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: { ...gatedHeadBounds, bodyLayer: true }, headTransform: transform,
         posteriorY, spineBaseY: spineBase.y, layerZ: z, ...portraitGrid(config.meshBudget),
       }),
       makeTexture: (canvas, face, options) => trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(canvas, options), `npc_avatar_${face}_layer_texture`), face),
@@ -2260,8 +2258,8 @@
     const headLayer = sourcePixel.surface === 'body' ? null : rig.portraitLayers?.meshForPixel(pixelX, pixelY, pixelWidth, pixelHeight); // Face landmarks sit on the separate head plane.
     headLayer?.skeleton.update();
     if (headLayer && sampleSkinnedPortraitSurface(headLayer, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) {
-      const scale = rig.headScaleJoint.scale; // The head plane scales as one piece about the neck pivot.
-      return window.HobunjiPortraitTorsoWrap?.addWorldOffset(skinnedPlane, bindX + (neckLocalX(rig) - bindX) * (1 - scale.x), bindY + (rig.neckLocal.y - bindY) * (1 - scale.y), localPoint) || localPoint;
+      const head = rig.portraitLayers.headTransform(); // Already in the layer's vertex positions; the torso wrap needs the same spot.
+      return window.HobunjiPortraitTorsoWrap?.addWorldOffset(skinnedPlane, rig.neckLocal.x + (bindX - rig.neckLocal.x) * head.sx, rig.neckLocal.y + (bindY - rig.neckLocal.y) * head.sy + head.dy, localPoint) || localPoint;
     }
     const wrapX = localPoint.x, wrapY = localPoint.y; // Bind-space point for the torso wrap's depth offset (js/portrait-torso-wrap.js).
     const torsoWrap = window.HobunjiPortraitTorsoWrap;

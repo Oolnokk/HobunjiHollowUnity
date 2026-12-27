@@ -60,14 +60,18 @@ const THREE = { Bone: Node, Skeleton, SkinnedMesh, Box3: class {}, Sphere: class
 const plane = Object.assign(new SkinnedMesh({}, []), { name: 'plane', skeleton: { body: true }, bindMatrix: 'bind' }), offset = new Node(), headBone = new Node();
 plane.add(offset); offset.add(headBone);
 const spec = { skinnedPlane: plane, bones: [offset, headBone], headOffsetJoint: offset, headScaleJoint: headBone, neckLocal: { x: 0, y: 0 }, modelWidth: .3, modelHeight: .3, headCanvas: null,
-  buildGeometry: options => ({ options }), makeTexture: canvas => ({ image: canvas }), makeMaterial: () => ({ userData: {} }), drawVariant: (target, source) => { target.last = source; } };
+  buildGeometry: options => ({ options, dispose() {}, attributes: Object.fromEntries(['position', 'skinIndex', 'skinWeight'].map(name => // Stub: records the head transform it was built with.
+    [name, { array: Float32Array.of(options.transform?.sx ?? 1, options.transform?.sy ?? 1, options.transform?.dy ?? 0) }])) }), makeTexture: canvas => ({ image: canvas }), makeMaterial: () => ({ userData: {} }), drawVariant: (target, source) => { target.last = source; } };
 const stack = layers.attach(THREE, spec), front = record([['body', 60, 100, 80, 80], ['head', 70, 20, 60, 100]]);
 assert.equal(stack.sync(front, null), true);
 assert.equal(stack.meshes.length, 1);
 const head = stack.headMesh;
-assert.equal(head.geometry.options.head, true);
 assert.ok(head.geometry.options.z > 0 && head.renderOrder > 2, 'the face sits just in front of the body');
-assert.equal(head.skeleton, plane.skeleton, 'head art moves with the ordinary head-scale bone');
+assert.equal(head.skeleton, plane.skeleton, 'head art turns with the same bones as the body');
+headBone.scale.y = 2; headBone.position.y = .25; headBone.userData.hobunjiHeadOffsetBaseY = .05;
+head.updateMatrixWorld();
+assert.deepEqual([...head.geometry.attributes.position.array], [1, 2, Math.fround(.2)], 'head size and height offset rebuild the head plane, not the skin');
+headBone.scale.y = 1; headBone.position.y = .05;
 assert.equal(head.material[0].visible, true);
 assert.equal(head.material[1].visible, false, 'no rear art yet');
 const before = stack.version;

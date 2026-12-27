@@ -116,6 +116,26 @@
     const levels = new Map(); // level -> { mesh, faces: { front, back } }
     const api = { step, version: 0, meshes: [], headMesh: null, frontZ: step * 5 }; // frontZ: in front of every head level (hat overflow).
 
+    // Head size and height offset live on the head-scale bone, but act on the head planes' vertices (not through skin
+    // weights), so a head plane bends exactly like the body plane under it and the two can never cut through each other.
+    function headTransform() {
+      const base = headScaleJoint.userData?.hobunjiHeadOffsetBaseY;
+      return { sx: headScaleJoint.scale.x, sy: headScaleJoint.scale.y, dy: Number.isFinite(base) ? headScaleJoint.position.y - base : 0 };
+    }
+    api.headTransform = headTransform;
+    function refreshHead(level, entry) {
+      const t = headTransform(), was = entry.transform;
+      if (was && was.sx === t.sx && was.sy === t.sy && was.dy === t.dy) return;
+      entry.transform = t;
+      const next = spec.buildGeometry({ z: level * step, transform: t });
+      for (const name of ['position', 'skinIndex', 'skinWeight']) {
+        const attribute = entry.mesh.geometry.attributes[name];
+        attribute.array.set(next.attributes[name].array);
+        attribute.needsUpdate = true;
+      }
+      next.dispose();
+    }
+
     function materialFor(level, face) {
       // Same names as the base plane: render passes recognise portrait faces by them.
       // Built with the base plane's texture: the shared PNG material only gets its solid-ink edge when it is created with art.
@@ -130,7 +150,7 @@
       let entry = levels.get(level);
       if (entry) return entry;
       const head = level % 2 !== 0;
-      const geometry = spec.buildGeometry({ head, z: level * step });
+      const geometry = spec.buildGeometry({ z: level * step });
       const materials = [materialFor(level, 'front'), materialFor(level, 'back')];
       const mesh = new THREE.SkinnedMesh(geometry, materials);
       mesh.name = `${skinnedPlane.name}_${head ? 'head' : 'body'}_layer_${level}`;
@@ -148,10 +168,16 @@
       mesh.bindMode = skinnedPlane.bindMode;
       mesh.updateMatrixWorld(true);
       mesh.bind(skinnedPlane.skeleton, skinnedPlane.bindMatrix);
-      global.HobunjiPortraitTorsoWrap?.attachLayer?.(THREE, mesh, skinnedPlane, head ? { joint: headScaleJoint, x: spec.neckLocal.x, y: spec.neckLocal.y } : null);
+      global.HobunjiPortraitTorsoWrap?.attachLayer?.(THREE, mesh, skinnedPlane, null);
       if (skinnedPlane.userData.isPngPlane) global.PngPlaneOutlineOccluder?.markPngPlane?.(mesh); // Outfit gained a level after the avatar was tagged.
       entry = { mesh, materials, textures: [null, null], shown: [false, false] }; // shown: has art; other systems may hide the material meanwhile.
       levels.set(level, entry);
+      if (head) {
+        const updateMatrixWorld = mesh.updateMatrixWorld;
+        entry.refresh = () => refreshHead(level, entry);
+        mesh.updateMatrixWorld = function (force) { entry.refresh(); updateMatrixWorld.call(this, force); }; // Cheap compare each frame; rebuilds only on change.
+        entry.refresh();
+      }
       api.meshes.push(mesh);
       if (level === 1) api.headMesh = mesh;
       return entry;
@@ -192,7 +218,9 @@
     api.meshForPixel = (x, y, width, height) => {
       if (!headAlpha || !api.headMesh) return null;
       const px = Math.floor(x / width * headWidth), py = Math.floor(y / height * headHeight);
-      return px >= 0 && py >= 0 && px < headWidth && py < headHeight && headAlpha[(py * headWidth + px) * 4 + 3] > 24 ? api.headMesh : null;
+      if (!(px >= 0 && py >= 0 && px < headWidth && py < headHeight && headAlpha[(py * headWidth + px) * 4 + 3] > 24)) return null;
+      levels.get(1)?.refresh?.(); // A query can land between a size change and the next frame.
+      return api.headMesh;
     };
     return api;
   }
