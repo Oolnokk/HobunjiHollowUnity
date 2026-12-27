@@ -556,8 +556,11 @@
     const f=placementFrame(entry,stamp), dx=x-f.x, dz=z-f.z; // OBB/AABB separating axes preserve rotated narrow furniture and whole-body clearance.
     if(Number.isFinite(worldY) && (worldY<f.y || worldY>f.y+(entry.height||1)*Math.abs(entry.root.scale?.y||1)))return false;
     const c=Math.abs(f.cos), s=Math.abs(f.sin), margin=half*(c+s);
-    return Math.abs(dx*f.cos-dz*f.sin)<f.w+margin && Math.abs(dx*f.sin+dz*f.cos)<f.d+margin
+    const inside=Math.abs(dx*f.cos-dz*f.sin)<f.w+margin && Math.abs(dx*f.sin+dz*f.cos)<f.d+margin
       && Math.abs(dx)<f.w*c+f.d*s+half && Math.abs(dz)<f.w*s+f.d*c+half;
+    // Mostly-empty footprints (Life Sapling) let shots and pours past their parts; walkers (no height) keep the box.
+    const shapes=inside && Number.isFinite(worldY) && entry.root.userData?.preciseCover ? preciseParts(entry,stamp) : null;
+    return shapes ? window.PlayerFurnitureCollision.blocks(shapes,x,z,half,worldY-.06,.07) : inside; // A thin slice at the sample's height.
   }
   function blocksBox(area, x, z, half = 0, worldY = null) {
     if(!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(half) || half<0)return false;
@@ -862,7 +865,7 @@
   const surfaceView = { active:false, furnitureId:null, surfaceId:null, height:null }; // Latest copyable camera probe, also returned without frame allocations.
   function nearbySurface(area, x, z) {
     if (!window.THREE?.Vector3 || !Number.isFinite(x) || !Number.isFinite(z)) {
-      surfaceProbe.valid=false; surfaceView.active=false; surfaceView.furnitureId=null; surfaceView.surfaceId=null; surfaceView.height=null;
+      surfaceProbe.valid=false; surfaceView.active=false; surfaceView.furnitureId=null; surfaceView.surfaceId=null; surfaceView.height=null; surfaceView.anyHeight=false;
       return surfaceView;
     }
     const col=Math.floor(x/SURFACE_PROBE_CELL), row=Math.floor(z/SURFACE_PROBE_CELL), key=areaId(area); // Eighth-tile cells keep camera rotation and tiny movements free cache hits.
@@ -871,14 +874,21 @@
       surfaceProbe.cacheHits++; return surfaceView;
     }
     surfaceProbe.valid=true; surfaceProbe.area=key; surfaceProbe.col=col; surfaceProbe.row=row; surfaceProbe.expiresAt=now+SURFACE_PROBE_REFRESH_MS; surfaceProbe.scans++;
-    surfaceView.active=false; surfaceView.furnitureId=null; surfaceView.surfaceId=null; surfaceView.height=null;
+    surfaceView.active=false; surfaceView.furnitureId=null; surfaceView.surfaceId=null; surfaceView.height=null; surfaceView.anyHeight=false;
     surfacePoint ||= new window.THREE.Vector3(); surfaceNormal ||= new window.THREE.Vector3();
-    for (const entry of entries(area).values()) {
+    for (const entry of playerEntries(areaId(area))) {
       if (!entry.root?.parent || entry.root.visible===false) continue;
       surfaceProbe.candidates++; // Counts furniture tested only on cache misses, never on normal camera-frame hits.
       const f=placementFrame(entry); // Broad phase uses the existing placed furniture footprint and world transform.
       const dx=x-f.x, dz=z-f.z; // Distance from the player to the rotated footprint.
       if (Math.hypot(Math.max(0,Math.abs(dx*f.cos-dz*f.sin)-f.w), Math.max(0,Math.abs(dx*f.sin+dz*f.cos)-f.d))>SURFACE_PROBE_REACH) continue;
+      const assist=entry.root.userData?.cameraAssistPoint; // Procedural pieces worth looking into at any height (Life Sapling bowl).
+      if (assist) {
+        entry.root.updateWorldMatrix?.(true,false);
+        surfacePoint.copy(assist).applyMatrix4(entry.root.matrixWorld);
+        surfaceView.active=true; surfaceView.anyHeight=true; surfaceView.furnitureId=entry.id; surfaceView.surfaceId=null; surfaceView.height=surfacePoint.y;
+        return surfaceView;
+      }
       const data=window.AuthoredFurniture?.peek?.(entry.record.key); // Cached authored data; camera probes never start loads.
       for (const surface of data?.recognizedSurfaces || []) {
         if (surface.role==='wallAttachment' || !surface.localCentroid || !surface.localNormal) continue;

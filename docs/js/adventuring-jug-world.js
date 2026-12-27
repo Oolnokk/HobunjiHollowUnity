@@ -173,8 +173,9 @@
     const caster=new THREE.Raycaster();caster.set(start,dir);caster.near=0;caster.far=Math.hypot(start.x-origin.x,start.y-origin.y,start.z-origin.z)+5;
     let nearest=null,dist=Infinity;
     for(const c of candidates){
-      const hit=caster.intersectObject(c.root,true)[0];if(!hit||hit.distance>=dist)continue;
-      const p=hit.point||{x:start.x+dir.x*hit.distance,y:start.y+dir.y*hit.distance,z:start.z+dir.z*hit.distance};
+      const aimRoot=c.root.userData?.liquidAimRoot; // A vessel whose whole body selects its liquid.
+      const hit=caster.intersectObject(aimRoot||c.root,true)[0];if(!hit||hit.distance>=dist)continue;
+      const p=aimRoot?c.root.getWorldPosition(new THREE.Vector3()):hit.point||{x:start.x+dir.x*hit.distance,y:start.y+dir.y*hit.distance,z:start.z+dir.z*hit.distance};
       const dx=p.x-origin.x,dy=p.y-origin.y,dz=p.z-origin.z,d=Math.hypot(dx,dy,dz);
       if(d<1e-6||d>(c.liquid?2.7:4))continue;
       nearest={direction:{x:dx/d,y:dy/d,z:dz/d},candidate:c};dist=hit.distance;
