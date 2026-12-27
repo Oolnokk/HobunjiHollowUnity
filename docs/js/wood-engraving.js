@@ -13,7 +13,7 @@
 // black-outline-enclosed cell gets the pattern at its own x offset.
 //
 // Saves: tools keep gearInventory.toolCarvings[itemKey]; clothing keeps
-// item.carving. Both are { pattern } or { patternLibraryId }.
+// item.carving. Both are { pattern } or { patternLibraryId }, plus an optional depth.
 (() => {
   'use strict';
 
@@ -24,7 +24,20 @@
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
   const ZONE_LIP = 1, ZONE_BAND = 2, ZONE_CORE = 3; // Inside a cut, outside in.
   const CARVED_LIP_SHADE = 5, CARVED_CORE_SHADE = 46; // Levels (of 255) subtracted beside an outline and in the deep cut.
-  const CARVED_LIFT = 24; // Added back to every zone: brightens a carving without changing the steps between them.
+  const CARVED_SHADOW_STRENGTH = 1.5; // How strongly the sprite's own painted shadows show inside a cut.
+  // Carve depth, the player's per-carving choice (percent). It only adds the same
+  // amount of light to every zone, so the steps between them never change.
+  const DEPTH = Object.freeze({ min: 10, max: 100, step: 10, standard: 50 });
+  function depthOf(carving) {
+    const depth = Number(carving?.depth ?? DEPTH.standard);
+    return Number.isFinite(depth) ? Math.max(DEPTH.min, Math.min(DEPTH.max, depth)) : DEPTH.standard;
+  }
+  function depthOptions() {
+    let html = '';
+    for (let depth = DEPTH.min; depth <= DEPTH.max; depth += DEPTH.step) html += `<option value="${depth}">${depth}%${depth === DEPTH.standard ? ' (standard)' : ''}</option>`;
+    return html;
+  }
+  const liftFor = carving => Math.round(48 * (1 - depthOf(carving) / 100));
   const CARVED_CORE_SHARE = .38; // Most of a mass inside its lip that may take the darkest tone.
   const LIP_PIXELS = 1.5; // Width of the light lip between an outline and the mid band.
   const SOFT_INK_MAX = 64; // Brightest channel of the soft edge around authored ink.
@@ -264,7 +277,7 @@
   // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darker
   // than the wood around it, stepping down toward its middle; `outline` pixels
   // are then inked solid black.
-  function cutPixels(data, wood, carved, width, height, { outline = null, soften = 2 } = {}) {
+  function cutPixels(data, wood, carved, width, height, { outline = null, soften = 2, lift = liftFor() } = {}) {
     const uncut = wood.map((value, p) => value && !carved[p] ? 1 : 0); // Only these border the new outlines.
     const depth = woodDistance(wood, uncut, width, height);
     const tones = cellTones(data, wood, width); // Read before any pixel is changed.
@@ -283,11 +296,11 @@
         const { average, darkest } = tones[p];
         for (let c = 0; c < 3; c++) {
           // Darkness is subtracted from the art, so its painted shadows deepen with the cut; its highlights are planed away.
-          const shadowed = Math.min(data[i + c], average[c]);
+          const shadowed = average[c] + Math.min(0, data[i + c] - average[c]) * CARVED_SHADOW_STRENGTH;
           const deep = Math.min(CARVED_CORE_SHADE, average[c] * .75); // Capped so very dark wood isn't crushed flat.
           const band = (average[c] - darkest[c] + deep) / 2; // Lands halfway between the darkest painted shade and the deep cut.
           const shade = band + (deep - band) * coreWeight[p] + (Math.min(CARVED_LIP_SHADE, deep) - band) * lipWeight[p];
-          data[i + c] = shadowed - shade + CARVED_LIFT;
+          data[i + c] = shadowed - shade + lift;
         }
         if (outline?.[p]) data[i] = data[i + 1] = data[i + 2] = 0;
       }
@@ -299,7 +312,7 @@
     return carving?.pattern || (carving?.patternLibraryId ? window.PatternLibrary?.getById?.(carving.patternLibraryId) : null) || null;
   }
 
-  function cacheKey(carving) { return carving ? JSON.stringify([carving.patternLibraryId || null, resolvePattern(carving)]) : ''; }
+  function cacheKey(carving) { return carving ? JSON.stringify([carving.patternLibraryId || null, resolvePattern(carving), depthOf(carving)]) : ''; }
 
   const sizeOf = image => [image.naturalWidth || image.width || 1, image.naturalHeight || image.height || 1];
 
@@ -358,7 +371,7 @@
     const radius = Math.max(1, Math.round(lineWidth * 5)), rim = Math.floor(radius / 2);
     const masses = tidyCarving(widenCarving(carved, wood, width, height, rim), wood, width, radius * radius);
     const outline = bridgeInk(closeNotches(weaving.buildPatternOutlineMask(masses, wood, width, height, lineWidth), wood, width), sourcePixels, wood, width, rim);
-    cutPixels(image.data, wood, masses, width, height, { outline, soften: Math.max(1, Math.round(radius * .3)) });
+    cutPixels(image.data, wood, masses, width, height, { outline, soften: Math.max(1, Math.round(radius * .3)), lift: liftFor(carving) });
     outCtx.putImageData(image, 0, 0);
     if (base.modularFrame) out.modularFrame = { ...base.modularFrame }; // Held-plane geometry reads this off the canvas.
     return out;
@@ -492,7 +505,7 @@
         <div class="loomcraft-body">
           <div>
             <div class="loomcraft-card loomcraft-operation"><h3>Piece to carve</h3><div class="loomcraft-field"><label>Wooden tool or clothing</label><select data-field="piece"></select></div><div class="loomcraft-note" data-piece-note>Looking over your gear…</div></div>
-            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
+            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
           </div>
           <div class="loomcraft-preview-column"><div class="loomcraft-card"><h3>Preview</h3><div class="loomcraft-preview" data-preview><span class="loomcraft-note">Loading preview…</span></div></div><button class="loomcraft-craft" type="button" data-act="carve" disabled>Carve</button><div class="loomcraft-pattern-actions" style="margin-top:8px"><button class="loomcraft-craft" type="button" data-act="plane" disabled>Plane smooth</button></div></div>
         </div>
@@ -501,6 +514,9 @@
     const find = selector => root.querySelector(selector);
     const pieceSelect = find('[data-field="piece"]'), patternSelect = find('[data-field="pattern"]');
     const preview = find('[data-preview]'), note = find('[data-piece-note]');
+    const depthInput = find('[data-field="depth"]');
+    const showDepth = depth => { depthInput.value = String(Math.round(depth / DEPTH.step) * DEPTH.step); };
+    const chosen = carving => carving && { ...carving, depth: depthOf({ depth: depthInput.value }) }; // Pattern plus the depth control.
     const carveButton = find('[data-act="carve"]'), planeButton = find('[data-act="plane"]'), authorButton = find('[data-act="author"]');
     let pieces = [], piece = null, draft = null, revision = 0; // `draft` is the chosen, not yet carved, record.
     authorButton.disabled = true;
@@ -516,7 +532,7 @@
       note.textContent = carving ? 'Carved. Carve again to replace the pattern, or plane it smooth.' : 'Uncarved.';
       showMessage('Rendering…');
       try {
-        const canvas = await piece.render(draft);
+        const canvas = await piece.render(chosen(draft));
         if (overlay !== root || request !== revision) return;
         if (!canvas) return showMessage('No sprite preview is mapped for this piece.');
         const img = document.createElement('img');
@@ -547,6 +563,7 @@
       piece = pieces.find(entry => entry.id === id) || pieces[0];
       pieceSelect.value = piece.id;
       draft = piece.carving();
+      showDepth(depthOf(draft));
       authorButton.disabled = false;
       fillPatterns();
       return refreshPreview();
@@ -575,7 +592,7 @@
           save: (label, data) => library.saveToLibrary(label, data),
           remove: id => library.removeSaved(id),
         } : null,
-        renderPreview: data => target.render({ pattern: data }),
+        renderPreview: data => target.render(chosen({ pattern: data })),
         onSave: (data, libraryId) => {
           if (!data || overlay !== root || piece !== target) return false;
           draft = record(data, libraryId);
@@ -586,8 +603,10 @@
         },
       });
     };
+    depthInput.onchange = () => { if (piece) refreshPreview(); };
+    showDepth(DEPTH.standard);
     carveButton.onclick = () => {
-      if (!draft || !piece.apply(draft)) return;
+      if (!draft || !piece.apply(chosen(draft))) return;
       deps.showToast('Carved into the wood.', true);
       relabel();
       refreshPreview();
@@ -619,7 +638,7 @@
   }
 
   const api = {
-    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels,
+    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
     resolvePattern, cacheKey, carve, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
   };
   window.WoodEngraving = api;

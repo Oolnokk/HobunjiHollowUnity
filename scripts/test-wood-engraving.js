@@ -65,6 +65,12 @@ const r2 = x => art2[(15 * width + x) * 4];
 assert.strictEqual(r2(2), 240, 'uncarved wood is untouched');
 assert(r2(15) - r2(14) >= 50, 'the 60-step shadow survives');
 assert(Math.abs(r2(16) - r2(15)) <= 3, 'the highlight is planed away');
+// Carve depth is a saved per-carving choice: deeper is darker, and it re-keys caches.
+const { liftFor, depthOf, cacheKey } = window.WoodEngraving;
+assert(liftFor({ depth: 100 }) < liftFor({}) && liftFor({}) < liftFor({ depth: 10 }));
+assert.strictEqual(depthOf({ depth: 999 }), 100);
+assert.strictEqual(depthOf({ depth: 'x' }), depthOf(null));
+assert.notStrictEqual(cacheKey({ patternLibraryId: 'a', depth: 20 }), cacheKey({ patternLibraryId: 'a', depth: 80 }));
 console.log('wood engraving: ok');
 
 // Black ink is left out of the cell stencil, so it walls cells off from each other.
