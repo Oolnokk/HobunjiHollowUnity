@@ -256,7 +256,18 @@
       syncKey(keys.back, back);
       return;
     }
-    syncKey(keys.portrait, kind === 'player' ? playerPortraitMesh() : window.CharacterVisuals.portraitMeshOf(root));
+    const portrait = kind === 'player' ? playerPortraitMesh() : window.CharacterVisuals.portraitMeshOf(root);
+    syncKey(keys.portrait, portrait);
+    if (kind === 'player') syncHatOverflow(portrait);
+  }
+
+  // Wide hats spill onto their own planes (js/hat-overflow-plane.js), which lose
+  // depth writes together with the player's portrait when a companion is nearer.
+  function syncHatOverflow(portrait) {
+    const root = portrait && window.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(portrait);
+    for (const mesh of root?.userData?.hatOverflowGroup?.children || []) {
+      if (mesh.isMesh && mesh.userData?.hatOverflowPlane) syncKey('player_hat_overflow_' + mesh.uuid, mesh);
+    }
   }
 
   function syncPairedAuxiliaries(){
