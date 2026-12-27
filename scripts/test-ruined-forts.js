@@ -348,10 +348,11 @@ assert(indoorWays > 50 && outdoorWays > 50, `ladders are a mix: ${indoorWays} in
 
 // Indoor and rooftop hidden chests use the same lock and reward handoff, even in combat.
 {
-  const state = { mapId: 'map_i_fort_locktest', zoneId: 'zone_locktest' };
-  let area = state.mapId, combat = true, options = null, rewards = 0, saves = 0, collisionRemovals = 0;
+  let area, combat = true, options = null, rewards = 0, saves = 0, collisionRemovals = 0;
   const parent = { add(mesh) { mesh.parent = this; } };
   forts.init({ getCurrentArea: () => area, inventory: {}, save: () => saves++ });
+  const [{ state }] = forts.sitesForZone('zone_locktest', 1, stamp); // Use the real current fort lifecycle.
+  saves = 0;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/world-action-input-claims.js'), 'utf8'), { window, console });
   window.GameplayInputRouter.configure({ isInCombat: () => combat });
   window.WildTreasure = {

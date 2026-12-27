@@ -933,7 +933,8 @@
       id, col, row, mesh, type: 'treasure_chest', label,
       getButtons: () => (opened() ? [] : [{ icon: '🗝️', label: `Pick ${label} Lock`, action: 'obj_pick_fort_chest', allowed: true, style: 'primary', worldInteraction: true, promptRoot: mesh }]),
       onAction(action) {
-        const valid = () => deps.getCurrentArea() === area && !opened() && allowed();
+        const valid = () => deps.getCurrentArea() === area && saved[state.key] === state
+          && isCurrent(state) && mesh.parent === parent && !opened() && allowed(); // A replaced or retired fort cannot claim a stale lock.
         if (action !== 'obj_pick_fort_chest' || !valid()) return { ok: false, message: 'Chest unavailable.' };
         const started = root.ChestLockpicking?.open?.({
           id, title: label, tier: 1, valid,
