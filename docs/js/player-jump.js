@@ -520,6 +520,22 @@
     if (!blockingReason(tx, tz, top)) { player.x = tx * deps.TILE; player.y = tz * deps.TILE; debug.slides++; }
   }
 
+  // A battered wall is wider at its foot than at its top, so a body dropping
+  // straight down beside one would end up inside it: ease it out as it sinks.
+  const EASE_OUT = [0.04, 0.08, 0.16, 0.3, 0.5, 0.8], WALK_RADIUS = 0.2; // The ground walker's box is a little wider than a jumper's.
+  function easeOutOfWall(feetY) {
+    const player = deps.player, x = player.x / deps.TILE, z = player.y / deps.TILE;
+    const walled = (px, pz) => !!window.AreaFootprintBlockers?.blocksBox?.(deps.getCurrentArea(), px, pz, WALK_RADIUS, feetY + 0.05);
+    if (!walled(x, z)) return false;
+    for (const distance of EASE_OUT) for (let turn = 0; turn < 8; turn++) {
+      const tx = x + Math.cos(turn * Math.PI / 4) * distance, tz = z + Math.sin(turn * Math.PI / 4) * distance;
+      if (walled(tx, tz) || blockingReason(tx, tz, feetY)) continue;
+      player.x = tx * deps.TILE; player.y = tz * deps.TILE;
+      return true;
+    }
+    return false;
+  }
+
   function handOffBalcony(player, support) {
     if (!support.shelfId || player.prone || player.dodging || !window.ClimbSystem?.acceptBalconyLanding?.(support.shelfId, support.y)) return false;
     reset(player, 'landed on cliff balcony');
@@ -708,6 +724,7 @@
         land(state, support);
         break;
       }
+      if (state.vy <= 0) easeOutOfWall(state.feetY);
       // The arbitrary seven-unit cutoff must never erase a real lower
       // landing. Only hand off when no floor exists farther below.
       if (state.feetY < state.launchGround - 7
@@ -767,6 +784,7 @@
     leaveRoofSupport,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     followForcedMove,
+    easeOutOfWall, // Falls owned elsewhere (js/support-lunge.js) keep clear of walls the same way.
     // Where a shove may push the body on its current raised support: the same walls and railings that stop it walking.
     canOccupySupported: (x, z) => blockingReason(x, z, deps.player._freeJump.feetY) === null,
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
@@ -778,6 +796,9 @@
     // Descending weapon lunges use the same physical support query and supported
     // landing handoff as free jumps, not the player's smoothed presentation Y.
     lungeSupportAt: (x,z,maxY) => highestSupport(x,z,maxY),
+    // A porch or fort railing beside this box, for feet at that height.
+    railingBlocks: (x, z, feetY, radius = CONFIG.radius) => !!(window.HobunjiWalkableElevation?.railBlocksBox?.(x, z, radius, feetY, 1.25)
+      || window.AreaFootprintBlockers?.railBlocks?.(deps.getCurrentArea(), x, z, radius, feetY)),
     acceptLungeLanding(support) {
       const player=deps?.player;
       if(!player||!support||!Number.isFinite(support.y))return false;

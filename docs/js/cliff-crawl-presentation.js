@@ -70,7 +70,7 @@
   function bodyNormalShift(state, outward, modelHeight) {
     const p = state.player, size = Math.max(1, Number(state.tileSize) || 1);
     const bodyPoint = new THREE.Vector3(p.x / size, p.climbSurfaceY, p.y / size)
-      .addScaledVector(worldUp, modelHeight * 0.35);
+      .addScaledVector(climbUp(state), modelHeight * 0.35);
     const face = projectToFace(state, bodyPoint, outward);
     const gap = bodyPoint.clone().addScaledVector(face, -1).dot(outward);
     return clamp(Math.max(0.13, modelHeight * BODY_CLEARANCE_FRACTION) - gap, -0.6, 0.6);
@@ -102,9 +102,17 @@
     const height = kind === 'hand' ? 0.56 : 0.07; // Feet keep the surface contact height; hands reach above the shoulders.
     const contact = from.lerp(to, reach.progress)
       .addScaledVector(tangent, sideSign * modelHeight * 0.13)
-      .addScaledVector(worldUp, modelHeight * height);
+      .addScaledVector(climbUp(state), modelHeight * height);
     return projectToFace(state, contact, outward)
       .addScaledVector(outward, CONTACT_CLEARANCE + reach.lift * modelHeight * 0.10); // Only reaching limbs leave the surface; planted GLBs touch it.
+  }
+
+  // The way up the face. Cliffs and walls are climbed plumb; a leaning ladder
+  // (route.up) carries the whole climber along its own line.
+  function climbUp(state) {
+    const up = state.route?.up;
+    return Number.isFinite(up?.x) && Number.isFinite(up?.y) && Number.isFinite(up?.z)
+      ? new THREE.Vector3(up.x, up.y, up.z).normalize() : worldUp.clone();
   }
 
   function currentHandRig(mesh) {
@@ -278,8 +286,9 @@
       worldFront.x * targetFront.x + worldFront.z * targetFront.z
     ); // Signed world-Y rotation from the current portrait face to the rock face.
     const worldYaw = new THREE.Quaternion().setFromAxisAngle(worldUp, yawRad);
-    const posedUp = worldUp.clone().multiplyScalar(Math.cos(BODY_LEAN_RAD))
-      .addScaledVector(outward, Math.sin(BODY_LEAN_RAD)).normalize(); // Lean outward just enough for planted hands and feet.
+    const up = climbUp(state), away = outward.clone().addScaledVector(up, -outward.dot(up)).normalize(); // Square to the climbed line, off the face.
+    const posedUp = up.clone().multiplyScalar(Math.cos(BODY_LEAN_RAD))
+      .addScaledVector(away, Math.sin(BODY_LEAN_RAD)).normalize(); // Lean outward just enough for planted hands and feet.
     const worldLean = new THREE.Quaternion().setFromUnitVectors(worldUp, posedUp);
     const parentQ = mesh.parent ? worldOrientation(mesh.parent, new THREE.Quaternion()) : new THREE.Quaternion();
     const localPose = parentQ.clone().invert().multiply(worldLean).multiply(worldYaw).multiply(parentQ);

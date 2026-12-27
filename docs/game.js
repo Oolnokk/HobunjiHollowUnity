@@ -937,6 +937,7 @@
             target.lungeFlightWorldY = playerMesh.position.y;
             target.lungeFallSpeedUnits = 0;
             target.lungeLandingPending = true;
+            window.SupportLunge.settle(target);
           }
         }
           }
@@ -959,6 +960,7 @@
             target.lungeFlightWorldY = playerMesh.position.y;
             target.lungeFallSpeedUnits = 0;
             target.lungeLandingPending = true;
+            window.SupportLunge.settle(target);
           }
         }
       }
@@ -6604,6 +6606,7 @@
       });
 
       function respawnPlayer(reason = 'death') {
+        window.SupportLunge.clear(player);
         window.HipGrip?.releaseAll(player,'respawn'); // A new life cannot inherit a previous life’s attachments.
         window.ResourceSystem?.clearTimedDebuff?.(player, 'knockdown'); // No death/checkpoint may carry timed immobilization into the next life.
         player._temporaryKnockdownProne = false; // Reset 1.75x attack vulnerability and the temporary source before any respawn branch.
@@ -12193,9 +12196,8 @@
         player._combatLungeDistanceCapPx = Number.isFinite(distanceCapPx) ? distanceCapPx : null; // Camera bridge consumes this same commitment; null means combat has no ceiling.
         // A lunge off a raised support (fort roof, deck) is a flight from foot height: railings and walls
         // collide there, an open edge is a real fall, and it lands back on whatever is underneath.
-        const supportFeetY = player._freeJump?.phase === 'supported' ? player._freeJump.feetY
-          : airborneBetweenLunges && player._lungeFromSupport ? player.lungeFlightWorldY : null;
-        player._lungeFromSupport = Number.isFinite(supportFeetY);
+        const supportFeetY = window.SupportLunge.startFeetY(player); // js/support-lunge.js
+        window.SupportLunge.begin(player, supportFeetY);
         player.lunging = true;
         player._lungeContact = false;
         player.lungeT = durationS;
@@ -12280,6 +12282,7 @@
         player.lungeLandingPending = Number.isFinite(player.lungeFlightWorldY)
           && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || !!player._cookieAirborne || !!player._lungeFromSupport);
         if (!player.lungeLandingPending) player.lungeFlightWorldY = null;
+        window.SupportLunge.settle(player);
       }
 
       const MIDAIR_LUNGE_HIT_WINDOW_MS = 1000; // One real enemy hit creates exactly one second of aerial chaining opportunity.
@@ -18246,7 +18249,7 @@
           const fortRoof = outdoorSpawn?.area === returnArea && Number.isFinite(outdoorSpawn.roofTopY) ? outdoorSpawn : null;
           const fortSpot = fortRoof || window.RuinedForts?.doorPoint?.(departingMapId);
           if (fortSpot && fortSpot.area === returnArea) {
-            player.x = (fortSpot.col + 0.5) * TILE; player.y = (fortSpot.row + 0.5) * TILE;
+            player.x = (fortRoof?.x ?? fortSpot.col + 0.5) * TILE; player.y = (fortRoof?.z ?? fortSpot.row + 0.5) * TILE; // A leaning roof's hatch is off its tile's centre.
             if (fortRoof) rooftopArrival = { col: fortRoof.col, row: fortRoof.row, topY: fortRoof.roofTopY, area: returnArea, balconyId: 'ruined-fort-roof' };
           }
           if (outdoorSpawn?.area === returnArea && returnArea === 'town'
@@ -22163,6 +22166,7 @@
             } else {
               player.lunging = false;
               player.lungeHopCurrent = 0;
+              window.SupportLunge.settle(player);
               window.AudioSystem?.playHeavyLandingSfx(currentArea, window.AudioSystem?.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid()));
               tickPlayerFootsteps(_fsPrevX, _fsPrevY);
               tickLungeTrail(_fsPrevX, _fsPrevY);
@@ -22202,15 +22206,16 @@
           // Interpolate real flight height at each substep; never lift a dive to the obstacle's own top.
           let vaultOccupy=null;
           const supportSweep = !!player._lungeFromSupport; // Started on a roof or deck.
-          if((vaultSweep||supportSweep)&&Number.isFinite(player.lungeFlightWorldY)&&Number.isFinite(sweepHeight)){
+          if(supportSweep&&Number.isFinite(player.lungeFlightWorldY)){
+            vaultOccupy=window.SupportLunge.sweep(player,desiredX,desiredY,sweepHeight+player.lungeHopUnits*Math.sin(eased*Math.PI));
+          }else if(vaultSweep&&Number.isFinite(player.lungeFlightWorldY)&&Number.isFinite(sweepHeight)){
             const startY=player.lungeFlightWorldY,dx=desiredX-lungeStartX,dy=desiredY-lungeStartY,distSq=dx*dx+dy*dy; // Active vault only.
             vaultOccupy=(x,y)=>{
               const t=distSq>0?Math.max(0,Math.min(1,((x-lungeStartX)*dx+(y-lungeStartY)*dy)/distSq)):1;
               const flightY=startY+(sweepHeight-startY)*t;
               const floor=descendingLungeSupportY(x,y,startY); // Native support below the actual incoming feet; never snap to overhead geometry.
               const feetY=Number.isFinite(floor)?Math.max(floor,flightY):flightY;
-              // Same test as walking up there, railings included.
-              return supportSweep?window.PlayerJump.canOccupyNpcAir(x/TILE,y/TILE,feetY,window.PlayerJump.config.radius,1.25):canPlayerOccupyAtHeight(x,y,feetY);
+              return canPlayerOccupyAtHeight(x,y,feetY);
             };
           }
           const lungeSwept = sweptMove(player.x, player.y, desiredX, desiredY, vaultOccupy||canPlayerOccupy);
@@ -22222,7 +22227,8 @@
             player.lungeFlightWorldY = player.lungeFlightStartWorldY
               + player.lungeVerticalTravelUnits * eased
               + player.lungeHopCurrent; // Same eased parameter as XZ keeps the direct component on one straight 3D line.
-            if((vaultSweep||supportSweep)&&Number.isFinite(sweepStartY)){
+            if(supportSweep)window.SupportLunge.follow(player,player.lungeFlightWorldY,sweepStartY);
+            else if(vaultSweep&&Number.isFinite(sweepStartY)){
               const floor=descendingLungeSupportY(player.x,player.y,sweepStartY);
               if(Number.isFinite(floor))player.lungeFlightWorldY=Math.max(floor,player.lungeFlightWorldY);
               player.physicalFeetY=player.lungeFlightWorldY; // Keep real hit geometry aligned before the staged strike.
@@ -22232,7 +22238,7 @@
           if (player.lungeT <= 0) {
             player.lunging = false;
             player.lungeHopCurrent = 0;
-            const airborne = Number.isFinite(player.lungeFlightWorldY)
+            const airborne = window.SupportLunge.settle(player) !== 'supported' && Number.isFinite(player.lungeFlightWorldY)
               && (Math.abs(player.lungeVerticalTravelUnits) > 0.01 || player._cookieAirborne || player._lungeFromSupport || window.BattleTactics?.hasTransferredVault?.(player));
             player._cookieFinalSweep = player.lungeHitTest?.halfConeRad >= Math.PI || player._cookieAirborne; // Final movement and an early-stopped aerial cookie hold height through the staged strike.
             player._comboPursuitFinalSweep = !airborne && player.lungeHitTest?.comboPursuit === true && player.lungeHitTest.halfConeRad < Math.PI; // Grounded earned cone travel can cross a target on its final frame, just like a cookie.
@@ -22288,7 +22294,7 @@
         // out). If so, snap straight to the nearest genuinely clear tile
         // instead, so getting stuck never requires guessing which
         // direction happens to be open.
-        if (!ridingRuinRope && inputStrength > 0.001 && !_playerWasMoving && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72, null, 'player')) {
+        if (!ridingRuinRope && inputStrength > 0.001 && !_playerWasMoving && window.SupportLunge.aloftY(player) === null && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72, null, 'player')) {
           const rescue = findNearestWalkableTileCenter(player.x, player.y);
           if (rescue) { player.x = rescue.x; player.y = rescue.y; player.vx = 0; player.vy = 0; }
         }
@@ -22554,6 +22560,7 @@
       }
 
       function canPlayerDodgeOccupy(wx, wy) {
+        if (window.SupportLunge.aloftY(player) !== null) return window.SupportLunge.canOccupyAloft(player, wx, wy);
         const feetY = Number(player.physicalFeetY); // Native dodge sweeps use this foot height while PlayerJump owns an airborne or elevated support.
         return player._freeJump && Number.isFinite(feetY)
           ? canPlayerOccupyAtHeight(wx, wy, feetY)
@@ -22572,6 +22579,7 @@
       }
 
       function canPlayerOccupy(wx, wy) {
+        if (window.SupportLunge.aloftY(player) !== null) return window.SupportLunge.canOccupyAloft(player, wx, wy); // Coming down from a lunge on a roof.
         if (window.BattleBarricades?.blocksClimb(currentArea, wx / TILE, wy / TILE)) return false; // As far up a barricade as this body goes, or its side.
         if (window.InteriorDoorTiles?.blocksBox(currentArea, wx / TILE, wy / TILE, PLAYER_RADIUS * 0.72 / TILE)) return false; // Closed interior doors stop the player only (js/interior-door-tiles.js); NPC pathing ignores them.
         if (canOccupyAt(wx, wy, PLAYER_RADIUS * 0.72, null, 'player')) return true;
@@ -22654,6 +22662,7 @@
       // sweptMove (sub-stepped per-axis sliding move) now lives in
       // js/swept-move.js (window.SweptMove).
       window.SweptMove.init({ stepPx: TILE * 0.25 });
+      window.SupportLunge.init({ TILE });
       const sweptMove = window.SweptMove.sweptMove;
 
       function getKeyboardVector() {
@@ -28766,7 +28775,7 @@
           - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
         const descentReceipt=Number.isFinite(player.lungeFlightWorldY)?window.BattleTactics?.activeLungeReceipt?.(player):null; // Only committed descent flight pays the native support probe.
         const roofLunge=!!player._lungeFromSupport&&Number.isFinite(player.lungeFlightWorldY); // Its floor is physical support, not the terrain under the fort.
-        const descentSupport=descentReceipt||roofLunge?window.PlayerJump?.lungeSupportAt?.(wx,wz,player.lungeFlightWorldY+0.005):null;
+        const descentSupport=roofLunge&&!descentReceipt?window.SupportLunge.landingFloor(player):descentReceipt?window.PlayerJump?.lungeSupportAt?.(wx,wz,player.lungeFlightWorldY+0.005):null;
         const lungeFloorY=descentReceipt?(descentSupport?.y??-Infinity):roofLunge?(descentSupport?.y??groundedTargetY):groundedTargetY;
         if (player._cookieAirborne && Number.isFinite(player.lungeFlightWorldY)) {
           player.lungeFlightWorldY = Math.max(lungeFloorY, player.lungeFlightWorldY); // No presentation water/seat/sink offsets in a physical descent.
@@ -28795,7 +28804,8 @@
             player.midairLungeWindowUntilMs=0;
             player._lungeHitConfirmEligibleUntilMs=0;
           }else{
-          player.lungeFlightWorldY = Math.max(
+          if(roofLunge&&!descentReceipt)window.SupportLunge.sink(player,lungeFloorY,player.lungeFallSpeedUnits*dt);
+          else player.lungeFlightWorldY = Math.max(
             lungeFloorY,
             player.lungeFlightWorldY - player.lungeFallSpeedUnits * dt,
           );

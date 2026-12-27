@@ -836,6 +836,7 @@
     }
     player.lunging = false;
     player.lungeHopCurrent = 0;
+    window.SupportLunge?.settle(player);
     activeLungeReticleTarget = null; // Fully stopped ground lunges no longer own movement aim.
     const area = liveDeps?.getCurrentArea?.();
     window.AudioSystem?.playHeavyLandingSfx?.(
@@ -937,6 +938,7 @@
       activePlayerAerial = null;
       return false;
     }
+    if (player._lungeRailed) { activePlayerAerial = null; return false; } // Held back by a railing, not dashed against a wall.
     const duration = Number(player.lungeDur);
     const remaining = Number(player.lungeT);
     if (!(duration > 0) || !Number.isFinite(remaining)) return false;
@@ -956,7 +958,7 @@
     player.lunging = false;
     player.lungeHopCurrent = 0;
     player.lungeVerticalTravelUnits = 0;
-    player.lungeFlightWorldY = null;
+    if (!window.SupportLunge?.settle(player)) player.lungeFlightWorldY = null; // Up on a roof it still has to land there, not in the building.
     activeLungeReticleTarget = null;
     lungeSweepAnchor = null;
     const measurement = { airborne: true, lungeMaxDistancePx: state.plannedPx, lungeTraveledPx: traveledPx };

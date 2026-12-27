@@ -25,7 +25,7 @@ const build = merge => {
   const locks = window.RuinedFortLocks, scene = new THREE.Group();
   scene.position.set(3, 1, -2);
   return {
-    outer: locks.buildOuterLadder(THREE, scene, { x: 1, y: 0, z: 2 }, { x: 1, y: 2.4, z: 2.5 }),
+    outer: locks.buildOuterLadder(THREE, scene, { x: 1, y: 0, z: 2 }, { x: 1, y: 2.4, z: 2.5 }, { x: 0, z: -1 }),
     inner: locks.buildLadder(THREE, scene, { col: 4, row: 5, wall: 'w', floorY: 0.5, height: 2 }),
     hatch: locks.buildHatch(THREE, scene, 6, 2.4, 7),
     scene,
@@ -60,3 +60,31 @@ merged.scene.updateMatrixWorld(true);
 assert.strictEqual(meshes(together).length, 2, 'one mesh per material for all of them');
 assert.deepStrictEqual(corners(merged.scene), corners(plain.scene), 'baked together, every timber stays put');
 console.log('ok - ruined fort ladders and hatches draw once per material');
+
+// A ladder faces out from its wall however the fort has tipped: a line that only
+// leans sideways must not turn its rungs into the wall.
+{
+  const locks = window.RuinedFortLocks, near = (a, b, label) => assert(Math.abs(a - b) < 1e-6, `${label}: ${a} vs ${b}`);
+  for (const out of [{ x: 0, z: 1 }, { x: 0, z: -1 }, { x: 1, z: 0 }, { x: -1, z: 0 }]) for (const side of [-0.5, 0, 0.5]) for (const lean of [-0.4, 0, 0.4]) {
+    const foot = { x: 3, y: 1, z: 4 }, top = { x: 3 - out.z * side + out.x * lean, y: 3, z: 4 + out.x * side + out.z * lean };
+    const { up, across, face } = locks.ladderFrame(foot, top, out), dot = (a, b) => a.x * b.x + (a.y || 0) * (b.y || 0) + a.z * b.z;
+    near(dot(across, out), 0, 'rungs run along the wall');
+    near(dot(up, across) + dot(up, face) + dot(across, face), 0, 'square frame');
+    assert(dot(face, out) > 0.9, 'faces away from the wall');
+    const ladder = locks.buildOuterLadder(THREE, new THREE.Group(), foot, top, out), rung = new THREE.Vector3(1, 0, 0).applyQuaternion(ladder.quaternion);
+    near(Math.abs(dot(rung, across)), 1, 'the drawn ladder uses it');
+  }
+
+  // Masonry standing in front of a wall does not pull its ladder off it.
+  const site = new THREE.Group(), block = (z, name) => {
+    const bricks = new THREE.InstancedMesh(new THREE.BoxGeometry(4, 6, 0.1), new THREE.MeshBasicMaterial(), 1);
+    bricks.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 0, z));
+    bricks.name = 'Wall:' + name;
+    site.add(bricks);
+  };
+  block(-0.05, 'own'); // Its face is at z = 0.
+  block(0.8, 'neighbour');
+  const clear = locks.ladderClearance(THREE, site, { x: 0, y: 0, z: 0 }, { x: 0, y: 2, z: 0 }, { x: 0, z: 1 }, { near: 0.3 });
+  assert(clear.low > 0 && clear.low < 0.1 && clear.high > 0 && clear.high < 0.1, `rests on its own wall: ${clear.low}, ${clear.high}`);
+}
+console.log('ok - outside ladders face out from their own wall');
