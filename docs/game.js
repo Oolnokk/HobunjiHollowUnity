@@ -35516,6 +35516,7 @@
         canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(tacticGroundYAt(x,y)-tacticGroundYAt(player.x,player.y))<.25,
         getHostiles:()=>hostileObjects,
         movePlayerTo:(x,y)=>{if(!canPlayerOccupy(x,y))return false;player.x=x;player.y=y;return true;},
+        isDarkArea:()=>{const r=_buildingScenes.get(currentArea);return r?.interiorLightingMode!=='overlay'&&(r?.wallStyle==='cavern'||r?.wallStyle==='mine');}, // Same rule that dims the scene's lights.
         canPlaceBarricade:(col,row)=>{
           const x=(col+.5)*TILE,y=(row+.5)*TILE,ground=tacticGroundYAt(player.x,player.y);
           if(!canOccupyAt(x,y,TILE*.44)||window.InteriorDoorTiles?.blocksBox?.(currentArea,col+.5,row+.5,.44))return false;

@@ -44,6 +44,7 @@
   const BREACH = Object.freeze({ stuckS: 0.7, reachTiles: 0.75, driftTiles: 0.3, cooldownS: 1.1 }); // Enemies held up by a barricade.
 
   let deps = null, serial = 0, lastEvent = null;
+  let caveMaterial = null; // Unlit planks for dark areas, shared by every barricade there.
   const barricades = []; // Oldest first; all in the current area.
   let owner = null, charges = TUNING.maxCharges, recharge = 0; // Belongs to the character's gear record, like the other tactic pools.
   const lastSwing = new WeakMap(); // actor -> game time of the last swing that counted.
@@ -140,6 +141,21 @@
     return deps.movePlayerTo?.(nx * tile, nz * tile) !== false;
   }
 
+  // Caves and mines have next to no scene light, so the lit fence-post wood draws
+  // black there; show the same PNG unlit and undecoded instead, like cave stone.
+  function boardMaterial(T) {
+    if (deps.isDarkArea?.() !== true) return undefined; // JuryRiggedWalls' own lit wood.
+    if (!caveMaterial) {
+      const map = new T.TextureLoader().load('assets/textures/carved_smooth.png');
+      const factory = window.HobunjiSpritePngSurface;
+      caveMaterial = factory?.makeMaterial
+        ? factory.makeMaterial(T, map, 'battle_barricade_unlit', { transparent: false, alphaTest: 0, depthWrite: true })
+        : new T.MeshBasicMaterial({ map });
+      caveMaterial.side = T.DoubleSide;
+    }
+    return caveMaterial;
+  }
+
   // dx, dz: the way the face looks, away from its builder.
   function build({ area, col, row, dx, dz, ground }) {
     const height = TUNING.height, b = { height, dx, dz, id: 'battle_barricade_' + (++serial), area, col, row, x: col + 0.5, z: row + 0.5, y: ground,
@@ -165,7 +181,7 @@
     b.group = window.JuryRiggedWalls.buildGroup(T, [ // No short boards: the ramp has to reach the face, and the face to stand above it.
       { id: 'face', reach: [1, 1.04], corners: [point(PEAK, -half, foot), point(PEAK, half, foot), point(PEAK, half, top), point(PEAK, -half, top)] },
       { id: 'ramp', reach: [1, 1.01], corners: [point(RAMP_FOOT, half, foot), point(RAMP_FOOT, -half, foot), point(MEET, -half, rampTop), point(MEET, half, rampTop)] },
-    ], { seed: b.id });
+    ], { seed: b.id, material: boardMaterial(T) });
     b.group.name = 'BattleBarricade';
     b.boards = b.group.children.find(child => child.isInstancedMesh);
     const matrix = new T.Matrix4(), color = new T.Color();
