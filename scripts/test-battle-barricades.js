@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const context = vm.createContext({ console, URL, performance });
 context.window = context;
-for (const file of ['vendor/three/three.global.min.js', 'js/world-collision.js', 'js/world-events.js', 'js/jury-rigged-walls.js', 'js/combat/battle-barricades.js']) {
+for (const file of ['vendor/three/three.global.min.js', 'js/world-collision.js', 'js/world-events.js', 'js/jury-rigged-walls.js', 'js/swept-move.js', 'js/combat/knockback-collision-impact.js', 'js/combat/hook-flight-collision.js', 'js/combat/battle-barricades.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs', file), 'utf8'), context);
 }
 const { THREE: T, BattleBarricades: B, WorldCollision, WorldEvents } = context;
@@ -38,7 +38,11 @@ assert.equal(B.chargeStatus().charges, 0);
 player.angle = Math.PI / 2;
 assert.equal(B.place(player), false, 'no charge, no barricade, and nothing evicted');
 assert.equal(tiles().length, 6);
-tick(B.TUNING.rechargeS);
+assert.equal(B.TUNING.rechargeS, 20);
+tick(19);
+assert.equal(B.chargeStatus().charges, 0, 'spam leaves no charge for nearly 20 seconds');
+assert.ok(Math.abs(B.chargeStatus().rechargeSeconds - 1) < 1e-7);
+tick(1);
 assert.equal(B.chargeStatus().charges, 1);
 const oldest = tiles()[0];
 assert.equal(B.place(player), true);
@@ -71,6 +75,118 @@ assert.equal(swing({ lungeContact: true }), false, 'only the committed swing cou
 assert.equal(swing(), true);
 assert.equal(tiles().length, 0);
 assert.equal(WorldCollision.blocksBox(area, 11.5, 10.5, 0.2), false, 'its collision goes with it');
+
+// The actual game classifier and resolver, driven by the production swept
+// movement and both registered barricade panels, not mocked wall contacts.
+const game = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
+const section = (start, end) => game.slice(game.indexOf('      function ' + start + '('), game.indexOf(end, game.indexOf('      function ' + start + '(')));
+const resolveCollision = new Function('window', 'TILE', 'currentArea', 'player', 'knockbackFurnitureDescriptorAt', 'knockbackImpactHooks',
+  section('knockbackCollisionDescriptorAt', '      const KNOCKBACK_LEDGE_HEIGHT_EPSILON')
+  + section('resolveKnockbackCollision', '      // Which placed decorative-furniture keys')
+  + '\nreturn resolveKnockbackCollision;')(context, TILE, area, player, () => ({ kind: 'fallback' }), () => ({}));
+const describeCollision = new Function('window', 'TILE', 'currentArea', 'player', 'knockbackFurnitureDescriptorAt',
+  section('knockbackCollisionDescriptorAt', '      const KNOCKBACK_LEDGE_HEIGHT_EPSILON') + '\nreturn knockbackCollisionDescriptorAt;')(
+  context, TILE, area, player, () => ({ kind: 'fallback' }));
+const impact = context.KnockbackCollisionImpact;
+const losses = { footing: 0, bleedingHealth: 0, woundedStamina: 0 };
+context.ResourceSystem = {
+  spendFooting: (_actor, amount) => { losses.footing += amount; return amount; },
+  addAffliction: (_actor, key, amount) => { losses[key] += amount; return amount; }
+};
+context.ActorRegistry = { isPlayer: a => a === player || a.remotePlayer === true };
+context.SweptMove.init({ stepPx: TILE / 4 });
+function shove(actor, from, to, front = true) {
+  actor.x = from * TILE; actor.y = 10.5 * TILE;
+  const vx = (to - from) * TILE, r = .18 * TILE;
+  impact.begin(actor, Math.abs(vx), 1, true);
+  const swept = context.SweptMove.sweptMove(actor.x, actor.y, to * TILE, actor.y,
+    (x, y) => !WorldCollision.blocksBox(area, x / TILE, y / TILE, r / TILE), true);
+  assert.ok(swept.blockedX, 'swept body meets the ' + (front ? 'face' : 'ramp'));
+  actor.x = swept.x; actor.y = swept.y;
+  const result = resolveCollision(actor, swept, r, vx, 0);
+  assert.equal(result.kind, 'wood');
+  assert.equal(result.label, 'Barricade');
+  assert.ok(result.effects.footing > 0 && result.effects.bleedingHealth > 0 && result.effects.woundedStamina > 0);
+  assert.equal(resolveCollision(actor, swept, r, vx, 0), null, 'duplicate resolution cannot damage the wall again');
+  return result;
+}
+gear = {}; tick(.1); player.x = 10.5 * TILE; player.angle = 0;
+assert.equal(B.place(player), true);
+assert.equal(B.TUNING.hits, 5);
+const npc = { health: 100, areaId: area };
+const beforeImpact = bursts;
+assert.equal(WorldCollision.impactDescriptorAt(area, 11.95, 10.5, .18, 3), null, 'a body above the wall does not hit it');
+assert.equal(WorldCollision.impactDescriptorAt('town', 11.95, 10.5, .18), null, 'another area cannot hit the wall');
+assert.equal(WorldCollision.impactDescriptorAt(area, 11.95, 10.5, .18).kind, 'wood');
+assert.equal(B.debugSnapshot().barricades[0].hits, 0, 'collision queries are read-only');
+const descriptor = WorldCollision.impactDescriptorAt(area, 11.95, 10.5, .18);
+impact.begin(npc, 0, 1);
+impact.resolve(npc, descriptor, TILE);
+assert.equal(B.debugSnapshot().barricades[0].hits, 0, 'no lost movement is not a knockback impact');
+impact.resolveStrength(npc, descriptor, 2, TILE, {}, { mode: 'explicit' });
+assert.equal(B.debugSnapshot().barricades[0].hits, 0, 'other effect callers cannot spend the shove receipt');
+shove(npc, 13, 10, true);
+assert.equal(B.debugSnapshot().barricades[0].hits, 1);
+assert.equal(B.debugSnapshot().lastEvent.source, 'knockback');
+assert.equal(bursts, beforeImpact + 1, 'wood splinters on a body impact');
+shove({ health: 100, areaId: area, remotePlayer: true }, 13, 10);
+assert.equal(B.debugSnapshot().barricades[0].hits, 1, 'a co-op player does not consume NPC impact durability');
+shove(npc, 10, 13, false);
+assert.equal(B.debugSnapshot().barricades[0].hits, 2);
+for (let i = 3; i < B.TUNING.hits; i++) {
+  shove(npc, 13, 10);
+  assert.equal(B.debugSnapshot().barricades[0].hits, i);
+}
+shove({ health: 100, areaId: area }, 13, 10);
+assert.equal(tiles().length, 0, 'five distinct impacts break the wall');
+assert.equal(B.debugSnapshot().lastEvent.reason, 'knockback');
+assert.equal(B.debugSnapshot().lastEvent.hits, 5);
+assert.equal(WorldCollision.blocksBox(area, 11.5, 10.5, 0.2), false);
+assert.ok(losses.footing > 0 && losses.bleedingHealth > 0 && losses.woundedStamina > 0);
+// Count ordinary attacks and collisions against one shared hit budget.
+assert.equal(B.place(player), true);
+assert.equal(swing(), true);
+shove(npc, 13, 10);
+assert.equal(B.debugSnapshot().barricades[0].hits, 2);
+for (let i = 3; i < B.TUNING.hits; i++) {
+  assert.equal(swing(), true);
+  assert.equal(B.debugSnapshot().barricades[0].hits, i);
+}
+assert.equal(swing(), true);
+assert.equal(tiles().length, 0);
+// Hook uses the first exact volume hit, even on the boundary of the boards.
+assert.equal(B.place(player), true);
+const hook = context.HookFlightCollision.create({ THREE: T, TILE, player,
+  volumeHit: (start, end, radius) => WorldCollision.segmentHit(area, start, end, radius),
+  getGrid: () => [], getMinCol: () => 0, getCols: () => 20,
+  canOccupy: (x, z, radius, y) => !WorldCollision.blocksBox(area, x / TILE, z / TILE, radius / TILE, y, 'projectile'),
+  describeBlock: () => ({ kind: 'fallback' }) });
+const flight = { target: npc, area, stats: { radius: .18 }, dirX: -1, dirY: 0 };
+const throwAt = y => hook.sweep(flight, { x: 13, y, z: 10.5 }, { x: 10, y, z: 10.5 }, [], []);
+assert.equal(throwAt(B.TUNING.height + .5), null, 'a throw clearing the wall does not damage it');
+const hookHit = throwAt(.8);
+assert.equal(hookHit.descriptor.label, 'Barricade');
+assert.equal(B.debugSnapshot().barricades[0].hits, 0, 'sweeping does not consume durability');
+impact.resolveStrength(npc, hookHit.descriptor, 1, TILE, {}, { mode: 'hook-throw' });
+assert.equal(B.debugSnapshot().barricades[0].hits, 1);
+const windHit = describeCollision(11.95 * TILE, 10.5 * TILE, .18 * TILE, -1, 0, npc);
+assert.equal(windHit.label, 'Barricade');
+impact.resolveStrength(npc, windHit, 1, TILE, {}, { mode: 'windblown-prone', clearState: false });
+assert.equal(B.debugSnapshot().barricades[0].hits, 2);
+player._freeJump = { phase: 'supported', feetY: B.TUNING.height + .5 };
+assert.equal(describeCollision(11.95 * TILE, 10.5 * TILE, .18 * TILE, -1, 0, player).kind, 'fallback', 'cover underneath a raised player is not the impact');
+delete player._freeJump;
+for (let i = 0; i < 3; i++) assert.equal(swing(), true);
+assert.equal(tiles().length, 0, 'Hook, Windblown and weapon hits share the five-hit budget');
+// The same hit budget applies to bandit cave walls, without consuming charges.
+let caveDestroyed = 0;
+const beforeFixed = B.chargeStatus().charges;
+assert.ok(B.raiseFixed({ area, col: 11, row: 10, dx: 1, dz: 0, onDestroyed: reason => { assert.equal(reason, 'knockback'); caveDestroyed++; } }));
+for (let i = 0; i < B.TUNING.hits; i++) shove(npc, 13, 10);
+assert.equal(caveDestroyed, 1);
+assert.equal(B.chargeStatus().charges, beforeFixed);
+gear = {}; tick(.1); // Restore a full pool for the remaining fixtures.
+player.x = 10.5 * TILE;
 
 // Fire takes a while; a crate's puff does nothing; a blast is instant.
 tick(10);

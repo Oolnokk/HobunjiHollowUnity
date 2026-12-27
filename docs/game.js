@@ -1363,7 +1363,7 @@
         if (window.ResourceSystem?.recordWindblownProneTravel?.(entity, startX, startY, traveled, blocked, TILE, currentArea)) {
           const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y };
           const dirX = windProneMotionSample.x, dirY = windProneMotionSample.y;
-          const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY);
+          const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY, entity);
           const strength = Math.min(100, Math.max(0, window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0)) * .02; // 100 Windblown = two tiles of ordinary collision strength; independent of FPS.
           const impact = window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, strength, TILE,
             knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false });
@@ -3858,7 +3858,28 @@
         }) || null;
       }
 
-      function knockbackCollisionDescriptorAt(blockedCenterX, blockedCenterY, radiusPx, dirX, dirY) {
+      function knockbackCollisionDescriptorAt(blockedCenterX, blockedCenterY, radiusPx, dirX, dirY, entity = null) {
+        // The first rejected body footprint, not just a leading-edge point, identifies
+        // registered props (including either panel of a barricade) on real shoves.
+        if (entity) {
+          const half = radiusPx / TILE;
+          const airY = entity._knockbackLedgeAir?.originSurfaceY;
+          const skeeriY = entity.isRuinSkeeri ? entity.shaftSupportY : null;
+          const localPlayer = entity === player;
+          const supportedY = localPlayer && entity._freeJump?.phase === 'supported' ? entity._freeJump.feetY : null; // Match raised-player occupancy.
+          const bodyY = Number.isFinite(airY) ? airY : supportedY; // Actual body interval, not cover below a raised actor.
+          const centerY = Number.isFinite(bodyY) ? bodyY + (.055 + 1.25) / 2
+            : Number.isFinite(skeeriY) ? skeeriY + .4 : null;
+          const verticalHalf = Number.isFinite(bodyY) ? (1.25 - .055) / 2 : Number.isFinite(skeeriY) ? .35 : half;
+          const x = blockedCenterX / TILE, z = blockedCenterY / TILE;
+          const feetY = Number.isFinite(supportedY) ? supportedY : Number.isFinite(entity.physicalFeetY) ? entity.physicalFeetY : null;
+          // The ramp is normally traversable for the player; only classify it as
+          // an obstacle when the same climb check actually rejects that step.
+          const climbBlocked = localPlayer && !Number.isFinite(airY) && window.BattleBarricades?.blocksClimb?.(currentArea, x, z, supportedY);
+          const channel = localPlayer && !Number.isFinite(airY) && !climbBlocked ? 'player' : 'body';
+          const declared = window.WorldCollision?.impactDescriptorAt?.(currentArea, x, z, half, centerY, channel, feetY, verticalHalf);
+          if (declared) return declared;
+        }
         const sampleX = blockedCenterX + dirX * radiusPx; // Samples the blocked leading edge so fast impacts classify the obstacle actually struck.
         const sampleY = blockedCenterY + dirY * radiusPx; // Same leading-edge sample on the world-Z/game-Y axis.
         const furniture = knockbackFurnitureDescriptorAt(sampleX, sampleY);
@@ -4042,7 +4063,7 @@
         if (!(speed > 1e-6)) return false;
         const dirX = velocityX / speed, dirY = velocityY / speed;
         const blockedAt = swept?.blockedAt || { x: entity.x, y: entity.y };
-        const descriptor = knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY);
+        const descriptor = knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
         if (descriptor?.label !== 'Cliff side') return false;
         const originSurfaceY = window.ZonePlateauMesa?.hasTerrain?.(currentArea)
           ? activeSurfaceYAtWorld(entity.x / TILE, entity.y / TILE)
@@ -4242,7 +4263,7 @@
         const dirX = speed > 1e-6 ? velocityX / speed : 0;
         const dirY = speed > 1e-6 ? velocityY / speed : 0;
         const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y }; // First rejected swept center retained specifically for collider classification.
-        const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY);
+        const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
         if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY)); // Capture current shove before the resolver consumes it.
       }
 
@@ -35361,7 +35382,9 @@
           canOccupy:(x,y,radius,height,probe)=>canOccupyAt(x,y,radius,height,'projectile',null,null,probe),
           tileSpeedAt,getGrid:window.GridTileAccessors.getActiveGrid,getMinCol:window.GridTileAccessors.getActiveMinCol,getCols:window.GridTileAccessors.getActiveCols,
           isOrdinaryTile:t=>!!t&&!isSolid(t.type)&&!t.incline&&!t.mapBoundary,
-          describeBlock:knockbackCollisionDescriptorAt,
+          describeBlock:(x,z,r,dx,dz,height,volume)=>
+            (!volume && window.WorldCollision?.impactDescriptorAt?.(currentArea,x/TILE,z/TILE,r/TILE,height,'projectile'))
+            || knockbackCollisionDescriptorAt(x,z,r,dx,dz), // Sample actual flight height; exact volume contacts carry their own descriptor.
         });
         // Frozen/skipped AI must fall back to authoritative actors; remote co-op ticks retain the local roster.
         const roster=currentHostilesFrameSerial===gameFrameSerial&&currentHostilesFrameArea===s.area?localHostilesFrame:hostileObjects;
