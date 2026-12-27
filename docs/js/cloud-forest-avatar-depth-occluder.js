@@ -104,8 +104,9 @@
     for (const key of [...records.keys()]) disposeRecord(key);
   }
 
-  function makeDepthMaterial(source) {
-    const material = source.clone(); // Preserves each portrait's map, alphaTest, side and skinning-compatible material type.
+  function makeDepthMaterial(source, mesh) {
+    // Custom-shader meshes (pants leg skinning) build their own copy; clone() would drop the shader.
+    const material = mesh.userData?.hobunjiMakeDepthMaterial?.() || source.clone(); // Preserves each portrait's map, alphaTest, side and skinning-compatible material type.
     material.name = `${source.name || 'avatar'}_cloud_forest_depth_occluder`;
     material.transparent = true; // Keeps this draw in the transparent queue where renderOrder 889 can place it after player/pet colour draws.
     material.opacity = 1;
@@ -124,7 +125,7 @@
 
     const sourceMaterials = materialsOf(source);
     if (!sourceMaterials.length) return null;
-    const depthMaterials = sourceMaterials.map(makeDepthMaterial);
+    const depthMaterials = sourceMaterials.map(material => makeDepthMaterial(material, source));
     const assignedMaterial = Array.isArray(source.material) ? depthMaterials : depthMaterials[0];
     const helper = source.isSkinnedMesh
       ? new THREE.SkinnedMesh(source.geometry, assignedMaterial)
@@ -195,7 +196,8 @@
     const pairedDepth=pairedSources.has(source);
     pairedRemaining.delete(source); // A base character record already supplies this silhouette.
     record.depthMesh.visible = source.visible !== false && originals.some(material=>material.visible!==false && !(Number(material.opacity)<=0)) &&
-      (pairedDepth || originals.some(material => material.depthWrite === false));
+      (pairedDepth || source.userData?.hobunjiPantsPortraitPriority === true || // Depth is off only during their own draw.
+        originals.some(material => material.depthWrite === false));
   }
 
   function activeMistScene() {
@@ -296,6 +298,9 @@
       seenKeys.clear();
       syncScene = activeScene;
       window.CharacterVisuals.forEachCharacter(area, visitCharacter);
+      for (const mesh of window.PantsGarmentRenderer?.portraitPriorityMeshes?.() || []) {
+        if (belongsToScene(mesh, activeScene)) syncKey('pants:' + mesh.uuid, mesh);
+      }
       syncScene = null;
       syncPairedAuxiliaries();
       for (const key of records.keys()) if (!seenKeys.has(key)) disposeRecord(key); // Despawned/left characters release their helpers (Map iteration tolerates deletion).

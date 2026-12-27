@@ -11,9 +11,10 @@ const window = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/avatar-depth-priority.js'), 'utf8'), { window });
 
 const mesh = (material, userData = {}) => ({ isMesh: true, name: '', material, userData });
-const portrait = [{ depthWrite: true }, { depthWrite: true }];
-const helper = [{ depthWrite: true }, { depthWrite: true }];
-const meshes = [mesh(portrait), mesh(helper, { cloudForestAvatarDepthOccluder: true })];
+const portrait = ['front', 'back'].map(side => ({ name: `npc_avatar_skinned_${side}_material`, depthWrite: true }));
+const helper = portrait.map(m => ({ name: `${m.name}_depth`, depthWrite: true }));
+const pants = { name: 'player-pants', depthWrite: true };
+const meshes = [mesh(portrait), mesh(helper, { cloudForestAvatarDepthOccluder: true }), mesh(pants)];
 const playerMesh = { position: { z: -5 }, children: [{ name: 'player_avatar', traverse: visit => meshes.forEach(visit) }] };
 const dog = { id: 'dog', health: 1, areaId: 'farm', stableRole: 'companion',
   avatarRef: { frontPlane: mesh({ depthWrite: true }), group: { position: { z: -2 } } } };
@@ -28,6 +29,7 @@ window.AvatarDepthPriority.init({ THREE: { Vector3 }, camera: {}, playerMesh,
 window.AvatarDepthPriority.update(true);
 assert.deepStrictEqual(portrait.map(m => m.depthWrite), [false, false], 'nearer companion takes portrait depth writes');
 assert.deepStrictEqual(helper.map(m => m.depthWrite), [true, true], 'depth helper keeps writing depth');
+assert.strictEqual(pants.depthWrite, true, 'garments are not portrait layers');
 
 window.AvatarDepthPriority.update(false);
 assert.deepStrictEqual(portrait.map(m => m.depthWrite), [true, true]);

@@ -17,6 +17,7 @@
 
   if (window.AvatarDepthPriority) return;
 
+  const PORTRAIT_MATERIAL = /^(npc_avatar_|hat_overflow_)/; // png-plane-avatar.js / hat-overflow-plane.js material names.
   let deps = null; // { THREE, camera, playerMesh, getCompanions, getPlayer, getCurrentArea }
   let frontKey = null; // null = normal depth testing all around (nothing active to arbitrate).
   let playerMaterialsCache = null; // Cleared by invalidate() whenever the player avatar is rebuilt.
@@ -40,13 +41,15 @@
     // nothing would invalidate a cached empty list once it lands.
     if (!group) return [];
     const mats = [];
-    // The front/back planes sit in a nested assembly group, hence the full traverse.
+    // Portrait layers only: the front/back planes (nested in an assembly group,
+    // hence the full traverse) and wide-hat overflow planes. Garments, hands,
+    // guides and overlays under the avatar keep their own depth settings.
     group.traverse(child => {
       if (!child.isMesh || !child.material || child.name.includes('hat_xray')) return;
       if (child.userData?.cloudForestAvatarDepthOccluder) return; // Depth-only helper: always writes depth.
       // A skinned portrait carries front/back materials in an array.
       const childMaterials = Array.isArray(child.material) ? child.material : [child.material];
-      mats.push(...childMaterials.filter(Boolean));
+      mats.push(...childMaterials.filter(m => PORTRAIT_MATERIAL.test(m?.name || '')));
     });
     playerMaterialsCache = mats;
     return mats;
