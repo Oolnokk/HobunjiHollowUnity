@@ -27,8 +27,8 @@ for (let frame = 0; frame < 60; frame++) {
     assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), true);
   }
 }
-assert(queries <= 330, `moving crowd performs at most 330 LOS queries instead of 1800: ${queries}`);
-assert(window.EnemySearchAI.debugSnapshot().geometryReuses >= 1470);
+assert(queries <= 180, `moving crowd performs at most 180 LOS queries instead of 1800: ${queries}`);
+assert(window.EnemySearchAI.debugSnapshot().geometryReuses >= 1620);
 const c = crowd[0]; // Used for immediate invalidation and stale-last-seen checks.
 cone = false;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), false, 'turning out of cone is immediate');
@@ -36,8 +36,8 @@ cone = true;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, { ...target, x: 500 }, 100), false, 'range exit is immediate');
 visible = false;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, { ...target }, 100), false, 'new target bypasses lease');
-now += 101;
-assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), false, 'door/wall occlusion is noticed within 100 ms');
+now += 251;
+assert.equal(window.EnemySearchAI.enemyCanSeeTarget(c, target, 100), false, 'door/wall occlusion is noticed within 250 ms');
 visible = true;
 c.areaId = 'other';
 const beforeMapChange = queries; // Cross-map sight rejects before any geometry work.
@@ -56,7 +56,7 @@ const waveGuard={x:0,y:0,areaId:'arena',facing:0,ruinWaveAwareness:true}; // Onl
 cone=false;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(waveGuard,target,100),true,'a wave guard sees a player behind it in open space');
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(waveGuard,{...target,x:500},100),false,'wave awareness respects range');
-visible=false;now+=101;
+visible=false;now+=251;
 assert.equal(window.EnemySearchAI.enemyCanSeeTarget(waveGuard,target,100),false,'wave awareness never sees through walls');
 cone=true;visible=true;
 

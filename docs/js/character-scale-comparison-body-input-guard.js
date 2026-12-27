@@ -21,8 +21,14 @@
     maaFullScaleNumX: Object.freeze({ field: 'x', pair: 'maaFullScaleRangeX', min: 10, max: 400, number: true }),
     maaFullScaleRangeHeight: Object.freeze({ field: 'height', pair: 'maaFullScaleNumHeight', min: 10, max: 400, number: false }),
     maaFullScaleNumHeight: Object.freeze({ field: 'height', pair: 'maaFullScaleRangeHeight', min: 10, max: 400, number: true }),
-    maaFullScaleRangeBeltline: Object.freeze({ field: 'beltline', pair: 'maaFullScaleNumBeltline', min: 0.1, max: 99.9, number: false }),
-    maaFullScaleNumBeltline: Object.freeze({ field: 'beltline', pair: 'maaFullScaleRangeBeltline', min: 0.1, max: 99.9, number: true }),
+    maaFullScaleRangeTorso: Object.freeze({ field: 'y', pair: 'maaFullScaleNumTorso', min: 10, max: 400, number: false }),
+    maaFullScaleNumTorso: Object.freeze({ field: 'y', pair: 'maaFullScaleRangeTorso', min: 10, max: 400, number: true }),
+    maaFullScaleRangeLeg: Object.freeze({ field: 'legLength', pair: 'maaFullScaleNumLeg', min: 10, max: 400, number: false }),
+    maaFullScaleNumLeg: Object.freeze({ field: 'legLength', pair: 'maaFullScaleRangeLeg', min: 10, max: 400, number: true }),
+    maaFullScaleRangePortrait: Object.freeze({ field: 'portraitHeight', pair: 'maaFullScaleNumPortrait', min: 10, max: 400, number: false }),
+    maaFullScaleNumPortrait: Object.freeze({ field: 'portraitHeight', pair: 'maaFullScaleRangePortrait', min: 10, max: 400, number: true }),
+    maaFullScaleRangeBeltline: Object.freeze({ field: 'beltlineHeight', pair: 'maaFullScaleNumBeltline', min: 1, max: 400, number: false }),
+    maaFullScaleNumBeltline: Object.freeze({ field: 'beltlineHeight', pair: 'maaFullScaleRangeBeltline', min: 1, max: 400, number: true }),
     maaFullScaleRangeHand: Object.freeze({ field: 'handScale', pair: 'maaFullScaleNumHand', min: 10, max: 400, number: false }),
     maaFullScaleNumHand: Object.freeze({ field: 'handScale', pair: 'maaFullScaleRangeHand', min: 10, max: 400, number: true }),
     maaFullScaleRangeFoot: Object.freeze({ field: 'footScale', pair: 'maaFullScaleNumFoot', min: 10, max: 400, number: false }),
@@ -112,6 +118,16 @@
       const fraction = field === 'beltline' ? Number(percent) / 100 : currentDimensions.beltline;
       return rig?.scaleForHeightBeltline?.(next, total, fraction, beltlineBase) || next; // Save old y/legLength schema; never store redundant UI fields that the runtime does not know.
     }
+    if (field === 'portraitHeight' || field === 'beltlineHeight') {
+      const rig = window.HobunjiCharacterRigScale;
+      const now = rig?.heightBeltlineFor?.(current, beltlineBase);
+      if (!now) return next;
+      const hip = Number(typeof beltlineBase === 'object' ? beltlineBase.hip : beltlineBase) || .5; // Unscaled floor-to-hip share.
+      const portrait = field === 'portraitHeight' ? Number(percent) / 100 : next.y;
+      const beltline = field === 'beltlineHeight' ? Number(percent) / 100 : now.height * now.beltline;
+      const total = beltline + (1 - hip) * portrait; // The feet stay grounded: stature is the beltline plus the torso above it.
+      return rig.scaleForHeightBeltline(next, total, beltline / total, beltlineBase);
+    }
     if (field === 'x' || field === 'y' || field === 'legLength' || field === 'handScale' || field === 'footScale') next[field] = Number(percent) / 100;
     else if (field === 'offsetY') next.offsetY = Number(percent) / 100;
     else if (field === 'head') next.head = window.HobunjiCharacterRigScale?.runtimeHeadScaleForRaw?.(Number(percent) / 100, portraitScale)
@@ -186,20 +202,25 @@
     if (field === 'head') return (window.HobunjiCharacterRigScale?.rawPngHeadScaleFor?.(scale.head, portraitScaleFor(identity))
       ?? (scale.head * portraitScaleFor(identity))) * 100; // Always show raw-PNG-relative head size; never expose internal runtime head factor.
     if (field === 'offsetY') return scale.offsetY * 100;
-    if (field === 'height' || field === 'beltline') {
+    if (field === 'portraitHeight') return scale.y * 100;
+    if (field === 'height' || field === 'beltlineHeight') {
       const dimensions = window.HobunjiCharacterRigScale?.heightBeltlineFor?.(scale, comparisonApi()?.selectedBeltlineGeometry ?? .5);
-      return (field === 'height' ? dimensions?.height : dimensions?.beltline) * 100 || 50;
+      if (!dimensions) return field === 'height' ? 100 : 40;
+      return (field === 'height' ? dimensions.height : dimensions.height * dimensions.beltline) * 100;
     }
     return scale[field] * 100;
   }
 
-  function syncHeightBeltlineInputs(identity, scale) {
-    for (const [axis, field] of [['Height', 'height'], ['Beltline', 'beltline']]) {
-      const percent = displayedPercentFor(identity, field, scale); // Reflect the actual height and hip percentage after runtime-scale bounds.
+  // Height, Portrait height and Beltline height describe one geometry: editing any of them, or the foot size, refreshes all.
+  const GEOMETRY_FIELDS = Object.freeze(['height', 'portraitHeight', 'beltlineHeight', 'footScale']);
+  function syncHeightBeltlineInputs(identity, scale, editing = '') {
+    for (const [axis, field] of [['Height', 'height'], ['Portrait', 'portraitHeight'], ['Beltline', 'beltlineHeight']]) {
+      if (field === editing) continue; // Never rewrite the box being typed in; the commit pass refreshes it.
+      const percent = displayedPercentFor(identity, field, scale); // Reflect the actual values after runtime-scale bounds.
       if (!Number.isFinite(percent)) continue;
       const range = document.getElementById(`maaFullScaleRange${axis}`);
       const number = document.getElementById(`maaFullScaleNum${axis}`);
-      if (range) range.value = String(Math.round(percent * 10) / 10); // Match the visible Beltline slider's 0.1% precision.
+      if (range) range.value = String(Math.round(percent * 10) / 10);
       if (number) number.value = String(Math.round(percent * 10) / 10);
     }
   }
@@ -221,7 +242,7 @@
     const pair = document.getElementById(spec.pair); // Mirrors valid range/number partners.
     if (pair) pair.value = String(percent);
     const applied = applyScaleField(spec.field, percent);
-    if (applied && (spec.field === 'height' || spec.field === 'beltline' || spec.field === 'footScale')) syncHeightBeltlineInputs(identity, applied); // A physically unreachable beltline clamps to real derived values, never a misleading number.
+    if (applied && GEOMETRY_FIELDS.includes(spec.field)) syncHeightBeltlineInputs(identity, applied, spec.field); // A physically unreachable beltline clamps to real derived values, never a misleading number.
   }
 
   function commitScaleNumber(event) {
@@ -241,7 +262,7 @@
     const pair = document.getElementById(spec.pair);
     if (pair) pair.value = String(percent);
     const applied = applyScaleField(spec.field, percent);
-    if (applied && (spec.field === 'height' || spec.field === 'beltline' || spec.field === 'footScale')) syncHeightBeltlineInputs(identity, applied);
+    if (applied && GEOMETRY_FIELDS.includes(spec.field)) syncHeightBeltlineInputs(identity, applied);
   }
 
   function install() {

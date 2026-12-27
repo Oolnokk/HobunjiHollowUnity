@@ -146,7 +146,7 @@ body[data-animation-author-mode="${MODE}"] #${HEAD_NUMBER_ID}{min-width:0;width:
       if (!input) continue;
       input.min = String(round1(bounds.min));
       input.max = String(round1(bounds.max));
-      input.step = '0.5';
+      input.step = '0.1'; // The grid starts at min (e.g. 11.8), so a coarser step shows 117.8 for 118.
     }
     return bounds;
   }
@@ -164,7 +164,7 @@ body[data-animation-author-mode="${MODE}"] #${HEAD_NUMBER_ID}{min-width:0;width:
     const portrait = portraitScaleFor(identity); // Previously hidden plane scale included in the user-facing value.
     const runtime = runtimeHead ?? runtimeScaleFor(identity).head;
     const raw = rawHeadPercentFromRuntime(runtime, portrait);
-    basis.textContent = `Raw PNG head ${round1(raw)}% = portrait plane ${round1(portrait * 100)}% × runtime head factor ${round1(runtime * 100)}%. At 100%, head sizes preserve their relative unscaled source-PNG pixel dimensions.`;
+    basis.textContent = `Raw PNG head ${round1(raw)}% = portrait plane ${round1(portrait * 100)}% × runtime head factor ${round1(runtime * 100)}%. Character width and height do not change the head.`;
   }
 
   function syncHeadUi(force = false) {
@@ -174,9 +174,7 @@ body[data-animation-author-mode="${MODE}"] #${HEAD_NUMBER_ID}{min-width:0;width:
     const runtime = runtimeScaleFor(identity).head;
     const raw = rawHeadPercentFromRuntime(runtime, portrait);
     const signature = `${identity.key}|${portrait.toFixed(8)}|${runtime.toFixed(8)}`; // Changes whenever selection or authored head factor changes.
-    const number = document.getElementById(HEAD_NUMBER_ID);
-    if (!force && document.activeElement === number) return; // Never stomp a mobile keyboard edit such as the first digit of "102".
-    if (!force && signature === lastHeadSignature) return;
+    if (!force && signature === lastHeadSignature) return; // setHeadDisplayValue leaves a focused number field alone.
     lastHeadSignature = signature;
     setHeadBounds(portrait);
     setHeadDisplayValue(raw, { forceNumber: force });
@@ -284,7 +282,7 @@ body[data-animation-author-mode="${MODE}"] #${HEAD_NUMBER_ID}{min-width:0;width:
 
     // Width/Height/Beltline/Head-Y are owned by the capture-phase input guard. This fallback
     // preserves raw-PNG Head display on older tool builds without reinterpreting its value.
-    if (!['maaFullScaleRangeX','maaFullScaleNumX','maaFullScaleRangeHeight','maaFullScaleNumHeight','maaFullScaleRangeBeltline','maaFullScaleNumBeltline','maaFullScaleRangeOffsetY','maaFullScaleNumOffsetY'].includes(id)) return;
+    if (!['maaFullScaleRangeX','maaFullScaleNumX','maaFullScaleRangeHeight','maaFullScaleNumHeight','maaFullScaleRangeBeltline','maaFullScaleNumBeltline','maaFullScaleRangePortrait','maaFullScaleNumPortrait','maaFullScaleRangeOffsetY','maaFullScaleNumOffsetY'].includes(id)) return;
     const identity = selectedIdentity();
     if (!identity) return;
     const range = document.getElementById(HEAD_RANGE_ID);

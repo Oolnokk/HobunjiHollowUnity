@@ -789,8 +789,13 @@
       // parent by this point, so the head-compensation lookup inside
       // applyToParent finds it. Age comes from the NPC's authored aging block
       // (see ageFor) so this reapplication keeps the build-time hunch.
-      if (!rigScaleInheritedFor(parent)) applyToParent(rigScaleRootFor(parent), options.speciesId || options.profile?.speciesId || options.profile?.species, options.gender || options.profile?.gender, null, ageFor(options));
-      return base(THREE, parent, options);
+      if (rigScaleInheritedFor(parent)) return base(THREE, parent, options);
+      const root = rigScaleRootFor(parent);
+      // An editor preview owns its root's scale (age stages, drafts): re-applying the adult one would force a full recompose.
+      if (!root?.userData?.hobunjiAfterScaledHandAttach) applyToParent(root, options.speciesId || options.profile?.speciesId || options.profile?.species, options.gender || options.profile?.gender, null, ageFor(options));
+      const rig = base(THREE, parent, options);
+      root?.userData?.hobunjiAfterScaledHandAttach?.(); // The preview sizes the newly attached hands itself.
+      return rig;
     };
     Object.assign(wrapped, base);
     wrapped.__hobunjiCharacterRigScaleWrapped = true;

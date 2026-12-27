@@ -239,6 +239,33 @@
     } catch (_) {}
   }
 
+  // Undo (character-scale-comparison-undo.js): the override maps plus every live anatomy block they write into.
+  function snapshotAuthoring() {
+    const characters = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {};
+    return {
+      scales: [...rigScaleOverrides],
+      npcAges: [...npcAgeOverrides],
+      anatomy: Object.fromEntries(Object.entries(characters).map(([key, profile]) => [key, profile.anatomy || {}])),
+    };
+  }
+
+  function restoreAuthoring(snapshot) { // Pass a parsed copy: it is taken over, not cloned.
+    const characters = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters || {};
+    for (const [key, saved] of Object.entries(snapshot.anatomy)) {
+      const profile = characters[key];
+      if (!profile) continue;
+      const anatomy = profile.anatomy ||= {};
+      for (const field of Object.keys(anatomy)) delete anatomy[field];
+      Object.assign(anatomy, saved);
+    }
+    rigScaleOverrides.clear();
+    for (const [key, scale] of snapshot.scales) rigScaleOverrides.set(key, scale);
+    npcAgeOverrides.clear();
+    for (const [id, age] of snapshot.npcAges) npcAgeOverrides.set(id, age);
+    persistRigScaleOverrides();
+    persistNpcAgeOverrides();
+  }
+
   function setNpcAge(npcId, age) {
     const id = String(npcId || '');
     const value = normalizedAge(age);
@@ -731,6 +758,8 @@
     selectActor,
     serializeRig,
     setRigScale,
+    snapshotAuthoring,
+    restoreAuthoring,
     rigScaleFor,
     captureSharedRigScales,
     resetToRepositoryDefaults,

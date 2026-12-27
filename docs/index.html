@@ -381,7 +381,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261227h92362b5"></script>
+  <script src="js/held-action-animations.js?v=20261227ha3538ec"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
@@ -1038,7 +1038,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261213flaskHolster2"></script>
+  <script src="js/equipment-panel.js?v=20261227h315eba4"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -3418,7 +3418,7 @@
         gearTab.classList.toggle('active', mode === 'gear');
       }
       packTab.addEventListener('click', function () { setMode('pack'); });
-      gearTab.addEventListener('click', function () { setMode('gear'); });
+      gearTab.addEventListener('click', function () { setMode('gear'); window.EquipmentPanel?.buildPendingEquipmentSlots?.(); });
     })();
   </script>
   <script>window.HobunjiBootSplash?.mark('Preparing save selection');</script>
