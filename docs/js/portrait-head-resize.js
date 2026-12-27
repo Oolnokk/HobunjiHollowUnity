@@ -119,7 +119,7 @@
       const canvas = scratch[face] || (scratch[face] = document.createElement('canvas'));
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Painted into CPU-backed texture canvases; a GPU scratch would be read back.
       const pivotX = (neckLocal.x / modelWidth + .5) * width, pivotY = (.5 - neckLocal.y / modelHeight) * height;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, width, height);
@@ -130,12 +130,14 @@
       }
       return canvas;
     }
-    function repaint(t) {
+    // `faces` limits the work to what changed: a blink or breath only redraws the front.
+    function repaint(t, faces = { front: true, back: true }) {
       const resized = !shown || t.sx !== shown.sx || t.sy !== shown.sy || t.dy !== shown.dy;
       shown = t;
-      if (front) spec.paint('front', flatten(0, front, t), {});
-      if (back) spec.paint('back', flatten(1, back, t), {});
-      else if (front && silhouette) spec.paint('back', flatten(0, front, t), { silhouette: true });
+      const all = resized; // A new head size or offset moves the art on both faces.
+      if (front && (all || faces.front)) spec.paint('front', flatten(0, front, t), {});
+      if (back) { if (all || faces.back) spec.paint('back', flatten(1, back, t), {}); }
+      else if (front && silhouette && (all || faces.back)) spec.paint('back', flatten(0, front, t), { silhouette: true });
       api.version++; // Carried proxies copy the art; tell them to rebuild.
       if (resized && (t.sx !== 1 || t.sy !== 1 || t.dy !== 0)) spec.onResize?.(); // Art that now leaves the square needs its overflow plane.
     }
@@ -151,7 +153,7 @@
       if (f) front = f;
       if (b) { back = b; silhouette = false; }
       else if (options.silhouette) { back = null; silhouette = true; }
-      repaint(headTransform());
+      repaint(headTransform(), { front: !!f, back: !!b || !!options.silhouette });
       return !!f;
     };
     // Cheap compare each frame; repaints only when the head bone's size or offset changed.
