@@ -304,7 +304,7 @@
     const probe=enabled && surfaceTargetLift>0 && window.FurnitureTableSystem?.nearbySurface?.(area,x,z); // Proximity alone controls assistance; no camera or character orientation enters the probe.
     const heightAboveFeet = Number(probe?.height) - Number(playerRoot?.position?.y || 0); // Reject basin rims and pedestals beyond the taller species' useful reach.
     const headHeight = Number(lastSnapshot?.resolvedTargetYOffsetTiles) || .62; // Current species head target defines which surfaces need help.
-    surfaceFrame.active=!!probe?.active && heightAboveFeet > headHeight && heightAboveFeet <= headHeight + surfaceTargetLift + .35; surfaceFrame.furnitureId=probe?.furnitureId || null;
+    surfaceFrame.active=!!probe?.active && heightAboveFeet > (probe.anyHeight ? -.5 : headHeight) && heightAboveFeet <= headHeight + surfaceTargetLift + .35; surfaceFrame.furnitureId=probe?.furnitureId || null;
     // Starts barely moving and gathers speed, so brushing past a table hardly shows; settles back sooner.
     surfaceRise=Math.max(0,Math.min(1,surfaceRise+(surfaceFrame.active ? dt/SURFACE_RISE_S : -dt/SURFACE_FALL_S)));
     surfaceFrame.blend=surfaceRise**3*(4-3*surfaceRise);
