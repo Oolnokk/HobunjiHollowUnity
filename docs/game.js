@@ -12093,7 +12093,7 @@
       }
 
       function performDodge(backwardWhenIdle = false) {
-        if (window.JailSystem?.active?.()) return false; // No roll/vault escape during custody.
+        if (window.JailSystem?.confined?.()) return false; // No roll/vault escape during custody.
         if (window.PlayerDowned?.isDowned?.()) return false; // A downed player can only crawl.
         if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return false; // Mounted movement owns cliff leaps; on-foot rolls cannot finish while riding.
         if (backwardWhenIdle !== true && window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
@@ -12202,7 +12202,7 @@
       // Jump/Climb: the one deliberate vertical action (Space, pad A when nothing
       // else wants it, touch inner ring). Climbing used to be the forward dodge.
       function performJumpAction() {
-        if (window.JailSystem?.active?.()) return false; // No vaulting over the cell bars during a sentence.
+        if (window.JailSystem?.confined?.()) return false; // No vaulting over the cell bars during a sentence.
         if (window.PlayerDowned?.isDowned?.() || player.prone) return false;
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Rope traversal: jump lets go, as dodge used to.
         if (window.ClimbSurfaces?.release?.()) return true; // Attached climbable wall: jump lets go.
@@ -14122,7 +14122,7 @@
       }
 
       function performTravel(t) {
-        if (window.JailSystem?.active?.()) return;
+        if (window.JailSystem?.confined?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
         if (t.boneyHouse && window.BoneyShinjimiWilderness?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Nor a vanished hermit's door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
@@ -26337,17 +26337,6 @@
           ? window.ActorRegistry.getPlayers().map(entity => window.ActorRegistry.isLocalPlayer(entity) ? window.JailSystem.remainingHours() : (entity.jailRemainingHours || 0))
           : [window.JailSystem.remainingHours()],
         skipHours: hours => window.CalendarSystem.serveHours(hours),
-        enterSite: async (site, valid, boot) => {
-          const enter = () => {
-            if (!valid()) return false;
-            if (sitInteraction) endSitInteraction();
-            enterTown(site.col, site.row);
-            return true;
-          };
-          if (boot) return enter();
-          if (sceneTransDir !== 0 || dialogueOpen) return false;
-          return await new Promise(resolve => startSceneTransition(() => resolve(enter())));
-        },
         prepareCell: async f => {
           await loadBuildingScene(f.mapId);
           const room = _buildingScenes.get(f.mapId);
@@ -26369,20 +26358,18 @@
           return await new Promise(resolve => startSceneTransition(() => resolve(enter())));
         },
       });
-      const jailYard = { area: 'town', col: 54, row: 43, bounds: { minX: 51, maxX: 58, minZ: 40, maxZ: 46 } }; // Work-detail rock yard.
       window.JailWorkDetail?.init({
         players: () => window.ActorRegistry.getPlayers(), localPlayer: () => window.ActorRegistry.getLocalPlayer(),
         isLocal: entity => window.ActorRegistry.isLocalPlayer(entity),
         unclothed: () => !!gearInventory?.clothing && !Object.values(gearInventory.clothing).some(item => item?.cosmeticId && item.archived !== true),
-        townScene: () => townScene, groundY: (c, r) => npcSurfaceY('town', c, r), markOutline: _markOutline, interactables: _buildingInteractables,
       });
       window.JailSystem?.registerFacility('watchhouse-west', {
         mapId: 'map_i_watchhouse', col: 7, row: 4, gateCol: 7, gateRow: 6,
-        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_a_roll'], workSite: jailYard,
+        bounds: { minX: 5, maxX: 9, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_a_roll'],
       });
       window.JailSystem?.registerFacility('watchhouse-east', {
         mapId: 'map_i_watchhouse', col: 12, row: 4, gateCol: 12, gateRow: 6,
-        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'], workSite: jailYard,
+        bounds: { minX: 10, maxX: 15, minZ: 3, maxZ: 6.5 }, returnArea: 'town', returnCol: 53, returnRow: 34, bedIds: ['f_watch_cell_b_roll'],
       });
       window.GuardSystem?.init({
         area: () => currentArea, position: guardPlayerPosition, canArrest: canStartGuardArrest, canWitness: guardCanWitness, owner: guardOwner,
@@ -30834,7 +30821,7 @@
           || action === 'obj_ruin_site_door' || action === 'obj_ruin_hole' || String(action || '').startsWith('dev_ruin_world_door_');
       }
       function areaNavigationBlockReason() {
-        if (window.JailSystem?.active?.()) return 'jail-sentence';
+        if (window.JailSystem?.confined?.()) return 'jail-sentence';
         if (menuOpen || dialogueOpen || paused || farmEditMode) return 'game-menu-or-pause';
         if (areaLoadingGeneration() || sceneTransDir !== 0) return 'scene-transition';
         if (window.ControllerUI?.isActive?.()) return 'controller-panel';

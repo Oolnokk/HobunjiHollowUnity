@@ -10,8 +10,7 @@
     if (!id || !facility?.mapId || !b ||
         ![facility.col, facility.row, facility.gateCol, facility.gateRow, b.minX, b.maxX, b.minZ, b.maxZ].every(Number.isFinite) ||
         b.minX >= b.maxX || b.minZ >= b.maxZ) return false;
-    const site = facility.workSite;
-    facilities.set(id, Object.freeze({ ...facility, workSite: site ? Object.freeze({ ...site, bounds: Object.freeze({ ...site.bounds }) }) : null, bounds: Object.freeze({ ...b }), bedIds: Object.freeze([...(facility.bedIds || [])]) }));
+    facilities.set(id, Object.freeze({ ...facility, bounds: Object.freeze({ ...b }), bedIds: Object.freeze([...(facility.bedIds || [])]) }));
     return true;
   }
   function isBed(mapId, id) {
@@ -23,17 +22,17 @@
   function facility() { return facilities.get(sentence?.facilityId); }
   function locked(mapId, col, row) {
     const f = facility();
-    return !!f && active() && mapId === f.mapId && col === f.gateCol && row === f.gateRow;
+    return !!f && confined() && mapId === f.mapId && col === f.gateCol && row === f.gateRow;
   }
   function inside(area, p) {
-    const f = facility(), at = sentence?.detail && f?.workSite; // A work detail moves the fence to the rock yard.
-    const b = at ? at.bounds : f?.bounds;
-    return !!b && area === (at ? at.area : f.mapId) && !!p && p.x >= b.minX && p.x < b.maxX && p.z >= b.minZ && p.z < b.maxZ;
+    const f = facility(), b = f?.bounds;
+    return !!b && area === f.mapId && !!p && p.x >= b.minX && p.x < b.maxX && p.z >= b.minZ && p.z < b.maxZ;
   }
   function serialize() { return sentence ? { ...sentence } : null; }
   function restore(data) {
     generation++; entering = false; retryAt = 0; dirty = false; saveRetryAt = 0; last = null;
     sentence = facilities.has(data?.facilityId) && (Number.isFinite(data.releaseHour) || (data.releaseHour == null && Number.isFinite(data.durationHours) && data.durationHours > 0)) ? { ...data } : null;
+    if (sentence) delete sentence.detail; // Whoever took them out has to be here to do it again.
   }
   async function prepare(id) {
     const f = facilities.get(id);
@@ -58,13 +57,13 @@
     return !dirty;
   }
   async function place({ boot = false } = {}) {
-    if (entering || !active()) return false;
+    if (entering || !confined()) return false;
     const f = facility(), token = generation, owner = deps.owner?.(); // Do not complete another member's pending transfer.
     const valid = () => generation === token && owner === deps.owner?.() && active();
     if (!f) return false;
     entering = true;
     try {
-      const ok = sentence.detail && f.workSite ? await deps?.enterSite?.(f.workSite, valid, boot) : await deps?.enterCell?.(f, valid, boot);
+      const ok = await deps?.enterCell?.(f, valid, boot);
       if (!valid()) return false;
       last = ok ? 'in custody' : 'cell unavailable';
       if (ok && sentence.releaseHour == null && Number.isFinite(hour())) { sentence.releaseHour = hour() + sentence.durationHours; persist(); }
@@ -77,19 +76,13 @@
   }
   function remainingHours() { return active() ? (sentence.releaseHour == null ? sentence.durationHours : Math.max(0, sentence.releaseHour - hour())) : 0; }
   const onDetail = () => active() && sentence.detail === true;
-  // Out to the work site, or back to the cell (js/jail-work-detail.js decides who may ask).
+  const confined = () => active() && sentence.detail !== true; // Cell rules apply; a prisoner on work detail plays as normal.
+  // Let out on a work detail, or back to the cell (js/jail-work-detail.js decides who may ask). The term runs either way.
   function setDetail(out) {
-    if (!active() || !facility()?.workSite || onDetail() === !!out) return false;
+    if (!active() || onDetail() === !!out) return false;
     sentence.detail = !!out;
     persist(); retryAt = 0;
-    void place();
-    return true;
-  }
-  function shorten(hours) {
-    if (!active() || !(hours > 0)) return false;
-    if (sentence.releaseHour == null) sentence.durationHours = Math.max(0.01, sentence.durationHours - hours);
-    else sentence.releaseHour -= hours;
-    persist();
+    if (!out) void place();
     return true;
   }
   // Hours every player in the world can skip together: the shortest remaining term, or 0 while anyone is free.
@@ -111,9 +104,9 @@
       sentence = null; persist(); deps?.toast?.('Your sentence is complete. You are free to leave.', true); last = 'released';
     } else if (inside(area, p) && sentence.releaseHour == null && Number.isFinite(hour())) {
       sentence.releaseHour = hour() + sentence.durationHours; persist();
-    } else if (!inside(area, p) && !entering && now >= retryAt && deps?.canPlace?.()) void place();
+    } else if (confined() && !inside(area, p) && !entering && now >= retryAt && deps?.canPlace?.()) void place();
   }
   window.JailSystem = Object.freeze({ init, registerFacility, isBed, prepare, sentenceFor, active, inside, locked, serialize, restore, place, scan,
-    remainingHours, onDetail, setDetail, shorten, servableHours, serveTime,
+    remainingHours, onDetail, confined, setDetail, servableHours, serveTime,
     getDebug: () => ({ sentence: serialize(), remainingHours: remainingHours(), entering, dirty, last }) });
 })();
