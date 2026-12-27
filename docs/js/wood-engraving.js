@@ -13,7 +13,7 @@
 // black-outline-enclosed cell gets the pattern at its own x offset.
 //
 // Saves: tools keep gearInventory.toolCarvings[itemKey]; clothing keeps
-// item.carving. Both are { pattern } or { patternLibraryId }, plus an optional depth.
+// item.carving. Both are { pattern } or { patternLibraryId }, plus optional depth and meshScale.
 (() => {
   'use strict';
 
@@ -27,7 +27,9 @@
   const CARVED_SHADOW_STRENGTH = 1.5; // How strongly the sprite's own painted shadows show inside a cut.
   // Carve depth, the player's per-carving choice (percent). It only adds the same
   // amount of light to every zone, so the steps between them never change.
-  const DEPTH = Object.freeze({ min: 10, max: 100, step: 10, standard: 50 });
+  const DEPTH = Object.freeze({ min: 70, max: 100, step: 10, standard: 70 });
+  const PRE_THIN_PX = 8, PRE_PATTERN_SCALE = .6; // Engraving-only offsets applied at raster time, never written to reusable motifs.
+  const PATTERN_SCALE = Object.freeze({ min: .4, max: 3.2, step: .01, standard: 1 }); // Same normalized scale as PatternAuthoring.
   function depthOf(carving) {
     const depth = Number(carving?.depth ?? DEPTH.standard);
     return Number.isFinite(depth) ? Math.max(DEPTH.min, Math.min(DEPTH.max, depth)) : DEPTH.standard;
@@ -312,7 +314,25 @@
     return carving?.pattern || (carving?.patternLibraryId ? window.PatternLibrary?.getById?.(carving.patternLibraryId) : null) || null;
   }
 
-  function cacheKey(carving) { return carving ? JSON.stringify([carving.patternLibraryId || null, resolvePattern(carving), depthOf(carving)]) : ''; }
+  function scaleOf(carving, pattern = resolvePattern(carving)) {
+    const scale = Number(carving?.meshScale ?? pattern?.meshScale ?? PATTERN_SCALE.standard);
+    return Number.isFinite(scale) ? Math.max(PATTERN_SCALE.min, Math.min(PATTERN_SCALE.max, scale)) : PATTERN_SCALE.standard;
+  }
+
+  // Keep authored settings and the per-piece override separate from the invisible engraving adjustments.
+  function carvingPattern(carving, kind, pattern = resolvePattern(carving)) {
+    if (!pattern) return null;
+    const thin = Number(pattern.motifThinPx); // Existing source-space signed thinning setting.
+    const multiplier = Number(pattern.usageScaleMultiplier); // Preserve caller-specific motif density, including the tool-resolution compensation.
+    return {
+      ...pattern,
+      motifThinPx: (Number.isFinite(thin) ? thin : 0) + PRE_THIN_PX,
+      meshScale: scaleOf(carving, pattern),
+      usageScaleMultiplier: (Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1) * PRE_PATTERN_SCALE * (kind === 'tool' ? TOOL_MOTIF_SCALE : 1),
+    };
+  }
+
+  function cacheKey(carving) { return carving ? JSON.stringify([carving.patternLibraryId || null, resolvePattern(carving), depthOf(carving), scaleOf(carving)]) : ''; }
 
   const sizeOf = image => [image.naturalWidth || image.width || 1, image.naturalHeight || image.height || 1];
 
@@ -355,12 +375,13 @@
     flat.data.set(cellStencil(sourcePixels));
     stencilCtx.putImageData(flat, 0, 0);
     // Tool art is several times the resolution of garment art, so the same authored scale needs a larger motif to read as carving.
-    const placed = kind === 'tool' ? { ...pattern, usageScaleMultiplier: (Number(pattern.usageScaleMultiplier) || 1) * TOOL_MOTIF_SCALE } : pattern;
+    const placed = carvingPattern(carving, kind, pattern);
     const ink = await compositor(stencil, [placed], '#000000', 'wood-carving', stencil, 'wood-carving', { inkOnly: true, cellShiftX: Math.max(1, Math.round(width / 30)), cache: false });
     if (!ink || ink === stencil) return base; // Unresolvable motif: leave the wood alone rather than cut all of it.
     const inkPixels = ink.getContext('2d').getImageData(0, 0, width, height).data;
     const carved = new Uint8Array(wood.length);
     for (let p = 0; p < carved.length; p++) carved[p] = wood[p] && inkPixels[p * 4 + 3] > 16 ? 1 : 0;
+    if (!carved.includes(1)) return base; // Pre-thinning can erase narrow motifs; do not turn empty wood cells into cuts.
     const out = canvasOf(base, width, height);
     const outCtx = out.getContext('2d');
     const image = outCtx.getImageData(0, 0, width, height);
@@ -505,7 +526,7 @@
         <div class="loomcraft-body">
           <div>
             <div class="loomcraft-card loomcraft-operation"><h3>Piece to carve</h3><div class="loomcraft-field"><label>Wooden tool or clothing</label><select data-field="piece"></select></div><div class="loomcraft-note" data-piece-note>Looking over your gear…</div></div>
-            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
+            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><label for="engravingPatternScale">Pattern scale <span data-scale-value></span></label><input id="engravingPatternScale" type="range" data-field="scale" aria-label="Pattern scale" min="${PATTERN_SCALE.min}" max="${PATTERN_SCALE.max}" step="${PATTERN_SCALE.step}" value="${PATTERN_SCALE.standard}"></div><div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
           </div>
           <div class="loomcraft-preview-column"><div class="loomcraft-card"><h3>Preview</h3><div class="loomcraft-preview" data-preview><span class="loomcraft-note">Loading preview…</span></div></div><button class="loomcraft-craft" type="button" data-act="carve" disabled>Carve</button><div class="loomcraft-pattern-actions" style="margin-top:8px"><button class="loomcraft-craft" type="button" data-act="plane" disabled>Plane smooth</button></div></div>
         </div>
@@ -516,7 +537,15 @@
     const preview = find('[data-preview]'), note = find('[data-piece-note]');
     const depthInput = find('[data-field="depth"]');
     const showDepth = depth => { depthInput.value = String(Math.round(depth / DEPTH.step) * DEPTH.step); };
-    const chosen = carving => carving && { ...carving, depth: depthOf({ depth: depthInput.value }) }; // Pattern plus the depth control.
+    const scaleInput = find('[data-field="scale"]'), scaleValue = find('[data-scale-value]'); // Outer scale control and its normalized readout.
+    const updateScaleLabel = () => { scaleValue.textContent = Number(scaleInput.value).toFixed(2) + '×'; };
+    const showScale = carving => {
+      scaleInput.value = String(scaleOf(carving));
+      scaleInput.disabled = !carving;
+      updateScaleLabel();
+    };
+    window.PatternQuickControls?.addArrowButtons?.(root);
+    const chosen = (carving, meshScale = Number(scaleInput.value)) => carving && { ...carving, depth: depthOf({ depth: depthInput.value }), meshScale }; // Both per-piece controls are saved only when carving.
     const carveButton = find('[data-act="carve"]'), planeButton = find('[data-act="plane"]'), authorButton = find('[data-act="author"]');
     let pieces = [], piece = null, draft = null, revision = 0; // `draft` is the chosen, not yet carved, record.
     authorButton.disabled = true;
@@ -564,6 +593,7 @@
       pieceSelect.value = piece.id;
       draft = piece.carving();
       showDepth(depthOf(draft));
+      showScale(draft);
       authorButton.disabled = false;
       fillPatterns();
       return refreshPreview();
@@ -574,6 +604,7 @@
       const value = patternSelect.value;
       if (value !== '__custom') draft = value ? { patternLibraryId: value } : null;
       else draft = piece.customDraft;
+      showScale(draft);
       refreshPreview();
     };
     authorButton.onclick = async () => {
@@ -584,7 +615,7 @@
       window.PatternAuthoring?.openEditor({
         title: `Carve pattern — ${target.label}`,
         motifHint: 'Draw the shapes to carve. Only the wood is cut; metal, cord and ink are left alone.',
-        initialPattern: initial,
+        initialPattern: initial ? { ...initial, meshScale: scaleOf(chosen(draft), initial) } : initial,
         initialPatternLibraryId: draft?.patternLibraryId || null,
         library: library ? {
           list: () => library.listAvailable(),
@@ -592,10 +623,11 @@
           save: (label, data) => library.saveToLibrary(label, data),
           remove: id => library.removeSaved(id),
         } : null,
-        renderPreview: data => target.render(chosen({ pattern: data })),
+        renderPreview: data => target.render(chosen({ pattern: data }, scaleOf({ pattern: data }))),
         onSave: (data, libraryId) => {
           if (!data || overlay !== root || piece !== target) return false;
-          draft = record(data, libraryId);
+          draft = { ...record(data, libraryId), meshScale: scaleOf({ pattern: data }) };
+          showScale(draft);
           target.customDraft = draft.pattern ? draft : target.customDraft;
           fillPatterns();
           refreshPreview();
@@ -604,7 +636,15 @@
       });
     };
     depthInput.onchange = () => { if (piece) refreshPreview(); };
+    scaleInput.oninput = updateScaleLabel; // Avoid starting expensive raster jobs on every slider drag event.
+    scaleInput.onchange = () => {
+      if (!piece || !draft) return;
+      draft = { ...draft, meshScale: scaleOf({ meshScale: scaleInput.value }) };
+      if (draft.pattern) piece.customDraft = draft;
+      refreshPreview();
+    };
     showDepth(DEPTH.standard);
+    showScale(null);
     carveButton.onclick = () => {
       if (!draft || !piece.apply(chosen(draft))) return;
       deps.showToast('Carved into the wood.', true);
@@ -614,6 +654,7 @@
     planeButton.onclick = () => {
       if (!piece.carving() || !piece.apply(null)) return;
       draft = null;
+      showScale(draft);
       relabel();
       fillPatterns();
       refreshPreview();
@@ -639,7 +680,7 @@
 
   const api = {
     TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
-    resolvePattern, cacheKey, carve, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
+    resolvePattern, scaleOf, carvingPattern, cacheKey, carve, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
   };
   window.WoodEngraving = api;
 })();
