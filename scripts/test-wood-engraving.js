@@ -27,6 +27,14 @@ assert(red(15, 15) < 160, 'the floor is darker than pale wood');
 assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
 console.log('wood engraving: ok');
 
+// The art's own highlight is muted inside a cut and left alone outside it.
+const art2 = new Uint8ClampedArray(width * height * 4);
+for (let i = 0; i < art2.length; i += 4) art2.set([160, 120, 80, 255], i);
+for (const x of [2, 15]) art2[(15 * width + x) * 4] = 240;
+window.WoodEngraving.cutPixels(art2, wood, carved, width, height, { rim: 1, band: 4 });
+assert.strictEqual(art2[(15 * width + 2) * 4], 240);
+assert(art2[(15 * width + 15) * 4] - art2[(15 * width + 14) * 4] < 30, 'an 80-step highlight is mostly flattened');
+
 // Black ink is left out of the cell stencil, so it walls cells off from each other.
 const art = new Uint8ClampedArray([90, 70, 50, 255, 0, 0, 0, 255, 40, 160, 170, 255, 90, 70, 50, 0]);
 assert.deepStrictEqual(Array.from(window.WoodEngraving.cellStencil(art)).filter((_, i) => i % 4 === 3), [255, 0, 255, 0]);

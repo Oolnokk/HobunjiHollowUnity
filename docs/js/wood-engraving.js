@@ -9,7 +9,8 @@
 //     except its purple pixel-dye cords.
 // Carved masses darken toward their edges and get the same thick black pattern
 // outline as weaving/verdigris. Shading only multiplies the pixel underneath,
-// so grain stays. Each black-outline-enclosed cell gets the pattern at its own
+// but inside a cut the source art's own shading is mostly flattened out.
+// Each black-outline-enclosed cell gets the pattern at its own
 // x offset.
 //
 // Saves: tools keep gearInventory.toolCarvings[itemKey]; clothing keeps
@@ -22,6 +23,7 @@
   const HEX_TOLERANCE = 14; // RGB distance; wide enough for anti-aliasing inside a wood fill, short of the dark teal metal.
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
+  const CARVED_SHADING_KEPT = .3; // Share of the source art's own light and shade that survives inside a cut (other patterning keeps all of it).
   const OUTLINE_MAX = 32; // Authored ink is darker than this; it is never carved.
   const HAFT = ['#3f3c36', '#46433b', '#504c43', '#59554b', '#3f3c35'];
   const DARK_HAFT = ['#413929', '#2c271c', '#2d281d'];
@@ -124,6 +126,26 @@
     return carved.map((value, p) => value || (wood[p] && distance[p] <= radius) ? 1 : 0);
   }
 
+  // Average colour of each connected run of wood, per pixel, so flattening a cut
+  // never drags a dark grip and a pale shaft toward one shared tone.
+  function cellTones(data, wood, width) {
+    const tones = new Array(wood.length);
+    for (let start = 0; start < wood.length; start++) {
+      if (!wood[start] || tones[start]) continue;
+      const tone = [0, 0, 0], cell = [start];
+      tones[start] = tone;
+      for (let n = 0; n < cell.length; n++) {
+        const p = cell[n], x = p % width;
+        for (let c = 0; c < 3; c++) tone[c] += data[p * 4 + c];
+        for (const q of [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, p - width, p + width]) {
+          if (q >= 0 && wood[q] && !tones[q]) { tones[q] = tone; cell.push(q); }
+        }
+      }
+      for (let c = 0; c < 3; c++) tone[c] /= cell.length;
+    }
+    return tones;
+  }
+
   // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darkest
   // at its edges (most on the upper-left wall, which is in shadow) and eases to
   // the floor tone; `outline` pixels are then inked solid black. `rim` is how far
@@ -135,6 +157,7 @@
     const darkWood = sum / count < .38; // Dark wood shows a pale fresh cut; pale or brightly varnished wood shows a shadowed one.
     const floor = darkWood ? 1.9 : .82, edge = darkWood ? .95 : .42;
     const depth = carvedDepth(carved, width, height);
+    const tones = cellTones(data, wood, width); // Read before any pixel is changed.
     const wall = Math.max(1, Math.round(rim + band / 2));
     const carvedAt = (x, y) => x >= 0 && y >= 0 && x < width && y < height && !!carved[y * width + x];
     let cut = 0;
@@ -147,6 +170,7 @@
         const t = Math.max(0, Math.min(1, (depth[p] - rim - 1) / band));
         factor = edge + (floor - edge) * t * t * (3 - 2 * t);
         if (!carvedAt(x - wall, y - wall)) factor *= .72;
+        for (let c = 0; c < 3; c++) data[i + c] = tones[p][c] + (data[i + c] - tones[p][c]) * CARVED_SHADING_KEPT;
       } else if (carvedAt(x - wall, y - wall)) factor = 1.25; // Lower-right lip catches light.
       if (outline?.[p]) factor = 0;
       if (factor === 1) continue;
