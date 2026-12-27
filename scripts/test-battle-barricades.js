@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const context = vm.createContext({ console, URL, performance });
 context.window = context;
-for (const file of ['vendor/three/three.global.min.js', 'js/world-collision.js', 'js/world-events.js', 'js/jury-rigged-walls.js', 'js/swept-move.js', 'js/combat/knockback-collision-impact.js', 'js/combat/battle-barricades.js']) {
+for (const file of ['vendor/three/three.global.min.js', 'js/world-collision.js', 'js/world-events.js', 'js/jury-rigged-walls.js', 'js/swept-move.js', 'js/combat/knockback-collision-impact.js', 'js/combat/hook-flight-collision.js', 'js/combat/battle-barricades.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs', file), 'utf8'), context);
 }
 const { THREE: T, BattleBarricades: B, WorldCollision, WorldEvents } = context;
@@ -84,6 +84,9 @@ const resolveCollision = new Function('window', 'TILE', 'currentArea', 'player',
   section('knockbackCollisionDescriptorAt', '      const KNOCKBACK_LEDGE_HEIGHT_EPSILON')
   + section('resolveKnockbackCollision', '      // Which placed decorative-furniture keys')
   + '\nreturn resolveKnockbackCollision;')(context, TILE, area, player, () => ({ kind: 'fallback' }), () => ({}));
+const describeCollision = new Function('window', 'TILE', 'currentArea', 'player', 'knockbackFurnitureDescriptorAt',
+  section('knockbackCollisionDescriptorAt', '      const KNOCKBACK_LEDGE_HEIGHT_EPSILON') + '\nreturn knockbackCollisionDescriptorAt;')(
+  context, TILE, area, player, () => ({ kind: 'fallback' }));
 const impact = context.KnockbackCollisionImpact;
 const losses = { footing: 0, bleedingHealth: 0, woundedStamina: 0 };
 context.ResourceSystem = {
@@ -151,6 +154,30 @@ for (let i = 3; i < B.TUNING.hits; i++) {
 }
 assert.equal(swing(), true);
 assert.equal(tiles().length, 0);
+// Hook uses the first exact volume hit, even on the boundary of the boards.
+assert.equal(B.place(player), true);
+const hook = context.HookFlightCollision.create({ THREE: T, TILE, player,
+  volumeHit: (start, end, radius) => WorldCollision.segmentHit(area, start, end, radius),
+  getGrid: () => [], getMinCol: () => 0, getCols: () => 20,
+  canOccupy: (x, z, radius, y) => !WorldCollision.blocksBox(area, x / TILE, z / TILE, radius / TILE, y, 'projectile'),
+  describeBlock: () => ({ kind: 'fallback' }) });
+const flight = { target: npc, area, stats: { radius: .18 }, dirX: -1, dirY: 0 };
+const throwAt = y => hook.sweep(flight, { x: 13, y, z: 10.5 }, { x: 10, y, z: 10.5 }, [], []);
+assert.equal(throwAt(B.TUNING.height + .5), null, 'a throw clearing the wall does not damage it');
+const hookHit = throwAt(.8);
+assert.equal(hookHit.descriptor.label, 'Barricade');
+assert.equal(B.debugSnapshot().barricades[0].hits, 0, 'sweeping does not consume durability');
+impact.resolveStrength(npc, hookHit.descriptor, 1, TILE, {}, { mode: 'hook-throw' });
+assert.equal(B.debugSnapshot().barricades[0].hits, 1);
+const windHit = describeCollision(11.95 * TILE, 10.5 * TILE, .18 * TILE, -1, 0, npc);
+assert.equal(windHit.label, 'Barricade');
+impact.resolveStrength(npc, windHit, 1, TILE, {}, { mode: 'windblown-prone', clearState: false });
+assert.equal(B.debugSnapshot().barricades[0].hits, 2);
+player._freeJump = { phase: 'supported', feetY: B.TUNING.height + .5 };
+assert.equal(describeCollision(11.95 * TILE, 10.5 * TILE, .18 * TILE, -1, 0, player).kind, 'fallback', 'cover underneath a raised player is not the impact');
+delete player._freeJump;
+for (let i = 0; i < 3; i++) assert.equal(swing(), true);
+assert.equal(tiles().length, 0, 'Hook, Windblown and weapon hits share the five-hit budget');
 // The same hit budget applies to bandit cave walls, without consuming charges.
 let caveDestroyed = 0;
 const beforeFixed = B.chargeStatus().charges;

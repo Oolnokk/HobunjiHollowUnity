@@ -239,7 +239,7 @@
       }
       }
     }
-    return nearest?{t:best,id:nearest.id,object:nearest.owner,bounds:nearest.bounds}:null;
+    return nearest?{t:best,id:nearest.id,object:nearest.owner,bounds:nearest.bounds,impactDescriptor:nearest.impactDescriptor}:null;
   }
   function declaredSupportAt(area,x,z,maxY=Infinity,minY=-Infinity){
     const bucket=areas.get(area)?.buckets.get(key(Math.floor(x/CELL),Math.floor(z/CELL)));

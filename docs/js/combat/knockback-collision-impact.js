@@ -201,8 +201,8 @@
     if (!state || state.resolved) return null;
     const measure = impactStrength(entity, tilePx);
     state.resolved = true;
-    // The consumed shove receipt owns one prop hit. Classification and explicit
-    // non-knockback collision effects never spend prop durability.
+    // The consumed shove receipt owns one prop hit. Classification alone
+    // never spends prop durability.
     if (measure.deficitTiles > 0) descriptor?.onKnockback?.(entity);
     return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { ...meta, mode: 'horizontal', popupCredit: meta.popupCredit ?? state.popupCredit });
   }
@@ -211,6 +211,9 @@
     if (!entity) return null;
     const strength = Math.max(0, finite(strengthTiles));
     if (!(strength > 0)) return null;
+    // These two movement owners already consume each actual collision once.
+    // Landings, lunges and unrelated explicit effects do not damage props.
+    if (meta.mode === 'hook-throw' || meta.mode === 'windblown-prone') descriptor?.onKnockback?.(entity);
     return applyResolvedImpact(entity, descriptor, tilePx, hooks, strength, { intendedPx: 0, traveledPx: 0 }, {
       ...meta,
       mode: meta.mode || 'explicit',

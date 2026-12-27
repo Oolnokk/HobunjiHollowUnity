@@ -63,11 +63,11 @@
           const x=from.x+dx*t,y=from.y+dy*t,z=from.z+dz*t;
           last.occupancySamples++;
           if(!deps.canOccupy(x*tile,z*tile,radius*tile,y,tileProbe)){
-            return {t:previous,descriptor:deps.describeBlock(x*tile,z*tile,radius*tile,s.dirX,s.dirY)};
+            return {t:previous,descriptor:deps.describeBlock(x*tile,z*tile,radius*tile,s.dirX,s.dirY,y)};
           }
         }
         if(actor)return {t:actorT,actor,descriptor:{kind:'body',label:'Thrown enemy'}};
-        if(volumeT!==Infinity)return {t:volumeT,descriptor:deps.describeBlock((from.x+dx*volumeT)*tile,(from.z+dz*volumeT)*tile,radius*tile,s.dirX,s.dirY)};
+        if(volumeT!==Infinity)return {t:volumeT,descriptor:volume.impactDescriptor||deps.describeBlock((from.x+dx*volumeT)*tile,(from.z+dz*volumeT)*tile,radius*tile,s.dirX,s.dirY,from.y+dy*volumeT,volume)};
         return null;
       } finally {
         counters.sweeps++;

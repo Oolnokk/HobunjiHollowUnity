@@ -79,7 +79,7 @@ console.log('Windblown cliff falls: shared preflight, directional gate, single o
     'beginKnockbackLedgeFall', game.slice(from, to) + '\nreturn advanceWindblownProne;')(
     W, 64, 10, 'test-area', () => true, () => true,
     actor => ({ x: actor.x + dx, y: actor.y, blockedX: blocked }),
-    () => false, () => ({ kind: 'stone' }), () => ({}), () => {}, () => {});
+    () => false, (_x, _y, _radius, _dx, _dy, entity) => { assert.ok(entity?.prone, 'collision classifier receives actual body'); return { kind: 'stone' }; }, () => ({}), () => {}, () => {});
   for (const isPlayer of [true, false]) {
     const victim = rs.initEntity({ x: 100, y: 100, health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 1, maxFooting: 100 });
     rs.addAffliction(victim, 'windblownStamina', 50);

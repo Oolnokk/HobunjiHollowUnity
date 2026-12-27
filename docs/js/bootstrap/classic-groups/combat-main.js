@@ -7,7 +7,7 @@
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
     "js/combat/combat-core.js?v=20261225h6e89851",
     "js/combat/lunge-trail-renderer.js?v=script-1ac46fbfc0bfd5b3",
-    "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
+    "js/combat/hook-flight-collision.js?v=20261227hfc3d6f4",
     "js/combat/battle-barricades.js?v=20261227hf21925d",
     "js/bandit-cave-barricades.js?v=1",
     "js/combat/battle-tactics.js?v=20261227hba424e7",
