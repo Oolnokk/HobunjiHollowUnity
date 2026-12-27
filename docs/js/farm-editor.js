@@ -41,8 +41,10 @@
   let deps = null;
   let _restoringLayoutObjects = false; // Held across the full room/furniture/barn restoration transaction, never across worlds.
   let _restoreProcessingState = null; // Tracks saved processors not yet spawned; blocks writing a partial farm back over the authoritative layout.
+  let pendingHarvestState = null; // World-scoped escrow for harvested crops not yet durably delivered and retired.
   function init(injectedDeps) {
     deps = injectedDeps;
+    pendingHarvestState = null; // Never retain another world's in-memory delivery receipts.
     _bindListeners();
   }
 
@@ -251,6 +253,66 @@
     }
     localStorage.removeItem(linkedWindowBackupKey()); // Prior saved window plus no live record and no wall placement is the intentional-removal signal.
   }
+  function restorePendingHarvests(layout) {
+    pendingHarvestState = {
+      key: farmLayoutKey(), // State is invalidated when the current world changes.
+      deliveries: Array.isArray(layout?.pendingFamilyHarvests) ? layout.pendingFamilyHarvests.slice() : [],
+      credited: new Set(), // Receipt status is recovered from shared stock by the idempotent delivery API.
+      recovered: new Set((Array.isArray(layout?.pendingFamilyHarvests) ? layout.pendingFamilyHarvests : []).map(delivery => delivery.id)), // Restored cultivar definitions may need lazy registration before credit.
+      cleanup: new Set(Array.isArray(layout?.retiredFamilyHarvestReceipts) ? layout.retiredFamilyHarvestReceipts : []), // Persisted IDs whose layout records were safely removed.
+      retryAt: 0,
+    };
+  }
+
+  function commitFamilyHarvest(c, r, itemKey, stars) {
+    const tile = deps.getGrid()[r]?.[c]; // Revalidate the live ripe crop before taking custody.
+    const production = window.FarmProduction;
+    const storage = production?.familyStorageAccess?.();
+    if (!tile?.crop || !tile.cropReady || !storage || !production.createSharedDelivery) return false;
+    const checkStock = { ...storage.load() }; // Reject invalid definitions/grades before putting produce into durable escrow.
+    if (!window.CookingSystem?.stageStorageOutput?.(checkStock, itemKey, stars, 1)) return false;
+    if (pendingHarvestState?.key !== farmLayoutKey()) restorePendingHarvests(parseStoredJson(farmLayoutKey()));
+    const state = pendingHarvestState; // The layout save and the delivery entry share one authoritative world record.
+    const delivery = production.createSharedDelivery([{ key: itemKey, stars, count: 1 }], true);
+    const before = { crop: tile.crop, cropAge: tile.cropAge, cropReady: tile.cropReady, fertilized: tile.fertilized, stress: tile.stress };
+    state.deliveries.push(delivery);
+    Object.assign(tile, { crop: deps.CropType.NONE, cropAge: 0, cropReady: false, fertilized: false, stress: '' });
+    if (!saveFarmLayout()) {
+      state.deliveries = state.deliveries.filter(entry => entry.id !== delivery.id);
+      Object.assign(tile, before);
+      return false; // No shared credit has occurred; the plant remains available.
+    }
+    flushFamilyHarvests(true); // A transient storage failure leaves durable escrow, not a duplicated crop.
+    return true;
+  }
+
+  function cleanupHarvestReceipts(state) {
+    if (state.cleanup.size && window.FarmProduction?.forgetSharedDeliveries?.([...state.cleanup])) state.cleanup.clear(); // Retry safely even if the primary layout committed before a quota error or crash.
+  }
+
+  function flushFamilyHarvests(force = false) {
+    const state = pendingHarvestState; // No work or storage reads on ordinary scheduler ticks.
+    if (!state || (!state.cleanup.size && state.credited.size === state.deliveries.length) || state.key !== farmLayoutKey() || window.__hobunjiGameStarted !== true || _restoringLayoutObjects) return;
+    if (!force && Date.now() < state.retryAt) return;
+    const production = window.FarmProduction;
+    if (!production?.creditSharedDelivery) return;
+    state.retryAt = Date.now() + 5000; // Retry blocked delivery at low frequency, independent of worker availability.
+    cleanupHarvestReceipts(state);
+    let changed = false;
+    for (const delivery of state.deliveries) {
+      if (state.credited.has(delivery.id)) continue;
+      if (state.recovered.has(delivery.id)) for (const output of delivery.goods || []) window.CropVarieties?.ensure?.(output.key);
+      if (!production.creditSharedDelivery(delivery)) break;
+      state.recovered.delete(delivery.id);
+      state.credited.add(delivery.id); // Keep the persisted escrow until a later successful layout save removes it.
+      changed = true;
+    }
+    if (changed) {
+      window.NpcFarmPlots?.invalidateFamilyChoreJobs?.();
+      window.FarmPanel?.refreshProductionViews?.();
+    }
+  }
+
   function captureFarmLayout(previousLayout = parseStoredJson(farmLayoutKey()), options = null) {
     const key = farmLayoutKey(); // The restore barrier is world-specific; switching worlds cannot inherit another world's failure.
     if (_restoringLayoutObjects) throw new Error('Farm layout capture blocked: world objects are still being restored.');
@@ -269,6 +331,10 @@
     const shippingBoxObject = deps.getShippingBoxObject();
     const supplyBoxObject = deps.getSupplyBoxObject();
     const layout = { version: 3, tiles: [], water: [], objects: {}, furniture: [], decor: [], productionBuildings: window.FarmProduction?.serialize?.() || previousLayout?.productionBuildings || [] };
+    const harvests = pendingHarvestState?.key === key ? pendingHarvestState.deliveries : previousLayout?.pendingFamilyHarvests; // Preserve escrow in direct folder captures and during incomplete restoration.
+    if (harvests?.length) layout.pendingFamilyHarvests = harvests.slice();
+    const retiredReceipts = pendingHarvestState?.key === key ? [...pendingHarvestState.cleanup] : previousLayout?.retiredFamilyHarvestReceipts;
+    if (retiredReceipts?.length) layout.retiredFamilyHarvestReceipts = retiredReceipts.slice();
     layout.farmhousePartitions = window.FarmhouseRoomPlanner?.serialize?.() || previousLayout?.farmhousePartitions || null; // Saved per world, including custom walls and moved join doors.
     const farmPlots = window.FarmPlotEditor?.serialize?.() ?? previousLayout?.farmPlots;
     if (farmPlots?.length) layout.farmPlots = farmPlots; // Persist assigned family plot groups alongside normal layout.
@@ -339,17 +405,35 @@
   }
 
   function saveFarmLayout(options = null) {
+    const key = farmLayoutKey(); // Primary browser layout and delivery state must refer to the same world.
+    const state = pendingHarvestState?.key === key ? pendingHarvestState : null;
+    let previousLayout, layout, retired = []; // Receipts may retire only after the primary layout has committed.
     try {
-      const previousLayout = parseStoredJson(farmLayoutKey()); // Shared capture preserves unknown decor before the optional browser backups are written.
-      const layout = captureFarmLayout(previousLayout, options); // The same serializer supplies direct folder saves without writing browser storage.
-      localStorage.setItem(farmLayoutKey(), JSON.stringify(layout));
-      writeLinkedWindowBackup(layout, previousLayout);
-      return true;
+      previousLayout = parseStoredJson(key);
+      layout = captureFarmLayout(previousLayout, options);
+      if (state?.credited.size) {
+        retired = state.deliveries.filter(delivery => state.credited.has(delivery.id));
+        const remaining = state.deliveries.filter(delivery => !state.credited.has(delivery.id));
+        if (remaining.length) layout.pendingFamilyHarvests = remaining;
+        else delete layout.pendingFamilyHarvests;
+        layout.retiredFamilyHarvestReceipts = [...new Set([...state.cleanup, ...retired.map(delivery => delivery.id)])]; // Durable cleanup intent survives failure after the primary write.
+      }
+      localStorage.setItem(key, JSON.stringify(layout));
     } catch (error) {
       console.error('saveFarmLayout:', error);
       deps.debugLog('Farm layout save failed: ' + (error?.message || error), 'error');
       return false;
     }
+    // Primary layout is durable: a failed optional backup must never report that commit as rejected.
+    if (retired.length) {
+      state.deliveries = layout.pendingFamilyHarvests || [];
+      state.credited.clear();
+      state.cleanup = new Set(layout.retiredFamilyHarvestReceipts);
+    }
+    if (state) cleanupHarvestReceipts(state);
+    try { writeLinkedWindowBackup(layout, previousLayout); }
+    catch (error) { deps.debugLog('Farm layout committed; linked-window backup failed: ' + (error?.message || error), 'error'); }
+    return true;
   }
 
   function loadFarmLayout() {
@@ -367,6 +451,7 @@
 
   function applyFarmLayoutToGrid(layout, { refreshVisuals = false } = {}) {
     if (!layout || layout.version !== 3) return;
+    restorePendingHarvests(layout); // Reload unretired receipts; shared credit is idempotent even after abrupt interruption.
     window.FarmPlotEditor?.restore?.(layout.farmPlots);
     const grid = deps.getGrid();
     (layout.tiles || []).forEach(({ c, r, type, depth, crop, dewPile, cropAge, cropReady, fertilized }) => {
@@ -840,6 +925,7 @@
     }; // Matching IDs but wrong coordinates are equally important when a layout appears reset.
     return {
       ready: window.__hobunjiGameStarted === true,
+      pendingFamilyHarvests: pendingHarvestState?.key === key ? pendingHarvestState.deliveries.length - pendingHarvestState.credited.size : (layout?.pendingFamilyHarvests?.length || 0), // Mobile-visible durable deliveries awaiting retry.
       source: 'selected-world-browser-mirror',
       worldId, key, storedLayoutVersion: saved?.version ?? null,
       expected, live, missing, misplaced,
@@ -855,6 +941,7 @@
     init,
     toggleFarmEditMode, farmEditorSetBrush, applyFarmEditBrush, farmworkTileAccess, unassignedReadyHarvestCount,
     farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid,
+    commitFamilyHarvest, flushFamilyHarvests,
     inspectFarmRestore, // Read-only selected-world layout versus live farm comparison for mobile Save Diagnostics.
     cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects,
     isRestoringLayout: () => _restoringLayoutObjects, // Prevent intermediate house-piece rebuilds from moving furniture during load.

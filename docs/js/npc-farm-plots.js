@@ -101,7 +101,7 @@
       const workers = lineupOf(raw, 'workers');
       const plot = {
         id: String(raw.id), mapId: 'farm', area: 'farm', grid: true, family: true, kind, label: raw.label || raw.id, crop: raw.crop || '',
-        tillers: kind === 'till' ? workers : [], seeders: kind === 'till' ? workers : [], harvesters: kind === 'till' ? workers : [], diggers: kind === 'dig' ? workers : [], // Family workers harvest into the player's quality-aware bag.
+        tillers: kind === 'till' ? workers : [], seeders: kind === 'till' ? workers : [], harvesters: kind === 'till' ? workers : [], diggers: kind === 'dig' ? workers : [], // Family workers harvest into shared, quality-aware Farm Storage.
         startWorked: false,
         hours: Array.isArray(raw.hours) && raw.hours.length === 2 ? [num(raw.hours[0], DEFAULT_HOURS[0]), num(raw.hours[1], 17)] : [8, 17],
         tiles: raw.tiles.map(t => ({ c: Math.floor(num(t[0], 0)), r: Math.floor(num(t[1], 0)) })),
@@ -438,6 +438,7 @@
 
   function tick() {
     if (!deps) return;
+    window.FarmEditor?.flushFamilyHarvests?.(); // Retry durable harvest deliveries even when no NPC is currently working.
     const dt = TICK_MS / 1000;
     const hiredId = budget()?.HIRED_ID;
     if (hiredId && budget().isHired(hiredId) && budget().purse() > 0 && !claims.has(hiredId) && !familyClaims.has(hiredId) && !deps.findWalker?.(hiredId)) targetFor({ id: hiredId }, { familyOnly: true });

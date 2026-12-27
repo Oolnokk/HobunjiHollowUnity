@@ -1468,8 +1468,7 @@
     const resDef = extra || primary;
     const extraState = extra ? rec.additionalResources?.[extra.itemKey] : null;
     if (!resDef || !(extra ? extraState?.ready : rec.resourceReady)) return { ok: false, message: 'Nothing to collect yet.' };
-    if ((deps.inventory[resDef.itemKey] || 0) >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Your bag is full.' };
-    deps.inventory[resDef.itemKey] = (deps.inventory[resDef.itemKey] || 0) + 1;
+    if (!workerId && (deps.inventory[resDef.itemKey] || 0) >= window.InventoryStacks.MAX_TOTAL) return { ok: false, message: 'Your bag is full.' };
     const hearts = Number.isFinite(rec.heartLevel) ? rec.heartLevel : HEART_DEFAULT;
     // A well-cared-for (well-fed, high-heart) animal nudges its own
     // product quality up on top of whatever Farming rolls — every full
@@ -1481,15 +1480,31 @@
     const heartStars = Math.round((hearts - 2.5) / (HEART_MAX / 2) * (1 + husbandryRank * 0.15));
     const baseStars = workerId ? (window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1) : (deps.rollItemStars?.('farming') || 3);
     const stars = Math.max(1, Math.min(5, baseStars + (workerId ? Math.round((hearts - 2.5) / (HEART_MAX / 2)) : heartStars))); // Family quality excludes player perks.
-    deps.recordItemQuality?.(resDef.itemKey, stars, 1);
-    if (!workerId) deps.awardFarmingXp?.(); // Family usefulness is awarded only by the chore scheduler.
+    // Family usefulness is awarded only by the chore scheduler; manual collection retains personal Farming XP.
     // Higher hearts also shorten the regen cooldown — up to 40% faster at
     // a full 5 hearts, never below 1 day.
     const nextDays = Math.max(1, Math.round(resDef.cooldownDays * (1 - hearts * 0.08))); // Shared husbandry timing for both resource channels.
-    if (extraState) { extraState.ready = false; extraState.daysUntilResource = nextDays; }
-    else { rec.resourceReady = false; rec.daysUntilResource = nextDays; }
-    deps.saveWorldLivestock(list);
-    return { ok: true, message: `Collected ${deps.starRatingText?.(stars) || ''} 1 ${deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey}.` };
+    if (workerId) {
+      const storage = window.FarmProduction?.familyStorageAccess?.(); // Requires the same world storage permission as processor loads.
+      if (!storage || !deps.hasFarmPermission?.('livestock')) return { ok: false, message: 'Storage or livestock permission required.' };
+      const stock = { ...storage.load() }; // Stage the exact grade in shared storage, independent of the player's Pack.
+      if (!window.CookingSystem?.stageStorageOutput?.(stock, resDef.itemKey, stars, 1)) return { ok: false, message: 'Could not stage livestock goods.' };
+      const updated = { ...rec }; // Do not mutate cached/live readiness until the combined persistence succeeds.
+      if (extraState) updated.additionalResources = { ...rec.additionalResources, [extra.itemKey]: { ...extraState, ready: false, daysUntilResource: nextDays } };
+      else { updated.resourceReady = false; updated.daysUntilResource = nextDays; }
+      const nextList = list.map(entry => entry === rec ? updated : entry); // Only the collected animal changes.
+      if (!deps.saveLivestockAndStorage?.(nextList, stock)) return { ok: false, message: 'Could not deliver livestock goods to Farm Storage.' };
+      window.NpcFarmPlots?.invalidateFamilyChoreJobs?.();
+      window.FarmPanel?.refreshProductionViews?.();
+    } else {
+      deps.inventory[resDef.itemKey] = (deps.inventory[resDef.itemKey] || 0) + 1;
+      deps.recordItemQuality?.(resDef.itemKey, stars, 1);
+      deps.awardFarmingXp?.();
+      if (extraState) { extraState.ready = false; extraState.daysUntilResource = nextDays; }
+      else { rec.resourceReady = false; rec.daysUntilResource = nextDays; }
+      deps.saveWorldLivestock(list);
+    }
+    return { ok: true, message: `Collected ${deps.starRatingText?.(stars) || ''} 1 ${deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey}${workerId ? ' to Farm Storage' : ''}.` };
   }
 
   // Enumerate actionable jobs only on the existing half-second family planner, never the animal frame loop.
@@ -1499,7 +1514,8 @@
     const barns = new Map((deps.getFarmBuildings() || []).filter(b => b.kind === 'barn' && b.stage === 'built' && !b.nursery && b.tier !== 'nursery').map(b => [b.id, b]));
     const live = new Map(); // Avoid temporary arrays while reading the live herd.
     for (const animal of deps.animalObjects || []) if (animal?.livestockId) live.set(animal.livestockId, animal);
-    const stock = window.FarmProduction?.familyStorageAccess?.()?.load() || {};
+    const storage = window.FarmProduction?.familyStorageAccess?.(); // Shared stock is available only to workers with permission.
+    const stock = storage?.load() || {};
     const farmVisible = deps.getCurrentArea?.() === 'farm'; // Visible work must target an actual spawned animal.
     const seenTroughs = new Set(); // A shared trough receives a single claim regardless of herd size.
     for (const rec of list) {
@@ -1513,8 +1529,7 @@
         const products = [deps.LIVESTOCK_RESOURCE_DEFS[rec.kind], ...additionalResourceDefs(rec.kind)].filter(Boolean);
         for (const product of products) {
           const primary = product === deps.LIVESTOCK_RESOURCE_DEFS[rec.kind];
-          if ((primary ? rec.resourceReady : rec.additionalResources?.[product.itemKey]?.ready)
-              && (deps.inventory[product.itemKey] || 0) < window.InventoryStacks.MAX_TOTAL)
+          if (storage && (primary ? rec.resourceReady : rec.additionalResources?.[product.itemKey]?.ready))
             jobs.push({ ...common, key: 'livestock:' + rec.id + ':' + product.itemKey, job: 'livestockCollect', itemKey: product.itemKey, activity: 'collecting livestock goods' });
         }
       }
