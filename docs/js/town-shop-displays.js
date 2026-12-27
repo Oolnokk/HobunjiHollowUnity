@@ -221,7 +221,7 @@
     };
   }
   // Mannequins have blank faces. Done on the built profile: eyes are mandatory for living fighters, so a saved 'none' is ignored.
-  const blankEyes = profile => { profile.eyes = { id: 'none', tintSlot: null, layers: [] }; };
+  const blankEyes = profile => { profile.eyes = { id: 'none', tintSlot: null, layers: [] }; profile.omitSpeciesEyes = true; };
   const carve = (record, view) => root.HobunjiStatueCarving.create(record, { ...WOOD, prepareProfile: blankEyes, isCanceled: () => !view.alive() });
 
   // The painted pixels the clothes add over the bare portrait.

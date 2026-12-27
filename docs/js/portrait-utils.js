@@ -1676,7 +1676,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const baseBodyTintEnabled = resolvedFighter?.baseBodyTint !== false && fighter?.baseBodyTint !== false; // Species with authored final-color body art can still supply bodyColors solely to procedural hands/feet.
   let headUrl = renderHeadSprite ? (resolvedFighter?.headUrl || fighter?.headUrl) : null;
   const bodyLayerSource = resolvedFighter?.bodyLayers || fighter?.bodyLayers || [];
-  const urLayerSource = renderHeadSprite ? (resolvedFighter?.urLayers || fighter?.urLayers || []) : [];
+  // A species' own eyes are its `ur-head.png` overlay; profile.omitSpeciesEyes (carved mannequins) leaves that layer off.
+  const urLayerSource = (renderHeadSprite ? (resolvedFighter?.urLayers || fighter?.urLayers || []) : [])
+    .filter(layer => !(profile.omitSpeciesEyes && /\/ur-head\.png$/i.test(layer.url || '')));
   // Back-view anatomical overlays are species-authored, independent of front.
   // Omgurku reverses the horn depth order and reserves an optional rear skull
   // layer that is simply skipped until its PNG has been authored.
