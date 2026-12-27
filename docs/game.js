@@ -15455,6 +15455,7 @@
           id: rec?.id,
           restingExpression: rec?.restingExpression,
           clothingPatterns: rec?.clothingPatterns,
+          wornClothingItems: rec?.wornClothingItems, // Set on player stand-ins (cutscene, remote player) so their patterns survive.
           name: rec?.name || rec?.id || 'npc',
           appearance,
           equippedCosmetics: rec?.equippedCosmetics || [],
@@ -15582,7 +15583,7 @@
         }) || null;
         // Pants are a skinned mesh on the avatar that follows these procedural legs; attachToLegs hooks them into
         // legs.update()/dispose(), so every existing leg tick/teardown site drives them (js/pants-garment-renderer.js).
-        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
+        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, item: rec?.wornClothingItems?.find(item => item?.slot === 'pants'), cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
         if (legs && npcPants) {
           window.PantsGarmentRenderer?.attachToLegs(THREE, legs, {
             avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec?.id || rec?.name || 'npc', garmentId: npcPants.garmentId, meshBudget: 'npc', // Town NPCs use the capped garment grid.
@@ -39067,6 +39068,7 @@
                 appearance: playerProfile?.appearance,
                 equippedCosmetics: playerProfile?.equippedCosmetics || [],
                 appliedDyes: playerProfile?.appliedDyes || {},
+                wornClothingItems: playerProfile?.wornClothingItems,
               };
               const walker = await makeNpcWalker(fakeRec, { area, c: actor.worldC, r: actor.worldR });
               if (walker) {
