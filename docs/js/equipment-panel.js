@@ -378,13 +378,24 @@
     deps.buildInventoryGrid(); buildEquipmentSlots(); deps.clearInventoryDetail();
   }
 
+  // Pack and Gear builds ask for every article's name several times, so the
+  // sorted dye list is kept until the catalog itself changes.
+  let dyePrefixCache = { catalog: null, size: -1, labels: [] };
+  function dyePrefixLabels() {
+    const catalog = window.DyeSystem?.getCatalog?.() || [];
+    if (dyePrefixCache.catalog !== catalog || dyePrefixCache.size !== catalog.length) {
+      dyePrefixCache = { catalog, size: catalog.length, labels: catalog
+        .map(dye => String(dye?.label || '').trim())
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length) }; // Longest first so compound shade names win before shorter prefixes.
+    }
+    return dyePrefixCache.labels;
+  }
+
   function stripClothingDyePrefix(label) {
     const text = String(label || '').trim();
     if (!text) return '';
-    const dyeLabels = (window.DyeSystem?.getCatalog?.() || [])
-      .map(dye => String(dye?.label || '').trim())
-      .filter(Boolean)
-      .sort((a, b) => b.length - a.length); // Longest first so compound shade names win before shorter prefixes.
+    const dyeLabels = dyePrefixLabels();
     for (const first of dyeLabels) {
       const pairPrefix = first + ' & ';
       if (text.startsWith(pairPrefix)) {
@@ -1596,6 +1607,30 @@
     }
   }
 
+  // Everything buildEquipmentSlots draws is hidden outside the Gear tab, and it
+  // is costly enough to stall the menu, so it waits until Gear is shown.
+  let gearBuildPending = false;
+  function buildEquipmentSlotsWhenShown() {
+    if (document.getElementById('mpInventory')?.classList.contains('inv-mode-gear')) {
+      gearBuildPending = true;
+      buildPendingEquipmentSlots();
+      return;
+    }
+    gearBuildPending = true;
+    // Opening the menu also unlocks blueprints from owned clothing; that must
+    // not wait for a visit to Gear.
+    ensureGearClothingCollection();
+    window.ClothingWeavingSystem?.learnOwnedBlueprints?.();
+  }
+
+  // Called by the Gear tab button. Goes through window.EquipmentPanel because
+  // other modules wrap buildEquipmentSlots there.
+  function buildPendingEquipmentSlots() {
+    if (!gearBuildPending) return;
+    gearBuildPending = false;
+    window.EquipmentPanel.buildEquipmentSlots();
+  }
+
   // Build the equipment slots panel inside #invEquipSection
   function buildEquipmentSlots() {
     const sec = document.getElementById('invEquipSection'); // Rendering must never grant gear or write a save; migration happens at character load.
@@ -1980,6 +2015,8 @@
     },
     previewPackClothingItem: (uid, individual = false) => selectPackClothingItem(uid, true, individual), // Clothing detail-only path used by controller focus.
     buildEquipmentSlots,
+    buildEquipmentSlotsWhenShown, // The menu's entry point; builds now only if Gear is the visible tab.
+    buildPendingEquipmentSlots,
     getClothingStackDebug: () => { // Compact diagnostic usable on mobile without developer tools.
       const items = deps?.getPackClothing?.() || []; // Current saved pack entries are the authority.
       const groups = groupClothingForDisplay(items); // Reports only display counts, not private UID metadata.

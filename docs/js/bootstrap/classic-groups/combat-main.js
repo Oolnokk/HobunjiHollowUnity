@@ -10,7 +10,7 @@
     "js/combat/hook-flight-collision.js?v=20261213hookSweep2",
     "js/combat/battle-barricades.js?v=20261227h36b2a7e",
     "js/combat/battle-tactics.js?v=20261224h00c9cc4",
-    "js/combat/enemy-search-ai.js?v=20261220hba12a03",
+    "js/combat/enemy-search-ai.js?v=20261227haa92d03",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261215windPronePitch2",
     "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",

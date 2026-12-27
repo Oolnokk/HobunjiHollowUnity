@@ -135,7 +135,7 @@ assert.equal(AI.enemyCanSeeTarget(meleeGuard, distantTarget, 500), false, 'melee
 target.x = 25;
 target.y = 100; // The player moves around the NPC to the opposite side after disappearing.
 lineOfSightClear = false;
-sightNow += 101; // The next 10 Hz geometry decision must observe the wall.
+sightNow += 251; // The next 4 Hz geometry decision must observe the wall.
 assert.equal(AI.enemyCanSeeTarget(hostile, target, 500), false, 'a wall blocks the next sight sample');
 AI.beginEnemySearch(hostile, target);
 assert.equal(hostile.state, 'searching');
@@ -153,7 +153,7 @@ lineOfSightClear = false;
 AI.updateEnemySearch(hostile, 0.1, target);
 assert.equal(hostile.state, 'searching', 'a wall still blocks reacquisition inside the facing cone');
 lineOfSightClear = true;
-sightNow += 101; // Reacquisition follows a fresh geometry sample.
+sightNow += 251; // Reacquisition follows a fresh geometry sample.
 AI.updateEnemySearch(hostile, 0.1, target);
 assert.equal(hostile.state, 'chase', 'regaining geometric line of sight resumes the chase');
 inCone = false;
