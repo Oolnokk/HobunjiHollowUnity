@@ -94,7 +94,7 @@ Depth-mask participation is a construction-time choice: the shared ice/stone gro
 | Shoulder-pet perch/grip solver (one instance per owner) | `js/shoulder-pet-attachment-runtime.js` | `ShoulderPetAttachmentRuntime` |
 | Mist depth silhouettes for characters in Cloud Forest mist / blizzard | `js/cloud-forest-avatar-depth-occluder.js` | `CloudForestAvatarDepthOccluder` |
 | Wilderness vegetation corridor cull + tree fade targets | `js/zone-vegetation-cull.js`, `js/zone-tree-fade.js` | `ZoneVegetationCull`, `ZoneTreeFade` |
-| Procedural wilderness trees drawn instanced (render scope) | `js/wilderness-tree-instancer.js` | `WildernessTreeInstancer` |
+| Procedural wilderness trees drawn in one batch per material (render scope) | `js/wilderness-tree-instancer.js` | `WildernessTreeInstancer` |
 | Sky dome, clouds, celestial sprites | `js/sky-dome.js` | `HobunjiSkyDome` |
 | Rain / blizzard planes | `js/rain-planes.js` | `RainPlanes` |
 | Cloud Forest mist, blizzard mist | `js/cloud-forest-fog.js` | `CloudForestFog` |
@@ -242,8 +242,9 @@ pass and returns a restore function; restores run in reverse order in `finally`.
 | Order | id | Owner | Effect |
 |---|---|---|---|
 | 100 | `farm-tile-batches` | farm-tile-render-batches.js | farm ground tiles → 8×8 merged batches; outside wilderness zones also children tagged `hobunjiStaticBatchable` of scene-level groups tagged `hobunjiStaticBatchGroup` (town NPC farm plots, authored house faces) → merged per 8×8 cell + render state, as render proxies with no terrain tags |
+| 120 | `rain-sheet-merge` | rain-planes.js | visible rain/sleet sheets (up to 17, one texture, consecutive in draw order) → one mesh, back to front, sheet opacity as vertex alpha; blizzard sheets are not merged |
 | 200 | `zone-prop-batches` | zone-prop-render-batches.js | still wilderness props (tents, camp furniture, berries, herbs, totems, nests, ore-rock stones) → merged per 8×8 cell + material |
-| 250 | `wilderness-tree-instancing` | wilderness-tree-instancer.js | **off by default** pending device A/B. Opted in: drawn, non-fading procedural trees/bushes → one InstancedMesh per shared variant part per 8×8 cell; tracked by camera and replay bounds |
+| 250 | `wilderness-tree-instancing` | wilderness-tree-instancer.js | drawn, non-fading procedural trees/bushes on the main camera → one `BatchedMesh` per material and draw state, whatever their shape or place; fading or partly inked trees draw themselves |
 | 270 | `dense-forest-wall-batches` | dense-forest-wall-batches.js | Cloud Forest dense wall: opaque, on-camera chunk parts → one InstancedMesh per part across chunks (background scenery, never in a replay); trees ≥ 12 tiles from the camera draw their roots, branches and vines with `FoliageGenerator.liteTreeGeometry` twins (same spines, fewer rings/sides; a fading part is never merged: swapped in place when all its trees are far) |
 | 300 | `npc-view-cull` | npc-view-frustum-cull.js | off-camera NPC walkers hidden |
 | 400 | `grass-chunks` | grass-billboard-render-chunks.js | farm/town grass → spatial chunks |
@@ -330,7 +331,7 @@ Rules:
 | Pose/offset something only while drawing | `RenderHooks.register({ scope: 'frame', … })` |
 | Hide or merge things only while drawing | `WorldRenderPipeline.registerRenderScope(...)` |
 | Add a pass | Add it in `renderOutlinedPasses`/`renderDirectPasses` with a `pass('name')` label and a PerfProfiler bucket; add a layer to the registry; update §1 |
-| Change wilderness tree culling/fade | `js/zone-vegetation-cull.js` (corridor), `js/zone-tree-fade.js` (animation). A tree whose corridor-edge fade has settled at opacity 0 (`ZoneTreeFade.isFadedOut`) is left undrawn until its target rises (A/B `ZoneVegetationCull.setHideFadedOut(false)`); the corridor hysteresis still counts it as in view. `js/wilderness-tree-instancer.js` can draw opaque trees as instanced batches per shared variant part, within spatial 8×8 cells, but it remains off by default pending verification against the old corridor-wide net loss: `WildernessTreeInstancer.setEnabled(true)`, benchmark variant `treeInstancingOn` |
+| Change wilderness tree culling/fade | `js/zone-vegetation-cull.js` (corridor), `js/zone-tree-fade.js` (animation). A tree whose corridor-edge fade has settled at opacity 0 (`ZoneTreeFade.isFadedOut`) is left undrawn until its target rises (A/B `ZoneVegetationCull.setHideFadedOut(false)`); the corridor hysteresis still counts it as in view. `js/wilderness-tree-instancer.js` draws opaque on-camera trees as one batch per material (on by default; benchmark variant `treeInstancingOff`) |
 | Draw held items in front of grass/water | `js/held-object-render-order.js` + `js/xray-hierarchy.js` rules |
 | Give NPCs/enemies a visual the player has | §6: enumerate with `CharacterVisuals`, take the character as a parameter, update `CAPABILITIES` |
 | Change how a weapon looks in an enemy's hand | its holder: `weaponMasteryLevel` / `weaponMetalOptions` on the bandit definition |

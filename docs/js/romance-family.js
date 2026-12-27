@@ -463,6 +463,13 @@
     const phase = phaseOf(child); // Share the existing day-accurate basket/toddler/child transition.
     return phase === 'basket' ? 'baby' : phase;
   }
+  // What a family child calls a parent ('player' or their other parent); '' for anyone else.
+  function parentTitleFor(childId, targetId) {
+    const child = H && fam.children.find(entry => entry.id === childId); // Only saved family children have a known parent.
+    if (!child || !targetId) return '';
+    const parent = targetId === 'player' ? H.playerAppearance() : targetId === child.otherParentId ? H.npcAppearance(targetId) : null;
+    return parent?.gender === 'female' ? 'Mama' : parent?.gender === 'male' ? 'Papa' : ''; // Same words the authored Ginju children use.
+  }
   function isBasketBaby(npcId) {
     const child = fam.children.find(entry => entry.id === npcId); // Saved family age is authoritative for follower commands.
     return !!child && phaseOf(child) === 'basket';
@@ -793,6 +800,8 @@
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'napping' } : null;
     }
+    const meal = window.FamilyMeals?.targetFor?.({ id: child.id }); // Meals come first (js/family-agenda.js).
+    if (meal) return meal;
     const vat = vatObject(child);
     // Daily squeezing starts at the 06:00 rollover. A real unfinished batch
     // takes priority over sleep/free time so the child can actually reach it.
@@ -802,8 +811,6 @@
       const spot = H.nearestWalkable('farm', vat.col, vat.row + 1, 2);
       if (spot) return { area: 'farm', c: spot.c, r: spot.r, activity: 'working the squeezing vat', vatId: vat.id };
     }
-    const meal = window.FamilyMeals?.targetFor?.({ id: child.id }); // Sit down to eat during a meal hour (js/family-meals.js).
-    if (meal) return meal;
     if (hour >= 20 || hour < 7) {
       const anchor = interiorAnchor();
       return anchor ? { ...anchor, activity: 'sleeping' } : null;
@@ -811,6 +818,8 @@
     if (!child.vatId) {
       const chore = window.NpcFarmPlots?.targetFor?.({ id: child.id }, { familyOnly: true }); // Toddlers may work on the farm, but never visit town.
       if (chore) return chore;
+      const clique = window.FamilyKidClique?.playTarget?.(child, childTownTarget); // Kids near each other form a temporary follow-the-leader group (js/family-kid-clique.js).
+      if (clique) return clique;
       if (phase === 'child') {
         const townTarget = childTownTarget(child);
         if (townTarget) return townTarget;
@@ -1002,7 +1011,7 @@
     const phase = phaseOf(child);
     const lines = phase === 'basket' ? ['*gurgles happily*', '*grabs at your finger*']
       : phase === 'toddler' ? ['Da! Da!', '*wobbles toward you and plops down*', 'Up! Up!']
-      : [`Hi! Can I help on the farm today?`, `I saw a big bug by the barn!`, `${H.npcName(child.otherParentId)} says I'm getting really tall.`, 'When I grow up I want to be just like you.'];
+      : [`Hi! Can I help on the farm today?`, `I saw a big bug by the barn!`, `${parentTitleFor(child.id, child.otherParentId) || H.npcName(child.otherParentId)} says I'm getting really tall.`, 'When I grow up I want to be just like you.'];
     const text = lines[(H.rawDay() + child.id.length) % lines.length];
     return { id: `tree_${child.id}`, label: `${child.name}`, trigger: 'interact', priority: 1, entryNode: `${child.id}_n1`, nodes: [{ id: `${child.id}_n1`, type: 'text', text, next: null, expression: 'smile' }] };
   }
@@ -1033,12 +1042,12 @@
   }
 
   // ── Spouse override hook (egg rest and baby care) ────────────────────
-  function spouseTargetOverride(rec, { bedSpot } = {}) {
+  function spouseTargetOverride(rec, { bedSpot, babyCare: includeBabyCare = true } = {}) {
     if (spouseHoldingEgg() && fam.pregnancy.spouseId === rec.id) {
       const bed = (bedSpot || H.bedSpot)();
       return bed ? { ...bed, activity: 'keeping the egg warm in bed', stationId: 'spouse_egg_bed' } : null;
     }
-    const babyCare = window.FamilyBabyCare?.spouseTarget?.(rec, { bedSpot }); // Nursery time precedes idle wandering, not assigned farmwork.
+    const babyCare = includeBabyCare && window.FamilyBabyCare?.spouseTarget?.(rec, { bedSpot }); // Nursery time precedes idle wandering, not assigned farmwork.
     if (babyCare) return babyCare;
     return null;
   }
@@ -1366,6 +1375,7 @@
     unsubscribeObservationXp = window.SkillSystem?.onAward?.(awardObservationXp) || null;
     window.NpcScheduling?.registerTargetOverride?.('romance-family-vat', activeVatScheduleOverride, 20); // Below festival ceremony priority (100).
     window.NpcScheduling?.registerTargetOverride?.('romance-family', scheduleOverride);
+    window.FamilyKidClique?.init?.({ family: () => fam, helpers: H, phaseOf });
     window.addEventListener('hobunji-time-passage', onTimePassage);
     registerDoorstep();
     registerDevCompanionPanel();
@@ -1445,7 +1455,7 @@
 
   const api = {
     init, tick, serialize, restore, snapshot, setVatWorkerPose, clearVatWorkerPose, retargetVatAssignments,
-    spouseTargetOverride, commandOptionsFor, spouseHoldingEgg, isBasketBaby, isCarryFollowing, isProtectedFamilyChild, isFamilyWorkUnavailable, releaseCarryFollow, babyAmbientSound, voiceAgePhase,
+    spouseTargetOverride, commandOptionsFor, spouseHoldingEgg, isBasketBaby, parentTitleFor, isCarryFollowing, isProtectedFamilyChild, isFamilyWorkUnavailable, releaseCarryFollow, babyAmbientSound, voiceAgePhase,
     careContext: () => ({ family: fam, helpers: H, romance: R, phaseOf, walkerFor, basketObject, persist: () => H.persist() }), // One source of family state for childcare.
     usefulnessInfo, awardWork, rollWorkQuality, awardObservationXp, resetCarryRapportFor, familyChores, setFamilyChore, familyProgress, retargetProcessingAssignment,
     isAssignedToVat: id => fam.children.some(child => child.id === id && phaseOf(child) !== 'basket' && !!child.vatId), // Only non-infant children can reserve vats and interrupt family plot claims.
@@ -1453,7 +1463,7 @@
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
-    _test: { tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, maybeAnnounce, completeDream, migrateFamilyPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
+    _test: { childTree, tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, maybeAnnounce, completeDream, migrateFamilyPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
   };
   window.RomanceFamily = api;
 })();

@@ -162,6 +162,24 @@ assert.equal(farRock.visible, true, 'bounds crossing the conservative wake dista
 release?.();
 
 farRock.matrixWorld = matrixAt(164);
+clock.now += 1500; // A near mesh that moved off is re-tested within 1.5 s; until then it is only drawn, never wrongly hidden.
+release = render();
+assert.equal(farRock.visible, false);
+release();
+// Near meshes are passed over while the player stays inside their slack, and tested at once when they leave it.
+farRock.matrixWorld = matrixAt(60);
+release = render(); release?.();
+let settled = api.snapshot().settledSkips, tested = api.snapshot().tested;
+clock.now += 16; focus.x = 1;
+release = render(); release?.();
+assert(api.snapshot().settledSkips > settled, 'a short step passes over near meshes');
+assert(api.snapshot().tested < tested, 'and tests fewer meshes');
+focus.x = camera.matrixWorld.elements[12] = -120;
+release = render();
+assert.equal(farRock.visible, false, 'walking past the slack hides it on that very frame');
+release();
+focus.x = camera.matrixWorld.elements[12] = 0;
+farRock.matrixWorld = matrixAt(164);
 release = render();
 assert.equal(farRock.visible, false);
 api.setEnabled(false);

@@ -23,8 +23,11 @@
 // An emote overlay (it also warps head layers) or a breathing animation the
 // GPU path cannot express uses the 2D recomposite path above while it lasts.
 // GPU breathing is off by default (worldLife.gpuBreathing: true turns it on).
-// Without it the player keeps 2D breathing, but an NPC only breathes in 2D
-// when it stands right in front of the player (worldLife.breathTiles, within
+// Without it the player keeps 2D breathing, drawn from cached breath frames:
+// the default animation is one displacement field times a scalar, so the
+// scalar is rounded to 1/32 (under a tenth of a pixel) and each finished
+// composite is kept and copied back in on later breaths. An NPC only breathes in 2D
+// (uncached) when it stands right in front of the player (worldLife.breathTiles, within
 // worldLife.breathConeDeg of the player's facing); every other nearby NPC
 // shows cached faces (blinks and expressions, no breathing), so the steady
 // ~6 Hz recomposite is paid by at most the NPCs the player is facing.
@@ -55,16 +58,19 @@
     getAnimData: () => null,
   });
   const PLAYER_VARIANT_LIMIT = 6; // Resting, combat frown, yap, laugh ... times eyes open/closed.
+  const BREATH_STEPS = 32; // Rounding a breath to 1/32 of its ~6 px reach moves no pixel by more than 0.1 px.
+  const PLAYER_BREATH_FRAME_LIMIT = 80; // One breath (33 frames) in two faces plus some blinks; about 13 MB of 200x200 canvases.
+  const INCOMPLETE_FRAME_MS = 10000; // A composite missing a layer image is redrawn this often, so late art still appears.
   const NPC_VARIANT_LIMIT = 4; // 200x200 canvases per nearby NPC; dropped when it leaves the radius.
   let playerVariants = null; // { generation, map, headUrl, rect, applied, wantKey }
-  const stats = { variantRenders: 0, variantApplies: 0, variantSkips: 0, legacyRenders: 0, npcRefreshes: 0, npcUploads: 0, npcStaleSkips: 0, npcDistanceSkips: 0, npcBudgetSkips: 0, playerRefreshes: 0, playerCombatExpressionChanges: 0, playerCombatCacheBuilds: 0, playerCombatCacheApplies: 0 }; // Existing on-demand snapshot includes crowd throttling without per-frame logging.
+  const stats = { variantRenders: 0, variantApplies: 0, variantSkips: 0, legacyRenders: 0, npcRefreshes: 0, npcUploads: 0, npcStaleSkips: 0, npcDistanceSkips: 0, breathFrameRenders: 0, npcBudgetSkips: 0, playerRefreshes: 0, playerCombatExpressionChanges: 0, playerCombatCacheBuilds: 0, playerCombatCacheApplies: 0 }; // Existing on-demand snapshot includes crowd throttling without per-frame logging.
 
   function init(injectedDeps) { deps = injectedDeps; }
 
   // Runtime overrides (Render Optimization settings) win over the authored
   // game.portrait.worldLife block in config/scratchbones-config.js.
   const runtimeOptions = {};
-  const OPTION_KEYS = ['gpuBreathing', 'playerBreathing', 'limitNpcBreathRange', 'breathTiles', 'limitNpcBreathCone', 'breathConeDeg'];
+  const OPTION_KEYS = ['gpuBreathing', 'playerBreathing', 'breathFrames', 'limitNpcBreathRange', 'breathTiles', 'limitNpcBreathCone', 'breathConeDeg'];
   function setOption(name, value) {
     if (!OPTION_KEYS.includes(name)) return undefined;
     if (value === undefined || value === null) delete runtimeOptions[name]; else runtimeOptions[name] = value;
@@ -84,6 +90,7 @@
       midIntervalMul: Math.max(1, num(cfg.midIntervalMul, 4)), // Peripheral NPCs use a quarter the refresh frequency.
       gpuBreathing: cfg.gpuBreathing === true && !!window.PortraitGpuBreathing, // Vertex method is opt-in.
       playerBreathing: cfg.playerBreathing !== false, // Off: the player shows cached faces like a distant NPC.
+      breathFrames: cfg.breathFrames !== false, // Off: the breathing player portrait is recomposited on every refresh.
       limitNpcBreathRange: cfg.limitNpcBreathRange !== false, // NPC 2D breathing: right up close...
       breathTiles: Math.min(farTiles, Math.max(0, num(cfg.breathTiles, 2))),
       limitNpcBreathCone: cfg.limitNpcBreathCone !== false, // ...and in front of the player.
@@ -124,6 +131,31 @@
     return fixed;
   }
 
+  // The player's 2D breath, rounded to a step whose composite can be kept. Null: recomposite every refresh
+  // (emote overlay, breathing disabled, or an animation that is not one field times a scalar).
+  function breathStep(cfg, group, composer, seatId, nowMs) {
+    if (!cfg.breathFrames || !cfg.playerBreathing || !composer?.enabled || composer.hasOverlayFor?.(seatId, nowMs)) return null;
+    const gpu = window.PortraitGpuBreathing; // Only its pose arithmetic; the vertex method stays off.
+    const decomp = gpu?.decompose(composer.getAnimData?.(group.userData.speciesId, group.userData.gender));
+    return decomp ? Math.round(gpu.amountAt(decomp, nowMs) * BREATH_STEPS) : null;
+  }
+
+  function breathFrameComposer(composer, expression, step) {
+    const fixed = Object.create(composer);
+    fixed.getExpression = () => expression;
+    fixed.getOverlayOnlyPoints = () => null;
+    fixed.getInterpolatedPoints = (speciesId, gender) => {
+      const decomp = window.PortraitGpuBreathing.decompose(composer.getAnimData(speciesId, gender));
+      if (!decomp) return null;
+      const { cols, rows, field } = decomp, amount = step / BREATH_STEPS, points = [];
+      for (let i = 0; i < cols * rows; i++) {
+        points.push([(i % cols) / (cols - 1) + field[i * 2] * amount, Math.floor(i / cols) / (rows - 1) + field[i * 2 + 1] * amount]);
+      }
+      return points;
+    };
+    return fixed;
+  }
+
   // Which face the portrait should show now. Asking for the blink advances
   // the shared per-head blink timing exactly as one composite used to.
   function wantedVariant(state, composer, seatId, nowMs) {
@@ -153,7 +185,7 @@
     scratch.height = height;
     stats.variantRenders++;
     return Promise.resolve(window.NpcAvatarPreview.renderProfileToCanvas(scratch, profile, {
-      breathingComposer: staticComposer(composer, wanted.expression), seatId,
+      breathingComposer: wanted.step === undefined ? staticComposer(composer, wanted.expression) : breathFrameComposer(composer, wanted.expression, wanted.step), seatId,
       blinkOverride: wanted.blink, recordBreathingRects: !!window.PortraitGpuBreathing,
     })).then(rendered => (rendered === false ? null : scratch));
   }
@@ -161,6 +193,8 @@
   function applyVariant(state, key, group, liveCanvas) {
     const canvas = state.map.get(key);
     if (!canvas || !copyPortraitCanvas(liveCanvas, canvas)) return false;
+    liveCanvas.hobunjiPortraitGlows = canvas.hobunjiPortraitGlows || null; // Eye-glow lights travel with the composite that has them.
+    liveCanvas.hobunjiPortraitGlow = canvas.hobunjiPortraitGlow || null;
     if (!window.PNGPlaneAvatar.refreshSinglePlaneAvatarModel(group, liveCanvas, { frontOnly: true, immutableFrontSource: canvas })) return false;
     state.applied = key;
     stats.variantApplies++;
@@ -398,25 +432,31 @@
     if (!composer || !window.NpcAvatarPreview || !window.PNGPlaneAvatar) return;
     const generation = avatar.generation; // A gear/cosmetic refresh mid-flight replaces the avatar; stale results are dropped below.
     const expressionVersion = playerCombatExpressionVersion; // Paired with this render so a combat-state change can invalidate its eventual texture upload.
-    if (decomp || (!cfg.playerBreathing && !composer.hasOverlayFor?.('player', nowMs))) { // Cached faces: GPU breathing on top, or none.
+    const step = decomp ? null : breathStep(cfg, avatar.group, composer, 'player', nowMs);
+    if (decomp || step !== null || (!cfg.playerBreathing && !composer.hasOverlayFor?.('player', nowMs))) { // Cached faces: GPU breathing on top, one per breath step, or none.
       if (playerVariants?.generation !== generation || playerVariants.group !== avatar.group || playerVariants.canvas !== avatar.frontCanvas) {
         playerVariants = { generation, group: avatar.group, canvas: avatar.frontCanvas, map: new Map(), headUrl: null, rect: null, applied: null, wantKey: null };
       }
       const state = playerVariants;
       const wanted = wantedVariant(state, composer, 'player', nowMs);
+      if (step !== null) { wanted.step = step; wanted.key += `|${step}`; }
       state.wantKey = wanted.key;
       if (state.applied === wanted.key) { stats.variantSkips++; return; } // Same face: breathing alone needs no pixels.
-      if (state.map.has(wanted.key)) {
+      const kept = state.map.get(wanted.key);
+      if (kept?.hobunjiPortraitIncomplete && nowMs - kept.hobunjiPortraitDrawnAtMs > INCOMPLETE_FRAME_MS) state.map.delete(wanted.key);
+      else if (kept) {
+        state.map.delete(wanted.key); state.map.set(wanted.key, kept); // Most recently used last: rare blink frames are dropped before the breath in use.
         prepareGpu(state, avatar.group, decomp);
         if (applyVariant(state, wanted.key, avatar.group, avatar.frontCanvas) && playerCombatFrown && wanted.expression === 'frown') playerCombatExpressionApplied = true;
         return;
       }
       playerLifePending = true;
       stats.playerRefreshes++;
+      if (step !== null) stats.breathFrameRenders++;
       renderVariant(avatar.profile, avatar.frontCanvas.width, avatar.frontCanvas.height, composer, 'player', wanted).then(scratch => {
         const current = deps.getPlayerAvatar();
         if (!scratch || playerVariants !== state || generation !== current.generation || current.group !== state.group) return;
-        rememberVariant(state, wanted.key, scratch, PLAYER_VARIANT_LIMIT);
+        rememberVariant(state, wanted.key, scratch, step !== null ? PLAYER_BREATH_FRAME_LIMIT : PLAYER_VARIANT_LIMIT);
         prepareGpu(state, current.group, gpuDecomp(config(), current.group, composer, 'player', Date.now()));
         if (state.wantKey !== wanted.key || expressionVersion !== playerCombatExpressionVersion || current.group?.userData?.maskboundHeadHidden) return; // A newer face is wanted; this one stays cached.
         if (applyVariant(state, wanted.key, current.group, current.frontCanvas) && playerCombatFrown && wanted.expression === 'frown') playerCombatExpressionApplied = true;

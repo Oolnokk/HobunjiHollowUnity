@@ -1,5 +1,102 @@
 # Performance investigation log
 
+## 27 Dec 2026: the player's 2D breathing redrew the whole portrait on every refresh
+
+Input: a 9 s trace from the player after the draw-count work (118 frames, mean 75 ms; dry open forest, so not a like-for-like comparison with the earlier rainy fort fight at 107 ms). `tickPlayer` recomposited the portrait 29 times, about 14 ms each and up to 50 ms: `negotiateBeardHood` 166 ms of `getImageData`, `portraitFitsBounds` 177 ms. A breathing hood is warped by a continuously changing amount, so neither the beard/hood result cache nor the coverage proof could ever match.
+
+- `world-portrait-life.js`: the default breathing is one displacement field times a scalar (`PortraitGpuBreathing.decompose`). The scalar is rounded to 1/32 and each finished composite is kept (LRU, 80 canvases, about 13 MB) and copied in on later breaths. The copies are immutable sources, so the coverage check reuses its proof. Emotes and other animations still use the full recomposite. A gear change drops the frames; one drawn while a layer image was missing is redrawn after 10 s.
+- Measured in Chromium at 200x200 with a hood and beard, per refresh: 9.7 ms before, 4.7 ms during the first breath, 1.1 ms afterwards (blinks still composite once per face and step). Against an exact recomposite of the same instant, 34 of 40,000 pixels differ on average; breathing itself changes about 4,800.
+- Toggle: `Reuse player breathing frames`. NPCs who breathe in 2D right in front of the player are unchanged.
+
+## 26 Dec 2026 (visual check): tree batches were redrawn in held-gear replays
+
+A check with a weapon in hand, close behind a trunk, found background trunks changing shade (up to 775 pixels over 24/255 at 480x270) **only when "Disable water / slush replays" is switched off**; with the default the replays never run and trees match (2 such pixels). `hideOrdinaryDepthRedraws` drops ordinary meshes whose depth the base draw already wrote, but keeps any mesh with an `onBeforeRender` hook, and every `BatchedMesh` has three.js's own. Tree batches are now dropped like their members (0-16 pixels over six close views).
+
+**Trap.** Earlier parity runs had no weapon out and the default setting, so no replay ran. Check `HeldObjectRenderOrder.snapshot().scissoredReplays` rises before trusting a held-gear comparison. Ruined forts were also compared old against new from six fixed cameras: same picture.
+
+## 26 Dec 2026 (draw counts, part 2): Northern Cliffs terrain and ruined forts
+
+Same reasoning as the entry below: draws, not triangles, are what the player's CPU pays for.
+
+**Changed.**
+- **Mesa batches use 48-tile cells (was 24), and the opaque parts of a split large tier join the merged batch of their cell** instead of drawing beside it (`zone-plateau-mesa.js`). Transparent decal parts stay separate.
+- **The bedrock slab is drawn whole.** Its 24-tile split cost up to 29 draws to save a few thousand triangles; the 12 Nov entry already named it as the first thing to revisit.
+- **A ruined fort's boards share one box geometry** (`jury-rigged-walls.js`). Every deck made its own copy, so the fort's own `batch()` never matched them. `batch()` now also copies instance colors.
+- **A fort's hatches and outside ladders are baked together**, one mesh per material (`RuinedFortLocks.bakeTogether`). Levers still draw themselves; they move.
+
+**Measured** (headless WebGPU, Northern Cliffs, all prop batches built, every pass counted; before -> after):
+
+| spot | mesa + decals | bedrock | fort timber | fort boards | triangles, whole frame |
+|---|---|---|---|---|---|
+| row 60 | 39 -> 20 | 18 -> 1 | 26 -> 9 | 26 -> 4 | 661 k -> 781 k |
+| row 90, wide view by a fort | 87 -> 28 | 29 -> 1 | 33 -> 14 | 30 -> 4 | 770 k -> 918 k |
+
+Whole frame at row 90: 512 -> 419 draws, although the second run happened to have 39 more unrelated draws (creatures and weather differ between runs). Boards (595) and timber vertices (4,872) are unchanged in number.
+
+**Pixels**, same frozen frame drawn from the batches and from the source meshes: Cloud Forest identical; Northern Cliffs 3.4% over 2/255 against 3.3% between two identical repeats (something there animates per draw).
+
+**Cost.** ~19% more triangles in a wide view (GPU was 8-17% busy on the player's machines), and the mesa batch build takes 59 six-ms slices instead of 38 after arriving, during which the sources draw as before. **Not measured on a device.** `BATCH_TILES` is the knob if a phone turns out to be GPU-bound.
+
+The two mesa batching tests had been skipping themselves (no `three` package) and now run on the bundled three.js.
+
+## 26 Dec 2026 (draw counts): trees batched per material, rain drawn as one mesh
+
+In the player's trace all draws together take 12.9 ms per frame (`_renderObjectDirect`, every pass), spread over dozens of small three.js steps, so the lever is fewer draws (~37 us each if the frame has the ~350 draws estimated from headless counts).
+
+**Changed.**
+- **`WildernessTreeInstancer` now draws one `BatchedMesh` per material and draw state**, for trees on the main camera only, and is **on by default**. The two earlier versions merged only identical (geometry, material) pairs: corridor-wide it drew off-screen trees and lost 6 ms, in 8x8 cells two identical trees almost never met (4 draws saved). three.js does its per-object work once per batch, then one bare `drawIndexed` per part.
+- **Held-gear replays judge a batch by its members** (`userData.hobunjiBatchMembers`): it is redrawn only if one of its trees would have been. Without this every batch joined every replay, which is what sank the first version.
+- **Rain sheets** (17 consecutive transparent draws, one texture) are written into one mesh, back to front, with the opacity as vertex alpha. Blizzard sheets use several textures and are not merged.
+
+**Measured** (headless WebGPU, Southern Cloud Forest, same frozen frame rendered with each switch):
+
+| spot | before | rain merged | trees batched | both |
+|---|---|---|---|---|
+| open path (101, 30) | 264 | 248 | 253 | 237 |
+| dense, near a camp (104, 80) | 798 | 782 | 767 | 751 |
+
+The tree scope costs 0.10 ms per frame at the dense spot. Pixels differing by more than 2/255: trees 0.011% and 0%, rain 0.2% and 0.07%; six isolated near-black pixels differ more (painterly rounding). Hiding the rain or the trees changes 15-53%, so the comparison does see them. **No frame time on the player's device yet**; benchmark variant `treeInstancingOff`, toggles "Batch wilderness trees" and "Merge rain sheets".
+
+**Measurement traps.** `drawImage` from the WebGPU canvas returned blank pixels, which made every comparison read 0%; `toDataURL` in the same task works. Always include a control that must differ. Prop batches are built one per rendered frame, so a slow headless run shows camps mostly unbatched (the 798 above includes ~150 tent-panel draws that a device merges within seconds).
+
+**Still open.**
+- About half the on-camera Cloud Forest trees are permanently partly faded (corridor-edge fade, one opacity and material clone per tree): 27-54 draws that cannot share an opaque batch.
+- Path bricks (`PathBrickSurfaceChunk` and the town path): 11-14 instanced draws sharing one geometry and material.
+
+## 26 Dec 2026 (follow-up): steady render cost, repeated scene walks
+
+Same 8 s trace as the entry below. Rendering is 43 ms of the 79 ms game loop per frame: main scene 22, render scopes 5.8, outline mask 4.3, PNG depth 2.7, world text 2.5. Across all passes three's scene projection is 8.5 ms per frame, because each pass walks the graph again.
+
+**Changed (the drawn image is meant to be identical).**
+- **Projection loop in the WebGPU bundle** (`r128-source-patches.mjs`). A mesh is recognised before the Group/LOD/Light/Sprite lookups, and hidden children or childless children on no camera layer are passed over without a call. Node, 6,000 mixed nodes: main layer 2.25-2.75 -> 1.8-1.85 ms, sparse layer 0.71-0.74 -> 0.49-0.57 ms, identical render lists.
+- **World text pass.** It walked the whole scene (1.9 of its 2.5 ms) to find text meshes it already had a list of. It now projects only that list, swapped in from `scene.onBeforeRender` so render hooks and matrix updates see the real scene. Score notes, text with children, ancestors on the text layer and stale matrices keep the full walk. Counter: `flatWorldTextPasses`.
+- **`WildernessDistanceCull`** (2.5 ms). A mesh inside the player's distance by N tiles cannot be hidden until the player walks N tiles, so it is not tested again until then, or for 0.75-1.5 s. A near mesh that moves away is drawn up to that much longer; hidden meshes are still tested every frame. In the Southern Cloud Forest (headless WebGPU) this skipped about 60% of tests. Counter: `settledSkips`.
+
+`scripts/test-webgpu-scene-projection.js` compares the projection with three's own rules. No frame time was measured on the player's machine; from the trace the three together should save roughly 4-5 ms of a 79 ms frame.
+
+**Still open.** Draw submission: about 6.5 ms per frame for transparent objects and 5.6 ms for opaque ones in the main pass. Matrix walk 4.8 ms, of which 1.6 ms is visible static scenery. `ZonePropRenderBatches` re-checks every batched member every frame, 1.6 ms. The outline mask and PNG depth passes still walk every root the prune keeps.
+
+## 26 Dec 2026: recurring spikes near a ruined fort (cliff-entry floods, item wheel rebuild, fire scan)
+
+Input: an 8 s Chrome trace from the player (WebGPU, wilderness zone with a ruined fort, hostiles and companions). 71 real frames, mean 88 ms, all main-thread bound; the GPU process was busy 1.5 s of the 8. Same steady frame as the 24 Dec trace: rendering is a median 42 ms of it and is not changed here. The first 2.6 s of the main thread is Chrome starting its profiler. `rAF` counts from the trace (448) are scheduler callbacks, not frames.
+
+**1. Cliff-entry searches: ~50 ms in one frame, five times, about every 1.6 s.**
+- An animal whose climb entry cannot be reached floods the whole padded search box (`walkToEntry` -> `findPath`) and repeated that every 1.2 s from the same tile, forever.
+- Change: the same entry failing again from the same tile doubles the wait, 1.2 -> 2.4 -> 4.8 s, the rule the ground detour planner in game.js already uses. Another tile, entry or rebuilt route still searches at once.
+
+**2. Ruined fort wall collision had no broad phase: 240 ms of the 8 s, half of the searches above.**
+- Every `blocksBox` query anywhere in the zone clipped the box against every wall, rail and rubble outline of the fort.
+- Change: `wallCollision` rejects by the fort's bounds, then by each mass's. 960,000 random queries over forts and towers of every size gave the same answers as before. Node: 6.8 -> 0.6 us per query on and beside the fort, 7.8 -> 0.14 us over a search box around it.
+
+**3. Item wheel safety refresh: 5-8 ms in one frame, about every 0.6 s.**
+- Change: the eligibility answers are re-asked four items per frame and the list is rebuilt only if one changed (or every 10 s, for labels edited in place). Changes to owned items, definitions, catalog and held item still rebuild at once.
+
+**4. `plasmFireSources` scene scan: ~5 ms every 0.8 s in storm weather.** The name string and regexes ran for every scene node; the `fireHazard` test now comes first. About half of the scan is the traversal itself and remains.
+
+Nothing here was re-measured on the player's machine. Expect fewer 130-170 ms frames, not a much better median.
+
+**Seen, not changed.** `RangedWeapons.hiddenFromView` for the Quick Attack cue costs up to 27 ms in a frame (five sight traces per hidden target, several targets expiring together); part of it was the fort collision above. Sight raycasts (`sceneGeometrySightBlock`) 180 ms of the 8 s. `InventoryWheelList.sameInputs` 0.9 ms per frame. `save-startup-gate.js` re-parsed the save metadata once, 26 ms.
+
 ## 24 Dec 2026: "Loading sprite art" never finishing at low frame rates; ruined fort ladder draws
 
 Input: a 20 s Chrome trace from a player on build 5d8c6ee (WebGPU, a zone with a ruined fort, bandits and companions): p50 81 ms, p95 121 ms per frame, CPU bound. The corner status kept showing sprites loading.

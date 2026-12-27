@@ -24,6 +24,7 @@
   const HOP_ACTIVE_S = 0.34;
   const HOP_PAUSE_S = 0.22;
   const ENTRY_PATH_RETRY_MS = 1200; // Delay before wildlife repeats a failed search for the same climb entry.
+  const ENTRY_PATH_MAX_RETRY_MS = 4800; // Repeated failures double the delay up to this; an unreachable entry floods the whole search box each time.
   const HOP_BOUNCE_UNITS = 0.35;
   const DESCEND_ACTIVE_S = 0.42; // Going down is one leap, like the player's jump-down.
   const FOLLOW_DROP_NEAR_TILES = 5; // Only mirror a nearby owner's descent, not a distant cliff shortcut.
@@ -307,6 +308,15 @@
     entryDebug.hops++;
   }
 
+  // Records a failed entry search. The same entry failing from the same tile again waits twice as long; anything else starts over.
+  function failEntry(c, route, entry, col, row, now) {
+    const last = c._cliffEntryFailure;
+    const repeated = last?.route === route && last.entry === entry && last.col === col && last.row === row;
+    const delay = repeated ? Math.min(ENTRY_PATH_MAX_RETRY_MS, last.delay * 2) : ENTRY_PATH_RETRY_MS;
+    c._cliffEntryFailure = { route, entry, col, row, delay, retryAt: now + delay };
+    entryDebug.failures++;
+  }
+
   function walkToEntry(c, tx, ty, speed, dt, route, entry, net) {
     const node = route.nodes[entry];
     const targetX = node.x * deps.TILE, targetY = node.z * deps.TILE;
@@ -349,8 +359,7 @@
       c._cliffEntryPath = path?.length ? path : (sameTile ? [{ col: endCol, row: endRow }] : []);
       c._cliffEntryKey = entryKey;
       if (!c._cliffEntryPath.length) {
-        c._cliffEntryFailure = { route, entry, col: startCol, row: startRow, retryAt: now + ENTRY_PATH_RETRY_MS };
-        entryDebug.failures++;
+        failEntry(c, route, entry, startCol, startRow, now);
         return false;
       }
       c._cliffEntryFailure = null;
@@ -365,8 +374,7 @@
     const x = c.x + dx / length * step, y = c.y + dy / length * step;
     if (!deps.creatureCanEnterTile(c.def, x, y, c.x, c.y, c)) {
       c._cliffEntryPath = null;
-      c._cliffEntryFailure = { route, entry, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE), retryAt: performance.now() + ENTRY_PATH_RETRY_MS }; // A route that fails during execution gets the same retry lease as an unreachable entry.
-      entryDebug.failures++;
+      failEntry(c, route, entry, Math.floor(c.x / deps.TILE), Math.floor(c.y / deps.TILE), performance.now()); // A route that fails during execution gets the same retry lease as an unreachable entry.
       c.vx = 0; c.vy = 0;
       return false;
     }

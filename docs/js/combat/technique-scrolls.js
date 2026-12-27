@@ -96,8 +96,9 @@
   }
   function allManuals() { return allTechniques().map(def => manualForAbility(def.id)).filter(Boolean); }
   function allComboManeuverManuals() { return (window.ComboManeuvers?.list() || []).filter(def => !def.isDefault).map(def => manualForAbility(def.id)); }
-  function rollComboManeuverManualKey({source, random = Math.random} = {}) {
-    const id = window.ComboManeuvers?.rollDiscovery(source, random, candidate => unlocked.has(candidate)); // Explicit source gate excludes shops and ordinary scrolls.
+  function rollComboManeuverManualKey({source, random = Math.random, excludeKeys = null} = {}) {
+    const id = window.ComboManeuvers?.rollDiscovery(source, random, candidate =>
+      unlocked.has(candidate) || excludeKeys?.has(manualKeyForAbility(candidate))); // Exclude learned lessons and already-granted/held manuals in the current treasure award.
     return id ? manualKeyForAbility(id) : null;
   }
 

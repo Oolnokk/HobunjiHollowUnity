@@ -578,6 +578,7 @@
     if (actor.caveSiteMapId && window.CaveSiteSystem?.recordHideoutDeath?.(actor) !== true) return false; // A retired cave's late or duplicate death cannot complete a new encounter.
     if (actor.fortMapId && window.RuinedForts?.recordDeath?.(actor) !== true) return false;
     const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id) || actor.banditRank;
+    syncGang(rec); // Succession happens as soon as the fallen bandit leaves the gang.
     if (rank !== 'captain') {
       if (rec?.captainDefeated) rememberRetirement(rec); // Persist surviving roster counts when a remaining resident dies.
       return false;
@@ -613,6 +614,21 @@
 
   const BANDIT_CAMP_BANNER_RADIUS_TILES = 10;
   const BANDIT_CAMP_BANNER_CHECK_INTERVAL_S = 0.5;
+  // Each camp's living gang as a fixed group (js/social-groups.js): the captain
+  // leads, and a lieutenant takes over when they fall. Road ambushes can reuse it.
+  const GANG_RANKS = ['grunt', 'flasker', 'lieutenant', 'captain'];
+  const gangGroupId = campId => `bandit-gang:${campId}`;
+  function syncGang(rec) {
+    if (!window.SocialGroups || !rec) return null;
+    const rankOf = new Map();
+    for (const c of deps.hostileObjects || []) {
+      if (c.banditCampInstanceId !== rec.instance.id || c.banditCompanion || !(c.health > 0)) continue; // The beastmaster's hound already follows its own master.
+      rankOf.set(c.id, GANG_RANKS.indexOf(c.banditCampRank || rec.activeRanksById?.get(c.id) || c.banditRank));
+    }
+    return window.SocialGroups.sync(gangGroupId(rec.instance.id), { kind: 'bandit-gang', members: [...rankOf.keys()],
+      chooseLeader: (ids, previous) => ids.reduce((best, id) => rankOf.get(id) > rankOf.get(best) ? id : best, ids.includes(previous) ? previous : ids[0]) });
+  }
+
   let _banditCampBannerAccum = 0;
   const _banditCampBannerInside = new Map();
   function updateBanditCampBanners(dt) {
@@ -624,6 +640,7 @@
     if (!deps.isZoneArea(deps.getCurrentArea())) return;
     const live = new Set();
     for (const rec of (_banditCampInstances.get(deps.getCurrentArea()) || [])) {
+      syncGang(rec);
       if (isBanditCampCleared(rec)) {
         window.WildernessMap?.forgetDiscoveredThreat?.(rec.discoveryKey);
         continue;
@@ -1972,6 +1989,7 @@
     const view = _banditZoneViews.get(zoneId); // Eviction must free the same layout's footprint before a restored camp stamps again.
     for(const rec of _banditCampInstances.get(zoneId)||[]){
       clearPreparedCamp(rec);
+      window.SocialGroups?.disband(gangGroupId(rec.instance.id));
       if(view&&!rec.hideoutMapId)window.WildernessObjectFootprints?.releaseTemporaryLocale?.(view,rec.instance);
       for(const obj of rec.props||[])if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
     }
@@ -2145,11 +2163,17 @@
     for (let i=0; i<bonusCount; i++) {
       const extraPool = deps.rollLootPool('banditChest', {zoneId, encounterTier: tier, bonusReward:true});
       const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
-      const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
-      const options = trinkets.length ? trinkets : candidates;
+      const trinketSystem = window.TrinketSystem; // Shared collection authority for fort and bandit chest bonus rewards.
+      const trinkets = candidates.filter(([key]) => {
+        if (!key.startsWith('trinket_')) return false;
+        const status = trinketSystem?.collectionStatus?.(key.slice(8)); // Count registered and Pack copies before granting another bonus.
+        return status && status.remaining > status.packed;
+      });
+      const nonTrinkets = candidates.filter(([key]) => !key.startsWith('trinket_')); // A capped trinket cannot consume a flawless lock bonus.
+      const options = trinkets.length ? trinkets : nonTrinkets;
       const random = () => window.GameRandom?.random?.() ?? Math.random(); // Existing single bonus draw.
-      const preferred = trinkets.length ? window.TrinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
-      const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
+      const preferred = trinkets.length ? trinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
+      const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus stays one actual reward, even after the collection is full.
       const extra = {[choice[0]]: choice[1]};
       const grant = () => {
         const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
@@ -2508,6 +2532,7 @@
     isCampCleared: isBanditCampCleared,
     regionalPressure: zoneId => campsEnabled?(_banditCampInstances.get(zoneId)||[]).filter(rec=>!rec.hideoutMapId&&!rec.captainDefeated&&!Number.isFinite(rec.collapseCivilDay)&&!isBanditCampCleared(rec)).length:0, // Established camps only, no captain/bounty simulation.
     recordDeath: recordBanditDeath,
+    gang: campId => window.SocialGroups?.get(gangGroupId(campId)) || null, // { members, leaderId } for future ambush/morale systems.
     registerHideout, forgetHideout, invalidateHideoutRegistrations, spawnHideoutMember, canSeedBounty,
     updateCampBanners: updateBanditCampBanners,
     senseTargets, // Active bandit-camp tents/fires for the Perception landmark glow.

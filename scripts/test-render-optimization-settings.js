@@ -252,7 +252,7 @@ assert.equal(input('gearParticlesOnce').checked, true);
 
 // Set to Defaults: every switch at its shipped value, storage cleared.
 document.getElementById('settingRenderOptResetDefaults').dispatch('click');
-assert.deepEqual([propOn, gearOnce, ownerLink, weaponLimit, frameScope, treeOn, faceted, registered.length, leanSync, wheelCross, denMemo], [true, true, true, 0, true, false, true, 0, true, true, true]);
+assert.deepEqual([propOn, gearOnce, ownerLink, weaponLimit, frameScope, treeOn, faceted, registered.length, leanSync, wheelCross, denMemo], [true, true, true, 0, true, true, true, 0, true, true, true]);
 assert.equal(stagedProp,true,'reset restores staged group scheduling');
 assert.equal(slicedProp,true,'reset restores sliced geometry scheduling');
 assert.equal(gpuUpload,true,'reset restores staged GPU upload');

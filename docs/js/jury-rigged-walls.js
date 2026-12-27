@@ -60,6 +60,15 @@
 
   // options: seed, material, excludeQuads (door and window openings), decks,
   // jitter (how askew, 1 = a bandit's gate), tone (brightness).
+  let boardGeometry = null; // One shape for every board, so a fort's decks can share a batch (batch() in js/ruined-forts.js).
+  function sharedBoardGeometry(THREE) {
+    if (!boardGeometry) {
+      boardGeometry = new THREE.BoxGeometry(1, 1, 1);
+      boardGeometry.translate(0, 0.5, 0); // Local origin at the foot, so rotation swings about it.
+    }
+    return boardGeometry;
+  }
+
   function buildGroup(THREE, panels, options = {}) {
     const group = new THREE.Group();
     group.name = 'JuryRiggedWalls';
@@ -164,9 +173,7 @@
     });
 
     if (matrices.length) {
-      const geometry = new THREE.BoxGeometry(1, 1, 1);
-      geometry.translate(0, 0.5, 0); // Local origin at the foot, so rotation swings about it.
-      const boards = new THREE.InstancedMesh(geometry, options.material || defaultMaterial(THREE), matrices.length);
+      const boards = new THREE.InstancedMesh(sharedBoardGeometry(THREE), options.material || defaultMaterial(THREE), matrices.length);
       const shade = new THREE.Color();
       matrices.forEach((m, i) => {
         boards.setMatrixAt(i, m);

@@ -137,7 +137,13 @@
   // ordinary placement. Reloads, interrupted locks and failed catches cannot
   // change the trinket or rare weapon that the player eventually receives.
   function rollBuriedTrinket(tier, bonusReward = false) {
-    const options = BURIED_TRINKETS[tier].filter(id => window.TrinketSystem?.DEFINITIONS?.[id]); // Never award an undefined gear item.
+    const trinkets = window.TrinketSystem; // Shared collection authority used only when rolling a chest reward.
+    const options = BURIED_TRINKETS[tier].filter(id => {
+      if (!trinkets?.DEFINITIONS?.[id]) return false;
+      if (!bonusReward) return true; // Existing base chest rolls remain unchanged.
+      const status = trinkets.collectionStatus?.(id); // Registered and Pack copies share the collectible limit.
+      return !!status && status.remaining > status.packed;
+    }); // Bonus rewards never consume a drop on a fully collected trinket.
     if (!options.length) return null;
     const chance = TREASURE_TIERS[tier].trinket; // The shared bonus rarity curve uses sqrt(p), as in LootRolling.
     if (deps.rnd() >= (bonusReward ? Math.sqrt(chance) : chance)) return null;
@@ -181,10 +187,10 @@
   // clothing piece — the same clothing-piece/dye generators the General
   // Store's daily stock rolls from (see game.js's generateDailyClothingStock),
   // just freely randomized instead of seeded by day.
-  function rollComboManual(source) {
+  function rollComboManual(source, excludeKeys = null) {
     const roll = window.TechniqueScrolls?.rollComboManeuverManualKey; // Dedicated loot API excludes ordinary treasure, shops and corpses.
     if (!roll || !window.ComboManeuvers?.discoverySources.includes(source) || !_rollTreasureChance('comboManeuverManual', 0.15)) return null;
-    return roll({source, random: deps.rnd});
+    return roll({source, random: deps.rnd, excludeKeys});
   }
 
   function _rollTreasureLootBundle(tier = 1, includeBattleTactic = true, source = 'buried-treasure') {
@@ -420,9 +426,21 @@
         }
         const loot = placement.loot || {}; // Old saves and hand-authored chest placements need not contain any optional new rewards.
         const parts = [];
+        const excludedBonusManuals = new Set(window.TechniqueScrolls?.allComboManeuverManuals?.()
+          .filter(manual => (Number(deps.inventory[manual.key]) || 0) > 0).map(manual => manual.key) || []); // Exclude manuals waiting in the Pack without rerolling the chest's persisted loot.
+        if (loot.comboManualKey) excludedBonusManuals.add(loot.comboManualKey); // The base chest manual must not be repeated by a perfect lock.
         const extraCount = Math.min(4, Math.max(0, Math.floor(Number(lockAward?.bonusDrops) || 0))); // At most four extra single rewards from the same town-value-gated treasure picker.
         for (let extra = 0; extra < extraCount; extra++) {
-          const trinketKey = rollBuriedTrinket(tier, true); // A successful bonus trinket replaces this single metal/gold bonus.
+          const manualKey = rollComboManual('buriedTreasure', excludedBonusManuals); // Each earned bonus gets its own normal 15% chance, without duplicating another lesson in this chest.
+          if (manualKey && (Number(deps.inventory[manualKey]) || 0) < window.InventoryStacks.MAX_TOTAL) {
+            excludedBonusManuals.add(manualKey); // Later bonus draws cannot choose this already-awarded lesson.
+            const grant = () => { // Use the shared grant authority so a manual is never credited past the Pack cap.
+              return grantTreasureBundle({ comboManualKey: manualKey }, 'buried-treasure');
+            };
+            const labels = window.WorldPopupText?.withBonusReward ? window.WorldPopupText.withBonusReward(grant) : grant();
+            if (labels?.length) { parts.push(...labels.map(label => '✨ ' + label)); continue; }
+          }
+          const trinketKey = rollBuriedTrinket(tier, true); // Bonus trinkets remain collection-aware; capped pools fall back to metal/gold.
           if (trinketKey && window.TrinketSystem?.claimLoot) {
             const claim = () => {
               const labels = window.TrinketSystem.claimLoot({ [trinketKey]: 1 }, 'buried-treasure');
@@ -434,7 +452,7 @@
           }
           const metal = (!deps.getLootPools || _rollTreasureChance('metalBars', 1)) ? _rollTreasureMetalKeys(true)[0] : null; // Earned bars favor higher eligible metals without bypassing authored conditions or Town Value.
           const itemKey = metal && deps.metalBarItemKey(metal);
-          if (itemKey) {
+          if (itemKey && (Number(deps.inventory[itemKey]) || 0) < window.InventoryStacks.MAX_TOTAL) {
             const before = Math.max(0, Number(deps.inventory[itemKey]) || 0);
             const add = () => { deps.inventory[itemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, before + 1); }; // The inventory proxy emits the actual credited bonus quantity.
             if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(add); else add();

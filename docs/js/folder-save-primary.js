@@ -538,7 +538,7 @@
     if (!row.classList.contains('folder-save-settings-primary')) row.classList.add('folder-save-settings-primary');
     const name = row.querySelector('.settings-name'); // Existing heading rewritten so folder storage is not described as a mere backup.
     const desc = row.querySelector('.settings-desc'); // Existing description explains runtime cache versus portable folder truth.
-    const descText = 'Recommended save method. Connect a local folder or Google Drive in supported browsers. The game syncs characters, worlds and farm layouts to the selected portable folder.';
+    const descText = 'Recommended save method. Connect a local folder or Google Drive in supported browsers. The game syncs characters, worlds and farm layouts to a “Hobunji Hollow Saves” folder created inside the one you choose.';
     if (name && name.textContent !== 'Primary Save Folder') name.textContent = 'Primary Save Folder';
     if (desc && desc.textContent !== descText) desc.textContent = descText;
 

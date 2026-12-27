@@ -47,6 +47,8 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const meshes = new Map(); // Rendered mesh groups retained for cleanup.
   const started = []; // Captures the real lock options offered at interaction time.
   const claimed = []; // Captures actual trinket ownership calls, distinct from inventory stacks.
+  const trinketCapacity = {}; // Override per-trinket collection capacity for lockpick bonus regressions.
+  const manualRolls = []; // Records independent combo-manual bonus attempts.
   const acquired = []; // Captures alchemy bottle acquisition provenance.
   const flushed = []; // Captures the canonical save flush made after a successful lock.
   const inventory = {}; // Rewards must reach this inventory exactly once.
@@ -55,6 +57,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const masteryRolls = []; // Inspects rank tables used for rare mastery scrolls.
   let townValue = 0; // Changed only by the progression regression.
   let lootRandom = .01; // Override only after scatter to exercise exact bonus chance boundaries.
+  let comboChance = 0; // Default disabled for legacy loot expectations; bonus scenarios explicitly enable it.
 
   if (legacyPlacement) persist.set(mapId, { week: 0, placements: [legacyPlacement] });
   const context = {
@@ -62,6 +65,14 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
     THREE: { Group, Mesh, BoxGeometry: class {}, MeshLambertMaterial: Material, TextureLoader },
     window: {
       InventoryStacks: { MAX_TOTAL: 999 },
+      ComboManeuvers: { discoverySources: ['buriedTreasure','gulletFish'] },
+      TechniqueScrolls: {
+        allComboManeuverManuals() { return [{key:'combatManualComboWhirl'},{key:'combatManualComboCyclone'}]; },
+        rollComboManeuverManualKey({source,excludeKeys}) {
+          manualRolls.push(source); // Exercise the same-chest exclusion contract using the actual bonus grant path.
+          return ['combatManualComboWhirl','combatManualComboCyclone'].find(key => !excludeKeys?.has(key)) || null;
+        },
+      },
       ConditionRegistry: { entryEligible: () => true },
       ChestLockpicking: { open(options) { started.push(options); return true; } },
       HobunjiRuntimeSave: { flushNow() { flushed.push(true); return { ok: true, captured: true }; } },
@@ -74,6 +85,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
       LootRolling: { rollMasteryPool(id) { masteryRolls.push(id); return { ['masteryScroll:sharp:2:test']: 1 }; } },
       TrinketSystem: {
         DEFINITIONS: Object.fromEntries(Object.values(trinketIdsByTier).flat().map(id => [id, { id }])),
+        collectionStatus(id) { return trinketCapacity[id] || { remaining: 10, packed: 0 }; },
         claimLoot(bundle, source) { const id = Object.keys(bundle)[0].slice('trinket_'.length); claimed.push([id, source]); return ['💍 ' + id]; },
       },
       HarlyaoRelics: {
@@ -91,7 +103,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const api = context.window.WildTreasure; // The actual browser-facing API under test.
   const deps = {
     calendar, rnd: () => lootRandom, getLootPools: () => ({
-      treasureChest: { entries: [{ id: 'metalBars', chance: disableMetals ? 0 : 1 }, { id: 'potion', chance: 0 }, { id: 'clothing', chance: 0 }, { id: 'combatManual', chance: 0 }] },
+      treasureChest: { entries: [{ id: 'metalBars', chance: disableMetals ? 0 : 1 }, { id: 'potion', chance: 0 }, { id: 'clothing', chance: 0 }, { id: 'combatManual', chance: 0 }, { id: 'comboManeuverManual', chance: comboChance }] },
     }), lootShopWorldState: () => ({}),
     VERDIGRIS_METAL_KEYS: ['tin'], MYSTERY_DYE_ITEM_KEY_BY_POOL: { test: 'dyeTest' },
     metalBarItemKey: metal => metal + 'Bar', METAL_DEFS: { tin: { label: 'Tin' } },
@@ -110,8 +122,9 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   api.ensureZone(mapId);
   const placement = persist.get(mapId).placements[0]; // Reads the actual saved placement, not test-generated loot.
   return {
-    api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls,
+    api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls, trinketCapacity, manualRolls,
     setLootRandom(value) { lootRandom = value; },
+    setComboChance(value) { comboChance = value; },
     setTownValue(value) { townValue = value; },
     dig() { tile.type = TILE.TRENCH; api.syncZoneInteractivity(mapId); return objects.get(mapId)?.get('0,0'); },
     moveScatterToAlternateTile() { scatterCols = twoChests ? [1, 0] : [1]; }, // Regression for a plant or berry placement that changes the eligible chest coordinates.
@@ -161,6 +174,57 @@ for (const [roll,tier] of [[0,1],[.62,2],[.87,3],[.97,4]]) {
   assert.equal(h.claimed.length,2,'tier '+tier+' can award an additional trinket for lockpicking');
   assert.equal(h.inventory.tinBar,tier,'bonus trinket is one extra reward, not an additional metal roll');
 }
+const capped = harness(0); // A flawless lock must not hand out Pack duplicates beyond collection capacity.
+capped.trinketCapacity.wanderersAnklet = {remaining:1, packed:1};
+capped.trinketCapacity.herbalistsPendant = {remaining:0, packed:0};
+capped.dig().onAction('obj_open_treasure_chest');
+capped.setLootRandom(.2); // Fail the bonus manual's 15% roll; otherwise this would earn a low-tier bonus trinket.
+capped.started[0].onSuccess({bonusDrops:2});
+assert.equal(capped.claimed.length,1,'capped trinket pools do not award duplicate lockpick bonus trinkets');
+assert.equal(capped.inventory.tinBar,3,'both capped trinket bonuses become actual metal rewards');
+assert.equal(capped.manualRolls.length,0,'failed bonus chance never requests a manual key');
+const manualBonus = harness(0);
+manualBonus.dig().onAction('obj_open_treasure_chest');
+manualBonus.setComboChance(.15); // Preserve the authored 15% chance for each additional bonus roll.
+manualBonus.setLootRandom(.01); // A winning bonus roll grants a manual instead of trinket or metal.
+manualBonus.started[0].onSuccess({bonusDrops:2});
+assert.equal(manualBonus.inventory.combatManualComboWhirl,1,'first earned bonus awards one manual');
+assert.equal(manualBonus.inventory.combatManualComboCyclone,1,'second earned bonus awards a different manual');
+assert.equal(manualBonus.claimed.length,1,'manual bonus does not also grant a trinket');
+assert.equal(manualBonus.manualRolls.length,2,'bonus manual rolls originate only from buried treasure');
+const heldManual = harness(0); // Reading can happen later; a Pack copy must also exclude that lesson from new bonuses.
+heldManual.inventory.combatManualComboWhirl = 1;
+heldManual.dig().onAction('obj_open_treasure_chest');
+heldManual.setComboChance(.15);
+heldManual.setLootRandom(.01);
+heldManual.started[0].onSuccess({bonusDrops:1});
+assert.equal(heldManual.inventory.combatManualComboWhirl,1,'previously held manual is not duplicated');
+assert.equal(heldManual.inventory.combatManualComboCyclone,1,'an undiscovered alternative replaces the held manual');
+const exhaustedManuals = harness(0); // An exhausted manual catalog falls back to regular bonuses.
+exhaustedManuals.inventory.combatManualComboWhirl = 1;
+exhaustedManuals.inventory.combatManualComboCyclone = 1;
+exhaustedManuals.dig().onAction('obj_open_treasure_chest');
+exhaustedManuals.setComboChance(.15);
+exhaustedManuals.setLootRandom(.01);
+exhaustedManuals.started[0].onSuccess({bonusDrops:1});
+assert.equal(exhaustedManuals.inventory.combatManualComboWhirl,1,'exhausted catalog cannot duplicate the first manual');
+assert.equal(exhaustedManuals.inventory.combatManualComboCyclone,1,'exhausted catalog cannot duplicate the second manual');
+assert.equal(exhaustedManuals.claimed.length,2,'a failed manual selection returns that earned bonus to the trinket pool');
+
+const noBonus = harness(0);
+noBonus.dig().onAction('obj_open_treasure_chest');
+noBonus.started[0].onSuccess({bonusDrops:0});
+assert.equal(noBonus.manualRolls.length,0,'ordinary chest opening does not reroll its saved manual');
+
+const fullMetals = harness(0.999); // An earned material bonus must not vanish when its corresponding Pack stack is full.
+fullMetals.dig().onAction('obj_open_treasure_chest');
+fullMetals.inventory.tinBar = 999;
+fullMetals.setLootRandom(.99); // Above the manual and boosted trinket chances, so this bonus chooses metal/gold.
+const regularGold = fullMetals.placement.loot.gold;
+fullMetals.started[0].onSuccess({bonusDrops:1});
+assert.equal(fullMetals.inventory.tinBar,999,'full metal stacks are never overfilled by a bonus');
+assert.equal(fullMetals.inventory.gold,regularGold+12,'full metal stacks convert the earned bonus to gold');
+
 const disabledMetals = harness(0.999, null, true); // Simulates an editor-authored metalBars entry explicitly disabled while rolling a rare Ancient chest.
 assert.equal(disabledMetals.placement.tier, 4);
 assert.equal(disabledMetals.placement.loot.metalKeys.length, 0, 'higher-tier extra bars respect a disabled base metal loot roll');

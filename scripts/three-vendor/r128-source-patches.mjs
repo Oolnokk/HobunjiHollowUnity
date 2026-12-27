@@ -116,6 +116,75 @@ const WEBGPU_PATCHES = [
     'const errorScopePromise = device.popErrorScope().catch( () => null ); /* Hobunji: no uncaught rejection on device loss */',
     2,
   ],
+  // Scene projection runs over the whole graph in every pass of a frame. These
+  // keep its result and skip work: a mesh is recognised first instead of after
+  // five failed type lookups, and a hidden child, or a childless one on none of
+  // the camera's layers, is passed over without a call.
+  [
+    `		const visible = object.layers.test( camera.layers );
+
+		if ( visible ) {
+
+			if ( object.isGroup ) {`,
+    `		const visible = object.layers.test( camera.layers );
+
+		if ( visible ) {
+
+			const isMesh = object.isMesh === true; /* Hobunji: cheaper scene projection */
+
+			if ( isMesh === false && object.isGroup ) {`,
+  ],
+  [
+    `			} else if ( object.isLOD ) {
+
+				if ( object.autoUpdate === true ) object.update( camera );
+
+			} else if ( object.isLight ) {
+
+				renderList.pushLight( object );
+
+			} else if ( object.isSprite ) {`,
+    `			} else if ( isMesh === false && object.isLOD ) {
+
+				if ( object.autoUpdate === true ) object.update( camera );
+
+			} else if ( isMesh === false && object.isLight ) {
+
+				renderList.pushLight( object );
+
+			} else if ( isMesh === false && object.isSprite ) {`,
+  ],
+  [
+    `			} else if ( object.isLineLoop ) {
+
+				error( 'Renderer: Objects of type THREE.LineLoop are not supported. Please use THREE.Line or THREE.LineSegments.' );
+
+			} else if ( object.isMesh || object.isLine || object.isPoints ) {`,
+    `			} else if ( isMesh === false && object.isLineLoop ) {
+
+				error( 'Renderer: Objects of type THREE.LineLoop are not supported. Please use THREE.Line or THREE.LineSegments.' );
+
+			} else if ( isMesh || object.isLine || object.isPoints ) {`,
+  ],
+  [
+    `		//
+
+		const children = object.children;
+
+		for ( let i = 0, l = children.length; i < l; i ++ ) {
+
+			this.project( children[ i ], camera, groupOrder, renderList, clippingContext );`,
+    `		//
+
+		const children = object.children;
+		const cameraMask = camera.layers.mask;
+
+		for ( let i = 0, l = children.length; i < l; i ++ ) {
+
+			const child = children[ i ];
+			if ( child.visible === false || ( ( child.layers.mask & cameraMask ) === 0 && child.children.length === 0 ) ) continue;
+			this.project( child, camera, groupOrder, renderList, clippingContext );`,
+  ],
 ];
 
 function applyPatches(source, patches, label) {

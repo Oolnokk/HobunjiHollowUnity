@@ -390,13 +390,20 @@
   function wallCollision(plan) {
     const mass = (kind, quads) => {
       const all = quads.flat(), mid = axis => all.reduce((sum, v) => sum + v[axis], 0) / all.length, ys = all.map(v => v[1]);
-      return { kind, quads, deckAt: quads.deckAt, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map() };
+      const xs = all.map(v => v[0]), zs = all.map(v => v[2]), minX = Math.min(...xs) - 1e-6, maxX = Math.max(...xs) + 1e-6;
+      let minZ = Math.min(...zs);
+      if (maxX > plan.door.x - 0.1 && minX < plan.door.x + 1.1) minZ = Math.min(minZ, plan.door.y + 0.2); // ringAt pulls the doorway in this far.
+      return { kind, quads, deckAt: quads.deckAt, cx: mid(0), cz: mid(2), base: Math.min(...ys), top: Math.max(...ys), rings: new Map(),
+        minX, maxX, minZ: minZ - 1e-6, maxZ: Math.max(...zs) + 1e-6 }; // Every ring of the mass lies inside these.
     };
     const masses = exteriorPieces(plan).flatMap(({ surfaces }) => [
       ...(surfaces.outline ? [mass('wall', surfaces.outline)] : []),
       ...(surfaces.rails || []).map(q => mass('rail', q)),
       ...(surfaces.rubble || []).map(q => mass('rubble', q)),
     ]);
+    // Every walker in the zone asks this, many times per path search, and most stand nowhere near a wall.
+    const fort = { minX: Math.min(...masses.map(m => m.minX)), maxX: Math.max(...masses.map(m => m.maxX)), minZ: Math.min(...masses.map(m => m.minZ)), maxZ: Math.max(...masses.map(m => m.maxZ)) };
+    const near = (b, x, z, half) => x + half >= b.minX && x - half <= b.maxX && z + half >= b.minZ && z - half <= b.maxZ;
     function ringAt(mass, h) {
       const key = Math.round(h * 4);
       let ring = mass.rings.get(key);
@@ -436,7 +443,8 @@
       return inside;
     }
     // feet: a height above the fort's ground, or null for a walker on it. A roof can be walked on from above.
-    return (x, z, half = 0, feet = null) => masses.some(m => {
+    return (x, z, half = 0, feet = null) => near(fort, x, z, half) && masses.some(m => {
+      if (!near(m, x, z, half)) return false;
       if (m.kind === 'rail') { // Only for someone up on that roof, until a jump carries them over.
         if (feet === null) return false;
         const deck = m.deckAt(x, z)[1]; // Measured here: along a tilted roof the two ends of one rail differ by a step.
@@ -1047,10 +1055,10 @@
     const shift = roofShift(plan);
     const place = ([x, z], y) => ({ col: state.anchorX + x, row: state.anchorY + z, y });
     const onRoof = (piece, tile) => place(tile, entry.elevationY + roofTop(plan, piece, ...tile));
-    const access = accessPlan(plan, interior.ladderSpots);
+    const access = accessPlan(plan, interior.ladderSpots), fixed = []; // Hatches and ladders: nothing here moves or is picked by its mesh.
     for (const way of access.interior) {
       const at = onRoof(way.piece, way.hatch);
-      locks.buildHatch(root.THREE, entry.group, at.col + 0.5 + shift.x, at.y, at.row + 0.5 + shift.z);
+      fixed.push(locks.buildHatch(root.THREE, entry.group, at.col + 0.5 + shift.x, at.y, at.row + 0.5 + shift.z));
       const down = { id: entry.id + '_hatch_' + way.piece.id, label: 'Climb Down', area: zoneId, target: 'building', targetMapId: state.mapId,
         col: at.col, row: at.row, targetCol: way.spot.at[0], targetRow: way.spot.at[1], roofTopY: at.y };
       entry.zi.transitions?.push(down);
@@ -1066,10 +1074,11 @@
       const clear = locks.ladderClearance(root.THREE, entry.group, low, high, { x: -dx, z: -dz });
       low.x -= dx * clear.low; low.z -= dz * clear.low;
       high.x -= dx * clear.high; high.z -= dz * clear.high;
-      locks.buildOuterLadder(root.THREE, entry.group, low, high);
+      fixed.push(locks.buildOuterLadder(root.THREE, entry.group, low, high));
       entry.ladders.push(ladderRoute('fort-ladder:' + entry.id + ':' + way.piece.id, low, high, { x: -dx, z: -dz },
         { x: top.col + 0.5 + shift.x, y: top.y, z: top.row + 0.5 + shift.z }));
     }
+    locks.bakeTogether?.(root.THREE, entry.group, fixed);
     stashPlan(plan, interior).roof.forEach(({ piece, tile }, i) => {
       const at = onRoof(piece, tile);
       const chest = hiddenChest(entry.group, state, 'roof' + i, { area: zoneId, col: at.col, row: at.row, x: at.col + 0.5 + shift.x, y: at.y, z: at.row + 0.5 + shift.z });
@@ -1422,12 +1431,13 @@
     for (const mesh of found) {
       const local = new T.Matrix4().multiplyMatrices(toGroup, mesh.matrixWorld);
       if (mesh.isInstancedMesh) {
-        const key = mesh.geometry.uuid + '|' + mesh.material.uuid + '|' + mesh.layers.mask;
-        if (!bricks.has(key)) bricks.set(key, { source: mesh, matrices: [] });
+        const key = mesh.geometry.uuid + '|' + mesh.material.uuid + '|' + mesh.layers.mask + '|' + !!mesh.instanceColor;
+        if (!bricks.has(key)) bricks.set(key, { source: mesh, matrices: [], colors: [] });
         for (let i = 0; i < mesh.count; i++) {
           const m = new T.Matrix4();
           mesh.getMatrixAt(i, m);
           bricks.get(key).matrices.push(m.premultiply(local));
+          if (mesh.instanceColor) { const shade = new T.Color(); mesh.getColorAt(i, shade); bricks.get(key).colors.push(shade); }
         }
         mesh.parent.remove(mesh);
         mesh.dispose?.();
@@ -1439,9 +1449,10 @@
     }
     root.HousePieceGen.mergeStaticMeshes?.(plain);
     group.add(plain);
-    for (const { source, matrices } of bricks.values()) {
+    for (const { source, matrices, colors } of bricks.values()) {
       const mesh = new T.InstancedMesh(source.geometry, source.material, matrices.length);
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+      colors.forEach((shade, i) => mesh.setColorAt(i, shade));
       mesh.name = source.name;
       mesh.castShadow = source.castShadow;
       mesh.receiveShadow = source.receiveShadow;

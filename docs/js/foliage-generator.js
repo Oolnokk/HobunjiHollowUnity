@@ -3314,8 +3314,9 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       hangChance: forest ? .42 : .55, hangLength: forest ? 1.4 : 1.8 }];
   }
 
-  // A baby Root Totem (js/life-sapling.js): one wonky trunk, one long branch that
-  // arcs out and droops toward +Z to hang the bowl, separate surface roots and a
+  // A baby Root Totem (js/life-sapling.js): one wonky trunk, one short branch that
+  // reaches toward +Z to hang the bowl as near the trunk as it fits, separate
+  // surface roots (splayed clear of the floor-level bowl) and a
   // small leafy crown set back from the arc. The trunk stands at the origin.
   // Built like the game's trees: one smooth tapered tube per limb. Grows like
   // needlegrain: the whole plant is rebuilt at growth01.
@@ -3338,11 +3339,11 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
       origin: new T.Vector3(0, -0.02 * gLen, 0), direction: new T.Vector3(0, 1, 0.02),
       radiusFn: t01 => (0.128 - t01 * 0.055) * gRad * closed(t01) });
     const along = t01 => trunk.spine.pts[Math.round((trunk.spine.pts.length - 1) * t01)];
-    const bough = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 0.66 * gLen, ringSegments: 22, wonk: 0.08, curl: 0.4,
+    const bough = limb('saplingBranch', { seedU32: seedU32 ^ 0xB0B5, length: 0.32 * gLen, ringSegments: 22, wonk: 0.08, curl: 0.4,
       origin: along(0.82).clone(), direction: new T.Vector3(0, 0.55, 1),
       radiusFn: t01 => (0.074 - t01 * 0.038) * gRad * closed(t01) });
     const roots = [0, 1, 2, 3, 4].map(i => {
-      const angle = i * Math.PI * 2 / 5 + (i % 2) * 0.35 + 0.5;
+      const angle = i * Math.PI * 2 / 5 + (i % 2) * 0.35 + 0.5 + (i === 1 ? 0.45 : 0); // Root 2 turns aside for the bowl.
       const x = Math.cos(angle), z = Math.sin(angle);
       return limb('saplingRoot' + (i + 1), { seedU32: seedU32 ^ (0x700 + i * 131), length: (0.36 + (i % 3) * 0.06) * gLen,
         ringSegments: 16, radialSegments: 9, wonk: 0.16, curl: 0.1,

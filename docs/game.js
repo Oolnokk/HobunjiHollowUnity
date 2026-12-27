@@ -3583,12 +3583,12 @@
         return obj;
       }
 
-      function placeProcessingFurniture(col, row, furnitureKey, source = 'bag') {
+      function placeProcessingFurniture(col, row, furnitureKey, source = 'bag', rotYDeg = 0) {
         const def = PROCESSING_FURNITURE_DEFS[furnitureKey];
         if (!def) return { ok: false, message: 'Unknown furniture.' };
         if (!canPlaceFurnitureAt(col, row)) return { ok: false, message: 'Place furniture on an empty grass, tilled, or raised tile.' };
         if (!hasFarmPermission('placeFurniture') || furnitureStock(def.itemKey, source) < 1) return { ok: false, message: 'No available ' + def.name + ' or furniture permission.' };
-        const obj = makeProcessingFurniture(col, row, furnitureKey);
+        const obj = makeProcessingFurniture(col, row, furnitureKey, undefined, rotYDeg);
         if (!obj) return { ok: false, message: 'Could not make furniture object.' };
         if (!consumeFurnitureStock(def.itemKey, source)) {
           obj.reset(); // Dispose the new processor/VFX before it can enter the world when storage cannot be debited.
@@ -3603,7 +3603,7 @@
         return [...processingFurnitureObjects].find(obj => obj.id === id) || null;
       }
 
-      function moveProcessingFurniture(id, col, row) {
+      function moveProcessingFurniture(id, col, row, rotYDeg = null) {
         const obj = processingFurnitureById(id);
         if (!obj) return { ok: false, message: 'Processing furniture not found.' };
         if (!canPlaceFurnitureAt(col, row, obj)) return { ok: false, message: 'Place furniture on an empty grass, tilled, or raised tile.' };
@@ -3612,6 +3612,10 @@
         obj.col = col; obj.row = row;
         obj.id = 'processor_' + obj.furnitureKey + '_' + col + '_' + row;
         obj.mesh.position.set(col + 0.5, farmSurfaceYAtWorld(col + 0.5, row + 0.5), row + 0.5);
+        if (rotYDeg !== null) {
+          obj.rotYDeg = rotYDeg;
+          obj.mesh.rotation.y = rotYDeg * Math.PI / 180;
+        }
         worldObjects.set(col + ',' + row, obj);
         window.DewVats?.retargetAssignments(oldId, obj.id);
         window.RomanceFamily?.retargetProcessingAssignment?.(oldId, obj.id); // Furniture identity changes with coordinates.
@@ -4395,7 +4399,7 @@
         return furnitureKey === 'alchemyTable' || furnitureKey === 'engravingStation' || !!DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit;
       }
 
-      function placeDecorativeFurniture(col, row, furnitureKey, source = 'bag', dimensions = null) {
+      function placeDecorativeFurniture(col, row, furnitureKey, source = 'bag', dimensions = null, rotYDeg = 0) {
         const def = DECORATIVE_FURNITURE_DEFS[furnitureKey];
         if (!def) return { ok: false, message: 'Unknown furniture type.' };
         const isInInterior = currentArea === 'interior';
@@ -4418,11 +4422,11 @@
           rugFirstCorner = { col, row }; // The original held-item tile becomes the first corner; no inventory consumed yet.
           return { ok: true, message: 'First rug corner set. Aim at the opposite corner and press Action 1.' };
         }
-        if (!canPlaceDecorativeFurnitureAt(col, row, null, furnitureKey, 0, currentArea, dimensions)) return { ok: false, message: 'Cannot place furniture here.' };
+        if (!canPlaceDecorativeFurnitureAt(col, row, null, furnitureKey, rotYDeg, currentArea, dimensions)) return { ok: false, message: 'Cannot place furniture here.' };
         const itemKey = def.itemKey;
         if (!hasFarmPermission('placeFurniture') || furnitureStock(itemKey, source) < 1) return { ok: false, message: `No available ${def.name} or furniture permission.` };
         const targetScene = isInInterior ? interiorScene : scene;
-        const result = makeDecorativeFurnitureMesh(col, row, furnitureKey, targetScene, currentArea, 0, dimensions);
+        const result = makeDecorativeFurnitureMesh(col, row, furnitureKey, targetScene, currentArea, rotYDeg, dimensions);
         if (!result) return { ok: false, message: 'Could not create furniture mesh.' };
         if (!consumeFurnitureStock(itemKey, source)) {
           disposeDecorativeFurniture({ ...result, key: furnitureKey, col, row, area: currentArea });
@@ -4430,12 +4434,15 @@
         }
         const owner = isInInterior ? furnitureOwnerFields(col, row) : {};
         const placedFurniture = { id: 'decor_' + Math.random().toString(36).slice(2, 10), key: furnitureKey, col, row,
-          mesh: result.mesh, light: result.light, sfxSource: result.sfxSource, area: currentArea, rotYDeg: 0,
+          mesh: result.mesh, light: result.light, sfxSource: result.sfxSource, area: currentArea, rotYDeg,
           ...(furnitureKey === 'rug' && dimensions ? { widthTiles: dimensions.widthTiles, heightTiles: dimensions.heightTiles, rugLayer: 0 } : {}), ...owner }; // Every rug owns the dimensions chosen with its two corners.
         interiorFurnitureObjects.push(placedFurniture);
         window.FurnitureTableSystem?.registerPlacement(currentArea, placedFurniture, result.mesh, def);
-        if (isOnFarm) registerFarmDecorativeInteractable(furnitureKey, col, row, def.fw, def.fd, 0);
-        placedFurniture.npcStationId = registerChairNpcStation(furnitureKey, col, row, 0, normalizeNpcArea(currentArea), null, null, placedFurniture.id);
+        if (isOnFarm) {
+          const footprint = decorativeFurnitureSize(furnitureKey, rotYDeg, dimensions); // Turned pieces can claim a different tile footprint.
+          registerFarmDecorativeInteractable(furnitureKey, col, row, footprint.fw, footprint.fd, rotYDeg);
+        }
+        placedFurniture.npcStationId = registerChairNpcStation(furnitureKey, col, row, rotYDeg, normalizeNpcArea(currentArea), null, null, placedFurniture.id);
         window.HudUpdate.refreshItemScroll();
         window.FarmEditor.saveFarmLayout();
         return { ok: true, message: `${def.icon} ${def.name} placed.` };
@@ -4801,13 +4808,14 @@
         const obj = interiorFurnitureObjects.find(o => o.id === id && o.area === area);
         if (!obj) return { ok: false, message: 'Furniture not found.' };
         if (obj.tableAttachment) return { ok:false, message:'Detach this chair before moving it independently.' };
+        const rotYDeg = options.rotYDeg ?? (obj.rotYDeg || 0); // A move may also turn the piece (Action 3 while aiming).
         const dimensions = obj.key === 'rug' && options.dimensions ? { ...options.dimensions, rugLayer: obj.rugLayer || 0 } : obj; // Two-corner moves can resize while retaining the rug's stack layer.
-        if (!canPlaceDecorativeFurnitureAt(col, row, obj.id, obj.key, obj.rotYDeg || 0, area, dimensions)) return { ok: false, message: 'Cannot move furniture there.' };
+        if (!canPlaceDecorativeFurnitureAt(col, row, obj.id, obj.key, rotYDeg, area, dimensions)) return { ok: false, message: 'Cannot move furniture there.' };
         const def = DECORATIVE_FURNITURE_DEFS[obj.key];
-        const { fw, fd } = decorativeFurnitureSize(obj.key, obj.rotYDeg || 0, dimensions);
+        const { fw, fd } = decorativeFurnitureSize(obj.key, rotYDeg, dimensions);
         const nextX = col + fw / 2, nextZ = row + fd / 2;
         if (!canTransformTableWithAttachedChairs(obj, nextX, furnitureSurfaceYAtWorld(obj.area, nextX, nextZ),
-          nextZ, obj.rotYDeg || 0)) {
+          nextZ, rotYDeg)) {
           return { ok: false, message: 'Attached chairs would collide or leave the floor. Adjust the table placement first.' };
         }
         if (obj.key === 'rug' && options.dimensions) {
@@ -4818,6 +4826,8 @@
         if (obj.area === 'farm' && isFarmDecorativeInteractable(obj.key)) worldObjects.delete(obj.col + ',' + obj.row);
         unregisterChairNpcStation(obj.key, obj.col, obj.row, normalizeNpcArea(obj.area), obj.npcStationId);
         obj.col = col; obj.row = row;
+        obj.rotYDeg = rotYDeg;
+        obj.mesh.rotation.y = rotYDeg * Math.PI / 180;
         const centerX = col + fw * 0.5; // Moved furniture center used for both visual placement and exact farm grounding.
         const centerZ = row + fd * 0.5; // Moved furniture center paired with centerX for the continuous height sample.
         const surfaceY = furnitureSurfaceYAtWorld(obj.area, centerX, centerZ); // Recomputed so moving onto/off the farmhouse incline cannot retain stale Y.
@@ -4826,8 +4836,8 @@
         window.Music?.unregisterFurnitureSfxSource(obj.sfxSource);
         obj.sfxSource = window.Music?.registerFurnitureSfxSource(obj.area, col + fw * 0.5, row + fd * 0.5, window.Music?.resolveFurnitureSfx(def));
         if (obj.area === 'interior') Object.assign(obj, furnitureOwnerFields(col, row));
-        if (obj.area === 'farm') registerFarmDecorativeInteractable(obj.key, col, row, fw, fd, obj.rotYDeg || 0);
-        obj.npcStationId = registerChairNpcStation(obj.key, col, row, obj.rotYDeg || 0, normalizeNpcArea(obj.area), null, null, obj.id, obj.npcStationId);
+        if (obj.area === 'farm') registerFarmDecorativeInteractable(obj.key, col, row, fw, fd, rotYDeg);
+        obj.npcStationId = registerChairNpcStation(obj.key, col, row, rotYDeg, normalizeNpcArea(obj.area), null, null, obj.id, obj.npcStationId);
         window.FurnitureTableSystem?.registerPlacement(obj.area, obj, obj.mesh, def);
         if (!options.skipSave) window.FarmEditor.saveFarmLayout(); // The caller batches migration saves only after all furniture and rooms have loaded.
         return { ok: true, message: `${def?.icon || '🪑'} ${def?.name || 'Furniture'} moved.` };
@@ -5056,11 +5066,13 @@
       let furniturePlacementSource = 'bag'; // Armed placements debit this source only after a successful placement.
       let furniturePlacementArmedKey = null;
       let furnitureMoveArmedId = null;
+      let furniturePlacementTurnDeg = 0; // Action 3 turns while aiming; added to a moved piece's own facing and applied only on commit.
       let rugFirstCorner = null; // First rug placement Action 1 tile, retained until the opposite corner is selected or canceled.
       let furniturePlacementGhost = null;
       function armFurniturePlacement(itemKey, source = 'bag') {
         furniturePlacementSource = source === 'storage' ? 'storage' : 'bag';
         furniturePlacementArmedKey = itemKey || null;
+        furniturePlacementTurnDeg = 0;
         rugFirstCorner = null; // Starting any new piece does not reuse another rug's original corner.
         if (furniturePlacementArmedKey) furnitureMoveArmedId = null;
         clearFurniturePlacementGhost();
@@ -5087,6 +5099,7 @@
       function getArmedFurniturePlacementKey() { return furniturePlacementArmedKey; }
       function armFurnitureMove(id) {
         furnitureMoveArmedId = id || null;
+        furniturePlacementTurnDeg = 0;
         rugFirstCorner = null; // Moving a rug starts a NEW two-corner rectangle, exactly like placing one.
         if (furnitureMoveArmedId) furniturePlacementArmedKey = null;
         clearFurniturePlacementGhost();
@@ -5107,16 +5120,32 @@
       }
 
       function furniturePlacementSpec() {
+        const turned = piece => ((piece.rotYDeg || 0) + furniturePlacementTurnDeg) % 360;
         if (furnitureMoveArmedId) {
           const obj = interiorFurnitureObjects.find(o => o.id === furnitureMoveArmedId && o.area === currentArea);
-          if (obj) return { kind: 'decorative', key: obj.key, rotYDeg: obj.rotYDeg || 0, ignoreId: obj.id, dimensions: obj };
+          if (obj) return { kind: 'decorative', key: obj.key, rotYDeg: turned(obj), ignoreId: obj.id, dimensions: obj };
           const processor = currentArea === 'farm' ? processingFurnitureById(furnitureMoveArmedId) : null;
-          return processor ? { kind: 'processing', key: processor.furnitureKey, rotYDeg: processor.rotYDeg || 0, ignoreId: processor.id, ignoreObject: processor } : null;
+          return processor ? { kind: 'processing', key: processor.furnitureKey, rotYDeg: turned(processor), ignoreId: processor.id, ignoreObject: processor } : null;
         }
         const decorativeKey = getDecorativeFurnitureKeyByItemKey(furniturePlacementArmedKey);
-        if (decorativeKey) return { kind: 'decorative', key: decorativeKey, rotYDeg: 0, ignoreId: null };
+        if (decorativeKey) return { kind: 'decorative', key: decorativeKey, rotYDeg: furniturePlacementTurnDeg, ignoreId: null };
         const processingKey = currentArea === 'farm' ? getFurnitureKeyByItemKey(furniturePlacementArmedKey) : null;
-        return processingKey ? { kind: 'processing', key: processingKey, rotYDeg: 0, ignoreId: null } : null;
+        return processingKey ? { kind: 'processing', key: processingKey, rotYDeg: furniturePlacementTurnDeg, ignoreId: null } : null;
+      }
+
+      // Rugs are shaped by their two corners and walls by the room planner, so neither turns.
+      function canTurnArmedFurniture() {
+        if (!furniturePlacementModeArmed() || window.FarmhouseRoomPlanner?.isArmed?.()) return false;
+        const spec = furniturePlacementSpec();
+        return !!spec && spec.key !== 'rug';
+      }
+      function turnArmedFurniture(degrees = 45) {
+        if (!canTurnArmedFurniture()) return false;
+        furniturePlacementTurnDeg = (furniturePlacementTurnDeg + degrees + 360) % 360;
+        const reticle = getReticleTile();
+        showFurniturePlacementGhost(reticle.col, reticle.row);
+        refreshActionBar(); // The turned footprint can change whether Place is allowed.
+        return true;
       }
 
       function rugRectangleAt(col, row) {
@@ -8958,7 +8987,7 @@
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           const facingBeforeAi = c.facing; // Detect a turn already applied by an attack/behavior owner this tick.
-          let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
+          let moving = false, aimAngle = c.facing || 0, forageResult = null, packPoint = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their chase wrapper; the early seam also cancels pending rolls on interrupted ground actors.
           const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
           const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c) || window.EnemyDodge?.isAlight?.(c)));
@@ -9355,6 +9384,12 @@
                 aimAngle = moving ? Math.atan2(c.vy, c.vx) : idleCreatureAimAngle(c.groupRot);
               }
             }
+          } else if ((packPoint = window.DenPackGroups?.followPoint(c, hostileObjects, TILE))) { // Pack followers trail their leader (js/den-pack-groups.js).
+            c.state = 'patrolling'; // Same active-hours state, so prey sighting keeps working while following.
+            if (Math.hypot(c.x - packPoint.x, c.y - packPoint.y) > TILE * 0.8) {
+              moving = travelCreatureToward(c, packPoint.x, packPoint.y, def.moveSpeed, entityDt);
+              if (moving) aimAngle = creatureTravelAim(c);
+            } else aimAngle = idleCreatureAimAngle(c.groupRot);
           } else if (c.patrolPoints && c.patrolPoints.length) {
             // Active hours: a predator loops continuously between its
             // assigned patrol waypoints (see assignWildlifeStation — the
@@ -23776,6 +23811,7 @@
             cancelFurniturePlacementMode(true);
             return;
           }
+          if (activeAction === 'furniture_place_rotate') { turnArmedFurniture(); return; }
           const furniturePlacementReticle = getReticleTile(); // Mobile Place uses the exact same reticle tile as controller, keyboard, and mouse.
           commitFurniturePlacementAt(furniturePlacementReticle.col, furniturePlacementReticle.row);
           return;
@@ -24007,6 +24043,12 @@
         strikeFired = false;
         pendingAction = null;
 
+        if (activeAction === 'obj_use_hatch') {
+          const transition = hatchButton() && _pendingSpotTransition; // Revalidate on press; capture before the fade.
+          if (transition) startSceneTransition(() => performTravel(transition));
+          return;
+        }
+
         // Immediate world-object interactions (area travel is routed separately).
         if (activeAction.startsWith('obj_')) {
           const _o = resolveObjActionTarget(activeAction);
@@ -24223,7 +24265,16 @@
           const targetDepth = (mobileAutoAimWorld.x - ox) * direction.x
             + (mobileAutoAimWorld.y - oy) * direction.y
             + (mobileAutoAimWorld.z - oz) * direction.z;
-          if (Number.isFinite(targetDepth) && targetDepth > 0.05) rayDistance = targetDepth;
+          // Right after a lock-on swap the camera is still turning, so the new target can sit nearer the camera
+          // than the player, or far off the ray. Its depth would then put the point behind (or beside) the player
+          // and launch the next lunge backwards; keep the horizon until the ray actually leads to the target.
+          const depthBeyondPlayer = targetDepth - alongToPlayer;
+          const targetOffRay = Math.hypot(
+            mobileAutoAimWorld.x - ox - direction.x * targetDepth,
+            mobileAutoAimWorld.y - oy - direction.y * targetDepth,
+            mobileAutoAimWorld.z - oz - direction.z * targetDepth,
+          );
+          if (targetDepth > 0.05 && depthBeyondPlayer > 0 && targetOffRay <= depthBeyondPlayer) rayDistance = targetDepth;
         }
         return {
           point: {
@@ -24449,7 +24500,7 @@
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
           // An explicitly aimed jug refill can enter only its own checkpoint's coarse rock marker.
           // Other footprint, cliff, building, door and terrain checks still run.
-          const ownBasinMarker = channel === 'projectile' && liquidSourceTile?.x === col && liquidSourceTile?.z === row && (tile.rockKind === 'rootTotem' || tile.npcFurnitureCollider === true); // Root Totem, or the furniture tile a Life Sapling stands in.
+          const ownBasinMarker = channel === 'projectile' && ((liquidSourceTile?.x === col && liquidSourceTile?.z === row) || (liquidSourceTile?.also?.x === col && liquidSourceTile?.also?.z === row)) && (tile.rockKind === 'rootTotem' || tile.npcFurnitureCollider === true); // Root Totem, or the furniture tile a Life Sapling stands in.
           if (!ownBasinMarker && coverTopY != null && worldY <= coverTopY + 0.01) return null;
         }
         // Auto-reserved plateau cliff-face ring — impassable except where a
@@ -30747,13 +30798,23 @@
           menuOpen, dialogueOpen, paused, farmEditMode,
           locks:window.CharacterActionLocks?.getDebug?.() || []};
       }
+      // Rooftop trapdoors are climbed like ladders: an Interact A/B world action, never Enter / Travel.
+      const isHatchSpot = transition => Number.isFinite(transition?.roofTopY) || transition?.roofAccess === true;
+      function hatchButton() {
+        const t = _pendingSpotTransition;
+        if (!isHatchSpot(t) || !areaNavigationAvailable() || _spotLastArea !== _travelAreaOf(currentArea)
+            || t.col !== Math.floor(player.x / TILE) || t.row !== Math.floor(player.y / TILE) || !canUseRoofSpot(t, currentArea)
+            || (t.requiresKeyItem && !window.KeyItemSystem?.has?.(t.requiresKeyItem))) return null;
+        const label = (currentArea === 'town' ? window.TownZoneBuildings.entranceLabel(t) : null) || t.label || 'Climb Down';
+        return { icon: '🪜', label, action: 'obj_use_hatch', style: 'primary', allowed: true, worldInteraction: true };
+      }
       function areaNavigationButton(context = null) {
         if (!areaNavigationAvailable()) return null;
         const t = _pendingSpotTransition; // Revalidate the live threshold on press.
         const pc = Math.floor(player.x / TILE), pr = Math.floor(player.y / TILE);
         const reticle = context?.reticle || getReticleTile();
         const decorate = button => ({ ...button, inputAction: 'action3', navigationAction: true, worldInteraction: true });
-        if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
+        if (t && !isHatchSpot(t) && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
             && (!t.tribalTent || window.TribalGreatCamps?.transitionAt?.(currentArea, pc, pr) === t)
             && (!t.requiresKeyItem || window.KeyItemSystem?.has?.(t.requiresKeyItem))) {
           const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
@@ -30836,6 +30897,8 @@
             supplied=supplied.filter(button=>!toolActions.weapon.includes(button.action));
             supplied.push(hookThrowButton());
           }
+          const hatch = hatchButton();
+          if (hatch) supplied = [hatch, ...supplied]; // First, so it takes Interact A while standing on the trapdoor.
           const localDoor = areaNavigationButton(context); // Independent of NPC, held-tool and object early returns.
           const ruinDoor = !localDoor && areaNavigationAvailable() && currentArea === 'map_i_dev_random_ruin'
             ? (supplied.find(button => button.navigationAction) || window.DevRandomRuinInteractions?.getDoorActionButtons?.()[0]) : null;
@@ -31003,6 +31066,7 @@
           return [
             { icon: '✓', label: wallMode ? (window.FarmhouseRoomPlanner.stage() === 'second corner' ? 'Second Corner' : 'Set Wall / Door') : rugFirstCorner ? 'Set Opposite Rug Corner' : furnitureMoveArmedId ? 'Move Here' : placementSpec?.key === 'rug' ? 'First Rug Corner' : 'Place', action: 'furniture_place_confirm', style: 'primary', allowed: placementValid },
             { icon: '✕', label: 'Cancel', action: 'furniture_place_cancel', style: 'secondary', allowed: true },
+            ...(canTurnArmedFurniture() ? [{ icon: '↻', label: 'Rotate 45°', action: 'furniture_place_rotate', style: 'secondary', allowed: true }] : []), // Third row: Action 3.
           ];
         }
 
@@ -31063,7 +31127,8 @@
           // reticle coords while standing in the interior were being checked
           // against farm-placed objects at those same numeric coordinates.
           const iObj = getInteriorInteractableAt(reticle.col, reticle.row);
-          if (iObj && !iObj.getButtons?.()?.some(button => isAreaNavigationAction(button.action))) btns.push({ icon: iObj.interactIcon || '🔔', label: iObj.interactLabel || 'Interact', action: 'obj_interact', style: 'primary', allowed: true });
+          // Every button the object offers, not one generic row: a hearth with the meal pot has both Cook and Meals.
+          if (iObj) btns.push(...buttonsForWorldObject(iObj, reticle, context).filter(button => !isAreaNavigationAction(button.action)));
           if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons();
           return btns;
         }
@@ -33071,6 +33136,12 @@
           }
           if (isToolBrowseAction) return;
         }
+        if (phase === 'press' && actionId === 'action3' && furniturePlacementModeArmed()) {
+          interruptBandagingForAction('furniture-place-action3', 'world-interaction');
+          furniturePlacementActionPresses.add(actionId);
+          turnArmedFurniture(); // Claimed even for a rug or wall, so it cannot open the potion selector mid-placement.
+          return;
+        }
         if (potionSelectorAvailable(actionId) || (actionId === 'action3' && potionAction3Press.down)) {
           if (phase === 'release') {
             if (!potionAction3Press.down) return;
@@ -34095,15 +34166,16 @@
         showFurniturePlacementGhost(col, row);
         if (!furniturePlacementGhost) return false;
 
+        const rotYDeg = furniturePlacementSpec().rotYDeg; // The facing currently shown by the ghost.
         let result;
         if (furnitureMoveArmedId) {
           result = processingFurnitureById(furnitureMoveArmedId)
-            ? moveProcessingFurniture(furnitureMoveArmedId, col, row)
+            ? moveProcessingFurniture(furnitureMoveArmedId, col, row, rotYDeg)
             : movingRug ? (() => {
               const rect = rugRectangleAt(col, row); // Inclusive opposite corners replace rather than translate the saved rug footprint.
               return rect.widthTiles > 16 || rect.heightTiles > 16 ? { ok: false, message: 'Woven rugs are limited to 16 × 16 tiles.' }
                 : moveDecorativeFurniture(furnitureMoveArmedId, rect.col, rect.row, { dimensions: rect });
-            })() : moveDecorativeFurniture(furnitureMoveArmedId, col, row);
+            })() : moveDecorativeFurniture(furnitureMoveArmedId, col, row, { rotYDeg });
           showToast(result.message, result.ok);
           if (result.ok) { furnitureMoveArmedId = null; rugFirstCorner = null; }
         } else {
@@ -34114,9 +34186,9 @@
           result = rugRect && (rugRect.widthTiles > 16 || rugRect.heightTiles > 16)
             ? { ok: false, message: 'Woven rugs are limited to 16 × 16 tiles.' }
             : decorKey
-              ? placeDecorativeFurniture(rugRect?.col ?? col, rugRect?.row ?? row, decorKey, furniturePlacementSource, rugRect)
+              ? placeDecorativeFurniture(rugRect?.col ?? col, rugRect?.row ?? row, decorKey, furniturePlacementSource, rugRect, rotYDeg)
               : processingKey
-              ? placeProcessingFurniture(col, row, processingKey, furniturePlacementSource)
+              ? placeProcessingFurniture(col, row, processingKey, furniturePlacementSource, rotYDeg)
               : { ok: false, message: 'Furniture not found.' };
           showToast(result.message, result.ok);
           window.__farmLog?.(`[furniture-placer] ${result.ok ? 'placed' : 'blocked'} ${decorKey || processingKey || itemKey} at ${currentArea} (${col},${row}): ${result.message}`, result.ok ? 'info' : 'warn');
@@ -34206,6 +34278,7 @@
             source: furniturePlacementSource,
             remaining: furnitureStock(furniturePlacementArmedKey, furniturePlacementSource),
             moveId: furnitureMoveArmedId,
+            rotYDeg: furniturePlacementSpec()?.rotYDeg ?? null,
             rugFirstCorner: rugFirstCorner ? { ...rugFirstCorner } : null, // Mobile diagnostics expose both stages of rug placement.
             rugs: interiorFurnitureObjects.filter(obj => obj.area === currentArea && obj.key === 'rug').map(obj => ({ id: obj.id, col: obj.col, row: obj.row, widthTiles: obj.widthTiles, heightTiles: obj.heightTiles, layer: obj.rugLayer || 0 })), // On-device layer/resize diagnostics.
             reticle: { col: furniturePlacementReticle.col, row: furniturePlacementReticle.row },
@@ -35941,6 +36014,17 @@
         isRestoring: () => !!window.FarmEditor?.isRestoringLayout?.(),
         markOutline: _markOutline,
         potColor: DECORATIVE_FURNITURE_DEFS.mealPot.color,
+        onFarm: () => currentArea === 'farm' || currentArea === 'interior',
+        busy: () => !window.__hobunjiGameStarted || dialogueOpen || cutscenePreviewActive || farmEditMode || sceneTransDir !== 0 || isPlayerInCombat()
+          || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
+        npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
+      });
+      window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
+        hold: () => {
+          const before = [menuOpen, paused];
+          menuOpen = paused = true;
+          return () => { [menuOpen, paused] = before; };
+        },
       });
       window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
         scene, worldObjects, TileType, tileSurfaceY, showToast,

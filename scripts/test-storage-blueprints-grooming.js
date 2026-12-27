@@ -30,6 +30,7 @@ const context = vm.createContext({
   makeDecorativeFurnitureMesh: () => meshAvailable ? { mesh: {} } : null,
   makeProcessingFurniture: () => meshAvailable ? { id: 'pestle', reset() { discarded++; } } : null,
   disposeDecorativeFurniture() { discarded++; },
+  decorativeFurnitureSize: () => ({ fw: 1, fd: 1 }),
   furnitureOwnerFields: () => ({}), normalizeNpcArea: value => value,
   registerChairNpcStation: noop, registerSitWorldObject: noop,
   window: { HudUpdate: { refreshItemScroll: noop }, FarmEditor: { saveFarmLayout: noop } },

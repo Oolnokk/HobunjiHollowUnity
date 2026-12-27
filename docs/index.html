@@ -156,7 +156,7 @@
        Storage and IndexedDB before any actual game or save writer is loaded. -->
   <script src="js/precreator-arena.js?v=20261222h8f4e924"></script>
   <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
-  <script src="js/all-settings-reset.js?v=20261212resetAllAudit4"></script>
+  <script src="js/all-settings-reset.js?v=20261226hd8e13ab"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
        r128 compatibility layer). Built by scripts/three-vendor; see docs/architecture/webgpu-migration.md.
        WebGPU is preferred when the API is exposed; ?renderer=webgl (or localStorage hobunjiRenderer=webgl)
@@ -170,7 +170,7 @@
       }
       // Unsupported/insecure environments keep the classic path; WebGPURenderer handles adapter-level WebGL2 fallback.
       window.__hobunjiRendererChoice = choices.includes(choice) ? choice : (navigator.gpu ? 'webgpu' : 'webgl');
-      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261206singlePass1"></scr' + 'ipt>');
+      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261226h4317e2a"></scr' + 'ipt>');
     })();
   </script>
   <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261206singlePass1"></scr' + 'ipt>');</script>
@@ -287,7 +287,7 @@
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
-  <script src="js/adventuring-jug-world.js?v=20261225h67e9b8d"></script>
+  <script src="js/adventuring-jug-world.js?v=20261227he2a6049"></script>
   <script src="js/adventuring-tools.js?v=20261224h1be4b23"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
@@ -329,7 +329,7 @@
        further down game.js. Doesn't touch the DOM (see player-vitals.js's
        comment above and the plan notes on that bug class). -->
   <script src="js/item-processing.js?v=20261219heb53ede"></script>
-  <script src="js/inventory-wheel-list.js?v=20261213rangedFlaskInput5"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
+  <script src="js/inventory-wheel-list.js?v=20261226h2f0e167"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <!-- Non-blocking: a plain rel="stylesheet" here holds back every script below it until the third-party host answers, so a slow or
        blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
@@ -338,7 +338,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261226h7f21eb2"></script>
-  <script src="config/scratchbones-config.js?v=20261224h5c83df0"></script>
+  <script src="config/scratchbones-config.js?v=20261227h0b4ba93"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -362,7 +362,7 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261226h53ce116"></script>
+  <script src="js/portrait-utils.js?v=20261227h8922848"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
@@ -371,7 +371,7 @@
   <script src="js/portrait-head-layers.js?v=1"></script>
   <script src="js/portrait-young-body.js?v=1"></script>
   <script src="js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
-  <script src="js/png-plane-avatar.js?v=20261226h794e7bd"></script>
+  <script src="js/png-plane-avatar.js?v=20261227h2c1c47f"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261225h8d0a908"></script>
   <script src="js/character-dimensions.js?v=20261227h84f2480"></script>
@@ -382,7 +382,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261226h1d8b91c"></script>
+  <script src="js/held-action-animations.js?v=20261227h2721097"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
@@ -447,7 +447,7 @@
   <script src="js/wildlife-food-web.js?v=20261224h567c313"></script>
   <!-- Procedural foliage / crop geometry -->
   <script src="js/ice-stalagmite-coverage.js?v=20261130spikeDepth1"></script>
-  <script src="js/foliage-generator.js?v=20261226h6a0cb80"></script>
+  <script src="js/foliage-generator.js?v=20261227hb524332"></script>
   <script src="js/root-materials.js?v=20261221rootMaterials1"></script>
   <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
@@ -464,7 +464,7 @@
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
   <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
-  <script src="js/furniture-table-system.js?v=20261224hcb88d60"></script>
+  <script src="js/furniture-table-system.js?v=20261227h082012c"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
   <script src="js/authored-furniture-runtime.js?v=20261224h72d387a"></script>
@@ -579,16 +579,16 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261226hed95e21"></script>
+  <script src="js/bandit-camps.js?v=20261227lockpick2932"></script>
   <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
-  <script src="js/jury-rigged-walls.js?v=20261224hb1e43ed"></script>
+  <script src="js/jury-rigged-walls.js?v=20261226h56985e4"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
-  <script src="js/ruined-fort-furnishing.js?v=20261226h6d5f295"></script>
-  <script src="js/ruined-fort-locks.js?v=20261226h3580f7a"></script>
+  <script src="js/ruined-fort-furnishing.js?v=20261227h2324970"></script>
+  <script src="js/ruined-fort-locks.js?v=20261226h24fc54d"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261226h6b27013"></script>
-  <script src="js/ruined-forts.js?v=20261226h6610221"></script>
+  <script src="js/ruined-forts.js?v=20261226h7861b38"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -627,7 +627,7 @@
   <!-- Banubu's Tea Grinder delegates trait legality/targeting to AlchemySystem
        but outputs cooking Tea Blends, so it must load after both systems. -->
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
-  <script src="js/persistent-ground-fire.js?v=20261226h11c9b8e"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
+  <script src="js/persistent-ground-fire.js?v=20261226hcfb3567"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
   <script src="js/alchemy-flasks.js?v=20261226h08267f0"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
@@ -746,7 +746,7 @@
   <script src="js/festival-calendar.js?v=20261204hachutukaraStageAudit4"></script>
   <script src="js/map-layout-system.js?v=20261129jailAudit2"></script>
   <!-- Gives interior furniture an authored tile footprint/quarter-turn transform and derives occupied-tile collision before the scene consumes the effective layout. -->
-  <script src="js/interior-furniture-grid.js?v=20261226he9c1321"></script>
+  <script src="js/interior-furniture-grid.js?v=20261227hd06c3ab"></script>
   <!-- Keeps authored seat anchors/surfaces on the same post-placement transform as interior-editor furniture visuals. -->
   <script src="js/seat-surface-placement-transform.js?v=20261210ananPew1"></script>
   <!-- Relationships menu tab render (window.RelationshipsPanel) —
@@ -790,7 +790,7 @@
   <script src="js/player-jump.js?v=20261225h0affc50"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
-  <script src="js/creature-cliff-climb.js?v=20261208sharedRockAudit2"></script>
+  <script src="js/creature-cliff-climb.js?v=20261226hb6216e8"></script>
   <script src="js/companion-follow-navigation.js?v=20261226h638af29"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.
        Pure data/math with no dependencies, so load order doesn't matter.
@@ -954,13 +954,13 @@
        inventory consumption stays in the existing game placement functions.
        Must load before game.js, which calls window.FurniturePlacer.init(...)
        during its own setup. -->
-  <script src="js/furniture-placer.js?v=20261225h94b8818"></script>
+  <script src="js/furniture-placer.js?v=20261226h594f515"></script>
   <!-- Player-owned free persistent campfire (window.WildernessCampfire) —
        only one at a time; survives map changes/saves and also works on Town
        Mine floors, where player death destroys an underground camp.
        Self-contained aside from deps injected via init(); must load before game.js, which calls
        window.WildernessCampfire.init(...) during its own setup. -->
-  <script src="js/wilderness-campfire.js?v=20261210hc5d3c75"></script>
+  <script src="js/wilderness-campfire.js?v=20261227h9bfe350"></script>
   <!-- Per-tile grid water simulation (rain/absorption/flow/siltation) and
        the merged dynamic-water mesh renderer (window.WaterSystem). Must
        load before game.js — unusually early among these, in fact: game.js
@@ -1090,8 +1090,9 @@
   <script src="js/mine-floor-encounters.js?v=20261210grehlrGenotype1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
   <script src="js/town-mine.js?v=20261225hdde34c9"></script>
   <script src="js/work-budget.js?v=20261225he8a8818"></script>
-  <script src="js/hearth-meal-pot.js?v=0"></script>
-  <script src="js/family-meals.js?v=20261225h825e710"></script>
+  <script src="js/meal-prompt.js?v=0"></script>
+  <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
+  <script src="js/family-meals.js?v=20261227h86bfffd"></script>
   <script src="js/newcomer-arrival.js?v=0"></script>
   <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
@@ -1102,8 +1103,8 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261212h5f20a8d"></script>
-  <script src="js/wilderness-bedrock.js?v=20261112h1f025e5"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261226h46d36ea"></script>
+  <script src="js/wilderness-bedrock.js?v=20261226h70a626e"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
        wilderness waterways use the same builder through ZoneTerrainFeatures. -->
@@ -1152,7 +1153,7 @@
   <script src="js/dungeon-fire.js?v=20261213tribalAudit2"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
   <script src="js/zone-den-totem-features.js?v=20261226h3eeaab8"></script>
-  <script src="js/life-sapling.js?v=20261226h8d059da"></script> <!-- Life Sapling furniture: live-grown jug source and small ruin/fort respawn point. -->
+  <script src="js/life-sapling.js?v=20261227h689ed6b"></script> <!-- Life Sapling furniture: live-grown jug source and small ruin/fort respawn point. -->
   <script src="js/transition-markers.js?v=20261225h5d3a6fd"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
        (window.ZoneGrassBillboards) — pure scene-graph generation, no
@@ -1182,7 +1183,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261226hf15e298"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
-  <script src="js/world-portrait-life.js?v=20261226hbd19011"></script>
+  <script src="js/world-portrait-life.js?v=20261227h8e5c33d"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -3266,7 +3267,7 @@
   <script src="js/jail-system.js?v=20261213guardCustodyMerge1"></script>
   <script src="js/guard-system.js?v=20261213guardCustodyAudit3"></script>
   <script src="js/public-indecency.js?v=20261213guardCustodyMerge1"></script>
-  <script src="js/ambient-dialogue.js?v=20261219h0e71a2d"></script>
+  <script src="js/ambient-dialogue.js?v=20261226h29bab8d"></script>
   <script src="js/player-social-poses.js?v=20260810a"></script>
   <script src="js/player-chat.js?v=20260810a"></script>
   <!-- Spearfishing minigame + fishing FX particles (window.Fishing) — must
@@ -3368,7 +3369,9 @@
   <script src="js/family-baby-follow.js?v=20261202rigNpcLean1"></script> <!-- Uses shared companion navigation and downed crawl curves. -->
   <script src="js/family-baby-care.js?v=20261224h35f1e6f"></script>
   <script src="config/romance-family-reproduction.js?v=20261213familyAudit4"></script> <!-- Gameplay-only biological compatibility and authored adoption letter. -->
-  <script src="js/romance-family.js?v=20261224h9176308"></script>
+  <script src="js/family-agenda.js?v=2"></script> <!-- Household priority: meals, weekly events, farmwork, play. -->
+  <script src="js/family-kid-clique.js?v=3"></script> <!-- Toddler/child clique play and tagging along with the spouse to events. -->
+  <script src="js/romance-family.js?v=20261227ha084e9d"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/npc-following.js?v=20261224hc89cbf5"></script>
   <!-- Shared spouse kiss motion/height solver. Loads before RomanceSystem.init but after the player render/leg APIs. -->
@@ -3391,7 +3394,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261226hc41ab8a"></script>
+  <script src="game.js?v=20261227hb8398cf"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

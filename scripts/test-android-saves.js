@@ -105,6 +105,13 @@ async function run() {
   const restored = window.HobunjiAndroidFiles.restoreHandle(token);
   assert.equal(await restored.queryPermission(), 'granted');
 
+  const nested = await rootFolder.getDirectoryHandle('Hobunji Hollow Saves', { create:true });
+  const nestedRestored = window.HobunjiAndroidFiles.restoreHandle(structuredClone(window.HobunjiAndroidFiles.serializeHandle(nested)));
+  await nestedRestored.getFileHandle('probe.json', { create:true });
+  assert.ok(disk.has('Hobunji Hollow Saves/probe.json'), 'a remembered save subfolder keeps its path');
+  disk.delete('Hobunji Hollow Saves/probe.json');
+  dirs.delete('Hobunji Hollow Saves');
+
   const chars = await restored.getDirectoryHandle('characters', { create:true });
   const slot = await chars.getFileHandle('character.json', { create:true });
   const huge = '🌱 Hobunji save data '.repeat(30000);

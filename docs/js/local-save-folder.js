@@ -7,10 +7,10 @@ document.write('<script src="js/save-snapshot-core.js?v=20261220hc9c92f2"><\/scr
 document.write('<script src="js/autosave-pause.js?v=20261109festivalaudit4"><\/script>'); // Dev Companion autosave pause; checked by the folder core + checkpoint manager below.
 document.write('<script src="js/quick-save.js?v=20261211ancestorSaveAudit2"><\/script>'); // Dev Companion quick save/load; its pending load is applied by FolderSavePrimary at boot.
 document.write('<script src="js/browser-drive-config.js?v=20261127drive1"><\/script>');
-document.write('<script src="js/browser-drive-folder.js?v=20261127driveReview2"><\/script>');
+document.write('<script src="js/browser-drive-folder.js?v=20261226hf8cf683"><\/script>');
 document.write('<script src="js/autosave-scheduler.js?v=20261220h5336d6c"><\/script>');
-document.write('<script src="js/local-save-folder-core.js?v=20261220h232740c"><\/script>');
-document.write('<script src="js/folder-save-primary.js?v=20261210bootShellAudit1"><\/script>');
+document.write('<script src="js/local-save-folder-core.js?v=20261226h0a60def"><\/script>');
+document.write('<script src="js/folder-save-primary.js?v=20261226h5f42607"><\/script>');
 document.write('<script src="js/folder-save-empty-bootstrap.js?v=20260914a"><\/script>');
 document.write('<script src="js/folder-save-device-provenance.js?v=20261210bootShellAudit1"><\/script>');
 document.write('<script src="js/folder-save-runtime-flush.js?v=20261220h209eb66"><\/script>');

@@ -32,7 +32,7 @@
     new URL('character-rig-scale.js?v=20261227hbd38af3', base).href,
     new URL('character-rig-scale-avatar-runtime.js?v=20261227h6ca0d75', base).href,
     new URL('maoao-arm-tint-runtime.js?v=20260907a', base).href,
-    new URL('shoulder-camera-character-framing.js?v=20261224h29790b1', base).href,
+    new URL('shoulder-camera-character-framing.js?v=20261227he299d99', base).href,
     new URL('shoulder-camera-reset-button.js?v=20261007h767d135', base).href,
     new URL('character-scale-comparison-host-bridge.js?v=20261226h5200821', base).href,
     new URL('character-scale-comparison.js?v=20261226h246b315', base).href,

@@ -591,6 +591,7 @@
     const sleep = scfg.sleepHours || { start: 22, end: 7 };
     const hour = clockHour();
     if (inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) return false;
+    if (window.FamilyAgenda?.busy?.(npcId)) return false; // Meals and weekly events come before any work.
     // Family harvesting/tilling wins; when free, an ordinary occupation may resume.
     if (window.NpcFarmPlots?.targetFor?.({ id: npcId }, { familyOnly: true })) return false;
     if (npcId === 'jubmir') {
@@ -606,27 +607,31 @@
   function spouseTarget(rec) {
     const spouse = state.spouse;
     if (!spouse || rec.id !== spouse.npcId || state.date?.npcId === rec.id) return null;
-    const familyOverride = window.RomanceFamily?.spouseTargetOverride?.(rec, { bedSpot, farmhouseDoorAnchor });
-    if (familyOverride) return familyOverride;
+    // Household order (js/family-agenda.js): meals, weekly events, farmwork, then the pre-marriage schedule and home life.
+    const egg = window.RomanceFamily?.spouseTargetOverride?.(rec, { bedSpot, farmhouseDoorAnchor, babyCare: false }); // An egg in the bed cannot wait.
+    if (egg) return egg;
     const scfg = cfg().spouse || {};
     const hour = clockHour();
     const sleep = scfg.sleepHours || { start: 22, end: 7 };
     const outing = activeSpouseOuting(); // Consult the live ceremony/festival window, not just the original four-hour promise.
     if (outing?.npcId === rec.id)
       return { ...outing.target, activity: outing.target.activity || 'out with you' }; // A live midnight Communion outing takes precedence over ordinary sleep.
-    const festivalGoing = !window.RomanceFamily?.isAssignedToVat?.(rec.id) && !!window.FestivalSystem?.festivalHours?.(); // The event's real clock also keeps married residents at celebrations past ordinary bedtime.
-    if (!festivalGoing && inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
-      const bed = bedSpot();
-      if (bed) return { ...bed, activity: 'sleeping', stationId: 'spouse_bed' };
-    }
-    const meal = window.FamilyMeals?.targetFor?.(rec); // A meal hour brings the spouse to the table before fieldwork.
+    const meal = window.FamilyMeals?.targetFor?.(rec);
     if (meal) return meal;
-    const chore = window.NpcFarmPlots?.targetFor?.(rec, { familyOnly: true }); // Assigned household fieldwork still wins during festival hours.
-    if (chore) return chore;
-    if (festivalGoing) {
+    const event = window.FamilyAgenda?.weeklyEvent?.(rec); // Events keep married residents up past ordinary bedtime.
+    if (event?.festival) {
       if (rec.id === 'jubmir') return window.SpouseSocialLife?.destinationFor?.('festival') || null; // His former visitor absence must not hide a married Jubmir from festivals.
       return null; // Ordinary residents follow the town's shared festival agenda through the actual closing hour.
     }
+    if (event) return event;
+    const babyCare = window.RomanceFamily?.spouseTargetOverride?.(rec, { bedSpot, farmhouseDoorAnchor });
+    if (babyCare) return babyCare;
+    if (inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
+      const bed = bedSpot();
+      if (bed) return { ...bed, activity: 'sleeping', stationId: 'spouse_bed' };
+    }
+    const chore = window.NpcFarmPlots?.targetFor?.(rec, { familyOnly: true }); // Assigned household work comes before their old routine.
+    if (chore) return chore;
     if (spouseTownVisitNow(rec.id)) return null; // The original NPC agenda owns work and its real visitor windows.
     const blockMinutes = Math.max(15, num(scfg.seatBlockMinutes, 90));
     const block = Math.floor(hourStamp() * 60 / blockMinutes);
@@ -888,6 +893,7 @@
     endDate,
     activeDate,
     isOnDateWith,
+    isSpouseOuting: () => !!activeSpouseOuting(), // Family children tag along (js/family-kid-clique.js).
     dateHoursLeft,
     commandOptionsFor,
     onActivity,

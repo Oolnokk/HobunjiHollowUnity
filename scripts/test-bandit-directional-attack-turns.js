@@ -385,4 +385,37 @@ assert.equal(decisions.at(-1).kind,'combo','short-range close-in movement ultima
 assert(Math.hypot(closeCombatActor.x-closeCombatTarget.x,closeCombatActor.y-closeCombatTarget.y)<=simulationSafeReachPx,
   'the real attack gate was entered at the authored safe reach rather than the larger idle standoff radius');
 
+// Sectors turn with the opponent. A player who keeps turning to watch a fighter assigned to
+// their left moves that sector away as fast as the fighter circles, which used to leave whole
+// gangs pacing around the player without ever attacking (until the player stopped turning).
+simulationSafeReachPx=170;
+const trackingTarget={x:4000,y:0,angle:-Math.PI/2,health:100,stamina:100,maxHealth:100,maxStamina:100};
+const watched=actor('watched',4120,0);
+watched.def.banditAbilityLoadout={tap1:'swingCombo',tap2:'exhaustCutter',hold1:null};
+watched.def.chaseSpeed=290;watched.def.moveSpeed=118;watched.def.attackRangePx=55;
+watched.def.attackStaminaCost=10;watched.def.banditStandoffTierStepTiles=.2;
+watched.stamina=100;watched.attackCooldownT=0;watched.facing=Math.PI;
+assert.equal(simulation.slot(watched,0,trackingTarget).sector,1,'the watched fighter starts out assigned to the left');
+const trackUntilAttack=()=>{
+  const before=decisions.length;
+  let elapsedS=0;
+  while(elapsedS<10&&decisions.length===before){
+    trackingTarget.angle=Math.atan2(watched.y-trackingTarget.y,watched.x-trackingTarget.x); // Always looking straight at the fighter.
+    simulation.tick(watched,.05,trackingTarget,Math.hypot(watched.x-trackingTarget.x,watched.y-trackingTarget.y));
+    elapsedS+=.05;simulatedNow+=50;
+  }
+  return elapsedS;
+};
+let waitedS=trackUntilAttack();
+assert(waitedS>.5,'the fighter still tries to flank first');
+assert(waitedS<2.5,'a fighter being watched must give up on its sector and attack, not circle for '+waitedS.toFixed(1)+'s');
+// A combo already under way does not stop to reposition because the opponent turned.
+watched._banditAction.onStrike(watched._banditAction);watched._banditAction=null;watched._banditComboIndex=1;
+waitedS=trackUntilAttack();
+assert(waitedS<=.1,'the next combo step follows on immediately');
+// The next opening attack tries for its sector afresh.
+watched._banditAction.onStrike(watched._banditAction);watched._banditAction=null;watched._banditComboIndex=0;
+waitedS=trackUntilAttack();
+assert(waitedS>.5&&waitedS<2.5,'each new attack gets one bounded flanking attempt');
+
 console.log('bandit directional melee: 4 sectors, one resolved attack, parallel charge, cancellations and Fey echo passed');

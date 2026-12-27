@@ -972,6 +972,7 @@
     if (prior?.layoutRef === layout && prior.burnIdentity === burnIdentity) return prior;
     if (earlierTribes().some(rival => !rival.ensureZoneState(zoneId))) return null; // Earlier tribes place first so this tribe can avoid their camps.
     if (prior) teardownZone(prior);
+    for (const camp of prior ? [...prior.smallCamps, prior.chiefCamp] : []) for (const party of camp?.huntingParties || []) window.SocialGroups?.disband(party.id); // Rebuilt camps start with fresh rosters.
     state.zones.delete(zoneId);
     return buildZoneCamps(zoneId, layout);
   }
@@ -1902,6 +1903,7 @@
       hunter.huntRouteStep = -1;
       if (hunter.activity === 'hunt-den') { hunter.activity = 'camp'; hunter.target = null; hunter.decisionT = 0; }
     }
+    window.SocialGroups?.disband(party.id);
     const index = camp.huntingParties.indexOf(party);
     if (index >= 0) camp.huntingParties.splice(index, 1); // Only this cohort disbands; every other independent party keeps moving.
   }
@@ -2051,6 +2053,7 @@
     }
     if (!party.target) { if (!chooseNextPartyDen(camp, party)) clearHuntingParty(camp, party); return; }
     const arrivalRadius = Math.max(1, num(cfg?.behavior?.denHuntArrivalRadiusTiles, 2.5));
+    followPartyLeader(camp, party, members, arrivalRadius);
     const allArrived = members.every(hunter => Math.hypot(hunter.x - party.target.col, hunter.y - party.target.row) <= arrivalRadius);
     if (!allArrived) { party.dwellT = 0; return; }
     if (!(party.dwellT > 0)) {
@@ -2061,6 +2064,23 @@
     }
     party.dwellT -= Math.max(0, num(dt, 0));
     if (party.dwellT <= 0 && !chooseNextPartyDen(camp, party)) clearHuntingParty(camp, party);
+  }
+
+  // The party walks behind its leader (roster in js/social-groups.js) and spreads
+  // into its ring once the leader reaches the den.
+  function followPartyLeader(camp, party, members, arrivalRadius) {
+    if (!window.SocialGroups) return;
+    const group = window.SocialGroups.sync(party.id, { kind: `${KEY}-hunt`, members: members.map(hunter => hunter.id) });
+    const leader = members.find(hunter => hunter.id === group.leaderId);
+    const travelling = Math.hypot(leader.x - party.target.col, leader.y - party.target.row) > arrivalRadius;
+    const ring = Math.max(0.6, num(cfg?.behavior?.denHuntFormationRadiusTiles, 1.15));
+    members.forEach((hunter, index) => {
+      if (hunter === leader || hunter.activity !== 'hunt-den') return;
+      const angle = ((index / members.length) * Math.PI * 2) + party.routeStep * 0.73;
+      const col = travelling ? leader.x + Math.cos(angle) * ring : party.target.col + Math.cos(angle) * ring;
+      const row = travelling ? leader.y + Math.sin(angle) * ring : party.target.row + Math.sin(angle) * ring;
+      if (!hunter.target || Math.hypot(hunter.target.col - col, hunter.target.row - row) > 1.5) hunter.target = nearestOpenPoint(camp.zoneState, col, row);
+    });
   }
 
   function updateCampDutyWaypoint(hunter, chooseNew) {

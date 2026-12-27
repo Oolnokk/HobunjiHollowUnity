@@ -32,4 +32,6 @@ assert.ok(boards.every(p => p.axis.y > 0.96) && bars.every(p => Math.abs(p.axis.
 assert.ok(new Set(boards.map(p => p.axis.x.toFixed(4))).size > 5, 'each board leans its own way');
 const holed = planks({ id: 'w', width: 3, height: 2 }, { excludeQuads: [[[-0.5, 0, 0], [0.5, 0, 0], [0.5, 1.5, 0], [-0.5, 1.5, 0]]] });
 assert.ok(holed.every(p => !(Math.abs(p.foot.x) < 0.4 && p.foot.y < 1.4)), 'doorways stay open');
+const boardMesh = id => JuryRiggedWalls.buildGroup(T, [{ id, width: 3, height: 2 }], { material }).children[0];
+assert.strictEqual(boardMesh('a').geometry, boardMesh('b').geometry, 'one board shape, so a fort can draw all its decks in one batch');
 console.log('jury-rigged walls OK');
