@@ -21,14 +21,14 @@
   // character floor frame: hands hang along y (length), feet point along z (length).
   const LONGORAN_HAND_SCALE_AXES = Object.freeze({ x: 0.72, y: 1, z: 0.8 });
   const LONGORAN_FOOT_SCALE_AXES = Object.freeze({ x: 0.7, y: 0.85, z: 1 });
-  // Dec 21 Full Character Scale export (12): Mashtzarr adult settings exactly as authored in the Animation Author.
-  // Female leg length is deliberately shorter than her portrait height.
+  // Dec 27: Mashtzarr and Mammakhbuur body, legs and head are reset to neutral for re-authoring: the old values were set
+  // while the head was still part of the body art. Hand and foot sizes are kept.
   const MASHTZARR_PART_SCALE_AXES = Object.freeze({ // Export (12) hand and foot axes per gender.
     male: Object.freeze({ x: 0.8905, y: 0.8905, z: 0.8905 }),
     female: Object.freeze({ x: 0.936, y: 0.936, z: 0.936 }),
   });
-  const MASHTZARR_MALE = Object.freeze({ x: 0.8152, y: 1.507, legLength: 1.507, head: 0.9521, offsetY: -0.095, hand: 1.1954956896551723, foot: 1.4047074353448277 }); // Export (12); hand/foot unchanged from rig export (34).
-  const MASHTZARR_FEMALE = Object.freeze({ x: 0.888, y: 1.4769, legLength: 1.1415, head: 0.8605, offsetY: -0.035, hand: 1.027801724137931, foot: 1.081896551724138 }); // Export (12); hand/foot unchanged from rig export (34).
+  const MASHTZARR_MALE = Object.freeze({ x: 1, y: 1, legLength: 1, head: 1, offsetY: 0, hand: 1.1954956896551723, foot: 1.4047074353448277 }); // Export (12); hand/foot unchanged from rig export (34).
+  const MASHTZARR_FEMALE = Object.freeze({ x: 1, y: 1, legLength: 1, head: 1, offsetY: 0, hand: 1.027801724137931, foot: 1.081896551724138 }); // Export (12); hand/foot unchanged from rig export (34).
   const mashtzarrScale = v => Object.freeze({ x: v.x, y: v.y, legLength: v.legLength, head: v.head, offsetY: v.offsetY });
   const mashtzarrLimbs = v => Object.freeze([v.hand, v.foot]);
   // v45: adult bodies are back to their authored width:height:head relationships. v44 drew them 1:1 with the painted art,
@@ -67,8 +67,8 @@
     'mao-ao::female': Object.freeze({"x":0.895,"y":0.94,"legLength":0.94,"head":0.7813,"offsetY":0}),
     'mashtzarr::male': mashtzarrScale(MASHTZARR_MALE), // Rig export (34).
     'mashtzarr::female': mashtzarrScale(MASHTZARR_FEMALE), // Rig export (34).
-    'mammakhbuur::male': Object.freeze({"x":0.96,"y":1.69,"legLength":1.69,"head":0.9771,"offsetY":-0.095}),
-    'mammakhbuur::female': Object.freeze({"x":1.0153,"y":1.3331,"legLength":1.3331,"head":0.8402,"offsetY":-0.02}),
+    'mammakhbuur::male': Object.freeze({"x":1,"y":1,"legLength":1,"head":1,"offsetY":0}),
+    'mammakhbuur::female': Object.freeze({"x":1,"y":1,"legLength":1,"head":1,"offsetY":0}),
     'harlyao::male': Object.freeze({"x":0.96,"y":1.014,"legLength":1.014,"head":0.9474,"offsetY":0}),
     'harlyao::female': Object.freeze({"x":0.954,"y":0.972,"legLength":0.972,"head":0.9474,"offsetY":0}),
   });
@@ -177,10 +177,16 @@
   const partAxesFor = (species, gender, part) => genderedPartAxes[`${normalizeSpecies(species)}::${normalizeGender(gender)}`]?.[part]
     || explicitPartAxes[normalizeSpecies(species)]?.[part] || neutralPartAxes;
 
+  const PRE_RESET_BODY_SCALES = Object.freeze({
+    'tletingan::male': { x: 0.85, y: 0.85 },
+    'mashtzarr::male': { x: 0.8152, y: 1.507 }, 'mashtzarr::female': { x: 0.888, y: 1.4769 },
+    'mammakhbuur::male': { x: 0.96, y: 1.69 }, 'mammakhbuur::female': { x: 1.0153, y: 1.3331 },
+  });
+
   function migrateLegacyPartAxes(species, gender, part, axes) {
     const baseline = UPLOADED_SCALE_RESTORE[`${normalizeSpecies(species)}::${normalizeGender(gender)}`];
     if (!baseline || !axes) return axes;
-    const previousBody = `${normalizeSpecies(species)}::${normalizeGender(gender)}` === 'tletingan::male' ? { x: 0.85, y: 0.85 } : baseline; // The body those v35 limb axes were saved against.
+    const previousBody = PRE_RESET_BODY_SCALES[`${normalizeSpecies(species)}::${normalizeGender(gender)}`] || baseline; // The body those v35 limb axes were saved against.
     const next = partAxesFor(species, gender, part);
     const oldMean = normalizeSpecies(species) === 'nuhongan' ? (normalizeGender(gender) === 'female' ? 0.69975 : 0.65875) : (previousBody.x + previousBody.y) / 2; // Only used once to recognize stale saved v35 defaults, never for rendering.
     const old = next.x * oldMean;

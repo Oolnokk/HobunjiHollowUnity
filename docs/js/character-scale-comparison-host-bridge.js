@@ -277,6 +277,10 @@
       'tletingan::female': [{ x: 0.915, y: 0.89, head: 0.8823529411764706, offsetY: 0 }, { x: 0.9, y: 1.15, head: 0.85, offsetY: 0 }, { x: 0.771, y: 0.986, head: 0.728, offsetY: 0 }],
       'nuhongan::male': [{ x: 0.578, y: 0.541875, head: 0.68, offsetY: 0 }, { x: 0.68, y: 0.6375, head: 0.8, offsetY: 0 }, { x: 0.78, y: 0.7, head: 0.8, offsetY: 0 }, { x: 0.654, y: 0.587, head: 0.671, offsetY: 0 }],
       'nuhongan::female': [{ x: 0.6222, y: 0.567375, head: 0.75004, offsetY: 0 }, { x: 0.732, y: 0.6675, head: 0.8823529411764706, offsetY: 0 }, { x: 0.8, y: 0.7, head: 0.85, offsetY: 0 }, { x: 0.71, y: 0.622, head: 0.755, offsetY: 0 }],
+      'mashtzarr::male': [{ x: 0.8152, y: 1.507, head: 0.9521, offsetY: -0.095 }, { x: 1, y: 1, head: 0.9521, offsetY: -0.095 }],
+      'mashtzarr::female': [{ x: 0.888, y: 1.4769, head: 0.8605, offsetY: -0.035 }, { x: 1, y: 1, head: 0.8605, offsetY: -0.035 }],
+      'mammakhbuur::male': [{ x: 0.96, y: 1.69, head: 0.9771, offsetY: -0.095 }, { x: 1, y: 1, head: 0.9771, offsetY: -0.095 }],
+      'mammakhbuur::female': [{ x: 1.0153, y: 1.3331, head: 0.8402, offsetY: -0.02 }, { x: 1, y: 1, head: 0.8402, offsetY: -0.02 }],
       'kenkari::male': [{ x: 1.225, y: 1.225, head: 1, offsetY: 0 }],
       'kenkari::female': [{ x: 1.1, y: 1.1, head: 1, offsetY: 0 }],
     }[key];
