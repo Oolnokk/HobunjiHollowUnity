@@ -241,11 +241,10 @@
       const {species,gender} = avatarSpeciesAndGender(options);
       const individual = ageApi.profileFor(stage,species,gender);
       if (individual) {
-        const liveAdult = window.HobunjiCharacterRigScale?.scaleFor?.(species,gender) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species,gender);
-        const adult = ageApi.rigScaleFor?.(stage,species,gender,liveAdult) || liveAdult;
+        const adult = window.HobunjiCharacterRigScale?.scaleFor?.(species,gender) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species,gender);
         const resolved = ageApi.relativeProfile?.(individual,adult) || individual;
         width=resolved.width; height=resolved.height; head=resolved.head;
-        return {...(individual.adultReference && adult ? {rigBody:{x:adult.x,y:adult.y}} : {}),body:height,height,width,head,headFactor:head/height,headFactorX:head/width};
+        return {body:height,height,width,head,headFactor:head/height,headFactorX:head/width};
       } // Already baked; never apply convergence twice.
     }
     const widthConvergence = record.childWidthConvergence ?? options.childWidthConvergence ?? cfg().childWidthConvergence ?? 0; // Explicit family stage overrides the generic child setting.
@@ -2499,7 +2498,6 @@
     const growthStage = options.npcRecord?.childGrowthStage || options.profile?.npcRecord?.childGrowthStage || options.childGrowthStage || 'child';
     const limbStageHeight = window.HobunjiCharacterAgeRigConfig?.limbHeightFor?.(growthStage, speciesId, gender) ?? childDimensions?.height;
     root.userData.limbModelHeight = childDimensions ? modelHeight / childDimensions.height * limbStageHeight : modelHeight; // Geometry fit only; joint locations still use portrait dimensions.
-    root.userData.childRigBody = childDimensions?.rigBody || null; // Body rig scale this child was authored on (HobunjiCharacterRigScale.applyToParent).
     root.userData.childBodyAxes = childDimensions ? { width: childDimensions.width, height: childDimensions.height } : null; // Readable mobile diagnostic, not another frame update.
     root.userData.portraitModelWidth = modelWidth;
     root.userData.portraitModelHeight = modelHeight;

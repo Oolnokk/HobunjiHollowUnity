@@ -528,9 +528,7 @@
     const compositor = window.ActorRigCompositor;
     const found = findNeckRig(parent);
     if (compositor && (!compositor.canWriteSolvedTransform(parent, 'scale') || !canApplyHeadCompensation(found, compositor))) return false;
-    let resolved = normalizeExplicitScale(explicitScale, scaleFor(species, gender));
-    const childBody = found?.node?.userData?.childRigBody; // Babies and toddlers stay on the body they were authored against.
-    if (childBody && !resolved.ageComposed) resolved = { ...resolved, x: childBody.x, y: childBody.y, portraitHeight: childBody.y };
+    const resolved = normalizeExplicitScale(explicitScale, scaleFor(species, gender));
     const artHeightCorrection = pixelHeightCorrectionFor(species, gender); // Source-PNG measured crown calibration; defaults to 1 before artwork has loaded.
     const corrected = artHeightCorrection === 1 ? resolved : {
       ...resolved, y: resolved.y * artHeightCorrection,

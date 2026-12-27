@@ -933,7 +933,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     const stage = previewAgeValues(entry,authored);
     const composed = window.HobunjiCharacterAgeRigConfig?.composePreviewScale?.(authored, stage, entry, ageMode === 'adult' ? {} : lineupConvergenceBasis())
       || { x: authored.x * (stage.width ?? stage.body), y: authored.y * (stage.height ?? stage.body), head: authored.head * stage.head, offsetY: authored.offsetY };
-    composed.legLength = (Number(authored.legLength) > 0 ? Number(authored.legLength) : Number(authored.y) || 1) * (composed.y / (Number(ageMode !== 'adult' && individualAgeValues(entry).adultReference?.y) || Number(authored.y) || 1)); // Legs follow the stage's own factor, measured against the adult body it was authored on.
+    composed.legLength = (Number(authored.legLength) > 0 ? Number(authored.legLength) : Number(authored.y) || 1) * (composed.y / (Number(authored.y) || 1));
     const overall = overallFactorFor(entry); // Adult drafts apply outside stage composition, which starts from the neutral adult stage.
     if (ageMode === 'adult' && overall !== 1) Object.assign(composed, scaledAdult(composed, overall));
     if (ageMode !== 'adult' || overall !== 1) composed.ageComposed = true; // Derived preview multipliers can exceed the adult authoring bounds; both leg and portrait height follow the same factor.

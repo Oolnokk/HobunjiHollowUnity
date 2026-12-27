@@ -51,8 +51,7 @@
       if (!identity.speciesId) return root;
 
       const child = window.PNGPlaneAvatar?.childScaleFor?.(options) || null; // Child body is already applied to the whole portrait; the head shrinks less.
-      const liveScale = scaleApi.scaleFor(identity.speciesId, identity.gender);
-      const resolved = child?.rigBody ? { ...liveScale, ...child.rigBody } : liveScale; // Canonical authored tuple; body x/y are used to counter-compensate the head before the parent scale lands later.
+      const resolved = scaleApi.scaleFor(identity.speciesId, identity.gender); // Canonical authored tuple; body x/y are used to counter-compensate the head before the parent scale lands later.
       const childHeadFactor = child ? child.headFactor : 1;
       const childHeadFactorX = child ? child.headFactorX : 1; // Head width cancels the separate child portrait-width modifier.
       const applied = scaleApi.applyHeadCompensation(

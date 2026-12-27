@@ -20,6 +20,7 @@ The portrait remains authored 2D artwork. Do **not** introduce a 3D beard, head 
 - Code that changes a portrait plane's `renderOrder` must use `PortraitHeadLayers.setRenderOrder(plane, order)`, so the head planes keep their painted order in the new slot.
 - Split two-card enemies (`combat-bandit.js`) and statues keep the single composite.
 - Adult body scales are **hand-authored proportions**, not 1:1 copies of the painted art. Male Tletingan is the lore-accurate reference (width 0.75, height scale 0.6288, leg 1.0549, head 0.7059); compare against it before re-proportioning others. Values live in `config/character-rig-scale-defaults.js`. Babies and toddlers stay on the earlier adult body they were fitted to (`adultReference` in `js/character-age-rig-config.js`).
+- Baby, toddler and child rows are factors of the **live** adult body, so changing an adult's proportions resizes its young with it. Never pin an age stage to an old adult size; no young character's head or body may be larger than the same species' adult.
 - Full Character Scale must show each age stage as gameplay builds it, including the baby and toddler body art. Sideways hand anchors follow a young body's width, not its height (`widthRatio` in `js/procedural-hand-scale-free-world.js`).
 
 - Facial-hair cosmetics may author `hoodCutoutMask` (200×200 run-length encoded pixels) requesting removal of front-hood pixels. A hood cosmetic may independently author `beardCutoutAllowedMask` in the same logical portrait coordinates.

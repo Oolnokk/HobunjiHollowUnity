@@ -150,10 +150,12 @@ assert.match(authorSource, /HobunjiCharacterAgeRigConfig\?\.composePreviewScale/
 assert.match(authorSource, /HobunjiCharacterAgeRigConfig\?\.applyOnThisDevice/, 'the Apply action must actually activate shared runtime values');
 assert.match(authorSource, /HobunjiCharacterAgeRigConfig\?\.restoreRepositoryOnThisDevice/, 'Reset must reach the live config, not just local preview');
 
-{ // Babies and toddlers stay on the adult body they were authored on; the child stage follows the live adult.
-  const live = { x: 1, y: 1, legLength: 2.45, head: 1, offsetY: 0 };
-  const young = initial.api.rigScaleFor('toddler', 'longoran', 'male', live);
-  assert.deepEqual([young.x, young.y, young.legLength], [1.015, 2.45, 2.45]);
-  assert.equal(initial.api.rigScaleFor('child', 'longoran', 'male', live), live);
+{ // Babies and toddlers follow the live adult; only the V4 body pin is removed from device saves.
+  const row = { width: .4, height: .4, head: .65, hand: 1, foot: 1 }, pin = { x: .915, y: .89 }, baked = { x: 1, y: 1, head: 1 };
+  const upgraded = initial.api.upgradePresetProfiles({ baby: { 'tletingan::female': { ...row, adultReference: pin } },
+    toddler: { 'tletingan::female': { ...row, adultReference: baked } } }, 4);
+  assert.equal(upgraded.baby['tletingan::female'].adultReference, undefined);
+  assert.deepEqual({ ...upgraded.toddler['tletingan::female'].adultReference }, baked);
+  assert.equal(initial.api.profileFor('baby', 'tletingan', 'female').adultReference, undefined, 'repository rows are not pinned');
 }
 console.log('PASS age rig parity: default and applied config, game child records, hand/foot modifiers, same-site reload, malformed data, and preview composition');

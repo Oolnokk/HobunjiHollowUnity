@@ -547,8 +547,7 @@
     const stage = phase === 'basket' ? 'baby' : phase;
     const api = window.HobunjiCharacterAgeRigConfig;
     const individual = api?.profileFor?.(stage,child.speciesId,child.gender);
-    const liveAdult = window.HobunjiCharacterRigScale?.scaleFor?.(child.speciesId,child.gender) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(child.speciesId,child.gender);
-    const adult = api?.rigScaleFor?.(stage,child.speciesId,child.gender,liveAdult) || liveAdult; // Same body PNGPlaneAvatar builds this stage on.
+    const adult = window.HobunjiCharacterRigScale?.scaleFor?.(child.speciesId,child.gender) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(child.speciesId,child.gender);
     const resolved = individual ? api.relativeProfile(individual,adult) : null;
     return {
       id: child.id,

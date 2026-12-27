@@ -213,8 +213,7 @@
     const modelHeight = baseWidth * portraitScale; // Game/tools pass modelHeight = worldModelWidth for the square portrait canvas.
     const rigApi = window.HobunjiCharacterRigScale;
     const resolvedRig = rigApi?.scaleFor?.(s, g) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(s, g) || { x: 1, y: 1, head: 1, offsetY: 0 };
-    const rigBody = options.npcRecord ? png?.childScaleFor?.({ ...avatarOptions, npcRecord: options.npcRecord })?.rigBody : null; // Babies and toddlers.
-    const rig = { ...resolvedRig, ...(rigBody || {}), ...(options.rigScale || {}) };
+    const rig = { ...resolvedRig, ...(options.rigScale || {}) };
     const childHeadFactor = options.child || png?.isChildAvatar?.(avatarOptions)
       ? positive(png?.childScaleFor?.({ ...avatarOptions, npcRecord: options.npcRecord || avatarOptions.npcRecord || { role: 'child' } })?.headFactor,
         positive(cfg.childHeadScaleMultiplier, positive(cfg.childScaleMultiplier, 1)) / positive(cfg.childScaleMultiplier, 1)) // No configured head multiplier → head shrinks with the body.
