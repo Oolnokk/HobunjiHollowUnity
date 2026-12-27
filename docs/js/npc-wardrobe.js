@@ -178,6 +178,7 @@
     return true;
   }
   function wornClothingItemsForRecord(rec, effective = false) {
+    if (Array.isArray(rec?.wornClothingItems)) return clone(rec.wornClothingItems); // Player stand-ins wear their real gear articles (weaving, dyes, metal), not NPC defaults.
     return (rec?.equippedCosmetics || []).map(cosmeticId => {
       const slot = rec?.cosmeticSlots?.[cosmeticId] || guessSlot(cosmeticId); // Honor authored hostile slots: Nanahi's facewrap is a hood, not a body overwrap.
       const raw = rawWornClothingItem(rec, cosmeticId, slot);
@@ -499,6 +500,7 @@
       id: rec?.id,
       restingExpression: rec?.restingExpression,
       clothingPatterns: rec?.clothingPatterns,
+      wornClothingItems: rec?.wornClothingItems,
       name: rec?.name || rec?.id || 'npc',
       appearance,
       equippedCosmetics: rec?.equippedCosmetics || [],
