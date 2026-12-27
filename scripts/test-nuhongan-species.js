@@ -33,21 +33,18 @@ const tletinganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tle
 const tletinganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tletingan', 'female'); // Female ratio donor.
 const nuhonganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'male'); // Male Nuhongan proportions.
 const nuhonganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'female'); // Female Nuhongan proportions.
-// Dec 13: literal adult dimensions and independent extremities retain exactly 90% of the original Nuhongan size.
-const expectedAdults = { male: { x: .612, y: .57375, legLength: .57375, head: .72, handScale: .56323125, footScale: .56323125 }, female: { x: .6588, y: .60075, legLength: .60075, head: .79416, handScale: .582541875, footScale: .645519375 } };
+// Dec 27: Tletingan's sizes per gender, at 90% of their height and slightly wider.
+const expectedAdults = { male: { x: .8, y: .4905, legLength: .8229, head: .6765, handScale: .8075, footScale: .8075 }, female: { x: .8, y: .379, legLength: .9156, head: .6471, handScale: .8348125, footScale: .9250625 } };
 for (const [gender, expected] of Object.entries(expectedAdults)) {
   const actual = scaleWindow.HobunjiCharacterRigScaleDefaults.uploadedScaleRestoreValues['nuhongan::' + gender];
   for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, gender + ' ' + key);
 }
-// Nov 22 visual pass: Nuhongans are Ewok-like (shorter, stubbier, relatively
-// bigger-headed) and no longer a fixed 0.8x/0.75x copy of the stocky Tletingan.
-// Dec 27: export (16) re-authored both Tletingans shorter (female standing height 0.55 against Nuhongan's 0.60), so
-// height no longer orders the two species. Width and stubby legs still do.
-for (const [nuhongan, tletingan] of [[nuhonganMale, tletinganMale], [nuhonganFemale, tletinganFemale]]) {
-  assert(nuhongan.x < tletingan.x, 'Nuhongans stay narrower than Tletingans');
-  assert(nuhongan.legLength < tletingan.legLength, 'Nuhongans have stubbier legs');
+for (const [gender, nuhongan, tletingan] of [['male', nuhonganMale, tletinganMale], ['female', nuhonganFemale, tletinganFemale]]) {
+  assert(nuhongan.x > tletingan.x && nuhongan.y < tletingan.y, 'Nuhongans are shorter and wider than Tletingans');
+  assert(nuhongan.legLength < tletingan.legLength, 'lower height shortens the legs with the portrait');
+  for (const field of ['head', 'offsetY']) assert.equal(nuhongan[field], tletingan[field], field + ' matches Tletingan');
+  for (const part of ['hand', 'foot']) assert.deepEqual(scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('nuhongan', gender, part), scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('tletingan', gender, part), part + ' axes match Tletingan');
 }
-assert(nuhonganMale.head / nuhonganMale.y > tletinganMale.head / tletinganMale.y, 'male Nuhongan heads are relatively larger');
 
 const runtimeWindow = { // Models the real inheritance registries closely enough to catch lost hands/feet and direct-lookup systems.
   HobunjiCharacterRigScaleDefaults: scaleWindow.HobunjiCharacterRigScaleDefaults,

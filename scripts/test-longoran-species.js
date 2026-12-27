@@ -93,7 +93,7 @@ assert.equal(supersededNuhongan.items.get('hobunjiNuhonganExtremityScalars.v2'),
 const customNuhongan = restoreScaleBridge({ 'nuhongan::male': { ...priorNuhongan, legLength: .8, handScale: .7 } }, previousMigrationKeys).host.rigScaleFor('nuhongan','male');
 assert.equal(customNuhongan.legLength, .8, 'independent leg edit survives old default body migration');
 assert.equal(customNuhongan.handScale, .7, 'independent hand edit survives migration');
-assert.equal(customNuhongan.x, .612, 'only old default dimensions update');
+assert.equal(customNuhongan.x, defaults.uploadedScaleRestoreValues['nuhongan::male'].x, 'only old default dimensions update');
 const w = { // Minimum donor registries for the same browser inheritance bridge.
   HobunjiCharacterRigScaleDefaults: scaleWindow.HobunjiCharacterRigScaleDefaults,
   SCRATCHBONES_CONFIG: { game: {
