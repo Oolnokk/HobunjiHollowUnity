@@ -34,8 +34,8 @@ const REAUTHORED = {
   'tletingan::female': { x: 0.75, y: 0.4211, legLength: 1.0173, head: 0.6471, offsetY: 0.04 },
   'mashtzarr::male': { x: 0.95, y: 0.7937, legLength: 1.3481, head: 0.9093, offsetY: 0 },
   'mashtzarr::female': { x: 0.968, y: 0.7147, legLength: 1.1726, head: 0.8716, offsetY: 0.02 },
-  'mammakhbuur::male': { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 },
-  'mammakhbuur::female': { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 },
+  'mammakhbuur::male': { x: 1.045, y: 0.8731, legLength: 1.4829, head: 1.0002, offsetY: 0 },
+  'mammakhbuur::female': { x: 1.0648, y: 0.7862, legLength: 1.2899, head: 0.9588, offsetY: 0.02 },
 };
 for (const [species,genders] of Object.entries(approved)) for (const [gender,imported] of Object.entries(genders)) {
   const key = species+'::'+gender;
@@ -45,8 +45,8 @@ for (const [species,genders] of Object.entries(approved)) for (const [gender,imp
   for (const field of ['x','y','legLength','head','offsetY'])
     close(saved[field],body[field],key+' '+field+' matches uploaded source exactly');
   const extremityMultiplier = ['mao-ao', 'mao-ao-skeleton'].includes(species) ? 1.1 : 1; // Dec 12 explicitly enlarged Mao'ao and its transform-equivalent skeleton by 10%.
-  if (species !== 'nuhongan') assert(Math.abs(saved.handScale - imported.handScale * (imported.x + imported.y) / 2 * extremityMultiplier) < 1e-8, key+' baked hand');
-  if (species !== 'nuhongan') assert(Math.abs(saved.footScale - (species === 'engh-sho' ? saved.handScale * 1.1 : imported.footScale * (imported.x + imported.y) / 2 * extremityMultiplier)) < 1e-8, key+' baked foot');
+  if (!['nuhongan', 'mammakhbuur'].includes(species)) assert(Math.abs(saved.handScale - imported.handScale * (imported.x + imported.y) / 2 * extremityMultiplier) < 1e-8, key+' baked hand');
+  if (!['nuhongan', 'mammakhbuur'].includes(species)) assert(Math.abs(saved.footScale - (species === 'engh-sho' ? saved.handScale * 1.1 : imported.footScale * (imported.x + imported.y) / 2 * extremityMultiplier)) < 1e-8, key+' baked foot');
   if (actual[key]) assert.deepStrictEqual(plainScale(canonical.scaleFor(species,gender)),plainScale(actual[key]),key+' runtime dimensions');
 }
 

@@ -268,6 +268,8 @@
     'nuhongan::male': Object.freeze({ hand: [0.56323125], foot: [0.56323125], leg: [0.8229, 0.5943], handAxis: [31 / 24 * 0.88, 1], footAxis: [31 / 24, 0.97] }),
     'nuhongan::female': Object.freeze({ hand: [0.582541875], foot: [0.645519375], leg: [0.9156, 0.66125], handAxis: [31 / 24 * 0.88, 0.9], footAxis: [31 / 24, 0.9] }),
     'mashtzarr::female': Object.freeze({ hand: [], foot: [], leg: [], handAxis: [0.936, 0.9], footAxis: [0.936, 0.9] }),
+    'mammakhbuur::male': Object.freeze({ hand: [1.325], foot: [1.556875], leg: [1], handAxis: [1], footAxis: [1] }),
+    'mammakhbuur::female': Object.freeze({ hand: [1.11549], foot: [1.1742], leg: [1], handAxis: [1], footAxis: [1] }),
   });
 
   function migratePreviousLongoranDefaults(key, value) {
@@ -285,8 +287,8 @@
       'nuhongan::female': [{ x: 0.6222, y: 0.567375, head: 0.75004, offsetY: 0 }, { x: 0.732, y: 0.6675, head: 0.8823529411764706, offsetY: 0 }, { x: 0.8, y: 0.7, head: 0.85, offsetY: 0 }, { x: 0.71, y: 0.622, head: 0.755, offsetY: 0 }, { x: 0.6588, y: 0.60075, head: 0.79416, offsetY: 0 }, { x: 0.8, y: 0.379, head: 0.6471, offsetY: 0.07 }, { x: 0.75, y: 0.4211, head: 0.6471, offsetY: 0.07 }],
       'mashtzarr::male': [{ x: 0.8152, y: 1.507, head: 0.9521, offsetY: -0.095 }, { x: 1, y: 1, head: 0.9521, offsetY: -0.095 }, { x: 1, y: 1, head: 1, offsetY: 0 }],
       'mashtzarr::female': [{ x: 0.888, y: 1.4769, head: 0.8605, offsetY: -0.035 }, { x: 1, y: 1, head: 0.8605, offsetY: -0.035 }, { x: 1, y: 1, head: 1, offsetY: 0 }, { x: 0.8, y: 0.5907, head: 0.7203, offsetY: 0.02 }],
-      'mammakhbuur::male': [{ x: 0.96, y: 1.69, head: 0.9771, offsetY: -0.095 }, { x: 1, y: 1, head: 0.9771, offsetY: -0.095 }],
-      'mammakhbuur::female': [{ x: 1.0153, y: 1.3331, head: 0.8402, offsetY: -0.02 }, { x: 1, y: 1, head: 0.8402, offsetY: -0.02 }],
+      'mammakhbuur::male': [{ x: 0.96, y: 1.69, head: 0.9771, offsetY: -0.095 }, { x: 1, y: 1, head: 0.9771, offsetY: -0.095 }, { x: 1, y: 1, head: 1, offsetY: 0 }],
+      'mammakhbuur::female': [{ x: 1.0153, y: 1.3331, head: 0.8402, offsetY: -0.02 }, { x: 1, y: 1, head: 0.8402, offsetY: -0.02 }, { x: 1, y: 1, head: 1, offsetY: 0 }],
       'kenkari::male': [{ x: 1.225, y: 1.225, head: 1, offsetY: 0 }],
       'kenkari::female': [{ x: 1.1, y: 1.1, head: 1, offsetY: 0 }, { x: 1, y: 1, head: 1, offsetY: 0 }],
     }[key];

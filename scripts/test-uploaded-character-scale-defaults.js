@@ -27,8 +27,8 @@ const REAUTHORED = {
   'tletingan::female': { x: 0.75, y: 0.4211, legLength: 1.0173, head: 0.6471, offsetY: 0.04 },
   'mashtzarr::male': { x: 0.95, y: 0.7937, legLength: 1.3481, head: 0.9093, offsetY: 0 },
   'mashtzarr::female': { x: 0.968, y: 0.7147, legLength: 1.1726, head: 0.8716, offsetY: 0.02 },
-  'mammakhbuur::male': { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 },
-  'mammakhbuur::female': { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 },
+  'mammakhbuur::male': { x: 1.045, y: 0.8731, legLength: 1.4829, head: 1.0002, offsetY: 0 },
+  'mammakhbuur::female': { x: 1.0648, y: 0.7862, legLength: 1.2899, head: 0.9588, offsetY: 0.02 },
 };
 for(const [species,genders] of Object.entries(uploaded)) for(const [gender,source] of Object.entries(genders)){
   const key=species+'::'+gender;
@@ -39,8 +39,8 @@ for(const [species,genders] of Object.entries(uploaded)) for(const [gender,sourc
     assert.equal(approved[to],body[from],key+' '+to+' exactly preserves imported value');
   const mean = (source.x + source.y) / 2;
   const tuning = ['mao-ao', 'mao-ao-skeleton'].includes(species) ? 1.1 : 1; // Current explicit Mao-ao extremity tuning.
-  if (species !== 'nuhongan') assert.ok(Math.abs(approved.handScale - source.handScale * mean * tuning) < 1e-8, key+' old effective hand scale');
-  if (species !== 'nuhongan') assert.ok(Math.abs(approved.footScale - (species === 'engh-sho' ? approved.handScale * 1.1 : source.footScale * mean * tuning)) < 1e-8, key+' old effective foot scale or Engh-sho exception');
+  if (!['nuhongan', 'mammakhbuur'].includes(species)) assert.ok(Math.abs(approved.handScale - source.handScale * mean * tuning) < 1e-8, key+' old effective hand scale');
+  if (!['nuhongan', 'mammakhbuur'].includes(species)) assert.ok(Math.abs(approved.footScale - (species === 'engh-sho' ? approved.handScale * 1.1 : source.footScale * mean * tuning)) < 1e-8, key+' old effective foot scale or Engh-sho exception');
   if(config.values[key]){
     assert.equal(config.values[key].x,body.x,key+' gameplay width');
     assert.equal(config.values[key].y,body.y,key+' gameplay height');
