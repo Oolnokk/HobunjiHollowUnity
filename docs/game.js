@@ -35520,8 +35520,10 @@
         canPlaceTrap:(x,y)=>canPlayerOccupy(x,y)&&Math.abs(tacticGroundYAt(x,y)-tacticGroundYAt(player.x,player.y))<.25,
         getHostiles:()=>hostileObjects,
         movePlayerTo:(x,y)=>{if(!canPlayerOccupy(x,y))return false;player.x=x;player.y=y;return true;},
-        canPlaceBarricade:(col,row)=>{
-          const x=(col+.5)*TILE,y=(row+.5)*TILE,ground=tacticGroundYAt(player.x,player.y);
+        isDarkArea:()=>{const r=_buildingScenes.get(currentArea);return r?.interiorLightingMode!=='overlay'&&(r?.wallStyle==='cavern'||r?.wallStyle==='mine');}, // Same rule that dims the scene's lights.
+        despawnCreature,
+        canPlaceBarricade:(col,row,level)=>{
+          const x=(col+.5)*TILE,y=(row+.5)*TILE,ground=Number.isFinite(level)?level:tacticGroundYAt(player.x,player.y);
           if(!canOccupyAt(x,y,TILE*.44)||window.InteriorDoorTiles?.blocksBox?.(currentArea,col+.5,row+.5,.44))return false;
           for(const [dx,dy] of [[0,0],[-.4,-.4],[.4,-.4],[-.4,.4],[.4,.4]])if(!(Math.abs(tacticGroundYAt(x+dx*TILE,y+dy*TILE)-ground)<.45))return false; // Level footing, near the builder's own height.
           const travelArea=_travelAreaOf(currentArea),scoped=_isBuildingArea(travelArea)?_buildingScenes.get(travelArea):_isZoneArea(travelArea)?_zoneScenes.get(travelArea):null;

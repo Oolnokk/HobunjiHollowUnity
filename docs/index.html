@@ -556,7 +556,7 @@
   <script src="js/combat/shared-attack-pose.js?v=20261217h15aa353"></script>
   <script src="config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script> <!-- Authoritative multi-sprite weapon recipes shared with Tool Hub. -->
   <script src="js/weapon-layer-effects.js?v=20261211he3d9514"></script> <!-- Recolor, visibility masks and fire behind head overlays. -->
-  <script src="js/weapon-sprite-assemblies.js?v=20261205he61184a"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
+  <script src="js/weapon-sprite-assemblies.js?v=20261227h787996e"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-main"></script>
@@ -578,7 +578,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261227lockpick2932"></script>
+  <script src="js/bandit-camps.js?v=20261227banditManuals1"></script>
   <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261227hc7d3486"></script>
@@ -726,7 +726,7 @@
   <script src="js/scratchbones-name-generator.js?v=20261108harlyao2"></script>
   <script src="js/boney-shinjimi-rewards.js?v=20261210trinketPackAudit3"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
-  <script src="js/boney-shinjimi-wilderness.js?v=20261227hfeb2cc7"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
+  <script src="js/boney-shinjimi-wilderness.js?v=20261227he966bd6"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
   <script src="js/slagothim-traders.js?v=20261225h0aca9d5"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
@@ -1137,7 +1137,7 @@
        call time only. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/rope-core.js?v=20261222hf810594"></script>
   <script src="js/ruin-rope-geometry.js?v=20261109actualMoveSpeed1"></script> <!-- Unbuffed new-player flight envelope sizes rope rooms and zigzags. -->
-  <script src="js/dungeon-rope-art.js?v=20261130caveMaterials1"></script> <!-- Shared transparent rope sprite for pendulums and net frustums. -->
+  <script src="js/dungeon-rope-art.js?v=20261227h87701f6"></script> <!-- Shared transparent rope sprite for pendulums and net frustums. -->
   <script src="js/ruin-rope-torches.js?v=20261128kanthicRopeAudit3"></script> <!-- Torch-Flail head/fire and lightweight fake light on ruin rope ends. -->
   <script src="js/hanging-ropes.js?v=20261222h84f5f0f"></script>
   <script src="js/rope-furniture.js?v=20261122airrope5"></script> <!-- Ropes as furniture: a piece with a `rope` block hangs a rope; see docs/architecture/ruin-capabilities.md -->
@@ -3372,7 +3372,7 @@
   <script src="js/family-kid-clique.js?v=3"></script> <!-- Toddler/child clique play and tagging along with the spouse to events. -->
   <script src="js/romance-family.js?v=20261226hf98f824"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
-  <script src="js/akahu-story-cutscenes.js?v=20261227akahu1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
+  <script src="js/hakaru-story-cutscenes.js?v=20261227hakaru1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
   <script src="js/npc-following.js?v=20261224hc89cbf5"></script>
   <!-- Shared spouse kiss motion/height solver. Loads before RomanceSystem.init but after the player render/leg APIs. -->
   <script src="js/spouse-kiss-motion.js?v=20261223h74ca1ba"></script>

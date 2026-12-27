@@ -1,5 +1,5 @@
 'use strict';
-// Unlock rules and scene wiring for the Akahu twins' friendship cutscenes.
+// Unlock rules and scene wiring for the Hakaru twins' friendship cutscenes.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -20,8 +20,8 @@ const window = {
   setInterval: fn => { poll = fn; },
 };
 const document = { body: { classList: { add() {}, remove() {} } } };
-vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/akahu-story-cutscenes.js'), 'utf8'), { window, document, console });
-const story = window.AkahuStory;
+vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/hakaru-story-cutscenes.js'), 'utf8'), { window, document, console });
+const story = window.HakaruStory;
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 const revisit = async next => { area = 'town'; poll(); area = next; poll(); await settle(); };
 
@@ -35,12 +35,12 @@ const revisit = async next => { area = 'town'; poll(); area = next; poll(); awai
 
   await revisit('map_i_temple_basement_twins');
   assert.strictEqual(played.length, 1);
-  assert.strictEqual(seen.akahuArgumentSeen, true);
+  assert.strictEqual(seen.hakaruArgumentSeen, true);
   await revisit('map_i_temple_basement_twins');
   assert.strictEqual(played.length, 1, 'plays once');
   await revisit('map_i_watchhouse');
   assert.strictEqual(played.length, 2);
-  assert.strictEqual(seen.akahuPapersSeen, true);
+  assert.strictEqual(seen.hakaruPapersSeen, true);
 
   for (const scene of played) {
     const actors = new Set(scene.actors.map(actor => actor.id));
@@ -63,6 +63,6 @@ const revisit = async next => { area = 'town'; poll(); area = next; poll(); awai
 
   const game = fs.readFileSync(path.join(root, 'docs/game.js'), 'utf8');
   assert(/CutsceneCustomStages\?\.\[stage\.action\]/.test(game), 'the runner dispatches custom beats');
-  assert(/akahu-story-cutscenes\.js\?v=[A-Za-z0-9_-]+/.test(fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8')), 'module is loaded');
-  console.log('akahu story cutscenes: OK');
+  assert(/hakaru-story-cutscenes\.js\?v=[A-Za-z0-9_-]+/.test(fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8')), 'module is loaded');
+  console.log('hakaru story cutscenes: OK');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -1,4 +1,4 @@
-// The Akahu twins' story scenes, unlocked by friendship with Namu'i or Taku'a:
+// The Hakaru twins' story scenes, unlocked by friendship with Namu'i or Taku'a:
 //   1. "argument" — entering their room at night, the player overhears them.
 //   2. "papers"   — entering the Watchhouse of an evening, the player catches
 //      Spearhead burning the twins' bounty notices in his office.
@@ -13,14 +13,14 @@
   const SPEARHEAD = 'spearhead_unumanuk';
   const BOUNTY_IMAGE = 'assets/hud/akahu_bounty.png';
   const IMAGE_HOLD_MS = 3200;
-  const BOUNTY_TEXT = "NAMU'I AO AKAHU and TAKU'A AO AKAHU ---- WANTED for MURDER\nREWARD: 50,000 TBU EACH.\nWill take DEAD or ALIVE";
+  const BOUNTY_TEXT = "NAMU'I U HAKARU and TAKU'A AO HAKARU ---- WANTED for MURDER\nREWARD: 50,000 TBU EACH.\nWill take DEAD or ALIVE";
   const POLL_MS = 500;
   const HEARTH = Object.freeze({ x: 18, y: 0.28, z: 4.05 }); // Mouth of f_watch_office_hearth (map_i_watchhouse), just clear of its own flames so each burst reads.
   const SLIDE_END = Object.freeze({ x: 17.6, z: 4.6 }); // Where the escaped paper stops, just short of the player's last tile.
 
   const SCENES = Object.freeze({
-    argument: Object.freeze({ area: 'map_i_temple_basement_twins', hearts: 2, flag: 'akahuArgumentSeen', fromHour: 21, toHour: 8 }),
-    papers: Object.freeze({ area: 'map_i_watchhouse', hearts: 4, flag: 'akahuPapersSeen', fromHour: 17, toHour: 23, after: 'argument' }),
+    argument: Object.freeze({ area: 'map_i_temple_basement_twins', hearts: 2, flag: 'hakaruArgumentSeen', fromHour: 21, toHour: 8 }),
+    papers: Object.freeze({ area: 'map_i_watchhouse', hearts: 4, flag: 'hakaruPapersSeen', fromHour: 17, toHour: 23, after: 'argument' }),
   });
 
   const debug = { playing: null, lastPlayed: null, lastError: null, imageLoaded: null };
@@ -29,7 +29,7 @@
   const runtime = () => global.AuthoredCutsceneRuntime;
   const profile = () => global.__hobunjiPlayerProfile;
   const story = () => global.OpeningStoryCutscene?.getStory?.(profile()) || {};
-  const log = (message, level = 'info') => global.__farmLog?.('[akahu-story] ' + message, level);
+  const log = (message, level = 'info') => global.__farmLog?.('[hakaru-story] ' + message, level);
   const hearts = () => Math.max(...TWINS.map(id => Number(global.NpcFavorBalance?.relationshipHeartsForNpc?.(id)) || 0));
 
   // ── Scene payloads ───────────────────────────────────────────────────
@@ -47,7 +47,7 @@
     const onTakua = id => shot(id, { x: 9.1, y: 0.95, z: 7.1 }, { x: 10.5, y: 0.05, z: 8.5 }, 48);
     const onNamui = id => shot(id, { x: 9.9, y: 0.95, z: 7.1 }, { x: 8.5, y: 0.05, z: 8.5 }, 48);
     return {
-      version: 6, title: 'Akahu — the argument', mapId: SCENES.argument.area,
+      version: 6, title: 'Hakaru — the argument', mapId: SCENES.argument.area,
       actors: [
         { id: 'player', name: String(player?.nickname || 'Farmer'), isPlayer: true, visible: false, worldC: 9, worldR: 6, rotation: 0, pose: 'standing' },
         npc('namui', TWINS[0], 'Namu’i', 8, 8, 90),
@@ -83,7 +83,7 @@
 
   function buildPapersScene(records, player) {
     return {
-      version: 6, title: 'Akahu — old paperwork', mapId: SCENES.papers.area,
+      version: 6, title: 'Hakaru — old paperwork', mapId: SCENES.papers.area,
             actors: [
         { id: 'player', name: String(player?.nickname || 'Farmer'), isPlayer: true, worldC: 17, worldR: 7, rotation: 180, pose: 'standing' },
         { id: 'spearhead', name: 'Spearhead', npcId: SPEARHEAD, npcRecord: records.get(SPEARHEAD), worldC: 17, worldR: 5, rotation: 180, pose: 'standing' },
@@ -91,7 +91,7 @@
       stages: [
         { id: 'papers_fade_in', type: 'fade', direction: 'in', duration: 0.8, next: '__next__' },
         shot('papers_watch', { x: 16.3, y: 1.45, z: 7.7 }, { x: 17.8, y: 0.06, z: 4.5 }, 46),
-        { id: 'papers_throw', type: 'custom', action: 'akahu_throw', actorId: 'spearhead', count: 4, next: '__next__' },
+        { id: 'papers_throw', type: 'custom', action: 'hakaru_throw', actorId: 'spearhead', count: 4, next: '__next__' },
         turn('papers_notice', 'spearhead', 'player', 0.8),
         shot('papers_caught', { x: 16.7, y: 1.1, z: 7.5 }, { x: 17.6, y: 0.02, z: 5.4 }, 46),
         talk('papers_oh', 'spearhead', 'Oh! I, uh… didn’t see you come in.'),
@@ -104,11 +104,12 @@
         { id: 'papers_leave_beat', type: 'camera', duration: 3, waitForActors: ['spearhead'], next: '__next__' },
         { id: 'papers_gone', type: 'animation', actorId: 'spearhead', animKind: 'none', resultPose: 'standing', duration: 0.1, visible: false, next: '__next__' },
         shot('papers_hearth', { x: 16.6, y: 1.3, z: 6.6 }, { x: 17.7, y: 0.05, z: 4.4 }, 46),
-        { id: 'papers_slide', type: 'custom', action: 'akahu_slide', next: '__next__' },
+        { id: 'papers_slide', type: 'custom', action: 'hakaru_slide', next: '__next__' },
         move('papers_approach', 'player', 17, 5),
         turn('papers_face_fire', 'player', 'player', 0),
-        { id: 'papers_image', type: 'custom', action: 'akahu_image', next: '__next__' },
+        { id: 'papers_image', type: 'custom', action: 'hakaru_image', next: '__next__' },
         { id: 'papers_read', type: 'caption', speakerName: '', text: BOUNTY_TEXT, next: '__next__' },
+        { id: 'papers_image_clear', type: 'custom', action: 'hakaru_image_clear', next: '__next__' },
         { id: 'papers_fade_out', type: 'fade', direction: 'out', duration: 0.8, next: '__end__' },
       ],
     };
@@ -231,7 +232,7 @@
     for (const [width, color] of [[38, 'rgba(150,88,32,.45)'], [20, '#5a2f12'], [9, '#140b06']]) { outline(); ctx.lineWidth = width; ctx.strokeStyle = color; ctx.stroke(); }
     ctx.restore();
     const surface = global.HobunjiSpritePngSurface;
-    return surface.makeMaterial(THREE, surface.makeCanvasTexture(THREE, canvas, 'akahu_burnt_paper'), 'akahu_burnt_paper');
+    return surface.makeMaterial(THREE, surface.makeCanvasTexture(THREE, canvas, 'hakaru_burnt_paper'), 'hakaru_burnt_paper');
   }
 
   async function slidePaper(context) {
@@ -246,31 +247,36 @@
     await animate(context, 0.6, () => {});
   }
 
-  // The notice itself, whole and uncropped. A missing file is logged and skipped;
-  // the translation that follows still tells the player what it says.
+  // The notice itself, whole and uncropped: full screen first, then fitted above the
+  // dialogue box and left there while its translation is read. A missing file is
+  // logged and skipped; the translation still tells the player what it says.
+  const INSERT_ID = 'hakaruBountyInsert';
+  function clearBountyImage() {
+    document.getElementById(INSERT_ID)?.remove();
+    document.body.classList.remove('hakaru-poster-up');
+  }
+
   function showBountyImage(context) {
     return new Promise(resolve => {
       const root = document.createElement('div');
-      root.id = 'akahuBountyInsert';
-      root.style.cssText = 'position:fixed;inset:0;z-index:1000001;display:flex;align-items:center;justify-content:center;padding:3vmin;box-sizing:border-box;background:rgba(0,0,0,.86);opacity:0;transition:opacity .35s';
+      root.id = INSERT_ID;
       const image = document.createElement('img');
       image.alt = 'A scorched notice written in an unfamiliar script';
-      image.style.cssText = 'width:100%;height:100%;object-fit:contain';
       let timer = null, done = false;
-      const finish = () => {
+      const finish = keep => {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        root.remove();
+        if (keep === true) root.classList.add('beside-dialogue'); else clearBountyImage();
         resolve();
       };
-      context.cleanups.push(finish);
+      context.cleanups.push(() => { finish(); clearBountyImage(); });
       image.onload = () => {
         if (done) return;
         debug.imageLoaded = true;
         clearTimeout(timer);
-        root.style.opacity = '1';
-        timer = setTimeout(finish, IMAGE_HOLD_MS + 350);
+        root.classList.add('shown');
+        timer = setTimeout(() => finish(true), IMAGE_HOLD_MS + 350);
       };
       image.onerror = () => {
         debug.imageLoaded = false;
@@ -280,14 +286,16 @@
       timer = setTimeout(finish, 8000); // A stalled download must not hang the scene.
       root.appendChild(image);
       document.body.appendChild(root);
+      document.body.classList.add('hakaru-poster-up'); // Lifts the dialogue box over the insert (style.css).
       image.src = BOUNTY_IMAGE;
     });
   }
 
   global.CutsceneCustomStages = Object.assign(global.CutsceneCustomStages || {}, {
-    akahu_throw: throwPapers,
-    akahu_slide: slidePaper,
-    akahu_image: showBountyImage,
+    hakaru_throw: throwPapers,
+    hakaru_slide: slidePaper,
+    hakaru_image: showBountyImage,
+    hakaru_image_clear: clearBountyImage,
   });
 
   // ── Unlocking and playback ───────────────────────────────────────────
@@ -306,7 +314,7 @@
     if (!scene || debug.playing || !runtime()?.run) return false;
     debug.playing = key;
     debug.lastError = null;
-    document.body.classList.add('akahu-story-scene');
+    document.body.classList.add('hakaru-story-scene');
     try {
       const records = await loadRecords();
       const build = key === 'argument' ? buildArgumentScene : buildPapersScene;
@@ -321,7 +329,7 @@
       return false;
     } finally {
       debug.playing = null;
-      document.body.classList.remove('akahu-story-scene');
+      document.body.classList.remove('hakaru-story-scene');
     }
   }
 
@@ -352,9 +360,9 @@
   }
 
   global.setInterval?.(poll, POLL_MS);
-  global.AkahuStory = Object.freeze({
+  global.HakaruStory = Object.freeze({
     SCENES, BOUNTY_TEXT, play, dueScene, buildArgumentScene, buildPapersScene,
     debugSnapshot: () => ({ ...debug, hearts: hearts(), seen: Object.fromEntries(Object.entries(SCENES).map(([key, scene]) => [key, !!story()[scene.flag]])) }),
   });
-  global.DevCompanion?.registerStateProvider?.('akahuStory', () => global.AkahuStory.debugSnapshot());
+  global.DevCompanion?.registerStateProvider?.('hakaruStory', () => global.HakaruStory.debugSnapshot());
 })(window);

@@ -737,8 +737,8 @@
     "line": 60
   },
   {
-    "file": "docs/js/akahu-story-cutscenes.js",
-    "owner": "AkahuStory",
+    "file": "docs/js/hakaru-story-cutscenes.js",
+    "owner": "HakaruStory",
     "classification": "bounded-animation",
     "function": "animate",
     "reason": "Steps one cutscene prop beat (paper throw, burn, slide) and stops rescheduling when its duration elapses or the scene stops running.",

@@ -347,7 +347,7 @@ From my estimation we'd need:`,
       },
     };
   }
-  // The letter-paper prop; cutscenes that handle loose papers (js/akahu-story-cutscenes.js) use the same sheet.
+  // The letter-paper prop; cutscenes that handle loose papers (js/hakaru-story-cutscenes.js) use the same sheet.
   function makeSheet(THREE, material) {
     return new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.006, 0.24), material || new THREE.MeshBasicMaterial({ color: 0xe7dcc4 })); // Geometric paper prop, not an authored PNG plane.
   }

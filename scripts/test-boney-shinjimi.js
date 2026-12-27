@@ -318,6 +318,9 @@ async function testRealEncounterFlow() {
       return;
     }
     if(deferNextChoice){deferNextChoice=false;await new Promise(resolve=>{continueDelayedChoice=()=>{handlers.onDialogueContinue({id:'useful_grant'});resolve();};});return;}
+    const boneyActor=scene.actors.find(actor=>actor.id==='boney'); // Without npcId the director draws a placeholder mannequin.
+    assert.equal(boneyActor.npcId,'boney_shinjimi');
+    assert.equal(boneyActor.npcRecord.id,'boney_shinjimi');
     const demand=scene.stages.find(stage=>stage.id==='demand');
     assert.equal(demand.options.length,4);
     assert.deepEqual(Array.from(demand.options,x=>x.text),
