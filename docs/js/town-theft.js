@@ -1,5 +1,5 @@
 // Stolen goods: the ledger of what was taken and from whom, witnesses and the
-// bounty they raise, the Spearhead captain's arrest (fine or jail), laundering
+// bounty they raise, the town watch captain's arrest (fine or jail), laundering
 // and the favor it costs. Shop shelves and mannequins (js/town-shop-displays.js)
 // report thefts here; sale paths ask sellableCount() so stolen goods stay
 // unsellable until laundered.
@@ -18,7 +18,7 @@
     'Thief! Put that back!',
     'Hey! You never paid for that!',
     'By the Breath, are you stealing?',
-    "I saw that, <playerName>. The Spearheads will hear of it!",
+    "I saw that, <playerName>. The town watch will hear of it!",
   ]);
 
   let deps = null, ledger = {}, bounty = null, choosing = false;
@@ -148,7 +148,7 @@
     bounty.owners = [...new Set([...bounty.owners, ...owners])];
     const line = LINES[Math.floor(Math.random() * LINES.length)].replace('<playerName>', deps.playerName?.() || 'neighbor');
     speak(seen, line);
-    deps.showToast('👁️ Seen stealing! The Spearheads have been told.', false);
+    deps.showToast('👁️ Seen stealing! The town watch has been told.', false);
     return { witnessed: true, value, witness: seen.rec.id };
   }
 

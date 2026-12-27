@@ -220,7 +220,9 @@
       appearance: { speciesId: spec.speciesId, gender: spec.gender, cosmetics: { ...HAIRLESS }, randomSeed: 'mannequin:' + spec.speciesId + ':' + spec.gender },
     };
   }
-  const carve = (record, view) => root.HobunjiStatueCarving.create(record, { ...WOOD, isCanceled: () => !view.alive() });
+  // Mannequins have blank faces. Done on the built profile: eyes are mandatory for living fighters, so a saved 'none' is ignored.
+  const blankEyes = profile => { profile.eyes = { id: 'none', tintSlot: null, layers: [] }; };
+  const carve = (record, view) => root.HobunjiStatueCarving.create(record, { ...WOOD, prepareProfile: blankEyes, isCanceled: () => !view.alive() });
 
   // The painted pixels the clothes add over the bare portrait.
   function clothesOnly(dressed, bare) {
