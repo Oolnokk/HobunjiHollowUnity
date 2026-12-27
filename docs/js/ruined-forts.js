@@ -937,6 +937,7 @@
         if (action !== 'obj_pick_fort_chest' || !valid()) return { ok: false, message: 'Chest unavailable.' };
         const started = root.ChestLockpicking?.open?.({
           id, title: label, tier: 1, valid,
+          resumeCompleted: false, // A sealed fort chest must actually be picked, even if a previous completion was saved.
           onSuccess(award) {
             if (!valid()) return;
             consume(); // Before reward callbacks can reenter the chest.
@@ -1981,6 +1982,6 @@
   root.RuinedForts = { saplingSite,
     petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
-    _test: { addBanners, leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
+    _test: { hiddenChest, addBanners, leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

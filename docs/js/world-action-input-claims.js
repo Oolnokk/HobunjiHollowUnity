@@ -75,7 +75,7 @@
   }
 
   const WORLD_HOLD_ACTION_IDS = new Set(['nest_take', 'bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest']); // Loot/collection holds use separate world inputs and are permitted during combat.
-  const CHEST_ACTION_IDS = new Set(['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_claim_puzzle_treasure']); // Locked world chests and puzzle rewards.
+  const CHEST_ACTION_IDS = new Set(['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_pick_fort_chest','obj_claim_puzzle_treasure']); // Locked world chests and puzzle rewards.
   function isChestAction(button) {
     const id = typeof button === 'string' ? button : String(button?.action || '');
     return CHEST_ACTION_IDS.has(id) || button?.chestInteraction === true || (id.startsWith('dev_ruin_world_') && window.DevRandomRuinInteractions?.isChestAction?.(id) === true);
