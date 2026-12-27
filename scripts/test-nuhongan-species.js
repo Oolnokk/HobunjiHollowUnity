@@ -41,11 +41,13 @@ for (const [gender, expected] of Object.entries(expectedAdults)) {
 }
 // Nov 22 visual pass: Nuhongans are Ewok-like (shorter, stubbier, relatively
 // bigger-headed) and no longer a fixed 0.8x/0.75x copy of the stocky Tletingan.
+// Dec 27: export (16) re-authored both Tletingans shorter (female standing height 0.55 against Nuhongan's 0.60), so
+// height no longer orders the two species. Width and stubby legs still do.
 for (const [nuhongan, tletingan] of [[nuhonganMale, tletinganMale], [nuhonganFemale, tletinganFemale]]) {
-  assert(nuhongan.x < tletingan.x && nuhongan.y < tletingan.y, 'Nuhongans stay smaller than Tletingans');
+  assert(nuhongan.x < tletingan.x, 'Nuhongans stay narrower than Tletingans');
   assert(nuhongan.legLength < tletingan.legLength, 'Nuhongans have stubbier legs');
-  assert(nuhongan.head / nuhongan.y > tletingan.head / tletingan.y, 'Nuhongan heads are relatively larger');
 }
+assert(nuhonganMale.head / nuhonganMale.y > tletinganMale.head / tletinganMale.y, 'male Nuhongan heads are relatively larger');
 
 const runtimeWindow = { // Models the real inheritance registries closely enough to catch lost hands/feet and direct-lookup systems.
   HobunjiCharacterRigScaleDefaults: scaleWindow.HobunjiCharacterRigScaleDefaults,
