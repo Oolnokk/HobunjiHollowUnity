@@ -184,7 +184,7 @@
         switchMenuPanel(targetPanel); // Dispatches this panel's renderer exactly once.
         // Historically, opening any tab also refreshed the hidden Pack/Gear controls.
         // Preserve that side effect for other tabs; the Inventory renderer already did it.
-        if (targetPanel !== 'inventory') { buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); }
+        if (targetPanel !== 'inventory') { buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlotsWhenShown(); }
         if (targetPanel === 'inventory' && window.__HOBUNJI_DEV_MODE) auditInventorySizing(); // Layout reads are diagnostics, not a requirement to open the menu.
         // The furniture placer button sits in the same fixed top-right
         // corner the open menu panel covers — hide it immediately rather

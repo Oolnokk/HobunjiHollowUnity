@@ -1607,22 +1607,28 @@
     }
   }
 
-  // The inventory opens on Pack, where #invEquipSection is hidden. Building
-  // Gear in the same task held back the menu's first frame, so build it on the
-  // task after that frame instead. Goes through window.EquipmentPanel because
-  // other modules wrap buildEquipmentSlots there.
-  let gearBuildQueued = false;
+  // Everything buildEquipmentSlots draws is hidden outside the Gear tab, and it
+  // is costly enough to stall the menu, so it waits until Gear is shown.
+  let gearBuildPending = false;
   function buildEquipmentSlotsWhenShown() {
     if (document.getElementById('mpInventory')?.classList.contains('inv-mode-gear')) {
-      window.EquipmentPanel.buildEquipmentSlots();
+      gearBuildPending = true;
+      buildPendingEquipmentSlots();
       return;
     }
-    if (gearBuildQueued) return;
-    gearBuildQueued = true;
-    requestAnimationFrame(() => setTimeout(() => {
-      gearBuildQueued = false;
-      window.EquipmentPanel.buildEquipmentSlots();
-    }, 0));
+    gearBuildPending = true;
+    // Opening the menu also unlocks blueprints from owned clothing; that must
+    // not wait for a visit to Gear.
+    ensureGearClothingCollection();
+    window.ClothingWeavingSystem?.learnOwnedBlueprints?.();
+  }
+
+  // Called by the Gear tab button. Goes through window.EquipmentPanel because
+  // other modules wrap buildEquipmentSlots there.
+  function buildPendingEquipmentSlots() {
+    if (!gearBuildPending) return;
+    gearBuildPending = false;
+    window.EquipmentPanel.buildEquipmentSlots();
   }
 
   // Build the equipment slots panel inside #invEquipSection
@@ -2009,7 +2015,8 @@
     },
     previewPackClothingItem: (uid, individual = false) => selectPackClothingItem(uid, true, individual), // Clothing detail-only path used by controller focus.
     buildEquipmentSlots,
-    buildEquipmentSlotsWhenShown, // The Inventory menu renderer's entry point.
+    buildEquipmentSlotsWhenShown, // The menu's entry point; builds now only if Gear is the visible tab.
+    buildPendingEquipmentSlots,
     getClothingStackDebug: () => { // Compact diagnostic usable on mobile without developer tools.
       const items = deps?.getPackClothing?.() || []; // Current saved pack entries are the authority.
       const groups = groupClothingForDisplay(items); // Reports only display counts, not private UID metadata.

@@ -3416,7 +3416,7 @@
         gearTab.classList.toggle('active', mode === 'gear');
       }
       packTab.addEventListener('click', function () { setMode('pack'); });
-      gearTab.addEventListener('click', function () { setMode('gear'); });
+      gearTab.addEventListener('click', function () { setMode('gear'); window.EquipmentPanel?.buildPendingEquipmentSlots?.(); });
     })();
   </script>
   <script>window.HobunjiBootSplash?.mark('Preparing save selection');</script>
