@@ -46,6 +46,7 @@
     canvas.width = source.width || source.naturalWidth || 200;
     canvas.height = source.height || source.naturalHeight || 200;
     canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    window.PortraitHeadResize?.copy(canvas, source); // The head/body recording travels with the pixels.
     return canvas;
   }
 
@@ -345,9 +346,11 @@
     if (art?.headless && data.front) {
       data.front.getContext('2d').clearRect(0, 0, data.front.width, data.front.height);
       data.front.getContext('2d').drawImage(art.headless, 0, 0);
+      window.PortraitHeadResize?.copy(data.front, art.headless); // Body art only: no head art is painted.
       if (art.headlessBack && data.back) {
         data.back.getContext('2d').clearRect(0, 0, data.back.width, data.back.height);
         data.back.getContext('2d').drawImage(art.headlessBack, 0, 0);
+        window.PortraitHeadResize?.copy(data.back, art.headlessBack);
       }
       refreshPortrait(state);
     } else if (state.bones?.length) {
@@ -500,10 +503,12 @@
       if (state.art?.full && data.front) {
         data.front.getContext('2d').clearRect(0, 0, data.front.width, data.front.height);
         data.front.getContext('2d').drawImage(state.art.full, 0, 0);
+        window.PortraitHeadResize?.copy(data.front, state.art.full);
       }
       if (state.originalBack && data.back) {
         data.back.getContext('2d').clearRect(0, 0, data.back.width, data.back.height);
         data.back.getContext('2d').drawImage(state.originalBack, 0, 0);
+        window.PortraitHeadResize?.copy(data.back, state.originalBack);
       }
       refreshPortrait(state);
     }

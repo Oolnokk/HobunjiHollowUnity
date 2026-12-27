@@ -362,14 +362,15 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261227h6c55806"></script>
+  <script src="js/portrait-utils.js?v=20261227h021b6dd"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
-  <script src="js/hat-overflow-plane.js?v=20261226ha1a5875"></script>
+  <script src="js/hat-overflow-plane.js?v=20261227h30ad211"></script>
   <script src="js/portrait-torso-wrap.js?v=20261220hbabd18e"></script>
+  <script src="js/portrait-head-resize.js?v=1"></script>
   <script src="js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
-  <script src="js/png-plane-avatar.js?v=20261220h2bad299"></script>
+  <script src="js/png-plane-avatar.js?v=20261227hf4efa6b"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261225h8d0a908"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -380,14 +381,14 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261227hbcbbcb7"></script>
+  <script src="js/held-action-animations.js?v=20261227h92362b5"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261224hfbb74e6"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261227hb9c593f"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261225h6716c04"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
@@ -524,7 +525,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261224h1411708"></script>
+  <script src="onboarding.js?v=20261227h840a7d1"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -1181,7 +1182,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261226hf15e298"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
-  <script src="js/world-portrait-life.js?v=20261227h700a25c"></script>
+  <script src="js/world-portrait-life.js?v=20261227h0be3ea7"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -3392,7 +3393,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261227hdd9763a"></script>
+  <script src="game.js?v=20261227h6b83c7e"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
