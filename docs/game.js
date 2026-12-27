@@ -36016,6 +36016,7 @@
         busy: () => !window.__hobunjiGameStarted || dialogueOpen || cutscenePreviewActive || farmEditMode || sceneTransDir !== 0 || isPlayerInCombat()
           || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
         npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
+        walker: id => npcWalkers.find(walker => !walker._doorstepVisitor && walker.rec?.id === id), // Table service watches the spouse arrive.
       });
       window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
         hold: () => {
