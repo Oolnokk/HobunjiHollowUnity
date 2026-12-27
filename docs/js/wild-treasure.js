@@ -187,10 +187,10 @@
   // clothing piece — the same clothing-piece/dye generators the General
   // Store's daily stock rolls from (see game.js's generateDailyClothingStock),
   // just freely randomized instead of seeded by day.
-  function rollComboManual(source) {
+  function rollComboManual(source, excludeKeys = null) {
     const roll = window.TechniqueScrolls?.rollComboManeuverManualKey; // Dedicated loot API excludes ordinary treasure, shops and corpses.
     if (!roll || !window.ComboManeuvers?.discoverySources.includes(source) || !_rollTreasureChance('comboManeuverManual', 0.15)) return null;
-    return roll({source, random: deps.rnd});
+    return roll({source, random: deps.rnd, excludeKeys});
   }
 
   function _rollTreasureLootBundle(tier = 1, includeBattleTactic = true, source = 'buried-treasure') {
@@ -426,10 +426,14 @@
         }
         const loot = placement.loot || {}; // Old saves and hand-authored chest placements need not contain any optional new rewards.
         const parts = [];
+        const excludedBonusManuals = new Set(window.TechniqueScrolls?.allComboManeuverManuals?.()
+          .filter(manual => (Number(deps.inventory[manual.key]) || 0) > 0).map(manual => manual.key) || []); // Exclude manuals waiting in the Pack without rerolling the chest's persisted loot.
+        if (loot.comboManualKey) excludedBonusManuals.add(loot.comboManualKey); // The base chest manual must not be repeated by a perfect lock.
         const extraCount = Math.min(4, Math.max(0, Math.floor(Number(lockAward?.bonusDrops) || 0))); // At most four extra single rewards from the same town-value-gated treasure picker.
         for (let extra = 0; extra < extraCount; extra++) {
-          const manualKey = rollComboManual('buriedTreasure'); // Each earned bonus gets its own normal 15% manual chance, independent of the chest's persisted base roll.
+          const manualKey = rollComboManual('buriedTreasure', excludedBonusManuals); // Each earned bonus gets its own normal 15% chance, without duplicating another lesson in this chest.
           if (manualKey && (Number(deps.inventory[manualKey]) || 0) < window.InventoryStacks.MAX_TOTAL) {
+            excludedBonusManuals.add(manualKey); // Later bonus draws cannot choose this already-awarded lesson.
             const grant = () => { // Use the shared grant authority so a manual is never credited past the Pack cap.
               return grantTreasureBundle({ comboManualKey: manualKey }, 'buried-treasure');
             };
