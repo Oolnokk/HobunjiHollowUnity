@@ -52,8 +52,8 @@ assert.ok(double.damage>1&&double.cadence>1);
 assert.ok(triple.lunge>1.5&&triple.damage<1&&triple.cadence>1);
 assert.ok(barrage.damage>1.2&&barrage.cadence>1.9&&barrage.knockback<1);
 const ground=c.get('comboGroundbreaker');assert.ok(totals(ground).damage<1&&totals(ground).damage*ground.footingScale>1.3);
-for(const source of ['corpse','shop','banditChest',undefined])assert.equal(c.rollDiscovery(source,()=>0),null);
-for(const source of ['buriedTreasure','gulletFish']){
+for(const source of ['corpse','shop','dungeonChest',undefined])assert.equal(c.rollDiscovery(source,()=>0),null);
+for(const source of ['buriedTreasure','gulletFish','banditChest']){
   assert.equal(c.rollDiscovery(source,()=>0),'comboAdvancingStrike');
   assert.equal(c.rollDiscovery(source,()=>0,id=>id==='comboAdvancingStrike'),'comboBroadStrike');
   assert.equal(c.rollDiscovery(source,()=>0,()=>true),null);
