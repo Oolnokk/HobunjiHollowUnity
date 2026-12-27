@@ -1688,7 +1688,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const blinkUrl = blinkUrlFor(layer?.url);
     if (blinkUrl) blinkOverlayUrlsByBase.set(layer.url, blinkUrl);
   }
-  const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Usually this canvas's first context: portraits are scanned for bounds, masks and rig rows many times.
+  let ctx = canvas.getContext('2d', { willReadFrequently: true }); // Usually this canvas's first context: portraits are scanned for bounds, masks and rig rows many times.
   // Scale the context when the canvas pixel dimensions differ from the logical render
   // size (e.g. 220×220 cinematic canvases vs the 200×200 logical coordinate space).
   // This keeps all drawing helpers working in the same PORTRAIT_CW×PORTRAIT_CH space
@@ -1700,6 +1700,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   ctx.clearRect(-hatOverflowPad, -hatOverflowPad, PORTRAIT_CW + 2 * hatOverflowPad, PORTRAIT_CH + 2 * hatOverflowPad);
   canvas.hobunjiPortraitGlow = null; // Rebuild/removal must clear stale mask lighting.
   canvas.hobunjiPortraitGlows = null;
+  canvas.hobunjiPortraitRuns = null;
   canvas.hobunjiBeardHoodCutout = null; // Mobile/debug snapshot, reset so changing to an unmasked beard cannot report stale holes.
   canvas.hobunjiBreathingRects = renderOptions?.recordBreathingRects === true ? [] : null; // GPU breathing (js/portrait-gpu-breathing.js) maps the warp grid from these canvas-pixel layer rects.
 
@@ -2230,6 +2231,12 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     return;
   }
 
+  // Head resize (js/portrait-head-resize.js): the same draws, also kept as ordered head/body runs so head art can be sized
+  // apart from the body. Unmarked profiles never leave the ordinary ctx.
+  const layerRecorder = profile.portraitHeadResize === true && !headCosmeticsOnly
+    ? window.PortraitHeadResize?.recorder?.(canvas, ctx) || null : null;
+  const part = (group, hasArt = true) => { if (layerRecorder && hasArt) ctx = layerRecorder.begin(group); };
+
   if (renderBehindView) {
     // Rear view: every hood's trim goes behind the whole body (first in the
     // rear order), so the head, torso and the hood shell all cover it. Trim is any hood layer with the 'trim' role (fur-hood stacks also
@@ -2294,21 +2301,32 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       // plausible rear silhouette instead of leaving the back of the head bald.
       frontHair:     () => drawEmoteLayers(frontHairLayers),
     };
+    const _behindBody = { baseTorso: baseTorsoLayers, torsoClothing: torsoClothingLayers, overwear: overwearLayers, pauldron: pauldronLayers };
+    const _behindHead = { baseLeftArm: baseLeftArmLayers, baseRightArm: baseRightArmLayers, hoodTrim: rearHoodTrim, sideLeft: sideLeftLayers, rightSideHair: rightSideHairLayers, hatUnder: hatUnderLayers, hatOver: hatOverLayers, snowgoggles: behindSnowgogglesLayers, hairBack: preBackLayers, frontHair: frontHairLayers };
     for (const key of (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER)) {
+      const bodyList = _behindBody[key], headList = _behindHead[key];
+      part(bodyList ? 'body' : key === 'baseLeftArm' || key === 'baseRightArm' ? 'arm' : 'head', bodyList ? bodyList.length : headList ? headList.length : key === 'hood' ? hoodLayers.length + hoodBackLayers.length : true);
       _behindDraw[key]?.();
     }
+    if (layerRecorder) ctx = layerRecorder.finish();
     if (_needsScale) ctx.restore();
     return;
   }
 
+  part('head', preBackLayers.length);
   drawEmoteLayers(preBackLayers);
   if (!headCosmeticsOnly) {
+    part('arm', baseLeftArmLayers.length); // Both arm sprites are sized and placed with the head.
     drawBreathingLayers(baseLeftArmLayers);
+    part('body');
     drawBreathingLayers(baseTorsoLayers);
+    part('arm', baseRightArmLayers.length);
     drawBreathingLayers(baseRightArmLayers);
+    part('body', torsoClothingLayers.length + overwearLayers.length);
     drawBreathingLayers(torsoClothingLayers);
     drawBreathingLayers(overwearLayers);
   }
+  part('head');
   drawBreathingLayers(hoodBackLayers); // Rear hood cloth must sit behind the skull/head; front opening is drawn later with ordinary hood layers.
   const cutoutApi = window.PortraitBeardHoodCutout;
   const beardAuthoring = resolveBeardHoodAuthoring(facialHair, resolvedFighter);
@@ -2523,13 +2541,16 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     drawBreathingLayers(hoodLayers);
   }
   drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
+  part('body', pauldronLayers.length);
   if (!headCosmeticsOnly) drawEmoteLayers(pauldronLayers);
+  part('head', aboveHoodBelowHatUrLayers.length + hatOverLayers.length);
   for (const mid of aboveHoodBelowHatUrLayers) {
     const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;
     const img = imgMap.get(activeUrl) || imgMap.get(mid.url);
     if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), 'none', 1, activeUrl);
   }
   drawEmoteLayers(hatOverLayers);
+  if (layerRecorder) ctx = layerRecorder.finish();
   if (_needsScale) ctx.restore();
 }
 
@@ -3949,6 +3970,7 @@ async function preloadAllPortraitSprites(cosmeticsData) {
 window.setPortraitConfig = setPortraitConfig;
 window.resolvePortraitAssetUrl = resolvePortraitAssetUrl; // Shared by material processors that must resolve source art through the same asset root as portrait rendering.
 window.getPortraitFighters = () => FIGHTERS;
+window.getPortraitSpeciesParents = speciesId => _speciesParentChain(speciesId); // Nearest first, from the species files' parentSpecies.
 window.preloadAllPortraitSprites = preloadAllPortraitSprites;
 window.preloadPortraitAsset = loadImg; // Startup full preload uses the same authored source cache as profile rendering.
 window.getPortraitXformPreset = getPortraitXformPreset;

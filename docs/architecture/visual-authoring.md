@@ -10,6 +10,18 @@ Authored with `docs/tools/beard-hood-cutout/` (Tools hub → Assets → Beard + 
 
 The portrait remains authored 2D artwork. Do **not** introduce a 3D beard, head rig, new X-ray layer, or extra portrait silhouette planes for beard/hood interactions.
 
+## Adult head size is painted at assembly
+
+For adults (player, townsfolk, other NPCs) head size and head height offset are applied to the head art while the portrait texture is put together, not to the rig. The character is still one portrait plane. `js/portrait-head-resize.js` is the only owner.
+
+- Head art is everything except torso, clothing and pauldrons: head, eyes, hair, beard, mask, hood, hat **and both arm sprites** (`armL`, `armR`). It is sized about the neck pivot and keeps its painted place relative to it; shoulders and clothes never move.
+- `portrait-utils.js` records the ordinary draw order as head/arm/body runs. The composite canvas stays complete and unsized, and everything that measures a portrait or draws it as a 2D picture reads that. A new draw stage must call `part('head' | 'arm' | 'body', …)` in both the front and behind views.
+- Code that copies portrait pixels to another canvas must also call `PortraitHeadResize.copy(target, source)`; code that builds a profile for a world avatar must call `PortraitHeadResize.mark(profile, record)` before rendering.
+- Landmarks on the bare head move with the art. Code that anchors to the torso through `resolveSkinnedPixelWorldPosition` passes `surface: 'body'`.
+- Head art sized past the top or sides of the square goes on the hat overflow plane (see **Big hats**), cut from the same recorded runs as the texture so both show the same animation frame. Past the bottom edge it is cut off. Arm sprites are cut at the square.
+- Unchanged: children and babies, adults whose rig body is stretched more than 2× taller than wide (Longoran), split two-card enemies (`combat-bandit.js`) and statues. All of these keep the ordinary scaled rig.
+- Adult body scales in `config/character-rig-scale-defaults.js` are **hand-authored proportions**, not 1:1 copies of the painted art.
+
 - Facial-hair cosmetics may author `hoodCutoutMask` (200×200 run-length encoded pixels) requesting removal of front-hood pixels. A hood cosmetic may independently author `beardCutoutAllowedMask` in the same logical portrait coordinates.
 - A **missing** hood permission mask is backward-compatible: beard requests may remove any occupied front-hood pixel. An explicit **empty** mask protects all front-hood pixels. Painted partial masks permit only marked hood pixels to be removed.
 - At each valid overlap, permission granted means erase the **front hood** there. Permission refused means erase the **beard pixel** instead. Transparent hood pixels are never considered conflicts, and hoods tagged `hides-facial-hair` retain complete beard hiding. Rear hood art is unaffected.

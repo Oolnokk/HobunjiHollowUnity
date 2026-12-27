@@ -386,7 +386,18 @@
     const distributeToSpine = !!rig.headOffsetJoint && !!rig.headScaleJoint
       && Array.isArray(rig.splineNodes) && rig.splineNodes.length === spineApi?.splineNodes
       && typeof spineApi?.applyNeckReach === 'function'; // Only complete seven-node, separately placed game rigs can spread head offsets through the spine; mock/legacy partial rigs keep their prior behavior.
-    if (distributeToSpine) {
+    if (distributeToSpine && rig.headResize) {
+      // Head size and offset are painted into the portrait (js/portrait-head-resize.js): the neck pivot and spine stay put.
+      spineApi.applyNeckReach(rig, 0, modelHeight, composedHunch);
+      applyHeadYOffset(offsetTarget, 0, modelHeight);
+      applyHeadYOffset(target, clampOffset(baseOffset), modelHeight); // Read by the painter.
+      if (found.node?.userData && rig.appliedSpineProfile) {
+        if (composedHunch > 0) found.node.userData.hobunjiSpine = rig.appliedSpineProfile;
+        else delete found.node.userData.hobunjiSpine;
+      }
+      rig.scaledNeckLocal = { ...(rig.neckLocal || {}), y: (Number(rig.neckLocal?.y) || 0) + clampOffset(baseOffset) * modelHeight,
+        deltaY: clampOffset(baseOffset) * modelHeight, relativeHeadScaleY: relativeHeadY };
+    } else if (distributeToSpine) {
       // The 10-bone head-scale joint hangs off the neck joint at the chin pivot,
       // so head size never moves the chin: only the authored head height
       // stretches/compresses the spine. Adding the centroid-based chin delta
@@ -591,6 +602,11 @@
     if (found?.rig?.scaledNeckLocal) delete found.rig.scaledNeckLocal; // Resetting an authored scale also clears derived scaled-head contact diagnostics.
     if (found?.rig?.neckReachAppliedY != null && typeof window.HobunjiCharacterSpine?.applyNeckReach === 'function') {
       window.HobunjiCharacterSpine.applyNeckReach(found.rig, 0, Number(found.modelHeight) || 1, 0); // Clear all scale-induced spine stretch and hunch when resetting a scale preview.
+    }
+    if (target && target !== offsetTarget && Number.isFinite(target.userData?.hobunjiHeadOffsetBaseY)) { // Painted heads keep the offset here.
+      if (compositor) compositor.setSolvedAxis(target, 'position', 'y', target.userData.hobunjiHeadOffsetBaseY);
+      else target.position.y = target.userData.hobunjiHeadOffsetBaseY;
+      target.updateMatrix?.();
     }
     if (offsetTarget) {
       if (Number.isFinite(offsetTarget.userData?.hobunjiHeadOffsetBaseY)) {

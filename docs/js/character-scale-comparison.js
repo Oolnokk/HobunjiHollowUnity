@@ -1550,6 +1550,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       });
     }
     if (!profile) throw new Error(`Could not build a portrait profile for ${npc.name || npc.id}.`);
+    window.PortraitHeadResize?.mark(profile, npc); // Head size painted into the portrait, as in the game.
     const size = Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize) || 200;
     const front = Object.assign(document.createElement('canvas'), { width: size, height: size });
     const back = Object.assign(document.createElement('canvas'), { width: size, height: size });

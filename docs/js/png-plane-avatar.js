@@ -624,6 +624,7 @@
 
   function headScaleWeightAt(y, neckY, modelHeight, pixelX, bounds, turnWeight, blendHeight = modelHeight * .012) {
     if (!bounds) return turnWeight;
+    if (bounds.headPainted) return 0; // Head size is painted into the texture (js/portrait-head-resize.js).
     if (blendHeight > modelHeight * .05) {
       if (bounds.headMask) return bounds.headMask.weightAtPixel(pixelX, (modelHeight / 2 - y) / modelHeight * bounds.headMask.pixelHeight); // Restore the painted head/cosmetics scale influence.
       const fullBelow = modelHeight / 36; // Original full-head margin below the skull.
@@ -1513,10 +1514,11 @@
       z: 0,
     };
     const gatedHeadBounds = headGateBounds(detectedHead.boundsPx, config.headGate, config.speciesId, null, false, config.cosmeticIds); // Species-aware head gate (player and NPC avatars).
+    if (config.resizeHead && gatedHeadBounds) gatedHeadBounds.headPainted = true;
     const posteriorY = spinePosteriorLocalY(config.speciesId, config.gender, modelHeight, config.placementRatio, config.handAttachY);
     const spineBase = spineNeckBase(config.speciesId, config.gender, modelHeight, config.placementRatio, neckLocal, posteriorY, pxH); // The last spine node is 2.5 original portrait pixels below the real head bottom.
     const shoulderLocal = spineShoulderLocal(config.speciesId, config.gender, modelHeight, config.placementRatio, neckLocal, posteriorY); // Keep the original hand/weapon attachment line independently of skinning.
-    const cropBoundsPx = typeof WeakRef === 'function' ? portraitCoverageBounds(
+    const cropBoundsPx = typeof WeakRef === 'function' && !config.resizeHead ? portraitCoverageBounds( // Resized head art can reach past the painted bounds.
       [textures.frontOriginal.image, textures.backForOriginal.image], config.speciesId, config.gender) : null; // Only crop if live repair is supported.
     const geometry = buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, {
       pixelWidth: pxW,
@@ -1574,8 +1576,17 @@
     const group = new THREE.Group();
     group.name = config.name || 'npc_avatar_skinned_plane_assembly_group';
     group.add(skinnedPlane);
+    const headResize = config.resizeHead ? window.PortraitHeadResize.attach({
+      skinnedPlane, headScaleJoint, neckLocal, modelWidth, modelHeight, headCanvas: config.headCanvas, onResize: config.onResize,
+      paint: (face, canvas, options) => {
+        const texture = face === 'back' ? config.textures.backForOriginal : config.textures.frontOriginal;
+        drawVariantCanvas(texture.image, canvas, face === 'back' ? (options.silhouette ? { blackSilhouette: true } : { flipX: true }) : {});
+        texture.needsUpdate = true;
+      },
+    }) : null;
+    headResize?.sync(config.sourceCanvas, config.backCanvas, { silhouette: !config.backCanvas });
     return {
-      group, headOffsetJoint, neckJoint, headScaleJoint, splineNodes, spinePosteriorY: posteriorY, spineBase, shoulderLocalY: shoulderLocal.y, skinnedPlane, skeleton, neckLocal, pivotPx,
+      headResize, group, headOffsetJoint, neckJoint, headScaleJoint, splineNodes, spinePosteriorY: posteriorY, spineBase, shoulderLocalY: shoulderLocal.y, skinnedPlane, skeleton, neckLocal, pivotPx,
       headCentroidPx, headCentroidLocal, headBoundsPx: gatedHeadBounds,
       detectionMethod: detectedHead.method, coverageMode: geometry.userData.coverageMode,
       planeBoundsPx: geometry.userData.planeBoundsPx,
@@ -2206,10 +2217,10 @@
     const modelWidth = Number(portraitRoot.userData?.portraitModelWidth);
     const modelHeight = Number(portraitRoot.userData?.portraitModelHeight);
     const pixelX = Number(sourcePixel?.x);
-    const pixelY = Number(sourcePixel?.y);
+    let pixelY = Number(sourcePixel?.y); // Both move with resized head art below.
     if (![pixelWidth, pixelHeight, modelWidth, modelHeight, pixelX, pixelY].every(Number.isFinite)
       || pixelWidth <= 0 || pixelHeight <= 0 || modelWidth <= 0 || modelHeight <= 0) return null;
-    const renderedPixelX = portraitsFlipped ? pixelWidth - pixelX : pixelX; // Used below so authored attachment landmarks mirror with the UV-flipped portrait.
+    let renderedPixelX = portraitsFlipped ? pixelWidth - pixelX : pixelX; // Used below so authored attachment landmarks mirror with the UV-flipped portrait.
 
     const localPoint = out || skinnedPlane.position?.clone?.() || new THREE.Vector3(); // Use the mesh's actual Three instance in module-based authors; caller output remains allocation-free.
     localPoint.set(
@@ -2235,6 +2246,14 @@
     pixelPositionScratch ||= { // Reused across sequential pixel queries; every caller keeps its own returned/output vector.
       bindPoint: localPoint.clone(), deformed: localPoint.clone(), bonePoint: localPoint.clone(), boneMatrix: skinnedPlane.bindMatrix.clone(),
     };
+    // Face landmarks moved with the resized head art; body anchors (shoulders, waist, perch) say so and stay on the torso.
+    if (sourcePixel.surface !== 'body' && rig.headResize?.isHeadPixel(pixelX, pixelY, pixelWidth, pixelHeight)) {
+      const head = rig.headResize.headTransform();
+      localPoint.x = rig.neckLocal.x + (localPoint.x - rig.neckLocal.x) * head.sx;
+      localPoint.y = rig.neckLocal.y + (localPoint.y - rig.neckLocal.y) * head.sy + head.dy;
+      renderedPixelX = (localPoint.x / modelWidth + .5) * pixelWidth;
+      pixelY = (.5 - localPoint.y / modelHeight) * pixelHeight;
+    }
     const wrapX = localPoint.x, wrapY = localPoint.y; // Bind-space point for the torso wrap's depth offset (js/portrait-torso-wrap.js).
     const torsoWrap = window.HobunjiPortraitTorsoWrap;
     if (sampleSkinnedPortraitSurface(skinnedPlane, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) return torsoWrap ? torsoWrap.addWorldOffset(skinnedPlane, wrapX, wrapY, localPoint) : localPoint;
@@ -2406,7 +2425,13 @@
       ?? { x: fallbackOrbit, y: fallbackOrbit, z: fallbackOrbit };
     const poseOrbitScale = poseOrbitAxes.x; // Scalar compatibility view of the authoring orbit; numeric values are spherical on all axes.
     const anchorZ = options.anchorZ ?? cfg().anchorZ ?? 0;
-    const textures = buildTextureSet(THREE, sourceCanvas, options.backCanvas || options.backImage || null);
+    const suppliedBack = options.backCanvas || options.backImage || null;
+    // A strongly stretched adult body (Longoran) keeps one plane: its raised collar art would stretch out above the head on a body plane.
+    const rigShape = childDimensions ? null : window.HobunjiCharacterRigScale?.scaleFor?.(speciesId, gender);
+    const stretched = rigShape && rigShape.y / rigShape.x > 2;
+    const resizeHead = options.neckRig === true && !stretched
+      ? canResizeHeadArt(sourceCanvas, suppliedBack) : false; // Head size painted into the texture instead of skinned.
+    let textures = buildTextureSet(THREE, sourceCanvas, suppliedBack);
     const root = new THREE.Group();
     root.name = options.name || 'Temporary_NPC_Portrait_Model';
     root.userData = {
@@ -2435,7 +2460,7 @@
           planeWidth: modelWidth, planeHeight: modelHeight, anchorZ, textures, assemblyY, gender, placementRatio, handAttachY: handAttachYEarly,
           sourceCanvas, backCanvas: options.backCanvas || options.backImage || null,
           headCanvas: options.headCanvas, alphaThreshold: options.neckAlphaThreshold,
-          speciesId, headGate,
+          speciesId, headGate, resizeHead, textures, onResize: () => attachHeadOverflow(),
           cosmeticIds: options.cosmeticIds || ['mask', 'hat', 'hood', 'upperFace', 'facialHair'].map(key => options.profile?.[key]?.id).filter(Boolean), // Worn pieces that can override the species head gate.
           name: `${root.name}_skinned_plane_assembly`, meshBudget: options.meshBudget, freezePortrait: !!(options.npcRecord || options.profile?.npcRecord),
         })
@@ -2455,7 +2480,7 @@
           pivotPx: skinnedRig.pivotPx, headCentroidPx: skinnedRig.headCentroidPx,
           headCentroidLocal: skinnedRig.headCentroidLocal, headBoundsPx: skinnedRig.headBoundsPx,
           detectionMethod: skinnedRig.detectionMethod, coverageMode: skinnedRig.coverageMode,
-          planeBoundsPx: skinnedRig.planeBoundsPx,
+          planeBoundsPx: skinnedRig.planeBoundsPx, headResize: skinnedRig.headResize,
         }
       : { available: false };
     root.userData.portraitVerticalPlacementRatio = placementRatio;
@@ -2532,14 +2557,23 @@
     root.userData.portraitAssembly = assembly; // Rigid-assembly parent for js/hat-overflow-plane.js.
     portraitThreeByRoot.set(root, THREE);
     syncPortraitGlow(THREE, root, sourceCanvas);
-    // Hat pixels past the portrait square go on a separate, bounds-free plane
-    // (js/hat-overflow-plane.js); the portrait and its metadata stay unchanged.
-    if (options.profile && options.hatOverflow !== false && window.HatOverflowPlane?.hasHat?.(options.profile)) {
+    function attachHeadOverflow() {
+      if (!options.profile || options.hatOverflow === false || !window.HatOverflowPlane
+        || !(root.userData.neckRig?.headResize || window.HatOverflowPlane.hasHat(options.profile))) return;
       root.userData.hatOverflowReady = window.HatOverflowPlane.attach(THREE, root, {
-        profile: options.profile, backCanvas: options.backCanvas || options.backImage || null,
+        profile: options.profile, backCanvas: root.userData.backCanvas,
       });
     }
+    // Hat (and, for resized heads, any head art) pixels past the portrait square go on a separate, bounds-free plane
+    // (js/hat-overflow-plane.js); the portrait and its metadata stay unchanged.
+    attachHeadOverflow();
     return root;
+  }
+
+  // Both faces need recorded head runs, and there must be head art to resize.
+  function canResizeHeadArt(front, back) {
+    const api = window.PortraitHeadResize, runs = api?.runsOf?.(front);
+    return !!runs?.some(run => run.head) && (!back || !!api.runsOf(back));
   }
 
   function refreshSinglePlaneAvatarModel(root, sourceCanvas, options = {}) {
@@ -2550,12 +2584,18 @@
     const appearanceChanged = options.refreshCombatAimAnchor === true || nextSource !== root.userData.sourceCanvas || Object.prototype.hasOwnProperty.call(options, 'backCanvas');
     if (appearanceChanged && !options.preserveCombatAimAnchor) refreshCombatAimAnchor(root, nextSource, cfg().handAttachAlphaThreshold);
     root.userData.sourceCanvas = nextSource;
-    drawVariantCanvas(root.userData.frontTexture.image, nextSource);
-    root.userData.frontTexture.needsUpdate = true;
-    syncPortraitGlow(portraitThreeByRoot.get(root), root, nextSource);
-
+    const layers = root.userData.neckRig?.headResize; // Paints both faces itself, with the head art resized.
     const nextBack = options.backCanvas || options.backImage || root.userData.backCanvas;
-    if (!options.frontOnly && nextBack && root.userData.backTexture) {
+    if (!layers) {
+      drawVariantCanvas(root.userData.frontTexture.image, nextSource);
+      root.userData.frontTexture.needsUpdate = true;
+    }
+    syncPortraitGlow(portraitThreeByRoot.get(root), root, nextSource);
+    if (layers) {
+      const silhouette = !!options.refreshSilhouette && root.userData.backTextureUsesSilhouette;
+      layers.sync(nextSource, options.frontOnly ? null : nextBack, { silhouette });
+      if (!options.frontOnly && nextBack) { root.userData.backCanvas = nextBack; root.userData.backTextureUsesSilhouette = false; }
+    } else if (!options.frontOnly && nextBack && root.userData.backTexture) {
       root.userData.backCanvas = nextBack;
       drawVariantCanvas(root.userData.backTexture.image, nextBack, { flipX: true });
       root.userData.backTexture.needsUpdate = true;
