@@ -54,6 +54,14 @@ sixty.meleeAttackFacingCommit=null;sixty.window.__mapEditorOrbitActive=true;
 sixty.updateMobileAutoTargetCamera(1/60);assert.equal(sixty.cameraAzimuthOffsetDeg,blocked,'map editor camera is not overridden');
 sixty.window.__mapEditorOrbitActive=false;sixty.target=null;
 sixty.updateMobileAutoTargetCamera(1/60);assert.equal(sixty.cameraAzimuthOffsetDeg,blocked,'no target leaves the camera unchanged');
+const lunge=tracker(); // A lunge freezes camera tracking until it finishes or is cancelled.
+lunge.updateMobileAutoTargetCamera(1/60);
+const heldYaw=lunge.cameraAzimuthOffsetDeg,heldPitch=lunge.cameraAngleOffsetDeg;
+lunge.player.lunging=true;lunge.desiredYaw=-1;
+lunge.updateMobileAutoTargetCamera(1/60);
+assert.deepEqual([lunge.cameraAzimuthOffsetDeg,lunge.cameraAngleOffsetDeg],[heldYaw,heldPitch],'no turning mid-lunge');
+lunge.player.lunging=false;lunge.updateMobileAutoTargetCamera(1/60);
+assert.notEqual(lunge.cameraAzimuthOffsetDeg,heldYaw,'tracking resumes after the lunge');
 const behind=tracker();behind.desiredYaw=2.5;behind.updateMobileAutoTargetCamera(1/60);
 assert(behind.cameraAzimuthOffsetDeg<0&&Math.abs(behind.cameraAzimuthOffsetDeg)<=35.000001,'1.75x camera-only peak still bounds a behind-camera turn');
 const beforeFast = tracker(8); // Compare the camera turn with the unscaled production integrator.
