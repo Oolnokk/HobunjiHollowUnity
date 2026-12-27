@@ -141,7 +141,7 @@
 
       // UI menu visibility belongs here; feature-owned rendering is registered once and dispatched by panel id.
       window.MenuPanelRenderers?.init?.({
-        inventory: () => { window.AlchemyFlasks?.applyChargeStyle?.(document.getElementById('mpInventory')?.style); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        inventory: () => { window.AlchemyFlasks?.applyChargeStyle?.(document.getElementById('mpInventory')?.style); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlotsWhenShown(); },
         crafting: () => window.CraftingPanel.render(),
         calendar: () => window.CalendarSystem.renderCalendarPanel(),
         map: () => { window.WildernessMap.renderMapPanel(); renderNpcGatheringPanel(); },

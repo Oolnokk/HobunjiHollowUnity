@@ -378,13 +378,24 @@
     deps.buildInventoryGrid(); buildEquipmentSlots(); deps.clearInventoryDetail();
   }
 
+  // Pack and Gear builds ask for every article's name several times, so the
+  // sorted dye list is kept until the catalog itself changes.
+  let dyePrefixCache = { catalog: null, size: -1, labels: [] };
+  function dyePrefixLabels() {
+    const catalog = window.DyeSystem?.getCatalog?.() || [];
+    if (dyePrefixCache.catalog !== catalog || dyePrefixCache.size !== catalog.length) {
+      dyePrefixCache = { catalog, size: catalog.length, labels: catalog
+        .map(dye => String(dye?.label || '').trim())
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length) }; // Longest first so compound shade names win before shorter prefixes.
+    }
+    return dyePrefixCache.labels;
+  }
+
   function stripClothingDyePrefix(label) {
     const text = String(label || '').trim();
     if (!text) return '';
-    const dyeLabels = (window.DyeSystem?.getCatalog?.() || [])
-      .map(dye => String(dye?.label || '').trim())
-      .filter(Boolean)
-      .sort((a, b) => b.length - a.length); // Longest first so compound shade names win before shorter prefixes.
+    const dyeLabels = dyePrefixLabels();
     for (const first of dyeLabels) {
       const pairPrefix = first + ' & ';
       if (text.startsWith(pairPrefix)) {
@@ -1596,6 +1607,24 @@
     }
   }
 
+  // The inventory opens on Pack, where #invEquipSection is hidden. Building
+  // Gear in the same task held back the menu's first frame, so build it on the
+  // task after that frame instead. Goes through window.EquipmentPanel because
+  // other modules wrap buildEquipmentSlots there.
+  let gearBuildQueued = false;
+  function buildEquipmentSlotsWhenShown() {
+    if (document.getElementById('mpInventory')?.classList.contains('inv-mode-gear')) {
+      window.EquipmentPanel.buildEquipmentSlots();
+      return;
+    }
+    if (gearBuildQueued) return;
+    gearBuildQueued = true;
+    requestAnimationFrame(() => setTimeout(() => {
+      gearBuildQueued = false;
+      window.EquipmentPanel.buildEquipmentSlots();
+    }, 0));
+  }
+
   // Build the equipment slots panel inside #invEquipSection
   function buildEquipmentSlots() {
     const sec = document.getElementById('invEquipSection'); // Rendering must never grant gear or write a save; migration happens at character load.
@@ -1980,6 +2009,7 @@
     },
     previewPackClothingItem: (uid, individual = false) => selectPackClothingItem(uid, true, individual), // Clothing detail-only path used by controller focus.
     buildEquipmentSlots,
+    buildEquipmentSlotsWhenShown, // The Inventory menu renderer's entry point.
     getClothingStackDebug: () => { // Compact diagnostic usable on mobile without developer tools.
       const items = deps?.getPackClothing?.() || []; // Current saved pack entries are the authority.
       const groups = groupClothingForDisplay(items); // Reports only display counts, not private UID metadata.
