@@ -2450,7 +2450,10 @@
     const poseOrbitScale = poseOrbitAxes.x; // Scalar compatibility view of the authoring orbit; numeric values are spherical on all axes.
     const anchorZ = options.anchorZ ?? cfg().anchorZ ?? 0;
     const suppliedBack = options.backCanvas || options.backImage || null;
-    const headLayers = options.neckRig === true && options.portraitLayers !== false
+    // A strongly stretched adult body (Longoran) keeps one plane: its raised collar art would stretch out above the head on a body plane.
+    const rigShape = childDimensions ? null : window.HobunjiCharacterRigScale?.scaleFor?.(speciesId, gender);
+    const stretched = options.portraitLayers !== true && rigShape && rigShape.y / rigShape.x > 1.5; // true: an age preview built on an adult model.
+    const headLayers = options.neckRig === true && options.portraitLayers !== false && !stretched
       ? headLayerPlan(sourceCanvas, suppliedBack) : null; // Head art on its own planes; null = the ordinary single composite.
     let textures = headLayers ? buildTextureSet(THREE, headLayers.front, headLayers.back) : buildTextureSet(THREE, sourceCanvas, suppliedBack);
     const root = new THREE.Group();

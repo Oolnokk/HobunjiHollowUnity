@@ -988,13 +988,19 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
 
   const youngStageFor = mode => mode === 'baby' || mode === 'toddler' ? mode : null; // These stages are painted with their own body art.
 
+  // Which preview build a stage needs: baby/toddler art, a split child (only differs for stretched adults), or the adult.
+  function bodyKindFor(rep, stage) {
+    if (youngStageFor(stage)) return 'young';
+    const shape = stage === 'child' ? window.HobunjiCharacterRigScale?.scaleFor?.(rep.species, rep.gender) : null;
+    return shape && shape.y / shape.x > 1.5 ? 'split-child' : 'adult';
+  }
+
   let stageBodySync = null; // One rebuild pass at a time; it follows whatever stage is selected when each preview finishes.
   function syncStageBodies() {
     stageBodySync ||= (async () => {
       const buildId = generation;
       for (;;) {
-        const young = !!youngStageFor(ageMode);
-        const index = entries.findIndex(entry => !!entry.youngBody !== young);
+        const index = entries.findIndex(entry => entry.bodyKind !== bodyKindFor(entry.rep, ageMode));
         if (index < 0 || buildId !== generation) return;
         const old = entries[index];
         const fresh = await buildPreviewEntry(old.rep, buildId);
@@ -1600,7 +1606,8 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     return Number.isFinite(configured) && configured > 0 ? configured : 0.9;
   }
 
-  async function buildPreviewEntry(rep, buildId, youngStage = youngStageFor(ageMode)) {
+  async function buildPreviewEntry(rep, buildId, stage = ageMode) {
+    const youngStage = youngStageFor(stage);
     const rigProfile = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[rep.key];
     if (!rigProfile) throw new Error(`Missing rig profile ${rep.key}.`);
     rigProfile.anatomy ||= {};
@@ -1639,6 +1646,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       modelWidth: baseWidth,
       modelHeight: baseWidth,
       meshBudget: 'npc', // Use the live NPC portrait grid in the comparison.
+      ...(stage === 'adult' ? {} : { portraitLayers: true }), // Every child stage has separate head planes in the game.
       name: `${group.name}_portrait`,
       userData: { source: 'full-character-scale-preview', nonInteractive: true, npcId: rep.npc.id || null },
     });
@@ -1675,7 +1683,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     group.userData.hobunjiAfterScaledHandAttach = () => queueMicrotask(() => { if (entry?.group === group && group.parent) applyPreviewProportions(entry); });
     previewRoot.add(group);
     const measuredBeltline = Number(feet?.restPosteriorY) / modelHeight; // Shared model/leg floor-local coordinates: the unscaled hip divided by the unscaled top.
-    entry = { ...rep, rep: { key: rep.key, species: rep.species, gender: rep.gender, npc: rep.npc }, youngBody: !!youngStage, previewNpc, group, model, feet, spineGuide: null, profile: rigProfile, avatarProfile: avatar.profile, portraitExport: avatar.exportNpc, frontCanvas: avatar.front,
+    entry = { ...rep, rep: { key: rep.key, species: rep.species, gender: rep.gender, npc: rep.npc }, bodyKind: bodyKindFor(rep, stage), previewNpc, group, model, feet, spineGuide: null, profile: rigProfile, avatarProfile: avatar.profile, portraitExport: avatar.exportNpc, frontCanvas: avatar.front,
       basePortraitY: model.position.y,
       beltlineBaseFraction: Number.isFinite(measuredBeltline) && measuredBeltline > .05 && measuredBeltline < .95 ? measuredBeltline : .5 }; // Never invent a modified hip ratio from authored portrait or leg scales. // Shared entry for late age-limb imports, the spine guide and pants.
     applyPreviewProportions(entry); // Preserve both age stage and independent portrait/leg authored scale at spawn.

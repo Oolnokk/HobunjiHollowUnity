@@ -27,4 +27,5 @@ const lineup = read('js/character-scale-comparison.js');
 assert(lineup.includes('syncStageBodies();'), 'changing stage rebuilds previews whose body art differs');
 assert(lineup.includes('group.userData.hobunjiAfterScaledHandAttach ='), 'late hands do not reset a preview to adult scale');
 assert(read('js/character-rig-scale.js').includes('hobunjiAfterScaledHandAttach?.()'));
+assert(read('js/png-plane-avatar.js').includes('!stretched'), 'strongly stretched adult bodies keep one portrait plane');
 console.log('PASS full-scale stage parity: young body art, width-following hand anchors, stage scale after hand attach');
