@@ -33,7 +33,7 @@ assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
 const flat = new Uint8ClampedArray(width * height * 4).fill(200);
 window.WoodEngraving.cutPixels(flat, wood, carved, width, height);
 const values = Array.from(carved.keys()).filter(p => carved[p]).map(p => flat[p * 4]);
-const dark = values.filter(v => v < 95).length;
+const dark = values.filter(v => v < 166).length; // Halfway between the band (177) and the core (154).
 assert(dark > 0 && values.length - dark > dark, `band ${values.length - dark} vs core ${dark}`);
 
 // A generated line runs on through the sprite's soft ink edge, not into wood or air.
@@ -56,15 +56,16 @@ const sliver = new Uint8Array(100); sliver[11] = 1;
 assert.strictEqual(window.WoodEngraving.tidyCarving(sliver, new Uint8Array(100).fill(1), 10, 9)[11], 0);
 // The step between band and core is feathered, not a hard edge.
 assert(new Set(values).size > 4, 'no in-between tones');
-console.log('wood engraving: ok');
-
-// The art's own highlight is muted inside a cut and left alone outside it.
+// Painted shadows carry into a cut; painted highlights don't.
 const art2 = new Uint8ClampedArray(width * height * 4);
 for (let i = 0; i < art2.length; i += 4) art2.set([160, 120, 80, 255], i);
-for (const x of [2, 15]) art2[(15 * width + x) * 4] = 240;
-window.WoodEngraving.cutPixels(art2, wood, carved, width, height, {});
-assert.strictEqual(art2[(15 * width + 2) * 4], 240);
-assert(art2[(15 * width + 15) * 4] - art2[(15 * width + 14) * 4] >= 50, 'most of an 80-step highlight survives');
+for (const [x, value] of [[2, 240], [14, 100], [16, 240]]) art2[(15 * width + x) * 4] = value;
+window.WoodEngraving.cutPixels(art2, wood, carved, width, height);
+const r2 = x => art2[(15 * width + x) * 4];
+assert.strictEqual(r2(2), 240, 'uncarved wood is untouched');
+assert(r2(15) - r2(14) >= 50, 'the 60-step shadow survives');
+assert(Math.abs(r2(16) - r2(15)) <= 3, 'the highlight is planed away');
+console.log('wood engraving: ok');
 
 // Black ink is left out of the cell stencil, so it walls cells off from each other.
 const art = new Uint8ClampedArray([90, 70, 50, 255, 0, 0, 0, 255, 40, 160, 170, 255, 90, 70, 50, 0]);

@@ -8,8 +8,8 @@
 //   * clothing — every non-outline pixel of a cosmetic authored `material: wood`,
 //     except its purple pixel-dye cords.
 // Carved masses step darker toward their middles and get the same thick black pattern
-// outline as weaving/verdigris. Shading only multiplies the pixel underneath,
-// and inside a cut the source art's own contrast is added back on top. Each
+// outline as weaving/verdigris. A cut subtracts darkness from the art
+// underneath, keeping its painted shadows but not its highlights. Each
 // black-outline-enclosed cell gets the pattern at its own x offset.
 //
 // Saves: tools keep gearInventory.toolCarvings[itemKey]; clothing keeps
@@ -22,9 +22,8 @@
   const HEX_TOLERANCE = 14; // RGB distance; wide enough for anti-aliasing inside a wood fill, short of the dark teal metal.
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
-  const CARVED_SHADING_KEPT = .8; // Share of the source art's own light and shade added back inside a cut.
   const ZONE_LIP = 1, ZONE_BAND = 2, ZONE_CORE = 3; // Inside a cut, outside in.
-  const CARVED_LIP = .95, CARVED_CORE = .3; // Brightness of the lip and the deep cut; neither exceeds the wood.
+  const CARVED_LIP_SHADE = 5, CARVED_CORE_SHADE = 46; // Levels (of 255) subtracted beside an outline and in the deep cut.
   const CARVED_CORE_SHARE = .38; // Most of a mass inside its lip that may take the darkest tone.
   const LIP_PIXELS = 1.5; // Width of the light lip between an outline and the mid band.
   const SOFT_INK_MAX = 64; // Brightest channel of the soft edge around authored ink.
@@ -282,10 +281,12 @@
         cut++;
         const { average, darkest } = tones[p];
         for (let c = 0; c < 3; c++) {
-          const deep = average[c] * CARVED_CORE;
-          const band = (darkest[c] + deep) / 2; // Halfway between the art's darkest shade and the deep cut.
-          const tone = band + (deep - band) * coreWeight[p] + (average[c] * CARVED_LIP - band) * lipWeight[p];
-          data[i + c] = tone + (data[i + c] - average[c]) * CARVED_SHADING_KEPT; // The art's own contrast rides on top, not scaled down with the tone.
+          // Darkness is subtracted from the art, so its painted shadows deepen with the cut; its highlights are planed away.
+          const shadowed = Math.min(data[i + c], average[c]);
+          const deep = Math.min(CARVED_CORE_SHADE, average[c] * .75); // Capped so very dark wood isn't crushed flat.
+          const band = (average[c] - darkest[c] + deep) / 2; // Lands halfway between the darkest painted shade and the deep cut.
+          const shade = band + (deep - band) * coreWeight[p] + (Math.min(CARVED_LIP_SHADE, deep) - band) * lipWeight[p];
+          data[i + c] = shadowed - shade;
         }
         if (outline?.[p]) data[i] = data[i + 1] = data[i + 2] = 0;
       }
