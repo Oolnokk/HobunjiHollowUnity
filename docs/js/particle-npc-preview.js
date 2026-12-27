@@ -19,7 +19,7 @@
   "js/furniture-light-registry.js?v=20261119h1454e19",
   "js/weapon-layer-effects.js?v=20261211he3d9514",
   "config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2",
-  "js/weapon-sprite-assemblies.js?v=20261130flailRestPitch2",
+  "js/weapon-sprite-assemblies.js?v=20261227h787996e",
   "js/motif-store.js?v=20261026templepatterns1",
   "js/pattern-library.js?v=20261026hPlayerDefaults5",
   "js/repo-pattern-library.js?v=20261111h873ccf1",

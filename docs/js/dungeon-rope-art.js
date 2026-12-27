@@ -18,16 +18,14 @@
   const basis = new THREE.Matrix4(); // Reused to form the camera-facing rope quaternion.
   const atlasCanvas = document.createElement('canvas'); // Used for the no-repeat rope lattice on the net frustum.
   atlasCanvas.width = atlasCanvas.height = NET_ATLAS_SIZE;
+  // Neither rope texture asks for sRGB decoding: output is linear, so decoding crushed this dark art to black.
   const atlasTexture = new THREE.CanvasTexture(atlasCanvas); // Shared across all net instances; refreshed on PNG load.
   atlasTexture.wrapS = atlasTexture.wrapT = THREE.ClampToEdgeWrapping;
-  atlasTexture.encoding = THREE.sRGBEncoding;
   const spriteTexture = new THREE.TextureLoader().load(SPRITE_URL, texture => {
     texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
-    texture.encoding = THREE.sRGBEncoding;
     drawNetAtlas(texture.image);
   }, undefined, () => console.warn('[DungeonRopeArt] Missing '+SPRITE_URL));
   spriteTexture.wrapS = spriteTexture.wrapT = THREE.ClampToEdgeWrapping;
-  spriteTexture.encoding = THREE.sRGBEncoding;
 
   function drawNetAtlas(image) {
     const context = atlasCanvas.getContext('2d');

@@ -44,6 +44,7 @@
   const BREACH = Object.freeze({ stuckS: 0.7, reachTiles: 0.75, driftTiles: 0.3, cooldownS: 1.1 }); // Enemies held up by a barricade.
 
   let deps = null, serial = 0, lastEvent = null;
+  let caveMaterial = null; // Unlit planks for dark areas, shared by every barricade there.
   const barricades = []; // Oldest first; all in the current area.
   let owner = null, charges = TUNING.maxCharges, recharge = 0; // Belongs to the character's gear record, like the other tactic pools.
   const lastSwing = new WeakMap(); // actor -> game time of the last swing that counted.
@@ -67,7 +68,7 @@
   }
   function chargeStatus() {
     const full = charges === TUNING.maxCharges;
-    return { charges, maxCharges: TUNING.maxCharges, active: barricades.length,
+    return { charges, maxCharges: TUNING.maxCharges, active: barricades.filter(b => !b.fixed).length,
       rechargeSeconds: full ? 0 : Math.max(0, TUNING.rechargeS - recharge), rechargeProgress: full ? 1 : recharge / TUNING.rechargeS };
   }
   function chargeDisplayCode() { return charges * 101 + Math.min(99, Math.floor(100 * recharge / TUNING.rechargeS)); } // Same packing as AlchemyFlasks.
@@ -118,7 +119,8 @@
       const ground = deps.getGroundY?.(x, y);
       if (!Number.isFinite(ground) || deps.canPlaceBarricade?.(col, row) !== true) return false; // The wall ends at the first obstacle.
       if (!stepClear(actor, col, row)) return false;
-      if (barricades.length >= TUNING.maxActive) destroy(barricades[0], 'oldest');
+      const own = barricades.filter(b => !b.fixed); // Walls somebody else built do not count.
+      if (own.length >= TUNING.maxActive) destroy(own[0], 'oldest');
       build({ area, col, row, dx, dz, ground });
       if (charges === TUNING.maxCharges) recharge = 0;
       charges--;
@@ -140,6 +142,21 @@
     return deps.movePlayerTo?.(nx * tile, nz * tile) !== false;
   }
 
+  // Caves and mines have next to no scene light, so the lit fence-post wood draws
+  // black there; show the same PNG unlit and undecoded instead, like cave stone.
+  function boardMaterial(T) {
+    if (deps.isDarkArea?.() !== true) return undefined; // JuryRiggedWalls' own lit wood.
+    if (!caveMaterial) {
+      const map = new T.TextureLoader().load('assets/textures/carved_smooth.png');
+      const factory = window.HobunjiSpritePngSurface;
+      caveMaterial = factory?.makeMaterial
+        ? factory.makeMaterial(T, map, 'battle_barricade_unlit', { transparent: false, alphaTest: 0, depthWrite: true })
+        : new T.MeshBasicMaterial({ map });
+      caveMaterial.side = T.DoubleSide;
+    }
+    return caveMaterial;
+  }
+
   // dx, dz: the way the face looks, away from its builder.
   function build({ area, col, row, dx, dz, ground }) {
     const height = TUNING.height, b = { height, dx, dz, id: 'battle_barricade_' + (++serial), area, col, row, x: col + 0.5, z: row + 0.5, y: ground,
@@ -156,6 +173,23 @@
     return b;
   }
 
+  // A wall nobody owns (js/bandit-cave-barricades.js): no charge, no limit, and bandits leave it standing.
+  function raiseFixed({ area, col, row, dx, dz, onDestroyed }) {
+    if (!deps || deps.getCurrentArea() !== area || at(col, row)) return null;
+    const ground = deps.getGroundY?.((col + 0.5) * tilePx(), (row + 0.5) * tilePx());
+    if (!Number.isFinite(ground) || !deps.getActiveScene?.()) return null;
+    const b = build({ area, col, row, dx, dz, ground });
+    b.fixed = true; b.onDestroyed = onDestroyed;
+    return b;
+  }
+  // Still up, in the scene being played.
+  const standing = b => barricades.includes(b) && b.group?.parent === deps?.getActiveScene?.();
+  // Where a shooter stands on the back panel, high enough to fire over the face.
+  function postAt(b) {
+    const rise = 1.05, depth = RAMP_FOOT + slant * rise, tile = tilePx();
+    return { x: (b.x + b.dx * (depth - 0.5)) * tile, y: (b.z + b.dz * (depth - 0.5)) * tile, surfaceY: b.y + rise };
+  }
+
   function buildVisual(b, scene) {
     const T = window.THREE, top = b.y + b.height, foot = b.y - 0.06;
     // A point `depth` into the tile and `along` the wall, counted so that panels wind towards the side they face.
@@ -165,7 +199,7 @@
     b.group = window.JuryRiggedWalls.buildGroup(T, [ // No short boards: the ramp has to reach the face, and the face to stand above it.
       { id: 'face', reach: [1, 1.04], corners: [point(PEAK, -half, foot), point(PEAK, half, foot), point(PEAK, half, top), point(PEAK, -half, top)] },
       { id: 'ramp', reach: [1, 1.01], corners: [point(RAMP_FOOT, half, foot), point(RAMP_FOOT, -half, foot), point(MEET, -half, rampTop), point(MEET, half, rampTop)] },
-    ], { seed: b.id });
+    ], { seed: b.id, material: boardMaterial(T) });
     b.group.name = 'BattleBarricade';
     b.boards = b.group.children.find(child => child.isInstancedMesh);
     const matrix = new T.Matrix4(), color = new T.Color();
@@ -252,13 +286,13 @@
   // One swing damages one barricade: the nearest it reaches.
   function sweepMelee(opts = {}) {
     const actor = opts.actor;
-    if (!barricades.length || !actor || opts.lungeContact || opts.debugOnly || actor.isCompanion || !(opts.rangePx > 0) || climbedBy(actor)) return false; // Swings from on top go over it. // The committed swing follows a lunge's contact probe.
+    if (!barricades.length || !actor || opts.lungeContact || opts.debugOnly || actor.isCompanion || !(opts.rangePx > 0) || climbedBy(actor) || actor.rampartPost) return false; // Swings from on top go over it. // The committed swing follows a lunge's contact probe.
     if (now() - (lastSwing.get(actor) ?? -Infinity) < TUNING.swingGapS) return false;
     const tile = tilePx(), ax = actor.x / tile, az = actor.y / tile;
     let nearest = null, best = Infinity;
     for (const b of barricades) {
       const d = gapTo(b, ax, az);
-      if (d >= best || !window.Combat?.meleeHit?.(actor, null, { ...opts, targetBox: b.box, debug: false })) continue;
+      if ((b.fixed && actor.isBandit) || d >= best || !window.Combat?.meleeHit?.(actor, null, { ...opts, targetBox: b.box, debug: false })) continue;
       nearest = b; best = d;
     }
     if (!nearest) return false;
@@ -343,6 +377,7 @@
   function destroy(b, reason) {
     const scene = b.group?.parent;
     if (!remove(b)) return;
+    b.onDestroyed?.(reason);
     if (scene) for (const h of [0.25, 0.75]) window.CratePiles?.woodBurst?.(scene, b.x, b.y + b.height * h, b.z);
     window.AudioSystem?.playWeaponHitSfx?.('blunt', b.x * tilePx(), b.z * tilePx(), b.area, undefined, 'medium', false, b.y + b.height / 2);
     lastEvent = { kind: 'destroyed', id: b.id, reason };
@@ -380,7 +415,7 @@
     let nearest = null, best = BREACH.reachTiles;
     for (const b of barricades) {
       const d = gapTo(b, x, z);
-      if (d > best || (b.x - x) * dx + (b.z - z) * dz <= 0) continue;
+      if (b.fixed || d > best || (b.x - x) * dx + (b.z - z) * dz <= 0) continue;
       nearest = b; best = d;
     }
     return nearest;
@@ -403,8 +438,12 @@
     syncOwner();
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
     tickCharges(step);
+    if (barricades.some(b => b.area !== area)) { // They last as long as the character stays.
+      for (const b of [...barricades]) if (b.area !== area) remove(b);
+      stuck = new WeakMap();
+    }
+    if (deps) window.BanditCaveBarricades?.tick(step, area, deps);
     if (!barricades.length) return;
-    if (barricades[0].area !== area) { clear(); stuck = new WeakMap(); return; } // They last as long as the character stays.
     for (const b of [...barricades]) {
       if (b.burnLeft === null) continue;
       for (const flame of b.flames) flame.update(step);
@@ -445,7 +484,8 @@
   }
   // Collider ids a shot this actor looses now flies past, or null.
   function shotPass(actor) {
-    const wall = firingOver(actor);
+    const post = actor?.rampartPost?.barricade; // A bandit up on a wall shoots over it too.
+    const wall = post ? [post] : firingOver(actor);
     return wall.length ? new Set(wall.map(b => b.id)) : null;
   }
   // The same wall, for the reticle: its planks must not pull the aim onto themselves.
@@ -472,6 +512,6 @@
     return meshes;
   }
 
-  window.BattleBarricades = { TUNING, init, place, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
+  window.BattleBarricades = { TUNING, init, place, raiseFixed, standing, postAt, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
     debugSnapshot: () => ({ lastEvent, ...chargeStatus(), barricades: barricades.map(b => ({ id: b.id, area: b.area, col: b.col, row: b.row, dx: b.dx, dz: b.dz, y: b.y, height: b.height, hits: b.hits, burnLeft: b.burnLeft, planks: b.pieces.length })) }) };
 })();
