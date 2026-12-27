@@ -428,7 +428,15 @@
         const parts = [];
         const extraCount = Math.min(4, Math.max(0, Math.floor(Number(lockAward?.bonusDrops) || 0))); // At most four extra single rewards from the same town-value-gated treasure picker.
         for (let extra = 0; extra < extraCount; extra++) {
-          const trinketKey = rollBuriedTrinket(tier, true); // A successful bonus trinket replaces this single metal/gold bonus.
+          const manualKey = rollComboManual('buriedTreasure'); // Each earned bonus gets its own normal 15% manual chance, independent of the chest's persisted base roll.
+          if (manualKey && (Number(deps.inventory[manualKey]) || 0) < window.InventoryStacks.MAX_TOTAL) {
+            const grant = () => { // Use the shared grant authority so a manual is never credited past the Pack cap.
+              return grantTreasureBundle({ comboManualKey: manualKey }, 'buried-treasure');
+            };
+            const labels = window.WorldPopupText?.withBonusReward ? window.WorldPopupText.withBonusReward(grant) : grant();
+            if (labels?.length) { parts.push(...labels.map(label => '✨ ' + label)); continue; }
+          }
+          const trinketKey = rollBuriedTrinket(tier, true); // Bonus trinkets remain collection-aware; capped pools fall back to metal/gold.
           if (trinketKey && window.TrinketSystem?.claimLoot) {
             const claim = () => {
               const labels = window.TrinketSystem.claimLoot({ [trinketKey]: 1 }, 'buried-treasure');
