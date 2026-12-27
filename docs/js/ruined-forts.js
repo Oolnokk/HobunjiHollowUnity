@@ -1646,6 +1646,9 @@
     for (const site of list) { // Below a tilted or broken wall top.
       site.top = tower ? Math.min(RUIN_TOWER_H, plan.roofed ? RUIN_TOWER_H : shearHeight(plan, site.x, site.z) - 0.4)
         : Math.min(site.piece.height, roofY(site.piece, site.x, site.z)) - 0.1;
+      // How the sinking tipped this wall's courses, along the banner's own left to right.
+      const plane = !tower && plan.damage ? root.RuinedFortDamage.planeOf(site.piece) : null;
+      site.slope = plane ? plane.gx * site.nz - plane.gz * site.nx : 0;
     }
     const wallAt = (site, depth) => {
       const p = [site.x, site.top - depth, site.z], { piece } = site;

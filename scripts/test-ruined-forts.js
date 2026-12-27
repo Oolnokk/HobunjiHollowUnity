@@ -450,6 +450,10 @@ assert(roomy.every(f => f.state.damage < damage.WHOLE) && roomy[0].state.damage 
   const battered = banners.swing(d => -banners.STANDOFF + 0.25 * d / 2.5, banners.HEIGHT); // An upright fort wall.
   assert.equal(battered.rest, 0, 'an untipped wall leaves the banner plumb');
   assert(under.rest > 0.1 && under.low > 0.1, `it lies against a wall that juts out ${JSON.stringify(under)}`);
+  // A tilted rod takes the corner under its lower end off the plumb cloth; a level one takes nothing.
+  assert.equal(banners.wedge(0, 1, 2, 100, 200), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(banners.wedge(0.1, 1, 2, 100, 200))), [[0, 10], [100, 0], [0, 0]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(banners.wedge(-0.1, 1, 2, 100, 200))), [[100, 10], [0, 0], [100, 0]]);
   const edge = banners.ragEdge(Math.random, 100, 400);
   assert(edge.every(([x, y]) => x >= -5 && x <= 105 && y > 200 && y <= 400), 'only the foot is torn');
 }

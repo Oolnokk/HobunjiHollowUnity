@@ -1,6 +1,7 @@
 // Huge, ragged copies of the watchhouse wall banner hung on ruined forts: one on
 // each outer side of every tower (where the fort first faced outward) and one
-// either side of the door. Each hangs plumb from its rod, so where the ruin has
+// either side of the door. A rod tilts with the wall it is fixed to, while its
+// cloth still hangs straight down, cut away where it would cross the rod. Where the ruin has
 // tipped a wall out over it there is room to blow to and fro, and where the wall
 // has tipped the other way it lies against the stone. js/ruined-forts.js hands
 // over the wall as it really stands. Loaded before it.
@@ -12,7 +13,6 @@
   // an upright wall never props the cloth, so only a tipped one takes it off plumb.
   const STANDOFF = 0.3;
   const ROD = 0.09;                 // Thickness of the rod; the cloth starts under it.
-  const NOTCH = 0.13;               // Top corners cut away beside the rod, as a share of the width.
   const GAP = 0.05;                 // Cloth never comes nearer the wall than this.
   const GUST = 0.14, WIDE = 0.6;    // Swing out from rest against a wall, and at most where it hangs free.
   const RECIPE = 'config/furniture-authored/watchhouseWallBanner.json';
@@ -82,23 +82,31 @@
     return points;
   }
 
+  // The part of a plumb cloth that would cross a tilted rod: a triangle off the
+  // top corner under the rod's lower end, on a w x h canvas. `slope` is the
+  // rod's rise per unit toward the canvas's right; null when the rod is level.
+  function wedge(slope, width, height, w, h) {
+    const drop = Math.abs(slope) * width / height * h;
+    if (drop < 0.5) return null;
+    const low = slope > 0 ? 0 : w, high = slope > 0 ? w : 0;
+    return [[low, drop], [high, 0], [low, 0]]; // [cut from, cut to, corner]
+  }
+
   // The banner art with its foot torn away (those pixels left clear) and black
   // ink along the tears and the hemmed sides.
-  function raggify(source, rng) {
+  function raggify(source, rng, cut = null) {
     const canvas = document.createElement('canvas');
     const w = canvas.width = source.width, h = canvas.height = source.height;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(source, 0, 0);
     const edge = ragEdge(rng, w, h);
     const trace = () => edge.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    const snip = w * NOTCH;
-    const corners = [[[0, snip], [snip, 0], [0, 0]], [[w - snip, 0], [w, snip], [w, 0]]]; // [cut from, cut to, corner]
     ctx.globalCompositeOperation = 'destination-out';
-    for (const [from, to, corner] of corners) {
+    if (cut) {
       ctx.beginPath();
-      ctx.moveTo(...from);
-      ctx.lineTo(...to);
-      ctx.lineTo(...corner);
+      ctx.moveTo(...cut[0]);
+      ctx.lineTo(...cut[1]);
+      ctx.lineTo(...cut[2]);
       ctx.closePath();
       ctx.fill();
     }
@@ -117,11 +125,11 @@
     ctx.stroke();
     ctx.lineWidth = w * 0.07;
     ctx.strokeRect(0, 0, w, h);
-    ctx.lineWidth = w * 0.09;
-    for (const [from, to] of corners) {
+    if (cut) {
+      ctx.lineWidth = w * 0.09;
       ctx.beginPath();
-      ctx.moveTo(...from);
-      ctx.lineTo(...to);
+      ctx.moveTo(...cut[0]);
+      ctx.lineTo(...cut[1]);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -182,10 +190,14 @@
       const pivot = new T.Group();
       pivot.position.copy(rod);
       pivot.rotation.y = Math.atan2(out.x, out.z); // Local +z is away from the wall.
-      const beam = new T.Mesh(new T.BoxGeometry(site.width + 0.16, ROD, ROD), wood);
+      const slope = site.slope || 0, roll = Math.atan(slope);
+      const rail = new T.Group(); // Fixed to the wall, so it sits as tipped as the masonry courses.
+      rail.rotation.z = roll;
+      const beam = new T.Mesh(new T.BoxGeometry((site.width + 0.16) / Math.cos(roll), ROD, ROD), wood);
       const geometry = new T.PlaneGeometry(site.width, site.height);
-      geometry.translate(0, -site.height / 2 - ROD / 2, 0);
-      const texture = textureOf(T, raggify(source, rng));
+      // The cloth's higher corner reaches up to the rod; the other is cut to its line.
+      geometry.translate(0, -site.height / 2 - ROD / 2 + Math.abs(slope) * site.width / 2, 0);
+      const texture = textureOf(T, raggify(source, rng, wedge(slope, site.width, site.height, source.width, source.height)));
       const options = { side: T.DoubleSide, alphaTest: 0.5 };
       const material = root.HobunjiSpritePngSurface?.makeMaterial?.(T, texture, 'fort-banner', options) || new T.MeshBasicMaterial({ ...options, map: texture });
       material.map = texture;
@@ -205,11 +217,12 @@
       const arm = new T.BoxGeometry(ROD, ROD, STANDOFF); // Holds the rod off the wall, one at each end.
       const arms = [-1, 1].map(end => {
         const bracket = new T.Mesh(arm, wood);
-        bracket.position.set(end * (site.width / 2 + 0.04), 0, -STANDOFF / 2);
+        bracket.position.set(end * (site.width / 2 + 0.04) / Math.cos(roll), 0, -STANDOFF / 2);
         bracket.raycast = () => {};
         return bracket;
       });
-      pivot.add(beam, sheet, ...arms);
+      rail.add(beam, ...arms);
+      pivot.add(rail, sheet);
       banners.add(pivot);
       owned.push(texture, material, geometry, beam.geometry, arm);
     }
@@ -218,5 +231,5 @@
     return banners;
   }
 
-  root.RuinedFortBanners = { sites, swing, ragEdge, raggify, hang, WIDTH, HEIGHT, STANDOFF };
+  root.RuinedFortBanners = { sites, swing, wedge, ragEdge, raggify, hang, WIDTH, HEIGHT, STANDOFF };
 })(typeof window !== 'undefined' ? window : globalThis);
