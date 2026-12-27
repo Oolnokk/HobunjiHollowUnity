@@ -627,7 +627,7 @@
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
   <script src="js/persistent-ground-fire.js?v=20261226hcfb3567"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
-  <script src="js/alchemy-flasks.js?v=20261226h08267f0"></script>
+  <script src="js/alchemy-flasks.js?v=20261227h960798d"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
        redye panel, General Store clothing stock, and treasure loot all
        draw from it. Self-contained aside from deps injected via init(), so
@@ -1016,7 +1016,7 @@
        load before game.js, which calls window.ShippingPanel.init(...)
        during its own setup, and also wires boot-time shipping-tab button
        listeners through window.ShippingPanel.* directly. -->
-  <script src="js/shipping-panel.js?v=20261218hd7f38ca"></script>
+  <script src="js/shipping-panel.js?v=20261227h3b527f9"></script>
   <!-- Settings tab's input-binding rows (window.InputSettingsPanel) — pure
        DOM/state, no other window.* system reads; must load before game.js,
        which calls window.InputSettingsPanel.init(...) and an immediate
@@ -1128,7 +1128,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261226h499f9ed"></script>
+  <script src="js/shattercasks.js?v=20261227h07ee1e3"></script>
   <script src="js/crate-piles.js?v=20261224h77f9ebd"></script>
   <script src="js/hronal-witch-bombs.js?v=20261224h986dc5d"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -1923,7 +1923,7 @@
           <div class="ship-footer" id="shipLeftFooter">Select a player item.</div>
         </div>
 
-        <div class="ship-pane ship-mid">
+        <div class="ship-pane ship-mid" id="shipTransferControls" data-ctrl-detail-panel>
           <div class="ship-transfer-title">Transfer</div>
           <div class="ship-preview"><div class="ship-preview-icon" id="shipPreviewIcon">📦</div><div class="ship-preview-name" id="shipPreviewName">Select item</div></div>
           <div class="ship-direction" id="shipDirection">↔</div>
@@ -1934,7 +1934,7 @@
           </div>
           <button class="ship-transfer-btn" id="shipTransferOne">Move 1</button>
           <button class="ship-transfer-btn" id="shipTransferHalf">Move Half</button>
-          <button class="ship-transfer-btn" id="shipTransferStack">Move Stack</button>
+          <button class="ship-transfer-btn" id="shipTransferStack" data-ctrl-default>Move Stack</button>
           <button class="ship-close-btn" id="shipCloseBtn">Close</button>
         </div>
 

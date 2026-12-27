@@ -1,6 +1,6 @@
-// Deterministic aimed splash-flask projectile path. AlchemySystem owns recipe
-// gameplay; this module owns aim state, target-ring presentation, travel,
-// impact querying, and exactly-once inventory consumption at release.
+// Aimed splash flasks. AlchemySystem owns recipe gameplay and RangedWeapons owns
+// flight and collision (the thrown-weapon model); this module owns aim state,
+// presentation, the splash at the contact point, and exactly-once consumption.
 (() => {
   'use strict';
 
@@ -93,19 +93,10 @@
   const PROJECTILE_MIN_TRAVEL_S = 0.42; // Near throws remain responsive.
   const PROJECTILE_MAX_TRAVEL_S = 0.9; // Distant throws remain readable without feeling sluggish.
   const RELEASE_DELAY_S = 0.28; // Authored windup→strike release point.
-  // Shared physical flask and carryable-object ballistic contract.
+  // Paces the holster drop and the landing cue fallback.
   function flightDuration(distanceTiles){
     return Math.min(PROJECTILE_MAX_TRAVEL_S,Math.max(PROJECTILE_MIN_TRAVEL_S,
       PROJECTILE_MIN_TRAVEL_S+Math.max(0,Number(distanceTiles)||0)*.034));
-  }
-  function flightPosition(origin,target,ratio,distanceTiles,out){
-    const t=Math.max(0,Math.min(1,Number(ratio)||0));
-    const arc=Math.sin(Math.PI*t)*Math.min(1.65,.72+Math.max(0,Number(distanceTiles)||0)*.065);
-    const x=origin.x+(target.x-origin.x)*t;
-    const y=origin.y+(target.y-origin.y)*t+arc;
-    const z=origin.z+(target.z-origin.z)*t;
-    if(out?.set){out.set(x,y,z);return out;}
-    return {x,y,z};
   }
   function groundDropPosition(origin,target,ratio){
     const t=Math.max(0,Math.min(1,Number(ratio)||0)); // A feet-targeted holster throw never arcs upward into overhead cover.
@@ -371,12 +362,13 @@
       }
       previous = { x, z, rayY, groundY, above: rayY > groundY + 0.035 };
     }
-    // Looking at or above the horizon has no mathematical ground-plane hit.
-    // Keep the crosshair useful by projecting its horizontal direction to the
-    // maximum throw distance and snapping that endpoint to the live terrain.
+    // No surface under the ray (level or above the horizon): lob along the camera ray.
     const player = deps.getPlayer?.();
     const tile = deps.TILE || 64;
-    return clampTarget(Number(player?.x || 0) + Number(direction.x) / horizontalLength * MAX_THROW_RADIUS_TILES * tile, Number(player?.y || 0) + Number(direction.z) / horizontalLength * MAX_THROW_RADIUS_TILES * tile);
+    const reach = Math.min(INTERACTION_RAY_MAX_DISTANCE, MAX_THROW_RADIUS_TILES / horizontalLength);
+    const x = Number(origin.x) + Number(direction.x) * reach, z = Number(origin.z) + Number(direction.z) * reach;
+    if (!player) return null;
+    return { x: x * tile, y: z * tile, height: Number(origin.y) + Number(direction.y) * reach };
   }
 
   function heldThrowOrigin() {
@@ -388,44 +380,42 @@
     return { x, y:groundAt(x, z) + 1.05, z }; // NPC-compatible fallback used before the held avatar is ready.
   }
 
-  function coveredTarget(worldX, worldY, origin = heldThrowOrigin(), height = null) {
+  // Launch direction from the hand toward a requested aim point (tile units in, world units out).
+  function launchDirection(origin, worldX, worldY, height = null, ray = null) {
     const tile = deps?.TILE || 64;
-    const requested = Number.isFinite(height) ? {x:worldX,y:worldY} : clampTarget(worldX, worldY);
-    const x = requested.x / tile, z = requested.y / tile;
-    const raw = {x,y:Number.isFinite(height)?height:groundAt(x,z),z}; // Retain exact ray height for wall/ceiling hits.
-    const result = window.ThrowCoverTrajectory?.resolve?.(origin,
-      raw,
-      { deps, tile, groundAt, flightPosition, preserveContact:Number.isFinite(height) });
-    const point = result?.target || raw;
-    return { x:point.x * tile, y:point.z * tile, height:point.y, raw, blocked:!!result?.blocked, kind:result?.kind || null };
+    const x = worldX / tile, z = worldY / tile, ground = groundAt(x, z);
+    // A ground aim is raised to where the swept bottle actually touches down, so it is not short.
+    const y = Number.isFinite(height) && height - ground > .2 ? height : ground + .2;
+    return window.RangedWeapons?.thrownAimDirection?.(origin, {x,y,z}, ray) || null;
   }
 
-  function setCoveredAimTarget(worldX, worldY, height = null, exact = false) {
+  function predictedImpact(origin, direction, owner, team, area, actors) {
+    return window.RangedWeapons?.predictThrownFlight?.({origin,direction,owner,team,areaId:area}, {actors}) || null;
+  }
+
+  function setAimTarget(worldX, worldY, height = null, exact = false) {
     if (!aimState) return false;
     const requested = Number.isFinite(height) ? {x:worldX,y:worldY} : clampTarget(worldX, worldY);
     const origin = heldThrowOrigin();
-    const previous = aimState.coverSample;
+    const previous = aimState.aimSample;
     const now = performance.now();
+    aimState.requestedHeight = height;
+    aimState.requestedX = requested.x;
+    aimState.requestedY = requested.y;
     // Reuse short-lived preview results while the camera and throw socket are still.
     if (!exact && previous && previous.height === height && now - previous.at < 120
       && Math.hypot(previous.x - requested.x, previous.y - requested.y) < 2
-      && Math.hypot(previous.origin.x - origin.x, previous.origin.y - origin.y, previous.origin.z - origin.z) < 0.04) {
-      aimState.targetX = previous.target.x;
-      aimState.targetY = previous.target.y;
-      aimState.targetHeight = previous.target.height;
-      aimState.coverBlocked = previous.target.blocked;
-      return true;
-    }
-    const target = coveredTarget(requested.x, requested.y, origin, height);
-    aimState.requestedHeight = height;
-    aimState.targetHeight = target.height;
-    aimState.requestedX = requested.x;
-    aimState.requestedY = requested.y;
-    aimState.targetX = target.x;
-    aimState.targetY = target.y;
-    aimState.coverBlocked = target.blocked;
-    aimState.coverKind = target.kind;
-    aimState.coverSample = { height, x:requested.x, y:requested.y, origin:{x:origin.x,y:origin.y,z:origin.z}, target, at:now };
+      && Math.hypot(previous.origin.x - origin.x, previous.origin.y - origin.y, previous.origin.z - origin.z) < 0.04) return true;
+    const ray = shoulderViewActive() ? deps.getPlayerInteractionRay?.() || window.__hitboxDebug?.interactionRay : null;
+    const direction = launchDirection(origin, requested.x, requested.y, height, ray);
+    const hit = direction && predictedImpact(origin, direction, deps.getPlayer?.(), 'player', aimState.area, true);
+    const tile = deps.TILE || 64;
+    aimState.direction = direction;
+    aimState.targetX = hit ? hit.point.x * tile : requested.x;
+    aimState.targetY = hit ? hit.point.z * tile : requested.y;
+    aimState.targetHeight = hit ? hit.point.y : height;
+    aimState.contactKind = hit?.kind || null;
+    aimState.aimSample = { height, x:requested.x, y:requested.y, origin:{x:origin.x,y:origin.y,z:origin.z}, at:now };
     return true;
   }
 
@@ -436,9 +426,9 @@
     if (hasSurfaceAuthority && !exact && now - (aimState.raySampleAt ?? -Infinity) < 75) return false;
     aimState.raySampleAt = now;
     const target = interactionRayGroundTarget(exact);
-    if (target) return setCoveredAimTarget(target.x, target.y, target.height, exact);
+    if (target) return setAimTarget(target.x, target.y, target.height, exact);
     if (Number.isFinite(aimState.requestedHeight)) { // A ray miss must retire the previous wall hit, not throw at stale coordinates.
-      return setCoveredAimTarget(aimState.manualX ?? aimState.targetX, aimState.manualY ?? aimState.targetY, null, exact);
+      return setAimTarget(aimState.manualX ?? aimState.requestedX, aimState.manualY ?? aimState.requestedY, null, exact);
     }
     return false;
   }
@@ -511,7 +501,7 @@
     aimState = { ...held, area: deps.getCurrentArea?.(), targetX: player.x + Math.cos(direction) * distance, targetY: player.y + Math.sin(direction) * distance, phase: 'aim', releaseT: 0 };
     if (deps.startThrowWindup?.(held.itemKey) === false) { cancelAim('flask-pose-unavailable'); return false; } // Prepare the actual neutral bottle before sampling its release socket.
     aimState.selection=deps.getEquipmentSelectionToken?.(); // Stable ownership even when the final stack disappears.
-    if(!immediate&&!syncShoulderRayTarget())setCoveredAimTarget(aimState.targetX, aimState.targetY);
+    if(!immediate&&!syncShoulderRayTarget())setAimTarget(aimState.targetX, aimState.targetY);
     emitSfx('aimStart', { itemKey: held.itemKey, recipeId: held.definition.id });
     if(!immediate)syncTargetRing();
     deps.refreshActionBar?.();
@@ -523,7 +513,7 @@
     if (!aimState || aimState.phase !== 'aim' || !Number.isFinite(worldX) || !Number.isFinite(worldY)) return false;
     aimState.manualX = worldX; aimState.manualY = worldY; // Retain the legacy cursor fallback without replacing an active 3D hit between ray samples.
     if (Number.isFinite(aimState.requestedHeight)) return true;
-    setCoveredAimTarget(worldX, worldY);
+    setAimTarget(worldX, worldY);
     syncTargetRing();
     return true;
   }
@@ -553,7 +543,7 @@
     syncChargeOwner();
     if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     if (!aimState || aimState.phase !== 'aim' || deps.canContinueFlaskThrow?.()===false) return false;
-    if (!syncShoulderRayTarget(true)) setCoveredAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY, aimState.requestedHeight, true); // Freeze the exact live hit once.
+    if (!syncShoulderRayTarget(true)) setAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY, aimState.requestedHeight, true); // Freeze the exact live hit once.
     syncTargetRing();
     aimState.phase = 'releasing';
     const timing=deps.confirmThrowAnimation?.(aimState.itemKey); // Authored tap timing returned by the real pose adapter.
@@ -635,12 +625,12 @@
     projectile.landingShadow = null;
   }
 
-  function launchPlayerFlask(state,origin,target,groundDrop=false,releaseDelayS=0) {
+  function launchPlayerFlask(state,origin,target,groundDrop=false,releaseDelayS=0,flight=null,flightS=null) {
     const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z); // Scales flight time/arc for the extended shoulder range.
-    const durationS = flightDuration(distanceTiles); // Readable distance-scaled travel time.
+    const durationS = flightS > 0 ? flightS : flightDuration(distanceTiles); // Predicted flight time paces the landing cue; holster drops keep the distance curve.
     const flaskmasterPower = window.TrinketSystem?.combatMultiplier?.('flaskPower') || 1; // Captured at the wearer's throw release; swapping trinkets mid-flight cannot change the payload.
     const flaskmasterRadius = window.TrinketSystem?.combatMultiplier?.('flaskRadius') || 1; // Keeps the flight's impact footprint equal to its authored release-time bonus.
-    const projectile=makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, sourceEntity: deps.getPlayer?.(), area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flaskmasterPower, flaskmasterRadius, groundDrop, releaseDelayS });
+    const projectile=makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, sourceEntity: deps.getPlayer?.(), area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flight, flaskmasterPower, flaskmasterRadius, groundDrop, releaseDelayS });
     if(releaseDelayS>0){
       // Reserve the bottle and its authored sprite now, but keep the second drop invisible until release.
       projectile.mesh.visible=false;
@@ -706,11 +696,15 @@
     // Build the flight sprite before debiting the inventory: a throw that changes the
     // stack's majority must retain the color of the bottle that was thrown.
     const origin = deps.getHeldWorldPosition?.() || { x: deps.getPlayer().x / (deps.TILE || 64), y: groundAt(deps.getPlayer().x/(deps.TILE||64),deps.getPlayer().y/(deps.TILE||64))+1.05, z: deps.getPlayer().y / (deps.TILE || 64) }; // Both ordinary and ranged shortcuts release from the visible bottle socket.
-    const tile = deps.TILE || 64; // Target conversion.
-    const target = Number.isFinite(state.requestedHeight)
-      ? {x:state.requestedX/tile,y:state.requestedHeight,z:state.requestedY/tile}
-      : (()=>{const aim=coveredTarget(state.requestedX ?? state.targetX,state.requestedY ?? state.targetY,origin);return {x:aim.x/tile,y:aim.height,z:aim.y/tile};})(); // Retain exact wall and ceiling contact; live flight owns cover sweep.
-    launchPlayerFlask(state,origin,target);
+    const player = deps.getPlayer();
+    const direction = launchDirection(origin, state.requestedX, state.requestedY, state.requestedHeight,
+      shoulderViewActive() ? deps.getPlayerInteractionRay?.() || window.__hitboxDebug?.interactionRay : null) || state.direction;
+    const flight = direction && window.RangedWeapons?.createThrownFlight?.({origin,direction,owner:player,team:'player',areaId:state.area});
+    if (!flight) { cancelAim('flask-flight-unavailable'); return false; }
+    // Telegraph the world-geometry landing; an actor in the way bursts it early.
+    const landing = predictedImpact(origin, direction, player, 'player', state.area, false);
+    const target = landing ? {...landing.point} : {x:origin.x,y:origin.y,z:origin.z};
+    launchPlayerFlask(state,origin,target,false,0,flight,landing?.timeS);
     if(state.tap){state.phase='recovering';deps.sampleThrowAnimation(state.tap.strikeFrac,false,true);} // Finish the same pose cycle with an empty hand.
     else {aimState=null;if(isQuickRelease){deps.cancelThrowWindup?.();finishQuickFlask('flask-release',true);}}
     if (targetRing) targetRing.visible = false;
@@ -736,17 +730,21 @@
     const landingY = sourceY + dy * clampScale; // Final gameplay-pixel landing Y.
     const sourceGroundY = Number(deps.getGroundY?.(sourceX, sourceY) ?? 0); // Used to launch from a readable chest/hand height above local terrain.
     const origin = { x: sourceX / tile, y: sourceGroundY + 1.05, z: sourceY / tile }; // NPC hand approximation; no player held-item transform is required.
-    const rawTarget = { x:landingX / tile, y:groundAt(landingX / tile, landingY / tile), z:landingY / tile };
-    const covered = window.ThrowCoverTrajectory?.resolve?.(origin, rawTarget, { deps, tile, groundAt, flightPosition });
-    const target = covered?.target || rawTarget; // NPC Flaskers obey the same cover heights, without using the player's aiming state.
-    const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z); // Used to share the player's readable flight-time curve.
-    const durationS = flightDuration(distanceTiles); // Same deterministic travel timing as player flasks.
+    const direction = window.RangedWeapons?.thrownLobDirection?.(origin, {x:landingX / tile, y:groundAt(landingX / tile, landingY / tile) + .5, z:landingY / tile}); // Lob to body height; only NPCs get drop compensation.
+    const area = sourceEntity.areaId ?? deps.getCurrentArea?.();
+    const flight = direction && window.RangedWeapons?.createThrownFlight?.({origin,direction,owner:sourceEntity,team:'enemy',areaId:area});
+    if (!flight) return false;
+    const landing = predictedImpact(origin, direction, sourceEntity, 'enemy', area, false);
+    const target = landing ? {...landing.point} : {x:landingX / tile, y:sourceGroundY, z:landingY / tile};
+    const distanceTiles = Math.hypot(target.x - origin.x, target.z - origin.z);
+    const durationS = landing?.timeS > 0 ? landing.timeS : flightDuration(distanceTiles); // Paces the landing cue.
     const safeTier = Math.max(0, Math.min(4, Math.floor(Number(potencyTier) || 0))); // Used to keep enemy potency inside the stored potion-tier range.
     projectiles.push(makeProjectile({
       itemKey: `npc_flask_${recipeId}_p${safeTier}`,
       payload: { recipeId, potencyTier: safeTier },
       definition,
-      area: sourceEntity.areaId ?? deps.getCurrentArea?.(),
+      area,
+      flight,
       sourceEntity,
       flaskmasterPower: window.TrinketSystem?.statMultiplier?.(sourceEntity, 'flaskPower') || 1, // Snapshot the actual NPC's own gear at launch.
       flaskmasterRadius: window.TrinketSystem?.statMultiplier?.(sourceEntity, 'flaskRadius') || 1,
@@ -758,7 +756,7 @@
       origin,
       target,
     }));
-    lastNpcThrow = { recipeId, potencyTier: safeTier, sourceId: sourceEntity.id || null, targetX: target.x * tile, targetY: target.z * tile, coverBlocked:!!covered?.blocked, at: performance.now() }; // Mobile-safe proof of Flasker loadout use.
+    lastNpcThrow = { recipeId, potencyTier: safeTier, sourceId: sourceEntity.id || null, targetX: target.x * tile, targetY: target.z * tile, at: performance.now() }; // Mobile-safe proof of Flasker loadout use.
     emitSfx('release', { itemKey: `npc_flask_${recipeId}_p${safeTier}`, recipeId, x: origin.x, y: origin.y, z: origin.z, npc: true });
     return true;
   }
@@ -948,21 +946,31 @@
       if(projectile.releaseDelayS>0)continue;
       const flightDt=dt-(projectile.releaseFrameOffsetS||0); // Advance only for the portion of the frame after release.
       if(projectile.releaseFrameOffsetS){projectile.releaseFrameOffsetS=0;if(flightDt===0)continue;}
-      const before = Math.min(1, projectile.t / projectile.durationS); // Previous arc progress for dynamic-cover sweep.
+      const before = Math.min(1, projectile.t / projectile.durationS); // Previous drop progress for the holster cover sweep.
       projectile.t += flightDt;
-      const ratio = Math.min(1, projectile.t / projectile.durationS); // Authoritative destination progress.
-      const sampleFlight=projectile.groundDrop?groundDropPosition:flightPosition; // Rendering and collision must sample exactly the same trajectory.
-      const next = sampleFlight(projectile.origin, projectile.target, ratio, projectile.distanceTiles);
-      const coverHit = window.ThrowCoverTrajectory?.sweepFlight?.(projectile.origin, projectile.target, before, ratio, { deps, groundAt, flightPosition:sampleFlight }); // Follow the true curved path even across a dropped frame.
-      if (coverHit) {
-        projectile.target = { x:coverHit.x, y:coverHit.y, z:coverHit.z }; // Splash at the first cover contact, not through it.
-        projectile.mesh?.position?.set?.(coverHit.x, coverHit.y, coverHit.z);
-        impact(projectile); projectiles.splice(index, 1);
-        continue;
+      const ratio = Math.min(1, projectile.t / projectile.durationS);
+      if (projectile.groundDrop) { // A holster drop is placed at the feet, not thrown: it keeps its short fall so the dodge can leave first.
+        const next = groundDropPosition(projectile.origin, projectile.target, ratio);
+        const coverHit = window.ThrowCoverTrajectory?.sweepFlight?.(projectile.origin, projectile.target, before, ratio, { deps, groundAt, flightPosition:groundDropPosition });
+        if (coverHit) {
+          projectile.target = { x:coverHit.x, y:coverHit.y, z:coverHit.z };
+          projectile.mesh?.position?.set?.(coverHit.x, coverHit.y, coverHit.z);
+          impact(projectile); projectiles.splice(index, 1);
+          continue;
+        }
+        if (ratio >= 1) { impact(projectile, true); projectiles.splice(index, 1); continue; }
+        projectile.mesh?.position.set(next.x, next.y, next.z);
+      } else {
+        const contact = window.RangedWeapons.stepThrownFlight(projectile.flight, flightDt);
+        if (contact) { // The splash sphere is centred on whatever was struck.
+          const onCue = contact.kind === 'ground' && Math.hypot(contact.point.x - projectile.target.x, contact.point.z - projectile.target.z) < .25;
+          projectile.target = contact.point;
+          projectile.mesh?.position?.set?.(contact.point.x, contact.point.y, contact.point.z);
+          impact(projectile, onCue); projectiles.splice(index, 1);
+          continue;
+        }
+        projectile.mesh?.position.set(projectile.flight.x, projectile.flight.y, projectile.flight.z);
       }
-      // Resolve ground contact before visual updates; impact finishes the telegraph after the cue.
-      if (ratio >= 1) { impact(projectile, true); projectiles.splice(index, 1); continue; }
-      if(projectile.mesh)projectile.mesh.position.set(next.x, next.y, next.z); // Shared with physical carried throws.
       projectile.mesh?.rotation.set(projectile.t * 8, 0, projectile.t * 5);
       updateLandingShadow(projectile, ratio);
       projectile.trailAccumulator += flightDt;
@@ -1016,12 +1024,12 @@
   }
 
   function primaryAction() { return aimState ? confirmThrow() : beginAim(true) && confirmThrow(); }
-  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Flask Holster independently rolls up to two stocked flasks, reserves one charge per bottle, and staggers the second by the dual-wield lag. Character changes retire old flask flights.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), pendingHolsterDrops:projectiles.filter(projectile=>projectile.releaseDelayS>0).length, trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput} }; }
+  function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, tapProgress:aimState?.tap?aimState.tap.elapsed/aimState.tap.durationS:null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY, height:aimState.targetHeight } : null, sharedCharges:chargeStatus(), latestChange:'Thrown flasks fly like thrown weapons and splash at the first thing they strike. Flask Holster independently rolls up to two stocked flasks, reserves one charge per bottle, and staggers the second by the dual-wield lag. Character changes retire old flask flights.', contactKind:aimState?.contactKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), pendingHolsterDrops:projectiles.filter(projectile=>projectile.releaseDelayS>0).length, trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastHolsterThrow, lastSfxCue, lastImpact, rangedFlask: {loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput} }; }
 
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,flightPosition,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, shatterBurst, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { chargeStatus,chargeDisplayCode,applyChargeStyle,isThrowingFlask,flightDuration,init,rangedLoadout,assignRangedFlask,selectRangedFlask,rangedFlaskEntries,renderRangedFlaskLoadout,throwSelectedRangedFlask,throwRandomLoadoutFlaskAtFeet,recordRangedInput,rangedFlaskDebug:()=>({loadout:rangedLoadout(),lastThrow:lastRangedThrow,lastAttempt:lastRangedAttempt,lastInput:lastRangedInput}), selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, shatterBurst, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both

@@ -45,7 +45,7 @@ const detonateEnd=code.indexOf('\n  function sweepMelee',detonateStart);
 const detonateBody=code.slice(detonateStart,detonateEnd);
 assert(detonateBody.includes('if(!cask||cask.exploded)return false;') &&
   detonateBody.includes("playObjectSfxKey?.('shattercaskBlast')") &&
-  code.includes("detonate(c,'throw-impact')") &&
+  code.includes("detonate(c,contact.kind==='ground'?'throw-impact':'throw-cover-impact')") &&
   code.includes("detonate(vase,'melee',source)") && // The player-rooted Shattercask chain can snapshot Flaskmaster without changing enemy strike ownership.
   code.includes("const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind)||burden.data?.carryable?.impactHandler;") &&
   code.includes("if(typeof handler==='function')return handler(burden,'projectile')!==false;") &&
@@ -148,7 +148,6 @@ assert(png.includes("skinnedPlane.name = config.name || 'npc_avatar_skinned_plan
   png.includes('new THREE.SkinnedMesh(geometry, [frontMaterial, backMaterial])'),
   'regression covers the real player neck-rig layout, not just a rigid rear mesh');
 assert(code.includes('updateShatterThrow(dt)') &&
-  code.includes('Math.sin(Math.PI*ratio)') &&
   code.includes("inputAction:'action1'") && code.includes("inputAction:'action2'") &&
   code.includes("id!=='btnAction1'&&id!=='btnAction2'") &&
   !code.includes('btnItemAction1') && !code.includes('btnItemAction2') &&
@@ -158,12 +157,8 @@ assert(gameCode.includes('window.Shattercasks?.actionButtons?.()') &&
   gameCode.includes("if(!worldOnly && carriedShattercaskActions)return carriedShattercaskActions.map((button,index)=>({...button,controlState:'burden',inputAction:'action'+(index+1),worldInput:null,worldInteraction:false,fixedInput:true}));") &&
   !code.includes('refreshCarriedArch'),
   'normal action-bar computation renders the carry controls without extra mobile buttons');
-const flaskThrowCode=fs.readFileSync(path.join(root,'docs/js/alchemy-flasks.js'),'utf8');
-assert(flaskThrowCode.includes('function flightDuration(distanceTiles)') &&
-  flaskThrowCode.includes('function flightPosition(origin,target,ratio,distanceTiles,out)') &&
-  code.includes('window.AlchemyFlasks?.flightDuration?.(distanceTiles)') &&
-  code.includes('window.AlchemyFlasks.flightPosition('),
-  'Shattercask uses the authoritative flask projectile duration and 3D flight curve');
+assert(code.includes('window.RangedWeapons?.predictThrownFlight?.') && code.includes('window.RangedWeapons.stepThrownFlight('),
+  'Burdens preview and fly on the shared thrown-weapon flight');
 assert(code.includes('beginSharedThrowVisual()') &&
   code.includes('releaseSharedThrowVisual()') &&
   code.includes('window.HeldActionAnimations?.throwFlask') &&
@@ -827,11 +822,11 @@ async function arenaScenario() {
   // Non-cask Burdens still use their legacy carrier-specific ordering.
   const legacy=game.Shattercasks.registerHangingBurden({id:'legacy-carry-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
   assert(game.Shattercasks.pickUp(legacy));
-  let crateSurfaceQueries=0; // A non-explosive crate must not aim at a high wall and become suspended there.
+  let crateSurfaceQueries=0; // Every carried object aims like a thrown weapon; struck walls drop it rather than suspend it.
   game.HobunjiRangedCameraFocus={firstSurfacePoint(){crateSurfaceQueries++;return {x:3,y:10,z:3};}};
   assert(game.Shattercasks.startShatterAim());
-  assert.equal(crateSurfaceQueries,0,'non-explosive crates retain ground targeting');
-  assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.surfaceHit,false);
+  assert(crateSurfaceQueries>0,'crates share the weapon-like surface aim');
+  assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.surfaceHit,true);
   game.Shattercasks.cancelShatterAim();delete game.HobunjiRangedCameraFocus;
   const legacyMesh=legacy.group.userData.meshById.values().next().value; // Same authored model, different carry policy.
   assert.equal(legacyMesh.material.depthWrite,false);
@@ -947,6 +942,8 @@ async function arenaScenario() {
   assert.equal(blasts[backBlastIndex]?.z,carrierZ,'back explosion uses the carrier exact world Z');
   // Real held Burden input and flight, with a deterministic raised-floor profile for each Witch-bomb tradition.
   delete game.HeldActionAnimations;delete game.RangedWeapons;
+  require('./load-thrown-flight.js')(game,{canOccupyAt:(...args)=>deps.canOccupyAt?deps.canOccupyAt(...args):true,
+    worldSurfaceY:()=>4,getCurrentArea:()=>currentArea,player}); // Real thrown flight; the raised floor is at 4.
   game.performance={now:()=>1000}; // VM has no browser clock; registration captures an unchanged fuse origin.
   const bombKinds=['hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']; // Same production kind keys used by the fuse module.
   game.HronalWitchBombs={isWitchBombKind:kind=>bombKinds.includes(kind),LANDING_CENTER_HEIGHT:.45,BLAST_RADIUS:2.4};
@@ -957,6 +954,7 @@ async function arenaScenario() {
   for(const kind of bombKinds){
     const group=authoredGroup(),impacts=[]; // Record actual shared throw resolution, not a synthetic call to the impact handler.
     group.position.set(1.5,4.45,1.5);
+    group.getWorldPosition=target=>target.set(1.5,5,1.5); // The mock has no parent transforms; pin the raised hand socket.
     const bomb=game.Shattercasks.registerHangingBurden({id:'throw-'+kind,mapId:currentArea,scene:activeScene,group,data:asset,kind,hanging:false,fuseSeconds:10,fallGroundY:()=>4.45,onImpact:(record,cause)=>{impacts.push({cause,y:record.group.position.y});return false;}});
     const fuseStart=bomb.spawnedAtMs;
     assert(game.Shattercasks.pickUp(bomb));
@@ -977,6 +975,7 @@ async function arenaScenario() {
   for(const burden of game.Shattercasks.activeBurdenRecords())game.Shattercasks.discardBurden(burden); // Isolate this physical collision from earlier arena targets.
   const coverGroup=authoredGroup(),coverImpacts=[]; // Record only the real shared falling-burden contact.
   coverGroup.position.set(1.5,4.45,1.5);
+  coverGroup.getWorldPosition=target=>target.set(1.5,5,1.5);
   const coverBomb=game.Shattercasks.registerHangingBurden({id:'throw-live-cover',mapId:currentArea,scene:activeScene,group:coverGroup,data:asset,kind:'hronalWitchBomb',hanging:false,fuseSeconds:10,fallGroundY:()=>4.45,onImpact:(record,cause)=>{coverImpacts.push({cause,y:record.group.position.y});return false;}});
   assert(game.Shattercasks.pickUp(coverBomb));assert(game.Shattercasks.startShatterAim());assert(game.Shattercasks.releaseShatterAim());
   for(let i=0;i<10&&!game.Shattercasks.debugSnapshot().throwFlight;i++)game.Shattercasks.tick(.1);

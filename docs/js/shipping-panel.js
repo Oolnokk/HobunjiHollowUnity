@@ -138,12 +138,24 @@
     deps.buildInventoryGrid();
     buildShippingTransferUI();
     deps.refreshItemScroll();
+    returnControllerToItemGrid();
+  }
+
+  // Controller A on an item enters the transfer column (data-ctrl-detail); a
+  // completed move hands focus straight back to that item slot, or its nearest
+  // neighbour, so shipping a pile never needs Back or a second nest.
+  function returnControllerToItemGrid() {
+    if (document.getElementById('shipTransferControls')?.classList.contains('ctrl-nav-group-active')) {
+      window.ControllerUI?.press?.('cancel');
+    }
   }
 
   function renderShippingGrid(side) {
     const panel = panelCfg();
     const grid = document.getElementById(isBoxSide(side) ? 'shipRightGrid' : 'shipLeftGrid');
     if (!grid || !deps) return;
+    const scroller = grid.parentElement;
+    const scrollTop = scroller?.scrollTop || 0; // Emptying the grid can clamp the scroll to the top mid-rebuild.
     grid.innerHTML = '';
     const keys = getShippingKeys(side);
     keys.forEach(key => {
@@ -154,6 +166,7 @@
       slot.className = 'ship-slot' + (shippingSelected.side === side && shippingSelected.key === key ? ' selected' : '') + (blocked ? ' blocked' : '');
       slot.dataset.side = side;
       slot.dataset.key = key;
+      slot.dataset.ctrlDetail = 'shipTransferControls';
       slot.innerHTML = `<span class="ship-slot-icon">${deps.itemIconForKey?.(key) || def.icon || panel.iconFallback}</span><span class="ship-slot-count">×${count}</span>${isBoxSide(side) ? `<span class="ship-slot-pending">${panel.boxBadge}</span>` : ''}`;
       slot.addEventListener('click', () => selectShippingItem(side, key));
       grid.appendChild(slot);
@@ -164,6 +177,7 @@
       empty.textContent = isBoxSide(side) ? panel.text.boxEmpty : panel.text.noFilterItems;
       grid.appendChild(empty);
     }
+    if (scroller) scroller.scrollTop = scrollTop;
   }
 
   function buildShippingTransferUI() {
