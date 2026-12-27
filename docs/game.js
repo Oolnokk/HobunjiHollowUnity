@@ -35994,6 +35994,17 @@
         isRestoring: () => !!window.FarmEditor?.isRestoringLayout?.(),
         markOutline: _markOutline,
         potColor: DECORATIVE_FURNITURE_DEFS.mealPot.color,
+        onFarm: () => currentArea === 'farm' || currentArea === 'interior',
+        busy: () => !window.__hobunjiGameStarted || dialogueOpen || cutscenePreviewActive || farmEditMode || sceneTransDir !== 0 || isPlayerInCombat()
+          || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
+        npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
+      });
+      window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
+        hold: () => {
+          const before = [menuOpen, paused];
+          menuOpen = paused = true;
+          return () => { [menuOpen, paused] = before; };
+        },
       });
       window.MessengerCoop?.init?.({ // Messenger Bird Coop farm fitting (js/messenger-coop.js).
         scene, worldObjects, TileType, tileSurfaceY, showToast,
