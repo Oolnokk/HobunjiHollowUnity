@@ -1,6 +1,9 @@
 // Household meals. During a meal's hour (breakfast, lunch, dinner) anyone in the household who sits down at a table
 // is served: players, the spouse and the children. The spouse serves one dish for everyone: the food queued in the
-// meal pot for that meal, or else the next cookable favorite recipe made from the farm pantry. Players get the dish's
+// meal pot for that meal, else the favorite the player asked for, else something made from pantry stock that no saved
+// favorite calls for. While the player is at home the spouse asks whether to make a favorite for the next meal. A
+// player with a food buff running chooses between the dish's buffs and resetting their own; a player who missed the
+// meal can eat leftovers from the pot. Players get the dish's
 // food buffs; family members get work points equal to its Gorkunash potluck score (js/work-budget.js). Family members
 // make for the dinner table (else the largest table, else any with a free chair); one who never reaches a chair is
 // fed when the hour ends, so a blocked path or an unloaded farmhouse cannot stop all farmwork.
@@ -23,7 +26,9 @@
   let served = { stamp: '', fed: new Set(), dish: false }; // Mirror of the saved state, so idle ticks read no storage.
   let stockCache = { at: 0, value: false };
   let bowlData = null; // Authored bowl, loaded once.
-  const debug = { lastServe: null, blocked: '', seated: [] };
+  const debug = { lastServe: null, blocked: '', seated: [], lastAsk: null };
+  let leftStamp = ''; // The meal whose bowl the player left for later; cleared when they stand up.
+  let askCheckAt = 0, leftoversCache = { at: 0, value: null };
 
   const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const cooking = () => window.CookingSystem;
@@ -51,6 +56,10 @@
   const currentMeal = () => MEALS.find(meal => meal.hour === hourNow()) || null;
   const stampFor = meal => `${deps.calendar.day}:${meal.id}`;
 
+  // The favorite the player asked the spouse to make for this meal, if any.
+  const requestedFavorite = (data, meal) => (data.state.request?.stamp === stampFor(meal)
+    && cooking().favoriteRecipes.find(entry => entry.id === data.state.request.id)) || null;
+
   // The queued pot food for this meal, else the next favorite the pantry can still make. Mutates `data` only on success.
   function takeDish(data, meal) {
     const slot = data.pot[meal.id];
@@ -64,22 +73,26 @@
       }
     }
     if (!data.state.cook) return null;
-    const menu = cooking().favoriteRecipes;
-    for (let step = 0; step < menu.length; step++) {
-      const index = (data.state.next + step) % menu.length;
-      const dish = cooking().cookFromStock(menu[index], data.pantry);
-      if (!dish) continue;
-      data.state.next = (index + 1) % menu.length;
-      return { source: 'pantry', label: dish.label, stars: dish.stars, score: score(dish.definition, dish.stars), effects: dish.effects };
+    const cooked = (dish, source) => ({ source, label: dish.label, stars: dish.stars, score: score(dish.definition, dish.stars), effects: dish.effects });
+    const favorite = requestedFavorite(data, meal);
+    if (favorite) {
+      const dish = cooking().cookFromStock(favorite, data.pantry);
+      if (dish) { delete data.state.request; return cooked(dish, 'request'); }
     }
-    return null;
+    const spare = cooking().cookSpare(data.pantry, data.state.next);
+    if (!spare) return null;
+    data.state.next = spare.next;
+    return cooked(spare.dish, 'pantry');
   }
+
+  const playerFedId = () => 'player:' + (deps.playerId?.() || ''); // Each co-op player is served once.
 
   // Serves one eater ('player' is the local player). The first serving of a meal takes or cooks its single dish.
   function serve(meal, eaterId) {
     if (!deps || !spouseId()) return null;
     const stamp = stampFor(meal), isPlayer = eaterId === 'player';
-    const fedId = isPlayer ? 'player:' + (deps.playerId?.() || '') : eaterId; // Each co-op player is served once.
+    const fedId = isPlayer ? playerFedId() : eaterId;
+    if (isPlayer && (leftStamp === stamp || window.MealPrompt?.isOpen?.())) return null; // Already asked, or deciding.
     if (served.stamp === stamp && served.fed.has(fedId)) return null;
     const data = read();
     if (data.state.stamp !== stamp) Object.assign(data.state, { stamp, dish: null, fed: [] });
@@ -88,20 +101,125 @@
     data.state.dish ||= takeDish(data, meal);
     const dish = data.state.dish;
     if (!dish) { debug.blocked = 'nothing to serve'; return null; } // Retried while the hour lasts, so restocking still helps.
-    if (isPlayer && Object.keys(dish.effects || {}).length && !cooking().applyFoodEffects(dish.effects)) return null;
+    if (isPlayer) {
+      if (!write(data)) return null; // The dish exists from now on, whatever the player decides.
+      served.dish = true;
+      offerToPlayer(meal, stamp, dish, { title: meal.label, onLeave: () => { leftStamp = stamp; } });
+      return served.fed.has(fedId) ? debug.lastServe : null;
+    }
     data.state.fed.push(fedId);
     if (!write(data)) return null;
     served = { stamp, fed: new Set(data.state.fed), dish: true };
-    stockCache.at = 0;
-    if (isPlayer) deps.showToast?.(`🍲 ${meal.label}: you were served ${dish.label}. Food effects last 24 in-game hours.`, true);
-    else {
-      window.WorkBudget?.feed?.(eaterId, dish.score);
-      deps.showToast?.(`🥣 ${window.RomanceSystem?.helpers?.npcName?.(eaterId) || eaterId} ate ${dish.label} (+${dish.score} work points).`, true);
-    }
+    window.WorkBudget?.feed?.(eaterId, dish.score);
+    deps.showToast?.(`🥣 ${window.RomanceSystem?.helpers?.npcName?.(eaterId) || eaterId} ate ${dish.label} (+${dish.score} work points).`, true);
+    finishServing(meal, eaterId, dish);
+    return debug.lastServe;
+  }
+
+  function finishServing(meal, eaterId, dish) {
+    stockCache.at = 0; leftoversCache.at = 0;
     debug.blocked = ''; debug.lastServe = { meal: meal.id, eater: eaterId, source: dish.source, label: dish.label, score: dish.score };
     deps.saveNow?.(); // Work points and food effects are member data.
     render();
-    return debug.lastServe;
+  }
+
+  // ── The player's bowl ──────────────────────────────────────────────────
+  const effectLines = (effects, hours) => Object.entries(effects).map(([key, stacks]) =>
+    `${cooking().formatEffectStrength?.(key, stacks) || `${key} +${stacks}`} — ${hours} h`);
+
+  // `mode`: 'new' takes the dish's buffs in place of the running ones, 'keep' restarts the running ones instead.
+  // With nothing running (or a dish with no buffs) there is nothing to choose.
+  function eatDish(meal, stamp, dish, mode) {
+    const data = read();
+    if (data.state.stamp !== stamp || data.state.fed.includes(playerFedId())) return false; // A newer meal took its place.
+    const effects = dish.effects || {};
+    if (mode === 'keep') cooking().refreshFoodEffects();
+    else if (Object.keys(effects).length && !(mode === 'new' ? cooking().replaceFoodEffects(effects) : cooking().applyFoodEffects(effects))) return false;
+    data.state.fed.push(playerFedId());
+    if (!write(data)) return false;
+    served = { stamp, fed: new Set(data.state.fed), dish: true };
+    deps.showToast?.(mode === 'keep' ? `🍲 ${meal.label}: you ate ${dish.label}. Your food buff is back to 24 hours.`
+      : `🍲 ${meal.label}: you ate ${dish.label}. Food effects last 24 in-game hours.`, true);
+    finishServing(meal, 'player', dish);
+    deps.refreshInventory?.();
+    return true;
+  }
+
+  function offerToPlayer(meal, stamp, dish, { title, onLeave = () => {} }) {
+    const current = cooking().currentFoodEffects?.() || [];
+    if (!current.length || !Object.keys(dish.effects || {}).length || !window.MealPrompt) return eatDish(meal, stamp, dish);
+    const kept = current.map(effect => `${effectLines({ [effect.key]: effect.stacks }, 24)[0]} (now ${Math.max(1, Math.ceil(effect.remainingHours))} h)`);
+    return window.MealPrompt.open({
+      title: `🥣 ${title}: ${dish.label}`,
+      text: 'You already have a food buff. Which do you want?',
+      choices: [
+        { label: 'Take the new buff', lines: effectLines(dish.effects, 24), run: () => { eatDish(meal, stamp, dish, 'new'); } },
+        { label: 'Reset my current buff', lines: kept, run: () => { eatDish(meal, stamp, dish, 'keep'); } },
+      ],
+      cancelLabel: 'Leave it for now', onCancel: onLeave,
+    });
+  }
+
+  // ── Leftovers ──────────────────────────────────────────────────────────
+  // The last meal's dish, for a player who did not eat it at the table. Gone after a day or once a new meal is served.
+  function leftovers() {
+    if (!deps || !spouseId()) return null;
+    const { stamp, dish, fed } = read().state;
+    const [day, mealId] = String(stamp).split(':');
+    const meal = MEALS.find(entry => entry.id === mealId);
+    if (!dish || !meal || fed.includes(playerFedId())) return null;
+    const age = (deps.calendar.day - Number(day)) * 24 + hourNow() - meal.hour;
+    return age >= 1 && age < 24 ? { meal, stamp, dish } : null; // During its own hour, sit down instead.
+  }
+  function cachedLeftovers() { // The action bar asks often.
+    const now = Date.now();
+    if (now - leftoversCache.at >= 1000) leftoversCache = { at: now, value: leftovers() };
+    return leftoversCache.value;
+  }
+  function eatLeftovers() {
+    const left = leftovers();
+    if (!left) return { ok: false, message: 'There are no leftovers.' };
+    offerToPlayer(left.meal, left.stamp, left.dish, { title: 'Leftover ' + left.meal.label.toLowerCase() });
+    return { ok: true, message: '' };
+  }
+  const leftoversButton = () => ({ icon: '🥣', label: 'Eat leftovers', action: 'obj_leftovers', style: 'secondary', allowed: true });
+
+  // ── Asking for a favorite ──────────────────────────────────────────────
+  // The next meal still to come; breakfast is tomorrow's once dinner is past.
+  function upcomingMeal() {
+    const hour = hourNow(), meal = MEALS.find(entry => entry.hour > hour);
+    return meal ? { meal, stamp: stampFor(meal) } : { meal: MEALS[0], stamp: `${deps.calendar.day + 1}:${MEALS[0].id}` };
+  }
+
+  // Once per meal, while the player is at home and the spouse is awake, between meal hours.
+  function maybeAsk() {
+    if (!deps?.onFarm?.() || !spouseId() || !window.MealPrompt || window.MealPrompt.isOpen() || deps.busy?.()) return false;
+    const hour = hourNow();
+    if (!(hour >= 7 && hour < 22) || currentMeal()) return false;
+    const { meal, stamp } = upcomingMeal();
+    const data = read();
+    if (!data.state.cook || data.state.askedStamp === stamp || stocked(data.pot[meal.id]).length) return false;
+    const options = cooking().favoriteRecipes.filter(favorite => cooking().canCookFromStock(favorite, data.pantry));
+    if (!options.length) return false; // Asked later if the pantry is restocked in time.
+    configure({ askedStamp: stamp });
+    const spouse = spouseId(), mealName = meal.label.toLowerCase();
+    const speaker = { name: window.RomanceSystem?.helpers?.npcName?.(spouse) || 'Your spouse', profile: deps.npcProfile?.(spouse), seatId: spouse };
+    debug.lastAsk = { stamp, options: options.length };
+    return window.MealPrompt.open({
+      speaker,
+      text: `Should I make you one of your favorites for ${mealName}?`,
+      choices: [{ label: 'Yes, please', run: () => window.MealPrompt.open({
+        speaker,
+        text: `Which one should I make for ${mealName}?`,
+        select: { label: 'Favorite', options: options.map(favorite => ({ value: favorite.id, label: cooking().favoriteLabel(favorite) })) },
+        choices: [{ label: 'Make that one', run: id => {
+          configure({ request: { stamp, id } });
+          deps.showToast?.(`🍲 ${speaker.name} will make it for ${mealName}.`, true);
+        } }],
+        cancelLabel: 'Never mind',
+      }) }],
+      cancelLabel: 'No, thank you',
+    });
   }
 
   // Is there anything the household could serve right now? Cached: the schedulers ask often.
@@ -110,7 +228,7 @@
     if (now - stockCache.at < 2000 && stockCache.meal === meal.id) return stockCache.value;
     const data = read();
     const value = (data.state.stamp === stampFor(meal) && !!data.state.dish) || !!stocked(data.pot[meal.id]).length
-      || (data.state.cook && cooking().favoriteRecipes.some(favorite => cooking().canCookFromStock(favorite, data.pantry)));
+      || (data.state.cook && (cooking().canCookSpare(data.pantry) || !!requestedFavorite(data, meal) && cooking().canCookFromStock(requestedFavorite(data, meal), data.pantry)));
     stockCache = { at: now, meal: meal.id, value };
     return value;
   }
@@ -151,17 +269,22 @@
   // Twice a second during a meal hour: serve whoever has actually sat down, and set their bowl in front of them.
   function tick() {
     if (deps) syncPot();
+    if (deps && Date.now() - askCheckAt >= 3000) { askCheckAt = Date.now(); maybeAsk(); }
     const meal = deps && spouseId() && currentMeal();
-    if (!meal) { if (bowls.size) clearBowls(); return; }
+    if (!meal) { leftStamp = ''; if (bowls.size) clearBowls(); return; }
     const household = family();
+    let playerSeated = false;
     for (const table of tables()) {
       for (const member of window.FurnitureTableSystem?.members?.(table.area, table.id) || []) {
-        if (member.id !== 'player' && !household.includes(member.id)) continue;
+        const isPlayer = member.id === 'player';
+        if (!isPlayer && !household.includes(member.id)) continue;
+        playerSeated ||= isPlayer;
         serve(meal, member.id);
-        const fedId = member.id === 'player' ? 'player:' + (deps.playerId?.() || '') : member.id;
-        if (served.stamp === stampFor(meal) && served.fed.has(fedId)) setBowl(member.id, table, member.chairId, member.seatIndex);
+        // The player's bowl is set down as soon as the dish exists, even while they are still choosing.
+        if (served.stamp === stampFor(meal) && (isPlayer ? served.dish : served.fed.has(member.id))) setBowl(member.id, table, member.chairId, member.seatIndex);
       }
     }
+    if (!playerSeated) leftStamp = ''; // Sitting down again offers the bowl again.
   }
 
   // ── Bowls ──────────────────────────────────────────────────────────────
@@ -247,7 +370,10 @@
   // Adds the Meals / "Move pot here" button to a hearth's Cook interaction.
   function hearthInteractable(hearthId, base) {
     if (!deps || !window.HearthMealPot) return base;
-    return window.HearthMealPot.interactable(hearthId, base, { active: !!spouseId(), openMeals: open });
+    return window.HearthMealPot.interactable(hearthId, base, {
+      active: !!spouseId(), openMeals: open,
+      extras: () => cachedLeftovers() ? [{ button: leftoversButton(), run: eatLeftovers }] : [],
+    });
   }
 
   function interactableFor(item) {
@@ -255,8 +381,10 @@
     if (item.key !== POT_FURNITURE) return null;
     return {
       interactIcon: '🍲', interactLabel: 'Meals',
-      getButtons: () => [{ icon: '🍲', label: 'Meals', action: 'obj_meal', style: 'primary', allowed: true }],
+      getButtons: () => [{ icon: '🍲', label: 'Meals', action: 'obj_meal', style: 'primary', allowed: true },
+        ...(cachedLeftovers() ? [leftoversButton()] : [])],
       onAction(action) {
+        if (action === 'obj_leftovers') return eatLeftovers();
         if (action !== 'obj_meal' && action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
         open();
         return { ok: true, message: 'Opened the meal pot.' };
@@ -277,6 +405,16 @@
     if (result?.ok) { deps.refreshInventory?.(); return { ok: true, message: direction === 'deposit' ? 'Stored.' : 'Taken back.' }; }
     return result || { ok: false, message: 'That cannot go in there.' };
   }
+  // The farmhouse hearth cooks from the pantry too (js/cooking-system.js). Null away from home.
+  function pantryStock() { return deps?.onFarm?.() ? read().pantry : null; }
+  // Spends one unit of each { key, stars }; all or nothing.
+  function takeFromPantry(selections) {
+    const data = read();
+    if (!selections.every(({ key, stars }) => cooking().takeStorageQuality(data.pantry, key, 1, stars))) return false;
+    stockCache.at = 0;
+    return deps.commitStore(withMeals(data.store, data), data.store) !== false;
+  }
+
   const stocked = store => Object.keys(store || {}).filter(key => !key.startsWith('__') && store[key] > 0);
   const labelIn = (store, key) => cooking().storedFoodLabel(store, key);
   const packIngredients = () => Object.keys(deps.inventory).filter(key => deps.inventory[key] > 0 && cooking().isPantryIngredient(key));
@@ -336,10 +474,10 @@
     }).join('');
     const rows = (keys, store, action, verb, count) => keys.map(key => `<div class="fm-row"><span>${esc(store ? labelIn(store, key) : deps.itemDefs()[key]?.label || key)} ×${count(key)}</span><button data-meal="${action}|pantry|${esc(key)}|1">${verb} 1</button><button data-meal="${action}|pantry|${esc(key)}|${count(key)}">${verb} all</button></div>`).join('');
     body.innerHTML = `
-      <p style="opacity:.75">Sit at a table during a meal's hour and ${esc(name)} serves you. One dish feeds everyone: you get its food effects, and family get work points equal to its potluck score.</p>
+      <p style="opacity:.75">Sit at a table during a meal's hour and ${esc(name)} serves you. One dish feeds everyone: you get its food effects, and family get work points equal to its potluck score. If you miss it, eat the leftovers at the pot.</p>
       <h3>Meal pot</h3>${queue}
       <h3>Cooking</h3>
-      <p><button data-meal="cook">${data.state.cook ? '✅' : '⬜'} ${esc(name)} cooks your favorite recipes</button><br><span style="opacity:.75">${menu ? `${menu} favorite${menu === 1 ? '' : 's'}, served in turn, from the pantry below.` : 'Favorite a recipe at your hearth to give the household a menu.'}</span></p>
+      <p><button data-meal="cook">${data.state.cook ? '✅' : '⬜'} ${esc(name)} cooks from the pantry</button><br><span style="opacity:.75">${menu ? `Uses only ingredients your ${menu} favorite${menu === 1 ? '' : 's'} do not need, and asks before making one of them.` : 'Favorite a recipe at your hearth to keep its ingredients aside.'}</span></p>
       <p><label>Dinner table <select data-table><option value="">Largest table with a free chair</option>${tables().map(item => `<option value="${esc(item.id)}" ${data.state.tableId === item.id ? 'selected' : ''}>${esc(deps.furnitureName(item.key))} (${item.col}, ${item.row})</option>`).join('')}</select></label></p>
       <h3>Pantry</h3>
       ${rows(stocked(data.pantry), data.pantry, 'withdraw', 'Take', key => data.pantry[key]) || '<p style="opacity:.75">The pantry is empty.</p>'}
@@ -366,7 +504,7 @@
   }
 
   window.FamilyMeals = {
-    MEALS, init, onClockHour, tick, serve, targetFor, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
+    MEALS, init, onClockHour, tick, serve, targetFor, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
     snapshot: () => ({ ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug } }),
   };
 })();

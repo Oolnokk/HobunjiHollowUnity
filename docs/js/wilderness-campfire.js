@@ -413,7 +413,7 @@
   function doCook() {
     const rank = window.PerkSystem?.rank('foraging', 'survivalist') || 0;
     if (!rank) { deps.showToast('You need the Foraging Survivalist perk to cook at a campfire.', false); return; }
-    window.CookingSystem?.openAtHearth({ maxIngredients: rank });
+    window.CookingSystem?.openAtHearth({ maxIngredients: rank, pantry: false }); // The household pantry stays at home.
   }
 
   function doBrew() {
