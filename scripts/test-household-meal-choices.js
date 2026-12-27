@@ -8,8 +8,14 @@ const vm = require('node:vm');
 
 let hour = 9, absolute = 100, store = {}, members = [], prompt = null, onFarm = true;
 const calendar = { day: 1 };
-const table = { id: 't', key: 'tableLong', area: 'interior', col: 2, row: 2, mesh: null };
+class Vector3 { constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); } copy(v) { return Object.assign(this, { x: v.x, y: v.y, z: v.z }); } }
+const table = { id: 't', key: 'tableLong', area: 'interior', col: 2, row: 2, mesh: { position: new Vector3(3, 0, 2.5) } };
+const chair = { id: 'c', key: 'stool', area: 'interior', col: 2, row: 3, mesh: { position: new Vector3(2.5, 0, 3.5), rotation: { y: Math.PI } } };
+const floorPot = { id: 'p', key: 'mealPot', area: 'interior', mesh: { position: new Vector3(8.5, 0, 3.5) } };
+const spouseWalker = { area: 'interior', root: { position: new Vector3() } };
 const win = {
+  THREE: { Box3: class { setFromObject() { return { max: { y: 1 } }; } } },
+  AuthoredFurniture: { load: () => ({ then: done => done({}) }), buildGroup: () => ({ position: new Vector3(), scale: { setScalar() {} } }) },
   CalendarSystem: { getHour: () => hour, getAbsoluteGameHour: () => absolute, isInitialized: () => true },
   RomanceSystem: { getSpouse: () => ({ npcId: 'spouse' }) },
   RomanceFamily: { snapshot: () => ({ children: [] }) },
@@ -27,9 +33,20 @@ const ITEM_DEFS = {}, inventory = {};
 cooking.init({ ITEM_DEFS, inventory, inventoryItems: [], clampInventoryStack() {}, showToast() {}, saveMemberWorldData() {}, random: () => 0.5 });
 meals.init({
   calendar, inventory, loadStore: () => store, saveStore: next => { store = next; return true; }, commitStore: next => { store = next; return true; },
-  saveNow() {}, showToast() {}, itemDefs: () => ITEM_DEFS, furniture: () => [table], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: () => true,
+  saveNow() {}, showToast() {}, itemDefs: () => ITEM_DEFS, furniture: () => [table, chair, floorPot], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: () => true,
   playerId: () => 'me', placeFixture: () => null, onFarm: () => onFarm,
+  walker: () => spouseWalker, sceneFor: () => ({ add: bowl => { bowl.parent = { remove() {} }; } }),
 });
+// Sits the player down and walks the spouse to the pot, then to the marked place.
+const sitAndBeServed = () => {
+  meals.tick();
+  for (let leg = 0; leg < 2; leg++) {
+    const target = meals.targetFor({ id: 'spouse' });
+    if (!target) return;
+    spouseWalker.root.position = new Vector3(target.c + 0.5, 0, target.r + 0.5);
+    meals.tick(); meals.tick();
+  }
+};
 
 // A recipe the player favorites, and a different one its ingredients do not reach.
 const data = win.HobunjiCookingData;
@@ -76,7 +93,9 @@ answer(0, prompt.select.options[0].value);
 assert.equal(meals.maybeAsk(), false, 'not asked twice for one meal');
 
 hour = 12; absolute = 103;
-members = [{ id: 'player', chairId: 'c' }]; meals.tick();
+members = [{ id: 'player', chairId: 'c' }]; sitAndBeServed();
+assert.equal(meals.snapshot().fed.length, 0, 'sitting does not eat');
+meals.chooseFromBowl();
 assert.equal(prompt, null, 'nothing to choose without a running buff');
 let state = meals.snapshot();
 assert.equal(state.dish.source, 'request');
@@ -86,11 +105,13 @@ assert.ok(cooking.currentFoodEffects().length, 'the meal buffs the player');
 // Dinner with a buff running: both options are listed, leaving it keeps the bowl for leftovers.
 members = []; meals.tick();
 hour = 18; absolute = 109;
-members = [{ id: 'player', chairId: 'c' }]; meals.tick();
+members = [{ id: 'player', chairId: 'c' }]; sitAndBeServed();
+assert.equal(prompt, null, 'nothing is asked before Eat');
+meals.chooseFromBowl();
 assert.equal(prompt.choices.length, 2);
 assert.ok(prompt.choices.every(choice => choice.lines.length), 'each option lists its effects');
 answer(-1); meals.tick();
-assert.equal(prompt, null, 'not asked again while still seated');
+assert.equal(prompt, null, 'not asked again unless Eat is used');
 assert.equal(meals.leftovers(), null, 'sit down during the meal hour itself');
 
 hour = 20; absolute = 111; members = [];

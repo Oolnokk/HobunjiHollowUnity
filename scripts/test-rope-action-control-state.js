@@ -85,7 +85,7 @@ assert.deepEqual(brakeEdges,[true,false],'rope input retains Action 2 after the 
 assert.equal(blockedWeaponActions,0,'a rope brake never falls back to a weapon action');
 assert.match(game,/if\(ride\)return context\?\.worldOnly\?\[\]:window\.GameplayInputRouter\.ropeControlButtons\(ride\)/);
 assert.match(game,/if \(ridingRopeControl\(\)\) return null; \/\/ Overlapping world bindings/);
-assert.match(game,/enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused && !ropeRide/);
+assert.match(game,/enabled: \(!sitInteraction \|\| !!seatedBowl\) && !menuOpen && !dialogueOpen && !paused && !ropeRide/);
 assert.match(game,/createRopeControlExecutor\(ropeRide,ridingRopeControl,ropeButtonForAction,setRopeControlBrake\)/);
 assert.match(game,/sitInteraction \? seatedButtonForAction\(id\) : ropeButtonForAction\(id\)/);
 assert.match(read('docs/js/dev-random-ruin-interactions.js'),/const rows=riding\?\[\]:currentRows\(\)/);

@@ -551,6 +551,7 @@
   }
 
 
+  let pairedOwnerState = null; // Owner portrait meshes currently layered with a shoulder pet.
   const ownerOverlayMaterialDepths = new Map(); // Restores the real depthWrite setting of owner hat overlays on detachment.
   // Shared bounded owner-auxiliary discovery. Both base color sorting and
   // pre-render mist depth preparation must use the exact same live meshes.
@@ -664,6 +665,7 @@
   }
 
   function rememberPairedOwner(state) {
+    pairedOwnerState = state;
     for(const material of [state.frontMaterial,state.backMaterial])forEachMaterial(material,m=>{
       if(!pairedOwnerOriginals.has(m))pairedOwnerOriginals.set(m,{depthWrite:m.depthWrite});
     });
@@ -687,6 +689,41 @@
       else part.renderOrder=original.renderOrder;
     }
     pairedOwnerOriginals.clear();
+    pairedOwnerState = null;
+  }
+
+  // The owner's portrait and hat stop writing depth so the shoulder pet can layer
+  // over them. Garments draw after them and would paint straight over a hat, so the
+  // garment's color draw first puts that depth back (depth only, no color).
+  function stampShoulderOwnerDepth(renderer, scene, camera, garment) {
+    const state = pairedOwnerState;
+    if (!state?.frontMesh || scene?.overrideMaterial || !(Number(camera?.layers?.mask) & 1)
+        || garment?.material?.colorWrite === false) return;
+    let node = state.frontMesh; // Only the pet owner's own garment.
+    while (node && node !== garment.parent) node = node.parent;
+    if (!node) return;
+    const meshes = new Set([state.frontMesh, state.backMesh]);
+    visitShoulderOwnerAuxiliaries(state, mesh => meshes.add(mesh));
+    for (const mesh of meshes) {
+      if (!mesh?.visible || !mesh.parent) continue;
+      const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      list.forEach((material, index) => {
+        if (!material?.visible || material.depthWrite !== false || material.depthTest === false) return;
+        const groups = Array.isArray(mesh.material) ? mesh.geometry.groups.filter(group => group.materialIndex === index) : [null];
+        const colorWrite = material.colorWrite;
+        try {
+          material.colorWrite = false; material.depthWrite = true;
+          for (const group of groups) {
+            if (typeof renderer.drawObjectNow === 'function') renderer.drawObjectNow(mesh, material, scene, camera, group);
+            else {
+              mesh.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
+              mesh.normalMatrix.getNormalMatrix(mesh.modelViewMatrix);
+              renderer.renderBufferDirect(camera, scene, mesh.geometry, material, mesh, group);
+            }
+          }
+        } finally { material.colorWrite = colorWrite; material.depthWrite = false; }
+      });
+    }
   }
 
   function releaseShoulderColorState(state,retainDiagnostic=false) {
@@ -4959,6 +4996,7 @@
     markWaterOccludedMesh,
     markGroundMesh,
     SHOULDER_PET_RENDER_ORDERS,
+    stampShoulderOwnerDepth,
     setShoulderPetLayering,
     pairedShoulderDepthSources, // Mist preflight only; no state mutation or additional scene pass.
     scanScene,
