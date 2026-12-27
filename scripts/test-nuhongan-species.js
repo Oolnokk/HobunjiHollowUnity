@@ -33,16 +33,15 @@ const tletinganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tle
 const tletinganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tletingan', 'female'); // Female ratio donor.
 const nuhonganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'male'); // Male Nuhongan proportions.
 const nuhonganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'female'); // Female Nuhongan proportions.
-// Dec 27: Tletingan's sizes per gender, at 90% of their height and slightly wider.
-const expectedAdults = { male: { x: .8, y: .4905, legLength: .8229, head: .6765, handScale: .8075, footScale: .8075 }, female: { x: .8, y: .379, legLength: .9156, head: .6471, handScale: .8348125, footScale: .9250625 } };
+// Dec 27: each gender is its Tletingan in the dwarfism proportion pattern: same head, torso, hands and feet, short legs.
+const expectedAdults = { male: { x: .75, y: .545, legLength: .5943, head: .6765, handScale: .8075, footScale: .8075 }, female: { x: .75, y: .4211, legLength: .66125, head: .6471, handScale: .8348125, footScale: .9250625 } };
 for (const [gender, expected] of Object.entries(expectedAdults)) {
   const actual = scaleWindow.HobunjiCharacterRigScaleDefaults.uploadedScaleRestoreValues['nuhongan::' + gender];
   for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, gender + ' ' + key);
 }
 for (const [gender, nuhongan, tletingan] of [['male', nuhonganMale, tletinganMale], ['female', nuhonganFemale, tletinganFemale]]) {
-  assert(nuhongan.x > tletingan.x && nuhongan.y < tletingan.y, 'Nuhongans are shorter and wider than Tletingans');
-  assert(nuhongan.legLength < tletingan.legLength, 'lower height shortens the legs with the portrait');
-  for (const field of ['head', 'offsetY']) assert.equal(nuhongan[field], tletingan[field], field + ' matches Tletingan');
+  for (const field of ['x', 'y', 'head', 'offsetY']) assert.equal(nuhongan[field], tletingan[field], gender + ' ' + field + ' matches Tletingan');
+  assert(Math.abs(nuhongan.legLength - tletingan.legLength * .65) < 1e-4, gender + ' legs are 65% as long');
   for (const part of ['hand', 'foot']) assert.deepEqual(scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('nuhongan', gender, part), scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('tletingan', gender, part), part + ' axes match Tletingan');
 }
 

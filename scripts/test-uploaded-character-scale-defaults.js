@@ -19,8 +19,8 @@ assert.equal(all.length,26,'26 approved adult profile values, including skeleton
 let checked=0; // Numeric equality is exact to the precision supplied by the human-authored JSON.
 // Dec 27: bodies re-authored by hand after head art got its own planes; limbs still derive from the upload.
 const REAUTHORED = {
-  'nuhongan::male': { x: 0.8, y: 0.4905, legLength: 0.8229, head: 0.6765, offsetY: 0 },
-  'nuhongan::female': { x: 0.8, y: 0.379, legLength: 0.9156, head: 0.6471, offsetY: 0.07 },
+  'nuhongan::male': { x: 0.75, y: 0.545, legLength: 0.5943, head: 0.6765, offsetY: 0 },
+  'nuhongan::female': { x: 0.75, y: 0.4211, legLength: 0.66125, head: 0.6471, offsetY: 0.07 },
   'kenkari::male': { x: 1, y: 1, legLength: 1, head: 0.9333, offsetY: 0 },
   'kenkari::female': { x: 1.1, y: 1.1155, legLength: 0.9527, head: 1, offsetY: 0 },
   'tletingan::male': { x: 0.75, y: 0.545, legLength: 0.9143, head: 0.6765, offsetY: 0 },

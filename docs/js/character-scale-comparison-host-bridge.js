@@ -264,10 +264,11 @@
     } catch (_) {}
   }
 
-  const RETIRED_NUHONGAN_LIMBS = Object.freeze({ // Defaults shipped before the Nuhongans took Tletingan sizes.
-    'nuhongan::male': Object.freeze({ hand: 0.56323125, foot: 0.56323125, handAxis: 31 / 24 * 0.88, footAxis: 31 / 24 }),
-    'nuhongan::female': Object.freeze({ hand: 0.582541875, foot: 0.645519375, handAxis: 31 / 24 * 0.88, footAxis: 31 / 24 }),
+  const RETIRED_NUHONGAN_LIMBS = Object.freeze({ // Every earlier shipped Nuhongan limb and leg default still found in saved drafts.
+    'nuhongan::male': Object.freeze({ hand: [0.56323125], foot: [0.56323125], leg: [0.8229] }),
+    'nuhongan::female': Object.freeze({ hand: [0.582541875], foot: [0.645519375], leg: [0.9156] }),
   });
+  const RETIRED_NUHONGAN_AXES = Object.freeze({ handScaleAxes: 31 / 24 * 0.88, footScaleAxes: 31 / 24 });
 
   function migratePreviousLongoranDefaults(key, value) {
     // The only old saved profiles eligible for automatic migration: exact earlier
@@ -280,8 +281,8 @@
         { x: 1.130294117647059, y: 2.0941176470588236, head: 1.0640073529411764, offsetY: -0.055 }, { x: 1.1, y: 2.25, head: 1.05, offsetY: -0.055 }],
       'tletingan::male': [{ x: 0.85, y: 0.85, head: 0.8, offsetY: 0 }, { x: 1, y: 1, head: 0.8, offsetY: 0 }, { x: 0.9, y: 1.2, head: 0.85, offsetY: 0 }, { x: 0.675, y: 0.9, head: 0.638, offsetY: 0 }, { x: 0.75, y: 0.6288, head: 0.7059, offsetY: -0.03 }, { x: 1, y: 1, head: 0.7059, offsetY: -0.03 }],
       'tletingan::female': [{ x: 0.915, y: 0.89, head: 0.8823529411764706, offsetY: 0 }, { x: 0.9, y: 1.15, head: 0.85, offsetY: 0 }, { x: 0.771, y: 0.986, head: 0.728, offsetY: 0 }, { x: 1, y: 1, head: 0.8823529411764706, offsetY: 0 }],
-      'nuhongan::male': [{ x: 0.578, y: 0.541875, head: 0.68, offsetY: 0 }, { x: 0.68, y: 0.6375, head: 0.8, offsetY: 0 }, { x: 0.78, y: 0.7, head: 0.8, offsetY: 0 }, { x: 0.654, y: 0.587, head: 0.671, offsetY: 0 }, { x: 0.612, y: 0.57375, head: 0.72, offsetY: 0 }],
-      'nuhongan::female': [{ x: 0.6222, y: 0.567375, head: 0.75004, offsetY: 0 }, { x: 0.732, y: 0.6675, head: 0.8823529411764706, offsetY: 0 }, { x: 0.8, y: 0.7, head: 0.85, offsetY: 0 }, { x: 0.71, y: 0.622, head: 0.755, offsetY: 0 }, { x: 0.6588, y: 0.60075, head: 0.79416, offsetY: 0 }],
+      'nuhongan::male': [{ x: 0.578, y: 0.541875, head: 0.68, offsetY: 0 }, { x: 0.68, y: 0.6375, head: 0.8, offsetY: 0 }, { x: 0.78, y: 0.7, head: 0.8, offsetY: 0 }, { x: 0.654, y: 0.587, head: 0.671, offsetY: 0 }, { x: 0.612, y: 0.57375, head: 0.72, offsetY: 0 }, { x: 0.8, y: 0.4905, head: 0.6765, offsetY: 0 }],
+      'nuhongan::female': [{ x: 0.6222, y: 0.567375, head: 0.75004, offsetY: 0 }, { x: 0.732, y: 0.6675, head: 0.8823529411764706, offsetY: 0 }, { x: 0.8, y: 0.7, head: 0.85, offsetY: 0 }, { x: 0.71, y: 0.622, head: 0.755, offsetY: 0 }, { x: 0.6588, y: 0.60075, head: 0.79416, offsetY: 0 }, { x: 0.8, y: 0.379, head: 0.6471, offsetY: 0.07 }],
       'mashtzarr::male': [{ x: 0.8152, y: 1.507, head: 0.9521, offsetY: -0.095 }, { x: 1, y: 1, head: 0.9521, offsetY: -0.095 }, { x: 1, y: 1, head: 1, offsetY: 0 }],
       'mashtzarr::female': [{ x: 0.888, y: 1.4769, head: 0.8605, offsetY: -0.035 }, { x: 1, y: 1, head: 0.8605, offsetY: -0.035 }, { x: 1, y: 1, head: 1, offsetY: 0 }],
       'mammakhbuur::male': [{ x: 0.96, y: 1.69, head: 0.9771, offsetY: -0.095 }, { x: 1, y: 1, head: 0.9771, offsetY: -0.095 }],
@@ -302,17 +303,17 @@
     if (!next) return { value, upgraded: false };
     let hand = normalizedRigScaleNumber(value?.handScale), foot = normalizedRigScaleNumber(value?.footScale);
     const authoredParts = Object.fromEntries(limbAxisFields.filter(field => scale[field]).map(field => [field, scale[field]])); // Preserve explicit XYZ edits through legacy body migration.
-    const retired = RETIRED_NUHONGAN_LIMBS[key]; // Nuhongan hands and feet moved with the body this time: drop untouched old sizes.
+    const retired = RETIRED_NUHONGAN_LIMBS[key]; // Nuhongan limbs move with the body: drop untouched old sizes.
+    const was = (actual, old) => actual != null && Math.abs(actual - old) <= 0.000051;
     if (retired) {
-      const was = (actual, old) => actual != null && Math.abs(actual - old) <= 0.000051;
-      if (was(hand, retired.hand)) hand = null;
-      if (was(foot, retired.foot)) foot = null;
-      for (const [field, old] of [['handScaleAxes', retired.handAxis], ['footScaleAxes', retired.footAxis]]) {
+      if (retired.hand.some(old => was(hand, old))) hand = null;
+      if (retired.foot.some(old => was(foot, old))) foot = null;
+      for (const [field, old] of Object.entries(RETIRED_NUHONGAN_AXES)) {
         if (authoredParts[field] && ['x', 'y', 'z'].every(axis => was(Number(authoredParts[field][axis]), old))) delete authoredParts[field];
       }
     }
     const fromShippedBody = matches(candidates[(previous || []).length] || { x: NaN }); // Saved by a build with separate leg lengths: a differing one was edited.
-    const customLeg = (fromShippedBody && scale.legLength != null) || species === 'nuhongan' && scale.legLength != null && Math.abs(scale.legLength - scale.y) > 0.000051; // An independently edited leg length is not a stale copy of the old body height.
+    const customLeg = (fromShippedBody && scale.legLength != null) || species === 'nuhongan' && scale.legLength != null && Math.abs(scale.legLength - scale.y) > 0.000051 && !retired?.leg.some(old => was(scale.legLength, old)); // An independently edited leg length is not a stale copy of the old body height.
     return { value: { ...next, ...(customLeg ? { legLength: scale.legLength } : {}), ...(hand != null ? { handScale: hand } : {}), ...(foot != null ? { footScale: foot } : {}), ...authoredParts }, upgraded: true }; // Keep separately authored hand/foot sizes.
   }
 
