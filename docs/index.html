@@ -578,8 +578,9 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261227lockpick2932"></script>
-  <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
+  <script src="js/bandit-camps.js?v=20261227h197d9ef"></script>
+  <script src="js/ruined-fort-damage.js?v=1"></script>
+  <script src="js/ruined-fort-interior.js?v=20261227hf47ccda"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
   <script src="js/jury-rigged-walls.js?v=20261227hc7d3486"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
@@ -587,7 +588,7 @@
   <script src="js/ruined-fort-locks.js?v=20261226h24fc54d"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261226h6b27013"></script>
-  <script src="js/ruined-forts.js?v=20261226h7861b38"></script>
+  <script src="js/ruined-forts.js?v=20261227ha6ce23f"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -3393,7 +3394,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261227h6b83c7e"></script>
+  <script src="game.js?v=20261227hd5fa51a"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

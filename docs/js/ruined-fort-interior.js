@@ -17,9 +17,14 @@
   // Heights on the tile-corner grid. Each room is one tilted plane resting on
   // zero at its low corner; a doorway tile takes its corners from the rooms on
   // either side, so the floor is continuous everywhere. `lean` fixes the fall
-  // direction (ruined towers); otherwise each room picks its own.
-  function cornerHeights(mapId, cols, rows, rooms, lean = null) {
+  // direction (ruined towers); otherwise each room picks its own. `plane`
+  // (a damaged fort, js/ruined-fort-damage.js) tips the whole floor as one.
+  function cornerHeights(mapId, cols, rows, rooms, lean = null, plane = null) {
     const heights = new Float32Array((cols + 1) * (rows + 1));
+    if (plane) {
+      for (let y = 0; y <= rows; y++) for (let x = 0; x <= cols; x++) heights[y * (cols + 1) + x] = plane.sx * x + plane.sz * y + plane.off;
+      return heights;
+    }
     rooms.forEach(([x0, y0, x1, y1], i) => {
       if (x0 === x1 && y0 === y1) return;
       const h = hash(mapId + ':room' + i);
@@ -92,7 +97,7 @@
 
   // Adds the brick floor and ceiling to a built interior scene; returns the
   // ceiling group so the owner can hide it from a camera above it.
-  function decorate(THREE, scene, { rooms, doors = [], heights, cols, rows, wallHeight, wallBuilder }) {
+  function decorate(THREE, scene, { rooms, doors = [], heights, cols, rows, wallHeight, wallBuilder, lie = null }) {
     const build = (id, faces, amount) => {
       const piece = { id, gridSize: 1, tileSize: 1, footprint: { cells: [{ x: 0, y: 0 }] }, base: { faces } };
       const group = root.HousePieceGen.buildGroupFromPiece(THREE, piece, 0, 0, {
@@ -105,7 +110,9 @@
       return group;
     };
     const floorTile = (c, r) => rooms.some(([x0, y0, x1, y1]) => c >= x0 && c <= x1 && r >= y0 && r <= y1);
-    build('RuinedFortLintels', lintelFaces(doors, (c, r) => sample(heights, cols, rows, c + 0.5, r + 0.5), floorTile, wallHeight), 1);
+    // A tipped fort's lintels and ceiling are built level and sheared with its walls.
+    const lintels = build('RuinedFortLintels', lintelFaces(doors, lie ? () => 0 : (c, r) => sample(heights, cols, rows, c + 0.5, r + 0.5), floorTile, wallHeight), 1);
+    if (lie) root.RuinedFortDamage.shear(lintels, lie);
     const boards = (id, panels, tone) => {
       const group = root.JuryRiggedWalls.buildGroup(THREE, panels, { seed: id, decks: true, jitter: BOARD_JITTER, tone });
       group.name = id;
@@ -114,7 +121,9 @@
     };
     const thresholds = doors.filter(([c, r]) => !floorTile(c, r)).map(([c, r]) => [c, r, c, r]);
     boards('RuinedFortFloor', roomPanels(rooms.concat(thresholds), (x, z) => heights[z * (cols + 1) + x] - BOARD_DEPTH, true), FLOOR_SHADE);
-    return boards('RuinedFortCeiling', roomPanels(rooms, () => wallHeight + BOARD_DEPTH, false), CEILING_SHADE);
+    const roof = boards('RuinedFortCeiling', roomPanels(rooms, () => wallHeight + BOARD_DEPTH, false), CEILING_SHADE);
+    if (lie) root.RuinedFortDamage.shear(roof, lie);
+    return roof;
   }
 
   root.RuinedFortInterior = { cornerHeights, sample, decorate };

@@ -11,7 +11,7 @@ const vm = require('vm');
 const read = file => fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8');
 const TILE = 55, RAIL_H = 0.45, RADIUS = 0.17;
 const window = { __hobunjiPlayerProfile: { worldId: 'w1' }, FormatUtils: { clamp: (v, a, b) => Math.max(a, Math.min(b, v)) } };
-for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js', 'swept-move.js']) {
+for (const file of ['ruined-fort-damage.js', 'ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js', 'swept-move.js']) {
   vm.runInNewContext(read(file), { window, console });
 }
 const { planFor, wallCollision, railTops } = window.RuinedForts._test;

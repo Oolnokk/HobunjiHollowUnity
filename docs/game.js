@@ -17504,6 +17504,7 @@
             const wallPanels = InteriorSceneBuilder.buildWallPanels(floorSet, exitTileSet, authoredWallHeight);
             if (wallPanels.length) {
               const wallGroup = InteriorSceneBuilder.buildWallGroup(THREE, houseWallBuilder, wallPanels, mapData.wallStyle, { usePlaceholder: false, mineTextureUrl: 'assets/textures/carved_smooth.png', farmNaturalColors, wallOpenings: windowOpenings, logWall: mapData.logWall || {}, ...(mapData.customFloor ? { backing: { ends: 0.05, top: 0.1 } } : {}) }); // Fort ceilings sit just above the wall tops.
+              window.RuinedForts?.settleInterior?.(mapId, wallGroup); // A sunken fort's walls tip with its floor (js/ruined-forts.js).
               _markOutline(wallGroup);
               bScene.add(wallGroup);
             }

@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 
 const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
-for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js']) {
+for (const file of ['ruined-fort-damage.js', 'ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8'), { window, console });
 }
 const forts = window.RuinedForts;
@@ -202,7 +202,8 @@ assert(roofed.length > 110 && roofed.length < 170, `most towers keep a roof: ${r
 const canopy = forts._test.canopySections(roofed[0], 0, 0, 0);
 assert(canopy.length === 1 && canopy[0].w === 5 && canopy[0].h === 5 && canopy[0].top > 4, 'one canopy across a tall tower');
 
-// Tilted floors: visible but shallow, and continuous from room to room.
+// Tilted floors: continuous from room to room. A tower's is shallow; a sunken
+// fort's falls far enough across the whole keep to be seen.
 for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
   const data = forts.makeMapData(mapId);
   let low = Infinity, high = -Infinity, steepest = 0;
@@ -211,7 +212,8 @@ for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
     low = Math.min(low, y); high = Math.max(high, y);
     steepest = Math.max(steepest, Math.abs(forts.floorHeightAt(mapId, x + 0.25, z) - y), Math.abs(forts.floorHeightAt(mapId, x, z + 0.25) - y));
   }
-  assert(low >= -1e-6 && high > 0.15 && high < 0.6, `${mapId}: floor range ${low}..${high}`);
+  const [most, least] = mapId.includes('tower') ? [0.6, 0.15] : [3.8, 1.5];
+  assert(low >= -1e-6 && high - low > least && high < most, `${mapId}: floor range ${low}..${high}`);
   assert(steepest < 0.15, `${mapId}: a step of ${steepest} in a quarter tile`);
 }
 assert.strictEqual(forts.floorHeightAt('map_i_house', 3, 3), 0);
@@ -276,7 +278,7 @@ const several = forts.sitesForZone('pair', 2, stamp);
 assert.strictEqual(several.length, 2);
 assert.notStrictEqual(several[0].profile.mapId, several[1].profile.mapId);
 assert(several.every(f => f.state.variant === 'fort'), 'forts first when they fit');
-const cramped = forts.sitesForZone('cramped', 2, locale => (locale.cols > 10 ? null : stamp())); // Forts are 11+ tiles wide, towers narrower.
+const cramped = forts.sitesForZone('cramped', 2, locale => (locale.cols > 7 ? null : stamp())); // Forts, torn ones included, are 8+ tiles wide; towers 7.
 assert.strictEqual(cramped.map(f => f.state.variant).join(), 'tower,tower', 'towers where no fort fits');
 assert.strictEqual(forts.sitesForZone('full', 2, () => null).length, 0, 'no room, no fort');
 assert.strictEqual(forts.openSeatTier('full', 2), null, 'a zone that could not fit a fort promises none');
@@ -361,4 +363,49 @@ assert(indoorWays > 50 && outdoorWays > 50, `ladders are a mix: ${indoorWays} in
   inventory[key] = 0; known = true; assert.strictEqual(rollBoards('vault'), null);
   assert(!fs.readFileSync(path.join(__dirname, '../docs/config/shops/shop-stock.json'), 'utf8').includes(key), 'not sold');
 }
+// Severe damage: every kind is its own silhouette, torn ones take less ground,
+// and what is left still works.
+const damage = window.RuinedFortDamage;
+for (let size = 0; size < SIZES.length; size++) {
+  const silhouettes = new Set();
+  for (let kind = 0; kind < damage.KINDS.length; kind++) for (let seed = 1; seed <= 6; seed++) {
+    const plan = forts._test.planFor('fort', seed, size, kind), label = `${damage.KINDS[kind].id} ${seed}/${size}`;
+    const torn = kind >= damage.WHOLE, area = plan.W * (plan.H + 1), full = SIZES[size][0] * (SIZES[size][1] + 1);
+    assert(torn ? area < full * 0.8 : area === full, `${label}: footprint ${plan.W}x${plan.H}`);
+    silhouettes.add(plan.pieces.map(p => [p.id, p.x, p.y, p.w, p.h].join(':')).sort().join() + JSON.stringify(plan.settle));
+    assert(plan.pieces.some(p => p.id === 'keep' && p.w >= 5 && p.h === 4), `${label}: the keep stands`);
+    assert(plan.courtyard.length >= 8, `${label}: courtyard ${plan.courtyard.length}`);
+    for (const p of plan.pieces) assert(p.x >= 0 && p.y >= 0 && p.x + p.w <= plan.W && p.y + p.h <= plan.H, `${label}: ${p.id} inside`);
+    for (const [x, z] of [[0, 0], [plan.W, 0], [0, plan.H], [plan.W, plan.H]]) assert(damage.sunk(plan, x, z) < 0, `${label}: nothing floats`);
+    const drops = [[0, 0], [plan.W, 0], [0, plan.H], [plan.W, plan.H]].map(([x, z]) => damage.sunk(plan, x, z));
+    assert(Math.max(...drops) - Math.min(...drops) > 0.7, `${label}: visibly tipped`);
+    assert(Object.values(plan.groundLevers).every(([x, z]) => plan.courtyard.some(t => t.x === x && t.y === z)), `${label}: lever on open ground`);
+    assert.strictEqual(forts._test.stashPlan(plan, INTERIOR).roof.length + forts._test.stashPlan(plan, INTERIOR).indoor.length, 3, label);
+    const access = forts._test.accessPlan(plan, INTERIOR.ladderSpots), ways = access.interior.concat(access.exterior);
+    for (const lever of INTERIOR.roofLevers) {
+      const site = forts._test.leverSite(plan, access, lever);
+      assert(site, `${label}: ${lever.tower}'s lever is lost`);
+      if (site.piece) assert(ways.some(w => access.runs.find(r => r.includes(site.piece)).includes(w.piece)), `${label}: no way up to ${lever.tower}`);
+      else assert(plan.courtyard.some(t => t.x === site.tile[0] && t.y === site.tile[1]), `${label}: lever off open ground`);
+    }
+    const solid = forts._test.wallCollision(plan);
+    assert(!solid(plan.door.x + 0.5, plan.door.y + 0.5, 0.2), `${label}: door tile standable`);
+    for (const { surfaces } of forts._test.exteriorPieces(plan)) assert(surfaces.faces.every(f => f.v.flat().every(Number.isFinite)), label);
+  }
+  assert(silhouettes.size >= damage.KINDS.length, 'kinds differ');
+}
+
+// Tight ground: no whole fort fits, so a slot takes two ragged ones.
+forts.restore(null);
+const narrow = locale => (locale.cols >= 11 && locale.rows >= 12 ? null : { site: { x: 10, y: 10, w: locale.cols, h: locale.rows }, anchorX: 10, anchorY: 10 });
+const ragged = forts.sitesForZone('tight', 1, narrow);
+assert.strictEqual(ragged.length, 2, 'two ragged forts where one whole one will not go');
+assert(ragged.every(f => f.state.variant === 'fort' && f.state.damage >= damage.WHOLE));
+assert.notStrictEqual(ragged[0].state.damage, ragged[1].state.damage);
+assert.notStrictEqual(ragged[0].state.mapId, ragged[1].state.mapId);
+forts.restore(JSON.parse(JSON.stringify(forts.serialize())));
+assert.strictEqual(forts.sitesForZone('tight', 1, narrow).map(f => f.state.mapId).join(), ragged.map(f => f.state.mapId).join(), 'both return');
+// Roomy ground: whole-footprint forts, neighbours damaged differently.
+const roomy = forts.sitesForZone('roomy', 2, stamp);
+assert(roomy.every(f => f.state.damage < damage.WHOLE) && roomy[0].state.damage !== roomy[1].state.damage, 'neighbours differ');
 console.log('ruined forts OK');
