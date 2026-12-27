@@ -91,6 +91,37 @@ assert.strictEqual(carvingPattern({ pattern: {} }, 'clothing').motifThinPx, 8);
 assert.strictEqual(authored.motifThinPx, -3, 'library motif remains unchanged');
 assert.strictEqual(authored.meshScale, 1.5);
 assert.notStrictEqual(cacheKey(saved), cacheKey({ ...saved, meshScale: 2 }), 'scale is part of the visual cache key');
+// Outer frame edits use an instance override and the shared randomizer, never editing the reusable motif.
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/pattern-authoring.js'), 'utf8'), { window });
+const { frameOf, effectivePattern, updateFrame, randomizeCarvingFrame } = window.WoodEngraving;
+const legacy = Object.freeze({ motifUrl: 'legacy.png', repeatMode: 'grid', patternScale: 2, patternRotationDeg: 30, translateX: 5, translateY: -4 });
+window.PatternLibrary = { getById: () => legacy };
+const unframed = { patternLibraryId: 'old', depth: 80, meshScale: 1.2 };
+assert.strictEqual(frameOf(unframed).frameShape, 'square');
+assert.strictEqual(frameOf(unframed).frameScale, 2);
+assert.strictEqual(frameOf(unframed).frameX, 5);
+const adjusted = updateFrame(unframed, { frameShape: 'diamond', frameY: 12 });
+assert.strictEqual(adjusted.patternLibraryId, 'old');
+assert.strictEqual(carvingPattern(adjusted, 'clothing').frameShape, 'diamond');
+assert.strictEqual(carvingPattern(adjusted, 'tool').frameY, 12);
+assert.strictEqual(effectivePattern(adjusted).meshScale, 1.2);
+assert.strictEqual(effectivePattern(adjusted).motifThinPx, undefined, 'editor never sees hidden raster offsets');
+assert.strictEqual(legacy.translateY, -4);
+assert.notStrictEqual(cacheKey(unframed), cacheKey(adjusted));
+const firstRoll = randomizeCarvingFrame(adjusted, () => .5);
+assert.strictEqual(firstRoll.frame.frameScale, 1.4);
+assert.strictEqual(firstRoll.frame.frameRotationDeg, 180);
+assert.strictEqual(firstRoll.frame.frameRandomBaseScale, 2);
+assert.strictEqual(firstRoll.frame.frameShape, 'diamond');
+assert.strictEqual(firstRoll.frame.frameY, 12);
+assert.strictEqual(firstRoll.meshScale, 1.2);
+assert.strictEqual(firstRoll.depth, 80);
+const reopenedRoll = randomizeCarvingFrame(JSON.parse(JSON.stringify(firstRoll)), () => .5);
+assert.strictEqual(reopenedRoll.frame.frameScale, 1.4, 'rerolls never compound shrinkage after save/reopen');
+const manualScale = updateFrame(reopenedRoll, { frameScale: 3 });
+assert.strictEqual(manualScale.frame.frameRandomBaseScale, null);
+assert.strictEqual(randomizeCarvingFrame(manualScale, () => .5).frame.frameScale, 2.1);
+assert.strictEqual(randomizeCarvingFrame(null), null);
 console.log('wood engraving: ok');
 
 // Black ink is left out of the cell stencil, so it walls cells off from each other.
