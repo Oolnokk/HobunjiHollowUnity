@@ -57,6 +57,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const masteryRolls = []; // Inspects rank tables used for rare mastery scrolls.
   let townValue = 0; // Changed only by the progression regression.
   let lootRandom = .01; // Override only after scatter to exercise exact bonus chance boundaries.
+  let comboChance = 0; // Default disabled for legacy loot expectations; bonus scenarios explicitly enable it.
 
   if (legacyPlacement) persist.set(mapId, { week: 0, placements: [legacyPlacement] });
   const context = {
@@ -102,7 +103,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const api = context.window.WildTreasure; // The actual browser-facing API under test.
   const deps = {
     calendar, rnd: () => lootRandom, getLootPools: () => ({
-      treasureChest: { entries: [{ id: 'metalBars', chance: disableMetals ? 0 : 1 }, { id: 'potion', chance: 0 }, { id: 'clothing', chance: 0 }, { id: 'combatManual', chance: 0 }, { id: 'comboManeuverManual', chance: 0 }] },
+      treasureChest: { entries: [{ id: 'metalBars', chance: disableMetals ? 0 : 1 }, { id: 'potion', chance: 0 }, { id: 'clothing', chance: 0 }, { id: 'combatManual', chance: 0 }, { id: 'comboManeuverManual', chance: comboChance }] },
     }), lootShopWorldState: () => ({}),
     VERDIGRIS_METAL_KEYS: ['tin'], MYSTERY_DYE_ITEM_KEY_BY_POOL: { test: 'dyeTest' },
     metalBarItemKey: metal => metal + 'Bar', METAL_DEFS: { tin: { label: 'Tin' } },
@@ -123,6 +124,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   return {
     api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls, trinketCapacity, manualRolls,
     setLootRandom(value) { lootRandom = value; },
+    setComboChance(value) { comboChance = value; },
     setTownValue(value) { townValue = value; },
     dig() { tile.type = TILE.TRENCH; api.syncZoneInteractivity(mapId); return objects.get(mapId)?.get('0,0'); },
     moveScatterToAlternateTile() { scatterCols = twoChests ? [1, 0] : [1]; }, // Regression for a plant or berry placement that changes the eligible chest coordinates.
@@ -183,6 +185,7 @@ assert.equal(capped.inventory.tinBar,3,'both capped trinket bonuses become actua
 assert.equal(capped.manualRolls.length,0,'failed bonus chance never requests a manual key');
 const manualBonus = harness(0);
 manualBonus.dig().onAction('obj_open_treasure_chest');
+manualBonus.setComboChance(.15); // Preserve the authored 15% chance for each additional bonus roll.
 manualBonus.setLootRandom(.01); // A winning bonus roll grants a manual instead of trinket or metal.
 manualBonus.started[0].onSuccess({bonusDrops:2});
 assert.equal(manualBonus.inventory.combatManualComboWhirl,1,'first earned bonus awards one manual');
