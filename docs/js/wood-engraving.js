@@ -24,6 +24,7 @@
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
   const ZONE_LIP = 1, ZONE_BAND = 2, ZONE_CORE = 3; // Inside a cut, outside in.
   const CARVED_LIP_SHADE = 5, CARVED_CORE_SHADE = 46; // Levels (of 255) subtracted beside an outline and in the deep cut.
+  const CARVED_LIFT = 24; // Added back to every zone: brightens a carving without changing the steps between them.
   const CARVED_CORE_SHARE = .38; // Most of a mass inside its lip that may take the darkest tone.
   const LIP_PIXELS = 1.5; // Width of the light lip between an outline and the mid band.
   const SOFT_INK_MAX = 64; // Brightest channel of the soft edge around authored ink.
@@ -286,7 +287,7 @@
           const deep = Math.min(CARVED_CORE_SHADE, average[c] * .75); // Capped so very dark wood isn't crushed flat.
           const band = (average[c] - darkest[c] + deep) / 2; // Lands halfway between the darkest painted shade and the deep cut.
           const shade = band + (deep - band) * coreWeight[p] + (Math.min(CARVED_LIP_SHADE, deep) - band) * lipWeight[p];
-          data[i + c] = shadowed - shade;
+          data[i + c] = shadowed - shade + CARVED_LIFT;
         }
         if (outline?.[p]) data[i] = data[i + 1] = data[i + 2] = 0;
       }

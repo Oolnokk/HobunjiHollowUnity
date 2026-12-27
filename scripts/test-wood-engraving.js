@@ -22,7 +22,7 @@ const red = (x, y) => data[(y * width + x) * 4];
 assert.strictEqual(window.WoodEngraving.cutPixels(data, wood, carved, width, height, { outline}), 400);
 assert.strictEqual(red(15, 5), 0, 'outline pixels are black');
 assert(red(15, 15) < red(23, 15), 'the middle of a mass is darker than its edge');
-assert(red(23, 15) < 160, 'even the edge is darker than the wood');
+assert(red(15, 15) < 160, 'the middle stays darker than the wood');
 
 const darkArt = new Uint8ClampedArray(width * height * 4);
 for (let i = 0; i < darkArt.length; i += 4) darkArt.set([60, 50, 40, 255], i);
@@ -33,7 +33,7 @@ assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
 const flat = new Uint8ClampedArray(width * height * 4).fill(200);
 window.WoodEngraving.cutPixels(flat, wood, carved, width, height);
 const values = Array.from(carved.keys()).filter(p => carved[p]).map(p => flat[p * 4]);
-const dark = values.filter(v => v < 166).length; // Halfway between the band (177) and the core (154).
+const dark = values.filter(v => v < 190).length; // Halfway between the band (201) and the core (178).
 assert(dark > 0 && values.length - dark > dark, `band ${values.length - dark} vs core ${dark}`);
 
 // A generated line runs on through the sprite's soft ink edge, not into wood or air.
