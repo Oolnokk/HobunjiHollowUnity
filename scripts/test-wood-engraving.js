@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Carved masses darken toward their edges and keep a solid black outline.
+// Carved masses darken toward their middles and keep a solid black outline.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -21,9 +21,14 @@ outline[5 * width + 15] = 1;
 const red = (x, y) => data[(y * width + x) * 4];
 assert.strictEqual(window.WoodEngraving.cutPixels(data, wood, carved, width, height, { outline, rim: 1, band: 4 }), 400);
 assert.strictEqual(red(15, 5), 0, 'outline pixels are black');
-assert(red(23, 15) < red(19, 15), 'masses darken toward the edge');
+assert(red(15, 15) < red(23, 15), 'the middle of a mass is darker than its edge');
 assert(red(6, 15) < red(23, 15), 'the upper-left wall is deepest in shadow');
-assert(red(15, 15) < 160, 'the floor is darker than pale wood');
+assert(red(23, 15) < 160, 'even the edge is darker than the wood');
+
+const darkArt = new Uint8ClampedArray(width * height * 4);
+for (let i = 0; i < darkArt.length; i += 4) darkArt.set([60, 50, 40, 255], i);
+window.WoodEngraving.cutPixels(darkArt, wood, carved, width, height, { rim: 1, band: 4 });
+assert(darkArt[(15 * width + 15) * 4] < 60, 'dark wood is darkened too, never brightened');
 assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
 console.log('wood engraving: ok');
 

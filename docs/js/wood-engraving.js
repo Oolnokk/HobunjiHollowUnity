@@ -7,11 +7,10 @@
 //     cord grips, bindings and black ink are deliberately not listed.
 //   * clothing — every non-outline pixel of a cosmetic authored `material: wood`,
 //     except its purple pixel-dye cords.
-// Carved masses darken toward their edges and get the same thick black pattern
+// Carved masses darken toward their middles and get the same thick black pattern
 // outline as weaving/verdigris. Shading only multiplies the pixel underneath,
-// but inside a cut the source art's own shading is mostly flattened out.
-// Each black-outline-enclosed cell gets the pattern at its own
-// x offset.
+// but inside a cut the source art's own shading is mostly flattened out. Each
+// black-outline-enclosed cell gets the pattern at its own x offset.
 //
 // Saves: tools keep gearInventory.toolCarvings[itemKey]; clothing keeps
 // item.carving. Both are { pattern } or { patternLibraryId }.
@@ -146,16 +145,12 @@
     return tones;
   }
 
-  // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darkest
-  // at its edges (most on the upper-left wall, which is in shadow) and eases to
-  // the floor tone; `outline` pixels are then inked solid black. `rim` is how far
-  // the outline reaches into a mass, so the darkening starts inside it.
+  // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darker
+  // than the wood around it, deepening toward its middle, with extra shadow on
+  // the upper-left wall; `outline` pixels are then inked solid black. `rim` is how
+  // far the outline reaches into a mass, so the gradient starts inside it.
   function cutPixels(data, wood, carved, width, height, { outline = null, rim = 0, band = 4 } = {}) {
-    let sum = 0, count = 0;
-    for (let p = 0, i = 0; p < wood.length; p++, i += 4) if (wood[p]) { sum += (.2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2]) / 255; count++; }
-    if (!count) return 0;
-    const darkWood = sum / count < .38; // Dark wood shows a pale fresh cut; pale or brightly varnished wood shows a shadowed one.
-    const floor = darkWood ? 1.9 : .82, edge = darkWood ? .95 : .42;
+    const edge = .65, middle = .38; // Both darken, on pale and dark wood alike.
     const depth = carvedDepth(carved, width, height);
     const tones = cellTones(data, wood, width); // Read before any pixel is changed.
     const wall = Math.max(1, Math.round(rim + band / 2));
@@ -168,7 +163,7 @@
       if (carved[p]) {
         cut++;
         const t = Math.max(0, Math.min(1, (depth[p] - rim - 1) / band));
-        factor = edge + (floor - edge) * t * t * (3 - 2 * t);
+        factor = edge + (middle - edge) * t * t * (3 - 2 * t);
         if (!carvedAt(x - wall, y - wall)) factor *= .72;
         for (let c = 0; c < 3; c++) data[i + c] = tones[p][c] + (data[i + c] - tones[p][c]) * CARVED_SHADING_KEPT;
       } else if (carvedAt(x - wall, y - wall)) factor = 1.25; // Lower-right lip catches light.
