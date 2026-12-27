@@ -66,6 +66,16 @@ async function main() {
         throw Error('Real Three.js avatar body is not the same size as shared runtime age math: ' + JSON.stringify({ state, expected }));
       }
       // Thirty inputs in a single UI task must not force thirty full lineup traversals.
+      // Switching age stage rebuilds child bodies in the background (one lineup pass each, replacing that preview).
+      const stagesSettled = async () => {
+        for (let last = -1, quiet = 0, waited = 0; quiet < 10 && waited < 600; waited++) {
+          const passes = api.debugSnapshot().agePerf.rigPasses;
+          quiet = passes === last ? quiet + 1 : 0;
+          last = passes;
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
+      };
+      await stagesSettled(); // Count only the drag.
       const before = api.debugSnapshot().agePerf;
       const body = document.getElementById('maaFullScaleAgeRangeHeight');
       for (let p = 38; p < 68; p++) {
@@ -99,14 +109,16 @@ async function main() {
       }
       const neighborKey = [...chooser.options].find(option => option.value !== selectedKey)?.value;
       const scene = window.HobunjiGameplayBackdrop.getScene();
-      const neighbor = scene.getObjectByName('FullScalePreview_' + neighborKey);
-      if (!neighbor) throw Error('Overall Scale requires a second rendered identity for isolation checks');
+      if (!scene.getObjectByName('FullScalePreview_' + neighborKey)) throw Error('Overall Scale requires a second rendered identity for isolation checks');
       const overall = document.getElementById('maaFullScaleRangeOverall');
       const bakeOverall = document.getElementById('maaFullScaleBakeOverall');
       const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       for (const mode of ['baby', 'toddler', 'child', 'adult']) {
         age.value = mode;
         age.dispatchEvent(new Event('change', { bubbles: true }));
+        await stagesSettled();
+        const group = scene.getObjectByName('FullScalePreview_' + selectedKey); // The stage may have replaced either preview.
+        const neighbor = scene.getObjectByName('FullScalePreview_' + neighborKey);
         const originalScale = group.scale.clone();
         const neighborScale = neighbor.scale.clone();
         const beforeResize = api.debugSnapshot().agePerf.rigPasses;

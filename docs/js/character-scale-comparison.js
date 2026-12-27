@@ -1720,8 +1720,8 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       },
     }) || null; // Same orientation as gameplay: the portrait front, toes and spine hunch all face +Z (toward the lineup camera).
 
-    // Attaching hands fits them on the adult-scale rig; put this preview's stage scale back right after (hands can arrive late).
-    group.userData.hobunjiAfterScaledHandAttach = () => queueMicrotask(() => { if (entry?.group === group && group.parent) applyPreviewProportions(entry); });
+    // Hands can attach late: size them for this preview's stage. The preview's own root scale is never reset.
+    group.userData.hobunjiAfterScaledHandAttach = () => queueMicrotask(() => { if (entry?.group === group && group.parent) syncAgeLimbs(entry, 'hand'); });
     previewRoot.add(group);
     const measuredBeltline = Number(feet?.restPosteriorY) / modelHeight; // Shared model/leg floor-local coordinates: the unscaled hip divided by the unscaled top.
     entry = { ...rep, rep: { key: rep.key, species: rep.species, gender: rep.gender, npc: rep.npc }, bodyKind, previewNpc, group, model, feet, spineGuide: null, profile: rigProfile, avatarProfile: avatar.profile, portraitExport: avatar.exportNpc, frontCanvas: avatar.front,
