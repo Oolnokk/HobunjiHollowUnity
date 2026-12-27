@@ -70,7 +70,7 @@
     // Shoulder-pet layering intentionally disables the player's visible portrait
     // depth writes, so provide a colorless order-889 depth copy before mist 890-892
     // without changing the visible player/pet ordering that relies on depthWrite=false.
-    ['CloudForestAvatarDepthOccluder', 'cloud-forest-avatar-depth-occluder.js?v=20261224he920c4c'],
+    ['CloudForestAvatarDepthOccluder', 'cloud-forest-avatar-depth-occluder.js?v=20261227h159888e'],
     ['OutlineRenderPerformance', 'outline-render-performance.js?v=20261226h4585e73'],
     // Faceted cliffs and rock geometry use PNG edges; explicitly tagged rounded wilderness stones retain the 3D silhouette shell.
     ['FacetedNaturalSurfaceShellReduction', 'faceted-natural-surface-shell-reduction.js?v=20261119hde95252'],

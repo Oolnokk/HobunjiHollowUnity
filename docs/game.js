@@ -10247,106 +10247,7 @@
         return { moving, runInPlace, aimAngle };
       }
 
-      // Depth-write priority between the player's own avatar and a freely-
-      // roaming companion (NOT a shoulder pet — see updatePetLayering
-      // below for that, a fixed rule instead of this distance ranking) —
-      // tracked here so it can be reset once whenever nothing needs it,
-      // mirroring _playerHatXrayEnabled's own reset pattern.
-      let _depthPriorityFrontKey = null; // null = normal depth testing all around (nothing active to arbitrate)
-
-      // The player's own avatar planes and a companion's are both flat,
-      // alphaTest-cutout billboards — at this camera's oblique ~33°-
-      // elevation angle they're genuinely tilted relative to it, so their
-      // real 3D depth spans overlap across their own width and height
-      // (confirmed live: even at the camera's default azimuth, the
-      // player's own plane corners alone span a wider depth range than a
-      // typical companion-to-player gap). A plain depth test then
-      // interleaves them pixel-by-pixel instead of cleanly ordering one in
-      // front of the other. A companion genuinely walks anywhere relative
-      // to the player (unlike a shoulder pet, always glued to the same
-      // authored offset), so there's no fixed "always in front" rule that
-      // would look right in every situation — this has to stay a live,
-      // every-frame real-camera-space-distance ranking. depthTest stays on
-      // for both, so real-world occlusion (trees, buildings) is untouched
-      // — opaque world geometry already finishes its own depth-writing
-      // pass before either avatar (both transparent:true) ever draws, so
-      // this only ever affects the two of them relative to each other.
-      const _depthPriorityVec = new THREE.Vector3();
-      function _cameraSpaceDistance(pos) {
-        _depthPriorityVec.set(pos.x, pos.y, pos.z).applyMatrix4(camera.matrixWorldInverse);
-        return -_depthPriorityVec.z;
-      }
-      function _playerAvatarBodyMaterials() {
-        if (_playerAvatarBodyMaterialsCache) return _playerAvatarBodyMaterialsCache;
-        let group = null;
-        for (const child of playerMesh.children) if (child.name === 'player_avatar') { group = child; break; }
-        // Not cached: mid-refreshPlayerAvatar (between the cache clear at
-        // its top and its own playerMesh.add(avatarGroup) later on), the
-        // avatar isn't attached yet — caching [] here would freeze this
-        // empty result in place with nothing left to invalidate it once
-        // the real avatar does land.
-        if (!group) return [];
-        // The real front/back plane meshes sit inside a nested "assembly"
-        // sub-group (see buildSinglePlaneAvatarModel's root.add(assembly)
-        // in png-plane-avatar.js), not as direct children of this root —
-        // a shallow one-level scan here silently found nothing and left
-        // the player's depthWrite untouched no matter what this function
-        // computed, so this has to traverse the whole subtree.
-        const mats = [];
-        group.traverse(child => {
-          if (!child.isMesh || !child.material || child.name.includes('hat_xray')) return;
-          // A neck-rigged portrait is one SkinnedMesh with separate front/back
-          // materials in an array; rigid fallback portraits still expose one
-          // material per mesh. Flatten both shapes for the depth arbiter.
-          const childMaterials = Array.isArray(child.material) ? child.material : [child.material]; // Used by updateAvatarDepthPriority below.
-          mats.push(...childMaterials.filter(Boolean));
-        });
-        _playerAvatarBodyMaterialsCache = mats;
-        return mats;
-      }
-      // The hat-xray plane deliberately stays OUT of this ranking — it's
-      // still governed solely by setPlayerHatXray. That's fine: unlike
-      // depthWrite (what this ranking arbitrates), which pixels ACTUALLY
-      // draw hat-vs-body is settled by draw ORDER, and the hat's fixed,
-      // always-nearer epsilon Z offset (see buildPlayerHatXrayOverlay)
-      // keeps that order stable regardless of what the body's own
-      // depthWrite is set to here.
-      function _avatarDepthParticipants() {
-        const list = [{ key: 'player', pos: playerMesh.position, mats: _playerAvatarBodyMaterials() }];
-        for (const c of companionObjects) {
-          if (c.health <= 0 || c.areaId !== currentArea) continue;
-          if ((c.master || player) !== player) continue;
-          // Shoulder pets are excluded here — see updatePetLayering, which
-          // arbitrates that specific relationship with a fixed rule
-          // instead of a distance comparison.
-          if (c.stableRole !== 'companion') continue;
-          const mats = [c.avatarRef.frontPlane?.material, c.avatarRef.backPlane?.material].filter(Boolean);
-          if (mats.length) list.push({ key: c.id, pos: c.avatarRef.group.position, mats });
-        }
-        return list;
-      }
-      function updateAvatarDepthPriority(active) {
-        if (!active) {
-          if (_depthPriorityFrontKey !== null) {
-            _depthPriorityFrontKey = null;
-            for (const p of _avatarDepthParticipants()) for (const m of p.mats) { m.depthWrite = true; m.needsUpdate = true; }
-          }
-          return;
-        }
-        const participants = _avatarDepthParticipants();
-        if (participants.length < 2) return;
-        let front = participants[0], frontDist = _cameraSpaceDistance(front.pos);
-        for (let i = 1; i < participants.length; i++) {
-          const d = _cameraSpaceDistance(participants[i].pos);
-          if (d < frontDist) { front = participants[i]; frontDist = d; }
-        }
-        if (front.key === _depthPriorityFrontKey) return;
-        _depthPriorityFrontKey = front.key;
-        for (const p of participants) {
-          const dw = p.key === front.key;
-          for (const m of p.mats) { m.depthWrite = dw; m.needsUpdate = true; }
-        }
-      }
+      // Player/companion depth-write priority now lives in js/avatar-depth-priority.js (window.AvatarDepthPriority).
 
       // The owner's portrait stages remain at their authored render orders; the
       // held-object compositor alone swaps the shoulder pet's front/back occlusion.
@@ -10403,7 +10304,7 @@
         }
         setPlayerHatXray(false);
         updatePetLayering(hasActiveShoulderPetForPlayer, hasActiveShoulderPetForPlayer ? activeShoulderPetCompanion : null);
-        if (!hasActiveCompanionForPlayer) updateAvatarDepthPriority(false);
+        if (!hasActiveCompanionForPlayer) window.AvatarDepthPriority.update(false);
         let playerIdleThisFrame; // Resolve shared idle state only if a non-combat companion needs it.
         const siccedThisFrame = hasActiveCompanionForPlayer ? window.EnchantmentSystem?.getCurrentSiccedTarget?.(currentArea) : null; // One mark scan for all owned companions.
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Player-owned pets/mounts are not wildlife; hostile beastmaster companions are.
@@ -10876,13 +10777,13 @@
         }
 
         // Run last, after every avatar's position has actually been updated
-        // for this frame (see updateAvatarDepthPriority above) — ranking
+        // for this frame (see js/avatar-depth-priority.js) — ranking
         // stale, previous-frame positions would routinely pick the wrong
         // front-most participant. Only companions go through this live
         // ranking now — the shoulder pet relationship is arbitrated by the
         // fixed updatePetLayering rule instead (called above, independent
         // of this frame's positions).
-        if (hasActiveCompanionForPlayer) updateAvatarDepthPriority(true);
+        if (hasActiveCompanionForPlayer) window.AvatarDepthPriority.update(true);
       }
 
       // Second pass for the real player's own shoulder pet(s), called after
@@ -12502,11 +12403,6 @@
       let _playerAvatarBackMaterial = null;
       let _playerAvatarFrontMesh = null; // Real front portrait carrier reordered against the shoulder pet by updatePetLayering.
       let _playerAvatarBackMesh = null; // Real back portrait carrier; shared with the front reference on skinned avatars.
-      // Cache for _playerAvatarBodyMaterials()'s mesh-subtree traversal —
-      // cleared in refreshPlayerAvatar (the only place the avatar's mesh
-      // hierarchy is rebuilt), so a stable hierarchy isn't re-traversed
-      // every frame just to find the same handful of materials again.
-      let _playerAvatarBodyMaterialsCache = null;
       // Chest-height anchor for a bag item held statically in front of the body
       // (see heldItemHolder near the tool meshes below) — higher than
       // playerToolBaseY, which targets hand height near the bottom of these
@@ -21263,13 +21159,13 @@
         const weaveBefore = window.__clothingWeavingDebug?.()?.portraitPatterns || {};
         const patternedBefore = Number(weaveBefore.patternedTintCalls) || 0;
         const scopesBefore = Number(weaveBefore.renderScopes) || 0;
-        // Every input playerAttachmentAnchor()/_playerAvatarBodyMaterials()
+        // Every input playerAttachmentAnchor()/AvatarDepthPriority
         // memoize (species/gender, playerAvatarModelHeight, playerToolBaseY,
         // the avatar mesh subtree) is about to be replaced below, so their
         // caches would otherwise keep answering with the outgoing avatar's
         // values.
         _playerAttachmentAnchorCache = new Map();
-        _playerAvatarBodyMaterialsCache = null;
+        window.AvatarDepthPriority.invalidate(); // Its cached avatar materials are about to be replaced.
         _playerHatXrayOverlay = null;
         _playerHatXrayEnabled = false;
         _playerAvatarFrontMesh = null;
@@ -26152,6 +26048,12 @@
       // ── Player root (Group — avatar plane attached after onboarding) ─
       const playerMesh = new THREE.Group();
       playerMesh.name = 'player_root';
+      window.AvatarDepthPriority.init({
+        THREE, camera, playerMesh,
+        getCompanions: () => companionObjects,
+        getPlayer: () => player,
+        getCurrentArea: () => currentArea,
+      });
       const mineTorchLight = new THREE.PointLight(0xffd28a, 2.8, 9, 1.7);
       mineTorchLight.name = 'mine_player_torch';
       mineTorchLight.position.set(0, 1.15, 0.2);
