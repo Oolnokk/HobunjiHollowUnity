@@ -1017,9 +1017,8 @@
       return true;
     };
     handle.getFootDepthBiasDebug=()=>({base:handle.depthBiasBase||0,applied:appliedFootDepthBias,anatomyRevision:legHandle.anatomyRevision?.() ?? null,openingWidthScale:handle.openingWidthScale,beltFitKind:handle.beltFit?.kind,beltWidthScale:handle.beltFit?.a,beltHorizontalShear:handle.beltFit?.c,torsoAlphaFit:handle.torsoAlphaFit,measuredFit:handle.measuredFit,invalidPoseFrames:handle.invalidPoseFrames,invalidRestSamples:handle.invalidRestSamples,invalidWaistSamples:handle.invalidWaistSamples,invalidCuffSamples:handle.invalidCuffSamples,scopes:[...depthBiasLimits.keys()],footOcclusion:handle.footOcclusion||null}); // Diagnostic snapshot on mobile.
-    const createMesh = canvas => {
+    const createMaterial = texture => {
       const surface = global.HobunjiSpritePngSurface;
-      const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
       // Pants and the portrait share the exact rest plane. Favor the portrait on coplanar pixels
       // from EITHER camera direction; a negative polygon offset (and the old +0.012 local depth)
       // previously forced the garment in front of opaque portrait art. Animated legs still use
@@ -1043,7 +1042,12 @@
         return 'pantsOverlayMaskSpineGpuSkin|' + (previousCacheKey?.call(this) || '');
       };
       installPantsNodePort(material, handle.maskUniforms);
-      return { texture, material };
+      return material;
+    };
+    const createMesh = canvas => {
+      const surface = global.HobunjiSpritePngSurface;
+      const texture = surface?.makeCanvasTexture ? surface.makeCanvasTexture(THREE, canvas, `${name}-pants`) : new THREE.CanvasTexture(canvas);
+      return { texture, material: createMaterial(texture) };
     };
 
     handle.setAppearance = async next => {
@@ -1065,6 +1069,9 @@
         mesh.frustumCulled = false;
         mesh.userData.hobunjiPantsGarment = true;
         if (handle.portraitPriority) mesh.userData.hobunjiPantsPortraitPriority = true; // The world compositor keeps this garment in the paired body color pass.
+        // These pants skip depth writes while their color draws, so cloud-forest-avatar-depth-occluder.js stamps it
+        // afterwards. A material clone would lose the leg-skinning shader, hence a freshly built one.
+        if (handle.portraitPriority) mesh.userData.hobunjiMakeDepthMaterial = () => createMaterial(handle.texture);
         mesh.userData.hobunjiPantsPreview = true; // Also keeps the editor's Apply-to-NPC mesh builder from mistaking this for the portrait plane.
         mesh.userData.hobunjiXrayDeformPadding = 0.8; // Conservative GPU-leg-posed scissor margin consumed by held-object-render-order.js, in local garment units.
         // Under-portrait pants draw before the owner; the rest must not paint over a depth-free pet owner.
@@ -1828,6 +1835,7 @@
     gpuSkinningEnabled: () => gpuSkinGlobal,
     liveHandles: () => [...handles], // Diagnostics: every garment currently attached (headless game checks read alignmentReport() from these).
     resolveCharacter,
+    portraitPriorityMeshes: () => [...handles].filter(h => !h.disposed && h.portraitPriority && h.mesh).map(h => h.mesh),
     portraitPriorityFor, // Shared policy exposed for diagnostics and regression fixtures.
     segmentsForBudget, // Shared runtime and standalone-tool density diagnostic.
     compactGarmentAlphaIndices, // Pure alpha-index regression entry.
