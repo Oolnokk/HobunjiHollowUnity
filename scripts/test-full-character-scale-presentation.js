@@ -59,7 +59,7 @@ assert.doesNotMatch(source, /\$\{size\.[xyz]\.toFixed/, 'geometry bounds must ne
 assert.doesNotMatch(source, /panel\.querySelector\('#maaFullScaleFrame'\)\?\.addEventListener/, 'the presentation must not double-dispatch a frame reset');
 assert.match(source, /cameraCenterX \+ distance \* 0\.7/, 'the orthographic view must show forward-Z curvature from a three-quarter angle');
 assert.match(source, /stopImmediatePropagation\(\).*OrbitControls never receives the second finger/s);
-assert.match(source, /document\.activeElement === number/);
+assert.match(source, /options\.forceNumber \|\| document\.activeElement !== number/, 'a focused head number is never overwritten by the background sync');
 assert.match(source, /Empty\/partial mobile numeric edits stay editable/);
 assert.doesNotMatch(source, /translateDisplayedHeadForOriginalHandler/, 'the old same-event head-value rewrite must stay removed');
 

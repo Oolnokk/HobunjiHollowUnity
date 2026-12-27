@@ -69,9 +69,11 @@ assert.match(editor,/standingFootContactY/,'contact height follows actual foot m
 assert.match(guard,/selectedBeltlineGeometry/,'input guard passes the same measured geometry to the runtime converter');
 assert.match(editor,/scaleRow\('Height', 'Height'/,'Height slider present');
 assert.match(editor,/scaleRow\('Beltline', 'Beltline height'/,'Beltline slider present');
-assert.doesNotMatch(editor,/scaleRow\('PortraitHeight'|scaleRow\('LegLength'/,'separate legacy controls removed');
+assert.match(editor,/scaleRow\('Portrait', 'Portrait height'/,'Portrait height slider present');
+assert.doesNotMatch(editor,/scaleRow\('Leg/,'legs are derived from the beltline, never authored directly');
 assert.match(editor,/height: Math\.round\(dimensions\.height/,'export total physical stature');
-assert.match(editor,/beltlineHeightPercent:/,'export floor-relative beltline percentage');
+assert.match(editor,/beltlineHeight:/,'export floor-relative beltline height');
+assert.doesNotMatch(editor,/beltlineHeightPercent/,'beltline is a height, not a share of stature');
 assert.match(editor,/legLength: Math\.round\(\(scale\.legLength \|\| scale\.y\)/,'keep old save field for gameplay');
 const a=guard.indexOf('  function nextScale(current,');
 const b=guard.indexOf('  function nextScalePreservingHead(',a);
@@ -92,6 +94,13 @@ close(movedPhysical.beltline,.65,'beltline slider controls floor/hip fraction');
 for(const key of ['x','head','offsetY','handScale','footScale'])
   close(moved[key],old[key],'beltline preserves '+key);
 close(binder.nextScale(old,'y',123,.9,.38).y,1.23,'legacy internal Y callers still accepted');
+const grounded=math.heightBeltlineFor(old,.38);
+const lifted=math.heightBeltlineFor(binder.nextScale(old,'beltlineHeight',70,.9,.38),.38);
+close(lifted.height*lifted.beltline,.7,'beltline height is set from the ground');
+close(binder.nextScale(old,'beltlineHeight',70,.9,.38).y,old.y,'beltline height leaves the portrait alone');
+const squat=binder.nextScale(old,'portraitHeight',120,.9,.38), squatDims=math.heightBeltlineFor(squat,.38);
+close(squat.y,1.2,'portrait height set directly');
+close(squatDims.height*squatDims.beltline,grounded.height*grounded.beltline,'portrait height leaves the beltline where it was');
 const age=.41; // Stage body scaling multiplies both saved dimensions equally.
 const baby=math.heightBeltlineFor({y:old.y*age,legLength:old.legLength*age},.38);
 close(baby.beltline,original.beltline,'baby/toddler/child stage keeps hip proportion');
