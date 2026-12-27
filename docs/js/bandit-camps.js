@@ -2144,6 +2144,22 @@
   // ore: a ruined fort's vault pays like a ruin's final vault. `extra` ({ key: count }) comes on top.
   function awardChest({zoneId, tier, award, rolls = 1, label = 'Bandit Chest', upgradeOre = null, extra = null}) {
     const parts = [];
+    const manuals = window.TechniqueScrolls; // Existing Combo Manual authority shared by fort vaults and outdoor bandit chests.
+    const excludedManualKeys = new Set((manuals?.allComboManeuverManuals?.() || [])
+      .filter(manual => (Number(deps.inventory?.[manual.key]) || 0) > 0).map(manual => manual.key)); // Unread Pack copies must not be awarded a second time.
+    const random = () => window.GameRandom?.random?.() ?? deps.rnd?.() ?? Math.random(); // Existing bandit loot RNG, sampled only when a chest is claimed.
+    const awardComboManual = (bonus = false) => {
+      if (random() >= 0.15) return false; // One normal 15% opportunity per chest, and an independent opportunity per lockpick bonus.
+      const key = manuals?.rollComboManeuverManualKey?.({ source: 'banditChest', random, excludeKeys: excludedManualKeys });
+      if (!key || (Number(deps.inventory?.[key]) || 0) >= window.InventoryStacks.MAX_TOTAL) return false;
+      const grant = () => {
+        const labels = grantBanditLoot({ [key]: 1 }); // Use the same Pack grant path as other bandit treasure.
+        parts.push(...(bonus ? labels.map(text => '✨ ' + text) : labels));
+      };
+      if (bonus && window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(grant); else grant();
+      excludedManualKeys.add(key); // Keep subsequent earned bonus rolls distinct from the manual just granted.
+      return true;
+    };
     for (let roll=0; roll<rolls; roll++) {
       const gained = deps.rollLootPool('banditChest', {zoneId, encounterTier: tier});
       for (const [key, qty] of Object.entries((roll === 0 && extra) || {})) gained[key] = (gained[key] || 0) + qty;
@@ -2159,8 +2175,10 @@
       parts.push(...(window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || []));
       parts.push(...grantBanditLoot(gained));
     }
+    awardComboManual(); // Base chest chance is independent of its ordinary loot and the number of fort vault rolls.
     const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
     for (let i=0; i<bonusCount; i++) {
+      if (awardComboManual(true)) continue; // An earned Combo Manual replaces exactly one lockpick bonus, never the base chest reward.
       const extraPool = deps.rollLootPool('banditChest', {zoneId, encounterTier: tier, bonusReward:true});
       const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
       const trinketSystem = window.TrinketSystem; // Shared collection authority for fort and bandit chest bonus rewards.

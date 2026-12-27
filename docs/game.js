@@ -141,7 +141,7 @@
 
       // UI menu visibility belongs here; feature-owned rendering is registered once and dispatched by panel id.
       window.MenuPanelRenderers?.init?.({
-        inventory: () => { window.AlchemyFlasks?.applyChargeStyle?.(document.getElementById('mpInventory')?.style); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); },
+        inventory: () => { window.AlchemyFlasks?.applyChargeStyle?.(document.getElementById('mpInventory')?.style); buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlotsWhenShown(); },
         crafting: () => window.CraftingPanel.render(),
         calendar: () => window.CalendarSystem.renderCalendarPanel(),
         map: () => { window.WildernessMap.renderMapPanel(); renderNpcGatheringPanel(); },
@@ -184,7 +184,7 @@
         switchMenuPanel(targetPanel); // Dispatches this panel's renderer exactly once.
         // Historically, opening any tab also refreshed the hidden Pack/Gear controls.
         // Preserve that side effect for other tabs; the Inventory renderer already did it.
-        if (targetPanel !== 'inventory') { buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlots(); }
+        if (targetPanel !== 'inventory') { buildInventoryGrid(); window.EquipmentPanel.buildEquipmentSlotsWhenShown(); }
         if (targetPanel === 'inventory' && window.__HOBUNJI_DEV_MODE) auditInventorySizing(); // Layout reads are diagnostics, not a requirement to open the menu.
         // The furniture placer button sits in the same fixed top-right
         // corner the open menu panel covers — hide it immediately rather
@@ -14055,7 +14055,7 @@
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
           canUseRoofSpot(x, area) &&
           (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
-          || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same travel authority.
+          || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) || window.BoneyShinjimiWilderness?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp and moonlit house entrances resolve through the same travel authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
           _pendingSpotTransition = null;
           _transitionLatch = area + ':' + pc + ',' + pr; // One reminder per approach; stepping away rearms the exit.
@@ -14119,6 +14119,7 @@
       function performTravel(t) {
         if (window.JailSystem?.active?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
+        if (t.boneyHouse && window.BoneyShinjimiWilderness?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Nor a vanished hermit's door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
         if (t.target === 'exit_building') {
           exitBuilding(t); // Preserve the authored exit identity (roof hatch versus ground-level front door).
@@ -15455,12 +15456,14 @@
           id: rec?.id,
           restingExpression: rec?.restingExpression,
           clothingPatterns: rec?.clothingPatterns,
+          wornClothingItems: rec?.wornClothingItems, // Set on player stand-ins (cutscene, remote player) so their patterns survive.
           name: rec?.name || rec?.id || 'npc',
           appearance,
           equippedCosmetics: rec?.equippedCosmetics || [],
           appliedDyes: rec?.appliedDyes || {},
         }));
         if (!profile) return null;
+        window.PortraitHeadResize?.mark(profile, rec); // Head size is painted into the portrait (js/portrait-head-resize.js).
 
         const namedAnimalKind = window.NamedAnimalNpc?.creatureKindForProfile?.(profile, { npcRecord: rec }) || null; // Creature identity is resolved before NPC-specific presentation so animals inherit their species pipeline first.
         const namedAnimalDef = namedAnimalKind ? CREATURE_DB[namedAnimalKind] || null : null; // Reuses the exact wildlife size/speed/sprite definition instead of parallel NPC constants.
@@ -15582,7 +15585,7 @@
         }) || null;
         // Pants are a skinned mesh on the avatar that follows these procedural legs; attachToLegs hooks them into
         // legs.update()/dispose(), so every existing leg tick/teardown site drives them (js/pants-garment-renderer.js).
-        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
+        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, item: rec?.wornClothingItems?.find(item => item?.slot === 'pants'), cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
         if (legs && npcPants) {
           window.PantsGarmentRenderer?.attachToLegs(THREE, legs, {
             avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec?.id || rec?.name || 'npc', garmentId: npcPants.garmentId, meshBudget: 'npc', // Town NPCs use the capped garment grid.
@@ -21290,6 +21293,7 @@
           throw error;
         }
         if (!profile || refreshGeneration !== playerAvatarRefreshGeneration) return;
+        window.PortraitHeadResize?.mark(profile); // Head size is painted into the portrait (js/portrait-head-resize.js).
         const avatarCfg = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar || {};
         const MODEL_W = avatarCfg.worldModelWidth ?? 0.9;
         const PORTRAIT_SIZE = avatarCfg.previewPortraitCanvasSize ?? 200;
@@ -39081,6 +39085,7 @@
                 appearance: playerProfile?.appearance,
                 equippedCosmetics: playerProfile?.equippedCosmetics || [],
                 appliedDyes: playerProfile?.appliedDyes || {},
+                wornClothingItems: playerProfile?.wornClothingItems,
               };
               const walker = await makeNpcWalker(fakeRec, { area, c: actor.worldC, r: actor.worldR });
               if (walker) {

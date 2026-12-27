@@ -178,6 +178,7 @@
     return true;
   }
   function wornClothingItemsForRecord(rec, effective = false) {
+    if (Array.isArray(rec?.wornClothingItems)) return clone(rec.wornClothingItems); // Player stand-ins wear their real gear articles (weaving, dyes, metal), not NPC defaults.
     return (rec?.equippedCosmetics || []).map(cosmeticId => {
       const slot = rec?.cosmeticSlots?.[cosmeticId] || guessSlot(cosmeticId); // Honor authored hostile slots: Nanahi's facewrap is a hood, not a body overwrap.
       const raw = rawWornClothingItem(rec, cosmeticId, slot);
@@ -499,6 +500,7 @@
       id: rec?.id,
       restingExpression: rec?.restingExpression,
       clothingPatterns: rec?.clothingPatterns,
+      wornClothingItems: rec?.wornClothingItems,
       name: rec?.name || rec?.id || 'npc',
       appearance,
       equippedCosmetics: rec?.equippedCosmetics || [],
@@ -522,6 +524,7 @@
       ? window.ClothingWeavingSystem.decorateAvatarDataWithWovenItems(baseExport, effectiveClothing)
       : baseExport;
     const profile = window.NpcAvatarPreview.buildProfileFromNpcExport(decorateAppearance(renderedExport));
+    window.PortraitHeadResize?.mark(profile, rec); // Adult portraits also record their head/body runs.
     if (!profile) { if (strict) throw new Error('NPC portrait profile could not be built.'); return false; }
     const generation = (portraitRenderGenerations.get(walker) || 0) + 1; // Current request's sole permission to commit portrait pixels.
     portraitRenderGenerations.set(walker, generation);
@@ -544,6 +547,7 @@
         if (!context) throw new Error('NPC portrait live canvas is unavailable.');
         context.clearRect(0, 0, live.width, live.height);
         context.drawImage(staged, 0, 0);
+        window.PortraitHeadResize?.copy(live, staged); // The head/body recording travels with the pixels.
       };
       commitCanvas(walker.avatarFrontCanvas, front);
       if (back) commitCanvas(walker.avatarBackCanvas, back);

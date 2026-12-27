@@ -8,7 +8,7 @@ const source = fs.readFileSync('docs/js/portrait-plane-outline-parity.js', 'utf8
 const avatarSource = fs.readFileSync('docs/js/png-plane-avatar.js', 'utf8');
 const indexSource = fs.readFileSync('docs/index.html', 'utf8');
 
-assert.match(avatarSource, /const renderedPixelX = portraitsFlipped \? pixelWidth - pixelX : pixelX/,
+assert.match(avatarSource, /(?:const|let) renderedPixelX = portraitsFlipped \? pixelWidth - pixelX : pixelX/,
   'canonical source-pixel resolver always mirrors with the visible portrait');
 assert.doesNotMatch(source, /avatarApi\.resolveSkinnedPixelWorldPosition\s*=/,
   'outline adapter cannot replace canonical mirror-aware resolver');

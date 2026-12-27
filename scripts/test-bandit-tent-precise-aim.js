@@ -175,6 +175,7 @@ api.setDeps({
   zoneScenes:new Map([[zone,{grid,scene}]]),tileSurfaceYInArea:()=>0,markOutline(){},
   inventory,hostileObjects:new Set(),
   rollLootPool(id,ctx){rolls.push([id,!!ctx.bonusReward]);return ctx.bonusReward?{gold:5,trinket_wanderersAnklet:1}:{gold:3};},
+  clampInventoryStack(){},itemIconForKey:()=> '📕', // Real manual reward uses the standard Pack credit path.
   refreshItemScroll(){},buildInventoryGrid(){},refreshActionBar(){},saveMemberWorldData(){},showToast(){},
 });
 tentA.destroyed=true;
@@ -201,4 +202,34 @@ gameWindow.TrinketSystem.collectionStatus=()=>({remaining:0,packed:0}); // The s
 api.awardChest({zoneId:zone,tier:1,award:{bonusDrops:1}});
 assert.equal(awards.length,1,'capped trinket cannot consume a bandit or fort chest bonus');
 assert.equal(inventory.gold,11,'eligible non-trinket bonus rewards replace capped trinkets');
+
+// Fort vaults and camp tents call this very same reward function.
+const manualKeys = ['combatManualComboWhirl','combatManualComboCyclone','combatManualComboGroundbreaker']; // Three distinct lessons test base and both earned lockpick bonus slots.
+const manualCalls = []; // Records selection source and exclusions for every winning manual roll.
+gameWindow.InventoryStacks = {MAX_TOTAL:999};
+gameWindow.GameRandom = {random:()=>0}; // Force the 15% chance to succeed for the first chest.
+gameWindow.TechniqueScrolls = {
+  allComboManeuverManuals:()=>manualKeys.map(key=>({key})),
+  rollComboManeuverManualKey({source,excludeKeys}) {
+    manualCalls.push({source,excluded:[...excludeKeys]});
+    return manualKeys.find(key=>!excludeKeys.has(key)) || null;
+  },
+};
+const beforeManualGold = inventory.gold;
+api.awardChest({zoneId:zone,tier:1,award:{bonusDrops:2},rolls:2,label:'Fort Vault'});
+assert.equal(inventory.gold,beforeManualGold+6,'fort vault keeps both normal loot rolls alongside manual bonuses');
+assert.deepEqual(manualKeys.map(key=>inventory[key]),[1,1,1],'base and two perfect-lock bonuses award different Combo Manuals');
+assert.equal(manualCalls.length,3,'a fort vault has one base manual chance plus one per earned lockpick bonus, not one per ordinary loot roll');
+assert(manualCalls.every(call=>call.source==='banditChest'),'both fort and camp chests use the authorized Combo Manual source');
+assert.equal(manualCalls[2].excluded.length,2,'the third chance excludes both earlier lessons');
+const exhaustedGold = inventory.gold;
+api.awardChest({zoneId:zone,tier:1,award:{bonusDrops:1},label:'Bandit Chest'});
+assert.deepEqual(manualKeys.map(key=>inventory[key]),[1,1,1],'an exhausted manual catalog never gives duplicate unread copies');
+assert.equal(inventory.gold,exhaustedGold+8,'exhausted manual chance falls back to ordinary base gold and an eligible bonus');
+gameWindow.GameRandom.random=()=>.9; // No manual chance succeeds, even when the catalog contains lessons.
+delete inventory[manualKeys[2]];
+const missedGold = inventory.gold;
+api.awardChest({zoneId:zone,tier:1,award:{bonusDrops:1},label:'Bandit Chest'});
+assert.equal(inventory[manualKeys[2]],undefined,'failed base/bonus chances do not grant a manual');
+assert.equal(inventory.gold,missedGold+8,'failed manual rolls retain both ordinary base and bonus loot');
 console.log('precise torch aim and locked bandit chest contracts passed');

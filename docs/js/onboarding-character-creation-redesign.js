@@ -803,9 +803,17 @@
     const portraitSize = Math.max(64, Number(frontCanvas.width) || 200);
     const backCanvas = Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize });
     const headCanvas = Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize });
+    const childRecord = window.HobunjiOnboarding?.creatorSessionInfo?.()?.child ? { role: 'child' } : null;
+    const recorded = !childRecord && window.PortraitHeadResize ? Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize }) : null;
+    if (recorded) { // The 2D creator canvas was painted without the head/body recording; paint it again and hand that over.
+      window.PortraitHeadResize.mark(profile);
+      await window.NpcAvatarPreview.renderProfileToCanvas(recorded, profile, { forceEyesOpen: true });
+    }
     await window.NpcAvatarPreview.renderProfileToCanvas(backCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
     await window.NpcAvatarPreview.renderProfileToCanvas(headCanvas, profile, { onlyHeadSprite: true, forceEyesOpen: true });
     if (buildGeneration !== previewBuildGeneration || previewScene !== sceneState || !sceneState.canvas.isConnected) return;
+
+    if (recorded) window.PortraitHeadResize.copy(frontCanvas, recorded);
 
     clearAvatarFromPreview(sceneState);
     const THREE = sceneState.THREE;
@@ -826,7 +834,7 @@
       modelHeight: baseWidth,
       name: `${group.name}_portrait`,
       userData: { source: 'onboarding-character-creator', nonInteractive: true },
-      ...(window.HobunjiOnboarding?.creatorSessionInfo?.()?.child ? { npcRecord: { role: 'child' } } : {}), // In-game dream-child sessions preview real child proportions (PNGPlaneAvatar.childScaleFor).
+      ...(childRecord ? { npcRecord: childRecord } : {}), // In-game dream-child sessions preview real child proportions (PNGPlaneAvatar.childScaleFor).
     });
     model.userData.proceduralHandParent = group;
     model.userData.rigAvatarProfile = profile;

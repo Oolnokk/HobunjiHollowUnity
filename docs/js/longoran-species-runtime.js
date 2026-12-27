@@ -118,6 +118,13 @@
     }
     try { window.localStorage?.setItem(AUTHOR_STORAGE_KEY, JSON.stringify(authorOverrides)); } catch (_) {}
   }
+  const snapshotAuthorTuning = () => clone(authorOverrides); // Full Character Scale undo.
+  function restoreAuthorTuning(saved = {}) {
+    for (const gender of GENDERS) {
+      resetAuthorTuning(gender);
+      if (saved[gender]) setAuthorTuning(gender, saved[gender]);
+    }
+  }
   function exportAuthorTuning() {
     return Object.fromEntries(GENDERS.map(gender => [gender, tuningFor(gender)])); // Full Character Scale downloads gender-specific values for review/porting into runtime.
   }
@@ -473,6 +480,8 @@
     tuningFor,
     setAuthorTuning,
     resetAuthorTuning,
+    snapshotAuthorTuning,
+    restoreAuthorTuning,
     exportAuthorTuning,
     defaultGaitProfile: DEFAULT_GAIT_PROFILE,
     defaultSpineProfile: DEFAULT_SPINE_PROFILE,

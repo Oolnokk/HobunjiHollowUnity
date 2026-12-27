@@ -100,6 +100,7 @@
     actor.rec.appearance = gear.appearance;
     actor.rec.equippedCosmetics = gear.equippedCosmetics || [];
     actor.rec.appliedDyes = gear.appliedDyes || {};
+    actor.rec.wornClothingItems = gear.wornClothingItems; // Includes the just-equipped crown and keeps other garments' patterns.
     const refreshed = await window.NpcWardrobe.refreshWalkerAppearance(actor.walker, { strict: true });
     if (!refreshed) throw new Error('The crowned portrait could not be uploaded.');
     actor.profile = actor.walker.profile; // Keep the stand-in's visible texture and metadata in sync.

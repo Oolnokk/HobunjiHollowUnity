@@ -151,7 +151,7 @@
         const portrait = beltMappedPoint(Core, transform, garment, character, fitted);
         let local = null;
         if (typeof resolver === 'function') {
-          const resolved = resolver(model, { x: portrait.x * 199, y: portrait.y * 199 }); // Matches PantsRigRuntime's canonical 200px portrait coordinate convention.
+          const resolved = resolver(model, { x: portrait.x * 199, y: portrait.y * 199, surface: 'body' }); // Matches PantsRigRuntime's canonical 200px portrait coordinate convention.
           if (resolved) {
             worldPoint.set(resolved.x, resolved.y, resolved.z);
             local = model.worldToLocal(worldPoint.clone());

@@ -20,7 +20,7 @@
     "js/combat/combat-minion.js?v=20261223h1cb9966",
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
     "js/combat/combat-enemy-dodge.js?v=20261226h43062d9",
-    "js/combat/combat-maskbound-headtaker.js?v=20261202rigCombatGrowth1",
+    "js/combat/combat-maskbound-headtaker.js?v=20261227he5f2128",
     "js/combat/combat-lich.js?v=20261224h2cb9b3b",
     "js/combat/combat-special-liches.js?v=20261214burst75"
 ]; // Versioned modules evaluated before gameplay boot.

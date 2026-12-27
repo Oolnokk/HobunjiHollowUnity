@@ -18,7 +18,7 @@
   // showing (zone scenes are built lazily), and is rebuilt on entry (~1-2 s of portrait work).
   //
   // A remote player's look comes from `player.avatarProfile` ({ appearance, equippedCosmetics,
-  // appliedDyes }), which the network layer will fill from their character save; with none it
+  // appliedDyes, wornClothingItems }), which the network layer will fill from their character save; with none it
   // falls back to the local player's own look (what the dev dummy uses).
 
   const SYNC_INTERVAL_MS = 250;     // How often bodies are created/removed (driving is every frame).
@@ -65,6 +65,7 @@
     const rec = {
       id: `__remote_player_${id}`, name: player.name || 'Player',
       appearance: profile.appearance, equippedCosmetics: profile.equippedCosmetics || [], appliedDyes: profile.appliedDyes || {},
+      wornClothingItems: profile.wornClothingItems,
     };
     const area = deps.getCurrentArea();
     const walker = await deps.makeNpcWalker(rec, { area, c: Math.floor(player.x / tile()), r: Math.floor(player.y / tile()) });

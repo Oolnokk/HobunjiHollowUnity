@@ -60,8 +60,11 @@
   // Renders the hat alone into a padded canvas whose scale matches a portrait
   // canvas of sourceWidth x sourceHeight px, clears the portrait square and
   // returns the canvas, or null when no hat pixel lies outside the square.
-  async function renderOverflowCanvas(profile, view, sourceWidth, sourceHeight, renderer = window.renderPortraitProfile, useCache = false) {
-    if (typeof renderer !== 'function' || !hasHat(profile)) return null;
+  // resize (js/portrait-head-resize.js avatars): { headTransform() {sx,sy,dy}, pivot {x,y} as fractions of the square,
+  // headArt(view) }. Head art that sizing pushes out through the top or sides joins the hat on the extra planes, which hang
+  // off the head bone that sizes them.
+  async function renderOverflowCanvas(profile, view, sourceWidth, sourceHeight, renderer = window.renderPortraitProfile, useCache = false, resize = null) {
+    if (typeof renderer !== 'function' || !(resize || hasHat(profile))) return null;
     const logical = logicalSize();
     const scaleX = sourceWidth / logical.width, scaleY = sourceHeight / logical.height;
     const padX = Math.round(PAD * scaleX), padY = Math.round(PAD * scaleY);
@@ -69,27 +72,49 @@
     canvas.width = sourceWidth + 2 * padX;
     canvas.height = sourceHeight + 2 * padY;
     let key=null, hit=null; // Only the canonical resolved-layer renderer may authorize reuse.
-    const reuseHatOverflow = useCache && renderer===window.renderPortraitProfile ? layers=>{
+    const reuseHatOverflow = useCache && !resize && renderer===window.renderPortraitProfile ? layers=>{
       try{key=keyForLayers(layers,sourceWidth,sourceHeight,logical);}catch(_){return false;} // Cache metadata must never prevent a normal render.
       if(!overflowCache.has(key)){stats.cacheMisses++;return false;}
       hit=overflowCache.get(key);overflowCache.delete(key);overflowCache.set(key,hit);
       stats.cacheHits++;return true;
     } : undefined;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    await renderer(canvas, profile, { hatOverflowPad: PAD, forceEyesOpen: true, portraitView: view, seatId: 'hat-overflow', reuseHatOverflow });
+    if (!resize || hasHat(profile)) await renderer(canvas, profile, { hatOverflowPad: PAD, forceEyesOpen: true, portraitView: view, seatId: 'hat-overflow', reuseHatOverflow });
     if(hit)return hit.canvas;
-    ctx.clearRect(padX + INSET, padY + INSET, sourceWidth - 2 * INSET, sourceHeight - 2 * INSET);
+    const keep = keptRect(sourceWidth, sourceHeight, resize);
+    const art = resize?.headArt?.(view);
+    if (art) { // Art sized past the bottom edge would hang over the pants, so it is cut there; hats (beneath) are not.
+      const layer = document.createElement('canvas');
+      layer.width = canvas.width; layer.height = canvas.height;
+      const layerCtx = layer.getContext('2d');
+      layerCtx.drawImage(art, padX, padY, sourceWidth, sourceHeight);
+      layerCtx.clearRect(0, padY + Math.floor(keep.bottom), layer.width, layer.height);
+      ctx.drawImage(layer, 0, 0);
+    }
+    ctx.clearRect(padX + keep.left + INSET, padY + keep.top + INSET, keep.right - keep.left - 2 * INSET, keep.bottom - keep.top - 2 * INSET);
     const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    // Only pixels strictly outside the square count; the seam band alone is not overflow.
+    // Only pixels strictly outside what the portrait already shows count; the seam band alone is not overflow.
+    const left = padX + Math.floor(keep.left), right = padX + Math.ceil(keep.right);
     for (let y = 0; y < canvas.height; y++) {
-      const insideRow = y >= padY && y < padY + sourceHeight;
+      const insideRow = y >= padY + Math.floor(keep.top) && y < padY + Math.ceil(keep.bottom);
       for (let x = 0; x < canvas.width; x++) {
-        if (insideRow && x >= padX && x < padX + sourceWidth) { x = padX + sourceWidth - 1; continue; }
+        if (insideRow && x >= left && x < right) { x = right - 1; continue; }
         if (data[(y * canvas.width + x) * 4 + 3] >= ALPHA_MIN) { if(key!==null)rememberBake(key,canvas);return canvas; }
       }
     }
     if(key!==null)rememberBake(key,null);
     return null;
+  }
+
+  // The part of the unsized art (in portrait px) that the portrait texture shows: inside the square before and after sizing.
+  function keptRect(width, height, resize) {
+    const rect = { left: 0, top: 0, right: width, bottom: height };
+    if (!resize) return rect;
+    const { sx, sy, dy } = resize.headTransform(), px = resize.pivot.x * width, py = resize.pivot.y * height, lift = dy * height;
+    return {
+      left: Math.max(0, px - px / sx), right: Math.min(width, px + (width - px) / sx),
+      top: Math.max(0, py + (lift - py) / sy), bottom: Math.min(height, py + (height + lift - py) / sy),
+    };
   }
 
   const emptyRaycast = function () {};
@@ -191,7 +216,11 @@
   async function attach(THREE, root, options = {}) {
     const profile = options.profile;
     if (!THREE || !root) return null;
-    if(!hasHat(profile)){removeOverflow(root);return null;}
+    const api = root.userData?.neckRig?.headResize, rig0 = root.userData?.neckRig;
+    const resize = api ? { headTransform: api.headTransform, headArt: api.headArt, pivot: {
+      x: rig0.neckLocal.x / root.userData.portraitModelWidth + .5, y: .5 - rig0.neckLocal.y / root.userData.portraitModelHeight,
+    } } : null;
+    if(!resize && !hasHat(profile)){removeOverflow(root);return null;}
     const src = root.userData?.sourceCanvas;
     if (!src?.width || !src?.height) return null;
     const token = (root.userData.hatOverflowToken || 0) + 1;
@@ -200,8 +229,8 @@
     let group=null; // Owns resources until attachment succeeds.
     try {
       const [front, back] = await Promise.all([
-        renderOverflowCanvas(profile, 'front', src.width, src.height, undefined, true),
-        options.backCanvas ? renderOverflowCanvas(profile, 'behind', src.width, src.height, undefined, true) : Promise.resolve(null),
+        renderOverflowCanvas(profile, 'front', src.width, src.height, undefined, true, resize),
+        options.backCanvas ? renderOverflowCanvas(profile, 'behind', src.width, src.height, undefined, true, resize) : Promise.resolve(null),
       ]);
       if (root.userData.hatOverflowToken !== token || root.userData.portraitDisposed) return null; // Superseded or the avatar was disposed meanwhile.
       if (!front && !back) { removeOverflow(root);stats.empty++; return null; }

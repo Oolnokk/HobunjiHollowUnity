@@ -10,8 +10,8 @@ const donors = JSON.parse(JSON.stringify(window.HOBUNJI_ATTACHMENT_RIG_PROFILES.
 const mashtzarrAppearanceBefore = JSON.parse(JSON.stringify(window.SCRATCHBONES_CONFIG.game.appearanceEditor.species.mashtzarr)); // Front-hair removal must stay isolated to Mammakhbuur.
 vm.runInNewContext(read('docs/js/mammakhbuur-species-runtime.js'), context);
 const expectedScale = {
-  male: { x: 0.96, y: 1.69, legLength: 1.69, head: 0.9771, offsetY: -0.095 },
-  female: { x: 1.0153, y: 1.3331, legLength: 1.3331, head: 0.8402, offsetY: -0.02 },
+  male: { x: 1.045, y: 0.8731, legLength: 1.4829, head: 1.0002, offsetY: 0 },
+  female: { x: 1.0648, y: 0.7862, legLength: 1.2899, head: 0.9588, offsetY: 0.02 },
 };
 for (const gender of ['male','female']) {
   const donor = donors['mashtzarr::' + gender]; // Compares against the fully authored donor.
@@ -20,6 +20,10 @@ for (const gender of ['male','female']) {
   assert.equal(mamm.anatomy.portraitVerticalPlacementRatio, donor.anatomy.portraitVerticalPlacementRatio);
   assert.equal(window.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.portraitVerticalPlacement.mammakhbuur[gender], donor.anatomy.portraitVerticalPlacementRatio);
   assert.deepEqual(JSON.parse(JSON.stringify(window.HobunjiCharacterRigScaleDefaults.scaleFor('mammakhbuur',gender))), expectedScale[gender]);
+  const defaults = window.HobunjiCharacterRigScaleDefaults, mashtzarr = defaults.scaleFor('mashtzarr', gender); // Mammakhbuur are Mashtzarr at 110% overall scale.
+  for (const field of ['x', 'y', 'legLength', 'head']) assert(Math.abs(expectedScale[gender][field] - mashtzarr[field] * 1.1) < 1e-4, gender + ' ' + field);
+  for (const part of ['hand', 'foot']) assert(Math.abs(defaults.partAxesFor('mammakhbuur', gender, part).x - defaults.partAxesFor('mashtzarr', gender, part).x * 1.1) < 1e-4, gender + ' ' + part + ' axes');
+  for (const size of ['handScale', 'footScale']) assert.equal(defaults.uploadedScaleRestoreValues['mammakhbuur::' + gender][size], defaults.uploadedScaleRestoreValues['mashtzarr::' + gender][size], gender + ' ' + size);
   assert.equal(mamm.anchors.rightHandShoulder.position.y, donor.anchors.rightHandShoulder.position.y);
   assert.equal(mamm.anchors.posterior.position.y, donor.anchors.posterior.position.y, 'floor-relative posterior remains on the floor');
   assert.deepEqual(JSON.parse(JSON.stringify(window.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['mashtzarr::' + gender])), donor);

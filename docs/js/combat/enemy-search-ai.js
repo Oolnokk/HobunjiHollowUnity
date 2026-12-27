@@ -10,7 +10,7 @@
 (() => {
   'use strict';
 
-  const SIGHT_DECISION_INTERVAL_MS = 100; // Geometry perception runs at 10 Hz; facing, range, movement and committed attacks stay live.
+  const SIGHT_DECISION_INTERVAL_MS = 250; // Geometry perception runs at 4 Hz (100 ms was due nearly every other frame on slow devices); facing, range, movement and committed attacks stay live.
   let sightDecisionSerial = 0; // Staggers the first refresh across a spawned crowd without consuming gameplay RNG.
   let sightGeometryChecks = 0; // Pixel Probe exposes perception work performed.
   let sightGeometryReuses = 0; // Pixel Probe exposes full LOS queries avoided.
@@ -18,7 +18,7 @@
   const sightDecisions = new WeakMap(); // Observer -> current-area weak target map; neither despawned actors nor opponents are retained.
   const nowMs = () => window.SimClock?.now?.() ?? performance.now(); // Gameplay leases and last-seen age pause with the simulation.
 
-  const LAST_SEEN_MAX_AGE_MS = 4000; // A sighting older than this predates the current pursuit (geometry perception runs at 10 Hz, so a real sample is at most one decision old).
+  const LAST_SEEN_MAX_AGE_MS = 4000; // A sighting older than this predates the current pursuit (geometry perception runs at 4 Hz, so a real sample is at most one decision old).
   const ENEMY_SEARCH_DURATION_S = 8; // Gives a hostile time to reach the last-known position and search nearby.
   const ENEMY_SEARCH_SWEEP_HALF_RAD = Math.PI * 0.85; // Alternating scan reaches well behind the creature before returning.
   const ENEMY_SEARCH_TURN_RATE_RAD_S = THREE.MathUtils.degToRad(190); // Base search rotation, also scaled by post-attack recovery.
@@ -58,7 +58,7 @@
     }
     const visible = window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true; // A due perception decision bypasses the inner LOS cache so leases cannot stack.
     sightGeometryChecks++;
-    const interval = cached ? SIGHT_DECISION_INTERVAL_MS : 60 + (sightDecisionSerial++ % 5) * 10; // Spread the first refresh, then retain each actor's cadence.
+    const interval = cached ? SIGHT_DECISION_INTERVAL_MS : 60 + (sightDecisionSerial++ % 5) * 45; // Spread the first refresh, then retain each actor's cadence.
     lease.targets.set(target, { targetArea, at: now, nextAt: now + interval, visible });
     if (visible) {
       lastSeenTargets.set(c, { target, area: c.areaId, targetArea });
@@ -123,7 +123,7 @@
   }
 
   window.EnemySearchAI = Object.freeze({
-    debugSnapshot: () => ({ geometryChecks: sightGeometryChecks, geometryReuses: sightGeometryReuses, intervalMs: SIGHT_DECISION_INTERVAL_MS, latestChange: '10 Hz per-target geometry perception; live movement, range and facing' }),
+    debugSnapshot: () => ({ geometryChecks: sightGeometryChecks, geometryReuses: sightGeometryReuses, intervalMs: SIGHT_DECISION_INTERVAL_MS, latestChange: '4 Hz per-target geometry perception; live movement, range and facing' }),
     enemyAttackBusy,
     enemyCanSeeTarget,
     beginEnemySearch,

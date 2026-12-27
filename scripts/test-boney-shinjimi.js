@@ -318,6 +318,9 @@ async function testRealEncounterFlow() {
       return;
     }
     if(deferNextChoice){deferNextChoice=false;await new Promise(resolve=>{continueDelayedChoice=()=>{handlers.onDialogueContinue({id:'useful_grant'});resolve();};});return;}
+    const boneyActor=scene.actors.find(actor=>actor.id==='boney'); // Without npcId the director draws a placeholder mannequin.
+    assert.equal(boneyActor.npcId,'boney_shinjimi');
+    assert.equal(boneyActor.npcRecord.id,'boney_shinjimi');
     const demand=scene.stages.find(stage=>stage.id==='demand');
     assert.equal(demand.options.length,4);
     assert.deepEqual(Array.from(demand.options,x=>x.text),
@@ -387,11 +390,28 @@ async function testRealEncounterFlow() {
   C.update(.1);
   assert.equal(C.debugSnapshot().weaponContacts,1,'recent real melee collider triggers the distinct weapon-contact escape boost');
   colliders.length=0;
-  npc.root.position.x=center.c+1.5;npc.root.position.z=center.r+1.5;
+  assert.equal(C.transitionAt('map_western_slope',center.c+1,center.r+2),null,'no door while he is still out');
+  npc.root.position.x=center.c+1.5;npc.root.position.z=center.r+2.5;
   C.update(.1);
   assert.equal(C.debugSnapshot().phase,'home','Boney reaches his hiding place');
-  game.player.x=(center.c+1.5)*64; // Walk through the south opening into the house after Boney gets home.
-  game.player.y=(center.r+1.5)*64;
+  C.update(.1);
+  assert(despawned.includes(npc)&&!game.npcWalkers.includes(npc),'the outdoor walker goes in through the doorway');
+  assert.equal(sceneGroups[0].visible,true,'an occupied house stays visible');
+  const door=C.transitionAt('map_western_slope',center.c+1,center.r+2);
+  assert.equal(door.targetMapId,'map_i_boney_shinjimi','the doorway cell leads into his room');
+  assert.equal(C.transitionAt('map_western_slope',center.c+1,center.r+2),door,'the door revalidates by identity');
+  assert.equal(C.transitionAt('map_western_slope',center.c,center.r+2),null);
+  assert.equal(C.__test.wallHit(center.c+1.5,center.r+1.5),true,'the shell behind the doorway is solid');
+  assert.equal(C.__test.wallHit(center.c+1.5,center.r+2.5,.3),false,'the doorway cell stays walkable');
+  where='map_i_boney_shinjimi'; // Through the door: ordinary building scene, interior coordinates.
+  scene={add(group){group.parent=this;sceneGroups.push(group);},remove(group){group.parent=null;}};
+  game.makeNpcWalker=async(rec,at)=>{npc.rec=rec;npc.area=at.area;npc.root.position.x=at.c+.5;npc.root.position.z=at.r+.5;return npc;};
+  game.player.x=4.5*64;game.player.y=7.5*64; // Just inside the front door.
+  C.update(.1);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(npc.area,'map_i_boney_shinjimi','he waits inside the room');
+  C.update(.1);
+  assert.equal(C.debugSnapshot().phase,'home','the plea waits until the player steps in');
+  game.player.y=6.4*64;
   deferNextChoice=true;C.update(.1);
   assert.equal(typeof continueDelayedChoice,'function','first reward dialogue can be paused before its grant');
   // Replace the scene before the scheduler can see it: a late callback must not grant.
@@ -510,7 +530,14 @@ async function testRealEncounterFlow() {
   assert.equal(C.debugSnapshot().milksGiven,3,'gift limit survives save/restore');
   for(let i=0;i<4;i++)C.update(.10);
   assert.equal(rewards.length,4,'reloading in a gifted house never awards another encounter or milk prize');
-  game.player.y=(center.r+3.3)*64; // Player steps beyond the physical south doorway, remaining in the same wilderness zone.
+  C.update(.1);
+  assert.equal(C.debugSnapshot().phase,'leaving','the house never vanishes while the player is indoors');
+  where='map_western_slope';
+  scene={add(group){group.parent=this;sceneGroups.push(group);},remove(group){group.parent=null;}};
+  game.player.x=(center.c+1.5)*64;game.player.y=(center.r+2.5)*64;
+  C.update(.1);
+  assert.equal(C.debugSnapshot().phase,'leaving','stepping back out into the doorway keeps the house');
+  game.player.y=(center.r+3.3)*64; // Player steps beyond the physical south doorway.
   C.update(.1);
   assert.equal(C.debugSnapshot().phase,'complete','crossing the door threshold makes the enchanted house vanish immediately');
   where='town';C.update(.1);
