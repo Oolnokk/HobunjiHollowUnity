@@ -438,6 +438,7 @@
 
   function tick() {
     if (!deps) return;
+    window.FarmEditor?.flushFamilyHarvests?.(); // Retry durable harvest deliveries even when no NPC is currently working.
     const dt = TICK_MS / 1000;
     const hiredId = budget()?.HIRED_ID;
     if (hiredId && budget().isHired(hiredId) && budget().purse() > 0 && !claims.has(hiredId) && !familyClaims.has(hiredId) && !deps.findWalker?.(hiredId)) targetFor({ id: hiredId }, { familyOnly: true });
