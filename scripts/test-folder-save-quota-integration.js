@@ -178,9 +178,16 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   };
 }
 
+// A picked folder that already holds a save, so the core uses it as picked instead of adding a subfolder.
+function saveDirectory(name, disk) {
+  const folder = directory(name, disk);
+  folder.getDirectoryHandle('characters', { create: true }); // Creates the entry synchronously before the first await.
+  return folder;
+}
+
 (async () => {
   const disk = { failWrites: false }; // Shared disk survives both browser sessions and can fail independently of quota.
-  const folder = directory('Primary Save', disk); // Actual production folder core reads/writes this adapter.
+  const folder = saveDirectory('Primary Save', disk); // Actual production folder core reads/writes this adapter.
   const initial = { version: 1, characters: [{ id: 'farmer' }], worlds: [{ id: 'hollow', members: { farmer: { nonGearInventory: {} } } }] }; // Old persisted save lacks the cooked pie.
   const nativeData = new Map([['hobunjiSaveMeta', JSON.stringify(initial)]]); // Browser copy remains stale when later writes exceed quota.
   const first = await boot(folder, nativeData); // First session starts with a small browser save and initializes its folder.
@@ -371,7 +378,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   // Separate sandbox: the preceding disk-failure test deliberately leaves an
   // unreadable character file, which the production loader correctly refuses.
   const externalDisk = { failWrites: false }; // Clean disk for Google Drive version replacement.
-  const externalFolder = directory('Externally Restored Farm', externalDisk);
+  const externalFolder = saveDirectory('Externally Restored Farm', externalDisk);
   const externalBrowser = new Map([
     ['hobunjiSaveMeta', JSON.stringify(initial)],
     ['hobunji_farm_layout_v3:hollow', JSON.stringify(reloaded.farmLayouts.hollow)],
@@ -442,7 +449,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   // Older browser ledgers must be migrated into real canonical folder files,
   // including an unopened world and a migration that only fits in quota staging.
   const legacyDisk = { failWrites: false }; // Can inject one legacy-only edit while the folder publication is in flight.
-  const legacyFolder = directory('Legacy Social History', legacyDisk);
+  const legacyFolder = saveDirectory('Legacy Social History', legacyDisk);
   const familiarityKey = id => 'hobunjiNpcFamiliarity.v1:' + id;
   const pair = JSON.stringify(['a', 'b']);
   const legacyMeta = { version: 1, characters: [], worlds: [{ id: 'hollow', label: 'Hollow' }, { id: 'inactive', label: 'Inactive' }] };

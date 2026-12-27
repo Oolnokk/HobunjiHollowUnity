@@ -64,9 +64,16 @@ function directory(name, counters) {
 }
 
 
+// A picked folder that already holds a save, so the core uses it as picked instead of adding a subfolder.
+function saveDirectory(name, counters) {
+  const folder = directory(name, counters);
+  folder.folders.set('characters', directory('characters', counters));
+  return folder;
+}
+
 async function main() {
   const counters = { clock: 0, writes: [], reads: [], fail: false };
-  const folder = directory('primary', counters);
+  const folder = saveDirectory('primary', counters);
   const native = new Map();
   let saveRevision = 0; // Canonical metadata writes invalidate pinned snapshots, even with identical bytes.
   const localStorage = {

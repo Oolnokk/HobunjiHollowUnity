@@ -162,7 +162,7 @@
       this.name = name;
       this.tree = tree; // URI is provided by Android's system picker, never by untrusted URL text.
       this.path = path; // Relative segments let the native side enforce sandboxed traversal.
-      this.__hobunjiNativeHandle = { tree, name }; // Stored as a structured-cloneable token by LocalSaveFolder.
+      this.__hobunjiNativeHandle = { tree, name, path }; // Stored as a structured-cloneable token by LocalSaveFolder.
     }
     async queryPermission() { return permissionState(await request('permission', { tree: this.tree })); }
     async requestPermission() {
@@ -203,7 +203,7 @@
     restoreHandle(value) {
       const token = value?.__hobunjiNativeHandle;
       if (typeof token?.tree !== 'string' || typeof token?.name !== 'string') return value;
-      return new AndroidDirectoryHandle(token.tree, [], token.name);
+      return new AndroidDirectoryHandle(token.tree, Array.isArray(token.path) ? token.path : [], token.name); // Tokens saved before subfolders have no path.
     },
     getDebug() { return { available: true, pendingRequests: pending.size, lastError }; },
     async diagnoseNelkArt() {

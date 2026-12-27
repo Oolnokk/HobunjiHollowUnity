@@ -12,6 +12,7 @@
   const DB_NAME = 'hobunji-local-save-folder';
   const STORE = 'handles';
   const HANDLE_KEY = 'dir';
+  const SAVE_SUBFOLDER = 'Hobunji Hollow Saves'; // Created inside a newly picked folder so save files never mix with the player's own files.
   const CHARACTERS_DIR = 'characters';
   const WORLDS_DIR = 'worlds';
   const FARM_LAYOUTS_DIR = 'farm-layouts';
@@ -1796,6 +1797,27 @@
     notify();
   }
 
+  async function hasEntry(dirHandle, method, name) {
+    try { await dirHandle[method](name); return true; }
+    // An unreadable entry counts as present: inspection then reports it instead of starting a new save beside it.
+    catch (error) { return error?.name !== 'NotFoundError' && error?.name !== 'TypeMismatchError'; }
+  }
+
+  // Maps the picked directory to the one that holds the save. A folder that
+  // already is a save (or is our subfolder) is used as picked; anything else
+  // gets SAVE_SUBFOLDER inside it. Browser Drive resolves this in its own dialog.
+  async function resolveSaveDirectory(picked, { create = true } = {}) {
+    if (picked.assertDriveUnchanged || picked.name === SAVE_SUBFOLDER) return picked;
+    for (const name of [MANIFEST_FILE_NAME, LEGACY_SAVE_FILE_NAME, NATIVE_COMMIT_MARKER, DRIVE_COMMIT_MARKER]) {
+      if (await hasEntry(picked, 'getFileHandle', name)) return picked;
+    }
+    for (const name of [CHARACTERS_DIR, WORLDS_DIR, FARM_LAYOUTS_DIR, RECOVERY_DIR]) {
+      if (await hasEntry(picked, 'getDirectoryHandle', name)) return picked;
+    }
+    if (!create && !(await hasEntry(picked, 'getDirectoryHandle', SAVE_SUBFOLDER))) return picked;
+    return picked.getDirectoryHandle(SAVE_SUBFOLDER, { create });
+  }
+
   // Persist a user-selected directory only after the old writer has drained.
   // Never redirect an in-flight autosave to a different physical directory.
   async function rememberSelectedFolder(handle) {
@@ -1826,7 +1848,8 @@
     try {
       while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); // Finish imports and writers before opening the chooser.
       stopAutoSync(); // A writer finishing during the drain must not re-arm the previous root.
-      const handle = await (window.HobunjiBrowserDrive?.isSupported?.() ? window.HobunjiBrowserDrive.pickFolder() : window.showDirectoryPicker({ mode: 'readwrite' }));
+      const picked = await (window.HobunjiBrowserDrive?.isSupported?.() ? window.HobunjiBrowserDrive.pickFolder() : window.showDirectoryPicker({ mode: 'readwrite' }));
+      const handle = await resolveSaveDirectory(picked); // Failing here leaves the previous folder selected and re-armed.
       pickerCompleted = true;
       await rememberSelectedFolder(handle);
       switchCommitted = true;
@@ -1873,7 +1896,8 @@
     try {
       while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); // Native Drive picker may replace the selected root.
       stopAutoSync();
-      const handle = await (window.HobunjiBrowserDrive?.isSupported?.() ? window.HobunjiBrowserDrive.pickFolder() : window.showDirectoryPicker({ mode: 'readwrite' })); // Same native picker invocation as normal selection.
+      const picked = await (window.HobunjiBrowserDrive?.isSupported?.() ? window.HobunjiBrowserDrive.pickFolder() : window.showDirectoryPicker({ mode: 'readwrite' })); // Same native picker invocation as normal selection.
+      const handle = await resolveSaveDirectory(picked, { create: false }); // Recovery finds an existing save subfolder but never creates one.
       pickerCompleted = true;
       await rememberSelectedFolder(handle);
       _state = 'ready';

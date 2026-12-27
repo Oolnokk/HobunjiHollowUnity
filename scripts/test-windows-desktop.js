@@ -365,7 +365,7 @@ async function checkFolderSwitchTransactions() {
     getFileHandle: async () => { throw missing(); },
   }); // Minimal FileSystemDirectoryHandle sufficient for read-only folder inspection.
   const oldHandle = handle('Existing Saves'); // Previously connected folder must remain authoritative until a new selection commits.
-  const newHandle = handle('Google Drive Saves'); // Candidate directory must not receive writes during a failed transition.
+  const newHandle = handle('Hobunji Hollow Saves'); // Candidate directory must not receive writes during a failed transition.
   let storedHandle = oldHandle; // Mimics the last durable IndexedDB handle, inspected after each selection.
   let failPut = false; // Simulates a browser profile/IndexedDB storage failure.
   let puts = 0; // Ensures picker rejection cannot alter persisted folder selection.
@@ -425,7 +425,7 @@ async function checkFolderSwitchTransactions() {
   failPut = false;
   const connected = await window.LocalSaveFolder.chooseFolder();
   assert.equal(connected.state, 'ready', 'Successful folder switch eventually becomes ready');
-  assert.equal(connected.folderName, 'Google Drive Saves', 'New folder becomes active only after persistence succeeds');
+  assert.equal(connected.folderName, 'Hobunji Hollow Saves', 'New folder becomes active only after persistence succeeds');
   assert.equal(storedHandle, newHandle, 'New folder is remembered after success');
   assert.equal(connected.autoSyncArmed, false, 'Selecting another directory never initiates automatic writes before an explicit load/save');
 

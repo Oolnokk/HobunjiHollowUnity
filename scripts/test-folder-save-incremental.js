@@ -62,9 +62,16 @@ function directory(name, counters) {
   };
 }
 
+// A picked folder that already holds a save, so the core uses it as picked instead of adding a subfolder.
+function saveDirectory(name, counters) {
+  const folder = directory(name, counters);
+  folder.folders.set('characters', directory('characters', counters));
+  return folder;
+}
+
 async function main() {
   const counters = { clock: 0, writes: [], reads: [], fail: false }; // Records real canonical/manifest writes for assertions.
-  const folder = directory('primary', counters);
+  const folder = saveDirectory('primary', counters);
   let deviceId = 'incremental-test-device'; // Simulated current installation; switched to test a second device's save.
   const jsonVisits = { character: 0, world: 0 }; // Count production-core entity serialization passes during no-op saves.
   const trackedJSON = {
@@ -277,13 +284,13 @@ async function main() {
   assert.equal(JSON.parse(await (await layoutHandle.getFile()).text()).layout.tiles[0].c, 99, 'external layout remains untouched');
 
   // An explicit folder switch must not reuse the previous folder's fingerprints.
-  const newFolder = directory('other', counters);
+  const newFolder = saveDirectory('other', counters);
   window.showDirectoryPicker = async () => newFolder;
   await window.LocalSaveFolder.chooseFolder();
   const other = await window.LocalSaveFolder.syncNow({ automatic: false });
   assert.equal(other.saveFileWork.written, 3, 'new folder receives a complete initial save, not a no-op');
 
-  const recoveredFolder = directory('recovery-picked', counters); // A recovery-only folder switch must invalidate the same incremental catalog.
+  const recoveredFolder = saveDirectory('recovery-picked', counters); // A recovery-only folder switch must invalidate the same incremental catalog.
   window.showDirectoryPicker = async () => recoveredFolder;
   await window.LocalSaveFolder.chooseRecoveryFolder();
   const recoverySelected = await window.LocalSaveFolder.syncNow({ automatic: false });
@@ -348,7 +355,7 @@ async function main() {
   assert.equal(layoutsDir.files.has('world(1).json'), true, 'numbered backup copies survive world deletion');
 
   // A large farm must not cause an unchanged autosave to rewrite its payload.
-  const largeFolder = directory('large-farm', counters); // Separate destination keeps the stress test from disturbing recovery history.
+  const largeFolder = saveDirectory('large-farm', counters); // Separate destination keeps the stress test from disturbing recovery history.
   window.showDirectoryPicker = async () => largeFolder;
   meta.worlds = [{ id: 'world', label: 'Farm', day: 30 }];
   saveMeta();
@@ -433,7 +440,7 @@ async function main() {
 
   // A pre-manifest-provenance folder must use the writers recorded in its
   // canonical disk entities, not a different device's stale browser metadata.
-  const legacyFolder = directory('older-folder', counters); // Independent simulated folder with only legacy per-entity provenance.
+  const legacyFolder = saveDirectory('older-folder', counters); // Independent simulated folder with only legacy per-entity provenance.
   async function seedLegacy(dir, filename, value) {
     const handle = await dir.getFileHandle(filename, { create: true });
     const stream = await handle.createWritable();
@@ -481,7 +488,7 @@ async function main() {
 
   // A separate, healthy folder proves that explicit recovery may omit a known world's
   // layout without resurrecting its numbered backup or carrying forward a stale browser layout.
-  const exactFolder = directory('exact-restore', counters);
+  const exactFolder = saveDirectory('exact-restore', counters);
   window.showDirectoryPicker = async () => exactFolder;
   await window.LocalSaveFolder.chooseFolder();
   meta.worlds = [{ id: 'world', label: 'Farm', day: 9 }]; saveMeta(); saveLayout();
