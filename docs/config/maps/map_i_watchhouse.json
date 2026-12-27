@@ -11,7 +11,6 @@
     {"id": "f_watch_office_chair", "itemKey": "chairSimpleFurniture", "col": 18, "row": 6, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "tableId": "f_watch_office_desk", "tableAttachment": {"mode": "edge", "side": "back", "along": 0.5, "distance": 0.06}},
     {"id": "f_watch_desk", "itemKey": "deskFurniture", "col": 9, "row": 10, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 2, "gridD": 1},
     {"id": "f_watch_chair", "itemKey": "chairSimpleFurniture", "col": 9, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "tableId": "f_watch_desk", "tableAttachment": {"mode": "edge", "side": "back", "along": 0.5, "distance": 0.06}},
-    {"id": "f_watch_bookshelf", "itemKey": "bookshelfFurniture", "col": 7, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_lamp", "itemKey": "standingLampFurniture", "col": 12, "row": 13, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_cell_a_roll", "itemKey": "bedrollFurniture", "col": 5, "row": 4, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_cell_b_roll", "itemKey": "bedrollFurniture", "col": 14, "row": 4, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
@@ -25,7 +24,6 @@
     {"id": "f_watch_entry_bench", "itemKey": "benchFurniture", "col": 8, "row": 16, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_cell_a_bucket", "itemKey": "bucketFurniture", "col": 5, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_cell_b_bucket", "itemKey": "bucketFurniture", "col": 14, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
-    {"id": "f_watch_records", "itemKey": "bookshelfFurniture", "col": 12, "row": 9, "gridRot": 0, "gridW": 2, "gridD": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0},
     {"id": "f_watch_cell_corridor_torch_w", "itemKey": "wallTorchFurniture", "col": 5, "row": 7, "gridRot": 90, "rotY": 0, "postX": -0.28, "postY": 0.3, "postZ": 0, "nonColliding": true},
     {"id": "f_watch_cell_corridor_torch_e", "itemKey": "wallTorchFurniture", "col": 14, "row": 7, "gridRot": 270, "rotY": 0, "postX": 0.28, "postY": 0.3, "postZ": 0, "nonColliding": true},
     {"id": "f_watch_tower_ladder", "itemKey": "ikmcBalconyLadderFurniture", "col": 11, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "nonColliding": true, "ceilingTarget": true}
@@ -907,5 +905,11 @@
     {"id": "station_watch_desk_spearhead", "label": "On Duty at the Watchhouse Desk", "col": 8, "row": 11, "rotY": 180, "pose": "stand", "toolKey": "", "toolIntervalSec": 0, "toolAnimStyle": ""},
     {"id": "station_watch_desk_oddclaw", "label": "On Duty at the Watchhouse Desk", "col": 10, "row": 11, "rotY": 180, "pose": "stand", "toolKey": "", "toolIntervalSec": 0, "toolAnimStyle": ""}
   ],
-  "npcPaths": []
+  "npcPaths": [],
+  "shopShelves": [
+    {"col": 7, "row": 9, "wall": "n"},
+    {"col": 8, "row": 9, "wall": "n"},
+    {"col": 12, "row": 9, "wall": "n"},
+    {"col": 13, "row": 9, "wall": "n"}
+  ]
 }

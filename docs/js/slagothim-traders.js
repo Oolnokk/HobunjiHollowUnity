@@ -1291,7 +1291,12 @@
   }
 
   // ── Trade panel ─────────────────────────────────────────────────────
-  let openCaravanId = null;
+  let openCaravanId = null, openFence = false; // Set when the trader being spoken to carries the black pack (js/town-theft.js).
+  function isFenceWalker(walker) {
+    const caravan = caravanForWalker(walker);
+    const index = caravan ? window.TownTheft?.fenceMember?.(caravan.id, caravan.members.length) ?? -1 : -1;
+    return index >= 0 && walker?.rec?.id === `slagothim_trader:${caravan.id}:${caravan.members[index].index}`;
+  }
   function esc(text) {
     return deps?.esc ? deps.esc(String(text ?? '')) : String(text ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
   }
@@ -1320,6 +1325,7 @@
     if (!caravan) return false;
     if (!caravan.eggStockReady && ensureEggStock(caravan)) deps?.save?.(); // Covers legacy visits before the first escort poll.
     openCaravanId = caravan.id;
+    openFence = isFenceWalker(walker);
     try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch (_) { /* ignore */ }
     ensurePanel().style.display = 'flex';
     renderPanel();
@@ -1335,9 +1341,10 @@
     panel.querySelector('[data-gold]').textContent = `Ganang: ${num(deps?.inventory?.gold, 0)}g`; // Rebuilt after each buy, so Need/Buy labels track the remaining gold.
     const list = panel.querySelector('[data-list]');
     list.innerHTML = '';
+    if (openFence) window.TownTheft?.renderFence?.(list, renderPanel);
     const available = caravan.stock.filter(entry => entry.qty > 0);
     if (!available.length) {
-      list.innerHTML = '<div style="color:#bbb;padding:8px">They have sold everything they brought.</div>';
+      list.insertAdjacentHTML('beforeend', '<div style="color:#bbb;padding:8px">They have sold everything they brought.</div>');
       return;
     }
     const gold = num(deps?.inventory?.gold, 0);
@@ -1647,6 +1654,7 @@
     compassTargets,
     actionButtonFor,
     isTraderWalker,
+    carriesBlackPack: isFenceWalker,
     openTrade,
     getHoundGenotypes,
     closePanel,

@@ -213,8 +213,8 @@
     },
     "porakaneki_chief": {
       "area": "map_i_general_store",
-      "furnitureId": "fmqflyhx9gput",
-      "itemKey": "bookshelfFurniture",
+      "furnitureId": "fmqflpidew5cu",
+      "itemKey": "crateStackFurniture",
       "reason": "temporary-catch-all:authored home/work interior unavailable"
     },
     "talisman_hatayap": {
@@ -225,8 +225,8 @@
     },
     "village_elder": {
       "area": "map_i_general_store",
-      "furnitureId": "fmqflyjsxciu5",
-      "itemKey": "bookshelfFurniture",
+      "furnitureId": "fmqflpj35c027",
+      "itemKey": "crateStackFurniture",
       "reason": "temporary-catch-all:authored home/work interior unavailable"
     },
     "baruhi_chief": {

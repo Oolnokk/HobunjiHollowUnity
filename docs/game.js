@@ -4287,8 +4287,11 @@
         const allowed = () => !sitInteraction && !dialogueOpen && !window.FarmAnimals.isHarvesting() && (window.Mounts?.rideState ?? 'none') === 'none';
         return {
           interactIcon: '😴', interactLabel: 'Sleep', bed,
-          getButtons: () => [{ icon: '😴', label: 'Sleep', action: 'obj_interact', style: 'primary', allowed: allowed() }],
+          getButtons: () => [{ icon: '😴', label: 'Sleep', action: 'obj_interact', style: 'primary', allowed: allowed() },
+            ...(window.JailSystem?.isBed?.(area, o.id) && window.JailSystem.servableHours()
+              ? [{ icon: '⏳', label: 'Serve Sentence', action: 'obj_serve_time', style: 'secondary', allowed: allowed() }] : [])],
           onAction(action) {
+            if (action === 'obj_serve_time' && allowed()) { void window.JailSystem.serveTime(); return { ok: true, message: '', deferMemberSave: true }; }
             if (action !== 'obj_interact' || !allowed()) return { ok: false, message: 'Cannot lie down right now.' };
             const opened = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage?.({ bed });
             return opened ? { ok: true, message: '', deferMemberSave: true } : { ok: false, message: 'Sleep is not available right now.' };
@@ -11127,6 +11130,8 @@
         member.minedRockState = serializeZoneMinedRockState();
         member.townMineState = window.TownMine?.serialize?.() || null;
         member.slagothimTradersState = window.SlagothimTraders?.serialize?.() || null;
+        member.townTheftState = window.TownTheft?.serialize?.() || null; // Stolen goods and any open bounty.
+        member.townShopState = window.TownShopDisplays?.serialize?.() || null; // What was taken off the shops today.
         member.nohuknukWildernessState = window.NohuknukWilderness?.serialize?.() || null; // Persists his logical snowfield position after an unseen burrow.
         member.tzatzulNestState = window.TzatzulNestEncounter?.serialize?.() || null;
         member.caveSiteState = window.CaveSiteSystem?.serialize?.() || null;
@@ -11989,7 +11994,7 @@
       }
 
       function performDodge(backwardWhenIdle = false) {
-        if (window.JailSystem?.active?.()) return false; // No roll/vault escape during custody.
+        if (window.JailSystem?.confined?.()) return false; // No roll/vault escape during custody.
         if (window.PlayerDowned?.isDowned?.()) return false; // A downed player can only crawl.
         if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return false; // Mounted movement owns cliff leaps; on-foot rolls cannot finish while riding.
         if (backwardWhenIdle !== true && window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Dodge is the native rope jump-off input; release carries pendulum tangent instead of starting an evasive roll.
@@ -12098,7 +12103,7 @@
       // Jump/Climb: the one deliberate vertical action (Space, pad A when nothing
       // else wants it, touch inner ring). Climbing used to be the forward dodge.
       function performJumpAction() {
-        if (window.JailSystem?.active?.()) return false; // No vaulting over the cell bars during a sentence.
+        if (window.JailSystem?.confined?.()) return false; // No vaulting over the cell bars during a sentence.
         if (window.PlayerDowned?.isDowned?.() || player.prone) return false;
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return true; // Rope traversal: jump lets go, as dodge used to.
         if (window.ClimbSurfaces?.release?.()) return true; // Attached climbable wall: jump lets go.
@@ -14013,7 +14018,7 @@
       }
 
       function performTravel(t) {
-        if (window.JailSystem?.active?.()) return;
+        if (window.JailSystem?.confined?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
         if (t.boneyHouse && window.BoneyShinjimiWilderness?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Nor a vanished hermit's door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
@@ -17014,6 +17019,7 @@
       function discardBuildingScene(mapId, options = {}) {
         if(mapId==='map_i_watchhouse_arena')window.FestivalDuels?.setClubBoard?.(null); // No ghost interaction on scene discard.
         window.HarlyaoNightMarch?.beforeDenDiscard?.(mapId); // Return temporary shelter residents before ordinary cave teardown owns its native occupants.
+        window.TownShopDisplays?.discard(mapId); // Its displays belong to this scene generation.
         invalidatePendingBuildingLoad(mapId); // Live layout swaps invalidate a pending older interior, not just cached geometry.
         const info = _buildingScenes.get(mapId);
         if (!info?.scene) { _buildingScenes.delete(mapId); return; }
@@ -17620,6 +17626,9 @@
             }
           }
           await window.RuinedForts?.decorateInterior?.(mapId, bScene, (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable)); // Tilted brick floors, brick ceiling and vault chest.
+          await window.TownShopDisplays?.decorate({ mapId, mapData, scene: bScene, alive: () => !ticket.cancelled, // Shop shelves and mannequins.
+            floorAt: (c, r) => tileSurfaceYInArea(bGrid?.[r]?.[c], mapId),
+            registerInteractable: (c, r, interactable) => _buildingInteractables.set(mapId + ',' + c + ',' + r, interactable) });
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
           if (mapData.tribalLogs?.length) {
             const tribalLogs = await window.TribalGreatCamps.buildLogs(mapData, bScene, { PLATEAU_UNIT, NORMAL_TOP, ensureCurrent: ensureCurrentBuildingLoad, markOutline: _markOutline });
@@ -20878,8 +20887,10 @@
               selectInventoryItem(key, skipGridUpdate);
             });
           }
-          if (def.sellPrice > 0 && count > 0) {
-            mkBtn(isHide ? `Sell Stack (${count} hides = ${fullStackPrice}g)` : `Sell Stack (${count} × ${unitPrice}g = ${fullStackPrice}g)`, 'sell', () => {
+          const sellCount = Math.min(count, window.TownTheft?.sellableCount?.(key, inventory[key] || 0) ?? count); // Stolen units wait for laundering.
+          if (def.sellPrice > 0 && count > 0 && sellCount < count) mkBtn(`Stolen ×${count - sellCount} — no honest buyer`, '', () => showToast('Stolen goods cannot be sold until laundered.', false));
+          if (def.sellPrice > 0 && sellCount > 0) {
+            if (sellCount === count) mkBtn(isHide ? `Sell Stack (${count} hides = ${fullStackPrice}g)` : `Sell Stack (${count} × ${unitPrice}g = ${fullStackPrice}g)`, 'sell', () => {
               if (!consumeSelected(count)) return;
               const earned = fullStackPrice; // Exact selected hide values or the existing quality-tier valuation.
               inventory.gold = (inventory.gold || 0) + earned;
@@ -26224,6 +26235,10 @@
         hour: () => window.CalendarSystem.getAbsoluteGameHour(),
         save: includeGear => saveMemberWorldData(true, includeGear === true), toast: showToast, owner: guardOwner,
         canPlace: () => gameStarted && !paused && !menuOpen && !dialogueOpen && sceneTransDir === 0 && !cutscenePreviewActive,
+        custodies: () => window.TimeConsensus?.shouldGate?.() // Alone, only your own term counts.
+          ? window.ActorRegistry.getPlayers().map(entity => window.ActorRegistry.isLocalPlayer(entity) ? window.JailSystem.remainingHours() : (entity.jailRemainingHours || 0))
+          : [window.JailSystem.remainingHours()],
+        skipHours: hours => window.CalendarSystem.serveHours(hours),
         prepareCell: async f => {
           await loadBuildingScene(f.mapId);
           const room = _buildingScenes.get(f.mapId);
@@ -26244,6 +26259,11 @@
           if (sceneTransDir !== 0 || dialogueOpen) return false;
           return await new Promise(resolve => startSceneTransition(() => resolve(enter())));
         },
+      });
+      window.JailWorkDetail?.init({
+        players: () => window.ActorRegistry.getPlayers(), localPlayer: () => window.ActorRegistry.getLocalPlayer(),
+        isLocal: entity => window.ActorRegistry.isLocalPlayer(entity),
+        unclothed: () => !!gearInventory?.clothing && !Object.values(gearInventory.clothing).some(item => item?.cosmeticId && item.archived !== true),
       });
       window.JailSystem?.registerFacility('watchhouse-west', {
         mapId: 'map_i_watchhouse', col: 7, row: 4, gateCol: 7, gateRow: 6,
@@ -26268,6 +26288,28 @@
         isPublicExterior: area => area === 'town' || _isZoneArea(area), // Farm and farmhouse remain private.
         publicOverride: area => _rawMapDataByMapId.get(area)?.publicIndecency, // Authored maps may opt in or out.
       });
+      // Stolen goods, their arrest and favor cost live in js/town-theft.js; shop shelves and mannequins in js/town-shop-displays.js.
+      window.TownTheft?.init({
+        ready: () => gameStarted && !cutscenePreviewActive, inventory, getPackClothing: () => packClothing, getGear: () => gearInventory,
+        getFarmStorage: () => _loadWorldStorage(), getCurrentArea: () => currentArea, playerPosition: guardPlayerPosition,
+        getWalkers: () => npcWalkers, canWitness: guardCanWitness, npcRecords: () => [...scheduledNpcRecords.values()],
+        playerName: () => (_playerData || window.__hobunjiPlayerProfile)?.nickname || (_playerData || window.__hobunjiPlayerProfile)?.name || 'neighbor',
+        ITEM_DEFS, TOOL_ITEM_DEFS, clampInventoryStack, showToast, closeDialogue: () => { if (dialogueOpen) closeNpcDialogue(); },
+        refresh: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); window.EquipmentPanel.buildPackClothingSection(); },
+        save: includeGear => saveMemberWorldData(false, includeGear),
+      });
+      window.TownShopDisplays?.init({
+        day: () => calendar.day, inventory, ITEM_DEFS, TOOL_ITEM_DEFS, getGear: () => gearInventory, getPackClothing: () => packClothing,
+        getShopStock: () => window.LootRolling.getShopStock(), lootShopWorldState: () => window.LootRolling.lootShopWorldState(),
+        getClothingPieces: () => STORE_CLOTHING_PIECES, clothingSpriteForCosmetic: id => window.EquipmentPanel.clothingSpriteForCosmetic(id),
+        markOutline: group => { _markOutline(group); _markFurnitureEdgeId(group); }, showToast,
+        refresh: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); window.EquipmentPanel.buildPackClothingSection(); refreshActionBar(); },
+        save: () => saveMemberWorldData(false, true), debugLog: (...args) => window.__farmLog?.(...args),
+      });
+      window.PixelProbeReports?.register?.('town-theft', () => [
+        'Town theft: ' + JSON.stringify(window.TownTheft?.getDebug?.()),
+        'Shop displays: ' + JSON.stringify(window.TownShopDisplays?.getDebug?.()),
+      ]);
       window.PixelProbeReports?.register?.('public-indecency', () => [
         'Public indecency: ' + JSON.stringify(window.PublicIndecency?.getDebug?.()),
         'Guard pursuit: ' + JSON.stringify(window.GuardSystem?.getDebug?.()),
@@ -30463,6 +30505,7 @@
         window.WeatherFX.chooseWeatherForDay();
         window.FarmEditor.saveFarmLayout();
         window.NpcFarmPlots?.onNewDay?.();
+        window.TownShopDisplays?.onNewDay?.(); // Shop shelves and mannequins restock daily.
         // Breeding is ticked hourly (see onClockHour), not
         // here — by the time a day rolls over, every one of its
         // hours has already been credited by the clock pipeline.
@@ -30680,7 +30723,7 @@
           || action === 'obj_ruin_site_door' || action === 'obj_ruin_hole' || String(action || '').startsWith('dev_ruin_world_door_');
       }
       function areaNavigationBlockReason() {
-        if (window.JailSystem?.active?.()) return 'jail-sentence';
+        if (window.JailSystem?.confined?.()) return 'jail-sentence';
         if (menuOpen || dialogueOpen || paused || farmEditMode) return 'game-menu-or-pause';
         if (areaLoadingGeneration() || sceneTransDir !== 0) return 'scene-transition';
         if (window.ControllerUI?.isActive?.()) return 'controller-panel';
@@ -31536,7 +31579,7 @@
             ? `<span class="alcohol-swig-badge">${b.swigFraction}</span>` : '';
           const markup = keyBadge + // Compare the last base markup because icon decorators intentionally modify the live children.
             `<span class="abt-icon">${b.icon}${swigBadge}</span>` +
-            `<span class="abt-label">${b.label}</span>`;
+            `<span class="abt-label"${b.labelColor ? ` style="color:${b.labelColor}"` : ''}>${b.label}</span>`;
           if (actionChanged || el._abtMarkup !== markup) {
             el.innerHTML = markup;
             el._abtMarkup = markup;
@@ -36969,6 +37012,8 @@
           if (_isBuildingArea(currentArea)) {
             const indoorReviveTarget = window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row); // Same reach and aim rules as its prompt.
             if (indoorReviveTarget) return indoorReviveTarget;
+            const mannequin = window.TownShopDisplays?.holdTarget(currentArea, reticle.col, reticle.row); // Stealing an outfit holds like searching a body.
+            if (mannequin) return mannequin;
           }
           const obj = getCorpseObjectForAction('obj_loot_corpse', reticle.col, reticle.row);
           if (obj?.holdSeconds > 0) return obj;
@@ -38275,6 +38320,8 @@
         restoreZoneMinedRockState(playerData.minedRockState);
         window.TownMine?.restore?.(playerData.townMineState);
         window.SlagothimTraders?.restore?.(playerData.slagothimTradersState);
+        window.TownTheft?.restore?.(playerData.townTheftState);
+        window.TownShopDisplays?.restore?.(playerData.townShopState);
         window.NohuknukWilderness?.restore?.(playerData.nohuknukWildernessState); // Restore position before the next visible wilderness encounter.
         window.TzatzulNestEncounter?.restore?.(playerData.tzatzulNestState);
         window.CaveSiteSystem?.restore?.(playerData.caveSiteState);

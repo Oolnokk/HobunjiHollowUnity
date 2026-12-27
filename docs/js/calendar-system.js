@@ -1110,6 +1110,33 @@
     }
   }
 
+  // Sleeping away a jail term (js/jail-system.js): longer than the Sleep menu's limit, one iris close, no hour-by-hour countdown.
+  async function serveHours(hours) {
+    const total = Math.round(Number(hours) || 0);
+    if (total < 1 || _devAdvanceBusy || _passageRunning || _timePassageKind) return false;
+    buildTimePassageUi();
+    _devAdvanceBusy = true;
+    acquireTimePassageLock();
+    let applied = false;
+    try {
+      const context = captureParticipantContext('sleep');
+      await runIrisTransition(async () => {
+        const from = { day: deps.calendar.day, time01: deps.calendar.time01 };
+        applied = advanceClock({ hours: total, source: 'sleep' }).applied === true;
+        if (!applied) return;
+        persistCalendarSnapshot();
+        window.WeatherFX?.updateRainState?.();
+        emitPassageCompletion({ kind: 'sleep', source: 'jail', requestedHours: total, actualHours: total, cancelled: false, from, context, resolution: null });
+      });
+    } catch (error) {
+      debugLog(`serving time failed: ${error?.message || error}`, 'error');
+    } finally {
+      _devAdvanceBusy = false;
+      releaseTimePassageLock();
+    }
+    return applied;
+  }
+
   // Hours until the start of the next `band` ('dawn'|'day'|'dusk'|'night') or
   // the next weekday/season, using the same classifiers dialogue conditions do.
   function devHoursUntil(test) {
@@ -1597,7 +1624,7 @@
     previewAfterHours,
     openTimePassage,
     isTimePassageActive: () => !!(_timePassageKind || _passageRunning || _devAdvanceBusy || _timePassageUi?.iris.style.display === 'block'), // Actual modal/transition ownership, independent of developer clock speed.
-    devAdvanceHours,
+    devAdvanceHours, serveHours,
     // The world clock (see "World clock" above): the only writers of calendar.day/time01.
     getRepresentedHour, // Continuous hour (24 = midnight); getHour() wraps to 0..24.
     advanceClock, tickNatural, restoreClock,

@@ -22,7 +22,7 @@
   function facility() { return facilities.get(sentence?.facilityId); }
   function locked(mapId, col, row) {
     const f = facility();
-    return !!f && active() && mapId === f.mapId && col === f.gateCol && row === f.gateRow;
+    return !!f && confined() && mapId === f.mapId && col === f.gateCol && row === f.gateRow;
   }
   function inside(area, p) {
     const f = facility(), b = f?.bounds;
@@ -32,6 +32,7 @@
   function restore(data) {
     generation++; entering = false; retryAt = 0; dirty = false; saveRetryAt = 0; last = null;
     sentence = facilities.has(data?.facilityId) && (Number.isFinite(data.releaseHour) || (data.releaseHour == null && Number.isFinite(data.durationHours) && data.durationHours > 0)) ? { ...data } : null;
+    if (sentence) delete sentence.detail; // Whoever took them out has to be here to do it again.
   }
   async function prepare(id) {
     const f = facilities.get(id);
@@ -56,7 +57,7 @@
     return !dirty;
   }
   async function place({ boot = false } = {}) {
-    if (entering || !active()) return false;
+    if (entering || !confined()) return false;
     const f = facility(), token = generation, owner = deps.owner?.(); // Do not complete another member's pending transfer.
     const valid = () => generation === token && owner === deps.owner?.() && active();
     if (!f) return false;
@@ -73,15 +74,39 @@
       return false;
     } finally { if (token === generation) { entering = false; retryAt = performance.now() + 2000; } }
   }
+  function remainingHours() { return active() ? (sentence.releaseHour == null ? sentence.durationHours : Math.max(0, sentence.releaseHour - hour())) : 0; }
+  const onDetail = () => active() && sentence.detail === true;
+  const confined = () => active() && sentence.detail !== true; // Cell rules apply; a prisoner on work detail plays as normal.
+  // Let out on a work detail, or back to the cell (js/jail-work-detail.js decides who may ask). The term runs either way.
+  function setDetail(out) {
+    if (!active() || onDetail() === !!out) return false;
+    sentence.detail = !!out;
+    persist(); retryAt = 0;
+    if (!out) void place();
+    return true;
+  }
+  // Hours every player in the world can skip together: the shortest remaining term, or 0 while anyone is free.
+  function servableHours() {
+    if (!active() || sentence.detail) return 0;
+    const terms = deps?.custodies?.() || [remainingHours()];
+    return terms.length && terms.every(term => term > 0) ? Math.ceil(Math.min(remainingHours(), ...terms)) : 0;
+  }
+  async function serveTime() {
+    const hours = servableHours();
+    if (!hours) { deps?.toast?.('Time can only be served out when every player is in custody.', false); return false; }
+    return await deps?.skipHours?.(hours) === true;
+  }
   function scan(now, area, p) {
+    window.JailWorkDetail?.sync?.();
     if (dirty && now >= saveRetryAt) persist();
     if (!sentence) return;
     if (!active()) {
       sentence = null; persist(); deps?.toast?.('Your sentence is complete. You are free to leave.', true); last = 'released';
     } else if (inside(area, p) && sentence.releaseHour == null && Number.isFinite(hour())) {
       sentence.releaseHour = hour() + sentence.durationHours; persist();
-    } else if (!inside(area, p) && !entering && now >= retryAt && deps?.canPlace?.()) void place();
+    } else if (confined() && !inside(area, p) && !entering && now >= retryAt && deps?.canPlace?.()) void place();
   }
   window.JailSystem = Object.freeze({ init, registerFacility, isBed, prepare, sentenceFor, active, inside, locked, serialize, restore, place, scan,
-    getDebug: () => ({ sentence: serialize(), remainingHours: active() ? (sentence.releaseHour == null ? sentence.durationHours : Math.max(0, sentence.releaseHour - hour())) : 0, entering, dirty, last }) });
+    remainingHours, onDetail, confined, setDetail, servableHours, serveTime,
+    getDebug: () => ({ sentence: serialize(), remainingHours: remainingHours(), entering, dirty, last }) });
 })();

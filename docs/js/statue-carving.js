@@ -349,18 +349,18 @@ async function waitForReady(model,isCanceled){
     await new Promise(resolve=>setTimeout(resolve,40));
   }
 }
-async function create(npc,{THREE=window.THREE,pose={},weapons=[],stoneMode=null,prepareProfile=null,isCanceled=null,armorPrepared=false,weaponKey=null}={}){
+async function create(npc,{THREE=window.THREE,pose={},weapons=[],stoneMode=null,prepareProfile=null,isCanceled=null,armorPrepared=false,weaponKey=null,finish,role,baseColor}={}){
   const portrait=await renderPortrait(npc,{prepareProfile,armorPrepared});
   if(isCanceled?.())throw Error('Statue carving canceled');
   const assembled=await window.HobunjiStatueNativeAvatar.assemble({THREE,npc,profile:portrait.profile,front:portrait.front,back:portrait.back,
     baseHead:portrait.baseHead,requiresHands:weapons.length>0,includePants:true,weaponKey,weaponCrop:weapons[0]?.crop||null});
   if(isCanceled?.())throw Error('Statue carving canceled');
-  const frozen=freeze({THREE,npc,portrait,pose,weapons,heroMode:weapons.length>0,stoneMode,assembled});
+  const frozen=freeze({THREE,npc,portrait,pose,weapons,heroMode:weapons.length>0,stoneMode,assembled,finish,role,baseColor}); // Omitted material options keep the carved-stone defaults.
   const model=buildModel(THREE,frozen.parts);
   model.userData.statueCarvingSource=frozen.native.source;
   model.userData.statueStoneMode=stoneMode||'cell-shaded';
   model.userData.statueBodyCenterY=frozen.native.bodyCenterY;
-  try{await waitForReady(model,isCanceled);return {model,parts:frozen.parts,frame:frozen.rig};}
+  try{await waitForReady(model,isCanceled);return {model,parts:frozen.parts,frame:frozen.rig,portrait,native:frozen.native};}
   catch(error){disposeModel(model);throw error;}
 }
 window.HobunjiStatueCarving=Object.freeze({renderPortrait,freeze,weaponMask,buildModel,disposeModel,create,portraitMaskStats});

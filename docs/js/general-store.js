@@ -225,7 +225,9 @@
 
   function goodsForShop(state) {
     if (!state.specialized) return deps.getGeneralStoreCatalog();
-    return Array.isArray(state.shop.goods) ? state.shop.goods : [];
+    const goods = Array.isArray(state.shop.goods) ? state.shop.goods : [];
+    // The potion shop also sells the day's random brews (js/town-shop-displays.js).
+    return state.poolId === 'kunjiPotionWares' ? goods.concat(window.TownShopDisplays?.dailyPotionGoods?.() || []) : goods;
   }
 
   function renderGeneralStoreGoods(list, state = activeShopState()) {

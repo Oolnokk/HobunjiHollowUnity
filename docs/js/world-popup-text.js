@@ -454,7 +454,7 @@
       if (index) x += wordGapPx;
       const isConnector = INTERACTION_CONNECTORS.has(word.toLowerCase());
       const isVerb = !isConnector && (index === 0 || index === verbAfterToIndex);
-      drawSegment(word, isConnector ? connectorFontPx : mainFontPx, isVerb ? INTERACTION_VERB_COLOR : isConnector ? INTERACTION_CONNECTOR_COLOR : INTERACTION_OBJECT_COLOR);
+      drawSegment(word, isConnector ? connectorFontPx : mainFontPx, isVerb ? prompt.verbColor || INTERACTION_VERB_COLOR : isConnector ? INTERACTION_CONNECTOR_COLOR : INTERACTION_OBJECT_COLOR);
     });
     const texture = new THREE.CanvasTexture(canvas); // Used as the billboard's live sRGB text texture.
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -951,6 +951,7 @@
         inputHint: String(prompt.inputHint || '').trim(),
         inputPrefix: String(prompt.inputPrefix || '').trim(),
         inputColor: prompt.inputColor || INTERACTION_INPUT_FALLBACK_COLOR,
+        verbColor: prompt.verbColor || '', // Warning verbs such as "Steal" override the uncoded white.
       }))
       .filter(prompt => prompt.label);
     if (!root || !entries.length) {
@@ -958,7 +959,7 @@
       return [];
     }
     cancelInteractionPromptClear();
-    const signature = `${root.uuid || root.name || 'root'}|${entries.map(entry => `${entry.action}:${entry.inputActionId}:${entry.inputHint}:${entry.inputPrefix}:${entry.inputColor}:${entry.label}`).join('|')}`;
+    const signature = `${root.uuid || root.name || 'root'}|${entries.map(entry => `${entry.action}:${entry.inputActionId}:${entry.inputHint}:${entry.inputPrefix}:${entry.inputColor}:${entry.verbColor}:${entry.label}`).join('|')}`;
     if (signature === state.interactionSignature) return interactionListFor(root).map(event => event.sequence);
     clearInteractionPrompts();
     state.interactionSignature = signature;

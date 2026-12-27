@@ -14,7 +14,6 @@
     {"id": "f_car_lamp", "itemKey": "standingLampFurniture", "col": 8, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_car_desk", "itemKey": "deskFurniture", "col": 13, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_car_chair_office", "itemKey": "chairSimpleFurniture", "col": 13, "row": 4, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 180},
-    {"id": "f_car_bookshelf", "itemKey": "bookshelfFurniture", "col": 15, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_car_showcase", "itemKey": "counterFurniture", "col": 5, "row": 12, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_car_bucket2", "itemKey": "bucketFurniture", "col": 3, "row": 14, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_car_crates4", "itemKey": "crateStackFurniture", "col": 3, "row": 11, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
@@ -731,5 +730,9 @@
     {"id": "station_car_crates", "label": "Hauling Lumber", "col": 14, "row": 13, "rotY": 0, "pose": "stand", "toolKey": "", "toolIntervalSec": 0, "toolAnimStyle": "", "wanderMode": "radius", "wanderRadiusTiles": 1},
     {"id": "station_car_inventory", "label": "Taking Inventory", "col": 14, "row": 4, "rotY": 180, "pose": "stand", "toolKey": "", "toolIntervalSec": 0, "toolAnimStyle": "", "wanderMode": "radius", "wanderRadiusTiles": 1}
   ],
-  "npcPaths": []
+  "npcPaths": [],
+  "shopShelves": [
+    {"col": 15, "row": 3, "wall": "n"},
+    {"col": 16, "row": 3, "wall": "n"}
+  ]
 }

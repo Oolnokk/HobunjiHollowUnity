@@ -283,20 +283,6 @@
       "postSZ": 1
     },
     {
-      "id": "f_ikmc_bookshelf",
-      "itemKey": "bookshelfFurniture",
-      "col": 1,
-      "row": 8,
-      "rotY": 0,
-      "postX": 0,
-      "postY": 0,
-      "postZ": 0,
-      "postSX": 1,
-      "postSY": 1,
-      "postSZ": 1,
-      "gridRot": 90
-    },
-    {
       "id": "f_ikmc_crates",
       "itemKey": "crateStackFurniture",
       "col": 9,
@@ -491,5 +477,9 @@
     }
   ],
   "npcPaths": [],
-  "wallHeight": 1.75
+  "wallHeight": 1.75,
+  "shopShelves": [
+    {"col": 1, "row": 8, "wall": "w"},
+    {"col": 1, "row": 9, "wall": "w"}
+  ]
 }
