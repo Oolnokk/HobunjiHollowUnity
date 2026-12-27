@@ -23,9 +23,9 @@
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
   const CARVED_SHADING_KEPT = .12; // Share of the source art's own light and shade that survives inside a cut (other patterning keeps all of it).
-  // Brightness multipliers inside a cut, outside in. None exceeds the wood itself.
-  const CARVED_LIP = .95, CARVED_BAND = .74, CARVED_CORE = .5;
-  const CARVED_CORE_SHARE = .3; // Most of a mass inside its lip that may take the darkest tone.
+  const ZONE_LIP = 1, ZONE_BAND = 2, ZONE_CORE = 3; // Inside a cut, outside in.
+  const CARVED_LIP = .95, CARVED_CORE = .5; // Brightness of the lip and the deep cut; neither exceeds the wood.
+  const CARVED_CORE_SHARE = .38; // Most of a mass inside its lip that may take the darkest tone.
   const OUTLINE_MAX = 32; // Authored ink is darker than this; it is never carved.
   const HAFT = ['#3f3c36', '#46433b', '#504c43', '#59554b', '#3f3c35'];
   const DARK_HAFT = ['#413929', '#2c271c', '#2d281d'];
@@ -147,36 +147,40 @@
     return found;
   }
 
-  // Average colour of each connected run of wood, per pixel, so flattening a cut
-  // never drags a dark grip and a pale shaft toward one shared tone.
+  // Per pixel, its connected run of wood's average colour and darkest painted
+  // shade. Per run, so a dark grip and a pale shaft never share tones. "Darkest"
+  // skips the bottom few percent, which are anti-aliased ink fringe.
   function cellTones(data, wood, width) {
     const tones = new Array(wood.length);
+    const luma = p => .2126 * data[p * 4] + .7152 * data[p * 4 + 1] + .0722 * data[p * 4 + 2];
     for (const cell of regions(wood, width)) {
-      const tone = [0, 0, 0];
-      for (const p of cell) for (let c = 0; c < 3; c++) tone[c] += data[p * 4 + c] / cell.length;
+      const average = [0, 0, 0];
+      for (const p of cell) for (let c = 0; c < 3; c++) average[c] += data[p * 4 + c] / cell.length;
+      const shade = [...cell].sort((m, n) => luma(m) - luma(n))[Math.floor((cell.length - 1) * .05)];
+      const tone = { average, darkest: [data[shade * 4], data[shade * 4 + 1], data[shade * 4 + 2]] };
       for (const p of cell) tones[p] = tone;
     }
     return tones;
   }
 
-  // Tone of every visible carved pixel: a light lip beside the outline, a broad
-  // mid-dark band, then a small darkest core. The core is sized per mass, so the
-  // band always covers more of it than the core does, however wide the motif is.
-  function carvedTones(carved, outline, depth, width, lipDepth) {
-    const factors = new Float32Array(carved.length);
+  // Zone of every visible carved pixel: a light lip beside the outline, a broad
+  // mid-dark band, then a darkest core. The core is sized per mass, so the band
+  // always covers more of it than the core does, however wide the motif is.
+  function carvedZones(carved, outline, depth, width, lipDepth) {
+    const zones = new Uint8Array(carved.length);
     for (const mass of regions(carved, width)) {
       const inner = [];
       for (const p of mass) {
         if (outline?.[p]) continue;
-        factors[p] = CARVED_LIP;
+        zones[p] = ZONE_LIP;
         if (depth[p] > lipDepth) inner.push(p);
       }
       if (!inner.length) continue;
       const sorted = inner.map(p => depth[p]).sort((m, n) => m - n);
       const coreAbove = sorted[Math.floor((sorted.length - 1) * (1 - CARVED_CORE_SHARE))];
-      for (const p of inner) factors[p] = depth[p] > coreAbove ? CARVED_CORE : CARVED_BAND;
+      for (const p of inner) zones[p] = depth[p] > coreAbove ? ZONE_CORE : ZONE_BAND;
     }
-    return factors;
+    return zones;
   }
 
   // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darker
@@ -186,7 +190,7 @@
   function cutPixels(data, wood, carved, width, height, { outline = null, rim = 0, band = 4 } = {}) {
     const depth = carvedDepth(carved, width, height);
     const tones = cellTones(data, wood, width); // Read before any pixel is changed.
-    const factors = carvedTones(carved, outline, depth, width, rim + Math.max(1, Math.round(band / 4)));
+    const zones = carvedZones(carved, outline, depth, width, rim + Math.max(1, Math.round(band / 4)));
     const wall = Math.max(1, Math.round(rim + band / 2));
     const carvedAt = (x, y) => x >= 0 && y >= 0 && x < width && y < height && !!carved[y * width + x];
     let cut = 0;
@@ -196,9 +200,17 @@
       let factor = 1;
       if (carved[p]) {
         cut++;
-        factor = factors[p];
-        if (!carvedAt(x - wall, y - wall)) factor *= .85;
-        for (let c = 0; c < 3; c++) data[i + c] = tones[p][c] + (data[i + c] - tones[p][c]) * CARVED_SHADING_KEPT;
+        const { average, darkest } = tones[p];
+        const shadow = carvedAt(x - wall, y - wall) ? 1 : .85;
+        for (let c = 0; c < 3; c++) {
+          const flattened = average[c] + (data[i + c] - average[c]) * CARVED_SHADING_KEPT;
+          const deep = flattened * CARVED_CORE * shadow;
+          data[i + c] = zones[p] === ZONE_CORE ? deep
+            : zones[p] === ZONE_BAND ? (darkest[c] + deep) / 2 // Halfway between the art's darkest shade and the deep cut.
+              : flattened * CARVED_LIP * shadow;
+        }
+        if (outline?.[p]) data[i] = data[i + 1] = data[i + 2] = 0;
+        continue;
       } else if (carvedAt(x - wall, y - wall)) factor = 1.25; // Lower-right lip catches light.
       if (outline?.[p]) factor = 0;
       if (factor === 1) continue;

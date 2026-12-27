@@ -35,7 +35,16 @@ const flat = new Uint8ClampedArray(width * height * 4).fill(200);
 window.WoodEngraving.cutPixels(flat, wood, carved, width, height, { rim: 1, band: 4 });
 const tally = {};
 for (let y = 12; y < 25; y++) for (let x = 12; x < 25; x++) { const v = flat[(y * width + x) * 4]; tally[v] = (tally[v] || 0) + 1; }
-assert(tally[148] > tally[100] && tally[100] > 0, `band ${tally[148]} vs core ${tally[100]}`);
+assert(tally[150] > tally[100] && tally[100] > 0, `band ${tally[150]} vs core ${tally[100]}`);
+
+// The band sits halfway between the art's darkest shade and the deep cut.
+const shaded = new Uint8ClampedArray(width * height * 4).fill(200);
+for (let y = 0; y < height; y++) for (let x = 0; x < 4; x++) shaded.fill(120, (y * width + x) * 4, (y * width + x) * 4 + 3);
+window.WoodEngraving.cutPixels(shaded, wood, carved, width, height, { rim: 1, band: 4 });
+const seen = new Set();
+for (let y = 10; y < 25; y++) for (let x = 10; x < 25; x++) seen.add(shaded[(y * width + x) * 4]);
+const deep = Math.min(...seen);
+assert([...seen].some(v => Math.abs(v - (120 + deep) / 2) <= 2), `no midpoint tone in ${[...seen]}`);
 console.log('wood engraving: ok');
 
 // The art's own highlight is muted inside a cut and left alone outside it.
