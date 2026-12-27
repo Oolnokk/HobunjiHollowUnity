@@ -1016,7 +1016,7 @@
        load before game.js, which calls window.ShippingPanel.init(...)
        during its own setup, and also wires boot-time shipping-tab button
        listeners through window.ShippingPanel.* directly. -->
-  <script src="js/shipping-panel.js?v=20261218hd7f38ca"></script>
+  <script src="js/shipping-panel.js?v=20261227h3b527f9"></script>
   <!-- Settings tab's input-binding rows (window.InputSettingsPanel) — pure
        DOM/state, no other window.* system reads; must load before game.js,
        which calls window.InputSettingsPanel.init(...) and an immediate
@@ -1923,7 +1923,7 @@
           <div class="ship-footer" id="shipLeftFooter">Select a player item.</div>
         </div>
 
-        <div class="ship-pane ship-mid">
+        <div class="ship-pane ship-mid" id="shipTransferControls" data-ctrl-detail-panel>
           <div class="ship-transfer-title">Transfer</div>
           <div class="ship-preview"><div class="ship-preview-icon" id="shipPreviewIcon">📦</div><div class="ship-preview-name" id="shipPreviewName">Select item</div></div>
           <div class="ship-direction" id="shipDirection">↔</div>
@@ -1934,7 +1934,7 @@
           </div>
           <button class="ship-transfer-btn" id="shipTransferOne">Move 1</button>
           <button class="ship-transfer-btn" id="shipTransferHalf">Move Half</button>
-          <button class="ship-transfer-btn" id="shipTransferStack">Move Stack</button>
+          <button class="ship-transfer-btn" id="shipTransferStack" data-ctrl-default>Move Stack</button>
           <button class="ship-close-btn" id="shipCloseBtn">Close</button>
         </div>
 
