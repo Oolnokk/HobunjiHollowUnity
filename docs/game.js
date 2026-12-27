@@ -24492,7 +24492,7 @@
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
           // An explicitly aimed jug refill can enter only its own checkpoint's coarse rock marker.
           // Other footprint, cliff, building, door and terrain checks still run.
-          const ownBasinMarker = channel === 'projectile' && liquidSourceTile?.x === col && liquidSourceTile?.z === row && (tile.rockKind === 'rootTotem' || tile.npcFurnitureCollider === true); // Root Totem, or the furniture tile a Life Sapling stands in.
+          const ownBasinMarker = channel === 'projectile' && ((liquidSourceTile?.x === col && liquidSourceTile?.z === row) || (liquidSourceTile?.also?.x === col && liquidSourceTile?.also?.z === row)) && (tile.rockKind === 'rootTotem' || tile.npcFurnitureCollider === true); // Root Totem, or the furniture tile a Life Sapling stands in.
           if (!ownBasinMarker && coverTopY != null && worldY <= coverTopY + 0.01) return null;
         }
         // Auto-reserved plateau cliff-face ring — impassable except where a

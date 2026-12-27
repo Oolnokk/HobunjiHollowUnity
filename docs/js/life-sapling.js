@@ -1,6 +1,6 @@
 // Life Sapling: a baby Root Totem two tiles long. Until a player comes near it is
 // a single glowing seed in its trunk tile; then it grows the way needlegrain does
-// (the foliage mesh rebuilt at rising growth): the leafy tree with its arcing
+// (the foliage mesh rebuilt at rising growth): the leafy tree with its short
 // bough, then three vines down from the bough, then the glowing wooden bowl swells
 // in the vines' cradle and fills with Life Water. A grown sapling is a jug source
 // (the same as a Root Totem basin) and a small respawn point. A grown sapling also
@@ -15,7 +15,7 @@
   const SAME_FLOOR = 1.4;           // Ruins stack floors; a sapling answers only its own.
   const SEED_SECONDS = 0.6, SPLIT_SECONDS = 0.25; // The seed pulses, then shrinks away as the trunk rises.
   const TREE_SECONDS = 0.7, VINE_SECONDS = 0.35, BOWL_SECONDS = 0.25;
-  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough arcs out to hang the bowl toward the other tile (+Z).
+  const TRUNK_Z = -0.5;             // Centre of the trunk tile; the bough hangs the bowl toward the other tile (+Z).
   const BOWL_RADIUS = 0.27, BOWL_DEPTH = 0.175;
   const RIM_Y = BOWL_DEPTH + 0.035; // The bowl's belly all but touches the floor.
   const TRUNK_HALF = 0.11, TRUNK_HEIGHT = 1;
@@ -226,12 +226,13 @@
   }
 
   // Player collision is per part (js/player-furniture-collision.js): invisible
-  // boxes, two crossed per round part, for the trunk and the bowl. The low roots
+  // boxes, two crossed per round part, for the trunk and the bowl (whose box stops
+  // under the water so a jug stream reaches it). The low roots
   // and vines stay walkable-over, like a tree's roots.
   function addCollision(instance) {
     const THREE = root.THREE, group = instance.group, bowl = instance.bowl.position;
     const material = new THREE.MeshBasicMaterial();
-    const parts = [['trunk', 0, TRUNK_Z, TRUNK_HALF, TRUNK_HEIGHT], ['bowl', bowl.x, bowl.z, BOWL_RADIUS * 0.88, RIM_Y]];
+    const parts = [['trunk', 0, TRUNK_Z, TRUNK_HALF, TRUNK_HEIGHT], ['bowl', bowl.x, bowl.z, BOWL_RADIUS * 0.88, RIM_Y - 0.04]];
     instance.collision = parts.flatMap(([name, x, z, half, height]) => [0, Math.PI / 4].map((yaw, i) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(half * 2, height, half * 2), material);
       mesh.name = 'lifeSaplingCollision_' + name + i;
@@ -244,6 +245,7 @@
       return mesh;
     }));
     group.userData.meshById = new Map(instance.collision.map(mesh => [mesh.name, mesh]));
+    group.userData.preciseCover = true; // Shots and pours test the parts too, not the two-tile box.
     const furniture = root.FurnitureTableSystem;
     if (group.userData.furnitureRelationship) furniture?.refreshPlayerGeometry?.(group); // Forts register it as furniture.
     else if (furniture?.registerPlayerPlacement) { // Ruins place it on their own.
@@ -286,8 +288,11 @@
     instance.state = 'ready';
     instance.liquid.visible = true;
     instance.liquid.userData.adventuringLiquidSource = 'lifeWater'; // Read by js/adventuring-jug-world.js.
-    const at = instance.liquid.getWorldPosition(new root.THREE.Vector3());
-    instance.liquid.userData.liquidBasinTile = { x: Math.floor(at.x), z: Math.floor(at.z) }; // Lets an aimed refill in past this piece's own tile.
+    // Lets an aimed refill in past both of this piece's tiles: the bowl sits by
+    // the trunk, so a refill from the far side crosses the other one.
+    const origin = instance.group.getWorldPosition(new root.THREE.Vector3()), yaw = instance.group.rotation.y;
+    const [own, other] = [-0.5, 0.5].map(z => ({ x: Math.floor(origin.x + Math.sin(yaw) * z), z: Math.floor(origin.z + Math.cos(yaw) * z) }));
+    instance.liquid.userData.liquidBasinTile = { ...own, also: other };
     instance.liquid.userData.liquidAimRoot = instance.bowl; // Aiming anywhere on the bowl counts.
     instance.group.userData.cameraAssistPoint = instance.liquid.position; // Short players' cameras rise (js/furniture-table-system.js).
     lightBowl(instance); // The seed's light moves up into the bowl.

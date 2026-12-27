@@ -556,8 +556,11 @@
     const f=placementFrame(entry,stamp), dx=x-f.x, dz=z-f.z; // OBB/AABB separating axes preserve rotated narrow furniture and whole-body clearance.
     if(Number.isFinite(worldY) && (worldY<f.y || worldY>f.y+(entry.height||1)*Math.abs(entry.root.scale?.y||1)))return false;
     const c=Math.abs(f.cos), s=Math.abs(f.sin), margin=half*(c+s);
-    return Math.abs(dx*f.cos-dz*f.sin)<f.w+margin && Math.abs(dx*f.sin+dz*f.cos)<f.d+margin
+    const inside=Math.abs(dx*f.cos-dz*f.sin)<f.w+margin && Math.abs(dx*f.sin+dz*f.cos)<f.d+margin
       && Math.abs(dx)<f.w*c+f.d*s+half && Math.abs(dz)<f.w*s+f.d*c+half;
+    // Mostly-empty footprints (Life Sapling) let shots and pours past their parts; walkers (no height) keep the box.
+    const shapes=inside && Number.isFinite(worldY) && entry.root.userData?.preciseCover ? preciseParts(entry,stamp) : null;
+    return shapes ? window.PlayerFurnitureCollision.blocks(shapes,x,z,half,worldY-.06,.07) : inside; // A thin slice at the sample's height.
   }
   function blocksBox(area, x, z, half = 0, worldY = null) {
     if(!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(half) || half<0)return false;
