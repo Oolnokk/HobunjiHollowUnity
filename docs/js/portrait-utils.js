@@ -2301,8 +2301,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       // plausible rear silhouette instead of leaving the back of the head bald.
       frontHair:     () => drawEmoteLayers(frontHairLayers),
     };
-    const _behindBody = { baseLeftArm: baseLeftArmLayers, baseTorso: baseTorsoLayers, baseRightArm: baseRightArmLayers, torsoClothing: torsoClothingLayers, overwear: overwearLayers, pauldron: pauldronLayers };
-    const _behindHead = { hoodTrim: rearHoodTrim, sideLeft: sideLeftLayers, rightSideHair: rightSideHairLayers, hatUnder: hatUnderLayers, hatOver: hatOverLayers, snowgoggles: behindSnowgogglesLayers, hairBack: preBackLayers, frontHair: frontHairLayers };
+    const _behindBody = { baseTorso: baseTorsoLayers, torsoClothing: torsoClothingLayers, overwear: overwearLayers, pauldron: pauldronLayers };
+    const _behindHead = { baseLeftArm: baseLeftArmLayers, baseRightArm: baseRightArmLayers, hoodTrim: rearHoodTrim, sideLeft: sideLeftLayers, rightSideHair: rightSideHairLayers, hatUnder: hatUnderLayers, hatOver: hatOverLayers, snowgoggles: behindSnowgogglesLayers, hairBack: preBackLayers, frontHair: frontHairLayers };
     for (const key of (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER)) {
       const bodyList = _behindBody[key], headList = _behindHead[key];
       part(bodyList ? 'body' : 'head', bodyList ? bodyList.length : headList ? headList.length : key === 'hood' ? hoodLayers.length + hoodBackLayers.length : true);
@@ -2315,11 +2315,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   part('head', preBackLayers.length);
   drawEmoteLayers(preBackLayers);
-  part('body');
   if (!headCosmeticsOnly) {
+    part('head', baseLeftArmLayers.length); // Both arm sprites are sized and placed with the head.
     drawBreathingLayers(baseLeftArmLayers);
+    part('body');
     drawBreathingLayers(baseTorsoLayers);
+    part('head', baseRightArmLayers.length);
     drawBreathingLayers(baseRightArmLayers);
+    part('body', torsoClothingLayers.length + overwearLayers.length);
     drawBreathingLayers(torsoClothingLayers);
     drawBreathingLayers(overwearLayers);
   }
