@@ -168,6 +168,18 @@
     const s = planeOf(section || sectionAt(plan, p[0], p[2]));
     return [p[0] - LEAN * s.gx * p[1], p[1] + heightOf(s, p[0], p[2]), p[2] - LEAN * s.gz * p[1]];
   }
+  // The height within the upright structure of the settled point [x, y, z]: what settle() started from.
+  function uprightY(plan, x, y, z, section) {
+    if (!plan.damage) return y;
+    const { gx, gz, c } = planeOf(section);
+    return (y - c - gx * x - gz * z) / (1 + LEAN * (gx * gx + gz * gz));
+  }
+  // The other way: how high above the fort's ground that level stands over (x, z).
+  function settledY(plan, x, up, z, section) {
+    if (!plan.damage) return up;
+    const { gx, gz, c } = planeOf(section);
+    return up * (1 + LEAN * (gx * gx + gz * gz)) + c + gx * x + gz * z;
+  }
   // The same as a matrix over world coordinates, for meshes built upright.
   function worldMatrix(THREE, plane, anchorX, anchorY, elevationY) {
     const { gx, gz, c } = plane, kx = LEAN * gx, kz = LEAN * gz;
@@ -270,5 +282,5 @@
     return out;
   }
 
-  root.RuinedFortDamage = { KINDS, WHOLE, DEEPEST, apply, planeOf, sunk, settle, worldMatrix, rooms, drape, rubble, LEAN };
+  root.RuinedFortDamage = { KINDS, WHOLE, DEEPEST, apply, planeOf, sunk, settle, uprightY, settledY, worldMatrix, rooms, drape, rubble, LEAN };
 })(typeof window !== 'undefined' ? window : globalThis);

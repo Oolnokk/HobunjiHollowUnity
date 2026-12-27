@@ -56,8 +56,9 @@ assert(gameSource.includes('sweptMove(player.x, player.y, desiredX, desiredY, ca
   assert(begin>0&&end>begin,'the native dodge collision bridge exists');
   const actor={_freeJump:{phase:'air'},physicalFeetY:6};
   const calls=[];
-  const probe=new Function('player','canPlayerOccupyAtHeight','canPlayerOccupy',
+  const probe=new Function('player','window','canPlayerOccupyAtHeight','canPlayerOccupy',
     gameSource.slice(begin,end)+'\nreturn canPlayerDodgeOccupy;')(actor,
+      {SupportLunge:{aloftY:p=>p.aloft??null,canOccupyAloft:(p,x,z)=>{calls.push(['aloft',x,z,p.aloft]);return true;}}},
       (x,z,y)=>{calls.push(['raised',x,z,y]);return true;},
       (x,z)=>{calls.push(['ground',x,z]);return false;});
   assert.equal(probe(4,5),true,'airborne dodge uses the height-aware collision authority');
@@ -67,6 +68,9 @@ assert(gameSource.includes('sweptMove(player.x, player.y, desiredX, desiredY, ca
   actor._freeJump=null;
   assert.equal(probe(6,5),false,'ground dodges retain the ordinary movement collider');
   assert.deepEqual(calls.pop(),['ground',6,5]);
+  actor.aloft=3;
+  assert.equal(probe(6,5),true,'a dodge while coming down from a roof lunge stays at that height');
+  assert.deepEqual(calls.pop(),['aloft',6,5,3]);
 }
 assert(gameSource.includes('player._freeJump ? player.physicalFeetY'), 'renderer uses physical jump height');
 assert(gameSource.includes('getBaseMoveSpeedTiles: () => MOVE_SPEED / TILE'), 'ordinary player speed drives airborne travel');
