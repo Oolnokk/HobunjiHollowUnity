@@ -43,7 +43,7 @@ async function main() {
 
   const source = read('docs/game.js'); // Execute the real player refresh failure path with an existing good avatar still present.
   let removals=0;
-  const playerContext=vm.createContext({_playerData:{appearance:{speciesId:'nuhongan'}},playerAvatarRefreshGeneration:0,playerAvatarRefreshDebug:{started:0},window:{NpcAvatarPreview:{buildProfileFromNpcExport(){throw Error('Portrait species unavailable: nuhongan/male');}},PNGPlaneAvatar:{},EquipmentPanel:{applyGearClothingToPlayerData:value=>value}},removePlayerAvatarChildren(){removals++;},showToast(){},Date,Map});
+  const playerContext=vm.createContext({_playerData:{appearance:{speciesId:'nuhongan'}},playerAvatarRefreshGeneration:0,playerAvatarRefreshDebug:{started:0},window:{NpcAvatarPreview:{buildProfileFromNpcExport(){throw Error('Portrait species unavailable: nuhongan/male');}},PNGPlaneAvatar:{},EquipmentPanel:{applyGearClothingToPlayerData:value=>value},AvatarDepthPriority:{invalidate(){}}},removePlayerAvatarChildren(){removals++;},showToast(){},Date,Map});
   const start=source.indexOf('      async function refreshPlayerAvatar()');
   vm.runInContext(source.slice(start,source.indexOf('\n      // Clothing-sprite lookup',start)),playerContext);
   await assert.rejects(vm.runInContext('refreshPlayerAvatar()',playerContext),/Portrait species unavailable/);

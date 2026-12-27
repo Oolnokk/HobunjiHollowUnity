@@ -606,7 +606,7 @@ if (/\/tools\/attack-animation-editor\/(?:index\.html)?$/.test(location.pathname
 // layout rewrites, so load its isolated Impact workspace adapter separately.
 if (/\/tools\/procedural-animation-editor\/(?:index\.html)?$/.test(location.pathname)) {
   const impactTabsScript = document.createElement('script');
-  impactTabsScript.src = '../../js/procedural-impact-tabs.js?v=20261227h6d6e838';
+  impactTabsScript.src = '../../js/procedural-impact-tabs.js?v=20261227h34d3da2';
   impactTabsScript.defer = true;
   document.head.appendChild(impactTabsScript);
 }

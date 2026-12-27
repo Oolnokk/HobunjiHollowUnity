@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 39606
+    "line": 39452
   },
   {
     "file": "docs/game.js",
@@ -60,7 +60,7 @@
     "function": "finish (live fade restoration)",
     "reason": "Defers the successful live-scene fade restoration to the next paint after normal gameplay is restored.",
     "migrationStage": "not-planned",
-    "line": 39299
+    "line": 39215
   },
   {
     "file": "docs/game.js",
@@ -735,5 +735,14 @@
     "reason": "Only while sprite raster work is queued on a page with no idle time: waits for the first frame at least 50 ms after the last slice, grants that one slice and stops. Any idle-time grant ends it.",
     "migrationStage": "not-planned",
     "line": 60
+  },
+  {
+    "file": "docs/js/hakaru-story-cutscenes.js",
+    "owner": "HakaruStory",
+    "classification": "bounded-animation",
+    "function": "animate",
+    "reason": "Steps one cutscene prop beat (paper throw, burn, slide) and stops rescheduling when its duration elapses or the scene stops running.",
+    "migrationStage": "not-planned",
+    "line": 129
   }
 ]
