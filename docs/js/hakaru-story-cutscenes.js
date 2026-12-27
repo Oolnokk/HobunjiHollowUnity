@@ -20,7 +20,7 @@
 
   const SCENES = Object.freeze({
     argument: Object.freeze({ area: 'map_i_temple_basement_twins', hearts: 2, flag: 'hakaruArgumentSeen', fromHour: 21, toHour: 8 }),
-    papers: Object.freeze({ area: 'map_i_watchhouse', hearts: 4, flag: 'hakaruPapersSeen', fromHour: 17, toHour: 23, after: 'argument' }),
+    papers: Object.freeze({ area: 'map_i_watchhouse', hearts: 3, flag: 'hakaruPapersSeen', fromHour: 17, toHour: 23, after: 'argument' }),
   });
 
   const debug = { playing: null, lastPlayed: null, lastError: null, imageLoaded: null };

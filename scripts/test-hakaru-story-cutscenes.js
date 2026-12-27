@@ -27,8 +27,11 @@ const revisit = async next => { area = 'town'; poll(); area = next; poll(); awai
 
 (async () => {
   assert.strictEqual(story.dueScene('map_i_temple_basement_twins'), null, 'strangers see nothing');
-  hearts = 4;
+  hearts = 3;
   assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene waits for the argument');
+  hearts = 2; hour = 18; seen.hakaruArgumentSeen = true;
+  assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene needs the heart after the argument');
+  delete seen.hakaruArgumentSeen; hearts = 3; hour = 22;
   hour = 14;
   assert.strictEqual(story.dueScene('map_i_temple_basement_twins'), null, 'the argument is a night scene');
   hour = 22;
