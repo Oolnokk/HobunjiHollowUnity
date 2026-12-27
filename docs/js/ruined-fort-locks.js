@@ -120,27 +120,30 @@
   // measured against the brickwork already standing behind its line: how far its
   // foot and head must move along `out` (away from the wall, negative is into it)
   // for the rails to rest on the masonry. `foot` and `top` are the world points it
-  // starts from; `upright` keeps both ends moving together.
+  // starts from; `upright` keeps both ends moving together. With `near`, that line
+  // already lies on the wall's face, and only brickwork within `near` of it is that
+  // wall: a neighbouring wall, parapet or overhang must not carry the ladder off.
   const RAIL_REST = 0.045, LADDER_HALF_WIDTH = 0.24, PROBE_FROM = 1.2, MAX_PULL = 0.7;
-  function ladderClearance(THREE, parent, foot, top, out, upright = false) {
+  function ladderClearance(THREE, parent, foot, top, out, { upright = false, near = 0 } = {}) {
     parent.updateMatrixWorld?.(true);
     const bricks = [], samples = [];
     parent.traverse?.(o => { if (o.isInstancedMesh && o.name?.startsWith('Wall:')) bricks.push(o); });
     const ray = new THREE.Raycaster(), direction = new THREE.Vector3(-out.x, 0, -out.z), origin = new THREE.Vector3();
-    ray.far = PROBE_FROM + MAX_PULL;
+    const from = near || PROBE_FROM;
+    ray.far = from + (near || MAX_PULL);
     const rise = top.y - foot.y, steps = Math.max(2, Math.ceil(rise / 0.2));
     for (let i = 0; i <= steps; i++) {
       const y = foot.y + 0.15 + (rise - 0.3) * i / steps, t = (y - foot.y) / rise; // Clear of the floor and the rim.
       for (const across of [-LADDER_HALF_WIDTH, 0, LADDER_HALF_WIDTH]) {
-        ray.set(origin.set(foot.x + (top.x - foot.x) * t + out.x * PROBE_FROM - out.z * across, y,
-          foot.z + (top.z - foot.z) * t + out.z * PROBE_FROM + out.x * across), direction);
+        ray.set(origin.set(foot.x + (top.x - foot.x) * t + out.x * from - out.z * across, y,
+          foot.z + (top.z - foot.z) * t + out.z * from + out.x * across), direction);
         const hit = bricks.length ? ray.intersectObjects(bricks, false)[0] : null;
-        if (hit) samples.push([t, PROBE_FROM - hit.distance + RAIL_REST]);
+        if (hit) samples.push([t, from - hit.distance + RAIL_REST]);
       }
     }
     if (!samples.length) return { low: 0, high: 0 };
     let slope = 0; // Follows the batter of the wall.
-    if (!upright) {
+    if (!upright && !near) {
       const meanT = samples.reduce((sum, v) => sum + v[0], 0) / samples.length, mean = samples.reduce((sum, v) => sum + v[1], 0) / samples.length;
       const spread = samples.reduce((sum, v) => sum + (v[0] - meanT) ** 2, 0);
       slope = spread ? samples.reduce((sum, v) => sum + (v[0] - meanT) * (v[1] - mean), 0) / spread : 0;
@@ -157,7 +160,7 @@
     for (let y = 0.22; y < height - 0.1; y += 0.27) ladder.add(box(THREE, materials.wood, 0.46, 0.05, 0.05, 0, y, 0));
     baked(ladder);
     const foot = { x: col + 0.5 + dx * 0.4, y: floorY, z: row + 0.5 + dz * 0.4 };
-    const off = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz }, true).low; // Indoor ladders stay upright.
+    const off = ladderClearance(THREE, scene, foot, { ...foot, y: floorY + height }, { x: -dx, z: -dz }, { upright: true }).low; // Indoor ladders stay upright.
     ladder.position.set(foot.x - dx * off, floorY, foot.z - dz * off);
     ladder.rotation.y = yaw;
     scene.add(ladder);
@@ -220,18 +223,30 @@
     }));
   }
 
-  // A ladder leaning from `foot` to `top` (world points), standing a little proud of the roof.
-  function buildOuterLadder(THREE, parent, foot, top) {
+  // The axes of a ladder from `foot` to `top` against a wall facing `out`: `up`
+  // its rails, `across` its rungs and `face` square to both, away from the wall.
+  // The wall alone decides which way it faces: its line may lean any way at all,
+  // sideways included, on a fort that has tipped.
+  function ladderFrame(foot, top, out) {
+    const rise = [top.x - foot.x, top.y - foot.y, top.z - foot.z], length = Math.hypot(...rise);
+    const up = { x: rise[0] / length, y: rise[1] / length, z: rise[2] / length };
+    const across = { x: up.y * out.z, y: up.z * out.x - up.x * out.z, z: -up.y * out.x }, wide = Math.hypot(across.x, across.y, across.z); // up x out
+    across.x /= wide; across.y /= wide; across.z /= wide;
+    return { up, across, face: { x: across.y * up.z - across.z * up.y, y: across.z * up.x - across.x * up.z, z: across.x * up.y - across.y * up.x } };
+  }
+
+  // A ladder leaning from `foot` to `top` (world points) against a wall facing
+  // `out`, standing a little proud of the roof.
+  function buildOuterLadder(THREE, parent, foot, top, out) {
     ready(THREE);
-    const run = new THREE.Vector3(top.x - foot.x, top.y - foot.y, top.z - foot.z), length = run.length() + 0.35;
-    const up = run.clone().normalize();
-    const flat = Math.hypot(run.x, run.z) > 1e-4 ? new THREE.Vector3(-run.z, 0, run.x).normalize() : new THREE.Vector3(1, 0, 0);
+    const length = Math.hypot(top.x - foot.x, top.y - foot.y, top.z - foot.z) + 0.35;
+    const axis = v => new THREE.Vector3(v.x, v.y, v.z), { up, across, face } = ladderFrame(foot, top, out);
     const ladder = new THREE.Group();
     ladder.name = 'RuinedFortOuterLadder';
     for (const x of [-0.24, 0.24]) ladder.add(box(THREE, materials.wood, 0.07, length, 0.07, x, length / 2, 0));
     for (let y = 0.22; y < length - 0.1; y += 0.27) ladder.add(box(THREE, materials.wood, 0.46, 0.05, 0.05, 0, y, 0));
     baked(ladder);
-    ladder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(flat, up, new THREE.Vector3().crossVectors(flat, up)));
+    ladder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(axis(across), axis(up), axis(face)));
     ladder.position.set(foot.x, foot.y, foot.z);
     parent.add(ladder);
     return ladder;
@@ -264,5 +279,5 @@
     }
   }
 
-  root.RuinedFortLocks = { buildLever, buildLadder, buildOuterLadder, bakeTogether, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
+  root.RuinedFortLocks = { buildLever, buildLadder, ladderFrame, buildOuterLadder, bakeTogether, buildTorches, ladderClearance, wallSeat, buildHatch, discard, tick };
 })(typeof window !== 'undefined' ? window : globalThis);

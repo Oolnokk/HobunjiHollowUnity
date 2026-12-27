@@ -18225,7 +18225,7 @@
           const fortRoof = outdoorSpawn?.area === returnArea && Number.isFinite(outdoorSpawn.roofTopY) ? outdoorSpawn : null;
           const fortSpot = fortRoof || window.RuinedForts?.doorPoint?.(departingMapId);
           if (fortSpot && fortSpot.area === returnArea) {
-            player.x = (fortSpot.col + 0.5) * TILE; player.y = (fortSpot.row + 0.5) * TILE;
+            player.x = (fortRoof?.x ?? fortSpot.col + 0.5) * TILE; player.y = (fortRoof?.z ?? fortSpot.row + 0.5) * TILE; // A leaning roof's hatch is off its tile's centre.
             if (fortRoof) rooftopArrival = { col: fortRoof.col, row: fortRoof.row, topY: fortRoof.roofTopY, area: returnArea, balconyId: 'ruined-fort-roof' };
           }
           if (outdoorSpawn?.area === returnArea && returnArea === 'town'

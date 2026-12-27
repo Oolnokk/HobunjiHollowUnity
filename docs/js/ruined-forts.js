@@ -28,6 +28,7 @@
   const RUIN_TOWER_H = 4.8, ROOFED_CHANCE = 0.7; // Lone towers: most still stand to full height under one canopy.
   const PARAPET_H = 0.45, PARAPET_T = 0.22;
   const WONK = 0.07;          // Largest vertex offset, in tiles.
+  const LADDER_PROBE = 0.3; // Bricks this close to a wall's true face belong to it.
   const FLARE = 0.25; // How far wall feet spread past the footprint, in tiles.
   // Walkers collide with the wonked wall planes themselves (wallCollision), so
   // exterior bricks are thinned and sunk to stand only about 0.05 tiles proud
@@ -1012,9 +1013,8 @@
         onAction(action) {
           const zi = deps.zoneScenes.get(state.zoneId);
           if (action !== 'obj_fort_climb' || !zi?.grid) return { ok: false, message: 'The hatch is jammed.' };
-          const [x, z] = way.arrive;
-          deps.exitBuilding({ outdoorSpawn: { area: state.zoneId, col: state.anchorX + x, row: state.anchorY + z,
-            roofTopY: elevationFor(zi, state) + roofPoint(plan, way.piece, x, z)[1] } });
+          const [px, py, pz] = roofPoint(plan, way.piece, ...way.arrive); // Beside the hatch as the leaning roof really carries it.
+          deps.exitBuilding({ outdoorSpawn: { area: state.zoneId, ...worldSpot(state.anchorX + px, state.anchorY + pz), roofTopY: elevationFor(zi, state) + py } });
           return { ok: true };
         },
       });
@@ -1027,6 +1027,18 @@
     const height = roofY(piece, x + 0.5, z + 0.5);
     if (plan.variant !== 'tower') return settled(plan, [x + 0.5, height, z + 0.5], piece);
     return [x + 0.5 + plan.lean.x * plan.leanAmount * RUIN_TOWER_H, height, z + 0.5 + plan.lean.z * plan.leanAmount * RUIN_TOWER_H];
+  }
+
+  // A world point and the tile it is over, which on a leaning roof need not be
+  // the tile it was planned on.
+  const worldSpot = (x, z) => ({ x, z, col: Math.floor(x), row: Math.floor(z) });
+
+  // How far a piece's wall at (x, z) has leaned out of place where it passes
+  // `height` above the fort's ground, and how far `up` its own masonry that is.
+  function wallShift(plan, piece, x, z, height) {
+    if (plan.variant === 'tower') return { x: plan.lean.x * plan.leanAmount * height, z: plan.lean.z * plan.leanAmount * height, up: height };
+    const [, sunk] = settled(plan, [x, 0, z], piece), at = settled(plan, [x, height - sunk, z], piece);
+    return { x: at[0] - x, z: at[2] - z, up: height - sunk };
   }
 
   const elevationFor = (zi, state) => deps.NORMAL_TOP + (zi.grid[state.anchorY]?.[state.anchorX]?.elevTier || 0) * deps.PLATEAU_UNIT;
@@ -1077,7 +1089,8 @@
 
   // A ladder as a cliff-style hold route (js/climb-system.js): a hold every half
   // unit up its line, then over the rim onto the roof. `out` faces away from the wall.
-  function ladderRoute(id, low, high, out, deck) {
+  // `up` is the ladder's own lean, for the climber to lie along (js/cliff-crawl-presentation.js).
+  function ladderRoute(id, low, high, out, deck, up) {
     const rise = high.y - low.y;
     const along = y => Math.max(0, Math.min(1, (y - low.y) / rise));
     const at = (y, stand) => ({ x: low.x + (high.x - low.x) * along(y) + out.x * stand, y, z: low.z + (high.z - low.z) * along(y) + out.z * stand });
@@ -1085,7 +1098,7 @@
     for (let y = low.y + 0.5; y < high.y - 0.35; y += 0.5) nodes.push(at(y, 0.22));
     nodes.push({ ...at(high.y - 0.15, 0.22), transfer: true }, deck);
     nodes.forEach((node, i) => { node.id = i; node.links = [i - 1, i + 1].filter(n => n >= 0 && n < nodes.length); });
-    return { id, fortLadder: true, label: 'Climb Ladder', nodes, upperNode: nodes.length - 1, normal: out, tangent: { x: -out.z, z: out.x },
+    return { id, fortLadder: true, label: 'Climb Ladder', nodes, upperNode: nodes.length - 1, normal: out, up, tangent: { x: -out.z, z: out.x },
       project: (x, y, z) => { // Hands and feet stay on the rungs.
         const rung = at(y, 0), off = (x - rung.x) * out.x + (z - rung.z) * out.z;
         return { x: x - out.x * off, y, z: z - out.z * off };
@@ -1142,7 +1155,7 @@
       const at = onRoof(way.piece, way.hatch);
       fixed.push(locks.buildHatch(root.THREE, entry.group, at.x, at.y, at.z));
       const down = { id: entry.id + '_hatch_' + way.piece.id, label: 'Climb Down', area: zoneId, target: 'building', targetMapId: state.mapId,
-        col: at.col, row: at.row, targetCol: way.spot.at[0], targetRow: way.spot.at[1], roofTopY: at.y };
+        ...worldSpot(at.x, at.z), targetCol: way.spot.at[0], targetRow: way.spot.at[1], roofTopY: at.y };
       entry.zi.transitions?.push(down);
       entry.hatches.push(down);
     }
@@ -1150,15 +1163,16 @@
       const top = onRoof(way.piece, way.top), foot = way.from ? onRoof(way.from, way.foot) : place(way.foot, entry.elevationY);
       const dx = way.top[0] - way.foot[0], dz = way.top[1] - way.foot[1];
       const edge = { x: state.anchorX + way.foot[0] + 0.5 + dx * 0.5, z: state.anchorY + way.foot[1] + 0.5 + dz * 0.5 };
-      const reach = way.from ? 0.3 : FLARE + 0.3; // Clear of the battered wall foot.
-      const low = { x: edge.x - dx * reach, y: foot.y, z: edge.z - dz * reach };
-      const high = { x: edge.x + top.x - top.col - 0.5 - dx * 0.05, y: top.y, z: edge.z + top.z - top.row - 0.5 - dz * 0.05 };
-      const clear = locks.ladderClearance(root.THREE, entry.group, low, high, { x: -dx, z: -dz });
+      const base = wallShift(plan, way.piece, way.foot[0] + 0.5 + dx * 0.5, way.foot[1] + 0.5 + dz * 0.5, foot.y - entry.elevationY); // The line runs up the leaning wall's own face.
+      const reach = FLARE * (1 - base.up / way.piece.height); // How far its batter stands out there.
+      const low = { x: edge.x + base.x - dx * reach, y: foot.y, z: edge.z + base.z - dz * reach };
+      const high = { x: edge.x + top.x - top.col - 0.5, y: top.y, z: edge.z + top.z - top.row - 0.5 };
+      const clear = locks.ladderClearance(root.THREE, entry.group, low, high, { x: -dx, z: -dz }, { near: LADDER_PROBE });
       low.x -= dx * clear.low; low.z -= dz * clear.low;
       high.x -= dx * clear.high; high.z -= dz * clear.high;
-      fixed.push(locks.buildOuterLadder(root.THREE, entry.group, low, high));
+      fixed.push(locks.buildOuterLadder(root.THREE, entry.group, low, high, { x: -dx, z: -dz }));
       entry.ladders.push(ladderRoute('fort-ladder:' + entry.id + ':' + way.piece.id, low, high, { x: -dx, z: -dz },
-        { x: top.x, y: top.y, z: top.z }));
+        { x: top.x, y: top.y, z: top.z }, locks.ladderFrame(low, high, { x: -dx, z: -dz }).up));
     }
     locks.bakeTogether?.(root.THREE, entry.group, fixed);
     stashPlan(plan, interior).roof.forEach(({ piece, tile }, i) => {
