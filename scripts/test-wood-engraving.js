@@ -19,48 +19,52 @@ const outline = new Uint8Array(width * height);
 outline[5 * width + 15] = 1;
 
 const red = (x, y) => data[(y * width + x) * 4];
-assert.strictEqual(window.WoodEngraving.cutPixels(data, wood, carved, width, height, { outline, rim: 1, band: 4 }), 400);
+assert.strictEqual(window.WoodEngraving.cutPixels(data, wood, carved, width, height, { outline}), 400);
 assert.strictEqual(red(15, 5), 0, 'outline pixels are black');
 assert(red(15, 15) < red(23, 15), 'the middle of a mass is darker than its edge');
-assert(red(6, 15) < red(23, 15), 'the upper-left wall is deepest in shadow');
 assert(red(23, 15) < 160, 'even the edge is darker than the wood');
 
 const darkArt = new Uint8ClampedArray(width * height * 4);
 for (let i = 0; i < darkArt.length; i += 4) darkArt.set([60, 50, 40, 255], i);
-window.WoodEngraving.cutPixels(darkArt, wood, carved, width, height, { rim: 1, band: 4 });
+window.WoodEngraving.cutPixels(darkArt, wood, carved, width, height, {});
 assert(darkArt[(15 * width + 15) * 4] < 60, 'dark wood is darkened too, never brightened');
 assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
 // Across a wide mass the mid-dark band covers more than the darkest core.
 const flat = new Uint8ClampedArray(width * height * 4).fill(200);
-window.WoodEngraving.cutPixels(flat, wood, carved, width, height, { rim: 1, band: 4 });
-const tally = {};
-for (let y = 12; y < 25; y++) for (let x = 12; x < 25; x++) { const v = flat[(y * width + x) * 4]; tally[v] = (tally[v] || 0) + 1; }
-assert(tally[150] > tally[100] && tally[100] > 0, `band ${tally[150]} vs core ${tally[100]}`);
+window.WoodEngraving.cutPixels(flat, wood, carved, width, height);
+const values = Array.from(carved.keys()).filter(p => carved[p]).map(p => flat[p * 4]);
+const dark = values.filter(v => v < 95).length;
+assert(dark > 0 && values.length - dark > dark, `band ${values.length - dark} vs core ${dark}`);
 
-// The band sits halfway between the art's darkest shade and the deep cut.
-const shaded = new Uint8ClampedArray(width * height * 4).fill(200);
-for (let y = 0; y < height; y++) for (let x = 0; x < 4; x++) shaded.fill(120, (y * width + x) * 4, (y * width + x) * 4 + 3);
-window.WoodEngraving.cutPixels(shaded, wood, carved, width, height, { rim: 1, band: 4 });
-const seen = new Set();
-for (let y = 10; y < 25; y++) for (let x = 10; x < 25; x++) seen.add(shaded[(y * width + x) * 4]);
-const deep = Math.min(...seen);
-assert([...seen].some(v => Math.abs(v - (120 + deep) / 2) <= 2), `no midpoint tone in ${[...seen]}`);
+// A generated line runs on through the sprite's soft ink edge, not into wood or air.
+const ink = new Uint8ClampedArray([0, 0, 0, 255, 40, 36, 30, 255, 40, 36, 30, 255, 120, 100, 80, 255]);
+assert.deepStrictEqual(Array.from(window.WoodEngraving.bridgeInk(Uint8Array.from([0, 0, 1, 0]), ink, new Uint8Array(4), 4, 3)), [1, 1, 1, 0]);
+
 // The sprite's own lines are not carving edges: a fully cut cell beside ink has
 // one even floor, with no lip or band along the ink.
 const inked = new Uint8Array(width * height).fill(1);
 for (let y = 0; y < height; y++) inked[y * width + 15] = 0;
 const even = new Uint8ClampedArray(width * height * 4).fill(200);
-window.WoodEngraving.cutPixels(even, inked, inked, width, height, { rim: 1, band: 4 });
+window.WoodEngraving.cutPixels(even, inked, inked, width, height, {});
 assert.strictEqual(new Set(Array.from(inked.keys()).filter(p => inked[p]).map(p => even[p * 4])).size, 1);
+// Anti-aliased pixels between two wood shades are wood; tiny slivers aren't cut.
+const blend = new Uint8ClampedArray(10 * 10 * 4);
+for (let i = 0; i < blend.length; i += 4) blend.set([0x40, 0x3b, 0x36, 255], i);
+blend.set([120, 110, 100, 255], 55 * 4);
+assert.strictEqual(window.WoodEngraving.toolWoodMask(blend, ['#403b36'], 10)[55], 1);
+const sliver = new Uint8Array(100); sliver[11] = 1;
+assert.strictEqual(window.WoodEngraving.tidyCarving(sliver, new Uint8Array(100).fill(1), 10, 9)[11], 0);
+// The step between band and core is feathered, not a hard edge.
+assert(new Set(values).size > 4, 'no in-between tones');
 console.log('wood engraving: ok');
 
 // The art's own highlight is muted inside a cut and left alone outside it.
 const art2 = new Uint8ClampedArray(width * height * 4);
 for (let i = 0; i < art2.length; i += 4) art2.set([160, 120, 80, 255], i);
 for (const x of [2, 15]) art2[(15 * width + x) * 4] = 240;
-window.WoodEngraving.cutPixels(art2, wood, carved, width, height, { rim: 1, band: 4 });
+window.WoodEngraving.cutPixels(art2, wood, carved, width, height, {});
 assert.strictEqual(art2[(15 * width + 2) * 4], 240);
-assert(art2[(15 * width + 15) * 4] - art2[(15 * width + 14) * 4] < 60, 'an 80-step highlight is softened');
+assert(art2[(15 * width + 15) * 4] - art2[(15 * width + 14) * 4] >= 50, 'most of an 80-step highlight survives');
 
 // Black ink is left out of the cell stencil, so it walls cells off from each other.
 const art = new Uint8ClampedArray([90, 70, 50, 255, 0, 0, 0, 255, 40, 160, 170, 255, 90, 70, 50, 0]);

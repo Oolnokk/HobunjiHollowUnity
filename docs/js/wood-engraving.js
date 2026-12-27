@@ -9,7 +9,7 @@
 //     except its purple pixel-dye cords.
 // Carved masses step darker toward their middles and get the same thick black pattern
 // outline as weaving/verdigris. Shading only multiplies the pixel underneath,
-// but inside a cut the source art's own shading is somewhat flattened. Each
+// and inside a cut the source art's own contrast is added back on top. Each
 // black-outline-enclosed cell gets the pattern at its own x offset.
 //
 // Saves: tools keep gearInventory.toolCarvings[itemKey]; clothing keeps
@@ -22,10 +22,13 @@
   const HEX_TOLERANCE = 14; // RGB distance; wide enough for anti-aliasing inside a wood fill, short of the dark teal metal.
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
-  const CARVED_SHADING_KEPT = .6; // Share of the source art's own light and shade that survives inside a cut (other patterning keeps all of it).
+  const CARVED_SHADING_KEPT = .8; // Share of the source art's own light and shade added back inside a cut.
   const ZONE_LIP = 1, ZONE_BAND = 2, ZONE_CORE = 3; // Inside a cut, outside in.
-  const CARVED_LIP = .95, CARVED_CORE = .5; // Brightness of the lip and the deep cut; neither exceeds the wood.
+  const CARVED_LIP = .95, CARVED_CORE = .3; // Brightness of the lip and the deep cut; neither exceeds the wood.
   const CARVED_CORE_SHARE = .38; // Most of a mass inside its lip that may take the darkest tone.
+  const LIP_PIXELS = 1.5; // Width of the light lip between an outline and the mid band.
+  const SOFT_INK_MAX = 64; // Brightest channel of the soft edge around authored ink.
+  const SPECK = 24; // Wood patches under this many pixels are stray colour matches.
   const OUTLINE_MAX = 32; // Authored ink is darker than this; it is never carved.
   const HAFT = ['#3f3c36', '#46433b', '#504c43', '#59554b', '#3f3c35'];
   const DARK_HAFT = ['#413929', '#2c271c', '#2d281d'];
@@ -75,7 +78,10 @@
 
   function toolHasWood(def) { return !!(def?.sprite && (def.modular || woodHexesFor(def.sprite))); }
 
-  function toolWoodMask(data, hexes) {
+  // Listed colours find the wood; then every painted pixel of a mostly-wood cell
+  // (black-ink or empty-space bounded) counts, so the soft pixels between two
+  // shades don't leave dotted holes. Stray matches elsewhere are dropped.
+  function toolWoodMask(data, hexes, width = data.length >> 2) {
     const colors = hexes.map(rgbOf);
     const mask = new Uint8Array(data.length >> 2);
     const limit = HEX_TOLERANCE * HEX_TOLERANCE;
@@ -87,6 +93,17 @@
         if ((r - c[0]) ** 2 + (g - c[1]) ** 2 + (b - c[2]) ** 2 <= limit) { mask[p] = 1; break; }
       }
     }
+    const painted = new Uint8Array(mask.length);
+    for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
+      painted[p] = data[i + 3] >= 128 && Math.max(data[i], data[i + 1], data[i + 2]) > OUTLINE_MAX && data[i + 1] - data[i] <= 12 ? 1 : 0;
+    }
+    for (const cell of regions(painted, width)) {
+      let matched = 0;
+      for (const p of cell) matched += mask[p];
+      if (matched * 2 > cell.length) { for (const p of cell) mask[p] = 1; }
+    }
+    const solid = p => mask[p - 1] && mask[p + 1] && mask[p - width] && mask[p + width]; // Not a hairline on the ink's soft edge.
+    for (const patch of regions(mask, width)) if (patch.length < SPECK || !patch.some(solid)) { for (const p of patch) mask[p] = 0; }
     return mask;
   }
 
@@ -119,6 +136,15 @@
       }
     }
     return distance;
+  }
+
+  // Pure: drops carved slivers, and fills uncut pinholes, smaller than `area`.
+  function tidyCarving(carved, wood, width, area) {
+    const tidy = carved.slice();
+    for (const mass of regions(tidy, width)) if (mass.length < area) { for (const p of mass) tidy[p] = 0; }
+    const uncut = wood.map((value, p) => value && !tidy[p] ? 1 : 0);
+    for (const hole of regions(uncut, width)) if (hole.length < area) { for (const p of hole) tidy[p] = 1; }
+    return tidy;
   }
 
   // Pure: grows carved masses by `radius` within the wood. Half of the pattern
@@ -168,14 +194,14 @@
   // Zone of every visible carved pixel: a light lip beside the outline, a broad
   // mid-dark band, then a darkest core. The core is sized per mass, so the band
   // always covers more of it than the core does, however wide the motif is.
-  function carvedZones(carved, outline, depth, width, lipDepth, unreached) {
+  function carvedZones(carved, outline, depth, fromOutline, width, unreached) {
     const zones = new Uint8Array(carved.length);
     for (const mass of regions(carved, width)) {
       const inner = [];
       for (const p of mass) {
         if (outline?.[p]) continue;
         zones[p] = ZONE_LIP;
-        if (depth[p] > lipDepth) inner.push(p);
+        if (fromOutline[p] > LIP_PIXELS) inner.push(p); // Measured from the drawn line, so the lip is unbroken.
       }
       if (!inner.length) continue;
       const sorted = inner.map(p => depth[p]).sort((m, n) => m - n);
@@ -185,41 +211,84 @@
     return zones;
   }
 
+  // Feathers a per-pixel weight like a soft brush edge: repeated 3x3 averaging that
+  // only reads the carved, un-inked pixels, so nothing bleeds into lines or wood.
+  function feather(weight, inside, width, passes) {
+    let current = weight;
+    for (let pass = 0; pass < passes; pass++) {
+      const next = current.slice();
+      for (let p = 0; p < current.length; p++) {
+        if (!inside[p]) continue;
+        let sum = 0, count = 0;
+        for (const row of [p - width, p, p + width]) for (let q = row - 1; q <= row + 1; q++) {
+          if (inside[q]) { sum += current[q]; count++; }
+        }
+        next[p] = sum / count;
+      }
+      current = next;
+    }
+    return current;
+  }
+
+  // Pure: inks one-pixel notches in a drawn outline, and tiny pockets of wood
+  // trapped inside it, both of which would show as bright dots against the black.
+  function closeNotches(outline, wood, width) {
+    const closed = outline.slice();
+    for (let p = 0; p < outline.length; p++) {
+      if (wood[p] && !outline[p] && (outline[p - 1] || 0) + (outline[p + 1] || 0) + (outline[p - width] || 0) + (outline[p + width] || 0) >= 3) closed[p] = 1;
+    }
+    for (const pocket of regions(wood.map((value, p) => value && !closed[p] ? 1 : 0), width)) {
+      if (pocket.length < SPECK && pocket.some(p => closed[p - 1] || closed[p + 1] || closed[p - width] || closed[p + width])) { for (const p of pocket) closed[p] = 1; }
+    }
+    return closed;
+  }
+
+  // Pure: runs outlines on through the soft, near-black edge of the sprite's own
+  // ink, so a generated line meets the authored one without a seam.
+  function bridgeInk(outline, source, wood, width, reach) {
+    let lines = outline;
+    for (let step = 0; step < reach; step++) {
+      const next = lines.slice();
+      for (let p = 0, i = 0; p < lines.length; p++, i += 4) {
+        if (lines[p] || wood[p] || source[i + 3] < 8) continue;
+        if (Math.max(source[i], source[i + 1], source[i + 2]) > SOFT_INK_MAX || source[i + 1] - source[i] > 12) continue;
+        for (const q of [p - width - 1, p - width, p - width + 1, p - 1, p + 1, p + width - 1, p + width, p + width + 1]) {
+          if (lines[q]) { next[p] = 1; break; }
+        }
+      }
+      lines = next;
+    }
+    return lines;
+  }
+
   // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darker
-  // than the wood around it, stepping down toward its middle, with extra shadow on
-  // the upper-left wall; `outline` pixels are then inked solid black. `rim` is how
-  // far the outline reaches into a mass, so the tones start inside it.
-  function cutPixels(data, wood, carved, width, height, { outline = null, rim = 0, band = 4 } = {}) {
+  // than the wood around it, stepping down toward its middle; `outline` pixels
+  // are then inked solid black.
+  function cutPixels(data, wood, carved, width, height, { outline = null, soften = 2 } = {}) {
     const uncut = wood.map((value, p) => value && !carved[p] ? 1 : 0); // Only these border the new outlines.
     const depth = woodDistance(wood, uncut, width, height);
     const tones = cellTones(data, wood, width); // Read before any pixel is changed.
-    const zones = carvedZones(carved, outline, depth, width, rim + Math.max(1, Math.round(band / 4)), width + height);
-    const wall = Math.max(1, Math.round(rim + band / 2));
-    // Whether (x, y) is carved (or uncut) wood of the same cell as `p`: the wall
-    // shadow and lit lip belong to new edges, never to the sprite's own lines.
-    const sameCell = (x, y, p, mask) => x >= 0 && y >= 0 && x < width && y < height && !!mask[y * width + x] && tones[y * width + x] === tones[p];
+    const fromOutline = woodDistance(wood, outline || uncut, width, height);
+    const zones = carvedZones(carved, outline, depth, fromOutline, width, width + height);
+    const inside = carved.map((value, p) => value && !outline?.[p] ? 1 : 0);
+    const coreWeight = feather(Float32Array.from(zones, zone => zone === ZONE_CORE ? 1 : 0), inside, width, soften);
+    const lipWeight = feather(Float32Array.from(zones, zone => zone === ZONE_LIP ? 1 : 0), inside, width, soften);
     let cut = 0;
-    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
-      if (!wood[p]) continue;
+    for (let p = 0; p < wood.length; p++) {
       const i = p * 4;
-      let factor = 1;
+      if (outline?.[p]) data[i] = data[i + 1] = data[i + 2] = 0; // Lines may run past the wood, into the sprite's ink.
+      if (!wood[p]) continue;
       if (carved[p]) {
         cut++;
         const { average, darkest } = tones[p];
-        const shadow = sameCell(x - wall, y - wall, p, uncut) ? .85 : 1;
         for (let c = 0; c < 3; c++) {
-          const flattened = average[c] + (data[i + c] - average[c]) * CARVED_SHADING_KEPT;
-          const deep = flattened * CARVED_CORE * shadow;
-          data[i + c] = zones[p] === ZONE_CORE ? deep
-            : zones[p] === ZONE_BAND ? (darkest[c] + deep) / 2 // Halfway between the art's darkest shade and the deep cut.
-              : flattened * CARVED_LIP * shadow;
+          const deep = average[c] * CARVED_CORE;
+          const band = (darkest[c] + deep) / 2; // Halfway between the art's darkest shade and the deep cut.
+          const tone = band + (deep - band) * coreWeight[p] + (average[c] * CARVED_LIP - band) * lipWeight[p];
+          data[i + c] = tone + (data[i + c] - average[c]) * CARVED_SHADING_KEPT; // The art's own contrast rides on top, not scaled down with the tone.
         }
         if (outline?.[p]) data[i] = data[i + 1] = data[i + 2] = 0;
-        continue;
-      } else if (sameCell(x - wall, y - wall, p, carved)) factor = 1.25; // Lower-right lip catches light.
-      if (outline?.[p]) factor = 0;
-      if (factor === 1) continue;
-      data[i] *= factor; data[i + 1] *= factor; data[i + 2] *= factor; // Uint8ClampedArray clamps.
+      }
     }
     return cut;
   }
@@ -263,7 +332,7 @@
     if (!compositor) return base;
     const [width, height] = sizeOf(base);
     const sourcePixels = canvasOf(source, width, height).getContext('2d').getImageData(0, 0, width, height).data;
-    const wood = kind === 'tool' ? toolWoodMask(sourcePixels, hexes) : clothingWoodMask(sourcePixels);
+    const wood = kind === 'tool' ? toolWoodMask(sourcePixels, hexes, width) : clothingWoodMask(sourcePixels);
     if (!wood.includes(1)) return base;
     const stencil = Object.assign(document.createElement('canvas'), { width, height });
     const stencilCtx = stencil.getContext('2d');
@@ -285,9 +354,9 @@
       ? TOOL_OUTLINE_WIDTH * Math.min(1, Math.min(width, height) / 450)
       : weaving.scaledOutlineWidth(1, placed, 'woven-motif', width, height);
     const radius = Math.max(1, Math.round(lineWidth * 5)), rim = Math.floor(radius / 2);
-    const masses = widenCarving(carved, wood, width, height, rim);
-    const outline = weaving.buildPatternOutlineMask(masses, wood, width, height, lineWidth);
-    cutPixels(image.data, wood, masses, width, height, { outline, rim, band: Math.max(2, Math.round(radius * .6)) });
+    const masses = tidyCarving(widenCarving(carved, wood, width, height, rim), wood, width, radius * radius);
+    const outline = bridgeInk(closeNotches(weaving.buildPatternOutlineMask(masses, wood, width, height, lineWidth), wood, width), sourcePixels, wood, width, rim);
+    cutPixels(image.data, wood, masses, width, height, { outline, soften: Math.max(1, Math.round(radius * .3)) });
     outCtx.putImageData(image, 0, 0);
     if (base.modularFrame) out.modularFrame = { ...base.modularFrame }; // Held-plane geometry reads this off the canvas.
     return out;
@@ -548,7 +617,7 @@
   }
 
   const api = {
-    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, cutPixels,
+    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels,
     resolvePattern, cacheKey, carve, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
   };
   window.WoodEngraving = api;
