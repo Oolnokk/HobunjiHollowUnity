@@ -474,6 +474,84 @@ function makeElement() {
   assert.equal(window.GameplayInputRouter.snapshot().physicalPresses.length,0);
   assert.equal(lock.acquired,lock.released);
 
+  // The actual fort action and actual saved ring minigame must cooperate in combat.
+  for (const file of ['ruined-fort-damage.js', 'ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js']) {
+    vm.runInNewContext(read(file), context, { filename: file });
+  }
+  const forts = window.RuinedForts;
+  let fortArea, fortSaves = 0;
+  const fortAwards = []; // Actual lock completion is the only path to the reward seam.
+  const fortParent = { add(mesh) { mesh.parent = this; } };
+  forts.init({ getCurrentArea: () => fortArea, inventory: {}, save: () => fortSaves++ });
+  window.WildTreasure = { buildChestMesh: () => ({ position: { set() {} } }), registerChestCollision: () => () => {} };
+  window.BanditCamps = { awardChest: reward => fortAwards.push(reward) };
+  const [{ state: fortState }] = forts.sitesForZone('zone_lockpick_test', 1, () => ({
+    site: { x: 10, y: 10, w: 15, h: 15 }, anchorX: 10, anchorY: 10,
+  }));
+  fortSaves = 0; // Do not count the initial fort generation save as a reward.
+  const makeFortChest = (key, area) => forts._test.hiddenChest(fortParent, fortState, key, {
+    area, col: 1, row: 1, x: 1.5, y: 0, z: 1.5,
+  });
+  inCombat = true;
+  window.GameplayInputRouter.configure({ isInCombat: () => inCombat });
+  for (const [key, area] of [['in0', fortState.mapId], ['roof0', fortState.zoneId]]) {
+    fortArea = area;
+    const chest = makeFortChest(key, area);
+    // Reproduce a completed lock record alongside a physically unopened chest.
+    assert(api.open({ id: chest.id, tier: 1, onSuccess() {} }));
+    press('Button4'); press('Button5'); advance(); press('Button4'); press('Button5'); flushMicrotasks();
+    assert.equal(capturedRecord(chest.id).stage, 2);
+    const before = fortAwards.length;
+    const button = chest.getButtons()[0];
+    assert(window.GameplayInputRouter.isChestAction(button));
+    assert(window.GameplayInputRouter.canOfferWorldAction(button));
+    assert(chest.onAction(button.action).deferMemberSave);
+    assert.equal(api.snapshot().phase, 'playing');
+    assert.equal(api.snapshot().stage, 1);
+    nextFrameTick();
+    assert.equal(fortAwards.length, before, 'combat and a historical completion cannot auto-award the chest');
+    press('Button4'); // An actual hit after the first caught ring cancels the session without loot.
+    wounded.health = 100;
+    damage(1);
+    assert.equal(api.snapshot().lastOutcome.outcome, 'hit');
+    assert.equal(fortAwards.length, before);
+    assert.equal(chest.mesh.visible, true);
+    assert(chest.onAction(button.action).deferMemberSave);
+    assert.equal(api.snapshot().phase, 'playing');
+    assert.equal(api.snapshot().misses, 0);
+    press('Button4'); press('Button5'); flushMicrotasks();
+    assert.equal(fortAwards.length, before + 1, 'only a real final lock set awards treasure');
+    assert.equal(fortAwards[before].award.bestStreak, 2, 'historical flawless streak cannot be replayed');
+    assert.equal(chest.mesh.visible, false);
+    assert(fortState.openedStashes.includes(key));
+    assert.equal(chest.onAction(button.action).ok, false);
+    assert.equal(fortAwards.length, before + 1);
+  }
+  // A newly discovered chest must still require every set and earn the normal flawless bonuses.
+  fortArea = fortState.mapId;
+  const freshChest = makeFortChest('in1', fortArea);
+  assert(freshChest.onAction('obj_pick_fort_chest').deferMemberSave);
+  assert.equal(api.snapshot().stage, 0);
+  press('Button4'); press('Button5'); advance();
+  assert.equal(fortAwards.length, 2, 'the first complete set does not open a fresh chest');
+  press('Button4'); press('Button5'); flushMicrotasks();
+  assert.equal(fortAwards.length, 3);
+  assert.equal(fortAwards[2].award.bestStreak, awards[0].bestStreak);
+  assert.equal(fortAwards[2].award.bonusDrops, awards[0].bonusDrops, 'fresh fort chests retain ordinary flawless scoring');
+  assert.equal(fortSaves, 3);
+  fortArea = fortState.zoneId;
+  const retiredChest = makeFortChest('roof1', fortArea);
+  assert(retiredChest.onAction('obj_pick_fort_chest').deferMemberSave);
+  forts.restore(forts.serialize()); // Replace the state while the player is in the same area.
+  nextFrameTick();
+  assert.equal(api.isActive(), false, 'replacement invalidates the active lock even in the same area');
+  assert.equal(api.snapshot().lastOutcome.outcome, 'invalid');
+  assert.equal(fortAwards.length, 3, 'stale fort state cannot grant treasure');
+  flushMicrotasks();
+  assert.equal(controller.owner, 'gameplay');
+  assert.equal(lock.acquired, lock.released);
+  inCombat = false;
+
   // Buried chest exercises the actual world action and existing async reward
   // callback, rather than testing the UI without granting real inventory.
   const area = 'zone_test';

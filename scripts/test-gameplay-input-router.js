@@ -221,8 +221,9 @@ router.setClaims('test-chest',[{actionId:'action1',chestInteraction:true,onPress
 assert.equal(router.isAttackBlocked(),true);
 router.beginContextPress('chest:touch','action2','obj_pick_bandit_chest');
 combatActive=true;
-for(const id of ['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_claim_puzzle_treasure'])
+for(const id of ['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_pick_fort_chest','obj_claim_puzzle_treasure'])
   assert.equal(router.canOfferWorldAction(id),true,id+' remains available in combat');
+assert.equal(router.isChestAction('obj_pick_fort_chest'),true,'fort chests explicitly share chest input ownership');
 assert.equal(router.isAttackBlocked(),true,'an explicit chest interaction still owns its input');
 assert.equal(router.route('action1','press',{source:'test'}),true,'chest input remains routed');
 assert.equal(chestPresses,1);
