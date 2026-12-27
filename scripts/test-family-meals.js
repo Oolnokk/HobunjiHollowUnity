@@ -95,6 +95,31 @@ assert.equal(buffs, 2);
 hour = 10; members = [{ id: 'player', chairId: 'c' }]; meals.tick();
 assert.equal(buffs, 2, 'no service outside meal hours');
 assert.equal(meals.targetFor({ id: 'kid' }), null);
+// Seated, aiming at one's own uneaten bowl brings the question back.
+{
+  let asked = 0, aimX = 0;
+  win.CookingSystem.currentFoodEffects = () => [{ key: 'vigor', stacks: 1, remainingHours: 3 }];
+  win.MealPrompt = { isOpen: () => false, open: spec => { asked++; spec.onCancel(); return true; } };
+  meals.init({
+    calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
+    itemDefs: () => ({}), furniture: () => [table, chair, floorPot], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: key => key === 'stool',
+    playerId: () => 'me', walker: () => spouseWalker, seatedAim: () => ({ pointer: true, ray: { origin: { x: aimX, y: 3, z: onTable[0].position.z }, direction: { x: 0, y: -1, z: 0 } } }),
+    sceneFor: () => ({ add: bowl => { bowl.parent = { remove: gone => onTable.splice(onTable.indexOf(gone), 1) }; onTable.push(bowl); } }),
+  });
+  calendar.day = 3; hour = 7.2; store.__pantry = { root: 5 }; meals.configure({}); members = [{ id: 'player', chairId: 'c' }];
+  meals.tick(); deliver(); meals.tick(); meals.tick();
+  assert.equal(asked, 1, 'asked once when the bowl arrives');
+  aimX = 99;
+  assert.equal(meals.bowlButton(), null, 'aiming elsewhere offers nothing');
+  aimX = onTable[0].position.x;
+  assert.equal(meals.bowlButton().action, 'obj_meal_choice');
+  meals.chooseFromBowl();
+  assert.equal(asked, 2);
+  win.CookingSystem.currentFoodEffects = () => [];
+  meals.chooseFromBowl();
+  assert.equal(meals.bowlButton(), null, 'an eaten bowl offers nothing');
+  win.MealPrompt = undefined;
+}
 console.log('family meals: ok');
 
 // The pot hangs over a hearth: it takes no floor tile once one exists.

@@ -173,6 +173,31 @@
     });
   }
 
+  // ── The bowl while seated ──────────────────────────────────────────────
+  // A mouse pointer has to be on the bowl; a centred reticle cannot reach a tabletop from the seated camera, so
+  // there it is enough to turn the view toward the bowl.
+  function aimsAt({ ray, pointer }, at) {
+    const o = ray.origin, d = ray.direction, to = { x: at.x - o.x, y: at.y + 0.1 - o.y, z: at.z - o.z };
+    if (!pointer) return to.x * d.x + to.z * d.z >= Math.cos(Math.PI / 9) * Math.hypot(to.x, to.z) * Math.hypot(d.x, d.z);
+    const along = (to.x * d.x + to.y * d.y + to.z * d.z) / Math.hypot(d.x, d.y, d.z) ** 2;
+    return along > 0 && Math.hypot(to.x - d.x * along, to.y - d.y * along, to.z - d.z * along) <= 0.3;
+  }
+  // World interaction on the player's own uneaten bowl: asks the buff question again.
+  function bowlButton() {
+    const meal = deps && openMeal(), bowl = bowls.get('player');
+    if (!meal || !bowl || window.MealPrompt?.isOpen?.() || (served.stamp === stampFor(meal) && served.fed.has(playerFedId()))) return null;
+    const aim = deps.seatedAim?.();
+    if (!aim?.ray || !aimsAt(aim, bowl.position)) return null;
+    return { icon: '🥣', label: 'Eat', action: 'obj_meal_choice', style: 'primary', allowed: true, worldInput: 'interactA', worldInteraction: true, promptRoot: bowl };
+  }
+  function chooseFromBowl() {
+    const meal = deps && openMeal();
+    if (!meal || !bowls.has('player')) return false;
+    leftStamp = '';
+    serve(meal, 'player');
+    return true;
+  }
+
   // ── Leftovers ──────────────────────────────────────────────────────────
   // The last meal's dish, for a player who did not eat it at the table. Gone after a day or once a new meal is served.
   function leftovers() {
@@ -610,7 +635,7 @@
   }
 
   window.FamilyMeals = {
-    MEALS, init, onClockHour, tick, serve, targetFor, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
+    MEALS, init, onClockHour, tick, serve, targetFor, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
     snapshot: () => ({ ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
       orders: [...orders.values()].map(({ id, leg, spot, stand }) => ({ id, leg, spot, stand })), bowls: [...bowls.keys()] } }),
   };
