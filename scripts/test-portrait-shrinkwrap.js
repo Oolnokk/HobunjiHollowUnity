@@ -99,7 +99,7 @@ const lab=fs.readFileSync('docs/tools/camera-geometry-lab/camera-geometry-lab.js
 for(const key of ['pauldron','pauldronraw'])assert.match(lab,new RegExp(key+":\\{label:'[^']*',[^}]*layers:'pauldron'[,}]"),key+' preset');
 assert.match(lab,/both:\{label:'[^']*',[^}]*layers:'both'[,}]/);
 assert.match(lab,/setMaskLayers\?\.\(\{overwear:layers!=='pauldron',pauldron:layers!=='overwear'\}\)/);
-assert.match(fs.readFileSync('docs/js/portrait-utils.js','utf8'),/if \(renderOptions\?\.overwearSkipBase !== true\) drawBodyPart\(drawBreathingLayers, overwearLayers\)/);
+assert.match(fs.readFileSync('docs/js/portrait-utils.js','utf8'),/if \(renderOptions\?\.overwearSkipBase !== true\) drawBreathingLayers\(overwearLayers\)/);
 // --- shoulder-wrap wing mask: rugged wrap on both wings, overwear only, per-overwear fit + portrait-space grip gate ---
 const occ=fs.readFileSync('docs/js/overwear-hand-occlusion.js','utf8');
 const octx={console};octx.window=octx;vm.createContext(octx);vm.runInContext(occ,octx);

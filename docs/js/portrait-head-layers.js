@@ -27,7 +27,6 @@
 
   // Flags a profile whose renders must record runs; `record` is its NPC record, if any. Call before the first render.
   function mark(profile, record) {
-    global.PortraitYoungBody?.mark(profile, record); // Babies and toddlers also wear the shared young body.
     if (profile) profile.portraitHeadLayers = true;
     return profile;
   }

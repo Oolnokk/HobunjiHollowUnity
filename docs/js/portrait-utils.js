@@ -1675,14 +1675,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const fixedPortraitSlots = resolvedFighter?.fixedPortraitSlots || fighter?.fixedPortraitSlots || null; // Always-on structural art such as Harlyao Skeleton female hair, rendered in an existing slot without becoming a selectable cosmetic.
   const baseBodyTintEnabled = resolvedFighter?.baseBodyTint !== false && fighter?.baseBodyTint !== false; // Species with authored final-color body art can still supply bodyColors solely to procedural hands/feet.
   let headUrl = renderHeadSprite ? (resolvedFighter?.headUrl || fighter?.headUrl) : null;
-  const youngBody = window.PortraitYoungBody;
-  const bodyFighter = youngBody?.bodyFor?.(profile, resolvedFighter, FIGHTERS) || resolvedFighter; // Babies and toddlers wear another species' body art (js/portrait-young-body.js).
-  const bodyTransform = youngBody?.transformFor?.(profile, resolvedFighter, bodyFighter, renderBehindView) || null;
-  const bodyOptionLayers = (group) => { // Body clothing follows the body it is worn on; art without that variant keeps the wearer's.
-    const layers = resolveOptionLayers(group, bodyFighter);
-    return layers.length || bodyFighter === resolvedFighter ? layers : resolveOptionLayers(group, resolvedFighter);
-  };
-  const bodyLayerSource = bodyFighter?.bodyLayers || fighter?.bodyLayers || [];
+  const bodyLayerSource = resolvedFighter?.bodyLayers || fighter?.bodyLayers || [];
   const urLayerSource = renderHeadSprite ? (resolvedFighter?.urLayers || fighter?.urLayers || []) : [];
   // Back-view anatomical overlays are species-authored, independent of front.
   // Omgurku reverses the horn depth order and reserves an optional rear skull
@@ -1750,7 +1743,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
   for (const group of [torsoCosmetic, armCosmetic]) {
     if (!group) continue;
-    const groupLayers = bodyOptionLayers(group);
+    const groupLayers = resolveOptionLayers(group, resolvedFighter);
     if (!groupLayers.length) continue;
     for (const layer of groupLayers) {
       const target = group?.slot === 'torso' ? torsoClothingLayers : overwearLayers;
@@ -1789,7 +1782,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
 
   const pushToTarget = (group, target) => {
     if (!group || hiddenCosmeticGroups?.has(group)) return;
-    const groupLayers = target === pauldronLayers ? bodyOptionLayers(group) : resolveOptionLayers(group, resolvedFighter);
+    const groupLayers = resolveOptionLayers(group, resolvedFighter);
     const metalState = metalStateForGroup(group); // Resolved once so diagnostics can report a zero-layer metal cosmetic instead of silently disappearing.
     window.MetalArmorSystem?.reportResolvedPortraitGroup?.(group, metalState, groupLayers.length);
     if (!groupLayers.length) return;
@@ -2178,15 +2171,6 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     }, destination);
   };
 
-  // Arms, torso, their clothing and pauldrons move and scale as one piece.
-  const drawBodyPart = (draw, layerList) => {
-    if (!bodyTransform || !layerList.length) { draw(layerList); return; }
-    ctx.save();
-    ctx.transform(bodyTransform.a, 0, 0, bodyTransform.d, bodyTransform.e, bodyTransform.f);
-    draw(layerList);
-    ctx.restore();
-  };
-
   // Neck-rig construction needs the base head's real opaque-pixel centroid,
   // uncontaminated by torso, hair, hats, or other cosmetics. Keep this inside
   // the canonical renderer so it uses the exact same tint and portrait preset
@@ -2222,15 +2206,15 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
 
   if (onlyOverwear) {
-    if (renderOptions?.overwearSkipBase !== true) drawBodyPart(drawBreathingLayers, overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite. (Skipped for the lab's pauldron-only mask.)
-    if (overwearExtras.has('pauldron')) drawBodyPart(drawEmoteLayers, pauldronLayers);
+    if (renderOptions?.overwearSkipBase !== true) drawBreathingLayers(overwearLayers); // Same resolved front/rear, clipping, tint and static-deform path as the composite. (Skipped for the lab's pauldron-only mask.)
+    if (overwearExtras.has('pauldron')) drawEmoteLayers(pauldronLayers);
     canvas.hobunjiOverwearOnly = true; // Reject stale renderer versions that would return a full portrait as a mask.
     if (_needsScale) ctx.restore();
     return;
   }
 
   if (onlyTorsoSprite) {
-    drawBodyPart(drawBreathingLayers, baseTorsoLayers); // Identical rear sprite transform and authored scale; no subtraction of head pixels.
+    drawBreathingLayers(baseTorsoLayers); // Identical rear sprite transform and authored scale; no subtraction of head pixels.
     if (_needsScale) ctx.restore();
     return;
   }
@@ -2277,9 +2261,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       hoodTrim:      () => drawRearHoodTrim(),
       sideLeft:      () => drawEmoteLayers(sideLeftLayers),
       rightSideHair: () => drawEmoteLayers(rightSideHairLayers),
-      baseLeftArm:   () => drawBodyPart(drawBreathingLayers, baseLeftArmLayers),
-      baseTorso:     () => drawBodyPart(drawBreathingLayers, baseTorsoLayers),
-      baseRightArm:  () => drawBodyPart(drawBreathingLayers, baseRightArmLayers),
+      baseLeftArm:   () => drawBreathingLayers(baseLeftArmLayers),
+      baseTorso:     () => drawBreathingLayers(baseTorsoLayers),
+      baseRightArm:  () => drawBreathingLayers(baseRightArmLayers),
       // Same pre-flip as every other behind-view layer (see _behindFlippedLayer)
       // -- otherwise the head is the one thing still mirrored relative to the
       // front while hair/hood/cosmetics and the arms/torso are not.
@@ -2299,14 +2283,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
             'none', 1, layer.url);
         }
       },
-      torsoClothing: () => drawBodyPart(drawBreathingLayers, torsoClothingLayers),
-      overwear:      () => drawBodyPart(drawBreathingLayers, overwearLayers),
+      torsoClothing: () => drawBreathingLayers(torsoClothingLayers),
+      overwear:      () => drawBreathingLayers(overwearLayers),
       hatUnder:      () => drawEmoteLayers(hatUnderLayers),
       hood:          () => {
         drawBreathingLayers(hoodBackLayers);
         drawBreathingLayers(hoodLayers.filter(entry => !rearHoodTrim.includes(entry))); // The trim was already drawn first, behind the body.
       },
-      pauldron:      () => drawBodyPart(drawEmoteLayers, pauldronLayers),
+      pauldron:      () => drawEmoteLayers(pauldronLayers),
       hatOver:       () => drawEmoteLayers(hatOverLayers),
       snowgoggles:   () => drawEmoteLayers(behindSnowgogglesLayers),
       hairBack:      () => drawEmoteLayers(preBackLayers),
@@ -2333,11 +2317,11 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   drawEmoteLayers(preBackLayers);
   part('body');
   if (!headCosmeticsOnly) {
-    drawBodyPart(drawBreathingLayers, baseLeftArmLayers);
-    drawBodyPart(drawBreathingLayers, baseTorsoLayers);
-    drawBodyPart(drawBreathingLayers, baseRightArmLayers);
-    drawBodyPart(drawBreathingLayers, torsoClothingLayers);
-    drawBodyPart(drawBreathingLayers, overwearLayers);
+    drawBreathingLayers(baseLeftArmLayers);
+    drawBreathingLayers(baseTorsoLayers);
+    drawBreathingLayers(baseRightArmLayers);
+    drawBreathingLayers(torsoClothingLayers);
+    drawBreathingLayers(overwearLayers);
   }
   part('head');
   drawBreathingLayers(hoodBackLayers); // Rear hood cloth must sit behind the skull/head; front opening is drawn later with ordinary hood layers.
@@ -2555,7 +2539,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
   drawEmoteLayers(maskLayers); // Face masks sit over the hood opening in the front portrait (hood first, mask on top).
   part('body', pauldronLayers.length);
-  if (!headCosmeticsOnly) drawBodyPart(drawEmoteLayers, pauldronLayers);
+  if (!headCosmeticsOnly) drawEmoteLayers(pauldronLayers);
   part('head', aboveHoodBelowHatUrLayers.length + hatOverLayers.length);
   for (const mid of aboveHoodBelowHatUrLayers) {
     const activeUrl = isBlinkFrame ? (blinkOverlayUrlsByBase.get(mid.url) || mid.url) : mid.url;

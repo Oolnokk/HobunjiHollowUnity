@@ -22,7 +22,6 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', 'docs', file), '
 }
 
 const editor = read('tools/animation-author/index.html');
-assert(editor.includes("'js/portrait-young-body.js'"), 'the editor loads the baby and toddler body art');
 const lineup = read('js/character-scale-comparison.js');
 assert(lineup.includes('syncStageBodies();'), 'changing stage rebuilds previews whose body art differs');
 assert(lineup.includes('group.userData.hobunjiAfterScaledHandAttach ='), 'late hands do not reset a preview to adult scale');
