@@ -456,7 +456,7 @@
     const declared=window.WorldCollision?.segmentHit?.(activeArea(),start,end,projectileRadius,ignoreOwner); // Reuse live crate/chest boxes; don't rebuild their geometry in the scene scan.
     if(declared&&(!nearest||declared.t<nearest.t)){
       nearest={t:declared.t,candidate:{node:declared.object,kind:'object',key:declared.id,source:'declared-world-collider',
-        heightWorld:declared.bounds.maxY-declared.bounds.minY}};
+        heightWorld:declared.bounds.maxY-declared.bounds.minY,impactDescriptor:declared.impactDescriptor}};
     }
     lastSegmentMs = Number((performance.now() - startedAt).toFixed(3));
     maxSegmentMs = Math.max(maxSegmentMs, lastSegmentMs);
@@ -480,6 +480,7 @@
       object: candidate.node,
       kind: candidate.kind,
       key: candidate.key,
+      impactDescriptor: candidate.impactDescriptor, // Exact winning collider, not a second spatial probe.
       point: start.clone?.().lerp ? start.clone().lerp(end, nearest.t) : null,
     };
   }

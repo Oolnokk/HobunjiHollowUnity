@@ -355,6 +355,58 @@ for (let seed = 1; seed <= 40; seed++) for (let size = 0; size < SIZES.length; s
 for (let seed = 1; seed <= 60; seed++) { const plan = towerLayout(seed); if (plan.roofed) checkAccess(plan, TOWER_INTERIOR.ladderSpots, `tower ${seed}`); }
 assert(indoorWays > 50 && outdoorWays > 50, `ladders are a mix: ${indoorWays} indoors, ${outdoorWays} outdoors`);
 
+// Indoor and rooftop hidden chests use the same lock and reward handoff, even in combat.
+{
+  let area, combat = true, options = null, rewards = 0, saves = 0, collisionRemovals = 0;
+  const parent = { add(mesh) { mesh.parent = this; } };
+  forts.init({ getCurrentArea: () => area, inventory: {}, save: () => saves++ });
+  const [{ state }] = forts.sitesForZone('zone_locktest', 1, stamp); // Use the real current fort lifecycle.
+  saves = 0;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/world-action-input-claims.js'), 'utf8'), { window, console });
+  window.GameplayInputRouter.configure({ isInCombat: () => combat });
+  window.WildTreasure = {
+    buildChestMesh: () => ({ position: { set() {} } }),
+    registerChestCollision: () => () => collisionRemovals++,
+  };
+  window.ChestLockpicking = { open: next => { options = next; return true; } };
+  window.BanditCamps = { awardChest: ({ award }) => { assert.strictEqual(award.bonusDrops, 1); rewards++; } };
+  for (const [key, targetArea] of [['in0', state.mapId], ['roof0', state.zoneId]]) {
+    area = targetArea;
+    const chest = forts._test.hiddenChest(parent, state, key, { area, col: 1, row: 1, x: 1.5, y: 0, z: 1.5 });
+    const button = chest.getButtons()[0];
+    assert(window.GameplayInputRouter.isChestAction(button), 'fort lock has chest-specific ownership');
+    assert(window.GameplayInputRouter.canOfferWorldAction(button), 'fort lock is offered in combat');
+    const before = rewards;
+    const result = chest.onAction(button.action);
+    assert(result.deferMemberSave && !result.ok, 'interaction starts the lock, not loot');
+    assert(options && options.valid());
+    assert.strictEqual(options.resumeCompleted, false, 'a sealed chest cannot replay a completed historical lock');
+    assert.strictEqual(rewards, before, 'starting or reopening a lock never grants loot');
+    assert(chest.mesh.visible && !state.openedStashes?.includes(key));
+    combat = false;
+    assert(options.valid(), 'leaving combat does not invalidate the lock');
+    combat = true;
+    assert(options.valid(), 'entering combat does not bypass or invalidate the lock');
+    area = 'other';
+    options.onSuccess({ bonusDrops: 1 });
+    assert.strictEqual(rewards, before, 'an invalid target cannot award loot');
+    area = targetArea;
+    options.onSuccess({ bonusDrops: 1 });
+    assert.strictEqual(rewards, before + 1);
+    assert(state.openedStashes.includes(key) && !chest.mesh.visible);
+    assert.strictEqual(chest.getButtons().length, 0);
+    options.onSuccess({ bonusDrops: 1 });
+    assert.strictEqual(rewards, before + 1, 'a stale success cannot pay twice');
+  }
+  assert.strictEqual(saves, 2);
+  assert.strictEqual(collisionRemovals, 1, 'only the indoor chest owns collision');
+  delete window.WildTreasure;
+  delete window.ChestLockpicking;
+  delete window.BanditCamps;
+  delete window.GameplayInputRouter;
+  delete window.WorldActionInputClaims;
+}
+
 // Barricade Boards: rolled for fort chests only, and never again once owned or used.
 {
   const key = 'battleTacticBarricade', inventory = {}, { rollBoards, BOARDS_CHANCE } = forts._test;

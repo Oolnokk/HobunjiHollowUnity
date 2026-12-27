@@ -267,21 +267,31 @@
       return false;
     }
   }
-  function forgetSharedDelivery(delivery) {
-    const storage = familyStorageAccess(); // Remove the receipt only after the station's cleared state has been saved.
-    if (!storage || !delivery?.id) return;
+  function forgetSharedDeliveries(ids) {
+    const storage = familyStorageAccess(); // Receipts retire only after their source has been durably cleared.
+    if (!storage || !Array.isArray(ids)) return false;
     try {
       const stock = storage.load();
-      if (!stock || typeof stock !== 'object') return;
-      const receipts = { ...stock[DELIVERY_RECEIPTS] };
-      if (!Object.hasOwn(receipts, delivery.id)) return;
-      delete receipts[delivery.id];
+      if (!stock || typeof stock !== 'object') return false;
+      const receipts = { ...stock[DELIVERY_RECEIPTS] }; // Copy only the receipt ledger, never food-quality buckets.
+      let changed = false;
+      for (const id of ids) {
+        if (typeof id !== 'string' || !Object.hasOwn(receipts, id)) continue;
+        delete receipts[id];
+        changed = true;
+      }
+      if (!changed) return true; // Idempotent cleanup after a reload.
       const next = { ...stock };
       if (Object.keys(receipts).length) next[DELIVERY_RECEIPTS] = receipts; else delete next[DELIVERY_RECEIPTS];
       if (storage.save(next) === false) throw new Error('Storage write rejected');
+      return true;
     } catch (_) {
       lastError = 'Family output delivered; receipt cleanup deferred.';
+      return false;
     }
+  }
+  function forgetSharedDelivery(delivery) {
+    return !!delivery?.id && forgetSharedDeliveries([delivery.id]); // Existing processor callers retain their single-delivery API.
   }
   function saveDeliveryLayout() {
     try { return deps.saveFarmLayout() !== false; } catch (_) { return false; }
@@ -911,6 +921,6 @@
   }
   function refreshColors() { for (const entry of buildings) { removeVisual(entry); spawn(entry); } }
   window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, refreshStatusRows, renderShop, refreshColors,
-    familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, isFamilyStation, familyStations, familyJob, applyFamilyJob,
+    familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, forgetSharedDeliveries, isFamilyStation, familyStations, familyJob, applyFamilyJob,
     hasPlacement: () => !!placement, cancelPlacement: () => { placement = null; }, outputsFor, canPlace, irrigate, connectedCrops, fertilize, entries: () => buildings, now };
 })();

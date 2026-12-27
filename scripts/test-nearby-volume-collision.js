@@ -57,10 +57,13 @@ assert.equal(cover.segmentHit({ ...start, y: 3.2 }, { ...end, y: 3.2 }), null, '
 assert.equal(cover.segmentHit({ x: 100, y: 20, z: 1 }, { x: 102, y: 20, z: 1 }).kind, 'tree', 'solid tree tile keeps its tall cover');
 
 const bounds = { minX: 0.9, maxX: 1.1, minY: 2, maxY: 2.5, minZ: 0.8, maxZ: 1.2 }; // Declared geometry is shorter than the old authored envelope.
-const registration = browser.WorldCollision.registerPhysicalProp({ area, id: 'managed-bench', owner: authored, bounds, managedCover: true }); // Claims the whole prop for the physical collider owner.
+const impactDescriptor = { kind: 'wood', label: 'managed bench' }; // Exact registered impact metadata.
+const registration = browser.WorldCollision.registerPhysicalProp({ area, id: 'managed-bench', owner: authored, bounds, managedCover: true, impactDescriptor }); // Claims the whole prop for the physical collider owner.
 assert.equal(cover.segmentHit(start, end).object, procedural, 'managed props never fall back to their larger scene envelope');
 const lowerStart = { ...start, y: 2.3 }, lowerEnd = { ...end, y: 2.3 }; // Passes through the registered height.
 assert.equal(cover.segmentHit(lowerStart, lowerEnd).key, 'managed-bench');
+assert.equal(cover.segmentHit(lowerStart, lowerEnd).impactDescriptor, impactDescriptor, 'the winning cover carries its actual impact descriptor');
+assert.equal(cover.segmentHit(start, end).impactDescriptor, undefined, 'nearby unrelated cover does not borrow the descriptor');
 assert(registration.dispose());
 assert.equal(cover.segmentHit(lowerStart, lowerEnd).object, procedural, 'disposal leaves the stale authored envelope suppressed');
 

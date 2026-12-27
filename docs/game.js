@@ -1363,7 +1363,7 @@
         if (window.ResourceSystem?.recordWindblownProneTravel?.(entity, startX, startY, traveled, blocked, TILE, currentArea)) {
           const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y };
           const dirX = windProneMotionSample.x, dirY = windProneMotionSample.y;
-          const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY);
+          const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radius, dirX, dirY, entity);
           const strength = Math.min(100, Math.max(0, window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0)) * .02; // 100 Windblown = two tiles of ordinary collision strength; independent of FPS.
           const impact = window.KnockbackCollisionImpact?.resolveStrength?.(entity, descriptor, strength, TILE,
             knockbackImpactHooks(entity, descriptor, dirX, dirY), { mode: 'windblown-prone', popupCredit: false, clearState: false });
@@ -3858,7 +3858,28 @@
         }) || null;
       }
 
-      function knockbackCollisionDescriptorAt(blockedCenterX, blockedCenterY, radiusPx, dirX, dirY) {
+      function knockbackCollisionDescriptorAt(blockedCenterX, blockedCenterY, radiusPx, dirX, dirY, entity = null) {
+        // The first rejected body footprint, not just a leading-edge point, identifies
+        // registered props (including either panel of a barricade) on real shoves.
+        if (entity) {
+          const half = radiusPx / TILE;
+          const airY = entity._knockbackLedgeAir?.originSurfaceY;
+          const skeeriY = entity.isRuinSkeeri ? entity.shaftSupportY : null;
+          const localPlayer = entity === player;
+          const supportedY = localPlayer && entity._freeJump?.phase === 'supported' ? entity._freeJump.feetY : null; // Match raised-player occupancy.
+          const bodyY = Number.isFinite(airY) ? airY : supportedY; // Actual body interval, not cover below a raised actor.
+          const centerY = Number.isFinite(bodyY) ? bodyY + (.055 + 1.25) / 2
+            : Number.isFinite(skeeriY) ? skeeriY + .4 : null;
+          const verticalHalf = Number.isFinite(bodyY) ? (1.25 - .055) / 2 : Number.isFinite(skeeriY) ? .35 : half;
+          const x = blockedCenterX / TILE, z = blockedCenterY / TILE;
+          const feetY = Number.isFinite(supportedY) ? supportedY : Number.isFinite(entity.physicalFeetY) ? entity.physicalFeetY : null;
+          // The ramp is normally traversable for the player; only classify it as
+          // an obstacle when the same climb check actually rejects that step.
+          const climbBlocked = localPlayer && !Number.isFinite(airY) && window.BattleBarricades?.blocksClimb?.(currentArea, x, z, supportedY);
+          const channel = localPlayer && !Number.isFinite(airY) && !climbBlocked ? 'player' : 'body';
+          const declared = window.WorldCollision?.impactDescriptorAt?.(currentArea, x, z, half, centerY, channel, feetY, verticalHalf);
+          if (declared) return declared;
+        }
         const sampleX = blockedCenterX + dirX * radiusPx; // Samples the blocked leading edge so fast impacts classify the obstacle actually struck.
         const sampleY = blockedCenterY + dirY * radiusPx; // Same leading-edge sample on the world-Z/game-Y axis.
         const furniture = knockbackFurnitureDescriptorAt(sampleX, sampleY);
@@ -4042,7 +4063,7 @@
         if (!(speed > 1e-6)) return false;
         const dirX = velocityX / speed, dirY = velocityY / speed;
         const blockedAt = swept?.blockedAt || { x: entity.x, y: entity.y };
-        const descriptor = knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY);
+        const descriptor = knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
         if (descriptor?.label !== 'Cliff side') return false;
         const originSurfaceY = window.ZonePlateauMesa?.hasTerrain?.(currentArea)
           ? activeSurfaceYAtWorld(entity.x / TILE, entity.y / TILE)
@@ -4242,7 +4263,7 @@
         const dirX = speed > 1e-6 ? velocityX / speed : 0;
         const dirY = speed > 1e-6 ? velocityY / speed : 0;
         const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y }; // First rejected swept center retained specifically for collider classification.
-        const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY);
+        const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
         if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY)); // Capture current shove before the resolver consumes it.
       }
 
@@ -35361,7 +35382,9 @@
           canOccupy:(x,y,radius,height,probe)=>canOccupyAt(x,y,radius,height,'projectile',null,null,probe),
           tileSpeedAt,getGrid:window.GridTileAccessors.getActiveGrid,getMinCol:window.GridTileAccessors.getActiveMinCol,getCols:window.GridTileAccessors.getActiveCols,
           isOrdinaryTile:t=>!!t&&!isSolid(t.type)&&!t.incline&&!t.mapBoundary,
-          describeBlock:knockbackCollisionDescriptorAt,
+          describeBlock:(x,z,r,dx,dz,height,volume)=>
+            (!volume && window.WorldCollision?.impactDescriptorAt?.(currentArea,x/TILE,z/TILE,r/TILE,height,'projectile'))
+            || knockbackCollisionDescriptorAt(x,z,r,dx,dz), // Sample actual flight height; exact volume contacts carry their own descriptor.
         });
         // Frozen/skipped AI must fall back to authoritative actors; remote co-op ticks retain the local roster.
         const roster=currentHostilesFrameSerial===gameFrameSerial&&currentHostilesFrameArea===s.area?localHostilesFrame:hostileObjects;
@@ -35859,7 +35882,7 @@
           const seedKey = cropData[crop]?.seedKey;
           return !!seedKey && (Number(_loadWorldStorage()?.[seedKey]) || 0) > 0;
         },
-        applyFarmJob: (job, c, r, crop, plotId, workerId = null) => { // Family-worker identity is used only for harvest quality; players earn no XP from delegated work.
+        applyFarmJob: (job, c, r, crop, plotId, workerId = null) => { // Delegated yields go to shared storage with worker quality, never player XP.
           const tile = grid[r]?.[c];
           if (!tile) return false;
           // The persisted editor is authoritative, even when a worker has an older claim.
@@ -35885,16 +35908,12 @@
             tile.crop = crop; tile.cropAge = 0; tile.cropReady = false; tile.stress = '';
           } else if (job === 'harvest') {
             const data = cropData[tile.crop] || (window.CropVarieties?.ensure?.(tile.crop) && cropData[tile.crop]); // Match manual harvesting for dynamically bred crop varieties.
-            if (!workerId || !tile.cropReady || !data?.cropKey) return false;
-            const key = data.cropKey; // Ready crops harvested by family go to the quality-aware Pack, not the quality-blind Farm Storage.
-            const cap = window.InventoryStacks?.MAX_TOTAL || 999;
-            if ((Number(inventory[key]) || 0) >= cap) return false; // A full bag must not silently destroy a harvest.
-            const stars = window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1; // The worker's level—not the player's Farming mastery—sets its quality.
-            inventory[key] = (Number(inventory[key]) || 0) + 1;
-            window.CookingSystem?.recordItemQuality?.(key, stars, 1);
-            tile.crop = CropType.NONE; tile.cropAge = 0; tile.cropReady = false;
-            tile.fertilized = false; tile.stress = '';
-            saveMemberWorldData(); // Persist Pack contents as well as the saved farm tile.
+            if (!workerId || !tile.cropReady || !data?.cropKey || !hasFarmPermission('storage')) return false;
+            const stars = window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1;
+            if (!window.FarmEditor.commitFamilyHarvest(c, r, data.cropKey, stars)) return false; // Persist the removed crop and delivery together before crediting shared stock.
+            markTileDirty(c, r);
+            if (currentArea === 'farm') window.WaterSystem.recomputeWater(false);
+            return true;
           } else return false;
           markTileDirty(c, r);
           if (currentArea === 'farm') window.WaterSystem.recomputeWater(false);
@@ -37782,6 +37801,7 @@
         _saveWorldBreedingPairs,
         loadWorldLivestock: _loadWorldLivestock,
         saveWorldLivestock: _saveWorldLivestock,
+        saveLivestockAndStorage: (list, stock) => window.WorldMetaStore.saveLivestockAndStorage(_tothalWorldId(), list, stock), // Delegate resource cooldown and shared goods in one world write.
         saveFarmLayout: window.FarmEditor.saveFarmLayout,
         getBarnTiers: () => BARN_TIERS,
         getPlayerData: () => _playerData,

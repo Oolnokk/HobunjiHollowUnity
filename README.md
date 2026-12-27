@@ -400,7 +400,7 @@ will need addressing.
   have one persistent usefulness level (starting at 2★, 1★, 1★). Work advances
   usefulness at intelligence multipliers 1×, 0.5×, and 0.25× respectively,
   and completed family harvests and squeezing jobs use that level for actual
-  product stars. Harvests go to the quality-aware Pack; squeezing retains its
+  product stars. Delegated crop harvests, livestock goods and processing outputs go to quality-aware Farm Storage; squeezing retains its
   configured output quantity bonus.
 - Saved per character per world as `member.romanceState`. Executable coverage:
   `scripts/test-romance-dating.js`.
