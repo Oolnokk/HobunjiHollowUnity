@@ -13,7 +13,7 @@ const windup = game.slice(windupStart, game.indexOf('        refreshItemScroll:'
 const gate = game.match(/canThrowRangedFlask:(\(\)=>[\s\S]*?),\n\s*getHeldWorldPosition:/)[1]; // Exercise the actual native adapter.
 const input = game.slice(game.indexOf('let heldRangedCombatInput = null;'),game.indexOf('      function physicalGameplayExecutor(')); // Exercise the real press/release owner, not only the flask API.
 const selectedItem = game.slice(game.indexOf('function getActiveInventoryItem('),game.indexOf('      function cycleActiveInventoryItem(')); // Production selection, including inventory reordering.
-const run = new Function('assert', `
+const run = new Function('assert', 'require', `
   const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
   const ITEM_DEFS={flask0:{label:'Venom Flask'},flask3:{label:'Venom Flask III'},flask2:{label:'Venom Flask II'}}; // Real item-definition authority for fallback.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
@@ -103,6 +103,7 @@ const run = new Function('assert', `
     clampInventoryStack:key => { if (inventory[key] <= 0) delete inventory[key]; },
     refreshItemScroll(){}, refreshActionBar, saveMemberWorldData(){},
   });
+  require(${JSON.stringify(path.join(__dirname,'load-thrown-flight.js'))})(window, { player, getCurrentArea:() => currentArea, getActiveScene:() => scene }); // Real thrown-weapon flight.
   const finish = result => outcomes.push(result);
   assert.equal(F.selectQuickFlask('potion', finish), false);
   assert.equal(F.selectQuickFlask('absent', finish), false);
@@ -348,5 +349,5 @@ const run = new Function('assert', `
   assert.equal(R.snapshot().exclusiveActionOwners.length,0);
   assert.equal(inventory.flask0,1);
 `);
-run(assert);
+run(assert, require);
 console.log('Quick flask native handoff, release, cancellation and ordinary-item regressions passed.');

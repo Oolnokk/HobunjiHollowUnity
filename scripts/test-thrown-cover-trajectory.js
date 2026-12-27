@@ -121,15 +121,11 @@ assert(indexSource.indexOf('throw-cover-trajectory.js')<indexSource.indexOf('alc
   'shared resolver is loaded before flask runtime');
 assert(indexSource.indexOf('throw-cover-trajectory.js')<indexSource.indexOf('shattercasks.js'),
   'shared resolver is loaded before burden runtime');
-for (const [name,content] of [['flask',flaskSource],['burden',burdenSource]]) {
-  assert.match(content,/ThrowCoverTrajectory\?\.resolve/,'both throw systems use the shared height-aware resolver: '+name);
-  assert.match(content,/ThrowCoverTrajectory\?\.sweep/,'both throw systems test in-flight cover: '+name);
-  assert.match(content,/ThrowCoverTrajectory\?\.makeSpherePreview/,'both throws use the common spherical preview: '+name);
-}
+for (const content of [flaskSource,burdenSource]) assert.match(content,/RangedWeapons\.stepThrownFlight/,'both throws use the thrown-weapon flight');
+for (const content of [flaskSource,burdenSource]) assert.match(content,/ThrowCoverTrajectory\?\.makeSpherePreview/,'both throws use the common spherical preview');
 
-// Exercise AlchemyFlasks' *real* aim/release entry points with the shared
-// resolver installed: the earlier geometry tests alone cannot detect a missed
-// integration call or a stale un-clipped ground reticle.
+// Exercise AlchemyFlasks' *real* aim/release entry points with the real
+// thrown-weapon flight: the reticle must sit on what the bottle will strike.
 class Vector3Lite {
   constructor(x=0,y=0,z=0) { this.x=x; this.y=y; this.z=z; }
   set(x,y,z) { this.x=x;this.y=y;this.z=z;return this; }
@@ -148,6 +144,7 @@ const flaskThree = {
   Mesh:MeshLite, Group:class extends Object3DLite {},
   RingGeometry:Geometry, SphereGeometry:Geometry,
   MeshBasicMaterial:THREE.MeshBasicMaterial,
+  BufferGeometry:class{constructor(){this.attributes={};}setAttribute(n,a){this.attributes[n]=a;}dispose(){}}, BufferAttribute:class{constructor(array){this.array=array;}}, PointsMaterial:THREE.MeshBasicMaterial, Points:MeshLite,
   DoubleSide:THREE.DoubleSide, AdditiveBlending:2,
 };
 const flaskScene = new Object3DLite(); // Real aim ring and launched flight are mounted here.
@@ -167,6 +164,8 @@ const flaskContext = {
   addEventListener(){},
 };
 vm.runInNewContext(fs.readFileSync('docs/js/alchemy-flasks.js','utf8'),flaskContext);
+let wallX=null; // A tall wall for the elevated-contact scenario.
+require('./load-thrown-flight.js')(window,{canOccupyAt:(x,z,r,y,...rest)=>opts.deps.canOccupyAt(x,z,r,y,...rest)&&(wallX==null||x/64<wallX)});
 window.AlchemyFlasks.init({
   THREE:flaskThree,TILE:64,inventory:flaskInventory,
   getPlayer:()=>flaskPlayer,getAimAngle:()=>0,
@@ -175,7 +174,6 @@ window.AlchemyFlasks.init({
   getPlayerInteractionRay:()=>({origin:{x:0,y:1,z:.5},direction:{x:1,y:0,z:0}}),
   getGroundYAtWorld:()=>0,worldSurfaceY:()=>0,
   getHeldWorldPosition:()=>({x:.5,y:1.15,z:.5}),
-  canOccupyAt:opts.deps.canOccupyAt,
   makeFlaskProjectile:()=>null,
 });
 state.coverTop=Infinity;
@@ -183,30 +181,24 @@ assert(window.AlchemyFlasks.beginAim(),'the actual flask action enters aim while
 assert(window.AlchemyFlasks.setTarget(8.5*64,.5*64),'the actual flask action accepts distant input');
 const actualAim = window.AlchemyFlasks.diagnostics(); // Preview source used by the live ring.
 const actualRing = flaskScene.children.find(item=>item.name==='throw_reticle_spherical_preview');
-assert(actualAim.coverBlocked,'the real flask aim reports cover rather than ignoring the resolver');
+assert.equal(actualAim.contactKind,'solid-tile','the real flask aim reports the cover it will strike');
 assert(actualRing,'the actual flask preview is spherical');
-assert(Math.abs(actualRing.position.x-actualAim.target.x/64)<1e-6,
-  'the visible ground reticle is placed at the clipped aim point');
-assert(actualRing.position.x<2.9,'real aiming stops before high cover');
-assert(window.AlchemyFlasks.confirmThrow(),'the real flask can confirm the same clipped aim');
+assert(Math.abs(actualRing.position.x-actualAim.target.x/64)<1e-6,'the preview sphere is placed at the predicted contact');
+assert(Math.abs(actualRing.position.x-2.9)<0.1,'real aiming stops at high cover');
+assert(window.AlchemyFlasks.confirmThrow(),'the real flask can confirm the same aim');
 window.AlchemyFlasks.update(.28);
 assert.equal(flaskInventory.testThrow,1,'release consumes exactly one flask');
-const launched = flaskScene.children.find(item=>item instanceof flaskThree.Group);
-assert(launched,'release creates a real projectile group');
-const travel=window.AlchemyFlasks.flightDuration(actualRing.position.x-.5);
-const ratio=Math.min(1,.28/travel);
-const expectedX=.5+(actualRing.position.x-.5)*ratio;
-assert(Math.abs(launched.position.x-expectedX)<0.03,
-  'the launched flask follows the reticle-clipped endpoint, not the original distant aim');
-state.coverTop=null;
-window.HobunjiRangedCameraFocus={firstSurfacePoint:()=>({x:4,y:5,z:.5})};
+assert(flaskScene.children.find(item=>item instanceof flaskThree.Group),'release creates a real projectile group');
+window.AlchemyFlasks.update(1);
+assert(Math.abs(window.AlchemyFlasks.diagnostics().lastImpact.x/64-actualRing.position.x)<0.05,'the splash is centred on the struck cover');
+state.coverTop=null; wallX=4;
+window.HobunjiRangedCameraFocus={firstSurfacePoint:()=>({x:4,y:3,z:.5})};
 assert(window.AlchemyFlasks.beginAim(),'second aim uses a wall point');
 const wallAim=window.AlchemyFlasks.diagnostics();
-assert.equal(wallAim.target.height,5,'live flask aim retains exact vertical coordinate');
-assert.equal(actualRing.position.y,5,'sphere is centered at wall height');
+assert(wallAim.target.height>2,'live flask aim keeps an elevated wall contact');
+assert(Math.abs(actualRing.position.x-4)<0.1&&actualRing.position.y===wallAim.target.height,'sphere is centered at the wall contact');
 window.AlchemyFlasks.setTarget(128,128);
-assert.equal(window.AlchemyFlasks.diagnostics().target.height,5,'manual input cannot overwrite an active ray hit');
+assert.equal(window.AlchemyFlasks.diagnostics().target.height,wallAim.target.height,'manual input cannot overwrite an active ray hit');
 assert(window.AlchemyFlasks.confirmThrow());
-assert.equal(window.AlchemyFlasks.diagnostics().target.height,5,'release freezes the same height');
 window.AlchemyFlasks.cancelAim();
 console.log('Shared thrown-cover clipping, flight sweep, and spherical preview regression passed.');
