@@ -10,7 +10,7 @@ const vm = require('vm');
 const window = { __hobunjiPlayerProfile: { worldId: 'w1' } };
 const load = (file, extra = {}) => vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js', file), 'utf8'),
   { window, console, performance, ...extra });
-for (const file of ['ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js']) load(file);
+for (const file of ['ruined-fort-damage.js', 'ruined-fort-interior.js', 'ruined-fort-dungeon.js', 'ruined-fort-furnishing.js', 'ruined-fort-loot.js', 'ruined-forts.js']) load(file);
 
 for (let n = 1; n <= 60; n++) for (const tower of ['', 'tower-']) {
   const mapId = `map_i_fort_${tower}${(n * 7919 + 5).toString(36)}`;

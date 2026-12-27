@@ -22,6 +22,9 @@
     fortFoodShelfFurniture: [2, 1], fortCaskStackFurniture: [2, 1], // Drawn by js/ruined-fort-loot.js.
   };
   const WALKABLE = new Set(['rugFurniture']);
+  // Too tall to stand under a wall that leans in (interior.overhang, one side per room).
+  const TALL = new Set(['wardrobeFurniture', 'bookshelfFurniture', 'crateStackFurniture', 'copperBarrelFurniture', 'standingLampFurniture',
+    'fortFoodShelfFurniture', 'fortCaskStackFurniture']);
   const FACE = { south: 0, east: 90, north: 180, west: 270 }; // rotY that turns a piece's front (+z at 0) that way.
   // A chair with nothing to sit at is left out.
   const TABLES = new Set(['tableSmallFurniture', 'deskFurniture']);
@@ -177,7 +180,9 @@
       const place = (itemKey, col, row, rotY) => {
         const piece = { itemKey, col, row, rotY, walkable: WALKABLE.has(itemKey) };
         const tiles = tilesOf(piece);
-        const fits = tiles.every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && !taken.has(key(x, y))
+        const side = TALL.has(itemKey) && interior.overhang?.[index];
+        const under = ([x, y]) => (side === 'w' && x === x0) || (side === 'e' && x === x1) || (side === 'n' && y === y0) || (side === 's' && y === y1);
+        const fits = tiles.every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && !taken.has(key(x, y)) && !under([x, y])
           && (piece.walkable || !clear.has(key(x, y))));
         if (!fits) return false;
         if (!piece.walkable) {
@@ -207,11 +212,18 @@
         }
         return false;
       };
+      // Any clear tile at all, facing south: the last resort for a piece crowded off a leaning wall.
+      const anywhere = itemKey => {
+        for (let row = y0; row <= y1; row++) for (let col = x0; col <= x1; col++) if (place(itemKey, col, row, 0)) return true;
+        return false;
+      };
       if (index === saplingRoom) place('lifeSaplingFurniture', x1, y0, FACE.south);
       // A room's purpose is furnished first; its ordinary pieces fit round that.
       const wanted = USES.filter(use => uses[use] === index).flatMap(use => layouts[index][use]);
       for (const spec of wanted) if (!place(...mirrored(...spec))) againstWall(spec[0]);
-      for (const spec of room.pieces) place(...mirrored(...spec));
+      // A tall piece whose spot is under a leaning wall moves to another one, once the rest have theirs.
+      const crowded = room.pieces.filter(spec => !place(...mirrored(...spec)) && interior.overhang?.[index] && TALL.has(spec[0]));
+      for (const spec of crowded) againstWall(spec[0]) || anywhere(spec[0]);
     });
     const tables = new Set(out.filter(p => TABLES.has(p.itemKey)).flatMap(tilesOf).map(([c, r]) => key(c, r)));
     return out.filter(p => p.itemKey !== 'chairSimpleFurniture' || tables.has(key(...front(p))));
