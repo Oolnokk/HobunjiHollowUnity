@@ -3858,7 +3858,27 @@
         }) || null;
       }
 
-      function knockbackCollisionDescriptorAt(blockedCenterX, blockedCenterY, radiusPx, dirX, dirY) {
+      function knockbackCollisionDescriptorAt(blockedCenterX, blockedCenterY, radiusPx, dirX, dirY, entity = null) {
+        // The first rejected body footprint, not just a leading-edge point, identifies
+        // registered props (including either panel of a barricade) on real shoves.
+        if (entity) {
+          const half = radiusPx / TILE;
+          const airY = entity._knockbackLedgeAir?.originSurfaceY;
+          const skeeriY = entity.isRuinSkeeri ? entity.shaftSupportY : null;
+          const centerY = Number.isFinite(airY) ? airY + (.055 + 1.25) / 2
+            : Number.isFinite(skeeriY) ? skeeriY + .4 : null;
+          const verticalHalf = Number.isFinite(airY) ? (1.25 - .055) / 2 : Number.isFinite(skeeriY) ? .35 : half;
+          const localPlayer = entity === player;
+          const x = blockedCenterX / TILE, z = blockedCenterY / TILE;
+          const feetY = Number.isFinite(entity.physicalFeetY) ? entity.physicalFeetY : null;
+          // The ramp is normally traversable for the player; only classify it as
+          // an obstacle when the same climb check actually rejects that step.
+          const climbBlocked = localPlayer && window.BattleBarricades?.blocksClimb?.(currentArea, x, z,
+            entity._freeJump?.phase === 'supported' ? feetY : null);
+          const channel = localPlayer && !climbBlocked ? 'player' : 'body';
+          const declared = window.WorldCollision?.impactDescriptorAt?.(currentArea, x, z, half, centerY, channel, feetY, verticalHalf);
+          if (declared) return declared;
+        }
         const sampleX = blockedCenterX + dirX * radiusPx; // Samples the blocked leading edge so fast impacts classify the obstacle actually struck.
         const sampleY = blockedCenterY + dirY * radiusPx; // Same leading-edge sample on the world-Z/game-Y axis.
         const furniture = knockbackFurnitureDescriptorAt(sampleX, sampleY);
@@ -4042,7 +4062,7 @@
         if (!(speed > 1e-6)) return false;
         const dirX = velocityX / speed, dirY = velocityY / speed;
         const blockedAt = swept?.blockedAt || { x: entity.x, y: entity.y };
-        const descriptor = knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY);
+        const descriptor = knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
         if (descriptor?.label !== 'Cliff side') return false;
         const originSurfaceY = window.ZonePlateauMesa?.hasTerrain?.(currentArea)
           ? activeSurfaceYAtWorld(entity.x / TILE, entity.y / TILE)
@@ -4242,7 +4262,7 @@
         const dirX = speed > 1e-6 ? velocityX / speed : 0;
         const dirY = speed > 1e-6 ? velocityY / speed : 0;
         const blockedAt = swept.blockedAt || { x: entity.x, y: entity.y }; // First rejected swept center retained specifically for collider classification.
-        const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY);
+        const descriptor = swept.knockbackDescriptorOverride || knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY, entity);
         if (entity._knockbackLedgeAir && entity._knockbackCollisionImpact) entity._knockbackLedgeAir.popupCredit = entity._knockbackCollisionImpact.popupCredit === true; return api.resolve(entity, descriptor, TILE, knockbackImpactHooks(entity, descriptor, dirX, dirY)); // Capture current shove before the resolver consumes it.
       }
 

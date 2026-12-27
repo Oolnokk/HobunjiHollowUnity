@@ -201,6 +201,9 @@
     if (!state || state.resolved) return null;
     const measure = impactStrength(entity, tilePx);
     state.resolved = true;
+    // The consumed shove receipt owns one prop hit. Classification and explicit
+    // non-knockback collision effects never spend prop durability.
+    if (measure.deficitTiles > 0) descriptor?.onKnockback?.(entity);
     return applyResolvedImpact(entity, descriptor, tilePx, hooks, measure.deficitTiles, measure, { ...meta, mode: 'horizontal', popupCredit: meta.popupCredit ?? state.popupCredit });
   }
 

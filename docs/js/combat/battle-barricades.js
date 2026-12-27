@@ -13,22 +13,22 @@
 // owns selection, unlocks and the shared combat button. Collision, shots, sight and
 // creature routing come from two WorldCollision boxes: the face, and the ramp's space.
 //
-// - Melee: every accepted swing bites one hole out of the planks. The number of
-//   swings decides the outcome, never their damage. Enemies hack at a barricade
-//   that stops them reaching someone.
+// - Each accepted swing or resolved NPC knockback impact bites one hole out of
+//   the planks. Three hits break a wall regardless of damage. Enemies hack at
+//   a barricade that stops them reaching someone.
 // - Fire (torches, thrown torches, burning ground) and real blasts destroy one.
 // - Shots only stop: nothing here listens to projectile damage. The player's
 //   own, fired from up on the back panel, pass over the wall they stand on.
 (() => {
   'use strict';
   const TUNING = Object.freeze({
-    maxCharges: 6, rechargeS: 2, // Flask-style pool; flasks take 8 s a charge.
+    maxCharges: 6, rechargeS: 60, // One minute per spent charge; reserves reward restrained deployment.
     maxActive: 6, // Raising another collapses the oldest.
     height: 1.65, // World units. The tallest playable character, the male Longoran, stands 1.56.
     slantDeg: 22, // The back panel's lean from upright.
     ridge: 0.15, // How far the face stands above where that panel meets it.
     hipsAboveTop: 0.06, // Where a climber stops.
-    hits: 5, // Melee swings to bring one down.
+    hits: 3, // Weapon swings and NPC knockback impacts share this durability.
     burnS: 5,
     crateBlastRadius: 1.1, // Same cut as the fort gate: a smashed crate's puff is not a blast.
     fireOverSlack: 0.3, // World units under the highest climb from which shots still pass over.
@@ -165,7 +165,13 @@
     b.box = new T.Box3(new T.Vector3(col, ground, row), new T.Vector3(col + 1, ground + height, row + 1)); // Combat.meleeHit measures against a real Box3.
     const scene = deps.getActiveScene?.();
     if (scene && window.JuryRiggedWalls) buildVisual(b, scene);
-    const solid = def => { const made = window.WorldCollision?.registerPhysicalProp?.({ area, owner: b.target, ...def }); if (made) b.disposers.push(made.dispose); };
+    // Both colliders report the same wall; the confirmed shove owns exactly one hit.
+    const impactDescriptor = { kind: 'wood', label: 'Barricade', onKnockback: actor => {
+      if (!barricades.includes(b) || actor === deps.getPlayer?.() || actor.isPlayer === true || window.ActorRegistry?.isPlayer?.(actor)) return;
+      if (actor.areaId != null && actor.areaId !== b.area) return;
+      strike(b, { x: actor.x / tilePx(), y: b.y + b.height * .5, z: actor.y / tilePx() }, 'knockback');
+    } };
+    const solid = def => { const made = window.WorldCollision?.registerPhysicalProp?.({ area, owner: b.target, impactDescriptor, ...def }); if (made) b.disposers.push(made.dispose); };
     const playerFooting = (x, z) => b.y + rampRise(local(b, x, z).depth); // The face too: the peak is close enough to touch it.
     solid({ id: b.id, bounds: { ...depthBounds(b, FACE.from, FACE.to), minY: ground - 0.3, maxY: b.box.max.y }, playerFooting }); // Sunk a little, so uneven ground leaves no gap to shoot under.
     solid({ id: b.id + '_ramp', blocksProjectiles: false, standable: false, bounds: { ...depthBounds(b, 0, FACE.from), minY: ground - 0.3, maxY: b.box.max.y }, playerFooting });
@@ -273,12 +279,12 @@
 
   function splinter(b, point) { window.CratePiles?.woodBurst?.(b.group?.parent || deps.getActiveScene?.(), point.x, point.y, point.z); }
 
-  function strike(b, from) {
+  function strike(b, from, source = 'melee') {
     b.hits++;
     const point = bite(b, from);
     window.AudioSystem?.playThrownCoverChopSfx?.(point.x * tilePx(), point.z * tilePx(), b.area, point.y);
-    lastEvent = { kind: 'hit', id: b.id, hits: b.hits };
-    if (b.hits >= TUNING.hits) destroy(b, 'melee');
+    lastEvent = { kind: 'hit', id: b.id, hits: b.hits, source };
+    if (b.hits >= TUNING.hits) destroy(b, source);
     else splinter(b, point);
   }
 
@@ -380,7 +386,7 @@
     b.onDestroyed?.(reason);
     if (scene) for (const h of [0.25, 0.75]) window.CratePiles?.woodBurst?.(scene, b.x, b.y + b.height * h, b.z);
     window.AudioSystem?.playWeaponHitSfx?.('blunt', b.x * tilePx(), b.z * tilePx(), b.area, undefined, 'medium', false, b.y + b.height / 2);
-    lastEvent = { kind: 'destroyed', id: b.id, reason };
+    lastEvent = { kind: 'destroyed', id: b.id, reason, hits: b.hits };
   }
   function clear() { while (barricades.length) remove(barricades[barricades.length - 1]); }
 

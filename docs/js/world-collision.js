@@ -50,6 +50,7 @@
     const index=areaIndex(def.area);
     const record={id:def.id,area:def.area,role:def.role,bounds:physical?{...b}:null,
       standable:def.role==='support'||def.standable===true,blocksProjectiles:def.blocksProjectiles!==false,owner:def.owner||null,
+      impactDescriptor:def.impactDescriptor||null, // Producer-owned material and confirmed impact callback, not a movement query side effect.
       playerFooting:typeof def.playerFooting==='function'?def.playerFooting:null, // (x,z) -> surface height: solid to everyone but the player, who climbs it.
       segmentVisit:0,keys:[]};
     index.records.set(record.id,record);
@@ -62,7 +63,7 @@
   }
   // Explicit static prop adapter. Call only at spawn or on geometry/state change.
   // Producers retain geometry selection, transform updates and disposal ownership.
-  function registerPhysicalProp({area,id,owner,mesh,bounds,standable=true,blocksProjectiles=true,managedCover=false,playerFooting=null}){
+  function registerPhysicalProp({area,id,owner,mesh,bounds,standable=true,blocksProjectiles=true,managedCover=false,playerFooting=null,impactDescriptor=null}){
     if(bounds==null){
       if(!mesh||!root.THREE?.Box3)return null;
       const box=new root.THREE.Box3().setFromObject(mesh); // Authored geometry, not a per-frame scene scan.
@@ -70,7 +71,7 @@
       bounds={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
     }
     if(!['minX','maxX','minY','maxY','minZ','maxZ'].every(k=>Number.isFinite(bounds[k]))||bounds.minX>bounds.maxX||bounds.minY>bounds.maxY||bounds.minZ>bounds.maxZ)return null;
-    const dispose=registerCollider({area,id,role:'solid',standable,blocksProjectiles,owner,bounds,playerFooting}); // Same identity-safe registry.
+    const dispose=registerCollider({area,id,role:'solid',standable,blocksProjectiles,owner,bounds,playerFooting,impactDescriptor}); // Same identity-safe registry.
     if(managedCover)markManagedCover(owner);
     return {dispose,bounds:{...bounds}};
   }
@@ -265,6 +266,12 @@
       ||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
       ||root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY));
   }
+  // Read the first declared solid at an already-rejected movement sample.
+  // No callbacks here: collision classification may be probed repeatedly.
+  function impactDescriptorAt(area,x,z,half,worldY=null,channel='body',feetY=null,verticalHalf=half){
+    if(!validBox(x,z,half))return null;
+    return staticHit(area,x,z,half,worldY,channel,verticalHalf,feetY)?.impactDescriptor||null;
+  }
   // Only the local player opts into authored per-part collision. Shared native providers keep their existing semantics.
   function playerBlocksBox(area,x,z,half=0,feetY=null,worldY=null){
     if(!validBox(x,z,half))return true;
@@ -361,5 +368,5 @@
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
       latestChange:'WorldCollision: exact camera/shot ground traversal and declared-volume flight sweeps; native collision retained.'};
   }
-  return Object.freeze({ignoring,gridSegmentFirst,heightBandEntry,gridGroundSegmentHit,registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({ignoring,gridSegmentFirst,heightBandEntry,gridGroundSegmentHit,registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,impactDescriptorAt,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });
