@@ -444,16 +444,22 @@
       if(!mesh.isSkinnedMesh||!Array.isArray(mesh.material)
         ||mesh.material[1]?.name!=='npc_avatar_skinned_back_material'||!mesh.parent)return;
       if(stowed&&liveSkinned?.isSkinnedMesh&&isUnderBody(liveSkinned,renderRoot)
-        &&mesh!==liveSkinned)return; // The old plane can linger in the same avatar root until its replacement is fully installed.
+        &&mesh!==liveSkinned&&mesh.parent!==liveSkinned)return; // The old plane can linger in the same avatar root until its replacement is fully installed.
+      const layerOrder=(Number(mesh.userData.portraitHeadLayer)||0)*.001; // Separate head planes keep their painted order inside each slot.
+      if(layerOrder&&!skinnedRearOverlays.has(mesh)&&!mesh.material[1].visible){ // No rear art on this plane: nothing to overlay.
+        if(stowed&&!frontXray.has(mesh))frontXray.set(mesh,mesh.renderOrder);
+        if(stowed){frontSeen.add(mesh);mesh.renderOrder=STOWED_FRONT_RENDER_ORDER+layerOrder;}
+        return;
+      }
       skinnedSeen.add(mesh);
       if(skinnedRearOverlays.has(mesh)){
         const record=skinnedRearOverlays.get(mesh);
-        record.overlay.renderOrder=stowed?STOWED_REAR_RENDER_ORDER:CARRIED_REAR_RENDER_ORDER;
+        record.overlay.renderOrder=(stowed?STOWED_REAR_RENDER_ORDER:CARRIED_REAR_RENDER_ORDER)+layerOrder;
         if(record.overlay.material[1].depthWrite===stowed){
           record.overlay.material[1].depthWrite=!stowed;
           record.overlay.material[1].needsUpdate=true; // Only recompile when switching between held and stowed depth modes.
         }
-        mesh.renderOrder=stowed?STOWED_FRONT_RENDER_ORDER:record.order;
+        mesh.renderOrder=stowed?STOWED_FRONT_RENDER_ORDER+layerOrder:record.order;
         return;
       }
       const backMaterial=mesh.material[1];
@@ -467,7 +473,7 @@
       overlay.name='shattercask_carrier_rear_only_xray';
       overlay.userData.shattercaskRearOverlay=true;
       overlay.frustumCulled=false;
-      overlay.renderOrder=stowed?STOWED_REAR_RENDER_ORDER:CARRIED_REAR_RENDER_ORDER;
+      overlay.renderOrder=(stowed?STOWED_REAR_RENDER_ORDER:CARRIED_REAR_RENDER_ORDER)+layerOrder;
       overlay.bindMode=mesh.bindMode;
       overlay.bind(mesh.skeleton,mesh.bindMatrix); // Share animated bones: no new skinning rig or geometry.
       overlay.matrixAutoUpdate=false;
@@ -488,7 +494,7 @@
         value:{hook:overlay.onBeforeRender,visibleMatrixWorld:mesh.matrixWorld,isFresh:()=>true},
       });
       skinnedRearOverlays.set(mesh,{overlay,backMaterial,wasVisible:backMaterial.visible,order:mesh.renderOrder});
-      mesh.renderOrder=stowed?STOWED_FRONT_RENDER_ORDER:mesh.renderOrder;
+      mesh.renderOrder=stowed?STOWED_FRONT_RENDER_ORDER+layerOrder:mesh.renderOrder;
       backMaterial.visible=false; // Original rear pass must not double-blend under the overlaid rear.
     });
     // The player can rebuild its portrait asynchronously while carrying.

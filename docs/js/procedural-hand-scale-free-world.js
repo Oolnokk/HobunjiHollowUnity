@@ -75,7 +75,11 @@
     const modelHeight = positive(userData.portraitModelHeight, modelWidth);
     const currentScale = positive(userData.portraitScaleMultiplier, anatomy.portraitScale);
     const placementRatio = finite(userData.portraitVerticalPlacementRatio, anatomy.placementRatio);
-    return { modelWidth, modelHeight, currentScale, adultScale: anatomy.portraitScale, placementRatio };
+    // Babies and toddlers are built wider than tall (childBodyAxes), and currentScale follows their height.
+    // Sideways anchors have to follow the width, or their hands are pulled in toward the middle.
+    const axes = userData.childBodyAxes;
+    const widthRatio = positive(axes?.width, 1) / positive(axes?.height, 1);
+    return { modelWidth, modelHeight, currentScale, adultScale: anatomy.portraitScale, placementRatio, widthRatio };
   }
 
   function actorScaleFactor(metrics) {
@@ -138,10 +142,11 @@
     const factor = positive(metrics.currentScale, 1) / positive(binding.referencePortraitScale, 1);
     const placementDelta = finite(metrics.placementRatio, .5) - finite(binding.referencePlacementRatio, .5);
     const reference = positionOf(binding.referencePosition);
+    const sideways = factor * positive(metrics.widthRatio, 1); // adultMetrics carries no ratio, so stored adult anchors stay adult.
     return {
-      x: reference.x * factor,
+      x: reference.x * sideways,
       y: reference.y * factor + positive(metrics.modelHeight, .9) * placementDelta,
-      z: reference.z * factor,
+      z: reference.z * sideways,
     };
   }
 
@@ -160,9 +165,9 @@
     const placementDelta = finite(metrics.placementRatio, .5) - finite(existing.referencePlacementRatio, .5);
     const displayed = positionOf(displayedPosition);
     existing.referencePosition = {
-      x: displayed.x / factor,
+      x: displayed.x / factor / positive(metrics.widthRatio, 1),
       y: (displayed.y - positive(metrics.modelHeight, .9) * placementDelta) / factor,
-      z: displayed.z / factor,
+      z: displayed.z / factor / positive(metrics.widthRatio, 1),
     };
     existing.version = PORTRAIT_BINDING_VERSION;
     existing.coordinateSpace = 'character-portrait-pre-deadzone';

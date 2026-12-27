@@ -364,7 +364,7 @@
     if (walker?.profile) return walker.profile;
     const rec = walker?.rec;
     if (!rec || !global.NpcAvatarPreview?.buildProfileFromNpcExport) return null;
-    return global.NpcAvatarPreview.buildProfileFromNpcExport({
+    const profile = global.NpcAvatarPreview.buildProfileFromNpcExport({
       name: rec.name || rec.id || 'npc',
       appearance: rec.appearance || {
         speciesId: undefined,
@@ -374,6 +374,7 @@
       equippedCosmetics: rec.equippedCosmetics || [],
       appliedDyes: rec.appliedDyes || {},
     });
+    return global.PortraitHeadLayers?.mark(profile, rec) || profile;
   }
 
   async function renderExpressionScratch(walker, smiling, seatId) {

@@ -20,7 +20,7 @@ const male = defaults.scaleFor('longoran', 'male'); // Nov 22 lanky/thick-framed
 assert.deepEqual(JSON.parse(JSON.stringify(male)), { x: 1.015, y: 2.45, legLength: 2.45, head: 1, offsetY: -0.055 });
 const female = defaults.scaleFor('longoran', 'female');
 assert.deepEqual(JSON.parse(JSON.stringify(female)), { x: 1.1303, y: 2.78, legLength: 2.78, head: 1.064, offsetY: -0.055 });
-assert.equal(defaults.scaleFor('tletingan', 'male').x, 0.85, 'Tletingan keeps its own short/stocky default, independent of Longoran');
+assert.equal(defaults.scaleFor('tletingan', 'male').legLength, 0.85, 'Tletingan keeps its own short/stocky default, independent of Longoran');
 
 // Execute the actual Full Character Scale save bridge: the old 200% cap used to turn a valid female height of 209.4% back into 200% after reload.
 function restoreScaleBridge(savedScales, existingMigrationKeys = []) {
@@ -94,6 +94,9 @@ const customNuhongan = restoreScaleBridge({ 'nuhongan::male': { ...priorNuhongan
 assert.equal(customNuhongan.legLength, .8, 'independent leg edit survives old default body migration');
 assert.equal(customNuhongan.handScale, .7, 'independent hand edit survives migration');
 assert.equal(customNuhongan.x, .612, 'only old default dimensions update');
+// The last shipped body scales (before adults were drawn 1:1) migrate; edited legs and limbs survive.
+const shipped = restoreScaleBridge({ 'tletingan::male': { ...defaults.previousBodyScales['tletingan::male'], head: defaults.scaleFor('tletingan','male').head, offsetY: 0, legLength: 1.3, handScale: .7 } }).host.rigScaleFor('tletingan', 'male');
+assert.deepEqual([shipped.x, shipped.y, shipped.legLength, shipped.handScale], [1, 1, 1.3, .7]);
 const w = { // Minimum donor registries for the same browser inheritance bridge.
   HobunjiCharacterRigScaleDefaults: scaleWindow.HobunjiCharacterRigScaleDefaults,
   SCRATCHBONES_CONFIG: { game: {

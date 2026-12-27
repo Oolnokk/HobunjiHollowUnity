@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Children's portraits: head/body runs and the stacked planes (docs/js/portrait-head-layers.js).
+// Portraits: head/body runs and the stacked planes (docs/js/portrait-head-layers.js).
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const read = file => fs.readFileSync(path.resolve(__dirname, '../docs/js', file), 'utf8');
 
@@ -22,8 +22,10 @@ const window = { PNGPlaneAvatar: { isChildAvatar: ({ npcRecord }) => npcRecord.r
 vm.runInNewContext(read('portrait-head-layers.js'), { window, document: { createElement: () => new Canvas() }, Object, Map, Math, Infinity });
 const layers = window.PortraitHeadLayers;
 
-// Only children record.
-assert.equal(layers.mark({}, { role: 'smith' }).portraitHeadLayers, undefined);
+// Every marked profile records: townsfolk, the player (no NPC record) and children.
+assert.equal(layers.mark({}, { role: 'smith' }).portraitHeadLayers, true);
+assert.equal(layers.mark({}).portraitHeadLayers, true);
+assert.equal(layers.mark(null), null);
 assert.equal(layers.mark({}, { role: 'child' }).portraitHeadLayers, true);
 
 // Runs keep paint order, merge neighbours of the same group and flatten to the full composite.
@@ -37,7 +39,7 @@ const portrait = record([['head', 70, 20, 60, 90], ['body', 60, 110, 80, 70], ['
 assert.deepEqual([...portrait.hobunjiPortraitRuns].map(run => run.head), [true, false, true, false, true]);
 assert.equal(portrait.getContext().ops.length, 6, 'the ordinary composite still holds every piece, in order');
 assert.deepEqual([...layers.levelsOf(portrait).keys()], [-1, 0, 1, 2, 3], 'levels count from the first body run; odd levels are head art');
-assert.equal(layers.levelsOf(record([['body', 0, 0, 9, 9]])), null, 'no head art: ordinary single plane');
+assert.deepEqual([...layers.levelsOf(record([['body', 0, 0, 9, 9]])).keys()], [0], 'no head art: only the base plane has something to show');
 assert.equal(layers.levelsOf(new Canvas()), null);
 
 // Copies own their pixels: a reused staging canvas cannot repaint the live portrait's runs.
@@ -77,7 +79,22 @@ assert.ok(stack.version > before, 'carried proxies are told to rebuild');
 stack.sync(front, null);
 assert.equal(stack.meshes[1].material[0].visible, false, 'taking the piece off hides its plane');
 
-// Wiring: every place that copies portrait pixels carries the runs, and adults keep the single plane.
+// Wiring: every place that copies portrait pixels carries the runs.
 for (const file of ['world-portrait-life.js', 'npc-wardrobe.js', 'dialogue-content.js', 'npc-dance-presentation-runtime.js']) assert.match(read(file), /PortraitHeadLayers\?\.copy\(/, file);
-assert.match(read('png-plane-avatar.js'), /const childHeadLayers = childDimensions && options\.neckRig === true/);
+assert.match(read('png-plane-avatar.js'), /const headLayers = options\.neckRig === true && options\.portraitLayers !== false/);
+assert.match(fs.readFileSync('docs/game.js', 'utf8'), /PortraitHeadLayers\?\.mark\(profile\)/, 'the player records too');
+
+// A severed head leaves body art only: the head planes go empty, and come back with the full art.
+const whole = new Canvas(), severed = new Canvas();
+whole.hobunjiPortraitRuns = front.hobunjiPortraitRuns;
+severed.hobunjiPortraitRuns = front.hobunjiPortraitRuns.filter(run => !run.head).slice(0, 1);
+stack.sync(severed, null);
+assert.ok(stack.meshes.every(mesh => !mesh.material[0].visible));
+stack.sync(whole, null);
+assert.ok(stack.meshes.some(mesh => mesh.userData.portraitHeadLayer === 1 && mesh.material[0].visible));
+
+// Another draw slot moves the whole stack and keeps its order.
+const slot = { renderOrder: 2, children: [{ userData: { portraitHeadLayer: 1 }, renderOrder: 2.001 }, { userData: {}, renderOrder: 7 }] };
+layers.setRenderOrder(slot, 900);
+assert.deepEqual([slot.renderOrder, slot.children[0].renderOrder, slot.children[1].renderOrder], [900, 900.001, 7]);
 console.log('Portrait head layers: recording, copying and stacking checks passed.');

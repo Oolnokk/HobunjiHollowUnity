@@ -58,17 +58,21 @@
     if (compositor) compositor.clear(rig, BED_OWNER);
     else { rig.position.set(0, 0, 0); rig.quaternion.identity(); } // Standalone fixtures only.
   }
+  function setPortraitOrder(node, order) { // Separate head planes ride along (js/portrait-head-layers.js).
+    if (window.PortraitHeadLayers?.setRenderOrder) window.PortraitHeadLayers.setRenderOrder(node, order);
+    else node.renderOrder = order;
+  }
   function npcFrontXray(walker, state, surface) {
     const avatar = walker.avatarGroup;
     const prior = state.xray; // Keep the lease across frames while this avatar and furniture instance are unchanged.
     if (prior && surface?.mattressMesh === prior.mattressMesh && avatar === prior.avatar) {
-      prior.node.renderOrder = XRAY_ORDER;
+      setPortraitOrder(prior.node, XRAY_ORDER);
       return;
     }
     if (prior) {
       if (prior.node.material === prior.clone || (Array.isArray(prior.node.material) && prior.node.material[0] === prior.clone)) {
         prior.node.material = prior.material;
-        prior.node.renderOrder = prior.order;
+        setPortraitOrder(prior.node, prior.order);
       }
       prior.clone.dispose?.();
       restoreBedDepth(prior.bedDepth);
@@ -88,7 +92,7 @@
     const bedDepth = []; // Scoped to this sleeper's resolved mattress, never the room or subdivision walls.
     allowSleeperThroughBed(surface, bedDepth);
     state.xray = { avatar, node: front, material: original, clone, order: front.renderOrder, mattressMesh: surface.mattressMesh, bedDepth };
-    front.renderOrder = XRAY_ORDER;
+    setPortraitOrder(front, XRAY_ORDER);
   }
 
   function syncNpc(walker, target, dt, mattress) {

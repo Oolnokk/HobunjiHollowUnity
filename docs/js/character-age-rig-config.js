@@ -91,7 +91,33 @@
     "porakaneki::male": {"width":0.5132970237137927,"height":0.4466340538315023,"head":0.97,"hand":1.66,"foot":1.62},
     "harlyao::female": {"width":0.6184486373165619,"height":0.2880658436213992,"head":0.97,"hand":1.66,"foot":1.62},
   }; // Exact 26 baby profiles from hobunji_character_age_rig_modifiers(1).json; no new convergence or size correction.
-  const PRESET_VERSION = 3; // V3 changes only baby/toddler head size; V1 still receives the original V2 body/limb migration.
+  // Adult body scales the baby and toddler rows above were authored against. Rows store factors of the adult body, so this
+  // keeps young children's size when an adult body scale changes (relativeProfile).
+  const importedAdultBodies = {
+    'kenkari::male': { x: 1.225, y: 1.225 },
+    'kenkari::female': { x: 1.1, y: 1.1 },
+    'tletingan::male': { x: 0.85, y: 0.85 },
+    'tletingan::female': { x: 0.915, y: 0.89 },
+    'nuhongan::male': { x: 0.612, y: 0.57375 },
+    'nuhongan::female': { x: 0.6588, y: 0.60075 },
+    'longoran::male': { x: 1.015, y: 2.45 },
+    'longoran::female': { x: 1.1303, y: 2.78 },
+    'engh-sho::male': { x: 0.7, y: 0.725 },
+    'engh-sho::female': { x: 0.745, y: 0.765 },
+    'mao-ao::male': { x: 0.8168, y: 1.089 },
+    'mao-ao::female': { x: 0.895, y: 0.94 },
+    'mammakhbuur::male': { x: 0.96, y: 1.69 },
+    'mammakhbuur::female': { x: 1.0153, y: 1.3331 },
+    'harlyao::male': { x: 0.96, y: 1.014 },
+    'harlyao::female': { x: 0.954, y: 0.972 },
+    'harlyao-skeleton::male': { x: 0.96, y: 1.014 },
+    'harlyao-skeleton::female': { x: 0.954, y: 0.972 },
+    'mao-ao-skeleton::male': { x: 0.8168, y: 1.089 },
+    'mashtzarr::male': { x: 0.8152, y: 1.507 },
+    'mashtzarr::female': { x: 0.888, y: 1.4769 },
+  };
+  for (const [key, adultReference] of Object.entries(importedAdultBodies)) importedBaby[key] = { ...importedBaby[key], adultReference };
+  const PRESET_VERSION = 4; // V4 only records the old adult body on saved rows that had none. V3 changes only baby/toddler head size; V1 still receives the original V2 body/limb migration.
   const importedToddler = Object.fromEntries(Object.entries(importedBaby).map(([key,row]) => [key, { ...row, height: row.height + .20 }])); // Add 20 percentage points to height only; independent editable toddler rows.
   const repositoryProfiles = resetYoungHeads(sanitizeProfiles(png.ageProfiles || { baby: importedBaby, toddler: importedToddler, child: {} })); // Preserve authored body/limb values while replacing young head proportions.
   function rigReference(adult, allowBodyOnly = false) {
@@ -121,6 +147,13 @@
   function limbHeightFor(mode, species, gender) {
     return mode === 'adult' ? 1 : positive(profileFor(mode, species, gender, repositoryProfiles)?.height, defaults[mode]?.height || 1);
   } // Fixed age-stage size reference. Body edits and convergence do not resize hands or feet.
+
+  // The rig scale a child is built on: babies and toddlers keep the adult body their row was authored against (their legs,
+  // arms and hands were fitted to it), so a later adult body change never reshapes them. Other stages follow the live adult.
+  function rigScaleFor(stage, species, gender, adult) {
+    const reference = profileFor(stage, species, gender)?.adultReference;
+    return reference && adult ? { ...adult, x: reference.x, y: reference.y, portraitHeight: reference.y } : adult;
+  }
 
   function scaledProfile(row, factor) {
     return { ...row, width: row.width * factor, height: row.height * factor, head: row.head * factor }; // Hands/feet are local relative-size factors: the body transform already scales their geometry.
@@ -209,16 +242,25 @@
     return profiles;
   }
 
+  // Rows saved before V4 without a reference were authored against the adult bodies of that time.
+  function withAdultBodies(profiles) {
+    for (const rows of Object.values(profiles)) for (const [key, row] of Object.entries(rows)) {
+      if (!row.adultReference && importedAdultBodies[key]) row.adultReference = { ...importedAdultBodies[key] };
+    }
+    return profiles;
+  }
+
   function upgradePresetProfiles(profiles, version) {
-    const saved = sanitizeProfiles(profiles || {});
+    const saved = sanitizeProfiles(profiles);
     if (Number(version) >= PRESET_VERSION) return saved;
-    if (!(Number(version) >= 2)) return { ...saved, baby: clone(repositoryProfiles.baby), toddler: clone(repositoryProfiles.toddler) }; // Preserve the original V1 -> V2 migration.
-    return resetYoungHeads(saved); // V2 -> V3 leaves body, limbs, and the older child stage intact.
+    if (Number(version) >= 3) return withAdultBodies(saved); // V3 -> V4: heads and every authored size stay as saved.
+    if (!(Number(version) >= 2)) return withAdultBodies({ ...saved, baby: clone(repositoryProfiles.baby), toddler: clone(repositoryProfiles.toddler) }); // Preserve the original V1 -> V2 migration.
+    return withAdultBodies(resetYoungHeads(saved)); // V2 -> V3 leaves body, limbs, and the older child stage intact.
   }
 
   function upgradePresetModifiers(modifiers, version) {
     const saved = sanitize(modifiers);
-    if (Number(version) >= PRESET_VERSION) return saved;
+    if (Number(version) >= 3) return saved;
     if (!(Number(version) >= 2)) return { ...saved, baby: clone(defaults.baby), toddler: clone(defaults.toddler) };
     return { ...saved, baby: { ...saved.baby, head: YOUNG_HEAD }, toddler: { ...saved.toddler, head: YOUNG_HEAD } };
   }
@@ -285,6 +327,7 @@
     sanitize,
     composePreviewScale,
     limbHeightFor,
+    rigScaleFor,
     resolveStageAxes,
     buildConvergenceBasis,
     nonFamilyChildLimbsFor,

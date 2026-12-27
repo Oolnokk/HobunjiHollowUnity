@@ -169,7 +169,7 @@ api.bakeOverall();
 assert.equal(api.overall,1);
 for(const [i,e] of [entry,other].entries()) for(const axis of ['width','height','head','hand','foot']) assert.ok(Math.abs(api.previewAgeValues(e)[axis]-scaledBefore[i][axis])<1e-10,'overall bake preserves preview '+axis);
 api.bakeConvergence();
-const savedBaby=api.individualAgeValues(entry).width;
+const savedBaby=api.previewAgeValues(entry).width; // Relative to the live adult body (1.2 here).
 api.choose(entry);
 api.setAgeMode('toddler');
 const toddlerWidth=window.HobunjiCharacterAgeRigConfig.repositoryProfiles().toddler[entry.key].width;

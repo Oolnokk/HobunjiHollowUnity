@@ -1,9 +1,8 @@
-// Portrait head layers (window.PortraitHeadLayers): babies, toddlers and children.
+// Portrait head layers (window.PortraitHeadLayers): the player, townsfolk and other NPCs, and children.
 //
-// An adult portrait is one composite PNG on one skinned plane, and the head-scale bone's
-// falloff reaches a little past the head. A child's head is up to several times its body
-// scale, so on one plane that falloff also pulled shoulders and clothes along. Children
-// instead get the same art as an ordered stack:
+// The head-scale bone's falloff reaches a little past the head, so with the whole portrait on one
+// plane, resizing the head also pulled shoulders and clothes along. The same art is therefore an
+// ordered stack:
 //
 //   ... back hair (head) < torso/arms/clothes (body) < face/hair/beard/hood/hat (head) < ...
 //
@@ -17,7 +16,7 @@
 // Runs alternate, so level k relative to the first body run is head when odd, body when even.
 // Every level rides the same torso-wrapped surface, one small step apart along the portrait
 // normal, so the painted order always wins the depth test from both sides.
-// Adults never get a recorder, a second plane or an extra bone.
+// A profile that was never marked (split two-card enemies, statues) keeps the single composite.
 (function (global) {
   'use strict';
   if (global.PortraitHeadLayers) return;
@@ -26,10 +25,10 @@
 
   // ── Compositor side ─────────────────────────────────────────────
 
-  // Flags a profile whose renders must record runs. Renders of every other profile are unchanged.
+  // Flags a profile whose renders must record runs; `record` is its NPC record, if any. Call before the first render.
   function mark(profile, record) {
     global.PortraitYoungBody?.mark(profile, record); // Babies and toddlers also wear the shared young body.
-    if (profile && record && global.PNGPlaneAvatar?.isChildAvatar?.({ npcRecord: record })) profile.portraitHeadLayers = true;
+    if (profile) profile.portraitHeadLayers = true;
     return profile;
   }
 
@@ -95,11 +94,19 @@
   // Runs keyed by level (first body run = 0), or null when the canvas has no usable recording.
   function levelsOf(canvas) {
     const runs = canvas?.hobunjiPortraitRuns, base = runs ? runs.findIndex(run => !run.head) : -1;
-    if (base < 0 || !runs.some(run => run.head)) return null;
+    if (base < 0) return null; // Body only is usable: a severed head leaves its planes empty.
     return new Map(runs.map((run, index) => [index - base, run.canvas]));
   }
 
   // ── World side ──────────────────────────────────────────────────
+
+  // Moves a portrait plane to another draw slot together with its head planes (sleeping, carried Burdens).
+  function setRenderOrder(plane, order) {
+    plane.renderOrder = order;
+    for (const child of plane.children || []) {
+      if (child.userData?.portraitHeadLayer != null) child.renderOrder = order + child.userData.portraitHeadLayer * RENDER_ORDER_STEP;
+    }
+  }
 
   // spec: { skinnedPlane, headScaleJoint, neckLocal, modelHeight, headCanvas,
   //         buildGeometry({ head, z }), makeTexture(canvas, face, options), makeMaterial(texture, name), drawVariant(target, source, options) }
@@ -111,7 +118,9 @@
 
     function materialFor(level, face) {
       // Same names as the base plane: render passes recognise portrait faces by them.
-      const material = spec.makeMaterial(null, `npc_avatar_skinned_${face}_material`);
+      // Built with the base plane's texture: the shared PNG material only gets its solid-ink edge when it is created with art.
+      const material = spec.makeMaterial([].concat(skinnedPlane.material)[0]?.map || null, `npc_avatar_skinned_${face}_material`);
+      material.map = null; // Its own art comes with the first sync.
       material.skinning = true;
       material.visible = false; // Until this face has art at this level.
       material.userData.portraitLevel = level;
@@ -141,7 +150,7 @@
       mesh.bind(skinnedPlane.skeleton, skinnedPlane.bindMatrix);
       global.HobunjiPortraitTorsoWrap?.attachLayer?.(THREE, mesh, skinnedPlane, head ? { joint: headScaleJoint, x: spec.neckLocal.x, y: spec.neckLocal.y } : null);
       if (skinnedPlane.userData.isPngPlane) global.PngPlaneOutlineOccluder?.markPngPlane?.(mesh); // Outfit gained a level after the avatar was tagged.
-      entry = { mesh, materials, textures: [null, null] };
+      entry = { mesh, materials, textures: [null, null], shown: [false, false] }; // shown: has art; other systems may hide the material meanwhile.
       levels.set(level, entry);
       api.meshes.push(mesh);
       if (level === 1) api.headMesh = mesh;
@@ -157,11 +166,11 @@
           entry.textures[index] = material.map = spec.makeTexture(canvas, face, options);
           material.needsUpdate = true;
         }
-        if (!material.visible) { material.visible = true; api.version++; }
+        if (!entry.shown[index]) { entry.shown[index] = material.visible = true; api.version++; }
       }
       for (const [level, entry] of levels) {
-        if (canvases.has(level) || !entry.materials[index].visible) continue;
-        entry.materials[index].visible = false; // That piece was taken off.
+        if (canvases.has(level) || !entry.shown[index]) continue;
+        entry.shown[index] = entry.materials[index].visible = false; // That piece was taken off.
         api.version++;
       }
     }
@@ -188,5 +197,5 @@
     return api;
   }
 
-  global.PortraitHeadLayers = Object.freeze({ mark, recorder, copy, levelsOf, attach });
+  global.PortraitHeadLayers = Object.freeze({ mark, recorder, copy, levelsOf, setRenderOrder, attach });
 })(typeof window === 'undefined' ? globalThis : window);

@@ -241,10 +241,11 @@
       const {species,gender} = avatarSpeciesAndGender(options);
       const individual = ageApi.profileFor(stage,species,gender);
       if (individual) {
-        const adult = window.HobunjiCharacterRigScale?.scaleFor?.(species,gender) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species,gender);
+        const liveAdult = window.HobunjiCharacterRigScale?.scaleFor?.(species,gender) || window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species,gender);
+        const adult = ageApi.rigScaleFor?.(stage,species,gender,liveAdult) || liveAdult;
         const resolved = ageApi.relativeProfile?.(individual,adult) || individual;
         width=resolved.width; height=resolved.height; head=resolved.head;
-        return {body:height,height,width,head,headFactor:head/height,headFactorX:head/width};
+        return {...(individual.adultReference && adult ? {rigBody:{x:adult.x,y:adult.y}} : {}),body:height,height,width,head,headFactor:head/height,headFactorX:head/width};
       } // Already baked; never apply convergence twice.
     }
     const widthConvergence = record.childWidthConvergence ?? options.childWidthConvergence ?? cfg().childWidthConvergence ?? 0; // Explicit family stage overrides the generic child setting.
@@ -624,7 +625,7 @@
 
   function headScaleWeightAt(y, neckY, modelHeight, pixelX, bounds, turnWeight, blendHeight = modelHeight * .012) {
     if (!bounds) return turnWeight;
-    if (bounds.bodyLayer) return 0; // A child's body layer: the head is on its own planes (js/portrait-head-layers.js).
+    if (bounds.bodyLayer) return 0; // A body layer: the head is on its own planes (js/portrait-head-layers.js).
     if (blendHeight > modelHeight * .05) {
       if (bounds.headMask) return bounds.headMask.weightAtPixel(pixelX, (modelHeight / 2 - y) / modelHeight * bounds.headMask.pixelHeight); // Restore the painted head/cosmetics scale influence.
       const fullBelow = modelHeight / 36; // Original full-head margin below the skull.
@@ -1515,7 +1516,7 @@
       z: 0,
     };
     const gatedHeadBounds = headGateBounds(detectedHead.boundsPx, config.headGate, config.speciesId, null, false, config.cosmeticIds); // Species-aware head gate (player and NPC avatars).
-    if (config.childHeadLayers && gatedHeadBounds) gatedHeadBounds.bodyLayer = true;
+    if (config.headLayers && gatedHeadBounds) gatedHeadBounds.bodyLayer = true;
     const posteriorY = spinePosteriorLocalY(config.speciesId, config.gender, modelHeight, config.placementRatio, config.handAttachY);
     const spineBase = spineNeckBase(config.speciesId, config.gender, modelHeight, config.placementRatio, neckLocal, posteriorY, pxH); // The last spine node is 2.5 original portrait pixels below the real head bottom.
     const shoulderLocal = spineShoulderLocal(config.speciesId, config.gender, modelHeight, config.placementRatio, neckLocal, posteriorY); // Keep the original hand/weapon attachment line independently of skinning.
@@ -1577,7 +1578,7 @@
     const group = new THREE.Group();
     group.name = config.name || 'npc_avatar_skinned_plane_assembly_group';
     group.add(skinnedPlane);
-    const portraitLayers = config.childHeadLayers ? window.PortraitHeadLayers.attach(THREE, {
+    const portraitLayers = config.headLayers ? window.PortraitHeadLayers.attach(THREE, {
       skinnedPlane, headScaleJoint, neckLocal, modelHeight, headCanvas: config.headCanvas,
       buildGeometry: ({ head, z }) => buildSkinnedPlaneGeometry(THREE, modelWidth, modelHeight, neckLocal, { // The base plane's own grid and coordinates; only head art keeps the head-scale falloff.
         pixelWidth: pxW, pixelHeight: pxH, headBoundsPx: head && gatedHeadBounds ? { ...gatedHeadBounds, bodyLayer: false } : gatedHeadBounds,
@@ -2269,7 +2270,7 @@
     pixelPositionScratch ||= { // Reused across sequential pixel queries; every caller keeps its own returned/output vector.
       bindPoint: localPoint.clone(), deformed: localPoint.clone(), bonePoint: localPoint.clone(), boneMatrix: skinnedPlane.bindMatrix.clone(),
     };
-    const headLayer = rig.portraitLayers?.meshForPixel(pixelX, pixelY, pixelWidth, pixelHeight); // Children: face landmarks sit on the separate head plane.
+    const headLayer = rig.portraitLayers?.meshForPixel(pixelX, pixelY, pixelWidth, pixelHeight); // Face landmarks sit on the separate head plane.
     headLayer?.skeleton.update();
     if (headLayer && sampleSkinnedPortraitSurface(headLayer, renderedPixelX / pixelWidth, pixelY / pixelHeight, localPoint, pixelPositionScratch)) {
       const scale = rig.headScaleJoint.scale, sample = pixelPositionScratch.headScale ||= [0, 0], bind = pixelPositionScratch.headBind ||= { x: 0, y: 0 };
@@ -2449,9 +2450,9 @@
     const poseOrbitScale = poseOrbitAxes.x; // Scalar compatibility view of the authoring orbit; numeric values are spherical on all axes.
     const anchorZ = options.anchorZ ?? cfg().anchorZ ?? 0;
     const suppliedBack = options.backCanvas || options.backImage || null;
-    const childHeadLayers = childDimensions && options.neckRig === true && options.portraitLayers !== false
-      ? childHeadLayerPlan(sourceCanvas, suppliedBack) : null; // Head art on its own planes; null = the ordinary single composite.
-    let textures = childHeadLayers ? buildTextureSet(THREE, childHeadLayers.front, childHeadLayers.back) : buildTextureSet(THREE, sourceCanvas, suppliedBack);
+    const headLayers = options.neckRig === true && options.portraitLayers !== false
+      ? headLayerPlan(sourceCanvas, suppliedBack) : null; // Head art on its own planes; null = the ordinary single composite.
+    let textures = headLayers ? buildTextureSet(THREE, headLayers.front, headLayers.back) : buildTextureSet(THREE, sourceCanvas, suppliedBack);
     const root = new THREE.Group();
     root.name = options.name || 'Temporary_NPC_Portrait_Model';
     root.userData = {
@@ -2480,12 +2481,12 @@
           planeWidth: modelWidth, planeHeight: modelHeight, anchorZ, textures, assemblyY, gender, placementRatio, handAttachY: handAttachYEarly,
           sourceCanvas, backCanvas: options.backCanvas || options.backImage || null,
           headCanvas: options.headCanvas, alphaThreshold: options.neckAlphaThreshold,
-          speciesId, headGate, childHeadLayers,
+          speciesId, headGate, headLayers,
           cosmeticIds: options.cosmeticIds || ['mask', 'hat', 'hood', 'upperFace', 'facialHair'].map(key => options.profile?.[key]?.id).filter(Boolean), // Worn pieces that can override the species head gate.
           name: `${root.name}_skinned_plane_assembly`, meshBudget: options.meshBudget, freezePortrait: !!(options.npcRecord || options.profile?.npcRecord),
         })
       : null;
-    if (childHeadLayers && !skinnedRig) { // No neck found: one rigid composite, never a headless body.
+    if (headLayers && !skinnedRig) { // No neck found: one rigid composite, never a headless body.
       textures.frontOriginal.dispose(); textures.backForOriginal.dispose();
       textures = buildTextureSet(THREE, sourceCanvas, suppliedBack);
     }
@@ -2512,6 +2513,7 @@
     const growthStage = options.npcRecord?.childGrowthStage || options.profile?.npcRecord?.childGrowthStage || options.childGrowthStage || 'child';
     const limbStageHeight = window.HobunjiCharacterAgeRigConfig?.limbHeightFor?.(growthStage, speciesId, gender) ?? childDimensions?.height;
     root.userData.limbModelHeight = childDimensions ? modelHeight / childDimensions.height * limbStageHeight : modelHeight; // Geometry fit only; joint locations still use portrait dimensions.
+    root.userData.childRigBody = childDimensions?.rigBody || null; // Body rig scale this child was authored on (HobunjiCharacterRigScale.applyToParent).
     root.userData.childBodyAxes = childDimensions ? { width: childDimensions.width, height: childDimensions.height } : null; // Readable mobile diagnostic, not another frame update.
     root.userData.portraitModelWidth = modelWidth;
     root.userData.portraitModelHeight = modelHeight;
@@ -2591,10 +2593,10 @@
     return root;
   }
 
-  // The two body canvases of a recorded child portrait.
-  function childHeadLayerPlan(front, back) {
+  // The two body canvases of a recorded portrait.
+  function headLayerPlan(front, back) {
     const api = window.PortraitHeadLayers, frontLevels = api?.levelsOf?.(front), backLevels = api?.levelsOf?.(back);
-    if (!frontLevels || (back && !backLevels)) return null;
+    if (!(frontLevels?.size > 1) || (back && !backLevels)) return null; // No separate head art: one plane is enough.
     return { front: frontLevels.get(0), back: backLevels?.get(0) || null };
   }
 
@@ -2606,7 +2608,7 @@
     const appearanceChanged = options.refreshCombatAimAnchor === true || nextSource !== root.userData.sourceCanvas || Object.prototype.hasOwnProperty.call(options, 'backCanvas');
     if (appearanceChanged && !options.preserveCombatAimAnchor) refreshCombatAimAnchor(root, nextSource, cfg().handAttachAlphaThreshold);
     root.userData.sourceCanvas = nextSource;
-    const layers = root.userData.neckRig?.portraitLayers; // Children: the base plane shows only the body run of each composite.
+    const layers = root.userData.neckRig?.portraitLayers; // The base plane shows only the body run of each composite.
     const bodyOf = canvas => layers ? window.PortraitHeadLayers.levelsOf(canvas)?.get(0) || null : canvas; // Null: a caller painted without runs; keep the current art rather than drawing the head twice.
     const frontBody = bodyOf(nextSource);
     if (frontBody) {
@@ -2682,7 +2684,7 @@
     makeSpriteMaterial,
     refreshSinglePlaneAvatarModel,
     linkPortraitCoverageRoot,
-    portraitLayerMeshes: root => root?.userData?.neckRig?.portraitLayers?.meshes || [], // Children's extra head/body planes (js/portrait-head-layers.js); empty for everyone else.
+    portraitLayerMeshes: root => root?.userData?.neckRig?.portraitLayers?.meshes || [], // Extra head/body planes (js/portrait-head-layers.js); empty for everyone else.
     portraitFaceMeshes: root => portraitCoverageRoots.get(root) || (root?.userData?.neckRig?.skinnedPlane ? [root.userData.neckRig.skinnedPlane] : (root?.userData?.portraitAssembly?.children || []).filter(mesh => mesh.isMesh)), // Exact live faces, including extracted hostile meshes.
     buildAnimalPlaneAvatarModel,
     animalSourceTextureSnapshot: () => {

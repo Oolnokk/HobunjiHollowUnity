@@ -10,10 +10,10 @@
   const base = selfUrl || new URL('./js/', location.href);
   const needsAgeAuthoring = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname); // Only the editor needs family age defaults ahead of lineup.
   const urls = [
-    new URL('../config/character-rig-scale-defaults.js?v=20261221h798d033', base).href,
+    new URL('../config/character-rig-scale-defaults.js?v=20261226h2dc80c6', base).href,
     ...(needsAgeAuthoring ? [
       new URL('../config/romance-config.js?v=20261127infantHead65', base).href, // Authoring stage defaults precede lineup registration.
-      new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
+      new URL('character-age-rig-config.js?v=20261226h2f136a2', base).href, // Shared runtime/author age proportions.
     ] : []),
     new URL('mammakhbuur-species-runtime.js?v=20261221hcc60c37', base).href,
     new URL('nuhongan-species-runtime.js?v=20261221h488a347', base).href,
@@ -29,12 +29,12 @@
     new URL('boney-shinjimi-skeleton-species-runtime.js?v=20261219hdae1afa', base).href,
     new URL('maskbound-guardian-species-runtime.js?v=20261219h9bdb3c7', base).href,
     new URL('porakaneki-species-runtime.js?v=20261219h8c5076d&rearHead=1', base).href,
-    new URL('character-rig-scale.js?v=20261221h4ee5f20', base).href,
-    new URL('character-rig-scale-avatar-runtime.js?v=20261126neckAudit2', base).href,
+    new URL('character-rig-scale.js?v=20261227hbd38af3', base).href,
+    new URL('character-rig-scale-avatar-runtime.js?v=20261227h6ca0d75', base).href,
     new URL('maoao-arm-tint-runtime.js?v=20260907a', base).href,
     new URL('shoulder-camera-character-framing.js?v=20261224h29790b1', base).href,
     new URL('shoulder-camera-reset-button.js?v=20261007h767d135', base).href,
-    new URL('character-scale-comparison-host-bridge.js?v=20261221h179e645', base).href,
+    new URL('character-scale-comparison-host-bridge.js?v=20261226h5200821', base).href,
     new URL('character-scale-comparison.js?v=20261226h246b315', base).href,
     new URL('character-scale-comparison-body-input-guard.js?v=20261126neckAudit2', base).href,
     new URL('character-scale-comparison-presentation.js?v=20261126neckAudit2', base).href,

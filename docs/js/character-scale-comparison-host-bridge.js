@@ -281,8 +281,11 @@
       'kenkari::female': [{ x: 1.1, y: 1.1, head: 1, offsetY: 0 }],
     }[key];
     const scale = normalizedRigScale(value); // Current fields are normalized once before comparing with the old shipped defaults.
+    const shipped = window.HobunjiCharacterRigScaleDefaults, shippedBody = shipped?.previousBodyScales?.[key]; // Body scales before adults went to 1:1.
+    const [ownSpecies, ownGender] = key.split('::'), current = shippedBody && shipped.scaleFor?.(ownSpecies, ownGender);
+    const candidates = [...(previous || []), ...(current ? [{ ...shippedBody, head: current.head, offsetY: current.offsetY }] : [])];
     const matches = candidate => Object.keys(candidate).every(field => Math.abs(scale[field] - candidate[field]) <= 0.000051);
-    if (!previous || !scale || !previous.some(matches)) {
+    if (!scale || !candidates.some(matches)) {
       return { value, upgraded: false }; // Preserve genuinely edited values, including the uploaded custom male Longoran.
     }
     const [species, gender] = key.split('::');
@@ -290,8 +293,9 @@
     if (!next) return { value, upgraded: false };
     const hand = normalizedRigScaleNumber(value?.handScale), foot = normalizedRigScaleNumber(value?.footScale);
     const authoredParts = Object.fromEntries(limbAxisFields.filter(field => scale[field]).map(field => [field, scale[field]])); // Preserve explicit XYZ edits through legacy body migration.
-    const customNuhonganLeg = species === 'nuhongan' && scale.legLength != null && Math.abs(scale.legLength - scale.y) > 0.000051; // An independently edited leg length is not a stale copy of the old body height.
-    return { value: { ...next, ...(customNuhonganLeg ? { legLength: scale.legLength } : {}), ...(hand != null ? { handScale: hand } : {}), ...(foot != null ? { footScale: foot } : {}), ...authoredParts }, upgraded: true }; // Keep separately authored hand/foot sizes.
+    const fromShippedBody = matches(candidates[(previous || []).length] || { x: NaN }); // Saved by a build with separate leg lengths: a differing one was edited.
+    const customLeg = (fromShippedBody && scale.legLength != null) || species === 'nuhongan' && scale.legLength != null && Math.abs(scale.legLength - scale.y) > 0.000051; // An independently edited leg length is not a stale copy of the old body height.
+    return { value: { ...next, ...(customLeg ? { legLength: scale.legLength } : {}), ...(hand != null ? { handScale: hand } : {}), ...(foot != null ? { footScale: foot } : {}), ...authoredParts }, upgraded: true }; // Keep separately authored hand/foot sizes.
   }
 
   function migrateStoredPartAxesOnce() {

@@ -150,4 +150,10 @@ assert.match(authorSource, /HobunjiCharacterAgeRigConfig\?\.composePreviewScale/
 assert.match(authorSource, /HobunjiCharacterAgeRigConfig\?\.applyOnThisDevice/, 'the Apply action must actually activate shared runtime values');
 assert.match(authorSource, /HobunjiCharacterAgeRigConfig\?\.restoreRepositoryOnThisDevice/, 'Reset must reach the live config, not just local preview');
 
+{ // Babies and toddlers stay on the adult body they were authored on; the child stage follows the live adult.
+  const live = { x: 1, y: 1, legLength: 2.45, head: 1, offsetY: 0 };
+  const young = initial.api.rigScaleFor('toddler', 'longoran', 'male', live);
+  assert.deepEqual([young.x, young.y, young.legLength], [1.015, 2.45, 2.45]);
+  assert.equal(initial.api.rigScaleFor('child', 'longoran', 'male', live), live);
+}
 console.log('PASS age rig parity: default and applied config, game child records, hand/foot modifiers, same-site reload, malformed data, and preview composition');

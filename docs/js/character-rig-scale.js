@@ -517,7 +517,9 @@
     const compositor = window.ActorRigCompositor;
     const found = findNeckRig(parent);
     if (compositor && (!compositor.canWriteSolvedTransform(parent, 'scale') || !canApplyHeadCompensation(found, compositor))) return false;
-    const resolved = normalizeExplicitScale(explicitScale, scaleFor(species, gender));
+    let resolved = normalizeExplicitScale(explicitScale, scaleFor(species, gender));
+    const childBody = found?.node?.userData?.childRigBody; // Babies and toddlers stay on the body they were authored against.
+    if (childBody && !resolved.ageComposed) resolved = { ...resolved, x: childBody.x, y: childBody.y, portraitHeight: childBody.y };
     const artHeightCorrection = pixelHeightCorrectionFor(species, gender); // Source-PNG measured crown calibration; defaults to 1 before artwork has loaded.
     const corrected = artHeightCorrection === 1 ? resolved : {
       ...resolved, y: resolved.y * artHeightCorrection,
@@ -773,8 +775,12 @@
       // parent by this point, so the head-compensation lookup inside
       // applyToParent finds it. Age comes from the NPC's authored aging block
       // (see ageFor) so this reapplication keeps the build-time hunch.
-      if (!rigScaleInheritedFor(parent)) applyToParent(rigScaleRootFor(parent), options.speciesId || options.profile?.speciesId || options.profile?.species, options.gender || options.profile?.gender, null, ageFor(options));
-      return base(THREE, parent, options);
+      if (rigScaleInheritedFor(parent)) return base(THREE, parent, options);
+      const root = rigScaleRootFor(parent);
+      applyToParent(root, options.speciesId || options.profile?.speciesId || options.profile?.species, options.gender || options.profile?.gender, null, ageFor(options));
+      const rig = base(THREE, parent, options);
+      root?.userData?.hobunjiAfterScaledHandAttach?.(); // A preview that shows another scale (age stages) puts it back.
+      return rig;
     };
     Object.assign(wrapped, base);
     wrapped.__hobunjiCharacterRigScaleWrapped = true;

@@ -804,14 +804,16 @@
     const backCanvas = Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize });
     const headCanvas = Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize });
     const childRecord = window.HobunjiOnboarding?.creatorSessionInfo?.()?.child ? { role: 'child' } : null;
-    const childFront = childRecord && window.PortraitHeadLayers ? Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize }) : null;
-    if (childFront) { // Child sessions need the head/body layers recorded; the 2D creator canvas was painted without them.
+    const layeredFront = window.PortraitHeadLayers ? Object.assign(document.createElement('canvas'), { width: portraitSize, height: portraitSize }) : null;
+    if (layeredFront) { // The 2D creator canvas was painted without the separate head/body art; record it and hand it over.
       window.PortraitHeadLayers.mark(profile, childRecord);
-      await window.NpcAvatarPreview.renderProfileToCanvas(childFront, profile, { forceEyesOpen: true });
+      await window.NpcAvatarPreview.renderProfileToCanvas(layeredFront, profile, { forceEyesOpen: true });
     }
     await window.NpcAvatarPreview.renderProfileToCanvas(backCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
     await window.NpcAvatarPreview.renderProfileToCanvas(headCanvas, profile, { onlyHeadSprite: true, forceEyesOpen: true });
     if (buildGeneration !== previewBuildGeneration || previewScene !== sceneState || !sceneState.canvas.isConnected) return;
+
+    if (layeredFront && !childRecord) window.PortraitHeadLayers.copy(frontCanvas, layeredFront);
 
     clearAvatarFromPreview(sceneState);
     const THREE = sceneState.THREE;
@@ -820,7 +822,7 @@
 
     const avatarCfg = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar || {};
     const baseWidth = Number(avatarCfg.worldModelWidth) > 0 ? Number(avatarCfg.worldModelWidth) : 0.9;
-    const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, childFront || frontCanvas, {
+    const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, layeredFront && !childRecord ? frontCanvas : layeredFront || frontCanvas, {
       backCanvas,
       headCanvas,
       neckRig: true,

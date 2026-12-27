@@ -52,17 +52,17 @@ const api = context.HobunjiCharacterRigScale;
 const worldFactor = api.worldVisualScale(); // Approved uploaded adult dimensions use their exact parent scale without an abandoned global height multiplier.
 const scaled = (...values) => values.map(value => value * worldFactor); // Used in runtime parent-scaling expectations below.
 assert(api, 'whole-rig scale API must install');
-assert.strictEqual(profile.anatomy.rigScaleX, 0.8168, 'live shared rig profiles must receive the authored x default when no override exists');
-assert.strictEqual(profile.anatomy.rigScaleY, 1.089, 'live shared rig profiles must receive the authored y default when no override exists');
+assert.strictEqual(profile.anatomy.rigScaleX, 1, 'live shared rig profiles must receive the authored x default when no override exists');
+assert.strictEqual(profile.anatomy.rigScaleY, 1, 'live shared rig profiles must receive the authored y default when no override exists');
 assert.strictEqual(profile.anatomy.headScale, 0.726, 'live shared rig profiles must receive the authored head default when no override exists');
 assert.strictEqual(profile.anatomy.headOffsetY, 0, 'live shared rig profiles must receive the authored offsetY default when no override exists');
 assert.deepStrictEqual(plain(api.scaleFor('mao-ao', 'male')), authoredDefaults['mao-ao::male']);
-assert.strictEqual(api.scaleFor('mao-ao', 'male').portraitHeight, 1.089, 'the legacy Height slider migrates to explicit portrait height');
-assert.strictEqual(api.scaleFor('mao-ao', 'male').legLength, 1.089, 'the old Height value also initializes leg length, preserving older saved silhouettes');
+assert.strictEqual(api.scaleFor('mao-ao', 'male').portraitHeight, 1, 'portrait height is the body scale');
+assert.strictEqual(api.scaleFor('mao-ao', 'male').legLength, 1.089, 'legs keep their authored length independent of the 1:1 body');
 profile.anatomy.legLengthScale = 1.45; // Independent leg length is stored on the real shared species/gender anatomy profile.
 assert.strictEqual(api.scaleFor('mao-ao', 'male').legLength, 1.45, 'new leg length can diverge from portrait height');
-assert.strictEqual(api.scaleFor('mao-ao', 'male').y, 1.089, 'leg edits must not modify the original portrait height');
-assert(Math.abs(api.legLengthRatioFor('mao-ao', 'male') - 1.45 / 1.089) < 1e-9,
+assert.strictEqual(api.scaleFor('mao-ao', 'male').y, 1, 'leg edits must not modify the original portrait height');
+assert(Math.abs(api.legLengthRatioFor('mao-ao', 'male') - 1.45) < 1e-9,
   'the leg solver receives hip-to-foot reach divided by portrait height, without double-applying global Y scale');
 delete profile.anatomy.legLengthScale; // Restore default profile before existing game-wide scale regression fixtures.
 
@@ -88,7 +88,7 @@ function makeParent(neckJoint = null, modelHeight = null) {
 
 const parent = makeParent();
 api.applyToParent(parent, 'mao-ao', 'male');
-assert.deepStrictEqual([parent.scale.x, parent.scale.y, parent.scale.z], scaled(0.8168, 1.089, 0.8168));
+assert.deepStrictEqual([parent.scale.x, parent.scale.y, parent.scale.z], scaled(1, 1, 1));
 
 // Changing an explicit authored/imported legacy value must override the default without
 // multiplying the previous result cumulatively, and still resolves uniformly on every axis.

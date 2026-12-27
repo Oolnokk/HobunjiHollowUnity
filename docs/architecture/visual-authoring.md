@@ -10,13 +10,16 @@ Authored with `docs/tools/beard-hood-cutout/` (Tools hub → Assets → Beard + 
 
 The portrait remains authored 2D artwork. Do **not** introduce a 3D beard, head rig, new X-ray layer, or extra portrait silhouette planes for beard/hood interactions.
 
-**One exception, children only:** babies, toddlers and children draw head art (head, eyes, hair, beard, mask, hood, hat) and body art (torso, arms, clothing, pauldrons, tail) on separate stacked portrait planes, so their larger heads scale without dragging the shoulders or squashing hair, hoods and beards. `js/portrait-head-layers.js` is the only owner.
+**One exception:** the player, townsfolk and other NPCs, and children of every stage draw head art (head, eyes, hair, beard, mask, hood, hat) and body art (torso, arms, clothing, pauldrons, tail) on separate stacked portrait planes, so heads are sized without dragging the shoulders or squashing hair, hoods and beards. `js/portrait-head-layers.js` is the only owner.
 
 - `portrait-utils.js` records the ordinary draw order as alternating head/body runs. The composite canvas stays complete, and everything that measures a portrait still reads it. A new draw stage must call `part('head' | 'body', …)` in both the front and behind views.
-- Code that copies portrait pixels to another canvas must also call `PortraitHeadLayers.copy(target, source)`; code that builds a child's profile must call `PortraitHeadLayers.mark(profile, record)` before rendering.
+- Code that copies portrait pixels to another canvas must also call `PortraitHeadLayers.copy(target, source)`; code that builds a profile for a world avatar must call `PortraitHeadLayers.mark(profile, record)` before rendering.
 - Every plane keeps the portrait's full size, coordinates, grid and skeleton. Head art uses the ordinary portrait skin, including its head-scale falloff below the neck; body art uses the same skin with no head scale. Do not refit or reshape either one.
 - Babies and toddlers of every species wear the female Kenkari torso and painted arms in their species' colours; male Kenkari, male Mashtzarr and males of species descended from either (`parentSpecies`) wear the male Kenkari's. `js/portrait-young-body.js` owns this and its per-species, per-gender offsets (`x`, `y`, `sx`, `sy`); torso clothing, overwear and pauldrons use their Kenkari variants and the same offset. Draw new body art through `drawBodyPart` in `portrait-utils.js`.
-- Adults keep the single plane. Statues of children also use the single composite.
+- Code that changes a portrait plane's `renderOrder` must use `PortraitHeadLayers.setRenderOrder(plane, order)`, so the head planes keep their painted order in the new slot.
+- Split two-card enemies (`combat-bandit.js`) and statues keep the single composite.
+- Adult portrait **bodies are drawn 1:1 with their art** (`x` and `y` are 1), except Engh-sho, Longoran and Nuhongan, which are deformed on purpose. Do not "correct" those three. Values live in `config/character-rig-scale-defaults.js`; other size differences come from the art, head size, head offset and leg length. Babies and toddlers stay on the earlier adult body they were fitted to (`adultReference` in `js/character-age-rig-config.js`).
+- Full Character Scale must show each age stage as gameplay builds it, including the baby and toddler body art. Sideways hand anchors follow a young body's width, not its height (`widthRatio` in `js/procedural-hand-scale-free-world.js`).
 
 - Facial-hair cosmetics may author `hoodCutoutMask` (200×200 run-length encoded pixels) requesting removal of front-hood pixels. A hood cosmetic may independently author `beardCutoutAllowedMask` in the same logical portrait coordinates.
 - A **missing** hood permission mask is backward-compatible: beard requests may remove any occupied front-hood pixel. An explicit **empty** mask protects all front-hood pixels. Painted partial masks permit only marked hood pixels to be removed.

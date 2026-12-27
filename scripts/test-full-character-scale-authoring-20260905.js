@@ -28,7 +28,9 @@ for (const [species,genders] of Object.entries(approved)) for (const [gender,imp
   const key = species+'::'+gender;
   const saved = canonical.uploadedScaleRestoreValues[key];
   assert(saved,key+' is included in approved imported profiles');
-  for (const field of ['x','y','legLength','head','offsetY'])
+  const deformed = ['engh-sho','longoran','nuhongan'].includes(species); // Shaped on purpose; other adult bodies are drawn as painted.
+  for (const field of ['x','y']) close(saved[field],deformed ? imported[field] : 1,key+' body '+field);
+  for (const field of ['legLength','head','offsetY'])
     close(saved[field],imported[field],key+' '+field+' matches uploaded source exactly');
   const extremityMultiplier = ['mao-ao', 'mao-ao-skeleton'].includes(species) ? 1.1 : 1; // Dec 12 explicitly enlarged Mao'ao and its transform-equivalent skeleton by 10%.
   assert(Math.abs(saved.handScale - imported.handScale * (imported.x + imported.y) / 2 * extremityMultiplier) < 1e-8, key+' baked hand');

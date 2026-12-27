@@ -525,6 +525,7 @@
       // Fallback for a skinned material swapped after the gameplay update.
       return /(?:^|_)back(?:_|$)/i.test(item.material?.name || '') ? 'owner-back' : 'owner-front';
     }
+    if (mesh.userData?.portraitHeadLayer != null && pairedOwnerOverflowFaces.has(mesh)) return /(?:^|_)back(?:_|$)/i.test(item.material?.name || '') ? 'owner-back' : 'owner-front'; // Both faces on one mesh, like the portrait itself.
     return pairedOwnerOverflowFaces.get(mesh)||null; // Only the bounded owner assembly discovered at sync, never a name match elsewhere.
   }
 
@@ -564,9 +565,10 @@
         const face=/(?:^|_)(front|back)(?:_|$)/i.exec(mesh.name||'')?.[1];
         if(face)visit(mesh,'owner-'+face.toLowerCase());
       }
+      for(const mesh of root?.userData?.neckRig?.portraitLayers?.meshes||[])visit(mesh,'owner-front'); // Separate head planes; the drawn material names the real face.
     }
     const firstParent=front?.parent,secondParent=back?.parent;
-    for(const parent of [firstParent,secondParent===firstParent?null:secondParent]){
+    for(const parent of [firstParent,secondParent===firstParent?null:secondParent,front]){ // `front` itself carries the separate head planes and their rear overlays.
       for(const mesh of parent?.children||[]){
         if(!mesh?.isMesh || mesh===front || mesh===back)continue;
         const face=mesh.userData?.shattercaskRearOverlay===true?'back':
@@ -769,6 +771,10 @@
     setShoulderPartDepthWrite(state.backMaterial, false);
     if (state.frontMesh) state.frontMesh.renderOrder = ownerFrontOrder;
     if (state.backMesh && state.backMesh !== state.frontMesh) state.backMesh.renderOrder = ownerBackOrder;
+    for (const mesh of pairedOwnerOverflowFaces.keys()) if (mesh.userData?.portraitHeadLayer != null) { // Head planes keep their painted order just around the portrait's.
+      if (!pairedOwnerOriginals.has(mesh)) pairedOwnerOriginals.set(mesh, { renderOrder: mesh.renderOrder });
+      mesh.renderOrder = ownerFrontOrder + mesh.userData.portraitHeadLayer * 0.001;
+    }
     for (const [mesh, face] of [[avatar?.frontPlane, 'front'], [avatar?.backPlane, 'back']]) {
       if (!mesh) continue;
       setShoulderPartDepthWrite(mesh.material, false);

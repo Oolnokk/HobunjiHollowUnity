@@ -906,7 +906,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     const stage = previewAgeValues(entry,authored);
     const composed = window.HobunjiCharacterAgeRigConfig?.composePreviewScale?.(authored, stage, entry, ageMode === 'adult' ? {} : lineupConvergenceBasis())
       || { x: authored.x * (stage.width ?? stage.body), y: authored.y * (stage.height ?? stage.body), head: authored.head * stage.head, offsetY: authored.offsetY };
-    composed.legLength = (Number(authored.legLength) > 0 ? Number(authored.legLength) : Number(authored.y) || 1) * (composed.y / (Number(authored.y) || 1));
+    composed.legLength = (Number(authored.legLength) > 0 ? Number(authored.legLength) : Number(authored.y) || 1) * (composed.y / (Number(ageMode !== 'adult' && individualAgeValues(entry).adultReference?.y) || Number(authored.y) || 1)); // Legs follow the stage's own factor, measured against the adult body it was authored on.
     const overall = overallFactorFor(entry); // Adult drafts apply outside stage composition, which starts from the neutral adult stage.
     if (ageMode === 'adult' && overall !== 1) Object.assign(composed, scaledAdult(composed, overall));
     if (ageMode !== 'adult' || overall !== 1) composed.ageComposed = true; // Derived preview multipliers can exceed the adult authoring bounds; both leg and portrait height follow the same factor.
@@ -986,6 +986,34 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     }, 250); // Bounded four-second fallback for slow mobile GLB/hand arrivals; not a permanent gameplay frame hook.
   }
 
+  const youngStageFor = mode => mode === 'baby' || mode === 'toddler' ? mode : null; // These stages are painted with their own body art.
+
+  let stageBodySync = null; // One rebuild pass at a time; it follows whatever stage is selected when each preview finishes.
+  function syncStageBodies() {
+    stageBodySync ||= (async () => {
+      const buildId = generation;
+      for (;;) {
+        const young = !!youngStageFor(ageMode);
+        const index = entries.findIndex(entry => !!entry.youngBody !== young);
+        if (index < 0 || buildId !== generation) return;
+        const old = entries[index];
+        const fresh = await buildPreviewEntry(old.rep, buildId);
+        if (!fresh || buildId !== generation) return;
+        try { old.spineGuide?.dispose?.(); old.feet?.dispose?.(); window.PNGPlaneAvatar?.disposeAvatarModel?.(old.model); }
+        finally { old.group.parent?.remove?.(old.group); }
+        entries[index] = fresh;
+        if (selected === old) { selected = fresh; syncSpineGuides(); }
+        for (const entry of entries) applyPreviewProportions(entry); // Seeding the new rig's anatomy config resets shared rigs to adult scale.
+        syncHandsOnce();
+        for (const entry of entries) syncAgeLimbs(entry, 'hand');
+        retryLateAgeLimbs();
+        relayoutForAge();
+      }
+    })().catch(error => console.warn('[full-character-scale] could not rebuild stage bodies', error))
+      .finally(() => { stageBodySync = null; });
+    return stageBodySync;
+  }
+
   function setAgeMode(nextMode) {
     if (!AGE_MODES.includes(nextMode) || (!active && !building)) return;
     stopLongoranWalk();
@@ -1007,6 +1035,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     retryLateAgeLimbs();
     relayoutForAge();
     frame(); // Explicit stage switch reframes the new whole lineup; slider movements never move the camera.
+    syncStageBodies();
     status(`Showing ${ageMode} proportions on ${entries.length} previews. Choose a species/gender to edit individual values; bake temporary lineup adjustments separately.`);
   }
 
@@ -1539,7 +1568,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     return { ...exportNpc, noPants: npc.noPants === true };
   }
 
-  async function buildPortrait(npc) {
+  async function buildPortrait(npc, youngStage = null) {
     await window.NpcAvatarPreview.ensurePortraitCosmetics({ assetBase: '../../assets/', configBase: '../../config/' });
     const exportNpc = previewPortraitExport(npc);
     let profile = window.NpcAvatarPreview.buildProfileFromNpcExport(exportNpc);
@@ -1550,6 +1579,8 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       });
     }
     if (!profile) throw new Error(`Could not build a portrait profile for ${npc.name || npc.id}.`);
+    const stageRecord = youngStage ? { ...npc, isChild: true, role: 'child', tags: [...(npc.tags || []), 'child'], childGrowthStage: youngStage } : npc;
+    window.PortraitHeadLayers?.mark(profile, stageRecord); // Same separate head planes and baby/toddler body as the game.
     const size = Number(window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.previewPortraitCanvasSize) || 200;
     const front = Object.assign(document.createElement('canvas'), { width: size, height: size });
     const back = Object.assign(document.createElement('canvas'), { width: size, height: size });
@@ -1569,7 +1600,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     return Number.isFinite(configured) && configured > 0 ? configured : 0.9;
   }
 
-  async function buildPreviewEntry(rep, buildId) {
+  async function buildPreviewEntry(rep, buildId, youngStage = youngStageFor(ageMode)) {
     const rigProfile = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[rep.key];
     if (!rigProfile) throw new Error(`Missing rig profile ${rep.key}.`);
     rigProfile.anatomy ||= {};
@@ -1584,7 +1615,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     const previewNpc = isChild(rep.npc)
       ? { ...rep.npc, isChild: false, role: 'adult', tags: (rep.npc.tags || []).filter(tag => String(tag).toLowerCase() !== 'child') }
       : rep.npc; // Child-only NPC donors must not pre-shrink the rig before the selected global age stage is applied.
-    const avatar = await buildPortrait(previewNpc); // Child-only donor cosmetics stay unchanged, but its limb metadata must not pre-shrink the adult reference.
+    const avatar = await buildPortrait(previewNpc, youngStage); // Child-only donor cosmetics stay unchanged, but its limb metadata must not pre-shrink the adult reference.
     if (buildId !== generation || !previewRoot) return null; // Exiting mid-network-load must never attach a stale mesh to a disposed comparison scene.
     const group = new THREE.Group(); // Preview-only parent used by portrait, hands, feet, and whole-character scale together.
     group.name = `FullScalePreview_${rep.key}`;
@@ -1640,9 +1671,11 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
       },
     }) || null; // Same orientation as gameplay: the portrait front, toes and spine hunch all face +Z (toward the lineup camera).
 
+    // Attaching hands fits them on the adult-scale rig; put this preview's stage scale back right after (hands can arrive late).
+    group.userData.hobunjiAfterScaledHandAttach = () => queueMicrotask(() => { if (entry?.group === group && group.parent) applyPreviewProportions(entry); });
     previewRoot.add(group);
     const measuredBeltline = Number(feet?.restPosteriorY) / modelHeight; // Shared model/leg floor-local coordinates: the unscaled hip divided by the unscaled top.
-    entry = { ...rep, previewNpc, group, model, feet, spineGuide: null, profile: rigProfile, avatarProfile: avatar.profile, portraitExport: avatar.exportNpc, frontCanvas: avatar.front,
+    entry = { ...rep, rep: { key: rep.key, species: rep.species, gender: rep.gender, npc: rep.npc }, youngBody: !!youngStage, previewNpc, group, model, feet, spineGuide: null, profile: rigProfile, avatarProfile: avatar.profile, portraitExport: avatar.exportNpc, frontCanvas: avatar.front,
       basePortraitY: model.position.y,
       beltlineBaseFraction: Number.isFinite(measuredBeltline) && measuredBeltline > .05 && measuredBeltline < .95 ? measuredBeltline : .5 }; // Never invent a modified hip ratio from authored portrait or leg scales. // Shared entry for late age-limb imports, the spine guide and pants.
     applyPreviewProportions(entry); // Preserve both age stage and independent portrait/leg authored scale at spawn.

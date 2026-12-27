@@ -14,7 +14,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 43; // Dec 21: Mashtzarr width/height/leg length/head/offset and hand-foot axes from Full Character Scale export (12). v42: Dec 14: Mashtzarr width/height/head/hand-foot axes from rig export (34). v41: Dec 14: Mashtzarr proportions from rig export (33) at each gender's previous height; 0.65 hand/foot axes. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
+  const VERSION = 44; // Dec 26: adult portrait bodies at 1:1, as painted, except Engh-sho, Longoran and Nuhongan. v43: Dec 21: Mashtzarr width/height/leg length/head/offset and hand-foot axes from Full Character Scale export (12). v42: Dec 14: Mashtzarr width/height/head/hand-foot axes from rig export (34). v41: Dec 14: Mashtzarr proportions from rig export (33) at each gender's previous height; 0.65 hand/foot axes. v40: Dec 13: Nuhongan adult dimensions and independent limb sizes reauthored 10% smaller than the original baseline.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
@@ -27,36 +27,57 @@
     male: Object.freeze({ x: 0.8905, y: 0.8905, z: 0.8905 }),
     female: Object.freeze({ x: 0.936, y: 0.936, z: 0.936 }),
   });
-  const MASHTZARR_MALE = Object.freeze({ x: 0.8152, y: 1.507, legLength: 1.507, head: 0.9521, offsetY: -0.095, hand: 1.1954956896551723, foot: 1.4047074353448277 }); // Export (12); hand/foot unchanged from rig export (34).
-  const MASHTZARR_FEMALE = Object.freeze({ x: 0.888, y: 1.4769, legLength: 1.1415, head: 0.8605, offsetY: -0.035, hand: 1.027801724137931, foot: 1.081896551724138 }); // Export (12); hand/foot unchanged from rig export (34).
+  const MASHTZARR_MALE = Object.freeze({ x: 1, y: 1, legLength: 1.507, head: 0.9521, offsetY: -0.095, hand: 1.1954956896551723, foot: 1.4047074353448277 }); // Export (12); hand/foot unchanged from rig export (34).
+  const MASHTZARR_FEMALE = Object.freeze({ x: 1, y: 1, legLength: 1.1415, head: 0.8605, offsetY: -0.035, hand: 1.027801724137931, foot: 1.081896551724138 }); // Export (12); hand/foot unchanged from rig export (34).
   const mashtzarrScale = v => Object.freeze({ x: v.x, y: v.y, legLength: v.legLength, head: v.head, offsetY: v.offsetY });
   const mashtzarrLimbs = v => Object.freeze([v.hand, v.foot]);
+  // v44: adult bodies are drawn at the size they were painted (x and y 1), except Engh-sho, Longoran and Nuhongan, whose
+  // proportions are deformed on purpose (user decision, 26 Dec). Head size, head offset, legs, hands and feet
+  // keep their own authored values. These are the v43 body scales they replaced: only for recognising untouched saves
+  // and stale limb axes, never for rendering.
+  const PREVIOUS_BODY_SCALES = Object.freeze({
+    'kenkari::male': Object.freeze({ x: 1.225, y: 1.225 }),
+    'kenkari::female': Object.freeze({ x: 1.1, y: 1.1 }),
+    'tletingan::male': Object.freeze({ x: 0.85, y: 0.85 }),
+    'tletingan::female': Object.freeze({ x: 0.915, y: 0.89 }),
+    'mao-ao::male': Object.freeze({ x: 0.8168, y: 1.089 }),
+    'mao-ao::female': Object.freeze({ x: 0.895, y: 0.94 }),
+    'mammakhbuur::male': Object.freeze({ x: 0.96, y: 1.69 }),
+    'mammakhbuur::female': Object.freeze({ x: 1.0153, y: 1.3331 }),
+    'harlyao::male': Object.freeze({ x: 0.96, y: 1.014 }),
+    'harlyao::female': Object.freeze({ x: 0.954, y: 0.972 }),
+    'harlyao-skeleton::male': Object.freeze({ x: 0.96, y: 1.014 }),
+    'harlyao-skeleton::female': Object.freeze({ x: 0.954, y: 0.972 }),
+    'mao-ao-skeleton::male': Object.freeze({ x: 0.8168, y: 1.089 }),
+    'mashtzarr::male': Object.freeze({ x: 0.8152, y: 1.507 }),
+    'mashtzarr::female': Object.freeze({ x: 0.888, y: 1.4769 }),
+  });
   // Original main parity was a historical checkpoint; the newer uploaded JSON is now authoritative.
   const VALUES = Object.freeze({ // Exact 18 canonical species/gender adults from the uploaded Full Character Scale export (3).
-    'kenkari::male': Object.freeze({"x":1.225,"y":1.225,"legLength":1.225,"head":1,"offsetY":0}),
-    'kenkari::female': Object.freeze({"x":1.1,"y":1.1,"legLength":1.1,"head":1,"offsetY":0}),
-    'tletingan::male': Object.freeze({"x":0.85,"y":0.85,"legLength":0.85,"head":0.8,"offsetY":0}),
-    'tletingan::female': Object.freeze({"x":0.915,"y":0.89,"legLength":0.89,"head":0.8824,"offsetY":0}),
+    'kenkari::male': Object.freeze({"x":1,"y":1,"legLength":1.225,"head":1,"offsetY":0}),
+    'kenkari::female': Object.freeze({"x":1,"y":1,"legLength":1.1,"head":1,"offsetY":0}),
+    'tletingan::male': Object.freeze({"x":1,"y":1,"legLength":0.85,"head":0.8,"offsetY":0}),
+    'tletingan::female': Object.freeze({"x":1,"y":1,"legLength":0.89,"head":0.8824,"offsetY":0}),
     'nuhongan::male': Object.freeze({"x":0.612,"y":0.57375,"legLength":0.57375,"head":0.72,"offsetY":0}),
     'nuhongan::female': Object.freeze({"x":0.6588,"y":0.60075,"legLength":0.60075,"head":0.79416,"offsetY":0}),
     'longoran::male': Object.freeze({"x":1.015,"y":2.45,"legLength":2.45,"head":1,"offsetY":-0.055}),
     'longoran::female': Object.freeze({"x":1.1303,"y":2.78,"legLength":2.78,"head":1.064,"offsetY":-0.055}),
     'engh-sho::male': Object.freeze({"x":0.7,"y":0.725,"legLength":0.725,"head":0.7895,"offsetY":0}),
     'engh-sho::female': Object.freeze({"x":0.745,"y":0.765,"legLength":0.765,"head":0.7895,"offsetY":0}),
-    'mao-ao::male': Object.freeze({"x":0.8168,"y":1.089,"legLength":1.089,"head":0.726,"offsetY":0}),
-    'mao-ao::female': Object.freeze({"x":0.895,"y":0.94,"legLength":0.94,"head":0.7813,"offsetY":0}),
+    'mao-ao::male': Object.freeze({"x":1,"y":1,"legLength":1.089,"head":0.726,"offsetY":0}),
+    'mao-ao::female': Object.freeze({"x":1,"y":1,"legLength":0.94,"head":0.7813,"offsetY":0}),
     'mashtzarr::male': mashtzarrScale(MASHTZARR_MALE), // Rig export (34).
     'mashtzarr::female': mashtzarrScale(MASHTZARR_FEMALE), // Rig export (34).
-    'mammakhbuur::male': Object.freeze({"x":0.96,"y":1.69,"legLength":1.69,"head":0.9771,"offsetY":-0.095}),
-    'mammakhbuur::female': Object.freeze({"x":1.0153,"y":1.3331,"legLength":1.3331,"head":0.8402,"offsetY":-0.02}),
-    'harlyao::male': Object.freeze({"x":0.96,"y":1.014,"legLength":1.014,"head":0.9474,"offsetY":0}),
-    'harlyao::female': Object.freeze({"x":0.954,"y":0.972,"legLength":0.972,"head":0.9474,"offsetY":0}),
+    'mammakhbuur::male': Object.freeze({"x":1,"y":1,"legLength":1.69,"head":0.9771,"offsetY":-0.095}),
+    'mammakhbuur::female': Object.freeze({"x":1,"y":1,"legLength":1.3331,"head":0.8402,"offsetY":-0.02}),
+    'harlyao::male': Object.freeze({"x":1,"y":1,"legLength":1.014,"head":0.9474,"offsetY":0}),
+    'harlyao::female': Object.freeze({"x":1,"y":1,"legLength":0.972,"head":0.9474,"offsetY":0}),
   });
   const UPLOADED_AUXILIARY_SILHOUETTES = Object.freeze({ // The other eight authored actors share the same restored import source.
     'boney-shinjimi-skeleton::male': Object.freeze({"x":1,"y":1,"legLength":1,"head":1,"offsetY":0}),
-    'harlyao-skeleton::male': Object.freeze({"x":0.96,"y":1.014,"legLength":1.014,"head":0.9474,"offsetY":0}),
-    'harlyao-skeleton::female': Object.freeze({"x":0.954,"y":0.972,"legLength":0.972,"head":0.9474,"offsetY":0}),
-    'mao-ao-skeleton::male': Object.freeze({"x":0.8168,"y":1.089,"legLength":1.089,"head":0.726,"offsetY":0}),
+    'harlyao-skeleton::male': Object.freeze({"x":1,"y":1,"legLength":1.014,"head":0.9474,"offsetY":0}),
+    'harlyao-skeleton::female': Object.freeze({"x":1,"y":1,"legLength":0.972,"head":0.9474,"offsetY":0}),
+    'mao-ao-skeleton::male': Object.freeze({"x":1,"y":1,"legLength":1.089,"head":0.726,"offsetY":0}),
     'maskbound-guardian::male': Object.freeze({"x":1,"y":1,"legLength":1,"head":1,"offsetY":0}),
     'nohuknuk::male': Object.freeze({"x":1,"y":1,"legLength":1,"head":1,"offsetY":0}),
     'omgurku::male': Object.freeze({"x":1,"y":1,"legLength":1,"head":1,"offsetY":0}),
@@ -159,8 +180,9 @@
   function migrateLegacyPartAxes(species, gender, part, axes) {
     const baseline = UPLOADED_SCALE_RESTORE[`${normalizeSpecies(species)}::${normalizeGender(gender)}`];
     if (!baseline || !axes) return axes;
+    const previousBody = PREVIOUS_BODY_SCALES[`${normalizeSpecies(species)}::${normalizeGender(gender)}`] || baseline;
     const next = partAxesFor(species, gender, part);
-    const oldMean = normalizeSpecies(species) === 'nuhongan' ? (normalizeGender(gender) === 'female' ? 0.69975 : 0.65875) : (baseline.x + baseline.y) / 2; // Only used once to recognize stale saved v35 defaults, never for rendering.
+    const oldMean = normalizeSpecies(species) === 'nuhongan' ? (normalizeGender(gender) === 'female' ? 0.69975 : 0.65875) : (previousBody.x + previousBody.y) / 2; // Only used once to recognize stale saved v35 defaults, never for rendering.
     const old = next.x * oldMean;
     return ['x', 'y', 'z'].every(axis => Math.abs(Number(axes[axis]) - old) <= .000051) ? next : axes;
   }
@@ -197,6 +219,7 @@
     version: VERSION,
     coordinateSpace: 'character-floor-parent',
     values: VALUES,
+    previousBodyScales: PREVIOUS_BODY_SCALES,
     uploadedScaleRestoreValues: UPLOADED_SCALE_RESTORE, // All 26 user-approved adult scale+limb values for importing and stale-save migration.
     nuhonganPartScaleAxes: NUHONGAN_PART_SCALE_AXES,
     nuhonganHandScaleAxes: NUHONGAN_HAND_SCALE_AXES,
