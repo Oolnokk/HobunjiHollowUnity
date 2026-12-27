@@ -174,7 +174,7 @@ capped.setLootRandom(.2); // Fail the bonus manual's 15% roll; otherwise this wo
 capped.started[0].onSuccess({bonusDrops:2});
 assert.equal(capped.claimed.length,1,'capped trinket pools do not award duplicate lockpick bonus trinkets');
 assert.equal(capped.inventory.tinBar,3,'both capped trinket bonuses become actual metal rewards');
-assert.equal(capped.manualRolls.length,2,'each earned lockpick bonus independently checks for a manual');
+assert.equal(capped.manualRolls.length,0,'failed bonus chance never requests a manual key');
 const manualBonus = harness(0);
 manualBonus.dig().onAction('obj_open_treasure_chest');
 manualBonus.setLootRandom(.01); // A winning bonus roll grants a manual instead of trinket or metal.
