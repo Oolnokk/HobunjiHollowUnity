@@ -197,6 +197,15 @@ noBonus.dig().onAction('obj_open_treasure_chest');
 noBonus.started[0].onSuccess({bonusDrops:0});
 assert.equal(noBonus.manualRolls.length,0,'ordinary chest opening does not reroll its saved manual');
 
+const fullMetals = harness(0.999); // An earned material bonus must not vanish when its corresponding Pack stack is full.
+fullMetals.dig().onAction('obj_open_treasure_chest');
+fullMetals.inventory.tinBar = 999;
+fullMetals.setLootRandom(.99); // Above the manual and boosted trinket chances, so this bonus chooses metal/gold.
+const regularGold = fullMetals.placement.loot.gold;
+fullMetals.started[0].onSuccess({bonusDrops:1});
+assert.equal(fullMetals.inventory.tinBar,999,'full metal stacks are never overfilled by a bonus');
+assert.equal(fullMetals.inventory.gold,regularGold+12,'full metal stacks convert the earned bonus to gold');
+
 const disabledMetals = harness(0.999, null, true); // Simulates an editor-authored metalBars entry explicitly disabled while rolling a rare Ancient chest.
 assert.equal(disabledMetals.placement.tier, 4);
 assert.equal(disabledMetals.placement.loot.metalKeys.length, 0, 'higher-tier extra bars respect a disabled base metal loot roll');
