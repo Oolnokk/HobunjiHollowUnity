@@ -14055,7 +14055,7 @@
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
           canUseRoofSpot(x, area) &&
           (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
-          || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same travel authority.
+          || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) || window.BoneyShinjimiWilderness?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp and moonlit house entrances resolve through the same travel authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
           _pendingSpotTransition = null;
           _transitionLatch = area + ':' + pc + ',' + pr; // One reminder per approach; stepping away rearms the exit.
@@ -14119,6 +14119,7 @@
       function performTravel(t) {
         if (window.JailSystem?.active?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
+        if (t.boneyHouse && window.BoneyShinjimiWilderness?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Nor a vanished hermit's door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
         if (t.target === 'exit_building') {
           exitBuilding(t); // Preserve the authored exit identity (roof hatch versus ground-level front door).
@@ -15455,6 +15456,7 @@
           id: rec?.id,
           restingExpression: rec?.restingExpression,
           clothingPatterns: rec?.clothingPatterns,
+          wornClothingItems: rec?.wornClothingItems, // Set on player stand-ins (cutscene, remote player) so their patterns survive.
           name: rec?.name || rec?.id || 'npc',
           appearance,
           equippedCosmetics: rec?.equippedCosmetics || [],
@@ -15583,7 +15585,7 @@
         }) || null;
         // Pants are a skinned mesh on the avatar that follows these procedural legs; attachToLegs hooks them into
         // legs.update()/dispose(), so every existing leg tick/teardown site drives them (js/pants-garment-renderer.js).
-        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
+        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, item: rec?.wornClothingItems?.find(item => item?.slot === 'pants'), cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
         if (legs && npcPants) {
           window.PantsGarmentRenderer?.attachToLegs(THREE, legs, {
             avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec?.id || rec?.name || 'npc', garmentId: npcPants.garmentId, meshBudget: 'npc', // Town NPCs use the capped garment grid.
@@ -39081,6 +39083,7 @@
                 appearance: playerProfile?.appearance,
                 equippedCosmetics: playerProfile?.equippedCosmetics || [],
                 appliedDyes: playerProfile?.appliedDyes || {},
+                wornClothingItems: playerProfile?.wornClothingItems,
               };
               const walker = await makeNpcWalker(fakeRec, { area, c: actor.worldC, r: actor.worldR });
               if (walker) {
