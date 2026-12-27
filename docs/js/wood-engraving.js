@@ -13,7 +13,7 @@
 // black-outline-enclosed cell gets the pattern at its own x offset.
 //
 // Saves: tools keep gearInventory.toolCarvings[itemKey]; clothing keeps
-// item.carving. Both are { pattern } or { patternLibraryId }, plus optional depth and meshScale.
+// item.carving. Both are { pattern } or { patternLibraryId }, plus optional depth, meshScale and a per-piece frame override.
 (() => {
   'use strict';
 
@@ -30,6 +30,13 @@
   const DEPTH = Object.freeze({ min: 70, max: 100, step: 10, standard: 70 });
   const PRE_THIN_PX = 8, PRE_PATTERN_SCALE = .6; // Engraving-only offsets applied at raster time, never written to reusable motifs.
   const PATTERN_SCALE = Object.freeze({ min: .4, max: 3.2, step: .01, standard: 1 }); // Same normalized scale as PatternAuthoring.
+  const FRAME_SHAPES = ['square', 'brick', 'diamond', 'triangle', 'trapezoid']; // Same set as PatternAuthoring's crop shapes.
+  const FRAME_FIELDS = [
+    { key: 'frameX', label: 'Frame X', min: -230, max: 230, step: 1, unit: 'px' },
+    { key: 'frameY', label: 'Frame Y', min: -230, max: 230, step: 1, unit: 'px' },
+    { key: 'frameRotationDeg', label: 'Frame rotation', min: -180, max: 180, step: 1, unit: '°' },
+    { key: 'frameScale', label: 'Frame scale', min: .05, max: 6, step: .01, unit: '×' },
+  ]; // Source-space crop controls, matching the editor's 230px sketch; .05 supports the shared reroll minimum.
   function depthOf(carving) {
     const depth = Number(carving?.depth ?? DEPTH.standard);
     return Number.isFinite(depth) ? Math.max(DEPTH.min, Math.min(DEPTH.max, depth)) : DEPTH.standard;
@@ -319,20 +326,62 @@
     return Number.isFinite(scale) ? Math.max(PATTERN_SCALE.min, Math.min(PATTERN_SCALE.max, scale)) : PATTERN_SCALE.standard;
   }
 
+  // Snapshot only the frame fields, migrating old reusable definitions exactly like the compositor.
+  function frameOf(carving, pattern = resolvePattern(carving)) {
+    if (!pattern) return null;
+    const modern = !!pattern.frameShape; // Legacy patterns used patternScale/translateX/Y to describe the crop.
+    const fields = {
+      frameShape: modern ? pattern.frameShape : pattern.repeatMode === 'grid' ? 'square' : 'triangle',
+      frameX: modern ? pattern.frameX : pattern.translateX,
+      frameY: modern ? pattern.frameY : pattern.translateY,
+      frameRotationDeg: modern ? pattern.frameRotationDeg : pattern.patternRotationDeg,
+      frameScale: modern ? pattern.frameScale : pattern.patternScale,
+      frameRandomBaseScale: pattern.frameRandomBaseScale,
+      ...carving?.frame,
+    };
+    const number = (value, fallback) => Number.isFinite(Number(value)) && value != null ? Number(value) : fallback;
+    const baseline = number(fields.frameRandomBaseScale, 0); // Stored with a reroll to avoid cumulative shrinkage after reopening.
+    return {
+      frameShape: FRAME_SHAPES.includes(fields.frameShape) ? fields.frameShape : 'square',
+      frameX: number(fields.frameX, 0),
+      frameY: number(fields.frameY, 0),
+      frameRotationDeg: number(fields.frameRotationDeg, 0),
+      frameScale: Math.max(.05, number(fields.frameScale, 1) || 1),
+      frameRandomBaseScale: baseline > 0 ? baseline : null,
+    };
+  }
+
+  function effectivePattern(carving, pattern = resolvePattern(carving)) {
+    if (!pattern) return null;
+    return { ...pattern, ...(carving?.frame ? frameOf(carving, pattern) : {}), meshScale: scaleOf(carving, pattern) };
+  }
+
+  function updateFrame(carving, patch) {
+    const frame = frameOf(carving); // A separate record avoids changing a reusable library entry or custom motif.
+    if (!frame) return carving;
+    return { ...carving, frame: { ...frame, ...patch, ...(Object.hasOwn(patch, 'frameScale') && !Object.hasOwn(patch, 'frameRandomBaseScale') ? { frameRandomBaseScale: null } : {}) } };
+  }
+
+  function randomizeCarvingFrame(carving, rnd = Math.random) {
+    const pattern = effectivePattern(carving);
+    const randomized = pattern && window.PatternQuickControls?.randomizeFrame?.(pattern, rnd); // Shared shrink-only scale and full-circle rotation algorithm.
+    return randomized ? { ...carving, frame: frameOf(null, randomized) } : carving;
+  }
+
   // Keep authored settings and the per-piece override separate from the invisible engraving adjustments.
   function carvingPattern(carving, kind, pattern = resolvePattern(carving)) {
     if (!pattern) return null;
     const thin = Number(pattern.motifThinPx); // Existing source-space signed thinning setting.
     const multiplier = Number(pattern.usageScaleMultiplier); // Preserve caller-specific motif density, including the tool-resolution compensation.
     return {
-      ...pattern,
+      ...effectivePattern(carving, pattern),
       motifThinPx: (Number.isFinite(thin) ? thin : 0) + PRE_THIN_PX,
       meshScale: scaleOf(carving, pattern),
       usageScaleMultiplier: (Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1) * PRE_PATTERN_SCALE * (kind === 'tool' ? TOOL_MOTIF_SCALE : 1),
     };
   }
 
-  function cacheKey(carving) { return carving ? JSON.stringify([carving.patternLibraryId || null, resolvePattern(carving), depthOf(carving), scaleOf(carving)]) : ''; }
+  function cacheKey(carving) { return carving ? JSON.stringify([carving.patternLibraryId || null, resolvePattern(carving), depthOf(carving), scaleOf(carving), carving.frame ? frameOf(carving) : null]) : ''; }
 
   const sizeOf = image => [image.naturalWidth || image.width || 1, image.naturalHeight || image.height || 1];
 
@@ -510,6 +559,16 @@
 
   function close() { overlay?.remove(); overlay = null; }
 
+  function frameControlsHTML() {
+    const options = FRAME_SHAPES.map(shape => `<option value="${shape}">${shape[0].toUpperCase() + shape.slice(1)}</option>`).join(''); // Same shape names as the full editor.
+    return `<div class="loomcraft-field"><button type="button" data-act="randomFrame">Randomize framing</button></div>
+      <details data-frame-controls class="pattern-quick-controls" style="margin:7px 0;padding:7px;border:1px solid #627d78;border-radius:8px">
+        <summary style="cursor:pointer;font-weight:650;margin-bottom:6px">Frame settings</summary>
+        <div class="loomcraft-field"><label for="engravingFrameShape">Frame shape</label><select id="engravingFrameShape" data-frame-shape aria-label="Frame shape">${options}</select></div>
+        ${FRAME_FIELDS.map(field => `<div class="loomcraft-field"><label for="engraving-${field.key}">${field.label} <span data-frame-value="${field.key}"></span></label><input id="engraving-${field.key}" type="range" data-frame-field="${field.key}" aria-label="${field.label}" min="${field.min}" max="${field.max}" step="${field.step}"></div>`).join('')}
+      </details>`;
+  }
+
   function openStation() {
     if (!deps) return false;
     close();
@@ -526,7 +585,7 @@
         <div class="loomcraft-body">
           <div>
             <div class="loomcraft-card loomcraft-operation"><h3>Piece to carve</h3><div class="loomcraft-field"><label>Wooden tool or clothing</label><select data-field="piece"></select></div><div class="loomcraft-note" data-piece-note>Looking over your gear…</div></div>
-            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><label for="engravingPatternScale">Pattern scale <span data-scale-value></span></label><input id="engravingPatternScale" type="range" data-field="scale" aria-label="Pattern scale" min="${PATTERN_SCALE.min}" max="${PATTERN_SCALE.max}" step="${PATTERN_SCALE.step}" value="${PATTERN_SCALE.standard}"></div><div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
+            <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><label for="engravingPatternScale">Pattern scale <span data-scale-value></span></label><input id="engravingPatternScale" type="range" data-field="scale" aria-label="Pattern scale" min="${PATTERN_SCALE.min}" max="${PATTERN_SCALE.max}" step="${PATTERN_SCALE.step}" value="${PATTERN_SCALE.standard}"></div>${frameControlsHTML()}<div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
           </div>
           <div class="loomcraft-preview-column"><div class="loomcraft-card"><h3>Preview</h3><div class="loomcraft-preview" data-preview><span class="loomcraft-note">Loading preview…</span></div></div><button class="loomcraft-craft" type="button" data-act="carve" disabled>Carve</button><div class="loomcraft-pattern-actions" style="margin-top:8px"><button class="loomcraft-craft" type="button" data-act="plane" disabled>Plane smooth</button></div></div>
         </div>
@@ -543,6 +602,22 @@
       scaleInput.value = String(scaleOf(carving));
       scaleInput.disabled = !carving;
       updateScaleLabel();
+    };
+    const frameControls = find('[data-frame-controls]'), frameShape = find('[data-frame-shape]'), randomFrame = find('[data-act="randomFrame"]'); // Outer frame UI.
+    const frameInputs = FRAME_FIELDS.map(field => ({ ...field, input: find(`[data-frame-field="${field.key}"]`), readout: find(`[data-frame-value="${field.key}"]`) })); // Resolve controls once, not during rendering.
+    const updateFrameLabel = field => { field.readout.textContent = Number(field.input.value).toFixed(field.key === 'frameScale' ? 2 : 0) + field.unit; };
+    const showFrame = carving => {
+      const frame = frameOf(carving); // Display the effective crop without baking any of its settings into the source motif.
+      frameControls.hidden = randomFrame.hidden = !frame;
+      frameShape.disabled = randomFrame.disabled = !frame;
+      if (frame) frameShape.value = frame.frameShape;
+      for (const field of frameInputs) {
+        field.input.disabled = !frame;
+        if (!frame) continue;
+        const value = frame[field.key]; // Rerolls use full-circle angles; the slider displays the equivalent signed angle.
+        field.input.value = String(field.key === 'frameRotationDeg' ? ((value + 180) % 360 + 360) % 360 - 180 : value);
+        updateFrameLabel(field);
+      }
     };
     window.PatternQuickControls?.addArrowButtons?.(root);
     const chosen = (carving, meshScale = Number(scaleInput.value)) => carving && { ...carving, depth: depthOf({ depth: depthInput.value }), meshScale }; // Both per-piece controls are saved only when carving.
@@ -594,6 +669,7 @@
       draft = piece.carving();
       showDepth(depthOf(draft));
       showScale(draft);
+      showFrame(draft);
       authorButton.disabled = false;
       fillPatterns();
       return refreshPreview();
@@ -605,17 +681,19 @@
       if (value !== '__custom') draft = value ? { patternLibraryId: value } : null;
       else draft = piece.customDraft;
       showScale(draft);
+      showFrame(draft);
       refreshPreview();
     };
     authorButton.onclick = async () => {
       const target = piece;
-      const initial = await editable(resolvePattern(draft));
-      if (overlay !== root || piece !== target) return;
+      const initialDraft = draft; // Prevent an offloaded motif resolving after the user changes selection.
+      const initial = await editable(resolvePattern(initialDraft));
+      if (overlay !== root || piece !== target || draft !== initialDraft) return;
       const library = window.PatternLibrary;
       window.PatternAuthoring?.openEditor({
         title: `Carve pattern — ${target.label}`,
         motifHint: 'Draw the shapes to carve. Only the wood is cut; metal, cord and ink are left alone.',
-        initialPattern: initial ? { ...initial, meshScale: scaleOf(chosen(draft), initial) } : initial,
+        initialPattern: effectivePattern(initialDraft, initial),
         initialPatternLibraryId: draft?.patternLibraryId || null,
         library: library ? {
           list: () => library.listAvailable(),
@@ -626,8 +704,9 @@
         renderPreview: data => target.render(chosen({ pattern: data }, scaleOf({ pattern: data }))),
         onSave: (data, libraryId) => {
           if (!data || overlay !== root || piece !== target) return false;
-          draft = { ...record(data, libraryId), meshScale: scaleOf({ pattern: data }) };
+          draft = { ...record(data, libraryId), meshScale: scaleOf({ pattern: data }), ...(libraryId ? { frame: frameOf(null, data) } : {}) };
           showScale(draft);
+          showFrame(draft);
           target.customDraft = draft.pattern ? draft : target.customDraft;
           fillPatterns();
           refreshPreview();
@@ -643,8 +722,22 @@
       if (draft.pattern) piece.customDraft = draft;
       refreshPreview();
     };
+    const changeFrame = next => {
+      if (!piece || !draft || !next || next === draft) return;
+      draft = next;
+      if (draft.pattern) piece.customDraft = draft;
+      showFrame(draft);
+      refreshPreview();
+    };
+    randomFrame.onclick = () => changeFrame(randomizeCarvingFrame(draft));
+    frameShape.onchange = () => changeFrame(updateFrame(draft, { frameShape: frameShape.value }));
+    for (const field of frameInputs) {
+      field.input.oninput = () => updateFrameLabel(field); // Dragging is cheap; preview baking starts only on commit.
+      field.input.onchange = () => changeFrame(updateFrame(draft, { [field.key]: Number(field.input.value) }));
+    }
     showDepth(DEPTH.standard);
     showScale(null);
+    showFrame(null);
     carveButton.onclick = () => {
       if (!draft || !piece.apply(chosen(draft))) return;
       deps.showToast('Carved into the wood.', true);
@@ -655,6 +748,7 @@
       if (!piece.carving() || !piece.apply(null)) return;
       draft = null;
       showScale(draft);
+      showFrame(draft);
       relabel();
       fillPatterns();
       refreshPreview();
@@ -680,7 +774,7 @@
 
   const api = {
     TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
-    resolvePattern, scaleOf, carvingPattern, cacheKey, carve, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
+    resolvePattern, scaleOf, frameOf, effectivePattern, updateFrame, randomizeCarvingFrame, carvingPattern, cacheKey, carve, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
   };
   window.WoodEngraving = api;
 })();
