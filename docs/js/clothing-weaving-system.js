@@ -3123,6 +3123,7 @@
     return `${cachePrefix}|${width}x${height}|${colorHex}|${debugLabel}|${compactPatternCacheKey(JSON.stringify(renderable))}`
       + (options.inkOnly ? ':ink' : '')
       + (options.continuousSurface === true ? ':continuous' : '')
+      + (options.cellShiftX ? `:cellx${options.cellShiftX}` : '')
       + `:fused:${requestedFusedCount}`; // One hash covers every motif; outline mode also prevents cross-workflow cache poisoning.
   }
 
@@ -3216,7 +3217,8 @@
     const fusedCount = overpassIndex >= 0 ? overpassIndex : active.length; // Number of masks unioned under one perimeter.
 
     const directMaskPass = exactDirectMaskPass(active); // Exact garment trim masks must bypass every generic repeating-pattern translation/scaling seam.
-    const pad = patternWorkPad(directMaskPass);
+    const cellShiftX = directMaskPass ? 0 : Math.max(0, Math.round(Number(options.cellShiftX) || 0)); // Opt-in: cells shift sideways by this step instead of the small diagonal one.
+    const pad = patternWorkPad(directMaskPass) + cellShiftX * (CELL_OFFSET_CYCLE - 1); // Room for the widest sideways cell shift.
     const maskWidth = width + pad * 2, maskHeight = height + pad * 2;
     // Capture both source canvases synchronously, before any queue wait: callers
     // can edit their source while a bake is waiting. Defer the expensive RGBA
@@ -3269,7 +3271,7 @@
         ? active[overpassIndex].pattern.inkColorHex : null; // Same-color overpasses take the old single-pass fast path. // Optional per-instance slot-2 dye, shared across weaving, animal paint and furniture; older stacks retain one ink.
       const recipe = {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,
         anchored:active.map(({pattern})=>pattern.garmentFixed===true && pattern.tiling===false),
-        continuousSurface:options.continuousSurface===true,inkOnly:!!options.inkOnly,
+        continuousSurface:options.continuousSurface===true,inkOnly:!!options.inkOnly,cellShiftX,
         primaryRgb:hexRgb(primaryInkHex),overpassRgb:overpassInkHex?hexRgb(overpassInkHex):null,
         outlineWidth:scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[0]?.pattern,debugLabel,width,height),
         clearanceWidth:overpassIndex>=0?scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[overpassIndex]?.pattern,debugLabel,width,height)*overpassClearanceMultiplier(active[overpassIndex]?.pattern):0,
@@ -3376,7 +3378,7 @@
   // Shared by the existing pixel worker and standalone/local fallback. No DOM or canvas.
   async function composeWeavingPixels(data,recipe,readMask=null,yieldPixelWork=null) {
     const {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,anchored,continuousSurface,
-      inkOnly,primaryRgb,overpassRgb,outlineWidth,clearanceWidth,debugLabel,config,masks}=recipe;
+      inkOnly,primaryRgb,overpassRgb,outlineWidth,clearanceWidth,debugLabel,config,masks,cellShiftX}=recipe;
     const [r,g,b]=primaryRgb; // Both paths use the same authored ink values.
     // With no separate source, the overpass pass would otherwise read the primary ink as its "authored" shading.
     const shadeSourceData=recipe.shadeSourceData || (overpassRgb && overpassIndex >= 0 ? new Uint8ClampedArray(data) : data);
@@ -3405,7 +3407,7 @@
         if (!garmentMask[p]) continue;
         const x = p % width, y = (p / width) | 0;
         const off = patternCellOffset(cellLabels[p], directMaskPass || anchored[patternIndex] || continuousSurface); // Animal body and beard share the same atlas origin rather than independent fur-island shifts.
-        const mx = x + pad - off, my = y + pad - off; // Direct masks sample the exact authored (x,y); only reusable motifs receive per-cell visual variation.
+        const mx = x + pad - (cellShiftX ? off / CELL_OFFSET_STEP * cellShiftX : off), my = y + pad - (cellShiftX ? 0 : off); // Direct masks sample the exact authored (x,y); only reusable motifs receive per-cell visual variation.
         const mi = my * maskWidth + mx;
         if (paddedMaskData[mi]) mask[p] = 1;
         if (separator && paddedSeparatorData[mi]) separator[p] = 1;
@@ -3827,6 +3829,9 @@
     garmentPaintSettings, // Shared canonical non-tiling weaving settings for direct hood paint and future garment-space author tools.
     garmentPaintToMotif, // Inverts the exact mesh scale/rotation/offsets before a normal motif PNG is exported.
     garmentMotifToPaint, // Restores a saved full-canvas motif to the direct-paint surface using the same transform.
+    buildPatternOutlineMask, // The canonical thick black pattern border; wood carving reuses it.
+    scaledOutlineWidth,
+    injectStationStyles: injectStyles, // Loom panel styling shared with the Engraving Station.
     applyPatternToTintedImage, // Save-compatible single-pattern wrapper.
     applyPatternStackToTintedImage, // Shared primary+overpass and opt-in fused-primary compositor; slot 2 punches an authored 3×..12×-outline-width invisible clearance through slot 1 before black outlining.
     renderProfileWithWovenPatterns, // Stable adapter used by NpcAvatarPreview when later runtime wrappers replace the initially wrapped global renderer.

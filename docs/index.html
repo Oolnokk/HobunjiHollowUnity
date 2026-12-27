@@ -346,7 +346,7 @@
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261227h36ba7e0"></script>
+  <script src="js/pixel-work-yield.js?v=20261227h986805c"></script>
   <script src="js/tool-metal-recolor.js?v=20261225h13c5b5e"></script>
   <script src="js/metal-armor-system.js?v=20261215statueRevival1"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
@@ -546,7 +546,7 @@
   <script src="js/compendium-discovery.js?v=20261223hfbe98f9"></script>
   <script src="js/combat/resource-system.js?v=20261223hd2b939a"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
-  <script src="js/combat/knockback-collision-impact.js?v=20261213trapLunge3"></script>
+  <script src="js/combat/knockback-collision-impact.js?v=20261227h181590c"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
   <script src="js/combat/burning-entity-hazards.js?v=20261129perchedAudit1"></script>
   <!-- Burning Health presentation: reuses the authored campfire emitter on living actors and temporarily burning corpses. -->
@@ -565,13 +565,13 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
-  <script src="js/nearby-volume-collision.js?v=20261223hce251d9"></script>
+  <script src="js/nearby-volume-collision.js?v=20261227he3bdfe1"></script>
   <!-- Finite projectile cover heights for rock/tree/cavern tiles (extracted from game.js; init(deps) from game.js). -->
   <script src="js/projectile-tile-cover.js?v=20261015a"></script>
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
   <script src="js/movement-block-debug.js?v=20261206preciseAudit3"></script>
   <script src="js/area-footprint-blockers.js?v=20261207analytical2"></script>
-  <script src="js/world-collision.js?v=20261227hba323fa"></script> <!-- Canonical collision queries; native providers register as before. -->
+  <script src="js/world-collision.js?v=20261227he6a8503"></script> <!-- Canonical collision queries; native providers register as before. -->
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
   <!-- Ranged combat and HUD reticles, bandits, ghouls, minions, maskbound guardians and liches. Edit js/bootstrap/classic-groups/combat-enemies.js instead of this entrypoint. -->
@@ -865,7 +865,7 @@
        definition; used today by metal-craft-shop.js's authored
        verdigris-removal pattern service, meant to be reused later by a
        weaving/dye system. No deps injection, so load order doesn't matter. -->
-  <script src="js/wood-engraving.js?v=1"></script>
+  <script src="js/wood-engraving.js?v=20261227h2291a06"></script>
   <script src="js/pattern-authoring.js?v=20261213h9617047"></script>
   <!-- Character-saved pattern library (window.PatternLibrary) — the
        player's own saved motifs plus a small unlockable premade catalog,
