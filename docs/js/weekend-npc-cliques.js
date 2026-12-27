@@ -91,12 +91,42 @@
     const [c,r]=spots[member.i];
     return baseTarget(INN,c,r,'waiting for a seat with friends',{rotY:face(c,r,table.c,table.r)});
   }
+  // Friends who are near each other walk as a temporary group behind one leader
+  // (js/social-groups.js); at the venue everyone takes their own place.
+  const walkerOf = id => window.NpcActivityPlanner?.walkerFor?.(id);
+  const social = window.SocialGroups?.create({
+    kind: 'weekend-friends',
+    walker: walkerOf,
+    available: id => window.RomanceSystem?.getSpouse?.()?.npcId !== id && !window.NpcFollowing?.isCompanion?.(id),
+    leaderOf: ids => { const day=window.CalendarSystem.getRawDay(); return ids.reduce((best,id) => window.NpcAgenda.dailySeed(id,day,'clique-leader')<window.NpcAgenda.dailySeed(best,day,'clique-leader')?id:best); },
+    gameHour: () => window.CalendarSystem.getRawDay()*24+window.CalendarSystem.getHour(),
+    hash: text => Math.floor(window.NpcAgenda.dailySeed(text,0,'clique-group')*1000),
+  });
+  function followTarget(rec,member,day,slot) {
+    const found=social?.groupOf(rec.id,member.group.members);
+    if(!found||found.leaderId===rec.id) return null;
+    const leaderId=found.leaderId,walker=walkerOf(leaderId),position=walker?.root?.position;
+    const goal=venueTarget({id:leaderId},MEMBERS.get(leaderId),day,slot);
+    if(!position||!goal) return null;
+    if(walker.area===goal.area&&Math.hypot(position.x-goal.c-.5,position.z-goal.r-.5)<=2) return null; // Arrived: spread out to own seats.
+    const [dc,dr]=[[1,0],[-1,0],[0,1]][member.i];
+    const c=Math.floor(position.x)+dc,r=Math.floor(position.z)+dr;
+    const open=window.NpcPathfinding?.isNpcTileWalkable?.(walker.area,c,r)!==false;
+    return baseTarget(walker.area,open?c:Math.floor(position.x),open?r:Math.floor(position.z),'walking with friends',
+      {stationId:OWNER+':follow:'+rec.id,weekendClique:member.group.id,weekendVenue:goal.weekendVenue,weekendDay:day,weekendSlot:slot,groupLeaderId:leaderId});
+  }
   function targetFor(rec) {
     const member=MEMBERS.get(rec?.id);
     if(!member||rec.dead||rec.deceased||rec.visitorPresence||window.RomanceSystem?.getSpouse?.()?.npcId===rec.id) return null;
     const time=currentSlot();
     if(!time||window.WaterSystem?.isTownFloodEmergency?.()||(window.TothalBlizzard?.currentState?.()?.storm||0)>.01) return null;
-    const {day,slot}=time,{group,g,i}=member;
+    const {day,slot}=time;
+    const result=followTarget(rec,member,day,slot)||venueTarget(rec,member,day,slot);
+    if(result) lastTargets.set(rec.id,result);
+    return result;
+  }
+  function venueTarget(rec,member,day,slot) {
+    const {group,g,i}=member;
     let venue=buildPlans(day)[g][slot]; // A married host's old room is replaced with an inn outing for the remaining friends.
     let target;
     if(venue.startsWith('home:')&&window.RomanceSystem?.getSpouse?.()?.npcId===venue.slice(5)) venue='inn';
@@ -115,9 +145,7 @@
       if(room) target=floor(room[0],room[1][i],'visiting friends in their room',room[1][1]);
     }
     if(!target) return null;
-    const result={...target,stationId:target.stationId||OWNER+':'+group.id+':'+venue+':'+i,weekendClique:group.id,weekendVenue:venue,weekendDay:day,weekendSlot:slot};
-    lastTargets.set(rec.id,result);
-    return result;
+    return {...target,stationId:target.stationId||OWNER+':'+group.id+':'+venue+':'+i,weekendClique:group.id,weekendVenue:venue,weekendDay:day,weekendSlot:slot};
   }
 
   function syncPresentation(walker,currentArea) {
@@ -146,6 +174,6 @@
   }
 
   window.NpcScheduling?.registerTargetOverride?.(OWNER,targetFor,-100); // Higher-priority dates, festivals, following and authored scenes win.
-  window.WeekendNpcCliques={targetFor,buildPlans,syncPresentation,groups:GROUPS,diagnostics:()=>({day:planDay,plans:plans.map(x=>[...x]),targets:Object.fromEntries(lastTargets)})};
+  window.WeekendNpcCliques={targetFor,buildPlans,syncPresentation,groups:GROUPS,diagnostics:()=>({walking:social?.snapshot()||[],day:planDay,plans:plans.map(x=>[...x]),targets:Object.fromEntries(lastTargets)})};
   (window.__farmDebugTools||={}).weekendCliques=window.WeekendNpcCliques.diagnostics;
 })();

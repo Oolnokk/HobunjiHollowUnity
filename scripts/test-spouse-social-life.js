@@ -36,7 +36,7 @@ const w = {
       greetings: ['Hello, {targetName}.'], byNpc: {} } } },
     socialRelationships: { relationships: graph }
   } },
-  __hobunjiPlayerProfile: { nickname: 'Nima', appearance: { gender: 'female' } },
+  __hobunjiPlayerProfile: { nickname: 'Nima', appearance: { gender: 'female', speciesId: 'engh-sho' } }, // An Engh-sho household keeps Spirit Communion.
   CharacterNicknames: { forRelationship: () => 'Nimy' },
   CalendarSystem: {
     getHour: () => clock.hour, currentWeekdayName: () => clock.weekday,
@@ -64,6 +64,7 @@ const w = {
 const context = vm.createContext({ window: w, console, setInterval() {}, clearInterval() {} });
 vm.runInContext(sourceFile('docs/js/spouse-social-life.js'), context, { filename: 'spouse-social-life.js' });
 vm.runInContext(sourceFile('docs/js/romance-system.js'), context, { filename: 'romance-system.js' });
+vm.runInContext(sourceFile('docs/js/family-agenda.js'), context, { filename: 'family-agenda.js' });
 const social = w.SpouseSocialLife, romance = w.RomanceSystem; // Actual shipped feature objects, not mocked implementations.
 romance.init({ getInteriorFurniture: () => [{ key: 'doubleBed', area: 'interior', col: 4, row: 5 }] }); // A real bed exposes the overnight sleep-vs-Communion conflict.
 const state = romance._test.getState(); // Controls the real serializable marriage state without a cutscene.
@@ -102,7 +103,11 @@ active.prayer = true;
 assert.equal(social.outingAvailable('prayer'), false, 'an already-active weekly prayer is not suggested');
 clock.hour = 1;
 assert.equal(social.selectAdvice('aliri_ginju').kind, 'communion', 'communion invitation is night-only on Anan');
+w.__hobunjiPlayerProfile.appearance.speciesId = 'mao-ao';
+assert.equal(social.outingAvailable('communion'), false, 'a couple with no Engh-sho does not keep Communion');
 assert.equal(romance._test.scheduleOverride({ id: 'aliri_ginju' }).activity, 'sleeping', 'spouse has a real bed without an outing');
+w.__hobunjiPlayerProfile.appearance.speciesId = 'engh-sho';
+assert.equal(romance._test.scheduleOverride({ id: 'aliri_ginju' }).activity, 'attending Spirit Communion', 'an Engh-sho household goes on its own');
 const communionTarget = social.destinationFor('communion'); // The actual nighttime station is used by the tested schedule override.
 assert.equal(romance.startSpouseOuting('communion', communionTarget), true);
 assert.equal(romance._test.scheduleOverride({ id: 'aliri_ginju' }).activity, 'attending Spirit Communion with you',
