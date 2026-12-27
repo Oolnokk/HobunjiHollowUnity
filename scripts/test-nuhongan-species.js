@@ -33,16 +33,16 @@ const tletinganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tle
 const tletinganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('tletingan', 'female'); // Female ratio donor.
 const nuhonganMale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'male'); // Male Nuhongan proportions.
 const nuhonganFemale = scaleWindow.HobunjiCharacterRigScaleDefaults.scaleFor('nuhongan', 'female'); // Female Nuhongan proportions.
-// Dec 27: each gender is its Tletingan in the dwarfism proportion pattern: same head, torso, hands and feet, short legs.
-const expectedAdults = { male: { x: .75, y: .545, legLength: .5943, head: .6765, handScale: .8075, footScale: .8075 }, female: { x: .75, y: .4211, legLength: .66125, head: .6471, handScale: .8348125, footScale: .9250625 } };
+// Dec 27: the dwarfism proportion pattern (a Tletingan's head and torso on legs 65% as long), then 90% overall.
+const expectedAdults = { male: { x: .675, y: .4905, legLength: .5349, head: .6089, handScale: .8075, footScale: .8075 }, female: { x: .675, y: .379, legLength: .5951, head: .5824, handScale: .8348125, footScale: .9250625 } };
 for (const [gender, expected] of Object.entries(expectedAdults)) {
   const actual = scaleWindow.HobunjiCharacterRigScaleDefaults.uploadedScaleRestoreValues['nuhongan::' + gender];
   for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, gender + ' ' + key);
 }
 for (const [gender, nuhongan, tletingan] of [['male', nuhonganMale, tletinganMale], ['female', nuhonganFemale, tletinganFemale]]) {
-  for (const field of ['x', 'y', 'head', 'offsetY']) assert.equal(nuhongan[field], tletingan[field], gender + ' ' + field + ' matches Tletingan');
-  assert(Math.abs(nuhongan.legLength - tletingan.legLength * .65) < 1e-4, gender + ' legs are 65% as long');
-  for (const part of ['hand', 'foot']) assert.deepEqual(scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('nuhongan', gender, part), scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('tletingan', gender, part), part + ' axes match Tletingan');
+  for (const [field, factor] of [['x', 1], ['y', 1], ['head', 1], ['legLength', .65]]) assert(Math.abs(nuhongan[field] - tletingan[field] * factor * .9) < 1e-4, gender + ' ' + field);
+  assert.equal(nuhongan.offsetY, tletingan.offsetY, 'the offset is already relative to the character height');
+  for (const part of ['hand', 'foot']) assert(Math.abs(scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('nuhongan', gender, part).x - scaleWindow.HobunjiCharacterRigScaleDefaults.partAxesFor('tletingan', gender, part).x * .9) < 1e-4, gender + ' ' + part + ' is 90% of Tletingan');
 }
 
 const runtimeWindow = { // Models the real inheritance registries closely enough to catch lost hands/feet and direct-lookup systems.

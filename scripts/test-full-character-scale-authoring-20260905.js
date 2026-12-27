@@ -26,14 +26,14 @@ assert.strictEqual(Object.keys(actual).length,18,'the 18 canonical adult species
 assert.strictEqual(Object.keys(canonical.uploadedScaleRestoreValues).length,26,'all auxiliary identities remain available for explicit authoring import');
 // Dec 27: bodies re-authored by hand after head art got its own planes; limbs still derive from the upload.
 const REAUTHORED = {
-  'nuhongan::male': { x: 0.75, y: 0.545, legLength: 0.5943, head: 0.6765, offsetY: 0 },
-  'nuhongan::female': { x: 0.75, y: 0.4211, legLength: 0.66125, head: 0.6471, offsetY: 0.07 },
+  'nuhongan::male': { x: 0.675, y: 0.4905, legLength: 0.5349, head: 0.6089, offsetY: 0 },
+  'nuhongan::female': { x: 0.675, y: 0.379, legLength: 0.5951, head: 0.5824, offsetY: 0.04 },
   'kenkari::male': { x: 1, y: 1, legLength: 1, head: 0.9333, offsetY: 0 },
   'kenkari::female': { x: 1.1, y: 1.1155, legLength: 0.9527, head: 1, offsetY: 0 },
   'tletingan::male': { x: 0.75, y: 0.545, legLength: 0.9143, head: 0.6765, offsetY: 0 },
-  'tletingan::female': { x: 0.75, y: 0.4211, legLength: 1.0173, head: 0.6471, offsetY: 0.07 },
+  'tletingan::female': { x: 0.75, y: 0.4211, legLength: 1.0173, head: 0.6471, offsetY: 0.04 },
   'mashtzarr::male': { x: 0.95, y: 0.7937, legLength: 1.3481, head: 0.9093, offsetY: 0 },
-  'mashtzarr::female': { x: 0.8, y: 0.5907, legLength: 0.9691, head: 0.7203, offsetY: 0.02 },
+  'mashtzarr::female': { x: 0.968, y: 0.7147, legLength: 1.1726, head: 0.8716, offsetY: 0.02 },
   'mammakhbuur::male': { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 },
   'mammakhbuur::female': { x: 1, y: 1, legLength: 1, head: 1, offsetY: 0 },
 };
