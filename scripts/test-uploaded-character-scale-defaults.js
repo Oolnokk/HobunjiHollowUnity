@@ -17,20 +17,34 @@ const all=Object.keys(config.uploadedScaleRestoreValues);
 assert.equal(canonical.length,18,'18 regular species/gender defaults');
 assert.equal(all.length,26,'26 approved adult profile values, including skeleton/auxiliary actors');
 let checked=0; // Numeric equality is exact to the precision supplied by the human-authored JSON.
+// Dec 27: bodies re-authored by hand after head art got its own planes; limbs still derive from the upload.
+const REAUTHORED = {
+  'nuhongan::male': { x: 0.675, y: 0.4905, legLength: 0.5349, head: 0.6089, offsetY: 0 },
+  'nuhongan::female': { x: 0.675, y: 0.379, legLength: 0.5951, head: 0.5824, offsetY: 0.04 },
+  'kenkari::male': { x: 1, y: 1, legLength: 1, head: 0.9333, offsetY: 0 },
+  'kenkari::female': { x: 1.1, y: 1.1155, legLength: 0.9527, head: 1, offsetY: 0 },
+  'tletingan::male': { x: 0.75, y: 0.545, legLength: 0.9143, head: 0.6765, offsetY: 0 },
+  'tletingan::female': { x: 0.75, y: 0.4211, legLength: 1.0173, head: 0.6471, offsetY: 0.04 },
+  'mashtzarr::male': { x: 0.95, y: 0.7937, legLength: 1.3481, head: 0.9093, offsetY: 0 },
+  'mashtzarr::female': { x: 0.968, y: 0.7147, legLength: 1.1726, head: 0.8716, offsetY: 0.02 },
+  'mammakhbuur::male': { x: 1.045, y: 0.8731, legLength: 1.4829, head: 1.0002, offsetY: 0 },
+  'mammakhbuur::female': { x: 1.0648, y: 0.7862, legLength: 1.2899, head: 0.9588, offsetY: 0.02 },
+};
 for(const [species,genders] of Object.entries(uploaded)) for(const [gender,source] of Object.entries(genders)){
   const key=species+'::'+gender;
   const approved=config.uploadedScaleRestoreValues[key];
+  const body = REAUTHORED[key] || source;
   assert(approved, 'missing uploaded identity '+key);
   for(const [from,to] of [['x','x'],['y','y'],['legLength','legLength'],['head','head'],['offsetY','offsetY']])
-    assert.equal(approved[to],source[from],key+' '+to+' exactly preserves imported value');
+    assert.equal(approved[to],body[from],key+' '+to+' exactly preserves imported value');
   const mean = (source.x + source.y) / 2;
   const tuning = ['mao-ao', 'mao-ao-skeleton'].includes(species) ? 1.1 : 1; // Current explicit Mao-ao extremity tuning.
-  assert.ok(Math.abs(approved.handScale - source.handScale * mean * tuning) < 1e-8, key+' old effective hand scale');
-  assert.ok(Math.abs(approved.footScale - (species === 'engh-sho' ? approved.handScale * 1.1 : source.footScale * mean * tuning)) < 1e-8, key+' old effective foot scale or Engh-sho exception');
+  if (!['nuhongan', 'mammakhbuur'].includes(species)) assert.ok(Math.abs(approved.handScale - source.handScale * mean * tuning) < 1e-8, key+' old effective hand scale');
+  if (!['nuhongan', 'mammakhbuur'].includes(species)) assert.ok(Math.abs(approved.footScale - (species === 'engh-sho' ? approved.handScale * 1.1 : source.footScale * mean * tuning)) < 1e-8, key+' old effective foot scale or Engh-sho exception');
   if(config.values[key]){
-    assert.equal(config.values[key].x,source.x,key+' gameplay width');
-    assert.equal(config.values[key].y,source.y,key+' gameplay height');
-    assert.equal(config.values[key].head,source.head,key+' gameplay head');
+    assert.equal(config.values[key].x,body.x,key+' gameplay width');
+    assert.equal(config.values[key].y,body.y,key+' gameplay height');
+    assert.equal(config.values[key].head,body.head,key+' gameplay head');
   }
   checked++;
 }

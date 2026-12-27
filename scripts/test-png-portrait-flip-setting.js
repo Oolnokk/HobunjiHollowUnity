@@ -58,7 +58,7 @@ assert.match(avatarSource, /texture\.repeat\.x = portraitsFlipped \? -state\.bas
   'horizontal mirroring uses UVs instead of a negative mesh scale that could reverse face culling');
 assert.match(avatarSource, /texture\.offset\.x = portraitsFlipped \? state\.baseOffsetX \+ state\.baseRepeatX : state\.baseOffsetX/,
   'mirrored UVs retain the full portrait rather than sampling outside its image');
-assert.match(avatarSource, /const renderedPixelX = portraitsFlipped \? pixelWidth - pixelX : pixelX/,
+assert.match(avatarSource, /(?:const|let) renderedPixelX = portraitsFlipped \? pixelWidth - pixelX : pixelX/,
   'authored portrait landmarks mirror horizontally with the rendered portrait');
 assert.match(avatarSource, /-modelWidth \/ 2 \+ \(renderedPixelX \/ pixelWidth\) \* modelWidth/,
   'skinned source-pixel world placement uses the rendered portrait X coordinate');
