@@ -200,7 +200,9 @@
     for (let c = x0; c <= x1; c++) spots.push([c, y0, 'n'], [c, y1, 's']);
     for (let r = y0; r <= y1; r++) spots.push([x0, r, 'w'], [x1, r, 'e']);
     const doors = [...interior.doors, interior.exit];
-    const open = spots.filter(([c, r]) => !busy.has(c + ',' + r) && !doors.some(([x, y]) => Math.abs(x - c) + Math.abs(y - r) < 2));
+    // Never on a wall that leans in, nor hard beside a doorway where the jamb stands.
+    const open = spots.filter(([c, r, wall]) => !busy.has(c + ',' + r) && wall !== interior.overhang?.[room]
+      && !doors.some(([x, y]) => Math.abs(x - c) <= 1 && Math.abs(y - r) <= 1));
     for (let i = open.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [open[i], open[j]] = [open[j], open[i]]; }
     return open;
   }

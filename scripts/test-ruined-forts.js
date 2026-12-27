@@ -147,7 +147,7 @@ for (let n = 0; n < 600; n++) for (const tower of [false, true]) {
   const tiles = new Set(data.floor.map(t => t.join(',')));
   const solid = new Set(data.colliders.map(t => t.join(',')));
   const pieces = forts._test.furnitureFor(mapId); // Includes the larder, cask and weapon-table pieces js/ruined-fort-loot.js draws.
-  assert(pieces.length >= (tower ? 8 : 40), `${mapId}: only ${pieces.length} pieces`);
+  assert(pieces.length >= (tower ? 8 : 36), `${mapId}: only ${pieces.length} pieces`);
   for (const f of data.furniture) { // Seats face into the room; chairs sit at something.
     if (!/^(chairSimple|benchLong)Furniture$/.test(f.itemKey)) continue;
     const dx = Math.round(Math.sin(f.rotY * Math.PI / 180)), dy = Math.round(Math.cos(f.rotY * Math.PI / 180));
@@ -202,8 +202,8 @@ assert(roofed.length > 110 && roofed.length < 170, `most towers keep a roof: ${r
 const canopy = forts._test.canopySections(roofed[0], 0, 0, 0);
 assert(canopy.length === 1 && canopy[0].w === 5 && canopy[0].h === 5 && canopy[0].top > 4, 'one canopy across a tall tower');
 
-// Tilted floors: continuous from room to room. A tower's is shallow; a sunken
-// fort's falls far enough across the whole keep to be seen.
+// Tilted floors: visible but never deep in any one room, and continuous from
+// room to room.
 for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
   const data = forts.makeMapData(mapId);
   let low = Infinity, high = -Infinity, steepest = 0;
@@ -212,8 +212,7 @@ for (const mapId of ['map_i_fort_abc', 'map_i_fort_tower-abc']) {
     low = Math.min(low, y); high = Math.max(high, y);
     steepest = Math.max(steepest, Math.abs(forts.floorHeightAt(mapId, x + 0.25, z) - y), Math.abs(forts.floorHeightAt(mapId, x, z + 0.25) - y));
   }
-  const [most, least] = mapId.includes('tower') ? [0.6, 0.15] : [3.8, 1.5];
-  assert(low >= -1e-6 && high - low > least && high < most, `${mapId}: floor range ${low}..${high}`);
+  assert(low >= -1e-6 && high > 0.15 && high < 0.6, `${mapId}: floor range ${low}..${high}`);
   assert(steepest < 0.15, `${mapId}: a step of ${steepest} in a quarter tile`);
 }
 assert.strictEqual(forts.floorHeightAt('map_i_house', 3, 3), 0);
@@ -376,9 +375,36 @@ for (let size = 0; size < SIZES.length; size++) {
     assert(plan.pieces.some(p => p.id === 'keep' && p.w >= 5 && p.h === 4), `${label}: the keep stands`);
     assert(plan.courtyard.length >= 8, `${label}: courtyard ${plan.courtyard.length}`);
     for (const p of plan.pieces) assert(p.x >= 0 && p.y >= 0 && p.x + p.w <= plan.W && p.y + p.h <= plan.H, `${label}: ${p.id} inside`);
-    for (const [x, z] of [[0, 0], [plan.W, 0], [0, plan.H], [plan.W, plan.H]]) assert(damage.sunk(plan, x, z) < 0, `${label}: nothing floats`);
-    const drops = [[0, 0], [plan.W, 0], [0, plan.H], [plan.W, plan.H]].map(([x, z]) => damage.sunk(plan, x, z));
-    assert(Math.max(...drops) - Math.min(...drops) > 0.7, `${label}: visibly tipped`);
+    // Each segment sinks by itself: none floats, none vanishes into the dirt, and they differ.
+    const tips = new Set(), depths = [];
+    for (const q of plan.sections) {
+      const plane = damage.planeOf(q);
+      tips.add(plane.gx.toFixed(3) + ',' + plane.gz.toFixed(3));
+      for (const [x, z] of [[q.x, q.y], [q.x + q.w, q.y], [q.x, q.y + q.h], [q.x + q.w, q.y + q.h]]) depths.push(damage.sunk(plan, x, z, q));
+    }
+    assert(Math.max(...depths) < 0 && Math.min(...depths) > -damage.DEEPEST - 0.01, `${label}: depth ${Math.min(...depths)}..${Math.max(...depths)}`);
+    assert(Math.max(...depths) - Math.min(...depths) > 0.4 && tips.size > 2, `${label}: segments tip differently`);
+    for (const w of forts._test.accessPlan(plan, INTERIOR.ladderSpots).exterior) {
+      if (!w.from) continue;
+      const at = (piece, [x, z]) => damage.settle(plan, [x + 0.5, piece.height + piece.tilt.sx * (x + 0.5 - piece.tilt.cx) + piece.tilt.sz * (z + 0.5 - piece.tilt.cz), z + 0.5], piece)[1];
+      assert(at(w.piece, w.top) - at(w.from, w.foot) > 0.1, `${label}: ladder from ${w.from.id} to ${w.piece.id} still climbs`);
+    }
+    // Rooms tip on their own too, and nothing tall stands under a wall that leans in.
+    const lies = damage.rooms(plan, INTERIOR.rooms);
+    assert(new Set(lies.map(l => l.sx.toFixed(3) + ',' + l.sz.toFixed(3))).size > 5, `${label}: rooms tip differently`);
+    lies.forEach((l, i) => {
+      const [x0, y0, x1, y1] = INTERIOR.rooms[i];
+      assert(Math.abs(l.sx) * (x1 - x0 + 1) + Math.abs(l.sz) * (y1 - y0 + 1) <= 0.56, `${label}: room ${i} too deep`);
+    });
+    const furnished = window.RuinedFortFurnishing.furnish({ ...INTERIOR, overhang: lies.map(l => l.overhang) }, false, seed);
+    for (const piece of furnished) {
+      if (!/wardrobe|bookshelf|crateStack|copperBarrel|standingLamp|FoodShelf|CaskStack/.test(piece.itemKey)) continue;
+      const i = INTERIOR.rooms.findIndex(([x0, y0, x1, y1]) => piece.col >= x0 && piece.col <= x1 && piece.row >= y0 && piece.row <= y1);
+      const [x0, y0, x1, y1] = INTERIOR.rooms[i], side = lies[i].overhang;
+      for (const [c, r] of window.RuinedFortFurnishing.tilesOf(piece)) {
+        assert(!(side === 'w' && c === x0 || side === 'e' && c === x1 || side === 'n' && r === y0 || side === 's' && r === y1), `${label}: ${piece.itemKey} under the ${side} wall of room ${i}`);
+      }
+    }
     assert(Object.values(plan.groundLevers).every(([x, z]) => plan.courtyard.some(t => t.x === x && t.y === z)), `${label}: lever on open ground`);
     assert.strictEqual(forts._test.stashPlan(plan, INTERIOR).roof.length + forts._test.stashPlan(plan, INTERIOR).indoor.length, 3, label);
     const access = forts._test.accessPlan(plan, INTERIOR.ladderSpots), ways = access.interior.concat(access.exterior);

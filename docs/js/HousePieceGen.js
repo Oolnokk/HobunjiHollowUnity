@@ -1358,7 +1358,7 @@
       }
       // Dilapidation is its own pass over the finished, aligned roof.
       if (opts.keepShingle) faceGroup.children.slice().forEach(function (shingle) {
-        if (!opts.keepShingle(shingle.position)) faceGroup.remove(shingle);
+        if (!opts.keepShingle(shingle.position, faceGroup.position)) faceGroup.remove(shingle);
       });
       _mergeStaticShingles(faceGroup);
       group.add(faceGroup);
