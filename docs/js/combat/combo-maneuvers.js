@@ -88,7 +88,7 @@
       returnS:final?(baseStep.returnS||0)*maneuver.cadenceScale:0,
       heavy:baseStep.heavy&&final};
   }
-  const discoverySources=Object.freeze(['buriedTreasure','gulletFish']); // Temporary distribution policy, independent of saved unlocks.
+  const discoverySources=Object.freeze(['buriedTreasure','gulletFish','banditChest']); // Bandit camp and fort chests share one reward source; ordinary enemies and ruins remain excluded.
   function get(id){return definitions.get(id)||null;}
   function list(role){return [...definitions.values()].filter(d=>role==null||d.role===role);}
   function isManual(id){const d=get(id);return !!d&&!d.isDefault;}
