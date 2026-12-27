@@ -1705,23 +1705,35 @@
     };
     return {landingAt,groundAt:(x,z)=>landingAt(x,z)-centerHeight,centerHeight,radius:Number(burden.impactRadius)||.22};
   }
-  function resolveShatterCover(target,origin=null,profile=null){
-    if(!target)return null;
-    const p=playerPosition(),d=deps();
+  function burdenThrowRadius(profile){return profile?.radius??.18;}
+  // Launch for a requested aim point, shared by the preview and the release.
+  function burdenThrow(requested,surfaceHit,hand,profile){
+    const groundAt=profile?.groundAt||thrownGround,ground=groundAt(requested.x,requested.z);
+    const radius=burdenThrowRadius(profile);
+    // A ground aim is raised to where the swept Burden actually touches down.
+    const y=surfaceHit&&requested.y-ground>radius+.1?requested.y:ground+radius+.08;
+    const ray=deps()?.getPlayerInteractionRay?.()||carryDeps()?.getPlayerInteractionRay?.()||null;
+    const direction=window.RangedWeapons?.thrownAimDirection?.(hand,{x:requested.x,y,z:requested.z},surfaceHit?ray:null);
+    return direction&&{origin:hand,direction,owner:deps()?.player,team:'player',areaId:held?.mapId,radius,ignoreObject:held?.group};
+  }
+  // Where a throw would strike now; a live fuse bomb's ground contact keeps its authored center height.
+  function burdenContact(launch,profile,actors){
+    const hit=launch&&window.RangedWeapons?.predictThrownFlight?.(launch,{actors});
+    if(!hit)return null;
+    const point={...hit.point};
+    if(profile&&(hit.kind==='ground'||hit.kind==='floor'))point.y=profile.landingAt(point.x,point.z);
+    return {...point,kind:hit.kind};
+  }
+  function previewThrow(requested,surfaceHit=false,origin=null,profile=null){
+    if(!requested)return null;
+    const p=playerPosition();
     const hand=origin||held?.group?.getWorldPosition?.(new THREE.Vector3())
       ||(p?{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z}:null);
-    profile=profile||throwSurfaceProfile(held,hand?.y); // Resolve the same physical landing profile during preview and at release.
-    const groundAt=profile?.groundAt||thrownGround;
-    const landingAt=profile?.landingAt||groundAt;
-    const landingY=landingAt(target.x,target.z); // Fuse bombs retain their authored center height on a real floor.
-    const floorHit=profile&&target.surfaceHit&&Math.abs(target.y-(landingY-profile.centerHeight))<=.08;
-    const requested={x:target.x,y:target.surfaceHit&&!floorHit?target.y:landingY,z:target.z};
-    const result=window.ThrowCoverTrajectory?.resolve?.(hand,requested,{
-      deps:d,tile:tileSize(),groundAt,landingAt,radius:profile?.radius,preserveContact:!!target.surfaceHit,
-      flightPosition:window.AlchemyFlasks?.flightPosition,
-    });
-    if(aimingThrow){aimingThrow.coverBlocked=!!result?.blocked;aimingThrow.coverKind=result?.kind||null;}
-    return {...(result?.target||requested),surfaceHit:!!target.surfaceHit,requested};
+    profile=profile||throwSurfaceProfile(held,hand?.y);
+    const hit=burdenContact(burdenThrow(requested,surfaceHit,hand,profile),profile,true);
+    if(aimingThrow){aimingThrow.coverBlocked=!!hit&&hit.kind!=='ground';aimingThrow.coverKind=hit?.kind||null;}
+    const fallback={x:requested.x,y:requested.y,z:requested.z};
+    return {...(hit?{x:hit.x,y:hit.y,z:hit.z}:fallback),surfaceHit,requested:fallback};
   }
   function throwTarget(exact=false){
     const p=playerPosition(),d=deps();
@@ -1733,10 +1745,9 @@
     let x=p.x+heading.x*3,z=p.z+heading.z*3;
     const ray=d?.getPlayerInteractionRay?.()||carryDeps()?.getPlayerInteractionRay?.()
       ||window.__hitboxDebug?.interactionRay;
-    const hasBlast=held?.kind==='shattercask'||held?.kind==='flameShattercask'||held?.kind==='soursap'||!!profile; // Only area-effect payloads use the new 3D targeting; ordinary carried objects keep their ground landing contract.
-    const hit=hasBlast?window.ThrowCoverTrajectory?.surfaceTarget?.(ray,hand,MAX_THROW_RADIUS,exact):null;
-    if(hit)return resolveShatterCover({...hit,surfaceHit:true},hand,profile);
-    if(aimingThrow?.manualTarget)return resolveShatterCover(aimingThrow.manualTarget);
+    const hit=window.ThrowCoverTrajectory?.surfaceTarget?.(ray,hand,MAX_THROW_RADIUS,exact)||null;
+    if(hit)return previewThrow(hit,true,hand,profile);
+    if(aimingThrow?.manualTarget)return previewThrow(aimingThrow.manualTarget,false,hand,profile);
     if(ray?.origin&&ray?.direction){
       let prev=null,found=false;
       for(let t=0;t<=36;t+=.22){
@@ -1749,10 +1760,10 @@
         }
         prev={x:px,z:pz,gap};
       }
-      if(!found){
-        const h=Math.hypot(ray.direction.x,ray.direction.z)||1;
-        x=p.x+MAX_THROW_RADIUS*ray.direction.x/h;
-        z=p.z+MAX_THROW_RADIUS*ray.direction.z/h;
+      if(!found){ // No surface under the ray (level or above the horizon): lob along it.
+        const h=Math.hypot(ray.direction.x,ray.direction.z)||1,reach=Math.min(36,MAX_THROW_RADIUS/h);
+        const aim={x:ray.origin.x+ray.direction.x*reach,y:ray.origin.y+ray.direction.y*reach,z:ray.origin.z+ray.direction.z*reach};
+        if((aim.x-p.x)*heading.x+(aim.z-p.z)*heading.z>=.5)return previewThrow(aim,true,hand,profile);
       }
     }
     let dx=x-p.x,dz=z-p.z,len=Math.hypot(dx,dz);
@@ -1764,7 +1775,7 @@
       dx=x-p.x;dz=z-p.z;len=Math.hypot(dx,dz);
     }
     if(len>MAX_THROW_RADIUS){x=p.x+dx*MAX_THROW_RADIUS/len;z=p.z+dz*MAX_THROW_RADIUS/len;}
-    return resolveShatterCover({x,y:groundAt(x,z),z},null,profile);
+    return previewThrow({x,y:groundAt(x,z),z},false,hand,profile);
   }
   function showThrowRing(target){
     if(!target||!THREE.MeshBasicMaterial)return;
@@ -1828,7 +1839,7 @@
     const x=p.x+vx/length*range,z=p.z+vz/length*range;
     aimingThrow.manualTarget={x,y:thrownGround(x,z),z}; // Store raw drag aim; cover can change before release.
     if (!aimingThrow.target?.surfaceHit) {
-      aimingThrow.target=resolveShatterCover(aimingThrow.manualTarget);
+      aimingThrow.target=previewThrow(aimingThrow.manualTarget);
       showThrowRing(aimingThrow.target);
     } // Manual drag is only the no-surface fallback.
   }
@@ -1863,15 +1874,19 @@
     // release point even if it was ahead of the player. Guarantee forward
     // travel from the physical release position, not only from player center.
     const heading=throwHeading();
-    const deltaX=target.x-origin.x,deltaZ=target.z-origin.z;
+    let requested=target.requested||target;
+    const deltaX=requested.x-origin.x,deltaZ=requested.z-origin.z;
     if(!target.surfaceHit&&deltaX*heading.x+deltaZ*heading.z<.4){
       const distance=Math.min(MAX_THROW_RADIUS,Math.max(3,Math.hypot(deltaX,deltaZ)));
-      target={x:origin.x+heading.x*distance,z:origin.z+heading.z*distance};
-      target.y=thrownGround(target.x,target.z);
+      requested={x:origin.x+heading.x*distance,z:origin.z+heading.z*distance};
+      requested.y=thrownGround(requested.x,requested.z);
     }
-    const profile=throwSurfaceProfile(c,origin.y); // Freeze the story reference at release; live cover still follows the ballistic arc.
-    const raw=target.surfaceHit?{...target.requested,surfaceHit:true}:target;
-    target=raw.surfaceHit?raw:resolveShatterCover(raw,origin,profile); // Live sweep resolves exact surface contact; avoid duplicating the entire arc at launch.
+    const profile=throwSurfaceProfile(c,origin.y); // Freeze the story reference at release.
+    const launch=burdenThrow(requested,!!target.surfaceHit,origin,profile);
+    const state=launch&&window.RangedWeapons?.createThrownFlight?.(launch);
+    if(!state)return false;
+    const landing=burdenContact(launch,profile,false);
+    target={x:landing?.x??requested.x,y:landing?.y??requested.y,z:landing?.z??requested.z};
     const active=records.get(c.mapId)?.scene||scene();
     if(!active)return false;
     if(c.kind==='shattercask'||c.kind==='flameShattercask') c._flaskmasterSource = {...playerBlastBonus(),rootId:c.id,origin:'player-throw',responsibleActor:deps()?.player}; // Capture launch-time bonus before the equipment can change in flight.
@@ -1881,10 +1896,7 @@
     c.carried=false;c.flying=true;held=null;cancelShatterAim();
     if(backCarried)setHeldRearXray(backCarried);
     prompt();deps()?.refreshActionBar?.(); // Return the ordinary actions when the thrown cask leaves the hand.
-    const distanceTiles=Math.hypot(target.x-origin.x,target.z-origin.z);
-    flight={vase:c,origin,target,distanceTiles,profile,surfaceHit:!!raw.surfaceHit,
-      duration:window.AlchemyFlasks?.flightDuration?.(distanceTiles)
-        ??Math.min(.9,Math.max(.42,.42+distanceTiles*.034)),t:0};
+    flight={vase:c,origin,target,profile,state,t:0};
     try{c.onThrow?.(c,active);}catch(error){console.warn('[burden] throw callback failed',error);}
     lastEvent='launched ' + c.displayName + ' ' + c.id;
     return true;
@@ -1903,51 +1915,35 @@
     }
     if(flight){
       const f=flight,c=f.vase;
-      const before=Math.min(1,f.t/f.duration); // Preserve progress so live cover follows the entire thrown arc on slow frames.
       f.t+=dt;
-      const ratio=Math.min(1,f.t/f.duration);
-      if(window.AlchemyFlasks?.flightPosition)
-        window.AlchemyFlasks.flightPosition(f.origin,f.target,ratio,f.distanceTiles,c.group.position);
-      else{
-        const arc=Math.sin(Math.PI*ratio)*Math.min(1.65,.72+f.distanceTiles*.065);
-        c.group.position.set(f.origin.x+(f.target.x-f.origin.x)*ratio,
-          f.origin.y+(f.target.y-f.origin.y)*ratio+arc,
-          f.origin.z+(f.target.z-f.origin.z)*ratio);
-      }
-      const coverHit=window.ThrowCoverTrajectory?.sweepFlight?.(f.origin,f.target,before,ratio,{
-        deps:deps(),tile:tileSize(),groundAt:f.profile?.groundAt||thrownGround,radius:f.profile?.radius,
-        flightPosition:window.AlchemyFlasks?.flightPosition,
-      }); // Same ballistic arc as the ground preview, even after a long frame.
+      const contact=window.RangedWeapons.stepThrownFlight(f.state,dt); // Same swept collision as the preview, even after a long frame.
+      c.group.position.set(f.state.x,f.state.y,f.state.z);
       c.group.rotation.set(f.t*8,0,f.t*5);
-      if(coverHit){
-        if(f.profile){
-          // A live fuse survives a wall hit. Drop from the real contact height on the near side instead of teleporting to the ground story.
-          const dx=coverHit.x-f.origin.x,dz=coverHit.z-f.origin.z,distance=Math.hypot(dx,dz);
-          const backoff=distance>1e-6?Math.min(1,(f.profile.radius+.04)/distance):0;
-          c.group.position.set(coverHit.x-dx*backoff,coverHit.y,coverHit.z-dz*backoff);
-          flight=null;c.flying=false;
-          if(!releaseBurdenDownward(c,'throw-cover'))resolveDownwardImpact(c,'throw-cover-impact',c.group.position.y);
-          return;
-        }
-        c.group.position.set(coverHit.x,coverHit.y,coverHit.z); // Impact on the near side, never on the far side of cover.
-        flight=null;
-        detonate(c,'throw-cover-impact');
-        if(!c.exploded){c.flying=false;refreshMeshBounds(c);}
-        return;
-      }
       // There is no heldHandTarget after launch: hands stay on the player.
-      if(ratio>=1) {
-        flight=null;
-        if(f.profile&&f.surfaceHit&&Math.abs(f.target.y-f.profile.landingAt(f.target.x,f.target.z))>.08){
-          c.flying=false;
-          if(!releaseBurdenDownward(c,'throw-surface'))resolveDownwardImpact(c,'throw-ground-impact',f.target.y);
-        }else if(f.profile)resolveDownwardImpact(c,'throw-ground-impact',f.target.y); // Intact fuse bombs use their normal landing sound and hazard checks.
-        else {
-          detonate(c,'throw-impact'); // Other custom Burdens may also remain intact on ordinary ground.
-          if(!c.exploded){c.flying=false;c.col=Math.floor(c.group.position.x);c.row=Math.floor(c.group.position.z);refreshMeshBounds(c);}
-        }
-      }
+      if(contact){flight=null;resolveThrowContact(f,contact);}
     }
+  }
+  // Breakables burst on whatever they strike. Everything else lands intact: struck
+  // anything but the ground, it falls from the contact point and lands once.
+  function resolveThrowContact(f,contact){
+    const c=f.vase,point=contact.point,grounded=contact.kind==='ground'||(contact.kind==='floor'&&f.state.vy<0);
+    const breakable=c.kind==='shattercask'||c.kind==='flameShattercask'||c.kind==='soursap'||c.kind==='looseCrate';
+    const settle=()=>{c.col=Math.floor(c.group.position.x);c.row=Math.floor(c.group.position.z);refreshMeshBounds(c);};
+    c.group.position.set(point.x,point.y,point.z);
+    if(!grounded&&(f.profile||!breakable)){
+      const dx=point.x-f.origin.x,dz=point.z-f.origin.z,distance=Math.hypot(dx,dz);
+      const backoff=distance>1e-6?Math.min(1,(f.state.radius+.04)/distance):0;
+      c.group.position.set(point.x-dx*backoff,point.y,point.z-dz*backoff);
+      c.flying=false;
+      if(!releaseBurdenDownward(c,'throw-cover'))resolveDownwardImpact(c,'throw-cover-impact',c.group.position.y);
+      return;
+    }
+    if(f.profile){ // Intact fuse bombs use their normal landing sound and hazard checks.
+      resolveDownwardImpact(c,'throw-ground-impact',f.profile.landingAt(point.x,point.z));
+      return;
+    }
+    detonate(c,contact.kind==='ground'?'throw-impact':'throw-cover-impact');
+    if(!c.exploded){c.flying=false;settle();}
   }
   // Existing tool/item Action 1 and 2 slots are the only carried controls.
   // The native action-bar renderer positions them, avoiding extra mobile buttons.
@@ -2771,7 +2767,7 @@
       if(!opts.lungeContact)break; // Ordinary melee still strikes one burden; lunge contact is a multi-target AOE.
     }
   }
-  function projectileHit(start,end,radius,limit,mapId) {
+  function projectileHit(start,end,radius,limit,mapId,ignoreObject=null) {
     const rec=records.get(mapId);
     if(!rec?.vases.size || !shatterRaycaster || !shatterRayStart)return null;
     const fraction=Number(limit),cap=Number.isFinite(fraction)?Math.max(0,Math.min(1,fraction)):1;
@@ -2794,7 +2790,7 @@
     let result=null;
     meshRaycastQueries++;
     for(const vase of rec.vases.values()){
-      if(vase.exploded || vase.invulnerable || vase===backCarried || vase.flying || (vase.hanging&&vase.hangingMechanismId) || !vase.meshColliders?.length)continue; // A back-stowed Burden is hit only when its carrier is hit, not via its own projectile mesh.
+      if(vase.exploded || vase.invulnerable || vase.group===ignoreObject || vase===backCarried || vase.flying || (vase.hanging&&vase.hangingMechanismId) || !vase.meshColliders?.length)continue; // A back-stowed Burden is hit only when its carrier is hit, not via its own projectile mesh.
       if(vase.carried)refreshMeshBounds(vase);
       else vase.group.updateWorldMatrix?.(true,true);
       if(vase.meshBounds && shatterRayBox && shatterRayBoxPoint) {

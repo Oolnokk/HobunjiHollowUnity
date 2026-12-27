@@ -216,6 +216,7 @@ const flaskDeps={
   clampInventoryStack:key => { if (inventory[key] <= 0) delete inventory[key]; }, refreshItemScroll:()=>{}, refreshActionBar:()=>{}, saveMemberWorldData:()=>{},
 };
 window.AlchemyFlasks.init(flaskDeps);
+require('./load-thrown-flight.js')(window, { player, worldSurfaceY:(x) => x / 64 * terrainSlope }); // Real thrown-weapon flight.
 player.x = 0; player.y = 0;
 assert.ok(window.AlchemyFlasks.beginAim(), 'first action must enter aim');
 const preview = scene.children.find(mesh => mesh.geometry?.innerRadius === 0); // Filled splash plane created by the actual owner.
@@ -226,7 +227,7 @@ window.AlchemyFlasks.setTarget(128, 0);
 assert.equal(window.AlchemyFlasks.setTarget(NaN, 0), false, 'invalid target input must not poison aim');
 assert.equal(preview.scale.scalar, A.RECIPE_DEFS.venomFlask.splashRadius * 1.2, 'preview must include Empower Flasks radius');
 assert.ok(Math.abs(preview.geometry.attributes.position.array[5] - terrainSlope) < 0.00001, 'plane edge height must conform to target terrain');
-assert.ok(Math.abs(preview.position.y - (2 * terrainSlope + 0.035)) < 0.00001, 'preview uses landing terrain rather than player ground');
+assert.ok(Math.abs(preview.position.y - (preview.position.x * terrainSlope + 0.035)) < 0.05, 'preview uses landing terrain rather than player ground');
 terrainSlope = 0;
 delete window.PerkSystem;
 assert.strictEqual(inventory[flaskKey], 3, 'entering aim must consume nothing');
@@ -234,13 +235,14 @@ assert.ok(window.AlchemyFlasks.cancelAim(), 'cancel must exit aim');
 assert.strictEqual(inventory[flaskKey], 3, 'cancel must consume zero flasks');
 shoulderView = true;
 window.AlchemyFlasks.beginAim();
-assert.ok(Math.abs(window.AlchemyFlasks.diagnostics().target.y - 14 * 64) < 0.001, 'shoulder aim must follow the centered interaction ray out to the extended clamp');
+assert.ok(window.AlchemyFlasks.diagnostics().target.y > 3 * 64 && window.AlchemyFlasks.diagnostics().target.y < 8 * 64, 'a far shoulder aim follows the ray and shows where the dropping throw really lands');
 window.AlchemyFlasks.cancelAim();
 shoulderView = false;
 window.AlchemyFlasks.beginAim();
 window.AlchemyFlasks.setTarget(128, 0);
 window.AlchemyFlasks.confirmThrow();
-window.AlchemyFlasks.update(.3);
+window.AlchemyFlasks.update(.27);
+window.AlchemyFlasks.update(.02); // Just past release: a thrown flask covers 2 tiles in about 0.15 s.
 assert.deepEqual(window.AlchemyFlasks.diagnostics().projectileVisuals, ['authored-flask'], 'flight must show the flask sprite instead of a particle core');
 assert.strictEqual(inventory[flaskKey], 2, 'release must consume exactly one flask');
 assert.equal(projectileCreationCounts[0], 3, 'thrown flask sprite must capture the outgoing majority pigment before inventory consumption');
@@ -256,7 +258,7 @@ const shadowCfg = { radiusX:0.34, radiusZ:0.22, opacity:0.28 };
 class ShadowGeometry extends Geometry { constructor() { super(); const array = new Float32Array([0,0,0, 1,0,0, 0,0,1]); this.setAttribute('position', Object.assign(new BufferAttribute(array, 3), { getZ(i) { return this.array[i * 3 + 2]; }, setY(i, y) { this.array[i * 3 + 1] = y; } })); } }
 window.CharacterGroundShadow = { config:() => shadowCfg, surfaceOffset:() => 0.018, make:name => Object.assign(new Mesh(new ShadowGeometry(), new Material({ opacity:shadowCfg.opacity })), { name }) };
 window.AlchemyFlasks.beginAim();
-window.AlchemyFlasks.setTarget(128, 0);
+window.AlchemyFlasks.setTarget(640, 0); // A long throw, so the cue has time to animate.
 window.AlchemyFlasks.confirmThrow();
 window.AlchemyFlasks.update(.27);
 window.AlchemyFlasks.update(.02); // Crosses the release delay and starts the flight 0.01s in.
@@ -264,8 +266,8 @@ const landingShadow = scene.children.find(mesh => mesh.name === 'flask_landing_s
 const telegraphOpacity = Math.max(shadowCfg.opacity, 0.75); // The telegraph is never fainter than the readability floor, even if the character shadow is.
 assert.ok(landingShadow, 'a released flask must place a ground cue at its landing point');
 assert.ok(landingShadow.material.opacity > 0 && landingShadow.material.opacity < telegraphOpacity, 'cue fades in rather than popping');
-assert.ok(Math.abs(landingShadow.scale.x - A.RECIPE_DEFS.venomFlask.splashRadius) < 0.1, 'cue starts at the splash radius');
-assert.ok(Math.abs(landingShadow.position.x - 2) < 0.00001 && Math.abs(landingShadow.position.z) < 0.00001, 'cue is fixed on the landing point');
+assert.ok(Math.abs(landingShadow.scale.x - A.RECIPE_DEFS.venomFlask.splashRadius) < 0.15, 'cue starts at the splash radius');
+assert.ok(landingShadow.position.x > 3 && landingShadow.position.x < 7 && Math.abs(landingShadow.position.z) < 0.00001, 'cue is fixed on the landing point');
 window.AlchemyFlasks.update(.1);
 assert.ok(Math.abs(landingShadow.material.opacity - telegraphOpacity) < 0.00001 && telegraphOpacity > shadowCfg.opacity, 'cue reaches its raised telegraph opacity quickly');
 const shrinkingScale = landingShadow.scale.x;
