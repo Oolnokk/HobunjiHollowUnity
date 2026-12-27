@@ -263,6 +263,7 @@
     } catch (error) {
       noteAimError('player-tool-root', error);
     }
+    roots.push(...(window.BattleBarricades?.aimIgnoreRoots(combatDeps()?.player) || [])); // Up on a barricade, aim past it as its shots fly.
     return roots;
   }
 

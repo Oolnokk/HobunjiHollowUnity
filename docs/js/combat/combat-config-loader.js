@@ -130,7 +130,7 @@
     ['js/npc-held-equipment-v4.js?v=20261225hf551e4c', () => Number(window.NpcHeldEquipment?.version) >= 4],
     ['js/combat/ranged-weapon-archetypes.js?v=20261224h5bb6277', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 18],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
-    ['js/combat/ranged-camera-focus.js?v=20261213sphereAudit3', () => Number(window.HobunjiRangedCameraFocus?.version) >= 15],
+    ['js/combat/ranged-camera-focus.js?v=20261227hf45a2af', () => Number(window.HobunjiRangedCameraFocus?.version) >= 15],
     ['js/combat/combat-camera-alignment-bridge.js?v=20261226hda7e38c', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 10],
     ['js/combat/ranged-dual-role-anim-style.js?v=20260918throwables1', () => Number(window.HobunjiDualRoleRangedAnimStyle?.version) >= 2],
     ['js/drunk-prone-composition-bridge.js?v=20261202rigHostile1', () => !!window.HobunjiDrunkProneCompositionBridge],

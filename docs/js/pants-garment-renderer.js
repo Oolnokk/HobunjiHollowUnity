@@ -1067,6 +1067,8 @@
         if (handle.portraitPriority) mesh.userData.hobunjiPantsPortraitPriority = true; // The world compositor keeps this garment in the paired body color pass.
         mesh.userData.hobunjiPantsPreview = true; // Also keeps the editor's Apply-to-NPC mesh builder from mistaking this for the portrait plane.
         mesh.userData.hobunjiXrayDeformPadding = 0.8; // Conservative GPU-leg-posed scissor margin consumed by held-object-render-order.js, in local garment units.
+        // Under-portrait pants draw before the owner; the rest must not paint over a depth-free pet owner.
+        if (!handle.portraitPriority) mesh.onBeforeRender = (renderer, scene, camera) => global.HeldObjectRenderOrder?.stampShoulderOwnerDepth?.(renderer, scene, camera, mesh);
         avatarGroup.add(mesh);
         // One registration per live mesh shares the feet's road/ground exemption, solid-cover depth, and water tint.
         // If the compositor has not loaded, its scene scan can adopt this mesh from the semantic tag later.
