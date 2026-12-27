@@ -28,4 +28,6 @@ assert(lineup.includes('syncStageBodies();'), 'changing stage rebuilds previews 
 assert(lineup.includes('group.userData.hobunjiAfterScaledHandAttach ='), 'late hands do not reset a preview to adult scale');
 assert(read('js/character-rig-scale.js').includes('hobunjiAfterScaledHandAttach?.()'));
 assert(read('js/png-plane-avatar.js').includes('!stretched'), 'strongly stretched adult bodies keep one portrait plane');
+assert(lineup.includes('id="maaFullScaleClothing"') && lineup.includes('HOBUNJI_PANTS_RIGS?.garments'), 'the lineup can remove all clothing but pants');
+assert(lineup.includes('young.find(item => !isChild(item.npc))'), 'elderly NPCs are not lineup representatives');
 console.log('PASS full-scale stage parity: young body art, width-following hand anchors, stage scale after hand attach');

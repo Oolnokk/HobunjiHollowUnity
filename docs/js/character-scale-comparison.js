@@ -402,6 +402,24 @@
     return response.json();
   }
 
+  // A hunch lowers the head, which would add a variable to the comparison.
+  function isElderly(npc) {
+    return Number(npcAppearance(npc).aging?.hunch) > 0 || /\b(old|elder|elderly)\b/i.test(String(npc?.ageBand || ''));
+  }
+
+  // Used only when every candidate is elderly: an unaged copy under a preview id, so id lookups cannot restore the hunch.
+  function withoutAging(source) {
+    const npc = clone(source);
+    npc.id = `full_scale_${source.id}_unaged_preview`;
+    delete npc.ageBand;
+    const raw = npc.avatarEditor?.rawExport;
+    for (const holder of [npc, raw, raw?.profile, raw?.avatarProfile, raw?.npcProfile]) {
+      delete holder?.appearance?.aging;
+      delete holder?.visuals?.appearance?.aging;
+    }
+    return npc;
+  }
+
   async function representatives() {
     const db = await json(npcDbUrl);
     const npcs = Array.isArray(db?.npcs) ? db.npcs : [];
@@ -411,11 +429,12 @@
       const exact = candidates.filter(item => normalizeSpecies(item.appearance.speciesId) === target.species);
       const compatible = candidates.filter(item => canonicalSpecies(item.appearance.speciesId) === target.species);
       const pool = exact.length ? exact : compatible;
-      const picked = pool.find(item => !isChild(item.npc)) || pool[0] || null;
-      if (picked) return { ...target, npc: picked.npc };
+      const young = pool.filter(item => !isElderly(item.npc));
+      const picked = young.find(item => !isChild(item.npc)) || young[0] || pool[0] || null;
+      if (picked) return { ...target, npc: isElderly(picked.npc) ? withoutAging(picked.npc) : picked.npc };
       // Nuhongan share Tletingan appearance, but must keep their own editable scale.
       const donor = (target.species === 'nuhongan' || target.species === 'longoran')
-        ? candidates.find(item => normalizeSpecies(item.appearance.speciesId) === 'tletingan' && !isChild(item.npc))
+        ? candidates.find(item => normalizeSpecies(item.appearance.speciesId) === 'tletingan' && !isChild(item.npc) && !isElderly(item.npc))
         : null; // Supplies an adult, same-gender preview without creating a world NPC.
       if (!donor) return { ...target, npc: null };
       const npc = clone(donor.npc); // Isolates preview identity and appearance from the authored NPC database.
@@ -516,7 +535,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         </label>`;
       panel.innerHTML = `
         <div class="scaleHead"><b>Full character scale</b><span id="maaFullScaleSelected" class="scaleSelected">Choose a character</span><span id="maaFullScaleNpc" class="pill">—</span><label for="maaFullScaleChoose" class="small">Character</label><select id="maaFullScaleChoose" aria-label="Choose character to edit"></select></div>
-        <div class="scaleHead"><label for="maaFullScaleAgeMode">Lineup age</label><select id="maaFullScaleAgeMode" aria-label="Show full lineup at age"><option value="adult">Adult (reference)</option><option value="baby">Baby</option><option value="toddler">Toddler</option><option value="child">Child</option></select></div>
+        <div class="scaleHead"><label for="maaFullScaleAgeMode">Lineup age</label><select id="maaFullScaleAgeMode" aria-label="Show full lineup at age"><option value="adult">Adult (reference)</option><option value="baby">Baby</option><option value="toddler">Toddler</option><option value="child">Child</option></select><button id="maaFullScaleClothing" type="button" class="secondary" aria-pressed="false" title="Remove everything but pants from every character in the lineup">Remove clothing</button></div>
         <section aria-label="Overall scale for selected character">
           ${scaleRow('Overall','Overall scale',10,400,1,100,'Temporary uniform size of the selected species and gender at this age')}
           <button id="maaFullScaleBakeOverall" type="button" class="good">Bake overall scale</button>
@@ -572,6 +591,12 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         syncSpineGuides(); // Immediately hide/show the existing meshes; never rebuild the portrait to toggle debug bones.
       });
       panel.querySelector('#maaFullScaleAgeMode').addEventListener('change', event => setAgeMode(event.target.value));
+      panel.querySelector('#maaFullScaleClothing').addEventListener('click', event => {
+        clothingHidden = !clothingHidden;
+        event.currentTarget.textContent = clothingHidden ? 'Restore clothing' : 'Remove clothing';
+        event.currentTarget.setAttribute('aria-pressed', String(clothingHidden));
+        syncStageBodies().then(() => { if (active) frame(); }); // Rebuilt previews relayout around the selection.
+      });
       const overallRange=panel.querySelector('#maaFullScaleRangeOverall'), overallNumber=panel.querySelector('#maaFullScaleNumOverall');
       overallRange.addEventListener('input',()=>{overallNumber.value=overallRange.value;previewOverall(overallRange.value);});
       overallNumber.addEventListener('input',()=>{if(overallNumber.value!==''&&Number(overallNumber.value)>=10&&Number(overallNumber.value)<=400)previewOverall(overallNumber.value);});
@@ -988,8 +1013,13 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
 
   const youngStageFor = mode => mode === 'baby' || mode === 'toddler' ? mode : null; // These stages are painted with their own body art.
 
-  // Which preview build a stage needs: baby/toddler art, a split child (only differs for stretched adults), or the adult.
+  // Which preview build the current view needs; any mismatch makes syncStageBodies rebuild that preview.
   function bodyKindFor(rep, stage) {
+    return `${stageBodyFor(rep, stage)}${clothingHidden ? ':unclothed' : ''}`;
+  }
+
+  // Baby/toddler art, a split child (only differs for stretched adults), or the adult.
+  function stageBodyFor(rep, stage) {
     if (youngStageFor(stage)) return 'young';
     const shape = stage === 'child' ? window.HobunjiCharacterRigScale?.scaleFor?.(rep.species, rep.gender) : null;
     return shape && shape.y / shape.x > 1.5 ? 'split-child' : 'adult';
@@ -1569,14 +1599,19 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     return job;
   }
 
-  function previewPortraitExport(npc) {
+  let clothingHidden = false; // Preview-only "Remove clothing" toggle; NPC records are never edited.
+
+  function previewPortraitExport(npc, unclothed = false) {
     const exportNpc = portraitExportFor(npc); // Keep authored equipment unchanged; the actual renderer resolves missing pants.
-    return { ...exportNpc, noPants: npc.noPants === true };
+    const equippedCosmetics = unclothed
+      ? exportNpc.equippedCosmetics.filter(id => !!window.HOBUNJI_PANTS_RIGS?.garments?.[id]) // Pants stay on.
+      : exportNpc.equippedCosmetics;
+    return { ...exportNpc, equippedCosmetics, noPants: npc.noPants === true };
   }
 
-  async function buildPortrait(npc, youngStage = null) {
+  async function buildPortrait(npc, youngStage = null, unclothed = false) {
     await window.NpcAvatarPreview.ensurePortraitCosmetics({ assetBase: '../../assets/', configBase: '../../config/' });
-    const exportNpc = previewPortraitExport(npc);
+    const exportNpc = previewPortraitExport(npc, unclothed);
     let profile = window.NpcAvatarPreview.buildProfileFromNpcExport(exportNpc);
     if (!profile) {
       profile = window.NpcAvatarPreview.randomProfile(`full-scale:${npc.id || npc.name}`, {
@@ -1608,6 +1643,8 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
 
   async function buildPreviewEntry(rep, buildId, stage = ageMode) {
     const youngStage = youngStageFor(stage);
+    const unclothed = clothingHidden;
+    const bodyKind = bodyKindFor(rep, stage); // Read before loading: the stage or clothing toggle may change meanwhile.
     const rigProfile = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[rep.key];
     if (!rigProfile) throw new Error(`Missing rig profile ${rep.key}.`);
     rigProfile.anatomy ||= {};
@@ -1622,7 +1659,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     const previewNpc = isChild(rep.npc)
       ? { ...rep.npc, isChild: false, role: 'adult', tags: (rep.npc.tags || []).filter(tag => String(tag).toLowerCase() !== 'child') }
       : rep.npc; // Child-only NPC donors must not pre-shrink the rig before the selected global age stage is applied.
-    const avatar = await buildPortrait(previewNpc, youngStage); // Child-only donor cosmetics stay unchanged, but its limb metadata must not pre-shrink the adult reference.
+    const avatar = await buildPortrait(previewNpc, youngStage, unclothed); // Child-only donor cosmetics stay unchanged, but its limb metadata must not pre-shrink the adult reference.
     if (buildId !== generation || !previewRoot) return null; // Exiting mid-network-load must never attach a stale mesh to a disposed comparison scene.
     const group = new THREE.Group(); // Preview-only parent used by portrait, hands, feet, and whole-character scale together.
     group.name = `FullScalePreview_${rep.key}`;
@@ -1683,7 +1720,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
     group.userData.hobunjiAfterScaledHandAttach = () => queueMicrotask(() => { if (entry?.group === group && group.parent) applyPreviewProportions(entry); });
     previewRoot.add(group);
     const measuredBeltline = Number(feet?.restPosteriorY) / modelHeight; // Shared model/leg floor-local coordinates: the unscaled hip divided by the unscaled top.
-    entry = { ...rep, rep: { key: rep.key, species: rep.species, gender: rep.gender, npc: rep.npc }, bodyKind: bodyKindFor(rep, stage), previewNpc, group, model, feet, spineGuide: null, profile: rigProfile, avatarProfile: avatar.profile, portraitExport: avatar.exportNpc, frontCanvas: avatar.front,
+    entry = { ...rep, rep: { key: rep.key, species: rep.species, gender: rep.gender, npc: rep.npc }, bodyKind, previewNpc, group, model, feet, spineGuide: null, profile: rigProfile, avatarProfile: avatar.profile, portraitExport: avatar.exportNpc, frontCanvas: avatar.front,
       basePortraitY: model.position.y,
       beltlineBaseFraction: Number.isFinite(measuredBeltline) && measuredBeltline > .05 && measuredBeltline < .95 ? measuredBeltline : .5 }; // Never invent a modified hip ratio from authored portrait or leg scales. // Shared entry for late age-limb imports, the spine guide and pants.
     applyPreviewProportions(entry); // Preserve both age stage and independent portrait/leg authored scale at spawn.
