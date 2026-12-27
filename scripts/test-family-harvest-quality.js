@@ -188,23 +188,30 @@ assert.equal(manualRolls,2,'aging collection rolls once as well');
 // Run the real family-grid callback instead of a stub in test-npc-farm-plots.
 const tile = { type: 'tilled', crop: 'needlegrain', cropAge: 4, cropReady: true, fertilized: true };
 const grid = [[], [null, tile]];
-const farmQuality = []; // Family harvest quality is tracked as real inventory-quality bucket updates.
-let persisted = 0; // A successful harvest must persist both the farm and inventory state.
+let farmStock = {}; // Persisted farm-wide produce counts and per-grade buckets.
+let allowFarmStock = true, allowFarmLayout = true; // Independent save failure injection.
+let persisted = 0; // A successful harvest persists both shared storage and the farm tile.
 let dirty = 0; // Real tiles must be invalidated for rendered crop removal.
 const harvestContext = {
   grid, inventory, TileType: { TILLED: 'tilled', RAISED: 'raised', GRASS: 'grass', WEEDS: 'weeds', TRENCH: 'trench', ROCK: 'rock' },
   CropType: { NONE: '' },
   cropData: { needlegrain: { cropKey: 'needlegrain', seedKey: 'needlegrainSeeds' } },
-  _loadWorldStorage: () => ({}), _saveWorldStorage: () => true,
+  _loadWorldStorage: () => JSON.parse(JSON.stringify(farmStock)),
+  _saveWorldStorage: next => { if (!allowFarmStock) return false; farmStock = JSON.parse(JSON.stringify(next)); persisted++; return true; },
+  hasFarmPermission: () => true,
   currentArea: 'farm', markTileDirty: () => { dirty++; },
-  saveMemberWorldData: () => { persisted++; },
+  saveMemberWorldData: () => { throw new Error('Farm harvest must not save or modify the Pack'); },
   window: {
     FarmPlotEditor: { plots: () => [{ id: 'field1', kind: 'till', tiles: [[1, 1]] }] },
     InventoryStacks: { MAX_TOTAL: 999 },
-    CookingSystem: { recordItemQuality: (item, stars, count) => farmQuality.push({ item, stars, count }) },
+    CookingSystem: { stageStorageOutput(next, item, stars, count) {
+      next[item] = (next[item] || 0) + count;
+      next.grades = { ...next.grades, [item]: { ...next.grades?.[item], [stars]: (next.grades?.[item]?.[stars] || 0) + count } };
+      return true;
+    } },
     RomanceFamily: { rollWorkQuality: id => id === 'toddler1' ? 1 : 2 },
     WaterSystem: { recomputeWater() {} },
-    FarmEditor: { saveFarmLayout() { persisted++; } },
+    FarmEditor: { saveFarmLayout() { if (!allowFarmLayout) return false; persisted++; return true; } },
   },
 };
 const marker = '        applyFarmJob: ';
@@ -216,8 +223,9 @@ assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'incorrectField', 'tod
 assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', null), false,
   'player-unsupported delegated harvests cannot bypass worker attribution');
 assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), true);
-assert.equal(inventory.needlegrain, 1, 'real delegated harvest increments player Pack inventory');
-assert.deepEqual(farmQuality[0], { item: 'needlegrain', stars: 1, count: 1 },
+assert.equal(farmStock.needlegrain, 1, 'real delegated harvest increments shared Farm Storage');
+assert.equal(inventory.needlegrain, undefined, 'delegated crops never enter the Pack');
+assert.deepEqual(farmStock.grades.needlegrain, { 1: 1 },
   'toddler harvests grade at exactly 1★');
 assert.equal(tile.crop, '', 'harvest clears live crop from its tile');
 assert.equal(tile.fertilized, false, 'harvest consumes fertilizer and crop state');
@@ -227,16 +235,28 @@ assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'),
 
 tile.crop = 'needlegrain'; tile.cropReady = true;
 assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'spouse1'), true);
-assert.deepEqual(farmQuality.at(-1), { item: 'needlegrain', stars: 2, count: 1 },
+assert.deepEqual(farmStock.grades.needlegrain, { 1: 1, 2: 1 },
   'spouse harvests use the 2★ default usefulness level');
 
 tile.crop = 'needlegrain'; tile.cropReady = true;
 inventory.needlegrain = 999;
-const writesBeforeCap = farmQuality.length;
-assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), false,
-  'full inventory blocks the harvest without deleting the crop');
-assert.equal(tile.crop, 'needlegrain');
-assert.equal(farmQuality.length, writesBeforeCap, 'full Pack cannot create orphaned quality bucket entries');
+assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), true,
+  'full Pack cannot block a delegated harvest');
+assert.equal(farmStock.needlegrain, 3);
+assert.equal(inventory.needlegrain, 999);
+
+tile.crop = 'needlegrain'; tile.cropReady = true; tile.fertilized = true;
+allowFarmStock = false;
+assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), false);
+assert.equal(farmStock.needlegrain, 3); assert.equal(tile.cropReady, true);
+allowFarmStock = true; allowFarmLayout = false;
+assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), false);
+assert.equal(farmStock.needlegrain, 3, 'layout failure rolls back the staged produce');
+assert.equal(tile.crop, 'needlegrain'); assert.equal(tile.cropReady, true); assert.equal(tile.fertilized, true);
+assert.deepEqual(farmStock.grades.needlegrain, { 1: 2, 2: 1 });
+allowFarmLayout = true;
+assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), true);
+assert.equal(farmStock.needlegrain, 4, 'retry credits only one harvest');
 
 // Crossbred varieties may only be registered lazily; NPCs must resolve them just like player harvesting.
 let varietyEnsures = 0; // Tracks whether the production callback consults the crop variety registry.
@@ -251,9 +271,10 @@ harvestContext.window.CropVarieties = { ensure(key) {
 tile.crop = 'crossbred_needlegrain'; tile.cropReady = true;
 assert.equal(applyFarmJob('harvest', 1, 1, 'crossbred_needlegrain', 'field1', 'toddler1'), true,
   'family harvest resolves a dynamically registered crossbred variety');
-assert.equal(inventory.crossbredHarvest, 1, 'crossbred goods are deposited in the Pack');
+assert.equal(farmStock.crossbredHarvest, 1, 'crossbred goods are deposited in Farm Storage');
+assert.equal(inventory.crossbredHarvest, undefined);
 assert.equal(varietyEnsures, 1, 'variety registry is only consulted for missing crop definitions');
-assert.deepEqual(farmQuality.at(-1), { item: 'crossbredHarvest', stars: 1, count: 1 },
+assert.deepEqual(farmStock.grades.crossbredHarvest, { 1: 1 },
   'crossbred goods preserve the toddler worker’s quality');
 
 console.log('ok - actual game.js family harvest and processing quality');
