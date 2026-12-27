@@ -94,6 +94,8 @@ assert.equal(meals.maybeAsk(), false, 'not asked twice for one meal');
 
 hour = 12; absolute = 103;
 members = [{ id: 'player', chairId: 'c' }]; sitAndBeServed();
+assert.equal(meals.snapshot().fed.length, 0, 'sitting does not eat');
+meals.chooseFromBowl();
 assert.equal(prompt, null, 'nothing to choose without a running buff');
 let state = meals.snapshot();
 assert.equal(state.dish.source, 'request');
@@ -104,10 +106,12 @@ assert.ok(cooking.currentFoodEffects().length, 'the meal buffs the player');
 members = []; meals.tick();
 hour = 18; absolute = 109;
 members = [{ id: 'player', chairId: 'c' }]; sitAndBeServed();
+assert.equal(prompt, null, 'nothing is asked before Eat');
+meals.chooseFromBowl();
 assert.equal(prompt.choices.length, 2);
 assert.ok(prompt.choices.every(choice => choice.lines.length), 'each option lists its effects');
 answer(-1); meals.tick();
-assert.equal(prompt, null, 'not asked again while still seated');
+assert.equal(prompt, null, 'not asked again unless Eat is used');
 assert.equal(meals.leftovers(), null, 'sit down during the meal hour itself');
 
 hour = 20; absolute = 111; members = [];

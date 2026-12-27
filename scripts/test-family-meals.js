@@ -75,6 +75,8 @@ assert.equal(buffs, 0, 'family get no food buffs');
 members = [{ id: 'player', chairId: 'c' }]; meals.tick();
 assert.equal(buffs, 0, 'the player waits for their bowl');
 deliver(); meals.tick();
+assert.equal(buffs, 0, 'a delivered bowl waits to be eaten');
+meals.chooseFromBowl(); meals.chooseFromBowl();
 assert.equal(buffs, 1, 'a seated player is buffed once');
 assert.equal(cooked, 1, 'one dish feeds everyone');
 hour = 8.01; meals.onClockHour({ hour: 8 });
@@ -89,7 +91,7 @@ assert.equal(onTable.length, 0, 'the table is cleared after the meal');
 calendar.day = 2; hour = 7.9; members = [{ id: 'player', chairId: 'c' }]; meals.configure({}); meals.tick();
 spouseWalker.root.position = new Vector3(0, 0, 0);
 hour = 8.01; meals.onClockHour({ hour: 8 });
-deliver(); meals.tick();
+deliver(); meals.chooseFromBowl();
 assert.equal(buffs, 2);
 
 hour = 10; members = [{ id: 'player', chairId: 'c' }]; meals.tick();
@@ -99,7 +101,7 @@ assert.equal(meals.targetFor({ id: 'kid' }), null);
 {
   let asked = 0, aimX = 0;
   win.CookingSystem.currentFoodEffects = () => [{ key: 'vigor', stacks: 1, remainingHours: 3 }];
-  win.MealPrompt = { isOpen: () => false, open: spec => { asked++; spec.onCancel(); return true; } };
+  win.MealPrompt = { isOpen: () => false, open: spec => { asked++; spec.onCancel?.(); return true; } };
   meals.init({
     calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
     itemDefs: () => ({}), furniture: () => [table, chair, floorPot], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: key => key === 'stool',
@@ -108,13 +110,15 @@ assert.equal(meals.targetFor({ id: 'kid' }), null);
   });
   calendar.day = 3; hour = 7.2; store.__pantry = { root: 5 }; meals.configure({}); members = [{ id: 'player', chairId: 'c' }];
   meals.tick(); deliver(); meals.tick(); meals.tick();
-  assert.equal(asked, 1, 'asked once when the bowl arrives');
+  assert.equal(asked, 0, 'nothing is asked until the player eats');
+  hour = 8.01; meals.onClockHour({ hour: 8 }); meals.tick();
+  assert.equal(onTable.length > 0, true, 'an uneaten bowl stays for another hour');
   aimX = 99;
   assert.equal(meals.bowlButton(), null, 'aiming elsewhere offers nothing');
   aimX = onTable[0].position.x;
   assert.equal(meals.bowlButton().action, 'obj_meal_choice');
-  meals.chooseFromBowl();
-  assert.equal(asked, 2);
+  meals.chooseFromBowl(); meals.chooseFromBowl();
+  assert.equal(asked, 2, 'leaving it lets the player use Eat again');
   win.CookingSystem.currentFoodEffects = () => [];
   meals.chooseFromBowl();
   assert.equal(meals.bowlButton(), null, 'an eaten bowl offers nothing');

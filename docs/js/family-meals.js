@@ -1,7 +1,7 @@
 // Household meals. During a meal's hour (breakfast, lunch, dinner) anyone in the household who sits down at a table
 // is served: players, the spouse and the children. Sitting down marks the diner's place on the table; the spouse walks
-// to the meal pot, then to that place, and only then does the bowl appear (and the diner eat). The spot is chosen once
-// per meal. The spouse serves one dish for everyone: the food queued in the
+// to the meal pot, then to that place, and only then does the bowl appear. The spot is chosen once per meal. Family eat
+// once their bowl is there; a player eats only by using "Eat" on their own bowl. The spouse serves one dish for everyone: the food queued in the
 // meal pot for that meal, else the favorite the player asked for, else something made from pantry stock that no saved
 // favorite calls for. While the player is at home the spouse asks whether to make a favorite for the next meal. A
 // player with a food buff running chooses between the dish's buffs and resetting their own; a player who missed the
@@ -32,7 +32,6 @@
   let stockCache = { at: 0, value: false };
   let bowlData = null; // Authored bowl, loaded once.
   const debug = { lastServe: null, blocked: '', seated: [], lastAsk: null };
-  let leftStamp = ''; // The meal whose bowl the player left for later; cleared when they stand up.
   let askCheckAt = 0, leftoversCache = { at: 0, value: null };
 
   const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
@@ -104,12 +103,12 @@
     return data;
   }
 
-  // Serves one eater ('player' is the local player).
+  // Serves one eater ('player' is the local player, asked only when they choose to eat).
   function serve(meal, eaterId) {
     if (!deps || !spouseId()) return null;
     const stamp = stampFor(meal), isPlayer = eaterId === 'player';
     const fedId = isPlayer ? playerFedId() : eaterId;
-    if (isPlayer && (leftStamp === stamp || window.MealPrompt?.isOpen?.())) return null; // Already asked, or deciding.
+    if (isPlayer && window.MealPrompt?.isOpen?.()) return null; // Already deciding.
     if (served.stamp === stamp && served.fed.has(fedId)) return null;
     const data = openDish(meal);
     if (!data || served.fed.has(fedId)) return null;
@@ -117,7 +116,7 @@
     if (isPlayer) {
       if (!write(data)) return null; // The dish exists from now on, whatever the player decides.
       served.dish = true;
-      offerToPlayer(meal, stamp, dish, { title: meal.label, onLeave: () => { leftStamp = stamp; } });
+      offerToPlayer(meal, stamp, dish, { title: meal.label });
       return served.fed.has(fedId) ? debug.lastServe : null;
     }
     data.state.fed.push(fedId);
@@ -158,7 +157,7 @@
     return true;
   }
 
-  function offerToPlayer(meal, stamp, dish, { title, onLeave = () => {} }) {
+  function offerToPlayer(meal, stamp, dish, { title }) {
     const current = cooking().currentFoodEffects?.() || [];
     if (!current.length || !Object.keys(dish.effects || {}).length || !window.MealPrompt) return eatDish(meal, stamp, dish);
     const kept = current.map(effect => `${effectLines({ [effect.key]: effect.stacks }, 24)[0]} (now ${Math.max(1, Math.ceil(effect.remainingHours))} h)`);
@@ -169,7 +168,7 @@
         { label: 'Take the new buff', lines: effectLines(dish.effects, 24), run: () => { eatDish(meal, stamp, dish, 'new'); } },
         { label: 'Reset my current buff', lines: kept, run: () => { eatDish(meal, stamp, dish, 'keep'); } },
       ],
-      cancelLabel: 'Leave it for now', onCancel: onLeave,
+      cancelLabel: 'Leave it for now',
     });
   }
 
@@ -182,7 +181,7 @@
     const along = (to.x * d.x + to.y * d.y + to.z * d.z) / Math.hypot(d.x, d.y, d.z) ** 2;
     return along > 0 && Math.hypot(to.x - d.x * along, to.y - d.y * along, to.z - d.z * along) <= 0.3;
   }
-  // World interaction on the player's own uneaten bowl: asks the buff question again.
+  // "Eat" on the player's own uneaten bowl: the only way a player eats at the table.
   function bowlButton() {
     const meal = deps && openMeal(), bowl = bowls.get('player');
     if (!meal || !bowl || window.MealPrompt?.isOpen?.() || (served.stamp === stampFor(meal) && served.fed.has(playerFedId()))) return null;
@@ -193,7 +192,6 @@
   function chooseFromBowl() {
     const meal = deps && openMeal();
     if (!meal || !bowls.has('player')) return false;
-    leftStamp = '';
     serve(meal, 'player');
     return true;
   }
@@ -319,8 +317,10 @@
     loadBowl();
     const spot = bowlSpot(table, chair, seatIndex);
     const { state } = read(); // Already ate this meal (e.g. before a reload): the bowl is simply still there.
-    if (state.stamp === stamp && state.fed.includes(id === 'player' ? playerFedId() : id)) setBowl(id, table, spot);
-    else orders.set(id, { id, stamp, table, spot, leg: 'pot', stand: null, waited: 0 });
+    if (state.stamp === stamp && state.fed.includes(id === 'player' ? playerFedId() : id)) {
+      served = { stamp, fed: new Set(state.fed), dish: true };
+      setBowl(id, table, spot);
+    } else orders.set(id, { id, stamp, table, spot, leg: 'pot', stand: null, waited: 0 });
   }
 
   // The player first, then the children, the spouse's own bowl last. A trip to the table is finished once started.
@@ -390,12 +390,12 @@
     if (bowls.has(job.id)) orders.delete(job.id);
   }
 
-  // Twice a second during a meal: mark seated diners' places, move the service on, and feed whoever has a bowl.
+  // Twice a second during a meal: mark seated diners' places, move the service on, and feed family who have a bowl.
   function tick() {
     if (deps) syncPot();
     if (deps && Date.now() - askCheckAt >= 3000) { askCheckAt = Date.now(); maybeAsk(); }
     const meal = deps && spouseId() && openMeal();
-    if (!meal) { leftStamp = ''; clearTable(); return; }
+    if (!meal) { clearTable(); return; }
     const household = family(), stamp = stampFor(meal);
     for (const [id, job] of orders) if (job.stamp !== stamp) orders.delete(id);
     const diners = tables().flatMap(table => (window.FurnitureTableSystem?.members?.(table.area, table.id) || [])
@@ -408,8 +408,7 @@
       order(meal, spouseId(), tables().find(table => table.id === chair?.tableId && table.area === chair.area), chair?.id, own.target.seatIndex);
     }
     serveOrders(meal);
-    for (const { id } of diners) if (bowls.has(id)) serve(meal, id); // Nobody eats before their bowl arrives.
-    if (!diners.some(member => member.id === 'player')) leftStamp = ''; // Sitting down again offers the bowl again.
+    for (const { id } of diners) if (id !== 'player' && bowls.has(id)) serve(meal, id); // Nobody eats before their bowl arrives.
   }
 
   // ── Bowls ──────────────────────────────────────────────────────────────
@@ -453,7 +452,7 @@
     late = null;
   }
 
-  // The hour after a meal: unfed family are fed, and the table is cleared unless the player's bowl is still coming.
+  // The hour after a meal: unfed family are fed. A player's bowl still coming, or not yet eaten, keeps the table another hour.
   function onClockHour(info) {
     if (!deps) return;
     ensurePot();
@@ -462,7 +461,8 @@
     seats.clear();
     for (const id of family()) serve(meal, id);
     for (const id of orders.keys()) if (id !== 'player') orders.delete(id);
-    if (orders.get('player')?.stamp === stampFor(meal)) late = { meal, stamp: stampFor(meal) };
+    const uneaten = bowls.has('player') && !(served.stamp === stampFor(meal) && served.fed.has(playerFedId()));
+    if (uneaten || orders.get('player')?.stamp === stampFor(meal)) late = { meal, stamp: stampFor(meal) };
     else clearTable();
   }
 
@@ -605,7 +605,7 @@
     }).join('');
     const rows = (keys, store, action, verb, count) => keys.map(key => `<div class="fm-row"><span>${esc(store ? labelIn(store, key) : deps.itemDefs()[key]?.label || key)} ×${count(key)}</span><button data-meal="${action}|pantry|${esc(key)}|1">${verb} 1</button><button data-meal="${action}|pantry|${esc(key)}|${count(key)}">${verb} all</button></div>`).join('');
     body.innerHTML = `
-      <p style="opacity:.75">Sit at a table during a meal's hour and ${esc(name)} brings you a bowl from the pot. One dish feeds everyone: you get its food effects, and family get work points equal to its potluck score. If you miss it, eat the leftovers at the pot.</p>
+      <p style="opacity:.75">Sit at a table during a meal's hour and ${esc(name)} brings you a bowl from the pot; use Eat on it. One dish feeds everyone: you get its food effects, and family get work points equal to its potluck score. If you miss it, eat the leftovers at the pot.</p>
       <h3>Meal pot</h3>${queue}
       <h3>Cooking</h3>
       <p><button data-meal="cook">${data.state.cook ? '✅' : '⬜'} ${esc(name)} cooks from the pantry</button><br><span style="opacity:.75">${menu ? `Uses only ingredients your ${menu} favorite${menu === 1 ? '' : 's'} do not need, and asks before making one of them.` : 'Favorite a recipe at your hearth to keep its ingredients aside.'}</span></p>
