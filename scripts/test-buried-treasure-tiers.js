@@ -65,7 +65,13 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
     window: {
       InventoryStacks: { MAX_TOTAL: 999 },
       ComboManeuvers: { discoverySources: ['buriedTreasure','gulletFish'] },
-      TechniqueScrolls: { rollComboManeuverManualKey({source}) { manualRolls.push(source); return 'combatManualComboWhirl'; } },
+      TechniqueScrolls: {
+        allComboManeuverManuals() { return [{key:'combatManualComboWhirl'},{key:'combatManualComboCyclone'}]; },
+        rollComboManeuverManualKey({source,excludeKeys}) {
+          manualRolls.push(source); // Exercise the same-chest exclusion contract using the actual bonus grant path.
+          return ['combatManualComboWhirl','combatManualComboCyclone'].find(key => !excludeKeys?.has(key)) || null;
+        },
+      },
       ConditionRegistry: { entryEligible: () => true },
       ChestLockpicking: { open(options) { started.push(options); return true; } },
       HobunjiRuntimeSave: { flushNow() { flushed.push(true); return { ok: true, captured: true }; } },
@@ -179,7 +185,8 @@ const manualBonus = harness(0);
 manualBonus.dig().onAction('obj_open_treasure_chest');
 manualBonus.setLootRandom(.01); // A winning bonus roll grants a manual instead of trinket or metal.
 manualBonus.started[0].onSuccess({bonusDrops:2});
-assert.equal(manualBonus.inventory.combatManualComboWhirl,2,'two earned bonus chances may award two manuals');
+assert.equal(manualBonus.inventory.combatManualComboWhirl,1,'first earned bonus awards one manual');
+assert.equal(manualBonus.inventory.combatManualComboCyclone,1,'second earned bonus awards a different manual');
 assert.equal(manualBonus.claimed.length,1,'manual bonus does not also grant a trinket');
 assert.equal(manualBonus.manualRolls.length,2,'bonus manual rolls originate only from buried treasure');
 const noBonus = harness(0);
