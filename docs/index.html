@@ -570,10 +570,11 @@
   <script src="js/projectile-tile-cover.js?v=20261015a"></script>
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
   <script src="js/movement-block-debug.js?v=20261206preciseAudit3"></script>
-  <script src="js/area-footprint-blockers.js?v=20261207analytical2"></script>
+  <script src="js/area-footprint-blockers.js?v=20261227h50a469f"></script>
   <script src="js/world-collision.js?v=20261227he6a8503"></script> <!-- Canonical collision queries; native providers register as before. -->
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
+  <script src="js/support-lunge.js?v=20261227a"></script> <!-- Lunges off fort roofs and decks: railings, height and landing. -->
   <!-- Ranged combat and HUD reticles, bandits, ghouls, minions, maskbound guardians and liches. Edit js/bootstrap/classic-groups/combat-enemies.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="combat-enemies"></script> <!-- Named Azgarlu/Nanahi/Imlao guardian phases and their key-stone encounters. -->
   <!-- Bandit camps (zone adapter, tent props, camp lifecycle, companion
@@ -582,17 +583,17 @@
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
   <script src="js/bandit-camps.js?v=20261227h197d9ef"></script>
-  <script src="js/ruined-fort-damage.js?v=1"></script>
+  <script src="js/ruined-fort-damage.js?v=20261227h720a11c"></script>
   <script src="js/ruined-fort-interior.js?v=20261227hf47ccda"></script>
   <script src="js/ruined-fort-banners.js?v=1"></script>
   <script src="js/ruined-fort-canopy.js?v=20261227hc083c85"></script>
   <script src="js/jury-rigged-walls.js?v=20261227hc7d3486"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261227h81753a6"></script>
-  <script src="js/ruined-fort-locks.js?v=20261226h24fc54d"></script>
+  <script src="js/ruined-fort-locks.js?v=20261227h31fb0ee"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261227h6a0dfb5"></script>
-  <script src="js/ruined-forts.js?v=20261227h95c1d2f"></script>
+  <script src="js/ruined-forts.js?v=20261227h3785bca"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -791,9 +792,9 @@
   <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261225h0affc50"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261227h36e6974"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
-  <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
+  <script src="js/cliff-crawl-presentation.js?v=20261227h2d89dab"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261226hb6216e8"></script>
   <script src="js/companion-follow-navigation.js?v=20261226h638af29"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.
@@ -3399,7 +3400,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261227hcad77d2"></script>
+  <script src="game.js?v=20261227ha5addca"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

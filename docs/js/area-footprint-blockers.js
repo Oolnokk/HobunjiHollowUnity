@@ -35,6 +35,17 @@
     return false;
   }
 
+  // Only the providers' railings (railBlocks(x, z, half, feetY)): what a lunge
+  // begun on that floor stops at however high it has risen since.
+  function railBlocks(area, x, z, half, feetY) {
+    for (const provider of providers.values()) {
+      if (typeof provider.railBlocks !== 'function' || (provider.area != null && provider.area !== area)) continue;
+      if (provider.enabled && !provider.enabled()) continue;
+      if (provider.railBlocks(x, z, half, feetY)) return true;
+    }
+    return false;
+  }
+
   // Optional true-floor heights for areas whose grid tiles are flat but whose
   // walkable floor is not (the Random Test Ruin's basins/plateaus). Only
   // projectile ground hits consult this; grid-height readers are unchanged.
@@ -101,6 +112,7 @@
     surfaceYAt,
     hasSurfaceProvider,
     supportAt,
+    railBlocks,
     blocksBox,
     blocksPoint:(area, x, z) => blocksBox(area, x, z, 0),
     providerIds:() => [...providers.keys()],
