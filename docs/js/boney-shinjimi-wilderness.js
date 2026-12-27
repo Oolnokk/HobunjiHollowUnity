@@ -512,7 +512,8 @@
       version:6,title:'Boney Shinjimi',mapId:INTERIOR_ID,
       actors:[
         {id:'player',name:String(profile?.nickname||'Farmer'),isPlayer:true,worldC:INDOOR_PLAYER_SPOT.c,worldR:INDOOR_PLAYER_SPOT.r,rotation:180,pose:'standing'},
-        {id:'boney',name:'Boney Shinjimi',npcRecord:walker?.rec||record(),worldC:INDOOR_SPOT.c,worldR:INDOOR_SPOT.r,rotation:0,pose:'standing'},
+        {id:'boney',npcId:NPC_ID,name:'Boney Shinjimi',npcRecord:walker?.rec||record(), // The director needs both npcId and npcRecord, else it draws a grey mannequin.
+          worldC:INDOOR_SPOT.c,worldR:INDOOR_SPOT.r,rotation:0,pose:'standing'},
       ],
       stages:[
         talk('beg','Please! Mercy! I mean no harm! I can give you anything you want, if only you let me live.'),

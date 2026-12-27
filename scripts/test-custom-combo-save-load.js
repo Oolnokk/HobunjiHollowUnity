@@ -52,6 +52,8 @@ const assert=require('node:assert/strict');
   assert(loadout.serialize().hatchet.comboManeuvers[1]==='comboWhirl','temporary choice never overwrites save');
   assert(!api.getUnlockedTechniqueIds().includes('comboTripleStrike'),'temporary access never serializes ownership');
   assert(api.rollComboManeuverManualKey({source:'buriedTreasure',random:()=>0})===api.manualKeyForAbility('comboAdvancingStrike'),'manual loot remains active in dev');
+  assert(api.rollComboManeuverManualKey({source:'banditChest',random:()=>0})===api.manualKeyForAbility('comboAdvancingStrike'),'bandit camp and fort chest sources use the same learnable maneuver catalog');
+  assert(api.rollComboManeuverManualKey({source:'dungeonChest',random:()=>0})===null,'ordinary dungeon loot remains excluded');
   const excludedManuals = new Set([api.manualKeyForAbility('comboAdvancingStrike')]); // Previously granted bonus lessons must not appear again in the same chest.
   assert(api.rollComboManeuverManualKey({source:'buriedTreasure',random:()=>0,excludeKeys:excludedManuals})===api.manualKeyForAbility('comboBroadStrike'),'bonus manual picker skips existing Pack and same-chest lessons');
   assert(api.rollComboManeuverManualKey({source:'ordinaryLoot',random:()=>0,excludeKeys:excludedManuals})===null,'exclusions must not open forbidden discovery sources');
