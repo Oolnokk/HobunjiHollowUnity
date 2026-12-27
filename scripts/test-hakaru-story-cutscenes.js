@@ -6,17 +6,17 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.join(__dirname, '..');
-let hour = 22, hearts = 0, area = 'map_i_temple_basement_twins';
+let hearts = 0, area = 'map_i_temple';
+const npcAreas = { namui_u_hakaru: 'map_i_temple', takua_ao_hakaru: 'map_i_temple_basement' };
 const seen = {}, played = [];
 let poll = null;
 const window = {
   __hobunjiGameStarted: true,
   __hobunjiPlayerProfile: { isWorldOwner: true, nickname: 'Tester' },
-  CalendarSystem: { getHour: () => hour },
   NpcFavorBalance: { relationshipHeartsForNpc: id => (id === 'takua_ao_hakaru' ? hearts : 0) },
   OpeningStoryCutscene: { getStory: () => seen, updateStory: (_, fields) => Object.assign(seen, fields) },
   LocalDBOverrides: { loadDatabase: async () => JSON.parse(fs.readFileSync(path.join(root, 'docs/config/npcs/hobunji-starter-npc-database.json'), 'utf8')) },
-  AuthoredCutsceneRuntime: { currentArea: () => area, canStart: () => true, run: async scene => { played.push(scene); return { ok: true }; } },
+  AuthoredCutsceneRuntime: { currentArea: () => area, npcArea: id => npcAreas[id], canStart: () => true, run: async scene => { played.push(scene); return { ok: true }; } },
   setInterval: fn => { poll = fn; },
 };
 const document = { body: { classList: { add() {}, remove() {} } } };
@@ -26,22 +26,25 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 const revisit = async next => { area = 'town'; poll(); area = next; poll(); await settle(); };
 
 (async () => {
-  assert.strictEqual(story.dueScene('map_i_temple_basement_twins'), null, 'strangers see nothing');
+  assert.strictEqual(story.dueScene('map_i_temple'), null, 'strangers see nothing');
   hearts = 3;
   assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene waits for the argument');
-  hearts = 2; hour = 18; seen.hakaruArgumentSeen = true;
+  assert.strictEqual(story.dueScene('map_i_temple'), 'argument', 'twins in different temple rooms still count');
+  npcAreas.namui_u_hakaru = 'map_i_watchhouse';
+  assert.strictEqual(story.dueScene('map_i_temple'), null, 'both twins must be inside the temple');
+  npcAreas.namui_u_hakaru = 'map_i_temple_basement_hunundi';
+  seen.hakaruArgumentSeen = true; hearts = 2;
   assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene needs the heart after the argument');
-  delete seen.hakaruArgumentSeen; hearts = 3; hour = 22;
-  hour = 14;
-  assert.strictEqual(story.dueScene('map_i_temple_basement_twins'), null, 'the argument is a night scene');
-  hour = 22;
+  delete seen.hakaruArgumentSeen; hearts = 3;
 
-  await revisit('map_i_temple_basement_twins');
+  await revisit('map_i_temple');
   assert.strictEqual(played.length, 1);
+  assert.strictEqual(played[0].mapId, 'map_i_temple_basement_twins');
   assert.strictEqual(seen.hakaruArgumentSeen, true);
-  await revisit('map_i_temple_basement_twins');
+  await revisit('map_i_temple');
   assert.strictEqual(played.length, 1, 'plays once');
-  await revisit('map_i_watchhouse');
+  for (const id of Object.keys(npcAreas)) npcAreas[id] = 'town';
+  await revisit('map_i_watchhouse'); // Spearhead's whereabouts are never consulted.
   assert.strictEqual(played.length, 2);
   assert.strictEqual(seen.hakaruPapersSeen, true);
 

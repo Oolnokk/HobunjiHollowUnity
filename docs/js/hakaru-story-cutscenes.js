@@ -1,7 +1,8 @@
 // The Hakaru twins' story scenes, unlocked by friendship with Namu'i or Taku'a:
-//   1. "argument" — entering their room at night, the player overhears them.
-//   2. "papers"   — entering the Watchhouse of an evening, the player catches
-//      Spearhead burning the twins' bounty notices in his office.
+//   1. "argument" — entering the temple while both twins are inside, the player
+//      overhears them in their room.
+//   2. "papers"   — entering the Watchhouse, the player catches Spearhead
+//      burning the twins' bounty notices in his office.
 // Both are ordinary AuthoredCutsceneRuntime scenes; the paper throw, the burnt
 // paper sliding out of the hearth and the bounty picture are custom beats
 // registered on window.CutsceneCustomStages. Seen flags live in the world's
@@ -18,13 +19,16 @@
   const HEARTH = Object.freeze({ x: 18, y: 0.28, z: 4.05 }); // Mouth of f_watch_office_hearth (map_i_watchhouse), just clear of its own flames so each burst reads.
   const SLIDE_END = Object.freeze({ x: 17.6, z: 4.6 }); // Where the escaped paper stops, just short of the player's last tile.
 
+  // `places`: arriving anywhere in this set from outside it is what triggers the scene.
+  // `together`: NPCs who must also be somewhere in that set (any room of it).
+  const TEMPLE = Object.freeze(['map_i_temple', 'map_i_temple_basement', 'map_i_temple_basement_twins', 'map_i_temple_basement_hunundi']);
   const SCENES = Object.freeze({
-    argument: Object.freeze({ area: 'map_i_temple_basement_twins', hearts: 2, flag: 'hakaruArgumentSeen', fromHour: 21, toHour: 8 }),
-    papers: Object.freeze({ area: 'map_i_watchhouse', hearts: 3, flag: 'hakaruPapersSeen', fromHour: 17, toHour: 23, after: 'argument' }),
+    argument: Object.freeze({ mapId: 'map_i_temple_basement_twins', places: TEMPLE, together: TWINS, hearts: 2, flag: 'hakaruArgumentSeen' }),
+    papers: Object.freeze({ mapId: 'map_i_watchhouse', places: Object.freeze(['map_i_watchhouse']), hearts: 3, flag: 'hakaruPapersSeen', after: 'argument' }),
   });
 
   const debug = { playing: null, lastPlayed: null, lastError: null, imageLoaded: null };
-  let attemptedArea = null; // One attempt per visit; a failed or interrupted scene waits for the next entry.
+  let attemptedPlaces = null; // One attempt per visit; a failed or interrupted scene waits for the next entry.
 
   const runtime = () => global.AuthoredCutsceneRuntime;
   const profile = () => global.__hobunjiPlayerProfile;
@@ -47,7 +51,7 @@
     const onTakua = id => shot(id, { x: 9.1, y: 0.95, z: 7.1 }, { x: 10.5, y: 0.05, z: 8.5 }, 48);
     const onNamui = id => shot(id, { x: 9.9, y: 0.95, z: 7.1 }, { x: 8.5, y: 0.05, z: 8.5 }, 48);
     return {
-      version: 6, title: 'Hakaru — the argument', mapId: SCENES.argument.area,
+      version: 6, title: 'Hakaru — the argument', mapId: SCENES.argument.mapId,
       actors: [
         { id: 'player', name: String(player?.nickname || 'Farmer'), isPlayer: true, visible: false, worldC: 9, worldR: 6, rotation: 0, pose: 'standing' },
         npc('namui', TWINS[0], 'Namu’i', 8, 8, 90),
@@ -83,7 +87,7 @@
 
   function buildPapersScene(records, player) {
     return {
-      version: 6, title: 'Hakaru — old paperwork', mapId: SCENES.papers.area,
+      version: 6, title: 'Hakaru — old paperwork', mapId: SCENES.papers.mapId,
             actors: [
         { id: 'player', name: String(player?.nickname || 'Farmer'), isPlayer: true, worldC: 17, worldR: 7, rotation: 180, pose: 'standing' },
         { id: 'spearhead', name: 'Spearhead', npcId: SPEARHEAD, npcRecord: records.get(SPEARHEAD), worldC: 17, worldR: 5, rotation: 180, pose: 'standing' },
@@ -333,28 +337,25 @@
     }
   }
 
-  function inWindow(scene, hour) {
-    return scene.fromHour < scene.toHour ? hour >= scene.fromHour && hour < scene.toHour : hour >= scene.fromHour || hour < scene.toHour;
-  }
-
-  // Which scene (if any) is due on entering `area`.
+  // Which scene (if any) is due on arriving at `area`.
   function dueScene(area) {
-    const hour = Number(global.CalendarSystem?.getHour?.());
     const seen = story();
     return Object.keys(SCENES).find(key => {
       const scene = SCENES[key];
-      return scene.area === area && !seen[scene.flag] && (!scene.after || seen[SCENES[scene.after].flag])
-        && inWindow(scene, hour) && hearts() >= scene.hearts;
+      return scene.places.includes(area) && !seen[scene.flag] && (!scene.after || seen[SCENES[scene.after].flag])
+        && hearts() >= scene.hearts
+        && (scene.together || []).every(id => scene.places.includes(runtime()?.npcArea?.(id)));
     }) || null;
   }
 
   function poll() {
     if (!global.__hobunjiGameStarted || global.__hobunjiCutscenePreview || profile()?.isWorldOwner !== true) return;
     const area = runtime()?.currentArea?.();
-    if (area !== attemptedArea) attemptedArea = null;
-    if (!area || attemptedArea || debug.playing || !runtime().canStart?.()) return;
-    if (!Object.values(SCENES).some(scene => scene.area === area)) return;
-    attemptedArea = area; // Judged once on arrival, so a scene never ambushes the player mid-visit.
+    if (attemptedPlaces && !attemptedPlaces.includes(area)) attemptedPlaces = null; // Moving between a place's rooms is not a new arrival.
+    if (!area || attemptedPlaces || debug.playing || !runtime().canStart?.()) return;
+    const places = Object.values(SCENES).find(scene => scene.places.includes(area))?.places;
+    if (!places) return;
+    attemptedPlaces = places; // Judged once on arrival, so a scene never ambushes the player mid-visit.
     const key = dueScene(area);
     if (key) void play(key);
   }

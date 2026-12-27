@@ -7,8 +7,8 @@
   "furniture": [
     {"id": "f_watch_office_hearth", "itemKey": "hearthFurniture", "col": 17, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_office_bookshelf", "itemKey": "bookshelfFurniture", "col": 19, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 90, "gridW": 1, "gridD": 2},
-    {"id": "f_watch_office_desk", "itemKey": "deskFurniture", "col": 18, "row": 6, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 2, "gridD": 1},
-    {"id": "f_watch_office_chair", "itemKey": "chairSimpleFurniture", "col": 18, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "tableId": "f_watch_office_desk", "tableAttachment": {"mode": "edge", "side": "back", "along": 0.5, "distance": 0.06}},
+    {"id": "f_watch_office_desk", "itemKey": "deskFurniture", "col": 18, "row": 7, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 2, "gridD": 1},
+    {"id": "f_watch_office_chair", "itemKey": "chairSimpleFurniture", "col": 18, "row": 6, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "tableId": "f_watch_office_desk", "tableAttachment": {"mode": "edge", "side": "back", "along": 0.5, "distance": 0.06}},
     {"id": "f_watch_desk", "itemKey": "deskFurniture", "col": 9, "row": 10, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 2, "gridD": 1},
     {"id": "f_watch_chair", "itemKey": "chairSimpleFurniture", "col": 9, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "tableId": "f_watch_desk", "tableAttachment": {"mode": "edge", "side": "back", "along": 0.5, "distance": 0.06}},
     {"id": "f_watch_bookshelf", "itemKey": "bookshelfFurniture", "col": 7, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},

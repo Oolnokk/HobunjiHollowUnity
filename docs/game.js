@@ -39988,6 +39988,7 @@
         },
         run: (payload, options = {}) => runCutscenePreview(payload, { ...options, live: true }), // Plays Director-format payloads as real gameplay cinematics with cleanup/restoration.
         currentArea: () => currentArea,
+        npcArea: id => findNpcWalker(id)?.area || null, // Where a villager is right now, for scenes that need them present.
         // True when a story scene may take over: in play, settled in an area, nothing else holding the player.
         canStart: () => gameStarted && !paused && !menuOpen && !dialogueOpen && !cutscenePreviewActive && sceneTransDir === 0 && !_layoutSwapInProgress
           && (!_isBuildingArea(currentArea) || !!_buildingScenes.get(currentArea)) && !window.CharacterActionLocks?.isLocked?.('player', 'actions'),
