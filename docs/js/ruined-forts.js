@@ -36,6 +36,7 @@
   const BODY_H = 0.6; // Height at which a walker on the ground meets a wall.
   const SEGMENT = 1.8;        // Longest un-jointed run of a surface.
   const BACKING_INSET = 0.05; // Keeps the stone backing behind the brick faces.
+  const GARRISON_RANGE_TILES = 40; // Guards are created once a player is this near; they stay hidden beyond 18 (js/wilderness-simulation-lod.js).
   const COURTYARD_GUARDS = 4;
   const TOWER_PREFIX = MAP_PREFIX + 'tower-';
   const INTERIOR_WALL_H = 2.2;
@@ -1936,10 +1937,50 @@
     meshes.set(state.key, entry);
     if (!obstacleGroups.has(zoneId)) obstacleGroups.set(zoneId, new root.THREE.Group());
     obstacleGroups.get(zoneId).add(entry.obstacles);
-    addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry, state.zoneId);
-    addBanners(group, plan, state.anchorX, state.anchorY, elevationY, entry);
+    const dressing = [addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry, state.zoneId),
+      addBanners(group, plan, state.anchorX, state.anchorY, elevationY, entry)];
     addGate(entry, plan, state);
     root.NearbyVolumeCollision?.invalidate?.();
+    await Promise.all(dressing);
+  }
+
+  const raising = new Map(); // state key -> build in progress, shared by tick() and the loading screen.
+  function raise(zoneId, state) {
+    let job = raising.get(state.key);
+    if (!job) {
+      job = ensureExterior(zoneId, state)
+        .catch(error => deps.debugLog?.('Ruined fort build failed: ' + error.message, 'warn'))
+        .finally(() => raising.delete(state.key));
+      raising.set(state.key, job);
+    }
+    return job;
+  }
+
+  function playerNear(state, zoneId) {
+    const x = (state.anchorX + 5) * deps.TILE, y = (state.anchorY + 5) * deps.TILE, reach = GARRISON_RANGE_TILES * deps.TILE;
+    if (root.ActorRegistry?.playerCount?.() > 0) return root.ActorRegistry.distanceToNearestPlayer(x, y, { areaId: zoneId }) <= reach;
+    const player = deps.getPlayer?.();
+    return !player || Math.hypot(player.x - x, player.y - y) <= reach;
+  }
+
+  // True while the loading screen should wait for this zone's forts. tick() does not
+  // run behind it, so without this they would all be built in the first moments of play.
+  // Co-op has no covered arrival; there tick() raises them.
+  // Asked again on every poll: sites are only chosen partway through the zone's own preparation.
+  const arrivalTried = new WeakMap(); // zone scene -> state keys already raised for it, so a failed build cannot hold the screen.
+  function preparingArrival(zoneId) {
+    const zi = deps?.zoneScenes.get(zoneId);
+    if (!zi?.grid) return false;
+    if (!arrivalTried.has(zi)) arrivalTried.set(zi, new Set());
+    const tried = arrivalTried.get(zi);
+    for (const state of currentStates(zoneId)) {
+      if (raising.has(state.key)) return true; // One at a time keeps the loading screen moving.
+      if (tried.has(state.key) || meshes.get(state.key)?.zi === zi) continue;
+      tried.add(state.key);
+      raise(zoneId, state);
+      return true;
+    }
+    return false;
   }
 
   // Called every gameplay frame; does its work twice a second.
@@ -1966,8 +2007,8 @@
     const states = currentStates(area);
     for (const entry of zoneEntries(area)) if (!states.includes(entry.state)) disposeFort(entry.key); // Last cycle's forts.
     for (const state of states) {
-      ensureExterior(area, state).catch(error => deps.debugLog?.('Ruined fort build failed: ' + error.message, 'warn'));
-      if (deps.zoneScenes.get(area)) garrison(state, area, false).then(() => postSentries(state, area));
+      raise(area, state);
+      if (deps.zoneScenes.get(area) && playerNear(state, area)) garrison(state, area, false).then(() => postSentries(state, area));
     }
   }
 
@@ -1980,9 +2021,9 @@
           height: c.avatarRef?.group?.position.y, los: c._rangedLosDebug ? (c._rangedLosDebug.clear ? 'clear' : c._rangedLosDebug.kind + ':' + c._rangedLosDebug.id) : null } : {}) })) }));
   }
 
-  root.RuinedForts = { saplingSite,
+  root.RuinedForts = { saplingSite, preparingArrival,
     petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
-    _test: { hiddenChest, addBanners, leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
+    _test: { playerNear, hiddenChest, addBanners, leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

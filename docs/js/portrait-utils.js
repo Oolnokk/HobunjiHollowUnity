@@ -677,8 +677,7 @@ function getHueSatFillCanvas(img, sourceKey, tint) {
     height: img.naturalHeight || img.height,
   });
   const offCtx = canvas.getContext('2d');
-  offCtx.drawImage(img, 0, 0);
-  const imageData = offCtx.getImageData(0, 0, canvas.width, canvas.height);
+  const imageData = _readTintSourcePixels(img, canvas.width, canvas.height);
   const data = imageData.data;
   const shared = colorFillApi(); // Canonical value-preserving HSV fill; portrait code only supplies its semantic preserve mask.
   const shouldTint = i => {
@@ -707,6 +706,14 @@ function isOmgurkuMintPixel(r, g, b) {
   return hue >= 100 && hue <= 165;
 }
 const _SHADE_FILL_CACHE = new PortraitPixelCache(12 * 1024 * 1024);
+// Reads through a CPU-backed scratch canvas: getImageData on the (GPU) result
+// canvas stalled gameplay frames. The result canvas only receives putImageData.
+function _readTintSourcePixels(img, width, height) {
+  const scratch = Object.assign(document.createElement('canvas'), { width, height });
+  const ctx = scratch.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  return ctx.getImageData(0, 0, width, height);
+}
 function getShadeFillCanvas(img, sourceKey, tint) {
   if (!img || tint?.mode !== 'shadeFill') return img;
   const options = tint.options || getPortraitTintingConfig();
@@ -723,8 +730,7 @@ function getShadeFillCanvas(img, sourceKey, tint) {
     height: img.naturalHeight || img.height,
   });
   const offCtx = canvas.getContext('2d');
-  offCtx.drawImage(img, 0, 0);
-  const imageData = offCtx.getImageData(0, 0, canvas.width, canvas.height);
+  const imageData = _readTintSourcePixels(img, canvas.width, canvas.height);
   const data = imageData.data;
   const shouldTint = i => {
     if (data[i + 3] === 0) return false;

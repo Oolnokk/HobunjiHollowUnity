@@ -128,8 +128,21 @@
     return evalValue(record.enabled, record) !== false;
   }
 
+  let sweepBounds = null; // record -> bounds while one sweep() runs.
   function recordBounds(record) {
-    return normalizeBounds(evalValue(record.bounds, record));
+    const known = sweepBounds?.get(record);
+    if (known) return known;
+    const bounds = normalizeBounds(evalValue(record.bounds, record));
+    sweepBounds?.set(record, bounds);
+    return bounds;
+  }
+
+  // Runs many samples of one instant (a sight ray's steps): nothing moves
+  // between them, so each surface works out its bounds once, not per step.
+  function sweep(run) {
+    if (sweepBounds) return run();
+    sweepBounds = new Map();
+    try { return run(); } finally { sweepBounds = null; }
   }
 
   function surfaceTopY(record, x, z) {
@@ -263,7 +276,7 @@
 
   window.DynamicSurfaces = Object.freeze({
     registerSurface, pressurePlateSurface, samplePressurePlate, registerBlocker, registerPit,
-    remove, clearScope, sampleSupport, jumpStepBoostAt, pointInPit, crossedStoryPit, blockerAt,
+    remove, clearScope, sampleSupport, sweep, jumpStepBoostAt, pointInPit, crossedStoryPit, blockerAt,
     addBlockerFilter, addBeforeRenderClient, runBeforeRender, debugSnapshot,
   });
 

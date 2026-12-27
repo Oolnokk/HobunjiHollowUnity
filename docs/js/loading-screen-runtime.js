@@ -784,7 +784,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         if(fullJob?.generation===generation)state.settle.fullPreload=fullJob;
         const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
         const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
-        const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
+        const fortsPending = needsWarmup && window.RuinedForts?.preparingArrival?.(safeCurrentArea()) === true;
+        const campPending = fortsPending || needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
         const residency = needsWarmup ? window.WildernessChunks?.arrivalStatus?.(safeCurrentArea(),generation) : null; // Explicit static readiness, not just background quiet.
         const expectsResidency = needsWarmup && window.WildernessChunks?.wantsFullArrival?.(safeCurrentArea()) === true; // Covers the interval before the first preparation frame.
         const residencyPending = residency?.status==='preparing' || (expectsResidency&&!residency);
@@ -795,7 +796,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
           const label=state.els.preloadStatus;
           label.style.display='block';
           const finishingLabel = state.settle.fullPreload?.generation === generation ? 'Finishing startup preparation…' : 'Finishing arrival preparation…'; // Keep startup and ordinary arrival distinct after detailed preparation completes.
-          label.textContent=residencyPending?'Preparing terrain…':campPending?'Preparing bandit camps…':exactPending||initialArt?'Coloring nearby animals · '+Math.max(exactPending,initialArt)+' remaining':!state.areaPrepared?'Preparing arrival…':finishingLabel;
+          label.textContent=residencyPending?'Preparing terrain…':fortsPending?'Raising ruined forts…':campPending?'Preparing bandit camps…':exactPending||initialArt?'Coloring nearby animals · '+Math.max(exactPending,initialArt)+' remaining':!state.areaPrepared?'Preparing arrival…':finishingLabel;
         }
         state.settle.surfaceReady = surfaceReady;
         state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.exactArt=exactPending; state.settle.campPending=campPending;state.settle.residency=residency;
