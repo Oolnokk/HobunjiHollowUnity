@@ -42,6 +42,8 @@
   const TOWER_PREFIX = MAP_PREFIX + 'tower-';
   const INTERIOR_WALL_H = 2.2;
   const MIN_TIER = 4; // Zero-based: 5 to 8 stars only, where captains start dropping their weapons.
+  const ABANDONED_DAYS = 3; // A cleared fort burns and stands empty until this many midnights have passed.
+  const FIRE_SPACING = 0.55; // Tiles between the flame origins along a burning parapet.
   const SENTRY_WEAPONS = ['crossbow', 'fishingspear', 'crossbow', 'fishingspear'];
 
   function hash(text) {
@@ -137,18 +139,6 @@
       const u = fixedU ?? midBay(piece.w), v = fixedV ?? midBay(piece.h);
       return { piece, x: piece.x + piece.w * u, z: piece.y + piece.h * v };
     });
-    // Roof levers whose tower fell stand in the open among its rubble instead.
-    plan.groundLevers = {};
-    const open = plan.courtyard.filter(t => t.y < plan.H - 1 && Math.abs(t.x - plan.door.x) > 1);
-    // Clear of standing masonry where possible, so a ladder still has somewhere to foot.
-    const hugs = t => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => plan.solid.has((t.x + dx) + ',' + (t.y + dy)));
-    const spare = open.some(t => !hugs(t)) ? open.filter(t => !hugs(t)) : open;
-    const pickLever = makeRng(seed ^ 0x1e7e);
-    for (const id of Object.keys(FIXED_LEVERS)) {
-      if (plan.pieces.some(q => q.id === id) || !spare.length) continue;
-      const [t] = spare.splice(Math.floor(pickLever() * spare.length), 1);
-      plan.groundLevers[id] = [t.x, t.y];
-    }
     return plan;
   }
 
@@ -408,8 +398,7 @@
   // Broken stumps and stones where sections fell or were torn away.
   function rubbleSurfaces(plan) {
     const out = { faces: [], masks: [], rubble: [] };
-    const busy = new Set(Object.values(plan.groundLevers).map(String));
-    for (const [x0, z0, x1, z1, high] of root.RuinedFortDamage.rubble(plan, makeRng(plan.seed ^ 0xfa11), busy)) {
+    for (const [x0, z0, x1, z1, high] of root.RuinedFortDamage.rubble(plan, makeRng(plan.seed ^ 0xfa11), new Set())) {
       const stone = [];
       addBox(out, plan.seed, x0, z0, x1, z1, 0, high, { noMask: true, outline: stone });
       if (high >= 0.2) out.rubble.push(stone);
@@ -539,26 +528,21 @@
   const roofPieces = plan => (plan.variant === 'tower' ? (plan.roofed ? [towerRoof(plan)] : []) : plan.sections);
   const FIXED_LEVERS = { tower_sw: [0, 1], tower_se: [1, 1] }; // Lever tiles that ladders leave free.
 
-  // The tile each outdoor lever stands on: on its tower, or in that tower's rubble.
+  // The tile each roof lever stands on, while its tower does.
   function leverTiles(plan) {
     return Object.entries(FIXED_LEVERS).map(([id, [dx, dz]]) => {
       const p = plan.pieces.find(q => q.id === id);
-      return p ? [p.x + dx, p.y + dz] : plan.groundLevers[id];
+      return p ? [p.x + dx, p.y + dz] : null;
     }).filter(Boolean);
   }
 
-  // Where an outdoor lever goes: its own tower's roof, or (when that tower fell,
-  // or no ladder can reach it) a tile of open ground. Returns { piece, tile }.
+  // The roof a lever goes on, as { piece, tile }. Null when its tower fell or no
+  // ladder reaches it: that lever is indoors instead (indoorLevers).
   function leverSite(plan, access, lever) {
     const piece = plan.pieces.find(p => p.id === lever.tower);
     const run = piece && access.runs.find(r => r.includes(piece));
     if (run && access.interior.concat(access.exterior).some(w => run.includes(w.piece))) return { piece, tile: [piece.x + lever.at[0], piece.y + lever.at[1]] };
-    if (plan.groundLevers[lever.tower]) return { piece: null, tile: plan.groundLevers[lever.tower] };
-    const used = new Set(access.exterior.flatMap(w => [w.foot.join(','), w.top.join(',')]).concat(leverTiles(plan).map(String)));
-    used.add(plan.door.x + ',' + plan.door.y);
-    const open = plan.courtyard.filter(t => !used.has(t.x + ',' + t.y));
-    const t = open[hash(plan.seed + lever.tower) % open.length];
-    return t ? { piece: null, tile: [t.x, t.y] } : null;
+    return null;
   }
 
   function accessPlan(plan, spots) {
@@ -649,7 +633,8 @@
       { at: [17, 15], wall: 'e', pieces: ['gate_e', 'wall_se', 'range_e'] }, { at: [14, 10], wall: 'n', pieces: ['wall_n'] }],
     // Out-of-the-way corners for the one optional chest hidden indoors.
     stashes: [[0, 11], [18, 11], [2, 0], [16, 0], [4, 14], [14, 16]],
-    roofLevers: [{ tower: 'tower_sw', at: [0, 1], wall: 'w' }, { tower: 'tower_se', at: [1, 1], wall: 'e' }],
+    // `indoors`: where the lever hangs when the roof cannot take it (the barracks and storeroom).
+    roofLevers: [{ tower: 'tower_sw', at: [0, 1], wall: 'w', indoors: [1, 16, 'w'] }, { tower: 'tower_se', at: [1, 1], wall: 'e', indoors: [17, 16, 'e'] }],
   };
 
   const TOWER_INTERIOR = {
@@ -691,7 +676,17 @@
     return root.RuinedFortDamage.rooms(planForMap(mapId), INTERIOR.rooms);
   }
   // The interior as furnishers see it: also which wall of each room leans in over the floor.
-  const dressed = mapId => ({ ...interiorFor(mapId), overhang: liesFor(mapId)?.map(lie => lie.overhang) });
+  // Every lever inside this fort as { index, at: [col, row, wall] }: its own, and
+  // any roof lever with no roof to stand on. `index` is the lever's saved number.
+  function indoorLevers(mapId) {
+    const interior = interiorFor(mapId);
+    const own = interior.levers.map((at, index) => ({ index, at }));
+    if (!interior.roofLevers.length) return own;
+    const plan = planForMap(mapId), access = accessPlan(plan, interior.ladderSpots);
+    return own.concat(interior.roofLevers.flatMap((lever, i) => (leverSite(plan, access, lever) ? [] : [{ index: interior.levers.length + i, at: lever.indoors }])));
+  }
+  const leverSpots = mapId => indoorLevers(mapId).map(lever => lever.at);
+  const dressed = mapId => ({ ...interiorFor(mapId), levers: leverSpots(mapId), overhang: liesFor(mapId)?.map(lie => lie.overhang) });
   // Bends a level-built group of this interior onto its floor, or null if it needs none.
   function drapeFor(mapId) {
     const lies = liesFor(mapId), interior = interiorFor(mapId);
@@ -723,7 +718,7 @@
     if (!pieces) {
       const interior = interiorFor(mapId), tower = isTowerMapId(mapId);
       const seed = parseInt(mapId.slice((tower ? TOWER_PREFIX : MAP_PREFIX).length), 36) >>> 0;
-      pieces = root.RuinedFortFurnishing.furnish({ ...dressed(mapId), reserved: interior.levers.concat(interior.spawns, interior.ladderSpots.map(l => l.at), interior.stashes, [interior.captain]) }, tower, hash(seed));
+      pieces = root.RuinedFortFurnishing.furnish({ ...dressed(mapId), reserved: leverSpots(mapId).concat(interior.spawns, interior.ladderSpots.map(l => l.at), interior.stashes, [interior.captain]) }, tower, hash(seed));
       furnitureCache.set(key, pieces);
     }
     return pieces;
@@ -815,7 +810,7 @@
       .flatMap(f => root.RuinedFortFurnishing.tilesOf(f)).map(([c, r]) => c + ',' + r);
     const busy = new Set(tall);
     for (const s of root.RuinedFortLoot?.wallPlan(mapId, dressed(mapId), purposesFor(mapId), tall) || []) busy.add(s.col + ',' + s.row); // Shelves and weapon holders hang there.
-    for (const [c, r] of interior.levers.concat(interior.ladderSpots.map(l => l.at))) busy.add(c + ',' + r);
+    for (const [c, r] of leverSpots(mapId).concat(interior.ladderSpots.map(l => l.at))) busy.add(c + ',' + r);
     const overhang = dressed(mapId).overhang;
     return interior.rooms.flatMap(([x0, y0, x1, y1], room) => {
       const free = [];
@@ -1009,7 +1004,7 @@
   function trapSpots(mapId, seed) {
     const interior = interiorFor(mapId), open = new Set(floorTiles(interior).map(String));
     const taken = blockedTiles(mapId).concat(furnitureFor(mapId).flatMap(p => root.RuinedFortFurnishing.tilesOf(p)),
-      interior.doors, [interior.exit, interior.captain], interior.levers, interior.ladderSpots.map(s => s.at),
+      interior.doors, [interior.exit, interior.captain], leverSpots(mapId), interior.ladderSpots.map(s => s.at),
       interior.spawns.flatMap(([c, r]) => [[c, r], [c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]])); // Bandits do not stand in their own traps.
     for (const [c, r] of taken) open.delete(c + ',' + r);
     const passages = floorTiles({ rooms: interior.passages.map(i => interior.rooms[i]), doors: [], exit: interior.exit })
@@ -1030,7 +1025,7 @@
     const interior = interiorFor(mapId), locks = root.RuinedFortLocks, total = leverCount(mapId);
     const floorY = (c, r) => floorHeightAt(mapId, c + 0.5, r + 0.5);
     locks.discard(mapId);
-    interior.levers.forEach(([col, row, wall], i) => registerInteractable?.(col, row, locks.buildLever(root.THREE, scene, {
+    indoorLevers(mapId).forEach(({ index: i, at: [col, row, wall] }) => registerInteractable?.(col, row, locks.buildLever(root.THREE, scene, {
       area: mapId, id: 'fort-lever:' + mapId + ':' + i, col, row, wall, floorY: floorY(col, row), total,
       slideFrom: { area: mapId, x: interior.barred[0] + 0.5, z: interior.barred[1] + 0.5, y: floorY(...interior.barred) + 0.6 }, // The captain's door.
       pulled: leverPulled(mapId, i), pull: () => pullLever(mapId, i) })));
@@ -1218,8 +1213,8 @@
     const total = leverCount(state.mapId);
     interior.roofLevers.forEach((lever, i) => {
       const site = leverSite(plan, access, lever), index = interior.levers.length + i;
-      if (!site) return;
-      const at = site.piece ? onRoof(site.piece, site.tile) : place(site.tile, entry.elevationY);
+      if (!site) return; // Indoors instead (indoorLevers).
+      const at = onRoof(site.piece, site.tile);
       const keep = plan.pieces.find(p => p.id === 'keep'); // Outdoors the captain's door is somewhere in the keep.
       addObject(entry, at.col, at.row, at.y, locks.buildLever(root.THREE, entry.group, {
         area: zoneId, id: 'fort-lever:' + state.mapId + ':' + index, col: at.col, row: at.row, wall: lever.wall, floorY: at.y, total,
@@ -1453,8 +1448,84 @@
       deps.showToast?.('🔓 The captain is down. The vault is unlocked.', true);
     }
     state.occupantsCleared = gang.deadSlots.length >= gang.ranks.length;
+    if (state.occupantsCleared) abandon(state);
     save();
     return true;
+  }
+
+  // ── Abandonment ───────────────────────────────────────────────────
+  // A cleared fort stands empty with its parapets ablaze, on the camps' own
+  // civil-midnight clock, until another gang moves in.
+  const today = () => root.BanditCamps?.campCivilDay?.();
+
+  function abandon(state) {
+    const day = today();
+    if (!Number.isFinite(day)) return;
+    state.clearedDay = day;
+    let fled = 0;
+    for (const c of [...(deps.hostileObjects || [])]) { // The lookouts do not stay on a burning wall.
+      if (c.fortMapId !== state.mapId || !Number.isInteger(c.fortSentry) || !(c.health > 0)) continue;
+      deps.hostileObjects.delete(c);
+      deps.despawnCreature?.(c);
+      fled++;
+    }
+    deps.showToast?.(fled ? '🔥 The fort is taken. Its lookouts flee as the walls catch.' : '🔥 The fort is taken. Fire runs along its walls.', true);
+  }
+
+  // A new gang arrives: everything the last visit changed is put back.
+  const VISIT_KEYS = ['hideoutGang', 'clearedDay', 'leversPulled', 'deadSentries', 'lootTaken', 'openedStashes', 'treasureOpened', 'sprungTraps', 'gateDestroyed', 'gateBurning'];
+  function reoccupy(state) {
+    disposeFort(state.key); // tick() raises it again, boarded and unlit.
+    deps.discardBuildingScene?.(state.mapId);
+    root.BanditCamps?.forgetHideout?.(state.mapId);
+    for (const key of VISIT_KEYS) delete state[key];
+    Object.assign(state, { occupantsCleared: false, deadSentries: [] });
+    save();
+  }
+
+  // Never moves anyone in while a player is in the zone or still inside the fort.
+  function sweepAbandoned() {
+    const day = today();
+    if (!Number.isFinite(day) || root.CalendarSystem?.isInitialized?.() === false) return;
+    for (const state of Object.values(saved)) {
+      if (!state.occupantsCleared || !isCurrent(state)) continue;
+      if (!Number.isFinite(state.clearedDay)) { state.clearedDay = day; save(); continue; } // Cleared before forts were abandoned.
+      if (day < state.clearedDay + ABANDONED_DAYS) continue;
+      if (deps.getCurrentArea() === state.mapId || root.ActorRegistry?.occupiedAreas?.() && [...root.ActorRegistry.occupiedAreas()].includes(state.mapId)) continue;
+      if (root.BanditCamps.campZoneOccupied(state.zoneId)) continue;
+      reoccupy(state);
+    }
+  }
+
+  // Flame origins along the top of every parapet, in world space; a lone tower
+  // has no railings, so its broken wall tops burn instead.
+  function parapetFirePoints(plan, anchorX, anchorY, elevationY) {
+    const points = [];
+    const along = (x0, z0, x1, z1, at) => {
+      const alongX = x1 - x0 > z1 - z0, length = alongX ? x1 - x0 : z1 - z0, n = Math.max(1, Math.round(length / FIRE_SPACING));
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n, [x, y, z] = at(alongX ? x0 + (x1 - x0) * t : (x0 + x1) / 2, alongX ? (z0 + z1) / 2 : z0 + (z1 - z0) * t);
+        points.push({ x: anchorX + x, y: elevationY + y, z: anchorY + z });
+      }
+    };
+    if (plan.variant === 'tower') {
+      for (const [x0, z0, x1, z1, , top, lean] of solidBoxes(plan)) along(x0, z0, x1, z1, (x, z) => [x + lean.x * top, top, z + lean.z * top]);
+      return points;
+    }
+    for (const { surfaces } of exteriorPieces(plan)) for (const rail of surfaces.rails || []) {
+      along(...rail.box, (x, z) => { const [px, py, pz] = rail.deckAt(x, z); return [px, py + PARAPET_H, pz]; });
+    }
+    return points;
+  }
+
+  // Lights and feeds the blaze of every abandoned fort that stands built.
+  function burnAbandoned() {
+    const seconds = (root.performance?.now?.() ?? 0) / 1000;
+    for (const entry of meshes.values()) {
+      if (!entry.state.occupantsCleared) continue;
+      entry.blaze ||= root.PersistentGroundFire?.attachCampfireBlaze?.(entry.group, parapetFirePoints(planOf(entry.state), entry.state.anchorX, entry.state.anchorY, entry.elevationY));
+      entry.blaze?.update(seconds);
+    }
   }
 
   // Slots holding the courtyard; the captain and everyone else wait inside.
@@ -1518,7 +1589,7 @@
   async function postSentries(state, areaId) {
     const key = state.key + ':sentries';
     const entry = meshes.get(state.key);
-    if (spawning.has(key) || !entry || !state.hideoutGang) return;
+    if (spawning.has(key) || !entry || !state.hideoutGang || state.occupantsCleared) return;
     spawning.add(key);
     try {
       const cfg = await root.BanditCombat.loadGangConfig();
@@ -1925,6 +1996,7 @@
     group?.remove(entry.obstacles);
     if (!group?.children.length) obstacleGroups.delete(zoneId);
     if (entry.gate) releaseGate(entry.gate);
+    entry.blaze?.dispose(); // Before the geometry sweep below: its sprite quad is its own.
     entry.zi.scene.remove(entry.group);
     entry.banners?.userData.dispose();
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.
@@ -2039,6 +2111,7 @@
     if (!deps) return;
     holdPosts();
     burnGates(dt);
+    burnAbandoned();
     settleFromLadder();
     const area = deps.getCurrentArea();
     root.RuinedFortLocks?.tick(area, dt);
@@ -2050,6 +2123,7 @@
     sinceTick += dt;
     if (sinceTick < 0.5) return;
     sinceTick = 0;
+    sweepAbandoned();
     if (isFortMapId(area)) {
       const state = stateForMap(area);
       if (state) garrison(state, area, true);
@@ -2065,7 +2139,7 @@
 
   function debugSnapshot() {
     return Object.values(saved).map(s => ({ zoneId: s.zoneId, mapId: s.mapId, site: s.site, door: meshes.get(s.key)?.transition,
-      gang: s.hideoutGang?.ranks.length || 0, dead: s.hideoutGang?.deadSlots.length || 0, cleared: !!s.occupantsCleared,
+      gang: s.hideoutGang?.ranks.length || 0, dead: s.hideoutGang?.deadSlots.length || 0, cleared: !!s.occupantsCleared, clearedDay: s.clearedDay ?? null, flames: meshes.get(s.key)?.blaze?.particles || 0,
       built: meshes.has(s.key),
       live: [...(deps?.hostileObjects || [])].filter(c => c.fortMapId === s.mapId && c.health > 0).map(c => ({ slot: c.hideoutSlot ?? 'sentry' + c.fortSentry, area: c.areaId, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE), asleep: !!c._wildernessLodSleeping,
         ...(c.rampartPost ? { state: c.state, weapon: c.def?.rangedWeaponKey, action: c._rangedAction?.kind || null, loaded: !!c._rangedLoaded,
@@ -2075,6 +2149,6 @@
   root.RuinedForts = { saplingSite, preparingArrival,
     petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
-    _test: { playerNear, hiddenChest, addBanners, leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, roofPoint, railTops, addCanopies, canopyRoomProxy },
+    _test: { playerNear, hiddenChest, addBanners, leverSite, indoorLevers, planForMap, parapetFirePoints, sweepAbandoned, ABANDONED_DAYS, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, roofPoint, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

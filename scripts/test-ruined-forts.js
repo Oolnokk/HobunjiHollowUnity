@@ -466,14 +466,11 @@ for (let size = 0; size < SIZES.length; size++) {
         assert(!(side === 'w' && c === x0 || side === 'e' && c === x1 || side === 'n' && r === y0 || side === 's' && r === y1), `${label}: ${piece.itemKey} under the ${side} wall of room ${i}`);
       }
     }
-    assert(Object.values(plan.groundLevers).every(([x, z]) => plan.courtyard.some(t => t.x === x && t.y === z)), `${label}: lever on open ground`);
     assert.strictEqual(forts._test.stashPlan(plan, INTERIOR).roof.length + forts._test.stashPlan(plan, INTERIOR).indoor.length, 3, label);
     const access = forts._test.accessPlan(plan, INTERIOR.ladderSpots), ways = access.interior.concat(access.exterior);
     for (const lever of INTERIOR.roofLevers) {
       const site = forts._test.leverSite(plan, access, lever);
-      assert(site, `${label}: ${lever.tower}'s lever is lost`);
-      if (site.piece) assert(ways.some(w => access.runs.find(r => r.includes(site.piece)).includes(w.piece)), `${label}: no way up to ${lever.tower}`);
-      else assert(plan.courtyard.some(t => t.x === site.tile[0] && t.y === site.tile[1]), `${label}: lever off open ground`);
+      if (site) assert(ways.some(w => access.runs.find(r => r.includes(site.piece)).includes(w.piece)), `${label}: no way up to ${lever.tower}`);
     }
     const solid = forts._test.wallCollision(plan);
     assert(!solid(plan.door.x + 0.5, plan.door.y + 0.5, 0.2), `${label}: door tile standable`);
@@ -519,3 +516,66 @@ assert(roomy.every(f => f.state.damage < damage.WHOLE) && roomy[0].state.damage 
   assert(edge.every(([x, y]) => x >= -5 && x <= 105 && y > 200 && y <= 400), 'only the foot is torn');
 }
 console.log('ruined forts OK');
+
+// A roof lever with no roof hangs indoors: off the other fittings, clear of
+// doorways and reachable without passing the barred door.
+{
+  const tiles = new Set();
+  for (const [x0, y0, x1, y1] of INTERIOR.rooms) for (let r = y0; r <= y1; r++) for (let c = x0; c <= x1; c++) tiles.add(`${c},${r}`);
+  for (const spot of INTERIOR.doors) tiles.add(String(spot));
+  const taken = [INTERIOR.captain, ...INTERIOR.spawns, ...INTERIOR.levers.map(l => l.slice(0, 2)), ...INTERIOR.ladderSpots.map(l => l.at), ...INTERIOR.stashes].map(String);
+  for (const { tower, indoors: [c, r] } of INTERIOR.roofLevers) {
+    assert(tiles.has(`${c},${r}`) && !taken.includes(`${c},${r}`), `${tower}: indoor lever tile`);
+    assert(INTERIOR.doors.every(([x, y]) => Math.abs(x - c) + Math.abs(y - r) > 1), `${tower}: indoor lever beside a door`);
+  }
+  let moved = 0;
+  for (let kind = 0; kind < damage.KINDS.length; kind++) for (let seed = 1; seed <= 12; seed++) {
+    const mapId = 'map_i_fort_' + (seed + kind * 100).toString(36), plan = forts._test.planForMap(mapId);
+    const levers = forts._test.indoorLevers(mapId), access = forts._test.accessPlan(plan, INTERIOR.ladderSpots);
+    const roofSites = INTERIOR.roofLevers.filter(lever => forts._test.leverSite(plan, access, lever)).length;
+    assert.strictEqual(levers.length + roofSites, INTERIOR.levers.length + INTERIOR.roofLevers.length, `${mapId}: every lever is somewhere`);
+    moved += levers.length - INTERIOR.levers.length;
+  }
+  assert(moved > 0, 'some roofs lose their lever indoors');
+}
+
+// A cleared fort stands abandoned for a few midnights, then a new gang moves in
+// once nobody is there, with everything the last visit changed put back.
+{
+  let day = 10, occupied = false, area = 'town';
+  const forgotten = [], discarded = [], removed = [];
+  const lookout = { fortSentry: 0, health: 5 };
+  const hostileObjects = new Set();
+  window.BanditCamps = { campCivilDay: () => day, campZoneOccupied: () => occupied, forgetHideout: id => forgotten.push(id), invalidateHideoutRegistrations() {} };
+  forts.init({ TILE: 32, save() {}, showToast() {}, hostileObjects, despawnCreature: c => removed.push(c), discardBuildingScene: id => discarded.push(id), getCurrentArea: () => area });
+  forts.restore(null);
+  const [fort] = forts.sitesForZone('quiet', 1, stamp), { state } = fort, mapId = fort.profile.mapId;
+  hostileObjects.add(Object.assign(lookout, { fortMapId: mapId }));
+  state.hideoutGang = { ranks: ['captain', 'grunt'], deadSlots: [] };
+  Object.assign(state, { leversPulled: [0], lootTaken: { a: true }, treasureOpened: true });
+  forts.recordDeath({ fortMapId: mapId, hideoutSlot: 1 });
+  forts.recordDeath({ fortMapId: mapId, hideoutSlot: 0 });
+  assert(state.occupantsCleared && state.clearedDay === 10, 'the clearing day is saved');
+  assert(removed.includes(lookout) && !hostileObjects.has(lookout), 'lookouts flee');
+  day = 10 + forts._test.ABANDONED_DAYS - 1;
+  forts._test.sweepAbandoned();
+  assert(state.occupantsCleared, 'still empty');
+  day++; occupied = true;
+  forts._test.sweepAbandoned();
+  occupied = false; area = mapId;
+  forts._test.sweepAbandoned();
+  assert(state.occupantsCleared, 'nobody moves in around a player');
+  area = 'town';
+  forts._test.sweepAbandoned();
+  assert(!state.occupantsCleared && !state.hideoutGang && !state.leversPulled && !state.lootTaken && !state.treasureOpened, 'the fort is reset');
+  assert.deepStrictEqual([forgotten, discarded], [[mapId], [mapId]]);
+}
+
+// Every parapet carries flame origins, and a tower without railings burns along its walls.
+for (const variant of ['fort', 'tower']) {
+  const plan = forts._test.planFor(variant, 3, 0);
+  const points = forts._test.parapetFirePoints(plan, 100, 200, 1);
+  assert(points.length > 20, `${variant}: ${points.length} flame origins`);
+  assert(points.every(p => p.x > 99 && p.x < 101 + plan.W && p.z > 199 && p.z < 201 + plan.H && p.y > 1.5), `${variant}: flames on the walls`);
+}
+console.log('ok - abandoned forts burn, then are reoccupied');

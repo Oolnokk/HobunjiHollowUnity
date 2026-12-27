@@ -38017,6 +38017,7 @@
         TILE, NORMAL_TOP, PLATEAU_UNIT, debugLog,
         zoneScenes: _zoneScenes, hostileObjects, despawnCreature, inventory,
         wallBuilder: houseWallBuilder,
+        discardBuildingScene, // A reoccupied fort's cached interior is rebuilt with its levers up and chests full.
         getCurrentArea: () => currentArea,
         save: saveMemberWorldData,
         getCamera: () => camera, // Hides the brick ceiling from overhead views.

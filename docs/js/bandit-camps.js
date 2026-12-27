@@ -2552,7 +2552,7 @@
     regionalPressure: zoneId => campsEnabled?(_banditCampInstances.get(zoneId)||[]).filter(rec=>!rec.hideoutMapId&&!rec.captainDefeated&&!Number.isFinite(rec.collapseCivilDay)&&!isBanditCampCleared(rec)).length:0, // Established camps only, no captain/bounty simulation.
     recordDeath: recordBanditDeath,
     gang: campId => window.SocialGroups?.get(gangGroupId(campId)) || null, // { members, leaderId } for future ambush/morale systems.
-    registerHideout, forgetHideout, invalidateHideoutRegistrations, spawnHideoutMember, canSeedBounty,
+    campCivilDay, campZoneOccupied, registerHideout, forgetHideout, invalidateHideoutRegistrations, spawnHideoutMember, canSeedBounty,
     updateCampBanners: updateBanditCampBanners,
     senseTargets, // Active bandit-camp tents/fires for the Perception landmark glow.
     companionPerceptionRangePx: _companionPerceptionRangePx,
