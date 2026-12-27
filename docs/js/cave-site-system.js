@@ -740,6 +740,32 @@
     mapData.caveBanditSpawns = clone(plan.banditSpawns);
   }
 
+  // A hideout with a narrow enough neck is held in stages (js/bandit-cave-barricades.js).
+  function addBarricadeLayer(mapData, rng, allTiles, blockedKeys, plan) {
+    const rocks = new Set((mapData.oreRocks || []).map(rock => tileKey(rock.col, rock.row)));
+    const near = plan.separator && new Set(plan.separator.nearKeys); // The gang holds the entrance's side of a rock separator.
+    const layout = window.BanditCaveBarricades?.partition({ tiles: allTiles.filter(t => !rocks.has(tileKey(t.col, t.row)) && (!near || near.has(tileKey(t.col, t.row)))),
+      entrance: { col: mapData.exitCol, row: mapData.exitRow }, // Walls may hug the rim, but not stand on another layer's feature.
+      blockedKeys: new Set([plan.cache, plan.ruinEntrance, plan.puzzleDoor, ...plan.bodies, ...plan.coffins, ...plan.traps, ...plan.shattercasks]
+        .filter(Boolean).map(item => tileKey(item.col, item.row))) });
+    if (!layout) return false;
+    for (const wall of layout.walls) blockedKeys.add(tileKey(wall.col, wall.row));
+    plan.barricades = layout.walls;
+    plan.banditSpawns = window.BanditCaveBarricades.stageSpawns(layout, (tiles, count) => {
+      const picks = pickSpacedTiles(rng, tiles, count, blockedKeys, 2);
+      if (picks.length < count) picks.push(...pickSpacedTiles(rng, tiles.filter(t => !blockedKeys.has(tileKey(t.col, t.row))), count - picks.length, blockedKeys, 1));
+      return picks;
+    });
+    mapData.caveBanditSpawns = clone(plan.banditSpawns);
+    mapData.caveBarricades = clone(plan.barricades);
+    return true;
+  }
+
+  function hideoutBarricades(mapId) {
+    const plan = plansByMapId.get(String(mapId)), profile = plan?.barricades && sitesByMapId.get(String(mapId));
+    return profile ? { walls: plan.barricades, state: stateFor(profile) } : null;
+  }
+
   function puzzleDifficultyFor(profile, part, roll) {
     const safeRoll = Math.max(0, Math.min(.999999999, Number(roll) || 0)); // Clamp invalid editor/test inputs.
     const fallback = 1 + Math.floor(safeRoll * 5);
@@ -1794,7 +1820,7 @@
         reachable = reachable.filter(tile => Math.hypot(tile.col - ruin.col, tile.row - ruin.row) >= Math.max(5, farthest * 0.65));
       }
       for (const rock of mapData.oreRocks || []) blockedKeys.add(tileKey(rock.col, rock.row));
-      addBanditLayer(mapData, rng, reachable, blockedKeys, plan);
+      if (!addBarricadeLayer(mapData, rng, allTiles, blockedKeys, plan)) addBanditLayer(mapData, rng, reachable, blockedKeys, plan);
     }
 
     addSecondaryPocket(mapData, profile, awayFromEntrance, blockedKeys, plan); // After all existing objectives/inhabitants so spare rooms are the only candidates.
@@ -2181,7 +2207,9 @@
         const position = spawns.findIndex((_, index) => !usedPositions.has(index));
         if (position < 0) break;
         const spawn = spawns[position];
-        const entity = await window.BanditCamps.spawnHideoutMember(rec, slot, (spawn.col + .5) * tileSize, (spawn.row + .5) * tileSize);
+        const shooter = spawn.post && gang.ranks[slot] !== 'captain'; // Posted on a barricade, with something to shoot.
+        const entity = await window.BanditCamps.spawnHideoutMember(rec, slot, (spawn.col + .5) * tileSize, (spawn.row + .5) * tileSize, shooter
+          ? { defOverride: { rangedWeaponKey: slot % 2 ? 'crossbow' : 'fishingspear' }, extra: { cavePost: spawn.post, ruinWaveAwareness: true } } : undefined);
         if (wildlifeDeps?.getCurrentArea?.() !== mapId || plansByMapId.get(mapId) !== plan) {
           if (entity) devSpawnerDeps?.despawnCreature?.(entity);
           break;
@@ -3010,7 +3038,7 @@
     registerOutdoorPuzzleSites,
     exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,puzzleDifficultyFor,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
     sitesForZone,stoneRuinTargets,
-    hideoutSitesForZone, recordHideoutDeath, saveHideoutState: () => persistState(true),
+    hideoutSitesForZone, hideoutBarricades, recordHideoutDeath, saveHideoutState: () => persistState(true),
     invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.
     outdoorPuzzleSitesForZone: zoneId => clone(outdoorPuzzleSitesByZone.get(String(zoneId || '')) || []), // Public, read-only generated cliff-door positions for terrain-grounded quests.
     profileForMapId,
