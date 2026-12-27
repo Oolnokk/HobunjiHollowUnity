@@ -1866,7 +1866,7 @@
     const placement = locale.placement;
     const options = { clearanceTiles: placement.clearanceTiles, requiresFlatGround: true, clearableTypes: _BANDIT_CLEARABLE_TYPES,
       rng, chunkSizeTiles: wildernessChunkSizeTiles(), minDistanceFromEntry: placement.minDistanceFromEntry,
-      spread: true, padUses: savedSite ? null : ['far', 'open'], acceptSite: crowded === true ? null : clearOfForts(view, crowded || FORT_TO_FORT_TILES) };
+      spread: true, padUses: savedSite ? null : ['far', 'fort', 'open'], acceptSite: crowded === true ? null : clearOfForts(view, crowded || FORT_TO_FORT_TILES) };
     if (savedSite) Object.assign(options, { minDistanceFromEntry: 0, searchRadiusTiles: 0,
       preferredPoint: { col: savedSite.x + savedSite.w / 2, row: savedSite.y + savedSite.h / 2 } });
     const instance = window.TemporaryLocales.stamp(view, locale, options);

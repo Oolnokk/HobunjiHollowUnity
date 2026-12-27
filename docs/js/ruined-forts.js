@@ -1624,6 +1624,45 @@
     }
   }
 
+  // Banners on the towers' outer walls and beside the door, hung against the
+  // wall as it really stands (js/ruined-fort-banners.js), clear of any ladder.
+  async function addBanners(group, plan, anchorX, anchorY, elevationY, entry = null) {
+    const Banners = root.RuinedFortBanners;
+    if (!Banners) return;
+    const tower = plan.variant === 'tower';
+    const ladders = tower ? [] : accessPlan(plan, INTERIOR.ladderSpots).exterior.map(way => way.foot);
+    const blocked = s => ladders.some(([c, r]) => {
+      const dx = c + 0.5 - s.x, dz = r + 0.5 - s.z, out = dx * s.nx + dz * s.nz, along = Math.abs(dx * s.nz) + Math.abs(dz * s.nx);
+      return out > -0.6 && out < 1.2 && along < s.width / 2 + 0.45;
+    });
+    const list = Banners.sites(plan, RUIN_TOWER_H).map(site => {
+      for (const shift of [0, -1.1, 1.1]) { // Move along the wall rather than hang through a ladder.
+        const moved = { ...site, x: site.x + Math.abs(site.nz) * shift, z: site.z + Math.abs(site.nx) * shift };
+        const along = site.nz ? moved.x - site.box.x : moved.z - site.box.y, length = site.nz ? site.box.w : site.box.h;
+        if (along >= site.width / 2 && along <= length - site.width / 2 && !blocked(moved)) return moved;
+      }
+      return null;
+    }).filter(Boolean);
+    for (const site of list) { // Below a tilted or broken wall top.
+      site.top = tower ? Math.min(RUIN_TOWER_H, plan.roofed ? RUIN_TOWER_H : shearHeight(plan, site.x, site.z) - 0.4)
+        : Math.min(site.piece.height, roofY(site.piece, site.x, site.z)) - 0.1;
+    }
+    const wallAt = (site, depth) => {
+      const p = [site.x, site.top - depth, site.z], { piece } = site;
+      const q = tower ? towerSurfaces(plan).transform(p)
+        : settled(plan, flare(p, piece.x, piece.y, piece.x + piece.w, piece.y + piece.h, piece.height), piece);
+      return [q[0] + anchorX, q[1] + elevationY, q[2] + anchorY];
+    };
+    try {
+      const banners = await Banners.hang(root.THREE, group, list, wallAt, makeRng(plan.seed ^ 0xba99));
+      if (!entry || !banners) return;
+      if (meshes.get(entry.key) === entry) entry.banners = banners;
+      else banners.userData.dispose(); // The fort went while the cloth was being dyed.
+    } catch (error) {
+      deps.debugLog?.('Ruined fort banners unavailable: ' + error.message, 'warn');
+    }
+  }
+
   function ensureBricks() {
     brickPromise ||= Promise.resolve(deps.wallBuilder?.loadDefaultGlb?.()).catch(error => {
       brickPromise = null;
@@ -1835,6 +1874,7 @@
     if (!group?.children.length) obstacleGroups.delete(zoneId);
     if (entry.gate) releaseGate(entry.gate);
     entry.zi.scene.remove(entry.group);
+    entry.banners?.userData.dispose();
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.
     for (const t of entry.blocked) { const tile = entry.zi.grid?.[t.r]?.[t.c]; if (tile?._banditTentCollisionId === entry.id) { delete tile._banditTentCollisionId; delete tile.structureCoverTopY; delete tile.structureSolidAt; } }
     for (const transition of [entry.transition].concat(entry.hatches)) {
@@ -1892,6 +1932,7 @@
     if (!obstacleGroups.has(zoneId)) obstacleGroups.set(zoneId, new root.THREE.Group());
     obstacleGroups.get(zoneId).add(entry.obstacles);
     addCanopies(group, plan, state.anchorX, state.anchorY, elevationY, entry, state.zoneId);
+    addBanners(group, plan, state.anchorX, state.anchorY, elevationY, entry);
     addGate(entry, plan, state);
     root.NearbyVolumeCollision?.invalidate?.();
   }
@@ -1937,6 +1978,6 @@
   root.RuinedForts = { saplingSite,
     petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
-    _test: { leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
+    _test: { addBanners, leverSite, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, railTops, addCanopies, canopyRoomProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

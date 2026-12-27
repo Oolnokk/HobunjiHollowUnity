@@ -434,4 +434,21 @@ assert.strictEqual(forts.sitesForZone('tight', 1, narrow).map(f => f.state.mapId
 // Roomy ground: whole-footprint forts, neighbours damaged differently.
 const roomy = forts.sitesForZone('roomy', 2, stamp);
 assert(roomy.every(f => f.state.damage < damage.WHOLE) && roomy[0].state.damage !== roomy[1].state.damage, 'neighbours differ');
+// Banners: one per outer tower side plus two beside the door, fewer as towers fall.
+{
+  vm.runInNewContext(fs.readFileSync('docs/js/ruined-fort-banners.js', 'utf8'), { window });
+  const banners = window.RuinedFortBanners;
+  const whole = banners.sites(forts._test.planFor('fort', 7, 0, null), 3.6);
+  assert.equal(whole.length, 10, 'four towers with two outer sides each, and the door');
+  assert.equal(banners.sites(forts._test.planFor('tower', 7, 0, null), 3.6).length, 5);
+  assert(banners.sites(forts._test.planFor('fort', 7, 0, 0), 3.6).length < whole.length, 'no banner for a fallen tower');
+  // A wall tipped out over the banner frees it to swing; one tipped under it holds it out.
+  const over = banners.swing(d => -banners.STANDOFF - 0.25 * d, banners.HEIGHT);
+  const plumb = banners.swing(() => -banners.STANDOFF, banners.HEIGHT);
+  const under = banners.swing(d => -banners.STANDOFF + 0.25 * d, banners.HEIGHT);
+  assert(over.high - over.low > plumb.high - plumb.low + 0.15 && over.rest === 0, `overhang swings wide ${JSON.stringify([over, plumb])}`);
+  assert(under.rest > 0.1 && under.low > 0.1, `it lies against a wall that juts out ${JSON.stringify(under)}`);
+  const edge = banners.ragEdge(Math.random, 100, 400);
+  assert(edge.every(([x, y]) => x >= -5 && x <= 105 && y > 200 && y <= 400), 'only the foot is torn');
+}
 console.log('ruined forts OK');
