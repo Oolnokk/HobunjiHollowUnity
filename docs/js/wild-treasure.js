@@ -138,8 +138,12 @@
   // change the trinket or rare weapon that the player eventually receives.
   function rollBuriedTrinket(tier, bonusReward = false) {
     const trinkets = window.TrinketSystem; // Shared collection authority used only when rolling a chest reward.
-    const options = BURIED_TRINKETS[tier].filter(id => trinkets?.DEFINITIONS?.[id] &&
-      (!bonusReward || ((trinkets.collectionStatus?.(id)?.remaining ?? 0) > (trinkets.collectionStatus?.(id)?.packed ?? 0)))); // Bonus rewards exclude copies already owned or waiting in the Pack; regular loot keeps its existing odds.
+    const options = BURIED_TRINKETS[tier].filter(id => {
+      if (!trinkets?.DEFINITIONS?.[id]) return false;
+      if (!bonusReward) return true; // Existing base chest rolls remain unchanged.
+      const status = trinkets.collectionStatus?.(id); // Registered and Pack copies share the collectible limit.
+      return !!status && status.remaining > status.packed;
+    }); // Bonus rewards never consume a drop on a fully collected trinket.
     if (!options.length) return null;
     const chance = TREASURE_TIERS[tier].trinket; // The shared bonus rarity curve uses sqrt(p), as in LootRolling.
     if (deps.rnd() >= (bonusReward ? Math.sqrt(chance) : chance)) return null;
