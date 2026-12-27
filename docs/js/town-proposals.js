@@ -347,18 +347,22 @@ From my estimation we'd need:`,
       },
     };
   }
+  // The letter-paper prop; cutscenes that handle loose papers (js/akahu-story-cutscenes.js) use the same sheet.
+  function makeSheet(THREE, material) {
+    return new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.006, 0.24), material || new THREE.MeshBasicMaterial({ color: 0xe7dcc4 })); // Geometric paper prop, not an authored PNG plane.
+  }
   function attachLetters(desk, THREE) {
     desk.updateWorldMatrix(true, true);
     const bounds = new THREE.Box3().setFromObject(desk); // Authored desk height/position, including editor transforms.
     const pile = new THREE.Group(); // Three thin paper sheets sit directly above the real tabletop.
     pile.position.set((bounds.min.x + bounds.max.x) / 2, bounds.max.y + 0.008, (bounds.min.z + bounds.max.z) / 2);
     for (let i = 0; i < 3; i++) {
-      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.006, 0.24), new THREE.MeshBasicMaterial({ color: 0xe7dcc4 })); // Geometric paper prop, not an authored PNG plane.
+      const sheet = makeSheet(THREE);
       sheet.position.set(i * 0.012, i * 0.008, -i * 0.007); sheet.rotation.y = (i - 1) * 0.13;
       pile.add(sheet);
     }
     desk.parent.add(pile); desk.attach(pile); // Preserve world sizing while inheriting subsequent desk movement.
     return pile;
   }
-  global.TownProposals = { init(value) { deps = value; }, open, openMail, openDuelSchedule, close, makeInteractable, attachLetters, requirements };
+  global.TownProposals = { init(value) { deps = value; }, open, openMail, openDuelSchedule, close, makeInteractable, attachLetters, makeSheet, requirements };
 })(window);

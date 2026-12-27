@@ -5,6 +5,10 @@
   "cols": 20,
   "rows": 20,
   "furniture": [
+    {"id": "f_watch_office_hearth", "itemKey": "hearthFurniture", "col": 17, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_watch_office_bookshelf", "itemKey": "bookshelfFurniture", "col": 16, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_watch_office_desk", "itemKey": "deskFurniture", "col": 18, "row": 6, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 2, "gridD": 1},
+    {"id": "f_watch_office_chair", "itemKey": "chairSimpleFurniture", "col": 18, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "tableId": "f_watch_office_desk", "tableAttachment": {"mode": "edge", "side": "back", "along": 0.5, "distance": 0.06}},
     {"id": "f_watch_desk", "itemKey": "deskFurniture", "col": 9, "row": 10, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "gridW": 2, "gridD": 1},
     {"id": "f_watch_chair", "itemKey": "chairSimpleFurniture", "col": 9, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 0, "tableId": "f_watch_desk", "tableAttachment": {"mode": "edge", "side": "back", "along": 0.5, "distance": 0.06}},
     {"id": "f_watch_bookshelf", "itemKey": "bookshelfFurniture", "col": 7, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
@@ -846,7 +850,28 @@
   [
     11,
     19
-  ]
+  ],
+  [16, 3],
+  [17, 3],
+  [18, 3],
+  [19, 3],
+  [16, 4],
+  [17, 4],
+  [18, 4],
+  [19, 4],
+  [16, 5],
+  [17, 5],
+  [18, 5],
+  [19, 5],
+  [16, 6],
+  [17, 6],
+  [18, 6],
+  [19, 6],
+  [16, 7],
+  [17, 7],
+  [18, 7],
+  [19, 7],
+  [17, 8]
 ],
   "doorTiles": [
   [
@@ -856,7 +881,8 @@
   [
     5,
     12
-  ]
+  ],
+  [17, 8]
 ],
   "jailBarTiles": [[5,6,"south"],[6,6,"south"],[8,6,"south"],[10,6,"south"],[11,6,"south"],[13,6,"south"],[14,6,"south"]],
   "jailDoorTiles": [[7,6,"south"],[12,6,"south"]],

@@ -1,0 +1,68 @@
+'use strict';
+// Unlock rules and scene wiring for the Akahu twins' friendship cutscenes.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const root = path.join(__dirname, '..');
+let hour = 22, hearts = 0, area = 'map_i_temple_basement_twins';
+const seen = {}, played = [];
+let poll = null;
+const window = {
+  __hobunjiGameStarted: true,
+  __hobunjiPlayerProfile: { isWorldOwner: true, nickname: 'Tester' },
+  CalendarSystem: { getHour: () => hour },
+  NpcFavorBalance: { relationshipHeartsForNpc: id => (id === 'takua_ao_hakaru' ? hearts : 0) },
+  OpeningStoryCutscene: { getStory: () => seen, updateStory: (_, fields) => Object.assign(seen, fields) },
+  LocalDBOverrides: { loadDatabase: async () => JSON.parse(fs.readFileSync(path.join(root, 'docs/config/npcs/hobunji-starter-npc-database.json'), 'utf8')) },
+  AuthoredCutsceneRuntime: { currentArea: () => area, canStart: () => true, run: async scene => { played.push(scene); return { ok: true }; } },
+  setInterval: fn => { poll = fn; },
+};
+const document = { body: { classList: { add() {}, remove() {} } } };
+vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/akahu-story-cutscenes.js'), 'utf8'), { window, document, console });
+const story = window.AkahuStory;
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const revisit = async next => { area = 'town'; poll(); area = next; poll(); await settle(); };
+
+(async () => {
+  assert.strictEqual(story.dueScene('map_i_temple_basement_twins'), null, 'strangers see nothing');
+  hearts = 4;
+  assert.strictEqual(story.dueScene('map_i_watchhouse'), null, 'the paperwork scene waits for the argument');
+  hour = 14;
+  assert.strictEqual(story.dueScene('map_i_temple_basement_twins'), null, 'the argument is a night scene');
+  hour = 22;
+
+  await revisit('map_i_temple_basement_twins');
+  assert.strictEqual(played.length, 1);
+  assert.strictEqual(seen.akahuArgumentSeen, true);
+  await revisit('map_i_temple_basement_twins');
+  assert.strictEqual(played.length, 1, 'plays once');
+  await revisit('map_i_watchhouse');
+  assert.strictEqual(played.length, 2);
+  assert.strictEqual(seen.akahuPapersSeen, true);
+
+  for (const scene of played) {
+    const actors = new Set(scene.actors.map(actor => actor.id));
+    for (const actor of scene.actors) assert(actor.isPlayer || actor.npcRecord, actor.id + ' has an authored record');
+    for (const stage of scene.stages) {
+      for (const id of [stage.actorId, stage.speakerId, stage.targetActorId]) if (id) assert(actors.has(id), stage.id + ' names a missing actor ' + id);
+      if (stage.type === 'custom') assert.strictEqual(typeof window.CutsceneCustomStages[stage.action], 'function', stage.action);
+    }
+    assert.strictEqual(new Set(scene.stages.map(stage => stage.id)).size, scene.stages.length, 'stage ids are unique');
+  }
+  const ids = played[1].stages.map(stage => stage.id);
+  assert(ids.indexOf('papers_image') < ids.indexOf('papers_read'), 'the picture shows before the translation');
+
+  // Every tile the office scene stands or walks on is authored floor.
+  const map = JSON.parse(fs.readFileSync(path.join(root, 'docs/config/maps/map_i_watchhouse.json'), 'utf8'));
+  const floor = new Set(map.floor.map(String));
+  for (const actor of played[1].actors) assert(floor.has(actor.worldC + ',' + actor.worldR), actor.id + ' start tile');
+  for (const stage of played[1].stages) if (stage.targetWorld) assert(floor.has(stage.targetWorld.c + ',' + stage.targetWorld.r), stage.id + ' target tile');
+  assert(map.doorTiles.some(tile => String(tile) === '17,8'), 'the office has its door');
+
+  const game = fs.readFileSync(path.join(root, 'docs/game.js'), 'utf8');
+  assert(/CutsceneCustomStages\?\.\[stage\.action\]/.test(game), 'the runner dispatches custom beats');
+  assert(/akahu-story-cutscenes\.js\?v=[A-Za-z0-9_-]+/.test(fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8')), 'module is loaded');
+  console.log('akahu story cutscenes: OK');
+})().catch(error => { console.error(error); process.exit(1); });
