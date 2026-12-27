@@ -2452,7 +2452,7 @@
     const suppliedBack = options.backCanvas || options.backImage || null;
     // A strongly stretched adult body (Longoran) keeps one plane: its raised collar art would stretch out above the head on a body plane.
     const rigShape = childDimensions ? null : window.HobunjiCharacterRigScale?.scaleFor?.(speciesId, gender);
-    const stretched = options.portraitLayers !== true && rigShape && rigShape.y / rigShape.x > 1.5; // true: an age preview built on an adult model.
+    const stretched = options.portraitLayers !== true && rigShape && rigShape.y / rigShape.x > 2; // true: an age preview built on an adult model.
     const headLayers = options.neckRig === true && options.portraitLayers !== false && !stretched
       ? headLayerPlan(sourceCanvas, suppliedBack) : null; // Head art on its own planes; null = the ordinary single composite.
     let textures = headLayers ? buildTextureSet(THREE, headLayers.front, headLayers.back) : buildTextureSet(THREE, sourceCanvas, suppliedBack);

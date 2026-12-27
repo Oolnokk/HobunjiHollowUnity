@@ -1022,7 +1022,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
   function stageBodyFor(rep, stage) {
     if (youngStageFor(stage)) return 'young';
     const shape = stage === 'child' ? window.HobunjiCharacterRigScale?.scaleFor?.(rep.species, rep.gender) : null;
-    return shape && shape.y / shape.x > 1.5 ? 'split-child' : 'adult';
+    return shape && shape.y / shape.x > 2 ? 'split-child' : 'adult';
   }
 
   let stageBodySync = null; // One rebuild pass at a time; it follows whatever stage is selected when each preview finishes.

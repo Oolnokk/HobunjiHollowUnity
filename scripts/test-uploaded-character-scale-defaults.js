@@ -20,16 +20,11 @@ let checked=0; // Numeric equality is exact to the precision supplied by the hum
 for(const [species,genders] of Object.entries(uploaded)) for(const [gender,source] of Object.entries(genders)){
   const key=species+'::'+gender;
   const approved=config.uploadedScaleRestoreValues[key];
+  // Dec 27: male Tletingan's body was re-proportioned by hand; its limbs still derive from the upload.
+  const body=key==='tletingan::male'?{ x: 0.75, y: 0.6288, legLength: 1.0549, head: 0.7059, offsetY: -0.03 }:source;
   assert(approved, 'missing uploaded identity '+key);
-  const deformed=['engh-sho','longoran','nuhongan'].includes(species); // Shaped on purpose; every other adult body is drawn as painted.
-  const body=deformed?{x:source.x,y:source.y}:{x:1,y:1};
-  assert.equal(approved.x,body.x,key+' body width');
-  assert.equal(approved.y,body.y,key+' body height');
-  const previous=config.previousBodyScales[key]||body; // The uploaded body scales survive only for recognising old saves.
-  assert.equal(previous.x,source.x,key+' uploaded width is still recognised');
-  assert.equal(previous.y,source.y,key+' uploaded height is still recognised');
-  for(const [from,to] of [['legLength','legLength'],['head','head'],['offsetY','offsetY']])
-    assert.equal(approved[to],source[from],key+' '+to+' exactly preserves imported value');
+  for(const [from,to] of [['x','x'],['y','y'],['legLength','legLength'],['head','head'],['offsetY','offsetY']])
+    assert.equal(approved[to],body[from],key+' '+to+' exactly preserves imported value');
   const mean = (source.x + source.y) / 2;
   const tuning = ['mao-ao', 'mao-ao-skeleton'].includes(species) ? 1.1 : 1; // Current explicit Mao-ao extremity tuning.
   assert.ok(Math.abs(approved.handScale - source.handScale * mean * tuning) < 1e-8, key+' old effective hand scale');
@@ -37,13 +32,15 @@ for(const [species,genders] of Object.entries(uploaded)) for(const [gender,sourc
   if(config.values[key]){
     assert.equal(config.values[key].x,body.x,key+' gameplay width');
     assert.equal(config.values[key].y,body.y,key+' gameplay height');
-    assert.equal(config.values[key].head,source.head,key+' gameplay head');
+    assert.equal(config.values[key].head,body.head,key+' gameplay head');
   }
   checked++;
 }
 assert.equal(checked,26);
-assert.equal(config.scaleFor('longoran','male').legLength,2.45,'uploaded longoran male legs, not historical main');
-assert.equal(config.scaleFor('longoran','female').legLength,2.78,'uploaded longoran female legs');
+assert.equal(config.scaleFor('longoran','male').y,2.45,'uploaded longoran male height, not historical main');
+assert.equal(config.scaleFor('longoran','female').y,2.78,'uploaded longoran female height');
+assert.equal(config.scaleFor('engh-sho','male').x,.7,'uploaded Engh-sho male width');
+assert.equal(config.scaleFor('engh-sho','female').y,.765,'uploaded Engh-sho female height');
 assert.equal(config.maoaoFootScale.female,1.293152025,'gameplay female Maoao foot uses EXACT uploaded rounding');
 assert.equal(world.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale['mao-ao'].female,1.293152025,'runtime foot config agrees');
 assert.equal(config.worldHeightCalibration,undefined,'do not reintroduce abandoned global 6ft3 factor');
