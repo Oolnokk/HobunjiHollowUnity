@@ -2048,6 +2048,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const isBlinkFrame = !onlyOverwear && !forceEyesOpen && (typeof renderOptions?.blinkOverride === 'boolean'
     ? renderOptions.blinkOverride && headBlinkState?.supported === true
     : shouldRenderBlink(headUrl, nowMs));
+  const absentBlinks = new Set(blinkOverlayUrlsByBase.values()); // Many species have no blink art; that is not a missing layer.
+  canvas.hobunjiPortraitIncomplete = _allUrls.some(url => !imgMap.has(url) && !absentBlinks.has(url)); // Kept composites (js/world-portrait-life.js) are redrawn later when a layer image failed to load.
+  canvas.hobunjiPortraitDrawnAtMs = nowMs;
   canvas.hobunjiBlinkHeadUrl = onlyOverwear ? null : (headUrl || null); // Key for PortraitBlink.shouldRender without another composite.
   const resolveXform = (layer) => layer.frame
     ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame, rearMirrored: layer.rearMirrored === true } // Padded PNG: see _portraitLayerDrawRect.
