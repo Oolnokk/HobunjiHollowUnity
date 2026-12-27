@@ -676,7 +676,6 @@
       tintRopePixels(pixels.data, color);
       ctx.putImageData(pixels, 0, 0);
       const recolored = new THREE.CanvasTexture(canvas); // Preserves the full PNG and its alpha; makeRope applies the same visible-alpha crop.
-      recolored.encoding = THREE.sRGBEncoding;
       recolored.generateMipmaps = false;
       recolored.minFilter = recolored.magFilter = THREE.LinearFilter;
       recolored.needsUpdate = true;
@@ -707,7 +706,6 @@
     map.offset.set(opaque.minX / width, 1 - (opaque.maxY + 1) / height); // Plane UVs have bottom-left origin, whereas ImageData rows begin at the top.
     map.repeat.set(visibleWidth / width, visibleHeight / height); // No tiling: one full opaque rope from grip to head.
     map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-    map.encoding = THREE.sRGBEncoding;
     map.minFilter = map.magFilter = THREE.LinearFilter; // Match the ruin rope's original full-resolution TextureLoader filtering.
     map.needsUpdate = true;
     const material = new THREE.MeshBasicMaterial({
