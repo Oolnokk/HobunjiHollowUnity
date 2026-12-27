@@ -35886,22 +35886,10 @@
           } else if (job === 'harvest') {
             const data = cropData[tile.crop] || (window.CropVarieties?.ensure?.(tile.crop) && cropData[tile.crop]); // Match manual harvesting for dynamically bred crop varieties.
             if (!workerId || !tile.cropReady || !data?.cropKey || !hasFarmPermission('storage')) return false;
-            const previousStock = _loadWorldStorage(); // Detached shared ledger; Pack capacity and ownership never enter this path.
-            const nextStock = { ...previousStock }; // Stage the exact worker grade without touching personal quality buckets.
             const stars = window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1;
-            if (!window.CookingSystem?.stageStorageOutput?.(nextStock, data.cropKey, stars, 1) || !_saveWorldStorage(nextStock)) return false;
-            const previousCrop = { crop: tile.crop, cropAge: tile.cropAge, cropReady: tile.cropReady, fertilized: tile.fertilized, stress: tile.stress }; // Restore the ripe plant if its removal cannot be saved.
-            tile.crop = CropType.NONE; tile.cropAge = 0; tile.cropReady = false;
-            tile.fertilized = false; tile.stress = '';
-            if (window.FarmEditor.saveFarmLayout() === false) {
-              if (_saveWorldStorage(previousStock)) Object.assign(tile, previousCrop);
-              else window.__farmLog?.('Farmwork harvest rollback failed; credited crop left harvested to prevent another credit.', 'error');
-              return false;
-            }
+            if (!window.FarmEditor.commitFamilyHarvest(c, r, data.cropKey, stars)) return false; // Persist the removed crop and delivery together before crediting shared stock.
             markTileDirty(c, r);
             if (currentArea === 'farm') window.WaterSystem.recomputeWater(false);
-            window.NpcFarmPlots?.invalidateFamilyChoreJobs?.(); // Fresh ingredients become visible to assigned processors.
-            window.FarmPanel?.refreshProductionViews?.();
             return true;
           } else return false;
           markTileDirty(c, r);
