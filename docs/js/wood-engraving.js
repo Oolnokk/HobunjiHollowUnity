@@ -22,7 +22,7 @@
   const HEX_TOLERANCE = 14; // RGB distance; wide enough for anti-aliasing inside a wood fill, short of the dark teal metal.
   const TOOL_MOTIF_SCALE = 3;
   const TOOL_OUTLINE_WIDTH = 2; // ToolMetalRecolor's verdigris border width, authored on 450px-wide tool sprites.
-  const CARVED_SHADING_KEPT = .3; // Share of the source art's own light and shade that survives inside a cut (other patterning keeps all of it).
+  const CARVED_SHADING_KEPT = .12; // Share of the source art's own light and shade that survives inside a cut (other patterning keeps all of it).
   const OUTLINE_MAX = 32; // Authored ink is darker than this; it is never carved.
   const HAFT = ['#3f3c36', '#46433b', '#504c43', '#59554b', '#3f3c35'];
   const DARK_HAFT = ['#413929', '#2c271c', '#2d281d'];
@@ -150,7 +150,7 @@
   // the upper-left wall; `outline` pixels are then inked solid black. `rim` is how
   // far the outline reaches into a mass, so the gradient starts inside it.
   function cutPixels(data, wood, carved, width, height, { outline = null, rim = 0, band = 4 } = {}) {
-    const edge = .65, middle = .38; // Both darken, on pale and dark wood alike.
+    const edge = .95, middle = .52; // Light beside the outline so it stays readable; never brighter than the wood.
     const depth = carvedDepth(carved, width, height);
     const tones = cellTones(data, wood, width); // Read before any pixel is changed.
     const wall = Math.max(1, Math.round(rim + band / 2));
@@ -164,7 +164,7 @@
         cut++;
         const t = Math.max(0, Math.min(1, (depth[p] - rim - 1) / band));
         factor = edge + (middle - edge) * t * t * (3 - 2 * t);
-        if (!carvedAt(x - wall, y - wall)) factor *= .72;
+        if (!carvedAt(x - wall, y - wall)) factor *= .85;
         for (let c = 0; c < 3; c++) data[i + c] = tones[p][c] + (data[i + c] - tones[p][c]) * CARVED_SHADING_KEPT;
       } else if (carvedAt(x - wall, y - wall)) factor = 1.25; // Lower-right lip catches light.
       if (outline?.[p]) factor = 0;
