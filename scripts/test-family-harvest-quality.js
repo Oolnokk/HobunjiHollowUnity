@@ -188,25 +188,66 @@ assert.equal(manualRolls,2,'aging collection rolls once as well');
 // Run the real family-grid callback instead of a stub in test-npc-farm-plots.
 const tile = { type: 'tilled', crop: 'needlegrain', cropAge: 4, cropReady: true, fertilized: true };
 const grid = [[], [null, tile]];
-const farmQuality = []; // Family harvest quality is tracked as real inventory-quality bucket updates.
-let persisted = 0; // A successful harvest must persist both the farm and inventory state.
+let farmStock = {}; // Persisted farm-wide produce counts and per-grade buckets.
+let allowFarmStock = true, allowFarmLayout = true; // Independent save failure injection.
+let farmLayout = null; // Persistent layout bytes; tests can recreate the editor across a simulated crash.
+let allowWindowBackup = true; // Optional sidecar failure must not invalidate a committed primary.
+let farmClock = 0; // Scheduler retry time independent of elapsed gameplay.
+let persisted = 0; // A successful harvest persists both shared storage and the farm tile.
 let dirty = 0; // Real tiles must be invalidated for rendered crop removal.
 const harvestContext = {
   grid, inventory, TileType: { TILLED: 'tilled', RAISED: 'raised', GRASS: 'grass', WEEDS: 'weeds', TRENCH: 'trench', ROCK: 'rock' },
   CropType: { NONE: '' },
   cropData: { needlegrain: { cropKey: 'needlegrain', seedKey: 'needlegrainSeeds' } },
-  _loadWorldStorage: () => ({}), _saveWorldStorage: () => true,
+  _loadWorldStorage: () => JSON.parse(JSON.stringify(farmStock)),
+  _saveWorldStorage: next => { if (!allowFarmStock) return false; farmStock = JSON.parse(JSON.stringify(next)); persisted++; return true; },
+  hasFarmPermission: () => true,
   currentArea: 'farm', markTileDirty: () => { dirty++; },
-  saveMemberWorldData: () => { persisted++; },
+  saveMemberWorldData: () => { throw new Error('Farm harvest must not save or modify the Pack'); },
   window: {
     FarmPlotEditor: { plots: () => [{ id: 'field1', kind: 'till', tiles: [[1, 1]] }] },
     InventoryStacks: { MAX_TOTAL: 999 },
-    CookingSystem: { recordItemQuality: (item, stars, count) => farmQuality.push({ item, stars, count }) },
+    CookingSystem: { stageStorageOutput(next, item, stars, count) {
+      next[item] = (next[item] || 0) + count;
+      next.grades = { ...next.grades, [item]: { ...next.grades?.[item], [stars]: (next.grades?.[item]?.[stars] || 0) + count } };
+      return true;
+    } },
     RomanceFamily: { rollWorkQuality: id => id === 'toddler1' ? 1 : 2 },
     WaterSystem: { recomputeWater() {} },
-    FarmEditor: { saveFarmLayout() { persisted++; } },
+    __hobunjiGameStarted: true, __hobunjiPlayerProfile: { worldId: 'farm' },
+    HousePieces: { getFixtureInventory: () => [] }, addEventListener() {},
+    FormatUtils: { clamp: (n, a, b) => Math.min(b, Math.max(a, n)) },
   },
 };
+// Use the real editor and processor receipt protocol, not a mocked harvest transaction.
+const editorSource = fs.readFileSync(path.join(__dirname, '../docs/js/farm-editor.js'), 'utf8');
+const harvestWindow = harvestContext.window;
+const farmStorage = {
+  getItem(key) { return key.startsWith('hobunji_farm_layout_v3') ? farmLayout : null; },
+  setItem(key, value) {
+    if (!key.startsWith('hobunji_farm_layout_v3')) { if (!allowWindowBackup) throw new Error('backup quota'); return; }
+    if (!allowFarmLayout) throw new Error('layout quota');
+    farmLayout = value; persisted++;
+  },
+  removeItem() { if (!allowWindowBackup) throw new Error('backup quota'); },
+};
+harvestWindow.FarmProduction = new Function('window', 'deps', 'let lastError; ' + helper +
+  'return {familyStorageAccess,createSharedDelivery,creditSharedDelivery,forgetSharedDelivery,forgetSharedDeliveries};')(harvestWindow, {
+  hasFarmPermission: () => true, loadStorage: harvestContext._loadWorldStorage, saveStorage: harvestContext._saveWorldStorage,
+});
+function reloadFarmEditor(restore = false) {
+  const clock = class extends Date { static now() { return farmClock; } };
+  vm.runInNewContext(editorSource, { window: harvestWindow, localStorage: farmStorage, Date: clock, console: { error() {} } });
+  harvestWindow.FarmEditor.init({
+    getGrid: () => grid, getPlayerData: () => ({ worldId: 'farm' }), getShippingBoxObject: () => null, getSupplyBoxObject: () => null,
+    COLS: 2, ROWS: 2, TileType: harvestContext.TileType, CropType: harvestContext.CropType,
+    createDayOneTile: () => ({ type: 'grass' }), processingFurnitureObjects: [], interiorFurnitureObjects: [],
+    getHousePieces: () => [], getFarmBuildings: () => [], getWorldRoutes: () => [], getWorldNpcPaths: () => [],
+    getWorldTransitions: () => [], threeContainer: { addEventListener() {} }, debugLog() {},
+  });
+  if (restore) harvestWindow.FarmEditor.applyFarmLayoutToGrid(JSON.parse(farmLayout));
+}
+reloadFarmEditor();
 const marker = '        applyFarmJob: ';
 const callback = extractFunction(marker, '\n        },\n      });', marker);
 const applyFarmJob = vm.runInNewContext('(' + callback + ')', harvestContext);
@@ -216,8 +257,9 @@ assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'incorrectField', 'tod
 assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', null), false,
   'player-unsupported delegated harvests cannot bypass worker attribution');
 assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), true);
-assert.equal(inventory.needlegrain, 1, 'real delegated harvest increments player Pack inventory');
-assert.deepEqual(farmQuality[0], { item: 'needlegrain', stars: 1, count: 1 },
+assert.equal(farmStock.needlegrain, 1, 'real delegated harvest increments shared Farm Storage');
+assert.equal(inventory.needlegrain, undefined, 'delegated crops never enter the Pack');
+assert.deepEqual(farmStock.grades.needlegrain, { 1: 1 },
   'toddler harvests grade at exactly 1★');
 assert.equal(tile.crop, '', 'harvest clears live crop from its tile');
 assert.equal(tile.fertilized, false, 'harvest consumes fertilizer and crop state');
@@ -227,16 +269,43 @@ assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'),
 
 tile.crop = 'needlegrain'; tile.cropReady = true;
 assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'spouse1'), true);
-assert.deepEqual(farmQuality.at(-1), { item: 'needlegrain', stars: 2, count: 1 },
+assert.deepEqual(farmStock.grades.needlegrain, { 1: 1, 2: 1 },
   'spouse harvests use the 2★ default usefulness level');
 
 tile.crop = 'needlegrain'; tile.cropReady = true;
 inventory.needlegrain = 999;
-const writesBeforeCap = farmQuality.length;
-assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), false,
-  'full inventory blocks the harvest without deleting the crop');
-assert.equal(tile.crop, 'needlegrain');
-assert.equal(farmQuality.length, writesBeforeCap, 'full Pack cannot create orphaned quality bucket entries');
+assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), true,
+  'full Pack cannot block a delegated harvest');
+assert.equal(farmStock.needlegrain, 3);
+assert.equal(inventory.needlegrain, 999);
+
+tile.crop = 'needlegrain'; tile.cropReady = true; tile.fertilized = true;
+allowFarmLayout = false;
+assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), false);
+assert.equal(farmStock.needlegrain, 3, 'layout rejection occurs before any output credit');
+assert.equal(tile.crop, 'needlegrain'); assert.equal(tile.cropReady, true); assert.equal(tile.fertilized, true);
+assert.deepEqual(farmStock.grades.needlegrain, { 1: 2, 2: 1 });
+allowFarmLayout = true; allowFarmStock = false;
+assert.equal(applyFarmJob('harvest', 1, 1, 'needlegrain', 'field1', 'toddler1'), true, 'harvest successfully enters a durable delivery queue');
+assert.equal(farmStock.needlegrain, 3);
+assert.equal(tile.crop, '');
+assert.equal(JSON.parse(farmLayout).pendingFamilyHarvests.length, 1);
+reloadFarmEditor(true); // Interrupted before storage write: saved farm still contains the pending delivery.
+allowFarmStock = true;
+farmClock += 5000; harvestWindow.FarmEditor.flushFamilyHarvests();
+assert.equal(farmStock.needlegrain, 4, 'reloaded pending harvest credits exactly once');
+assert.deepEqual(farmStock.grades.needlegrain, { 1: 3, 2: 1 });
+reloadFarmEditor(true); // Interrupted after storage write but before receipt retirement.
+farmClock += 5000; harvestWindow.FarmEditor.flushFamilyHarvests();
+assert.equal(farmStock.needlegrain, 4, 'persisted credit cannot be duplicated after another reload');
+allowFarmLayout = false;
+assert.equal(harvestWindow.FarmEditor.saveFarmLayout(), false);
+assert.equal(JSON.parse(farmLayout).pendingFamilyHarvests.length, 1, 'failed retirement retains the receipt and pending record');
+allowFarmLayout = true; allowWindowBackup = false;
+assert.equal(harvestWindow.FarmEditor.saveFarmLayout(), true, 'optional backup failure cannot change the primary commit result');
+assert.equal(JSON.parse(farmLayout).pendingFamilyHarvests, undefined);
+assert.equal(farmStock.__familyProcessingReceipts, undefined);
+allowWindowBackup = true;
 
 // Crossbred varieties may only be registered lazily; NPCs must resolve them just like player harvesting.
 let varietyEnsures = 0; // Tracks whether the production callback consults the crop variety registry.
@@ -251,9 +320,10 @@ harvestContext.window.CropVarieties = { ensure(key) {
 tile.crop = 'crossbred_needlegrain'; tile.cropReady = true;
 assert.equal(applyFarmJob('harvest', 1, 1, 'crossbred_needlegrain', 'field1', 'toddler1'), true,
   'family harvest resolves a dynamically registered crossbred variety');
-assert.equal(inventory.crossbredHarvest, 1, 'crossbred goods are deposited in the Pack');
+assert.equal(farmStock.crossbredHarvest, 1, 'crossbred goods are deposited in Farm Storage');
+assert.equal(inventory.crossbredHarvest, undefined);
 assert.equal(varietyEnsures, 1, 'variety registry is only consulted for missing crop definitions');
-assert.deepEqual(farmQuality.at(-1), { item: 'crossbredHarvest', stars: 1, count: 1 },
+assert.deepEqual(farmStock.grades.crossbredHarvest, { 1: 1 },
   'crossbred goods preserve the toddler worker’s quality');
 
 console.log('ok - actual game.js family harvest and processing quality');

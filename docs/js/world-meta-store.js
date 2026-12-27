@@ -280,6 +280,17 @@
   window.WorldMetaStore = Object.freeze({
     loadLivestock,
     saveLivestock: (worldId, list) => writeField(worldId, 'livestock', list),
+    saveLivestockAndStorage(worldId, list, stock) {
+      if (!worldId || !Array.isArray(list) || !stock || typeof stock !== 'object') return false;
+      try {
+        const { meta, world } = readWorld(worldId); // One commit prevents livestock goods being duplicated or lost on a failed cooldown save.
+        if (!world) return false;
+        world.livestock = list;
+        world.storage = stock;
+        localStorage.setItem(META_KEY, JSON.stringify(meta));
+        return true;
+      } catch { return false; }
+    },
     setLivestockFrameCache: (list) => { livestockFrameCache = list || null; },
     // Tothal year and world calendar (day, time, weather), moved from game.js's
     // _loadTothalYear/_saveTothalYear/_loadWorldCalendar/_saveWorldCalendar.
