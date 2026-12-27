@@ -37,7 +37,11 @@ for (const name of ['farm-production', 'farm-animals', 'npc-farm-plots']) vm.run
 const deps = { calendar, inventory, ITEM_DEFS: { fruit: {label:'Fruit'}, milk: {label:'Milk'}, plantFodder: {label:'Fodder'} },
   COLS: 40, ROWS: 40, worldObjects: new Map(), animalObjects: new Set([animal]), getCurrentArea: () => 'farm',
   hasFarmPermission: () => permission, loadStorage: () => stock, saveStorage(next) { if (failStorage) return false; const snapshot = JSON.parse(JSON.stringify(next)); for (const key of Object.keys(stock)) delete stock[key]; Object.assign(stock,snapshot); return true; }, processingFurnitureObjects: new Set([small]), saveFarmLayout() { return !failLayout; }, saveMemberWorldData() {}, debugLog() {},
-  getFarmBuildings: () => [barn], loadWorldLivestock: () => herd, saveWorldLivestock() {}, getBarnTiers: () => ({ small: { slots: 1 } }),
+  getFarmBuildings: () => [barn], loadWorldLivestock: () => herd, saveWorldLivestock() {}, saveLivestockAndStorage(nextHerd, nextStock) {
+    if (failStorage) return false;
+    herd.splice(0, herd.length, ...JSON.parse(JSON.stringify(nextHerd)));
+    const snapshot = JSON.parse(JSON.stringify(nextStock)); for (const key of Object.keys(stock)) delete stock[key]; Object.assign(stock, snapshot); return true;
+  }, getBarnTiers: () => ({ small: { slots: 1 } }),
   LIVESTOCK_RESOURCE_DEFS: { cow: { itemKey: 'milk', cooldownDays: 2 } }, LIVESTOCK_DIET: { cow: 'prey' },
   recordItemQuality: (...args) => quality.push(args), rollItemStars: () => 5, awardFarmingXp: () => playerXp++,
   findWalker: id => id === 'worker' ? walker : null, getAreaScene: () => null, normalizeNpcArea: x => x,
@@ -57,9 +61,13 @@ assert.match(approach().activity, /collecting livestock/);
 carried = true; finish();
 assert.equal(inventory.milk, undefined, 'carrying interrupts an in-flight livestock claim');
 assert.equal(xp.length, 0);
-carried = false; assert.match(approach().activity, /collecting livestock/); finish();
-assert.equal(inventory.milk, 1); assert.equal(herd[0].resourceReady, false);
-assert.equal(quality[0][1], 2, 'livestock output uses worker usefulness instead of player skill');
+carried = false; inventory.milk = 99;
+assert.match(approach().activity, /collecting livestock/); failStorage = true; finish();
+assert.equal(stock.milk, undefined); assert.equal(herd[0].resourceReady, true); assert.equal(xp.length, 0);
+failStorage = false; assert.match(approach().activity, /collecting livestock/); finish();
+assert.equal(stock.milk, 1); assert.equal(inventory.milk, 99, 'full Pack does not block delegated livestock collection');
+assert.equal(herd[0].resourceReady, false);
+assert.equal(quality.at(-1)[1], 2, 'livestock output uses worker usefulness instead of player skill');
 assert.equal(playerXp, 0);
 assert.equal(xp[0][1], 'livestockCollect');
 assert.match(approach().activity, /troughs/); failStorage=true; finish();
@@ -136,4 +144,20 @@ smallJob.ready=true; inventory.juice=99; cacheNow+=500;
 assert.match(approach().activity,/collecting/); finish();
 assert.equal(inventory.juice,99,'full Pack is irrelevant to family processing'); assert.equal(stock.juice,3); assert.equal(smallJob,null);
 assert.equal(xp.at(-1)[1],'processingCollect');
+// The actual world-meta transaction must persist both outputs and cooldown together.
+let meta = JSON.stringify({ worlds: [{ id: 'test', storage: {}, livestock: [{ id: 'cow', resourceReady: true }] }] });
+let rejectWrite = true; // Simulates a storage-quota write failure.
+const worldWindow = {};
+const worldCtx = vm.createContext({ window: worldWindow, performance: { now: () => 0 }, localStorage: {
+  getItem: () => meta, setItem: (_key, value) => { if (rejectWrite) throw new Error('quota'); meta = value; }
+} });
+vm.runInContext(fs.readFileSync('docs/js/world-meta-store.js', 'utf8'), worldCtx);
+const worldStore = worldWindow.WorldMetaStore;
+assert.equal(worldStore.saveLivestockAndStorage('test', [{ id: 'cow', resourceReady: false }], { milk: 1 }), false);
+assert.equal(JSON.parse(meta).worlds[0].livestock[0].resourceReady, true);
+assert.deepEqual(JSON.parse(meta).worlds[0].storage, {});
+rejectWrite = false;
+assert.equal(worldStore.saveLivestockAndStorage('test', [{ id: 'cow', resourceReady: false }], { milk: 1 }), true);
+assert.equal(JSON.parse(meta).worlds[0].livestock[0].resourceReady, false);
+assert.equal(JSON.parse(meta).worlds[0].storage.milk, 1);
 console.log('Family livestock, storage, large/small processor queues and scheduler interruptions: PASS');
