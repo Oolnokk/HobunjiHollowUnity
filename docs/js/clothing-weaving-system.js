@@ -667,7 +667,10 @@
         const out = originalApply(playerData);
         const gear = gearInventory();
         const equipped = Object.values(gear?.clothing || {}).filter(Boolean); // Every worn slot, not just loom-capable CLOTHING_SLOTS: the metal-armor marker is rebuilt from this list, so omitting pauldrons stripped their alloy/Temper and the world avatar fell back to clean default copper.
-        return decorateAvatarDataWithWovenItems(out, equipped); // Shared with NPC wardrobe rendering so default/gifted NPC clothes use the exact same portrait marker and third-dye path as player gear.
+        const decorated = decorateAvatarDataWithWovenItems(out, equipped); // Shared with NPC wardrobe rendering so default/gifted NPC clothes use the exact same portrait marker and third-dye path as player gear.
+        // Stand-in bodies (cutscene player, remote players) are rebuilt as NPC records, which would otherwise re-derive
+        // bare articles from cosmetic ids and lose patterns/metal treatments; they carry these exact items instead.
+        return { ...decorated, wornClothingItems: clone(equipped.filter(item => item.archived !== true)) };
       };
     }
 

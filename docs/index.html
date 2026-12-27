@@ -343,7 +343,7 @@
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261225h42969fb"></script>
+  <script src="js/pixel-work-yield.js?v=20261227h36ba7e0"></script>
   <script src="js/tool-metal-recolor.js?v=20261225h13c5b5e"></script>
   <script src="js/metal-armor-system.js?v=20261215statueRevival1"></script>
   <script src="config/colors/config.js?v=20261214constitutionAudit2"></script>
@@ -362,14 +362,15 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261227h6c55806"></script>
+  <script src="js/portrait-utils.js?v=20261227h021b6dd"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
-  <script src="js/hat-overflow-plane.js?v=20261226ha1a5875"></script>
+  <script src="js/hat-overflow-plane.js?v=20261227h30ad211"></script>
   <script src="js/portrait-torso-wrap.js?v=20261220hbabd18e"></script>
+  <script src="js/portrait-head-resize.js?v=1"></script>
   <script src="js/portrait-shrinkwrap.js?v=20261216shrinkwrap1"></script>
-  <script src="js/png-plane-avatar.js?v=20261220h2bad299"></script>
+  <script src="js/png-plane-avatar.js?v=20261227hf4efa6b"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261225h8d0a908"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -380,14 +381,14 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261227hbcbbcb7"></script>
+  <script src="js/held-action-animations.js?v=20261227ha3538ec"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261224hfbb74e6"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261227hb9c593f"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261225h6716c04"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
@@ -406,7 +407,7 @@
   <!-- In-game pants garment: skinned onto the procedural legs (rig data in config/pants-rigs.js, maths in js/pants-rig-core.js) -->
   <script src="config/pants-rigs.js?v=20261212kenkariAuthored2"></script>
   <script src="js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
-  <script src="js/pants-garment-renderer.js?v=20261213hea14175"></script>
+  <script src="js/pants-garment-renderer.js?v=20261227hff5f4b4"></script>
   <!-- Keeps the feet's outline/material-ID passes on the same matrix as their visible
        draw when PlayerBodyTransformComposer is composing a render-time body delta
        (mirrors procedural-hand-outline-parity.js's fix for the same class of bug). -->
@@ -524,7 +525,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261224h1411708"></script>
+  <script src="onboarding.js?v=20261227h840a7d1"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -534,7 +535,7 @@
   <script src="js/shared-cutscene.js?v=20261126mp5"></script> <!-- Co-op cutscene rules: everyone paused and watching, crowd scenes place other players in the crowd. Initialised by game.js. -->
   <script src="js/npc-conversations.js?v=20261126mp6"></script> <!-- One conversation per NPC; a conversation holds only the person talking. Used by game.js openNpcDialogue/closeNpcDialogue. -->
   <script src="js/remote-player-state.js?v=20261225h3a30876"></script> <!-- Health/downed/bleed-out/respawn for non-local players; registers as DamageAuthority's remote handler. -->
-  <script src="js/remote-player-avatar.js?v=20261126mp4"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
+  <script src="js/remote-player-avatar.js?v=20261227h753ac95"></script> <!-- On-screen body for non-local players (reuses the cutscene stand-in makeNpcWalker pipeline). Initialised by game.js. -->
   <script src="js/zone-build-driver.js?v=20261130zoneBuildSteps1"></script> <!-- Runs a resumable zone build to completion or one phase per call; game.js's buildZoneScene is built on it. -->
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
@@ -567,7 +568,7 @@
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
   <script src="js/movement-block-debug.js?v=20261206preciseAudit3"></script>
   <script src="js/area-footprint-blockers.js?v=20261207analytical2"></script>
-  <script src="js/world-collision.js?v=20261224h4959742"></script> <!-- Canonical collision queries; native providers register as before. -->
+  <script src="js/world-collision.js?v=20261227hba323fa"></script> <!-- Canonical collision queries; native providers register as before. -->
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
   <!-- Ranged combat and HUD reticles, bandits, ghouls, minions, maskbound guardians and liches. Edit js/bootstrap/classic-groups/combat-enemies.js instead of this entrypoint. -->
@@ -580,7 +581,7 @@
   <script src="js/bandit-camps.js?v=20261227lockpick2932"></script>
   <script src="js/ruined-fort-interior.js?v=20261225hb4b53eb"></script>
   <script src="js/ruined-fort-canopy.js?v=20261225h2c40859"></script>
-  <script src="js/jury-rigged-walls.js?v=20261226h56985e4"></script>
+  <script src="js/jury-rigged-walls.js?v=20261227hc7d3486"></script>
   <script src="js/ruined-fort-dungeon.js?v=1"></script>
   <script src="js/ruined-fort-furnishing.js?v=20261227h2324970"></script>
   <script src="js/ruined-fort-locks.js?v=20261226h24fc54d"></script>
@@ -725,7 +726,7 @@
   <script src="js/scratchbones-name-generator.js?v=20261108harlyao2"></script>
   <script src="js/boney-shinjimi-rewards.js?v=20261210trinketPackAudit3"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
-  <script src="js/boney-shinjimi-wilderness.js?v=20261224hd5ee602"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
+  <script src="js/boney-shinjimi-wilderness.js?v=20261227hfeb2cc7"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
   <script src="js/slagothim-traders.js?v=20261225h0aca9d5"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
@@ -1016,7 +1017,7 @@
        load before game.js, which calls window.ShippingPanel.init(...)
        during its own setup, and also wires boot-time shipping-tab button
        listeners through window.ShippingPanel.* directly. -->
-  <script src="js/shipping-panel.js?v=20261218hd7f38ca"></script>
+  <script src="js/shipping-panel.js?v=20261227h3b527f9"></script>
   <!-- Settings tab's input-binding rows (window.InputSettingsPanel) — pure
        DOM/state, no other window.* system reads; must load before game.js,
        which calls window.InputSettingsPanel.init(...) and an immediate
@@ -1090,7 +1091,7 @@
   <script src="js/work-budget.js?v=20261225he8a8818"></script>
   <script src="js/meal-prompt.js?v=0"></script>
   <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
-  <script src="js/family-meals.js?v=20261227h86bfffd"></script>
+  <script src="js/family-meals.js?v=20261227had49858"></script>
   <script src="js/newcomer-arrival.js?v=0"></script>
   <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
@@ -1181,7 +1182,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261226hf15e298"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
-  <script src="js/world-portrait-life.js?v=20261227h700a25c"></script>
+  <script src="js/world-portrait-life.js?v=20261227h0be3ea7"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -1923,7 +1924,7 @@
           <div class="ship-footer" id="shipLeftFooter">Select a player item.</div>
         </div>
 
-        <div class="ship-pane ship-mid">
+        <div class="ship-pane ship-mid" id="shipTransferControls" data-ctrl-detail-panel>
           <div class="ship-transfer-title">Transfer</div>
           <div class="ship-preview"><div class="ship-preview-icon" id="shipPreviewIcon">📦</div><div class="ship-preview-name" id="shipPreviewName">Select item</div></div>
           <div class="ship-direction" id="shipDirection">↔</div>
@@ -1934,7 +1935,7 @@
           </div>
           <button class="ship-transfer-btn" id="shipTransferOne">Move 1</button>
           <button class="ship-transfer-btn" id="shipTransferHalf">Move Half</button>
-          <button class="ship-transfer-btn" id="shipTransferStack">Move Stack</button>
+          <button class="ship-transfer-btn" id="shipTransferStack" data-ctrl-default>Move Stack</button>
           <button class="ship-close-btn" id="shipCloseBtn">Close</button>
         </div>
 
@@ -3392,7 +3393,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261227h8e74df9"></script>
+  <script src="game.js?v=20261227h3ff2372"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

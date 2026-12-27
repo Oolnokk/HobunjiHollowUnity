@@ -386,7 +386,18 @@
     const distributeToSpine = !!rig.headOffsetJoint && !!rig.headScaleJoint
       && Array.isArray(rig.splineNodes) && rig.splineNodes.length === spineApi?.splineNodes
       && typeof spineApi?.applyNeckReach === 'function'; // Only complete seven-node, separately placed game rigs can spread head offsets through the spine; mock/legacy partial rigs keep their prior behavior.
-    if (distributeToSpine) {
+    if (distributeToSpine && rig.headResize) {
+      // Head size and offset are painted into the portrait (js/portrait-head-resize.js): the neck pivot and spine stay put.
+      spineApi.applyNeckReach(rig, 0, modelHeight, composedHunch);
+      applyHeadYOffset(offsetTarget, 0, modelHeight);
+      applyHeadYOffset(target, clampOffset(baseOffset), modelHeight); // Read by the painter.
+      if (found.node?.userData && rig.appliedSpineProfile) {
+        if (composedHunch > 0) found.node.userData.hobunjiSpine = rig.appliedSpineProfile;
+        else delete found.node.userData.hobunjiSpine;
+      }
+      rig.scaledNeckLocal = { ...(rig.neckLocal || {}), y: (Number(rig.neckLocal?.y) || 0) + clampOffset(baseOffset) * modelHeight,
+        deltaY: clampOffset(baseOffset) * modelHeight, relativeHeadScaleY: relativeHeadY };
+    } else if (distributeToSpine) {
       // The 10-bone head-scale joint hangs off the neck joint at the chin pivot,
       // so head size never moves the chin: only the authored head height
       // stretches/compresses the spine. Adding the centroid-based chin delta
@@ -592,6 +603,11 @@
     if (found?.rig?.neckReachAppliedY != null && typeof window.HobunjiCharacterSpine?.applyNeckReach === 'function') {
       window.HobunjiCharacterSpine.applyNeckReach(found.rig, 0, Number(found.modelHeight) || 1, 0); // Clear all scale-induced spine stretch and hunch when resetting a scale preview.
     }
+    if (target && target !== offsetTarget && Number.isFinite(target.userData?.hobunjiHeadOffsetBaseY)) { // Painted heads keep the offset here.
+      if (compositor) compositor.setSolvedAxis(target, 'position', 'y', target.userData.hobunjiHeadOffsetBaseY);
+      else target.position.y = target.userData.hobunjiHeadOffsetBaseY;
+      target.updateMatrix?.();
+    }
     if (offsetTarget) {
       if (Number.isFinite(offsetTarget.userData?.hobunjiHeadOffsetBaseY)) {
         if (compositor) compositor.setSolvedAxis(offsetTarget, 'position', 'y', offsetTarget.userData.hobunjiHeadOffsetBaseY);
@@ -773,8 +789,13 @@
       // parent by this point, so the head-compensation lookup inside
       // applyToParent finds it. Age comes from the NPC's authored aging block
       // (see ageFor) so this reapplication keeps the build-time hunch.
-      if (!rigScaleInheritedFor(parent)) applyToParent(rigScaleRootFor(parent), options.speciesId || options.profile?.speciesId || options.profile?.species, options.gender || options.profile?.gender, null, ageFor(options));
-      return base(THREE, parent, options);
+      if (rigScaleInheritedFor(parent)) return base(THREE, parent, options);
+      const root = rigScaleRootFor(parent);
+      // An editor preview owns its root's scale (age stages, drafts): re-applying the adult one would force a full recompose.
+      if (!root?.userData?.hobunjiAfterScaledHandAttach) applyToParent(root, options.speciesId || options.profile?.speciesId || options.profile?.species, options.gender || options.profile?.gender, null, ageFor(options));
+      const rig = base(THREE, parent, options);
+      root?.userData?.hobunjiAfterScaledHandAttach?.(); // The preview sizes the newly attached hands itself.
+      return rig;
     };
     Object.assign(wrapped, base);
     wrapped.__hobunjiCharacterRigScaleWrapped = true;

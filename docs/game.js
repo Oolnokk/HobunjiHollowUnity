@@ -14055,7 +14055,7 @@
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
           canUseRoofSpot(x, area) &&
           (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
-          || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same travel authority.
+          || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) || window.BoneyShinjimiWilderness?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp and moonlit house entrances resolve through the same travel authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
           _pendingSpotTransition = null;
           _transitionLatch = area + ':' + pc + ',' + pr; // One reminder per approach; stepping away rearms the exit.
@@ -14119,6 +14119,7 @@
       function performTravel(t) {
         if (window.JailSystem?.active?.()) return;
         if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
+        if (t.boneyHouse && window.BoneyShinjimiWilderness?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Nor a vanished hermit's door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
         if (t.target === 'exit_building') {
           exitBuilding(t); // Preserve the authored exit identity (roof hatch versus ground-level front door).
@@ -15455,12 +15456,14 @@
           id: rec?.id,
           restingExpression: rec?.restingExpression,
           clothingPatterns: rec?.clothingPatterns,
+          wornClothingItems: rec?.wornClothingItems, // Set on player stand-ins (cutscene, remote player) so their patterns survive.
           name: rec?.name || rec?.id || 'npc',
           appearance,
           equippedCosmetics: rec?.equippedCosmetics || [],
           appliedDyes: rec?.appliedDyes || {},
         }));
         if (!profile) return null;
+        window.PortraitHeadResize?.mark(profile, rec); // Head size is painted into the portrait (js/portrait-head-resize.js).
 
         const namedAnimalKind = window.NamedAnimalNpc?.creatureKindForProfile?.(profile, { npcRecord: rec }) || null; // Creature identity is resolved before NPC-specific presentation so animals inherit their species pipeline first.
         const namedAnimalDef = namedAnimalKind ? CREATURE_DB[namedAnimalKind] || null : null; // Reuses the exact wildlife size/speed/sprite definition instead of parallel NPC constants.
@@ -15582,7 +15585,7 @@
         }) || null;
         // Pants are a skinned mesh on the avatar that follows these procedural legs; attachToLegs hooks them into
         // legs.update()/dispose(), so every existing leg tick/teardown site drives them (js/pants-garment-renderer.js).
-        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
+        const npcPants = window.PantsGarmentRenderer?.resolvePresentation({ speciesId: appearance.speciesId, gender: appearance.gender, item: rec?.wornClothingItems?.find(item => item?.slot === 'pants'), cosmetics: rec?.equippedCosmetics, bodyColors: profile?.bodyColors, noPants: rec?.noPants === true }); // Default pants are render-only, including for authored NPCs.
         if (legs && npcPants) {
           window.PantsGarmentRenderer?.attachToLegs(THREE, legs, {
             avatarGroup, speciesId: appearance.speciesId, gender: appearance.gender, name: rec?.id || rec?.name || 'npc', garmentId: npcPants.garmentId, meshBudget: 'npc', // Town NPCs use the capped garment grid.
@@ -21290,6 +21293,7 @@
           throw error;
         }
         if (!profile || refreshGeneration !== playerAvatarRefreshGeneration) return;
+        window.PortraitHeadResize?.mark(profile); // Head size is painted into the portrait (js/portrait-head-resize.js).
         const avatarCfg = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar || {};
         const MODEL_W = avatarCfg.worldModelWidth ?? 0.9;
         const PORTRAIT_SIZE = avatarCfg.previewPortraitCanvasSize ?? 200;
@@ -23776,6 +23780,7 @@
           if (sitInteraction.phase !== 'active') return;
           if (activeAction === 'obj_stand') endSitInteraction();
           else if (activeAction === 'obj_eat_meal') window.FestivalSystem?.toggleSeatedMeal?.();
+          else if (activeAction === 'obj_meal_choice') window.FamilyMeals?.chooseFromBowl?.();
           else if (activeAction === 'calendar_wait') window.CalendarSystem?.openTimePassage?.('wait');
           else if (activeAction === 'temple_pray') window.TemplePrayerRestBlessings?.openMenu?.();
           return;
@@ -31493,7 +31498,8 @@
         // Every action supplied by an aimed world object is a world
         // interaction even if its id predates the obj_* naming convention.
         const objectActionIds = actionContext.objectActionIds; // Already captured during computeActionButtons; do not call getButtons a second time.
-        const isWorldInteraction = button => !sitInteraction && !ropeRide && !button?.controlState && (button?.worldInteraction
+        const seatedBowl = sitInteraction ? seatedWorldButton() : null;
+        const isWorldInteraction = button => (!sitInteraction || button === seatedBowl) && !ropeRide && !button?.controlState && (button?.worldInteraction
           || worldInputForButton(button, archLayout.slots.indexOf(button))
           || button?.contextualHeldItem
           || objectActionIds.has(button?.action)
@@ -31514,7 +31520,7 @@
         // melee-detonates it). Merged here so this stays the one prompt owner.
         const promptOnlyButtons = sitInteraction || ropeRide || archInteractionButton || btns.some(button=>button.controlState) ? null : (window.Shattercasks?.promptButtons?.() || null);
         const supplementalWorldButtons = worldRows ? worldPromptButtons(worldRows) : [];
-        const supplemental = supplementalWorldButtons.length ? supplementalWorldButtons : promptOnlyButtons;
+        const supplemental = seatedBowl ? [seatedBowl] : supplementalWorldButtons.length ? supplementalWorldButtons : promptOnlyButtons;
         const promptButtons = supplemental ? btns.concat(supplemental) : btns;
         const interactionButton = archInteractionButton || supplemental?.[0] || null;
         if (interactionButton) {
@@ -31533,7 +31539,7 @@
         window.WorldPopupText?.syncInteractionPrompts?.({
           buttons: promptButtons,
           root: interactionRoot,
-          enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused && !ropeRide,
+          enabled: (!sitInteraction || !!seatedBowl) && !menuOpen && !dialogueOpen && !paused && !ropeRide,
           scene: window.GridTileAccessors.getActiveScene(),
           promptInputs,
           showInputHints: true,
@@ -32690,9 +32696,14 @@
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat,
         isContextOverride: action=>!!ridingRopeControl() && (action==='action1'||action==='action2') }); // Block direct weapon input while the rope owns the two slots.
 
+      function seatedWorldButton() {
+        if (sitInteraction?.phase !== 'active' || menuOpen || dialogueOpen || paused || farmEditMode || sceneTransDir !== 0 || window.ControllerUI?.isActive?.()) return null;
+        return window.FamilyMeals?.bowlButton?.() || null;
+      }
+
       function prepareWorldInput(actionId) {
         if(areaLoadingGeneration()||window._desktopSelectionArc?.entryControllerStick?.())return null;
-        if (sitInteraction) return null; // Sitting relinquishes all world input offers, even overlapping bindings.
+        if (sitInteraction) return actionId === 'interactA' || actionId === 'interactB' ? seatedWorldButton() : null; // Only the meal bowl takes world input while seated.
         if (ridingRopeControl()) return null; // Overlapping world bindings relinquish their press to the exclusive rope arch.
         if (actionId === 'enterTravel') {
           if (!areaNavigationAvailable() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
@@ -36016,6 +36027,11 @@
         busy: () => !window.__hobunjiGameStarted || dialogueOpen || cutscenePreviewActive || farmEditMode || sceneTransDir !== 0 || isPlayerInCombat()
           || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
         npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
+        walker: id => npcWalkers.find(walker => !walker._doorstepVisitor && walker.rec?.id === id), // Table service watches the spouse arrive.
+        seatedAim: () => {
+          const pointer = isDesktop && activeCameraMode !== SHOULDER_SURF_MODE;
+          return { pointer, ray: window.InteractionTargeting.sampleCameraRay(camera, pointer ? _mouseNDC : currentCombatReticleNDC(), _shoulderSurfReticleRaycaster) };
+        },
       });
       window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
         hold: () => {
@@ -39067,6 +39083,7 @@
                 appearance: playerProfile?.appearance,
                 equippedCosmetics: playerProfile?.equippedCosmetics || [],
                 appliedDyes: playerProfile?.appliedDyes || {},
+                wornClothingItems: playerProfile?.wornClothingItems,
               };
               const walker = await makeNpcWalker(fakeRec, { area, c: actor.worldC, r: actor.worldR });
               if (walker) {

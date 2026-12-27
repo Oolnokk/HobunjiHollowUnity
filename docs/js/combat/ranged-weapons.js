@@ -1196,6 +1196,8 @@
     return first;
   }
 
+  // A shot loosed from up on a barricade flies past that wall (BattleBarricades.shotPass).
+  const pastColliders = (ids, run) => ids ? window.WorldCollision.ignoring(ids, run) : run();
   function terrainImpactForSegment(start, end, radiusWorld) {
     const shaftT = shaftCoverT(start, end, radiusWorld); // True voxel wall collision across stories.
     const floorT = dynamicSupportHitT(start, end, radiusWorld); // Registered support slabs intercept shots across stories.
@@ -1209,7 +1211,7 @@
     const start = _projectileHitStart.set(p.prevX / deps.TILE, p.prevWorldY, p.prevY / deps.TILE);
     const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
     const radiusWorld = projectileCollisionRadiusWorld(p);
-    return terrainImpactForSegment(start, end, radiusWorld); // Terrain, floors, walls, and doors all sweep the visible opaque projectile width.
+    return pastColliders(p.passIds, () => terrainImpactForSegment(start, end, radiusWorld)); // Terrain, floors, walls, and doors all sweep the visible opaque projectile width.
   }
 
   // Thrown payloads (flasks, carried burdens) fly and collide like thrown weapons but
@@ -1226,17 +1228,17 @@
     const length = Math.hypot(direction.x, direction.y, direction.z);
     if (!(length > AIM_EPSILON)) return null;
     const speed = THROWN_PAYLOAD.speedPxS / deps.TILE / length;
-    return { owner, team, radius, ignoreObject, areaId: areaId ?? deps.getCurrentArea(), x: origin.x, y: origin.y, z: origin.z,
+    return { owner, team, radius, ignoreObject, passIds: window.BattleBarricades?.shotPass(owner) || null, areaId: areaId ?? deps.getCurrentArea(), x: origin.x, y: origin.y, z: origin.z,
       vx: direction.x * speed, vy: direction.y * speed, vz: direction.z * speed, traveled: 0, ageS: 0 };
   }
 
   function thrownContact(f, start, end, actors) {
     const radius = f.radius;
-    const terrain = terrainImpactForSegment(start, end, radius);
+    const terrain = pastColliders(f.passIds, () => terrainImpactForSegment(start, end, radius));
     let first = terrain ? { kind: terrain.kind, t: terrain.t } : null;
     const limit = first?.t ?? 1;
     const take = (hit, t) => { if (hit && t <= limit + AIM_EPSILON && (!first || t <= first.t)) first = { ...hit, t }; };
-    const cover = window.NearbyVolumeCollision?.segmentHit?.(start, end, radius, false, f.ignoreObject) || null;
+    const cover = pastColliders(f.passIds, () => window.NearbyVolumeCollision?.segmentHit?.(start, end, radius, false, f.ignoreObject) || null); // Also reads declared colliders.
     if (cover) take({ kind: 'cover', coverHit: cover }, cover.t);
     const cask = window.Shattercasks?.projectileHit?.(start, end, radius, limit, f.areaId, f.ignoreObject) || null;
     if (cask) take({ kind: 'shattercask', shatterHit: cask }, cask.t);
@@ -1412,6 +1414,7 @@
     const trailColors = projectileTrailColors(afflictionBonuses, ammoPayload?.trailColors);
     const p = {
       itemKey, def, team, owner, mesh,
+      passIds: window.BattleBarricades?.shotPass(owner) || null, // Decided at release; stepping down mid-flight changes nothing.
       visual: mesh.userData.visual, facePivot: mesh.userData.facePivot,
       dungeonFire: shotOptions?.dungeonFire === true, // Only the first projectile in a player volley receives this one-shot enchantment.
       x: spawnX, y: spawnY, prevX: spawnX, prevY: spawnY, worldY, prevWorldY: worldY,
@@ -2291,7 +2294,8 @@
     const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
     const projectileRadius = projectileCollisionRadiusWorld(p); // Same opaque-pixel hitbox used by terrain, actors and breakable cover.
     const segmentLimit = Math.max(0, Math.min(1, Number(maxSegmentT) || 0));
-    const rawCoverHit = window.NearbyVolumeCollision?.segmentHit?.(start, end, projectileRadius) || null;
+    const findCover = () => window.NearbyVolumeCollision?.segmentHit?.(start, end, projectileRadius) || null; // Reads declared colliders too.
+    const rawCoverHit = p.passIds ? window.WorldCollision.ignoring(p.passIds, findCover) : findCover();
     const coverHit = rawCoverHit && rawCoverHit.t <= segmentLimit + AIM_EPSILON ? rawCoverHit : null;
     const shatterHit = window.Shattercasks?.projectileHit?.(start,end,projectileRadius,segmentLimit,p.areaId) || null; // Same swept-segment interval as actor/terrain impact: no tunneling or hitting a vase behind cover.
     const impactAt = t => { // Contact-specific damage and knockback; never sample the end-of-frame distance.
@@ -2312,7 +2316,7 @@
         window.BanditCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
         window.TribeCamps?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
         window.RuinedForts?.igniteTorchSegment?.(p.areaId,start,end,fireLimit,projectileRadius);
-        window.BattleBarricades?.igniteTorchSegment(p.areaId,start,end,fireLimit,projectileRadius);
+        window.BattleBarricades?.igniteTorchSegment(p.areaId,start,end,fireLimit,projectileRadius,p.passIds);
         window.DevRandomRuinHitPuzzles?.contactAdventuringTorchSegment?.(start,end,fireLimit,projectileRadius);
       }
       if (coverHit && (!nearest || coverHit.t <= nearest.interval.enter) && (!shatterHit || coverHit.t <= shatterHit.t)) {
@@ -3166,12 +3170,12 @@
     if (shotDistance > def.rangeTiles * RANGE_FALLOFF_DISTANCE_MULTIPLIER) return null;
 
     const targetPoint = start.clone().lerp(end, first.t); // Only the segment BEFORE the first candidate may obstruct it.
-    const cover = window.NearbyVolumeCollision?.segmentHit?.(start, targetPoint, radiusWorld);
-    if (cover && cover.t < 1 - AIM_EPSILON) return null;
-    if (shaftCoverT(start, targetPoint, radiusWorld) !== null) return null;
-    if (dynamicSupportHitT(start, targetPoint, radiusWorld) !== null) return null;
-    if (steppedTerrainImpact(start, targetPoint, radiusWorld)) return null;
-    return first.kind;
+    const blocked = pastColliders(window.BattleBarricades?.shotPass(deps.player), () => {
+      const cover = window.NearbyVolumeCollision?.segmentHit?.(start, targetPoint, radiusWorld); // Also reads declared colliders.
+      return (cover && cover.t < 1 - AIM_EPSILON) || shaftCoverT(start, targetPoint, radiusWorld) !== null
+        || dynamicSupportHitT(start, targetPoint, radiusWorld) !== null || !!steppedTerrainImpact(start, targetPoint, radiusWorld);
+    });
+    return blocked ? null : first.kind;
   }
   function wouldHitTarget(){
     const now=performance.now();

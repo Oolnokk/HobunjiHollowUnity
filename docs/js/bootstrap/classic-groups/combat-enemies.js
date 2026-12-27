@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/combat/projectile-broadphase.js?v=script-97b5faf4d99d309f",
     "js/combat/projectile-trail-renderer.js?v=script-e7e557a62b13f590",
-    "js/combat/ranged-weapons.js?v=20261227h7c99ff9",
+    "js/combat/ranged-weapons.js?v=20261227h85abad9",
     "js/combat/ranged-hud-reticle.js?v=20261212utilityCircle2",
     "js/combat/melee-hud-reticle.js?v=20261215reticleReach1",
     "js/combat/enemy-loadout-rules.js?v=20261213classFlurry1",
@@ -20,7 +20,7 @@
     "js/combat/combat-minion.js?v=20261223h1cb9966",
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
     "js/combat/combat-enemy-dodge.js?v=20261226h43062d9",
-    "js/combat/combat-maskbound-headtaker.js?v=20261202rigCombatGrowth1",
+    "js/combat/combat-maskbound-headtaker.js?v=20261227he5f2128",
     "js/combat/combat-lich.js?v=20261224h2cb9b3b",
     "js/combat/combat-special-liches.js?v=20261214burst75"
 ]; // Versioned modules evaluated before gameplay boot.

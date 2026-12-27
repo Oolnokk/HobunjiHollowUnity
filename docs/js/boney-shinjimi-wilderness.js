@@ -13,6 +13,10 @@
     Object.freeze(['West', 'Center', 'East']),
     Object.freeze(['Southwest', 'South', 'Southeast']),
   ]);
+  const INTERIOR_ID = 'map_i_boney_shinjimi'; // Authored room behind the doorway (config/maps/), loaded by the ordinary building-scene path.
+  const INDOOR_SPOT = Object.freeze({c:4,r:3}); // Where he waits, before the hearth.
+  const INDOOR_PLAYER_SPOT = Object.freeze({c:4,r:5}); // The player's cutscene mark, facing him.
+  const INDOOR_PLEA_RANGE = 3.2; // One step in from the door starts his plea, after the scene transition has settled.
   const HOUSE_FILE = 'config/pieces/house-section-3x3.json'; // Reuses an authored three-by-three Highland roof and wall assembly.
   const HAT_ID = 'appearance::hat::old_highlands_kasa'; // Boney's actual authored two-sided kasa, also granted to the player.
   const SIGHT_TILES = 10; // LOS range; existing RangedWeapons rays handle trees, rocks, terrain and cover.
@@ -41,6 +45,7 @@
   let lastWeaponColliderAt = 0; // Prevents a single held melee hitbox from repeatedly triggering escape boosts.
   const sightProxies = new WeakMap(); // Stable walker-to-actor proxies retain RangedWeapons' LOS/hitbox caches instead of forcing a fresh raycast on every throttled Boney scan.
   let sceneRunning = false; // Prevents overlapping choice cutscenes.
+  let doorTransition = null; // Stable object for the current doorway, so game.js can revalidate it by identity at press time.
   const state = initialState(); // Saved moon cycle, location, phase, rewards and chase/chores counters.
   let spoilersRevealed = false; // Controls only the Dev Companion's opt-in location readout; never saved with the world.
 
@@ -55,7 +60,9 @@
   function clamp(n,a,b) { return Math.max(a,Math.min(b,n)); }
   function activeScene() { return window.GridTileAccessors?.getActiveScene?.() || null; }
   function area() { return String(deps?.getCurrentArea?.() || ''); }
-  function ownsActiveScene() { return !!encounterScene && area()===state.zone && activeScene()===encounterScene; } // Synchronous guard for input/callbacks between scheduler ticks.
+  function indoorPhase() { return ['home','scene','leaving'].includes(state.phase); } // He has gone inside: no exterior walker.
+  function indoors() { return area()===INTERIOR_ID && indoorPhase(); } // The player is in the room with him.
+  function ownsActiveScene() { return !!encounterScene && (indoors()||area()===state.zone) && activeScene()===encounterScene; } // Synchronous guard for input/callbacks between scheduler ticks.
   function tileSize() { return Math.max(1, finite(deps?.TILE,64)); }
   function layout() { return state.zone ? deps?.getZoneLayout?.(state.zone) : null; }
   function houseSector(home, map) {
@@ -150,19 +157,30 @@
     save();
   }
 
-  // Real wall footprint. Front wall has a one-tile-wide opening, so actors
-  // can enter while the invisible walls still physically stop passage.
+  // The whole footprint is solid except the doorway cell: the inside of the
+  // house is its own room (INTERIOR_ID), reached from that cell.
   function wallHit(x,z,half=0) {
     const h=state.home;
     if(!h||!['roam','flee','home','leaving','scene'].includes(state.phase))return false;
     const left=h.c,right=h.c+3,top=h.r,bottom=h.r+3;
     const intersects=(a,b,c,d)=>x+half>a&&x-half<b&&z+half>c&&z-half<d;
-    const wall=0.20;
-    return intersects(left,right,top,top+wall)
-      ||intersects(left,left+wall,top,bottom)
-      ||intersects(right-wall,right,top,bottom)
-      ||intersects(left,h.c+1, bottom-wall,bottom)
-      ||intersects(h.c+2,right,bottom-wall,bottom);
+    return intersects(left,right,top,bottom-1)
+      ||intersects(left,h.c+1,bottom-1,bottom)
+      ||intersects(h.c+2,right,bottom-1,bottom);
+  }
+  // Read by game.js's transition-spot lookup, like TribalGreatCamps.transitionAt.
+  function transitionAt(areaId,col,row) {
+    const h=state.home;
+    if(!h||areaId!==state.zone||!['home','leaving'].includes(state.phase)||col!==h.c+1||row!==h.r+2)return null;
+    if(doorTransition?.area!==areaId||doorTransition.col!==col||doorTransition.row!==row)
+      doorTransition=Object.freeze({id:'boney_shinjimi_door',area:areaId,col,row,target:'building',targetMapId:INTERIOR_ID,label:'Enter House',boneyHouse:true});
+    return doorTransition;
+  }
+  function ejectPlayerFromWalls() { // A save made inside the formerly hollow house would otherwise load stuck.
+    const p=playerTile();
+    if(!p||!wallHit(p.x,p.z))return;
+    deps.player.x=(state.home.c+1.5)*tileSize();
+    deps.player.y=(state.home.r+2.5)*tileSize();
   }
   function ensureCollision() {
     if(!state.home||houseUnregister||!window.AreaFootprintBlockers?.register)return;
@@ -241,7 +259,7 @@
     if(!houseMesh)return;
     const w=position();
     const close=w&&walker?.area===state.zone&&dist({x:w.x,z:w.z},homeCenter())<=5.2;
-    houseMesh.visible=!!close&&state.phase!=='complete';
+    houseMesh.visible=(!!close||indoorPhase())&&state.phase!=='complete'; // An occupied house stays visible so its door can be found.
   }
   function record() {
     return {
@@ -256,6 +274,7 @@
   }
   function targetFor(rec) {
     if(rec?.id!==NPC_ID||!state.zone||!state.target)return null;
+    if(indoorPhase())return {area:INTERIOR_ID,c:INDOOR_SPOT.c,r:INDOOR_SPOT.r,label:'At home',activity:'hiding at home',run:false};
     const work=state.phase==='roam'&&state.workLeft>0&&nearTarget(1.3);
     return {area:state.zone,c:state.target.c,r:state.target.r,
       label:state.phase==='flee'?'Fleeing to the hermitage':'A wandering Highland woodcutter',
@@ -277,13 +296,16 @@
   }
   async function ensureWalker() {
     const scene=activeScene(); // The constructor may finish after a same-zone scene swap.
-    if(walker||walkerBuild.busy||!deps?.makeNpcWalker||!state.home||area()!==state.zone||!scene||window.HarlyaoNightMarch?.suppressesExterior?.(state.zone))return;
+    const inside=indoors();
+    const buildArea=inside?INTERIOR_ID:state.zone;
+    const unwanted=()=>inside?!indoors():indoorPhase()||window.HarlyaoNightMarch?.suppressesExterior?.(state.zone);
+    if(walker||walkerBuild.busy||!deps?.makeNpcWalker||!state.home||area()!==buildArea||!scene||unwanted())return;
     const buildToken=walkerBuild.begin(); // A superseded builder cannot unlock a newer asynchronous walker request.
-    const serial=generation,spot=state.target||{c:state.home.c+1,r:state.home.r+3};
+    const serial=generation,spot=inside?INDOOR_SPOT:state.target||{c:state.home.c+1,r:state.home.r+3};
     try {
-      const w=await deps.makeNpcWalker(record(),{area:state.zone,c:spot.c,r:spot.r});
+      const w=await deps.makeNpcWalker(record(),{area:buildArea,c:spot.c,r:spot.r});
       if(!w)return;
-      if(window.HarlyaoNightMarch?.suppressesExterior?.(state.zone)||serial!==generation||area()!==state.zone||scene!==activeScene()||!walkerBuild.owns(buildToken)||!state.home||state.phase==='complete'||state.phase==='waiting') {
+      if(unwanted()||serial!==generation||area()!==buildArea||scene!==activeScene()||!walkerBuild.owns(buildToken)||!state.home||state.phase==='complete'||state.phase==='waiting') {
         deps?.despawnNpcWalker?.(w,true);return; // This constructor owns the unadopted result; the canonical visitor disposer may retire it.
       }
       walker=w;
@@ -295,7 +317,7 @@
           return original.call(this,Math.max(0,finite(dt))*(state.boostedFor>0?FLEE_BOOST_FACTOR:1));
         };
       }
-      bumpEvent('Boney entered '+state.zone);
+      bumpEvent('Boney entered '+buildArea);
     }catch(err){if(serial===generation)bumpEvent('NPC build failed: '+(err?.message||err));}
     finally{walkerBuild.finish(buildToken);}
   }
@@ -418,28 +440,27 @@
   function talkBlockReason(candidate) {
     if(candidate?.rec?.id!==NPC_ID)return '';
     const at=candidate.root?.position;
-    return ownsActiveScene()&&insideHome(playerTile(),0.1)&&insideHome(at&&{x:at.x,z:at.z},0.1)
-      ?'':'wary of strangers';
+    return at&&indoors()&&ownsActiveScene()?'':'wary of strangers';
   }
   function updateFlee(dt) {
     if(!position()||!state.home)return;
     state.fleeTime+=dt;planTimer+=dt;
     const h=homeCenter(),p={x:position().x,z:position().z};
     if(dist(p,h)<3.8) {
-      const headedInside=state.target?.c===state.home.c+1&&state.target?.r===state.home.r+1;
+      const headedInside=state.target?.c===state.home.c+1&&state.target?.r===state.home.r+2;
       if(!headedInside)setTarget(state.home.c+1,state.home.r+3,'flee'); // First approach the real south opening.
       if(dist(p,{x:state.home.c+1.5,z:state.home.r+3.5})<1.1||headedInside)
-        setTarget(state.home.c+1,state.home.r+1,'flee'); // Never oscillate back outside on the next tick.
+        setTarget(state.home.c+1,state.home.r+2,'flee'); // Never oscillate back outside on the next tick.
     } else if(planTimer>=1.8) {
       planTimer=0;escapeAroundCover();
     }
     if(insideHome(p,0.4)) {
       state.phase='home';state.fleeTime=0;
-      setTarget(state.home.c+1,state.home.r+1,'hide');
-      bumpEvent('Boney reached his house');
+      setTarget(state.home.c+1,state.home.r+2,'hide');
+      bumpEvent('Boney reached his house and went indoors');
     }
     if(state.fleeTime>35&&dist(p,h)<5) {
-      state.phase='home';setTarget(state.home.c+1,state.home.r+1,'hide');
+      state.phase='home';setTarget(state.home.c+1,state.home.r+2,'hide');
     }
   }
   function weaponHitboxTouches(w) {
@@ -485,13 +506,13 @@
     bumpEvent((weaponHit?'Weapon contact':'Body contact')+': Boney lunged away with a momentary speed boost');
   }
   function sceneDefinition() {
-    const h=state.home,profile=window.__hobunjiPlayerProfile;
+    const profile=window.__hobunjiPlayerProfile;
     const talk=(id,text,next='__next__')=>({id,type:'talk',speakerId:'boney',addressedActorId:'player',text,next});
     return {
-      version:6,title:'Boney Shinjimi',mapId:state.zone,
+      version:6,title:'Boney Shinjimi',mapId:INTERIOR_ID,
       actors:[
-        {id:'player',name:String(profile?.nickname||'Farmer'),isPlayer:true,worldC:h.c+1,worldR:h.r+2,rotation:180,pose:'standing'},
-        {id:'boney',name:'Boney Shinjimi',npcRecord:walker?.rec||record(),worldC:h.c+1,worldR:h.r+1,rotation:0,pose:'standing'},
+        {id:'player',name:String(profile?.nickname||'Farmer'),isPlayer:true,worldC:INDOOR_PLAYER_SPOT.c,worldR:INDOOR_PLAYER_SPOT.r,rotation:180,pose:'standing'},
+        {id:'boney',name:'Boney Shinjimi',npcRecord:walker?.rec||record(),worldC:INDOOR_SPOT.c,worldR:INDOOR_SPOT.r,rotation:0,pose:'standing'},
       ],
       stages:[
         talk('beg','Please! Mercy! I mean no harm! I can give you anything you want, if only you let me live.'),
@@ -519,8 +540,7 @@
     const inv = giftingDeps?.inventory;
     return state.phase === 'leaving' && !!state.reward && !sceneRunning
       && state.milksGiven < MAX_MILK_GIFTS && !!window.AuthoredCutsceneRuntime?.run
-      && ownsActiveScene() && !!walker && insideHome(playerTile(), 0.1)
-      && insideHome(position() && { x:position().x, z:position().z }, 0.1)
+      && indoors() && ownsActiveScene() && !!walker
       && isMilkGift(held, giftingDeps) && (Number(inv?.[held.key]) || 0) > 0;
   }
   function milkSceneDefinition(count) {
@@ -531,7 +551,7 @@
     ]; // The secret is revealed only in this in-house dialogue, never in tips or the compendium.
     const talk = (id, text, next='__next__') => ({ id, type:'talk', speakerId:'boney', addressedActorId:'player', text, next });
     return {
-      version:6, title:'Boney Shinjimi', mapId:state.zone,
+      version:6, title:'Boney Shinjimi', mapId:INTERIOR_ID,
       actors:sceneDefinition().actors,
       stages:[
         talk('milk_welcome', greetings[Math.min(count, 2)]),
@@ -566,7 +586,7 @@
           onDialogueContinue(stage) {
             if (stage?.id !== 'milk_reward' || handled || generation !== encounterGeneration || state.phase !== 'leaving'
               || state.milksGiven !== count || !ownsActiveScene() || dialogueScene!==encounterScene
-              || !insideHome(playerTile(), 0.1) || (Number(giftingDeps.inventory?.[milkKey]) || 0) <= 0) return;
+              || !indoors() || (Number(giftingDeps.inventory?.[milkKey]) || 0) <= 0) return;
             handled = true;
             const previousMilk = Number(giftingDeps.inventory[milkKey]); // Rollback value if the Fey weapon could not be granted.
             giftingDeps.inventory[milkKey] = previousMilk - 1;
@@ -602,7 +622,7 @@
     return true; // The existing gift dispatcher is synchronous; the cutscene owns the actual handover.
   }
   async function enterScene() {
-    if(sceneRunning||state.phase!=='home'||!ownsActiveScene()||!window.AuthoredCutsceneRuntime?.run)return;
+    if(sceneRunning||state.phase!=='home'||!indoors()||!ownsActiveScene()||!window.AuthoredCutsceneRuntime?.run)return;
     sceneRunning=true;state.phase='scene';
     const encounterGeneration=generation; // Restore/area unload must invalidate old choice callbacks just like milk callbacks.
     const dialogueScene=encounterScene; // Compare live scene identity even before the update loop runs.
@@ -632,6 +652,7 @@
   }
   function finishEncounter() {
     if(state.phase!=='leaving'||!state.home)return;
+    if(area()===INTERIOR_ID)return; // Still indoors with him.
     const p=playerTile();
     if(area()===state.zone&&insideHome(p,-0.20))return; // Vanish just beyond the house threshold, not several tiles down the trail.
     state.completedCycle=state.cycle;
@@ -642,7 +663,8 @@
     save();
   }
   function syncZone() {
-    const active=area()===state.zone;
+    const inside=indoors();
+    const active=inside||area()===state.zone;
     const scene=active?activeScene():null; // Both pending and materialized objects belong to this scene.
     if(encounterScene!==scene){
       if(houseMesh||houseBuild.busy)clearHouse();
@@ -658,8 +680,14 @@
     }
     if(!state.home)return;
     ensureCollision();
+    if(inside) {
+      if(!walker&&!walkerBuild.busy)void ensureWalker();
+      return;
+    }
+    if(indoorPhase()&&(walker||walkerBuild.busy))releaseWalker(); // He vanished through the doorway.
+    ejectPlayerFromWalls();
     if(!houseMesh&&!houseBuild.busy)void ensureHouse();
-    if(!walker&&!walkerBuild.busy)void ensureWalker();
+    if(!indoorPhase()&&!walker&&!walkerBuild.busy)void ensureWalker();
     updateHouseVisibility();
   }
   function tryFeyApproach(dt) {
@@ -691,7 +719,7 @@
 
   function update(dt) {
     if(!deps||window.__hobunjiGameStarted!==true)return;
-    if(window.HarlyaoNightMarch?.suppressesExterior?.(state.zone)||window.HarlyaoNightMarch?.suppressesExterior?.(area())) {
+    if(!indoors()&&(window.HarlyaoNightMarch?.suppressesExterior?.(state.zone)||window.HarlyaoNightMarch?.suppressesExterior?.(area()))) {
       if(walker||walkerBuild.busy)releaseWalker(); // Preserve encounter phase/site; do not simulate or materialize the Fey wanderer.
       return;
     }
@@ -701,8 +729,13 @@
     if(state.phase==='waiting'||state.phase==='complete'||state.phase==='planned')return;
     syncZone();
     if(state.phase==='leaving') {if(!sceneRunning)finishEncounter();return;} // Never despawn the house during milk dialogue.
-    if(area()!==state.zone||!walker)return;
     if(state.phase==='scene')return;
+    if(state.phase==='home') {
+      const at=position(),p=playerTile();
+      if(indoors()&&at&&p&&dist(p,{x:at.x,z:at.z})<=INDOOR_PLEA_RANGE)void enterScene();
+      return;
+    }
+    if(area()!==state.zone||!walker)return;
     tryFeyApproach(dt);
     if (!walker) return;
     contactBoost(dt);
@@ -730,10 +763,6 @@
           state.resourceTarget=null;pickChore();
         }
       }
-    }else if(state.phase==='home') {
-      setTarget(state.home.c+1,state.home.r+1,'hide');
-      if(insideHome(playerTile(),0.3)&&insideHome(position()&&{x:position().x,z:position().z},0.2))
-        void enterScene();
     }
     updateHouseVisibility();
     if(new URLSearchParams(window.location?.search||'').has('boneyDebug'))paintDebug();
@@ -848,7 +877,7 @@
     registerSpoilerPanel();
   }
   window.BoneyShinjimiWilderness=Object.freeze({
-    init,update,serialize,restore,debugSnapshot,sceneDefinition,canAcceptMilkGift,offerMilk,talkBlockReason,
+    init,update,serialize,restore,debugSnapshot,sceneDefinition,transitionAt,canAcceptMilkGift,offerMilk,talkBlockReason,
     __test:Object.freeze({lunarDay,moonCycle,chooseHouseSite,wallHit,targetFor,record,finishEncounter,beginFlight,nearbyOtherNpc,sightProxy}),
   });
 })();

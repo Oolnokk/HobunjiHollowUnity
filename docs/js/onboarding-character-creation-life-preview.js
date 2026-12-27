@@ -173,6 +173,7 @@
     const ctx = target.getContext('2d');
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(source, 0, 0, target.width, target.height);
+    window.PortraitHeadResize?.copy(target, source); // The head/body recording travels with the pixels.
   }
 
   function captureOnboardingAvatar(model, sourceCanvas, options) {

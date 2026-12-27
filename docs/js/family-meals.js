@@ -1,5 +1,7 @@
 // Household meals. During a meal's hour (breakfast, lunch, dinner) anyone in the household who sits down at a table
-// is served: players, the spouse and the children. The spouse serves one dish for everyone: the food queued in the
+// is served: players, the spouse and the children. Sitting down marks the diner's place on the table; the spouse walks
+// to the meal pot, then to that place, and only then does the bowl appear. The spot is chosen once per meal. Family eat
+// once their bowl is there; a player eats only by using "Eat" on their own bowl. The spouse serves one dish for everyone: the food queued in the
 // meal pot for that meal, else the favorite the player asked for, else something made from pantry stock that no saved
 // favorite calls for. While the player is at home the spouse asks whether to make a favorite for the next meal. A
 // player with a food buff running chooses between the dish's buffs and resetting their own; a player who missed the
@@ -23,11 +25,13 @@
   let panel = null;
   const bowls = new Map(); // eater id -> bowl mesh, for the meal in progress.
   const seats = new Map(); // family id -> chair claimed for the meal in progress.
+  const orders = new Map(); // eater id -> bowl the spouse still has to bring: table spot, leg ('pot'|'table').
+  let jobId = ''; // The order the spouse is working on.
+  let late = null; // Meal whose hour ended while the player was still waiting; open for one more hour.
   let served = { stamp: '', fed: new Set(), dish: false }; // Mirror of the saved state, so idle ticks read no storage.
   let stockCache = { at: 0, value: false };
   let bowlData = null; // Authored bowl, loaded once.
   const debug = { lastServe: null, blocked: '', seated: [], lastAsk: null };
-  let leftStamp = ''; // The meal whose bowl the player left for later; cleared when they stand up.
   let askCheckAt = 0, leftoversCache = { at: 0, value: null };
 
   const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
@@ -55,6 +59,8 @@
   const hourNow = () => Math.floor(Number(window.CalendarSystem?.getHour?.())); // The clock reports fractional hours.
   const currentMeal = () => MEALS.find(meal => meal.hour === hourNow()) || null;
   const stampFor = meal => `${deps.calendar.day}:${meal.id}`;
+  const openMeal = () => currentMeal()
+    || (late && late.stamp === stampFor(late.meal) && hourNow() === late.meal.hour + 1 ? late.meal : null);
 
   // The favorite the player asked the spouse to make for this meal, if any.
   const requestedFavorite = (data, meal) => (data.state.request?.stamp === stampFor(meal)
@@ -87,24 +93,30 @@
 
   const playerFedId = () => 'player:' + (deps.playerId?.() || ''); // Each co-op player is served once.
 
-  // Serves one eater ('player' is the local player). The first serving of a meal takes or cooks its single dish.
+  // The meal's single dish, taken or cooked on first use. Returns the unsaved world record, or null with nothing to serve.
+  function openDish(meal) {
+    const data = read(), stamp = stampFor(meal);
+    if (data.state.stamp !== stamp) Object.assign(data.state, { stamp, dish: null, fed: [] });
+    served = { stamp, fed: new Set(data.state.fed), dish: !!data.state.dish };
+    data.state.dish ||= takeDish(data, meal);
+    if (!data.state.dish) { debug.blocked = 'nothing to serve'; return null; } // Retried while the hour lasts, so restocking still helps.
+    return data;
+  }
+
+  // Serves one eater ('player' is the local player, asked only when they choose to eat).
   function serve(meal, eaterId) {
     if (!deps || !spouseId()) return null;
     const stamp = stampFor(meal), isPlayer = eaterId === 'player';
     const fedId = isPlayer ? playerFedId() : eaterId;
-    if (isPlayer && (leftStamp === stamp || window.MealPrompt?.isOpen?.())) return null; // Already asked, or deciding.
+    if (isPlayer && window.MealPrompt?.isOpen?.()) return null; // Already deciding.
     if (served.stamp === stamp && served.fed.has(fedId)) return null;
-    const data = read();
-    if (data.state.stamp !== stamp) Object.assign(data.state, { stamp, dish: null, fed: [] });
-    served = { stamp, fed: new Set(data.state.fed), dish: !!data.state.dish };
-    if (served.fed.has(fedId)) return null;
-    data.state.dish ||= takeDish(data, meal);
+    const data = openDish(meal);
+    if (!data || served.fed.has(fedId)) return null;
     const dish = data.state.dish;
-    if (!dish) { debug.blocked = 'nothing to serve'; return null; } // Retried while the hour lasts, so restocking still helps.
     if (isPlayer) {
       if (!write(data)) return null; // The dish exists from now on, whatever the player decides.
       served.dish = true;
-      offerToPlayer(meal, stamp, dish, { title: meal.label, onLeave: () => { leftStamp = stamp; } });
+      offerToPlayer(meal, stamp, dish, { title: meal.label });
       return served.fed.has(fedId) ? debug.lastServe : null;
     }
     data.state.fed.push(fedId);
@@ -145,7 +157,7 @@
     return true;
   }
 
-  function offerToPlayer(meal, stamp, dish, { title, onLeave = () => {} }) {
+  function offerToPlayer(meal, stamp, dish, { title }) {
     const current = cooking().currentFoodEffects?.() || [];
     if (!current.length || !Object.keys(dish.effects || {}).length || !window.MealPrompt) return eatDish(meal, stamp, dish);
     const kept = current.map(effect => `${effectLines({ [effect.key]: effect.stacks }, 24)[0]} (now ${Math.max(1, Math.ceil(effect.remainingHours))} h)`);
@@ -156,8 +168,32 @@
         { label: 'Take the new buff', lines: effectLines(dish.effects, 24), run: () => { eatDish(meal, stamp, dish, 'new'); } },
         { label: 'Reset my current buff', lines: kept, run: () => { eatDish(meal, stamp, dish, 'keep'); } },
       ],
-      cancelLabel: 'Leave it for now', onCancel: onLeave,
+      cancelLabel: 'Leave it for now',
     });
+  }
+
+  // ── The bowl while seated ──────────────────────────────────────────────
+  // A mouse pointer has to be on the bowl; a centred reticle cannot reach a tabletop from the seated camera, so
+  // there it is enough to turn the view toward the bowl.
+  function aimsAt({ ray, pointer }, at) {
+    const o = ray.origin, d = ray.direction, to = { x: at.x - o.x, y: at.y + 0.1 - o.y, z: at.z - o.z };
+    if (!pointer) return to.x * d.x + to.z * d.z >= Math.cos(Math.PI / 9) * Math.hypot(to.x, to.z) * Math.hypot(d.x, d.z);
+    const along = (to.x * d.x + to.y * d.y + to.z * d.z) / Math.hypot(d.x, d.y, d.z) ** 2;
+    return along > 0 && Math.hypot(to.x - d.x * along, to.y - d.y * along, to.z - d.z * along) <= 0.3;
+  }
+  // "Eat" on the player's own uneaten bowl: the only way a player eats at the table.
+  function bowlButton() {
+    const meal = deps && openMeal(), bowl = bowls.get('player');
+    if (!meal || !bowl || window.MealPrompt?.isOpen?.() || (served.stamp === stampFor(meal) && served.fed.has(playerFedId()))) return null;
+    const aim = deps.seatedAim?.();
+    if (!aim?.ray || !aimsAt(aim, bowl.position)) return null;
+    return { icon: '🥣', label: 'Eat', action: 'obj_meal_choice', style: 'primary', allowed: true, worldInput: 'interactA', worldInteraction: true, promptRoot: bowl };
+  }
+  function chooseFromBowl() {
+    const meal = deps && openMeal();
+    if (!meal || !bowls.has('player')) return false;
+    serve(meal, 'player');
+    return true;
   }
 
   // ── Leftovers ──────────────────────────────────────────────────────────
@@ -251,10 +287,18 @@
     return null;
   }
 
-  // Schedule override for the spouse and children during a meal hour.
+  // Schedule override for the spouse and children during a meal hour. Fetching bowls comes before the spouse's own seat.
   function targetFor(rec) {
-    const meal = deps && currentMeal();
-    if (!meal || !family().includes(rec?.id) || !canServe(meal)) return null;
+    const meal = deps && openMeal();
+    if (!meal || !family().includes(rec?.id)) return null;
+    const seat = currentMeal() && canServe(meal) ? seatFor(rec, meal) : null;
+    const service = rec.id === spouseId() ? serviceTarget(nextOrder()) : null;
+    if (seat) window.FurnitureTableSystem?.setSeatTarget?.(rec.id, seat); // Their chair stays theirs while they serve.
+    if (service) return service;
+    return seat && { ...seat, stationId: 'family_meal_' + rec.id, activity: 'eating with the family' };
+  }
+
+  function seatFor(rec, meal) {
     const stamp = stampFor(meal);
     let seat = seats.get(rec.id);
     if (seat?.stamp !== stamp || window.FurnitureTableSystem?.isSeatTaken?.(seat.target.area, seat.target, rec.id)) {
@@ -262,39 +306,121 @@
       if (!target) return null;
       seats.set(rec.id, seat = { stamp, target });
     }
-    window.FurnitureTableSystem?.setSeatTarget?.(rec.id, seat.target);
-    return { ...seat.target, stationId: 'family_meal_' + rec.id, activity: 'eating with the family' };
+    return seat.target;
   }
 
-  // Twice a second during a meal hour: serve whoever has actually sat down, and set their bowl in front of them.
+  // ── Table service ──────────────────────────────────────────────────────
+  // Marks the diner's place (once per meal) for the spouse to bring a bowl to.
+  function order(meal, id, table, chairId, seatIndex = 0) {
+    const stamp = stampFor(meal), chair = deps.furniture().find(item => item.id === chairId);
+    if (bowls.has(id) || orders.has(id) || !table?.mesh || !chair?.mesh || !canServe(meal)) return;
+    loadBowl();
+    const spot = bowlSpot(table, chair, seatIndex);
+    const { state } = read(); // Already ate this meal (e.g. before a reload): the bowl is simply still there.
+    if (state.stamp === stamp && state.fed.includes(id === 'player' ? playerFedId() : id)) {
+      served = { stamp, fed: new Set(state.fed), dish: true };
+      setBowl(id, table, spot);
+    } else orders.set(id, { id, stamp, table, spot, leg: 'pot', stand: null, waited: 0 });
+  }
+
+  // The player first, then the children, the spouse's own bowl last. A trip to the table is finished once started.
+  function nextOrder() {
+    const spouse = spouseId(), rank = id => (id === 'player' ? 0 : id === spouse ? 2 : 1);
+    let job = orders.get(jobId);
+    if (!job || job.leg === 'pot') job = [...orders.values()].sort((a, b) => rank(a.id) - rank(b.id))[0];
+    jobId = job?.id || '';
+    return job || null;
+  }
+
+  // The walkable tile closest to a point on furniture.
+  function standNear(area, point) {
+    const walkable = window.NpcPathfinding?.isNpcTileWalkable, c = Math.floor(point.x), r = Math.floor(point.z);
+    let best = null, bestDistance = Infinity;
+    for (let reach = 1; reach <= 3 && !best; reach++) {
+      for (let dr = -reach; dr <= reach; dr++) for (let dc = -reach; dc <= reach; dc++) {
+        const distance = Math.hypot(c + dc + 0.5 - point.x, r + dr + 0.5 - point.z);
+        if (distance < bestDistance && (!walkable || walkable(area, c + dc, r + dr))) { best = { c: c + dc, r: r + dr }; bestDistance = distance; }
+      }
+    }
+    return best;
+  }
+
+  // Just in front of the hearth the pot hangs over (its local +Z), or the floor pot in a house without one.
+  function potPoint() {
+    const hearth = window.HearthMealPot?.current?.()?.mesh;
+    if (!hearth) {
+      const pot = floorPot();
+      return pot?.mesh ? { area: pot.area, x: pot.mesh.position.x, z: pot.mesh.position.z } : null;
+    }
+    const at = hearth.getWorldPosition(new window.THREE.Vector3());
+    const forward = hearth.getWorldDirection(new window.THREE.Vector3());
+    return { area: 'interior', x: at.x + forward.x, z: at.z + forward.z };
+  }
+
+  // Where the spouse stands for the current leg of an order.
+  function serviceTarget(job) {
+    if (!job) return null;
+    if (job.stand?.leg !== job.leg) {
+      const point = job.leg === 'pot' ? potPoint() : { area: job.table.area, ...job.spot };
+      const tile = point && standNear(point.area, point);
+      if (!tile) return null;
+      job.stand = { leg: job.leg, area: point.area, c: tile.c, r: tile.r,
+        rotY: Math.atan2(point.x - tile.c - 0.5, point.z - tile.r - 0.5) * 180 / Math.PI };
+    }
+    const { area, c, r, rotY } = job.stand;
+    return { area, c, r, rotY, stationId: `family_meal_serve_${job.leg}`, activity: 'serving the meal' };
+  }
+
+  // Advances the spouse's trip: pot (the dish is dished up), then the marked spot (the bowl appears).
+  function serveOrders(meal) {
+    const job = nextOrder(), target = serviceTarget(job);
+    if (!target) return;
+    const walker = deps.walker?.(spouseId()), at = walker?.root?.position;
+    if (walker?.area !== target.area || Math.hypot(at.x - target.c - 0.5, at.z - target.r - 0.5) > 0.4) { job.waited = 0; return; }
+    if (++job.waited < 2) return; // A beat at each stop.
+    job.waited = 0;
+    if (job.leg === 'pot') {
+      const data = openDish(meal);
+      if (!data || !write(data)) { orders.delete(job.id); return; }
+      served.dish = true;
+      job.leg = 'table';
+      return;
+    }
+    setBowl(job.id, job.table, job.spot);
+    if (bowls.has(job.id)) orders.delete(job.id);
+  }
+
+  // Twice a second during a meal: mark seated diners' places, move the service on, and feed family who have a bowl.
   function tick() {
     if (deps) syncPot();
     if (deps && Date.now() - askCheckAt >= 3000) { askCheckAt = Date.now(); maybeAsk(); }
-    const meal = deps && spouseId() && currentMeal();
-    if (!meal) { leftStamp = ''; if (bowls.size) clearBowls(); return; }
-    const household = family();
-    let playerSeated = false;
-    for (const table of tables()) {
-      for (const member of window.FurnitureTableSystem?.members?.(table.area, table.id) || []) {
-        const isPlayer = member.id === 'player';
-        if (!isPlayer && !household.includes(member.id)) continue;
-        playerSeated ||= isPlayer;
-        serve(meal, member.id);
-        // The player's bowl is set down as soon as the dish exists, even while they are still choosing.
-        if (served.stamp === stampFor(meal) && (isPlayer ? served.dish : served.fed.has(member.id))) setBowl(member.id, table, member.chairId, member.seatIndex);
-      }
+    const meal = deps && spouseId() && openMeal();
+    if (!meal) { clearTable(); return; }
+    const household = family(), stamp = stampFor(meal);
+    for (const [id, job] of orders) if (job.stamp !== stamp) orders.delete(id);
+    const diners = tables().flatMap(table => (window.FurnitureTableSystem?.members?.(table.area, table.id) || [])
+      .filter(member => member.id === 'player' || household.includes(member.id)).map(member => ({ ...member, table })));
+    // The spouse's own bowl is marked when the others are served, so they fetch it before sitting down to eat.
+    for (const { id, table, chairId, seatIndex } of diners) if (id !== spouseId()) order(meal, id, table, chairId, seatIndex);
+    const own = seats.get(spouseId());
+    if (own?.stamp === stamp && !orders.size) {
+      const chair = deps.furniture().find(item => item.id === own.target.furnitureId);
+      order(meal, spouseId(), tables().find(table => table.id === chair?.tableId && table.area === chair.area), chair?.id, own.target.seatIndex);
     }
-    if (!playerSeated) leftStamp = ''; // Sitting down again offers the bowl again.
+    serveOrders(meal);
+    for (const { id } of diners) if (id !== 'player' && bowls.has(id)) serve(meal, id); // Nobody eats before their bowl arrives.
   }
 
   // ── Bowls ──────────────────────────────────────────────────────────────
-  function setBowl(eaterId, table, chairId, seatIndex = 0) {
-    const api = window.AuthoredFurniture, chair = deps.furniture().find(item => item.id === chairId);
-    if (bowls.has(eaterId) || !table.mesh || !chair?.mesh) return;
-    if (!bowlData) { api?.load?.('mealBowl').then(data => { bowlData = data; }); return; }
+  function loadBowl() {
+    if (!bowlData) window.AuthoredFurniture?.load?.('mealBowl').then(data => { bowlData = data; });
+  }
+  function setBowl(eaterId, table, spot) {
+    const api = window.AuthoredFurniture;
+    if (bowls.has(eaterId) || !table.mesh) return;
+    if (!bowlData) { loadBowl(); return; }
     const bowl = api.buildGroup(bowlData, '#906344');
     bowl.name = 'family_meal_bowl';
-    const spot = bowlSpot(table, chair, seatIndex);
     bowl.position.copy(table.mesh.position);
     bowl.position.x = spot.x; bowl.position.z = spot.z;
     bowl.position.y = tabletopY(table.mesh, spot);
@@ -319,20 +445,25 @@
     const ray = new window.THREE.Raycaster(new window.THREE.Vector3(spot.x, top + 1, spot.z), new window.THREE.Vector3(0, -1, 0));
     return ray.intersectObjects(solids, false)[0]?.point.y ?? top;
   }
-  function clearBowls() {
+  function clearTable() {
     for (const bowl of bowls.values()) bowl.parent?.remove(bowl);
     bowls.clear();
+    orders.clear();
+    late = null;
   }
 
-  // The hour after a meal: family who never got to a chair are fed, and the table is cleared.
+  // The hour after a meal: unfed family are fed. A player's bowl still coming, or not yet eaten, keeps the table another hour.
   function onClockHour(info) {
     if (!deps) return;
     ensurePot();
     const meal = MEALS.find(entry => entry.hour + 1 === Number(info?.hour));
     if (!meal) return;
-    clearBowls();
     seats.clear();
     for (const id of family()) serve(meal, id);
+    for (const id of orders.keys()) if (id !== 'player') orders.delete(id);
+    const uneaten = bowls.has('player') && !(served.stamp === stampFor(meal) && served.fed.has(playerFedId()));
+    if (uneaten || orders.get('player')?.stamp === stampFor(meal)) late = { meal, stamp: stampFor(meal) };
+    else clearTable();
   }
 
   // ── Meal pot fitting ───────────────────────────────────────────────────
@@ -474,7 +605,7 @@
     }).join('');
     const rows = (keys, store, action, verb, count) => keys.map(key => `<div class="fm-row"><span>${esc(store ? labelIn(store, key) : deps.itemDefs()[key]?.label || key)} ×${count(key)}</span><button data-meal="${action}|pantry|${esc(key)}|1">${verb} 1</button><button data-meal="${action}|pantry|${esc(key)}|${count(key)}">${verb} all</button></div>`).join('');
     body.innerHTML = `
-      <p style="opacity:.75">Sit at a table during a meal's hour and ${esc(name)} serves you. One dish feeds everyone: you get its food effects, and family get work points equal to its potluck score. If you miss it, eat the leftovers at the pot.</p>
+      <p style="opacity:.75">Sit at a table during a meal's hour and ${esc(name)} brings you a bowl from the pot; use Eat on it. One dish feeds everyone: you get its food effects, and family get work points equal to its potluck score. If you miss it, eat the leftovers at the pot.</p>
       <h3>Meal pot</h3>${queue}
       <h3>Cooking</h3>
       <p><button data-meal="cook">${data.state.cook ? '✅' : '⬜'} ${esc(name)} cooks from the pantry</button><br><span style="opacity:.75">${menu ? `Uses only ingredients your ${menu} favorite${menu === 1 ? '' : 's'} do not need, and asks before making one of them.` : 'Favorite a recipe at your hearth to keep its ingredients aside.'}</span></p>
@@ -500,11 +631,12 @@
       hearths, savedId: savedHearthId, color: deps.potColor, markOutline: deps.markOutline,
       saveId: id => { configure({ hearthId: id }); savedHearth = { at: Date.now(), id }; deps.saveNow?.(); },
     });
-    window.RuntimeFrameScheduler?.register?.('family-meals', tick, { everyMs: 500, owner: 'FamilyMeals', description: 'Serves household members who sit down at a table during a meal hour.' });
+    window.RuntimeFrameScheduler?.register?.('family-meals', tick, { everyMs: 500, owner: 'FamilyMeals', description: 'Has the spouse bring bowls to household members who sit down at a table during a meal hour.' });
   }
 
   window.FamilyMeals = {
-    MEALS, init, onClockHour, tick, serve, targetFor, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
-    snapshot: () => ({ ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug } }),
+    MEALS, init, onClockHour, tick, serve, targetFor, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
+    snapshot: () => ({ ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
+      orders: [...orders.values()].map(({ id, leg, spot, stand }) => ({ id, leg, spot, stand })), bowls: [...bowls.keys()] } }),
   };
 })();
