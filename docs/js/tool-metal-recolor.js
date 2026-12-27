@@ -917,6 +917,18 @@
       patterns.length ? JSON.stringify(patterns) : '', window.WoodEngraving?.cacheKey(opts.carving) || '', opts.skipMetal ? 1 : 0, _cacheGeneration].join('|');
   }
 
+  // Sprites that finish loading together used to recolor in one task (a 250 ms
+  // frame when a gang spawned). They now take turns, yielding between sprites.
+  let _pixelTurn = Promise.resolve();
+  function inPixelTurn(fn) {
+    const run = _pixelTurn.then(async () => {
+      await window.PixelWorkYield?.maybeYield?.(2); // User-visible priority: someone is waiting to see this weapon.
+      return fn();
+    });
+    _pixelTurn = run.catch(() => {}); // One failed sprite must not stall the rest.
+    return run;
+  }
+
   function getRecoloredCanvas(spritePath, opts = {}) {
     const seed = opts.seed ?? DEFAULT_OXIDATION_SEED;
     const blotchCount = opts.blotchCount ?? DEFAULT_BLOTCH_COUNT;
@@ -986,7 +998,7 @@
     // being embedded directly; resolve each optional slot independently.
     const motifLoads = authoredPatterns.map(pattern => patternMotifPromise(pattern, opts));
 
-    const work = Promise.all([loadImage(spritePath, opts), Promise.all(motifLoads)]).then(([img, motifImages]) => {
+    const work = Promise.all([loadImage(spritePath, opts), Promise.all(motifLoads)]).then(([img, motifImages]) => inPixelTurn(() => {
       const canvas = document.createElement('canvas');
       canvas.width = img.naturalWidth || img.width || 1;
       canvas.height = img.naturalHeight || img.height || 1;
@@ -1025,7 +1037,7 @@
       return opts.carving && window.WoodEngraving
         ? window.WoodEngraving.carve(canvas, img, opts.carving, { kind: 'tool', spritePath }) // Wood is located on the untouched source art.
         : canvas;
-    }).then(canvas => {
+    })).then(canvas => {
       if (requestGeneration === _cacheGeneration) {
         _canvasCache.set(cacheKey, canvas);
         while (_canvasCache.size > MAX_CANVAS_CACHE_ENTRIES) _canvasCache.delete(_canvasCache.keys().next().value); // Bounded cache survives long authoring sessions.
