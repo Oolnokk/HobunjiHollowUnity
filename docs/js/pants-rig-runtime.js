@@ -54,6 +54,7 @@
     return {
       x: (Number(point?.x) || 0) * (size - 1),
       y: (Number(point?.y) || 0) * (size - 1),
+      surface: 'body', // A waist is torso even where head art covers it.
     };
   }
 
