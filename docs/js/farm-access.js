@@ -165,8 +165,29 @@
   function addFarmhand(characterId, permissions) {
     return mutateMembership(characterId, world => window.FarmMembership.acceptFarmhand(world, characterId, permissions, defaultWorldMemberState));
   }
+  function cabinEntitlement(characterId) {
+    if (!isFarmOwner() || !worldId() || !characterId) return null;
+    try {
+      const world = currentWorld(readSaveMeta());
+      if (world?.ownerCharacterId !== playerData()?.characterId || window.FarmMembership.roleOf(world, characterId) !== 'farmhand') return null;
+      const residence = world.members?.[characterId]?.residence;
+      return residence?.kind === 'cabin' && residence.id === 'home:' + characterId ? residence : null;
+    } catch { return null; }
+  }
+
+  function ownCabinHomeId() {
+    return membershipRole() === 'farmhand' ? playerData()?.residence?.id || null : null;
+  }
+
   function removeFarmhand(characterId) {
-    return mutateMembership(characterId, world => window.FarmMembership.revokeFarmhand(world, characterId));
+    return mutateMembership(characterId, world => {
+      const homeId = world.members?.[characterId]?.residence?.id;
+      if (homeId && window.HousePieces?.cabinForHome?.(homeId)) {
+        return { ok: false, message: 'This farmhand has an established cabin. Resolve their household before removing them.' };
+      }
+      const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+      return window.FarmMembership.revokeFarmhand(world, characterId, layout);
+    });
   }
 
   window.__hobunjiSetFarmRole = setDebugFarmRole;
@@ -185,6 +206,6 @@
     membershipRole, canRomance, canStartMarriage, npcReservedByOther,
     setDebugFarmRole,
     addFarmhand,
-    removeFarmhand,
+    removeFarmhand, cabinEntitlement, ownCabinHomeId,
   };
 })();

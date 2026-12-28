@@ -922,6 +922,7 @@
     return Object.freeze({
       id: bed.id ?? null, key: String(bed.key || ''), areaId: bed.areaId ?? bed.area ?? null,
       col: finiteOrNull(bed.col), row: finiteOrNull(bed.row), ownerPieceId: bed.ownerPieceId ?? null,
+      ...(bed.homeId ? { homeId: bed.homeId } : {}), // Resident home identity travels with the actual sleep participant.
     });
   }
 

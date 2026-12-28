@@ -461,7 +461,7 @@
   <script src="js/ruin-interaction-audio.js?v=20261224hc82b516"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261223h75925da"></script>
   <script src="js/interior-door-tiles.js?v=20261225hd5f06c4"></script>
-<script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
+<script src="js/farmhouse-room-planner.js?v=20261228haa9c050"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
   <script src="js/table-chair-placement.js?v=20261225h8902e8d"></script>
@@ -670,7 +670,7 @@
        window.FarmAnimals.init(...) during its own setup. -->
   <script src="js/farm-production.js?v=20261228h8365ddc"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
-  <script src="js/farm-layout-editor.js?v=20261224h3eabf64"></script>
+  <script src="js/farm-layout-editor.js?v=20261228h364673d"></script>
   <script src="js/world-meta-store.js?v=20261227h0bee436"></script>
   <script src="js/farm-animals.js?v=20261227hdffd55f"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
@@ -741,7 +741,7 @@
        relative to the other systems above doesn't matter; must load before
        game.js, which calls window.CalendarSystem.init(...) during its own
        setup. -->
-  <script src="js/calendar-system.js?v=20261214tothalMidnightMerge3"></script>
+  <script src="js/calendar-system.js?v=20261228h624f489"></script>
   <script src="js/tothal-blizzard.js?v=20261214tothalMidnightMerge3"></script> <!-- Deterministic Tothal storm timing shared by weather and sheltering AI. -->
   <!-- Resolves a map/interior's active alternate `layouts` entry (see
        docs/config/maps/map_i_temple.json's spirit_communion layout) against
@@ -987,7 +987,7 @@
   <!-- Load after WeatherFX exists, but before game.js calls WeatherFX.init(), so daylight windows always capture the real overlay dependencies. -->
   <script src="js/daylight-window-runtime.js?v=20261226h410df45"></script>
   <!-- Farmhouse windows mirror one ordinary inventory-owned wall object across the exterior/interior 2x coordinate systems and expose their silhouettes to both wall builders. -->
-  <script src="js/house-window-linkage.js?v=20261101interiorfixture1"></script>
+  <script src="js/house-window-linkage.js?v=20261228hdc3b9a8"></script>
   <script src="js/daylight-window-overlay-scheduler.js?v=20260926rebase1"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="weather-surfaces"></script> <!-- Rain sheets (which load the sky dome) and outdoor snow/slush surfaces -->
   <!-- Shared Cloud Forest mist cylinders: always in the forest, and wind-driven
@@ -3383,7 +3383,7 @@
   <script src="config/romance-family-reproduction.js?v=20261213familyAudit4"></script> <!-- Gameplay-only biological compatibility and authored adoption letter. -->
   <script src="js/family-agenda.js?v=2"></script> <!-- Household priority: meals, weekly events, farmwork, play. -->
   <script src="js/family-kid-clique.js?v=3"></script> <!-- Toddler/child clique play and tagging along with the spouse to events. -->
-  <script src="js/romance-family.js?v=20261228hac7ea84"></script>
+  <script src="js/romance-family.js?v=20261228h6534cc4"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/hakaru-story-cutscenes.js?v=20261227hakaru1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
   <script src="js/npc-following.js?v=20261224hc89cbf5"></script>

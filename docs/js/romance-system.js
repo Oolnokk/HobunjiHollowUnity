@@ -573,6 +573,7 @@
   function farmhouseDoorAnchor() {
     const groups = window.HousePieces?.debugPieceFeatures?.() || [];
     for (const group of groups) {
+      if (group.homeId) continue; // Family households are still farmhouse-scoped until the next stage.
       for (const feature of (group.features || [])) {
         if (feature.type !== 'entrance' || feature.invalid || !feature.doorTile) continue;
         const [c, r] = String(feature.doorTile).split(',').map(Number);

@@ -78,7 +78,7 @@
   }
 
   function builtPieces() {
-    return (farmDeps?.getHousePieces?.() || []).filter(piece => piece?.stage === 'built'); // Foundations do not have a linkable rendered wall.
+    return (farmDeps?.getHousePieces?.() || []).filter(piece => piece?.stage === 'built' && !piece.homeId); // Cabin exterior/interior scales differ; linked windows need household-aware mapping. Foundations do not have a linkable rendered wall.
   }
 
   function buildBoundaryRuns() {

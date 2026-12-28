@@ -161,7 +161,7 @@
     }).join('') : window.FarmAccess?.membershipRole?.() === 'visitor'
       ? '<p class="farm-note">Visitors can make friends. The farm owner must accept you as a farmhand before you can date or establish a family.</p>'
       : window.FarmAccess?.membershipRole?.() === 'farmhand'
-        ? '<p class="farm-note">Your starter cabin is reserved. Dating is available; marriage requires the independent cabin system.</p>'
+        ? '<p class="farm-note">' + (window.HousePieces?.cabinForHome?.(window.FarmAccess.ownCabinHomeId()) ? 'Your cabin is established.' : 'Your starter cabin is reserved.') + ' Dating is available; marriage awaits household simulation.</p>'
         : '<p class="farm-note">No spouse or children yet.</p>';
     renderFamilyActivity(family, escape);
     const refresh = document.getElementById('farmFamilyRefreshBtn');
@@ -460,7 +460,7 @@
 
     window.FarmLayoutEditor?.renderLauncher?.(customization); // Whole-farm structure layout (house, barns, production buildings, shipping box).
 
-    const pieces = deps.getHousePieces();
+    const pieces = deps.getHousePieces().filter(piece => !piece.homeId);
     if (pieces.length) {
       const built = pieces.filter(p => p.stage === 'built').length;
       const foundations = pieces.length - built;
@@ -521,7 +521,7 @@
   let _layoutCancelPointer = null; // Closing/switching editors releases captured gestures before another building is opened.
   let _layoutAdapter = null; // Barn-specific data/actions use the same house modal, renderer, and pointer handlers.
   const HOUSE_LAYOUT_MARGIN = 2;
-  function _layoutPieces() { return _layoutAdapter ? _layoutAdapter.getPieces() : deps.getHousePieces(); }
+  function _layoutPieces() { return _layoutAdapter ? _layoutAdapter.getPieces() : deps.getHousePieces().filter(piece => !piece.homeId); }
   const _layoutCursor = { active: false, col: 0, row: 0, carry: null, direction: '', nextMove: 0, confirmDown: false, cancelDown: false }; // Shared by farm/house/barn top-down controller editing; pointer handling remains independent.
   const LAYOUT_CURSOR_INITIAL_REPEAT = 380; // Matching ControllerUI's first held-direction repeat.
   const LAYOUT_CURSOR_REPEAT = 140; // Matching ControllerUI's subsequent tile steps.
@@ -879,6 +879,7 @@
       }
       renderHouseLayoutModal();
       renderFarmBuildings();
+      if (result.ok) renderFarmhandsSection();
       return;
     }
     if (_houseLayoutPlacementMode?.type === 'placeHouseDeed') {
@@ -2095,8 +2096,19 @@
         const residence = world.members?.[fh.characterId]?.residence; // Resident's persistent cabin entitlement.
         const status = document.createElement('div');
         status.className = 'farm-note';
-        status.textContent = residence?.placement === 'placed' ? 'Cabin established' : 'Starter cabin reserved — placement not yet available';
+        const cabin = window.HousePieces?.cabinForHome?.(residence?.id);
+        status.textContent = cabin ? 'Cabin established' : 'Starter cabin reserved';
         wrap.appendChild(status);
+        if (!cabin && residence?.id) {
+          const place = document.createElement('button');
+          place.className = 'settings-small-btn';
+          place.textContent = 'Place Cabin';
+          place.onclick = () => {
+            const result = window.FarmLayoutEditor?.openPlan?.('cabin', fh.characterId);
+            if (!result?.ok) deps.showToast?.(result?.message || 'Layout editor is unavailable.', false);
+          };
+          wrap.appendChild(place);
+        }
         Object.entries(FARMHAND_PERM_LABELS).forEach(([key, label]) => {
           const cell = document.createElement('div');
           cell.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:2px';
@@ -2112,6 +2124,7 @@
         const removeBtn = document.createElement('button');
         removeBtn.className = 'settings-small-btn';
         removeBtn.textContent = 'Return to Visitor';
+        removeBtn.disabled = !!cabin; // Never strand a placed household.
         removeBtn.addEventListener('click', () => {
           const result = window.__hobunjiRemoveFarmhand(fh.characterId);
           if (!result.ok) deps.showToast?.(result.message, false);

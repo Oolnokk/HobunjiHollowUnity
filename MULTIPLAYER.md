@@ -520,22 +520,38 @@ gates and cross-member reservation checks. Non-owner ordinary logins spawn
 on the exterior farmhouse doorstep. Existing marriages are preserved. New
 farmhand weddings are intentionally blocked while cabin interiors are pending:
 the current spouse resolver, child home and meal service all still point to
-the one farmhouse. No new cabin has been physically placed yet.
+the one farmhouse. Stage 2 below adds the physical starter cabin but does not yet make the family runtime household-scoped.
+
+**Stage 2 (implemented; draft):** Owner selects an accepted farmhand's
+"Place Cabin" action and chooses an empty 2×2 farm footprint in Farm Layout.
+The starter is a 4×4 authored Highland room rendered by the existing house
+generator, with x/z scale 0.5 and y unchanged, retaining an 8×8 interior
+floor (the ordinary 2× indoor resolution). A south-facing entrance reserves
+a separate approach tile. Cabins never join farmhouse roofs or interior
+corridors. The world-scoped layout serializes the stable home ID, cabin
+slot, exterior position, and furnishings. The fixed indoor slot is unchanged
+by relocating a cabin. The resident enters and logs in at their own cabin
+and receives a starter bed; the owner can move each cabin independently.
+Resident furnishings and partitions are editable without shared farm
+furniture permission; access to shared storage is unchanged. Household
+removal or character deletion is blocked while a cabin exists.
+
+This interim implementation allocates three disconnected, full-size cabin
+room slots in a reserved strip of the existing interior grid (not three
+additional per-frame simulation loops). The area ID is still the shared
+legacy interior scene, not a real independent NPC simulation area. Private
+door entry is restricted to the resident pending visit/access rules. Sleep
+passages carry the cabin home ID. Main-house family routines still ignore
+cabin furniture and new farmhand marriages stay blocked. Partial restore or
+failed placement cannot silently discard an established cabin.
 
 **Next stages (required before the offline feature is complete):**
-- Make `HousePieces` and its persistent farm-layout data household-aware. Each
-  cabin uses the very same authored modules, room/feature/roof controls,
-  with exterior horizontal scale x/z = 0.5, height = 1, full interior = 1
-  (`FarmMembership.CABIN_SCALE`). Use the actual smaller footprint for farm
-  placement/collision, entrance positions, pathfinding and house editing.
-  Keep full interior dimensions and avoid deriving interior layout from
-  compressed exterior coordinates. Owner places each pending starter cabin;
-  use a stable home ID on pieces and doors. Allow interior customization by
-  its resident independent of shared farmwork permissions.
-- Route entry, exit, login, sleep/bed ownership and furniture to that household,
-  including work/meal stations, pantry, pregnancy/adoption delivery, children,
-  kinship, and doorstep events. Home ID must be included in the passage record.
-  Enable farmhand proposals only when their independent cabin is established.
+- Generalize cabin room expansion, architectural features, and linked windows
+  to handle logical room dimensions independently of compressed farm occupancy.
+- Route NPC spouse/child schedules, beds, mealtime, pantry, birth/adoption,
+  kinship, and doorstep visits to the proper household/area; allow household
+  visiting with explicit access rules. Enable farmhand proposals and family
+  creation only when these operations are independently routed.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC
   ownership/commitment authority and the existing world clock. Do not poll

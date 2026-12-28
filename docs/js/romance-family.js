@@ -387,7 +387,7 @@
     migrateFamilyPlan(p); // A qualifying sleep may complete before the first post-load lifecycle tick.
     if (checkedLegacyPlan !== p) return; // Never deliver a child before both parent identities are available.
     if (p.kind === 'adoption' && day < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
-    if (me.bed?.areaId !== 'interior') return; // Only sleeping in your own farmhouse bed counts (the bed the sleeper used, not where they happen to stand afterwards).
+    if (me.bed?.areaId !== 'interior' || me.bed.homeId) return; // Only sleeping in your own farmhouse bed counts (the bed the sleeper used, not where they happen to stand afterwards).
     if (p.kind === 'adoption') {
       setTimeout(() => { if (fam.pregnancy === p && !p.born) openDreamDecision(); }, 900);
       return;

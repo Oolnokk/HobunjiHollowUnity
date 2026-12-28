@@ -190,7 +190,7 @@ const bedEnd = gameSource.indexOf('function getInteriorInteractableAt(', bedStar
 assert.ok(bedStart >= 0 && bedEnd > bedStart);
 const bedCallback = vm.runInNewContext('(' + gameSource.slice(bedStart, bedEnd).trim() + ')', {
   window: { HobunjiSleepPassageActionBridge: bridge, FarmAnimals: { isHarvesting: () => false }, Mounts: { rideState: 'none' } },
-  sitInteraction: false, dialogueOpen: false,
+  sitInteraction: false, dialogueOpen: false, furnitureHomeId: obj => obj.homeId || null,
 });
 for (const key of ['basicBed', 'doubleBed', 'bedroll']) {
   passageOpen = false;
@@ -200,6 +200,9 @@ for (const key of ['basicBed', 'doubleBed', 'bedroll']) {
   assert.deepEqual(opened, ['sleep'], key + ' generic Interact opens the duration selector');
   assert.equal(contexts.at(-1)?.bed?.key, key, 'the bed interactable passes its own descriptor (not whatever the provider says)');
 }
+passageOpen = false;
+bedCallback({ key: 'basicBed', homeId: 'home:resident' }, 'interior').onAction('obj_interact');
+assert.equal(contexts.at(-1)?.bed?.homeId, 'home:resident', 'the actual cabin bed identity reaches the sleep bridge');
 assert.doesNotMatch(gameSource, /function (?:sleepInBed|performSleepToMorning|bedSleepGate)\(/, 'no legacy automatic morning skip remains in gameplay');
 
 

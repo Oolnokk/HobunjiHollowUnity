@@ -58,16 +58,23 @@
     ensureResidence(world, id, createMember);
     return { ok: true };
   }
-  function canLeave(world, id) {
+  // FarmEditor owns the layout itself; save-select can inspect the same key
+  // on explicit leave/delete actions without loading the entire game.
+  function farmLayoutKey(worldId) { return 'hobunji_farm_layout_v3' + (worldId ? ':' + worldId : ''); }
+  function hasPlacedCabin(world, id, layout) {
+    const homeId = world?.members?.[id]?.residence?.id;
+    return !!homeId && (layout?.housePieces || []).some(piece => piece.homeId === homeId);
+  }
+  function canLeave(world, id, layout) {
     const member = world?.members?.[id];
     const romance = member?.romanceState;
     // Do not silently strand a spouse/child or delete an established home.
-    return !romance?.spouse && !romance?.engagement && !romance?.family?.children?.length
+    return !hasPlacedCabin(world, id, layout) && !romance?.spouse && !romance?.engagement && !romance?.family?.children?.length
       && !(member?.residence?.kind === 'cabin' && member.residence.placement === 'placed');
   }
-  function revokeFarmhand(world, id) {
+  function revokeFarmhand(world, id, layout) {
     if (roleOf(world, id) !== 'farmhand') return { ok: false, message: 'Not a farmhand.' };
-    if (!canLeave(world, id)) return { ok: false, message: 'This resident has a household or engagement. It must be resolved before removing them.' };
+    if (!canLeave(world, id, layout)) return { ok: false, message: 'This resident has a household or engagement. It must be resolved before removing them.' };
     world.farmhands = world.farmhands.filter(grant => grant.characterId !== id);
     const member = world.members?.[id];
     if (member) {
@@ -95,5 +102,5 @@
   }
 
   window.FarmMembership = Object.freeze({ MAX_FARMHANDS, CABIN_SCALE, roleOf, grantFor, permissions,
-    ensureResidence, joinVisitor, acceptFarmhand, canLeave, revokeFarmhand, reservedNpcIds });
+    ensureResidence, joinVisitor, acceptFarmhand, farmLayoutKey, hasPlacedCabin, canLeave, revokeFarmhand, reservedNpcIds });
 })();

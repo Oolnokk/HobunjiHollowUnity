@@ -23,7 +23,8 @@
     return Array.from({ length: n + 1 }, (_, i) => cell(a.c + Math.sign(b.c - a.c) * i, a.r + Math.sign(b.r - a.r) * i));
   }
   function layoutBuiltRooms(pieces) {
-    const built = pieces.filter(p => p.stage === 'built');
+    const cabins = pieces.filter(p => p.stage === 'built' && p.homeId); // Stable isolated indoor slots; their outdoor positions never affect room shape.
+    const built = pieces.filter(p => p.stage === 'built' && !p.homeId);
     const verticalCuts = new Set(); // Global indoor X separation lines; count monotonically so sections can never overlap after shifting.
     const horizontalCuts = new Set(); // Same for Z separation: outdoor geometry is unaffected by either list.
     for (const a of built) for (const b of built) {
@@ -39,6 +40,10 @@
       row: piece.row * 2 + zs.filter(z => z <= piece.row).length,
       w: piece.w * 2, h: piece.h * 2,
     }])); // Every room keeps its full area; all original non-overlap relations remain valid.
+    for (const cabin of cabins) {
+      roomOrigins.set(cabin.id, { col: 8 + cabin.cabinSlot * 36, row: deps.cabinInteriorRow,
+        w: cabin.w * 4, h: cabin.h * 4 }); // Authored full size, not the compressed 2×2 exterior.
+    }
     return roomOrigins;
   }
   function roomRect(pieceOrId) {
@@ -53,6 +58,7 @@
     const result = [];
     for (let i = 0; i < built.length; i++) for (let j = i + 1; j < built.length; j++) {
       const a = built[i], b = built[j], ar = roomRect(a), br = roomRect(b);
+      if (a.homeId || b.homeId) continue; // A cabin is a separate household, even if walls touch.
       const zOverlap = Math.min(a.row + a.h, b.row + b.h) - Math.max(a.row, b.row);
       const xOverlap = Math.min(a.col + a.w, b.col + b.w) - Math.max(a.col, b.col);
       let strip = [], edge = null;
@@ -236,43 +242,44 @@
       } else for (const p of allowed) if (p !== door) blocked.add(key(p.c, p.r));
       reservedDoors.add(key(door.c, door.r));
       doorTiles.push([door.c, door.r]);
-      resolved.push({ id: segment.id, builtIn: inGap, strip: resolvedStrip, door });
+      resolved.push({ id: segment.id, builtIn: inGap, homeId: inGap ? null : built.find(piece => piece.id === segment.ownerPieceId)?.homeId || null, strip: resolvedStrip, door });
     }
     for (const k of blocked) floorSet.delete(k);
     latest = { originalFloor: new Set(base.floorSet), exitSet, segments: resolved, floorSet, blocked, skipped, entrances, protectedHearths,
-      pieces: built.map(p => ({ id:p.id, ...roomRect(p) })) }; // Every owner's bounds now use its indoor offset.
+      pieces: built.map(p => ({ id:p.id, homeId: p.homeId || null, ...roomRect(p) })) }; // Every owner's bounds now use its indoor offset.
     return { ...base, floorSet, exitSet, doorTiles, wallCells: blocked, partitions: resolved, roomRects: [...roomOrigins.entries()].map(([id, rect]) => ({ id, ...rect })) };
   }
   function ownerForCell(p) {
     return latest?.pieces?.find(piece => p.c >= piece.col && p.c < piece.col + piece.w
       && p.r >= piece.row && p.r < piece.row + piece.h) || null;
   }
+  const canEditHome = homeId => deps?.canEditHome?.(homeId || null) !== false; // Edit-time only; previews and commits share the same scope.
   function canWall(a, b) {
     if (!deps?.canEdit?.() || !latest) return false;
     const run = points(a, b);
     if (run.length < 3 || run.some(p => !latest.originalFloor.has(key(p.c, p.r)) || latest.exitSet.has(key(p.c, p.r)))) return false;
     const occupied = new Set(latest.segments.flatMap(s => s.strip.map(p => key(p.c, p.r))));
     const owner = ownerForCell(a); // Manually subdivided rooms keep their walls when their owning section moves.
-    return !!owner && run.every(p => ownerForCell(p)?.id === owner.id && !occupied.has(key(p.c, p.r))
+    return !!owner && canEditHome(owner.homeId) && run.every(p => ownerForCell(p)?.id === owner.id && !occupied.has(key(p.c, p.r))
       && !latest.protectedHearths.has(key(p.c, p.r)) && deps.canBlockCell?.(p.c, p.r) !== false)
       && run.filter(p => latest.entrances.has(key(p.c, p.r))).length <= 1; // One protected arrival can become the automatic door, never an impassable wall.
   }
   function canMoveDoor(id, col, row) {
     if (!deps?.canEdit?.() || !latest) return false;
     const segment = latest.segments.find(s => s.id === id);
-    return !!segment && segment.strip.some(p => p.c === col && p.r === row)
+    return !!segment && canEditHome(segment.homeId) && segment.strip.some(p => p.c === col && p.r === row)
       && !latest.exitSet.has(key(col, row))
       && (!segment.strip.some(p => latest.entrances.has(key(p.c, p.r))) || latest.entrances.has(key(col, row)))
       && deps.canHostDoor?.(col, row) !== false; // Neither a saved furniture footprint nor a person can be displaced by moving a door.
   }
   function armWall() { if (!deps?.canEdit?.()) return false; mode = { type: 'wall' }; firstCorner = null; deps.refresh?.(); return true; }
-  function armDoor(id) { if (!deps?.canEdit?.() || !latest?.segments.some(s => s.id === id)) return false; mode = { type: 'door', id }; firstCorner = null; deps.refresh?.(); return true; }
+  function armDoor(id) { if (!deps?.canEdit?.() || !latest?.segments.some(s => s.id === id && canEditHome(s.homeId))) return false; mode = { type: 'door', id }; firstCorner = null; deps.refresh?.(); return true; }
   function cancel() { const hadMode = !!mode; mode = null; firstCorner = null; deps?.refresh?.(); return hadMode; }
   function canTarget(col, row) {
     if (!mode) return false;
     if (mode.type === 'door') return canMoveDoor(mode.id, col, row);
     const p = cell(col, row);
-    return firstCorner ? canWall(firstCorner, p) : !!latest?.originalFloor.has(key(col, row))
+    return firstCorner ? canWall(firstCorner, p) : canEditHome(ownerForCell(p)?.homeId) && !!latest?.originalFloor.has(key(col, row))
       && !latest?.exitSet.has(key(col, row)) && !latest?.protectedHearths.has(key(col, row))
       && deps.canBlockCell?.(col, row) !== false;
   }
@@ -308,6 +315,7 @@
     if (!deps?.canEdit?.()) return { ok: false, message: 'Furniture placement permission required.' };
     const index = customWalls.findIndex(w => w.id === id);
     if (index < 0) return { ok: false, message: 'Built-in room walls cannot be removed.' };
+    if (!canEditHome(latest?.pieces.find(piece => piece.id === customWalls[index].ownerPieceId)?.homeId)) return { ok: false, message: 'This partition belongs to another household.' };
     customWalls.splice(index, 1);
     cancel(); deps?.rebuild?.(); deps?.save?.();
     return { ok: true, message: 'Partition removed.' };
@@ -340,5 +348,5 @@
   window.FarmhouseRoomPlanner = { init, apply, seamRecords, points, armWall, armDoor, cancel, canTarget, confirm, removeWall,
     transformWithPiece, onPieceRemoved, serialize, restore, debug, layoutBuiltRooms, roomRect,
     isArmed: () => !!mode, stage: () => firstCorner ? 'second corner' : mode?.type || '',
-    segments: () => latest?.segments || [] };
+    segments: () => (latest?.segments || []).filter(segment => canEditHome(segment.homeId)) };
 })();

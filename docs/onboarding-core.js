@@ -1462,6 +1462,9 @@
     const deleteBtn = _el.querySelector('#slDeleteChar');
     if (deleteBtn) deleteBtn.addEventListener('click', () => {
       if (!_selCharId || !_saveMeta) return;
+      if ((_saveMeta.worlds || []).some(world => world.ownerCharacterId !== _selCharId && (world.members?.[_selCharId] || window.FarmMembership.grantFor(world, _selCharId)) && !canLeaveHousehold(world, _selCharId))) {
+        alert('Resolve this character’s households or engagements in other worlds before deleting them.'); return;
+      }
       if (!confirm('Delete this character and all worlds they own? This cannot be undone.')) return;
       _saveMeta.characters = (_saveMeta.characters || []).filter(c => c.id !== _selCharId);
       // Worlds this character owns are deleted outright; worlds where they were
@@ -1497,6 +1500,13 @@
     });
   }
 
+  function canLeaveHousehold(world, characterId) {
+    try {
+      const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(world.id)) || 'null');
+      return window.FarmMembership.canLeave(world, characterId, layout);
+    } catch { return false; } // If the layout cannot be read, do not orphan a home.
+  }
+
   // ── Step 3 listeners: world ────────────────────────────────────────────
   function attachWorldListeners() {
     if (!_el) return;
@@ -1528,7 +1538,7 @@
       const worldId = btn.dataset.slWorldLeave;
       const world = (_saveMeta.worlds || []).find(w => w.id === worldId);
       if (!world) return;
-      if (!window.FarmMembership.canLeave(world, _selCharId)) { alert('Resolve your household or engagement before leaving this world.'); return; }
+      if (!canLeaveHousehold(world, _selCharId)) { alert('Resolve your household or engagement before leaving this world.'); return; }
       if (!confirm(`Leave "${world.label || 'Hobunji Hollow'}"? This removes this character’s progress in this world. You may rejoin later as a visitor.`)) return;
       removeFarmhand(world, _selCharId);
       if (world.members) delete world.members[_selCharId];
