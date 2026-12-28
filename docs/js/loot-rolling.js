@@ -25,7 +25,8 @@
     const entity = context.entity; // Actual corpse supplies its weapon and semantic enemy type, rather than the inherited bandit loot table.
     const area = context.zoneId || entity?.areaId || deps?.getCurrentArea?.(); // Resolve interior caves back to their wilderness zone through the existing owners.
     const zone = window.CaveSiteSystem?.profileForMapId?.(area)?.zoneId || window.WildlifeSpawn?.denCavernZoneOf?.(area) || area; // Cave ids must not be split on underscores.
-    if (context.masterySource === 'caveCache' || poolId === 'caveSkeletonBody') return `mastery_cave_${zone}`;
+    if (context.masterySource === 'caveCache') return `mastery_cave_${zone}`;
+    if (poolId === 'caveSkeletonBody') return 'mastery_skeleton'; // Cave skeletons are the restless dead like any other.
     if (entity?.isHarlyaoLich) return `mastery_lich_${entity.ruinTheme || entity.lichType}`;
     if (entity?.isDenMother || /den-mother$/.test(poolId || '')) return `mastery_den_${zone}`;
     const species = entity?.rosterRecord?.appearance?.speciesId || entity?.avatarRef?.speciesId || entity?.speciesId; // Shared humanoid combat shells retain species on their roster.
@@ -63,7 +64,7 @@
     const entity = context.entity; // A character enemy's melee weapon controls blunt versus sharp; liches instead use their theme family.
     const weaponType = context.damageType || (entity && !entity.isHarlyaoLich ? deps?.weaponDamageTypeForTool?.(entity.def?.weaponKey) || entity.def?.attackTag : null); // Reuse the canonical tool definition lookup, with the combat definition as a fallback.
     const type = ['sharp', 'blunt'].includes(weaponType) ? weaponType : random() < 0.5 ? 'sharp' : 'blunt'; // Containers and non-weapon creatures can supply either damage type.
-    const options = (config.effects?.[rank]?.[type] || []).filter(id => !window.CombatProgression?.isRetiredMasteryEffect?.(id)); // No cross-pool fallback: a source never silently awards another activity's exclusive effect.
+    const options = (window.CombatProgression?.effectsFor?.(poolId, rank, type) || []).filter(id => !window.CombatProgression?.isRetiredMasteryEffect?.(id)); // No cross-pool fallback: a source never silently awards another activity's exclusive effect.
     const bias = config.effectBiasBySource?.[context.sourcePoolId]; // Optional source-specific access to an existing registered lesson without changing its canonical pool.
     const effectRoll = random(); // Reuse the existing effect draw so seeded rolls and other loot remain stable.
     let effectId;

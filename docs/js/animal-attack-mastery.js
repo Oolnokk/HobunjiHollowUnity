@@ -42,6 +42,7 @@
   const ANIMAL_STAT_TEXT = {damageMul:'damage',knockbackMul:'knockback',rangeMul:'range',lungeMul:'lunge distance',staminaCostMul:'stamina cost'};
   const AFFLICTION_NAMES = {scentMarkedHealth:'Scent-marked Health'};
   const afflictionName = id => AFFLICTION_NAMES[id] || id.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase());
+  const PROVENANCE_TEXT='Found on wild beasts that fight with it: veterans and den/herd mothers drop these, other wildlife rarely.';
   function authoredOption(option) {
     const result={...option}; // Copy presentation and lesson identity without mutating the weapon tree.
     const coefficient=ANIMAL_AFFLICTION[option.effectId];
@@ -64,16 +65,31 @@
       result.quickBonusInstantEffect={id:'bleedout',amount:6}; // Half the full humanoid 12-point instant effect.
       result.desc='On contact, instantly realizes up to 6 existing Bleeding Health as Health loss. Cannot create Bleeding. Triggers once every 4 seconds per target for this attack.';
     }
+    const relabel=window.CombatProgression?.accurateLabel; // Names follow the animal's own numbers, not the humanoid ones.
+    if(relabel)result.label=relabel(result);
     return result;
   }
+  // The attack that animals fall back on: ordinary rows at every rank, plus the Quick/finisher bonuses at 2 and 4.
+  const onContactBonus=o=>!!(o.quickBonusAfflictions||o.quickBonusDebuff||o.quickBonusInstantEffect);
+  // Charged Breaker's own rank-2/4 contact bonuses belong to weapons; animals get theirs from the lists below.
+  const heavyRow=(type,rank,getTree)=>(getTree?.('chargedBreaker',type)?.[rank-1]||[]).filter(o=>!onContactBonus(o));
+  function basicRow(type,rank,getTree) {
+    const heavy=heavyRow(type,rank,getTree);
+    const bonus=rank===2||rank===4?(getTree?.('opportunistJab',type)?.[rank-1]||[]):[];
+    const seen=new Set();
+    return [...heavy,...bonus].filter(o=>o.quickBonusDebuff?.id!=='knockdown'&&!seen.has(o.effectId)&&seen.add(o.effectId)).map(authoredOption);
+  }
   function row(type,id,rank,getTree=window.CombatProgression?.getTree) {
-    if(id==='basic'||!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
+    if(!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
     if(type==='biological'){
       const order=[0,1,2,3,4,5],first=(rank-1)%4; // Two initial choices, other natural effects taught by casks.
-      return [biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
+      const natural=[biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
+      if(id!=='basic'||(rank!==2&&rank!==4))return natural;
+      return [...natural,...(getTree?.('opportunistJab','sharp')?.[rank-1]||[]).filter(o=>(o.quickBonusDebuff&&o.quickBonusDebuff.id!=='knockdown')||o.quickBonusInstantEffect).map(authoredOption)];
     }
+    if(id==='basic')return basicRow(type,rank,getTree);
     const heavy=id==='guardCharge'||rank%2===1; // Guard Charge always uses ordinary rows; only signature attacks alternate with Quick Attack rows.
-    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(authoredOption); // Animal options own their values and unconditional-on-contact wording.
+    return (heavy?heavyRow(type,rank,getTree):getTree?.('opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(authoredOption); // Animal options own their values and unconditional-on-contact wording.
   }
   function obsoleteGuardChoice(type,id,rank,effectId) {
     if(id!=='guardCharge'||type==='biological'||!effectId)return false;
@@ -86,7 +102,7 @@
   }
   function lessonOptions(type,rank,getTree) {
     const options=new Map(); // One lesson unlocks the same bonus on every matching attack.
-    for(const id of ['guardCharge','special'])for(const o of row(type,id,rank,getTree).slice(2))options.set(o.effectId,o);
+    for(const id of ['guardCharge','special','basic'])for(const o of row(type,id,rank,getTree).slice(2))options.set(o.effectId,o);
     return [...options.values()];
   }
   function lessonType(type){return 'companion-'+type;}
@@ -140,6 +156,7 @@
     if(/grehlr/i.test(kind)&&ids.has('grehlrBurrow'))ids.add('grehlrStink');
     const species=window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind; // Match the underlying flying species for mother variants as well.
     if (species === 'pingdort' || species === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
+    ids.add('basic');
     return [...ids];
   }
   function migrateRestoredMoot(actor){
@@ -214,7 +231,7 @@
     return builds?.[id] ?? (id === 'guardCharge' ? builds?.basic : undefined);
   }
   function effects(actor,id='basic'){
-    if(!actor||id==='basic')return empty;
+    if(!actor)return empty;
     const entry=entryFor(actor),build=savedBuild(entry,id)||actor._animalMasteries?.[id];
     if(!build||typeof build!=='object')return empty;
     const cap=entry?rankFor(entry):actor._animalMasteryRank||0;
@@ -236,7 +253,8 @@
   function modifyHit(actor,amount,knockback,opts){
     if(!actor||opts?.animalMasteryApplied||opts?.environmental||opts?.environmentalImpact||!actor.creatureKey||(!actor._animalMasteries&&!actor.isCompanion))return null;
     const id=attackId(actor,opts),e=effects(actor,id);
-    if(e===empty)return null;
+    const inert=id==='basic'&&![e.stats,e.afflictions,e.quick].some(o=>Object.keys(o).length)&&!e.debuffs.length&&!e.instant.length;
+    if(e===empty||inert)return null; // A plain bite with no valid choice stays an ordinary hit.
     const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its damage family.
     const next={...opts,tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
     next.afflictionBonuses={...opts?.afflictionBonuses};
@@ -271,7 +289,6 @@
     box.style.cssText='display:grid;gap:6px;padding:6px;border:1px solid #777;border-radius:5px';
     const title=document.createElement('strong');title.textContent='Attack masteries · '+rankFor(entry)+'/5 ranks (one per six levels)';box.append(title);
     for(const ability of abilities){
-      if(ability.id==='basic')continue; // Ordinary fallback attacks do not have mastery ranks.
       const type=typeFor(entry.kind,ability.id,def),head=document.createElement('b');head.textContent=ability.label+' · '+type;box.append(head);
       const controls=[]; // Refresh only this attack's existing controls so controller arrows retain focus.
       function refresh(){
@@ -294,10 +311,11 @@
         select.style.cssText='min-width:0;width:100%;min-height:44px';
         select.setAttribute('aria-label',ability.label+' mastery rank '+rank);
         const placeholder=document.createElement('option');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
-        const choices=available(type,ability.id,rank);
+        const choices=available(type,ability.id,rank); // Undiscovered lessons are not listed.
         for(const option of choices){
           const el=document.createElement('option');el.value=option.effectId;el.textContent='Rank '+rank+' · '+option.label;select.append(el);
         }
+        const hidden=row(type,ability.id,rank).length-choices.length;
         const description=document.createElement('div'); // Selected effect description remains visible on touch/controller without opening a dropdown.
         description.style.cssText='font-size:11px;opacity:.85;overflow-wrap:anywhere';
         controls.push({rank,select,choices,description,placeholder});
@@ -312,6 +330,7 @@
           refresh(); // Invalid/no-op changes restore the saved value without writing or replacing a focused control.
         });
         box.append(select,description);
+        if(hidden>0){const note=document.createElement('div');note.style.cssText='font-size:10px;opacity:.6';note.textContent=hidden+' undiscovered. '+PROVENANCE_TEXT;box.append(note);}
       }
       refresh();
     }

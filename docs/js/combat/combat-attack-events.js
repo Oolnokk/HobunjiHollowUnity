@@ -134,6 +134,7 @@
     return () => listeners[kind].delete(listener);
   }
 
+  on('hit', event => window.CombatProgression?.applyContactBonuses?.(event)); // Mastery bonuses of the basic attack types.
   window.CombatAttackEvents = Object.freeze({
     prepare,
     hit,

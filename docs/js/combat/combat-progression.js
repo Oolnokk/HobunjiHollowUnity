@@ -280,6 +280,18 @@
     return kind + '_' + Object.keys(payload).sort().map(key => `${key}_${payload[key]}`).join('_').replace(/[^a-zA-Z0-9_]/g, 'p');
   }
 
+  // Accurate, payload-derived names. Save identity is effectId, so renaming never migrates anything.
+  const AFFLICTION_NOUN = { bleedingHealth: 'Bleeding', woundedStamina: 'Wounding', poisonedHealth: 'Health Venom', poisonedStamina: 'Stamina Venom', poisonedFooting: 'Footing Venom', infectedStamina: 'Infection', bruisedHealth: 'Bruising', windedStamina: 'Winding', congealedHealth: 'Congealing', shatteredStamina: 'Shattering', scentMarkedHealth: 'Scent Mark' };
+  const STAT_NOUN = { damageMul: 'Damage', knockbackMul: 'Knockback', rangeMul: 'Reach', lungeMul: 'Lunge Distance', staminaCostMul: 'Stamina Cost', drainMul: 'Held Stamina Drain', cooldownMul: 'Cooldown', absorbMul: 'Block Stamina Cost', zipDistanceMul: 'Zip Distance', zipCostMul: 'Zip Cost', idleDrainMul: 'Idle Drain', invulnMul: 'Invulnerability', zipCooldownMul: 'Zip Cooldown', walkSpeedMul: 'Held Walk Speed' };
+  const DEBUFF_NOUN = { exposed: 'Exposed', sapped: 'Sapped', unsteady: 'Unsteady', reeling: 'Reeling', heavy: 'Heavy', sluggish: 'Sluggish', brittle: 'Brittle', taxed: 'Taxed', enfeebled: 'Enfeebled', inhibited: 'Inhibited', lingering: 'Lingering', aggravated: 'Aggravated', knockdown: 'Knockdown' };
+  function accurateLabel(option) {
+    const afflictions = option.afflictions || option.quickBonusAfflictions;
+    if (afflictions) return Object.entries(afflictions).map(([id, mul]) => `${AFFLICTION_NOUN[id] || id} ×${Math.round(mul * 100) / 100}`).join(' + ');
+    if (option.stat) return Object.entries(option.stat).map(([key, value]) => `${value > 0 ? '+' : '−'}${Math.round(Math.abs(value) * 1000) / 10}% ${STAT_NOUN[key] || key}`).join(', ');
+    if (option.quickBonusDebuff) return `Inflict ${DEBUFF_NOUN[option.quickBonusDebuff.id] || option.quickBonusDebuff.id}`;
+    return option.quickBonusInstantEffect?.id === 'bleedout' ? 'Bleedout' : option.label;
+  }
+
   function effectTheme(option) {
     const keys = Object.keys(option.afflictions || option.quickBonusAfflictions || option.stat || {}).join(' ') + ' ' + (option.quickBonusDebuff?.id || option.quickBonusInstantEffect?.id || ''); // Existing gameplay payload determines the thematic family, independently of cosmetic labels.
     if (/range|lunge|zip|walkSpeed|cooldown|invuln|winded|shattered|unsteady|reeling|sluggish/i.test(keys)) return 'tothal';
@@ -287,6 +299,7 @@
     return 'hronal';
   }
 
+  const CONTACT_STACKS = 8, CONTACT_COOLDOWN_MS = 4000; // Same contact rules as animal attack mastery.
   const RETIRED_MASTERY_ID = 'debuff_durationS_1_id_knockdown'; // Legacy index reservation only; never a selectable effect or loot lesson.
   const isRetiredMasteryEffect = id => id === RETIRED_MASTERY_ID;
   const effectCatalog = new Map(); // Shared damage-type bonus catalog used by item registration, unlocks, loot authoring and diagnostics.
@@ -341,12 +354,90 @@
     }
   }
 
+  // Attack types whose whole list used to be a few affliction strengths also get the Quick / Combo-finisher
+  // bonuses at ranks 2 and 4. Appended last so saved numeric picks keep their meaning; applied on contact below.
+  const BASIC_ABILITIES = Object.freeze(['swingCombo', 'pokeCombo', 'chargedBreaker', 'acceleratingFlurry', 'counterShield']);
+  for (const abilityId of BASIC_ABILITIES) for (const type of ['sharp', 'blunt']) {
+    const donor = TREES.opportunistJab[type];
+    for (const rank of [2, 4]) {
+      const row = TREES[abilityId][type][rank - 1];
+      const present = new Set(row.map(option => option.effectId));
+      for (const option of donor[rank - 1]) {
+        const bonus = option.quickBonusDebuff || option.quickBonusInstantEffect || option.quickBonusAfflictions;
+        if (!bonus || present.has(option.effectId) || isRetiredMasteryEffect(option.effectId)) continue;
+        row.push({ ...option, desc: option.quickBonusDebuff ? `On contact, adds ${CONTACT_STACKS} stacks of ${DEBUFF_NOUN[option.quickBonusDebuff.id]} (once per ${CONTACT_COOLDOWN_MS / 1000} s per target).` : `${option.quickBonusInstantEffect ? 'On contact, realizes up to 6 existing Bleeding Health as Health loss' : 'On contact, adds its burst'} (once per ${CONTACT_COOLDOWN_MS / 1000} s per target).` });
+      }
+    }
+  }
+  for (const tree of Object.values(TREES)) for (const rows of Array.isArray(tree) ? [tree] : [tree.sharp, tree.blunt]) {
+    for (const row of rows) for (const option of row) option.label = accurateLabel(option);
+  }
+  for (const effect of effectCatalog.values()) effect.label = accurateLabel(Object.values(TREES).flatMap(tree => (Array.isArray(tree) ? tree : [...tree.sharp, ...tree.blunt]).flat()).find(option => option.effectId === effect.id) || effect);
+
   for (const effect of effectCatalog.values()) {
     effect.unlockRanks = {}; // Loot omits combinations already offered among the two initial choices everywhere this bonus is supported.
     for (const type of effect.types) effect.unlockRanks[type] = [1, 2, 3, 4, 5].filter(rank => Object.values(TREES).some(tree => {
       const row = (Array.isArray(tree) ? tree : tree[type])[rank - 1]; // Availability belongs to a rank and damage type, independently of the weapon instance.
       return row.some((option, index) => index >= 2 && option.effectId === effect.id) && !row.slice(0, 2).some(option => option.effectId === effect.id);
     }));
+  }
+
+  // ── Where lessons are found ─────────────────────────────────────
+  // Every mastery drop pool belongs to exactly one group, and every pool in a group that rolls a rank
+  // can drop every lesson of that group at that rank. loot-rolling.js asks effectsFor(); the Loadout
+  // shows provenanceFor(). Pool drop chances and rank weights stay authored in loot-pools.json.
+  const RUIN_THEMES = ['hronal', 'tothal', 'kanthic'];
+  const PROVENANCE = Object.freeze({
+    scrolls: { pools: /^mastery_(bandit|captain|tent)$/, ranks: [1, 2, 3, 4], label: 'Mastery Scrolls — bandits, bandit camps and buried treasure' },
+    dead: { pools: /^mastery_(skeleton|ghoul|lich_[a-z]+)$/, ranks: [1, 2, 3, 5], label: 'The restless dead — skeletons (cave or ruin), ghouls and liches' },
+    wilds: { pools: /^mastery_(cave|den)_/, ranks: [1, 2, 3], label: 'The wilds — cave caches and beast den mothers, any region' },
+    ...Object.fromEntries(RUIN_THEMES.map(theme => ['ruin_' + theme, { pools: new RegExp(`^mastery_(ruin|final)_${theme}$`), ranks: [2, 3, 4, 5], label: `${theme[0].toUpperCase() + theme.slice(1)} ruins — treasure chests` }])),
+  });
+  const RANK_NOTES = Object.freeze({ scrolls: { 1: 'bandits', 2: 'bandits, camp tents and chests', 3: 'captains, camp tents and chests', 4: 'captains and ancient buried chests' }, dead: { 1: 'skeletons and ghouls', 2: 'skeletons and ghouls', 3: 'skeletons and ghouls', 5: 'liches' } });
+  const WILD_EFFECTS = /aff_(bleedingHealth|bruisedHealth|windedStamina|scentMarkedHealth)|stat_(rangeMul|lungeMul)/;
+  const DEAD_EFFECTS = /aff_(infectedStamina|poisonedHealth|poisonedStamina|poisonedFooting|congealedHealth|woundedStamina|shatteredStamina)/;
+  const SCROLL_EFFECTS = /^(stat|instant)_|_id_(exposed|sapped|taxed|heavy)$/;
+  function provenanceGroup(rank, effectId) {
+    const effect = effectCatalog.get(effectId);
+    if (!effect) return null;
+    const ruin = 'ruin_' + effect.theme;
+    const primary = WILD_EFFECTS.test(effectId) ? 'wilds' : DEAD_EFFECTS.test(effectId) ? 'dead' : SCROLL_EFFECTS.test(effectId) ? 'scrolls' : ruin;
+    return PROVENANCE[primary].ranks.includes(rank) ? primary : PROVENANCE[ruin].ranks.includes(rank) ? ruin : 'scrolls';
+  }
+  function provenanceFor(type, rank, effectId) {
+    const group = provenanceGroup(Number(rank), effectId);
+    if (!group) return null;
+    const note = RANK_NOTES[group]?.[rank];
+    return { group, label: PROVENANCE[group].label, text: PROVENANCE[group].label + (note ? ` (Mastery ${rank}: ${note})` : '') };
+  }
+  function effectsFor(poolId, rank, type) {
+    const group = Object.keys(PROVENANCE).find(id => PROVENANCE[id].pools.test(poolId));
+    if (!group) return [];
+    return [...effectCatalog.values()].filter(effect => effect.unlockRanks[type]?.includes(Number(rank)) && provenanceGroup(Number(rank), effect.id) === group).map(effect => effect.id);
+  }
+  // Discovered = already selectable, or the player holds the literature that teaches it. Everything else stays hidden.
+  function isOptionDiscovered(toolKey, abilityId, rank, index) {
+    if (isOptionUnlocked(toolKey, abilityId, rank, index)) return true;
+    const option = getTreeForTool(toolKey, abilityId)?.[rank - 1]?.[index];
+    if (!option) return false;
+    return lessonTypesForOption(toolKey, abilityId, rank, index).some(type => ['tablet', 'scroll'].some(form => Number(itemDeps?.inventory?.[itemKey(type, rank, option.effectId, form)]) > 0));
+  }
+  function contactCount(value) { return Math.round(value * 10) / 10; }
+  // Plain numbers for one choice on this weapon and attack, after the attack's balance scale and Immundanity.
+  function describeNumbers(toolKey, abilityId, option) {
+    const def = window.Combat.deps?.getWeaponDefinition?.(toolKey);
+    const power = Number(window.Combat.deps?.currentWeaponKey?.() === toolKey ? window.WeaponShapeStats?.current?.()?.attackPower : def?.weaponShapeStats?.attackPower) || DEFAULT_ATTACK_POWER;
+    const mastery = window.EnchantmentSystem?.getMasteryPowerMultiplier?.(toolKey) ?? 1;
+    const scale = abilityScale(abilityId);
+    const parts = [];
+    const names = id => window.ResourceSystem?.AFFLICTIONS?.[id]?.name || AFFLICTION_LABEL[id] || id;
+    for (const [id, mul] of Object.entries(option.afflictions || {})) parts.push(`+${contactCount(mul * scale * power * mastery)} ${names(id)} per hit (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power${scale !== 1 ? `, ×${scale} for this attack` : ''})`);
+    for (const [id, mul] of Object.entries(option.quickBonusAfflictions || {})) parts.push(`+${contactCount(mul * power * mastery)} ${names(id)} per burst (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power, before the attack's condition multiplier)`);
+    if (option.quickBonusDebuff) {
+      const id = option.quickBonusDebuff.id, stacks = BASIC_ABILITIES.includes(abilityId) || abilityId.endsWith('Finisher') ? CONTACT_STACKS : abilityId === 'rangedHeadshot' ? 16 : window.Combat.quickAttackData?.conditionMasteryStacks?.(window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey) ?? CONTACT_STACKS;
+      parts.push(`${stacks} stacks of ${DEBUFF_NOUN[id] || id} for ${option.quickBonusDebuff.durationS} s`);
+    }
+    return parts.join('; ');
   }
 
   // Use the same effect identities and rank-specific unlocks as melee.
@@ -573,6 +664,30 @@
     return result.quickBonusDebuffs.length || result.quickBonusInstantEffects.length || Object.keys(result.quickBonusAfflictions).length ? result : null;
   }
 
+  // Balance: one big slow blow builds more per hit than a fast flurry of many.
+  const ABILITY_AFFLICTION_SCALE = Object.freeze({ chargedBreaker: 1.5, counterShield: 1.25, acceleratingFlurry: 0.4 });
+  const abilityScale = abilityId => ABILITY_AFFLICTION_SCALE[abilityId] ?? 1;
+  const DEFAULT_ATTACK_POWER = 12; // Matches ResourceSystem's fallback.
+
+  // Basic attack types apply their rank-2/4 bonus choices on contact, once per cooldown per target (wired up by combat-attack-events.js).
+  const contactCooldowns = new WeakMap();
+  function applyContactBonuses(event) {
+    const deps = window.Combat.deps, abilityId = event?.abilityId, target = event?.target, res = window.ResourceSystem;
+    if (!BASIC_ABILITIES.includes(abilityId) || !target || !res || event.attacker !== deps?.player || event.metadata?.feyHypedReplay || !(target.health > 0)) return;
+    const effects = getEffects(event.weaponKey || deps.currentWeaponKey(), abilityId, { includePerks: false });
+    const afflictions = Object.entries(effects.quickBonusAfflictions);
+    if (!afflictions.length && !effects.quickBonusDebuffs.length && !effects.quickBonusInstantEffects.length) return;
+    let ready = contactCooldowns.get(target);
+    if (!ready) { ready = new Map(); contactCooldowns.set(target, ready); }
+    const now = performance.now();
+    if ((ready.get(abilityId) || 0) > now) return;
+    ready.set(abilityId, now + CONTACT_COOLDOWN_MS);
+    const power = res.attackPowerForAttack?.(event) ?? DEFAULT_ATTACK_POWER;
+    for (const [id, mul] of afflictions) res.addAffliction(target, id, mul * power);
+    for (const debuff of effects.quickBonusDebuffs) res.applyTimedDebuff?.(target, debuff.id, debuff.durationS, { stacks: CONTACT_STACKS, power: debuff.power, source: 'Mastery' });
+    for (const effect of effects.quickBonusInstantEffects) if (effect.id === 'bleedout') res.bleedOut?.(target, effect.amount * (effect.power ?? 1), { source: 'Mastery' });
+  }
+
   function getUnlockedLevel(toolKey, abilityId) {
     const m = meta[toolKey]?.[abilityId];
     if (!m) return 0;
@@ -712,7 +827,7 @@
     // silently reduce unrelated perk/base-weapon stats.
     const masteryKey = rangedAbilities.has(abilityId) ? window.EnchantmentSystem?.rangedKey?.(toolKey) || toolKey : toolKey; // Ranged and melee enchantment power remain independent.
     const masteryPower = window.EnchantmentSystem?.getMasteryPowerMultiplier?.(masteryKey) ?? 1; // Shared Immundanity calculation; never re-derived per ability.
-    for (const id of Object.keys(afflictions)) afflictions[id] *= masteryPower;
+    for (const id of Object.keys(afflictions)) afflictions[id] *= masteryPower * abilityScale(abilityId);
     for (const id of Object.keys(quickBonusAfflictions)) quickBonusAfflictions[id] *= masteryPower;
     for (const debuff of quickBonusDebuffs) debuff.power = masteryPower;
     for (const effect of quickBonusInstantEffects) effect.power = masteryPower;
@@ -915,6 +1030,8 @@
   }
   window.CombatProgression = {
     discoverLessonEffects, discoverLearnedEffects, discoverDefaultEffects,
+    accurateLabel, provenanceFor, effectsFor, isOptionDiscovered, describeNumbers, applyContactBonuses, abilityScale,
+    BASIC_ABILITIES,
     isWeaponTyped,
     getTree, getTreeForTool, lessonTypesForOption, getOptionBySavedIndex,
     getUnlockedLevel,
