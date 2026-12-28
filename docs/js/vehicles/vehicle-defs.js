@@ -19,6 +19,19 @@
     canterSeconds: 12,     // Full stamina at canter.
     recoverSeconds: 16,    // Empty to full at walk or halt.
     maxStep: 0.42,         // Same step limit as walking.
+    // Drift: hold the reins hard over at a canter and the rear swings out past the animal's line.
+    drift: {
+      steer: 0.8,          // Stick needed to break loose...
+      hold: 0.22,          // ...held this long, so a tap is still an ordinary turn.
+      keepSteer: 0.5,      // Ease below this to recover.
+      minSpeed: 0.7,       // Share of canter speed needed.
+      angle: 52 * Math.PI / 180,
+      stiffness: 49,       // Spring driving the swing.
+      grip: 8.4,           // Damping while drifting...
+      recover: 4.6,        // ...and after, lower so the wagon fishtails once as it catches.
+      turnBoost: 1.45,     // The animal cuts tighter while drifting.
+      speed: 0.93,         // A little speed scrubbed off.
+    },
     // Collision circles. `at` is distance behind the hitch (negative = ahead). Narrower than the art on purpose.
     body: [{ at: -1.05, r: 0.45 }, { at: 0.85, r: 0.62 }, { at: 1.9, r: 0.62 }],
     // Seat offsets from the axle: forward, right, top of seat above ground.

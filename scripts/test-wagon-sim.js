@@ -95,3 +95,45 @@ test('handling does not depend on frame rate', () => {
   run(b, { steer: 0.5 }, open, 3, 1 / 20);
   assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 0.1);
 });
+
+const bend = s => Math.atan2(Math.sin(s.wagonHeading - s.heading), Math.cos(s.wagonHeading - s.heading));
+function cantering(env = open) {
+  const s = make();
+  press(s, 'gaitUp', 3, env);
+  run(s, {}, env, 3);
+  return s;
+}
+
+test('hard steering held at a canter swings the rear out; a tap or a trot does not', () => {
+  const s = cantering();
+  run(s, { steer: 1 }, open, 0.8);
+  assert.ok(s.drifting);
+  assert.ok(bend(s) > 0.6, 'wagon points further into the turn than the animal');
+  const tap = cantering();
+  run(tap, { steer: 1 }, open, 0.15);
+  assert.equal(tap.drifts, 0);
+  const trot = make();
+  press(trot, 'gaitUp', 2);
+  run(trot, {}, open, 3);
+  run(trot, { steer: 1 }, open, 2);
+  assert.equal(trot.drifts, 0);
+  assert.ok(bend(trot) < 0, 'an ordinary trailer lags');
+});
+
+test('letting go fishtails once and settles back into trailing', () => {
+  const s = cantering();
+  run(s, { steer: 1 }, open, 1);
+  let lowest = 0;
+  for (let i = 0; i < 120; i++) { sim.step(s, {}, open, 1 / 60); lowest = Math.min(lowest, bend(s)); }
+  assert.ok(lowest < -0.08, 'overshoots the other way');
+  assert.equal(s.sliding, false);
+  assert.ok(Math.abs(bend(s)) < 0.1);
+});
+
+test('with no room for the rear to swing, the wagon grips instead of passing through', () => {
+  const s = cantering();
+  // Walls close either side of the line being driven.
+  const lane = { blocked: (x, z, r) => Math.abs(z) + r > 0.9, onRoad: () => true };
+  run(s, { steer: 1 }, lane, 1);
+  assert.ok(sim.circles(s.def, s.x, s.z, s.heading, s.wagonHeading).every(c => Math.abs(c.z) + c.r <= 0.9 + 1e-9));
+});
