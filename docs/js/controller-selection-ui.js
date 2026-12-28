@@ -37,6 +37,7 @@
     pendingCode: null,
     pendingPadIndex: null,
     pendingStartedAt: 0,
+    pendingThresholdMs: 0, // Frozen at press time for consistent release classification.
     lastArchDirection: 0,
     nextRepeatAt: 0,
     preferredPadIndex: null,
@@ -104,8 +105,7 @@
     }
     const arch = sharedArch();
     if (!arch || typeof arch[selector.open] !== 'function') return false;
-    arch[selector.open]();
-    return true;
+    return arch[selector.open]() !== false; // The utility arch may decline if another selector already owns it.
   }
 
   function commitTappedSelection(actionId) {
@@ -139,6 +139,7 @@
     state.pendingCode = null;
     state.pendingPadIndex = null;
     state.pendingStartedAt = 0;
+    state.pendingThresholdMs = 0;
     return true;
   }
 
@@ -148,6 +149,7 @@
     state.pendingCode = openerCode;
     state.pendingPadIndex = pad.index;
     state.pendingStartedAt = Number(now) || performance.now();
+    state.pendingThresholdMs = window.InputHoldTiming?.thresholdMs?.(TAP_HOLD_THRESHOLD_MS) ?? TAP_HOLD_THRESHOLD_MS;
     state.lastInput = `${actionId} press pending tap/hold`;
     return true;
   }
@@ -176,7 +178,9 @@
       window.SocialActionWheel?.close?.(commit);
     } else {
       const arch = sharedArch(); // Used to commit through the same release path as held pointer/desktop selectors rather than duplicating selection rules.
-      if (commit) arch?.releaseSelection?.();
+      const replaced = state.activeAction === 'utilityMenu' && typeof arch?.currentMode === 'function' && arch.currentMode() !== 'entries:utilities'; // A stale utility release must not commit or close another arch.
+      if (replaced) commit = false;
+      else if (commit) arch?.releaseSelection?.();
       else arch?.close?.();
     }
     state.lastInput = `${state.activeAction} ${commit ? 'committed' : 'cancelled'} (${reason})`;
@@ -332,7 +336,7 @@
       endRoutedSelection(false,menuIsActive()?'menu opened':'music opened');
       return true;
     }
-    const holdReady = frame.now - state.pendingStartedAt >= (window.InputHoldTiming?.thresholdMs?.(TAP_HOLD_THRESHOLD_MS) ?? TAP_HOLD_THRESHOLD_MS); // Distinguishes a missed long-hold frame from a genuine short utility tap.
+    const holdReady = frame.now - state.pendingStartedAt >= state.pendingThresholdMs; // Distinguishes a missed long-hold frame from a genuine short utility tap.
     if (!isDown(frame, state.pendingCode)) {
       if (state.pendingAction === 'utilityMenu' && holdReady) endRoutedSelection(false,'released after hold threshold');
       else endRoutedSelection(true,'released as tap');
@@ -363,7 +367,7 @@
     // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
     // Pending taps still belong to gameplay; held wheels own only their own selection mode.
     if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'||window._desktopSelectionArc?.entryControllerStick?.()){
-      if(state.pendingAction)endRoutedSelection(false,'world wheel opened');
+      if(state.pendingAction || state.activeAction === 'utilityMenu')endRoutedSelection(false,'world wheel opened');
       return; // A second controller selector must never steal an already opened held world wheel.
     }
     const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
@@ -390,6 +394,11 @@
     }
 
     if (state.activeAction) {
+      const arch = state.activeAction === 'utilityMenu' ? sharedArch() : null; // Only check the live arch during an active Utility hold.
+      if (typeof arch?.currentMode === 'function' && arch.currentMode() !== 'entries:utilities') {
+        endRoutedSelection(false,'utility arch replaced');
+        return;
+      }
       // A held gesture stays pinned to the pad that started it.
       if (state.padIndex !== null && pad.index !== state.padIndex) {
         endRoutedSelection(false,'controller changed');

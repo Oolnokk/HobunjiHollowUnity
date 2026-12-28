@@ -180,6 +180,7 @@
   // placed wilderness campfire or the farm, setting up camp for free,
   // or orbiting around the stationary player.
   function _openUtilitiesArc() {
+    if (_arcOpen) return false; // A pending utility hold cannot replace another selector that acquired the arch first.
     window.Spyglass?.endAim?.('utility arch opened'); // Keep the optical mask out of the utility selector while browsing it.
     // A placed campfire now persists indefinitely, including outside its
     // own zone (see wilderness-campfire.js's header comment) — serialize()
@@ -255,6 +256,7 @@
         },
       },
     ]);
+    return true;
   }
 
   function _openEntries(mode, entries, radius = _outerR()) {
@@ -281,7 +283,7 @@
     const n = entries.length, step = n > 1 ? (ARC_S - ARC_E) / (n - 1) : 0;
     entries.forEach((entry, index) => {
       const deg = ARC_S - index * step;
-      const extra = [(entry.active || entry.initial) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || '', (entry.flaskCharge || window.AlchemyFlasks?.isThrowingFlask?.(entry.id)) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
+      const extra = [(entry.initial || (mode !== 'utilities' && entry.active)) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || '', (entry.flaskCharge || window.AlchemyFlasks?.isThrowingFlask?.(entry.id)) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
       const el = _mkSlot(deg, entry.icon, entry.label, extra, radius);
       _arcSlots.push({ angle: deg, el, data: { ...entry, type: 'entry' } });
       if (entry.initial) _arcActive = index;
@@ -614,7 +616,7 @@
       openItem() { if (_arcOpen !== 'item') _openItemArc(); },
       openAmmo() { if (_arcOpen !== 'entries:ammo') _openAmmoArc(); },
       openPotions() { _openPotionRoot(); },
-      openUtilities() { if (_arcOpen !== 'entries:utilities') _openUtilitiesArc(); },
+      openUtilities: _openUtilitiesArc,
       tapUtility: _tapUtility, // Shared by the keyboard, controller and touch release paths.
       openEntries(mode, entries, options = {}) {
         _openEntries(mode, entries, options.radius || _outerR());
@@ -827,7 +829,7 @@
     // the entries arch with Character View initially selected.
     const btnUtilityMenu = document.getElementById('btnUtilityMenu');
     if (btnUtilityMenu) {
-      let _uPtId = null, _uHeld = false, _uTimer = null;
+      let _uPtId = null, _uHeld = false, _uTimer = null, _uTapDeadline = 0; // Captured for release even if the hold timer is delayed.
       let _uDx = 0, _uDy = 0, _uMoved = false; // Distinguishes a short tap from a drag, like the other pointer selectors.
       window.GameplayInputRouter.bindPointerGesture(btnUtilityMenu,'utilityMenu','touch-utility',{
         exclusive: true, // A second device cannot replace the original utility gesture.
@@ -836,13 +838,15 @@
         _uPtId = ev.pointerId; _uHeld = false; _uMoved = false;
         _uDx = ev.clientX; _uDy = ev.clientY;
         try { btnUtilityMenu.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _uTimer = setTimeout(() => { _uHeld = true; if (!_entryControllerStick) _openUtilitiesArc(); }, window.InputHoldTiming?.thresholdMs?.(350) ?? 350);
+        const holdMs = window.InputHoldTiming?.thresholdMs?.(350) ?? 350; // Freeze the player's chosen threshold for this press.
+        _uTapDeadline = performance.now() + holdMs;
+        _uTimer = setTimeout(() => { if (!_entryControllerStick) _uHeld = _openUtilitiesArc(); }, holdMs);
         ev.preventDefault();
         },
         move: ev => {
         if (ev.pointerId !== _uPtId) return;
         if (!_uMoved && Math.hypot(ev.clientX - _uDx, ev.clientY - _uDy) > 6) _uMoved = true;
-        if (_arcOpen === 'entries:utilities') _arcMove(ev.clientX, ev.clientY);
+        if (_uHeld && _arcOpen === 'entries:utilities') _arcMove(ev.clientX, ev.clientY);
         },
         release: ev => {
         if (ev.pointerId !== _uPtId) return;
@@ -850,16 +854,16 @@
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
         if (!_entryControllerStick) {
           if (_uHeld && _arcOpen === 'entries:utilities') _arcUp();
-          else if (!_uHeld && !_uMoved) _tapUtility();
+          else if (!_uHeld && !_uMoved && Math.hypot(ev.clientX - _uDx, ev.clientY - _uDy) <= 6 && performance.now() < _uTapDeadline) _tapUtility();
         }
-        _uHeld = false; _uMoved = false;
+        _uHeld = false; _uMoved = false; _uTapDeadline = 0;
         },
         cancel: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
         if (_uHeld && !_entryControllerStick && _arcOpen === 'entries:utilities') _clearArc();
-        _uHeld = false; _uMoved = false;
+        _uHeld = false; _uMoved = false; _uTapDeadline = 0;
         },
       });
     }
