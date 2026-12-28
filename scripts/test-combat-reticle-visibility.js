@@ -11,7 +11,7 @@ const index = require('./classic-script-group-index.js').expandClassicScriptGrou
 const inputSettings = fs.readFileSync('docs/js/input-settings-panel.js', 'utf8'); // Used to ensure Settings cannot reload a stale unversioned ranged reticle over the parser-loaded module.
 
 for (const [label, source] of [['melee', melee], ['ranged', ranged]]) {
-  const predicate = source.match(/function gameplayReticleSuppressed\(\) \{[\s\S]*?\n  \}/)?.[0] || ''; // Checked term-by-term so declaration order inside the predicate does not matter.
+  const predicate = source.match(/function gameplayReticleSuppressed\([^)]*\) \{[\s\S]*?\n  \}/)?.[0] || ''; // Checked term-by-term so declaration order inside the predicate does not matter.
   assert.ok(predicate, `${label} reticle must define gameplayReticleSuppressed()`);
   const context={window:{AuthoredCutsceneRuntime:{isActive:()=>true}},document:{getElementById:()=>null}};
   vm.runInNewContext(predicate+'\nsuppressed=gameplayReticleSuppressed;',context);
@@ -223,6 +223,19 @@ assert.doesNotMatch(
   assert.equal(current.style.display, 'none', 'held inventory item does not display tool sight');
   mode = 'none'; api.refresh();
   assert.equal(current.style.display, 'none', 'holstering hides sight');
+  world.__hobunjiFurnitureDebug = {sitInteraction: {phase: 'active'}};
+  let bowl = true;
+  world.FamilyMeals = {hasUneatenBowl: () => bowl};
+  mode = 'tool'; slot = 'ranged';
+  const beforeMealChecks = hitChecks;
+  api.refresh();
+  assert.equal(current.src, circle, 'seated meal gets the neutral gameplay ring, even if a ranged weapon was drawn');
+  assert.equal(current.style.display, 'block');
+  assert.equal(hitChecks, beforeMealChecks, 'seated meal never triggers combat prediction');
+  suppressed = true; api.refresh();
+  assert.equal(current.style.display, 'none', 'cutscene still suppresses the meal sight');
+  suppressed = false; bowl = false; api.refresh();
+  assert.equal(current.style.display, 'none', 'no meal sight after eating');
   api.dispose();
   assert.equal(api.diagnostics().connected, false);
 }
