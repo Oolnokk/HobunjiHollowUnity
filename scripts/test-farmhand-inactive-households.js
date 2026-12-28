@@ -21,15 +21,18 @@ const initial = {worlds:[{id:'world',ownerCharacterId:'owner',farmhands:[
 },storage:{root:20,rareRoot:20,__pantry:{root:5},[pantryKey]:{rareRoot:4},'__pantry:home:pending':{root:5}}}],
 characters:[]};
 let raw = JSON.stringify(initial), fail=false, writes=0, day=200, hour=8;
+const layoutKey = 'hobunji_farm_layout_v3:world'; // Independent persisted farm layout for crop transaction recovery.
+const extraStorage = new Map();
+let failLayout = false, failAck = false; // Separate interruption points after the metadata or layout commit.
 const state=()=>JSON.parse(raw).worlds[0];
 const ledger=id=>state().members[id]?.npcFarmPlotState?.work;
 const recipes=[
   {id:'stew',name:'Stew',description:'',outputTags:[],slots:[{id:'root',label:'Root',accepts:['root'],required:true}]},
   {id:'rare',name:'Rare stew',description:'',outputTags:[],lockedByDefault:true,slots:[{id:'rare',label:'Rare',accepts:['rare'],required:true}]}
 ];
-function session(id) {
+function session(id, withPlots = false) {
   const member=state().members[id];
-  const profile={characterId:id,worldId:'world',isWorldOwner:id==='owner',membershipRole:id==='owner'?'owner':id==='hand'?'farmhand':'visitor',residence:member.residence};
+  const profile={characterId:id,worldId:'world',isWorldOwner:id==='owner',membershipRole:id==='owner'?'owner':id==='hand'?'farmhand':'visitor',residence:member.residence,farmhandPermissions:state().farmhands.find(h=>h.characterId===id)?.permissions};
   const inventory={}, defs={
     root:{label:'Root',cookingCategories:['root'],cookingPrimaryEffect:'speed',cookingBaseBoost:1,cookingDefaultStars:3},
     rareRoot:{label:'Rare root',cookingCategories:['rare'],cookingPrimaryEffect:'speed',cookingBaseBoost:1,cookingDefaultStars:3},
@@ -37,15 +40,21 @@ function session(id) {
   };
   const W={__hobunjiGameStarted:true,__hobunjiPlayerProfile:profile,
     CalendarSystem:{getRawDay:()=>day,getHour:()=>hour,getAbsoluteGameHour:()=>day*24+hour,isInitialized:()=>true,getClockAuthority:()=> 'local'},
-    HousePieces:{cabinForHome:id=>id===home?{homeId:id}:null},
+    HousePieces:{cabinForHome:id=>id===home?{homeId:id}:null,getFixtureInventory:()=>[]},
+    FormatUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x))},
     HobunjiCookingData:{categoryLabels:{},itemNameTokenOverrides:{},identityNameRules:{},effectPrefixVariants:{},processingTiers:{raw:{multiplier:1}},items:{},recipes},
     EffectBuffBar:{registerProvider(){},refresh(){}},addEventListener(){},InventoryStacks:{MAX_TOTAL:999},
     CreatureTextureCache:{create:()=>({})},GameRandom:{random:()=>.5}
   };
-  const element=()=>({querySelector:()=>null,classList:{add(){},remove(){}},setAttribute(){},addEventListener(){}});
+  const element=()=>({querySelector:()=>null,querySelectorAll:()=>[],classList:{add(){},remove(){}},setAttribute(){},addEventListener(){}});
   const ctx=vm.createContext({window:W,console,Date,performance:{now:()=>0},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,
-    document:{getElementById:()=>element(),querySelector:()=>null,addEventListener(){}},CustomEvent:class{},
-    localStorage:{getItem:()=>raw,setItem(key,value){if(fail)throw Error('quota');raw=value;writes++;}}});
+    document:{getElementById:id=>id==='farmPlotsPane'?null:element(),querySelector:()=>null,addEventListener(){}},CustomEvent:class{},
+    localStorage:{getItem:key=>key==='hobunjiSaveMeta'?raw:extraStorage.get(key)||null,setItem(key,value){
+      if(key==='hobunjiSaveMeta'){
+        if(fail || (failAck && state().pendingInactivePlotJob && !JSON.parse(value).worlds[0].pendingInactivePlotJob))throw Error('quota');
+        raw=value;writes++;
+      }else{if(key===layoutKey && failLayout)throw Error('layout quota');extraStorage.set(key,value);}
+    }}});
   vm.runInContext(fs.readFileSync('docs/config/romance-config.js','utf8'),ctx);
   for(const f of ['farm-membership','farm-access','world-meta-store','cooking-system','work-budget','romance-family','romance-system','family-meals','farm-animals','npc-farm-plots'])
     vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
@@ -66,7 +75,21 @@ function session(id) {
     LIVESTOCK_RESOURCE_DEFS:{cow:{itemKey:'milk',cooldownDays:3}},animalObjects:new Set(),
     getFarmBuildings:()=>[{id:'barn',kind:'barn',stage:'built',col:3,row:4}],getCurrentArea:()=> 'town',
     hasFarmPermission:W.FarmAccess.hasFarmPermission});
-  W.NpcFarmPlots.init({getCurrentArea:()=> 'town'});
+  if (withPlots) {
+    const makeTile=()=>({type:'grass',crop:'',water:0,depth:0,cropAge:0,cropReady:false}); // Real editor uses a sparse day-one baseline.
+    const grid=[[makeTile(),makeTile()]];
+    W.fixtureGrid=grid;
+    const TileType={GRASS:'grass',WEEDS:'weeds',TILLED:'tilled',RAISED:'raised',TRENCH:'trench'};
+    for(const f of ['farm-editor','farm-plot-editor'])vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
+    W.FarmEditor.init({getGrid:()=>grid,getPlayerData:()=>profile,getShippingBoxObject:()=>null,getSupplyBoxObject:()=>null,
+      COLS:2,ROWS:1,TileType,CropType:{NONE:''},createDayOneTile:makeTile,processingFurnitureObjects:[],interiorFurnitureObjects:[],
+      getHousePieces:()=>[],getFarmBuildings:()=>[],getWorldRoutes:()=>[],getWorldNpcPaths:()=>[],getWorldTransitions:()=>[],
+      threeContainer:{addEventListener(){}},debugLog(){},markTileDirty(){},getCurrentArea:()=> 'town',worldObjects:new Map()});
+    W.NpcFarmPlots.init({getCurrentArea:()=> 'town',cropData:{root:{seedKey:'rootSeed',cropKey:'root'}},
+      farmTileInfo(c,r){const t=grid[r]?.[c];return t&&{tilled:t.type==='tilled',crop:t.crop,ready:t.cropReady,dug:t.type==='trench'&&t.depth>=.6,canTill:t.type==='grass'&&!t.crop,canDig:!t.crop};}});
+    W.FarmPlotEditor.init({save:()=>W.FarmEditor.saveFarmLayout()});
+    W.FarmEditor.applyFarmLayoutToGrid(W.FarmEditor.loadFarmLayout());
+  } else W.NpcFarmPlots.init({getCurrentArea:()=> 'town'});
   return W;
 }
 const visitor=session('visitor');
@@ -182,3 +205,81 @@ workEdge(session('visitor'),14);
 assert.equal(state().storage.milk,2,'livestock-only permission cannot deliver to shared storage');
 assert.equal(state().livestock[1].resourceReady,true);
 assert.equal(state().livestock[1].lastPettedDay,201,'livestock-only permission still permits petting');
+
+// Use the real layout/editor and metadata transaction, including failure after payment.
+world=state();day=202;
+world.members.hand.romanceState.family.farmChores={};
+world.farmhands[0].permissions={plant:true,harvest:true,storage:true,alterFarm:true};
+world.storage.rootSeed=3;
+world.members.hand.npcFarmPlotState.work.energy.spouseHand=50;
+raw=JSON.stringify({worlds:[world],characters:[]});
+extraStorage.set(layoutKey,JSON.stringify({version:3,tiles:[],water:[],farmPlots:[
+  {id:'field',kind:'till',crop:'root',tiles:[[0,0]],workers:['spouseHand']},
+  {id:'trench',kind:'dig',tiles:[[1,0]],workers:[]}
+]}));
+let cropSession=session('owner',true);
+const tile=()=>cropSession.fixtureGrid[0][0];
+assert(cropSession.FarmPlotEditor.family().some(p=>p.id==='spouseHand'),'owner can assign an inactive resident spouse');
+assert(!cropSession.FarmPlotEditor.family().some(p=>p.id==='pendingSpouse'||p.id==='visitorSpouse'||p.id==='baby'));
+assert.equal(cropSession.FarmPlotEditor.updateFamilyPlot('field',{workers:['spouseHand']}),true);
+const beforeCrop=raw;
+fail=true;workEdge(cropSession,9);fail=false;
+assert.equal(raw,beforeCrop,'metadata rejection does not pay or modify farm');
+assert.equal(tile().type,'grass');
+workEdge(cropSession,9);
+assert.equal(tile().type,'tilled');
+assert.equal(ledger('hand').energy.spouseHand,47);
+assert(!state().pendingInactivePlotJob);
+workEdge(cropSession,9);
+assert.equal(tile().crop,'','replaying hour cannot sow another job');
+failLayout=true;workEdge(cropSession,10);failLayout=false;
+assert.equal(tile().crop,'root','paid seed is applied to memory even if primary layout write fails');
+assert.equal(state().storage.rootSeed,2);
+assert.equal(ledger('hand').energy.spouseHand,45);
+assert(state().pendingInactivePlotJob);
+assert.equal(JSON.parse(extraStorage.get(layoutKey)).tiles[0].crop,'');
+cropSession=session('owner',true); // Abrupt reload: original layout plus pending metadata.
+assert.equal(tile().crop,'root');
+assert(!state().pendingInactivePlotJob);
+workEdge(cropSession,10);
+assert.equal(state().storage.rootSeed,2);
+tile().cropReady=true;tile().cropAge=10;tile().fertilized=true;
+assert(cropSession.FarmEditor.saveFarmLayout());
+const rootCount=state().storage.root;
+failAck=true;workEdge(cropSession,11);failAck=false;
+assert.equal(state().storage.root,rootCount+1);
+assert.equal(tile().crop,'');
+assert(!tile().fertilized);
+assert(state().pendingInactivePlotJob,'layout committed but metadata acknowledgement failed');
+tile().crop='root';tile().cropAge=1; // A later ordinary player change must not be erased by recovery.
+assert(cropSession.FarmEditor.saveFarmLayout());
+assert(!state().pendingInactivePlotJob);
+cropSession=session('owner',true);
+assert.equal(tile().cropAge,1);
+assert.equal(state().storage.root,rootCount+1);
+assert.equal(ledger('hand').energy.spouseHand,43);
+assert.equal(session('hand',true).WorkBudget.serialize().lastInactivePlotHour,day*24+11);
+assert(cropSession.FarmPlotEditor.updateFamilyPlot('trench',{workers:['spouseHand']}));
+workEdge(cropSession,12);
+assert.equal(cropSession.fixtureGrid[0][1].type,'grass','work pauses at meal boundary');
+workEdge(cropSession,13);
+assert.equal(cropSession.fixtureGrid[0][1].type,'trench');
+assert.equal(ledger('hand').energy.spouseHand,39);
+console.log('Inactive crop plots: owner assignment, atomic stock/energy, layout recovery, replay, till/seed/harvest/dig and meal priority passed.');
+// A host's permissions must never be lent to an inactive worker.
+world=state();
+world.farmhands[0].permissions={plant:true};
+raw=JSON.stringify({worlds:[world],characters:[]});
+tile().cropReady=true;tile().cropAge=10;cropSession.FarmEditor.saveFarmLayout();
+cropSession=session('owner',true);
+const denied=raw;
+workEdge(cropSession,14);
+assert.equal(raw,denied,'plant alone cannot harvest into storage or dig trenches');
+assert.equal(tile().cropReady,true);
+world=state();world.farmhands[0].permissions={plant:true,harvest:true,storage:true};
+raw=JSON.stringify({worlds:[world],characters:[]});
+cropSession=session('owner',true);
+workEdge(cropSession,14);
+assert.equal(tile().crop,'');
+assert.equal(state().storage.root,rootCount+2);
+console.log('Inactive crop plots: per-member grants checked independently of host permissions.');

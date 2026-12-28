@@ -36045,39 +36045,24 @@
         },
         applyFarmJob: (job, c, r, crop, plotId, workerId = null) => { // Delegated yields go to shared storage with worker quality, never player XP.
           const tile = grid[r]?.[c];
-          if (!tile) return false;
-          // The persisted editor is authoritative, even when a worker has an older claim.
-          // In particular, a dig action may never excavate a tile assigned to a planting plot.
-          if (plotId) {
-            const assigned = window.FarmPlotEditor?.plots?.().find(p => p.tiles?.some(t => t[0] === c && t[1] === r));
-            if (!assigned || assigned.id !== plotId || assigned.kind !== (job === 'dig' ? 'dig' : 'till')) return false;
-          }
-          if (job === 'till') {
-            if (![TileType.GRASS, TileType.WEEDS, TileType.TRENCH].includes(tile.type) || tile.crop) return false;
-            tile.type = TileType.TILLED;
-            tile.depth = 0; tile.water = 0; // Clear residual trench depth and water when reclaiming a field.
-          } else if (job === 'dig') {
-            if (tile.crop || tile.type === TileType.ROCK) return false;
-            tile.type = TileType.TRENCH; tile.depth = 1; tile.water = 0; tile.crop = CropType.NONE; tile.cropAge = 0; tile.cropReady = false;
-          } else if (job === 'seed') {
-            const data = cropData[crop];
-            const store = _loadWorldStorage() || {};
-            if (!data || tile.crop || !(Number(store[data.seedKey]) > 0) || ![TileType.TILLED, TileType.RAISED].includes(tile.type)) return false;
+          const patch = window.FarmEditor.planFamilyPlotChange(job, c, r, job === 'harvest' ? tile?.crop : crop, plotId);
+          if (!patch) return false;
+          if (job === 'seed') {
+            const data = cropData[crop], store = _loadWorldStorage() || {};
+            if (!data || !(Number(store[data.seedKey]) > 0)) return false;
             store[data.seedKey] -= 1;
             if (store[data.seedKey] <= 0) delete store[data.seedKey];
-            if (!_saveWorldStorage(store)) return false; // Never sow a seed that failed to debit Farm Storage.
-            tile.crop = crop; tile.cropAge = 0; tile.cropReady = false; tile.stress = '';
+            if (!_saveWorldStorage(store)) return false;
           } else if (job === 'harvest') {
-            const data = cropData[tile.crop] || (window.CropVarieties?.ensure?.(tile.crop) && cropData[tile.crop]); // Match manual harvesting for dynamically bred crop varieties.
-            if (!workerId || !tile.cropReady || !data?.cropKey || !hasFarmPermission('storage')) return false;
+            const data = cropData[tile.crop] || (window.CropVarieties?.ensure?.(tile.crop) && cropData[tile.crop]);
+            if (!workerId || !data?.cropKey || !hasFarmPermission('storage')) return false;
             const stars = window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1;
-            if (!window.FarmEditor.commitFamilyHarvest(c, r, data.cropKey, stars)) return false; // Persist the removed crop and delivery together before crediting shared stock.
+            if (!window.FarmEditor.commitFamilyHarvest(c, r, data.cropKey, stars)) return false;
             markTileDirty(c, r);
             if (currentArea === 'farm') window.WaterSystem.recomputeWater(false);
             return true;
-          } else return false;
-          markTileDirty(c, r);
-          if (currentArea === 'farm') window.WaterSystem.recomputeWater(false);
+          }
+          window.FarmEditor.applyFamilyPlotChanges([patch]);
           window.FarmEditor.saveFarmLayout();
           return true;
         },

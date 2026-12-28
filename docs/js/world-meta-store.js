@@ -301,6 +301,32 @@
       const result = commitInactiveWorldUpdate(worldId, activeId, window.FarmAnimals?.stageInactiveLivestockJobs && (world => window.FarmAnimals.stageInactiveLivestockJobs(world, activeId, info)));
       return { ok: result.ok, jobs: result.changes };
     },
+    runInactivePlotJobs(worldId, activeId, info) {
+      const result = commitInactiveWorldUpdate(worldId, activeId, window.NpcFarmPlots?.stageInactivePlotJobs && (world => {
+        if (world.pendingInactivePlotJob) return [];
+        const jobs = window.NpcFarmPlots.stageInactivePlotJobs(world, activeId, info);
+        if (jobs.length && JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(worldId)) || 'null')?.version !== 3) return []; // A durable baseline is required for recovery.
+        return jobs;
+      }));
+      return { ok: result.ok, jobs: result.changes };
+    },
+    loadPendingInactivePlotJob(worldId) {
+      return worldId ? readWorldField(worldId, 'pendingInactivePlotJob') || null : null;
+    },
+    acknowledgeInactivePlotJob(worldId, id) {
+      if (!worldId || !id) return false;
+      try {
+        const { meta, world } = readWorld(worldId);
+        if (!world) return false;
+        if (!world.pendingInactivePlotJob) return true;
+        if (world.pendingInactivePlotJob.id !== id) return false;
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(worldId)) || 'null');
+        if (layout?.inactivePlotReceipt !== id) return false; // Never retire an unapplied patch.
+        delete world.pendingInactivePlotJob;
+        localStorage.setItem(META_KEY, JSON.stringify(meta));
+        return true;
+      } catch { return false; }
+    },
     loadLivestock,
     saveLivestock: (worldId, list) => writeField(worldId, 'livestock', list),
     saveLivestockAndStorage(worldId, list, stock) {

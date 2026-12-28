@@ -79,6 +79,18 @@
         out.push({ id: child.id, name: `${child.name || child.id} (${child.phase}, Lv ${rank})` });
       }
     }
+    // The owner can assign resident farmhand households without loading their character.
+    const seen = new Set(out.map(person => person.id)); // Prevent duplicate worker choices.
+    const day = window.CalendarSystem?.getRawDay?.();
+    for (const { romance, homeId } of window.FarmAccess?.otherHouseholds?.() || []) {
+      if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) continue;
+      for (const { id, level } of window.RomanceFamily?.savedMealEaters?.(romance, day) || []) {
+        if (seen.has(id)) continue;
+        const child = romance.family?.children?.find(person => person?.id === id); // Saved names need not exist in the active NPC registry.
+        out.push({ id, name: `${child?.name || name(id)} (other household, Lv ${level})` });
+        seen.add(id);
+      }
+    }
     const hired = window.WorkBudget;
     if (hired?.isHired?.(hired.HIRED_ID)) out.push({ id: hired.HIRED_ID, name: `${hired.HIRED_NAME} (hired, paid from wages)` }); // Optional; costs nothing until wages are deposited.
     return out;

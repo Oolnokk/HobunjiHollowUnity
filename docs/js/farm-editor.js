@@ -41,9 +41,11 @@
   let deps = null;
   let _restoringLayoutObjects = false; // Held across the full room/furniture/barn restoration transaction, never across worlds.
   let _restoreProcessingState = null; // Tracks saved processors not yet spawned; blocks writing a partial farm back over the authoritative layout.
+  let inactivePlotReceipt = null; // World-scoped marker for a committed metadata patch already reflected by the live grid.
   let pendingHarvestState = null; // World-scoped escrow for harvested crops not yet durably delivered and retired.
   function init(injectedDeps) {
     deps = injectedDeps;
+    inactivePlotReceipt = null;
     pendingHarvestState = null; // Never retain another world's in-memory delivery receipts.
     _bindListeners();
   }
@@ -175,8 +177,9 @@
   const LINKED_WINDOW_BACKUP_KEY = 'hobunji_farm_linked_window_backup_v1'; // Separate per-world safety copy survives older builds that rewrite layout.decor without recognizing linked windows.
   const LINKED_WINDOW_KEYS = new Set(['simpleWindow', 'crossbarWindow', 'wideWindow']); // Current linked-window catalog; backup is intentionally narrow so ordinary deleted furniture never resurrects.
 
+  const layoutWorldId = () => (window.__hobunjiPlayerProfile || deps.getPlayerData())?.worldId; // Same identity for layout and metadata transactions.
   function farmLayoutKey() {
-    const worldId = (window.__hobunjiPlayerProfile || deps.getPlayerData())?.worldId;
+    const worldId = layoutWorldId();
     return window.FarmMembership?.farmLayoutKey?.(worldId) || (worldId ? (FARM_LAYOUT_KEY + ':' + worldId) : FARM_LAYOUT_KEY);
   }
 
@@ -264,6 +267,90 @@
     };
   }
 
+  // A plot operation owns only the affected tile fields. Live and inactive
+  // workers share this exact validation/after-state, including water/depth.
+  function planFamilyPlotChange(job, c, r, crop, plotId) {
+    const tile = deps.getGrid()[r]?.[c], T = deps.TileType, NONE = deps.CropType.NONE;
+    if (!tile || tile.dewPile || deps.isHouseFootprint?.(c, r) || deps.worldObjects?.has(c + ',' + r)) return null;
+    const assigned = window.FarmPlotEditor?.plots?.().find(p => p.tiles?.some(t => t[0] === c && t[1] === r));
+    if (plotId && (!assigned || assigned.id !== plotId || assigned.kind !== (job === 'dig' ? 'dig' : 'till'))) return null;
+    const after = { type: tile.type, depth: tile.depth || 0, water: tile.water || 0, crop: tile.crop || NONE,
+      cropAge: tile.cropAge || 0, cropReady: !!tile.cropReady, fertilized: !!tile.fertilized, stress: tile.stress || '', dewPile: tile.dewPile || '' };
+    if (job === 'till' && !tile.crop && [T.GRASS, T.WEEDS, T.TRENCH].includes(tile.type)) {
+      Object.assign(after, { type: T.TILLED, depth: 0, water: 0 });
+    } else if (job === 'dig' && !tile.crop && [T.GRASS, T.WEEDS, T.TRENCH, T.TILLED, T.RAISED].includes(tile.type)) {
+      Object.assign(after, { type: T.TRENCH, depth: 1, water: 0, crop: NONE, cropAge: 0, cropReady: false });
+    } else if (job === 'seed' && crop && !tile.crop && [T.TILLED, T.RAISED].includes(tile.type)) {
+      Object.assign(after, { crop, cropAge: 0, cropReady: false, stress: '' });
+    } else if (job === 'harvest' && tile.crop && tile.cropReady && (!crop || tile.crop === crop)) {
+      Object.assign(after, { crop: NONE, cropAge: 0, cropReady: false, fertilized: false, stress: '' });
+    } else return null;
+    return { c, r, after };
+  }
+
+  function applyFamilyPlotChanges(changes) {
+    const grid = deps.getGrid();
+    if (!Array.isArray(changes) || !changes.length || changes.some(({ c, r, after }) => !grid[r]?.[c] || !after)) return false;
+    for (const { c, r, after } of changes) Object.assign(grid[r][c], after);
+    try {
+      for (const { c, r } of changes) deps.markTileDirty(c, r);
+      if (deps.getCurrentArea() === 'farm') window.WaterSystem?.recomputeWater?.(false);
+    } catch (error) { console.warn('Family plot visual refresh failed', error); }
+    return true;
+  }
+
+  // The metadata commit has already paid seeds, credited harvests, and
+  // charged the correct worker. Apply its absolute after-state exactly once.
+  // If layout persistence fails, the same receipt travels with any later
+  // layout capture; a reload overlays the pending patch before grid restore.
+  function flushInactivePlotJob() {
+    const worldId = layoutWorldId(), store = window.WorldMetaStore;
+    if (!worldId || !store?.loadPendingInactivePlotJob) return true;
+    const pending = store.loadPendingInactivePlotJob(worldId);
+    if (!pending) return true;
+    const key = farmLayoutKey(), saved = parseStoredJson(key);
+    if (saved?.inactivePlotReceipt === pending.id) {
+      const ok = store.acknowledgeInactivePlotJob(worldId, pending.id);
+      if (ok && inactivePlotReceipt?.key === key && inactivePlotReceipt.id === pending.id) inactivePlotReceipt.pending = false;
+      return ok;
+    }
+    if (inactivePlotReceipt?.key !== key || inactivePlotReceipt.id !== pending.id) {
+      if (!applyFamilyPlotChanges(pending.tiles)) return false;
+      inactivePlotReceipt = { key, id: pending.id, pending: true };
+    }
+    // Do not replay the after-state if the live tile has changed since it was applied.
+    return saveFarmLayout() && !store.loadPendingInactivePlotJob(worldId);
+  }
+
+  function recoverInactivePlotLayout(layout) {
+    const worldId = layoutWorldId(), store = window.WorldMetaStore;
+    if (!worldId || !store?.loadPendingInactivePlotJob) return layout;
+    let pending; // A damaged metadata record must not hide the existing farm layout.
+    try { pending = store.loadPendingInactivePlotJob(worldId); } catch { return layout; }
+    if (!pending || layout?.version !== 3) return layout;
+    if (layout.inactivePlotReceipt === pending.id) {
+      store.acknowledgeInactivePlotJob(worldId, pending.id);
+      return layout;
+    }
+    // Farm layout is an absolute sparse snapshot. Replace just these cells
+    // and moisture entries; preserve all later unrelated construction.
+    if (!Array.isArray(pending.tiles) || pending.tiles.some(tile => !Number.isInteger(tile.c) || !Number.isInteger(tile.r) || !tile.after)) return layout;
+    const edited = new Set(pending.tiles.map(tile => tile.c + ',' + tile.r));
+    const tiles = (layout.tiles || []).filter(tile => !edited.has(tile.c + ',' + tile.r));
+    const water = (layout.water || []).filter(([c, r]) => !edited.has(c + ',' + r));
+    for (const { c, r, after } of pending.tiles) {
+      const { water: moisture, stress, ...fields } = after;
+      tiles.push({ c, r, ...fields });
+      if (moisture > 0) water.push([c, r, moisture]);
+    }
+    layout = { ...layout, tiles, water, inactivePlotReceipt: pending.id };
+    try {
+      localStorage.setItem(farmLayoutKey(), JSON.stringify(layout));
+      store.acknowledgeInactivePlotJob(worldId, pending.id);
+    } catch { /* Return the recovered layout even if the disk copy still needs retry. */ }
+    return layout;
+  }
+
   function commitFamilyHarvest(c, r, itemKey, stars) {
     const tile = deps.getGrid()[r]?.[c]; // Revalidate the live ripe crop before taking custody.
     const production = window.FarmProduction;
@@ -331,6 +418,8 @@
     const shippingBoxObject = deps.getShippingBoxObject();
     const supplyBoxObject = deps.getSupplyBoxObject();
     const layout = { version: 3, tiles: [], water: [], objects: {}, furniture: [], decor: [], productionBuildings: window.FarmProduction?.serialize?.() || previousLayout?.productionBuildings || [] };
+    const receipt = inactivePlotReceipt?.key === key ? inactivePlotReceipt.id : previousLayout?.inactivePlotReceipt; // Preserve applied receipt even on unrelated captures.
+    if (receipt) layout.inactivePlotReceipt = receipt;
     const harvests = pendingHarvestState?.key === key ? pendingHarvestState.deliveries : previousLayout?.pendingFamilyHarvests; // Preserve escrow in direct folder captures and during incomplete restoration.
     if (harvests?.length) layout.pendingFamilyHarvests = harvests.slice();
     const retiredReceipts = pendingHarvestState?.key === key ? [...pendingHarvestState.cleanup] : previousLayout?.retiredFamilyHarvestReceipts;
@@ -429,6 +518,7 @@
       deps.debugLog('Farm layout save failed: ' + (error?.message || error), 'error');
       return false;
     }
+    if (inactivePlotReceipt?.key === key && inactivePlotReceipt.pending && window.WorldMetaStore?.acknowledgeInactivePlotJob?.(layoutWorldId(), inactivePlotReceipt.id)) inactivePlotReceipt.pending = false;
     // Primary layout is durable: a failed optional backup must never report that commit as rejected.
     if (retired.length) {
       state.deliveries = layout.pendingFamilyHarvests || [];
@@ -450,12 +540,13 @@
       const recoveredWindow = linkedWindows.some(record => !storedWindowIds.has(decorRecordIdentity(record)));
       if (recoveredWindow) localStorage.setItem(farmLayoutKey(), JSON.stringify(layout)); // Self-heal the authoritative layout immediately so a later deliberate removal can be distinguished from the old-build omission.
       if (linkedWindows.length) localStorage.setItem(linkedWindowBackupKey(), JSON.stringify({ version: 1, decor: linkedWindows })); // Merely opening a window-aware build seeds protection before the player visits another branch.
-      return layout;
+      return recoverInactivePlotLayout(layout);
     } catch { return null; }
   }
 
   function applyFarmLayoutToGrid(layout, { refreshVisuals = false } = {}) {
     if (!layout || layout.version !== 3) return;
+    inactivePlotReceipt = layout.inactivePlotReceipt ? { key: farmLayoutKey(), id: layout.inactivePlotReceipt, pending: true } : null;
     restorePendingHarvests(layout); // Reload unretired receipts; shared credit is idempotent even after abrupt interruption.
     window.FarmPlotEditor?.restore?.(layout.farmPlots);
     const grid = deps.getGrid();
@@ -480,7 +571,7 @@
           // reload/re-entry, silently blocking harvest until the next day.
           grid[r][c].cropAge = Number.isFinite(cropAge) ? cropAge : 50;
           grid[r][c].cropReady = Number.isFinite(cropAge) ? !!cropReady : false;
-        }
+        } else { grid[r][c].cropAge = 0; grid[r][c].cropReady = false; }
         grid[r][c].fertilized = !!fertilized; // Fertilizer lasts one saved crop cycle.
         grid[r][c].dewPile = dewPile || null;
         if (refreshVisuals && (previousType !== grid[r][c].type || previousDepth !== grid[r][c].depth)) {
@@ -958,7 +1049,7 @@
     init,
     toggleFarmEditMode, farmEditorSetBrush, applyFarmEditBrush, farmworkTileAccess, unassignedReadyHarvestCount,
     farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid,
-    commitFamilyHarvest, flushFamilyHarvests,
+    commitFamilyHarvest, flushFamilyHarvests, planFamilyPlotChange, applyFamilyPlotChanges, flushInactivePlotJob,
     inspectFarmRestore, // Read-only selected-world layout versus live farm comparison for mobile Save Diagnostics.
     cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects,
     isRestoringLayout: () => _restoringLayoutObjects, // Prevent intermediate house-piece rebuilds from moving furniture during load.

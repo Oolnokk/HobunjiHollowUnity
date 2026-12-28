@@ -565,7 +565,7 @@ sleep in their own home and play outside during the day; their ordinary
 NPC avatar is only created where observed and discarded once unobserved.
 These are deliberately reduced routines, not equivalent to the active
 family simulation. Inactive family workers cannot debit the active player's
-work budget or be assigned to their farm jobs.
+work budget. Stage 5 enables owner-assigned shared crop plots.
 
 **Stage 4 (implemented in part; draft):** Inactive spouses and non-infant
 children eat at represented shared-clock meal boundaries (including skipped
@@ -582,9 +582,24 @@ points, activity log, usefulness XP and per-hour receipt commit together.
 The same job discovery, quality, age and budget rules are reused, with that
 resident's own permissions. Receipts remain intact when their character is
 loaded and saved again. No per-frame work or new background timers are added.
-These chores are logical, not animated service. Feeding troughs, crop plots,
-processors, baby care, adoption/name prompts and more complete NPC schedules
-are still pending, as are household access and cabin expansion.
+These chores are logical, not animated service.
+
+**Stage 5 (implemented in part; draft):** The owner can assign spouses and
+non-infant children from other established households to shared farm plots.
+Inactive workers use the existing job priority, worker lineup, seed blocks,
+crop validation, quality and work-point rules. Their own plant, harvest,
+storage and terrain permissions govern which jobs are possible. One logical
+crop plot job per household per represented working hour (after livestock
+chores, outside meal hours) tills, sows, harvests or digs real farm tiles.
+Stock, work points, usefulness and an absolute tile patch commit together
+in world metadata; the saved farm layout carries a matching receipt.
+Recovery replays only unacknowledged patches absent from the durable layout,
+so failed layout or acknowledgement writes cannot duplicate payments or
+overwrite later saved tile edits. Only clock edges schedule these jobs.
+Active family plot work uses the same tile validation and grant rules.
+Feeding troughs, processors, baby care, adoption/name prompts and more
+complete NPC schedules are still pending, as are household access and cabin
+expansion.
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

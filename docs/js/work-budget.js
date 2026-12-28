@@ -24,6 +24,7 @@
   let purse = 0; // Taku'a's prepaid wages in gold.
   let mining = null; // { floor, perDay } or null
   let minedToday = 0;
+  let lastInactivePlotHour = -1; // Durable crop-work clock receipt survives character switching.
   let lastInactiveLivestockHour = -1; // Preserve the detached chore receipt across active-character save cycles.
   let log = {}; // day -> worker id -> what they did -> { count, points }; the Household tab's last-week list.
   const LOG_DAYS = 7;
@@ -171,7 +172,7 @@
     return debug.lastMine;
   }
 
-  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday, lastInactiveLivestockHour, log: JSON.parse(JSON.stringify(log)) }; }
+  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday, lastInactiveLivestockHour, lastInactivePlotHour, log: JSON.parse(JSON.stringify(log)) }; }
   function restore(saved) {
     day = num(saved?.day);
     energy = saved?.energy && typeof saved.energy === 'object' ? { ...saved.energy } : {};
@@ -179,6 +180,7 @@
     mining = saved?.mining?.floor ? { floor: Number(saved.mining.floor), perDay: Number(saved.mining.perDay) || MINE_PER_DAY[1] } : null;
     minedToday = Math.max(0, num(saved?.minedToday));
     lastInactiveLivestockHour = num(saved?.lastInactiveLivestockHour, -1);
+    lastInactivePlotHour = num(saved?.lastInactivePlotHour, -1);
     log = saved?.log && typeof saved.log === 'object' ? JSON.parse(JSON.stringify(saved.log)) : {};
   }
 
