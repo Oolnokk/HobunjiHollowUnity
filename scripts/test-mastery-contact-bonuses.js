@@ -35,12 +35,15 @@ const target = { health: 50 };
 const hit = () => window.CombatAttackEvents.hit(null, { attacker: player, target, abilityId: 'swingCombo', weaponKey: 'axe', actualDamage: 3 });
 hit();
 hit();
-assert.deepEqual(applied, [['exposed', 8]], 'one proc per cooldown per target');
+assert.deepEqual(applied, [['exposed', 2]], 'one proc per cooldown per target');
 now += 4001;
 hit();
 assert.equal(applied.length, 2);
 window.CombatAttackEvents.hit(null, { attacker: {}, target: { health: 5 }, abilityId: 'swingCombo', weaponKey: 'axe' });
 assert.equal(applied.length, 2, 'another actor never borrows the player weapon mastery');
+
+const heavyExposed = progression.getTree('chargedBreaker', 'sharp')[1].find(option => option.quickBonusDebuff?.id === 'exposed');
+assert.equal(heavyExposed.quickBonusDebuff.stacks, undefined, 'only combos are lightened; held attacks keep the standard contact grant');
 
 assert.ok(progression.abilityScale('chargedBreaker') > 1 && progression.abilityScale('acceleratingFlurry') < 1);
 console.log('mastery contact bonuses: ok');

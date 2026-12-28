@@ -7,7 +7,7 @@ const extensions=['drunkenFooting','drunkenHealth','corrodedHealth','woundedHeal
 const late=read('docs/js/combat/combat-core.js')+read('docs/js/combat/combat-corroded-health.js')+read('docs/js/amphibious-fishing.js');
 for(const id of extensions)assert.ok(late.includes(id),'extension removed: '+id);
 const expected=[...ids('AFFLICTIONS'),...ids('TIMED_DEBUFFS'),...extensions,'exhausted','blackStamina',
-  ...['Combo','Quick','Held'].flatMap(type=>[`moralized${type}Stamina`,`tempered${type}`,`hyped${type}`])].sort(); // Generated per attack type.
+  ...['Combo','Quick','Held'].flatMap(type=>[`tempered${type}`,`hyped${type}`])].sort(); // Generated per attack type.
 const base='docs/config/particle-effects/',manifest=JSON.parse(read(base+'affliction-library.json')),window={};
 vm.runInNewContext(read('docs/js/particle-anatomy.js'),{window});
 assert.deepEqual(manifest.entries.map(e=>e.id).sort(),expected);

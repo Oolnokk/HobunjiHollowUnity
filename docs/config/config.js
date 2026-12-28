@@ -62,11 +62,8 @@
         unshackledStamina: '#a9dff7', // Ohthic combo tempo reserve.
         weightlessStamina: '#b5f6db', // Bottom-anchored movement reserve.
         furiousStamina: '#ec2de8',
-        moralizedComboStamina: '#ffe15a',
         temperedCombo: '#e59f48', temperedQuick: '#f0b35c', temperedHeld: '#c9822f', // Stack buffs: status icons and particles, no bar band.
         hypedCombo: '#fa69b6', hypedQuick: '#ff8fca', hypedHeld: '#e04d9d',
-        moralizedQuickStamina: '#ffc94a',
-        moralizedHeldStamina: '#fff08a',
         resoluteFooting: '#f1d27a',
         resoluteHealth: '#8fd0ff',
         mirroredHealth: '#d9f0ff',

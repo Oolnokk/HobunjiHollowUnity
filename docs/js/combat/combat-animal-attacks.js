@@ -50,15 +50,16 @@
     if (!(available > 0)) return false; // Do not normalize Stable tactics or enumerate special costs for the common unbuffed companion.
     const special = mostExpensiveCompanionSpecial(c, ctx); // No species special means Furious Stamina waits rather than forcing Guard Charge.
     if (!special) return false;
-    if (available + 0.0001 < special.cost) return false;
+    const price = Math.ceil(special.cost / 3 * 10) / 10; // Each Furious point pays three Stamina.
+    if (available + 0.0001 < price) return false;
     const now = performance.now(); // Snapshots a real-time signature cooldown that normally uses performance.now rather than attackCooldownT.
     const cooldownBefore = Math.max(0, Number(c.attackCooldownT) || 0);
     const hadRearKickCooldown = Object.hasOwn(c, '_voorgRearKickCooldownUntil');
     const rearKickRemainingMs = Math.max(0, (Number(c._voorgRearKickCooldownUntil) || 0) - now);
     if (!start(c, special.id, { ...ctx, furiousSpecial: true })) return false;
     window.StableAnimalTrainingRefinements?.prepareFuriousSpecial?.(c, special.id); // The forced move uses its existing Stable damage/affliction focus.
-    const paid = window.ResourceSystem.removeAffliction(c, 'furiousStamina', special.cost); // Consume ONLY Furious; ordinary/black Stamina and Moralized are untouched.
-    if (paid + 0.0001 < special.cost) { cancel(c); return false; }
+    const paid = window.ResourceSystem.removeAffliction(c, 'furiousStamina', price); // Consume ONLY Furious; ordinary/black Stamina and Moralized are untouched.
+    if (paid + 0.0001 < price) { cancel(c); return false; }
     c._furiousSpecial = { id: special.id, cost: paid, cooldownBefore, hadRearKickCooldown, rearKickRemainingMs };
     c._lastFuriousSpecial = { id: special.id, cost: paid, speedMultiplier: 2, state: 'active' }; // Mobile-readable combat diagnostic survives after the move ends.
     window.__farmLog?.('[furious-companion] ' + (c.id || c.creatureKey || 'animal') + ' triggered ' + special.id + ' at 2x for ' + paid + ' Furious Stamina', 'combat');

@@ -181,33 +181,6 @@
       "gameplayCycle": false
     },
     {
-      "id": "moralizedComboStamina",
-      "name": "Moralized Combo Stamina",
-      "category": "enhanced",
-      "recipe": "status-moralizedComboStamina",
-      "path": "afflictions/moralizedComboStamina.json",
-      "metaphor": "A steady upward breath of pale wind",
-      "gameplayCycle": false
-    },
-    {
-      "id": "moralizedQuickStamina",
-      "name": "Moralized Quick Stamina",
-      "category": "enhanced",
-      "recipe": "status-moralizedQuickStamina",
-      "path": "afflictions/moralizedQuickStamina.json",
-      "metaphor": "A steady upward breath of pale wind",
-      "gameplayCycle": false
-    },
-    {
-      "id": "moralizedHeldStamina",
-      "name": "Moralized Held Stamina",
-      "category": "enhanced",
-      "recipe": "status-moralizedHeldStamina",
-      "path": "afflictions/moralizedHeldStamina.json",
-      "metaphor": "A steady upward breath of pale wind",
-      "gameplayCycle": false
-    },
-    {
       "id": "resoluteFooting",
       "name": "Resolute Footing",
       "category": "enhanced",
@@ -281,7 +254,7 @@
     },
     {
       "id": "temperedCombo",
-      "name": "Tempered Combo",
+      "name": "Annealed",
       "category": "enhanced",
       "recipe": "status-temperedCombo",
       "path": "afflictions/temperedCombo.json",
@@ -290,7 +263,7 @@
     },
     {
       "id": "temperedQuick",
-      "name": "Tempered Quick",
+      "name": "Quenched",
       "category": "enhanced",
       "recipe": "status-temperedQuick",
       "path": "afflictions/temperedQuick.json",
@@ -299,7 +272,7 @@
     },
     {
       "id": "temperedHeld",
-      "name": "Tempered Held",
+      "name": "Forged",
       "category": "enhanced",
       "recipe": "status-temperedHeld",
       "path": "afflictions/temperedHeld.json",
@@ -344,7 +317,7 @@
     },
     {
       "id": "hypedCombo",
-      "name": "Hyped Combo",
+      "name": "Encore",
       "category": "enhanced",
       "recipe": "status-hypedCombo",
       "path": "afflictions/hypedCombo.json",
@@ -353,7 +326,7 @@
     },
     {
       "id": "hypedQuick",
-      "name": "Hyped Quick",
+      "name": "Double Take",
       "category": "enhanced",
       "recipe": "status-hypedQuick",
       "path": "afflictions/hypedQuick.json",
@@ -362,7 +335,7 @@
     },
     {
       "id": "hypedHeld",
-      "name": "Hyped Held",
+      "name": "Reverberation",
       "category": "enhanced",
       "recipe": "status-hypedHeld",
       "path": "afflictions/hypedHeld.json",

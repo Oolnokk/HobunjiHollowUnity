@@ -77,7 +77,17 @@
     const heavy=heavyRow(type,rank,getTree);
     const bonus=rank===2||rank===4?(getTree?.('opportunistJab',type)?.[rank-1]||[]):[];
     const seen=new Set();
-    return [...heavy,...bonus].filter(o=>o.quickBonusDebuff?.id!=='knockdown'&&!seen.has(o.effectId)&&seen.add(o.effectId)).map(authoredOption);
+    return [...heavy,...bonus].filter(o=>o.quickBonusDebuff?.id!=='knockdown'&&!seen.has(o.effectId)&&seen.add(o.effectId)).map(o=>lightOption(authoredOption(o)));
+  }
+  // Basic bites use the same light contact bonuses as humanoid combos.
+  function lightOption(option) {
+    const light=window.CombatProgression?.lightBonus?.(option);
+    if(!light||light===option)return option;
+    const relabel=window.CombatProgression.accurateLabel;
+    if(light.quickBonusDebuff)light.desc=String(option.desc).replace(/adds 8 stacks/i,'adds '+light.quickBonusDebuff.stacks+' stacks');
+    if(light.quickBonusInstantEffect)light.desc=String(option.desc).replace(/up to 6 existing/i,'up to '+light.quickBonusInstantEffect.amount+' existing');
+    if(relabel)light.label=relabel(light);
+    return light;
   }
   function row(type,id,rank,getTree=window.CombatProgression?.getTree) {
     if(!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
@@ -85,7 +95,7 @@
       const order=[0,1,2,3,4,5],first=(rank-1)%4; // Two initial choices, other natural effects taught by casks.
       const natural=[biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
       if(id!=='basic'||(rank!==2&&rank!==4))return natural;
-      return [...natural,...(getTree?.('opportunistJab','sharp')?.[rank-1]||[]).filter(o=>(o.quickBonusDebuff&&o.quickBonusDebuff.id!=='knockdown')||o.quickBonusInstantEffect).map(authoredOption)];
+      return [...natural,...(getTree?.('opportunistJab','sharp')?.[rank-1]||[]).filter(o=>(o.quickBonusDebuff&&o.quickBonusDebuff.id!=='knockdown')||o.quickBonusInstantEffect).map(o=>lightOption(authoredOption(o)))];
     }
     if(id==='basic')return basicRow(type,rank,getTree);
     const heavy=id==='guardCharge'||rank%2===1; // Guard Charge always uses ordinary rows; only signature attacks alternate with Quick Attack rows.

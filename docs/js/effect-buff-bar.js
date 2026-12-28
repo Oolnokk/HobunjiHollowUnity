@@ -118,7 +118,7 @@
   }
 
   // Resource-free stack buffs/debuffs (ResourceSystem stack effects) have no timer of their own.
-  const STACK_ICONS = Object.freeze({ furiousStamina: '🔥', unshackledStamina: '✧', weightlessStamina: '🪶', windblownStamina: '🌊', leadboundStamina: '⛰', temperedCombo: '◆', temperedQuick: '◆', temperedHeld: '◆', hypedCombo: '✦', hypedQuick: '✦', hypedHeld: '✦' });
+  const STACK_ICONS = Object.freeze({ weightlessStamina: '🪶', windblownStamina: '🌊', leadboundStamina: '⛰', temperedCombo: '◆', temperedQuick: '◆', temperedHeld: '◆', hypedCombo: '✦', hypedQuick: '✦', hypedHeld: '✦' });
   function stackEntries(actor) {
     return (window.ResourceSystem?.getStackEffects?.(actor) || []).map(effect => ({
       key: effect.id, label: effect.name, icon: STACK_ICONS[effect.id] || '✦', kind: effect.buff ? 'boon' : 'bane',

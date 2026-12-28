@@ -354,6 +354,18 @@
     }
   }
 
+  // Combos and animal basic attacks land constantly, so their contact bonuses are half of the smallest
+  // application anywhere else: a split Blindside/Mercy mastery gives 5 debuff stacks, 0.625× a burst
+  // coefficient and 3.75 points of Bleedout.
+  const LIGHT_STACKS = 2, LIGHT_BURST_SCALE = 0.3125, LIGHT_BLEEDOUT = 1.9;
+  const LIGHT_ABILITIES = Object.freeze(['swingCombo', 'pokeCombo']);
+  function lightBonus(option) {
+    if (option.quickBonusDebuff) return { ...option, light: true, quickBonusDebuff: { ...option.quickBonusDebuff, stacks: LIGHT_STACKS } };
+    if (option.quickBonusInstantEffect) return { ...option, light: true, quickBonusInstantEffect: { ...option.quickBonusInstantEffect, amount: LIGHT_BLEEDOUT } };
+    if (option.quickBonusAfflictions) return { ...option, light: true, quickBonusAfflictions: Object.fromEntries(Object.entries(option.quickBonusAfflictions).map(([id, mul]) => [id, Math.round(mul * LIGHT_BURST_SCALE * 1000) / 1000])) };
+    return option;
+  }
+
   // Attack types whose whole list used to be a few affliction strengths also get the Quick / Combo-finisher
   // bonuses at ranks 2 and 4. Appended last so saved numeric picks keep their meaning; applied on contact below.
   const BASIC_ABILITIES = Object.freeze(['swingCombo', 'pokeCombo', 'chargedBreaker', 'acceleratingFlurry', 'counterShield']);
@@ -365,14 +377,17 @@
       for (const option of donor[rank - 1]) {
         const bonus = option.quickBonusDebuff || option.quickBonusInstantEffect || option.quickBonusAfflictions;
         if (!bonus || present.has(option.effectId) || isRetiredMasteryEffect(option.effectId)) continue;
-        row.push({ ...option, desc: option.quickBonusDebuff ? `On contact, adds ${CONTACT_STACKS} stacks of ${DEBUFF_NOUN[option.quickBonusDebuff.id]} (once per ${CONTACT_COOLDOWN_MS / 1000} s per target).` : `${option.quickBonusInstantEffect ? 'On contact, realizes up to 6 existing Bleeding Health as Health loss' : 'On contact, adds its burst'} (once per ${CONTACT_COOLDOWN_MS / 1000} s per target).` });
+        const light = LIGHT_ABILITIES.includes(abilityId);
+        const text = option.quickBonusDebuff ? `On contact, adds ${light ? LIGHT_STACKS : CONTACT_STACKS} stacks of ${DEBUFF_NOUN[option.quickBonusDebuff.id]}`
+          : option.quickBonusInstantEffect ? `On contact, realizes up to ${light ? LIGHT_BLEEDOUT : 6} existing Bleeding Health as Health loss` : 'On contact, adds its burst';
+        row.push({ ...(light ? lightBonus(option) : option), desc: `${text} (once per ${CONTACT_COOLDOWN_MS / 1000} s per target).` });
       }
     }
   }
   for (const tree of Object.values(TREES)) for (const rows of Array.isArray(tree) ? [tree] : [tree.sharp, tree.blunt]) {
     for (const row of rows) for (const option of row) option.label = accurateLabel(option);
   }
-  for (const effect of effectCatalog.values()) effect.label = accurateLabel(Object.values(TREES).flatMap(tree => (Array.isArray(tree) ? tree : [...tree.sharp, ...tree.blunt]).flat()).find(option => option.effectId === effect.id) || effect);
+  for (const effect of effectCatalog.values()) effect.label = accurateLabel(Object.values(TREES).flatMap(tree => (Array.isArray(tree) ? tree : [...tree.sharp, ...tree.blunt]).flat()).find(option => option.effectId === effect.id && !option.light) || effect);
 
   for (const effect of effectCatalog.values()) {
     effect.unlockRanks = {}; // Loot omits combinations already offered among the two initial choices everywhere this bonus is supported.
@@ -438,7 +453,7 @@
     for (const [id, mul] of Object.entries(option.afflictions || {})) parts.push(`+${contactCount(mul * scale * power * mastery)} ${names(id)} per hit (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power${scale !== 1 ? `, ×${scale} for this attack` : ''})`);
     for (const [id, mul] of Object.entries(option.quickBonusAfflictions || {})) parts.push(`+${contactCount(mul * power * mastery)} ${names(id)} per burst (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power, before the attack's condition multiplier)`);
     if (option.quickBonusDebuff) {
-      const id = option.quickBonusDebuff.id, stacks = BASIC_ABILITIES.includes(abilityId) || abilityId.endsWith('Finisher') ? CONTACT_STACKS : abilityId === 'rangedHeadshot' ? 16 : window.Combat.quickAttackData?.conditionMasteryStacks?.(window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey) ?? CONTACT_STACKS;
+      const id = option.quickBonusDebuff.id, stacks = option.quickBonusDebuff.stacks ?? (BASIC_ABILITIES.includes(abilityId) || abilityId.endsWith('Finisher') ? CONTACT_STACKS : abilityId === 'rangedHeadshot' ? 16 : window.Combat.quickAttackData?.conditionMasteryStacks?.(window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey) ?? CONTACT_STACKS);
       parts.push(`${stacks} stacks of ${DEBUFF_NOUN[id] || id} for ${option.quickBonusDebuff.durationS} s`);
     }
     return parts.join('; ');
@@ -688,7 +703,7 @@
     ready.set(abilityId, now + CONTACT_COOLDOWN_MS);
     const power = res.attackPowerForAttack?.(event) ?? DEFAULT_ATTACK_POWER;
     for (const [id, mul] of afflictions) res.addAffliction(target, id, mul * power);
-    for (const debuff of effects.quickBonusDebuffs) res.applyTimedDebuff?.(target, debuff.id, debuff.durationS, { stacks: CONTACT_STACKS, power: debuff.power, source: 'Mastery' });
+    for (const debuff of effects.quickBonusDebuffs) res.applyTimedDebuff?.(target, debuff.id, debuff.durationS, { stacks: debuff.stacks ?? CONTACT_STACKS, power: debuff.power, source: 'Mastery' });
     for (const effect of effects.quickBonusInstantEffects) if (effect.id === 'bleedout') res.bleedOut?.(target, effect.amount * (effect.power ?? 1), { source: 'Mastery' });
   }
 
@@ -1034,7 +1049,7 @@
   }
   window.CombatProgression = {
     discoverLessonEffects, discoverLearnedEffects, discoverDefaultEffects,
-    accurateLabel, provenanceFor, effectsFor, isOptionDiscovered, describeNumbers, applyContactBonuses, abilityScale,
+    accurateLabel, lightBonus, provenanceFor, effectsFor, isOptionDiscovered, describeNumbers, applyContactBonuses, abilityScale,
     BASIC_ABILITIES,
     isWeaponTyped,
     getTree, getTreeForTool, lessonTypesForOption, getOptionBySavedIndex,

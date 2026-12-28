@@ -99,28 +99,23 @@
   // Buffs that help attacks are one per attack type, so no weapon can feed an
   // attack from its own Flourish (see combat-enchantments.js's allowedSlots).
   const ATTACK_TYPES = Object.freeze({
-    Combo: Object.freeze({ label: "Combo", kinds: /^combatCombo$/ }),
-    Quick: Object.freeze({ label: "Quick Attack", kinds: /^combatQuickAttack$/ }),
-    Held: Object.freeze({ label: "Held attack", kinds: /^offensiveHeld(Charge|Flurry)$/ }),
+    Combo: Object.freeze({ label: "Combo", kinds: /^combatCombo$/, tempered: "Annealed", hyped: "Encore" }),
+    Quick: Object.freeze({ label: "Quick Attack", kinds: /^combatQuickAttack$/, tempered: "Quenched", hyped: "Double Take" }),
+    Held: Object.freeze({ label: "Held attack", kinds: /^offensiveHeld(Charge|Flurry)$/, tempered: "Forged", hyped: "Reverberation" }),
   });
   const UNTYPED_ATTACK_KINDS = /^(combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/; // NPC and animal strikes have no slot; any attack-type buff helps them.
   const attackKindMatches = (type, kind) => ATTACK_TYPES[type].kinds.test(kind) || UNTYPED_ATTACK_KINDS.test(kind);
 
   function attackTypeEffects() {
     const out = {};
-    for (const [type, { label }] of Object.entries(ATTACK_TYPES)) {
-      out[`moralized${type}Stamina`] = {
-        name: `Moralized ${type} Stamina`, resource: "stamina", extend: "currentBack", priority: 35, recovers: false, enhanced: true,
-        family: "enhanced", tags: ["enhanced", "moralized"],
-        desc: `Enhanced Stamina that only ${label}s spend, worth three ordinary Stamina per point.`,
-      };
+    for (const [type, { label, tempered, hyped }] of Object.entries(ATTACK_TYPES)) {
       out[`tempered${type}`] = {
-        name: `Tempered ${type}`, resource: null, stack: true, maxStacks: 50, priority: 38, recovers: false, enhanced: true,
+        name: tempered, resource: null, stack: true, maxStacks: 50, priority: 38, recovers: false, enhanced: true,
         family: "enhanced", tags: ["enhanced", "hronal"],
         desc: `Stacking buff. ${label}s gain +2% Attack Power (affliction buildup) per stack, up to +100%, and use up one stack per point of Stamina they cost.`,
       };
       out[`hyped${type}`] = {
-        name: `Hyped ${type}`, resource: null, stack: true, maxStacks: 100, priority: 37, recovers: false, enhanced: true,
+        name: hyped, resource: null, stack: true, maxStacks: 100, priority: 37, recovers: false, enhanced: true,
         family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
         desc: `Stacking buff. A ${label} that costs no more Stamina than you have stacks uses them up to trigger a rapid second strike at 2% power per stack spent.`,
       };
@@ -128,7 +123,7 @@
     return out;
   }
   // Older saves and configs used one all-attack reserve; keep those ids readable.
-  const LEGACY_AFFLICTION_IDS = Object.freeze({ moralizedStamina: "moralizedComboStamina", temperedFooting: "temperedCombo", hypedStamina: "hypedCombo" });
+  const LEGACY_AFFLICTION_IDS = Object.freeze({ moralizedStamina: "unshackledStamina", moralizedComboStamina: "unshackledStamina", moralizedQuickStamina: "unshackledStamina", moralizedHeldStamina: "furiousStamina", temperedFooting: "temperedCombo", hypedStamina: "hypedCombo" });
   const HYPED_IDS = Object.freeze(Object.keys(ATTACK_TYPES).map(type => `hyped${type}`));
 
   const AFFLICTIONS = {
@@ -213,14 +208,14 @@
       desc: "Slow-burning Health buildup from Living Flame. Additional Kindling can ignite the whole stack, and ordinary Burning always converts it into equivalent Burning Health."
     },
     furiousStamina: {
-      name: "Furious", resource: null, stack: true, maxStacks: 100, priority: 36, recovers: false, enhanced: true,
+      name: "Furious Stamina", resource: "stamina", extend: "currentBack", priority: 36, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "fury"],
-      desc: "Stacking buff. Offensive Held attacks gain +2% speed per stack, up to +200%, and use up one stack per point of Stamina they cost."
+      desc: "Enhanced Stamina that only Held attacks spend, worth three ordinary Stamina per point. Held attacks also gain +2% speed per point held, up to +200%.",
     },
     unshackledStamina: {
-      name: "Unshackled", resource: null, stack: true, maxStacks: 100, priority: 37, recovers: false, enhanced: true,
+      name: "Unshackled Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "ohthic", "tempo"],
-      desc: "Stacking buff. Combo attacks gain +2% speed per stack, up to +200%, and use up one stack per point of Stamina they cost."
+      desc: "Enhanced Stamina that only Combos spend, worth three ordinary Stamina per point. Combos also gain +2% speed per point held, up to +200%.",
     },
     weightlessStamina: {
       name: "Weightless", resource: null, staminaPaced: true, stack: true, maxStacks: 100, priority: 32, recovers: true, enhanced: true,
@@ -290,11 +285,14 @@
     ...attackTypeEffects()
   };
 
+  // Stamina that only one attack type spends, three points of cost per point, and that speeds that type while held.
+  const enhancedTempo = type => Object.freeze({
+    resource: "stamina", conversionRate: 3, normalPriority: 5, beneficialPriority: 130, tempoMultiplier: 3,
+    requiresBeneficialTransaction: true, benefitsTransaction: tx => ATTACK_TYPES[type].kinds.test(String(tx?.tempoActionKind || tx?.actionKind || "")),
+  });
   const ENHANCED_RESOURCE_DEFS = Object.freeze({
-    ...Object.fromEntries(Object.keys(ATTACK_TYPES).map(type => [`moralized${type}Stamina`, Object.freeze({
-      resource: "stamina", conversionRate: 3, normalPriority: 50, requiresBeneficialTransaction: true,
-      benefitsTransaction: tx => attackKindMatches(type, String(tx?.actionKind || "")),
-    })])),
+    furiousStamina: enhancedTempo("Held"),
+    unshackledStamina: enhancedTempo("Combo"),
     resoluteFooting: Object.freeze({ resource: "footing", conversionRate: 3, normalPriority: 50 }),
     resoluteHealth: Object.freeze({ resource: "health", conversionRate: 3, normalPriority: 50 }),
     mirroredHealth: Object.freeze({ resource: "health", conversionRate: 1, normalPriority: 30 }),
@@ -314,8 +312,6 @@
   // Stack buffs an attack uses up when it pays Stamina. They never pay the cost.
   const attackBuff = (type, extra) => Object.freeze({ benefitsTransaction: tx => attackKindMatches(type, String(tx?.actionKind || "")), ...extra });
   const ATTACK_BUFF_DEFS = Object.freeze({
-    furiousStamina: attackBuff("Held", { tempoMultiplier: 3, benefitsTransaction: tx => ATTACK_TYPES.Held.kinds.test(String(tx?.tempoActionKind || tx?.actionKind || "")) }),
-    unshackledStamina: attackBuff("Combo", { benefitsTransaction: tx => ATTACK_TYPES.Combo.kinds.test(String(tx?.tempoActionKind || tx?.actionKind || "")) }),
     ...Object.fromEntries(Object.keys(ATTACK_TYPES).flatMap(type => [
       [`tempered${type}`, attackBuff(type)],
       [`hyped${type}`, attackBuff(type, { hyped: true, benefitsTransaction: tx => attackKindMatches(type, String(tx?.actionKind || "")) && String(tx?.abilityId || "") !== "thrownWeapon" })], // Thrown/ranged shots use a separate projectile pipeline and cannot swing twice.
@@ -1596,9 +1592,7 @@
       if (entry.id === "pactHealth") {
         addAffliction(entity, "soulweightedHealth", removed); // The borrowed shield's debt is charged only when it is actually consumed.
       }
-      if (entry.id.startsWith("moralized")) {
-        window.EnchantmentSystem?.logEvent?.(`${removed} ${AFFLICTIONS[entry.id].name} paid ${round1(actualEffectivePaid)} Stamina`);
-      }
+      if (tempo > 1) window.EnchantmentSystem?.logEvent?.(`${AFFLICTIONS[entry.id].name} paid ${round1(actualEffectivePaid)} Stamina and sped up ${transaction.actionKind} ×${tempo}`);
     }
 
     const enhancedPaid = round1(requested - remaining);
@@ -1614,7 +1608,7 @@
   }
 
   // Lets attacks use up their stack buffs. Buffs are reported in `consumed`
-  // (Hyped's echo and Furious' tempo read them) but never reduce the cost.
+  // (Hyped's echo reads them) but never reduce the cost.
   function spendAttackBuffs(entity, requested, hypedRequired, transaction, consumed, tempoSnapshot, pools) {
     if (!(requested > 0) || !entity) return;
     let temperedStacks = 0;
@@ -1627,9 +1621,7 @@
       if (id.startsWith("tempered")) temperedStacks = Math.max(temperedStacks, amount);
       const removed = removeAffliction(entity, id, round1(Math.min(requested, amount)));
       if (!(removed > 0)) continue;
-      const tempo = def.tempoMultiplier ? tempoSnapshot : 1;
-      consumed.push({ id, rawConsumed: removed, effectivePaid: 0, conversionRate: 1, tempoMultiplier: tempo, benefitsTransaction: true });
-      if (tempo > 1) window.EnchantmentSystem?.logEvent?.(`Furious accelerated ${transaction.actionKind === "offensiveHeldCharge" ? "charge segment" : "flurry segment"} ×${tempo}`);
+      consumed.push({ id, rawConsumed: removed, effectivePaid: 0, conversionRate: 1, tempoMultiplier: 1, benefitsTransaction: true });
     }
     if (/attack|combo|held|melee|special/i.test(String(transaction.actionKind || ""))) temperedSnapshots.set(entity, temperedStacks);
   }
