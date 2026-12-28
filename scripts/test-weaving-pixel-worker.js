@@ -47,19 +47,21 @@ async function run(){
   let seed=123456789;
   function rnd(n){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n;}
   for(let t=0;t<24;t++){
-    const width=12+rnd(9),height=11+rnd(8),n=width*height,direct=t%4===0,pad=direct?0:15,maskWidth=width+2*pad,maskHeight=height+2*pad;
+    const width=12+rnd(9),height=11+rnd(8),n=width*height,direct=t%4===0,hasEngraving=t%3===0,pad=direct?0:hasEngraving?20:15,maskWidth=width+2*pad,maskHeight=height+2*pad;
+    const engraving=hasEngraving?{cellMask:Uint8Array.from({length:n},()=>rnd(7)>0?1:0),massMask:Uint8Array.from({length:n},()=>rnd(3)===0?1:0),outline:Uint8Array.from({length:n},()=>rnd(11)===0?1:0)}:null;
     const count=direct?1:t%3===0?4:2,overpassIndex=count>1&&t%2===0?count-1:-1;
     const masks=Array.from({length:count},(_,i)=>({alpha:Uint8Array.from({length:maskWidth*maskHeight},()=>rnd(7)<3?1:0),separator:i%2===0?Uint8Array.from({length:maskWidth*maskHeight},()=>rnd(11)===0?1:0):null}));
-    const recipe={width,height,pad,maskWidth,directMaskPass:direct,fusedCount:overpassIndex>=0?overpassIndex:count,overpassIndex,anchored:masks.map((_,i)=>i%2===0),continuousSurface:t%5===0,inkOnly:t%7===0,primaryRgb:[58,159,119],overpassRgb:overpassIndex>=0?[207,64,81]:null,outlineWidth:.75,clearanceWidth:3,debugLabel:'woven-motif',config:pure.ColorFill.shadeFillConfig(),shadeSourceData:t%2===0?Uint8ClampedArray.from({length:4*n},()=>rnd(255)):null,masks};
+    const recipe={width,height,pad,maskWidth,directMaskPass:direct,fusedCount:overpassIndex>=0?overpassIndex:count,overpassIndex,anchored:masks.map((_,i)=>i%2===0),continuousSurface:t%5===0,inkOnly:t%7===0,primaryRgb:[58,159,119],overpassRgb:overpassIndex>=0?[207,64,81]:null,outlineWidth:.75,clearanceWidth:3,debugLabel:'woven-motif',config:pure.ColorFill.shadeFillConfig(),engraving,shadeSourceData:t%2===0?Uint8ClampedArray.from({length:4*n},()=>rnd(255)):null,masks};
     const original=Uint8ClampedArray.from({length:4*n},()=>rnd(256));
     const actual=new Uint8ClampedArray(original),expected=new Uint8ClampedArray(original);
     await math.composeWeavingPixels(expected,{...recipe,masks:undefined},i=>masks[i],async()=>{});
     await api.processPixels('weaving-compose',actual,recipe,()=>{throw Error('unexpected worker fallback')},{waitForWorker:true,prepareArgs:async copy=>{
       const next=[];for(const m of masks)next.push({alpha:await copy(m.alpha),separator:m.separator?await copy(m.separator):null});
-      return {...recipe,masks:next,shadeSourceData:recipe.shadeSourceData?await copy(recipe.shadeSourceData):null};
+      return {...recipe,masks:next,engraving:engraving?{cellMask:await copy(engraving.cellMask),massMask:await copy(engraving.massMask),outline:await copy(engraving.outline)}:null,shadeSourceData:recipe.shadeSourceData?await copy(recipe.shadeSourceData):null};
     }});
     assert.deepEqual(actual,expected,'composite parity '+t);
     assert.equal(masks[0].alpha.length,maskWidth*maskHeight,'caller masks remain attached');
+    if (engraving) assert.equal(engraving.massMask.length,n,'engraving masks survive worker transfer for subsequent passes');
     const args={width,height,direct,invert:!direct&&t%4===0,fixed:t%3===0,thickness:t%7-3};
     const motif=new Uint8ClampedArray(24+2*n);for(let i=0;i<n;i++)motif[24+i]=rnd(5)<2?1:0;
     const expectedMotif=new Uint8ClampedArray(motif);math.prepareWeavingMotifBuffer(expectedMotif,args);
@@ -81,6 +83,30 @@ async function run(){
   assert.equal(api.hitchContext().weaving.motif.fallbackJobs,1);
   assert.equal(api.hitchContext().workerState,'failed-fallback');
   assert.equal(api.hitchContext().workerSlotKind,null);
+  // A single motif pixel appears at the original location and exactly +5,+5 inside an engraved mass.
+  {
+    const width=20,height=16,n=width*height,pad=20,maskWidth=width+2*pad;
+    const at=(x,y)=>y*width+x;
+    const data=new Uint8ClampedArray(n*4),shading=new Uint8ClampedArray(n*4);
+    for(let p=0;p<n;p++){data.set([100,100,100,255],p*4);shading.set([180,180,180,255],p*4);}
+    const engraving={cellMask:new Uint8Array(n).fill(1),massMask:new Uint8Array(n),outline:new Uint8Array(n)};
+    engraving.massMask[at(9,7)]=1; engraving.massMask[at(10,7)]=1;
+    engraving.outline[at(10,7)]=1; shading.set([0,0,0,255],at(10,7)*4);data.set([0,0,0,255],at(10,7)*4);
+    shading.set([60,60,60,255],at(9,7)*4);data.set([60,60,60,255],at(9,7)*4);
+    const alpha=new Uint8Array(maskWidth*(height+2*pad));
+    alpha[(2+pad)*maskWidth+4+pad]=1; alpha[(2+pad)*maskWidth+5+pad]=1;
+    const recipe={width,height,pad,maskWidth,directMaskPass:false,fusedCount:1,overpassIndex:-1,anchored:[true],continuousSurface:false,inkOnly:false,primaryRgb:[240,100,50],overpassRgb:null,outlineWidth:0,clearanceWidth:0,debugLabel:'engraving-fixture',config:pure.ColorFill.shadeFillConfig(),shadeSourceData:shading,engraving,masks:[{alpha,separator:null}]};
+    await math.composeWeavingPixels(data,recipe);
+    assert.equal(data[at(4,2)*4],240,'uncarved motif stays in its authored position');
+    assert.equal(data[at(9,7)*4],80,'motif shifts inside and takes the darker engraved shade');
+    assert.equal(data[at(10,7)*4],0,'engraved outline is not painted over');
+    assert.equal(data[at(8,7)*4],100,'no displacement outside the engraved mass');
+    const directAlpha=new Uint8Array(n);directAlpha[at(9,7)]=1;directAlpha[at(10,7)]=1;
+    const directData=new Uint8ClampedArray(data);
+    await math.composeWeavingPixels(directData,{...recipe,pad:0,maskWidth:width,directMaskPass:true,primaryRgb:[90,240,90],masks:[{alpha:directAlpha,separator:null}]});
+    assert.equal(directData[at(9,7)*4+1],80,'exact authored trim is shaded but not translated');
+    assert.equal(directData[at(10,7)*4],0,'exact trim also preserves carved outline');
+  }
   console.log('ok - weaving worker protocol, exact raster parity, contention and fallback');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});
