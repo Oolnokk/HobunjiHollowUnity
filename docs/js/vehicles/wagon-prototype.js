@@ -10,6 +10,7 @@
   let heldBack = 0;      // Seconds the stick has been held back while already stopped, before reversing.
   let intent = 0;        // Where the driver is heading (the mount system's cruise heading).
   let presses = {};      // Accelerate / jump presses waiting for the next step.
+  let tipped = false;    // Crouch toggles riding on its side, for when the automatic squeeze misjudges.
   let claimed = false;
   let wheelHold = null;
   let landed = 0;
@@ -85,7 +86,11 @@
     const stride = Math.hypot(x - fromX, z - fromZ);
     return Math.abs(y - height(fromX, fromZ)) > def().maxStep + stride; // Cliffs stop it, ramps do not.
   }
-  const env = { blocked, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: groundY, rock: rockAt };
+  // Tile data for the squeeze: does this tile stop a wheel, coming from that neighbour? Trees and cliffs do.
+  // Rocks are ridden over, so they are not walls; a step up or down the animal cannot take is.
+  const wall = (col, row, fromCol, fromRow) => blocked(col + 0.5, row + 0.5, 0.02, fromCol + 0.5, fromRow + 0.5, undefined, true)
+    || Math.abs(groundY(col + 0.5, row + 0.5) - groundY(fromCol + 0.5, fromRow + 0.5)) > def().maxStep + 0.2;
+  const env = { blocked, wall, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: groundY, rock: rockAt };
 
   // ── Model ────────────────────────────────────────────────────────
   // Built from furniture parts (ProceduralFurniture.buildPartMesh): every face is flat, so each gets one inked PNG
@@ -393,7 +398,7 @@
     if (riding() || !nearWagon()) return false;
     if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return refuse('Dismount first.');
     seat = 0;
-    heldBack = 0; presses = {};
+    heldBack = 0; presses = {}; tipped = false;
     intent = rig.sim.heading;
     rebase = true;
     placeRider();
@@ -504,6 +509,7 @@
       { actionId: 'action3', label: 'Hold: wagon', hudIcon: '🛞', showInArch: true, priorityClass: 'equippedUtility', onPress: pressWheel, onRelease: releaseWheel },
       { actionId: 'dodge', label: 'Accelerate wagon', priorityClass: 'mounted', onPress: () => press('accelerate') },
       { actionId: 'jump', label: 'Jump wagon', priorityClass: 'mounted', onPress: () => press('jump') },
+      { actionId: 'crouch', label: 'Tip wagon', priorityClass: 'mounted', onPress: () => { if (driving()) tipped = !tipped; return true; } },
     ]);
   }
 
@@ -512,7 +518,7 @@
   // then reverses.
   function driverInput(dt) {
     const sim = rig.sim;
-    const out = { steer: 0, cruiseSpeed: (window.Mounts?.mountedTopSpeedPxS?.() || 0) / deps.TILE, ...presses };
+    const out = { steer: 0, tip: tipped, cruiseSpeed: (window.Mounts?.mountedTopSpeedPxS?.() || 0) / deps.TILE, ...presses };
     presses = {};
     const keys = deps.getKeyboardVector();
     let ix = 0, iy = 0;
@@ -554,7 +560,7 @@
   // Called from updateMovement. Returns true while the player is seated (walking is skipped).
   function update(dt) {
     if (!rig) return false;
-    if (rig.area !== deps.getCurrentArea()) { if (riding()) { seat = null; refreshHud(); } syncClaims(); return false; }
+    if (rig.area !== deps.getCurrentArea()) { rig.sim.cruising = false; rig.sim.boost = 0; if (riding()) { seat = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
     // With nobody at the reins the animal carries on, so a passenger can feel the ride.
     const input = driving() ? driverInput(dt) : {};

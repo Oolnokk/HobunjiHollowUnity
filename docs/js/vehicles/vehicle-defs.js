@@ -17,7 +17,7 @@
     wheatRecoverSeconds: 3.3,
     reverseSpeed: RUN * 0.3,
     // Self-steering round things in the way, and rolling onto its side to slip through gaps.
-    assist: { reach: 2.6, rate: 2.2, narrowRadius: 0.44, rollSpeed: 7, hold: 0.45 },
+    assist: { reach: 2.6, rate: 2.2, narrowRadius: 0.36, rollSpeed: 7, hold: 0.45 },
     wheelTrack: 1.52,      // Between the wheels; a low rock under one of them tips the wagon.
     beamHeight: 0.55,      // The drawbar the wagon rolls around.
     // Jump: animal, hitch and axle each leave the ground in turn and fall on their own, so both hinges see-saw.
@@ -43,7 +43,7 @@
       speed: 0.93,         // A little speed scrubbed off.
     },
     // Collision circles. `at` is distance behind the hitch (negative = ahead). Narrower than the art on purpose.
-    body: [{ at: -1.05, r: 0.45 }, { at: 0.85, r: 0.62 }, { at: 1.9, r: 0.62 }],
+    body: [{ at: -1.05, r: 0.36 }, { at: 0.85, r: 0.62 }, { at: 1.9, r: 0.62 }],
     // Seat offsets from the axle: forward, right, top of seat above ground.
     seats: [
       { id: 'driver', label: 'Driver', fwd: 0.75, right: -0.36, height: 0.92, drives: true },

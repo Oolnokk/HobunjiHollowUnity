@@ -81,7 +81,8 @@
 
   function renderToolIcon(parent, def) {
     const isFlute = def?.sprite === 'assets/toolsprites/flute.png'; // Routes only this slender, matte-backed PNG through the special full-height icon renderer.
-    const source = isFlute ? def.sprite : (deps.metalToolImgSrc?.(def) || def?.sprite); // Metal tools keep their authored finish.
+    // A modular weapon's `sprite` is a texture key, not a file: show its emoji until the tinted art is built (the panel then rebuilds).
+    const source = isFlute ? def.sprite : (deps.metalToolImgSrc?.(def) || (def?.modular ? '' : def?.sprite)); // Metal tools keep their authored finish.
     const image = document.createElement('img'); // Preserves existing inventory sizing and accessibility.
     image.className = 'ies-sprite'; image.alt = def.label;
     image.crossOrigin = 'anonymous';

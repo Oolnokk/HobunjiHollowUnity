@@ -16,11 +16,16 @@ const tap = (state, key, env = open) => sim.step(state, { [key]: true }, env, 1 
 const bend = s => Math.atan2(Math.sin(s.wagonHeading - s.heading), Math.cos(s.wagonHeading - s.heading));
 function cruising(env = open) { return run(make(), drive, env, 4); }
 
-test('it drives only while asked: no autorun', () => {
-  const s = run(make(), drive, open, 2);
-  assert.ok(Math.abs(s.speed - cruise) < 0.01);
-  run(s, {}, open, 2);
-  assert.equal(s.speed, 0);
+test('it starts braked, then runs on by itself until braked or backed', () => {
+  assert.equal(run(make(), {}, open, 2).speed, 0);
+  for (const stop of [{ brake: true }, { reverse: true }]) {
+    const s = run(make(), drive, open, 2);
+    run(s, {}, open, 2);
+    assert.ok(Math.abs(s.speed - cruise) < 0.01, 'still running with the stick let go');
+    run(s, stop, open, 0.3);
+    run(s, {}, open, 2);
+    assert.ok(s.speed <= 0.01 && !s.cruising);
+  }
 });
 
 test('rough ground is slower than road', () => {
@@ -141,13 +146,19 @@ test('letting go fishtails once and settles back into trailing', () => {
   assert.ok(Math.abs(bend(s)) < 0.1);
 });
 
-test('with no room for the rear to swing, the wagon grips instead of passing through', () => {
+test('walls stop the animal; a drift with no room grips instead', () => {
   const s = cruising();
   const lane = { blocked: (x, z, r) => Math.abs(z) + r > 0.9, onRoad: () => true };
   run(s, { steer: 1, drive: true }, lane, 1);
-  assert.ok(sim.circles(s.def, s.x, s.z, s.heading, s.wagonHeading, s.roll).every(c => Math.abs(c.z) + c.r <= 0.9 + 1e-9));
+  const [animal] = sim.circles(s.def, s.x, s.z, s.heading, s.wagonHeading, s.roll);
+  assert.ok(Math.abs(animal.z) + animal.r <= 0.9 + 1e-9);
+  assert.equal(s.drifting, false);
 });
 
+const rows = (...blocked) => { // Tile walls: [col, row] pairs, colliding exactly as their squares.
+  const has = (c, r) => blocked.some(t => t[0] === c && t[1] === r);
+  return { ...solid((x, z, rad) => blocked.some(([c, r]) => Math.hypot(x - Math.max(c, Math.min(c + 1, x)), z - Math.max(r, Math.min(r + 1, z))) < rad)), wall: has };
+};
 const solid = test_ => ({ blocked: (x, z, r, fx, fz, airY, rocksOk) => test_(x, z, r, rocksOk), onRoad: () => true, ground: () => 0 });
 const post = (px, pz) => (x, z, r) => Math.hypot(x - px, z - pz) < r + 0.15;
 
@@ -158,24 +169,16 @@ test('it steers itself round a post in the way', () => {
   assert.ok(s.z < -0.1, 'swerved away from it');
 });
 
-test('it rolls onto its side to thread a gap too narrow to drive flat, then drops back', () => {
-  const gap = solid((x, z, r) => x + r > 7 && x - r < 8 && Math.abs(z) + r > 0.5);
-  const s = make();
-  let most = 0;
-  for (let i = 0; i < 360; i++) { sim.step(s, drive, gap, 1 / 60); most = Math.max(most, Math.abs(s.roll)); }
-  assert.ok(most > 1.4, `rolled to ${most}`);
-  assert.ok(s.x > 11, `through, at ${s.x}`);
-  assert.ok(Math.abs(s.roll) < 0.05);
-});
+const drive4 = (env, s = make()) => { let most = 0; for (let i = 0; i < 360; i++) { sim.step(s, drive, env, 1 / 60); most = Math.max(most, Math.abs(s.roll)); } return { s, most }; };
+const at = (z, heading = 0) => sim.create(0, z, heading, defs.wagon, defs.drafts.uumkaoii);
 
-test('a rock under one wheel tips the wagon without stopping it', () => {
-  const env = { ...solid(() => false), rock: (x, z) => (x > 3 && x < 4 && z > 0.4 ? 0.4 : 0) };
-  const s = make();
-  let tip = 0;
-  for (let i = 0; i < 300; i++) { sim.step(s, drive, env, 1 / 60); tip = Math.min(tip, s.rockRoll); }
-  assert.ok(tip < -0.15, `tipped ${tip}`);
-  assert.ok(Math.abs(s.rockRoll) < 0.01);
-  assert.equal(s.bumps, 0);
+test('a one-tile gap between blocked tiles tips it, lines it up, and lets it drop back after', () => {
+  const gap = rows([7, -1], [7, 1]);
+  for (const [z, heading] of [[0.5, 0], [0.1, 0], [0.9, 0], [-0.4, 0.15], [1.4, -0.15]]) {
+    const { s, most } = drive4(gap, at(z, heading));
+    assert.ok(most > 1.4 && s.x > 11, `from ${z}/${heading}: rolled ${most.toFixed(2)}, reached ${s.x.toFixed(2)}`);
+    assert.ok(Math.abs(s.roll) < 0.05);
+  }
 });
 
 test('reverse backs out the way it came, however tightly it got in', () => {
@@ -194,4 +197,54 @@ test('reverse backs out the way it came, however tightly it got in', () => {
     if (came > 2 && Math.hypot(s.x - x, s.z - z) < 0.8) stuck++;
   }
   assert.equal(stuck, 0);
+});
+
+test('an obstacle on one side only is steered round, never rolled for', () => {
+  for (const z of [0.3, 0.5, 0.7]) {
+    const wallSide = solid((x, bz, r) => x + r > 7 && x - r < 8 && bz + r > z);
+    assert.equal(drive4(wallSide).most, 0);
+  }
+});
+
+test('a two-tile gap is wide enough to drive flat', () => {
+  assert.equal(drive4(rows([7, -2], [7, 1]), at(0)).most, 0);
+});
+
+test('tip holds it on its side anywhere', () => {
+  const s = make();
+  for (let i = 0; i < 60; i++) sim.step(s, { tip: true }, solid(() => false), 1 / 60);
+  assert.ok(Math.abs(s.roll) > 1.5);
+});
+
+test('only the animal can stop it: the wagon never wedges on anything', () => {
+  // Solid for everything except a one-tile lane the animal has already walked down.
+  const lane = rows(...[...Array(30)].flatMap((_, c) => [[c, -1], [c, 1]]));
+  const s = drive4(lane, at(0.5)).s;
+  assert.ok(s.x > 15 && s.bumps === 0, `reached ${s.x}`);
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let t = 0; t < 40; t++) {
+    const posts = Array.from({ length: 60 }, () => [rnd() * 24 - 12, rnd() * 24 - 12, 0.3 + rnd() * 0.3])
+      .filter(p => Math.hypot(p[0], p[1]) > 2.5);
+    const env = solid((x, z, r) => posts.some(p => Math.hypot(x - p[0], z - p[1]) < r + p[2]));
+    const car = make(), steer = rnd() * 1.6 - 0.8;
+    for (let i = 0; i < 300; i++) sim.step(car, { drive: true, steer }, env, 1 / 60);
+    for (let i = 0; i < 60; i++) sim.step(car, { brake: true }, env, 1 / 60);
+    const before = car.travelled;
+    for (let i = 0; i < 90; i++) sim.step(car, { reverse: true }, env, 1 / 60);
+    assert.ok(car.travelled - before > 0.6, `trial ${t}: backed only ${car.travelled - before}`);
+  }
+});
+
+test('threading, the cart walks the exact line the animal did, round a one-tile corner', () => {
+  const s = make(), walked = [];
+  let worst = 0;
+  for (let i = 0; i < 300; i++) {
+    sim.step(s, { drive: true, tip: true, steer: i > 90 && i < 105 ? 1 : 0 }, solid(() => false), 1 / 60);
+    walked.push([s.x + Math.cos(s.heading) * defs.wagon.hitchToAnimal, s.z + Math.sin(s.heading) * defs.wagon.hitchToAnimal]);
+    if (i < 90 || Math.abs(s.roll) < 1) continue;
+    const axle = [s.x - Math.cos(s.wagonHeading) * defs.wagon.hitchToAxle, s.z - Math.sin(s.wagonHeading) * defs.wagon.hitchToAxle];
+    worst = Math.max(worst, Math.min(...walked.map(p => Math.hypot(p[0] - axle[0], p[1] - axle[1]))));
+  }
+  assert.ok(worst < 0.25, `cart strayed ${worst.toFixed(2)} from the line`);
 });

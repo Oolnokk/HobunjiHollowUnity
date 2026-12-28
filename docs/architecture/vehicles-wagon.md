@@ -7,14 +7,20 @@ speed, canter stamina, four seats and camera follow (`docs/js/vehicles/`,
 block walkers and does not cross map exits. The fit check (0b) is not done.
 Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
 
-**Riding (prototype; replaces the gait and stamina controls described below).** No autorun: it drives only while
-asked, turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat
+**Riding (prototype; replaces the gait and stamina controls described below).** Autorun, braked by default: one
+push forward keeps it going until a back input or hopping off settles it. It turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat
 each; a pad's confirm button stands in for Jump). Holding Action 3 aboard opens a wheel. The camera follows the
 draft animal. Reverse with the stick straight rewinds the path just driven.
 
-**Getting round things.** It swerves slightly round obstacles (`scan()` in `wagon-sim.js`), rolls 90° about the
-drawbar to thread gaps too narrow to drive flat, and tips over low rock tiles under one wheel. The animal still
-treats rocks as solid.
+**Getting round things.** It swerves slightly round obstacles (`scan()` in `wagon-sim.js`) and tips over low rock
+tiles under one wheel. The animal still treats rocks as solid. A one-tile gap is read from tile data (`findGap`):
+an open tile with a blocked tile on both sides rolls the wagon 90° about the drawbar and lines the rig up on that
+row of tiles until it is through. While threading it is no longer a hinged trailer: the animal leads and the
+shafts and wagon sit on the exact line it walked (`thread()`). A hard stick cancels the line-up. Crouch tips it by hand.
+
+**Never wedged.** Only the draft animal's footprint (under one tile) can stop the rig. The wagon tips when
+something solid is on both sides of it, and otherwise rides through whatever it clips: gameplay comes before
+realism here. Only a drift still asks for room.
 
 **Hinges, drift and jump.** The shafts pivot at the hitch and point at the animal; the wagon trails behind.
 Animal, hitch and axle each have their own height (`heights()`), leave the ground in turn and bounce on landing.
