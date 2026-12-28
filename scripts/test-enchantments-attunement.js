@@ -114,7 +114,7 @@ assert.equal(ES.flourishForSlot('tap1', 'sword'), 'sicced');
 assert.equal(ES.flourishForSlot('tap2', 'sword'), 'fury', '3. each slot holds its own Flourish');
 assert.equal(ES.flourishForSlot('hold1', 'sword'), null);
 ES.setFlourish('sword', 'tap1', 'moralized');
-assert.equal(ES.flourishForSlot('tap1', 'sword'), 'moralized', 'one Flourish per slot: setting replaces');
+assert.equal(ES.flourishForSlot('tap1', 'sword'), 'moralizedHeld', 'one Flourish per slot: setting replaces');
 assert.ok(saves > 0, 'enchantment edits persist through saveGearInventory');
 
 // 1. Two Base enchantments operate simultaneously on one hit.
@@ -171,8 +171,9 @@ ES.setFlourish('sword', 'tap1', 'moralized');
 ES.setFlourish('sword', 'tap2', 'moralized');
 ES.setFlourish('sword', 'hold1', 'moralized');
 ES.setFlourish('sword', 'hold2', 'moralized');
-const moralized = () => RS.getAffliction(player, 'moralizedStamina');
-const clearMoralized = () => RS.removeAffliction(player, 'moralizedStamina', 999);
+const MORALIZED_IDS = ['moralizedComboStamina', 'moralizedQuickStamina', 'moralizedHeldStamina'];
+const moralized = () => MORALIZED_IDS.reduce((sum, id) => sum + RS.getAffliction(player, id), 0);
+const clearMoralized = () => MORALIZED_IDS.forEach(id => RS.removeAffliction(player, id, 999));
 for (const step of [1, 2]) {
   CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboStep: step, comboFinisher: false }), { target: enemy, actualDamage: 5 });
 }
@@ -313,9 +314,9 @@ assert.equal(RS.getAffliction(bleedTarget, 'bleedingHealth'), 0);
 // ── 15: Moralized / Resolute 3:1 ──────────────────────────────────
 reset();
 const p2 = makeEntity();
-RS.addEnhancedResource(p2, 'moralizedStamina', 4);
-const pay = RS.spendStamina(p2, 12, 'test');
-assert.equal(RS.getAffliction(p2, 'moralizedStamina'), 0, '15. 4 Moralized consumed');
+RS.addEnhancedResource(p2, 'moralizedComboStamina', 4);
+const pay = RS.spendStamina(p2, 12, 'test', { actionKind: 'combatCombo' });
+assert.equal(RS.getAffliction(p2, 'moralizedComboStamina'), 0, '15. 4 Moralized consumed');
 assert.equal(pay.enhancedPaid, 12);
 assert.equal(p2.stamina, 100, '15. 4 Moralized paid all 12 Stamina');
 RS.addEnhancedResource(p2, 'resoluteFooting', 2);
@@ -328,15 +329,17 @@ assert.equal(p2.health, 100, '15. 5 Resolute Health absorb 15 Health loss');
 // ── 14: Furious Stamina snapshots the amount before payment ────────
 const p3 = makeEntity();
 RS.addEnhancedResource(p3, 'furiousStamina', 6);
-RS.addEnhancedResource(p3, 'moralizedStamina', 10);
+RS.addEnhancedResource(p3, 'moralizedComboStamina', 10);
 const charge = RS.spendStamina(p3, 12, 'charge', { actionKind: 'offensiveHeldCharge' });
 assert.equal(charge.consumed[0].id, 'furiousStamina', 'Furious outranks Moralized only for an action it benefits (priority mechanism, not a one-off check)');
 assert.ok(Math.abs(charge.tempoMultiplier - 1.12) < 1e-9, '14. pre-payment 6 Furious points give +12% tempo');
 const walk = makeEntity();
 RS.addEnhancedResource(walk, 'furiousStamina', 6);
-RS.addEnhancedResource(walk, 'moralizedStamina', 10);
+RS.addEnhancedResource(walk, 'moralizedComboStamina', 10);
 const ordinary = RS.spendStamina(walk, 12, 'dodge');
-assert.equal(ordinary.consumed[0].id, 'moralizedStamina', 'Moralized is used first for ordinary costs');
+assert.equal(ordinary.consumed.length, 0, 'a dodge spends neither attack buff');
+const comboPayment = RS.spendStamina(walk, 12, 'combo', { actionKind: 'combatCombo' });
+assert.equal(comboPayment.consumed[0].id, 'moralizedComboStamina', 'Moralized Combo pays for its own attack type');
 assert.equal(ordinary.tempoMultiplier, 1, '14. no acceleration outside offensive held actions');
 
 // ── 16: Mirrored uses actual damage ───────────────────────────────
@@ -918,7 +921,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
 {
   reset();weapon='fey-testing-blade';
   const fey=context.FeyIllusions;
-  assert(fey?.EFFECTS.feyDementedStamina&&fey?.EFFECTS.feyHypedPulse);
+  assert(fey?.EFFECTS.feyDementedStamina&&fey?.EFFECTS.feyHypedCombo);
   assert.equal(fey.debugSnapshot().registered,false,'Fey defers HUD registration until shared owner is ready');
   let feyBuffProvider=null;
   context.EffectBuffBar={registerProvider(id,callback){assert.equal(id,'fey-illusions');feyBuffProvider=callback;return true;},refresh(){}};
@@ -926,14 +929,14 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(fey.ensureBuffProvider(),true,'HUD registration stays idempotent');
   assert.equal(typeof feyBuffProvider,'function');
   const feyIds=Object.keys(ES.DEFINITIONS).filter(id=>ES.DEFINITIONS[id].alignment==='Fey');
-  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedPulse','feyPanicPulse'].sort());
+  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedCombo','feyHypedQuick','feyHypedHeld','feyPanicPulse'].sort());
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   for(const id of ['feyDementedStamina','feyPanickedStamina'])assert.equal(ES.addBase('fey-testing-blade',id),true);
   assert.equal(ES.setFlourish('fey-testing-blade','tap1','feyPanicPulse'),true);
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   const migrated=ES.cleanWeaponState({base:['feyPhantomWound','burning'],flourishes:{tap1:'feyMazeStep'}});
   same(migrated.base,['feyDementedStamina','burning'],'old Fey Base remaps on load');
-  assert.equal(migrated.flourishes.tap1,'feyHypedPulse','old Fey Flourish remaps on load');
+  assert.equal(migrated.flourishes.tap1,'feyHypedHeld','old Fey Flourish remaps on load');
   gear.weaponEnchantments['fey-mixed']=migrated;
   assert.equal(ES.getWeaponImmundanity('fey-mixed'),1,'ordinary Hronal still counts');
   assert.equal(fey.potency('fey-mixed'),1,'Fey ignores positive Immundanity');
@@ -1073,35 +1076,35 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   {
     const actor = makeEntity({ stamina: 60 });
     const tx = { actionKind: 'combatNpcMelee', abilityId: 'npcMelee' };
-    RS.addEnhancedResource(actor, 'hypedStamina', 5);
+    RS.addEnhancedResource(actor, 'hypedCombo', 5);
     const underfunded = RS.spendStamina(actor, 8, 'melee', tx);
     assert.equal(underfunded.enhancedPaid, 0, 'partial Hyped is preserved');
-    assert.equal(RS.getAffliction(actor, 'hypedStamina'), 5);
+    assert.equal(RS.getAffliction(actor, 'hypedCombo'), 5);
     assert.equal(actor.stamina, 52);
     assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor), null);
-    RS.addEnhancedResource(actor, 'hypedStamina', 3);
+    RS.addEnhancedResource(actor, 'hypedCombo', 3);
     const funded = RS.spendStamina(actor, 8, 'melee', tx);
-    assert.equal(funded.enhancedPaid, 8);
-    assert.equal(actor.stamina, 52);
+    assert.equal(funded.enhancedPaid, 0, 'Hyped stacks never pay the cost themselves');
+    assert.equal(actor.stamina, 44);
     assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor).used, 8);
-    RS.addEnhancedResource(actor, 'hypedStamina', 5);
+    RS.addEnhancedResource(actor, 'hypedCombo', 5);
     actor.stamina = 0;
     const exhausted = RS.spendStamina(actor, 8, 'melee', tx);
-    assert.equal(exhausted.enhancedPaid, 5, 'partial reserve is usable with no other Stamina');
-    assert.equal(exhausted.excess, 3);
+    assert.equal(RS.getAffliction(actor, 'hypedCombo'), 0, 'partial stacks are usable with no other Stamina');
+    assert.equal(exhausted.excess, 8);
     assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor).used, 5);
     const charging = makeEntity({ stamina: 80 });
-    RS.addEnhancedResource(charging, 'hypedStamina', 5);
+    RS.addEnhancedResource(charging, 'hypedCombo', 5);
     const slice = RS.spendStamina(charging, 1, 'charging', { actionKind: 'offensiveHeldCharge', abilityId: 'chargedBreaker', hypedMinimumCost: 10 });
     assert.equal(slice.enhancedPaid, 0, 'one tiny charge slice cannot bypass full-cost threshold');
-    assert.equal(RS.getAffliction(charging, 'hypedStamina'), 5);
+    assert.equal(RS.getAffliction(charging, 'hypedCombo'), 5);
     const rounded = makeEntity({ stamina: 50 });
-    RS.addEnhancedResource(rounded, 'hypedStamina', 8);
-    assert.equal(RS.spendStamina(rounded, 8.04, 'melee', tx).enhancedPaid, 8, 'threshold follows actual tenths-resolution cost');
+    RS.addEnhancedResource(rounded, 'hypedCombo', 8);
+    assert.equal(RS.spendStamina(rounded, 8.04, 'melee', tx).consumed[0].rawConsumed, 8, 'threshold follows actual tenths-resolution cost');
     const deadTarget = makeEntity({health:0});
     const wielder = makeEntity();
-    assert.equal(fey.apply('feyHypedPulse',deadTarget,{attacker:wielder,weaponKey:'fey-testing-blade',actualDamage:10}),true,'a qualifying lethal hit still grants Hyped to the living attacker');
-    assert.equal(RS.getAffliction(wielder,'hypedStamina'),12);
+    assert.equal(fey.apply('feyHypedCombo',deadTarget,{attacker:wielder,weaponKey:'fey-testing-blade',actualDamage:10}),true,'a qualifying lethal hit still grants Hyped to the living attacker');
+    assert.equal(RS.getAffliction(wielder,'hypedCombo'),12);
     const chargeTurn = makeEntity({angle:0,facing:0});
     RS.addAffliction(chargeTurn,'dementedStamina',9);
     randomQueue=[.99,0];
@@ -1115,9 +1118,9 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   }
 
   // Hyped pays through central stamina owner, then arms one scaled echo impact.
-  assert.equal(fey.apply('feyHypedPulse',player,{weaponKey:'fey-testing-blade',attacker:player}),true);
+  assert.equal(fey.apply('feyHypedCombo',player,{weaponKey:'fey-testing-blade',attacker:player}),true);
   const hypedPayment=RS.spendStamina(player,8,'combo attack',{actionKind:'combatCombo'});
-  assert(hypedPayment.consumed.some(x=>x.id==='hypedStamina'&&x.rawConsumed===8));
+  assert(hypedPayment.consumed.some(x=>x.id==='hypedCombo'&&x.rawConsumed===8));
   const echo=CAE.prepare({attacker:player,abilityId:'swingCombo',damage:25,rangePx:40,halfConeRad:1,knockbackPxS:100});
   assert.equal(echo.metadata.feyHypedUsed,8);
   const echoTarget=makeEntity({name:'Echo target',health:90,x:10});
@@ -1153,10 +1156,10 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(context.FeyHypedAttacks.debugSnapshot().replayCount,1,'second impact is recorded once');
   assert.equal(CAE.prepare({attacker:player,abilityId:'swingCombo'}).metadata.feyHypedUsed,undefined,'echo credit spent once');
 
-  const hypeReserved=RS.getAffliction(player,'hypedStamina');
+  const hypeReserved=RS.getAffliction(player,'hypedCombo');
   RS.spendStamina(player,2,'walking',{actionKind:'walking'});
   RS.spendStamina(player,2,'thrown spear',{actionKind:'offensiveHeldCharge',abilityId:'thrownWeapon'});
-  assert.equal(RS.getAffliction(player,'hypedStamina'),hypeReserved,'Hyped stamina is not consumed by walking or the separate projectile/ammo pipeline');
+  assert.equal(RS.getAffliction(player,'hypedCombo'),hypeReserved,'Hyped stamina is not consumed by walking or the separate projectile/ammo pipeline');
 
   // The real player's hallucination rotates the camera and movement basis,
   // not their persistent facing angle or customized camera setting.
@@ -1186,7 +1189,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
 
   // A Hyped first swing that misses still makes its paid second swing, with its
   // own present-time hit test rather than requiring a first-hit target ledger.
-  RS.addEnhancedResource(player,'hypedStamina',3);
+  RS.addEnhancedResource(player,'hypedCombo',3);
   RS.spendStamina(player,3,'combo',{actionKind:'combatCombo',abilityId:'swingCombo'});
   const whiff=CAE.prepare({attacker:player,abilityId:'swingCombo',weaponKey:weapon,damage:10,rangePx:40,halfConeRad:1,knockbackPxS:50});
   context.Combat.deps.triggerWeaponSwingVisual(.2,{anim:'thrust'});
@@ -1200,7 +1203,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   // Actual ability consumers query the committed Hyped credit before calculating
   // windup/strike durations. Once the first is already 2x, the echo must be the
   // SAME duration, not another 2x on top (which would be 4x normal).
-  RS.addEnhancedResource(player,'hypedStamina',4);
+  RS.addEnhancedResource(player,'hypedCombo',4);
   RS.spendStamina(player,4,'combo',{actionKind:'combatCombo',abilityId:'swingCombo'});
   assert.equal(context.FeyHypedAttacks.speedMultiplierForNextAction(player,'swingCombo'),2,'a funded first attack has twice the ordinary speed');
   const accelerated=CAE.prepare({attacker:player,abilityId:'swingCombo',weaponKey:weapon,damage:15,rangePx:40,halfConeRad:1,knockbackPxS:50});
@@ -1224,7 +1227,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
     assert(source.includes('setActionDuration') || source.includes('durationS, hypedMinimumCost },'),file+' must ease Demented rotation over the real action length');
   }
 
-  RS.addEnhancedResource(player,'hypedStamina',2);
+  RS.addEnhancedResource(player,'hypedCombo',2);
   RS.spendStamina(player,2,'combo',{actionKind:'combatCombo',abilityId:'swingCombo'});
   CAE.prepare({attacker:player,abilityId:'swingCombo',weaponKey:weapon,damage:10,rangePx:40,halfConeRad:1});
   const countBeforeCancel=hypedStages.length;
@@ -1237,10 +1240,10 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   const npc=makeEntity({name:'Hyped NPC',isBandit:true,health:100,stamina:100,areaId:'arena'});
   const npcTarget=makeEntity({name:'NPC opponent',health:100,x:18,areaId:'arena'});
   const nHype=context.FeyHypedAttacks;
-  RS.addEnhancedResource(npc,'hypedStamina',8);
-  const npcBefore=RS.getAffliction(npc,'hypedStamina');
+  RS.addEnhancedResource(npc,'hypedCombo',8);
+  const npcBefore=RS.getAffliction(npc,'hypedCombo');
   RS.spendStamina(npc,4,'patrol',{actionKind:'walking'});
-  assert.equal(RS.getAffliction(npc,'hypedStamina'),npcBefore,'NPC walking leaves Hyped enhanced resource untouched');
+  assert.equal(RS.getAffliction(npc,'hypedCombo'),npcBefore,'NPC walking leaves Hyped enhanced resource untouched');
   RS.spendStamina(npc,8,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   const npcPayment=nHype.claimNpcMelee(npc);
   assert.equal(npcPayment?.used,8,'NPC melee gets a separately paid Hyped transaction');
@@ -1288,7 +1291,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(npc._feyHypedNpcSequence,undefined,'completed NPC attacks release all target snapshots and stage state');
 
   // A missed first NPC swing can still hit on the second actual hit test.
-  RS.addEnhancedResource(npc,'hypedStamina',5);
+  RS.addEnhancedResource(npc,'hypedCombo',5);
   RS.spendStamina(npc,5,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   const npcNext=nHype.claimNpcMelee(npc);
   npcResults.length=0;npcStrikeCount=0;npcComplete=0;npcCanHit=false;
@@ -1305,7 +1308,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
 
   // A target changed to another map after a valid first strike is never
   // damaged by the still-scheduled independent second collision check.
-  RS.addEnhancedResource(npc,'hypedStamina',2);
+  RS.addEnhancedResource(npc,'hypedCombo',2);
   RS.spendStamina(npc,2,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   npcResults.length=0;npcStrikeCount=0;npcComplete=0;npcCanHit=true;
   const leftAreaNpc=nHype.beginNpcMelee(npc,npcOptions,nHype.claimNpcMelee(npc));
@@ -1320,7 +1323,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   npcTarget.areaId='arena'; // Restore shared fixture for subsequent cancel and ordinary combat tests.
 
   // NPC staggers/death cancel the pending echo without leaking stale status.
-  RS.addEnhancedResource(npc,'hypedStamina',3);
+  RS.addEnhancedResource(npc,'hypedCombo',3);
   RS.spendStamina(npc,3,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   const interruptedNpc=nHype.beginNpcMelee(npc,npcOptions,nHype.claimNpcMelee(npc));
   const beforeNpcCancel=hypedStages.length;
@@ -1399,7 +1402,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
       context.AudioSystem={playWeaponHitSfx(){}};
       vm.createContext(npcCombatScope);
       vm.runInContext(npcBanditSource,npcCombatScope,{filename:'combat-bandit.js#hyped-npc-integration'});
-      RS.addEnhancedResource(npcCombatant,'hypedStamina',8);
+      RS.addEnhancedResource(npcCombatant,'hypedCombo',8);
       const firstIndex=liveStages.length;
       assert.equal(npcCombatScope.fireBanditComboStep(npcCombatant,npcDef,{tap1:'swingCombo'},npcOpponent),true);
       const firstStage=liveStages[firstIndex];
@@ -1662,13 +1665,13 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(amount(blinkUser, 'currentStamina'), 7);
   close(amount(blinkUser, 'panickedStamina'), 0);
 
-  // Leadbound occupies current ordinary Stamina and never charges enhanced payments.
+  // Leadbound is a stack debuff: exertion shakes off one stack per ordinary Stamina spent.
   target.stamina = 100;
   RS.addAffliction(target, 'leadboundStamina', 50);
   close(RS.movementMultiplier(target, 'walk'), .625);
   close(RS.movementMultiplier(target, 'dodge'), .625);
   close(RS.movementMultiplier(target, 'lunge'), .625);
-  close(RS.getSegmentBox(target, 'stamina', 'leadboundStamina').leftPoints, 50);
+  assert.equal(RS.getSegmentBox(target, 'stamina', 'leadboundStamina'), null, 'stack effects draw no bar band');
   RS.addAffliction(target, 'weightlessStamina', 25);
   close(RS.movementMultiplier(target, 'walk'), .9375);
   close(RS.timedDebuffModifier(target, 'moveSpeed'), .9375);
@@ -1679,9 +1682,6 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(RS.movementMultiplier(target, 'dodge'), .9375 * .85);
   close(RS.movementMultiplier(target, 'lunge'), .9375 * .85);
   RS.clearTimedDebuff(target, 'heavy');
-  RS.addEnhancedResource(target, 'moralizedStamina', 2);
-  RS.spendStamina(target, 6, 'ordinary');
-  close(amount(target, 'leadboundStamina'), 50);
   RS.spendStamina(target, 10, 'ordinary');
   close(amount(target, 'leadboundStamina'), 40);
   close(amount(target, 'weightlessStamina'), 25);
@@ -1691,13 +1691,8 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   clear(target, 'weightlessStamina');
   target.stamina = 10;
   RS.addAffliction(target, 'leadboundStamina', 100);
-  close(amount(target, 'leadboundStamina'), 10);
-  RS.addAffliction(target, 'weightlessStamina', 10);
-  RS.spendStamina(target, 5, 'ordinary');
-  close(amount(target, 'leadboundStamina'), 5);
-  close(amount(target, 'weightlessStamina'), 10);
+  close(amount(target, 'leadboundStamina'), 100);
   clear(target, 'leadboundStamina');
-  clear(target, 'weightlessStamina');
   close(RS.movementMultiplier(target, 'walk'), 1);
 
   // Soulweight: ordinary direct Health loss drains ordinary Stamina, no debt.
@@ -1723,11 +1718,11 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
 
   const flourishes = [
     ['stormRenewal', 'currentStamina', 8.8, 2.2],
-    ['bedrock', 'temperedFooting', 11, 2.8],
+    ['temperedQuick', 'temperedQuick', 11, 2.8],
     ['blackBargain', 'pactHealth', 8.8, 2.2],
   ];
   for (const [id, status, full, quarter] of flourishes) {
-    assert(RS.ENHANCED_RESOURCE_DEFS[status]);
+    assert(RS.ENHANCED_RESOURCE_DEFS[status] || RS.ATTACK_BUFF_DEFS[status]);
     equip([], { tap1: id });
     hit({ comboFinisher: false });
     close(amount(attacker, status), 0);
@@ -1755,22 +1750,26 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(amount(attacker, 'currentStamina'), 3);
   clear(attacker, 'currentStamina');
 
-  attacker.footing = 50; attacker.stamina = 20;
-  RS.addEnhancedResource(attacker, 'temperedFooting', 50);
+  attacker.footing = 50; attacker.stamina = 40;
+  RS.addEnhancedResource(attacker, 'temperedCombo', 50);
+  RS.spendStamina(attacker, 6, 'combo attack', { actionKind: 'combatCombo' });
+  close(attacker.stamina, 34);
+  close(amount(attacker, 'temperedCombo'), 44);
   close(RS.attackPowerForAttack({ attacker, attackPower: 12 }), 24);
   const overCap = makeEntity();
-  RS.addEnhancedResource(overCap, 'temperedFooting', 100);
-  close(RS.attackPowerForAttack({ attacker: overCap, attackPower: 12 }), 24);
+  RS.addEnhancedResource(overCap, 'temperedCombo', 100);
+  close(amount(overCap, 'temperedCombo'), 50);
+  RS.spendStamina(overCap, 4, 'quick attack', { actionKind: 'combatQuickAttack' });
+  close(RS.attackPowerForAttack({ attacker: overCap, attackPower: 12 }), 12);
+  attacker.stamina = 20;
   const victim = makeEntity();
   close(RS.applyDamage(victim, 4, { attacker, attackPower: 10, afflictionBonuses: { bleedingHealth: .5 } }), 4);
   close(amount(victim, 'bleedingHealth'), 10);
-  close(RS.spendFooting(attacker, 6), 0);
-  close(attacker.stamina, 20);
-  close(amount(attacker, 'temperedFooting'), 44);
-  RS.spendFooting(attacker, 48);
+  RS.spendFooting(attacker, 4);
   close(attacker.footing, 46);
-  close(amount(attacker, 'temperedFooting'), 0);
-  close(RS.attackPowerForAttack({ attacker, attackPower: 12 }), 12);
+  close(amount(attacker, 'temperedCombo'), 44);
+  clear(attacker, 'temperedCombo');
+  attacker.footing = 50; attacker.stamina = 20;
 
   attacker.health = 100; attacker.stamina = 50;
   RS.addEnhancedResource(attacker, 'pactHealth', 8);
@@ -1809,16 +1808,12 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   attacker.stamina = 100;
   RS.addAffliction(attacker, 'weightlessStamina', 20);
   RS.addAffliction(attacker, 'woundedStamina', 10);
-  close(RS.getSegmentBox(attacker, 'stamina', 'woundedStamina').leftPoints, 20);
-  RS.spendStamina(attacker, 70, 'ordinary');
-  close(amount(attacker, 'weightlessStamina'), 20);
-  RS.spendStamina(attacker, 10, 'ordinary');
+  close(RS.getSegmentBox(attacker, 'stamina', 'woundedStamina').leftPoints, 0);
+  RS.spendStamina(attacker, 100, 'ordinary');
   close(amount(attacker, 'woundedStamina'), 0);
   close(amount(attacker, 'weightlessStamina'), 20);
-  RS.spendStamina(attacker, 5, 'ordinary');
-  close(amount(attacker, 'weightlessStamina'), 15);
   RS.tick(attacker, 2, { staminaRegenPerSec: 0, healthRegenPerSec: 0, footingRegenPerSec: 0 });
-  assert(amount(attacker, 'weightlessStamina') < 15, 'Weightless fades on the affliction tick');
+  assert(amount(attacker, 'weightlessStamina') < 20, 'Weightless fades on the affliction tick');
   clear(attacker, 'weightlessStamina');
   equip([], { tap2: 'ancestralMercy', hold1: 'ancestralMercy', hold2: 'ancestralMercy' });
   clear(attacker, 'unshackledStamina');
@@ -1955,10 +1950,10 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     assert.ok(Math.abs(RS.getAffliction(attacker, 'kindlingHealth') - 5 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'Living Flame self-cost scales alongside enemy Burning');
   }
   for (let rank = 1; rank <= 5; rank++) {
-    gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'bedrock' }, levels: { 'bedrock@tap1': rank } } } };
+    gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'temperedHeld' }, levels: { 'temperedHeld@tap1': rank } } } };
     const attacker = makeEntity(), target = makeEntity();
     CAE.hit(CAE.prepare({ attacker, weaponKey: weapon, abilityId: 'swingCombo', slotId: 'tap1', comboStep: 3, comboFinisher: true }), { target, actualDamage: 10 });
-    assert.ok(Math.abs(RS.getAffliction(attacker, 'temperedFooting') - 10 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'ranked Tempered Flourish grant');
+    assert.ok(Math.abs(RS.getAffliction(attacker, 'temperedHeld') - 10 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'ranked Tempered Flourish grant');
   }
   gear = previousGear; weapon = previousWeapon;
   console.log('Affliction-specific formula ranks and real hit applications passed');
@@ -1967,20 +1962,20 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
 // A committed projectile carries its Base and Headshot Flourish IDs AND ranks.
 {
   const previousGear=gear, key=ES.rangedKey('crossbow');
-  gear={weaponEnchantments:{[key]:{base:['burning'],flourishes:{headshot:'bedrock'},levels:{burning:2,'bedrock@headshot':3}}}};
+  gear={weaponEnchantments:{[key]:{base:['burning'],flourishes:{headshot:'temperedHeld'},levels:{burning:2,'temperedHeld@headshot':3}}}};
   const immediate=makeEntity(), delayed=makeEntity(), target1=makeEntity(), target2=makeEntity();
   const first=ES.prepareRangedAttack(immediate,'crossbow'), second=ES.prepareRangedAttack(delayed,'crossbow');
   ES.applyRangedImpact(immediate,target1,'crossbow',10,true,first);
-  assert(RS.getAffliction(immediate,'temperedFooting')>0 && RS.getAffliction(target1,'burningHealth')>0);
+  assert(RS.getAffliction(immediate,'temperedHeld')>0 && RS.getAffliction(target1,'burningHealth')>0);
   gear.weaponEnchantments[key]={base:[],flourishes:{},levels:{}};
   ES.applyRangedImpact(delayed,target2,'crossbow',10,true,second);
-  assert.equal(RS.getAffliction(delayed,'temperedFooting'),RS.getAffliction(immediate,'temperedFooting'),'late equipment changes cannot downgrade a committed Headshot Flourish');
+  assert.equal(RS.getAffliction(delayed,'temperedHeld'),RS.getAffliction(immediate,'temperedHeld'),'late equipment changes cannot downgrade a committed Headshot Flourish');
   assert.equal(RS.getAffliction(target2,'burningHealth'),RS.getAffliction(target1,'burningHealth'),'a committed Base retains rank and alignment as well');
   const unenchanted=makeEntity(), target3=makeEntity(), clean=ES.prepareRangedAttack(unenchanted,'crossbow');
-  gear.weaponEnchantments[key]={base:['burning'],flourishes:{headshot:'bedrock'},levels:{burning:5,'bedrock@headshot':5}};
+  gear.weaponEnchantments[key]={base:['burning'],flourishes:{headshot:'temperedHeld'},levels:{burning:5,'temperedHeld@headshot':5}};
   ES.applyRangedImpact(unenchanted,target3,'crossbow',10,true,clean);
   assert.equal(RS.getAffliction(target3,'burningHealth'),0,'late enchantments cannot imbue an already released unenchanted shot');
-  assert.equal(RS.getAffliction(unenchanted,'temperedFooting'),0);
+  assert.equal(RS.getAffliction(unenchanted,'temperedHeld'),0);
   gear=previousGear;
 }
 
@@ -2008,14 +2003,14 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     const slot = def.type==='Base' ? 0 : def.allowedSlots?.[0] || 'tap1';
     assert.ok(ES.previewSelection('sword',def.id,slot)?.summary.match(/\d/),def.id+' has numerical preview');
   }
-  gear.weaponEnchantments.sword = { base: [], flourishes: { tap1: 'bedrock', hold1: 'bedrock' }, levels: { 'bedrock@tap1': 1 } };
-  const tap = ES.previewSelection('sword','bedrock','tap1');
-  const hold = ES.previewSelection('sword','bedrock','hold1');
+  gear.weaponEnchantments.sword = { base: [], flourishes: { tap1: 'temperedHeld', hold1: 'temperedCombo' }, levels: { 'temperedHeld@tap1': 1 } };
+  const tap = ES.previewSelection('sword','temperedHeld','tap1');
+  const hold = ES.previewSelection('sword','temperedCombo','hold1');
   assert.equal(tap.isChange,false,'already equipped rank is not a payable change');
   assert.match(tap.summary,/combo finishers/);
   assert.doesNotMatch(tap.summary,/Flurry/,'Flurry does not activate on tap slots');
-  assert.match(hold.summary,/Flurry: \+3 Tempered Footing per hit/);
-  assert.match(ES.previewSelection('sword','bedrock','hold2').summary,/defensive blocks/);
+  assert.match(hold.summary,/Flurry: \+3 Tempered Combo per hit/);
+  assert.match(ES.previewSelection('sword','temperedCombo','hold2').summary,/defensive blocks/);
   assert.doesNotMatch(ES.previewSelection('sword','feyPanicPulse','hold2').summary,/defensive blocks/,'Fey cannot proc on defense');
   assert.equal(ES.appliedEffectSummary('sword','fury','hold1'),'Inactive legacy Flourish in this slot');
   gear=oldGear;

@@ -250,15 +250,15 @@ assert.equal(bar('Stamina').style.width, '80%', 'buffed capacity denominator is 
 // afflictions must follow the live current edge instead of leaving normal fill
 // stranded on both sides of the afflicted segment.
 player.stamina = 120;
-player.afflictions.furiousStamina = 26;
+player.afflictions.moralizedComboStamina = 26;
 refresh();
-const buffedFurious = elements.get('vbStaminaSegments').children.find(span => span.title === 'Furious Stamina'); // The currentBack segment under test.
-assert.equal(buffedFurious.style.left, '75.2%', 'Furious Stamina is rebased to the recovered current edge');
-assert.equal(buffedFurious.style.width, '20.8%', 'Furious Stamina retains its full point width on the expanded scale');
-const buffedNormal = elements.get('vbStaminaNormal').children; // Ordinary fill should end where Furious Stamina begins.
-assert.equal(buffedNormal.length, 1, 'ordinary Stamina is not split onto both sides of Furious Stamina');
+const buffedFurious = elements.get('vbStaminaSegments').children.find(span => span.title === 'Moralized Combo Stamina'); // The currentBack segment under test.
+assert.equal(buffedFurious.style.left, '75.2%', 'Moralized Combo Stamina is rebased to the recovered current edge');
+assert.equal(buffedFurious.style.width, '20.8%', 'Moralized Combo Stamina retains its full point width on the expanded scale');
+const buffedNormal = elements.get('vbStaminaNormal').children; // Ordinary fill should end where Moralized Combo Stamina begins.
+assert.equal(buffedNormal.length, 1, 'ordinary Stamina is not split onto both sides of Moralized Combo Stamina');
 assert.equal(buffedNormal[0].style.width, '75.2%', 'ordinary Stamina ends at the rebased affliction start');
-player.afflictions.furiousStamina = 0;
+player.afflictions.moralizedComboStamina = 0;
 player.stamina = 100;
 context.AlchemySystem = null;
 refresh();
@@ -325,29 +325,16 @@ assert.equal(context.PlayerVitals.getDebug().hud.rows.footing.afflictionSegments
 // Enhanced resource visuals are driven by actual transaction metadata, not
 // one-off names: rapid attacks swell, efficient resources have crenellations.
 player.afflictions.shamblingFooting = 0;
-player.afflictions.furiousStamina = 26;
+player.afflictions.moralizedComboStamina = 31;
 refresh();
-const furious = elements.get('vbStaminaSegments').children.find(span => span.title === 'Furious Stamina');
-assert(furious?.className.includes('vb-effect-balloon'), 'Furious Stamina swells from tempoMultiplier');
-assert.equal(furious.style.backgroundColor, 'transparent', 'balloon has genuine deforming SVG silhouette');
-assert.equal(furious.children[0].id, 'svg');
-assert.equal(furious.children[0].children[1].children[0].id, 'animate', 'balloon animates SVG outline without game-frame work');
-assert.equal(furious.children[0].children[1].children[0].getAttribute('attributeName'), 'd');
-player.afflictions.furiousStamina = 23;
-refresh();
-assert.equal(elements.get('vbStaminaSegments').children.find(span => span.title === 'Furious Stamina'), furious, 'balloon node retained as amount changes');
-player.afflictions.furiousStamina = 0;
-
-player.afflictions.moralizedStamina = 31;
-refresh();
-const moralized = elements.get('vbStaminaSegments').children.find(span => span.title === 'Moralized Stamina');
+const moralized = elements.get('vbStaminaSegments').children.find(span => span.title === 'Moralized Combo Stamina');
 assert(moralized?.className.includes('vb-effect-crenellated'), '3-for-1 Stamina uses generic efficient-resource crenels');
 const battlement = moralized.children[0].children[1].getAttribute('d');
 assert(battlement.includes(' -4') && battlement.includes(' 4') && battlement.includes(' 44') && battlement.includes(' 36'), 'castle outline alternates slight outward and inward ledges');
-player.afflictions.moralizedStamina = 24;
+player.afflictions.moralizedComboStamina = 24;
 refresh();
 assert.equal(moralized.children[0].children[1].getAttribute('d'), battlement, 'crenellation mesh is stable while draining');
-player.afflictions.moralizedStamina = 0;
+player.afflictions.moralizedComboStamina = 0;
 
 player.afflictions.resoluteHealth = 21;
 refresh();
@@ -445,7 +432,7 @@ assert(css.slice(css.indexOf('/* ── Player-only resource bars'), css.indexOf
 const expectedAnchors = {
   woundedStamina: 'start', infectedStamina: 'start', frostbittenStamina: 'start', shatteredStamina: 'start',
   bleedingHealth: 'current', entrancedHealth: 'current', bruisedHealth: 'current', poisonedHealth: 'current', burningHealth: 'current',
-  kindlingHealth: 'current', furiousStamina: 'current', moralizedStamina: 'current', resoluteFooting: 'current', resoluteHealth: 'current', mirroredHealth: 'current',
+  kindlingHealth: 'current', moralizedComboStamina: 'current', moralizedComboStamina: 'current', resoluteFooting: 'current', resoluteHealth: 'current', mirroredHealth: 'current',
   congealedHealth: 'end', rentHealth: 'end', windedStamina: 'end', shamblingFooting: 'end',
 };
 for (const [id, anchor] of Object.entries(expectedAnchors)) {

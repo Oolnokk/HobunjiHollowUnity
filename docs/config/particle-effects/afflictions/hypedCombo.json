@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "status-hypedStamina",
-  "name": "Hyped Stamina",
+  "id": "status-hypedCombo",
+  "name": "Hyped Combo",
   "seed": 1009734850,
   "layers": [
     {

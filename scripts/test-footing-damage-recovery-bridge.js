@@ -141,7 +141,6 @@ console.log('Footing timing checks passed.');
     const actor = rs.initEntity({ health:100, maxHealth:100, stamina:100, maxStamina:100, footing:100, maxFooting:100 });
     rs.addAffliction(actor, 'windblownStamina', 100);
     if (enhanced) {
-      rs.addEnhancedResource(actor, 'temperedFooting', 2);
       rs.addEnhancedResource(actor, 'resoluteFooting', 1);
     }
     for(let i=0;i<fps;i++) {
@@ -155,8 +154,7 @@ console.log('Footing timing checks passed.');
     assert.strictEqual(ordinary.footing, 68, '32 effective damage after shared 2x and .4 resistance at '+fps+' FPS');
     assert.strictEqual(ordinary.lastFootingDamageAt, now, 'wind loss starts the ordinary recovery delay');
     const shielded = run(fps, true);
-    assert.strictEqual(shielded.footing, 73, 'enhanced pools absorb 5 effective damage before ordinary loss');
-    assert.strictEqual(rs.getAffliction(shielded,'temperedFooting'),0);
+    assert.strictEqual(shielded.footing, 71, 'the enhanced pool absorbs 3 effective damage before ordinary loss');
     assert.strictEqual(rs.getAffliction(shielded,'resoluteFooting'),0);
   }
   const actor = run(60);

@@ -181,11 +181,29 @@
       "gameplayCycle": false
     },
     {
-      "id": "moralizedStamina",
-      "name": "Moralized Stamina",
+      "id": "moralizedComboStamina",
+      "name": "Moralized Combo Stamina",
       "category": "enhanced",
-      "recipe": "status-moralizedStamina",
-      "path": "afflictions/moralizedStamina.json",
+      "recipe": "status-moralizedComboStamina",
+      "path": "afflictions/moralizedComboStamina.json",
+      "metaphor": "A steady upward breath of pale wind",
+      "gameplayCycle": false
+    },
+    {
+      "id": "moralizedQuickStamina",
+      "name": "Moralized Quick Stamina",
+      "category": "enhanced",
+      "recipe": "status-moralizedQuickStamina",
+      "path": "afflictions/moralizedQuickStamina.json",
+      "metaphor": "A steady upward breath of pale wind",
+      "gameplayCycle": false
+    },
+    {
+      "id": "moralizedHeldStamina",
+      "name": "Moralized Held Stamina",
+      "category": "enhanced",
+      "recipe": "status-moralizedHeldStamina",
+      "path": "afflictions/moralizedHeldStamina.json",
       "metaphor": "A steady upward breath of pale wind",
       "gameplayCycle": false
     },
@@ -262,11 +280,29 @@
       "gameplayCycle": false
     },
     {
-      "id": "temperedFooting",
-      "name": "Tempered Footing",
+      "id": "temperedCombo",
+      "name": "Tempered Combo",
       "category": "enhanced",
-      "recipe": "status-temperedFooting",
-      "path": "afflictions/temperedFooting.json",
+      "recipe": "status-temperedCombo",
+      "path": "afflictions/temperedCombo.json",
+      "metaphor": "Rare warm forge sparks at planted feet",
+      "gameplayCycle": false
+    },
+    {
+      "id": "temperedQuick",
+      "name": "Tempered Quick",
+      "category": "enhanced",
+      "recipe": "status-temperedQuick",
+      "path": "afflictions/temperedQuick.json",
+      "metaphor": "Rare warm forge sparks at planted feet",
+      "gameplayCycle": false
+    },
+    {
+      "id": "temperedHeld",
+      "name": "Tempered Held",
+      "category": "enhanced",
+      "recipe": "status-temperedHeld",
+      "path": "afflictions/temperedHeld.json",
       "metaphor": "Rare warm forge sparks at planted feet",
       "gameplayCycle": false
     },
@@ -307,11 +343,29 @@
       "gameplayCycle": false
     },
     {
-      "id": "hypedStamina",
-      "name": "Hyped Stamina",
+      "id": "hypedCombo",
+      "name": "Hyped Combo",
       "category": "enhanced",
-      "recipe": "status-hypedStamina",
-      "path": "afflictions/hypedStamina.json",
+      "recipe": "status-hypedCombo",
+      "path": "afflictions/hypedCombo.json",
+      "metaphor": "First bright attack-ready flash; Rapid second flash",
+      "gameplayCycle": false
+    },
+    {
+      "id": "hypedQuick",
+      "name": "Hyped Quick",
+      "category": "enhanced",
+      "recipe": "status-hypedQuick",
+      "path": "afflictions/hypedQuick.json",
+      "metaphor": "First bright attack-ready flash; Rapid second flash",
+      "gameplayCycle": false
+    },
+    {
+      "id": "hypedHeld",
+      "name": "Hyped Held",
+      "category": "enhanced",
+      "recipe": "status-hypedHeld",
+      "path": "afflictions/hypedHeld.json",
       "metaphor": "First bright attack-ready flash; Rapid second flash",
       "gameplayCycle": false
     },

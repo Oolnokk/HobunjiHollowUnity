@@ -55,7 +55,40 @@
     LIVING_GUST_PRONE_OFFENSE_MULTIPLIER: 3,
   });
 
+  // Buffs that feed one attack type are split per type, and none can be slotted on the type it feeds.
+  // tap1 = Combo, tap2 = Quick, hold1/hold2 = Held; the ranged Headshot slot takes any.
+  const ATTACK_TYPE_SLOTS = Object.freeze({
+    Combo: Object.freeze(['tap2', 'hold1', 'hold2']),
+    Quick: Object.freeze(['tap1', 'hold1', 'hold2']),
+    Held: Object.freeze(['tap1', 'tap2']),
+  });
+  function attackTypeFlourishes() {
+    const out = {};
+    for (const [type, allowedSlots] of Object.entries(ATTACK_TYPE_SLOTS)) {
+      const label = type + ' attack';
+      out['moralized' + type] = Object.freeze({
+        id: 'moralized' + type, displayName: `Moralized (${type})`, type: 'Flourish', alignment: 'Tothal', allowedSlots,
+        icon: '✦', flurryBehavior: 'proc', moralizedId: `moralized${type}Stamina`,
+        scalable: Object.freeze({ amount: true }),
+        description: `Grants Moralized ${type} Stamina to you and your companions; each point pays three points of Stamina cost on a ${label}.`,
+      });
+      out['tempered' + type] = Object.freeze({
+        id: 'tempered' + type, displayName: `Tempered (${type})`, type: 'Flourish', alignment: 'Hronal', allowedSlots,
+        icon: '◆', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
+        grantAffliction: Object.freeze({ id: 'tempered' + type, amount: 10 }),
+        description: `Grants Tempered ${type} stacks: each gives your ${label}s +2% Attack Power (affliction buildup), up to +100%. Values scale with Immundanity; Flurry hits grant one quarter.`,
+      });
+      out['feyHyped' + type] = Object.freeze({
+        id: 'feyHyped' + type, displayName: `Hyped Pulse (${type})`, type: 'Flourish', alignment: 'Fey', allowedSlots,
+        icon: '✦', flurryBehavior: 'proc',
+        description: `A qualifying hit grants Hyped ${type} stacks. A ${label} uses them when they cover its Stamina cost (or no other usable Stamina remains) to strike twice at 1.5x-2x speed; the second impact is worth up to 2% per stack used.`,
+      });
+    }
+    return out;
+  }
+
   const DEFINITIONS = Object.freeze({
+    ...attackTypeFlourishes(),
     sicced: Object.freeze({
       id: 'sicced', displayName: 'Sicced', type: 'Flourish', alignment: 'Kanthic',
       icon: '🐾', flurryBehavior: 'proc',
@@ -68,12 +101,6 @@
       scalable: Object.freeze({ amount: true }),
       allowedSlots: Object.freeze(['tap1', 'tap2']),
       description: 'Combo finishers and qualifying Quick Attacks grant Furious Stamina. Offensive Held attacks snapshot +2% speed per point (up to +200%) before spending it.',
-    }),
-    moralized: Object.freeze({
-      id: 'moralized', displayName: 'Moralized', type: 'Flourish', alignment: 'Tothal',
-      icon: '✦', flurryBehavior: 'proc',
-      scalable: Object.freeze({ amount: true }),
-      description: 'Grants Moralized Stamina; each point pays three points of Stamina cost or drain.',
     }),
     resolve: Object.freeze({
       id: 'resolve', displayName: 'Resolve', type: 'Flourish', alignment: 'Ohthic',
@@ -141,12 +168,6 @@
       grantAffliction: Object.freeze({ id: 'currentStamina', amount: 8 }),
       description: 'Grants Current Stamina, usable exclusively for dodge costs at two ordinary Stamina per point. Values scale with Immundanity; Flurry hits grant one quarter.',
     }),
-    bedrock: Object.freeze({
-      id: 'bedrock', displayName: 'Tempered', type: 'Flourish', alignment: 'Hronal',
-      icon: '◆', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
-      grantAffliction: Object.freeze({ id: 'temperedFooting', amount: 10 }),
-      description: 'Grants Tempered Footing. Each point increases Attack Power (affliction buildup) by 2%, up to +100% at 50 points. Each point absorbs one Footing damage; it does not naturally decay. Values scale with Immundanity; Flurry hits grant one quarter.',
-    }),
     blackBargain: Object.freeze({
       id: 'blackBargain', displayName: 'Black Bargain', type: 'Flourish', alignment: 'Kanthic',
       icon: '☾', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
@@ -172,10 +193,6 @@
       id: 'feyTurnabout', displayName: 'False Bearing', type: 'Base', alignment: 'Fey',
       icon: '↻', description: 'Hits add False Bearing stacks, twisting steering by 1.5° per stack (up to 60°). At 32 stacks a hit briefly reverses steering, at most once per 3 seconds.',
     }),
-    feyHypedPulse: Object.freeze({
-      id: 'feyHypedPulse', displayName: 'Hyped Pulse', type: 'Flourish', alignment: 'Fey',
-      icon: '✦', flurryBehavior: 'proc', description: 'A qualifying hit grants Hyped Stamina to the wielder. Attacks spend it only when it covers what they need or no other usable Stamina remains. Tap and Flurry attacks spend it on the strike alone: both impacts are 1.5x speed and the second is worth 1.5% per Hyped point. Other attacks: 2x speed, 2% per point.',
-    }),
     feyPanicPulse: Object.freeze({
       id: 'feyPanicPulse', displayName: 'Panic Surge', type: 'Flourish', alignment: 'Fey',
       icon: '⚡', flurryBehavior: 'proc', description: 'A qualifying hit surges Panicked Stamina into the target. Their next dodge burns the entire reserve on top of its normal cost, flinging them farther for every point.',
@@ -184,19 +201,26 @@
 
   const AFFLICTION_RANK_IDS = new Set([
     'burning', 'frostbitten', 'mirrored', 'livingFlame', 'stormwake', 'stonebind', 'soulweight', 'ancestralSight',
-    'sicced', 'fury', 'moralized', 'resolve', 'stormRenewal', 'bedrock', 'blackBargain', 'ancestralMercy',
-    'feyDementedStamina', 'feyPanickedStamina', 'feyHypedPulse', 'feyPanicPulse',
+    'sicced', 'fury', 'resolve', 'stormRenewal', 'blackBargain', 'ancestralMercy',
+    ...['Combo', 'Quick', 'Held'].flatMap(type => ['moralized' + type, 'tempered' + type, 'feyHyped' + type]),
+    'feyDementedStamina', 'feyPanickedStamina', 'feyPanicPulse',
   ]); // Used by rankMultiplier for affliction-producing enchantments only; no extra work in resource ticks.
 
   const LEGACY_FEY_IDS = Object.freeze({
     feyPhantomWound: 'feyDementedStamina',
     feyFalseBleeding: 'feyPanickedStamina',
     feyNeedlePain: 'feyTurnabout',
-    feyMazeStep: 'feyHypedPulse',
+    feyMazeStep: 'feyHypedPulse', // Split per attack type below.
     feyEchoDread: 'feyPanicPulse',
     feyDreadPulse: 'feyPanicPulse',
   }); // Migrates previously obtained Fey weapons and learned enchantments without deleting their unlock progress.
-  const migratedId = id => LEGACY_FEY_IDS[id] || id;
+  const SPLIT_FLOURISHES = Object.freeze({ moralized: 'moralized', bedrock: 'tempered', feyHypedPulse: 'feyHyped' }); // Former all-attack Flourish -> per-type family.
+  // An old all-attack Flourish keeps its slot by becoming a type that slot may hold.
+  function migratedId(id, slotId) {
+    const current = LEGACY_FEY_IDS[id] || id;
+    const family = SPLIT_FLOURISHES[current];
+    return family && slotId ? family + (slotId === 'tap1' ? 'Held' : 'Combo') : current;
+  }
 
   // Persisted as gearInventory.weaponEnchantments = {weaponKey:{base:[id...],flourishes:{slotId:id}}}
   // (character-scoped, saved by game.js's saveGearInventory like toolPlating).
@@ -244,7 +268,7 @@
     }
     const flourishes = {};
     for (const slotId of key == null ? [...meleeSlots(), HEADSHOT_SLOT] : slotsFor(key)) {
-      const id = migratedId(raw?.flourishes?.[slotId]);
+      const id = migratedId(raw?.flourishes?.[slotId], slotId);
       if (DEFINITIONS[id]?.type === 'Flourish') flourishes[slotId] = id;
     }
     const clean = { base, flourishes };
@@ -257,7 +281,9 @@
     if(raw?.levels) {
       const levels={};
       for(const id of [...base,...Object.entries(flourishes).map(([slot,id])=>id+'@'+slot)]) {
-        const n=raw.levels[id]; if(Number.isInteger(n)&&n>=2&&n<=5) levels[id]=n;
+        const [name,slot] = id.split('@');
+        const oldName = slot && Object.keys(SPLIT_FLOURISHES).find(old => migratedId(old, slot) === name && raw.levels[old+'@'+slot] != null);
+        const n=raw.levels[id] ?? (oldName ? raw.levels[oldName+'@'+slot] : undefined); if(Number.isInteger(n)&&n>=2&&n<=5) levels[id]=n;
       }
       if(Object.keys(levels).length) clean.levels=levels;
     }
@@ -330,6 +356,19 @@
       }
     }
     if(!u.formulas || typeof u.formulas!=='object' || Array.isArray(u.formulas)) u.formulas={};
+    // A learned all-attack Flourish teaches every per-type version that slot may hold.
+    for (const [old, family] of Object.entries(SPLIT_FLOURISHES)) {
+      for (const slot of [...meleeSlots(), HEADSHOT_SLOT]) {
+        const key = `${old}@${slot}`;
+        if (!u.flourish[key]) continue;
+        for (const [type, slots] of Object.entries(ATTACK_TYPE_SLOTS)) {
+          if (slot !== HEADSHOT_SLOT && !slots.includes(slot)) continue;
+          u.flourish[`${family}${type}@${slot}`] = true;
+          u.formulas[family+type] = (u.formulas[family+type] || 0) | (u.formulas[old] || 1);
+        }
+        delete u.flourish[key];
+      }
+    }
     // Legacy boolean unlocks represent formula I, never all five.
     for(const [id,known] of Object.entries(u.base)) if(known&&DEFINITIONS[id]&&!u.formulas[id]) u.formulas[id]=1;
     for(const [key,known] of Object.entries(u.flourish)) {
@@ -464,6 +503,7 @@
   function setFlourish(key, slotId, enchantmentId, options = {}) {
     window.Combat?.playerAttackReach?.invalidate?.();
     if (!slotsFor(key).includes(slotId)) return false;
+    if (enchantmentId) enchantmentId = migratedId(enchantmentId, slotId); // Bound relics may still carry a pre-split id.
     const def = DEFINITIONS[enchantmentId];
     if (enchantmentId && !allowsFlourishSlot(enchantmentId, slotId) && !(options.importLegacySlot === true && def?.type === 'Flourish')) return false; // Only an already-owned bound relic may import a now-inactive legacy slot.
     const state = stateFor(key, true);
@@ -661,8 +701,8 @@
 
   function applyMoralized(event, def, power) {
     const amount = scaled(def, event.weaponKey, TUNING.MORALIZED_STAMINA_AMOUNT, 'amount', power);
-    for (const ally of resolveAllies(event.attacker)) applyEnhanced(ally, 'moralizedStamina', amount, 'Moralized Flourish');
-    logEvent(`Moralized granted ${Math.round(amount * 10) / 10} Moralized Stamina`);
+    for (const ally of resolveAllies(event.attacker)) applyEnhanced(ally, def.moralizedId, amount, 'Moralized Flourish');
+    logEvent(`${def.displayName} granted ${Math.round(amount * 10) / 10} Moralized Stamina`);
   }
 
   function applyResolve(event, def, power) {
@@ -715,9 +755,12 @@
     return true;
   }
 
-  const FLOURISH_HANDLERS = { sicced: applySicced, fury: applyFury, moralized: applyMoralized, resolve: applyResolve,
-    stormRenewal: applyRealmFlourish, bedrock: applyRealmFlourish, blackBargain: applyRealmFlourish, ancestralMercy: applyRealmFlourish,
-    feyHypedPulse: applyFeyFlourish, feyPanicPulse: applyFeyFlourish };
+  const FLOURISH_HANDLERS = { sicced: applySicced, fury: applyFury, resolve: applyResolve,
+    stormRenewal: applyRealmFlourish, blackBargain: applyRealmFlourish, ancestralMercy: applyRealmFlourish,
+    feyPanicPulse: applyFeyFlourish,
+    ...Object.fromEntries(Object.keys(ATTACK_TYPE_SLOTS).flatMap(type => [
+      ['moralized' + type, applyMoralized], ['tempered' + type, applyRealmFlourish], ['feyHyped' + type, applyFeyFlourish],
+    ])) };
 
   function applyFlourish(event, state = stateFor(event.weaponKey), basePower = null) {
     if (event.metadata?.feyHypedReplay) return false; // A paid echo is a scaled Base hit, never a second full Flourish.
@@ -1046,7 +1089,7 @@
       case 'livingGust': summary = '+' + n((TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER-1)*100) + '% knockback; +' + n((TUNING.LIVING_GUST_LUNGE_MULTIPLIER-1)*100) + '% lunge; ×' + TUNING.LIVING_GUST_CONE_MULTIPLIER + ' gust cone; peripheral knockback ' + formatEffect((1+(TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER-1)*p)*TUNING.LIVING_GUST_PERIPHERAL_KNOCKBACK_MULTIPLIER*100) + '% of base (before weapon shape); costs ' + formatEffect(TUNING.LIVING_GUST_SELF_FOOTING_COST*planar) + ' Footing per attack; ×' + TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER + ' offense if self-toppled'; break;
       case 'sicced': summary = '+' + Math.max(1, Math.round(TUNING.SICCED_STACK_GRANT*p)) + ' Sicced stacks (2.5% companion offense each, +100% cap) for ' + TUNING.SICCED_DURATION_S + ' s'; break;
       case 'fury': summary = grant(TUNING.FURIOUS_STAMINA_AMOUNT,'Furious Stamina') + ' to wielder and eligible companions'; break;
-      case 'moralized': summary = grant(TUNING.MORALIZED_STAMINA_AMOUNT,'Moralized Stamina') + ' to wielder and eligible companions'; break;
+      case 'moralizedCombo': case 'moralizedQuick': case 'moralizedHeld': summary = grant(TUNING.MORALIZED_STAMINA_AMOUNT,label(def.moralizedId)) + ' to wielder and eligible companions'; break;
       case 'resolve': summary = grant(TUNING.RESOLUTE_HEALTH_AMOUNT,'Resolute Health') + ' and ' + grant(TUNING.RESOLUTE_FOOTING_AMOUNT,'Resolute Footing') + ' to wielder and eligible companions'; break;
     }
     if (def.type === 'Base') return summary ? (id === 'livingGust' || id === 'livingFlame' ? summary : summary + ' per successful hit') : 'Effect details unavailable';

@@ -117,6 +117,15 @@
     }
   }
 
+  // Resource-free stack buffs/debuffs (ResourceSystem stack effects) have no timer of their own.
+  const STACK_ICONS = Object.freeze({ furiousStamina: '🔥', unshackledStamina: '✧', weightlessStamina: '🪶', windblownStamina: '🌊', leadboundStamina: '⛰', temperedCombo: '◆', temperedQuick: '◆', temperedHeld: '◆', hypedCombo: '✦', hypedQuick: '✦', hypedHeld: '✦' });
+  function stackEntries(actor) {
+    return (window.ResourceSystem?.getStackEffects?.(actor) || []).map(effect => ({
+      key: effect.id, label: effect.name, icon: STACK_ICONS[effect.id] || '✦', kind: effect.buff ? 'boon' : 'bane',
+      sourceLabel: effect.desc, stacks: effect.stacks, persistent: true, remainingLabel: 'Stacks',
+    }));
+  }
+
   function targetEntries(actor) {
     const entries = []; // Only actual actor statuses, never local player providers.
     if (!actor) return entries;
@@ -126,6 +135,7 @@
       icon: TIMED_DEBUFF_ICONS[effect.id] || '☣', kind: 'bane', sourceLabel: 'Combat',
       durationS: effect.durationS, remainingS: effect.remainingS, stacks: effect.stacks,
     })), true);
+    appendEntries(entries, 'stacks', stackEntries(actor), true);
     appendEntries(entries, 'rangedImpact', window.RangedWeapons?.actorDebuffEntries?.(actor), true);
     appendEntries(entries, 'fey-illusions', (window.FeyIllusions?.actorSymptoms?.(actor) || []).map(effect =>
       effect.timeBasis === 'conditional' ? { ...effect, persistent: true } : effect), true);
@@ -139,6 +149,8 @@
     renderStrip(bar, entries, targetStrip);
     targetDebugEntries = entries;
   }
+
+  providers.set('stacks', () => stackEntries(window.Combat?.deps?.player));
 
   window.EffectBuffBar = {
     registerProvider,

@@ -58,12 +58,12 @@ function run(read, assert) {
   z.equip(['livingGust']);const hidden=z.actor({_denHidden:true,x:50,y:25}),immune=z.actor({invulnUntil:999999,x:50,y:25}),eligible=z.actor({x:50,y:25});z.hostiles.push(hidden,immune,eligible);
   const gust=z.A.prepare({attacker:z.player,weaponKey:'w',abilityId:'swingCombo',rangePx:100,halfConeRad:.35,knockbackPxS:100,metadata:{attackAngle:0}});
   assert.equal(E.applyPeripheralGust(gust,new Set()),1);assert.strictEqual(z.knocked[0],eligible);
-  z=fixture();z.equip(['burning'],{tap1:'feyHypedPulse'});const victim=z.actor();z.hostiles.push(victim);
-  const primary=z.impact(victim,1,1,null,null,true),before=z.R.getAffliction(z.player,'hypedStamina'),burn=z.R.getAffliction(victim,'burningHealth');
+  z=fixture();z.equip(['burning'],{tap1:'feyHypedQuick'});const victim=z.actor();z.hostiles.push(victim);
+  const primary=z.impact(victim,1,1,null,null,true),before=z.R.getAffliction(z.player,'hypedQuick'),burn=z.R.getAffliction(victim,'burningHealth');
   z.E.applyHypedEchoHit(primary,victim,1,.16);
-  assert.ok(before>0,'primary qualifying finisher grants Hyped');assert.equal(z.R.getAffliction(z.player,'hypedStamina'),before,'echo cannot repeat a full Flourish');
+  assert.ok(before>0,'primary qualifying finisher grants Hyped');assert.equal(z.R.getAffliction(z.player,'hypedQuick'),before,'echo cannot repeat a full Flourish');
   assert.ok(z.R.getAffliction(victim,'burningHealth')>burn,'echo reuses scaled ordinary Base enchantment');
-  z=fixture();z.equip(['burning'],{tap1:'feyHypedPulse'});
+  z=fixture();z.equip(['burning'],{tap1:'feyHypedQuick'});
   const npc=z.actor({_banditCaptainArmament:{key:'w'}}),victimNpc=z.actor({isBandit:true});
   const captainSrc=read('docs/js/bandit-captain-armaments.js'),captainStart=captainSrc.indexOf('  function emitHit('),captainEnd=captainSrc.indexOf('  function tick(',captainStart);
   z.w.BanditCaptainArmaments={emitHit:new Function('window',captainSrc.slice(captainStart,captainEnd)+'return emitHit;')(z.w)};
@@ -73,17 +73,17 @@ function run(read, assert) {
   npc._feyHypedNpcSequence={ratio:.16,echo:false,echoHits:0,firstHits:new Map()};
   const npcOptions={enchantmentSlot:'tap1',comboFinisher:true,perkHeavy:true};
   npcDamage(npc,victimNpc,20,0,0,100,npcOptions);
-  const npcGrant=z.R.getAffliction(npc,'hypedStamina'),npcBurn=z.R.getAffliction(victimNpc,'burningHealth');
+  const npcGrant=z.R.getAffliction(npc,'hypedQuick'),npcBurn=z.R.getAffliction(victimNpc,'burningHealth');
   assert.ok(npcGrant>0,'NPC primary finisher grants its own Flourish');
   npc._feyHypedNpcSequence.echo=true;npcDamage(npc,victimNpc,20,0,0,100,npcOptions);
-  assert.equal(z.R.getAffliction(npc,'hypedStamina'),npcGrant,'NPC echo cannot repeat Flourish');
+  assert.equal(z.R.getAffliction(npc,'hypedQuick'),npcGrant,'NPC echo cannot repeat Flourish');
   const echoBurn=z.R.getAffliction(victimNpc,'burningHealth');assert.ok(echoBurn>npcBurn&&echoBurn<npcBurn*2,'NPC echo only applies fractional Base buildup');
   rejectNpc=true;npcDamage(npc,victimNpc,20,0,0,100,npcOptions);assert.equal(z.R.getAffliction(victimNpc,'burningHealth'),echoBurn,'rejected NPC contacts cannot proc Base effects');
   z=fixture();const target=z.actor();z.hostiles.push(target);
   const echoLunges=[];let echoHitConfirms=0;
   z.w.Combat.deps.beginCombatLunge=(...args)=>{echoLunges.push(args);return true;};
   z.w.PlayerLunge={confirmEnemyHit(){echoHitConfirms++;}};
-  z.R.addEnhancedResource(z.player,'hypedStamina',40);z.abilities.swingCombo.onTap();
+  z.R.addEnhancedResource(z.player,'hypedCombo',40);z.abilities.swingCombo.onTap();
   z.pending[0].totalS=z.pending[0].windupS+.2; // Model a real visual recovery after the impact.
   z.tick(false);
   assert.equal(z.pending.length,1,'paid primary schedules exactly one echo');
@@ -92,7 +92,7 @@ function run(read, assert) {
   z.tick(true);assert.equal(echoHitConfirms,1,'real echo hit can fund the next aerial lunge');
   assert.equal(z.hits.length,1);assert.equal(z.hits[0].o.feyHypedReplay,true);assert.ok(!z.R.hasRecentAttackMiss(z.player),'echo contact belongs to original paid outcome');
   assert.ok(z.toasts.at(-1).includes('hit'),'echo-only success appears in final feedback');
-  z.R.removeAffliction(z.player,'hypedStamina',1000);z.abilities.swingCombo.onTap();z.tick(true);z.abilities.swingCombo.onTap();z.tick(true);
+  z.R.removeAffliction(z.player,'hypedCombo',1000);z.abilities.swingCombo.onTap();z.tick(true);z.abilities.swingCombo.onTap();z.tick(true);
   assert.equal(z.hits.at(-1).o.specialComboFinisher,true,'echo-only opener qualifies subsequent same-target finisher');assert.equal(z.hits.filter(h=>h.o.appliesDeathMark).length,1);
   z=fixture();z.equip(['livingGust']);z.setChoices(['comboRapidOpener','comboWhirl','comboStandardFinisher']);const foe=z.actor();z.hostiles.push(foe);
   z.player.footing=1;let current=null,proneCalls=0;z.w.HobunjiKnockdown={enter(actor){proneCalls++;actor.prone=true;current?.cancel();return true;}};

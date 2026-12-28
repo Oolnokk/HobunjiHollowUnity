@@ -17,10 +17,10 @@
       label: 'False Bearing', debuff: 'falseBearing', stacks: 4, durationS: 8,
       text: 'A growing false sense of direction twists steering; severe distortion briefly reverses it.',
     }),
-    feyHypedPulse: Object.freeze({
-      label: 'Hyped Stamina', grant: 'hypedStamina', buildup: 12,
-      text: 'An impossible rush pushes the next attack into a rapid follow-up.',
-    }),
+    ...Object.fromEntries(['Combo', 'Quick', 'Held'].map(type => ['feyHyped' + type, Object.freeze({
+      label: 'Hyped ' + type, grant: 'hyped' + type, buildup: 12,
+      text: `An impossible rush pushes the next ${type} attack into a rapid follow-up.`,
+    })])),
     feyPanicPulse: Object.freeze({
       label: 'Panicked Stamina', affliction: 'panickedStamina', buildup: 12,
       text: 'A sudden surge of terror loads the victim’s legs for a wild dodge.',
@@ -28,7 +28,7 @@
   });
 
   const ICONS = Object.freeze({
-    dementedStamina: '🌀', panickedStamina: '⚡', hypedStamina: '✦',
+    dementedStamina: '🌀', panickedStamina: '⚡', // Hyped stacks are listed by EffectBuffBar's own stack provider.
   }); // Used by the existing shared EffectBuffBar provider.
   const DEG_TO_RAD = Math.PI / 180; // Converts the stronger disorientation and camera yaw.
   const DEMENTED_DEG_PER_POINT = 8; // Stamina expenditure produces a conspicuous spin rather than a slight camera nudge.
@@ -311,10 +311,10 @@
       if (!(amount > 0)) return [];
       return [{
         key: id, label: resource.AFFLICTIONS?.[id]?.name || id, icon,
-        kind: id === 'hypedStamina' ? 'boon' : 'bane', stacks: 1,
+        kind: 'bane', stacks: 1,
         sourceLabel: 'Fey · perceived sensation, real behavioral effect',
         description: resource.AFFLICTIONS?.[id]?.desc || '',
-        timeBasis: 'conditional', remainingLabel: id === 'hypedStamina' ? 'Until spent' : 'Until perception clears',
+        timeBasis: 'conditional', remainingLabel: 'Until perception clears',
         remainingS: 1, durationS: 1,
       }];
     });

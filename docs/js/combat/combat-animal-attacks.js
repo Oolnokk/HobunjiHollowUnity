@@ -159,7 +159,7 @@
       actionKind:'combatCreatureSpecial',abilityId:'creatureSpecial',
       hypedMinimumCost: Math.max(0,Number(baseCost)||0)+additionalCost,
     });
-    const hypedPaid = !!payment?.consumed?.some(entry=>entry.id==='hypedStamina');
+    const hypedPaid = !!payment?.consumed?.some(entry=>entry.id.startsWith('hyped'));
     return {...ctx, specialPayment: {id,additionalCost,hypedPaid,baseCost}}; // Used only by the matching special's synchronous top-up.
   }
 
@@ -174,7 +174,7 @@
     if (additionalStaminaCost > 0 && !ctx?.furiousSpecial) {
       const taxed = Number(window.ResourceSystem?.timedDebuffModifier?.(c, 'staminaCost') ?? 1);
       const required = additionalStaminaCost * (Number.isFinite(taxed) && taxed >= 0 ? taxed : 1);
-      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getAffliction?.(c,'hypedStamina') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
+      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getHypedStacks?.(c,'combatCreatureSpecial') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
       if (c.isCompanion && !c.banditCompanion && Number.isFinite(c.stamina) && c.stamina + remainingHyped + 0.0001 < required) {
         window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial'); // A rejected top-up cannot give a later unpaid special a stale echo.
         return false;

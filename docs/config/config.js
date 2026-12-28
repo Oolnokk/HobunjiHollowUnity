@@ -62,7 +62,11 @@
         unshackledStamina: '#a9dff7', // Ohthic combo tempo reserve.
         weightlessStamina: '#b5f6db', // Bottom-anchored movement reserve.
         furiousStamina: '#ec2de8',
-        moralizedStamina: '#ffe15a',
+        moralizedComboStamina: '#ffe15a',
+        temperedCombo: '#e59f48', temperedQuick: '#f0b35c', temperedHeld: '#c9822f', // Stack buffs: status icons and particles, no bar band.
+        hypedCombo: '#fa69b6', hypedQuick: '#ff8fca', hypedHeld: '#e04d9d',
+        moralizedQuickStamina: '#ffc94a',
+        moralizedHeldStamina: '#fff08a',
         resoluteFooting: '#f1d27a',
         resoluteHealth: '#8fd0ff',
         mirroredHealth: '#d9f0ff',
@@ -71,12 +75,10 @@
         soulweightedHealth: '#705480',
         veilmarkedHealth: '#a1d8d5',
         currentStamina: '#48e4ef',
-        temperedFooting: '#e59f48',
         pactHealth: '#aa63c9',
         guardianHealth: '#e0f7c7',
         dementedStamina: '#d977ff', // Purple vertigo segment: every spent Stamina point affects navigation.
-        panickedStamina: '#ff557b', // Panic reserve segment: surged dodge draws this buildup as additional cost.
-        hypedStamina: '#fa69b6' // Bright augmented Stamina that powers rapid echo attacks.
+        panickedStamina: '#ff557b' // Panic reserve segment: surged dodge draws this buildup as additional cost.
       }),
       neon: Object.freeze({
         minSourceSaturation: 0.12,

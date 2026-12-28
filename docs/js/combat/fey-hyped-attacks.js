@@ -47,11 +47,12 @@
     if (!actor || !isOffensive(transaction)) return;
     if (transaction.splitAttack && transaction.hypedDisabled) return; // Windup payments never touch Hyped or its reservation.
     const used = (payment?.consumed || []).reduce((sum, line) =>
-      sum + (line.id === 'hypedStamina' ? Math.max(0, numeric(line.rawConsumed)) : 0), 0);
+      sum + (line.id?.startsWith('hyped') ? Math.max(0, numeric(line.rawConsumed)) : 0), 0);
     const abilityId = String(transaction.abilityId || ''); // Prevents a canceled heavy charge from being inherited by an unrelated quick attack.
     const old = credits.get(actor);
     const reuse = (transaction.actionKind === 'offensiveHeldCharge' || (transaction.actionKind === 'combatCreatureSpecial' && transaction.hypedContinuation === true)) && old && old.abilityId === abilityId && old.expiresAt >= now(); // Only a held charge or an explicitly identified special top-up may accumulate an earlier payment.
-    if (actor === window.Combat?.deps?.player && (used > 0 || old || window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') > 0)) lastPlayerPayment = { abilityId, used, remaining: window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') || 0, cost: numeric(payment?.spent) + numeric(payment?.excess) + numeric(payment?.enhancedPaid) };
+    const held = window.ResourceSystem?.getHypedStacks?.(actor, transaction.actionKind) || 0;
+    if (actor === window.Combat?.deps?.player && (used > 0 || old || held > 0)) lastPlayerPayment = { abilityId, used, remaining: held, cost: numeric(payment?.spent) + numeric(payment?.excess) + numeric(payment?.enhancedPaid) };
     if (transaction.splitAttack) {
       const attack = reservedByActor.get(actor);
       reservedByActor.delete(actor);

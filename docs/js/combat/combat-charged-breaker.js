@@ -191,7 +191,7 @@
         window.Combat.deps.player, delta, reason,
         { actionKind: 'offensiveHeldCharge', abilityId: 'chargedBreaker', durationS, hypedMinimumCost }, // The paid hold slice rotates perceived direction over its actual frame duration.
       ) || null;
-      if (payment?.consumed?.some(entry => entry.id === 'hypedStamina')) hypedChargeCommitted = true;
+      if (payment?.consumed?.some(entry => entry.id.startsWith('hyped'))) hypedChargeCommitted = true;
       paidChargeBaseline = target;
       paidChargeCost += payment
         ? Math.max(0, (Number(payment.enhancedPaid) || 0) + (Number(payment.spent) || 0) + (Number(payment.excess) || 0))

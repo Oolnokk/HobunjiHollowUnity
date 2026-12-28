@@ -177,6 +177,7 @@ assert.equal(AC.cancelByDodge(), false);
   };
   w.ResourceSystem = {
     getAffliction: (_e, id) => pools[id] || 0,
+    getHypedStacks: () => pools.hypedStamina,
     spendStamina: (entity, amount, reason, tx) => {
       const hyped = tx.hypedDisabled ? 0 : Math.min(amount, pools.hypedStamina);
       pools.hypedStamina -= hyped;
