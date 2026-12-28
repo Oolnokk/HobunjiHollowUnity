@@ -166,6 +166,14 @@
     }))); // Special ammo uses the same ordinary-radius arch primitive.
   }
 
+  // A short Utility press holsters combat equipment without changing its assigned slot.
+  function _tapUtility() {
+    if (_arcOpen || deps.getHeldMode() !== 'tool') return false;
+    if (!['weapon', 'ranged'].includes(deps.getActiveTool())) return false;
+    deps.putAwayHeldEquipment();
+    return true;
+  }
+
   // Utilities wheel — opened by holding 'c' (see desktopHoldKeys/
   // openDesktopHoldArc below), for quick actions that don't belong on the
   // per-tile action bar: opening furniture placement, warping back to a
@@ -607,6 +615,7 @@
       openAmmo() { if (_arcOpen !== 'entries:ammo') _openAmmoArc(); },
       openPotions() { _openPotionRoot(); },
       openUtilities() { if (_arcOpen !== 'entries:utilities') _openUtilitiesArc(); },
+      tapUtility: _tapUtility, // Shared by the keyboard, controller and touch release paths.
       openEntries(mode, entries, options = {}) {
         _openEntries(mode, entries, options.radius || _outerR());
         if (typeof options.openerSource === 'string' && options.openerSource.startsWith('controller:')) {
@@ -814,40 +823,43 @@
       });
     }
 
-    // Utility menu button: sixth/new outer-ring control, replacing the
-    // removed put-away button's old slot (see the CSS angle comment on
-    // #btnUtilityMenu). No tap behavior at all, unlike toolBtn/itemBtn
-    // above — it only ever does anything while held, exactly like the
-    // desktop 'c' key equivalent (see desktopHoldKeys.c) — so this
-    // mirrors their hold-then-drag-to-select pattern but skips their
-    // "what does a plain tap do" branch entirely.
+    // Utility button: short release stows the drawn weapon; holding opens
+    // the entries arch with Character View initially selected.
     const btnUtilityMenu = document.getElementById('btnUtilityMenu');
     if (btnUtilityMenu) {
       let _uPtId = null, _uHeld = false, _uTimer = null;
+      let _uDx = 0, _uDy = 0, _uMoved = false; // Distinguishes a short tap from a drag, like the other pointer selectors.
       window.GameplayInputRouter.bindPointerGesture(btnUtilityMenu,'utilityMenu','touch-utility',{
+        exclusive: true, // A second device cannot replace the original utility gesture.
         press: ev => {
         if (_entryControllerStick || _uPtId !== null) return false;
-        _uPtId = ev.pointerId; _uHeld = false;
+        _uPtId = ev.pointerId; _uHeld = false; _uMoved = false;
+        _uDx = ev.clientX; _uDy = ev.clientY;
         try { btnUtilityMenu.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _uTimer = setTimeout(() => { _uHeld = true; if (!_entryControllerStick) _openUtilitiesArc(); }, 350);
+        _uTimer = setTimeout(() => { _uHeld = true; if (!_entryControllerStick) _openUtilitiesArc(); }, window.InputHoldTiming?.thresholdMs?.(350) ?? 350);
         ev.preventDefault();
         },
         move: ev => {
         if (ev.pointerId !== _uPtId) return;
+        if (!_uMoved && Math.hypot(ev.clientX - _uDx, ev.clientY - _uDy) > 6) _uMoved = true;
         if (_arcOpen === 'entries:utilities') _arcMove(ev.clientX, ev.clientY);
         },
         release: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
-        if (_arcOpen === 'entries:utilities') _arcUp();
-        _uHeld = false;
+        if (!_entryControllerStick) {
+          if (_uHeld && _arcOpen === 'entries:utilities') _arcUp();
+          else if (!_uHeld && !_uMoved) _tapUtility();
+        }
+        _uHeld = false; _uMoved = false;
         },
         cancel: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
-        if (!_entryControllerStick) _clearArc(); _uHeld = false;
+        if (_uHeld && !_entryControllerStick && _arcOpen === 'entries:utilities') _clearArc();
+        _uHeld = false; _uMoved = false;
         },
       });
     }

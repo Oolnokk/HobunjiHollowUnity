@@ -399,7 +399,7 @@ window.SCRATCHBONES_CONFIG = {
         { "id": "toggleMount", "label": "Call/Dismiss Mount", "desktop": "KeyV", "controller": "Button13" },
         { "id": "perceptionMode", "label": "Perception Mode", "desktop": "KeyB", "controller": "Button14" },
         { "id": "weaponSwitch", "label": "Swap Melee / Ranged", "desktop": "KeyR", "controller": "Button3" },
-        { "id": "utilityMenu", "label": "Utility Menu", "desktop": "KeyC", "controller": null },
+        { "id": "utilityMenu", "label": "Stow Weapon (tap) / Utility Menu (hold)", "desktop": "KeyC", "controller": null },
         { "id": "toolSelect", "label": "Tool / Item Select", "desktop": "KeyE", "controller": "Button4" },
         { "id": "combatInput", "label": "Battle Tactic / Flask", "desktop": "KeyQ", "controller": "Button5" },
         { "id": "itemPrev", "label": "Previous Item", "desktop": "Comma", "controller": null },

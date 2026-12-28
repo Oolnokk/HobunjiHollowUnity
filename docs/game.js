@@ -32406,7 +32406,7 @@
         if (event.repeat || heldOverflowSelection || window._desktopSelectionArc?.entryControllerStick?.()) return;
         const source = 'keyboard:' + event.code; // Retain the original hold owner even if Settings changes its binding.
         const actionId = key === 'e' ? 'interact' : key === 'q' ? 'itemSelect' : 'utilityMenu';
-        window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event}, (_action, phase, detail) => {
+        window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event, exclusive: key === 'c'}, (_action, phase, detail) => {
           if (phase === 'press') { startDesktopHoldKey(key, detail.event); return; }
           if (phase === 'cancel') {
             const state = desktopHoldKeys[key]; // Cancel the timer/menu without committing a selected utility or item.
@@ -32416,7 +32416,10 @@
             return;
           }
           const wasHeld = finishDesktopHoldKey(key);
-          if (!wasHeld && key !== 'c') tapGameplayInput(key === 'e' ? 'interact' : 'action2', source + ':tap', detail.event);
+          if (!wasHeld) {
+            if (key === 'c') window._desktopSelectionArc?.tapUtility?.();
+            else tapGameplayInput(key === 'e' ? 'interact' : 'action2', source + ':tap', detail.event);
+          }
         });
       }
 
@@ -33696,11 +33699,9 @@
           event.preventDefault(); input.keys.add(key);
         }
 
-         // Utility Menu: hold to open the utilities wheel (Character View,
-        // Return to Camp, quick-select a Campfire Kit, Return to Farm) —
-        // same hold-to-open/tap-does-nothing pattern as E/Q above, but
-        // there's no separate tap behavior to fall back to on release (see
-        // the keyup handler). Driven by the rebindable 'utilityMenu'
+        // Utility Menu: tap to stow the weapon, hold to open the utilities
+        // wheel (Character View initially selected). The release owns the
+        // tap, so a held selector never stows the weapon. Driven by the rebindable 'utilityMenu'
         // binding (default KeyC) rather than a literal key, so remapping it
         // in Settings actually takes effect.
         if (isDesktop && event.code === inputBindings.desktop.utilityMenu) {
