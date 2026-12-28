@@ -103,6 +103,8 @@ assert.equal(controls[0].value,'bio_poisonedHealth','invalid empty selection res
 assert.equal(saves,1,'invalid selection does not save');
 controls[0].listeners.change();assert.equal(saves,1,'unchanged selection does not save');
 assert.equal(editor.modifyHit(dog,0,100,{attacker:dog,animalAttackId:'guardCharge'}).opts.afflictionBonuses.poisonedHealth,.42);
+const scaledMastery=editor.modifyHit(dog,5,100,{attacker:dog,animalAttackId:'guardCharge',afflictionBonuses:{poisonedHealth:.3},companionOffense:{affliction:1.5},feyHypedShare:.5});
+assert(Math.abs(scaledMastery.opts.afflictionBonuses.poisonedHealth-(.3+.42*1.5*.5))<1e-12,'mastery coefficient scales once without rescaling already-scaled base afflictions');
 entry.level=12;
 const secondPanel=new Element('div');secondPanel.id='combatLoadoutPane';editor.appendUI(secondPanel,entry,[{id:'guardCharge',label:'Guard Charge'}],progress,{});
 controls=secondPanel.children[0].children.filter(el=>el.tag==='select');
@@ -155,6 +157,9 @@ const signatureVictim={health:100};
 m.applyAccepted(signatureVictim,signature,10);
 m.applyAccepted(signatureVictim,signature,10);
 assert.deepEqual(appliedInstant,[1.9,1.9,6],'the signature attack cooldown remains intact');
+const scaledBasic={...basic,companionOffense:{affliction:1.5},animalMasteryEffects:{afflictions:{bleedingHealth:.4},quick:{bleedingHealth:.2},debuffs:[],instant:[]}};
+m.applyAccepted(victim,scaledBasic,0);
+assert.deepEqual(appliedBuildup.slice(-2),[['bleedingHealth',6],['bleedingHealth',3]],'zero-damage contact and mastery burst both use sampled companion buildup');
 m.applyAccepted({...victim,health:0},basic,10);
 assert.equal(appliedStacks.length,2,'dead targets cannot build stacks');
 
@@ -296,6 +301,7 @@ console.log('Retired companion mastery migration passed.');
   m.applyDirect(sprayer,{health:100},'grehlrStink',12);
   m.applyDirect(sprayer,{health:100},'grehlrStink',6);
   m.applyDirect(sprayer,{health:100},'grehlrStink',0);
-  assert.deepEqual(directEffects,[{id:'windedStamina',amount:12*.9},{id:'windedStamina',amount:6*.9}]);
+  m.applyDirect(sprayer,{health:100},'grehlrStink',6,.5,1.5);
+  assert.deepEqual(directEffects,[{id:'windedStamina',amount:12*.9},{id:'windedStamina',amount:6*.9},{id:'windedStamina',amount:6*.9*1.5}]);
 }
 console.log('Authored companion baseline passed.');

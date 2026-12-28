@@ -48,6 +48,15 @@ applied.length = 0;
 const paired = window.CombatAttackEvents.hit(null, { attacker: player, target, abilityId: 'swingCombo', weaponKey: 'axe', actualDamage: 3, metadata: { feyHypedShare: 0.58 } });
 paired.feyEchoBonus();
 assert.deepEqual(applied, [['exposed', 2], ['exposed', 2]], '2 stacks x 58% rounds up on each strike');
+const newTarget = {health: 50}; // Echo intersects a different target than the original.
+progression.applyContactBonuses({...paired,target:newTarget, metadata:{feyHypedReplay:true,feyHypedShare:.58}},true);
+assert.equal(applied.length,3);
+progression.applyContactBonuses({...paired,target:newTarget, metadata:{feyHypedReplay:true,feyHypedShare:.58}});
+assert.equal(applied.length,3,'ordinary replay event cannot duplicate a contact proc');
+target.health=0;
+paired.feyEchoBonus();
+assert.equal(applied.length,3,'lethal echoes cannot add statuses to a corpse');
+target.health=50;
 
 // All basic ability contact paths (including fast flurry ticks) share this rule.
 for (const abilityId of ['pokeCombo', 'chargedBreaker', 'acceleratingFlurry', 'counterShield']) {

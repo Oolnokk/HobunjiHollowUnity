@@ -268,7 +268,7 @@
     const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its damage family.
     const next={...opts,tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
     next.afflictionBonuses={...opts?.afflictionBonuses};
-    for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value*(opts?.feyHypedShare??1); // A doubled special splits its mastery too.
+    for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value*(opts?.feyHypedShare??1)*(opts?.companionOffense?.affliction??1); // Mastery is added after CompanionOffense scales the original payload.
     return {amount:amount*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
   }
   const quickCooldowns=new WeakMap(); // Signature mastery bonuses only, per attacker/target/attack.
@@ -277,8 +277,8 @@
     const res=window.ResourceSystem,power=opts.animalDirectPower ?? (Number.isFinite(actor.def?.attackPower)
       ? (res?.attackPowerForAttack?.(opts) ?? actor.def.attackPower) // Authored Attack Power is also the basis of zero-damage mastery contacts.
       : Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1));
-    const share=opts.feyHypedShare??1;
-    if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul*share);
+    const share=opts.feyHypedShare??1, buildup=share*(opts.companionOffense?.affliction??1); // Reuse the hit’s sampled affliction channel.
+    if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul*buildup);
     if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;
     const id=opts.animalMasteryId; // Basic attacks never enter the signature cooldown map.
     if(id!=='basic'){
@@ -292,15 +292,15 @@
         if(share!==1&&!opts.feyHypedReplay)ready.set(pair,true);
       }
     }
-    for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul*share);
+    for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul*buildup);
     for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:share===1?d.stacks??8:Math.ceil((d.stacks??8)*share-1e-9),source:'Animal mastery'});
     for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount*share,{source:'Animal mastery'});
   }
-  function applyDirect(actor,target,id,power,share=1){ // power already carries share for the direct afflictions.
+  function applyDirect(actor,target,id,power,share=1,afflictionMultiplier=1){ // power already carries share for the direct afflictions.
     if(!(power>0))return; // A zero-strength contact cannot grant a mastery proc.
     const e=effects(actor,id),res=window.ResourceSystem;
-    for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,power*mul);
-    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e,animalDirectPower:share===1?power:power/share,
+    for(const [key,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,key,power*mul*afflictionMultiplier);
+    applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e,animalDirectPower:share===1?power:power/share,companionOffense:{affliction:afflictionMultiplier},
       ...(share===1?{}:{feyHypedShare:share,feyHypedReplay:actor._animalAttack?.hyped?.phase===1})},power);
   }
   function appendUI(panel,entry,abilities,progression,def){

@@ -693,14 +693,15 @@
   const DEFAULT_ATTACK_POWER = 12; // Matches ResourceSystem's fallback.
 
   // Basic attack mastery bonuses, including capped Bleedout, apply on every accepted contact.
-  function applyContactBonuses(event) {
+  function applyContactBonuses(event, echoOnly = false) {
     const deps = window.Combat.deps, abilityId = event?.abilityId, target = event?.target, res = window.ResourceSystem;
-    if (!BASIC_ABILITIES.includes(abilityId) || !target || !res || event.attacker !== deps?.player || event.metadata?.feyHypedReplay || !(target.health > 0)) return;
+    if (!BASIC_ABILITIES.includes(abilityId) || !target || !res || event.attacker !== deps?.player || (event.metadata?.feyHypedReplay && !echoOnly) || !(target.health > 0)) return;
     const effects = getEffects(event.weaponKey || deps.currentWeaponKey(), abilityId, { includePerks: false });
     const afflictions = Object.entries(effects.quickBonusAfflictions);
     if (!afflictions.length && !effects.quickBonusDebuffs.length && !effects.quickBonusInstantEffects.length) return;
     const share = event.metadata?.feyHypedShare ?? 1; // Each strike of a doubled attack applies its share, stack counts rounded up.
     const apply = () => {
+      if (!(target.health > 0) || target._downed || target._deathTransitionStarted) return; // A lethal echo cannot grant statuses to a corpse.
       if (afflictions.length) res.applyAttackAfflictions(target, {
         attacker: event.attacker, attackPower: event.attackPower, source: 'Mastery',
         unscaledWeaponAfflictions: true,
@@ -713,7 +714,7 @@
       for (const effect of effects.quickBonusInstantEffects) if (effect.id === 'bleedout') res.bleedOut?.(target, effect.amount * (effect.power ?? 1) * share, { source: 'Mastery' });
     };
     apply();
-    if (event.metadata?.feyHypedShare != null) event.feyEchoBonus = apply; // The second strike repeats it (fey-hyped-attacks.js).
+    if (!echoOnly && event.metadata?.feyHypedShare != null) event.feyEchoBonus = apply; // The second strike repeats it (fey-hyped-attacks.js).
   }
 
   function getUnlockedLevel(toolKey, abilityId) {

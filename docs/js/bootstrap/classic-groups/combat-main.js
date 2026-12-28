@@ -22,7 +22,7 @@
     "js/combat/combat-hip-grip-pose.js?v=20261214wildlifeCpu20",
     "js/combat/combo-maneuvers.js?v=20261227banditManuals1",
     "js/combat/combat-loadout.js?v=20261217h2833324",
-    "js/combat/combat-progression.js?v=20261228hf33967d",
+    "js/combat/combat-progression.js?v=20261228he0e272c",
     "js/combat/combat-attack-events.js?v=20261228h33327a3",
     "js/combat/companion-offense.js?v=20261215animalBalanceAudit2",
     "js/companion-combat-response.js?v=20261224hdae79b0",
@@ -42,7 +42,7 @@
     "js/combat/combat-enchantments.js?v=20261228h63b44f4",
     "js/combat/player-attack-reach.js?v=20261215reticleAudit4",
     "js/combat/fey-illusions.js?v=20261228hba07d70",
-    "js/combat/fey-hyped-attacks.js?v=20261228hef9d392",
+    "js/combat/fey-hyped-attacks.js?v=20261228ha909725",
     "js/combat/weapon-enchantment-vfx.js?v=20261228h496bc9b",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.

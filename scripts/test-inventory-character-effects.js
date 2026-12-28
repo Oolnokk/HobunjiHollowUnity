@@ -96,7 +96,7 @@ assert.match(
   'symbol-only X controls center the icon inside their own button box instead of using text padding',
 );
 
-const player = { maxHealth: 100, maxStamina: 80, maxFooting: 50 };
+const player = { maxHealth: 100, maxStamina: 80, maxFooting: 50, footing: 50 };
 const snapshot = api.__test.composeSnapshot({
   clothing: {
     armorStats: () => ({
@@ -146,6 +146,17 @@ assert(Math.abs(snapshot.final.damageDealtMul - 1.4256) < 1e-12, 'final outgoing
 assert(Math.abs(snapshot.final.damageTakenMul - 0.765) < 1e-12, 'final incoming damage composes food/stat mitigation with outfit defense');
 assert(Math.abs(snapshot.final.footingTakenMul - 0.672) < 1e-12, 'final Footing damage composes outfit resistance with the perk-owned reduction');
 assert(Math.abs(snapshot.final.moveSpeedMul - 1.188) < 1e-12, 'final movement composes food, buff, and Combat-owned movement multipliers');
+// The native Combat movement hook includes Well Rested already. Never multiply it twice.
+windowStub.TemplePrayerRestBlessings = {movementSpeedMultiplier:()=>1.08};
+windowStub.RangedWeapons = {movementSpeedMultiplier:()=>.75};
+windowStub.FestivalSystem = {blessingMultiplier:key=>key==='speed'?1.2:1};
+windowStub.PlayerCrouch = {speedMultiplier:()=>.5};
+const currentMovement = api.__test.composeSnapshot({
+  player:{...player,footing:25}, combat:{deps:{player},getMovementSpeedMul:()=>1.08},
+});
+assert(Math.abs(currentMovement.final.moveSpeedMul - 1.08*.775*.75*1.2*.5)<1e-12,'movement mirrors native status, Footing, festival and crouch factors without doubling rest');
+assert.match(fs.readFileSync('docs/game.js','utf8'),/FOOTING_SPEED_MUL_MIN = 0\.55;[\s\S]*?FOOTING_SPEED_MUL_MIN \+ \(1 - FOOTING_SPEED_MUL_MIN\) \* frac/,'native Footing pace matches the UI formula');
+for (const key of ['TemplePrayerRestBlessings','RangedWeapons','FestivalSystem','PlayerCrouch']) delete windowStub[key];
 assert.equal(snapshot.final.attackSpeedMul, 0.75, 'attack speed uses ResourceSystem exhaustion timing when a player exists');
 assert.equal(snapshot.final.staminaRegenMul, 1.5, 'Stamina regen composes Cooking and Alchemy recovery multipliers');
 assert.equal(snapshot.final.maxHealth, 124, 'stable effective resource maxima stay literal');

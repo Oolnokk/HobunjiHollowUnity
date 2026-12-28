@@ -180,6 +180,7 @@
     const cookingMoveMul = safeNumber(() => cooking?.getSpeedMultiplier?.(), 1); // Used for current Speed food.
     const alchemyMoveMul = safeNumber(() => alchemy?.getMovementSpeedMultiplier?.() ?? alchemy?.getSpeedMul?.(), 1); // Used for current movement potions without depending on one alias.
     const combatMoveMul = safeNumber(() => combat?.getMovementSpeedMul?.(), 1); // Includes current combat-only outfit burden and any other Combat-owned movement policy.
+    const footingMoveMul = player?.maxFooting > 0 ? .55 + .45 * clamp(player.footing / player.maxFooting, 0, 1) : 1; // Mirrors native getFootingSpeedMul in game.js; regression test guards the minimum.
     const attackSpeedMul = (player
       ? safeNumber(() => resources?.getExhaustionSpeed?.(player), safeNumber(() => alchemy?.getAttackSpeedMultiplier?.(), 1))
       : safeNumber(() => alchemy?.getAttackSpeedMultiplier?.(), 1)) * stat('attackSpeed'); // ResourceSystem already folds Alchemy into exhaustion timing for the player.
@@ -211,7 +212,12 @@
           * safeNumber(() => perks?.footingDamageMultiplier?.({trinketAttackPerksApplied: hasGroupedGear}), 1) * safeNumber(() => alchemy?.getFootingDamageMultiplier?.(), 1),
         footingTakenMul: safeNumber(() => resources?.footingLossMultiplier?.(player), finite(outfit.footingTakenMul, 1) * footingPerkTakenMul * gearMultiplier(['incomingFootingDamage', 'perk:increaseFootingResistance'])) * exhaustionIncoming,
         knockbackTakenMul: safeNumber(() => resources?.getKnockbackTakenMultiplier?.(player), finite(outfit.knockbackTakenMul, 1) * gearMultiplier(['knockbackDistance'])), // Same incoming displacement stat as accepted hits.
-        moveSpeedMul: cookingMoveMul * alchemyMoveMul * combatMoveMul * safeNumber(() => window.TemplePrayerRestBlessings?.movementSpeedMultiplier?.(), 1),
+        moveSpeedMul: cookingMoveMul * alchemyMoveMul * combatMoveMul
+          * footingMoveMul
+          * safeNumber(() => window.RangedWeapons?.movementSpeedMultiplier?.(player), 1)
+          * safeNumber(() => window.FestivalSystem?.blessingMultiplier?.('speed'), 1)
+          * safeNumber(() => window.PerceptionMode?.speedMultiplier?.(), 1)
+          * safeNumber(() => window.PlayerCrouch?.speedMultiplier?.(), 1), // Well Rested already wraps Combat; terrain and analog input are not character stats.
         attackSpeedMul,
         staminaCostMul: staminaCost([]),
         attackStaminaCostMul: staminaCost(['attackStaminaCost']),
@@ -533,7 +539,7 @@
         rowSpec('Footing dealt', `×${formatMultiplier(final.footingDamageMul)}`, 'Current outgoing Footing-damage multiplier.'),
         rowSpec('Footing taken', `×${formatMultiplier(final.footingTakenMul)}`, 'Current incoming Footing damage including outfit, perks, trinkets and exhaustion.'),
         rowSpec('Knockback resistance', `${Math.round((1 - final.knockbackTakenMul) * 100)}%`, 'Combined species, outfit and equipped trinket resistance; does not reduce Health or Footing damage.'),
-        rowSpec('Move speed', `×${formatMultiplier(final.moveSpeedMul)}`, 'Current food, buff, Combat, and active-combat outfit movement result.'),
+        rowSpec('Move speed', `×${formatMultiplier(final.moveSpeedMul)}`, 'Current character movement modifiers, including Footing and status effects; excludes terrain, input strength and developer speed.'),
         rowSpec('Attack speed', `×${formatMultiplier(final.attackSpeedMul)}`, 'Current attack timing multiplier after buffs, trinkets and exhaustion, before weapon and move timing.'),
         rowSpec('Stamina cost', `×${formatMultiplier(final.staminaCostMul)}`, 'Current general Stamina-spend multiplier.'),
         rowSpec('Attack Stamina cost', `×${formatMultiplier(final.attackStaminaCostMul)}`, 'Ordinary attack Stamina cost including applicable trinkets.'),
