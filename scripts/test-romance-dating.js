@@ -99,6 +99,14 @@ W.SCRATCHBONES_CONFIG.game.socialRelationships.relationships = []; // Live relat
 const socialReplies=[]; // Acceptance and refusal must use ordinary ambient chatheads without changing date eligibility.
 W.AmbientDialogue={showSocialResponse:(walker,response)=>socialReplies.push({id:walker.rec.id,...response})};
 assert.ok(W.HobunjiActivityEvents && W.RomanceSystem && W.RomanceFamily && W.NpcCommandWheel && W.NpcRapport?.adjustRomance, 'all modules install');
+// Visitor restriction belongs to the real Romance pool as well as the UI.
+W.FarmAccess = { canRomance: () => false };
+assert.equal(W.NpcRapport.adjustRomance('tooth_hatayap', 30, 'visitor'), 0);
+assert.equal(W.NpcRapport.getRomance('tooth_hatayap'), 0);
+assert.equal(W.NpcRapport.adjust('tooth_hatayap', 7, 'friendship'), 7, 'visitors can still build ordinary Rapport');
+W.NpcRapport.adjust('tooth_hatayap', -7, 'test reset');
+delete W.FarmAccess;
+
 
 // ── Romance pool + midnight conversion ──────────────────────────────────
 relState('tooth_hatayap').favor = 100; // 2.5 hearts

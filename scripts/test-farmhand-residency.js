@@ -1,0 +1,136 @@
+'use strict';
+// Offline integration: use the shipping onboarding join/play handlers, the
+// real FarmAccess owner mutation, and the real RomanceSystem across reloads.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const read = path => fs.readFileSync(path, 'utf8');
+const backing = new Map(); // Shared local save storage across character sessions.
+const saveKey = 'hobunjiSaveMeta';
+const getMeta = () => JSON.parse(backing.get(saveKey));
+const setMeta = meta => backing.set(saveKey, JSON.stringify(meta));
+const person = id => ({ id, nickname: id, playerId: 'p-' + id, stats: {}, gearInventory: {}, appearance: {} });
+setMeta({
+  characters: ['owner', 'guest', 'third', 'fourth', 'fifth'].map(person),
+  worlds: [{ id: 'farm', label: 'Hollow', ownerCharacterId: 'owner', farmhands: [],
+    members: { owner: { npcRelationships: {}, romanceState: { spouse: { npcId: 'taken' }, engagement: null } } } },
+    { id: 'other', label: 'Other farm', ownerCharacterId: 'guest', farmhands: [], members: {} }],
+});
+let reads = 0; // Prove command wheel eligibility avoids repeated world-meta parsing.
+const localStorage = { getItem: key => { if (key === saveKey) reads++; return backing.get(key) ?? null; }, setItem: (key, value) => backing.set(key, String(value)) };
+
+function boot(characterId, worldId, join = false) {
+  let ready;
+  const W = { FarmWorldSettings: { normalize: () => ({}) }, CalendarSystem: { getHour: () => 12, getRawDay: () => 7 },
+    NpcFavorBalance: { relationshipHeartsForNpc: () => 10 } };
+  const context = vm.createContext({ window: W, localStorage, console, setTimeout() {}, setInterval: () => 1,
+    document: { dispatchEvent: event => { ready = event.detail; } },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+  });
+  const load = path => vm.runInContext(read(path), context, { filename: path });
+  load('docs/js/farm-membership.js');
+  load('docs/js/farm-access.js');
+  // Hook only private UI state; execute actual production listeners and save
+  // selection without loading portraits, canvas, or the game's world.
+  const source = read('docs/onboarding-core.js');
+  const hook = '  window.HobunjiOnboarding = ';
+  assert.ok(source.includes(hook));
+  vm.runInContext(source.replace(hook, `
+    window.__offlineTest = {
+      open(char, worldId, shouldJoin) {
+        _saveMeta = loadSaveMeta();
+        migrateSaveMeta(_saveMeta);
+        _selCharId = char;
+        _selWorldId = worldId;
+        const joinButton = { dataset: { slWorldJoin: worldId }, addEventListener(type, handler) { this.click = handler; } };
+        _el = { classList: {add() {}}, querySelector() { return null; },
+          querySelectorAll(selector) { return selector === '[data-sl-world-join]' ? [joinButton] : []; } };
+        rerenderSaveSelect = () => {}; // No DOM portraits in this isolated test.
+        if (shouldJoin) { attachWorldListeners(); joinButton.click(); }
+        _playSaveSelect();
+      },
+    };
+  ` + hook), context);
+  W.__offlineTest.open(characterId, worldId, join);
+  assert.ok(ready, 'real save-select emits a playable profile');
+  W.FarmAccess.init({ getWorldId: () => ready.worldId, getPlayerData: () => ready });
+  load('docs/js/romance-system.js');
+  const walkers = ['taken', 'free'].map(id => ({ rec: { id, name: id, relationship: { canDate: true } }, area: 'town' }));
+  W.RomanceSystem.init({ npcWalkers: walkers, getNpcRecord: id => walkers.find(w => w.rec.id === id)?.rec,
+    saveMemberWorldData() {
+      const meta = getMeta();
+      meta.worlds.find(w => w.id === worldId).members[characterId].romanceState = W.RomanceSystem.serialize();
+      setMeta(meta);
+    },
+  });
+  W.RomanceSystem.restore(ready.romanceState);
+  return { W, ready, walkers };
+}
+
+let visitor = boot('guest', 'farm', true);
+assert.equal(visitor.ready.membershipRole, 'visitor');
+assert.equal(visitor.ready.residence, null);
+assert.equal(visitor.W.FarmAccess.hasFarmPermission('plant'), false);
+assert.equal(visitor.W.RomanceSystem.askEligibility('free').reason, 'visitor');
+assert.equal(visitor.W.RomanceSystem.startDate('free'), false);
+assert.equal(visitor.W.RomanceSystem.engage('free'), false);
+assert.equal(visitor.W.RomanceSystem.completeWedding('free'), false);
+assert.equal(visitor.W.RomanceSystem.commandOptionsFor(visitor.walkers[1]).length, 0);
+assert.equal(visitor.W.FarmAccess.addFarmhand('guest', {}).ok, false, 'visitor cannot accept themselves');
+let meta = getMeta();
+meta.worlds[0].members.guest.npcRelationships.free = { favor: 120, rapport: 8 };
+setMeta(meta);
+
+const owner = boot('owner', 'farm');
+assert.equal(owner.ready.membershipRole, 'owner');
+assert.equal(owner.ready.residence.kind, 'farmhouse');
+assert.equal(owner.W.FarmAccess.addFarmhand('third', {}).ok, false, 'unvisited character cannot be accepted');
+assert.equal(owner.W.FarmAccess.addFarmhand('guest', {}).ok, true);
+assert.equal(owner.W.FarmAccess.addFarmhand('guest', { harvest: true }).ok, true);
+assert.equal(getMeta().worlds[0].farmhands.length, 1);
+assert.equal(getMeta().worlds[0].members.guest.residence.placement, 'pending');
+
+const hand = boot('guest', 'farm');
+assert.equal(hand.ready.membershipRole, 'farmhand');
+assert.equal(hand.ready.npcRelationships.free.favor, 120);
+assert.equal(hand.ready.npcRelationships.free.rapport, 8);
+assert.equal(hand.ready.residence.kind, 'cabin');
+assert.equal(hand.W.FarmAccess.hasFarmPermission('plant'), false);
+assert.equal(hand.W.FarmAccess.hasFarmPermission('harvest'), true);
+assert.equal(hand.W.RomanceSystem.askEligibility('taken').reason, 'npc-committed');
+assert.equal(hand.W.RomanceSystem.startDate('taken'), false, 'direct start cannot bypass another character’s marriage');
+assert.equal(hand.W.RomanceSystem.askEligibility('free').ok, true);
+const beforeWheelReads = reads;
+for (let i = 0; i < 100; i++) hand.W.RomanceSystem.commandOptionsFor(hand.walkers[1]);
+assert.equal(reads, beforeWheelReads, 'repeated command wheel eligibility does not read storage');
+const changed = getMeta();
+changed.worlds[0].members.owner.romanceState.engagement = { npcId: 'free' };
+setMeta(changed);
+assert.equal(hand.W.RomanceSystem.startDate('free'), false, 'actual start refreshes reservation after a cached preview');
+changed.worlds[0].members.owner.romanceState.engagement = null;
+setMeta(changed);
+assert.equal(hand.W.RomanceSystem.startDate('free'), true);
+assert.equal(hand.W.RomanceSystem.activeDate().npcId, 'free');
+assert.equal(hand.W.RomanceSystem.engage('free'), false, 'pending cabin cannot host a marriage yet');
+assert.equal(hand.W.RomanceSystem.completeWedding('free'), false);
+assert.equal(boot('guest', 'farm').W.RomanceSystem.activeDate().npcId, 'free', 'date saved independently across offline reopens');
+assert.equal(boot('guest', 'other').ready.membershipRole, 'owner', 'residency is world-scoped');
+assert.equal(boot('guest', 'other').W.RomanceSystem.askEligibility('taken').ok, true, 'NPC commitment is world-scoped');
+
+const membership = owner.W.FarmMembership;
+assert.equal(membership.CABIN_SCALE.x, .5);
+assert.equal(membership.CABIN_SCALE.z, .5);
+assert.equal(membership.CABIN_SCALE.y, 1);
+assert.equal(membership.CABIN_SCALE.interior, 1);
+for (const id of ['third', 'fourth', 'fifth']) boot(id, 'farm', true);
+assert.equal(owner.W.FarmAccess.addFarmhand('third', {}).ok, true);
+assert.equal(owner.W.FarmAccess.addFarmhand('fourth', {}).ok, true);
+assert.equal(owner.W.FarmAccess.addFarmhand('fifth', {}).ok, false, 'three cabin entitlement limit');
+assert.equal(boot('fifth', 'farm').ready.membershipRole, 'visitor');
+assert.equal(owner.W.FarmAccess.removeFarmhand('guest').ok, true);
+visitor = boot('guest', 'farm');
+assert.equal(visitor.ready.membershipRole, 'visitor');
+assert.equal(visitor.ready.residence, null);
+assert.equal(visitor.W.RomanceSystem.activeDate(), null);
+assert.equal(visitor.ready.npcRelationships.free.favor, 120);
+console.log('Offline visitor → accepted farmhand → character switch, relationship exclusivity and residence entitlements pass.');

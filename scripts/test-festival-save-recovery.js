@@ -49,6 +49,7 @@ const boot = {_selCharId:char.id,_selWorldId:world.id,_saveMeta:meta,_el:{classL
   document:{dispatchEvent(){}},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},
   setTimeout(){},removeOnboardingOverlay(){},saveSaveMeta(){},saveProfile(){},isWorldOwner:()=>true,getFarmhandPermissions:()=>({})};
 vm.createContext(boot);
+vm.runInContext(fs.readFileSync('docs/js/farm-membership.js','utf8'),boot);
 for (const name of ['worldsForCharacter','ensureWorldMember','ensureCharacterStarterFlute','_playSaveSelect'])
   vm.runInContext(functionSource(onboarding,name,'  '),boot);
 boot._playSaveSelect();

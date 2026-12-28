@@ -496,3 +496,53 @@ process per player). What a client needs beyond simulating its own player:
    `syncCompanionFromWhistle(theirOwnPlayerObject)`; an NPC-owned companion
    just needs an NPC-shaped master adapter and a call site, whenever that
    feature is wanted.
+
+## Offline residency and independent households (implementation in stages)
+
+The same save-select flow must work without a network: choose character B,
+visit character A's existing world, reopen it as A to accept B, then reopen
+as B. A visitor may adventure and make ordinary friends but cannot start a
+date, accrue Romance, propose or marry. Acceptance is independent of work
+permissions. `FarmMembership` owns the pure transitions and `FarmAccess`
+owns the live owner-authorized write. Save members store their own stable
+`residence` ID; the owner has the farmhouse and accepted farmhands reserve
+one cabin each (maximum three). A visitor never creates a cabin entitlement.
+Legacy farmhand grants remain accepted to avoid deleting existing family saves.
+Leaving/revoking a resident with a spouse, engagement or established home
+requires a future explicit household resolution rather than silently deleting
+the family. Existing other-member engagements/spouses block romantic actions
+in the same world, including when their character is offline. No per-frame
+save scans are needed.
+
+**Stage 1 (implemented):** save-select visitor status, owner acceptance,
+permission changes, persistent pending cabin entitlement, visitor romance
+gates and cross-member reservation checks. Non-owner ordinary logins spawn
+on the exterior farmhouse doorstep. Existing marriages are preserved. New
+farmhand weddings are intentionally blocked while cabin interiors are pending:
+the current spouse resolver, child home and meal service all still point to
+the one farmhouse. No new cabin has been physically placed yet.
+
+**Next stages (required before the offline feature is complete):**
+- Make `HousePieces` and its persistent farm-layout data household-aware. Each
+  cabin uses the very same authored modules, room/feature/roof controls,
+  with exterior horizontal scale x/z = 0.5, height = 1, full interior = 1
+  (`FarmMembership.CABIN_SCALE`). Use the actual smaller footprint for farm
+  placement/collision, entrance positions, pathfinding and house editing.
+  Keep full interior dimensions and avoid deriving interior layout from
+  compressed exterior coordinates. Owner places each pending starter cabin;
+  use a stable home ID on pieces and doors. Allow interior customization by
+  its resident independent of shared farmwork permissions.
+- Route entry, exit, login, sleep/bed ownership and furniture to that household,
+  including work/meal stations, pantry, pregnancy/adoption delivery, children,
+  kinship, and doorstep events. Home ID must be included in the passage record.
+  Enable farmhand proposals only when their independent cabin is established.
+- Simulate all households (not just the selected character's RomanceSystem /
+  RomanceFamily singleton), using member-scoped family states, a single NPC
+  ownership/commitment authority and the existing world clock. Do not poll
+  storage or instantiate render rigs for off-area families. Preserve family
+  schedules and work while their player is offline. Farm agricultural
+  infrastructure and storage remain shared.
+- Playtest the full sequence in two actual local characters, including dates,
+  proposals, cabins/expansions, meals, children, jobs, save/reload, and
+  switching back to the owner. Later networking should use these same
+  world-member and household operations rather than a different game mode.

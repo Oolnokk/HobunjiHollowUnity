@@ -11318,11 +11318,12 @@
       // ── Owner/farmhand content visibility ─────────────────────────────
       // Generic gate dialogue trees and (future) quests can tag themselves
       // with: 'owner' (world-owner/protagonist only), 'farmhand' (non-owner
-      // members only), or 'any'/omitted (everyone, the default).
+      // accepted members only), 'visitor' (non-resident guests), or 'any'/omitted.
       function canAccessContent(visibility) {
         if (!visibility || visibility === 'any') return true;
         if (visibility === 'owner')    return isFarmOwner();
-        if (visibility === 'farmhand') return !isFarmOwner();
+        if (visibility === 'farmhand') return window.FarmAccess.membershipRole() === 'farmhand';
+        if (visibility === 'visitor') return window.FarmAccess.membershipRole() === 'visitor';
         return true;
       }
 
@@ -38544,12 +38545,16 @@
           if (Number.isFinite(_lastPos.angle)) { player.angle = _lastPos.angle; facingAngle = _lastPos.angle; }
           _snapCameraTarget();
         } else if (!window.__hobunjiCutscenePreview) {
-          // Every other login starts inside the farmhouse, with the door's
-          // exterior approach tile as the way back out (js/farmhouse-login-spawn.js).
-          window.FarmhouseLoginSpawn?.placeInFarmhouse({
-            player, TILE, enterInterior,
-            setFacingAngle: angle => { facingAngle = angle; },
-          });
+          // Owner starts inside the farmhouse; other members without cabins
+          // start outside (js/farmhouse-login-spawn.js).
+          const spawnDeps = { player, TILE, enterInterior, setFacingAngle: angle => { facingAngle = angle; } }; // Same authored entrance for owner and visiting characters.
+          if (window.FarmAccess.membershipRole() === 'owner') window.FarmhouseLoginSpawn?.placeInFarmhouse(spawnDeps);
+          else {
+            // Visitors and farmhands awaiting a physical cabin do not own the
+            // main farmhouse. Start at its exterior approach, not inside it.
+            window.FarmhouseLoginSpawn?.placeAtDoorstep(spawnDeps);
+            _snapCameraTarget();
+          }
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;

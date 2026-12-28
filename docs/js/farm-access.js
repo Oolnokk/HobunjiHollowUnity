@@ -4,7 +4,7 @@
 // behind in the world's per-character member record rather than following
 // the character between worlds — the opposite of gear, skills, and stats,
 // which live on the character record and always travel with them.
-// isWorldOwner/farmhandPermissions are decided once at save-select time
+// isWorldOwner/membershipRole/farmhandPermissions are decided once at save-select time
 // (onboarding.js) and carried on the session's player data; a real
 // farmhand's grants only change between sessions until networking exists to
 // push a live update.
@@ -22,6 +22,7 @@
   const DEFAULT_FARM_NAME = 'Hobunji Hollow';
 
   let deps = null; // { getWorldId, getPlayerData, showToast }
+  let commitmentCache = null; // Session-local NPC reservations for repeated command-wheel eligibility checks.
   let debugFarmRoleOverride = null; // Devtools-only role simulator state (see setDebugFarmRole).
 
   const worldId = () => deps?.getWorldId?.() || null;
@@ -67,11 +68,8 @@
     } catch { return 'Unknown'; }
   }
 
-  // Single source of truth for the permission-key set within the game
-  // runtime (onboarding.js keeps its own copy — the two share no module).
-  function defaultFarmhandPermissions() {
-    return { storage: false, plant: false, harvest: false, placeFurniture: false, alterFarm: false, livestock: false };
-  }
+  // The shared save-model owner also supplies permission defaults.
+  function defaultFarmhandPermissions() { return window.FarmMembership.permissions(null, null); }
 
   function defaultWorldMemberState() {
     return {
@@ -95,8 +93,41 @@
     return data ? !!data.isWorldOwner : true; // no world context yet — don't lock out solo play
   }
 
+  function membershipRole() {
+    if (debugFarmRoleOverride) return debugFarmRoleOverride.role;
+    const data = playerData();
+    if (isFarmOwner()) return 'owner';
+    // Save-select always provides the explicit role. Old preview/test profiles
+    // with no role retain their former farmhand interpretation.
+    return data?.membershipRole || 'farmhand';
+  }
+
+  function canRomance() { const role = membershipRole(); return role === 'owner' || role === 'farmhand'; }
+
+  function canStartMarriage() {
+    // Until cabin geometry/interiors are independently routed, a new farmhand
+    // wedding would move the spouse into the owner's home. Do not let that happen.
+    return membershipRole() === 'owner';
+  }
+
+  function npcReservedByOther(npcId, fresh = false) {
+    const data = playerData();
+    const id = worldId();
+    if (!data?.characterId || !id) return false; // Unsaved preview.
+    if (fresh || commitmentCache?.profile !== data || commitmentCache?.worldId !== id) {
+      let reserved = null; // Null fails closed if a real save could not be read.
+      try {
+        const world = currentWorld(readSaveMeta());
+        if (world) reserved = window.FarmMembership.reservedNpcIds(world, data.characterId);
+      } catch {}
+      commitmentCache = { profile: data, worldId: id, reserved };
+    }
+    return commitmentCache.reserved === null || commitmentCache.reserved.has(npcId);
+  }
+
   function hasFarmPermission(action) {
     if (isFarmOwner()) return true;
+    if (membershipRole() !== 'farmhand') return false;
     const perms = debugFarmRoleOverride ? debugFarmRoleOverride.permissions : playerData()?.farmhandPermissions;
     return !!(perms && perms[action]);
   }
@@ -106,49 +137,36 @@
   // or window.__hobunjiSetFarmRole('owner') to restore normal behavior.
   function setDebugFarmRole(role, permissions) {
     if (role === 'owner') { debugFarmRoleOverride = null; deps?.showToast?.('Debug: acting as farm owner.', true); return; }
-    if (role === 'farmhand') {
+    if (role === 'farmhand' || role === 'visitor') {
       debugFarmRoleOverride = {
+        role,
         isOwner: false,
         permissions: { ...defaultFarmhandPermissions(), ...permissions },
       };
-      deps?.showToast?.('Debug: acting as farmhand ' + JSON.stringify(debugFarmRoleOverride.permissions), true);
+      deps?.showToast?.('Debug: acting as ' + role + ' ' + JSON.stringify(debugFarmRoleOverride.permissions), true);
       return;
     }
-    console.warn('__hobunjiSetFarmRole: role must be "owner" or "farmhand"');
+    console.warn('__hobunjiSetFarmRole: role must be owner, farmhand or visitor');
   }
 
-  // Adds/updates a farmhand grant on the current world's save-meta record.
-  // Exposed for the (future) invite/matchmaking UI and for devtools testing:
-  // window.__hobunjiAddFarmhand(characterId, { storage: true }).
+  // A grant is an explicit owner action, not a side effect of joining.
+  function mutateMembership(characterId, action) {
+    if (!isFarmOwner() || !worldId() || !characterId) return { ok: false, message: 'Only the owner can manage farmhands.' };
+    try {
+      const meta = readSaveMeta();
+      const world = currentWorld(meta);
+      if (!world || playerData()?.characterId !== world.ownerCharacterId) return { ok: false, message: 'Only the owner can manage farmhands.' };
+      if (!(meta.characters || []).some(character => character.id === characterId)) return { ok: false, message: 'Character not found.' };
+      const result = action(world);
+      if (result.ok) localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta));
+      return result;
+    } catch { return { ok: false, message: 'Could not save farmhand membership.' }; }
+  }
   function addFarmhand(characterId, permissions) {
-    if (!worldId() || !characterId) return;
-    try {
-      const meta = readSaveMeta();
-      const world = currentWorld(meta);
-      if (!world) return;
-      if (world.ownerCharacterId === characterId) return; // owner already has full access
-      if (!world.farmhands) world.farmhands = [];
-      let entry = world.farmhands.find(f => f.characterId === characterId);
-      if (!entry) {
-        entry = { characterId, permissions: defaultFarmhandPermissions() };
-        world.farmhands.push(entry);
-      }
-      if (permissions) Object.assign(entry.permissions, permissions);
-      if (!world.members) world.members = {};
-      if (!world.members[characterId]) world.members[characterId] = defaultWorldMemberState();
-      localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta));
-    } catch {}
+    return mutateMembership(characterId, world => window.FarmMembership.acceptFarmhand(world, characterId, permissions, defaultWorldMemberState));
   }
-
   function removeFarmhand(characterId) {
-    if (!worldId() || !characterId) return;
-    try {
-      const meta = readSaveMeta();
-      const world = currentWorld(meta);
-      if (!world) return;
-      world.farmhands = (world.farmhands || []).filter(f => f.characterId !== characterId);
-      localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta));
-    } catch {}
+    return mutateMembership(characterId, world => window.FarmMembership.revokeFarmhand(world, characterId));
   }
 
   window.__hobunjiSetFarmRole = setDebugFarmRole;
@@ -156,7 +174,7 @@
   window.__hobunjiRemoveFarmhand = removeFarmhand;
 
   window.FarmAccess = {
-    init(injected) { deps = injected || null; },
+    init(injected) { deps = injected || null; commitmentCache = null; },
     getFarmName,
     setFarmName,
     getFarmOwnerName,
@@ -164,6 +182,7 @@
     defaultWorldMemberState,
     isFarmOwner,
     hasFarmPermission,
+    membershipRole, canRomance, canStartMarriage, npcReservedByOther,
     setDebugFarmRole,
     addFarmhand,
     removeFarmhand,

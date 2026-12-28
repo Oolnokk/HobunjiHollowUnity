@@ -121,7 +121,14 @@
     return { speciesId: ap.speciesId || null, gender: ap.gender || null, bodyColors: ap.bodyColors || null, name: profile.nickname || profile.name || 'you' };
   }
   function likesFor(npcId) { return Array.isArray(cfg().likes?.[npcId]) ? cfg().likes[npcId] : []; }
+  // Command-wheel previews use cached reservations; actual interactions read
+  // the latest save so repeated eligibility checks never parse storage.
+  const canRomance = () => window.FarmAccess?.canRomance?.() !== false;
+  const canStartMarriage = () => window.FarmAccess?.canStartMarriage?.() !== false;
+  const reservedByOther = (npcId, fresh = false) => window.FarmAccess?.npcReservedByOther?.(npcId, fresh) === true;
+
   function isRomanceable(npcId) {
+    if (!canRomance()) return false;
     const rec = npcRecord(npcId);
     if (!rec || rec._doorstepVisitor || rec.isChild) return false;
     return rec.relationship?.canDate === true || likesFor(npcId).length > 0;
@@ -191,8 +198,10 @@
   function isOnDateWith(npcId) { return state.date?.npcId === npcId; }
   function dateHoursLeft() { return state.date ? Math.max(0, state.date.endHour - hourStamp()) : 0; }
 
-  function askEligibility(npcId) {
+  function askEligibility(npcId, fresh = false) {
+    if (!canRomance()) return { ok: false, reason: 'visitor', line: 'You must become a farmhand before courting anyone.' };
     if (!isRomanceable(npcId)) return { ok: false, reason: 'not-romanceable', line: null };
+    if (reservedByOther(npcId, fresh)) return { ok: false, reason: 'npc-committed', line: "I'm already committed to someone else." };
     if (state.date) return { ok: false, reason: 'busy', line: state.date.npcId === npcId ? "We're already out together, silly." : "Aren't you already out with someone today?" };
     const partner = state.spouse?.npcId || state.engagement?.npcId;
     if (partner && partner !== npcId) return { ok: false, reason: 'committed', line: `You're spoken for — ${npcName(partner)} would have something to say about this.` };
@@ -207,7 +216,7 @@
   function askOnDate(walker) {
     const npcId = walker?.rec?.id;
     if (!npcId) return false;
-    const check = askEligibility(npcId);
+    const check = askEligibility(npcId, true);
     if (!check.ok) {
       if (check.line) say(walker, check.line, false);
       return false;
@@ -222,6 +231,7 @@
   }
 
   function startDate(npcId) {
+    if (!canRomance() || reservedByOther(npcId, true)) return false; // Recheck after a dialogue choice or direct action.
     window.NpcFollowing?.clearRetreat?.(npcId); // New dates must not inherit a previous companion's hiding place.
     const start = hourStamp();
     state.date = {
@@ -296,6 +306,7 @@
 
   // ── Romance scoring ───────────────────────────────────────────────────
   function awardRomance(npcId, amount, reason) {
+    if (!canRomance()) return 0;
     const applied = num(window.NpcRapport?.adjustRomance?.(npcId, amount, reason), 0);
     if (state.date?.npcId === npcId) state.date.romanceGained = num(state.date.romanceGained, 0) + applied;
     if (applied) showRomancePopup(npcId, applied);
@@ -372,7 +383,10 @@
   }
 
   // ── Marriage ──────────────────────────────────────────────────────────
-  function proposalEligibility(npcId) {
+  function proposalEligibility(npcId, fresh = false) {
+    if (!canRomance()) return { ok: false, line: 'You must become a farmhand before courting anyone.' };
+    if (!canStartMarriage()) return { ok: false, line: 'Your household needs its own cabin before we can marry.' };
+    if (reservedByOther(npcId, fresh)) return { ok: false, line: "I'm already committed to someone else." };
     const rec = npcRecord(npcId);
     if (!isRomanceable(npcId) || rec?.relationship?.canMarry === false) return { ok: false, line: null };
     if (state.spouse || state.engagement) return { ok: false, line: null };
@@ -385,7 +399,7 @@
 
   function propose(walker) {
     const npcId = walker?.rec?.id;
-    const check = proposalEligibility(npcId);
+    const check = proposalEligibility(npcId, true);
     if (!check.ok) {
       if (check.line) converse(walker, [{ text: check.line }]);
       return false;
@@ -410,10 +424,12 @@
   }
 
   function engage(npcId) {
+    if (!canRomance() || !canStartMarriage() || reservedByOther(npcId, true)) return false;
     state.engagement = { npcId, proposedRawDay: rawDay(), weddingFromRawDay: rawDay() + weddingDelayDays() };
     if (state.date?.npcId === npcId) endDate('dismissed');
     toast(`💍 You're engaged to ${npcName(npcId)}! Meet at the Life Temple ${weddingDelayPhrase()}.`, true);
     persist();
+    return true;
   }
 
   // Calling off an engagement: asks first, costs Romance (config loss
@@ -458,11 +474,12 @@
     const temple = cfg().templeAreaId || 'map_i_temple';
     const inTemple = deps?.getCurrentArea?.() === temple;
     if (!inTemple) { weddingSnoozed = false; return; }
-    if (weddingInProgress || weddingSnoozed || !weddingWindowOpen()) return;
+    if (weddingInProgress || weddingSnoozed || !canRomance() || !canStartMarriage() || !weddingWindowOpen()) return;
     if (deps?.isDialogueOpen?.() || window.AuthoredCutsceneRuntime?.isActive?.() || !window.RomanceWedding?.play) return;
     if (deps?.isAreaSettled && !deps.isAreaSettled()) return; // Let the door's iris and the hall's build finish before the ceremony takes over.
     if (window.CharacterActionLocks?.isLocked?.('player', 'actions')) return; // Mid-interaction (sitting down, a minigame…): wait for it to end.
     const eng = state.engagement;
+    if (reservedByOther(eng.npcId, true)) { weddingSnoozed = true; toast('This NPC is already committed to another resident.', false); return; }
     weddingInProgress = true;
     weddingSnoozed = true;
     try {
@@ -476,6 +493,7 @@
   }
 
   function completeWedding(npcId) {
+    if (!canRomance() || !canStartMarriage() || reservedByOther(npcId, true)) return false;
     weddingInProgress = false;
     state.engagement = null;
     state.spouse = { npcId, marriedRawDay: rawDay(), marriedHourStamp: hourStamp() };
@@ -486,6 +504,7 @@
     toast(`💒 You married ${npcName(npcId)}! They'll move into the farmhouse.`, true);
     window.HobunjiActivityEvents?.emit('married', { npcId });
     persist();
+    return true;
   }
 
   function getLastDatedNpcId() {
@@ -787,6 +806,7 @@
 
   // ── Command wheel options (consumed by js/npc-command-wheel.js) ───────
   function commandOptionsFor(walker) {
+    if (!canRomance()) return [];
     const npcId = walker?.rec?.id;
     if (!npcId || walker._doorstepVisitor) return [];
     const options = [];
@@ -834,7 +854,7 @@
     if (state.outing && (!state.spouse || state.outing.npcId !== state.spouse.npcId || !state.outing.target?.area || !Number.isFinite(Number(state.outing.endHour)))) state.outing = null;
     if (state.kissBuff && (!state.spouse || state.kissBuff.npcId !== state.spouse.npcId ||
       !Number.isFinite(Number(state.kissBuff.expiresAtHour)))) state.kissBuff = null;
-    if (state.date && !Number.isFinite(Number(state.date.endHour))) state.date = null;
+    if (state.date && (!canRomance() || reservedByOther(state.date.npcId, true) || !Number.isFinite(Number(state.date.endHour)))) state.date = null;
     if (state.date) {
       state.date.likeCounts = { ...(state.date.likeCounts || {}) };
       state.date.likeLastHour = { ...(state.date.likeLastHour || {}) };

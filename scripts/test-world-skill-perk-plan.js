@@ -127,7 +127,8 @@ function testWorldProgression(read, check) {
   const migrationStart = onboarding.indexOf('function migrateSaveMeta(');
   const migrationEnd = onboarding.indexOf('  // ── Public API', migrationStart);
   const ensureMember = (w,id) => ((w.members ||= {})[id] ||= { skillLevels: {}, skillExperience: {} }); // Match the actual new-member defaults.
-  const migrate = new Function('ensureWorldMember', 'makeDefaultFarmhandPermissions', onboarding.slice(migrationStart, migrationEnd) + ';return migrateSaveMeta;')(ensureMember, () => ({}));
+  new Function('window', read('docs/js/farm-membership.js'))(window);
+  const migrate = new Function('window', 'makeDefaultMemberState', 'ensureWorldMember', 'makeDefaultFarmhandPermissions', onboarding.slice(migrationStart, migrationEnd) + ';return migrateSaveMeta;')(window, () => ({ skillLevels: {}, skillExperience: {} }), ensureMember, () => ({}));
   migrate(legacyMeta);
   check(oldOwner.members.legacy.skillExperience.combat === 123, 'old owner without a member record retains XP during startup');
   check(oldFarmhand.members.legacy.skillExperience.combat === 123, 'old farmhand grant without a member record retains XP');
@@ -135,7 +136,7 @@ function testWorldProgression(read, check) {
   check(!secondChar.skillExperience, 'inactive legacy character XP is removed once migrated');
   legacyMeta.worlds.push({ id: 'fresh', members: { legacy: {skillLevels:{},skillExperience:{}} } });
   migrate(legacyMeta); // Re-running migration must not refill a new world or overwrite an existing one.
-  const boot = {};
+  const boot = { FarmMembership: window.FarmMembership };
   const select = new Function('window', '_saveMeta', '_selCharId', '_selWorldId', 'worldsForCharacter', 'ensureWorldMember', 'ensureCharacterStarterFlute', 'saveSaveMeta', 'saveProfile', 'isWorldOwner', 'getFarmhandPermissions', '_el', 'setTimeout', 'removeOnboardingOverlay', 'document', 'CustomEvent', selectCode + ';_playSaveSelect();');
   function play(worldId) {
     select(boot, legacyMeta, 'legacy', worldId, m => m.worlds, (w,id) => (w.members[id] ||= {}),

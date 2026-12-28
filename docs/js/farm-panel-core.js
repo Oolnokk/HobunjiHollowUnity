@@ -127,7 +127,8 @@
     if (addFarmhandBtn) addFarmhandBtn.onclick = () => {
       const id = document.getElementById('farmAddFarmhandSelect')?.value;
       if (!id) return;
-      window.__hobunjiAddFarmhand(id, {});
+      const result = window.__hobunjiAddFarmhand(id, {}); // Accepting a visitor creates the pending cabin entitlement.
+      deps.showToast?.(result.ok ? 'Farmhand accepted. Starter cabin reserved.' : result.message, result.ok);
       renderFarmhandsSection();
     };
   }
@@ -157,7 +158,11 @@
         <span class="farm-note">${maxed ? 'Maximum level' : xpText(member.xp) + ' / ' + xpText(member.nextLevelXp) + ' XP'}</span>
         <span class="farm-note">${escape(status)}</span>
       </div>`;
-    }).join('') : '<p class="farm-note">No spouse or children yet.</p>';
+    }).join('') : window.FarmAccess?.membershipRole?.() === 'visitor'
+      ? '<p class="farm-note">Visitors can make friends. The farm owner must accept you as a farmhand before you can date or establish a family.</p>'
+      : window.FarmAccess?.membershipRole?.() === 'farmhand'
+        ? '<p class="farm-note">Your starter cabin is reserved. Dating is available; marriage requires the independent cabin system.</p>'
+        : '<p class="farm-note">No spouse or children yet.</p>';
     renderFamilyActivity(family, escape);
     const refresh = document.getElementById('farmFamilyRefreshBtn');
     if (refresh) refresh.onclick = renderFamilyProgress;
@@ -2087,19 +2092,31 @@
         wrap.className = 'farm-row';
         wrap.style.flexWrap = 'wrap';
         wrap.innerHTML = `<span class="farm-row-value" style="flex:1 0 100%;font-size:12px;color:var(--text)">${deps.esc(char?.nickname || 'Unknown')}</span>`;
+        const residence = world.members?.[fh.characterId]?.residence; // Resident's persistent cabin entitlement.
+        const status = document.createElement('div');
+        status.className = 'farm-note';
+        status.textContent = residence?.placement === 'placed' ? 'Cabin established' : 'Starter cabin reserved — placement not yet available';
+        wrap.appendChild(status);
         Object.entries(FARMHAND_PERM_LABELS).forEach(([key, label]) => {
           const cell = document.createElement('div');
           cell.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:2px';
           cell.innerHTML =
             `<label class="settings-toggle" style="width:auto"><input type="checkbox" ${fh.permissions?.[key] ? 'checked' : ''}><span class="toggle-slider"></span></label>` +
             `<span style="font-size:9px;color:var(--muted)">${deps.esc(label)}</span>`;
-          cell.querySelector('input').addEventListener('change', e => window.__hobunjiAddFarmhand(fh.characterId, { [key]: e.target.checked }));
+          cell.querySelector('input').addEventListener('change', e => {
+            const result = window.__hobunjiAddFarmhand(fh.characterId, { [key]: e.target.checked });
+            if (!result.ok) { e.target.checked = !e.target.checked; deps.showToast?.(result.message, false); }
+          });
           wrap.appendChild(cell);
         });
         const removeBtn = document.createElement('button');
         removeBtn.className = 'settings-small-btn';
-        removeBtn.textContent = 'Remove';
-        removeBtn.addEventListener('click', () => { window.__hobunjiRemoveFarmhand(fh.characterId); renderFarmhandsSection(); });
+        removeBtn.textContent = 'Return to Visitor';
+        removeBtn.addEventListener('click', () => {
+          const result = window.__hobunjiRemoveFarmhand(fh.characterId);
+          if (!result.ok) deps.showToast?.(result.message, false);
+          renderFarmhandsSection();
+        });
         wrap.appendChild(removeBtn);
         list.appendChild(wrap);
       });
@@ -2107,12 +2124,14 @@
 
     const select = document.getElementById('farmAddFarmhandSelect');
     if (select) {
-      const existingIds = new Set((world.farmhands || []).map(f => f.characterId));
-      const candidates = (meta.characters || []).filter(c => c.id !== world.ownerCharacterId && !existingIds.has(c.id));
+      const full = (world.farmhands || []).length >= window.FarmMembership.MAX_FARMHANDS; // Accepted residents, not current online players.
+      const candidates = full ? [] : (meta.characters || []).filter(c => window.FarmMembership.roleOf(world, c.id) === 'visitor');
       select.innerHTML = candidates.length
         ? candidates.map(c => `<option value="${deps.esc(c.id)}">${deps.esc(c.nickname || 'Unnamed')}</option>`).join('')
-        : '<option value="">No other characters</option>';
+        : `<option value="">${full ? 'All farmhand places taken' : 'No visitors awaiting acceptance'}</option>`;
       select.disabled = !candidates.length;
+      const accept = document.getElementById('farmAddFarmhandBtn');
+      if (accept) accept.disabled = !candidates.length;
     }
   }
 
