@@ -37,7 +37,7 @@
   "js/emissive-light-orbs.js?v=20261128kanthicAudit5",
   "js/sprite-recolor.js?v=20261225h3d55395",
   "js/procedural-mask-patterns.js?v=20261029maskpat1",
-  "js/clothing-weaving-system.js?v=20261227engraving5",
+  "js/clothing-weaving-system.js?v=20261228ha2b66d2",
   "js/npc-wardrobe.js?v=20261227hf34a6e7",
   "config/pants-rigs.js?v=20261212kenkariAuthored2",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
