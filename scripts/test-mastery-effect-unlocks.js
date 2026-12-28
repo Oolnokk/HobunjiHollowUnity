@@ -240,6 +240,12 @@ async function main() {
   assert.deepEqual(catacombRoll('bandit_grunt', { entity: skeleton }, [0.999]), [], 'other skeleton corpses retain their normal mastery pool');
 
   assert.equal(loot.masteryPoolForLoot(null, { entity: { isDenMother: true, areaId: 'cavern' } }), 'mastery_den_map_eastern_mire');
+  assert.equal(loot.masteryPoolForLoot('creature_drenkirra-den-mother', { entity: { isDenMother: true, nestTreeKey: 'tree', areaId: 'map_eastern_mire' } }), 'mastery_nest', 'tree nests are not caves');
+  assert.equal(loot.masteryPoolForLoot(undefined, { entity: { isHerdMother: true, areaId: 'map_eastern_mire' } }), 'mastery_herd');
+  for (const flags of [{ isHerdMother: true }, { isDenMother: true, nestTreeKey: 'tree' }]) {
+    const drop = Object.keys(loot.rollLootPool('creature_moot', { entity: { ...flags, areaId: 'map_eastern_mire', def: {} }, random: () => 0 }));
+    assert.ok(drop.some(key => items.ITEM_DEFS[key]?.masteryUnlock), 'a defeated mother really drops her lesson');
+  }
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier1'), 'mastery_ruin_kanthic');
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier4', { boss: true, theme: 'hronal' }), 'mastery_final_hronal');
   assert.equal(loot.masteryPoolForLoot('bandit_captain', { entity: { enemyClass: 'bandit' } }), 'mastery_captain');

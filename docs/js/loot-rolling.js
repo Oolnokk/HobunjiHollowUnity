@@ -26,6 +26,8 @@
     const area = context.zoneId || entity?.areaId || deps?.getCurrentArea?.(); // Resolve interior caves back to their wilderness zone through the existing owners.
     const zone = window.CaveSiteSystem?.profileForMapId?.(area)?.zoneId || window.WildlifeSpawn?.denCavernZoneOf?.(area) || area; // Cave ids must not be split on underscores.
     if (context.masterySource === 'caveCache') return `mastery_cave_${zone}`;
+    if (entity?.nestTreeKey) return entity.isDenMother ? 'mastery_nest' : null; // Nestmothers live in trees, so they have their own lessons.
+    if (entity?.isHerdMother) return 'mastery_herd';
     if (poolId === 'caveSkeletonBody') return 'mastery_skeleton'; // Cave skeletons share the dark-below lessons with every skeleton.
     if (entity?.isHarlyaoLich) return `mastery_lich_${entity.ruinTheme || entity.lichType}`;
     if (entity?.isDenMother || /den-mother$/.test(poolId || '')) return `mastery_den_${zone}`;

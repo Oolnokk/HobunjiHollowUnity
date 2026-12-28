@@ -390,18 +390,22 @@
   const PROVENANCE = Object.freeze({
     bandits: { pools: /^mastery_(bandit|captain|tent)$/, ranks: [1, 2, 3, 4], label: 'Bandits — fallen bandits, their captains, and the chests in their camps and forts' },
     below: { pools: /^mastery_(skeleton|ghoul|lich_[a-z]+)$/, ranks: [1, 2, 3, 5], label: 'The long deceased and inhabitants of the dark below — skeletons, liches and ghouls' },
-    wilds: { pools: /^mastery_(cave|den)_/, ranks: [1, 2, 3], label: 'The wilds — cave caches and beast den mothers, any region' },
+    wilds: { pools: /^mastery_(cave|den)_/, ranks: [1, 2, 3], label: 'Caves in the wilderness — cave caches and den mothers' },
+    herd: { pools: /^mastery_herd$/, ranks: [1, 2, 3], label: 'Herd-mothers — leaders of the roaming herds' },
+    nest: { pools: /^mastery_nest$/, ranks: [1, 2, 3], label: 'Nestmothers — in their treetop nests' },
     ...Object.fromEntries(RUIN_THEMES.map(theme => ['ruin_' + theme, { pools: new RegExp(`^mastery_(ruin|final)_${theme}$`), ranks: [2, 3, 4, 5], label: `${theme[0].toUpperCase() + theme.slice(1)} ruins — treasure chests` }])),
   });
   const RANK_NOTES = Object.freeze({ bandits: { 1: 'fallen bandits', 2: 'fallen bandits and their chests', 3: 'captains and bandit chests', 4: 'captains' }, below: { 1: 'skeletons and ghouls', 2: 'skeletons and ghouls', 3: 'skeletons and ghouls', 5: 'liches' } });
-  const WILD_EFFECTS = /aff_(bleedingHealth|bruisedHealth|windedStamina|scentMarkedHealth)|stat_(rangeMul|lungeMul)/;
+  const CAVE_EFFECTS = /aff_(bleedingHealth|bruisedHealth)/;
+  const HERD_EFFECTS = /aff_windedStamina|stat_lungeMul/;
+  const NEST_EFFECTS = /aff_scentMarkedHealth|stat_rangeMul/;
   const BELOW_EFFECTS = /aff_(infectedStamina|poisonedHealth|poisonedStamina|poisonedFooting|congealedHealth|woundedStamina|shatteredStamina)/;
   const BANDIT_EFFECTS = /^(stat|instant)_|_id_(exposed|sapped|taxed|heavy)$/;
   function provenanceGroup(rank, effectId) {
     const effect = effectCatalog.get(effectId);
     if (!effect) return null;
     const ruin = 'ruin_' + effect.theme;
-    const primary = WILD_EFFECTS.test(effectId) ? 'wilds' : BELOW_EFFECTS.test(effectId) ? 'below' : BANDIT_EFFECTS.test(effectId) ? 'bandits' : ruin;
+    const primary = CAVE_EFFECTS.test(effectId) ? 'wilds' : HERD_EFFECTS.test(effectId) ? 'herd' : NEST_EFFECTS.test(effectId) ? 'nest' : BELOW_EFFECTS.test(effectId) ? 'below' : BANDIT_EFFECTS.test(effectId) ? 'bandits' : ruin;
     return PROVENANCE[primary].ranks.includes(rank) ? primary : PROVENANCE[ruin].ranks.includes(rank) ? ruin : 'bandits';
   }
   function provenanceFor(type, rank, effectId) {

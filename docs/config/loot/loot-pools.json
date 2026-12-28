@@ -1075,6 +1075,26 @@
         "form": "tablet"
       }
     },
+    "mastery_herd": {
+      "label": "Herd-Mothers",
+      "note": "One permanent effect + mastery rank unlock. Reading consumes the tablet or scroll. Chance is checked once; rankWeights select exactly one rank.",
+      "entries": [],
+      "mastery": {
+        "chance": 1,
+        "rankWeights": { "1": 45, "2": 35, "3": 20 },
+        "form": "tablet"
+      }
+    },
+    "mastery_nest": {
+      "label": "Nestmothers",
+      "note": "One permanent effect + mastery rank unlock. Reading consumes the tablet or scroll. Chance is checked once; rankWeights select exactly one rank.",
+      "entries": [],
+      "mastery": {
+        "chance": 1,
+        "rankWeights": { "1": 45, "2": 35, "3": 20 },
+        "form": "tablet"
+      }
+    },
     "mastery_den_map_eastern_mire": {
       "label": "Eastern Mire Den Mothers",
       "note": "One permanent effect + mastery rank unlock. Reading consumes the tablet or scroll. Chance is checked once; rankWeights select exactly one rank. Effects are exclusive to this source at each damage type and rank.",
