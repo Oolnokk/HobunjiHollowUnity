@@ -208,9 +208,9 @@ async function main() {
   assert.equal(loot.masteryPoolForLoot('bandit_grunt', { entity: skeleton }), 'mastery_skeleton');
   assert.equal(loot.masteryPoolForLoot('bandit_grunt', { entity: { ...skeleton, rosterRecord: { appearance: { speciesId: 'ghoul' } } } }), 'mastery_ghoul');
   assert.equal(loot.masteryPoolForLoot('bandit_lieutenant', { entity: { isHarlyaoLich: true, lichType: 'tothal' } }), 'mastery_lich_tothal');
-  assert.equal(loot.masteryPoolForLoot('caveSkeletonBody', { entity: { ...skeleton, areaId: 'cavern' } }), 'mastery_skeleton', 'cave skeletons are the restless dead');
+  assert.equal(loot.masteryPoolForLoot('caveSkeletonBody', { entity: { ...skeleton, areaId: 'cavern' } }), 'mastery_skeleton', 'cave skeletons share the skeleton pool');
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier2', { masterySource: 'caveCache', zoneId: 'map_eastern_mire' }), 'mastery_cave_map_eastern_mire');
-  // Catacomb bodies roll the restless-dead lesson, with one fallback ghoul roll only on a miss.
+  // Catacomb bodies roll the skeleton lesson, with one fallback ghoul roll only on a miss.
   const catacombBody = { ...skeleton, areaId: 'cavern', rosterRecord: { appearance: { speciesId: 'mao-ao-skeleton' } }, def: { weaponKey: 'sword', lootPool: 'caveSkeletonBody' } };
   function catacombRoll(poolId, context, values) {
     const rolls = values.slice(); // Fail if any unexpected additional mastery RNG draw occurs.

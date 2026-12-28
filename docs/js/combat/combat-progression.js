@@ -388,21 +388,21 @@
   // shows provenanceFor(). Pool drop chances and rank weights stay authored in loot-pools.json.
   const RUIN_THEMES = ['hronal', 'tothal', 'kanthic'];
   const PROVENANCE = Object.freeze({
-    scrolls: { pools: /^mastery_(bandit|captain|tent)$/, ranks: [1, 2, 3, 4], label: 'Mastery Scrolls — bandits, bandit camps and buried treasure' },
-    dead: { pools: /^mastery_(skeleton|ghoul|lich_[a-z]+)$/, ranks: [1, 2, 3, 5], label: 'The restless dead — skeletons (cave or ruin), ghouls and liches' },
+    bandits: { pools: /^mastery_(bandit|captain|tent)$/, ranks: [1, 2, 3, 4], label: 'Bandits — fallen bandits, their captains, and the chests in their camps and forts' },
+    below: { pools: /^mastery_(skeleton|ghoul|lich_[a-z]+)$/, ranks: [1, 2, 3, 5], label: 'The inhabitants of the dark below — skeletons, ghouls and liches' },
     wilds: { pools: /^mastery_(cave|den)_/, ranks: [1, 2, 3], label: 'The wilds — cave caches and beast den mothers, any region' },
     ...Object.fromEntries(RUIN_THEMES.map(theme => ['ruin_' + theme, { pools: new RegExp(`^mastery_(ruin|final)_${theme}$`), ranks: [2, 3, 4, 5], label: `${theme[0].toUpperCase() + theme.slice(1)} ruins — treasure chests` }])),
   });
-  const RANK_NOTES = Object.freeze({ scrolls: { 1: 'bandits', 2: 'bandits, camp tents and chests', 3: 'captains, camp tents and chests', 4: 'captains and ancient buried chests' }, dead: { 1: 'skeletons and ghouls', 2: 'skeletons and ghouls', 3: 'skeletons and ghouls', 5: 'liches' } });
+  const RANK_NOTES = Object.freeze({ bandits: { 1: 'fallen bandits', 2: 'fallen bandits and their chests', 3: 'captains and bandit chests', 4: 'captains' }, below: { 1: 'skeletons and ghouls', 2: 'skeletons and ghouls', 3: 'skeletons and ghouls', 5: 'liches' } });
   const WILD_EFFECTS = /aff_(bleedingHealth|bruisedHealth|windedStamina|scentMarkedHealth)|stat_(rangeMul|lungeMul)/;
-  const DEAD_EFFECTS = /aff_(infectedStamina|poisonedHealth|poisonedStamina|poisonedFooting|congealedHealth|woundedStamina|shatteredStamina)/;
-  const SCROLL_EFFECTS = /^(stat|instant)_|_id_(exposed|sapped|taxed|heavy)$/;
+  const BELOW_EFFECTS = /aff_(infectedStamina|poisonedHealth|poisonedStamina|poisonedFooting|congealedHealth|woundedStamina|shatteredStamina)/;
+  const BANDIT_EFFECTS = /^(stat|instant)_|_id_(exposed|sapped|taxed|heavy)$/;
   function provenanceGroup(rank, effectId) {
     const effect = effectCatalog.get(effectId);
     if (!effect) return null;
     const ruin = 'ruin_' + effect.theme;
-    const primary = WILD_EFFECTS.test(effectId) ? 'wilds' : DEAD_EFFECTS.test(effectId) ? 'dead' : SCROLL_EFFECTS.test(effectId) ? 'scrolls' : ruin;
-    return PROVENANCE[primary].ranks.includes(rank) ? primary : PROVENANCE[ruin].ranks.includes(rank) ? ruin : 'scrolls';
+    const primary = WILD_EFFECTS.test(effectId) ? 'wilds' : BELOW_EFFECTS.test(effectId) ? 'below' : BANDIT_EFFECTS.test(effectId) ? 'bandits' : ruin;
+    return PROVENANCE[primary].ranks.includes(rank) ? primary : PROVENANCE[ruin].ranks.includes(rank) ? ruin : 'bandits';
   }
   function provenanceFor(type, rank, effectId) {
     const group = provenanceGroup(Number(rank), effectId);

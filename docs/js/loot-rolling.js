@@ -26,7 +26,7 @@
     const area = context.zoneId || entity?.areaId || deps?.getCurrentArea?.(); // Resolve interior caves back to their wilderness zone through the existing owners.
     const zone = window.CaveSiteSystem?.profileForMapId?.(area)?.zoneId || window.WildlifeSpawn?.denCavernZoneOf?.(area) || area; // Cave ids must not be split on underscores.
     if (context.masterySource === 'caveCache') return `mastery_cave_${zone}`;
-    if (poolId === 'caveSkeletonBody') return 'mastery_skeleton'; // Cave skeletons are the restless dead like any other.
+    if (poolId === 'caveSkeletonBody') return 'mastery_skeleton'; // Cave skeletons share the dark-below lessons with every skeleton.
     if (entity?.isHarlyaoLich) return `mastery_lich_${entity.ruinTheme || entity.lichType}`;
     if (entity?.isDenMother || /den-mother$/.test(poolId || '')) return `mastery_den_${zone}`;
     const species = entity?.rosterRecord?.appearance?.speciesId || entity?.avatarRef?.speciesId || entity?.speciesId; // Shared humanoid combat shells retain species on their roster.
