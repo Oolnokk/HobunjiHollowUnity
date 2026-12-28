@@ -128,3 +128,31 @@ console.log('wood engraving: ok');
 const art = new Uint8ClampedArray([90, 70, 50, 255, 0, 0, 0, 255, 40, 160, 170, 255, 90, 70, 50, 0]);
 assert.deepStrictEqual(Array.from(window.WoodEngraving.cellStencil(art)).filter((_, i) => i % 4 === 3), [255, 0, 255, 0]);
 console.log('wood engraving cells: ok');
+
+// Material policy: Hachutukara's wooden A layer is not always named "base".
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/config/scratchbones-config.js'), 'utf8'), { window, console });
+const { clothingLayerHasWood, toolGroup, cutPixels } = window.WoodEngraving;
+for (const name of ['grehlr', 'gar-wolf', "uumkao'ii", 'voorg-ass']) {
+  const id = 'festivalmask_' + name;
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../docs/config/cosmetics/clothes/masks/' + id + '.json'), 'utf8'));
+  for (const [role, paletteKey] of Object.entries(config.palette.layers)) {
+    assert.strictEqual(clothingLayerHasWood(id, config, { role, paletteKey }), paletteKey === 'A', id + ':' + role);
+  }
+}
+assert(clothingLayerHasWood('ordinary_wood', {material:'wood'}, {paletteKey:null}), 'whole wooden legacy clothing remains eligible');
+assert(!clothingLayerHasWood('ordinary_wood', {material:'wood'}, {materialKind:'cloth',paletteKey:'B'}), 'explicit cloth layer overrides wood garment');
+assert(clothingLayerHasWood('mixed', {material:'cloth'}, {materialKind:'wood',paletteKey:'B'}), 'explicit wooden component works even outside channel A');
+assert(!clothingLayerHasWood('normal_cloth', {material:'cloth'}, {paletteKey:'A'}));
+assert(!clothingLayerHasWood('festivalmask_grehlr', {material:'cloth'}, {paletteKey:'A',materialKind:'metal'}));
+assert.strictEqual(toolGroup({slots:['instrument']}),'Instruments');
+assert.strictEqual(toolGroup({isInstrument:true}),'Instruments');
+assert.strictEqual(toolGroup({slots:['weapon']}),'Weapons / Tools');
+
+const dyed = new Uint8ClampedArray(width * height * 4), rawShade = new Uint8ClampedArray(dyed.length);
+for (let i=0;i<dyed.length;i+=4) { dyed.set([80,65,50,255],i);rawShade.set([160,160,160,255],i); }
+cutPixels(dyed, wood, carved, width, height, { outline, shadingData:rawShade, lift:0 });
+assert(rawShade[(15*width+15)*4] < rawShade[(1*width+1)*4], 'weaving shade source receives the cut');
+assert.strictEqual(rawShade[(1*width+1)*4],160,'uncarved raw shading stays exactly unchanged');
+assert.strictEqual(rawShade[(5*width+15)*4],0,'both surfaces share an engraved outline');
+assert.strictEqual(dyed[(5*width+15)*4],0);
+console.log('wood engraving material layers and shared shading: ok');
