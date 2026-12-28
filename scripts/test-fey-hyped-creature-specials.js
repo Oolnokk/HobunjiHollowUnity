@@ -101,23 +101,25 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
       return false;
     },
   });
-  RS.addEnhancedResource(creature, 'hypedCombo', 8);
+  RS.addEnhancedResource(creature, 'hypedStamina', 8);
   pay(creature, 2, 'walking');
-  assert.equal(RS.getAffliction(creature, 'hypedCombo'), 8, 'walking cannot spend stored Hyped');
+  assert.equal(RS.getAffliction(creature, 'hypedStamina'), 8, 'walking cannot spend stored Hyped');
   const original = pay(creature, 8);
-  assert.equal(original.consumed.find(entry => entry.id === 'hypedCombo')?.rawConsumed, 8);
+  assert.equal(original.consumed.find(entry => entry.id === 'hypedStamina')?.rawConsumed, 8);
   assert.equal(attacks.start(creature, 'hypedTestSpecial', { target: victim }), true);
-  close(RS.getAffliction(creature, 'hypedCombo'), 0, 'single payment committed');
+  close(RS.getAffliction(creature, 'hypedStamina'), 0, 'single payment committed');
   run(creature);
   assert.equal(begins, 2, 'original and exactly one second complete animated special');
   assert.equal(completes, 2);
   close(total, .4, 'both attacks advanced at 2x speed over .4 game seconds');
   close(budgets[1], budgets[0] * .16, 'second lunge distance scales to sixteen percent');
   assert.equal(events.length, 2, 'secondary performs its own real damage dispatch');
-  close(events[1].amount, 4.8, '8 Hyped → 16% of 30 damage');
-  close(events[1].knockback, 32, '8 Hyped → 16% of 200 knockback');
-  close(events[1].opts.afflictionBonuses.bleedingHealth, .064, 'status buildup scaled once');
-  close(events[1].opts.fixedAfflictionBuildup.woundedStamina, .8, 'flat buildup scaled once');
+  close(events[0].amount, 17.4, '8 Hyped: each strike is half of 116% of 30 damage');
+  close(events[1].amount, 17.4, 'the two strikes match');
+  close(events[1].knockback, 116, 'knockback is split the same way');
+  close(events[1].opts.afflictionBonuses.bleedingHealth, .232, 'status buildup split once');
+  close(events[1].opts.fixedAfflictionBuildup.woundedStamina, 2.9, 'flat buildup split once');
+  assert.equal(events[0].opts.feyHypedReplay, undefined);
   assert.equal(events[1].opts.feyHypedReplay, true);
   assert.equal(creature._animalAttack, null, 'no lingering special, stage or target references');
   close(creature._lastHypedCreatureAttack.ratio, .16, 'last status available to mobile diagnostics');
@@ -129,13 +131,13 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
   events.length = 0;
   const creature = makeCreature();
   const victim = makeTarget();
-  RS.addEnhancedResource(creature, 'hypedCombo', 5);
+  RS.addEnhancedResource(creature, 'hypedStamina', 5);
   pay(creature, 5);
   delete creature.health; // The editor preview intentionally has no Health field.
   assert.equal(attacks.start(creature, 'hypedTestSpecial', { target: victim }), true);
   run(creature);
   assert.equal(events.length, 2, 'a health-less preview creature must not silently lose its paid second strike');
-  close(events[1].amount, 3, '5 Hyped still scales the second preview hit by 10%');
+  close(events[1].amount, 16.5, '5 Hyped: each preview strike is half of 110%');
   assert.equal(creature._animalAttack, null, 'health-less preview clears transient Hyped references');
 }
 
@@ -155,22 +157,22 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
       return false;
     },
   });
-  RS.addEnhancedResource(creature, 'hypedCombo', 10);
+  RS.addEnhancedResource(creature, 'hypedStamina', 10);
   const fundedCtx = attacks.fundSpecialBase(creature,'hypedCostlySpecial',{target:victim},5);
   assert.equal(attacks.start(creature, 'hypedCostlySpecial', fundedCtx), true);
   const staminaAfterPayment = creature.stamina;
   run(creature);
   assert.equal(creature.stamina, staminaAfterPayment, 'the secondary does not pay the cost or the extra top-up again');
   assert.equal(events.length, 2);
-  close(events[1].amount, 2, 'combined 10 Hyped generates a 20% effect');
+  close(events[1].amount, 6, 'combined 10 Hyped: each strike is half of 120%');
   events.length=0;
   const underfunded=makeCreature();
-  RS.addEnhancedResource(underfunded,'hypedCombo',7);
+  RS.addEnhancedResource(underfunded,'hypedStamina',7);
   const partialCtx=attacks.fundSpecialBase(underfunded,'hypedCostlySpecial',{target:victim},5);
   assert.equal(attacks.start(underfunded,'hypedCostlySpecial',partialCtx),true);
   run(underfunded);
   assert.equal(events.length,1,'7 Hyped cannot fund a 10 point split-cost attack');
-  assert.equal(RS.getAffliction(underfunded,'hypedCombo'),7);
+  assert.equal(RS.getAffliction(underfunded,'hypedStamina'),7);
   assert.equal(underfunded.stamina,90);
 }
 
@@ -191,21 +193,21 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
       return false;
     },
   });
-  RS.addEnhancedResource(creature, 'hypedCombo', 5); pay(creature, 5);
+  RS.addEnhancedResource(creature, 'hypedStamina', 5); pay(creature, 5);
   attacks.start(creature, 'hypedWhiffSpecial', { target: victim });
   run(creature);
   assert.equal(count, 2);
   assert.equal(events.length, 1, 'a first miss cannot suppress the independent second');
-  close(events[0].amount, 4, 'second whiff recovery retains 10% of the authored hit');
+  close(events[0].amount, 22, 'a missed first strike loses its half; the second still lands its own');
 
-  RS.addEnhancedResource(creature, 'hypedCombo', 5); pay(creature, 5);
+  RS.addEnhancedResource(creature, 'hypedStamina', 5); pay(creature, 5);
   attacks.start(creature, 'hypedWhiffSpecial', { target: victim });
   attacks.cancel(creature);
   assert.equal(creature._animalAttack, null);
   assert.equal(creature._lastHypedCreatureAttack.stage, 'cancelled');
   assert.equal(count, 2, 'cancellation must never start the echo');
 
-  RS.addEnhancedResource(creature, 'hypedCombo', 5); pay(creature, 5);
+  RS.addEnhancedResource(creature, 'hypedStamina', 5); pay(creature, 5);
   attacks.start(creature, 'hypedWhiffSpecial', { target: victim });
   victim.areaId = 'other-map';
   run(creature);
@@ -214,7 +216,7 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
   assert.equal(events.length, 1, 'map change cannot cause a ghost second impact');
   victim.areaId = 'arena';
 
-  RS.addEnhancedResource(creature, 'hypedCombo', 3); pay(creature, 3);
+  RS.addEnhancedResource(creature, 'hypedStamina', 3); pay(creature, 3);
   attacks.start(creature, 'hypedWhiffSpecial', { target: victim });
   creature.health = 0;
   assert.equal(attacks.update(creature, .1), false, 'dead creatures cancel the outstanding special immediately');
@@ -227,13 +229,13 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
   events.length = 0;
   const creature = makeCreature();
   const victim = makeTarget();
-  const previous = RS.addEnhancedResource(creature, 'hypedCombo', 5);
+  const previous = RS.addEnhancedResource(creature, 'hypedStamina', 5);
   creature._furiousSpecial = { id: 'hypedTestSpecial', cooldownBefore: .7, hadRearKickCooldown: false };
   assert.equal(attacks.start(creature, 'hypedTestSpecial', { target: victim, furiousSpecial: true }), true);
   assert.equal(attacks.hypedDebug(creature).active, false, 'Furious override is not an unpaid Hyped echo');
   run(creature);
   assert.equal(events.length, 1, 'no Furious+Hyped triple attack');
-  assert.equal(RS.getAffliction(creature, 'hypedCombo'), previous);
+  assert.equal(RS.getAffliction(creature, 'hypedStamina'), previous);
   assert.equal(creature._furiousSpecial, null, 'Furious cleanup remains under original owner');
   close(creature.attackCooldownT, .7, 'Furious original cooldown restored after attack');
 }
@@ -248,14 +250,14 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
   }});
   const originalX = player.x;
   player.x = 30;
-  RS.addEnhancedResource(creature, 'hypedCombo', 8);
+  RS.addEnhancedResource(creature, 'hypedStamina', 8);
   pay(creature, 8);
   assert.equal(attacks.start(creature, 'pounce', { target: player }), true);
   const staminaBeforeEcho = creature.stamina;
   run(creature, 80, .05);
   assert.equal(events.length, 2, 'the real Pounce commits two separate contacts');
-  close(events[0].amount, 24, 'first pounce unchanged');
-  close(events[1].amount, 24 * .16, 'second pounce carries sixteen percent effect');
+  close(events[0].amount, 24 * .58, 'first pounce carries half the pair');
+  close(events[1].amount, 24 * .58, 'second pounce matches it');
   assert.equal(creature.stamina, staminaBeforeEcho, 'second pounce cannot repeat the additional Pounce cost');
   player.x = originalX;
 }
@@ -268,15 +270,15 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
     attackDamage: 8, attackRangePx: 60, attackHalfConeRad: Math.PI / 3,
     attackTag: 'blunt', attackStaminaCost: 10, modelWidth: 2,
   }});
-  RS.addEnhancedResource(creature, 'hypedCombo', 8); pay(creature, 8);
+  RS.addEnhancedResource(creature, 'hypedStamina', 8); pay(creature, 8);
   assert.equal(attacks.start(creature, 'guardCharge', { target: player }), true);
   run(creature, 30, .05);
   assert.equal(events.length, 2, 'real Guard Charge contacts the player twice');
   assert.equal(events[0].opts.tag, 'blunt', 'Nelk applies the blunt Guard Charge on contact without a mastery build');
   close(events[0].amount, 0, 'original Guard Charge remains nonlethal');
-  close(events[1].knockback, events[0].knockback * .16, 'second charge knockback scaled');
+  close(events[1].knockback, events[0].knockback, 'both charges share the knockback');
   close(events[1].opts.afflictionBonuses.bruisedHealth,
-    events[0].opts.afflictionBonuses.bruisedHealth * .16, 'nonlethal Guard Charge status scaled');
+    events[0].opts.afflictionBonuses.bruisedHealth, 'and the nonlethal status');
 }
 
 // At 50 Hyped, the second special is exactly as strong as the first but
@@ -285,12 +287,13 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
   events.length = 0;
   const creature = makeCreature();
   const victim = makeTarget();
-  RS.addEnhancedResource(creature, 'hypedCombo', 50);
+  RS.addEnhancedResource(creature, 'hypedStamina', 50);
   pay(creature, 50);
   assert.equal(attacks.start(creature, 'hypedTestSpecial', { target: victim }), true);
   run(creature);
   assert.equal(events.length, 2, 'full-strength Hyped still performs exactly two attacks');
-  close(events[1].amount, events[0].amount, '50 Hyped grants a 100% second hit');
+  close(events[1].amount, events[0].amount, '50 Hyped: two full-strength hits');
+  close(events[1].amount, 30, '50 Hyped doubles the attack');
   assert.equal(events[1].opts.feyHypedReplay, true, '100% second effect is a replay, not an ordinary attack that can recurse');
   assert.equal(creature._lastHypedCreatureAttack.hits, 1, 'full-strength second contact is counted in mobile diagnostics');
 }

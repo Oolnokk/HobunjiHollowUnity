@@ -7,7 +7,7 @@
     .map(entry => Object.freeze({title:entry.title, description:entry.description, aliases:Object.freeze([...entry.aliases])})));
   const ENCHANT_EFFECTS = Object.freeze({
     fury: ['furiousStamina'], tempered: ['tempered'], ancestralMercy: ['unshackledStamina'],
-    ...Object.fromEntries(['Combo', 'Quick', 'Held'].flatMap(type => [['feyHyped' + type, ['hyped' + type]]])),
+    feyHypedPulse: ['hypedStamina'], feyEchoedPulse: ['echoedStamina'],
     resolve: ['resoluteFooting','resoluteHealth'], burning: ['burningHealth'],
     frostbitten: ['frostbittenStamina'], mirrored: ['mirroredHealth'],
     livingFlame: ['burningHealth','kindlingHealth'],

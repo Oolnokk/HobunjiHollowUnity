@@ -61,26 +61,19 @@
     Quick: Object.freeze(['tap1', 'hold1', 'hold2']),
     Held: Object.freeze(['tap1', 'tap2']),
   });
-  const ATTACK_TYPE_NAMES = Object.freeze({
-    Combo: Object.freeze({ hyped: 'Encore' }),
-    Quick: Object.freeze({ hyped: 'Double Take' }),
-    Held: Object.freeze({ hyped: 'Reverberation' }),
-  });
-  function attackTypeFlourishes() {
-    const out = {};
-    for (const [type, allowedSlots] of Object.entries(ATTACK_TYPE_SLOTS)) {
-      const label = type + ' attack';
-      out['feyHyped' + type] = Object.freeze({
-        id: 'feyHyped' + type, displayName: ATTACK_TYPE_NAMES[type].hyped, type: 'Flourish', alignment: 'Fey', allowedSlots,
-        icon: '✦', flurryBehavior: 'proc',
-        description: `A qualifying hit grants ${ATTACK_TYPE_NAMES[type].hyped} stacks. A ${label} uses them when they cover its Stamina cost (or no other usable Stamina remains) to strike twice at 1.5x-2x speed; the second impact is worth up to 2% per stack used.`,
-      });
-    }
-    return out;
+  const HYPED_FLOURISHES = Object.freeze([
+    ['feyHypedPulse', 'Hyped Stamina', 'combos', ATTACK_TYPE_SLOTS.Combo],
+    ['feyEchoedPulse', 'Echoed Stamina', 'quick and held attacks', ATTACK_TYPE_SLOTS.Quick.filter(slot => ATTACK_TYPE_SLOTS.Held.includes(slot))],
+  ]);
+  function hypedFlourishes() {
+    return Object.fromEntries(HYPED_FLOURISHES.map(([id, name, pays, allowedSlots]) => [id, Object.freeze({
+      id, displayName: name, type: 'Flourish', alignment: 'Fey', allowedSlots, icon: '✦', flurryBehavior: 'proc',
+      description: `A qualifying hit grants ${name}, which pays for ${pays}. Each strike it pays for lands twice at double speed; the pair deals the strike plus up to 2% of it per point spent.`,
+    })]));
   }
 
   const DEFINITIONS = Object.freeze({
-    ...attackTypeFlourishes(),
+    ...hypedFlourishes(),
     tempered: Object.freeze({
       id: 'tempered', displayName: 'Tempered', type: 'Flourish', alignment: 'Hronal',
       icon: '◆', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
@@ -200,7 +193,7 @@
   const AFFLICTION_RANK_IDS = new Set([
     'burning', 'frostbitten', 'mirrored', 'livingFlame', 'stormwake', 'stonebind', 'soulweight', 'ancestralSight',
     'sicced', 'fury', 'resolve', 'stormRenewal', 'blackBargain', 'ancestralMercy',
-    'tempered', 'feyHypedCombo', 'feyHypedQuick', 'feyHypedHeld',
+    'tempered', 'feyHypedPulse', 'feyEchoedPulse',
     'feyDementedStamina', 'feyPanickedStamina', 'feyPanicPulse',
   ]); // Used by rankMultiplier for affliction-producing enchantments only; no extra work in resource ticks.
 
@@ -208,20 +201,20 @@
     feyPhantomWound: 'feyDementedStamina',
     feyFalseBleeding: 'feyPanickedStamina',
     feyNeedlePain: 'feyTurnabout',
-    feyMazeStep: 'feyHypedPulse', // Split per attack type below.
+    feyMazeStep: 'feyHypedPulse',
     feyEchoDread: 'feyPanicPulse',
     feyDreadPulse: 'feyPanicPulse',
   }); // Migrates previously obtained Fey weapons and learned enchantments without deleting their unlock progress.
   // Retired ids: Moralized's Held role is Fury's and its Combo role is Unshackled's; Tempered is one buff again.
   const RETIRED_FLOURISHES = /^(moralized(Combo|Quick|Held)?|bedrock|tempered(Combo|Quick|Held))$/;
   const flourishSuccessor = (id, slotId) => !id.startsWith('moralized') ? 'tempered' : id === 'moralizedHeld' || slotId === 'tap1' ? 'fury' : 'ancestralMercy';
-  const SPLIT_FLOURISHES = Object.freeze({ feyHypedPulse: 'feyHyped' }); // Former all-attack Flourish -> per-type family.
-  // An old all-attack Flourish keeps its slot by becoming a type that slot may hold.
+  // Earlier Hyped Flourish ids. Each keeps its slot as whichever of the two resources that slot may hold.
+  const RETIRED_HYPED = Object.freeze(['feyHypedCombo', 'feyHypedQuick', 'feyHypedHeld']);
   function migratedId(id, slotId) {
     const current = LEGACY_FEY_IDS[id] || id;
     if (RETIRED_FLOURISHES.test(current)) return flourishSuccessor(current, slotId);
-    const family = SPLIT_FLOURISHES[current];
-    return family && slotId ? family + (slotId === 'tap1' ? 'Held' : 'Combo') : current;
+    if (current !== 'feyHypedPulse' && !RETIRED_HYPED.includes(current)) return current;
+    return slotId === 'tap1' ? 'feyEchoedPulse' : 'feyHypedPulse';
   }
 
   // Persisted as gearInventory.weaponEnchantments = {weaponKey:{base:[id...],flourishes:{slotId:id}}}
@@ -284,7 +277,7 @@
       const levels={};
       for(const id of [...base,...Object.entries(flourishes).map(([slot,id])=>id+'@'+slot)]) {
         const [name,slot] = id.split('@');
-        const oldName = slot && ['moralized', 'moralizedCombo', 'moralizedQuick', 'moralizedHeld', 'bedrock', 'temperedCombo', 'temperedQuick', 'temperedHeld', ...Object.keys(SPLIT_FLOURISHES)].find(old => migratedId(old, slot) === name && raw.levels[old+'@'+slot] != null);
+        const oldName = slot && ['moralized', 'moralizedCombo', 'moralizedQuick', 'moralizedHeld', 'bedrock', 'temperedCombo', 'temperedQuick', 'temperedHeld', 'feyHypedPulse', ...RETIRED_HYPED].find(old => migratedId(old, slot) === name && raw.levels[old+'@'+slot] != null);
         const n=raw.levels[id] ?? (oldName ? raw.levels[oldName+'@'+slot] : undefined); if(Number.isInteger(n)&&n>=2&&n<=5) levels[id]=n;
       }
       if(Object.keys(levels).length) clean.levels=levels;
@@ -358,17 +351,15 @@
       }
     }
     if(!u.formulas || typeof u.formulas!=='object' || Array.isArray(u.formulas)) u.formulas={};
-    // A learned all-attack Flourish teaches every per-type version that slot may hold.
-    for (const [old, family] of Object.entries(SPLIT_FLOURISHES)) {
-      for (const slot of [...meleeSlots(), HEADSHOT_SLOT]) {
-        const key = `${old}@${slot}`;
-        if (!u.flourish[key]) continue;
-        for (const [type, slots] of Object.entries(ATTACK_TYPE_SLOTS)) {
-          if (slot !== HEADSHOT_SLOT && !slots.includes(slot)) continue;
-          u.flourish[`${family}${type}@${slot}`] = true;
-          u.formulas[family+type] = (u.formulas[family+type] || 0) | (u.formulas[old] || 1);
-        }
-        delete u.flourish[key];
+    // A learned earlier Hyped Flourish teaches whichever resource its slot may hold.
+    for (const key of Object.keys(u.flourish)) {
+      const [old, slot] = key.split('@');
+      if (old !== 'feyHypedPulse' && !RETIRED_HYPED.includes(old)) continue;
+      for (const open of slot === HEADSHOT_SLOT ? ['feyHypedPulse', 'feyEchoedPulse'] : [migratedId(old, slot)]) {
+        if (slot !== HEADSHOT_SLOT && !DEFINITIONS[open].allowedSlots.includes(slot)) continue;
+        u.flourish[`${open}@${slot}`] = true;
+        u.formulas[open] = (u.formulas[open] || 0) | (u.formulas[old] || 1);
+        if (open !== old) delete u.flourish[key];
       }
     }
     // A learned retired Flourish teaches its successor in the same slot.
@@ -762,10 +753,7 @@
 
   const FLOURISH_HANDLERS = { sicced: applySicced, fury: applyFury, resolve: applyResolve,
     stormRenewal: applyRealmFlourish, tempered: applyRealmFlourish, blackBargain: applyRealmFlourish, ancestralMercy: applyRealmFlourish,
-    feyPanicPulse: applyFeyFlourish,
-    ...Object.fromEntries(Object.keys(ATTACK_TYPE_SLOTS).flatMap(type => [
-      ['feyHyped' + type, applyFeyFlourish],
-    ])) };
+    feyPanicPulse: applyFeyFlourish, feyHypedPulse: applyFeyFlourish, feyEchoedPulse: applyFeyFlourish };
 
   function applyFlourish(event, state = stateFor(event.weaponKey), basePower = null) {
     if (event.metadata?.feyHypedReplay) return false; // A paid echo is a scaled Base hit, never a second full Flourish.
@@ -873,7 +861,7 @@
     const baseIds=state?.base||emptyState.base;
     if (!baseIds.length && (coffin || !state?.flourishes?.[event.slotId])) return; // Unenchanted impacts avoid all downstream power and grant work.
     const headshotPower = event.headshot === true ? 2 : 1; // Damage-derived heals/shields already inherit doubled damage.
-    const impactPower = comboEffectScale(event) * (event.metadata?.feyHypedReplay ? Math.max(0, Number(event.metadata.feyHypedRatio) || 0) : 1); // Split fixed buildup, reserve grants and sensory probabilities, not damage-derived recovery.
+    const impactPower = comboEffectScale(event) * (event.metadata?.feyHypedReplay ? Math.max(0, Number(event.metadata.feyHypedRatio) || 0) : Number(event.metadata?.feyHypedShare ?? 1)); // Split fixed buildup, reserve grants and sensory probabilities, not damage-derived recovery.
     const gustBuildup = (event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1)*headshotPower*impactPower; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
     const ranks=coffin?null:state?.levels; // Reuse normalized state rather than rereading gear or allocating a per-hit closure.
     const alignment=coffin?DEFINITIONS[baseIds[0]]?.alignment:null; // Exactly one Base: one point of Immundanity for a planar enchantment.

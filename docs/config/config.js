@@ -63,7 +63,7 @@
         weightlessStamina: '#b5f6db', // Bottom-anchored movement reserve.
         furiousStamina: '#ec2de8',
         tempered: '#e59f48', // Stack buffs: status icons and particles, no bar band.
-        hypedCombo: '#fa69b6', hypedQuick: '#ff8fca', hypedHeld: '#e04d9d',
+        hypedStamina: '#fa69b6', echoedStamina: '#c98cff',
         resoluteFooting: '#f1d27a',
         resoluteHealth: '#8fd0ff',
         mirroredHealth: '#d9f0ff',

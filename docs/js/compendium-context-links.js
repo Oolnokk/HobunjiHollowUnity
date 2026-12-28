@@ -14,7 +14,7 @@
     'Shambling', 'Wounded', 'Bleeding', 'Congealed', 'Infected', 'Winded',
     'Frostbitten', 'Entranced', 'Bruised', 'Shattered', 'Burning', 'Kindling',
     'Furious', 'Unshackled', 'Weightless', 'Windblown',
-    'Leadbound', 'Soulweighted', 'Veilmarked', 'Demented', 'Panicked', 'Tempered', 'Encore', 'Double Take', 'Reverberation',
+    'Leadbound', 'Soulweighted', 'Veilmarked', 'Demented', 'Panicked', 'Tempered', 'Hyped Stamina', 'Echoed Stamina',
   ]); // Used only to hyperlink unambiguous status-specific shorthand; never generic terms such as Current or Guardian.
   const diagnostics = { installed: false, linked: 0, opens: 0, returns: 0, lastEffect: null, lastOrigin: null, errors: [] }; // Accessible in-game for mobile users.
   let matcher = null; // Compiled once from ResourceSystem's canonical status names.

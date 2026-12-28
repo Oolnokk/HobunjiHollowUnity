@@ -298,29 +298,20 @@
       "gameplayCycle": false
     },
     {
-      "id": "hypedCombo",
-      "name": "Encore",
+      "id": "hypedStamina",
+      "name": "Hyped Stamina",
       "category": "enhanced",
-      "recipe": "status-hypedCombo",
-      "path": "afflictions/hypedCombo.json",
+      "recipe": "status-hypedStamina",
+      "path": "afflictions/hypedStamina.json",
       "metaphor": "First bright attack-ready flash; Rapid second flash",
       "gameplayCycle": false
     },
     {
-      "id": "hypedQuick",
-      "name": "Double Take",
+      "id": "echoedStamina",
+      "name": "Echoed Stamina",
       "category": "enhanced",
-      "recipe": "status-hypedQuick",
-      "path": "afflictions/hypedQuick.json",
-      "metaphor": "First bright attack-ready flash; Rapid second flash",
-      "gameplayCycle": false
-    },
-    {
-      "id": "hypedHeld",
-      "name": "Reverberation",
-      "category": "enhanced",
-      "recipe": "status-hypedHeld",
-      "path": "afflictions/hypedHeld.json",
+      "recipe": "status-echoedStamina",
+      "path": "afflictions/echoedStamina.json",
       "metaphor": "First bright attack-ready flash; Rapid second flash",
       "gameplayCycle": false
     },

@@ -107,7 +107,7 @@
   // the same frame are entirely unaffected by the currently Hyped animal.
   function specialDeps(c, aa, deps) {
     const hype = aa.hyped;
-    if (!hype || hype.phase !== 1) return deps;
+    if (!hype) return deps;
     if (hype.deps) return hype.deps;
     const view = Object.create(deps); // Preserve Combat.deps lookups, live LOS, map height and target services without cloning the whole context.
     const effects = window.FeyHypedAttacks;
@@ -117,7 +117,7 @@
       const payload = effects?.creatureDamagePayload?.(c, amount, knockback, opts);
       if (!payload) return deps.damagePlayer(amount, x, y, knockback, opts);
       const applied = deps.damagePlayer(payload.damage, x, y, payload.knockback, payload.opts);
-      if (applied !== false) hype.hits++; // Count independently resolved secondary contacts, not precomputed victim copies.
+      if (applied !== false && hype.phase === 1) hype.hits++; // Count independently resolved secondary contacts, not precomputed victim copies.
       return applied;
     };
     if (typeof deps.damageCreature === 'function') view.damageCreature = (target, amount, x, y, knockback, opts = {}) => {
@@ -125,7 +125,7 @@
       const payload = effects?.creatureDamagePayload?.(c, amount, knockback, opts);
       if (!payload) return deps.damageCreature(target, amount, x, y, knockback, opts);
       const applied = deps.damageCreature(target, payload.damage, x, y, payload.knockback, payload.opts);
-      if (applied !== false) hype.hits++;
+      if (applied !== false && hype.phase === 1) hype.hits++;
       return applied;
     };
     hype.deps = view; // One wrapper per paid creature special, allocated only for the second stage.
@@ -160,7 +160,7 @@
       actionKind:'combatCreatureSpecial',abilityId:'creatureSpecial',
       hypedMinimumCost: Math.max(0,Number(baseCost)||0)+additionalCost,
     });
-    const hypedPaid = !!payment?.consumed?.some(entry=>entry.id.startsWith('hyped'));
+    const hypedPaid = !!payment?.consumed?.some(entry=>window.ResourceSystem.HYPED_IDS.includes(entry.id));
     return {...ctx, specialPayment: {id,additionalCost,hypedPaid,baseCost}}; // Used only by the matching special's synchronous top-up.
   }
 
@@ -175,7 +175,7 @@
     if (additionalStaminaCost > 0 && !ctx?.furiousSpecial) {
       const taxed = Number(window.ResourceSystem?.timedDebuffModifier?.(c, 'staminaCost') ?? 1);
       const required = additionalStaminaCost * (Number.isFinite(taxed) && taxed >= 0 ? taxed : 1);
-      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getHypedStacks?.(c,'combatCreatureSpecial') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
+      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getHypedReserve?.(c,'combatCreatureSpecial') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
       if (c.isCompanion && !c.banditCompanion && Number.isFinite(c.stamina) && c.stamina + remainingHyped + 0.0001 < required) {
         window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial'); // A rejected top-up cannot give a later unpaid special a stale echo.
         return false;

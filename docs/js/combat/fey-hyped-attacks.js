@@ -1,9 +1,9 @@
-// Fey Hyped Stamina: an enhanced-resource payment funds a second, independently
-// collision-tested and animated attack at twice the first attack's speed.
-// Ability modules retain ownership of their initial swing, mastery and costs.
-// The player's windup/strike attacks (attack-commit.js) only spend Hyped with the strike's half of the
-// cost, so they trigger on half the Hyped and are weaker for it (SPLIT_* below). Attacks that pay in
-// one piece — charges, NPCs, creatures — keep twice speed and 2% per point.
+// Fey Hyped / Echoed Stamina: spending either turns every strike of the attack into two,
+// each at double speed. The pair deals the ordinary strike plus a share per point spent
+// (ECHO_PER_POINT), split evenly between them; the second is animated and collision-tested
+// on its own. Ability modules keep ownership of their swing, mastery and costs.
+// The player's windup/strike attacks (attack-commit.js) only spend it with the strike's half
+// of the cost, so they need half as much and gain less per point.
 (() => {
   'use strict';
   if (window.FeyHypedAttacks) return;
@@ -16,7 +16,9 @@
   const MIN_SECOND_S = 0.035; // Keeps a valid second-action cadence for zero-duration/instant staged effects.
   const ECHO_PER_POINT = 0.02;
   const SPLIT_ECHO_PER_POINT = 0.015; // Echo strength per Hyped point for a strike-funded attack.
-  const SPLIT_TEMPO = 1.5; // Speed of both of its swings.
+  const TEMPO = 2; // Each of the two strikes takes half the authored time.
+  const HYPED_SPENT = new Set(['hypedStamina', 'echoedStamina']);
+  const strikeShare = ratio => (1 + ratio) / 2; // What each strike of a pair deals, against one ordinary strike.
   const reservedByActor = new WeakMap(); // Attacker -> prepared attack whose Hyped is paid when its strike starts.
   let serial = 0; // Unique per-attack marker carried through CombatAttackEvents.hit metadata.
   let replayCount = 0; // Count of actual second strike target hits for mobile Pixel Probe.
@@ -47,11 +49,11 @@
     if (!actor || !isOffensive(transaction)) return;
     if (transaction.splitAttack && transaction.hypedDisabled) return; // Windup payments never touch Hyped or its reservation.
     const used = (payment?.consumed || []).reduce((sum, line) =>
-      sum + (line.id?.startsWith('hyped') ? Math.max(0, numeric(line.rawConsumed)) : 0), 0);
+      sum + (HYPED_SPENT.has(line.id) ? Math.max(0, numeric(line.rawConsumed)) : 0), 0);
     const abilityId = String(transaction.abilityId || ''); // Prevents a canceled heavy charge from being inherited by an unrelated quick attack.
     const old = credits.get(actor);
     const reuse = (transaction.actionKind === 'offensiveHeldCharge' || (transaction.actionKind === 'combatCreatureSpecial' && transaction.hypedContinuation === true)) && old && old.abilityId === abilityId && old.expiresAt >= now(); // Only a held charge or an explicitly identified special top-up may accumulate an earlier payment.
-    const held = window.ResourceSystem?.getHypedStacks?.(actor, transaction.actionKind) || 0;
+    const held = window.ResourceSystem?.getHypedReserve?.(actor, transaction.actionKind) || 0;
     if (actor === window.Combat?.deps?.player && (used > 0 || old || held > 0)) lastPlayerPayment = { abilityId, used, remaining: held, cost: numeric(payment?.spent) + numeric(payment?.excess) + numeric(payment?.enhancedPaid) };
     if (transaction.splitAttack) {
       const attack = reservedByActor.get(actor);
@@ -71,7 +73,7 @@
     if (!credit || credit.expiresAt < now() || !(credit.used > 0)) return 1;
     if (credit.abilityId && credit.abilityId !== abilityId) return 1;
     credit.primaryAccelerated = true; // The first and second attack share the same temporal scaling.
-    return credit.reserved ? SPLIT_TEMPO : 2;
+    return TEMPO;
   }
 
   function clearCredit(actor, abilityId = null) {
@@ -85,24 +87,25 @@
     const paid = actor && credits.get(actor); // Consumes only the NPC's own eligible stamina transaction, never the player's pending attack.
     if (!actor || actor === window.Combat?.deps?.player || !paid || paid.abilityId !== 'npcMelee' || paid.expiresAt < now()) return null;
     credits.delete(actor); // This one payment funds both stages of exactly one NPC melee action.
-    return Object.freeze({ used: paid.used, ratio: paid.used * 0.02, tempo: 2 });
+    return Object.freeze({ used: paid.used, ratio: paid.used * ECHO_PER_POINT, share: strikeShare(paid.used * ECHO_PER_POINT), tempo: TEMPO });
   }
 
   function claimCreatureSpecial(actor) {
     const paid = actor && credits.get(actor); // Each wild/companion attack claims only its own recently paid special, never the player's staged weapon attack.
     if (!actor || actor === window.Combat?.deps?.player || !paid || paid.abilityId !== 'creatureSpecial' || paid.expiresAt < now()) return null;
     credits.delete(actor); // The original plus one replay share this single ResourceSystem payment.
-    return Object.freeze({ used: paid.used, ratio: paid.used * 0.02, tempo: 2 });
+    return Object.freeze({ used: paid.used, ratio: paid.used * ECHO_PER_POINT, share: strikeShare(paid.used * ECHO_PER_POINT), tempo: TEMPO });
   }
 
   function creatureEffectRatio(actor) {
     const echo = actor?._animalAttack?.hyped; // The original attack deals its full authored effect; only a committed second stage is reduced.
-    return echo?.phase === 1 ? Math.max(0, numeric(echo.ratio)) : 1;
+    return echo ? Math.max(0, numeric(echo.share, strikeShare(numeric(echo.ratio)))) : 1;
   }
 
   function creatureDamagePayload(actor, damage, knockback, opts = {}) {
-    if (actor?._animalAttack?.hyped?.phase !== 1) return null; // Normal attack/first stage: no maps or extra objects allocated in the hot path.
-    const ratio = creatureEffectRatio(actor); // Exactly 50 Hyped points means 100% echo power, but it is STILL a distinct replay for hit counts/proc safety.
+    const hyped = actor?._animalAttack?.hyped;
+    if (!hyped) return null; // Ordinary attack: no maps or extra objects allocated in the hot path.
+    const ratio = creatureEffectRatio(actor); // Both stages of a doubled special deal the same split share.
     const source = opts || {};
     const scaleMap = map => map && Object.fromEntries(Object.entries(map).map(([key, value]) => [key, Math.max(0, numeric(value)) * ratio]));
     return {
@@ -112,7 +115,8 @@
         ...source,
         afflictionBonuses: scaleMap(source.afflictionBonuses),
         fixedAfflictionBuildup: scaleMap(source.fixedAfflictionBuildup),
-        feyHypedReplay: true, // The second physical creature special never creates another credit or replays a third time.
+        feyHypedShare: ratio,
+        ...(hyped.phase === 1 ? { feyHypedReplay: true } : {}), // The second physical creature special never creates another credit or replays a third time.
       },
     };
   }
@@ -123,35 +127,42 @@
     if (status === 'finished') creatureReplayCount += hits;
   }
 
+  const scaleBy = (map, ratio) => window.CombatAttackEvents?.scaleAfflictions?.(map, ratio)
+    || Object.fromEntries(Object.entries(map || {}).map(([id, value]) => [id, numeric(value) * ratio]));
+
   function npcDamagePayload(actor, target, damage, knockback, opts = {}) {
     const sequence = actor?._feyHypedNpcSequence; // Only NPCs whose actual staged attack spent Hyped take this path.
     if (!sequence) return null;
+    const split = source => {
+      const base = source.opts || {};
+      return {
+        damage: Math.max(0, numeric(source.damage)) * sequence.share,
+        knockback: Math.max(0, numeric(source.knockback)) * sequence.share,
+        opts: {
+          ...base,
+          afflictionBonuses: scaleBy(base.afflictionBonuses, sequence.share),
+          fixedAfflictionBuildup: scaleBy(base.fixedAfflictionBuildup, sequence.share),
+          feyHypedShare: sequence.share,
+        },
+      };
+    };
     if (!sequence.echo) {
+      const first = split({ damage, knockback, opts });
       sequence.firstHits.set(target, { target, damage, knockback, opts: {
         ...opts,
         afflictionBonuses: { ...(opts.afflictionBonuses || {}) },
         fixedAfflictionBuildup: { ...(opts.fixedAfflictionBuildup || {}) },
       } }); // Snapshot the committed mastery/quick/weapon modifiers before the second independently collision-tested strike.
-      return null;
+      return first;
     }
-    const primary = sequence.firstHits.get(target);
-    const source = primary || { damage, knockback, opts };
-    const base = source.opts || {};
-    const scaledAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(base.afflictionBonuses, sequence.ratio)
-      || Object.fromEntries(Object.entries(base.afflictionBonuses || {}).map(([id, value]) => [id, numeric(value) * sequence.ratio]));
+    const second = split(sequence.firstHits.get(target) || { damage, knockback, opts });
     sequence.echoHits++;
     npcReplayCount++;
-    return {
-      damage: Math.max(0, numeric(source.damage)) * sequence.ratio,
-      knockback: Math.max(0, numeric(source.knockback)) * sequence.ratio,
-      opts: {
-        ...base, afflictionBonuses: scaledAfflictions,
-        fixedAfflictionBuildup: Object.fromEntries(Object.entries(base.fixedAfflictionBuildup || {})
-          .map(([id, value]) => [id, numeric(value) * sequence.ratio])),
-        feyHypedReplay: true, feyHypedRatio: sequence.ratio, // Secondary strikes never spend more Stamina or manufacture an additional pair.
-        ...(base.enchantmentSlot === 'tap1' ? { heavy:false, perkHeavy:false, appliesDeathMark:false, consumeHealthVulnerability:false, deathMarkSetupReplay:true } : {}),
-      },
-    };
+    Object.assign(second.opts, {
+      feyHypedReplay: true, feyHypedRatio: sequence.share, // Secondary strikes never spend more Stamina or manufacture an additional pair.
+      ...(second.opts.enchantmentSlot === 'tap1' ? { heavy: false, perkHeavy: false, appliesDeathMark: false, consumeHealthVulnerability: false, deathMarkSetupReplay: true } : {}),
+    });
+    return second;
   }
 
   function beginNpcMelee(actor, opts, payment) {
@@ -159,7 +170,7 @@
     if (!payment || typeof combat?.beginStagedAction !== 'function') return combat?.beginStagedAction?.(opts);
     const activeArea = actor.areaId; // A removed/repositioned NPC cannot land a second swing in a later map.
     const intendedTarget = opts.feyHypedNpcTarget; // Same committed NPC target; the independent second cone must not hit an actor moved to another area.
-    const sequence = { ratio: payment.ratio, used: payment.used, echo: false, echoHits: 0, firstHits: new Map() };
+    const sequence = { ratio: payment.ratio, share: payment.share ?? (1 + payment.ratio) / 2, used: payment.used, echo: false, echoHits: 0, firstHits: new Map() };
     const ownedOutcome = !opts.data?.attackOutcome ? window.ResourceSystem?.createAttackOutcome?.(actor) : null; // A single NPC attack and its echo publish one receipt.
     if (ownedOutcome) opts = { ...opts, data: { ...(opts.data || {}), attackOutcome: ownedOutcome } };
     const finishOutcome = cancelled => { if (ownedOutcome) window.ResourceSystem?.finishAttackOutcome?.(ownedOutcome, cancelled && !ownedOutcome.contact); };
@@ -226,11 +237,12 @@
   function prepare(context) {
     const actor = context?.attacker;
     if (!actor || actor !== window.Combat?.deps?.player) return; // NPC/animal attacks use their explicit claim paths.
-    const credit = actor && credits.get(actor);
-    if (!credit || credit.expiresAt < now()) return;
+    const carried = context.metadata?.feyHypedCarry; // Later strikes of a multi-strike attack share the one payment.
+    const credit = carried ? { ...carried, abilityId: context.abilityId, primaryAccelerated: true, expiresAt: now() } : actor && credits.get(actor);
+    if (!credit || (!carried && credit.expiresAt < now())) return;
     if (credit.abilityId && context.abilityId && credit.abilityId !== context.abilityId) return;
     if (!(context?.rangePx > 0) || !(context?.halfConeRad > 0)) return; // Only melee weapon actions use this staged melee executor.
-    credits.delete(actor); // One paid action gets one follow-up, never a stack of free future attacks.
+    if (!carried) credits.delete(actor); // One paid action doubles only its own strikes, never free future attacks.
     const previousPending = pendingByActor.get(actor); // A discarded prepare cannot attach to the new action or retain its target ledger.
     if (previousPending) attacks.delete(previousPending.id);
     for (const [id, previous] of attacks) {
@@ -245,7 +257,13 @@
     context.metadata.comboEffectLedger ||= new WeakMap(); // Only a paid echo needs fractional rounding even for a single-hit ability.
     context.metadata.comboIgnitionReceipt ||= {};
     context.metadata.feyHypedUsed = attack.used;
-    if (credit.reserved) { attack.perPoint = SPLIT_ECHO_PER_POINT; reservedByActor.set(actor, attack); }
+    attack.perPoint = credit.reserved ? SPLIT_ECHO_PER_POINT : credit.perPoint ?? ECHO_PER_POINT;
+    if (credit.reserved) reservedByActor.set(actor, attack);
+    attack.share = credit.share ?? strikeShare(attack.used * attack.perPoint);
+    context.metadata.feyHypedCarry = { used: attack.used, perPoint: attack.perPoint, share: attack.share };
+    context.metadata.feyHypedShare = attack.share;
+    context.modifiers ||= { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 };
+    for (const key of ['damage', 'knockback', 'affliction']) context.modifiers[key] *= attack.share; // Footing follows damage, so it is not scaled twice.
     context.metadata.feyHypedId = attack.id;
     pendingByActor.set(actor, attack);
     attacks.set(attack.id, attack);
@@ -282,12 +300,11 @@
     const baseKnockback = Number.isFinite(committedKnockback)
       ? Math.max(0, committedKnockback)
       : Math.max(0, numeric(attack.context.knockbackPxS) * numeric(mods.knockback, 1));
-    const damage = baseDamage * ratio;
-    const knockback = baseKnockback * ratio;
+    const damage = baseDamage; // The first strike was already scaled to its half; the second matches it.
+    const knockback = baseKnockback;
     const rawAfflictions = first?.afflictionBonuses || attack.context.afflictionBonuses;
-    const afflictionRatio = first ? ratio : numeric(mods.affliction, 1) * ratio; // First-hit maps already contain mastery/enchantment scaling; never apply it twice.
-    const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(rawAfflictions, afflictionRatio)
-      || Object.fromEntries(Object.entries(rawAfflictions || {}).map(([id, amount]) => [id, numeric(amount) * afflictionRatio]));
+    const afflictionRatio = first ? 1 : numeric(mods.affliction, 1); // Both already carry the split share.
+    const afflictions = scaleBy(rawAfflictions, afflictionRatio);
     const previousKnockback = attack.onEchoHit ? target._knockbackCollisionImpact : null;
     const hitX = target.x, hitY = target.y; // Independent echo's displacement.
     const healthBefore = Number(target.health); // Damage-derived enchantments receive only accepted post-mitigation damage.
@@ -298,7 +315,7 @@
       heavy: !!attack.context.fullCharge, // Combo echoes never consume heavy-attack vulnerability or Death Marks.
       deathMarkSetupReplay: !!attack.context.comboFinisher, // A repeated setup strike is still not an offensive held attack, and does not grant a second mark.
       afflictionBonuses: afflictions,
-      footingDamageMultiplier: numeric(mods.footingDamage, 1) * numeric(attack.context.metadata?.comboFootingScale, 1), // Damage is already ratio-scaled: multiplying Footing again would incorrectly yield ratio squared.
+      footingDamageMultiplier: numeric(mods.footingDamage, 1) * numeric(attack.context.metadata?.comboFootingScale, 1), // Damage already carries the split share.
       feyHypedReplay: true, // Never creates another Hyped credit, mastery payout or recursive attack.
     });
     if (applied === false) return false; // A real rejected melee/iframes block must also suppress its secondary Fey procs.
@@ -331,7 +348,7 @@
       return;
     }
     const context = attack.context;
-    const ratio = attack.used * (attack.perPoint ?? ECHO_PER_POINT); // Uncapped share of the first effect per Hyped Stamina point.
+    const ratio = attack.share; // Uncapped: the second strike matches the first.
     const duration = Math.max(MIN_SECOND_S, numeric(firstAction?.totalS, 0.22) / (attack.primaryAccelerated ? 1 : 2)); // Both swings run at 2x normal speed; legacy untimed owners get a double-speed echo fallback.
     const tempoDivisor = attack.primaryAccelerated ? 1 : 2; // The second impact must align with the same authored strike phase as the first.
     const lead = Math.min(duration, Math.max(0, numeric(firstAction?.windupS) / tempoDivisor));
@@ -349,11 +366,11 @@
       ...visual,
       holdS: Math.max(0, numeric(visual.holdS)) / tempoDivisor,
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
-      afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, ratio) || {},
+      afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, context.modifiers?.affliction || 1) || {},
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
     const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
     const comboEcho = typeof attack.getEchoPursuitPx === 'function'; // Combo echo movement must arrive at its actual impact, not the end of its recovery.
-    const authoredEchoPx = Math.max(0, numeric(context.lungePx) * (comboEcho ? (context.modifiers?.lunge || 1) : 1) * ratio); // Apply the primary combo's authored modifiers before adding its new hit receipt.
+    const authoredEchoPx = Math.max(0, numeric(context.lungePx) * (comboEcho ? (context.modifiers?.lunge || 1) : 1) * (2 * ratio - 1)); // Only the bonus reach: the first strike already travelled the attack's own lunge.
     const lunge = authoredEchoPx + echoPursuitPx;
     const travelS = comboEcho ? lead : duration; // Other echo owners retain their existing travel timing.
     const echoLungeAccepted = lunge > 0 && travelS > 0 && typeof deps.beginCombatLunge === 'function' && deps.beginCombatLunge(lunge, travelS, 0, {

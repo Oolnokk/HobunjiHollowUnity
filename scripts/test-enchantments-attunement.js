@@ -923,7 +923,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
 {
   reset();weapon='fey-testing-blade';
   const fey=context.FeyIllusions;
-  assert(fey?.EFFECTS.feyDementedStamina&&fey?.EFFECTS.feyHypedCombo);
+  assert(fey?.EFFECTS.feyDementedStamina&&fey?.EFFECTS.feyHypedPulse);
   assert.equal(fey.debugSnapshot().registered,false,'Fey defers HUD registration until shared owner is ready');
   let feyBuffProvider=null;
   context.EffectBuffBar={registerProvider(id,callback){assert.equal(id,'fey-illusions');feyBuffProvider=callback;return true;},refresh(){}};
@@ -931,14 +931,14 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(fey.ensureBuffProvider(),true,'HUD registration stays idempotent');
   assert.equal(typeof feyBuffProvider,'function');
   const feyIds=Object.keys(ES.DEFINITIONS).filter(id=>ES.DEFINITIONS[id].alignment==='Fey');
-  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedCombo','feyHypedQuick','feyHypedHeld','feyPanicPulse'].sort());
+  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedPulse','feyEchoedPulse','feyPanicPulse'].sort());
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   for(const id of ['feyDementedStamina','feyPanickedStamina'])assert.equal(ES.addBase('fey-testing-blade',id),true);
   assert.equal(ES.setFlourish('fey-testing-blade','tap1','feyPanicPulse'),true);
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   const migrated=ES.cleanWeaponState({base:['feyPhantomWound','burning'],flourishes:{tap1:'feyMazeStep'}});
   same(migrated.base,['feyDementedStamina','burning'],'old Fey Base remaps on load');
-  assert.equal(migrated.flourishes.tap1,'feyHypedHeld','old Fey Flourish remaps on load');
+  assert.equal(migrated.flourishes.tap1,'feyEchoedPulse','old Fey Flourish remaps on load');
   gear.weaponEnchantments['fey-mixed']=migrated;
   assert.equal(ES.getWeaponImmundanity('fey-mixed'),1,'ordinary Hronal still counts');
   assert.equal(fey.potency('fey-mixed'),1,'Fey ignores positive Immundanity');
@@ -1078,35 +1078,35 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   {
     const actor = makeEntity({ stamina: 60 });
     const tx = { actionKind: 'combatNpcMelee', abilityId: 'npcMelee' };
-    RS.addEnhancedResource(actor, 'hypedCombo', 5);
+    RS.addEnhancedResource(actor, 'hypedStamina', 5);
     const underfunded = RS.spendStamina(actor, 8, 'melee', tx);
     assert.equal(underfunded.enhancedPaid, 0, 'partial Hyped is preserved');
-    assert.equal(RS.getAffliction(actor, 'hypedCombo'), 5);
+    assert.equal(RS.getAffliction(actor, 'hypedStamina'), 5);
     assert.equal(actor.stamina, 52);
     assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor), null);
-    RS.addEnhancedResource(actor, 'hypedCombo', 3);
+    RS.addEnhancedResource(actor, 'hypedStamina', 3);
     const funded = RS.spendStamina(actor, 8, 'melee', tx);
-    assert.equal(funded.enhancedPaid, 0, 'Hyped stacks never pay the cost themselves');
-    assert.equal(actor.stamina, 44);
+    assert.equal(funded.enhancedPaid, 8);
+    assert.equal(actor.stamina, 52);
     assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor).used, 8);
-    RS.addEnhancedResource(actor, 'hypedCombo', 5);
+    RS.addEnhancedResource(actor, 'hypedStamina', 5);
     actor.stamina = 0;
     const exhausted = RS.spendStamina(actor, 8, 'melee', tx);
-    assert.equal(RS.getAffliction(actor, 'hypedCombo'), 0, 'partial stacks are usable with no other Stamina');
-    assert.equal(exhausted.excess, 8);
+    assert.equal(exhausted.enhancedPaid, 5, 'partial reserve is usable with no other Stamina');
+    assert.equal(exhausted.excess, 3);
     assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor).used, 5);
     const charging = makeEntity({ stamina: 80 });
-    RS.addEnhancedResource(charging, 'hypedCombo', 5);
+    RS.addEnhancedResource(charging, 'hypedStamina', 5);
     const slice = RS.spendStamina(charging, 1, 'charging', { actionKind: 'offensiveHeldCharge', abilityId: 'chargedBreaker', hypedMinimumCost: 10 });
     assert.equal(slice.enhancedPaid, 0, 'one tiny charge slice cannot bypass full-cost threshold');
-    assert.equal(RS.getAffliction(charging, 'hypedCombo'), 5);
+    assert.equal(RS.getAffliction(charging, 'hypedStamina'), 5);
     const rounded = makeEntity({ stamina: 50 });
-    RS.addEnhancedResource(rounded, 'hypedCombo', 8);
-    assert.equal(RS.spendStamina(rounded, 8.04, 'melee', tx).consumed[0].rawConsumed, 8, 'threshold follows actual tenths-resolution cost');
+    RS.addEnhancedResource(rounded, 'hypedStamina', 8);
+    assert.equal(RS.spendStamina(rounded, 8.04, 'melee', tx).enhancedPaid, 8, 'threshold follows actual tenths-resolution cost');
     const deadTarget = makeEntity({health:0});
     const wielder = makeEntity();
-    assert.equal(fey.apply('feyHypedCombo',deadTarget,{attacker:wielder,weaponKey:'fey-testing-blade',actualDamage:10}),true,'a qualifying lethal hit still grants Hyped to the living attacker');
-    assert.equal(RS.getAffliction(wielder,'hypedCombo'),12);
+    assert.equal(fey.apply('feyHypedPulse',deadTarget,{attacker:wielder,weaponKey:'fey-testing-blade',actualDamage:10}),true,'a qualifying lethal hit still grants Hyped to the living attacker');
+    assert.equal(RS.getAffliction(wielder,'hypedStamina'),12);
     const chargeTurn = makeEntity({angle:0,facing:0});
     RS.addAffliction(chargeTurn,'dementedStamina',9);
     randomQueue=[.99,0];
@@ -1120,9 +1120,9 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   }
 
   // Hyped pays through central stamina owner, then arms one scaled echo impact.
-  assert.equal(fey.apply('feyHypedCombo',player,{weaponKey:'fey-testing-blade',attacker:player}),true);
+  assert.equal(fey.apply('feyHypedPulse',player,{weaponKey:'fey-testing-blade',attacker:player}),true);
   const hypedPayment=RS.spendStamina(player,8,'combo attack',{actionKind:'combatCombo'});
-  assert(hypedPayment.consumed.some(x=>x.id==='hypedCombo'&&x.rawConsumed===8));
+  assert(hypedPayment.consumed.some(x=>x.id==='hypedStamina'&&x.rawConsumed===8));
   const echo=CAE.prepare({attacker:player,abilityId:'swingCombo',damage:25,rangePx:40,halfConeRad:1,knockbackPxS:100});
   assert.equal(echo.metadata.feyHypedUsed,8);
   const echoTarget=makeEntity({name:'Echo target',health:90,x:10});
@@ -1151,17 +1151,18 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert(Math.abs(hypedVisuals[1].duration-.15)<1e-6,'second authored animation runs at exactly double speed');
   hypedStages[1].onStrike(); // A second independently tested hit, not a copy of first on-hit damage.
   assert(secondary,'Hyped paid attack strikes independently a second time');
-  assert.equal(secondary.damage,4,'8 Hyped stamina produces a 16%-power second strike');
-  assert.equal(secondary.knockback,16,'secondary knockback scales with the same factor');
+  assert(Math.abs(secondary.damage-14.5)<1e-6,'8 Hyped stamina: each of the two strikes is half of 116% of 25');
+  assert(Math.abs(echo.modifiers.damage-.58)<1e-6,'the first strike is scaled to the same share');
+  assert(Math.abs(secondary.knockback-58)<1e-6,'knockback is split the same way');
   hypedStages[1].onComplete?.();
   assert.equal(context.FeyHypedAttacks.isReplaying(player),false,'the completed second strike releases its input lock');
   assert.equal(context.FeyHypedAttacks.debugSnapshot().replayCount,1,'second impact is recorded once');
   assert.equal(CAE.prepare({attacker:player,abilityId:'swingCombo'}).metadata.feyHypedUsed,undefined,'echo credit spent once');
 
-  const hypeReserved=RS.getAffliction(player,'hypedCombo');
+  const hypeReserved=RS.getAffliction(player,'hypedStamina');
   RS.spendStamina(player,2,'walking',{actionKind:'walking'});
   RS.spendStamina(player,2,'thrown spear',{actionKind:'offensiveHeldCharge',abilityId:'thrownWeapon'});
-  assert.equal(RS.getAffliction(player,'hypedCombo'),hypeReserved,'Hyped stamina is not consumed by walking or the separate projectile/ammo pipeline');
+  assert.equal(RS.getAffliction(player,'hypedStamina'),hypeReserved,'Hyped stamina is not consumed by walking or the separate projectile/ammo pipeline');
 
   // The real player's hallucination rotates the camera and movement basis,
   // not their persistent facing angle or customized camera setting.
@@ -1191,7 +1192,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
 
   // A Hyped first swing that misses still makes its paid second swing, with its
   // own present-time hit test rather than requiring a first-hit target ledger.
-  RS.addEnhancedResource(player,'hypedCombo',3);
+  RS.addEnhancedResource(player,'hypedStamina',3);
   RS.spendStamina(player,3,'combo',{actionKind:'combatCombo',abilityId:'swingCombo'});
   const whiff=CAE.prepare({attacker:player,abilityId:'swingCombo',weaponKey:weapon,damage:10,rangePx:40,halfConeRad:1,knockbackPxS:50});
   context.Combat.deps.triggerWeaponSwingVisual(.2,{anim:'thrust'});
@@ -1205,7 +1206,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   // Actual ability consumers query the committed Hyped credit before calculating
   // windup/strike durations. Once the first is already 2x, the echo must be the
   // SAME duration, not another 2x on top (which would be 4x normal).
-  RS.addEnhancedResource(player,'hypedCombo',4);
+  RS.addEnhancedResource(player,'hypedStamina',4);
   RS.spendStamina(player,4,'combo',{actionKind:'combatCombo',abilityId:'swingCombo'});
   assert.equal(context.FeyHypedAttacks.speedMultiplierForNextAction(player,'swingCombo'),2,'a funded first attack has twice the ordinary speed');
   const accelerated=CAE.prepare({attacker:player,abilityId:'swingCombo',weaponKey:weapon,damage:15,rangePx:40,halfConeRad:1,knockbackPxS:50});
@@ -1220,8 +1221,8 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert(Math.abs(hypedVisuals.at(-1).duration-.15)<1e-6,'second authored visual retains the accelerated first duration');
   secondary=null;
   equallyFastEcho.onStrike();
-  assert(Math.abs(secondary?.damage-3.2)<1e-6,'4 Hyped points copy 8% of the mastered first hit (40), not the weaker 15 base damage');
-  assert(Math.abs(secondary?.knockback-16)<1e-6,'Hyped also copies 8% of the fully mastered first 200 knockback');
+  assert(Math.abs(secondary?.damage-40)<1e-6,'the second strike matches what the first dealt (40), not the weaker 15 base damage');
+  assert(Math.abs(secondary?.knockback-200)<1e-6,'and the same knockback');
   equallyFastEcho.onComplete?.();
   for(const file of ['combat-combo.js','combat-quickattacks.js','combat-flurry.js','combat-charged-breaker.js']) {
     const source=fs.readFileSync('docs/js/combat/'+file,'utf8'); // Tests each actual ability's stage-tempo integration, not only a mocked combat facade.
@@ -1229,7 +1230,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
     assert(source.includes('setActionDuration') || source.includes('durationS, hypedMinimumCost },'),file+' must ease Demented rotation over the real action length');
   }
 
-  RS.addEnhancedResource(player,'hypedCombo',2);
+  RS.addEnhancedResource(player,'hypedStamina',2);
   RS.spendStamina(player,2,'combo',{actionKind:'combatCombo',abilityId:'swingCombo'});
   CAE.prepare({attacker:player,abilityId:'swingCombo',weaponKey:weapon,damage:10,rangePx:40,halfConeRad:1});
   const countBeforeCancel=hypedStages.length;
@@ -1242,10 +1243,10 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   const npc=makeEntity({name:'Hyped NPC',isBandit:true,health:100,stamina:100,areaId:'arena'});
   const npcTarget=makeEntity({name:'NPC opponent',health:100,x:18,areaId:'arena'});
   const nHype=context.FeyHypedAttacks;
-  RS.addEnhancedResource(npc,'hypedCombo',8);
-  const npcBefore=RS.getAffliction(npc,'hypedCombo');
+  RS.addEnhancedResource(npc,'hypedStamina',8);
+  const npcBefore=RS.getAffliction(npc,'hypedStamina');
   RS.spendStamina(npc,4,'patrol',{actionKind:'walking'});
-  assert.equal(RS.getAffliction(npc,'hypedCombo'),npcBefore,'NPC walking leaves Hyped enhanced resource untouched');
+  assert.equal(RS.getAffliction(npc,'hypedStamina'),npcBefore,'NPC walking leaves Hyped enhanced resource untouched');
   RS.spendStamina(npc,8,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   const npcPayment=nHype.claimNpcMelee(npc);
   assert.equal(npcPayment?.used,8,'NPC melee gets a separately paid Hyped transaction');
@@ -1285,15 +1286,15 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   npcSecond.onComplete(npcSecond);
   assert.equal(npcStrikeCount,2,'same authored NPC attack executes two independent actual strikes');
   assert.equal(npcComplete,1,'NPC authored completion runs once, after both strikes');
-  assert.equal(npcResults[0].damage,40);
-  assert(Math.abs(npcResults[1].damage-6.4)<.00001,'8 Hyped points copy 16% of actual first NPC damage');
-  assert(Math.abs(npcResults[1].knockback-32)<.00001,'NPC secondary knockback respects the same ratio');
-  assert(Math.abs(npcResults[1].opts.afflictionBonuses.bleedingHealth-.32)<.00001,'NPC second status magnitude copies committed original');
+  assert(Math.abs(npcResults[0].damage-23.2)<.00001,'each NPC strike is half of 116% of the 40 damage');
+  assert(Math.abs(npcResults[1].damage-23.2)<.00001,'the second NPC strike matches the first');
+  assert(Math.abs(npcResults[1].knockback-116)<.00001,'knockback is split the same way');
+  assert(Math.abs(npcResults[1].opts.afflictionBonuses.bleedingHealth-1.16)<.00001,'NPC second status magnitude copies committed original');
   assert.equal(npcResults[1].opts.footingDamageMultiplier,1.4,'Footing effect does not get incorrectly multiplied by the ratio twice');
   assert.equal(npc._feyHypedNpcSequence,undefined,'completed NPC attacks release all target snapshots and stage state');
 
   // A missed first NPC swing can still hit on the second actual hit test.
-  RS.addEnhancedResource(npc,'hypedCombo',5);
+  RS.addEnhancedResource(npc,'hypedStamina',5);
   RS.spendStamina(npc,5,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   const npcNext=nHype.claimNpcMelee(npc);
   npcResults.length=0;npcStrikeCount=0;npcComplete=0;npcCanHit=false;
@@ -1306,11 +1307,11 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   catchNpc.onStrike(catchNpc);
   catchNpc.onComplete(catchNpc);
   assert.equal(npcResults.length,1,'second NPC strike can catch a target that dodged the original');
-  assert(Math.abs(npcResults[0].damage-4)<.00001,'a fresh second NPC hit is 10% power with 5 Hyped points');
+  assert(Math.abs(npcResults[0].damage-22)<.00001,'a missed first strike loses its half; the second still lands its own');
 
   // A target changed to another map after a valid first strike is never
   // damaged by the still-scheduled independent second collision check.
-  RS.addEnhancedResource(npc,'hypedCombo',2);
+  RS.addEnhancedResource(npc,'hypedStamina',2);
   RS.spendStamina(npc,2,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   npcResults.length=0;npcStrikeCount=0;npcComplete=0;npcCanHit=true;
   const leftAreaNpc=nHype.beginNpcMelee(npc,npcOptions,nHype.claimNpcMelee(npc));
@@ -1325,7 +1326,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   npcTarget.areaId='arena'; // Restore shared fixture for subsequent cancel and ordinary combat tests.
 
   // NPC staggers/death cancel the pending echo without leaking stale status.
-  RS.addEnhancedResource(npc,'hypedCombo',3);
+  RS.addEnhancedResource(npc,'hypedStamina',3);
   RS.spendStamina(npc,3,'NPC melee',{actionKind:'combatNpcMelee',abilityId:'npcMelee'});
   const interruptedNpc=nHype.beginNpcMelee(npc,npcOptions,nHype.claimNpcMelee(npc));
   const beforeNpcCancel=hypedStages.length;
@@ -1404,7 +1405,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
       context.AudioSystem={playWeaponHitSfx(){}};
       vm.createContext(npcCombatScope);
       vm.runInContext(npcBanditSource,npcCombatScope,{filename:'combat-bandit.js#hyped-npc-integration'});
-      RS.addEnhancedResource(npcCombatant,'hypedCombo',8);
+      RS.addEnhancedResource(npcCombatant,'hypedStamina',8);
       const firstIndex=liveStages.length;
       assert.equal(npcCombatScope.fireBanditComboStep(npcCombatant,npcDef,{tap1:'swingCombo'},npcOpponent),true);
       const firstStage=liveStages[firstIndex];
@@ -1414,9 +1415,9 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
       assert(secondStage&&Math.abs(secondStage.totalS-.15)<.00001,'real NPC combo echo stage is sped up 2x');
       secondStage.onStrike(secondStage);secondStage.onComplete(secondStage);
       assert.equal(liveNpcHits.length,2,'real NPC melee damage authority dispatches exactly two independently tested strikes');
-      assert.equal(liveNpcHits[0].damage,40);
-      assert(Math.abs(liveNpcHits[1].damage-3.2)<.00001,'real NPC second hit scales 2% per Hyped point actually spent (4 of 8 available after combo cost reduction)');
-      assert(Math.abs(liveNpcHits[1].knockback/liveNpcHits[0].knockback-.08)<.00001);
+      assert(Math.abs(liveNpcHits[0].damage-21.6)<.00001,'each strike is half of 108% of 40 (4 of 8 Hyped spent after combo cost reduction)');
+      assert(Math.abs(liveNpcHits[1].damage-21.6)<.00001,'the second real NPC hit matches the first');
+      assert(Math.abs(liveNpcHits[1].knockback/liveNpcHits[0].knockback-1)<.00001);
       assert.equal(liveLunges.length,2,'the second real NPC combo stage launches its own swept lunge');
       assert(Math.abs(liveLunges[1].distance/liveLunges[0].distance-.08)<.00001);
       assert.equal(npcCombatant._banditComboLandCount,1,'two Hyped hits count as one combo step for NPC chain timing');

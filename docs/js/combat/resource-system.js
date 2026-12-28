@@ -99,27 +99,14 @@
   // Buffs that help attacks are one per attack type, so no weapon can feed an
   // attack from its own Flourish (see combat-enchantments.js's allowedSlots).
   const ATTACK_TYPES = Object.freeze({
-    Combo: Object.freeze({ label: "Combo", kinds: /^combatCombo$/, hyped: "Encore" }),
-    Quick: Object.freeze({ label: "Quick Attack", kinds: /^combatQuickAttack$/, hyped: "Double Take" }),
-    Held: Object.freeze({ label: "Held attack", kinds: /^offensiveHeld(Charge|Flurry)$/, hyped: "Reverberation" }),
+    Combo: Object.freeze({ label: "Combo", kinds: /^combatCombo$/ }),
+    Quick: Object.freeze({ label: "Quick Attack", kinds: /^combatQuickAttack$/ }),
+    Held: Object.freeze({ label: "Held attack", kinds: /^offensiveHeld(Charge|Flurry)$/ }),
   });
-  const UNTYPED_ATTACK_KINDS = /^(combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/; // NPC and animal strikes have no slot; any attack-type buff helps them.
-  const attackKindMatches = (type, kind) => ATTACK_TYPES[type].kinds.test(kind) || UNTYPED_ATTACK_KINDS.test(kind);
-
-  function attackTypeEffects() {
-    const out = {};
-    for (const [type, { label, hyped }] of Object.entries(ATTACK_TYPES)) {
-      out[`hyped${type}`] = {
-        name: hyped, resource: null, stack: true, maxStacks: 100, priority: 37, recovers: false, enhanced: true,
-        family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
-        desc: `Stacking buff. A ${label} that costs no more Stamina than you have stacks uses them up to trigger a rapid second strike at 2% power per stack spent.`,
-      };
-    }
-    return out;
-  }
   // Older saves and configs used one all-attack reserve; keep those ids readable.
-  const LEGACY_AFFLICTION_IDS = Object.freeze({ moralizedStamina: "unshackledStamina", moralizedComboStamina: "unshackledStamina", moralizedQuickStamina: "unshackledStamina", moralizedHeldStamina: "furiousStamina", temperedFooting: "tempered", temperedCombo: "tempered", temperedQuick: "tempered", temperedHeld: "tempered", hypedStamina: "hypedCombo" });
-  const HYPED_IDS = Object.freeze(Object.keys(ATTACK_TYPES).map(type => `hyped${type}`));
+  const LEGACY_AFFLICTION_IDS = Object.freeze({ moralizedStamina: "unshackledStamina", moralizedComboStamina: "unshackledStamina", moralizedQuickStamina: "unshackledStamina", moralizedHeldStamina: "furiousStamina", temperedFooting: "tempered", temperedCombo: "tempered", temperedQuick: "tempered", temperedHeld: "tempered", hypedCombo: "hypedStamina", hypedQuick: "echoedStamina", hypedHeld: "echoedStamina" });
+  // Each strike a paying attack makes becomes two. Both reserves only pay attacks, never movement or dodges.
+  const HYPED_IDS = Object.freeze(["hypedStamina", "echoedStamina"]);
 
   const AFFLICTIONS = {
     shamblingFooting: {
@@ -282,7 +269,16 @@
       family: "control", tags: ["fey", "illusion", "panic"],
       desc: "Spared during normal exertion. The next dodge spends all of it on top of its normal cost, gaining 35% reach per point (up to 12× travel) and potentially colliding with allies or walls."
     },
-    ...attackTypeEffects()
+    hypedStamina: {
+      name: "Hyped Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
+      desc: "Pays for combos, only when it covers the full cost or no other usable Stamina remains. Every strike lands twice at double speed; the pair deals the strike plus 2% of it per point spent."
+    },
+    echoedStamina: {
+      name: "Echoed Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
+      desc: "Pays for quick and held attacks, only when it covers the full cost or no other usable Stamina remains. Every strike lands twice at double speed; the pair deals the strike plus 2% of it per point spent."
+    }
   };
 
   // Stamina that only one attack type spends, three points of cost per point, and that speeds that type while held.
@@ -290,7 +286,14 @@
     resource: "stamina", conversionRate: 3, normalPriority: 5, beneficialPriority: 130, tempoMultiplier: 3,
     requiresBeneficialTransaction: true, benefitsTransaction: tx => ATTACK_TYPES[type].kinds.test(String(tx?.tempoActionKind || tx?.actionKind || "")),
   });
+  // NPC and animal strikes have no slot, so either reserve doubles them.
+  const hypedReserve = kinds => Object.freeze({
+    resource: "stamina", conversionRate: 1, normalPriority: 10, beneficialPriority: 110, hyped: true, requiresBeneficialTransaction: true,
+    benefitsTransaction: tx => kinds.test(String(tx?.actionKind || "")) && String(tx?.abilityId || "") !== "thrownWeapon", // Thrown/ranged shots use a separate projectile pipeline and cannot swing twice.
+  });
   const ENHANCED_RESOURCE_DEFS = Object.freeze({
+    hypedStamina: hypedReserve(/^(combatCombo|combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/),
+    echoedStamina: hypedReserve(/^(combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/),
     furiousStamina: enhancedTempo("Held"),
     unshackledStamina: enhancedTempo("Combo"),
     resoluteFooting: Object.freeze({ resource: "footing", conversionRate: 3, normalPriority: 50 }),
@@ -308,13 +311,6 @@
       resource: "health", conversionRate: 2, normalPriority: 5, beneficialPriority: 100,
       requiresBeneficialTransaction: true, benefitsTransaction: tx => tx?.source === "afflictionTick",
     }),
-  });
-  // Stack buffs an attack uses up when it pays Stamina. They never pay the cost.
-  const attackBuff = (type, extra) => Object.freeze({ benefitsTransaction: tx => attackKindMatches(type, String(tx?.actionKind || "")), ...extra });
-  const ATTACK_BUFF_DEFS = Object.freeze({
-    ...Object.fromEntries(Object.keys(ATTACK_TYPES).flatMap(type => [
-      [`hyped${type}`, attackBuff(type, { hyped: true, benefitsTransaction: tx => attackKindMatches(type, String(tx?.actionKind || "")) && String(tx?.abilityId || "") !== "thrownWeapon" })], // Thrown/ranged shots use a separate projectile pipeline and cannot swing twice.
-    ])),
   });
   const enhancedByResource = Object.create(null); // Immutable definition groups used by resource transactions; never cache live amounts.
   for (const entry of Object.entries(ENHANCED_RESOURCE_DEFS)) (enhancedByResource[entry[1].resource] ||= []).push(entry);
@@ -536,10 +532,10 @@
     return out;
   }
 
-  // Hyped stacks an attack of this actionKind could use.
-  function getHypedStacks(entity, actionKind) {
+  // Hyped/Echoed Stamina an attack of this actionKind could spend.
+  function getHypedReserve(entity, actionKind) {
     let total = 0;
-    for (const id of HYPED_IDS) if (ATTACK_BUFF_DEFS[id].benefitsTransaction({ actionKind })) total += getAffliction(entity, id);
+    for (const id of HYPED_IDS) if (ENHANCED_RESOURCE_DEFS[id].benefitsTransaction({ actionKind })) total += getAffliction(entity, id);
     return total;
   }
 
@@ -1562,10 +1558,11 @@
 
     const pools = getEnhancedResources(entity, resourceKey, transaction); // Snapshot usable reserves before any payment mutates them.
     const hypedRequired = round1(Math.max(requested, Number(transaction.hypedMinimumCost) || 0)); // Held charge supplies its full funding threshold rather than its tiny frame debit.
-    if (resourceKey === "stamina") spendAttackBuffs(entity, requested, hypedRequired, transaction, consumed, tempoSnapshot, pools);
+    const otherStamina = resourceKey === "stamina" && (!entity?.exhaustion?.active && (Number(entity?.stamina) || 0) > 0 || pools.some(pool => !pool.def.hyped && (!pool.def.requiresBeneficialTransaction || pool.benefitsTransaction))); // Only eligible reserves count as other Stamina.
     for (const entry of pools) {
       if (!(remaining > 0)) break;
       if (entry.def.requiresBeneficialTransaction && !entry.benefitsTransaction) continue; // Protects authored action-conditional enhancements until their eligible action.
+      if (entry.def.hyped && (transaction.hypedDisabled === true || (otherStamina && entry.amount + 1e-8 < hypedRequired))) continue; // Never chip away at an underfunded reserve while other Stamina is available.
       const rate = Math.max(0.0001, Number(entry.def.conversionRate) || 1);
       const effectiveAvailable = entry.amount * rate;
       const effectivePaid = Math.min(remaining, effectiveAvailable);
@@ -1605,25 +1602,9 @@
     };
   }
 
-  // Lets attacks use up their stack buffs. Buffs are reported in `consumed`
-  // (Hyped's echo reads them) but never reduce the cost.
-  function spendAttackBuffs(entity, requested, hypedRequired, transaction, consumed, tempoSnapshot, pools) {
-    if (!(requested > 0) || !entity) return;
-    const otherStamina = !entity.exhaustion?.active && (Number(entity.stamina) || 0) > 0 || pools.some(pool => !pool.def.requiresBeneficialTransaction || pool.benefitsTransaction); // Only eligible reserves count as other Stamina.
-    for (const id in ATTACK_BUFF_DEFS) {
-      const def = ATTACK_BUFF_DEFS[id];
-      const amount = getAffliction(entity, id);
-      if (!(amount > 0) || !def.benefitsTransaction(transaction)) continue;
-      if (def.hyped && (transaction.hypedDisabled === true || (otherStamina && amount + 1e-8 < hypedRequired))) continue; // An underfunded Hyped stack keeps building.
-      const removed = removeAffliction(entity, id, round1(Math.min(requested, amount)));
-      if (!(removed > 0)) continue;
-      consumed.push({ id, rawConsumed: removed, effectivePaid: 0, conversionRate: 1, tempoMultiplier: 1, benefitsTransaction: true });
-    }
-  }
-
   function addEnhancedResource(entity, id, amount, options = {}) {
     id = LEGACY_AFFLICTION_IDS[id] || id;
-    if (!ENHANCED_RESOURCE_DEFS[id] && !ATTACK_BUFF_DEFS[id] && id !== "tempered") return 0;
+    if (!ENHANCED_RESOURCE_DEFS[id] && id !== "tempered") return 0;
     return addAffliction(entity, id, amount, options);
   }
 
@@ -2347,12 +2328,11 @@
   window.ResourceSystem = {
     AFFLICTIONS,
     ENHANCED_RESOURCE_DEFS,
-    ATTACK_BUFF_DEFS,
     HYPED_IDS,
     ATTACK_TYPE_IDS: Object.keys(ATTACK_TYPES),
     punishmentRecoveryMultiplier,
     getStackEffects,
-    getHypedStacks,
+    getHypedReserve,
     TIMED_DEBUFFS,
     applyTimedDebuff,
     getTimedDebuff,
