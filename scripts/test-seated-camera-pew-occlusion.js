@@ -46,3 +46,54 @@ assert.equal(context.collect().length, 2, 'direct item-key seats are supported i
 context.currentArea = 'map_i_other';
 assert(!context.isOccupied(occupiedRoot), 'the seat filter cannot mistakenly suppress furniture in another building');
 console.log('Seated camera pew occlusion: occupied root, child, proxy, neighbors, and lifecycle passed.');
+
+// Enter/exit the production seat state with a non-default shoulder yaw and pitch.
+const shoulder = {
+  window: {
+    FarmAnimals: { isHarvesting: () => false },
+    FurnitureTableSystem: {
+      isSeatTaken: () => false,
+      seatTransform: () => ({ x: 2.5, z: 3.5, y: 0.4, facingRad: Math.PI / 2, furnitureId: 'chair' }),
+    },
+    FamilyMeals: { onPlayerSeated: () => { shoulder.arrivals++; } },
+    InteractionTargeting: { sampleCameraRay: (camera, ndc) => ({ camera, ndc }) },
+  },
+  sitInteraction: null, SIT_TRANSITION_S: .35, SEATED_LOOK_ROTATE_DEG_PER_SEC: 110,
+  SHOULDER_SURF_MODE: 'shoulderSurf', activeCameraMode: 'shoulderSurf', activeCameraTarget: null,
+  cameraAzimuthOffsetDeg: 42, cameraAngleOffsetDeg: -17,
+  enterDefaultCameraMode: mode => { shoulder.activeCameraMode = mode || 'shoulderSurf'; shoulder.cameraResets++; },
+  cameraResets: 0, arrivals: 0,
+  currentArea: 'interior', dialogueOpen: false, menuOpen: false, farmEditMode: false,
+  activeSurfaceYAtWorld: () => 0, TILE: 32, player: { x: 64, y: 96, vx: 0, vy: 0 },
+  facingAngle: 0, angleDiff: (to, from) => to - from,
+  getKeyboardVector: () => ({active: false}), input: {x: 0, y: 0},
+  wrapAzimuthDeg: value => value, clampCameraPitchOffsetDeg: value => value,
+  camera: {}, isDesktop: true, _mouseNDC: {x: .3, y: .2}, currentCombatReticleNDC: () => ({x:0,y:0}),
+  _shoulderSurfReticleRaycaster: {},
+};
+const seatStart = game.indexOf('      function beginSitInteraction(');
+const seatEnd = game.indexOf('      // Keep the head', seatStart);
+const rayStart = game.indexOf('      function currentPlayerInteractionRay(');
+const rayEnd = game.indexOf('      // World-space head origin', rayStart);
+vm.runInNewContext(game.slice(seatStart,seatEnd) + game.slice(rayStart,rayEnd)
+  + '\nthis.begin = beginSitInteraction; this.update = updateSitInteraction; this.stand = endSitInteraction; this.ray = sampleGameplayInteractionRay; this.worldRay = currentPlayerInteractionRay;', shoulder);
+assert.equal(shoulder.begin('stool', 2, 3, 1, 1, 0, 0, 'chair').ok, true);
+assert.equal(shoulder.activeCameraMode, 'shoulderSurf');
+assert.equal(shoulder.cameraAzimuthOffsetDeg, 42);
+assert.equal(shoulder.cameraAngleOffsetDeg, -17);
+shoulder.update(.35);
+assert.equal(shoulder.sitInteraction.phase, 'active');
+assert.equal(shoulder.arrivals, 1, 'meal admission is notified immediately when physically seated');
+assert.equal(shoulder.player.x, 80);
+assert.equal(shoulder.player.y, 112);
+assert.equal(shoulder.worldRay(), null, 'general world actions remain blocked while seated');
+assert.equal(shoulder.ray().ndc.x, 0, 'seated bowl uses the real shoulder center ray');
+shoulder.input.x = 1; shoulder.update(.1);
+assert.equal(shoulder.player.x, 80, 'seated movement cannot move the player');
+assert.equal(shoulder.cameraAzimuthOffsetDeg, 31, 'existing seated look controls still move the gameplay camera');
+shoulder.stand(); shoulder.update(.35);
+assert.equal(shoulder.sitInteraction, null);
+assert.equal(shoulder.cameraResets, 0, 'standing up does not reset the ordinary gameplay camera');
+assert.equal(shoulder.cameraAzimuthOffsetDeg, 31);
+assert.deepEqual(shoulder.worldRay().ndc, shoulder.ray().ndc, 'walking and seated camera rays share the same sampler');
+console.log('Seated gameplay camera: entry, aim, movement lock, and exit passed.');

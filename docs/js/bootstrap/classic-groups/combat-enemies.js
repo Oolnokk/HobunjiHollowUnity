@@ -6,7 +6,7 @@
     "js/combat/projectile-broadphase.js?v=script-97b5faf4d99d309f",
     "js/combat/projectile-trail-renderer.js?v=script-e7e557a62b13f590",
     "js/combat/ranged-weapons.js?v=20261227hd950204",
-    "js/combat/ranged-hud-reticle.js?v=20261212utilityCircle2",
+    "js/combat/ranged-hud-reticle.js?v=20261228hfbe1f96",
     "js/combat/melee-hud-reticle.js?v=20261215reticleReach1",
     "js/combat/enemy-loadout-rules.js?v=20261213classFlurry1",
     "js/combat/npc-duel-staging.js?v=20261219hfd58e16",

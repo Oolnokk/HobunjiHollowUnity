@@ -85,13 +85,26 @@ assert.equal(fed.kid, 12);
 assert.equal(fed.baby, undefined);
 assert.equal(buffs, 1, 'players must sit to be served');
 meals.tick();
-assert.equal(onTable.length, 0, 'the table is cleared after the meal');
+assert.equal(onTable.length, 2, 'even already served players get the thirty-minute eating window');
+hour = 8.499; meals.tick();
+assert.equal(onTable.length, 2, 'table survives until the last minute of the extension');
+hour = 8.5; meals.tick();
+assert.equal(onTable.length, 0, 'the table is cleared exactly after the grace period');
 
 // A player who sits at the end of the hour still gets the bowl the spouse is bringing.
 calendar.day = 2; hour = 7.9; members = [{ id: 'player', chairId: 'c' }]; meals.configure({}); meals.tick();
 spouseWalker.root.position = new Vector3(0, 0, 0);
 hour = 8.01; meals.onClockHour({ hour: 8 });
+assert.equal(meals.snapshot().debug.waitingForPlayers, true);
+hour = 9.2; meals.onClockHour({ hour: 9 }); meals.tick();
+assert.equal(meals.snapshot().debug.waitingForPlayers, true, 'no one-hour hard cutoff while a bowl is still coming');
 deliver(); meals.chooseFromBowl();
+assert.equal(meals.snapshot().debug.graceUntil, 9.7, 'the extension starts on actual delivery');
+hour = 9.69; meals.tick();
+assert.ok(meals.snapshot().debug.bowls.includes('player'));
+assert.equal(meals.targetFor({id:'kid'}).activity, 'eating with the family', 'family meal schedule persists throughout grace');
+hour = 9.7; meals.tick();
+assert.equal(onTable.length, 0);
 assert.equal(buffs, 2);
 
 hour = 10; members = [{ id: 'player', chairId: 'c' }]; meals.tick();
@@ -99,23 +112,26 @@ assert.equal(buffs, 2, 'no service outside meal hours');
 assert.equal(meals.targetFor({ id: 'kid' }), null);
 // Seated, aiming at one's own uneaten bowl brings the question back.
 {
-  let asked = 0, aimX = 0;
+  let asked = 0, aimX = 0, aimDirection = { x: 0, y: -1, z: 0 };
   win.CookingSystem.currentFoodEffects = () => [{ key: 'vigor', stacks: 1, remainingHours: 3 }];
   win.MealPrompt = { isOpen: () => false, open: spec => { asked++; spec.onCancel?.(); return true; } };
   meals.init({
     calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
     itemDefs: () => ({}), furniture: () => [table, chair, floorPot], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: key => key === 'stool',
-    playerId: () => 'me', walker: () => spouseWalker, seatedAim: () => ({ pointer: true, ray: { origin: { x: aimX, y: 3, z: onTable[0].position.z }, direction: { x: 0, y: -1, z: 0 } } }),
+    playerId: () => 'me', walker: () => spouseWalker, seatedAim: () => ({ pointer: false, ray: { origin: { x: aimX, y: 3, z: onTable[0].position.z }, direction: aimDirection } }),
     sceneFor: () => ({ add: bowl => { bowl.parent = { remove: gone => onTable.splice(onTable.indexOf(gone), 1) }; onTable.push(bowl); } }),
   });
   calendar.day = 3; hour = 7.2; store.__pantry = { root: 5 }; meals.configure({}); members = [{ id: 'player', chairId: 'c' }];
   meals.tick(); deliver(); meals.tick(); meals.tick();
   assert.equal(asked, 0, 'nothing is asked until the player eats');
   hour = 8.01; meals.onClockHour({ hour: 8 }); meals.tick();
-  assert.equal(onTable.length > 0, true, 'an uneaten bowl stays for another hour');
+  assert.equal(onTable.length > 0, true, 'an uneaten bowl stays for the thirty-minute grace period');
   aimX = 99;
   assert.equal(meals.bowlButton(), null, 'aiming elsewhere offers nothing');
   aimX = onTable[0].position.x;
+  aimDirection = { x: 0, y: 1, z: 0 };
+  assert.equal(meals.bowlButton(), null, 'the reticle must point down to the actual bowl, not merely share its horizontal bearing');
+  aimDirection = { x: 0, y: -1, z: 0 };
   assert.equal(meals.bowlButton().action, 'obj_meal_choice');
   meals.chooseFromBowl(); meals.chooseFromBowl();
   assert.equal(asked, 2, 'leaving it lets the player use Eat again');
@@ -196,3 +212,40 @@ console.log('family meals, newborn at the table: ok');
   assert.equal(store.__pantry.root, 3, 'each skipped meal is cooked from the pantry');
 }
 console.log('family meals during skipped hours: ok');
+
+
+// Multiple admitted players: the late window begins after the last bowl arrives,
+// and someone sitting after nominal close cannot add another order.
+{
+  hour = 10; meals.tick();
+  const guest = {}, lateGuest = {};
+  win.ActorRegistry = {isPlayer: actor => actor === guest || actor === lateGuest};
+  const secondChair = {...chair, id:'c2', mesh:{position:new Vector3(3.5,0,3.5), rotation:{y:Math.PI}}};
+  const thirdChair = {...chair, id:'c3', mesh:{position:new Vector3(4.5,0,3.5), rotation:{y:Math.PI}}};
+  meals.init({
+    calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
+    itemDefs: () => ({}), furniture: () => [table, chair, secondChair, thirdChair, floorPot],
+    furnitureSize: () => ({fw:4,fd:1}), seatFurniture: key => key === 'stool', playerId: () => 'me', walker: () => spouseWalker,
+    sceneFor: () => ({add: bowl => { bowl.parent = {remove: gone => onTable.splice(onTable.indexOf(gone),1)}; onTable.push(bowl); }}),
+  });
+  calendar.day = 21; hour = 7.999; store = {__pantry:{root:5}}; meals.configure({});
+  members = [{id:'player',chairId:'c'}, {id:'guest', actor:guest, chairId:'c2'}];
+  meals.onPlayerSeated(); // The event, not the following scheduler tick, records a last-second arrival.
+  assert.deepEqual(Array.from(meals.snapshot().debug.admittedPlayers), ['player','guest']);
+  members = [{id:'lateGuest',actor:lateGuest,chairId:'c3'}]; // Both timely diners stand; their orders survive.
+  hour = 8; meals.onClockHour({hour:8, source:'natural'});
+  spouseWalker.root.position = new Vector3();
+  deliver();
+  assert.equal(meals.snapshot().debug.waitingForPlayers, true, 'one of two deliveries does not start the grace timer');
+  hour = 8.8; deliver();
+  assert.equal(meals.snapshot().debug.graceUntil, 9.3);
+  assert.ok(meals.snapshot().debug.bowls.includes('player'));
+  assert.ok(meals.snapshot().debug.bowls.includes('guest'));
+  assert.ok(!meals.snapshot().debug.bowls.includes('lateGuest'));
+  assert.equal(fed.guest, undefined, 'a registered player never receives NPC work points');
+  assert.equal(meals.snapshot().debug.orders.length, 0, 'late arrival cannot join the meal');
+  hour = 9.299; meals.tick(); assert.ok(meals.snapshot().debug.bowls.includes('guest'));
+  hour = 9.3; meals.tick(); assert.equal(onTable.length,0);
+  assert.equal(meals.snapshot().debug.waitingForPlayers,false);
+}
+console.log('family meals, multiple timely players and closed admission: ok');
