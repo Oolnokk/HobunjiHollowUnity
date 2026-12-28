@@ -42,13 +42,14 @@
   // Call once per frame after the mount has moved. dt is the frame step in seconds.
   function sync(dt) {
     const mounts = window.Mounts;
-    if (!deps || !mounts) return;
-    const riding = mounts.rideState === 'mounted' || mounts.rideState === 'climbLeap';
-    const carrier = riding ? mounts.rideEntity : null;
+    const wagon = window.WagonPrototype?.cameraSource?.() || null; // A driven wagon follows by the same rules.
+    if (!deps || (!mounts && !wagon)) return;
+    const riding = mounts?.rideState === 'mounted' || mounts?.rideState === 'climbLeap';
+    const carrier = wagon ? wagon.carrier : riding ? mounts.rideEntity : null;
     if (!carrier) { if (entity) reset('dismounted'); return; }
-    const heading = mounts.intendedHeading; // Where the mount is trying to go, not where its body currently points.
+    const heading = wagon ? wagon.heading : mounts.intendedHeading; // Where the mount is trying to go, not where its body currently points.
     if (!Number.isFinite(heading)) { lastHeading = null; pendingRad = 0; return; }
-    const rebased = mounts.consumeHeadingRebase?.(); // Consume even under other camera owners; never replay an old alignment on return.
+    const rebased = wagon ? wagon.consumeRebase() : mounts.consumeHeadingRebase?.(); // Consume even under other camera owners; never replay an old alignment on return.
     if (!deps.isGameplayCamera()) { entity = carrier; lastHeading = null; pendingRad = 0; debug.active = false; debug.pendingDeg = 0; debug.lastReason = 'camera-owned'; return; }
     if (rebased) { // The camera already looks along this heading.
       entity = carrier; lastHeading = heading; pendingRad = 0;

@@ -342,6 +342,8 @@
     if (worldAction) return worldAction;
     if (shiftedAction && (!worldAvailable || !isWorldInput(shiftedAction))) return shiftedAction;
     if (dungeonJumpOwnsButton(device, button, null, bindings, area)) return 'jump'; // Any eligible shifted action already won above.
+    // Pads have no Jump binding of their own, so while a mount or wagon claims Jump the confirm button does it.
+    if (device === 'controller' && !bindings.jump && bindings.interact === button && isClaimed('jump')) return 'jump';
     if (bindings.toolSelect === button && pickupAvailable?.()) return 'toolSelect';
     return Object.keys(bindings).find(actionId => bindings[actionId] === button && actionContext(actionId) === 'gameplay') || null;
   }

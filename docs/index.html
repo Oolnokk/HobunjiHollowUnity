@@ -240,7 +240,7 @@
        window.InputBindings.loadInputBindings() during its own setup. -->
   <script src="js/input-bindings.js?v=20261224h2ece47d"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
-  <script src="js/world-action-input-claims.js?v=20261227h3a6f1bd"></script>
+  <script src="js/world-action-input-claims.js?v=20261228h8028f7d"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
   <script src="js/interaction-targeting.js?v=20261204worldInputAudit1"></script>
   <script src="js/activity-events.js?v=20261213materialAudit5"></script>
@@ -286,7 +286,7 @@
        window.HudUpdate.refreshItemScroll, so must load after it and before
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
-  <script src="js/action-arc-ui.js?v=20261228h6525870"></script>
+  <script src="js/action-arc-ui.js?v=20261228ha616d65"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -477,7 +477,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261225h6de170b"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20261228h984b13e"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -670,8 +670,8 @@
   <script src="js/farm-production.js?v=20261228h8365ddc"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261224h3eabf64"></script>
-  <script src="js/world-meta-store.js?v=20261227h0bee436"></script>
-  <script src="js/farm-animals.js?v=20261227hdffd55f"></script>
+  <script src="js/world-meta-store.js?v=20261228h982a944"></script>
+  <script src="js/farm-animals.js?v=20261228h65f8bf3"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
   <!-- Death ragdoll → lootable corpse (window.CreatureDeath) —
@@ -792,7 +792,7 @@
   <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261227h36e6974"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261228hc931e4f"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261227h2d89dab"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261226hb6216e8"></script>
@@ -853,7 +853,7 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.CarpenterShop.init(...) during its own setup. -->
-  <script src="js/carpenter-shop.js?v=20261130farmRebase1"></script>
+  <script src="js/carpenter-shop.js?v=20261228h920c882"></script>
   <!-- Off-save storage for a per-item "Custom" pattern's motif PNG
        (window.MotifStore) — see the file's own header comment. No deps
        injection and everything on it fails soft, so load order doesn't
@@ -947,6 +947,13 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
+  <script src="js/vehicles/vehicle-defs.js?v=1"></script>
+  <script src="js/vehicles/wagon-sim.js?v=1"></script>
+  <script src="js/vehicles/wagon-deck.js?v=1"></script>
+  <script src="js/vehicles/wagon-prototype.js?v=1"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=1"></script>
+  <script src="js/vehicles/wagon-ui.js?v=1"></script>
+  <script src="js/vehicles/vehicle-summon.js?v=1"></script>
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
@@ -1003,7 +1010,7 @@
        so load order relative to the other systems above doesn't matter;
        must load before game.js, which calls window.FarmPanel.init(...)
        during its own setup. -->
-  <script src="js/farm-panel.js?v=20261228h1563b0d"></script>
+  <script src="js/farm-panel.js?v=20261228h205b37c"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -1043,7 +1050,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261227h315eba4"></script>
+  <script src="js/equipment-panel.js?v=20261228h2993f89"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -1135,7 +1142,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261227h07ee1e3"></script>
+  <script src="js/shattercasks.js?v=20261228h54af8ac"></script>
   <script src="js/crate-piles.js?v=20261224h77f9ebd"></script>
   <script src="js/hronal-witch-bombs.js?v=20261224h986dc5d"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -1810,6 +1817,12 @@
             <div id="farmBreedingPairsNote" class="farm-note"></div>
             <div id="farmBreedingPairsList" class="farm-list"></div>
             <div id="farmLivestockList" class="farm-list"></div>
+          </div>
+
+          <div class="farm-section" id="farmSectionWagons" aria-label="Wagons">
+            <div class="settings-section-title">Wagons</div>
+            <div class="farm-note">Give each wagon a large animal, then hold the mount button outdoors to call it.</div>
+            <div id="farmWagonList" class="farm-list"></div>
           </div>
 
           <div class="farm-section farm-menu-page" id="farmPageProduction" aria-label="Production" data-ctrl-initial-subtab="farmSectionProductionBuildings">
@@ -2807,6 +2820,13 @@
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
+              <div class="settings-name">Wagon Prototype</div>
+              <div class="settings-desc">Spawn (or remove) a box wagon on the current outdoor map to try the driving. Board with the on-screen button or V / D-pad down. Push forward or back to change gait, hold back to brake. Not saved.</div>
+            </div>
+            <button type="button" id="devWagonBtn" class="settings-small-btn">Spawn</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
               <div class="settings-name">Teleport to Empty Test Room</div>
               <div class="settings-desc">Warp to a bare interior room with nothing in it, to see whether this machine can reach 30 fps at all (Debug → Base cost A/B works here too). Press again to warp back to where you were.</div>
             </div>
@@ -3406,14 +3426,14 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261228h72f90db"></script>
+  <script src="game.js?v=20261228hd8a8b6c"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
   <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261226ha10c6fb"></script>
+  <script src="js/controller-ui-nav.js?v=20261228hd1f4af4"></script>
   <script src="js/controller-keyboard.js?v=20261226osk1"></script> <!-- Controller on-screen keyboard. -->
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
   <script src="js/controller-select-steppers.js?v=20261220hc0049bf"></script>
