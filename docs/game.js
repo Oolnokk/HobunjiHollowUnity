@@ -22139,7 +22139,7 @@
 
         if (player.lunging) {
           // Use the raw input already sampled this frame, not the biased walking vector.
-          if (window.AttackCommit?.cancelByBackwardMovement(
+          if (window.AttackCommit?.cancelByBackwardMovement?.(
             viewModeKeyboard.active ? viewModeKeyboard.x : input.x,
             viewModeKeyboard.active ? viewModeKeyboard.y : input.y,
             activeCameraMode === SHOULDER_SURF_MODE, viewModeKeyboard.active
@@ -22678,10 +22678,11 @@
       function getKeyboardVector() {
         let x = 0;
         let y = 0;
-        if (input.keys.has('ArrowLeft') || input.keys.has('a')) x -= 1;
-        if (input.keys.has('ArrowRight') || input.keys.has('d')) x += 1;
-        if (input.keys.has('ArrowUp') || input.keys.has('w')) y -= 1;
-        if (input.keys.has('ArrowDown') || input.keys.has('s')) y += 1;
+        // The keydown/keyup handlers store event.key.toLowerCase() for both WASD and arrow keys.
+        if (input.keys.has('arrowleft') || input.keys.has('a')) x -= 1;
+        if (input.keys.has('arrowright') || input.keys.has('d')) x += 1;
+        if (input.keys.has('arrowup') || input.keys.has('w')) y -= 1;
+        if (input.keys.has('arrowdown') || input.keys.has('s')) y += 1;
         return { x, y, active: x !== 0 || y !== 0 };
       }
 
@@ -29552,7 +29553,7 @@
         });
       })();
 
-      window.AttackCommit?.bindBackwardCancelSetting(document.getElementById('settingBackwardLungeCancel'));
+      window.AttackCommit?.bindBackwardCancelSetting?.(document.getElementById('settingBackwardLungeCancel'));
       const settingMeleeReticleOrbitEl = document.getElementById('settingMeleeReticleOrbit'); // Attack setting works independently of Dev Mode.
       if (settingMeleeReticleOrbitEl) {
         settingMeleeReticleOrbitEl.checked = s_meleeReticleOrbit;
@@ -32049,6 +32050,7 @@
             proneThrowT: player.proneThrowT, ledgeFall: !!player._knockbackLedgeFall,
             knockbackT: player.knockbackT, dodging: !!player.dodging, dodgeT: player.dodgeT,
             lunging: !!player.lunging, lungeT: player.lungeT,
+            attackCommit: window.AttackCommit?.debugSnapshot?.() || null, // Included in the mobile-accessible copied debug log.
             staggered: player.staggered ? { active: !!player.staggered.active, endsAt: player.staggered.endsAt } : null,
             ragdoll: window.ImpactRagdollPlayback?.getDebug?.() || null,
           },
