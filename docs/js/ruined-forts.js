@@ -45,7 +45,8 @@
   const ABANDONED_DAYS = 3; // A cleared fort burns and stands empty until this many midnights have passed.
   const FIRE_SPACING = 0.55; // Tiles between the flame origins along a burning parapet.
   // The blaze on each day since the clearing, dying down toward the next gang.
-  const BLAZE_DAYS = [{ scale: 4, perOrigin: 34 }, { scale: 2.6, perOrigin: 24 }, { scale: 1.4, perOrigin: 14 }];
+  const BLAZE_DAYS = [ // `range` and `volume` are its crackle's.
+    { scale: 4, perOrigin: 34, range: 14, volume: 0.9 }, { scale: 2.6, perOrigin: 24, range: 11, volume: 0.7 }, { scale: 1.4, perOrigin: 14, range: 8, volume: 0.5 }];
   const SENTRY_WEAPONS = ['crossbow', 'fishingspear', 'crossbow', 'fishingspear'];
 
   function hash(text) {
@@ -1570,6 +1571,32 @@
     return Number.isFinite(passed) ? Math.max(0, Math.min(BLAZE_DAYS.length - 1, passed)) : 0;
   }
 
+  // The fireplace's own loop, carried as far and as loud as the blaze is big.
+  function fireCrackle(entry, size) {
+    const sfx = root.Music?.resolveFurnitureSfx?.({ sfxKey: 'fireplace' });
+    if (!sfx) return null;
+    return root.Music.registerFurnitureSfxSource(entry.zoneId, entry.center.x, entry.center.z,
+      { ...sfx, rangeTiles: size.range, volume: size.volume, debugKey: 'fort-fire:' + entry.key });
+  }
+
+  // A burning wall is long: like a river's loop, it sounds from its nearest point.
+  function followFire(entry) {
+    const player = deps.getPlayer?.();
+    if (!player) return;
+    const x = player.x / deps.TILE, z = player.y / deps.TILE;
+    let nearest = Infinity;
+    for (const p of entry.firePoints) {
+      const away = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (away < nearest) { nearest = away; entry.crackle.x = p.x; entry.crackle.z = p.z; }
+    }
+  }
+
+  function douse(entry) {
+    entry.blaze?.dispose();
+    if (entry.crackle) root.Music?.unregisterFurnitureSfxSource?.(entry.crackle);
+    entry.blaze = entry.crackle = null;
+  }
+
   // Lights and feeds the blaze of every abandoned fort that stands built.
   function burnAbandoned() {
     const seconds = (root.performance?.now?.() ?? 0) / 1000;
@@ -1577,12 +1604,14 @@
       if (!entry.state.occupantsCleared) continue;
       const day = blazeDay(entry.state);
       if (!entry.blaze || entry.blazeDay !== day) {
-        entry.blaze?.dispose();
+        douse(entry);
         entry.blazeDay = day;
-        entry.blaze = root.PersistentGroundFire?.attachCampfireBlaze?.(entry.group,
-          parapetFirePoints(planOf(entry.state), entry.state.anchorX, entry.state.anchorY, entry.elevationY), BLAZE_DAYS[day]);
+        entry.firePoints = parapetFirePoints(planOf(entry.state), entry.state.anchorX, entry.state.anchorY, entry.elevationY);
+        entry.blaze = root.PersistentGroundFire?.attachCampfireBlaze?.(entry.group, entry.firePoints, BLAZE_DAYS[day]);
+        entry.crackle = fireCrackle(entry, BLAZE_DAYS[day]);
       }
       entry.blaze?.update(seconds);
+      if (entry.crackle) followFire(entry);
     }
   }
 
@@ -2054,7 +2083,7 @@
     group?.remove(entry.obstacles);
     if (!group?.children.length) obstacleGroups.delete(zoneId);
     if (entry.gate) releaseGate(entry.gate);
-    entry.blaze?.dispose(); // Before the geometry sweep below: its sprite quad is its own.
+    douse(entry); // Before the geometry sweep below: the blaze's sprite quad is its own.
     entry.zi.scene.remove(entry.group);
     entry.banners?.userData.dispose();
     entry.group.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); }); // Brick geometry belongs to the WallBuilder library.

@@ -30,3 +30,27 @@ for (let i = 0; i < velocity.count; i++) {
 const mean = axis => Array.from({ length: velocity.count }, (_, i) => velocity[axis](i)).reduce((a, b) => a + b) / velocity.count;
 assert(Math.abs(mean('getX')) < 0.3 && Math.abs(mean('getZ')) < 0.3, 'no shared lean');
 console.log('ok - fort flames rise straight up');
+
+// A burning fort crackles from its nearest wall, quieter each day, until its zone is torn down.
+{
+  const source = fs.readFileSync(path.join(__dirname, '../docs/js/ruined-forts.js'), 'utf8');
+  const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
+  const sources = new Set();
+  const root = { Music: {
+    resolveFurnitureSfx: () => ({ url: 'fire.wav', rangeTiles: 6, volume: 0.65 }),
+    registerFurnitureSfxSource: (area, x, z, sfx) => { const s = { area, x, z, ...sfx }; sources.add(s); return s; },
+    unregisterFurnitureSfxSource: s => sources.delete(s),
+  } };
+  const player = { x: 20 * 32, y: 5 * 32 };
+  const BLAZE_DAYS = vm.runInNewContext('(' + slice('const BLAZE_DAYS = ', 'const SENTRY_WEAPONS').replace('const BLAZE_DAYS = ', '').replace(/;\s*$/, '') + ')');
+  const api = new Function('root', 'deps', slice('  // The fireplace\'s own loop', '  // Lights and feeds the blaze') + 'return { fireCrackle, followFire, douse };')(
+    root, { TILE: 32, getPlayer: () => player });
+  const entry = { zoneId: 'z', key: 'k', center: { x: 0, z: 0 }, firePoints: [{ x: 1, z: 1 }, { x: 12, z: 5 }] };
+  entry.crackle = api.fireCrackle(entry, BLAZE_DAYS[0]);
+  api.followFire(entry);
+  assert.deepStrictEqual([entry.crackle.x, entry.crackle.z], [12, 5], 'heard from the nearest wall');
+  assert(BLAZE_DAYS.every((d, i) => !i || (d.volume < BLAZE_DAYS[i - 1].volume && d.range < BLAZE_DAYS[i - 1].range)), 'quieter each day');
+  api.douse(entry);
+  assert.strictEqual(sources.size, 0, 'silenced with the blaze');
+}
+console.log('ok - fort fire crackles');
