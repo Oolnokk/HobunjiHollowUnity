@@ -2,7 +2,8 @@
 //
 // Tool Select and Item Select distinguish a tap from a hold: tapping recalls
 // the last-selected tool/item, while holding opens the selector. Utility Menu
-// and Social Actions keep their existing held-selector behavior. Once a selector
+// taps stow the weapon; holds open the utility selector. Social Actions retains
+// its existing held-selector behavior. Once a selector
 // is open, its physical opener determines the arch navigation stick; release commits.
 // The centered Social Actions wheel retains its existing dual-stick navigation.
 (() => {
@@ -14,8 +15,8 @@
   const WHEEL_DEADZONE = 0.28;
   const REPEAT_INITIAL_MS = 330;
   const REPEAT_RATE_MS = 135;
-  const TAP_HOLD_THRESHOLD_MS = 350; // Used only by Tool Select / Item Select to match the pointer buttons' tap-vs-hold timing.
-  const TAP_RECALL_ACTION_IDS = new Set(['toolSelect', 'itemSelect']); // Used to keep tap recall scoped to the two selectors requested by the player.
+  const TAP_HOLD_THRESHOLD_MS = 350; // Base tap-vs-hold timing shared by equipment and utility selectors.
+  const TAP_HOLD_ACTION_IDS = new Set(['toolSelect', 'itemSelect', 'utilityMenu']); // Selectors with a distinct short-release action.
   const SELECTORS = Object.freeze({
     toolSelect: Object.freeze({ kind: 'tool', open: 'openTool', step: 'scrollTool' }),
     itemSelect: Object.freeze({ kind: 'item', open: 'openItem', step: 'scrollItem' }),
@@ -36,6 +37,7 @@
     pendingCode: null,
     pendingPadIndex: null,
     pendingStartedAt: 0,
+    pendingThresholdMs: 0, // Frozen at press time for consistent release classification.
     lastArchDirection: 0,
     nextRepeatAt: 0,
     preferredPadIndex: null,
@@ -103,13 +105,17 @@
     }
     const arch = sharedArch();
     if (!arch || typeof arch[selector.open] !== 'function') return false;
-    arch[selector.open]();
-    return true;
+    return arch[selector.open]() !== false; // The utility arch may decline if another selector already owns it.
   }
 
-  function recallTappedSelection(actionId) {
+  function commitTappedSelection(actionId) {
     const arch = sharedArch(); // Used to recall through the same selector state that pointer/desktop input already owns.
     if (!arch) return false;
+    if (actionId === 'utilityMenu') {
+      const stowed = arch.tapUtility?.() === true; // Shared holster action, not a selector commit.
+      state.lastInput = stowed ? 'utilityMenu tap stowed weapon' : 'utilityMenu tap (no drawn weapon)';
+      return stowed;
+    }
     if (actionId === 'toolSelect') {
       if (typeof arch.recallLastTool !== 'function') return false;
       arch.recallLastTool();
@@ -133,15 +139,17 @@
     state.pendingCode = null;
     state.pendingPadIndex = null;
     state.pendingStartedAt = 0;
+    state.pendingThresholdMs = 0;
     return true;
   }
 
   function beginPendingTapHold(actionId, pad, openerCode, now) {
-    if (!pad || !openerCode || !TAP_RECALL_ACTION_IDS.has(actionId)) return false;
+    if (!pad || !openerCode || !TAP_HOLD_ACTION_IDS.has(actionId)) return false;
     state.pendingAction = actionId;
     state.pendingCode = openerCode;
     state.pendingPadIndex = pad.index;
     state.pendingStartedAt = Number(now) || performance.now();
+    state.pendingThresholdMs = window.InputHoldTiming?.thresholdMs?.(TAP_HOLD_THRESHOLD_MS) ?? TAP_HOLD_THRESHOLD_MS;
     state.lastInput = `${actionId} press pending tap/hold`;
     return true;
   }
@@ -170,7 +178,9 @@
       window.SocialActionWheel?.close?.(commit);
     } else {
       const arch = sharedArch(); // Used to commit through the same release path as held pointer/desktop selectors rather than duplicating selection rules.
-      if (commit) arch?.releaseSelection?.();
+      const replaced = state.activeAction === 'utilityMenu' && typeof arch?.currentMode === 'function' && arch.currentMode() !== 'entries:utilities'; // A stale utility release must not commit or close another arch.
+      if (replaced) commit = false;
+      else if (commit) arch?.releaseSelection?.();
       else arch?.close?.();
     }
     state.lastInput = `${state.activeAction} ${commit ? 'committed' : 'cancelled'} (${reason})`;
@@ -299,10 +309,10 @@
 
   function beginRoutedSelection(pressed,pad,now) {
     const source='controller-selector:'+pad.index+':'+pressed.code; // Distinguishes the selector's modal owner from ordinary gameplay.
-    return window.GameplayInputRouter.routePhysical(pressed.actionId,'press',{source},(actionId,phase,detail)=>{
+    return window.GameplayInputRouter.routePhysical(pressed.actionId,'press',{source,exclusive:pressed.actionId==='utilityMenu'},(actionId,phase,detail)=>{
       if(phase==='press'){
         state.inputSource=source;
-        const started=TAP_RECALL_ACTION_IDS.has(actionId)?beginPendingTapHold(actionId,pad,pressed.code,now):beginSelection(actionId,pad,pressed.code);
+        const started=TAP_HOLD_ACTION_IDS.has(actionId)?beginPendingTapHold(actionId,pad,pressed.code,now):beginSelection(actionId,pad,pressed.code);
         if(!started)state.inputSource=null;
         return started;
       }
@@ -310,7 +320,7 @@
       if(state.pendingAction){
         const pending=state.pendingAction;
         clearPending(detail.reason||phase);
-        if(phase==='release')recallTappedSelection(pending);
+        if(phase==='release')commitTappedSelection(pending);
       }else if(state.activeAction)finishSelection(phase==='release',detail.reason||phase);
       return true;
     });
@@ -326,11 +336,13 @@
       endRoutedSelection(false,menuIsActive()?'menu opened':'music opened');
       return true;
     }
+    const holdReady = frame.now - state.pendingStartedAt >= state.pendingThresholdMs; // Distinguishes a missed long-hold frame from a genuine short utility tap.
     if (!isDown(frame, state.pendingCode)) {
-      endRoutedSelection(true,'released as tap');
+      if (state.pendingAction === 'utilityMenu' && holdReady) endRoutedSelection(false,'released after hold threshold');
+      else endRoutedSelection(true,'released as tap');
       return true;
     }
-    if (frame.now - state.pendingStartedAt >= (window.InputHoldTiming?.thresholdMs?.(TAP_HOLD_THRESHOLD_MS) ?? TAP_HOLD_THRESHOLD_MS)) {
+    if (holdReady) {
       const actionId = state.pendingAction; // Used to transfer the exact pending action into the existing held-selector path.
       const openerCode = state.pendingCode; // Used to keep release paired with the physical binding that began this gesture.
       clearPending('promoted to hold');
@@ -355,7 +367,7 @@
     // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
     // Pending taps still belong to gameplay; held wheels own only their own selection mode.
     if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'||window._desktopSelectionArc?.entryControllerStick?.()){
-      if(state.pendingAction)endRoutedSelection(false,'world wheel opened');
+      if(state.pendingAction || state.activeAction === 'utilityMenu')endRoutedSelection(false,'world wheel opened');
       return; // A second controller selector must never steal an already opened held world wheel.
     }
     const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
@@ -382,6 +394,11 @@
     }
 
     if (state.activeAction) {
+      const arch = state.activeAction === 'utilityMenu' ? sharedArch() : null; // Only check the live arch during an active Utility hold.
+      if (typeof arch?.currentMode === 'function' && arch.currentMode() !== 'entries:utilities') {
+        endRoutedSelection(false,'utility arch replaced');
+        return;
+      }
       // A held gesture stays pinned to the pad that started it.
       if (state.padIndex !== null && pad.index !== state.padIndex) {
         endRoutedSelection(false,'controller changed');
