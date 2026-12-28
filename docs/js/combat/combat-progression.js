@@ -389,7 +389,7 @@
   const RUIN_THEMES = ['hronal', 'tothal', 'kanthic'];
   const PROVENANCE = Object.freeze({
     bandits: { pools: /^mastery_(bandit|captain|tent)$/, ranks: [1, 2, 3, 4], label: 'Bandits — fallen bandits, their captains, and the chests in their camps and forts' },
-    below: { pools: /^mastery_(skeleton|ghoul|lich_[a-z]+)$/, ranks: [1, 2, 3, 5], label: 'The inhabitants of the dark below — skeletons, ghouls and liches' },
+    below: { pools: /^mastery_(skeleton|ghoul|lich_[a-z]+)$/, ranks: [1, 2, 3, 5], label: 'The long deceased and inhabitants of the dark below — skeletons, liches and ghouls' },
     wilds: { pools: /^mastery_(cave|den)_/, ranks: [1, 2, 3], label: 'The wilds — cave caches and beast den mothers, any region' },
     ...Object.fromEntries(RUIN_THEMES.map(theme => ['ruin_' + theme, { pools: new RegExp(`^mastery_(ruin|final)_${theme}$`), ranks: [2, 3, 4, 5], label: `${theme[0].toUpperCase() + theme.slice(1)} ruins — treasure chests` }])),
   });
