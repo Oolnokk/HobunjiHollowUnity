@@ -1459,7 +1459,7 @@
       const afterHealth = Number(target?.health); // Uses the actual victim (player or NPC), so allied skirmishes can proc enchantments too.
       const actualDamage = Number.isFinite(beforeHealth) && Number.isFinite(afterHealth)
         ? Math.max(0, beforeHealth - afterHealth) : 0;
-      const enchantmentMetadata = { ...opts.enchantmentMetadata, feyHypedReplay: opts.feyHypedReplay === true, feyHypedRatio: opts.feyHypedRatio }; // Shared Base/Flourish replay gate.
+      const enchantmentMetadata = { ...opts.enchantmentMetadata, feyHypedReplay: opts.feyHypedReplay === true, feyHypedRatio: opts.feyHypedRatio, feyHypedShare: opts.feyHypedShare }; // Shared Base/Flourish replay gate.
       if(c.ruinWallCoffin)window.MinionCombat?.emitRuinEnchantedHit?.(c,target,actualDamage,opts.enchantmentSlot||'tap1',enchantmentMetadata);
       if(c._banditCaptainArmament)window.BanditCaptainArmaments?.emitHit?.(c, target, actualDamage, opts.enchantmentSlot || 'tap1', {
         comboFinisher: opts.comboFinisher === true, quickBonusEffectProc: opts.quickBonusEffectProc === true, enchantmentMetadata,

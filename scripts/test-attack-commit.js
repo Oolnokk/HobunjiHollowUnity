@@ -302,6 +302,7 @@ assert.equal(AC.cancelByDodge(), false);
   };
   w.ResourceSystem = {
     getAffliction: (_e, id) => pools[id] || 0,
+    getHypedReserve: () => pools.hypedStamina,
     spendStamina: (entity, amount, reason, tx) => {
       const hyped = tx.hypedDisabled ? 0 : Math.min(amount, pools.hypedStamina);
       pools.hypedStamina -= hyped;
@@ -314,7 +315,7 @@ assert.equal(AC.cancelByDodge(), false);
   for (const file of ['fey-hyped-attacks', 'attack-commit']) vm.runInNewContext(read(`docs/js/combat/${file}.js`), context2);
   const pay = w.AttackCommit.createPayment(20, 'Jab attack', { actionKind: 'combatQuickAttack', abilityId: 'jab' });
   pay.prepay();
-  assert.equal(w.FeyHypedAttacks.speedMultiplierForNextAction(actor, 'jab'), 1.5);
+  assert.equal(w.FeyHypedAttacks.speedMultiplierForNextAction(actor, 'jab'), 2);
   const attackContext = { attacker: actor, abilityId: 'jab', rangePx: 10, halfConeRad: 1, metadata: {} };
   listeners.prepare(attackContext);
   pay.drain(1);

@@ -181,15 +181,6 @@
       "gameplayCycle": false
     },
     {
-      "id": "moralizedStamina",
-      "name": "Moralized Stamina",
-      "category": "enhanced",
-      "recipe": "status-moralizedStamina",
-      "path": "afflictions/moralizedStamina.json",
-      "metaphor": "A steady upward breath of pale wind",
-      "gameplayCycle": false
-    },
-    {
       "id": "resoluteFooting",
       "name": "Resolute Footing",
       "category": "enhanced",
@@ -262,11 +253,11 @@
       "gameplayCycle": false
     },
     {
-      "id": "temperedFooting",
-      "name": "Tempered Footing",
+      "id": "tempered",
+      "name": "Tempered",
       "category": "enhanced",
-      "recipe": "status-temperedFooting",
-      "path": "afflictions/temperedFooting.json",
+      "recipe": "status-tempered",
+      "path": "afflictions/tempered.json",
       "metaphor": "Rare warm forge sparks at planted feet",
       "gameplayCycle": false
     },
@@ -312,6 +303,15 @@
       "category": "enhanced",
       "recipe": "status-hypedStamina",
       "path": "afflictions/hypedStamina.json",
+      "metaphor": "First bright attack-ready flash; Rapid second flash",
+      "gameplayCycle": false
+    },
+    {
+      "id": "echoedStamina",
+      "name": "Echoed Stamina",
+      "category": "enhanced",
+      "recipe": "status-echoedStamina",
+      "path": "afflictions/echoedStamina.json",
       "metaphor": "First bright attack-ready flash; Rapid second flash",
       "gameplayCycle": false
     },

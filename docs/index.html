@@ -258,7 +258,7 @@
        window.LootRolling.init(...) and .loadLootShopConfig() during its
        own setup, and before every other module whose init(deps) is handed
        window.LootRolling.rollItemStars/starRatingText/etc. -->
-  <script src="js/loot-rolling.js?v=20261222h64287df"></script>
+  <script src="js/loot-rolling.js?v=20261228h46a7b75"></script>
   <!-- Seed planting/crop harvesting, extracted out of game.js. Must load
        before game.js, which calls window.CropPlanting.init(...). -->
   <script src="js/item-acquisition-rarity.js?v=20261114queenPerf1"></script> <!-- Acquisition odds, crop value premiums, and festival ingredient-source rarity. -->
@@ -340,7 +340,7 @@
   <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
-  <script src="config/config.js?v=20261226h7f21eb2"></script>
+  <script src="config/config.js?v=20261228h6fc7475"></script>
   <script src="config/scratchbones-config.js?v=20261228h96798ea"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
@@ -427,7 +427,7 @@
   <script src="js/skeeri-livestock-registration.js?v=20261222ha5e5c07"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261222ha4339b9"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261222h14a1047"></script>
-  <script src="js/animal-attack-mastery.js?v=20261215animalBalanceAudit2"></script>
+  <script src="js/animal-attack-mastery.js?v=20261228he48cd81"></script>
   <script src="js/veteran-wildlife.js?v=20261214wildlifePhase1"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
@@ -543,8 +543,8 @@
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
-  <script src="js/compendium-discovery.js?v=20261223hfbe98f9"></script>
-  <script src="js/combat/resource-system.js?v=20261223hd2b939a"></script>
+  <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
+  <script src="js/combat/resource-system.js?v=20261228h4a6e23a"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261227h181590c"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -607,7 +607,7 @@
   <!-- Shared timed-effect HUD, skill progression, food processing rules, and
        hearth cooking. These modules own their state/UI and expose narrow
        adapters to game.js. -->
-  <script src="js/effect-buff-bar.js?v=20261223h45b8aed"></script>
+  <script src="js/effect-buff-bar.js?v=20261228h0a57085"></script>
   <script src="js/skill-system.js?v=20261206worldSkillsAudit2"></script>
   <script src="js/perk-system.js?v=20261226h6673887"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
@@ -893,7 +893,7 @@
   <script src="config/modular-weapons.js?v=20261217h9d7babe"></script>
   <script src="js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script>
   <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
-  <script src="js/bandit-captain-armaments.js?v=20261225h4aecd69"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
+  <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261227h2508996"></script>
   <script src="js/mail-delivery.js?v=20261226hcea680f"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
@@ -3261,7 +3261,7 @@
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
   <script src="js/full-preload-runtime.js?v=20261210stableCache1"></script>
-  <script src="js/loading-screen-runtime.js?v=20261227hf8fddff"></script>
+  <script src="js/loading-screen-runtime.js?v=20261228h75f5287"></script>
   <script id="hobunjiBootHandoff">
     // If the lore loader is late or failed, keep the diagnostic splash only
     // until another real foreground (save menu, recovery gate, game) exists.

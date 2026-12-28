@@ -324,6 +324,27 @@
   }
 
   function renderLevelPicker(container, toolKey, abilityId) {
+    // Name, effect, the actual numbers on this weapon, and where the lesson comes from.
+    function appendOptionText(btn, toolKey, abilityId, option, cost, lockedText, found) {
+      const name = document.createElement('div');
+      name.className = 'loadout-option-name';
+      name.textContent = `${option.label} · ${cost}◆`;
+      const desc = document.createElement('div');
+      desc.className = 'loadout-option-desc';
+      const numbers = window.CombatProgression.describeNumbers?.(toolKey, abilityId, option);
+      desc.textContent = option.desc + (numbers ? ` On this weapon: ${numbers}.` : '') + lockedText + (found ? ` Found: ${found}.` : '');
+      btn.append(name, desc);
+    }
+
+    function appendUndiscovered(panel, hidden) {
+      for (const [found, count] of hidden) {
+        const line = document.createElement('div');
+        line.className = 'loadout-option-desc';
+        line.textContent = `${count} undiscovered ${count === 1 ? 'mastery' : 'masteries'} — find in: ${found}.`;
+        panel.appendChild(line);
+      }
+    }
+
     const weaponType = window.Combat.deps?.weaponDamageTypeForTool?.(toolKey) || 'sharp';
     const tree = window.CombatProgression.getTreeForTool?.(toolKey, abilityId) || window.CombatProgression.getTree(abilityId, weaponType);
     if (!tree) return; // abilities with no defined tree (shouldn't happen) render nothing
@@ -462,7 +483,14 @@
           if (expandedFor?.secondary && expandedFor.abilityId === abilityId) {
             const level = expandedFor.level, cost = progression.moteCostForLevel(level);
             const state = progression.secondaryLevelState(toolKey, abilityId, level);
+            const donor = progression.getSecondaryQuickAttack(toolKey, abilityId);
+            const hidden = new Map();
             for (const entry of progression.secondaryRows(toolKey, abilityId, level)) {
+              const found = progression.provenanceFor?.(weaponType, level, entry.option.effectId)?.text;
+              if (progression.isOptionDiscovered && !progression.isOptionDiscovered(toolKey, donor, level, entry.index)) {
+                hidden.set(found, (hidden.get(found) || 0) + 1);
+                continue;
+              }
               const btn = document.createElement('button');
               btn.type = 'button';
               btn.className = 'loadout-option-btn';
@@ -470,19 +498,14 @@
               btn.setAttribute('data-ctrl-inspect', '');
               btn.disabled = !entry.learned || motes < cost || !['available', 'chosen'].includes(state);
               if (!entry.learned) { btn.style.filter = 'grayscale(1)'; btn.style.opacity = '0.45'; }
-              const name = document.createElement('div');
-              name.className = 'loadout-option-name';
-              name.textContent = entry.option.label + ' · ' + cost + '◆';
-              const desc = document.createElement('div');
-              desc.className = 'loadout-option-desc';
-              desc.textContent = entry.option.desc + (entry.learned ? '' : ' Learn the matching Mastery Tablet or Scroll.');
-              btn.append(name, desc);
+              appendOptionText(btn, toolKey, donor, entry.option, cost, entry.learned ? '' : ' Read the matching Mastery Tablet or Scroll to unlock.', entry.learned ? null : found);
               btn.addEventListener('click', () => {
                 if (progression.chooseSecondaryMastery(toolKey, abilityId, level, entry.index)) expandedFor = null;
                 render();
               });
               secondaryPanel.appendChild(btn);
             }
+            appendUndiscovered(secondaryPanel, hidden);
           }
         }
       }
@@ -495,30 +518,31 @@
       const state = window.CombatProgression.getLevelState(toolKey, abilityId, expandedFor.level); // Inspection does not bypass mastery or sequential-rank prerequisites.
       const panel = document.createElement('div');
       panel.className = 'loadout-options';
+      const hidden = new Map(); // Undiscovered choices are only counted, per place they can be found.
       options.forEach((option, idx) => {
+        const lessonTypes = progression.lessonTypesForOption?.(toolKey, abilityId, expandedFor.level, idx) || [weaponType];
+        const found = progression.provenanceFor?.(lessonTypes[0], expandedFor.level, option.effectId)?.text;
+        if (progression.isOptionDiscovered && !progression.isOptionDiscovered(toolKey, abilityId, expandedFor.level, idx)) {
+          hidden.set(found, (hidden.get(found) || 0) + 1);
+          return;
+        }
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'loadout-option-btn';
         btn.id = `mastery-${toolKey}-${abilityId}-${expandedFor.level}-option-${idx}`;
         btn.setAttribute('data-ctrl-inspect', '');
-        const learned = window.CombatProgression.isOptionUnlocked(toolKey, abilityId, expandedFor.level, idx); // Locked discoveries stay visible and cannot spend motes.
+        const learned = progression.isOptionUnlocked(toolKey, abilityId, expandedFor.level, idx); // Found-but-unread lessons stay visible and cannot spend motes.
         btn.disabled = !learned || motes < cost || !['chosen', 'available'].includes(state);
         if (!learned) { btn.style.filter = 'grayscale(1)'; btn.style.opacity = '0.45'; }
-        const name = document.createElement('div');
-        name.className = 'loadout-option-name';
-        name.textContent = `${option.label} · ${cost}◆`;
-        const desc = document.createElement('div');
-        desc.className = 'loadout-option-desc';
-        desc.textContent = option.desc + (learned ? '' : ` Find a ${(window.CombatProgression.lessonTypesForOption?.(toolKey, abilityId, expandedFor.level, idx) || [weaponType]).join(' or ')} Mastery ${expandedFor.level} Tablet or Scroll to unlock.`);
-        btn.appendChild(name);
-        btn.appendChild(desc);
+        appendOptionText(btn, toolKey, abilityId, option, cost, learned ? '' : ` Read a ${lessonTypes.join(' or ')} Mastery ${expandedFor.level} Tablet or Scroll to unlock.`, learned ? null : found); // Usable choices need no directions.
         btn.addEventListener('click', () => {
-          window.CombatProgression.choose(toolKey, abilityId, expandedFor.level, idx);
+          progression.choose(toolKey, abilityId, expandedFor.level, idx);
           expandedFor = null;
           render();
         });
         panel.appendChild(btn);
       });
+      appendUndiscovered(panel, hidden);
       container.appendChild(panel);
     }
   }
@@ -1136,7 +1160,7 @@
   if (window.CompendiumUI?.install) { window.CompendiumUI.install(); return; }
   if (document.querySelector('script[data-hobunji-compendium]')) return;
   const script = document.createElement('script'); // Used to load the isolated player-facing Compendium module once.
-  script.src = 'js/compendium-ui.js?v=20261222h36a0f21';
+  script.src = 'js/compendium-ui.js?v=20261228hd481a0c';
   script.async = false;
   script.dataset.hobunjiCompendium = 'true';
   script.onload = () => window.CompendiumUI?.install?.();

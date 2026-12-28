@@ -338,17 +338,6 @@ refresh();
 assert.equal(elements.get('vbStaminaSegments').children.find(span => span.title === 'Furious Stamina'), furious, 'balloon node retained as amount changes');
 player.afflictions.furiousStamina = 0;
 
-player.afflictions.moralizedStamina = 31;
-refresh();
-const moralized = elements.get('vbStaminaSegments').children.find(span => span.title === 'Moralized Stamina');
-assert(moralized?.className.includes('vb-effect-crenellated'), '3-for-1 Stamina uses generic efficient-resource crenels');
-const battlement = moralized.children[0].children[1].getAttribute('d');
-assert(battlement.includes(' -4') && battlement.includes(' 4') && battlement.includes(' 44') && battlement.includes(' 36'), 'castle outline alternates slight outward and inward ledges');
-player.afflictions.moralizedStamina = 24;
-refresh();
-assert.equal(moralized.children[0].children[1].getAttribute('d'), battlement, 'crenellation mesh is stable while draining');
-player.afflictions.moralizedStamina = 0;
-
 player.afflictions.resoluteHealth = 21;
 refresh();
 assert(elements.get('vbHealthSegments').children.some(span => span.className.includes('vb-effect-crenellated')), '3-for-1 Health damage absorption reuses crenels');
@@ -445,7 +434,7 @@ assert(css.slice(css.indexOf('/* ── Player-only resource bars'), css.indexOf
 const expectedAnchors = {
   woundedStamina: 'start', infectedStamina: 'start', frostbittenStamina: 'start', shatteredStamina: 'start',
   bleedingHealth: 'current', entrancedHealth: 'current', bruisedHealth: 'current', poisonedHealth: 'current', burningHealth: 'current',
-  kindlingHealth: 'current', furiousStamina: 'current', moralizedStamina: 'current', resoluteFooting: 'current', resoluteHealth: 'current', mirroredHealth: 'current',
+  kindlingHealth: 'current', furiousStamina: 'current', unshackledStamina: 'current', resoluteFooting: 'current', resoluteHealth: 'current', mirroredHealth: 'current',
   congealedHealth: 'end', rentHealth: 'end', windedStamina: 'end', shamblingFooting: 'end',
 };
 for (const [id, anchor] of Object.entries(expectedAnchors)) {

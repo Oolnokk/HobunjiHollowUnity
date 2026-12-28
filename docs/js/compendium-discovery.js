@@ -6,13 +6,13 @@
   const LORE = Object.freeze((Array.isArray(window.CompendiumLoreData) ? window.CompendiumLoreData : [])
     .map(entry => Object.freeze({title:entry.title, description:entry.description, aliases:Object.freeze([...entry.aliases])})));
   const ENCHANT_EFFECTS = Object.freeze({
-    fury: ['furiousStamina'], moralized: ['moralizedStamina'],
+    fury: ['furiousStamina'], tempered: ['tempered'], ancestralMercy: ['unshackledStamina'],
+    feyHypedPulse: ['hypedStamina'], feyEchoedPulse: ['echoedStamina'],
     resolve: ['resoluteFooting','resoluteHealth'], burning: ['burningHealth'],
     frostbitten: ['frostbittenStamina'], mirrored: ['mirroredHealth'],
     livingFlame: ['burningHealth','kindlingHealth'],
     feyDementedStamina: ['dementedStamina'],
-    feyPanickedStamina: ['panickedStamina'], feyHypedPulse: ['hypedStamina'],
-    feyTurnabout: ['falseBearing'], feyPanicPulse: ['panickedStamina'], sicced: ['sicced'],
+    feyPanickedStamina: ['panickedStamina'],  feyTurnabout: ['falseBearing'], feyPanicPulse: ['panickedStamina'], sicced: ['sicced'],
   }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
   const normalize = text => String(text || '').normalize('NFC').replace(/[’‘]/g, "'"); // Ordinary leaf, tooth, hollow and binding are not lore.
   const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
