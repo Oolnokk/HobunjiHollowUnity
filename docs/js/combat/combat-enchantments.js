@@ -682,7 +682,7 @@
     if (event.attacker?._banditCaptainArmament || !validSiccedTarget(target)) return false; // Hostile captain loot cannot redirect the player's companion.
     if (!(power > 0)) return false;
     const status = window.ResourceSystem?.applyTimedDebuff?.(target, 'sicced', TUNING.SICCED_DURATION_S, {
-      stacks: Math.max(1, Math.round(TUNING.SICCED_STACK_GRANT * power)), source: 'Sicced Flourish',
+      stacks: Math.max(1, (event.flourishShare ?? 1) === 1 ? Math.round(TUNING.SICCED_STACK_GRANT * power) : Math.ceil(TUNING.SICCED_STACK_GRANT * power - 1e-9)), source: 'Sicced Flourish',
     }); // Shared status owns both offensive stacks and target-lock lifetime.
     if (!status) return false;
     siccedTargets.add(target);
@@ -713,7 +713,7 @@
 
   function applyFeyFlourish(event, def) {
     // Fey deliberately ignores ordinary positive Immundanity boosts. At a hard zero enchantment-power gate, illusions also fail.
-    return window.FeyIllusions?.apply?.(def.id, event.target, { weaponKey: event.weaponKey, attacker: event.attacker, actualDamage: event.actualDamage, effectMultiplier: levelMultiplier(event.weaponKey,def.id,event.slotId)*(event.headshot === true ? 2 : 1) }) ?? false;
+    return window.FeyIllusions?.apply?.(def.id, event.target, { weaponKey: event.weaponKey, attacker: event.attacker, actualDamage: event.actualDamage, effectMultiplier: levelMultiplier(event.weaponKey,def.id,event.slotId)*(event.headshot === true ? 2 : 1)*(event.flourishShare ?? 1) }) ?? false;
   }
   // Planar effects share one data-driven application path; resource transactions own their unique behavior.
   function livingActor(actor) {
@@ -738,6 +738,9 @@
     return true;
   }
 
+  // Split stack counts round up, so a doubled strike never grants fewer stacks than one strike would.
+  const stackAmount = (event, id, amount) => (event.flourishShare ?? 1) !== 1 && window.ResourceSystem?.AFFLICTIONS?.[id]?.stack ? Math.ceil(amount - 1e-9) : amount;
+
   function applyRealmFlourish(event, def, power) {
     if (!livingActor(event.attacker) || !(power > 0)) return false;
     const effect = def.grantAffliction; // Authored enhanced reserve; Flurry's numerical scale is already included in power.
@@ -745,7 +748,7 @@
     const roundingLedger = def.type === 'Base' ? event.metadata?.comboEffectLedger : null; // Only fractional Base grants carry this receipt; Flourishes remain full strength.
     const added = effect.id === 'weightlessStamina'
       ? (window.ResourceSystem?.addAffliction?.(event.attacker, effect.id, effect.amount * power, roundingLedger ? { roundingLedger } : undefined) || 0) // Bottom-anchored reserve is ordinary Stamina, not an upfront enhanced payment pool.
-      : applyEnhanced(event.attacker, effect.id, effect.amount * power, def.displayName, roundingLedger);
+      : applyEnhanced(event.attacker, effect.id, stackAmount(event, effect.id, effect.amount * power), def.displayName, roundingLedger);
     if (!(added > 0)) return false;
     logEvent(`${def.displayName}: +${added} ${window.ResourceSystem.AFFLICTIONS[effect.id].name}`);
     return true;
@@ -756,7 +759,8 @@
     feyPanicPulse: applyFeyFlourish, feyHypedPulse: applyFeyFlourish, feyEchoedPulse: applyFeyFlourish };
 
   function applyFlourish(event, state = stateFor(event.weaponKey), basePower = null) {
-    if (event.metadata?.feyHypedReplay) return false; // A paid echo is a scaled Base hit, never a second full Flourish.
+    const share = event.metadata?.feyHypedReplay ? Number(event.metadata.feyHypedRatio) : Number(event.metadata?.feyHypedShare ?? 1); // A doubled strike grants its half on each contact.
+    if (event.metadata?.feyHypedReplay && !(share > 0)) return false;
     const id = state.flourishes?.[event.slotId];
     const def = DEFINITIONS[id];
     if (!allowsFlourishSlot(id, event.slotId) || !flourishQualifies(event)) return false;
@@ -768,7 +772,7 @@
         event.flourishNumericMultiplier = FLURRY_FLOURISH_NUMERIC_MULTIPLIER;
       } else {
         const roll = rnd();
-        const proc = roll < FLURRY_FLOURISH_PROC_CHANCE;
+        const proc = roll < FLURRY_FLOURISH_PROC_CHANCE * Math.min(1, share); // Two strikes roll, so each takes its share of the chance.
         logEvent(`Flurry Flourish rolled ${roll.toFixed(2)} / ${FLURRY_FLOURISH_PROC_CHANCE.toFixed(2)} → ${proc ? 'PROC' : 'MISS'}`);
         if (!proc) return false;
       }
@@ -777,7 +781,8 @@
     const handler = FLOURISH_HANDLERS[id];
     if (!handler) return false;
     const rank = event.enchantmentSnapshot ? rankMultiplier(state.levels?.[flourishUnlockKey(id,event.slotId)],id) : levelMultiplier(event.weaponKey,id,event.slotId); // Ranged Headshot Flourish rank belongs to the committed projectile, not the weapon's later equipment state.
-    const power = (basePower ?? getEnchantmentPowerMultiplier(event.weaponKey))*rank*(event.headshot === true ? 2 : 1);
+    const power = (basePower ?? getEnchantmentPowerMultiplier(event.weaponKey))*rank*(event.headshot === true ? 2 : 1)*share;
+    event.flourishShare = share;
     if (handler(event, def, power * (event.flourishNumericMultiplier || 1)) === false) return false; // No false proc log when a new Flourish cannot apply its effect.
     if (event.attackCategory === 'ranged') logEvent('Headshot Flourish triggered');
     else if (event.attackCategory === 'combo') logEvent('Combo Flourish triggered');

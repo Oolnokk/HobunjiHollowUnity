@@ -328,6 +328,8 @@
         }); // Secondary illusion buildup and the 50% turning chance both scale by the echo's power.
       }
     }
+    first?.feyEchoBonus?.(); // Contact mastery bonuses the first strike earned.
+    attack.onEchoTarget?.(target);
     attack.onEchoHit?.(target, window.Combat?.comboData?.landedKnockbackDistance?.(target, previousKnockback, hitX, hitY) || 0);
     replayCount++;
     return true;
@@ -435,6 +437,7 @@
       attack.bound = true;
       attack.getEchoPursuitPx = opts.getFeyHypedPursuitPx;
       attack.getEchoPursuitContacts = opts.getFeyHypedPursuitContacts; // Physical recipients constrain the echo's own travel prediction.
+      attack.onEchoTarget = opts.onFeyHypedEchoTarget; // Optional per-target bonus repeat for the second strike.
       attack.onEchoHit = opts.onFeyHypedEchoHit; // Optional combo contact receipt, never exposed through public hit event metadata.
       const originalComplete = opts.onComplete, originalCancel = opts.onCancel;
       return nativeStaged.call(this, {

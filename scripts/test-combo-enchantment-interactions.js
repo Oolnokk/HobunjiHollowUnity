@@ -61,7 +61,7 @@ function run(read, assert) {
   z=fixture();z.equip(['burning'],{tap1:'feyEchoedPulse'});const victim=z.actor();z.hostiles.push(victim);
   const primary=z.impact(victim,1,1,null,null,true),before=z.R.getAffliction(z.player,'echoedStamina'),burn=z.R.getAffliction(victim,'burningHealth');
   z.E.applyHypedEchoHit(primary,victim,1,.16);
-  assert.ok(before>0,'primary qualifying finisher grants Hyped');assert.equal(z.R.getAffliction(z.player,'echoedStamina'),before,'echo cannot repeat a full Flourish');
+  assert.ok(before>0,'primary qualifying finisher grants Hyped');assert.ok(z.R.getAffliction(z.player,'echoedStamina')>before&&z.R.getAffliction(z.player,'echoedStamina')<before*1.5,'the second strike grants only its share of the Flourish');
   assert.ok(z.R.getAffliction(victim,'burningHealth')>burn,'echo reuses scaled ordinary Base enchantment');
   z=fixture();z.equip(['burning'],{tap1:'feyEchoedPulse'});
   const npc=z.actor({_banditCaptainArmament:{key:'w'}}),victimNpc=z.actor({isBandit:true});
@@ -76,7 +76,7 @@ function run(read, assert) {
   const npcGrant=z.R.getAffliction(npc,'echoedStamina'),npcBurn=z.R.getAffliction(victimNpc,'burningHealth');
   assert.ok(npcGrant>0,'NPC primary finisher grants its own Flourish');
   npc._feyHypedNpcSequence.echo=true;npcDamage(npc,victimNpc,20,0,0,100,npcOptions);
-  assert.equal(z.R.getAffliction(npc,'echoedStamina'),npcGrant,'NPC echo cannot repeat Flourish');
+  assert.ok(Math.abs(z.R.getAffliction(npc,'echoedStamina')-npcGrant*2)<=.101,'each NPC strike grants the same share of the Flourish');
   const echoBurn=z.R.getAffliction(victimNpc,'burningHealth');assert.ok(Math.abs(echoBurn-npcBurn*2)<=.101,'each NPC strike applies the same split share of Base buildup');
   rejectNpc=true;npcDamage(npc,victimNpc,20,0,0,100,npcOptions);assert.equal(z.R.getAffliction(victimNpc,'burningHealth'),echoBurn,'rejected NPC contacts cannot proc Base effects');
   z=fixture();const target=z.actor();z.hostiles.push(target);

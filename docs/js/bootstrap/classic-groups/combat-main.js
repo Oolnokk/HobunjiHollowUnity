@@ -32,7 +32,7 @@
     "js/combat/attack-commit.js?v=20261228hb61f85a",
     "js/combat/attack-pose-templates.js?v=20261210quickAimAudit1",
     "js/combat/combat-combo.js?v=20261228hef443c0",
-    "js/combat/combat-quickattacks.js?v=20261224he1e4c3e",
+    "js/combat/combat-quickattacks.js?v=20261228h9a5ec02",
     "js/combat/combat-mounted.js?v=20261211attackTiming1",
     "js/combat/combat-counter-shield.js?v=20261219hc1de31c",
     "js/combat/combat-blink-dodge.js?v=20261220hf36351b",

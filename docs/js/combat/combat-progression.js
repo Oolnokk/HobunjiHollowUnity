@@ -702,9 +702,17 @@
     if ((ready.get(abilityId) || 0) > now) return;
     ready.set(abilityId, now + CONTACT_COOLDOWN_MS);
     const power = res.attackPowerForAttack?.(event) ?? DEFAULT_ATTACK_POWER;
-    for (const [id, mul] of afflictions) res.addAffliction(target, id, mul * power);
-    for (const debuff of effects.quickBonusDebuffs) res.applyTimedDebuff?.(target, debuff.id, debuff.durationS, { stacks: debuff.stacks ?? CONTACT_STACKS, power: debuff.power, source: 'Mastery' });
-    for (const effect of effects.quickBonusInstantEffects) if (effect.id === 'bleedout') res.bleedOut?.(target, effect.amount * (effect.power ?? 1), { source: 'Mastery' });
+    const share = event.metadata?.feyHypedShare ?? 1; // Each strike of a doubled attack applies its share, stack counts rounded up.
+    const apply = () => {
+      for (const [id, mul] of afflictions) res.addAffliction(target, id, mul * power * share);
+      for (const debuff of effects.quickBonusDebuffs) {
+        const stacks = debuff.stacks ?? CONTACT_STACKS;
+        res.applyTimedDebuff?.(target, debuff.id, debuff.durationS, { stacks: share === 1 ? stacks : Math.ceil(stacks * share - 1e-9), power: debuff.power, source: 'Mastery' });
+      }
+      for (const effect of effects.quickBonusInstantEffects) if (effect.id === 'bleedout') res.bleedOut?.(target, effect.amount * (effect.power ?? 1) * share, { source: 'Mastery' });
+    };
+    apply();
+    if (event.metadata?.feyHypedShare != null) event.feyEchoBonus = apply; // The second strike repeats it (fey-hyped-attacks.js).
   }
 
   function getUnlockedLevel(toolKey, abilityId) {

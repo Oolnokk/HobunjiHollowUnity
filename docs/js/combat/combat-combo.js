@@ -364,6 +364,7 @@
       nextImpactPursuitContacts = null;
       const lungePx = authoredLungePx + earnedPursuitPx;
       if (comboStep === 0) openerLungePx += authoredLungePx;
+      const echoBonuses = new Map(); // Target -> the finisher bonus its first strike earned, repeated by a Hyped second strike.
       let impactContacts = null; // This impact alone funds an interior follow-up or echo.
       let impactKnockbackPx = 0; // Copyable diagnostics; actual credits use live recipients.
       function recordPursuitContact(target, distancePx) {
@@ -441,6 +442,7 @@
         playerAttackTiming: true,
         useVisualRecovery: !customized || finalImpact, // Interior impacts own their authored short cadence rather than the decorative hold.
         deferCompletionThroughEcho: true, // Resolve funded echo contact before releasing any combo slot, including a standard opener.
+        onFeyHypedEchoTarget: target => echoBonuses.get(target)?.(),
         onFeyHypedEchoHit: (target, distancePx = 0) => { if (!slotHits.has(target)) { (echoOnlyHits ||= new Set()).add(target); slotHits.add(target); } recordPursuitContact(target, distancePx); }, // No extra mastery, mark or special effect is awarded here.
         getFeyHypedPursuitContacts: () => impactContacts, // Echoes predict only from their own primary hit recipients.
         getFeyHypedPursuitPx: () => Math.max(0, livePursuitDistance(impactContacts, area, deps.hostileObjects)), // A paid echo can chase its own primary shove, never re-spend the previous slot's credit.
@@ -490,7 +492,7 @@
               }
               if (specialOnce) for (const effect of finisherEffects?.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
                 const amount = Math.max(0, (Number(effect.amount) || 0) * (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * bonusPower * pronePower); // Same pre-hit Bleedout calculation as conditional Quick Attacks.
-                bleedoutBudget += amount;
+                bleedoutBudget += amount * (attackContext.metadata?.feyHypedShare ?? 1); // A doubled finisher splits it.
               }
             }
             if (bleedoutBudget > 0) bleedoutBudget = Math.min(bleedoutBudget, Math.max(0, Number(window.ResourceSystem?.getAffliction?.(c,'bleedingHealth')) || 0));
@@ -517,15 +519,21 @@
             if (applied === false) continue; // Rejected contacts do not qualify later slots or grant mastery.
             recordPursuitContact(c, landedKnockbackDistance(c, previousKnockback, hitX, hitY));
             const acceptedHealthDamage = Math.max(0, healthBefore - (Number(c.health) || 0)); // Exclude subsequent Bleedout from damage-derived enchantment healing.
-            if (bleedoutBudget > 0 && c.health > 0) window.ResourceSystem?.bleedOut?.(c, bleedoutBudget, { source: 'Combo: Special Finisher' }); // Only admitted hits consume pre-existing Bleeding.
-            if (specialOnce && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
-              window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-                stacks: debuff.id === 'knockdown' ? 1 : (window.Combat.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16) * FINISHER_MASTERY_SCALE, // Half the standard grant; duration-only Knockdown is unchanged.
-                power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? FINISHER_MASTERY_SCALE : bonusPower) * pronePower, // Knockdown scales duration via power, rather than using the regular debuff severity multiplier.
-                fromX: deps.player.x, fromY: deps.player.y,
-                source: 'Combo: Special Finisher',
-              }); // Reuse existing timed-debuff stacking, including additive Knockdown durations.
-            }
+            const share = attackContext.metadata?.feyHypedShare ?? 1; // Each strike of a doubled attack applies its share, stack counts rounded up.
+            const applyFinisherBonus = () => {
+              if (bleedoutBudget > 0 && c.health > 0) window.ResourceSystem?.bleedOut?.(c, bleedoutBudget, { source: 'Combo: Special Finisher' }); // Only admitted hits consume pre-existing Bleeding.
+              if (specialOnce && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
+                const stacks = debuff.id === 'knockdown' ? 1 : (window.Combat.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16) * FINISHER_MASTERY_SCALE; // Half the standard grant; duration-only Knockdown is unchanged.
+                window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
+                  stacks: share === 1 ? stacks : Math.ceil(stacks * share - 1e-9),
+                  power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? FINISHER_MASTERY_SCALE * share : bonusPower) * pronePower, // Knockdown scales duration via power, rather than using the regular debuff severity multiplier.
+                  fromX: deps.player.x, fromY: deps.player.y,
+                  source: 'Combo: Special Finisher',
+                }); // Reuse existing timed-debuff stacking, including additive Knockdown durations.
+              }
+            };
+            applyFinisherBonus();
+            if (specialProc && attackContext.metadata?.feyHypedShare != null) echoBonuses.set(c, applyFinisherBonus);
             ordinaryHitTargets.add(c);
             slotHits.add(c);
             echoOnlyHits?.delete(c);

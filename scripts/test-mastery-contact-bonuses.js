@@ -42,6 +42,13 @@ assert.equal(applied.length, 2);
 window.CombatAttackEvents.hit(null, { attacker: {}, target: { health: 5 }, abilityId: 'swingCombo', weaponKey: 'axe' });
 assert.equal(applied.length, 2, 'another actor never borrows the player weapon mastery');
 
+// A Hyped/Echoed pair splits the bonus: each strike applies its share, stack counts rounded up.
+now += 4001;
+applied.length = 0;
+const paired = window.CombatAttackEvents.hit(null, { attacker: player, target, abilityId: 'swingCombo', weaponKey: 'axe', actualDamage: 3, metadata: { feyHypedShare: 0.58 } });
+paired.feyEchoBonus();
+assert.deepEqual(applied, [['exposed', 2], ['exposed', 2]], '2 stacks x 58% rounds up on each strike');
+
 const heavyExposed = progression.getTree('chargedBreaker', 'sharp')[1].find(option => option.quickBonusDebuff?.id === 'exposed');
 assert.equal(heavyExposed.quickBonusDebuff.stacks, undefined, 'only combos are lightened; held attacks keep the standard contact grant');
 
