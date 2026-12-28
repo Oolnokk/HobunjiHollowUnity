@@ -84,6 +84,7 @@ const nursery = section('livestockNurserySection', 'Nursery Babies', [nurseryTog
 nursery.setAttribute('data-ctrl-subtab', '');
 const roster = new Element('div', { id: 'farmLivestockList', 'data-ctrl-group': '' }, [nursery, adults]);
 const livestock = section('farmSectionLivestock', 'Animals', [button('pair-action'), roster]);
+const wagons = section('farmSectionWagons', 'Wagons', [button('wagon-action')]);
 const specialized = section('farmSectionProductionBuildings', 'Specialized Buildings', [button('specialized-action')]);
 const workstations = section('farmSectionFoodProcessing', 'Workstations', [button('station-action')]);
 const dew = section('farmSectionDew', 'Dew Piles', [button('dew-action')]);
@@ -100,7 +101,7 @@ const farmhands = section('farmhandsSection', 'Farmhands', [button('farmhands-ac
 farmhands.hidden = true;
 const household = section('farmPageHousehold', 'Household', [family, farmhands]);
 household.setAttribute('data-ctrl-initial-subtab', 'farmSectionFamily');
-const farm = new Element('div', { id: 'mpFarm', class: 'mp-pane active', 'data-ctrl-initial-subtab': 'farmSectionLayout' }, [layout, livestock, production, storage, buildings, household]);
+const farm = new Element('div', { id: 'mpFarm', class: 'mp-pane active', 'data-ctrl-initial-subtab': 'farmSectionLayout' }, [layout, livestock, wagons, production, storage, buildings, household]);
 // Compare the shipped HTML category hierarchy against the behavioral fixture, including
 // permission-hidden Farmhands. A mocked group tree alone cannot catch misplaced authored sections.
 {
@@ -202,7 +203,7 @@ async function main() {
   menu.hidden = false; await flush(menu, { type: 'attributes', attributeName: 'hidden' });
   assert.ok(bar() && !bar().hidden, 'category bar is present without a connected controller');
   assert.equal(menu.children.indexOf(bar()), menu.children.indexOf(menuBody) - 1, 'category bar reserves space above the pane body');
-  assert.equal(choices(0).map(control => control.textContent).join('|'), 'Overview|Animals|Production|Storage|Buildings|Household', 'authored priority is shared across inputs');
+  assert.equal(choices(0).map(control => control.textContent).join('|'), 'Overview|Animals|Wagons|Production|Storage|Buildings|Household', 'authored priority is shared across inputs');
   assert.ok(hidden(storage) && hidden(livestock) && !hidden(layout), 'initial menu is a real page, not stacked sections');
   click(0, 'Production');
   assert.equal(choices(1).map(control => control.textContent).join('|'), 'Specialized Buildings|Workstations|Dew Piles');
@@ -251,6 +252,8 @@ async function main() {
   assert.equal(key('F6'), true);
   assert.equal(key('ArrowLeft'), true);
   assert.equal(document.activeElement.textContent, 'Production');
+  assert.equal(key('ArrowLeft'), true);
+  assert.equal(document.activeElement.textContent, 'Wagons');
   assert.equal(key('ArrowLeft'), true);
   assert.equal(document.activeElement.textContent, 'Animals');
   assert.ok(hidden(storage) && !hidden(livestock));

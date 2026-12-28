@@ -2189,6 +2189,14 @@
     for (const animal of deps.animalObjects) {
       animal.tick && animal.tick(dt);
       animal.update(dt);
+      // Out pulling a wagon (js/vehicles/wagon-garage.js): not on the farm as well.
+      const away = !!window.WagonGarage?.isHitched(animal.livestockId);
+      if (away || animal._wagonAway) {
+        animal._wagonAway = away;
+        const shown = !away && !animal._barnHome;
+        if (animal.avatarRef?.group) animal.avatarRef.group.visible = shown;
+        if (animal.groundShadow) animal.groundShadow.visible = shown;
+      }
       const frozen = !!(animal._vatWorkPose || animal._harvestFrozen || animal._dialogueFrozen);
       window.AnimalVocalizations?.tickCreature?.(farmAnimalVoiceActor(animal), dt, { allowPassive: !frozen });
     }

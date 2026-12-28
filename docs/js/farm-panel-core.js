@@ -104,6 +104,7 @@
     renderFarmDew();
     renderFarmFurniture();
     renderFarmLivestock();
+    window.WagonUI?.renderFarm();
     renderFamilyProgress();
     renderFarmStoragePane();
     renderFarmhandsSection();

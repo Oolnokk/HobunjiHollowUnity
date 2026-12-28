@@ -97,48 +97,77 @@
   // stretched to fit and no generated outline (visual-authoring.md rule 2). Built along +X = forward.
   const WOOD = 0x8a5a32, DARK_WOOD = 0x6e4526, BENCH = 0xa06d3e, WHEEL = 0x6b4a2e, CLOTH = 0xcbb489;
 
-  function part(parent, name, [x, y, z], [sx, sy, sz], color, texture = 'log.png', rz = 0) {
+  // `decals` are painted pattern records (js/furniture-pattern-surfaces.js) on this part.
+  function part(parent, name, [x, y, z], [sx, sy, sz], color, texture = 'log.png', rz = 0, decals = null) {
     const mesh = window.ProceduralFurniture.buildPartMesh({
       id: name, name, kind: 'box', color, transform: { x, y, z, rx: 0, ry: 0, rz, sx, sy, sz },
       materialTexture: texture, materialUvMapping: 'connected-surface-stretch', materialUvMaxPatchWorldSize: 1.2,
       materialFillEnabled: true, materialFillColor: '#' + color.toString(16).padStart(6, '0'),
+      ...(decals?.length ? { patternSurfaces: decals } : {}),
     }, color);
     parent.add(mesh);
     return mesh;
   }
 
+  // ── Finishes ─────────────────────────────────────────────────────
+  // An owned wagon (js/vehicles/wagon-garage.js) colours and paints each part; the dev wagon stays bare timber.
+  const INK = '#2a2018';
+  const dyeHex = dyeId => window.WagonGarage?.dye(dyeId)?.hex || null;
+  // `part(...)` for one finishable group of the wagon.
+  function finisher(record, group) {
+    const stain = dyeHex(record?.finish?.[group]);
+    const paint = record?.paint?.[group];
+    return (parent, name, at, size, color, rz = 0, extra = null) => {
+      const decals = paint ? [decal(paint, 'all', 1, group === 'chassis' ? 0.7 : 0.3)] : [];
+      if (extra) decals.push(extra);
+      return part(parent, name, at, size, stain ? parseInt(stain.slice(1), 16) : color, 'log.png', rz, decals);
+    };
+  }
+  function decal(choice, face, layer, scale) {
+    return {
+      slot: `wagon-${layer}`, mode: 'paint', layer, scale, patternId: choice.patternId, pattern: choice.pattern || undefined,
+      palette: ['#8a5a32', dyeHex(choice.dyeId) || INK],
+      ...(Array.isArray(face) ? { normal: face } : { selector: face }),
+    };
+  }
+  // The overpass goes only on the outward face of one chassis board (+X is forward, +Z is the right side).
+  const OUTER = { front: [1, 0, 0], back: [-1, 0, 0], left: [0, 0, -1], right: [0, 0, 1] };
+  const overpassOn = (record, side) => record?.overpass?.[side] ? decal(record.overpass[side], OUTER[side], 2, 0.34) : null;
+
   // A faceted wheel in the X/Y plane: flat rim segments, two crossed spokes and a hub.
-  function buildWheel(radius) {
+  function buildWheel(radius, paint) {
     const wheel = new THREE.Group(), segments = 10;
     const chord = 2 * radius * Math.tan(Math.PI / segments);
     for (let i = 0; i < segments; i++) {
       const at = i / segments * Math.PI * 2;
-      part(wheel, `rim${i}`, [Math.cos(at) * radius, Math.sin(at) * radius, 0], [chord, 0.1, 0.12], WHEEL, 'log.png', at * 180 / Math.PI + 90);
+      paint(wheel, `rim${i}`, [Math.cos(at) * radius, Math.sin(at) * radius, 0], [chord, 0.1, 0.12], WHEEL, at * 180 / Math.PI + 90);
     }
-    for (const deg of [0, 90]) part(wheel, `spoke${deg}`, [0, 0, 0], [radius * 2 - 0.06, 0.08, 0.07], DARK_WOOD, 'log.png', deg);
-    part(wheel, 'hub', [0, 0, 0], [0.18, 0.18, 0.17], WHEEL);
+    for (const deg of [0, 90]) paint(wheel, `spoke${deg}`, [0, 0, 0], [radius * 2 - 0.06, 0.08, 0.07], DARK_WOOD, deg);
+    paint(wheel, 'hub', [0, 0, 0], [0.18, 0.18, 0.17], WHEEL);
     return wheel;
   }
 
-  function buildModel() {
+  function buildModel(record) {
     const group = new THREE.Group();
     group.name = 'wagonPrototype';
     const wagon = new THREE.Group();
     group.add(wagon);
     const L = def().hitchToAxle;
+    const chassis = finisher(record, 'chassis'), wheelPart = finisher(record, 'wheels'), hitch = finisher(record, 'hitch');
     // Wagon group origin is the axle.
-    part(wagon, 'bed', [0, 0.55, 0], [2.0, 0.14, 1.25], WOOD);
-    part(wagon, 'sideRight', [0, 0.79, 0.62], [2.0, 0.34, 0.1], DARK_WOOD);
-    part(wagon, 'sideLeft', [0, 0.79, -0.62], [2.0, 0.34, 0.1], DARK_WOOD);
-    part(wagon, 'tailboard', [-0.96, 0.79, 0], [0.1, 0.34, 1.14], DARK_WOOD);
-    part(wagon, 'bench', [0.75, 0.74, 0], [0.36, 0.24, 1.14], BENCH);
+    chassis(wagon, 'bed', [0, 0.55, 0], [2.0, 0.14, 1.25], WOOD);
+    chassis(wagon, 'sideRight', [0, 0.79, 0.62], [2.0, 0.34, 0.1], DARK_WOOD, 0, overpassOn(record, 'right'));
+    chassis(wagon, 'sideLeft', [0, 0.79, -0.62], [2.0, 0.34, 0.1], DARK_WOOD, 0, overpassOn(record, 'left'));
+    chassis(wagon, 'tailboard', [-0.96, 0.79, 0], [0.1, 0.34, 1.14], DARK_WOOD, 0, overpassOn(record, 'back'));
+    chassis(wagon, 'frontboard', [0.98, 0.79, 0], [0.08, 0.34, 1.14], DARK_WOOD, 0, overpassOn(record, 'front'));
+    chassis(wagon, 'bench', [0.75, 0.74, 0], [0.36, 0.24, 1.14], BENCH);
     part(wagon, 'cushion', [0.75, 0.89, 0], [0.34, 0.06, 1.0], CLOTH, 'canvas.png');
     part(wagon, 'crate', [-0.7, 0.8, 0], [0.42, 0.36, 0.42], 0xb8914f, 'crate_side.png');
-    part(wagon, 'drawbar', [(1.0 + L) / 2, 0.55, 0], [L - 1.0, 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
-    part(wagon, 'hingePin', [L, 0.6, 0], [0.12, 0.22, 0.12], WHEEL);
-    part(wagon, 'axle', [-0.15, 0.45, 0], [0.1, 0.1, 1.5], WHEEL);
+    hitch(wagon, 'drawbar', [(1.0 + L) / 2, 0.55, 0], [L - 1.0, 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
+    hitch(wagon, 'hingePin', [L, 0.6, 0], [0.12, 0.22, 0.12], WHEEL);
+    wheelPart(wagon, 'axle', [-0.15, 0.45, 0], [0.1, 0.1, 1.5], WHEEL);
     const wheels = [0.76, -0.76].map(z => {
-      const wheel = buildWheel(0.42);
+      const wheel = buildWheel(0.42, wheelPart);
       wheel.position.set(-0.15, 0.47, z);
       wagon.add(wheel);
       return wheel;
@@ -150,12 +179,13 @@
   // Shafts and their crossbar hinge at the hitch and point at the animal, so they turn with it rather than the wagon.
   const SHAFT_SPREAD = 0.46; // Half the gap between the shafts: room for the animal between them.
   const CROSSBAR = 0.14;     // Ahead of the pin, so it clears the wagon bed in a tight bend.
-  function buildShafts(length) {
+  function buildShafts(length, record) {
     const shafts = new THREE.Group();
     shafts.name = 'wagonShafts';
-    part(shafts, 'link', [CROSSBAR / 2, 0, 0], [CROSSBAR, 0.09, 0.14], DARK_WOOD);
-    part(shafts, 'crossbar', [CROSSBAR, 0, 0], [0.1, 0.09, SHAFT_SPREAD * 2 + 0.09], DARK_WOOD);
-    for (const z of [SHAFT_SPREAD, -SHAFT_SPREAD]) part(shafts, 'shaft', [CROSSBAR + length / 2, 0, z], [length, 0.09, 0.09], DARK_WOOD);
+    const pole = finisher(record, 'shafts');
+    finisher(record, 'hitch')(shafts, 'link', [CROSSBAR / 2, 0, 0], [CROSSBAR, 0.09, 0.14], DARK_WOOD);
+    pole(shafts, 'crossbar', [CROSSBAR, 0, 0], [0.1, 0.09, SHAFT_SPREAD * 2 + 0.09], DARK_WOOD);
+    for (const z of [SHAFT_SPREAD, -SHAFT_SPREAD]) pole(shafts, 'shaft', [CROSSBAR + length / 2, 0, z], [length, 0.09, 0.09], DARK_WOOD);
     shafts.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     return shafts;
   }
@@ -168,7 +198,7 @@
   // Rebuilt with each animal, since shaft length follows how far ahead it stands.
   function fitShafts() {
     releaseShafts();
-    rig.shafts = buildShafts((rig.animal?.wagonLead || def().hitchToAnimal) + 0.55);
+    rig.shafts = buildShafts((rig.animal?.wagonLead || def().hitchToAnimal) + 0.55, rig.record);
     rig.group.add(rig.shafts);
   }
   function poseShafts(shake) {
@@ -237,12 +267,14 @@
   // ── Draft animal ─────────────────────────────────────────────────
   // An ordinary creature (real sprites, coat genotype, run frames) that no AI or combat collection owns; the
   // wagon simulation is the only thing that moves it.
-  function makeAnimal(sim) {
-    const genotype = deps.makeGenotype(draftKey);
-    if (genotype) genotype.sizeClass = 'large';
+  function makeAnimal(sim, owned) {
+    const kind = owned?.kind || draftKey;
+    // An owned animal keeps its own coat and size; the dev wagon makes up a large one.
+    const genotype = owned?.genotype ? structuredClone(owned.genotype) : deps.makeGenotype(kind);
+    if (genotype && !owned) genotype.sizeClass = 'large';
     const x = (sim.x + Math.cos(sim.heading) * def().hitchToAnimal) * deps.TILE;
     const y = (sim.z + Math.sin(sim.heading) * def().hitchToAnimal) * deps.TILE;
-    const animal = deps.makeCreatureEntity(draftKey, x, y, { genotype, state: 'idle', stableRole: 'mount', homeX: x, homeY: y });
+    const animal = deps.makeCreatureEntity(kind, x, y, { genotype, state: 'idle', stableRole: 'mount', homeX: x, homeY: y });
     if (!animal) return null;
     animal.surfaceYOverride = () => deps.surfaceY(animal.x / deps.TILE, animal.y / deps.TILE);
     animal.groupRot = -sim.heading + Math.PI / 2;
@@ -352,37 +384,66 @@
     return best;
   }
 
-  function spawn(at) {
-    remove();
+  // `record` and `owned` are the garage's wagon and livestock entries; without them this is the dev wagon.
+  function spawn(at, record = null, owned = null) {
+    if (riding()) return refuse('Hop off the wagon first.');
     if (!canSpawnHere()) return refuse('The wagon needs an outdoor map.');
+    remove();
     const place = at || findSpawn();
     if (!place) return refuse('Not enough room for the wagon here.');
     const scene = deps.getActiveScene();
-    const model = buildModel();
+    const model = buildModel(record);
     scene.add(model.group);
     rig = {
-      area: deps.getCurrentArea(), scene, group: model.group, parts: model,
+      area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
       fx: buildSkidFx(),
-      sim: window.WagonSim.create(place.x, place.z, place.heading, def(), defs().drafts[draftKey]),
+      sim: window.WagonSim.create(place.x, place.z, place.heading, def(), defs().drafts[owned?.kind || draftKey]),
     };
     debug.spawnedIn = rig.area;
     scene.add(rig.fx.root);
-    rig.animal = makeAnimal(rig.sim);
+    rig.animal = makeAnimal(rig.sim, owned);
     fitShafts();
     pose(0);
-    deps.showToast('Wagon ready. Walk up and tap Board (V / D-pad down).', true);
+    deps.showToast(`${record?.name || 'Wagon'} ready. Walk up and tap Board (V / D-pad down).`, true);
     return true;
+  }
+  const summon = (record, owned) => spawn(undefined, record, owned);
+
+  function releaseModel() {
+    rig.scene.remove(rig.group);
+    rig.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+  }
+
+  // The garage changed this wagon while it is out: repaint it, or swap the animal between the shafts.
+  function refresh(record) {
+    if (!rig?.record || rig.record.id !== record.id) return;
+    const owned = window.WagonGarage.animalFor(record);
+    if (!owned) { seat = null; syncClaims(); remove(); return; }
+    rig.record = record;
+    releaseShafts();
+    releaseModel();
+    const model = buildModel(record);
+    rig.group = model.group; rig.parts = model;
+    rig.scene.add(model.group);
+    if (owned.id !== rig.livestock?.id) {
+      releaseAnimal();
+      rig.sim.draft = defs().drafts[owned.kind];
+      rig.animal = makeAnimal(rig.sim, owned);
+    }
+    rig.livestock = owned;
+    fitShafts();
+    pose(0);
+    refreshHud();
   }
 
   function remove() {
-    if (riding()) leave();
+    if (riding() && !leave()) { seat = null; syncClaims(); }
     if (rig) {
       releaseAnimal();
       releaseShafts();
       releaseSkidFx();
       landed = 0;
-      rig.scene.remove(rig.group);
-      rig.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+      releaseModel();
       rig = null;
     }
     refreshHud();
@@ -435,6 +496,7 @@
 
   function nextSeat() { if (riding()) { seat = (seat + 1) % def().seats.length; presses = {}; placeRider(); refreshHud(); } }
   function nextDraft() {
+    if (rig?.record) return; // Owned wagons get their animal from the farm menu.
     const keys = Object.keys(defs().drafts);
     draftKey = keys[(keys.indexOf(draftKey) + 1) % keys.length];
     if (rig) {
@@ -475,8 +537,8 @@
       options: () => [
         { id: 'off', icon: '🦶', label: 'Hop off', run: leave },
         { id: 'seat', icon: '💺', label: 'Change seat', run: nextSeat },
-        { id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft },
-        { id: 'remove', icon: '✖', label: 'Remove', run: remove },
+        ...(rig?.record ? [] : [{ id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft }]),
+        { id: 'remove', icon: '✖', label: rig?.record ? 'Send home' : 'Remove', run: remove },
       ],
     };
   }
@@ -626,8 +688,8 @@
     const pace = !sim ? '' : sim.air ? 'AIRBORNE!' : sim.drifting ? 'DRIFT!' : sim.speed < -0.05 ? 'Reverse'
       : sim.speed < 0.05 ? 'Halt' : Math.abs(sim.roll) > 0.3 ? 'Squeezing!' : sim.boost > 0 ? 'Gallop' : 'Drive';
     const text = !visible ? '' : riding()
-      ? `${def().seats[seat].label} · ${pace} · ${sim.onRoad ? 'road' : 'rough'} · ${sim.draft.label}`
-      : `Wagon · ${sim.draft.label}`;
+      ? `${def().seats[seat].label} · ${pace} · ${sim.onRoad ? 'road' : 'rough'} · ${rig.livestock?.name || sim.draft.label}`
+      : `${rig.record?.name || 'Wagon'} · ${rig.livestock?.name || sim.draft.label}`;
     if (text === lastHud) return;
     lastHud = text;
     ui.root.style.display = visible ? 'block' : 'none';
@@ -644,8 +706,9 @@
   }
 
   window.WagonPrototype = {
-    init, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, remove, board, leave, nextSeat, nextDraft,
+    init, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, refresh, remove, board, leave, nextSeat, nextDraft,
     get riding() { return riding(); },
+    get hitchedLivestockId() { return rig?.livestock?.id || null; },
     get driving() { return driving(); },
     get riderFacingRad() { return riding() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading : null; },
     get cameraDistanceScale() { return driving() ? 1.55 : 1; },

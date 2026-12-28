@@ -286,7 +286,7 @@
        window.HudUpdate.refreshItemScroll, so must load after it and before
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
-  <script src="js/action-arc-ui.js?v=20261225h2ab9f57"></script>
+  <script src="js/action-arc-ui.js?v=20261228h581cce6"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -477,7 +477,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261225h6de170b"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20261228h984b13e"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -853,7 +853,7 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.CarpenterShop.init(...) during its own setup. -->
-  <script src="js/carpenter-shop.js?v=20261130farmRebase1"></script>
+  <script src="js/carpenter-shop.js?v=20261228h920c882"></script>
   <!-- Off-save storage for a per-item "Custom" pattern's motif PNG
        (window.MotifStore) — see the file's own header comment. No deps
        injection and everything on it fails soft, so load order doesn't
@@ -949,7 +949,10 @@
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
   <script src="js/vehicles/vehicle-defs.js?v=1"></script>
   <script src="js/vehicles/wagon-sim.js?v=1"></script>
-  <script src="js/vehicles/wagon-prototype.js?v=1"></script> <!-- Dev-only driving prototype; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-prototype.js?v=1"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=1"></script>
+  <script src="js/vehicles/wagon-ui.js?v=1"></script>
+  <script src="js/vehicles/vehicle-summon.js?v=1"></script>
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
@@ -1813,6 +1816,12 @@
             <div id="farmBreedingPairsNote" class="farm-note"></div>
             <div id="farmBreedingPairsList" class="farm-list"></div>
             <div id="farmLivestockList" class="farm-list"></div>
+          </div>
+
+          <div class="farm-section" id="farmSectionWagons" aria-label="Wagons">
+            <div class="settings-section-title">Wagons</div>
+            <div class="farm-note">Give each wagon a large animal, then hold the mount button outdoors to call it.</div>
+            <div id="farmWagonList" class="farm-list"></div>
           </div>
 
           <div class="farm-section farm-menu-page" id="farmPageProduction" aria-label="Production" data-ctrl-initial-subtab="farmSectionProductionBuildings">
@@ -3419,7 +3428,7 @@
   <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261226ha10c6fb"></script>
+  <script src="js/controller-ui-nav.js?v=20261228hd1f4af4"></script>
   <script src="js/controller-keyboard.js?v=20261226osk1"></script> <!-- Controller on-screen keyboard. -->
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
   <script src="js/controller-select-steppers.js?v=20261220hc0049bf"></script>

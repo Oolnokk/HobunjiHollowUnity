@@ -342,6 +342,19 @@
     _openEntries(`potion-items-${category}`, itemEntries, _outerR());
   }
 
+  // Vehicle summon arch: Wagons to the left, Boats to the right (js/vehicles/vehicle-summon.js fills each side).
+  function _openVehicleRoot() {
+    _openEntries('vehicle-root', ['wagons', 'boats'].map((kind, side) => ({
+      id: kind, icon: side ? '⛵' : '🛞', label: side ? 'Boats' : 'Wagons', unfold: true,
+      className: `potion-branch ${side ? 'utility' : 'medicine'}`,
+      onSelect: () => _openVehicleList(kind),
+    })), _outerR());
+  }
+  function _openVehicleList(kind) {
+    const cancel = { id: 'cancel', icon: '✕', label: 'Cancel', className: 'potion-cancel', active: true, onSelect: () => _clearArc() };
+    _openEntries(`vehicle-${kind}`, [cancel, ...(window.VehicleSummon?.entries(kind) || [])], _outerR());
+  }
+
   let _iScroll = 0, _iScrollT = null, _iScrollDir = 0;
   const ITEM_VIS = 5;
 
@@ -521,6 +534,11 @@
       }
     }
     _setActive(best);
+    if (_arcOpen === 'entries:vehicle-root' && _arcSlots[best]?.data.unfold) {
+      _arcSlots[best].data.onSelect();
+      _arcMove(px, py);
+      return;
+    }
     if (_arcOpen === 'entries:potion-root') {
       const branch = _arcSlots[best]?.data.id;
       if (branch === 'medicine' || branch === 'utility') {
@@ -606,6 +624,13 @@
       openItem() { if (_arcOpen !== 'item') _openItemArc(); },
       openAmmo() { if (_arcOpen !== 'entries:ammo') _openAmmoArc(); },
       openPotions() { _openPotionRoot(); },
+      openVehicles(openerSource) {
+        _openVehicleRoot();
+        if (typeof openerSource === 'string' && openerSource.startsWith('controller:')) {
+          _entryControllerSource = openerSource;
+          _entryControllerStick = window.ControllerSelectionUI?.stickForOpener?.(openerSource) || 'right';
+        }
+      },
       openUtilities() { if (_arcOpen !== 'entries:utilities') _openUtilitiesArc(); },
       openEntries(mode, entries, options = {}) {
         _openEntries(mode, entries, options.radius || _outerR());
@@ -675,6 +700,10 @@
       },
       scrollEntries(dir) {
         if (!_arcOpen?.startsWith('entries:') || !_arcSlots.length) return false;
+        if (_arcOpen === 'entries:vehicle-root') {
+          _openVehicleList(dir < 0 ? 'wagons' : 'boats');
+          return true;
+        }
         if (_arcOpen === 'entries:potion-root') {
           _openPotionBranch(dir < 0 ? 'medicine' : 'utility'); // Direction itself chooses the first hierarchical branch.
           return true;
@@ -697,7 +726,7 @@
       movePointer(x, y) { if (!_entryControllerStick) _arcMove(x, y); }, // Mouse/touch movement cannot steer a controller-owned hold.
       commit() { if (!_entryControllerStick) _arcUp(); }, // Controller-held world entries commit via their paired releaseSelection, not unrelated confirm.
       releaseSelection() {
-        if (_arcOpen?.startsWith('entries:potion-') && !_arcOpen.startsWith('entries:potion-items-')) _clearArc();
+        if (_arcOpen === 'entries:vehicle-root' || (_arcOpen?.startsWith('entries:potion-') && !_arcOpen.startsWith('entries:potion-items-'))) _clearArc();
         else _arcUp();
       }, // Releasing a held selector commits only a concrete item/ammo choice, never a hierarchy branch.
       beginHeldSelection(kind) { _heldEntrySelectorKind = kind === 'ammo' ? 'ammo' : kind === 'potions' ? 'potions' : null; },

@@ -32296,9 +32296,17 @@
 
       // Mobile mirror of the V key / D-pad down 'toggleMount' action —
       // .active is kept in sync with rideState in window.Mounts.updateMountRide.
-      btnCallMount?.addEventListener('pointerdown', ev => {
-        ev.preventDefault();
-        tapGameplayInput('toggleMount', 'touch-mount:' + ev.pointerId, ev);
+      // Tap calls/dismisses; holding opens the vehicle arch (js/vehicles/vehicle-summon.js), so drag to pick.
+      window.GameplayInputRouter.bindPointerGesture(btnCallMount, 'toggleMount', 'touch-mount', {
+        press: ev => {
+          if (areaLoadingGeneration()) return false;
+          try { btnCallMount.setPointerCapture(ev.pointerId); } catch (error) { /* Capture is optional. */ }
+          runInputAction('toggleMount', 'press', 'touch-mount:' + ev.pointerId, ev);
+          ev.preventDefault();
+        },
+        move: ev => window.VehicleSummon?.move(ev.clientX, ev.clientY),
+        release: ev => window.VehicleSummon?.release('touch-mount:' + ev.pointerId),
+        cancel: () => window.VehicleSummon?.cancel(),
       });
 
       let mobileAutoTargetWasInCombat = false; // Edge tracking allows explicit prey targeting outside an encounter.
@@ -32797,6 +32805,7 @@
           actionHeldDown = false;
         }
         if (ordinaryThrownPresses.delete(source)) window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('input-canceled');
+        if (actionId === 'toggleMount') window.VehicleSummon?.cancel();
         const selector = actionId === 'action3' ? potionAction3Press : actionId === 'action2' ? rangedAmmoAction2Press : actionId === 'toolSelect' ? toolSelectPress : null; // Never commit a held selector on disconnect or focus loss.
         if (selector?.down) {
           if (selector.timer) clearTimeout(selector.timer);
@@ -33014,6 +33023,7 @@
             && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (phase === 'release') {
           // The original held interaction wins over any newly opened modal, farm planner or equipment selection.
+          if (actionId === 'toggleMount') { window.VehicleSummon?.release(source); return; }
           if (dispatchWorldInputClaim(actionId,'release',source) || dispatchWorldInputClaim(actionId,'release','farmwork:'+source)) return;
           if (window.DevMapFurniture?.handleGameplayAction?.(actionId,'release') || window.WallOrnamentPlacement?.handleGameplayAction?.(actionId,'release')) return;
           if (campfireActionPresses.delete(actionId)) { window.WildernessCampfire?.endInteractionHold?.(actionId); return; }
@@ -33241,7 +33251,7 @@
         if (actionId === 'dodge') { performContextAction(); return; }
         if (actionId === 'jump') { performJumpAction(); return; }
         if (actionId === 'crouch') { window.PlayerCrouch?.toggle(); return; }
-        if (actionId === 'toggleMount') { if (!window.WagonPrototype?.handleToggleMount()) window.Mounts?.toggleMount(); return; }
+        if (actionId === 'toggleMount') { window.VehicleSummon?.press(source); return; }
         if (actionId === 'lockOn') { toggleLockOn(); return; }
         if (actionId === 'swapTarget') {
           const aimAngle = controllerLookActive ? controllerLookAngle
@@ -34943,6 +34953,17 @@
 
       // The shoulder camera follows a ridden mount's intended heading (js/mounted-camera-follow.js).
       // It reads only Mounts.intendedHeading and adds its changes to cameraAzimuthOffsetDeg, so free-look is kept.
+      // Owned wagons, their menus and the mount button's vehicle arch live in js/vehicles/.
+      window.WagonGarage?.init({
+        inventory, showToast, clampInventoryStack, buildInventoryGrid, saveMemberWorldData,
+        loadWagons: () => window.WorldMetaStore.loadWagons(_tothalWorldId()),
+        saveWagons: list => window.WorldMetaStore.saveWagons(_tothalWorldId(), list),
+        loadLivestock: _loadWorldLivestock,
+        canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
+        itemLabel: key => ITEM_DEFS[key]?.label || key,
+      });
+      window.WagonUI?.init({ showToast });
+      window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
         TILE,
         player,

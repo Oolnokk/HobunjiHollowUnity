@@ -9,6 +9,10 @@
     hitchToAnimal: 1.05,   // Animal centre ahead of the hitch.
     maxArticulation: 70 * Math.PI / 180, // Jackknife stop.
     // Riding follows the mount rules (js/mount-system.js): it cruises hands-free, wheat surges it, back brakes.
+    // Ownership: ordered at the carpenter, built from the buyer's gold and materials; wagons belong to the world.
+    // `wood` is the shared Pine/Shadewood log pool.
+    cost: { gold: 1500, wood: 40, bar_nativeCopper: 4 },
+    maxOwned: 4,
     cruiseSpeed: RUN * 1.1, // Fallback; in game the live mounted top speed (player run, buffs, training) is used.
     boostRatio: 1.85,      // Peak speed on wheat.
     boostKick: 0.65,       // Share of the missing speed granted on the press.
