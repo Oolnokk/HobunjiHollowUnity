@@ -334,7 +334,8 @@
     ? { ...cradle.seat, stationId: 'family_meal_' + id, activity: 'at the family table' } : null;
 
   function moveBaby(ctx, child, c, r) {
-    if (child.carryBy === 'spouse') { window.FamilyBabyBurdens?.returnToBasket?.(child, { col: c, row: r }); return; }
+    // Ending a carry always puts the child in the basket (FamilyBabyBurdens owns that), so move it on afterwards.
+    if (child.carryBy === 'spouse') window.FamilyBabyBurdens?.returnToBasket?.(child);
     const walker = ctx.walkerFor(child);
     if (!walker?.root) return;
     if (walker.area !== 'interior') walker.transferToArea?.('interior', { c, r });
@@ -374,7 +375,8 @@
     const stamp = stampFor(meal);
     if (cradle && cradle.stamp !== stamp) releaseBaby();
     if (!cradle) {
-      if (!currentMeal() || !canServe(meal)) return;
+      const R = window.RomanceSystem; // A spouse out with you cannot settle the baby.
+      if (!currentMeal() || !canServe(meal) || R?.isOnDateWith?.(spouseId()) || R?.activeSpouseOuting?.()?.npcId === spouseId()) return;
       const child = ctx.family.children.find(entry => ctx.phaseOf(entry) === 'basket' && entry.carryBy !== 'player' && !entry.followPlayer);
       if (!child) return;
       for (const id of family()) { // The family choose their chairs first.
@@ -388,13 +390,17 @@
       cradle = { id: child.id, stamp, stage: 'fetch', seat, waited: 0 };
     }
     const child = cradleChild(ctx);
-    if (!child || child.carryBy === 'player' || child.followPlayer) { if (cradle.stage !== 'gone') cradle.stage = 'gone'; return; } // The player has them now.
+    if (cradle.stage !== 'gone' && (!child || child.carryBy === 'player' || child.followPlayer)) { // The player has them now.
+      cradle.stage = 'gone';
+      orders.delete(cradle.id);
+      window.FurnitureTableSystem?.setSeatTarget?.(cradle.id, null);
+    }
+    if (cradle.stage === 'gone') return;
     if (cradle.stage === 'seated') {
       const chair = deps.furniture().find(item => item.id === cradle.seat.furnitureId);
       order(meal, child.id, tables().find(table => table.id === chair?.tableId && table.area === chair.area), chair?.id, cradle.seat.seatIndex);
       return;
     }
-    if (cradle.stage === 'gone') return;
     const spouse = deps.walker?.(spouseId()), baby = ctx.walkerFor(child), stop = babyStop();
     const carry = () => window.FamilyBabyBurdens?.spouseCarry?.(child, baby, spouse, 'arms', ctx.persist) === true;
     if (cradle.stage === 'carry' && !carry()) { seatBaby(); return; } // Out of sight there is no carry to show.

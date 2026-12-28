@@ -328,10 +328,10 @@
     view.querySelector('[data-fwseedappend]')?.addEventListener('click', () => editBlockPriority('append'));
     view.querySelector('[data-fwdelete]')?.addEventListener('click', removeCurrent);
   }
-  // One select per ranked ingredient order, plus a blank one for the next.
+  // One select per ranked ingredient order, plus a blank one while there is another left to add.
   function priorityHTML(station, assignment) {
     const chosen = (assignment.inputs || [assignment.inputKey]).filter(Boolean);
-    return [...chosen, ''].map((value, i) => `<label>${i ? 'Choice ' + (i + 1) : 'Ingredient (first choice)'}<select name="fw-input-${esc(station.id)}-${i}" data-fwprocessinput><option value="">${i ? (value ? 'Remove' : 'Add a fallback…') : 'Collect only'}</option>${station.inputs.filter(input => input.key === value || !chosen.includes(input.key)).map(input => `<option value="${esc(input.key)}" ${value === input.key ? 'selected' : ''}>${esc(input.label)} (${input.count} in storage)</option>`).join('')}</select></label>`).join('');
+    return (!chosen.length || chosen.length < station.inputs.length ? [...chosen, ''] : chosen).map((value, i) => `<label>${i ? 'Choice ' + (i + 1) : 'Ingredient (first choice)'}<select name="fw-input-${esc(station.id)}-${i}" data-fwprocessinput><option value="">${i ? (value ? 'Remove' : 'Add a fallback…') : 'Collect only'}</option>${station.inputs.filter(input => input.key === value || !chosen.includes(input.key)).map(input => `<option value="${esc(input.key)}" ${value === input.key ? 'selected' : ''}>${esc(input.label)} (${input.count} in storage)</option>`).join('')}</select></label>`).join('');
   }
   function seedBlocksHTML(chosen, cropOptions) {
     const blocks = chosen.seedBlocks || []; // Controller-visible rows give each seed block a separate editable subarea.

@@ -151,7 +151,7 @@ console.log('family meals: ok');
   let carried = 0;
   win.RomanceFamily.careContext = () => ({ family: { children: [baby] }, phaseOf: () => 'basket', walkerFor: () => babyWalker, basketObject: () => ({ col: 7, row: 7 }), persist() {} });
   win.FamilyBabyBurdens = { spouseCarry: child => { child.carryBy = 'spouse'; carried++; return true; },
-    returnToBasket: (child, at) => { child.carryBy = null; babyWalker.root.position = new Vector3(at.col + 0.5, 0, at.row + 0.5); } };
+    returnToBasket: child => { child.carryBy = null; babyWalker.root.position = new Vector3(7.5, 0, 7.5); } }; // Like the real one: always the basket.
   members = []; onTable.length = 0; hour = 10; meals.tick();
   meals.init({
     calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
