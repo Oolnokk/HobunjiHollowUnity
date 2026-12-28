@@ -42,7 +42,7 @@
 
   function read() {
     const store = deps.loadStore() || {};
-    return { store, pantry: copy(store[PANTRY_KEY]), pot: copy(store[POT_KEY]), state: { cook: true, next: 0, tableId: '', stamp: '', dish: null, fed: [], ...copy(store[STATE_KEY]) } };
+    return { store, pantry: copy(store[PANTRY_KEY]), pot: copy(store[POT_KEY]), state: { cook: true, tableId: '', stamp: '', dish: null, fed: [], ...copy(store[STATE_KEY]) } };
   }
   const withMeals = (store, { pantry, pot, state }) => ({ ...store, [PANTRY_KEY]: pantry, [POT_KEY]: pot, [STATE_KEY]: state });
   const write = data => deps.saveStore(withMeals(data.store, data)) !== false;
@@ -86,9 +86,8 @@
       const dish = cooking().cookFromStock(favorite, data.pantry, data.store); // Farm Storage supplies what the pantry lacks; saved with the dish.
       if (dish) { delete data.state.request; return cooked(dish, 'request'); }
     }
-    const spare = cooking().cookSpare(data.pantry, data.state.next);
+    const spare = cooking().cookSpare(data.pantry); // The pantry meal worth the most work points.
     if (!spare) return null;
-    data.state.next = spare.next;
     return cooked(spare.dish, 'pantry');
   }
 

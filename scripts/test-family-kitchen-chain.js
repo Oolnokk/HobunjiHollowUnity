@@ -104,6 +104,18 @@ const load = (context, name) => vm.runInContext(fs.readFileSync('docs/js/' + nam
   assert.equal(pantry.coalbarSmoked, 0);
   assert.equal(pantry.flour, 0);
 
+  // Spare meals go for the most work points, not the biggest surplus.
+  window.HobunjiCookingData.recipes.push(
+    { id: 'toast', name: 'Toast', description: 'Test', outputTags: [], slots: [{ id: 'flour', label: 'Flour', accepts: ['flour'], required: true }] });
+  window.FestivalPotluckContest = { processingMultiplier: key => key === 'otherSmoked' ? 4 : 1, ingredientRarity: () => 1 };
+  const larder = { flour: 9, otherSmoked: 1, margarine__pb: 1, __foodStock: {} };
+  const spare = cooking.cookSpare(larder);
+  assert.deepEqual(Array.from(spare.dish.definition.ingredientKeys), ['otherSmoked', 'flour', 'margarine__pb'], 'the richest dish wins');
+  assert.equal(larder.flour, 8);
+  assert.equal(larder.otherSmoked, 0);
+  assert.equal(cooking.cookSpare(larder).dish.definition.recipeId, 'toast', 'then the best of what remains');
+  delete window.FestivalPotluckContest;
+
   const wrongFish = { otherSmoked: 1, flour: 1, margarine__pa: 1 };
   assert.equal(cooking.cookFromStock(favorite, wrongFish), null, 'a different fish is not the favorite');
   assert.equal(wrongFish.flour, 1, 'a failed cook changes nothing');

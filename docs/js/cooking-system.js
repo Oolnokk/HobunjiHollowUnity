@@ -867,25 +867,56 @@
     return buildDish(recipe, batchSlots, selections, stars);
   }
 
-  // Any known recipe made only from ingredients no saved favorite calls for, so the household never eats into them.
-  // Finished meals come before bases (bread, noodles, mayonnaise), rotating from `start`.
-  function cookSpare(store, start = 0) {
+  // What one unit adds to a dish's potluck score (family work points), at the best grade held, which is the one taken.
+  function spareIngredientPoints(store, key) {
+    const bucket = storageQualityBucket(store, key);
+    const stars = [5, 4, 3, 2, 1].find(tier => bucket[tier] > 0) || 1;
+    const contest = window.FestivalPotluckContest;
+    return stars * (contest?.processingMultiplier?.(key, deps.ITEM_DEFS) ?? 1) * (contest?.ingredientRarity?.(key, deps.ITEM_DEFS) ?? 1);
+  }
+
+  // The highest-scoring way to fill `recipe` from `ranked` ([key, points], best first), within the stock held.
+  function bestSpareFill(recipe, store, ranked) {
+    const options = recipe.slots.map(slot => {
+      const fits = ranked.filter(([key]) => ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot))
+        .slice(0, recipe.slots.length); // The other slots can use up at most this many better choices.
+      return slot.required ? fits : [...fits, null];
+    });
+    const used = {}, picks = [];
+    let best = null;
+    (function fill(index, points) {
+      if (index === recipe.slots.length) {
+        if (picks.some(Boolean) && (!best || points > best.points)) best = { points, picks: [...picks] };
+        return;
+      }
+      for (const option of options[index]) {
+        const key = option?.[0];
+        if (key && (used[key] || 0) >= store[key]) continue;
+        if (key) used[key] = (used[key] || 0) + 1;
+        picks[index] = key || null;
+        fill(index + 1, points + (option?.[1] || 0));
+        if (key) used[key]--;
+      }
+    })(0, 0);
+    return best;
+  }
+
+  // The most work points the pantry can make from ingredients no saved favorite calls for, so the household never eats into them.
+  function cookSpare(store) {
     if (!store) return null;
     hydrateStorageDefinitions(store);
     const reserved = new Set(favoriteRecipes.flatMap(entry => Object.values(entry.ingredients)));
-    const pick = (slot, stock) => Object.keys(stock)
-      .filter(key => !key.startsWith('__') && stock[key] > 0 && !reserved.has(key) && ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot))
-      .sort((a, b) => stock[b] - stock[a] || a.localeCompare(b))[0]; // Use up the largest surplus first.
-    const known = data().recipes.filter(recipeKnown);
-    for (const bases of [false, true]) {
-      const group = known.filter(recipe => !!recipe.inventoryCategories?.length === bases);
-      for (let step = 0; step < group.length; step++) {
-        const index = (start + step) % group.length;
-        const dish = cookStock(group[index], store, pick);
-        if (dish) return { dish, next: (index + 1) % group.length };
-      }
+    const ranked = Object.keys(store).filter(key => !key.startsWith('__') && store[key] > 0 && !reserved.has(key) && deps.ITEM_DEFS[key])
+      .map(key => [key, spareIngredientPoints(store, key)])
+      .sort((a, b) => b[1] - a[1] || store[b[0]] - store[a[0]] || a[0].localeCompare(b[0])); // Equal points: use up the largest surplus first.
+    let best = null;
+    for (const recipe of data().recipes.filter(recipeKnown)) {
+      const fill = bestSpareFill(recipe, store, ranked);
+      if (fill && (!best || fill.points > best.points)) best = { recipe, ...fill };
     }
-    return null;
+    if (!best) return null;
+    const dish = cookStock(best.recipe, store, slot => best.picks[best.recipe.slots.indexOf(slot)]);
+    return dish && { dish };
   }
   const canCookFromStock = (favorite, store, fallback = null) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {})), fallback && JSON.parse(JSON.stringify(fallback))); // Dry run on copies.
   const canCookSpare = store => !!cookSpare(JSON.parse(JSON.stringify(store || {})));
