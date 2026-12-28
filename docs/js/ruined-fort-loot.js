@@ -213,7 +213,7 @@
   // Which walls take shelves and weapon holders. Depends only on the map, so the
   // torches can keep off them. tall: tiles with tall furniture against the wall.
   function wallPlan(mapId, interior, uses, tall) {
-    const rng = makeRng(hash(mapId + ':lootwalls')), busy = new Set(tall);
+    const seed = interior.rollKey || mapId, rng = makeRng(hash(seed + ':lootwalls')), busy = new Set(tall);
     for (const [c, r] of (interior.levers || []).concat((interior.ladderSpots || []).map(l => l.at))) busy.add(c + ',' + r);
     const out = [], used = new Set(); // Wall faces (tile + side) already taken.
     const take = (room, limit, kind, purpose) => {
@@ -462,7 +462,8 @@
   async function decorate({ mapId, scene, interior, purposes, pieces, state, floorAt, registerInteractable, alive = () => true }) {
     if (!deps || !state) return;
     const load = key => root.AuthoredFurniture?.load?.(key);
-    const rng = makeRng(hash(mapId + ':loot')), tier = state.hideoutGang?.tier ?? 4;
+    const seed = interior.rollKey || mapId; // Restocked differently for each new gang.
+    const rng = makeRng(hash(seed + ':loot')), tier = state.hideoutGang?.tier ?? 4;
     const takenSet = () => (state.lootTaken ||= {});
     const isTaken = id => !!state.lootTaken?.[id];
     const mark = id => () => { takenSet()[id] = true; deps.save?.(); };
@@ -488,7 +489,7 @@
     }
 
     // ── Weapons ─────────────────────────────────────────────────────
-    const weapons = (purposes.armory === null ? [] : weaponRolls(hash(mapId), tier)).map((roll, i) => {
+    const weapons = (purposes.armory === null ? [] : weaponRolls(hash(seed), tier)).map((roll, i) => {
       const key = roll.shape + '_' + roll.metal;
       return { ...roll, key, id: 'weapon' + i, def: deps.TOOL_ITEM_DEFS[key] };
     }).filter(w => w.def);
@@ -574,7 +575,7 @@
       }).filter(Boolean);
     }
 
-    const board = (list, id, bounds) => Promise.all(list).then(records => arrangeBoard(records.filter(Boolean), makeRng(hash(mapId + id + 'turn')), bounds));
+    const board = (list, id, bounds) => Promise.all(list).then(records => arrangeBoard(records.filter(Boolean), makeRng(hash(seed + id + 'turn')), bounds));
     walls.filter(s => s.kind === 'shelf').forEach((spot, i) => {
       const levels = spot.purpose === 'common' ? [SHELF_HEIGHTS[0]] : SHELF_HEIGHTS;
       levels.forEach((height, level) => {
@@ -613,7 +614,7 @@
       }
       jobs.push(stand('casks' + i, key, at, []).then(group => {
         if (!group || !drinks.length) return;
-        const id = 'casks' + i, drink = pick(drinks, makeRng(hash(mapId + id)));
+        const id = 'casks' + i, drink = pick(drinks, makeRng(hash(seed + id)));
         const left = () => CASK_BOTTLES - (Number(state.lootTaken?.[id]) || 0);
         const object = (col, row) => ({
           id: 'fort-' + id + ':' + mapId, col, row, mesh: group, type: 'fort_casks', label: 'Casks',

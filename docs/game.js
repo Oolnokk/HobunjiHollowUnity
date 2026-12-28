@@ -38039,6 +38039,12 @@
         TILE, NORMAL_TOP, PLATEAU_UNIT, debugLog,
         zoneScenes: _zoneScenes, hostileObjects, despawnCreature, inventory,
         wallBuilder: houseWallBuilder,
+        discardBuildingScene: mapId => { // A reoccupied fort's interior is rebuilt rearranged: nothing registered for the old layout may outlive it.
+          discardBuildingScene(mapId);
+          for (const key of [..._buildingInteractables.keys()]) if (key.startsWith(mapId + ',')) _buildingInteractables.delete(key);
+          window.FurnitureTableSystem?.clearArea?.(mapId);
+          window.WorldCollision?.clearArea?.(mapId);
+        },
         getCurrentArea: () => currentArea,
         save: saveMemberWorldData,
         getCamera: () => camera, // Hides the brick ceiling from overhead views.

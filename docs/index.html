@@ -469,7 +469,7 @@
   <script src="js/furniture-table-system.js?v=20261227h082012c"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261213patinaFlaskAudit5"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
-  <script src="js/authored-furniture-runtime.js?v=20261224h72d387a"></script>
+  <script src="js/authored-furniture-runtime.js?v=20261227h6794d7f"></script>
   <script src="js/statue-native-avatar.js?v=20261224h7d49521"></script>
   <script src="js/statue-rig-snapshot.js?v=20261215sharedCarving1"></script>
   <script src="js/statue-carving.js?v=20261225h38fc0f3"></script>
@@ -582,7 +582,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261227h197d9ef"></script>
+  <script src="js/bandit-camps.js?v=20261227h28397c1"></script>
   <script src="js/ruined-fort-damage.js?v=20261227h720a11c"></script>
   <script src="js/ruined-fort-interior.js?v=20261227hf47ccda"></script>
   <script src="js/ruined-fort-banners.js?v=1"></script>
@@ -592,8 +592,8 @@
   <script src="js/ruined-fort-furnishing.js?v=20261227h81753a6"></script>
   <script src="js/ruined-fort-locks.js?v=20261227h31fb0ee"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
-  <script src="js/ruined-fort-loot.js?v=20261227h6a0dfb5"></script>
-  <script src="js/ruined-forts.js?v=20261227h3785bca"></script>
+  <script src="js/ruined-fort-loot.js?v=20261228h53b01a3"></script>
+  <script src="js/ruined-forts.js?v=20261228heae95f3"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -632,7 +632,7 @@
   <!-- Banubu's Tea Grinder delegates trait legality/targeting to AlchemySystem
        but outputs cooking Tea Blends, so it must load after both systems. -->
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
-  <script src="js/persistent-ground-fire.js?v=20261226hcfb3567"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
+  <script src="js/persistent-ground-fire.js?v=20261227hc61ad97"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261213sphereAudit4"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
   <script src="js/alchemy-flasks.js?v=20261227h960798d"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
@@ -3400,7 +3400,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261228h277f3ca"></script>
+  <script src="game.js?v=20261228h691516a"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

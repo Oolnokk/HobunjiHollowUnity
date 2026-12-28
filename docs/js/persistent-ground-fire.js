@@ -71,6 +71,23 @@
       dispose(){if(state.disposed)return;state.disposed=true;if(light){light.active=false;const i=puzzleBrazierLights.indexOf(light);if(i>=0)puzzleBrazierLights.splice(i,1);}state.visual?.dispose?.();state.visual=null;},
     };
   }
+  // Huge blazes (a burned-out fort's parapets): the campfire's flame enlarged
+  // and run on the GPU. `origins` are points local to `anchor`.
+  function attachCampfireBlaze(anchor,origins,{scale=4,perOrigin=18}={}){
+    if(!anchor?.add||!origins?.length)return null;
+    let field=null,disposed=false;
+    ensureCampfireTemplate().then(source=>{
+      if(disposed||!source||!window.AuthoredFurniture?.createGpuEmitterField)return;
+      const emitter={...source,id:'campfire_blaze'};
+      for(const key of ['radius','size','speed','spread'])emitter[key]=Number(source[key])*scale;
+      field=window.AuthoredFurniture.createGpuEmitterField(anchor,emitter,origins,perOrigin);
+    }).catch(error=>window.__farmLog?.('[puzzle-fire] blaze renderer failed: '+String(error?.message||error),'warn'));
+    return {
+      update(seconds){field?.tick(seconds);},
+      dispose(){disposed=true;field?.dispose();field=null;},
+      get particles(){return field?.count||0;},
+    };
+  }
   const tileKey=(x,z)=>Math.floor(x)+','+Math.floor(z); // One independent surface cell per tile and floor.
   function disposeCell(cell) {
     cell.visual?.dispose?.();
@@ -328,7 +345,7 @@
     }
   }
   window.PersistentGroundFire=Object.freeze({
-    init(injected){deps=injected||null;},ignite,intersects,touchesIgnitionSource,extinguishTile,isBurningTile,update,clear,attachCampfireFlame,plasmFireSources,lightSources:()=>puzzleBrazierLights,
+    init(injected){deps=injected||null;},ignite,intersects,touchesIgnitionSource,extinguishTile,isBurningTile,update,clear,attachCampfireFlame,attachCampfireBlaze,plasmFireSources,lightSources:()=>puzzleBrazierLights,
     debugSnapshot:()=>({count:zones.length,tileCount:tileCount(),campfireTemplateReady:!!campfireTemplate,lastIgnition,zones:zones.map(z=>({
       area:z.area,x:z.x,y:z.y,z:z.z,remaining:+Math.max(...[...z.cells.values()].map(c=>c.remaining)).toFixed(1),source:z.source,
       tiles:[...z.cells.values()].map(c=>({x:c.x,y:c.y,z:c.z,remaining:+c.remaining.toFixed(1)}))

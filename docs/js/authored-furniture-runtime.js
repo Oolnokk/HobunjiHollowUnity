@@ -635,6 +635,109 @@
     return { points: halo, update, dispose };
   }
 
+  // Flame particles are soft round puffs, not the square a bare point draws.
+  // Size and motion stay exactly as authored; only the edge fades.
+  const SOFT_FLAME_CORE = 0.2; // Core radius, in particle widths, drawn at full strength.
+  function softenFlame(material, useNode) {
+    if (useNode) {
+      const { materialOpacity, positionGeometry, smoothstep, float } = THREE.TSL;
+      if (!materialOpacity || !positionGeometry || !smoothstep) return; // A renderer stand-in without the shader vocabulary keeps plain points.
+      // The sprite quad's own corners span -0.5..0.5, so no extra vertex attribute is needed.
+      material.opacityNode = materialOpacity.mul(float(1).sub(smoothstep(float(SOFT_FLAME_CORE), float(.5), positionGeometry.xy.length())));
+      return;
+    }
+    const patch = material.onBeforeCompile, key = material.customProgramCacheKey?.() || '';
+    material.onBeforeCompile = (shader, renderer) => {
+      patch?.call(material, shader, renderer);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>',
+        `diffuseColor.a *= 1.0 - smoothstep(${SOFT_FLAME_CORE}, 0.5, length(gl_PointCoord - 0.5));\n#include <alphatest_fragment>`);
+    };
+    material.customProgramCacheKey = () => 'softFlame|' + key;
+  }
+
+  // The same authored emitter as createEmitterVisual, moved entirely on the GPU
+  // for fires too large to simulate per particle: each particle's path is a
+  // function of one clock, so a frame costs one uniform write. `origins` are
+  // local points; every one carries `perOrigin` particles in a single draw call.
+  const gpuFireMaterials = new Map(); // emitter settings -> { material, clock }: one build for every field alike.
+  function gpuFireMaterial(emitter, useInstanced) {
+    const life = Math.max(.05, emitter.lifetime || .6), gravity = emitter.gravity || 0;
+    const colorA = new THREE.Color(emitter.colorA || '#ffffff'), colorB = new THREE.Color(emitter.colorB || '#ffffff');
+    const settings = { size: Math.max(.01, emitter.size || .05), transparent: true, opacity: .85, depthWrite: false, sizeAttenuation: true };
+    const key = [useInstanced, life, gravity, settings.size, colorA.getHexString(), colorB.getHexString()].join('|');
+    let shared = gpuFireMaterials.get(key);
+    if (shared) return shared;
+    let material, clock;
+    if (useInstanced) {
+      const { attribute, uniform, varying, vec3, float, mix, fract } = THREE.TSL;
+      clock = uniform(0);
+      const age = fract(clock.div(float(life)).add(attribute('firePhase', 'float'))).mul(float(life));
+      material = new THREE.PointsNodeMaterial({ ...settings, alphaToCoverage: false,
+        positionNode: attribute('fireOrigin', 'vec3').add(attribute('fireVelocity', 'vec3').mul(age))
+          .sub(vec3(float(0), age.mul(age).mul(float(gravity * .5)), float(0))),
+        colorNode: varying(mix(vec3(colorA.r, colorA.g, colorA.b), vec3(colorB.r, colorB.g, colorB.b), age.div(float(life)))) });
+    } else {
+      clock = { value: 0 };
+      material = new THREE.PointsMaterial({ ...settings, vertexColors: true });
+      const glsl = v => Number(v).toFixed(6);
+      material.onBeforeCompile = shader => {
+        shader.uniforms.fireClock = clock;
+        shader.vertexShader = 'uniform float fireClock;\nattribute vec3 fireVelocity;\nattribute float firePhase;\n' + shader.vertexShader
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+          float fireAge = fract(fireClock / ${glsl(life)} + firePhase) * ${glsl(life)};
+          transformed += fireVelocity * fireAge;
+          transformed.y -= ${glsl(gravity * .5)} * fireAge * fireAge;
+          vColor.rgb = mix(vec3(${[colorA.r, colorA.g, colorA.b].map(glsl)}), vec3(${[colorB.r, colorB.g, colorB.b].map(glsl)}), fireAge / ${glsl(life)});`);
+      };
+      material.customProgramCacheKey = () => 'gpuFire|' + key;
+    }
+    softenFlame(material, useInstanced); // Every field is fire.
+    shared = { material, clock, life };
+    gpuFireMaterials.set(key, shared);
+    return shared;
+  }
+
+  function createGpuEmitterField(parent, emitter, origins, perOrigin) {
+    const useInstanced = !!(window.HobunjiRenderer?.nodeMaterials && THREE.PointsNodeMaterial && THREE.TSL?.attribute);
+    const count = origins.length * perOrigin;
+    const origin = new Float32Array(count * 3), velocity = new Float32Array(count * 3), phase = new Float32Array(count);
+    const radius = emitter.radius || 0, speed = emitter.speed || .5, spread = emitter.spread || .05;
+    for (let i = 0; i < count; i++) {
+      const at = origins[Math.floor(i / perOrigin)], jr = Math.random() * radius, ja = Math.random() * Math.PI * 2;
+      origin.set([at.x + Math.cos(ja) * jr, at.y, at.z + Math.sin(ja) * jr], i * 3);
+      velocity.set([(Math.random() - .5) * spread, speed + (Math.random() - .5) * spread, (Math.random() - .5) * spread], i * 3);
+      phase[i] = (i % perOrigin + Math.random()) / perOrigin; // Evenly fed, so no origin ever gutters.
+    }
+    const shared = gpuFireMaterial(emitter, useInstanced);
+    const Attribute = useInstanced ? THREE.InstancedBufferAttribute : THREE.BufferAttribute;
+    let points, geo;
+    if (useInstanced) {
+      points = new THREE.Sprite(shared.material);
+      geo = points.geometry.clone();
+      geo.setAttribute('fireOrigin', new Attribute(origin, 3));
+      points.geometry = geo;
+      points.count = count;
+    } else {
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new Attribute(origin, 3));
+      geo.setAttribute('color', new Attribute(new Float32Array(count * 3).fill(1), 3));
+      points = new THREE.Points(geo, shared.material);
+    }
+    geo.setAttribute('fireVelocity', new Attribute(velocity, 3));
+    geo.setAttribute('firePhase', new Attribute(phase, 1));
+    points.name = 'authored_furniture_emitter_' + (emitter.id || 'gpu_fire');
+    points.userData.hobunjiEmitterBackend = useInstanced ? 'instanced-sprite' : 'points';
+    points.userData.authoredEmitterId = emitter.id || null;
+    points.frustumCulled = false; // The particles leave the shared sprite quad's bounds.
+    parent.add(points);
+    return {
+      points, count,
+      // Wrapped on a whole number of lifetimes, so the clock never loses precision.
+      tick(seconds) { shared.clock.value = seconds % (shared.life * 1000); },
+      dispose() { parent.remove(points); geo.dispose(); }, // The material is shared and kept.
+    };
+  }
+
   // ── Particle emitter playback ───────────────────────────────────────
   // Lightweight sprite-burst version of the authoring tool's emitter
   // preview — a single THREE.Points draw call per emitter, parented to its
@@ -652,6 +755,7 @@
     const Attribute = useInstanced ? THREE.InstancedBufferAttribute : THREE.BufferAttribute; // Both backends consume the same particle positions and colors.
     const posAttr = new Attribute(new Float32Array(cap * 3), 3);
     const colorAttr = new Attribute(new Float32Array(cap * 3), 3);
+    const flame = emitter.type === 'fire'; // Smoke, drips and sparks keep their plain points.
     const settings = { size: Math.max(0.01, emitter.size || 0.05), transparent: true, opacity: 0.85, depthWrite: false, sizeAttenuation: true };
     let mat, points, geo; // One drawable per emitter on either backend.
     if (useInstanced) {
@@ -673,6 +777,7 @@
       mat = new THREE.PointsMaterial({ ...settings, vertexColors: true });
       points = new THREE.Points(geo, mat);
     }
+    if (flame) softenFlame(mat, useInstanced);
     points.name = `authored_furniture_emitter_${emitter.name || emitter.id || 'unnamed'}`;
     points.userData.hobunjiEmitterBackend = useInstanced ? 'instanced-sprite' : 'points'; // Mobile probe can distinguish the backend.
     points.userData.authoredEmitterId = emitter.id || null; // Used by Pixel Probe/runtime diagnostics to distinguish VFX from furniture geometry.
@@ -928,6 +1033,7 @@
     resetWarp,
     stompWarpMotion,
     createEmitterVisual,
+    createGpuEmitterField,
     sampleTimelineTrack,
     primaryProcessTimeline,
     applyProcessTimeline,
