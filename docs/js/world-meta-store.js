@@ -292,23 +292,41 @@
     } catch { return { ok: false, changes: [] }; } // Failed write leaves every staged side unchanged.
   }
 
+  // All layout-dependent work uses the same durable payment receipt and
+  // single pending slot. Never pay for a patch without a recovery baseline.
+  function stageInactiveLayoutPatch(world, fields) {
+    if (world.pendingInactivePlotJob) return false;
+    world.inactivePlotSequence = (Number.isSafeInteger(world.inactivePlotSequence) ? world.inactivePlotSequence : 0) + 1;
+    world.pendingInactivePlotJob = { id: 'work:' + world.inactivePlotSequence + ':' + Date.now().toString(36), ...fields };
+    return true;
+  }
+  function runInactiveLayoutJobs(worldId, activeId, info, stage) {
+    const result = commitInactiveWorldUpdate(worldId, activeId, stage && (world => {
+      if (world.pendingInactivePlotJob) return [];
+      const jobs = stage(world, activeId, info);
+      if (jobs.length && world.pendingInactivePlotJob) {
+        const layout = JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(worldId)) || 'null');
+        if (!window.FarmEditor?.validateInactiveLayoutPatch?.(layout, world.pendingInactivePlotJob)) throw new Error('Inactive work has no recoverable layout baseline.'); // Discard the entire detached transaction.
+      }
+      return jobs;
+    }));
+    return { ok: result.ok, jobs: result.changes };
+  }
+
   window.WorldMetaStore = Object.freeze({
+    stageInactiveLayoutPatch,
     serveInactiveHouseholdMeals(worldId, activeId, meal, day) {
       const result = commitInactiveWorldUpdate(worldId, activeId, window.FamilyMeals?.stageInactiveMeals && (world => window.FamilyMeals.stageInactiveMeals(world, activeId, meal, day)));
       return { ok: result.ok, served: result.changes };
     },
     runInactiveLivestockJobs(worldId, activeId, info) {
-      const result = commitInactiveWorldUpdate(worldId, activeId, window.FarmAnimals?.stageInactiveLivestockJobs && (world => window.FarmAnimals.stageInactiveLivestockJobs(world, activeId, info)));
-      return { ok: result.ok, jobs: result.changes };
+      return runInactiveLayoutJobs(worldId, activeId, info, window.FarmAnimals?.stageInactiveLivestockJobs);
     },
     runInactivePlotJobs(worldId, activeId, info) {
-      const result = commitInactiveWorldUpdate(worldId, activeId, window.NpcFarmPlots?.stageInactivePlotJobs && (world => {
-        if (world.pendingInactivePlotJob) return [];
-        const jobs = window.NpcFarmPlots.stageInactivePlotJobs(world, activeId, info);
-        if (jobs.length && JSON.parse(localStorage.getItem(window.FarmMembership.farmLayoutKey(worldId)) || 'null')?.version !== 3) return []; // A durable baseline is required for recovery.
-        return jobs;
-      }));
-      return { ok: result.ok, jobs: result.changes };
+      return runInactiveLayoutJobs(worldId, activeId, info, window.NpcFarmPlots?.stageInactivePlotJobs);
+    },
+    runInactiveProcessingJobs(worldId, activeId, info) {
+      return runInactiveLayoutJobs(worldId, activeId, info, window.FarmProduction?.stageInactiveProcessingJobs);
     },
     loadPendingInactivePlotJob(worldId) {
       return worldId ? readWorldField(worldId, 'pendingInactivePlotJob') || null : null;

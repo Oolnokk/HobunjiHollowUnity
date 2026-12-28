@@ -597,9 +597,22 @@ Recovery replays only unacknowledged patches absent from the durable layout,
 so failed layout or acknowledgement writes cannot duplicate payments or
 overwrite later saved tile edits. Only clock edges schedule these jobs.
 Active family plot work uses the same tile validation and grant rules.
-Feeding troughs, processors, baby care, adoption/name prompts and more
-complete NPC schedules are still pending, as are household access and cabin
-expansion.
+**Stage 6 (implemented in part; draft):** Reconciled the draft with main at
+b3282c9db (including the seated camera, meal admission and 30-minute extension,
+wagon and combat changes). Inactive livestock workers can refill one compatible
+fodder slot in an assigned animal's built barn, requiring both livestock and
+shared storage permission; collect, refill and pet retain their usual priority.
+Inactive workers assigned to full-sized processing buildings can load an eligible
+input from shared storage and collect ready outputs, using their own ordered
+ingredients, recipe favorites, pantry and usefulness. Queued batches progress
+on the existing world clock and retain actual output grades and yield. The same
+durable patch/receipt mechanism used for crops covers both barn troughs and
+production queues. An existing active delivery escrow or live claim is never
+stolen. Livestock work outranks processing, which outranks crop work; at most
+one logical job per inactive household per represented hour, with meals first.
+Small furniture processors (aging/timed batches), child care, adoption/name
+prompts and more complete NPC schedules are still pending, as are household
+access and cabin expansion.
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

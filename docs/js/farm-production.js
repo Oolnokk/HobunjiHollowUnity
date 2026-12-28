@@ -339,11 +339,12 @@
     return !!(entry && outputsFor(entry.key, itemKey)?.length);
   };
   // How many of each exact item the hungriest saved recipe calls for; "Any …" never processes those away.
-  function favoriteNeeds() {
+  function favoriteNeeds(saved = null) {
     const needs = {};
-    for (const favorite of window.CookingSystem?.favoriteRecipes || []) {
+    const favorites = saved ? saved.favoriteRecipes : window.CookingSystem?.favoriteRecipes; // Detached households never read the loaded player's favorites.
+    for (const favorite of Array.isArray(favorites) ? favorites : []) {
       const own = {};
-      for (const key of Object.values(favorite.ingredients || {})) own[key] = (own[key] || 0) + 1;
+      for (const key of Object.values(favorite?.ingredients || {})) own[key] = (own[key] || 0) + 1;
       for (const [key, count] of Object.entries(own)) needs[key] = Math.max(needs[key] || 0, count);
     }
     return needs;
@@ -351,19 +352,25 @@
   // A station's orders are a priority list (exact items and "Any …" entries); one key is a list of one.
   const orders = input => (Array.isArray(input) ? input : [input]).filter(Boolean);
   // The stored item those orders stand for right now; the same stock always gives the same answer, so a claim stays valid.
-  function resolveInput(id, input, stock) {
+  function resolveInput(id, input, stock, household = null) {
     for (const inputKey of orders(input)) {
-      const key = resolveOrder(id, inputKey, stock);
+      const key = resolveOrder(id, inputKey, stock, household);
       if (key) return key;
     }
     return '';
   }
-  function resolveOrder(id, inputKey, stock) {
+  function resolveOrder(id, inputKey, stock, household = null) {
     const rule = INPUT_RULES[inputKey];
-    if (!rule) return stock[inputKey] > 0 ? inputKey : '';
-    const needs = favoriteNeeds();
+    if (!rule) {
+      if (!(stock[inputKey] > 0)) return '';
+      if (!household) return inputKey; // Keep the established active planner's exact-input fast path.
+      if (!deps.ITEM_DEFS[inputKey]) window.CookingSystem?.hydrateStorageDefinition?.(stock, inputKey);
+      return accepts(id, inputKey) ? inputKey : '';
+    }
+    const needs = favoriteNeeds(household?.cooking || null);
+    const pantry = household ? (window.FamilyMeals?.pantryFromStore?.(stock, household.homeId) || {}) : (window.FamilyMeals?.pantryFromStore?.(stock) || stock.__pantry || {});
     return Object.keys(stock).filter(key => {
-      if (key.startsWith('__') || !(stock[key] > (needs[key] || 0) - (Number((window.FamilyMeals?.pantryFromStore?.(stock) || stock.__pantry)?.[key]) || 0))) return false; // What a saved recipe needs as it is stays put.
+      if (key.startsWith('__') || !(stock[key] > (needs[key] || 0) - (Number(pantry[key]) || 0))) return false; // What a saved recipe needs as it is stays put.
       if (!deps.ITEM_DEFS[key]) window.CookingSystem?.hydrateStorageDefinition?.(stock, key);
       return rule.match(deps.ITEM_DEFS[key]?.tags || [], key) && accepts(id, key);
     }).sort()[0] || '';
@@ -459,6 +466,71 @@
     const result = job.job === 'processingCollect' ? collect(job.stationId, 'storage') : enqueue(job.stationId, job.inputKey, 1, 'storage', workerId);
     if (result.ok || job.job === 'processingCollect') window.FarmPanel?.refreshProductionViews?.();
     return result.ok === true;
+  }
+  // Detached processing respects the inactive member's own saved assignment,
+  // recipes, storage grant, work points and usefulness. Only full-sized
+  // production buildings are handled here; furniture has separate job codecs.
+  function stageInactiveProcessingJobs(world, activeId, info) {
+    const B = window.WorkBudget, family = window.RomanceFamily, day = Number(info?.day), hour = Number(info?.hour);
+    if (!loaded || !deps || !B?.inWorkDay?.(hour) || !Number.isSafeInteger(day) || !Number.isSafeInteger(hour) || world.pendingInactivePlotJob
+      || window.FamilyMeals?.MEALS?.some(meal => meal.hour === hour)) return [];
+    const stamp = day * 24 + hour, changes = [], patches = [], taken = new Set();
+    for (const { characterId, homeId, romance } of window.FarmMembership.otherHouseholds(world, activeId)) {
+      const member = world.members[characterId], work = member.npcFarmPlotState?.work;
+      if (!work || Number(work.lastInactivePlotHour ?? -1) >= stamp || Number(work.lastInactiveLivestockHour ?? -1) >= stamp
+        || !window.FarmMembership.permissions(world, characterId).storage || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
+      const eaters = family?.savedMealEaters?.(romance, day) || [];
+      const candidates = [];
+      for (const [id, assignment] of Object.entries(romance.family?.farmChores?.processing || {})) {
+        if (taken.has(id) || window.NpcFarmPlots?.hasFamilyChoreClaim?.('processing:' + id)) continue;
+        const worker = assignment?.workerId, eater = eaters.find(e => e.id === worker);
+        const pregnancy = romance.family?.pregnancy;
+        if (!eater || window.NpcFollowing?.isCompanion?.(worker) || romance.family?.children?.some(child => child?.id === worker && child.vatId)
+          || (worker === romance.spouse?.npcId && pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || ''))) continue;
+        const entry = buildings.find(candidate => candidate.id === id), def = catalog[entry?.key];
+        if (!def?.method || def.family === 'seedMaker' || entry.sharedDelivery) continue; // Existing active escrow retains custody of a pending delivery.
+        const job = entry.ready.some(result => result.count > 0) ? 'processingCollect'
+          : !entry.ready.length && !entry.queue.length && entry.nextAt == null ? 'processingLoad' : null;
+        if (job && B.savedRemaining(member, worker, eater.level) >= B.costOf(job)) candidates.push({ id, entry, def, assignment, eater, worker, job });
+      }
+      candidates.sort((a, b) => Number(a.job === 'processingLoad') - Number(b.job === 'processingLoad'));
+      for (const { id, entry, def, assignment, eater, worker, job } of candidates) {
+        const stock = { ...world.storage }, after = { ready:copy(entry.ready), queue:copy(entry.queue), nextAt:entry.nextAt };
+        let detail, inputKey = null;
+        if (job === 'processingCollect') {
+          const ready = after.ready;
+          if (!ready.length || !ready.every(result => window.CookingSystem?.stageStorageOutput?.(stock, result.key, result.stars, result.count))) continue;
+          detail = { label:'Collected ' + [...new Set(ready.map(output => output.label || B.itemName(output.key)))].join(', '), count:ready.reduce((sum, output) => sum + output.count, 0) };
+          after.ready = [];
+        } else {
+          inputKey = resolveInput(id, assignment.inputs || assignment.inputKey, stock, { cooking:member.cookingState || {}, homeId });
+          const outputs = inputKey && outputsFor(entry.key, inputKey);
+          if (!outputs?.length || !reserveStorageIngredients(stock, inputKey, 1)) continue;
+          const stars = family.rollWorkQualityForLevel(eater.level);
+          after.queue.push({ itemKey:inputKey, count:1, stars, outputs:copy(outputs), familyOwned:true });
+          after.nextAt = now() + def.daysPerInput;
+          detail = { label:`Loaded ${B.itemName(inputKey)} into ${def.label}` };
+        }
+        if (!B.chargeSaved(member, worker, eater.level, job, detail, day)) return [];
+        work.lastInactivePlotHour = stamp; // One layout chore per represented hour, shared with crop work.
+        family.awardSavedWork(romance, worker, job, day);
+        world.storage = stock; taken.add(id);
+        patches.push({ id, key:entry.key, after });
+        changes.push({ characterId, worker, job, stationId:id, inputKey });
+        break;
+      }
+    }
+    if (patches.length && !window.WorldMetaStore?.stageInactiveLayoutPatch?.(world, { processors:patches })) return [];
+    return changes;
+  }
+
+  function applyInactiveProcessorChanges(changes) {
+    if (!loaded) return false;
+    const pairs = changes.map(patch => [buildings.find(entry => entry.id === patch.id && entry.key === patch.key), patch]);
+    if (pairs.some(([entry, patch]) => !entry || entry.sharedDelivery || !Array.isArray(patch.after?.queue) || !Array.isArray(patch.after?.ready))) return false;
+    for (const [entry, patch] of pairs) Object.assign(entry, copy(patch.after));
+    window.NpcFarmPlots?.invalidateFamilyChoreJobs?.();
+    return true;
   }
   function enqueue(id, itemKey, count, source = 'bag', workerId = null) {
     if (!deps.hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
@@ -988,6 +1060,6 @@
   }
   function refreshColors() { for (const entry of buildings) { removeVisual(entry); spawn(entry); } }
   window.FarmProduction = { init, serialize, load, clear, arm, placeAt, placePlan, move, rotate, footprint: entry => footprint(entry.key, entry.rot), enqueue, enqueueSeeds, collect, tick, open, renderRows, refreshStatusRows, renderShop, refreshColors,
-    familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, forgetSharedDeliveries, isFamilyStation, familyStations, familyJob, applyFamilyJob,
+    familyStorageAccess, createSharedDelivery, creditSharedDelivery, forgetSharedDelivery, forgetSharedDeliveries, isFamilyStation, familyStations, familyJob, applyFamilyJob, stageInactiveProcessingJobs, applyInactiveProcessorChanges,
     hasPlacement: () => !!placement, cancelPlacement: () => { placement = null; }, outputsFor, canPlace, irrigate, connectedCrops, fertilize, entries: () => buildings, now };
 })();

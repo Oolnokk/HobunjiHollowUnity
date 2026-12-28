@@ -587,10 +587,7 @@
       }
     }
     if (changes.length) {
-      // Monotonic identity, not an hour stamp: switching active characters
-      // can legitimately produce a different patch in the same hour.
-      world.inactivePlotSequence = (Number.isSafeInteger(world.inactivePlotSequence) ? world.inactivePlotSequence : 0) + 1;
-      world.pendingInactivePlotJob = { id: 'plot:' + world.inactivePlotSequence, tiles };
+      if (!window.WorldMetaStore.stageInactiveLayoutPatch(world, { tiles })) return [];
     }
     return changes;
   }
@@ -609,9 +606,31 @@
     } catch (error) { debug.inactivePlotJobs = { ok: false, error: String(error?.message || error) }; }
   }
 
+  function inactiveChoreHour(info) {
+    const profile = window.__hobunjiPlayerProfile;
+    if (window.__hobunjiGameStarted !== true || !profile?.worldId || !profile.characterId || window.CalendarSystem?.getClockAuthority?.() === 'guest') return;
+    try {
+      const editor = window.FarmEditor; // Recover a paid layout operation before making any new inactive claim.
+      if (editor?.flushInactivePlotJob && !editor.flushInactivePlotJob()) return;
+      window.FarmAnimals?.onInactiveHouseholdHour?.(info);
+      if (editor?.flushInactivePlotJob && !editor.flushInactivePlotJob()) return;
+      if (budget()?.inWorkDay?.(Number(info.hour)) && !window.FamilyMeals?.MEALS?.some(meal => meal.hour === Number(info.hour))
+          && window.FarmAccess?.otherHouseholds?.().some(household => Object.values(household.romance.family?.farmChores?.processing || {}).some(assignment => assignment?.workerId))) {
+        if (info.source === 'natural') window.FarmProduction?.tick?.(); // Resolve ready batches on the represented work edge, not a new timer.
+        const result = window.WorldMetaStore?.runInactiveProcessingJobs?.(profile.worldId, profile.characterId, info);
+        debug.inactiveProcessingJobs = result || { ok: false, jobs: [] };
+        if (result?.ok && result.jobs.length) {
+          if (!editor?.flushInactivePlotJob?.()) return;
+          window.FarmPanel?.refreshProductionViews?.();
+        }
+      }
+      inactivePlotHour(info);
+    } catch (error) { debug.inactiveChoreError = String(error?.message || error); }
+  }
+
   function onClockHour(info) {
     if (!deps || !info || !info.source) return;
-    if (info.source === 'natural') { window.FarmAnimals?.onInactiveHouseholdHour?.(info); inactivePlotHour(info); return; } // Active workers walk and work in tick().
+    if (info.source === 'natural') { inactiveChoreHour(info); return; } // Active workers walk and work in tick().
     skippedWorkers = new Set();
     window.FarmProduction?.tick?.(); // Batches that finished during this hour can be collected and refilled.
     choreCache.clear();
@@ -620,8 +639,7 @@
         for (let n = 0; n < SKIPPED_JOBS_PER_HOUR && workSkippedJob(id); n++) skippedWorkers.add(id);
       } catch (error) { console.warn('[NpcFarmPlots] skipped-hour work failed', id, error); }
     }
-    window.FarmAnimals?.onInactiveHouseholdHour?.(info); // Resolve other households after the active household's skipped-hour jobs.
-    inactivePlotHour(info);
+    inactiveChoreHour(info); // Resolve other households after the active household's skipped-hour jobs.
     syncVisuals(deps.getCurrentArea?.());
   }
 
@@ -858,7 +876,7 @@
 
   const api = {
     registersCropSpritePlaceholders: true, // Both gameplay crop producers now notify the sprite bridge.
-    init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore, stageInactivePlotJobs,
+    init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore, stageInactivePlotJobs, hasFamilyChoreClaim: key => choreOwners.has(key),
     targetFor, isWorking, tick, onClockHour, workedSkippedHour: id => skippedWorkers.has(id), invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
     plots: () => [...plotsById.values()],
     snapshot: () => ({

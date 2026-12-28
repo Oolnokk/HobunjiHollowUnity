@@ -315,11 +315,29 @@
       return ok;
     }
     if (inactivePlotReceipt?.key !== key || inactivePlotReceipt.id !== pending.id) {
-      if (!applyFamilyPlotChanges(pending.tiles)) return false;
+      // Each detached transaction changes one layout domain. Validate the
+      // entire patch before mutating live state, then persist its receipt.
+      const tiles = pending.tiles || [], troughs = pending.troughs || [], processors = pending.processors || [];
+      if (!validateInactiveLayoutPatch(saved, pending)) return false;
+      if (tiles.length && !applyFamilyPlotChanges(tiles)) return false;
+      if (troughs.length && !window.FarmAnimals?.applyInactiveTroughChanges?.(troughs)) return false;
+      if (processors.length && !window.FarmProduction?.applyInactiveProcessorChanges?.(processors)) return false;
       inactivePlotReceipt = { key, id: pending.id, pending: true };
     }
     // Do not replay the after-state if the live tile has changed since it was applied.
     return saveFarmLayout() && !store.loadPendingInactivePlotJob(worldId);
+  }
+
+  // Shared check for both pre-payment verification and disk recovery. The
+  // old plot receipt name is retained for already-authored save compatibility.
+  function validateInactiveLayoutPatch(layout, pending) {
+    if (layout?.version !== 3 || !pending?.id) return false;
+    const tiles = pending.tiles || [], troughs = pending.troughs || [], processors = pending.processors || [];
+    if (![tiles, troughs, processors].every(Array.isArray) || [tiles, troughs, processors].filter(list => list.length).length !== 1) return false;
+    return tiles.every(tile => Number.isInteger(tile.c) && Number.isInteger(tile.r) && tile.after)
+      && troughs.every(patch => Array.isArray(patch.after) && layout.buildings?.some(barn => barn.id === patch.id && barn.kind === 'barn' && barn.tier === patch.tier && barn.stage === 'built'))
+      && processors.every(patch => patch.after && Array.isArray(patch.after.queue) && Array.isArray(patch.after.ready)
+        && layout.productionBuildings?.some(entry => entry.id === patch.id && entry.key === patch.key));
   }
 
   function recoverInactivePlotLayout(layout) {
@@ -334,16 +352,20 @@
     }
     // Farm layout is an absolute sparse snapshot. Replace just these cells
     // and moisture entries; preserve all later unrelated construction.
-    if (!Array.isArray(pending.tiles) || pending.tiles.some(tile => !Number.isInteger(tile.c) || !Number.isInteger(tile.r) || !tile.after)) return layout;
-    const edited = new Set(pending.tiles.map(tile => tile.c + ',' + tile.r));
+    if (!validateInactiveLayoutPatch(layout, pending)) return layout;
+    const pendingTiles = pending.tiles || [], pendingTroughs = new Map((pending.troughs || []).map(patch => [patch.id, patch.after]));
+    const pendingProcessors = new Map((pending.processors || []).map(patch => [patch.id, patch.after]));
+    const edited = new Set(pendingTiles.map(tile => tile.c + ',' + tile.r));
     const tiles = (layout.tiles || []).filter(tile => !edited.has(tile.c + ',' + tile.r));
     const water = (layout.water || []).filter(([c, r]) => !edited.has(c + ',' + r));
-    for (const { c, r, after } of pending.tiles) {
+    for (const { c, r, after } of pendingTiles) {
       const { water: moisture, stress, ...fields } = after;
       tiles.push({ c, r, ...fields });
       if (moisture > 0) water.push([c, r, moisture]);
     }
     layout = { ...layout, tiles, water, inactivePlotReceipt: pending.id };
+    if (pendingTroughs.size) layout.buildings = layout.buildings.map(barn => pendingTroughs.has(barn.id) ? { ...barn, troughs: pendingTroughs.get(barn.id) } : barn);
+    if (pendingProcessors.size) layout.productionBuildings = layout.productionBuildings.map(entry => pendingProcessors.has(entry.id) ? { ...entry, ...pendingProcessors.get(entry.id) } : entry);
     try {
       localStorage.setItem(farmLayoutKey(), JSON.stringify(layout));
       store.acknowledgeInactivePlotJob(worldId, pending.id);
@@ -1049,7 +1071,7 @@
     init,
     toggleFarmEditMode, farmEditorSetBrush, applyFarmEditBrush, farmworkTileAccess, unassignedReadyHarvestCount,
     farmLayoutKey, captureFarmLayout, saveFarmLayout, loadFarmLayout, applyFarmLayoutToGrid,
-    commitFamilyHarvest, flushFamilyHarvests, planFamilyPlotChange, applyFamilyPlotChanges, flushInactivePlotJob,
+    commitFamilyHarvest, flushFamilyHarvests, planFamilyPlotChange, applyFamilyPlotChanges, flushInactivePlotJob, validateInactiveLayoutPatch,
     inspectFarmRestore, // Read-only selected-world layout versus live farm comparison for mobile Save Diagnostics.
     cleanupLegacyFarmEntranceRoad, applyFarmLayoutObjects,
     isRestoringLayout: () => _restoringLayoutObjects, // Prevent intermediate house-piece rebuilds from moving furniture during load.
