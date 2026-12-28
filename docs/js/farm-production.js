@@ -318,8 +318,38 @@
     for (const obj of deps?.processingFurnitureObjects || []) if (obj.id === id && obj.familyEligible) return obj;
     return null;
   }
+  // "Any …" ingredient orders, so one assignment covers every species of a fish instead of one exact item.
+  const INPUT_RULES = {
+    'any:raw-fish': { label: 'Any raw fish', methods: ['smoking', 'drying'], match: tags => tags.includes('Fish') && !tags.includes('Processed') },
+    'any:smoked-fish': { label: 'Any smoked fish', methods: ['squeezing'], match: tags => tags.includes('Fish') && tags.includes('Smoked') && !tags.includes('Oil') },
+    'any:fish-oil': { label: 'Any fish oil', methods: ['churning'], match: tags => tags.includes('Fish') && tags.includes('Oil') },
+    // Crops can be ordered before the first harvest is in, and cover bred varieties too.
+    'any:heftroot': { label: 'Any heftroot', methods: ['grinding'], match: (tags, key) => isCrop(key, 'heftroot') },
+    'any:needlegrain': { label: 'Any needlegrain', methods: ['grinding'], match: (tags, key) => isCrop(key, 'needlegrain') },
+  };
+  const isCrop = (key, family) => key === family || (key.startsWith('cv_') && window.CropVarieties?.produceFamily?.(key) === family && !/(Seeds|Seed|Flour)$/.test(key));
+  function stationMethod(id) {
+    const small = smallStation(id);
+    return small ? small.method : catalog[buildings.find(candidate => candidate.id === id)?.key]?.method;
+  }
+  const accepts = (id, itemKey) => {
+    const small = smallStation(id);
+    if (small) return !!small.familyRecipe?.(itemKey)?.length;
+    const entry = buildings.find(candidate => candidate.id === id);
+    return !!(entry && outputsFor(entry.key, itemKey)?.length);
+  };
+  // The stored item an order stands for right now; the same stock always gives the same answer, so a claim stays valid.
+  function resolveInput(id, inputKey, stock) {
+    const rule = INPUT_RULES[inputKey];
+    if (!rule) return stock[inputKey] > 0 ? inputKey : '';
+    return Object.keys(stock).filter(key => !key.startsWith('__') && stock[key] > 0).sort().find(key => {
+      if (!deps.ITEM_DEFS[key]) window.CookingSystem?.hydrateStorageDefinition?.(stock, key);
+      return rule.match(deps.ITEM_DEFS[key]?.tags || [], key) && accepts(id, key);
+    }) || '';
+  }
   function isFamilyStation(id, inputKey = '') {
     if (!deps) return false;
+    if (INPUT_RULES[inputKey]) return INPUT_RULES[inputKey].methods.includes(stationMethod(id));
     const small = smallStation(id);
     if (small) return !inputKey || !!small.familyRecipe?.(inputKey)?.length;
     const entry = buildings.find(candidate => candidate.id === id);
@@ -331,13 +361,18 @@
     const stock = includeInputs ? familyStorageAccess()?.load() || {} : {};
     if (includeInputs) window.CookingSystem?.hydrateStorageDefinitions?.(stock); // Menu-only registration of shared generated ingredients.
     const assignments = window.RomanceFamily?.familyChores?.()?.processing || {};
+    const withRules = (id, inputs, held) => !includeInputs ? inputs : [
+      ...Object.entries(INPUT_RULES).filter(([, rule]) => rule.methods.includes(stationMethod(id))).map(([key, rule]) =>
+        ({ key, label: rule.label, count: Object.keys(held).filter(item => held[item] > 0 && rule.match(deps.ITEM_DEFS[item]?.tags || [], item)).reduce((sum, item) => sum + held[item], 0) })),
+      ...inputs.filter(input => !INPUT_RULES[input.key]),
+    ];
     const stockedKeys = includeInputs ? Object.keys(stock).filter(key => stock[key] > 0) : []; // Read storage once when opening Farmwork.
     const large = buildings.filter(entry => isFamilyStation(entry.id)).map(entry => {
       const selected = assignments[entry.id]?.inputKey;
       const inputs = [...new Set([...stockedKeys, ...(includeInputs && selected ? [selected] : [])])]
         .filter(key => outputsFor(entry.key, key)?.length)
         .map(key => ({ key, label: deps.ITEM_DEFS[key]?.label || key, count: stock[key] || 0 }));
-      return { id: entry.id, label: catalog[entry.key].label, col: entry.col, row: entry.row, inputs };
+      return { id: entry.id, label: catalog[entry.key].label, col: entry.col, row: entry.row, inputs: withRules(entry.id, inputs, stock) };
     });
     for (const obj of deps?.processingFurnitureObjects || []) {
       if (!obj.familyEligible) continue;
@@ -345,21 +380,22 @@
       const inputs = [...new Set([...stockedKeys, ...(includeInputs && selected ? [selected] : [])])]
         .filter(key => obj.familyRecipe?.(key)?.length)
         .map(key => ({ key, label: deps.ITEM_DEFS[key]?.label || key, count: stock[key] || 0 }));
-      large.push({ id: obj.id, label: obj.label, col: obj.col, row: obj.row, inputs });
+      large.push({ id: obj.id, label: obj.label, col: obj.col, row: obj.row, inputs: withRules(obj.id, inputs, stock) });
     }
     return large;
   }
   function familyJob(id, inputKey) {
     const storage = familyStorageAccess();
     if (!storage) return null;
-    if (inputKey && !deps.ITEM_DEFS[inputKey]) window.CookingSystem?.hydrateStorageDefinition?.(storage.load(), inputKey); // Resolve an unknown shared identity only when needed, not every worker tick.
+    if (inputKey && !INPUT_RULES[inputKey] && !deps.ITEM_DEFS[inputKey]) window.CookingSystem?.hydrateStorageDefinition?.(storage.load(), inputKey); // Resolve an unknown shared identity only when needed, not every worker tick.
     if (!isFamilyStation(id, inputKey)) return null;
     const small = smallStation(id);
     if (small) {
       const common = { source: 'processing', key: 'processing:' + id, stationId: id, c: small.col, r: small.row };
       if (small.familyReady?.()) return { ...common, job: 'processingCollect', activity: 'collecting processed goods' };
-      if (small.getJob?.() || small.familyCanLoad?.() === false || !inputKey || !(storage.load()[inputKey] > 0)) return null;
-      return { ...common, job: 'processingLoad', inputKey, activity: 'loading the processor' };
+      if (small.getJob?.() || small.familyCanLoad?.() === false || !inputKey) return null;
+      const itemKey = resolveInput(id, inputKey, storage.load());
+      return itemKey ? { ...common, job: 'processingLoad', inputKey: itemKey, activity: 'loading the processor' } : null;
     }
     const entry = buildings.find(candidate => candidate.id === id);
     const size = footprint(entry.key, entry.rot); // Work at the accessible front edge, rather than inside a building.
@@ -369,8 +405,8 @@
       return { ...common, job: 'processingCollect', activity: 'collecting processed goods' };
     // Never grow unattended queues or consume ingredients other than the selected recipe.
     if (entry.ready.length || entry.queue.length || entry.nextAt != null || !inputKey) return null;
-    if (!(familyStorageAccess().load()[inputKey] > 0)) return null;
-    return { ...common, job: 'processingLoad', inputKey, activity: 'loading the processor' };
+    const itemKey = resolveInput(id, inputKey, storage.load());
+    return itemKey ? { ...common, job: 'processingLoad', inputKey: itemKey, activity: 'loading the processor' } : null;
   }
   function applyFamilyJob(job, inputKey, workerId) {
     const current = familyJob(job.stationId, inputKey);

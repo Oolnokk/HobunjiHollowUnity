@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/farm-expansion.js?v=20261129farmExpansion",
     "js/farm-editor.js?v=20261227hea7163d",
-    "js/farm-plot-editor.js?v=20261224h300e152",
+    "js/farm-plot-editor.js?v=20261228h8b9d85d",
     "js/farmwork-ui.js?v=20261227h6617ce3"
   ]; // Feature-owned script versions; bump these here instead of touching index.html.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

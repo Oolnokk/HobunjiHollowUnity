@@ -407,6 +407,8 @@
       // A claim may have been issued before a layout restore or edit; never let a stale
       // dig claim overwrite a tile now assigned to a planting field.
       const inPlot = plot.tiles.some(tile => tile.c === claim.c && tile.r === claim.r);
+      const info = inPlot && (claim.job === 'till' || claim.job === 'dig') ? tileOf(plot, claim.c, claim.r) : null; // Something may have been built here since the claim.
+      if (info && !(claim.job === 'till' ? info.canTill : info.canDig)) return;
       const allowedJob = plot.kind === 'dig' ? claim.job === 'dig' : ['till', 'seed', 'harvest'].includes(claim.job);
       const authoritative = window.FarmPlotEditor?.plots?.().find(owner => owner.tiles?.some(tile => tile[0] === claim.c && tile[1] === claim.r));
       const crop = claim.job === 'seed' ? seedForTile(plot, claim.c, claim.r) : null;
@@ -439,6 +441,7 @@
   function tick() {
     if (!deps) return;
     window.FarmEditor?.flushFamilyHarvests?.(); // Retry durable harvest deliveries even when no NPC is currently working.
+    if (deps.isPaused?.()) return; // This interval keeps firing behind menus; co-op never reports paused.
     const dt = TICK_MS / 1000;
     const hiredId = budget()?.HIRED_ID;
     if (hiredId && budget().isHired(hiredId) && budget().purse() > 0 && !claims.has(hiredId) && !familyClaims.has(hiredId) && !deps.findWalker?.(hiredId)) targetFor({ id: hiredId }, { familyOnly: true });

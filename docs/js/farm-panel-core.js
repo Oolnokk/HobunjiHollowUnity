@@ -1322,8 +1322,7 @@
       if (status === 'ready' && deps.hasFarmPermission('alterFarm')) {
         const btn = document.createElement('button');
         btn.className = 'settings-small-btn';
-        const job = obj.getJob?.(); // Family batches have a distinct destination even when collected by the player.
-        btn.textContent = job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore' ? 'Store in Farm Storage' : 'Collect';
+        btn.textContent = obj.storesToFarm?.() ? 'Store in Farm Storage' : 'Collect';
         btn.addEventListener('click', () => {
           const result = obj.onAction('obj_process_' + obj.furnitureKey);
           deps.showToast(result.message, result.ok);

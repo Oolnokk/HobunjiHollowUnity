@@ -89,15 +89,17 @@
     deps?.saveNow?.();
     return true;
   }
+  const away = () => !!(window.NpcFollowing?.isCompanion?.(HIRED_ID) || window.RomanceSystem?.isOnDateWith?.(HIRED_ID)); // He cannot mine while he is at your side.
   function miningActive() {
     rollDay();
-    return !!mining && inWorkDay() && minedToday < mining.perDay && canAfford(HIRED_ID, 'mine') && mineFloors().includes(mining.floor);
+    return !!mining && !away() && inWorkDay() && minedToday < mining.perDay && canAfford(HIRED_ID, 'mine') && mineFloors().includes(mining.floor);
   }
   // Called once for every in-game hour crossed (including Sleep/Wait), so ore keeps coming while the player is away.
   function onClockHour(info) {
     rollDay();
     const hour = num(info?.hour, -1);
     if (!mining || !inWorkDay(hour) || minedToday >= mining.perDay) return null;
+    if (away()) { debug.miningBlocked = 'away with you'; return null; }
     if (window.NpcFarmPlots?.isWorking?.(HIRED_ID)) { debug.miningBlocked = 'farm work first'; return null; }
     if (!canAfford(HIRED_ID, 'mine')) { debug.miningBlocked = isHired(HIRED_ID) ? 'out of wages' : 'out of work points'; return null; }
     if (!mineFloors().includes(mining.floor)) { debug.miningBlocked = 'no ladder to that floor'; return null; }

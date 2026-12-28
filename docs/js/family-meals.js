@@ -11,7 +11,8 @@
 // fed when the hour ends, so a blocked path or an unloaded farmhouse cannot stop all farmwork.
 // The pot itself hangs over a hearth (js/hearth-meal-pot.js); it only stands on the floor in a house with no hearth.
 // The pantry, pot queue and menu settings live in the world's Farm Storage record under their own keys, so they
-// belong to the farm and never mix with ordinary storage stock. Also owns the meal pot panel and the bowl meshes.
+// belong to the farm and never mix with ordinary storage stock. The one exception to "pantry only": a favorite the
+// player agreed to may draw what the pantry lacks from Farm Storage. Also owns the meal pot panel and the bowl meshes.
 (() => {
   'use strict';
   if (window.FamilyMeals) return;
@@ -82,7 +83,7 @@
     const cooked = (dish, source) => ({ source, label: dish.label, stars: dish.stars, score: score(dish.definition, dish.stars), effects: dish.effects });
     const favorite = requestedFavorite(data, meal);
     if (favorite) {
-      const dish = cooking().cookFromStock(favorite, data.pantry);
+      const dish = cooking().cookFromStock(favorite, data.pantry, data.store); // Farm Storage supplies what the pantry lacks; saved with the dish.
       if (dish) { delete data.state.request; return cooked(dish, 'request'); }
     }
     const spare = cooking().cookSpare(data.pantry, data.state.next);
@@ -235,7 +236,7 @@
     const { meal, stamp } = upcomingMeal();
     const data = read();
     if (!data.state.cook || data.state.askedStamp === stamp || stocked(data.pot[meal.id]).length) return false;
-    const options = cooking().favoriteRecipes.filter(favorite => cooking().canCookFromStock(favorite, data.pantry));
+    const options = cooking().favoriteRecipes.filter(favorite => cooking().canCookFromStock(favorite, data.pantry, data.store));
     if (!options.length) return false; // Asked later if the pantry is restocked in time.
     configure({ askedStamp: stamp });
     const spouse = spouseId(), mealName = meal.label.toLowerCase();
@@ -264,7 +265,7 @@
     if (now - stockCache.at < 2000 && stockCache.meal === meal.id) return stockCache.value;
     const data = read();
     const value = (data.state.stamp === stampFor(meal) && !!data.state.dish) || !!stocked(data.pot[meal.id]).length
-      || (data.state.cook && (cooking().canCookSpare(data.pantry) || !!requestedFavorite(data, meal) && cooking().canCookFromStock(requestedFavorite(data, meal), data.pantry)));
+      || (data.state.cook && (cooking().canCookSpare(data.pantry) || !!requestedFavorite(data, meal) && cooking().canCookFromStock(requestedFavorite(data, meal), data.pantry, data.store)));
     stockCache = { at: now, meal: meal.id, value };
     return value;
   }
