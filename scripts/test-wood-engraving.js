@@ -33,7 +33,7 @@ assert.strictEqual(red(1, 1), 160, 'untouched wood is unchanged');
 const flat = new Uint8ClampedArray(width * height * 4).fill(200);
 window.WoodEngraving.cutPixels(flat, wood, carved, width, height);
 const values = Array.from(carved.keys()).filter(p => carved[p]).map(p => flat[p * 4]);
-const dark = values.filter(v => v < 190).length; // Halfway between the band (201) and the core (178).
+const dark = values.filter(v => v < 180).length; // Same zone threshold, shifted by the new standard's 10-level reduction in lift.
 assert(dark > 0 && values.length - dark > dark, `band ${values.length - dark} vs core ${dark}`);
 
 // A generated line runs on through the sprite's soft ink edge, not into wood or air.
@@ -66,14 +66,93 @@ assert.strictEqual(r2(2), 240, 'uncarved wood is untouched');
 assert(r2(15) - r2(14) >= 50, 'the 60-step shadow survives');
 assert(Math.abs(r2(16) - r2(15)) <= 3, 'the highlight is planed away');
 // Carve depth is a saved per-carving choice: deeper is darker, and it re-keys caches.
-const { liftFor, depthOf, cacheKey } = window.WoodEngraving;
-assert(liftFor({ depth: 100 }) < liftFor({}) && liftFor({}) < liftFor({ depth: 10 }));
+const { liftFor, depthOf, cacheKey, scaleOf, carvingPattern } = window.WoodEngraving;
+assert.strictEqual(depthOf({ depth: 10 }), 70);
+assert.strictEqual(depthOf({ depth: 50 }), 70);
+assert.strictEqual(depthOf(null), 70);
+assert.strictEqual(liftFor({}), 14, 'matches the old 70% lift');
+assert(liftFor({ depth: 100 }) < liftFor({ depth: 80 }) && liftFor({ depth: 80 }) < liftFor({ depth: 70 }));
 assert.strictEqual(depthOf({ depth: 999 }), 100);
 assert.strictEqual(depthOf({ depth: 'x' }), depthOf(null));
 assert.notStrictEqual(cacheKey({ patternLibraryId: 'a', depth: 20 }), cacheKey({ patternLibraryId: 'a', depth: 80 }));
+assert.strictEqual(cacheKey({ patternLibraryId: 'a', depth: 20 }), cacheKey({ patternLibraryId: 'a', depth: 70 }));
+const authored = Object.freeze({ motifThinPx: -3, meshScale: 1.5, motifUrl: 'test.png' });
+window.PatternLibrary = { getById: () => authored };
+const saved = { patternLibraryId: 'a', meshScale: .4 };
+assert.strictEqual(scaleOf({ patternLibraryId: 'a' }), 1.5, 'older saves retain authored scale');
+assert.strictEqual(scaleOf({ ...saved, meshScale: 99 }), 3.2);
+assert.strictEqual(scaleOf({ ...saved, meshScale: 'bad' }), 1);
+const garmentPattern = carvingPattern(saved, 'clothing');
+assert.strictEqual(garmentPattern.motifThinPx, 5, 'hidden thinning adds to authored signed adjustment');
+assert.strictEqual(garmentPattern.meshScale, .4, 'minimum visible scale stays valid');
+assert.strictEqual(garmentPattern.usageScaleMultiplier, .6, 'hidden scale is applied after the visible clamp');
+assert(Math.abs(carvingPattern(saved, 'tool').usageScaleMultiplier - 1.8) < 1e-9, 'tool compensation is retained');
+assert.strictEqual(carvingPattern({ pattern: {} }, 'clothing').motifThinPx, 8);
+assert.strictEqual(authored.motifThinPx, -3, 'library motif remains unchanged');
+assert.strictEqual(authored.meshScale, 1.5);
+assert.notStrictEqual(cacheKey(saved), cacheKey({ ...saved, meshScale: 2 }), 'scale is part of the visual cache key');
+// Outer frame edits use an instance override and the shared randomizer, never editing the reusable motif.
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/pattern-authoring.js'), 'utf8'), { window });
+const { frameOf, effectivePattern, updateFrame, randomizeCarvingFrame } = window.WoodEngraving;
+const legacy = Object.freeze({ motifUrl: 'legacy.png', repeatMode: 'grid', patternScale: 2, patternRotationDeg: 30, translateX: 5, translateY: -4 });
+window.PatternLibrary = { getById: () => legacy };
+const unframed = { patternLibraryId: 'old', depth: 80, meshScale: 1.2 };
+assert.strictEqual(frameOf(unframed).frameShape, 'square');
+assert.strictEqual(frameOf(unframed).frameScale, 2);
+assert.strictEqual(frameOf(unframed).frameX, 5);
+const adjusted = updateFrame(unframed, { frameShape: 'diamond', frameY: 12 });
+assert.strictEqual(adjusted.patternLibraryId, 'old');
+assert.strictEqual(carvingPattern(adjusted, 'clothing').frameShape, 'diamond');
+assert.strictEqual(carvingPattern(adjusted, 'tool').frameY, 12);
+assert.strictEqual(effectivePattern(adjusted).meshScale, 1.2);
+assert.strictEqual(effectivePattern(adjusted).motifThinPx, undefined, 'editor never sees hidden raster offsets');
+assert.strictEqual(legacy.translateY, -4);
+assert.notStrictEqual(cacheKey(unframed), cacheKey(adjusted));
+const firstRoll = randomizeCarvingFrame(adjusted, () => .5);
+assert.strictEqual(firstRoll.frame.frameScale, 1.4);
+assert.strictEqual(firstRoll.frame.frameRotationDeg, 180);
+assert.strictEqual(firstRoll.frame.frameRandomBaseScale, 2);
+assert.strictEqual(firstRoll.frame.frameShape, 'diamond');
+assert.strictEqual(firstRoll.frame.frameY, 12);
+assert.strictEqual(firstRoll.meshScale, 1.2);
+assert.strictEqual(firstRoll.depth, 80);
+const reopenedRoll = randomizeCarvingFrame(JSON.parse(JSON.stringify(firstRoll)), () => .5);
+assert.strictEqual(reopenedRoll.frame.frameScale, 1.4, 'rerolls never compound shrinkage after save/reopen');
+const manualScale = updateFrame(reopenedRoll, { frameScale: 3 });
+assert.strictEqual(manualScale.frame.frameRandomBaseScale, null);
+assert.strictEqual(randomizeCarvingFrame(manualScale, () => .5).frame.frameScale, 2.1);
+assert.strictEqual(randomizeCarvingFrame(null), null);
 console.log('wood engraving: ok');
 
 // Black ink is left out of the cell stencil, so it walls cells off from each other.
 const art = new Uint8ClampedArray([90, 70, 50, 255, 0, 0, 0, 255, 40, 160, 170, 255, 90, 70, 50, 0]);
 assert.deepStrictEqual(Array.from(window.WoodEngraving.cellStencil(art)).filter((_, i) => i % 4 === 3), [255, 0, 255, 0]);
 console.log('wood engraving cells: ok');
+
+// Material policy: Hachutukara's wooden A layer is not always named "base".
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/config/scratchbones-config.js'), 'utf8'), { window, console });
+const { clothingLayerHasWood, toolGroup, cutPixels } = window.WoodEngraving;
+for (const name of ['grehlr', 'gar-wolf', "uumkao'ii", 'voorg-ass']) {
+  const id = 'festivalmask_' + name;
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../docs/config/cosmetics/clothes/masks/' + id + '.json'), 'utf8'));
+  for (const [role, paletteKey] of Object.entries(config.palette.layers)) {
+    assert.strictEqual(clothingLayerHasWood(id, config, { role, paletteKey }), paletteKey === 'A', id + ':' + role);
+  }
+}
+assert(clothingLayerHasWood('ordinary_wood', {material:'wood'}, {paletteKey:null}), 'whole wooden legacy clothing remains eligible');
+assert(!clothingLayerHasWood('ordinary_wood', {material:'wood'}, {materialKind:'cloth',paletteKey:'B'}), 'explicit cloth layer overrides wood garment');
+assert(clothingLayerHasWood('mixed', {material:'cloth'}, {materialKind:'wood',paletteKey:'B'}), 'explicit wooden component works even outside channel A');
+assert(!clothingLayerHasWood('normal_cloth', {material:'cloth'}, {paletteKey:'A'}));
+assert(!clothingLayerHasWood('festivalmask_grehlr', {material:'cloth'}, {paletteKey:'A',materialKind:'metal'}));
+assert.strictEqual(toolGroup({slots:['instrument']}),'Instruments');
+assert.strictEqual(toolGroup({isInstrument:true}),'Instruments');
+assert.strictEqual(toolGroup({slots:['weapon']}),'Weapons / Tools');
+
+const dyed = new Uint8ClampedArray(width * height * 4), rawShade = new Uint8ClampedArray(dyed.length);
+for (let i=0;i<dyed.length;i+=4) { dyed.set([80,65,50,255],i);rawShade.set([160,160,160,255],i); }
+cutPixels(dyed, wood, carved, width, height, { outline, shadingData:rawShade, lift:0 });
+assert(rawShade[(15*width+15)*4] < rawShade[(1*width+1)*4], 'weaving shade source receives the cut');
+assert.strictEqual(rawShade[(1*width+1)*4],160,'uncarved raw shading stays exactly unchanged');
+assert.strictEqual(rawShade[(5*width+15)*4],0,'both surfaces share an engraved outline');
+assert.strictEqual(dyed[(5*width+15)*4],0);
+console.log('wood engraving material layers and shared shading: ok');

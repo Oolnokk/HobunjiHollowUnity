@@ -121,5 +121,20 @@
     return best || (retained ? selected : null);
   }
 
-  root.AutoTargetCycle = { next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
+  // Momentary breather after the locked creature dies, before game.js may hand the lock to another enemy.
+  // game.js keeps the dead creature selected while this holds, and only ticks it outside lunges.
+  const KILL_PAUSE_S = 0.6;
+  let victim = null, pauseLeftS = 0;
+  const killPause = {
+    holds(target) { // True while this selected target is dead and its pause is still running.
+      if (!target || !(target.health <= 0)) return false;
+      if (victim !== target) { victim = target; pauseLeftS = KILL_PAUSE_S; }
+      return pauseLeftS > 0;
+    },
+    tick(dt) { pauseLeftS = Math.max(0, pauseLeftS - Math.max(0, Number(dt) || 0)); },
+    pending: () => pauseLeftS > 0,
+    seconds: KILL_PAUSE_S,
+  };
+
+  root.AutoTargetCycle = { killPause, next, nextDirectional, manualHudTarget, HUD_ACQUIRE_RAD, HUD_RETAIN_RAD };
 })(typeof window !== 'undefined' ? window : globalThis);

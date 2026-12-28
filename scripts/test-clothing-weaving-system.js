@@ -141,6 +141,19 @@ vm.runInContext(fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8'), c
 
 const api = windowStub.ClothingWeavingSystem;
 assert(api, 'ClothingWeavingSystem exported');
+// Both the flat preview and the portrait URL registry must follow the same physical material.
+vm.runInContext(fs.readFileSync('docs/js/wood-engraving.js', 'utf8'), context);
+windowStub.ClothingDyeGroups = { groupFor: id => id.startsWith('festivalmask_') ? 'varnish' : 'cloth' };
+for (const id of ['festivalmask_grehlr','festivalmask_gar-wolf',"festivalmask_uumkao'ii",'festivalmask_voorg-ass']) {
+  const cfg = JSON.parse(fs.readFileSync('docs/config/cosmetics/clothes/masks/' + id + '.json', 'utf8'));
+  const urls = api.__test.woodLayerUrlsForCosmetic(id, cfg);
+  for (const species of ['mao-ao','mashtzarr']) for (const gender of ['male','female']) {
+    for (const layer of api.__test.resolveIconLayerUrls(cfg, species, gender)) {
+      assert.strictEqual(urls.has(layer.url), layer.paletteKey === 'A', id + ' ' + species + ' ' + gender + ' ' + layer.role);
+    }
+  }
+}
+delete windowStub.ClothingDyeGroups;
 // Clothing icon compositor must follow the same species+gender fallback as world portraits,
 // including in authoring tools that load the compositor before portrait-utils.
 const bowlCfg = JSON.parse(fs.readFileSync('docs/config/cosmetics/kenk_bowlkasa.json', 'utf8')); // Actual authored Bowl-Kasa variants, not a second stock definition.
@@ -925,7 +938,7 @@ assert.match(metalPatternSource, /colorFillApi\(\)\.hsvValueFillPixels/,
   'tool metal and verdigris value-preserving fills use the same ColorFill module');
 assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?sampleMask: garmentMask,[\s\S]*?applyMask: primaryApply,/,
   'woven motif color samples the whole authored cloth/body region separately from the motif paint mask');
-assert.match(source, /applyPatternStackToTintedImage\((?:tinted|decorated), patterns, colorHex, prefix, img, 'woven-motif', rasterOptions\)/,
+assert.match(source, /applyPatternStackToTintedImage\(decorated, patterns, colorHex, rasterPrefix, shadingSource, 'woven-motif', rasterOptions\)/,
   'runtime woven portrait composition passes both optional pattern slots, original authored raster, clothing diagnostic label, and scheduling options');
 assert.match(source, /clearanceWidth:overpassIndex>=0\?scaledOutlineWidth\([^\n]+\)\*overpassClearanceMultiplier\(active\[overpassIndex\]\?\.pattern\)/,
   'shared compositor punches the primary with the authored overpass clearance multiplier');
@@ -1137,8 +1150,8 @@ assert.equal(api.__test.directTrimAuthoredOutlinePixel(255, 29), false, 'solid n
 assert.match(source, /const directMaskPass = exactDirectMaskPass\(active\)[\s\S]*?const pad = patternWorkPad\(directMaskPass\)/, 'production compositor routes exact masks through the zero-padding helper');
 assert.match(source, /const off = patternCellOffset\(cellLabels\[p\], directMaskPass \|\| anchored\[patternIndex\] \|\| continuousSurface\)/, 'production sampling preserves exact-mask alignment and opts coat extensions into one atlas origin');
 assert.match(source, /patternGarmentPixelEligible\(shadeSourceData\[i \+ 3\], maxChannel, directMaskPass\)/, 'production trim eligibility uses alpha-only direct-mask semantics instead of the generic darkness gate');
-assert.match(source, /directTrimOutlineSurfacePixelEligible\(shadeSourceData\[i \+ 3\], maxChannel\)/, 'production direct trim builds a stricter solid non-near-black surface specifically for generated outline geometry');
-assert.match(source, /directTrimAuthoredOutlinePixel\(shadeSourceData\[i \+ 3\], maxChannel\)/, 'production direct trim identifies the sprite existing dark\/anti-aliased border separately from trim fill');
+assert.match(source, /directTrimOutlineSurfacePixelEligible\(shadeSourceData\[i \+ 3\], originalMax\)/, 'production direct trim builds a stricter solid non-near-black surface specifically for generated outline geometry');
+assert.match(source, /directTrimAuthoredOutlinePixel\(shadeSourceData\[i \+ 3\], originalMax\)/, 'production direct trim identifies the sprite existing dark\/anti-aliased border separately from trim fill');
 assert.match(source, /outlinePatternMask = new Uint8Array\(combinedMask\.length\)/, 'generated direct-trim outline seeds are restricted to structural cloth even though trim color may cover broader alpha-only pixels');
 assert.match(source, /suppressGeneratedOutlineAgainstAuthoredOutline\(outlineMask, directAuthoredOutlineMask, width, height\)/, 'final direct-trim border removes pixels touching the existing authored garment outline to prevent a doubled black edge');
 assert.match(source, /trimPatternOverride/, 'production clothing renderer accepts an unsaved trim draft so the dev editor previews the exact runtime path');

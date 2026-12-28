@@ -22,7 +22,7 @@
 (() => {
   'use strict';
   const TUNING = Object.freeze({
-    maxCharges: 6, rechargeS: 20, // Twenty seconds per spent charge; reserves reward restrained deployment.
+    maxCharges: 6, rechargeS: 10, // Ten seconds per spent charge; reserves reward restrained deployment.
     maxActive: 6, // Raising another collapses the oldest.
     height: 1.65, // World units. The tallest playable character, the male Longoran, stands 1.56.
     slantDeg: 22, // The back panel's lean from upright.

@@ -2029,7 +2029,8 @@
             if (key === 'gold') {
               window.WorldPopupText.queueReward('currency', `${delta > 0 ? '+' : '-'}${Math.abs(delta)}g`);
             } else if (delta > 0) {
-              const def = ITEM_DEFS[key];
+              // Bound weapons encode their whole record in the key; some paths fill the bag before naming it.
+              const def = ITEM_DEFS[key] || window.HarlyaoRelics?.ensureBoundItemDef?.(key);
               window.CompendiumDiscovery?.inventoryItem?.(key, def);
               window.WorldPopupText.queueReward('loot', `+${delta} ${def?.label || key}`);
             }
@@ -6832,6 +6833,7 @@
       let mobileAutoBlockedS = 0; // Grace time before an unreachable lock yields to manual aim.
       let mobileAutoElevation = 0; // Debug: world-space target height relative to player body center.
       let mobileAutoCameraTarget = null; // Creature actually driving the current camera pose.
+      let mobileAutoLungeHoldFrom = null; // Player position at the previous held frame of a lunge.
       let mobileAutoTrackingFrame = -1; // Prevents stale writes on paused/loading frames.
       const AUTO_TARGET_BLOCK_GRACE_S = 1.25; // Brief cover retains a lock; permanent cover does not trap the camera.
       const AUTO_TARGET_MAX_ORBIT_PITCH_DEG = 80; // Auto tracking never enters the manual camera's exact vertical poles.
@@ -6913,13 +6915,18 @@
       }
 
       function updateMobileAutoTargetCamera(dt) {
+        if (!player.lunging) window.AutoTargetCycle?.killPause.tick(dt); // A kill mid-lunge still gets its full pause after landing.
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
-        if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
+        if (desktopLockOnActive && !target && !window.AutoTargetCycle?.killPause.pending()) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
           || farmEditMode || characterViewMode.enabled || cutscenePreviewActive || window.AuthoredCutsceneRuntime?.isActive?.()
           || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
           || window.Fishing?.state?.active || window.MusicMinigame?.state?.active
           || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.(); // Scripted/menu/editor camera owners remain authoritative.
+        // A lunge in progress keeps its heading: the camera does not turn toward the current or a
+        // newly selected target until the lunge finishes or is cancelled.
+        if (!suppressed && player.lunging) { holdAutoTargetCameraForLunge(); return; }
+        mobileAutoLungeHoldFrom = null;
         mobileAutoCameraActive = false;
         mobileAutoCameraResponseS = 0;
         if (suppressed) { resetAutoTargetCameraTracking(); return; }
@@ -6997,13 +7004,27 @@
         _cachedPerspectiveTargetAt = -1;
       }
 
+      // Orbit offsets are simply left alone. An elevated view's look point travels with the player so
+      // that its heading stays fixed too, instead of swivelling around a stationary world point.
+      function holdAutoTargetCameraForLunge() {
+        if (!mobileAutoCameraActive) return;
+        const at = { x: player.x / TILE, y: Number(player.lungeFlightWorldY ?? player.physicalFeetY) || 0, z: player.y / TILE };
+        if (mobileAutoLungeHoldFrom && mobileAutoLookInitialized) {
+          mobileAutoLookWorld.set(mobileAutoLookWorld.x + at.x - mobileAutoLungeHoldFrom.x,
+            mobileAutoLookWorld.y + at.y - mobileAutoLungeHoldFrom.y, mobileAutoLookWorld.z + at.z - mobileAutoLungeHoldFrom.z);
+        }
+        mobileAutoLungeHoldFrom = at;
+        mobileAutoLookBlend = 0;
+        mobileAutoTrackingFrame = gameFrameSerial;
+      }
+
       function clampAutoTargetOrbitPitch(offset, base) {
         return clampCameraPitchOffsetDeg(Math.max(-AUTO_TARGET_MAX_ORBIT_PITCH_DEG - base, Math.min(AUTO_TARGET_MAX_ORBIT_PITCH_DEG - base, offset)), base);
       }
 
       function applyElevatedAutoTargetLook(safe, lookY, azimuth) {
         if (!mobileAutoCameraActive || !mobileAutoElevatedTarget || mobileAutoTrackingFrame !== gameFrameSerial
-          || mobileAutoCameraTarget !== manualAutoTarget) return false; // No stale writes after switch, release or pause.
+          || (mobileAutoCameraTarget !== manualAutoTarget && !player.lunging)) return false; // No stale writes after switch, release or pause; a lunge holds the old view.
         if (!mobileAutoLookInitialized) {
           mobileAutoLookWorld.set(safe.lookAtX, lookY, safe.lookAtZ);
           mobileAutoLookInitialized = true;
@@ -7272,6 +7293,7 @@
           if (!preview) manualAutoTarget = null;
           return null;
         }
+        if (!preview && window.AutoTargetCycle?.killPause.holds(manualAutoTarget)) return null; // Brief pause after a kill; the succession below runs once it ends.
         if (!preview && manualAutoTarget && manualAutoTarget.health <= 0) {
           const threatRange = autoTargetRetentionRange(); // Hostiles pursuing the player can inherit a fallen lock within its retention range.
           let closestThreat = null, closestDistance = Infinity; // Nearest actual player threat wins, not passive prey or an ecology fight.
