@@ -821,43 +821,104 @@
       if (!groups) return null;
       batchSlots[slot.id] = { key, stars: groups[0].stars };
     }
-    const selections = recipe.slots.map(slot => ({ slot, selected: batchSlots[slot.id] })).filter(entry => entry.selected);
-    if (!selections.length) return null;
-    const stars = Math.max(1, Math.min(5, Math.round(selections.reduce((sum, { selected }) => sum + selected.stars, 0) / selections.length))); // The pantry's grades, not the player's Cooking skill.
-    const dish = buildDish(recipe, batchSlots, selections, stars);
+    const dish = finishStockDish(recipe, batchSlots);
+    if (!dish) return null;
     for (const key of Object.keys(store)) delete store[key];
     Object.assign(store, next);
     return dish;
   }
 
-  function cookFromStock(favorite, store) {
+  // Butter and margarine are one product under many keys (one per source milk or fish), so a favorite takes any of them.
+  const productFamily = key => deps.ITEM_DEFS[key]?.processingProductKey || /^(butter|margarine|stinkButter|uumkaoiiCheese)(__p|$)/.exec(key || '')?.[1] || '';
+
+  // `fallback` (Farm Storage, where the family delivers what they make) covers whatever `store` (the pantry) lacks.
+  function cookFromStock(favorite, store, fallback = null) {
     const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);
     if (!recipe || !store || !recipeKnown(recipe)) return null;
     hydrateStorageDefinitions(store);
-    return cookStock(recipe, store, slot => favorite.ingredients?.[slot.id]);
+    const sources = [store, fallback].filter(Boolean).map(source => ({ source, next: { ...source } }));
+    if (fallback) hydrateStorageDefinitions(fallback);
+    const batchSlots = {};
+    for (const slot of recipe.slots) {
+      const wanted = favorite.ingredients?.[slot.id];
+      if (!wanted) { if (slot.required) return null; continue; }
+      const family = productFamily(wanted);
+      const held = ({ next }, key) => next[key] > 0 && ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot);
+      let from = sources.find(entry => held(entry, wanted)), key = from && wanted;
+      if (!key && family) {
+        for (const entry of sources) {
+          key = Object.keys(entry.next).sort().find(item => !item.startsWith('__') && productFamily(item) === family && held(entry, item));
+          if (key) { from = entry; break; }
+        }
+      }
+      const groups = key && takeStorageQuality(from.next, key, 1);
+      if (!groups) return null;
+      batchSlots[slot.id] = { key, stars: groups[0].stars };
+    }
+    const dish = finishStockDish(recipe, batchSlots);
+    if (!dish) return null;
+    for (const { source, next } of sources) { for (const key of Object.keys(source)) delete source[key]; Object.assign(source, next); }
+    return dish;
+  }
+  function finishStockDish(recipe, batchSlots) {
+    const selections = recipe.slots.map(slot => ({ slot, selected: batchSlots[slot.id] })).filter(entry => entry.selected);
+    if (!selections.length) return null;
+    const stars = Math.max(1, Math.min(5, Math.round(selections.reduce((sum, { selected }) => sum + selected.stars, 0) / selections.length))); // The stored grades, not the player's Cooking skill.
+    return buildDish(recipe, batchSlots, selections, stars);
   }
 
-  // Any known recipe made only from ingredients no saved favorite calls for, so the household never eats into them.
-  // Finished meals come before bases (bread, noodles, mayonnaise), rotating from `start`.
-  function cookSpare(store, start = 0) {
+  // What one unit adds to a dish's potluck score (family work points), at the best grade held, which is the one taken.
+  function spareIngredientPoints(store, key) {
+    const bucket = storageQualityBucket(store, key);
+    const stars = [5, 4, 3, 2, 1].find(tier => bucket[tier] > 0) || 1;
+    const contest = window.FestivalPotluckContest;
+    return stars * (contest?.processingMultiplier?.(key, deps.ITEM_DEFS) ?? 1) * (contest?.ingredientRarity?.(key, deps.ITEM_DEFS) ?? 1);
+  }
+
+  // The highest-scoring way to fill `recipe` from `ranked` ([key, points], best first), within the stock held.
+  function bestSpareFill(recipe, store, ranked) {
+    const options = recipe.slots.map(slot => {
+      const fits = ranked.filter(([key]) => ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot))
+        .slice(0, recipe.slots.length); // The other slots can use up at most this many better choices.
+      return slot.required ? fits : [...fits, null];
+    });
+    const used = {}, picks = [];
+    let best = null;
+    (function fill(index, points) {
+      if (index === recipe.slots.length) {
+        if (picks.some(Boolean) && (!best || points > best.points)) best = { points, picks: [...picks] };
+        return;
+      }
+      for (const option of options[index]) {
+        const key = option?.[0];
+        if (key && (used[key] || 0) >= store[key]) continue;
+        if (key) used[key] = (used[key] || 0) + 1;
+        picks[index] = key || null;
+        fill(index + 1, points + (option?.[1] || 0));
+        if (key) used[key]--;
+      }
+    })(0, 0);
+    return best;
+  }
+
+  // The most work points the pantry can make from ingredients no saved favorite calls for, so the household never eats into them.
+  function cookSpare(store) {
     if (!store) return null;
     hydrateStorageDefinitions(store);
     const reserved = new Set(favoriteRecipes.flatMap(entry => Object.values(entry.ingredients)));
-    const pick = (slot, stock) => Object.keys(stock)
-      .filter(key => !key.startsWith('__') && stock[key] > 0 && !reserved.has(key) && ingredientMatchesSlot(deps.ITEM_DEFS[key], key, slot))
-      .sort((a, b) => stock[b] - stock[a] || a.localeCompare(b))[0]; // Use up the largest surplus first.
-    const known = data().recipes.filter(recipeKnown);
-    for (const bases of [false, true]) {
-      const group = known.filter(recipe => !!recipe.inventoryCategories?.length === bases);
-      for (let step = 0; step < group.length; step++) {
-        const index = (start + step) % group.length;
-        const dish = cookStock(group[index], store, pick);
-        if (dish) return { dish, next: (index + 1) % group.length };
-      }
+    const ranked = Object.keys(store).filter(key => !key.startsWith('__') && store[key] > 0 && !reserved.has(key) && deps.ITEM_DEFS[key])
+      .map(key => [key, spareIngredientPoints(store, key)])
+      .sort((a, b) => b[1] - a[1] || store[b[0]] - store[a[0]] || a[0].localeCompare(b[0])); // Equal points: use up the largest surplus first.
+    let best = null;
+    for (const recipe of data().recipes.filter(recipeKnown)) {
+      const fill = bestSpareFill(recipe, store, ranked);
+      if (fill && (!best || fill.points > best.points)) best = { recipe, ...fill };
     }
-    return null;
+    if (!best) return null;
+    const dish = cookStock(best.recipe, store, slot => best.picks[best.recipe.slots.indexOf(slot)]);
+    return dish && { dish };
   }
-  const canCookFromStock = (favorite, store) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {}))); // Dry run on a copy.
+  const canCookFromStock = (favorite, store, fallback = null) => !!cookFromStock(favorite, JSON.parse(JSON.stringify(store || {})), fallback && JSON.parse(JSON.stringify(fallback))); // Dry run on copies.
   const canCookSpare = store => !!cookSpare(JSON.parse(JSON.stringify(store || {})));
   function favoriteLabel(favorite) {
     const recipe = data().recipes.find(entry => entry.id === favorite?.recipeId);

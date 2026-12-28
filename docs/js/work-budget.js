@@ -24,6 +24,9 @@
   let purse = 0; // Taku'a's prepaid wages in gold.
   let mining = null; // { floor, perDay } or null
   let minedToday = 0;
+  let log = {}; // day -> worker id -> what they did -> { count, points }; the Household tab's last-week list.
+  const LOG_DAYS = 7;
+  const JOB_NAME = { till: 'Tilled soil', dig: 'Dug a trench', seed: 'Sowed seeds', harvest: 'Harvested a crop', livestockFeed: 'Fed livestock', livestockPet: 'Petted livestock', livestockCollect: 'Collected livestock goods', processingLoad: 'Loaded a processor', processingCollect: 'Collected processed goods', mine: 'Mined ore' };
   const debug = { lastCharge: null, lastMine: null, miningBlocked: '' };
 
   const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -47,12 +50,28 @@
     return energy[id] - before;
   }
   const canAfford = (id, job) => remaining(id) >= costOf(job);
-  function charge(id, job) {
+  const trimLog = () => { for (const key of Object.keys(log)) if (Number(key) <= day - LOG_DAYS) delete log[key]; };
+  // Family only: the hired hand is paid wages, not household work points.
+  function record(id, what, points = 0, count = 1) {
+    if (!id || !what || isHired(id)) return;
+    rollDay(); trimLog();
+    const entry = (((log[day] ||= {})[id] ||= {})[what] ||= { count: 0, points: 0 });
+    entry.count += count; entry.points += points;
+  }
+  // Newest day first: [{ day, members: { id: [{ what, count, points }] } }].
+  function activity() {
+    rollDay(); trimLog();
+    return Object.keys(log).map(Number).sort((a, b) => b - a).map(key => ({ day: key, members: Object.fromEntries(Object.entries(log[key])
+      .map(([id, things]) => [id, Object.entries(things).map(([what, entry]) => ({ what, ...entry }))])) }));
+  }
+  const itemName = key => deps?.itemLabel?.(key) || key;
+  function charge(id, job, detail = null) {
     if (!id) return false;
     rollDay();
     const cost = costOf(job);
     if (isHired(id)) purse = Math.max(0, purse - cost * GOLD_PER_POINT);
     else energy[id] = Math.max(0, remaining(id) - cost);
+    record(id, detail?.label || JOB_NAME[job] || job, cost, detail?.count || 1);
     debug.lastCharge = { id, job, cost };
     changed();
     return true;
@@ -89,16 +108,19 @@
     deps?.saveNow?.();
     return true;
   }
+  const away = () => !!(window.NpcFollowing?.isCompanion?.(HIRED_ID) || window.RomanceSystem?.isOnDateWith?.(HIRED_ID)); // He cannot mine while he is at your side.
   function miningActive() {
     rollDay();
-    return !!mining && inWorkDay() && minedToday < mining.perDay && canAfford(HIRED_ID, 'mine') && mineFloors().includes(mining.floor);
+    return !!mining && !away() && inWorkDay() && minedToday < mining.perDay && canAfford(HIRED_ID, 'mine') && mineFloors().includes(mining.floor);
   }
   // Called once for every in-game hour crossed (including Sleep/Wait), so ore keeps coming while the player is away.
   function onClockHour(info) {
     rollDay();
     const hour = num(info?.hour, -1);
     if (!mining || !inWorkDay(hour) || minedToday >= mining.perDay) return null;
-    if (window.NpcFarmPlots?.isWorking?.(HIRED_ID)) { debug.miningBlocked = 'farm work first'; return null; }
+    if (away()) { debug.miningBlocked = 'away with you'; return null; }
+    const farming = info.source && info.source !== 'natural' ? window.NpcFarmPlots?.workedSkippedHour?.(HIRED_ID) : window.NpcFarmPlots?.isWorking?.(HIRED_ID); // A skipped hour is judged by what he actually did in it.
+    if (farming) { debug.miningBlocked = 'farm work first'; return null; }
     if (!canAfford(HIRED_ID, 'mine')) { debug.miningBlocked = isHired(HIRED_ID) ? 'out of wages' : 'out of work points'; return null; }
     if (!mineFloors().includes(mining.floor)) { debug.miningBlocked = 'no ladder to that floor'; return null; }
     const oreKey = window.TownMine?.rollHiredOre?.(mining.floor);
@@ -111,7 +133,7 @@
     if (count < 1) { debug.miningBlocked = 'bag full'; return null; } // Never charge for ore that would be thrown away.
     deps.inventory[itemKey] = num(deps.inventory[itemKey]) + count;
     minedToday += 1;
-    charge(HIRED_ID, 'mine');
+    charge(HIRED_ID, 'mine', { label: `Mined ${itemName(itemKey)}`, count });
     window.TownMine?.recordHeldOres?.([oreKey]); // First sight of an ore unlocks its recipes.
     debug.miningBlocked = ''; debug.lastMine = { itemKey, count, floor: mining.floor };
     deps.refreshInventory?.();
@@ -120,19 +142,20 @@
     return debug.lastMine;
   }
 
-  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday }; }
+  function serialize() { rollDay(); return { day, energy: { ...energy }, purse, mining: mining ? { ...mining } : null, minedToday, log: JSON.parse(JSON.stringify(log)) }; }
   function restore(saved) {
     day = num(saved?.day);
     energy = saved?.energy && typeof saved.energy === 'object' ? { ...saved.energy } : {};
     purse = Math.max(0, Math.floor(num(saved?.purse)));
     mining = saved?.mining?.floor ? { floor: Number(saved.mining.floor), perDay: Number(saved.mining.perDay) || MINE_PER_DAY[1] } : null;
     minedToday = Math.max(0, num(saved?.minedToday));
+    log = saved?.log && typeof saved.log === 'object' ? JSON.parse(JSON.stringify(saved.log)) : {};
   }
 
   window.WorkBudget = {
     HIRED_ID, HIRED_NAME, HIRED_QUALITY_LEVEL, GOLD_PER_POINT, COSTS, MINE_PER_DAY, WORK_DAY,
     init, isHired, costOf, capacity, remaining, feed, canAfford, charge, inWorkDay,
-    deposit, withdraw, purse: () => purse,
+    deposit, withdraw, purse: () => purse, record, activity, itemName,
     mining: () => mining && { ...mining }, mineFloors, setMining, miningActive, onClockHour,
     serialize, restore, snapshot: () => ({ ...serialize(), debug: { ...debug } }),
   };

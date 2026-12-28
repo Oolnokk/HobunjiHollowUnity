@@ -285,7 +285,7 @@
       for (let i = 0; i < SLOTS; i += 1) {
         html += `<select data-fplotworker="${i}" aria-label="${i === 0 ? 'Does the work' : `Backup ${i}`}"><option value="">${i === 0 ? 'Assign who does the work…' : `Backup ${i}…`}</option>${people.map(person => `<option value="${esc(person.id)}" ${ap.workers[i] === person.id ? 'selected' : ''}>${esc(person.name)}</option>`).join('')}</select>`;
       }
-      html += `<div style="font-size:11px;opacity:.7">${ap.kind === 'till' ? 'They till, sow and harvest. Seeds come from Farm Storage; graded harvests go to your bag.' : 'They keep the trenches dug.'} Tiles you paint into an assigned group are theirs to work.</div></div>`;
+      html += `<div style="font-size:11px;opacity:.7">${ap.kind === 'till' ? 'They till, sow and harvest. Seeds come from Farm Storage, and graded harvests go back into it.' : 'They keep the trenches dug.'} Tiles you paint into an assigned group are theirs to work.</div></div>`;
     }
     el.innerHTML = html;
     el.querySelectorAll('[data-fplot]').forEach(node => node.addEventListener('click', event => {

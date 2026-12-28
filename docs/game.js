@@ -3330,7 +3330,13 @@
           return { ok: true, started: true, durationHours };
         }
         let nextFamilyDeliveryHour = -Infinity; // Dedicated vat retry cadence; no repeated storage writes every rendered frame.
-        function usesSharedOutput() { return !!job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore'; }
+        // Every batch goes to Farm Storage, however it was loaded. The Pack is only the fallback for a player without
+        // storage permission, or an output the shared ledger cannot hold.
+        function usesSharedOutput() {
+          if (job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore') return true;
+          return !!job?.outputs?.length && !!window.FarmProduction?.familyStorageAccess?.()
+            && !job.outputs.some(output => window.AlchemySystem?.parseBrewedItemKey?.(output.key) || window.AnimalHides?.isHide?.(output.key));
+        }
         function finishSharedJob(notify = true) {
           if (!job || !hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
           const production = window.FarmProduction;
@@ -3356,11 +3362,11 @@
           return { ok: true, message };
         }
         function collectAutomaticFamilyOutput() {
-          if (job?.source !== 'family' || jobRemainingHours() > 0) return false; // Generic chore batches still wait for their worker's actual collection claim.
+          if (job?.kind !== 'timed' || familyBatch() || !usesSharedOutput() || jobRemainingHours() > 0) return false; // Generic chore batches still wait for their worker's actual collection claim.
           const hour = window.ItemProcessing?.gameHour?.();
           if (!Number.isFinite(hour) || hour < nextFamilyDeliveryHour) return false;
           nextFamilyDeliveryHour = hour + 0.125;
-          return finishSharedJob(false).ok;
+          return finishSharedJob(job.source !== 'family').ok; // A batch you loaded yourself says where it went.
         }
         function familyBatch() { return job?.source === 'family-chore'; } // Generic family assignments collect their own finished batch.
         function familyOutputFits() {
@@ -3405,8 +3411,8 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (job?.source === 'family') collectAutomaticFamilyOutput();
-          else if (job?.kind === 'timed' && !familyBatch() && !job.sharedDelivery && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
+          if (usesSharedOutput()) collectAutomaticFamilyOutput(); // Also runs from FarmProduction's tick while you are away from the farm.
+          else if (job?.kind === 'timed' && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
           if (burstRemaining > 0) burstRemaining = Math.max(0, burstRemaining - dt);
@@ -3456,6 +3462,7 @@
             return !!worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id));
           },
           familyReady() { return !!job && !!job.outputs?.length && jobRemainingHours() <= 0; },
+          storesToFarm: usesSharedOutput, // The Farm panel labels its collect button with the real destination.
           collectAutomaticFamilyOutput,
           startFamilyJob(itemKey, workerId) {
             if (!obj.familyEligible || !obj.familyCanLoad() || job || !workerId || !hasFarmPermission('storage')) return { ok: false };
@@ -30501,8 +30508,9 @@
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
+        window.FamilyMeals?.onClockHour?.(info); // Skipped meals are served before the work they pay for; also clears the table and feeds late diners.
+        window.NpcFarmPlots?.onClockHour?.(info); // Farm work for hours skipped by Sleep/Wait; before mining, which yields to it.
         window.WorkBudget?.onClockHour?.(info); // Hired mining, including hours skipped by Sleep/Wait.
-        window.FamilyMeals?.onClockHour?.(info); // Clears the table after a meal hour and feeds anyone who missed their chair.
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
         // (the pipeline runs onDay first), so crops are not ticked a second time here.
         if (info.hour === MORNING_HOUR) { window.WeatherFX.checkForMajorStorm(); worldObjectMorningTick(); }
@@ -32389,21 +32397,25 @@
         // tool/item wheel, so it commits via releaseSelection() below
         // (whichever entry mouse-drag/scroll last highlighted) instead of
         // close()'s "already applied live, just dismiss" behavior.
-        c: { down: false, held: false, timer: null, arc: 'utilities' },
+        c: { down: false, held: false, timer: null, arc: 'utilities', tapDeadline: 0 }, // Captured for Utility so a late timer cannot turn a long hold into a tap.
       };
       function openDesktopHoldArc(key) {
         if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return;
         const state = desktopHoldKeys[key];
-        if (!state || !state.down) return;
-        state.held = true;
+        if (!state || !state.down) return false;
         if (state.arc === 'utilities') {
+          const arch = window._desktopSelectionArc; // Never replace, or navigate, an unrelated arch.
+          if (state.held) return arch?.currentMode?.() === 'entries:utilities';
+          if (!arch?.openUtilities?.()) return false;
+          state.held = true;
           // Same reasoning as CookingSystem's setInteractionBlocked above —
           // no visible cursor to pick a wedge with under cursor-less camera
           // Pointer Lock otherwise.
           releaseShoulderSurfPointerLock();
-          window._desktopSelectionArc?.openUtilities();
+          return true;
         }
-        else if (state.arc === 'item' && activeTool === 'ranged') window._desktopSelectionArc?.openAmmo();
+        state.held = true;
+        if (state.arc === 'item' && activeTool === 'ranged') window._desktopSelectionArc?.openAmmo();
         else if (state.arc === 'item') window._desktopSelectionArc?.openItem();
         else window._desktopSelectionArc?.openTool();
       }
@@ -32412,23 +32424,28 @@
         if (!state || state.down || event.repeat) return;
         state.down = true;
         state.held = false;
-        state.timer = setTimeout(() => openDesktopHoldArc(key), desktopTapWindowMs());
+        const holdMs = desktopTapWindowMs(); // Freeze the delay for this physical press.
+        if (key === 'c') state.tapDeadline = performance.now() + holdMs;
+        state.timer = setTimeout(() => openDesktopHoldArc(key), holdMs);
       }
-      function routeDesktopHoldKey(key, event) {
-        if (event.repeat || heldOverflowSelection || window._desktopSelectionArc?.entryControllerStick?.()) return;
-        const source = 'keyboard:' + event.code; // Retain the original hold owner even if Settings changes its binding.
+      function routeDesktopHoldKey(key, event, source = 'keyboard:' + event.code) {
+        if (event.repeat || heldOverflowSelection || window._desktopSelectionArc?.entryControllerStick?.()) return false;
+        // Retain the original physical source even if Settings changes the binding.
         const actionId = key === 'e' ? 'interact' : key === 'q' ? 'itemSelect' : 'utilityMenu';
-        window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event}, (_action, phase, detail) => {
+        return window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event, exclusive: key === 'c'}, (_action, phase, detail) => {
           if (phase === 'press') { startDesktopHoldKey(key, detail.event); return; }
           if (phase === 'cancel') {
             const state = desktopHoldKeys[key]; // Cancel the timer/menu without committing a selected utility or item.
             if (state.timer) clearTimeout(state.timer);
-            if (state.held) window._desktopSelectionArc?.close?.();
+            if (state.held && (key !== 'c' || window._desktopSelectionArc?.currentMode?.() === 'entries:utilities')) window._desktopSelectionArc?.close?.();
             state.down = false; state.held = false; state.timer = null;
+            if (key === 'c') state.tapDeadline = 0;
             return;
           }
+          const utilityTap = key === 'c' && desktopHoldKeys.c.down && performance.now() < desktopHoldKeys.c.tapDeadline; // Late release must not stow, even if its timer never ran.
           const wasHeld = finishDesktopHoldKey(key);
           if (!wasHeld && key !== 'c') tapGameplayInput(key === 'e' ? 'interact' : 'action2', source + ':tap', detail.event);
+          else if (!wasHeld && utilityTap) window._desktopSelectionArc?.tapUtility?.();
         });
       }
 
@@ -32439,8 +32456,11 @@
         if (state.timer) { clearTimeout(state.timer); state.timer = null; }
         const wasHeld = state.held;
         state.held = false;
+        if (key === 'c') state.tapDeadline = 0;
         if (wasHeld) {
-          if (state.arc === 'utilities') window._desktopSelectionArc?.releaseSelection();
+          if (state.arc === 'utilities') {
+            if (window._desktopSelectionArc?.currentMode?.() === 'entries:utilities') window._desktopSelectionArc.releaseSelection();
+          }
           else if (state.arc === 'item' && activeTool === 'ranged') window._desktopSelectionArc?.releaseSelection();
           else window._desktopSelectionArc?.close();
         }
@@ -33275,7 +33295,14 @@
           }
           return true;
         }
-        if (worldOnly || !actionId) return false;
+        if (worldOnly) return false;
+        // Selection actions are excluded from generic gameplay binding resolution.
+        // Mouse-remapped Utility must use the same physical tap/hold executor as the keyboard.
+        if (device === 'desktop' && (actionId === 'utilityMenu' || (!actionId && button === inputBindings.desktop.utilityMenu))) {
+          routeDesktopHoldKey('c', event, source);
+          return true; // Consume this binding even if another device already owns Utility.
+        }
+        if (!actionId) return false;
         return routeGameplayInput(actionId, 'press', source, event);
       }
       function publishControllerStatus(pad, owner = 'gameplay', move = null, look = null) {
@@ -33671,6 +33698,17 @@
           menuOpen ? closeMenu() : openMenu();
           return;
         }
+        // Utility Menu: tap to stow the weapon, hold to open the utilities
+        // wheel (Character View initially selected). The release owns the
+        // tap, so a held selector never stows the weapon. Driven by the rebindable 'utilityMenu'
+        // binding (default KeyC) rather than a literal key, so remapping it
+        // in Settings actually takes effect.
+        if (isDesktop && !menuOpen && event.code === inputBindings.desktop.utilityMenu) {
+          event.preventDefault();
+          routeDesktopHoldKey('c', event);
+          return;
+        }
+
         // M (map) and the other menu-tab hotkeys, F1/? (controls cheat sheet)
         // and H (message log) now live in js/qol-hotkeys.js.
         if (window.QolHotkeys?.handleKey(event)) return;
@@ -33706,19 +33744,6 @@
         }
         if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'w', 'a', 's', 'd'].includes(key)) {
           event.preventDefault(); input.keys.add(key);
-        }
-
-         // Utility Menu: hold to open the utilities wheel (Character View,
-        // Return to Camp, quick-select a Campfire Kit, Return to Farm) —
-        // same hold-to-open/tap-does-nothing pattern as E/Q above, but
-        // there's no separate tap behavior to fall back to on release (see
-        // the keyup handler). Driven by the rebindable 'utilityMenu'
-        // binding (default KeyC) rather than a literal key, so remapping it
-        // in Settings actually takes effect.
-        if (isDesktop && event.code === inputBindings.desktop.utilityMenu) {
-          event.preventDefault();
-          routeDesktopHoldKey('c', event);
-          return;
         }
 
         // A remapped default key is not a hidden second binding.
@@ -33817,8 +33842,7 @@
         }
         if (isDesktop && desktopHoldKeys.c.down) {
           e.preventDefault();
-          openDesktopHoldArc('c');
-          window._desktopSelectionArc?.scrollEntries(-dir);
+          if (openDesktopHoldArc('c')) window._desktopSelectionArc?.scrollEntries(-dir);
           return true;
         }
         if (heldOnly) return false;
@@ -35903,6 +35927,7 @@
         normalizeNpcArea,
         cropData,
         isRaining: () => !!calendar.isRaining,
+        isPaused: () => worldPaused(), // No work, wages or points while a menu holds the single-player world still.
         surfaceY: (areaId, c, r) => npcSurfaceY(areaId, c, r),
         getAreaScene: areaId => areaId === 'town' ? townScene : areaId === 'farm' ? scene : (_isZoneArea(areaId) ? (_zoneScenes.get(areaId)?.scene || null) : null),
         buildCropMesh: (crop, growth, ready, c, r) => window.VegetationCropRendering?.buildStandaloneCropMesh?.(crop, growth, ready, c, r) || null,

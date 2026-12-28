@@ -286,7 +286,7 @@
        window.HudUpdate.refreshItemScroll, so must load after it and before
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
-  <script src="js/action-arc-ui.js?v=20261225h2ab9f57"></script>
+  <script src="js/action-arc-ui.js?v=20261228h6525870"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -341,7 +341,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261226h7f21eb2"></script>
-  <script src="config/scratchbones-config.js?v=20261227h0b4ba93"></script>
+  <script src="config/scratchbones-config.js?v=20261228h96798ea"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -391,7 +391,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261227hb9c593f"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261228h923b966"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261225h6716c04"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
@@ -667,7 +667,7 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.FarmAnimals.init(...) during its own setup. -->
-  <script src="js/farm-production.js?v=20261227h5a17b39"></script>
+  <script src="js/farm-production.js?v=20261228h8365ddc"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261224h3eabf64"></script>
   <script src="js/world-meta-store.js?v=20261227h0bee436"></script>
@@ -1003,7 +1003,7 @@
        so load order relative to the other systems above doesn't matter;
        must load before game.js, which calls window.FarmPanel.init(...)
        during its own setup. -->
-  <script src="js/farm-panel.js?v=20261219h0f9d560"></script>
+  <script src="js/farm-panel.js?v=20261228h1563b0d"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -1094,10 +1094,10 @@
   <script src="js/mine-skeeri-flock.js?v=20261211prConflictBundle1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
   <script src="js/mine-floor-encounters.js?v=20261210grehlrGenotype1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
   <script src="js/town-mine.js?v=20261225hdde34c9"></script>
-  <script src="js/work-budget.js?v=20261225he8a8818"></script>
+  <script src="js/work-budget.js?v=20261228h8fbc77b"></script>
   <script src="js/meal-prompt.js?v=0"></script>
   <script src="js/hearth-meal-pot.js?v=20261227hb090159"></script>
-  <script src="js/family-meals.js?v=20261227had49858"></script>
+  <script src="js/family-meals.js?v=20261228h220d020"></script>
   <script src="js/newcomer-arrival.js?v=0"></script>
   <script src="js/messenger-coop.js?v=20261226h04faa85"></script>
   <script src="js/town-mine-descent.js?v=20261210mineGround1"></script>
@@ -1884,6 +1884,8 @@
             <div class="farm-section" id="farmSectionFamily" aria-label="Family">
               <div class="settings-section-title">Family</div>
               <div id="farmFamilyProgress" class="farm-list"></div>
+              <div class="settings-section-title">Activity, last 7 days</div>
+              <div id="farmFamilyActivity" class="farm-list"></div>
               <div class="farm-toolbar"><button id="farmFamilyChoresBtn" class="settings-small-btn" hidden>Manage Fields &amp; Chores</button><button id="farmFamilyRefreshBtn" class="settings-small-btn">Refresh</button></div>
             </div>
 
@@ -3129,12 +3131,9 @@
       </button>
       <!-- Utility menu: penultimate control on the outer ring, taking the
            12:00 slot Call Mount used to occupy; live CSS keeps it inside the screen.
-           Hold to open the utilities wheel (Character View, Return to Camp,
-           set up a free campfire, Return to Farm — see js/action-arc-ui.js's
-           _openUtilitiesArc)
-           and drag to pick, release to commit; a plain tap does nothing,
-           same as the desktop 'c' key it mirrors. -->
-      <button id="btnUtilityMenu" class="abt" aria-label="Hold for utility menu">
+           Tap to stow the drawn weapon; hold to open the utilities wheel
+           with Character View selected, drag to choose, and release to commit. -->
+      <button id="btnUtilityMenu" class="abt" aria-label="Tap to stow weapon; hold for utility menu">
         <span class="abt-icon">🧭</span>
       </button>
       <!-- Final second-arch control: Social Actions inserts before this; live sizing and spacing are 20% larger. -->
@@ -3379,11 +3378,11 @@
   <script src="js/family-baby-burdens.js?v=20261213heldChildDepth3"></script>
   <script src="js/family-baby-ambient-voice.js?v=20261122decoupledVoice1"></script> <!-- Voice adapter; physical baby carry code unchanged. -->
   <script src="js/family-baby-follow.js?v=20261202rigNpcLean1"></script> <!-- Uses shared companion navigation and downed crawl curves. -->
-  <script src="js/family-baby-care.js?v=20261224h35f1e6f"></script>
+  <script src="js/family-baby-care.js?v=20261228hbebb55a"></script>
   <script src="config/romance-family-reproduction.js?v=20261213familyAudit4"></script> <!-- Gameplay-only biological compatibility and authored adoption letter. -->
   <script src="js/family-agenda.js?v=2"></script> <!-- Household priority: meals, weekly events, farmwork, play. -->
   <script src="js/family-kid-clique.js?v=3"></script> <!-- Toddler/child clique play and tagging along with the spouse to events. -->
-  <script src="js/romance-family.js?v=20261226hf98f824"></script>
+  <script src="js/romance-family.js?v=20261228hac7ea84"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/hakaru-story-cutscenes.js?v=20261227hakaru1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
   <script src="js/npc-following.js?v=20261224hc89cbf5"></script>

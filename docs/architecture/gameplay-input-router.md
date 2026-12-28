@@ -117,7 +117,7 @@ Mounted Dodge/Jump are ordinary router claims, not a second key/pointer/controll
 
 ## Specialized input adapters
 
-Immediate crop mutation now lives behind the ordinary semantic dispatcher; the two independent crop pointer interceptors are gone. Legacy keyboard-rendered arch gestures, sleep/wait, carried-burden drag aim, spyglass, social selection and touch tool/item/utility selectors retain their feature-specific callbacks but submit their physical edges to the same router. The router's `routeClaimInput`, `tapPhysical` and `bindPointerGesture` APIs centralize edge pairing and cancellation. Device-specific gesture math and menu navigation remain distinct from gameplay ownership.
+Immediate crop mutation now lives behind the ordinary semantic dispatcher; the two independent crop pointer interceptors are gone. Legacy keyboard-rendered arch gestures, sleep/wait, carried-burden drag aim, spyglass, social selection and touch tool/item/utility selectors retain their feature-specific callbacks but submit their physical edges to the same router. The router's `routeClaimInput`, `tapPhysical` and `bindPointerGesture` APIs centralize edge pairing and cancellation. Device-specific gesture math and menu navigation remain distinct from gameplay ownership. Utility Menu exclusively owns its physical gesture across devices: a short release stows the drawn melee or ranged weapon via the shared arch, while holding opens the utility entries with Character View initially highlighted. Cancellation never commits either action.
 
 ## Ownership audit
 
