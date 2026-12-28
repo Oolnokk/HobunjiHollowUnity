@@ -94,6 +94,7 @@ assert.ok(utilityStart >= 0 && utilityEnd > utilityStart, 'utilities wheel funct
 let utilityEntries = []; // Receives the real wheel entries so the setup callback can be invoked.
 let actionRefreshes = 0; // Confirms successful utility setup refreshes the action bar.
 const utilityContext = {
+  _arcOpen: null, // The extracted opener expects the real shared arch ownership state.
   window: { WildernessCampfire: camp, Spyglass: { endAim() {} }, FurniturePlacer: { canOpen: () => false } },
   deps: {
     getCurrentArea: () => area,
@@ -109,7 +110,7 @@ const utilityContext = {
 };
 vm.createContext(utilityContext);
 vm.runInContext(arcUi.slice(utilityStart, utilityEnd), utilityContext);
-utilityContext._openUtilitiesArc();
+assert.equal(utilityContext._openUtilitiesArc(), true);
 const freeCampEntry = utilityEntries.find(entry => entry.id === 'set-up-camp'); // Uses the exact action inserted into the real utility wheel.
 assert.ok(freeCampEntry && !freeCampEntry.disabled, 'free setup is enabled even with no Campfire Kits');
 const previousSetupPersistCount = persistCount;
@@ -120,7 +121,10 @@ assert.equal(JSON.stringify(inventory), freeSetupInventory, 'wheel callback does
 const savedMineCamp = camp.serialize();
 
 area = 'farm';
-utilityContext._openUtilitiesArc();
+utilityContext._arcOpen = 'entries:other';
+assert.equal(utilityContext._openUtilitiesArc(), false, 'utility opener cannot displace another arch');
+utilityContext._arcOpen = null;
+assert.equal(utilityContext._openUtilitiesArc(), true);
 assert.equal(utilityEntries.find(entry => entry.id === 'set-up-camp').disabled, true, 'wheel disables free setup on the farm');
 assert.equal(camp.placeAtPlayer().ok, false, 'free setup is unavailable on the farm');
 assert.deepEqual(camp.serialize(), savedMineCamp, 'invalid area cannot replace a saved camp');

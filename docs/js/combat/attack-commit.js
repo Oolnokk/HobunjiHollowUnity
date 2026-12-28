@@ -10,7 +10,8 @@
 //
 // An attack that does not lunge (or whose lunge is denied) winds up on the clock, rooted, then strikes.
 // A Dodge input before the strike cancels the attack, so whatever has not been paid yet is never
-// paid. game.js only rolls a dodge for that input if movement is held too.
+// paid. game.js only rolls a dodge for that input if movement is held too. Straight-back movement
+// can optionally cancel a travelling attack through the same cleanup without rolling.
 //
 // Charge-and-release (Charged Breaker) and defensive holds (Counter Shield) keep their own flow.
 // combat-core.js runs the stage through beginStagedAction's `approach` option.
@@ -25,6 +26,20 @@
   const WINDUP_PAYMENT_STEPS = 5; // Discrete so on-spend afflictions punish a few times per windup, not every frame.
   let current = null; // The player's live committed attack, if any.
   let cancelCount = 0;
+  let lastCancelSource = null; // Distinguishes manual cancellation inputs in the debug snapshot.
+  const BACKWARD_CANCEL_STORAGE_KEY = 'hobunjiBackwardLungeCancel'; // Local input preference, not world/save data.
+  let backwardCancelEnabled = true; // Cached for the movement hot path; only settings changes touch storage.
+  try { backwardCancelEnabled = window.localStorage?.getItem(BACKWARD_CANCEL_STORAGE_KEY) !== '0'; } catch {}
+  const BACKWARD_SIDE_RATIO = 0.12; // Narrow analog tolerance (~7 degrees), not a diagonal direction.
+
+  function bindBackwardCancelSetting(checkbox) {
+    if (!checkbox) return;
+    checkbox.checked = backwardCancelEnabled;
+    checkbox.addEventListener('change', () => {
+      backwardCancelEnabled = checkbox.checked;
+      try { window.localStorage?.setItem(BACKWARD_CANCEL_STORAGE_KEY, backwardCancelEnabled ? '1' : '0'); } catch {}
+    });
+  }
 
   const deps = () => window.Combat.deps;
   const round1 = value => Math.round((Number(value) || 0) * 10) / 10;
@@ -61,7 +76,7 @@
       drain(1 / WINDUP_PAYMENT_STEPS); // First windup tick lands with the input itself.
       // Predict the strike payment now: the attack's speed and echo are set up before it happens. Hyped
       // pays if it covers the strike half, or the windup will have left no other Stamina.
-      const hyped = Number(window.ResourceSystem?.getAffliction?.(player, 'hypedStamina')) || 0;
+      const hyped = Number(window.ResourceSystem?.getHypedReserve?.(player, transaction.actionKind)) || 0;
       const strikeCost = total - firstHalf;
       const otherStamina = !player.exhaustion?.active && player.stamina - (firstHalf - state.requested) > 0;
       state.hyped = hyped > 0 && (hyped >= strikeCost || !otherStamina);
@@ -198,19 +213,38 @@
   }
   const cancellable = () => { const c = live(); return c && !c.action.approachDone ? c : null; };
 
-  // Returns true when this Dodge input cancelled a windup or lunge.
-  function cancelByDodge() {
-    const commit = cancellable();
+  // Both manual cancellation inputs share the exact same action and queue cleanup.
+  function cancelCommit(commit, source) {
     if (!commit) return false;
-    commit.action.cancelledByDodge = true; // Accelerating Flurry ends its stance on this.
+    commit.action.cancelledByDodge = true; // Accelerating Flurry ends its stance on either manual cancel.
     commit.action.cancel();
     window.Combat.input?.clearQueuedAttacks?.(); // A buffered tap must not restart the attack just abandoned.
     cancelCount++;
+    lastCancelSource = source;
     return true;
   }
 
+  // Dodge retains its existing windup and lunge cancellation window.
+  function cancelByDodge() {
+    return cancelCommit(cancellable(), 'dodge');
+  }
+
+  // Raw manual input, before cardinal bias, automatic walking or status-effect steering.
+  // Shoulder movement is camera-relative (+Y is back); other views use the committed lunge bearing.
+  function cancelByBackwardMovement(ix, iy, shoulderRelative, keyboard) {
+    if (!backwardCancelEnabled) return false;
+    const commit = cancellable(); // Only the current attack's pre-strike approach can be abandoned.
+    const player = deps().player;
+    if (!commit?.traveling || commit.striking || !player.lunging) return false;
+    if (!Number.isFinite(ix) || !Number.isFinite(iy) || (keyboard && ix !== 0 && iy !== 0)) return false;
+    const back = shoulderRelative ? iy : -(ix * player.lungeDirX + iy * player.lungeDirY); // Positive only opposite forward.
+    const side = shoulderRelative ? ix : ix * player.lungeDirY - iy * player.lungeDirX; // Reject lateral/diagonal input.
+    if (!(back > 0.08 && Math.abs(side) <= back * BACKWARD_SIDE_RATIO)) return false;
+    return cancelCommit(commit, 'backwardMovement');
+  }
+
   window.AttackCommit = Object.freeze({
-    createPayment, begin, driveByLunge, cancelByDodge,
+    createPayment, begin, driveByLunge, cancelByDodge, cancelByBackwardMovement, bindBackwardCancelSetting,
     canCancel: () => !!cancellable(),
     // game.js roots movement through the windup of an attack that is going to lunge.
     rootsPlayer: () => { const c = cancellable(); return !!(c && c.lunge && !c.traveling); },
@@ -218,7 +252,7 @@
     holdsFlight: () => { const c = live(); return !!(c && c.traveling && c.striking && !c.action.strikeFired); },
     debugSnapshot: () => {
       const c = live();
-      return { phase: !c ? 'idle' : c.striking ? 'strike' : c.traveling ? 'lunge' : 'windup', cancelCount };
+      return { phase: !c ? 'idle' : c.striking ? 'strike' : c.traveling ? 'lunge' : 'windup', cancelCount, lastCancelSource, backwardCancelEnabled };
     },
   });
 })();

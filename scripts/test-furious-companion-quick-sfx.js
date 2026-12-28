@@ -12,7 +12,7 @@ const actor = {
   id: 'companion', x: 0, y: 0, isCompanion: true, stableRole: 'companion', master: player,
   def: { attackStaminaCost: 10, attackRangePx: 90, attacks: ['cheap', 'expensive'] },
   stamina: 0, maxStamina: 100, attackCooldownT: 4.25,
-  afflictions: { furiousStamina: 24.9 },
+  afflictions: { furiousStamina: 8.3 },
   _voorgRearKickCooldownUntil: now + 5000,
 }; // An otherwise exhausted animal proves the interrupt only uses Enhanced Furious Stamina.
 const target = { x: 20, y: 0, health: 100 }; // Target is already within normal reach, avoiding movement-fixture dependencies.
@@ -53,13 +53,13 @@ for (const [id, extraCost] of [['cheap', 5], ['expensive', 15]]) {
 assert.equal(attacks.mostExpensiveCompanionSpecial(actor, { target }).id, 'expensive');
 assert.equal(attacks.mostExpensiveCompanionSpecial(actor, { target }).cost, 25);
 assert.equal(attacks.mostExpensiveCompanionSpecial({ ...actor, master: null }, { target }).id, 'expensive', 'older companions with no explicit master still use the player-owned Furious special');
-assert.equal(attacks.startFuriousSpecial(actor, { target }), false, '24.9 Furious must not buy a 25-point attack');
+assert.equal(attacks.startFuriousSpecial(actor, { target }), false, '8.3 Furious (3 Stamina per point) must not buy a 25-point attack');
 assert.equal(starts.length, 0);
-actor.afflictions.furiousStamina = 25;
+actor.afflictions.furiousStamina = 8.4;
 assert.equal(attacks.startFuriousSpecial(actor, { target }), true);
 assert.equal(actor._animalAttack.id, 'expensive');
 assert.deepEqual(starts, ['expensive']);
-assert.equal(actor.afflictions.furiousStamina, 0, 'all 25 points come exclusively from Furious');
+assert.equal(actor.afflictions.furiousStamina, 0, 'the whole price comes exclusively from Furious');
 assert.equal(actor.stamina, 0, 'ordinary Stamina is not required, spent or sent into exhaustion');
 assert.equal(totalOrdinarySpend, 0);
 assert.equal(attacks.startFuriousSpecial(actor, { target }), false, 'a running attack cannot trigger itself again');
@@ -73,7 +73,7 @@ assert.equal(actor._voorgRearKickCooldownUntil, now + 5000, 'a separately timest
 assert.equal(actor._lastFuriousSpecial.state, 'finished');
 assert.equal(attacks.isBusy(actor), false);
 assert.equal(totalOrdinarySpend, 0);
-actor.afflictions.furiousStamina = 25;
+actor.afflictions.furiousStamina = 8.4;
 actor.attackCooldownT = 3;
 assert.equal(attacks.startFuriousSpecial(actor, { target }), true);
 actor.attackCooldownT = 77;

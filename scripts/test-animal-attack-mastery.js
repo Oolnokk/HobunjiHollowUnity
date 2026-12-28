@@ -34,7 +34,8 @@ for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
   assert.equal(m.row(type,'pounce',rank)[0].ability,rank%2?'chargedBreaker':'opportunistJab');
   assert.equal(m.row(type,'mootCharge',rank)[0].ability,rank%2?'chargedBreaker':'opportunistJab');
 }
-assert.equal(m.row('sharp','basic',1).length,0);
+assert.equal(m.row('sharp','basic',1)[0].ability,'chargedBreaker');
+assert.ok(m.row('sharp','basic',2).length,'basic attacks have rank-2 choices');
 assert.equal(m.row('sharp','pounce',1)[0].ability,'chargedBreaker');
 assert.equal(m.row('sharp','pounce',2)[0].ability,'opportunistJab');
 assert.equal(m.validLesson('companion-sharp',2,'learned'),true);
@@ -45,7 +46,7 @@ assert.equal(m.rankFor({level:30}),5);
 const a={creatureKey:'wolf',def:{attacks:['pounce','guardCharge'],attackDamage:10},denKey:'a',isDenMother:true};
 m.configureWild(a,()=>.99);assert.equal(a._animalMasteryRank,1);
 assert.equal(m.rollLootItems(a,()=>.99).length,1,'low-tier mother drops its actual teachable mastery');
-assert.equal(a._animalMasteries.basic,undefined);
+assert.ok(a._animalMasteries.basic[1],'the basic attack carries its own mastery');
 const elite={...a,isDenMother:false,isHerdMother:true,wildlifeTier:7};m.configureWild(elite,()=>0);assert.equal(elite._animalMasteryRank,3);
 const eliteLoot=m.rollLootItems(elite,()=>.99);assert.equal(eliteLoot.length,3);assert.equal(new Set(eliteLoot).size,3);assert(eliteLoot.every(key=>key.endsWith(':learned')));
 const b={...a,veteran:{rank:4,seed:3},veteranMasteryCap:5};m.configureWild(b,()=>.99);assert.equal(b._animalMasteryRank,5);
@@ -69,7 +70,8 @@ w.StableAnimalProgression = {findStableEntry:()=>entry};
 const dog = {isCompanion:true,stableRole:'companion',stableId:'dog',creatureKey:entry.kind,def:{attackDamage:10}};
 const charge = m.modifyHit(dog,0,100,{attacker:dog,animalAttackId:'guardCharge',tag:'biological'});
 assert.equal(charge.opts.afflictionBonuses.windedStamina,.9,'compatible preview mastery carries over to Guard Charge');
-assert.equal(m.modifyHit(dog,10,0,{attacker:dog,animalAttackId:'basic'}),null,'fallback bites use their ordinary hit');
+const bite = m.modifyHit({...dog,def:{attackDamage:10,attackTag:'poison'}},10,0,{attacker:dog,animalAttackId:'basic'});
+assert.equal(bite.opts.afflictionBonuses.windedStamina,.9,'the basic bite carries its own mastery build');
 // Verify the shared editor writes the attack-local saved build, enforces rank gates and immediately affects combat.
 class Element {
   constructor(tag) { this.tag=tag; this.children=[]; this.value=''; this.disabled=false; this.listeners={}; this.style={}; this.textContent=''; }
@@ -176,7 +178,7 @@ console.log('Animal attack mastery policy passed');
   assert.match(progression.getTree('opportunistJab','sharp')[0][0].desc,/condition-bonus/,'weapon conditional wording remains intact');
   for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
     const ordinary=mastery.row(type,'guardCharge',rank);
-    assert.deepEqual(Array.from(ordinary,o=>o.effectId),Array.from(progression.getTree('chargedBreaker',type)[rank-1],o=>o.effectId),'Guard Charge uses the standard catalog at every rank');
+    assert.deepEqual(Array.from(ordinary,o=>o.effectId),Array.from(progression.getTree('chargedBreaker',type)[rank-1].filter(o=>!o.quickBonusAfflictions&&!o.quickBonusDebuff&&!o.quickBonusInstantEffect),o=>o.effectId),'Guard Charge uses the standard catalog at every rank');
     assert(ordinary.every(o=>!o.quickBonusAfflictions&&!o.quickBonusDebuff&&!o.quickBonusInstantEffect),'Guard Charge has no Quick payloads');
     assert(mastery.row(type,'pounce',rank).some(o=>o.quickBonusAfflictions)===(rank%2===0),'signature attacks retain their alternating rows');
   }

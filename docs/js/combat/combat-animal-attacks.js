@@ -50,15 +50,16 @@
     if (!(available > 0)) return false; // Do not normalize Stable tactics or enumerate special costs for the common unbuffed companion.
     const special = mostExpensiveCompanionSpecial(c, ctx); // No species special means Furious Stamina waits rather than forcing Guard Charge.
     if (!special) return false;
-    if (available + 0.0001 < special.cost) return false;
+    const price = Math.ceil(special.cost / 3 * 10) / 10; // Each Furious point pays three Stamina.
+    if (available + 0.0001 < price) return false;
     const now = performance.now(); // Snapshots a real-time signature cooldown that normally uses performance.now rather than attackCooldownT.
     const cooldownBefore = Math.max(0, Number(c.attackCooldownT) || 0);
     const hadRearKickCooldown = Object.hasOwn(c, '_voorgRearKickCooldownUntil');
     const rearKickRemainingMs = Math.max(0, (Number(c._voorgRearKickCooldownUntil) || 0) - now);
     if (!start(c, special.id, { ...ctx, furiousSpecial: true })) return false;
     window.StableAnimalTrainingRefinements?.prepareFuriousSpecial?.(c, special.id); // The forced move uses its existing Stable damage/affliction focus.
-    const paid = window.ResourceSystem.removeAffliction(c, 'furiousStamina', special.cost); // Consume ONLY Furious; ordinary/black Stamina and Moralized are untouched.
-    if (paid + 0.0001 < special.cost) { cancel(c); return false; }
+    const paid = window.ResourceSystem.removeAffliction(c, 'furiousStamina', price); // Consume ONLY Furious; ordinary/black Stamina and Moralized are untouched.
+    if (paid + 0.0001 < price) { cancel(c); return false; }
     c._furiousSpecial = { id: special.id, cost: paid, cooldownBefore, hadRearKickCooldown, rearKickRemainingMs };
     c._lastFuriousSpecial = { id: special.id, cost: paid, speedMultiplier: 2, state: 'active' }; // Mobile-readable combat diagnostic survives after the move ends.
     window.__farmLog?.('[furious-companion] ' + (c.id || c.creatureKey || 'animal') + ' triggered ' + special.id + ' at 2x for ' + paid + ' Furious Stamina', 'combat');
@@ -106,7 +107,7 @@
   // the same frame are entirely unaffected by the currently Hyped animal.
   function specialDeps(c, aa, deps) {
     const hype = aa.hyped;
-    if (!hype || hype.phase !== 1) return deps;
+    if (!hype) return deps;
     if (hype.deps) return hype.deps;
     const view = Object.create(deps); // Preserve Combat.deps lookups, live LOS, map height and target services without cloning the whole context.
     const effects = window.FeyHypedAttacks;
@@ -116,7 +117,7 @@
       const payload = effects?.creatureDamagePayload?.(c, amount, knockback, opts);
       if (!payload) return deps.damagePlayer(amount, x, y, knockback, opts);
       const applied = deps.damagePlayer(payload.damage, x, y, payload.knockback, payload.opts);
-      if (applied !== false) hype.hits++; // Count independently resolved secondary contacts, not precomputed victim copies.
+      if (applied !== false && hype.phase === 1) hype.hits++; // Count independently resolved secondary contacts, not precomputed victim copies.
       return applied;
     };
     if (typeof deps.damageCreature === 'function') view.damageCreature = (target, amount, x, y, knockback, opts = {}) => {
@@ -124,7 +125,7 @@
       const payload = effects?.creatureDamagePayload?.(c, amount, knockback, opts);
       if (!payload) return deps.damageCreature(target, amount, x, y, knockback, opts);
       const applied = deps.damageCreature(target, payload.damage, x, y, payload.knockback, payload.opts);
-      if (applied !== false) hype.hits++;
+      if (applied !== false && hype.phase === 1) hype.hits++;
       return applied;
     };
     hype.deps = view; // One wrapper per paid creature special, allocated only for the second stage.
@@ -159,7 +160,7 @@
       actionKind:'combatCreatureSpecial',abilityId:'creatureSpecial',
       hypedMinimumCost: Math.max(0,Number(baseCost)||0)+additionalCost,
     });
-    const hypedPaid = !!payment?.consumed?.some(entry=>entry.id==='hypedStamina');
+    const hypedPaid = !!payment?.consumed?.some(entry=>window.ResourceSystem.HYPED_IDS.includes(entry.id));
     return {...ctx, specialPayment: {id,additionalCost,hypedPaid,baseCost}}; // Used only by the matching special's synchronous top-up.
   }
 
@@ -174,7 +175,7 @@
     if (additionalStaminaCost > 0 && !ctx?.furiousSpecial) {
       const taxed = Number(window.ResourceSystem?.timedDebuffModifier?.(c, 'staminaCost') ?? 1);
       const required = additionalStaminaCost * (Number.isFinite(taxed) && taxed >= 0 ? taxed : 1);
-      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getAffliction?.(c,'hypedStamina') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
+      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getHypedReserve?.(c,'combatCreatureSpecial') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
       if (c.isCompanion && !c.banditCompanion && Number.isFinite(c.stamina) && c.stamina + remainingHyped + 0.0001 < required) {
         window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial'); // A rejected top-up cannot give a later unpaid special a stale echo.
         return false;

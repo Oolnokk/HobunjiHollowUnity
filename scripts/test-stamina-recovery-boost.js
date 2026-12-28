@@ -249,9 +249,9 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
       ResourceSystem.addAffliction(actor, id, 40);
       ResourceSystem.addAffliction(actor, 'leadboundStamina', 40);
       for (let i = 0; i < fps * 4; i++) tick(actor, 1 / fps);
-      assert.equal(ResourceSystem.getAffliction(actor, id), rested ? 31 : 35.5, 'combat-inflicted Windblown recovers four times slower in clear weather');
+      assert.equal(ResourceSystem.getAffliction(actor, id), rested ? 0 : 17.5, 'combat-inflicted Windblown sheds at punisher pace once clear of the storm and not walking with it');
       assert.equal(ResourceSystem.getAffliction(actor, 'leadboundStamina'), rested ? 4 : 22, 'other affliction recovery is unchanged');
-      assert.equal(ResourceSystem.removeAffliction(actor, id, 10), 10, 'explicit cleanses are not slowed');
+      assert.equal(ResourceSystem.removeAffliction(actor, id, 10), rested ? 0 : 10, 'explicit cleanses are not slowed');
     }
   }
   strength = 1;

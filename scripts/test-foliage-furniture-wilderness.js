@@ -149,7 +149,8 @@ runtime.init({
   assert(game.includes('wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || []'));
   assert.match(game, /const ruinGroundY = currentArea === 'map_i_dev_random_ruin' \? window\.DevRandomRuin\?\.getPlayerGroundSupportY\?\.\(\) : null;/);
   assert.match(game, /const seatSurfaceY = ruinSeatSupport\?\.y \?\? ruinGroundY \?\? activeSurfaceYAtWorld\(seat\.x, seat\.z\);[\s\S]{0,300}const seatAbsoluteWorldY = Number\.isFinite\(seat\.worldY\) \? seat\.worldY : seatSurfaceY \+ seat\.y;/);
-  assert.match(game, /activeCameraTarget = \{ position: new THREE\.Vector3\(seat\.x, seatAbsoluteWorldY \+ 0\.15, seat\.z\) \};/);
+  const cameraFollow = game.slice(game.indexOf('// ── Camera smooth follow'), game.indexOf('// Safety net: some camera-mode transitions'));
+  assert.match(cameraFollow, /activeCameraMode === SHOULDER_SURF_MODE \? playerMesh\.position\.y : _playerGroundY\(\)/, 'seated shoulder camera follows the rendered avatar elevation');
   assert.match(game, /seatWorldY: seatAbsoluteWorldY - seatSurfaceY,[\s\S]{0,100}seatSurfaceY,[\s\S]{0,100}seatAbsoluteWorldY,/);
   const pixelProbe = read('docs/js/pixel-probe.js').toString('utf8');
   assert(pixelProbe.includes('localHeight=${localSeatY.toFixed(5)} surfaceY=${surfaceSeatY.toFixed(5)} absoluteY=${absoluteSeatY.toFixed(5)}'));

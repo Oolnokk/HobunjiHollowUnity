@@ -471,7 +471,12 @@
       const mountedPeakMultiplier = 1.95 * burstScale; // Target speed grows progressively through the paid-upfront jab windup.
       if (mounted) window.Mounts?.setMountedCombatWindupBoost?.(quickWindupOwner, mountedPeakMultiplier, 0);
 
+      // A Hyped/Echoed attack lands twice: each strike applies its share of the bonus, stack counts rounded up.
+      const hypedShare = () => attackContext.metadata?.feyHypedShare ?? 1;
+      const echoBonuses = new Map(); // Target -> the bonus its first strike earned, repeated by the second.
+
       busyAction = window.AttackCommit.begin({
+        onFeyHypedEchoTarget: target => echoBonuses.get(target)?.(),
         playerAttackTiming: true,
         windupS,
         strikeS,
@@ -556,7 +561,7 @@
                 for (const effect of pack.instant) {
                   const effectPower = (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * BONUS_EFFECT_POWER_MULTIPLIER * pack.scale * fraction;
                   if (effect.id === 'bleedout' && effectPower > 0) {
-                    const requestedBleedout = Math.max(0, (Number(effect.amount) || 0) * effectPower * proneEffectMul);
+                    const requestedBleedout = Math.max(0, (Number(effect.amount) || 0) * effectPower * proneEffectMul * hypedShare());
                     const result = window.ResourceSystem?.bleedOut?.(c, requestedBleedout, { source: `Quick Attack: ${def.label}` }); // Existing Bleeding only; the resource helper clamps to what is actually present.
                     if (result?.consumed > 0) appliedInstantEffects.push({ target: c.id || c.name || c.def?.label || 'enemy', id: effect.id, ...result });
                   }
@@ -580,22 +585,26 @@
               afflictionBonuses: hitAfflictions,
             });
             if (applied === false) continue;
-            if (masteryProc && c.health > 0) {
+            const applyBonusDebuffs = () => {
+              if (!masteryProc || !(c.health > 0)) return;
               for (const pack of bonusPackages) {
                 const fraction = pack === secondaryPackage ? secondaryFraction : primaryFraction;
                 if (!fraction) continue;
                 for (const debuff of pack.debuffs) {
                   const power = (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? 1 : BONUS_EFFECT_POWER_MULTIPLIER / 2) * proneEffectMul;
                   if (!(power > 0)) continue; // A disabled or fully suppressed mastery cannot refresh or strengthen an existing debuff.
-                  const applied = window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-                    stacks: (debuff.id === 'knockdown' ? 2 : pack.stacks) * fraction, // Even grants split exactly; legacy knockdown still contributes seconds.
+                  const share = hypedShare(), stacks = (debuff.id === 'knockdown' ? 2 : pack.stacks) * fraction;
+                  const applied = window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS * (debuff.id === 'knockdown' ? share : 1), { // Knockdown adds seconds, so its duration is what splits.
+                    stacks: share === 1 ? stacks : Math.ceil(stacks * share - 1e-9), // Even grants split exactly; legacy knockdown still contributes seconds.
                     power, fromX: deps.player.x, fromY: deps.player.y,
                     source: `Quick Attack: ${def.label}`,
                   });
                   if (applied) appliedDebuffs.push({ target: c.id || c.name || c.def?.label || 'enemy', id: debuff.id, durationS: applied.durationS, power: applied.power, stacks: applied.stacks, maxStacks: applied.maxStacks });
                 }
               }
-            }
+            };
+            applyBonusDebuffs();
+            if (masteryProc && attackContext.metadata?.feyHypedShare != null) echoBonuses.set(c, () => { beforeAcceptedHit(); applyBonusDebuffs(); });
             ordinaryHitTargets.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,

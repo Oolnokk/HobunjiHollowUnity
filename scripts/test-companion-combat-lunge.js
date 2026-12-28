@@ -375,7 +375,7 @@ assert(attacks.startFuriousSpecial(furiousMoot,{target:guardVictim}));
 assert.equal(furiousMoot._animalAttack.id,'mootCharge');
 assert.equal(furiousMoot._animalAttack.state.acceleratingCharge,true);
 assert.equal(furiousMoot.stamina,0);
-assert.equal(furiousMoot.afflictions.furiousStamina,0);
+assert(furiousMoot.afflictions.furiousStamina<10&&furiousMoot.afflictions.furiousStamina>0,'each Furious point pays three Stamina of the special');
 attacks.cancel(furiousMoot);
 assert.equal(furiousMoot.attackCooldownT,3);
 console.log('Shared companion weapon-speed engagement, attack lifecycle, mobile debug and collision passed.');

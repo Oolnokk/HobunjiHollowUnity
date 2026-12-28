@@ -58,6 +58,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
       scenario.beforeStrike?.(target, player);
       clock += scenario.elapsedMs || 0;
       options.onStrike();
+      if (scenario.share) options.onFeyHypedEchoTarget?.(target); // The second of a Hyped pair reaching the same target.
       options.onComplete();
       return null;
     },
@@ -99,7 +100,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
           quickBonusDebuffs: [{ id: 'exposed', durationS: 12 }, { id: 'knockdown', durationS: 1 }],
           quickBonusInstantEffects: [{ id: 'bleedout', amount: 6 }], secondaryEffects: secondary ? { quickBonusAfflictions: { bleedingHealth: 0.25 }, quickBonusDebuffs: [{ id: 'sapped', durationS: 12 }], quickBonusInstantEffects: [{ id: 'bleedout', amount: 2 }] } : null }),
       } : undefined,
-      CombatAttackEvents: { scaleAfflictions: (map, power) => Object.fromEntries(Object.entries(map || {}).map(([id, value]) => [id, value * power])) },
+      CombatAttackEvents: { ...(scenario.share ? { prepare: input => ({ ...input, modifiers: { damage: scenario.share, affliction: scenario.share, knockback: scenario.share, footingDamage: 1, lunge: 1 }, metadata: { feyHypedShare: scenario.share } }) } : {}), scaleAfflictions: (map, power) => Object.fromEntries(Object.entries(map || {}).map(([id, value]) => [id, value * power])) },
     },
   });
   require('./support/instant-attack-commit')(context.window);
@@ -318,3 +319,10 @@ console.log('Actual Quick Attack impact grace, expiration, late openings, dodge 
   assert.equal(rejected.slashSounds.length,0);
   assert.equal(rejected.Combat.quickAttackData.lastResolution.refunded,0);
 }
+
+const doubled = runBackstabScenario(0, () => ({ behind: true }), null, true, { share: 0.58 });
+assert.deepEqual(doubled.debuffs.map(entry => entry.stacks), [6, 2, 6, 2], 'each strike applies its share of the stacks, rounded up');
+assert.deepEqual(doubled.debuffs.map(entry => entry.durationS), [12, 0.58, 12, 0.58], 'Knockdown splits its added seconds');
+assert.equal(doubled.bleedout.length, 2);
+assert.ok(doubled.bleedout.every(amount => Math.abs(amount - 7.5 * 0.58) < 1e-9), 'Bleedout splits across both strikes');
+console.log('A doubled quick attack splits its bonus across both strikes.');

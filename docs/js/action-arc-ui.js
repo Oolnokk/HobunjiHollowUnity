@@ -166,12 +166,21 @@
     }))); // Special ammo uses the same ordinary-radius arch primitive.
   }
 
+  // A short Utility press holsters combat equipment without changing its assigned slot.
+  function _tapUtility() {
+    if (_arcOpen || deps.getHeldMode() !== 'tool') return false;
+    if (!['weapon', 'ranged'].includes(deps.getActiveTool())) return false;
+    deps.putAwayHeldEquipment();
+    return true;
+  }
+
   // Utilities wheel — opened by holding 'c' (see desktopHoldKeys/
   // openDesktopHoldArc below), for quick actions that don't belong on the
   // per-tile action bar: opening furniture placement, warping back to a
   // placed wilderness campfire or the farm, setting up camp for free,
   // or orbiting around the stationary player.
   function _openUtilitiesArc() {
+    if (_arcOpen) return false; // A pending utility hold cannot replace another selector that acquired the arch first.
     window.Spyglass?.endAim?.('utility arch opened'); // Keep the optical mask out of the utility selector while browsing it.
     // A placed campfire now persists indefinitely, including outside its
     // own zone (see wilderness-campfire.js's header comment) — serialize()
@@ -247,6 +256,7 @@
         },
       },
     ]);
+    return true;
   }
 
   function _openEntries(mode, entries, radius = _outerR()) {
@@ -273,7 +283,7 @@
     const n = entries.length, step = n > 1 ? (ARC_S - ARC_E) / (n - 1) : 0;
     entries.forEach((entry, index) => {
       const deg = ARC_S - index * step;
-      const extra = [(entry.active || entry.initial) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || '', (entry.flaskCharge || window.AlchemyFlasks?.isThrowingFlask?.(entry.id)) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
+      const extra = [(entry.initial || (mode !== 'utilities' && entry.active)) ? 'arc-active' : '', entry.disabled ? 'blocked' : '', entry.className || '', (entry.flaskCharge || window.AlchemyFlasks?.isThrowingFlask?.(entry.id)) ? 'flask-charge-tile' : ''].filter(Boolean).join(' ');
       const el = _mkSlot(deg, entry.icon, entry.label, extra, radius);
       _arcSlots.push({ angle: deg, el, data: { ...entry, type: 'entry' } });
       if (entry.initial) _arcActive = index;
@@ -631,7 +641,8 @@
           _entryControllerStick = window.ControllerSelectionUI?.stickForOpener?.(openerSource) || 'right';
         }
       },
-      openUtilities() { if (_arcOpen !== 'entries:utilities') _openUtilitiesArc(); },
+      openUtilities: _openUtilitiesArc,
+      tapUtility: _tapUtility, // Shared by the keyboard, controller and touch release paths.
       openEntries(mode, entries, options = {}) {
         _openEntries(mode, entries, options.radius || _outerR());
         if (typeof options.openerSource === 'string' && options.openerSource.startsWith('controller:')) {
@@ -843,40 +854,45 @@
       });
     }
 
-    // Utility menu button: sixth/new outer-ring control, replacing the
-    // removed put-away button's old slot (see the CSS angle comment on
-    // #btnUtilityMenu). No tap behavior at all, unlike toolBtn/itemBtn
-    // above — it only ever does anything while held, exactly like the
-    // desktop 'c' key equivalent (see desktopHoldKeys.c) — so this
-    // mirrors their hold-then-drag-to-select pattern but skips their
-    // "what does a plain tap do" branch entirely.
+    // Utility button: short release stows the drawn weapon; holding opens
+    // the entries arch with Character View initially selected.
     const btnUtilityMenu = document.getElementById('btnUtilityMenu');
     if (btnUtilityMenu) {
-      let _uPtId = null, _uHeld = false, _uTimer = null;
+      let _uPtId = null, _uHeld = false, _uTimer = null, _uTapDeadline = 0; // Captured for release even if the hold timer is delayed.
+      let _uDx = 0, _uDy = 0, _uMoved = false; // Distinguishes a short tap from a drag, like the other pointer selectors.
       window.GameplayInputRouter.bindPointerGesture(btnUtilityMenu,'utilityMenu','touch-utility',{
+        exclusive: true, // A second device cannot replace the original utility gesture.
         press: ev => {
         if (_entryControllerStick || _uPtId !== null) return false;
-        _uPtId = ev.pointerId; _uHeld = false;
+        _uPtId = ev.pointerId; _uHeld = false; _uMoved = false;
+        _uDx = ev.clientX; _uDy = ev.clientY;
         try { btnUtilityMenu.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
-        _uTimer = setTimeout(() => { _uHeld = true; if (!_entryControllerStick) _openUtilitiesArc(); }, 350);
+        const holdMs = window.InputHoldTiming?.thresholdMs?.(350) ?? 350; // Freeze the player's chosen threshold for this press.
+        _uTapDeadline = performance.now() + holdMs;
+        _uTimer = setTimeout(() => { if (!_entryControllerStick) _uHeld = _openUtilitiesArc(); }, holdMs);
         ev.preventDefault();
         },
         move: ev => {
         if (ev.pointerId !== _uPtId) return;
-        if (_arcOpen === 'entries:utilities') _arcMove(ev.clientX, ev.clientY);
+        if (!_uMoved && Math.hypot(ev.clientX - _uDx, ev.clientY - _uDy) > 6) _uMoved = true;
+        if (_uHeld && _arcOpen === 'entries:utilities') _arcMove(ev.clientX, ev.clientY);
         },
         release: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
-        if (_arcOpen === 'entries:utilities') _arcUp();
-        _uHeld = false;
+        if (!_entryControllerStick) {
+          if (_uHeld && _arcOpen === 'entries:utilities') _arcUp();
+          else if (!_uHeld && !_uMoved && Math.hypot(ev.clientX - _uDx, ev.clientY - _uDy) <= 6 && performance.now() < _uTapDeadline) _tapUtility();
+        }
+        _uHeld = false; _uMoved = false; _uTapDeadline = 0;
         },
         cancel: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
-        if (!_entryControllerStick) _clearArc(); _uHeld = false;
+        if (_uHeld && !_entryControllerStick && _arcOpen === 'entries:utilities') _clearArc();
+        _uHeld = false; _uMoved = false; _uTapDeadline = 0;
         },
       });
     }
