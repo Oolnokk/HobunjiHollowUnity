@@ -361,7 +361,7 @@
       }
     }
     const repoUrl = _docsResourceUrl(def.repoPath); // Resolve from local-db-overrides.js, not the current page, so nested docs/tools editors load the same repo database as docs/index.html.
-    const resp = await fetch(repoUrl); // Used to fetch the repository source when no local override applies.
+    const resp = await fetch(repoUrl, id === 'attackValues' ? { cache: 'no-cache' } : undefined); // Revalidate combat tuning at boot; a cached JSON must not override newer runtime timing defaults.
     if (!resp.ok) throw new Error('Failed to fetch ' + def.repoPath + ' (' + resp.status + ')');
     return resp.json();
   }

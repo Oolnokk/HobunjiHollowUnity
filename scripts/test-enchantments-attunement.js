@@ -312,6 +312,14 @@ assert.equal(bleedTarget.health, 88);
 const shortBleedout = RS.bleedOut(bleedTarget, 20, { source: 'test' });
 assert.equal(shortBleedout.consumed, 8, 'Bleedout clamps to the Bleeding Health actually available');
 assert.equal(RS.getAffliction(bleedTarget, 'bleedingHealth'), 0);
+// Two light Bleedouts consume only their respective budgets from the real resource pool.
+const lightBleedTarget = makeEntity({ health: 100 });
+RS.addAffliction(lightBleedTarget, 'bleedingHealth', 5);
+for (let i = 0; i < 2; i++) assert.equal(RS.bleedOut(lightBleedTarget, 1.9).consumed, 1.9);
+assert.equal(RS.getAffliction(lightBleedTarget, 'bleedingHealth'), 1.2);
+assert.equal(RS.bleedOut(lightBleedTarget, 1.9).consumed, 1.2, 'the final hit consumes only the remainder');
+assert.equal(RS.bleedOut(lightBleedTarget, 1.9).damage, 0, 'empty bleeding pools cannot grant extra damage');
+
 
 // ── 15: Moralized / Resolute 3:1 ──────────────────────────────────
 reset();

@@ -43,14 +43,14 @@
   const AFFLICTION_NAMES = {scentMarkedHealth:'Scent-marked Health'};
   const afflictionName = id => AFFLICTION_NAMES[id] || id.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase());
   const PROVENANCE_TEXT='Found on wild beasts that fight with it: veterans and den/herd mothers drop these, other wildlife rarely.';
-  function authoredOption(option) {
+  function authoredOption(option, basic = false) {
     const result={...option}; // Copy presentation and lesson identity without mutating the weapon tree.
     const coefficient=ANIMAL_AFFLICTION[option.effectId];
     for(const field of ['afflictions','quickBonusAfflictions']){
       if(!option[field])continue;
       result[field]=Object.fromEntries(Object.entries(option[field]).map(([key,value])=>[key,coefficient??value]));
       const names=Object.keys(result[field]).map(afflictionName).join(' + ');
-      result.desc='Adds '+names+' buildup on contact.'+(field==='quickBonusAfflictions'?' This bonus can trigger once every 4 seconds per target for this attack.':'')+(Object.hasOwn(result[field],'scentMarkedHealth')?' Animal attacks consume Scent-marked Health for bonus damage.':'');
+      result.desc='Adds '+names+' buildup on contact.'+(field==='quickBonusAfflictions'&&!basic?' This bonus can trigger once every 4 seconds per target for this attack.':'')+(Object.hasOwn(result[field],'scentMarkedHealth')?' Animal attacks consume Scent-marked Health for bonus damage.':'');
     }
     if(ANIMAL_STAT[option.effectId]){
       result.stat={...ANIMAL_STAT[option.effectId]};
@@ -59,11 +59,11 @@
     }
     if(option.quickBonusDebuff){
       result.quickBonusDebuff={...option.quickBonusDebuff,stacks:8}; // Authored animal grant, not a condition-strength calculation.
-      result.desc=String(option.desc).replace(/Adds condition-weighted stacks of|Adds eight stacks of/gi,'On contact, adds 8 stacks of')+' Triggers once every 4 seconds per target for this attack.';
+      result.desc=String(option.desc).replace(/Adds condition-weighted stacks of|Adds eight stacks of/gi,'On contact, adds 8 stacks of')+(basic?'':' Triggers once every 4 seconds per target for this attack.');
     }
     if(option.quickBonusInstantEffect?.id==='bleedout'){
       result.quickBonusInstantEffect={id:'bleedout',amount:6}; // Half the full humanoid 12-point instant effect.
-      result.desc='On contact, instantly realizes up to 6 existing Bleeding Health as Health loss. Cannot create Bleeding. Triggers once every 4 seconds per target for this attack.';
+      result.desc='On contact, instantly realizes up to 6 existing Bleeding Health as Health loss. Cannot create Bleeding.'+(basic?'':' Triggers once every 4 seconds per target for this attack.');
     }
     const relabel=window.CombatProgression?.accurateLabel; // Names follow the animal's own numbers, not the humanoid ones.
     if(relabel)result.label=relabel(result);
@@ -77,7 +77,7 @@
     const heavy=heavyRow(type,rank,getTree);
     const bonus=rank===2||rank===4?(getTree?.('opportunistJab',type)?.[rank-1]||[]):[];
     const seen=new Set();
-    return [...heavy,...bonus].filter(o=>o.quickBonusDebuff?.id!=='knockdown'&&!seen.has(o.effectId)&&seen.add(o.effectId)).map(o=>lightOption(authoredOption(o)));
+    return [...heavy,...bonus].filter(o=>o.quickBonusDebuff?.id!=='knockdown'&&!seen.has(o.effectId)&&seen.add(o.effectId)).map(o=>lightOption(authoredOption(o,true)));
   }
   // Basic bites use the same light contact bonuses as humanoid combos.
   function lightOption(option) {
@@ -95,7 +95,7 @@
       const order=[0,1,2,3,4,5],first=(rank-1)%4; // Two initial choices, other natural effects taught by casks.
       const natural=[biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
       if(id!=='basic'||(rank!==2&&rank!==4))return natural;
-      return [...natural,...(getTree?.('opportunistJab','sharp')?.[rank-1]||[]).filter(o=>(o.quickBonusDebuff&&o.quickBonusDebuff.id!=='knockdown')||o.quickBonusInstantEffect).map(o=>lightOption(authoredOption(o)))];
+      return [...natural,...(getTree?.('opportunistJab','sharp')?.[rank-1]||[]).filter(o=>(o.quickBonusDebuff&&o.quickBonusDebuff.id!=='knockdown')||o.quickBonusInstantEffect).map(o=>lightOption(authoredOption(o,true)))];
     }
     if(id==='basic')return basicRow(type,rank,getTree);
     const heavy=id==='guardCharge'||rank%2===1; // Guard Charge always uses ordinary rows; only signature attacks alternate with Quick Attack rows.
@@ -271,7 +271,7 @@
     for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value*(opts?.feyHypedShare??1); // A doubled special splits its mastery too.
     return {amount:amount*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
   }
-  const quickCooldowns=new WeakMap(); // Per attacking animal/target/attack; rapid swarm ticks cannot spam conditional bonuses.
+  const quickCooldowns=new WeakMap(); // Signature mastery bonuses only, per attacker/target/attack.
   function applyAccepted(target,opts,amount){
     const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0||target._downed||target._deathTransitionStarted)return;
     const res=window.ResourceSystem,power=opts.animalDirectPower ?? (Number.isFinite(actor.def?.attackPower)
@@ -280,13 +280,17 @@
     const share=opts.feyHypedShare??1;
     if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul*share);
     if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;
-    let targets=quickCooldowns.get(actor);if(!targets){targets=new WeakMap();quickCooldowns.set(actor,targets);}
-    let ready=targets.get(target);if(!ready){ready=new Map();targets.set(target,ready);}
-    const now=performance.now(),id=opts.animalMasteryId;
-    const pair=id+':pair'; // A doubled special's second strike repeats the bonus its first one earned, inside the cooldown.
-    if(!(opts.feyHypedReplay&&ready.delete(pair))){
-      if((ready.get(id)||0)>now)return;ready.set(id,now+4000);
-      if(share!==1&&!opts.feyHypedReplay)ready.set(pair,true);
+    const id=opts.animalMasteryId; // Basic attacks never enter the signature cooldown map.
+    if(id!=='basic'){
+      let targets=quickCooldowns.get(actor);if(!targets){targets=new WeakMap();quickCooldowns.set(actor,targets);}
+      let ready=targets.get(target);if(!ready){ready=new Map();targets.set(target,ready);}
+      const now=window.SimClock?.now?.()??performance.now();
+      const pair=id+':pair'; // A doubled special's second strike repeats the bonus its first one earned, inside the cooldown.
+      if(!(opts.feyHypedReplay&&ready.delete(pair))){
+        if((ready.get(id)||0)>now)return;
+        ready.set(id,now+4000);
+        if(share!==1&&!opts.feyHypedReplay)ready.set(pair,true);
+      }
     }
     for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul*share);
     for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:share===1?d.stacks??8:Math.ceil((d.stacks??8)*share-1e-9),source:'Animal mastery'});

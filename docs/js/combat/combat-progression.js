@@ -299,7 +299,7 @@
     return 'hronal';
   }
 
-  const CONTACT_STACKS = 8, CONTACT_COOLDOWN_MS = 4000; // Same contact rules as animal attack mastery.
+  const CONTACT_STACKS = 8; // Standard per-contact grant for non-light weapon masteries.
   const RETIRED_MASTERY_ID = 'debuff_durationS_1_id_knockdown'; // Legacy index reservation only; never a selectable effect or loot lesson.
   const isRetiredMasteryEffect = id => id === RETIRED_MASTERY_ID;
   const effectCatalog = new Map(); // Shared damage-type bonus catalog used by item registration, unlocks, loot authoring and diagnostics.
@@ -379,8 +379,8 @@
         if (!bonus || present.has(option.effectId) || isRetiredMasteryEffect(option.effectId)) continue;
         const light = LIGHT_ABILITIES.includes(abilityId);
         const text = option.quickBonusDebuff ? `On contact, adds ${light ? LIGHT_STACKS : CONTACT_STACKS} stacks of ${DEBUFF_NOUN[option.quickBonusDebuff.id]}`
-          : option.quickBonusInstantEffect ? `On contact, realizes up to ${light ? LIGHT_BLEEDOUT : 6} existing Bleeding Health as Health loss` : 'On contact, adds its burst';
-        row.push({ ...(light ? lightBonus(option) : option), desc: `${text} (once per ${CONTACT_COOLDOWN_MS / 1000} s per target).` });
+          : option.quickBonusInstantEffect ? `On contact, realizes up to ${light ? LIGHT_BLEEDOUT : 6} existing Bleeding Health as Health loss` : 'On contact, adds its affliction buildup';
+        row.push({ ...(light ? lightBonus(option) : option), desc: `${text}.` });
       }
     }
   }
@@ -445,13 +445,17 @@
   // Plain numbers for one choice on this weapon and attack, after the attack's balance scale and Immundanity.
   function describeNumbers(toolKey, abilityId, option) {
     const def = window.Combat.deps?.getWeaponDefinition?.(toolKey);
-    const power = Number(window.Combat.deps?.currentWeaponKey?.() === toolKey ? window.WeaponShapeStats?.current?.()?.attackPower : def?.weaponShapeStats?.attackPower) || DEFAULT_ATTACK_POWER;
+    const player = window.Combat.deps?.player; // Current player supplies the live perk, trinket and Tempered preview.
+    const res = window.ResourceSystem;
+    const basePower = Number(window.Combat.deps?.currentWeaponKey?.() === toolKey ? window.WeaponShapeStats?.current?.()?.attackPower : def?.weaponShapeStats?.attackPower) || DEFAULT_ATTACK_POWER;
+    const power = res?.attackPowerForAttack?.({ attacker: player, attackPower: basePower }) ?? basePower;
+    const outgoing = id => res?.attackAfflictionMultiplier?.(res.AFFLICTIONS?.[id]?.family, { attacker: player, unscaledWeaponAfflictions: true }) ?? 1;
     const mastery = window.EnchantmentSystem?.getMasteryPowerMultiplier?.(toolKey) ?? 1;
     const scale = abilityScale(abilityId);
     const parts = [];
     const names = id => window.ResourceSystem?.AFFLICTIONS?.[id]?.name || AFFLICTION_LABEL[id] || id;
-    for (const [id, mul] of Object.entries(option.afflictions || {})) parts.push(`+${contactCount(mul * scale * power * mastery)} ${names(id)} per hit (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power${scale !== 1 ? `, ×${scale} for this attack` : ''})`);
-    for (const [id, mul] of Object.entries(option.quickBonusAfflictions || {})) parts.push(`+${contactCount(mul * power * mastery)} ${names(id)} per burst (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power, before the attack's condition multiplier)`);
+    for (const [id, mul] of Object.entries(option.afflictions || {})) parts.push(`+${contactCount(mul * scale * power * mastery * outgoing(id))} ${names(id)} per hit (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power${scale !== 1 ? `, ×${scale} for this attack` : ''})`);
+    for (const [id, mul] of Object.entries(option.quickBonusAfflictions || {})) parts.push(`+${contactCount(mul * power * mastery * outgoing(id))} ${names(id)} ${BASIC_ABILITIES.includes(abilityId) ? "per hit" : "per burst"} (×${Math.round(mul * 100) / 100} of ${contactCount(power)} Attack Power, including current outgoing modifiers${BASIC_ABILITIES.includes(abilityId) ? '' : ', before the condition multiplier'})`);
     if (option.quickBonusDebuff) {
       const id = option.quickBonusDebuff.id, stacks = option.quickBonusDebuff.stacks ?? (BASIC_ABILITIES.includes(abilityId) || abilityId.endsWith('Finisher') ? CONTACT_STACKS : abilityId === 'rangedHeadshot' ? 16 : window.Combat.quickAttackData?.conditionMasteryStacks?.(window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey) ?? CONTACT_STACKS);
       parts.push(`${stacks} stacks of ${DEBUFF_NOUN[id] || id} for ${option.quickBonusDebuff.durationS} s`);
@@ -688,23 +692,20 @@
   const abilityScale = abilityId => ABILITY_AFFLICTION_SCALE[abilityId] ?? 1;
   const DEFAULT_ATTACK_POWER = 12; // Matches ResourceSystem's fallback.
 
-  // Basic attack types apply their rank-2/4 bonus choices on contact, once per cooldown per target (wired up by combat-attack-events.js).
-  const contactCooldowns = new WeakMap();
+  // Basic attack mastery bonuses, including capped Bleedout, apply on every accepted contact.
   function applyContactBonuses(event) {
     const deps = window.Combat.deps, abilityId = event?.abilityId, target = event?.target, res = window.ResourceSystem;
     if (!BASIC_ABILITIES.includes(abilityId) || !target || !res || event.attacker !== deps?.player || event.metadata?.feyHypedReplay || !(target.health > 0)) return;
     const effects = getEffects(event.weaponKey || deps.currentWeaponKey(), abilityId, { includePerks: false });
     const afflictions = Object.entries(effects.quickBonusAfflictions);
     if (!afflictions.length && !effects.quickBonusDebuffs.length && !effects.quickBonusInstantEffects.length) return;
-    let ready = contactCooldowns.get(target);
-    if (!ready) { ready = new Map(); contactCooldowns.set(target, ready); }
-    const now = performance.now();
-    if ((ready.get(abilityId) || 0) > now) return;
-    ready.set(abilityId, now + CONTACT_COOLDOWN_MS);
-    const power = res.attackPowerForAttack?.(event) ?? DEFAULT_ATTACK_POWER;
     const share = event.metadata?.feyHypedShare ?? 1; // Each strike of a doubled attack applies its share, stack counts rounded up.
     const apply = () => {
-      for (const [id, mul] of afflictions) res.addAffliction(target, id, mul * power * share);
+      if (afflictions.length) res.applyAttackAfflictions(target, {
+        attacker: event.attacker, attackPower: event.attackPower, source: 'Mastery',
+        unscaledWeaponAfflictions: true,
+        afflictionBonuses: share === 1 ? effects.quickBonusAfflictions : Object.fromEntries(afflictions.map(([id, mul]) => [id, mul * share])),
+      });
       for (const debuff of effects.quickBonusDebuffs) {
         const stacks = debuff.stacks ?? CONTACT_STACKS;
         res.applyTimedDebuff?.(target, debuff.id, debuff.durationS, { stacks: share === 1 ? stacks : Math.ceil(stacks * share - 1e-9), power: debuff.power, source: 'Mastery' });

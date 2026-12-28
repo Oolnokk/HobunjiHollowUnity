@@ -185,9 +185,13 @@
   // each carry their own isStaggered guard at their actual attack-commit
   // point, since a hold ability like Charged Breaker can still be staggered
   // AFTER startHold already passed this check but before it releases).
-  function blockedByActionLock() {
+  function echoReplaying() {
+    return !!window.FeyHypedAttacks?.isReplaying?.(window.Combat?.deps?.player);
+  }
+
+  function blockedByActionLock(ignoreEcho = false) {
     return !!(window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools') || window.PlayerDowned?.isDowned?.() || window.Mounts?.rideState === 'climbLeap'
-      || window.FeyHypedAttacks?.isReplaying?.(window.Combat?.deps?.player) || window.BattleTactics?.ownsAttackWindup?.()); // Two Hyper-speed swings must finish consecutively without another input starting in the second swing. // Scripted cliff-crossing must not run a foot lunge through the mounted loadout. // A downed player cannot start melee abilities (js/player-downed.js); the ranged weapon bypasses Combat.input.
+      || (!ignoreEcho && echoReplaying()) || window.BattleTactics?.ownsAttackWindup?.()); // Two Hyper-speed swings must finish consecutively without another input starting in the second swing. // Scripted cliff-crossing must not run a foot lunge through the mounted loadout. // A downed player cannot start melee abilities (js/player-downed.js); the ranged weapon bypasses Combat.input.
   }
 
   function blockedByStagger() {
@@ -299,7 +303,7 @@
     }, slotIndex, slotId);
   }
 
-  function startHold(slotIndex) {
+  function startHold(slotIndex, fromHeldUpdate = false) {
     const s = slots[slotIndex];
     if (!s || blockedByActionLock() || blockedByStagger() || window.GameplayInputRouter?.isAttackBlocked?.()) return;
     if(window.BattleTactics?.hookOwnsAttacks?.()){if(slotIndex===1)window.BattleTactics.startHookThrow();return;}
@@ -319,6 +323,7 @@
       s.holdStarted = true;
       ability.onHoldStart({ slotIndex, slotId });
       if (s.releaseQueued) endHold(slotIndex); // Use the normal finally-protected release cleanup, including when a callback throws.
+      else if (fromHeldUpdate && s.down && ability.updateOnHoldStart) updateHold(slotIndex, 0); // Live holds can commit on the threshold frame; a release-only reconstruction must not pay for a strike.
     };
     if (ability?.category === 'offensiveHold') {
       let resolvedSynchronously = false;
@@ -395,7 +400,7 @@
       abortPress(slotIndex); // Losing physical ownership must never turn a canceled touch or pointer into a melee attack.
       return;
     }
-    if (blockedByActionLock() || window.GameplayInputRouter?.isAttackBlocked?.()) { abortPress(slotIndex); return; }
+    if (blockedByActionLock(s.holdStarted && !s.holdAbility?.onHoldCancel) || window.GameplayInputRouter?.isAttackBlocked?.()) { abortPress(slotIndex); return; }
     const releasedAtMs = inputTimeMs('release', physicalEvent); // The real release time disambiguates holds when a frame could not run.
     s.releaseDeliveryLagMs = Math.max(0, performance.now() - releasedAtMs);
     try {
@@ -471,13 +476,20 @@
 
   // Ticked once per frame from Combat.update(dt) (wired in combat-core.js).
   function update(dt) {
-    if (blockedByActionLock() || ((slots[1].down || slots[2].down || queuedAttacks.size > 0) && window.GameplayInputRouter?.isAttackBlocked?.())) {
+    if (blockedByActionLock(true) || ((slots[1].down || slots[2].down || queuedAttacks.size > 0) && window.GameplayInputRouter?.isAttackBlocked?.())) {
       abortAllPresses(); // A context appearing during an existing tap/hold cancels that physical input permanently until a fresh press.
       for (const request of [...queuedAttacks.values()]) request.cancel(); // A buffered swing cannot fire later after the contextual prompt disappears.
       return;
     }
     if (window.Combat.deps?.player?.prone || window.Combat.isStaggered(window.Combat.deps?.player)) {
       abortAllPresses();
+      return;
+    }
+    if (echoReplaying()) {
+      // Replay owns the next swing, not the original physical hold. Cancel only unstarted presses.
+      for (const slotIndex of [1, 2]) {
+        if (!slots[slotIndex].holdStarted) abortPress(slotIndex);
+      }
       return;
     }
     if (queuedAttacks.size) dropStaleQueuedAttacks();
@@ -501,7 +513,7 @@
         if (now() - s.downAt >= holdThresholdS() && performance.now() - s.deliveredAtMs >= settleMs) {
           s.holding = true;
           emitState(slotIndex, 'hold-threshold');
-          startHold(slotIndex);
+          startHold(slotIndex, true);
         }
       } else {
         updateHold(slotIndex, dt);

@@ -1,4 +1,4 @@
-// Basic attack types apply their rank-2/4 mastery bonuses on contact, once per cooldown per target,
+// Basic attack types apply their rank-2/4 bonuses on each accepted contact, including capped Bleedout,
 // and each attack type scales its per-hit affliction buildup.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,7 +11,7 @@ const window = {
   Combat: { deps: { player, currentWeaponKey: () => 'axe', weaponDamageTypeForTool: () => 'sharp', toolMasteryLevel: () => 5, spendMotesOfProwess: () => true } },
   ResourceSystem: {
     attackPowerForAttack: () => 10,
-    addAffliction: (target, id, amount) => applied.push([id, amount]),
+    applyAttackAfflictions: (target, opts) => { assert.equal(opts.attacker, player); assert.equal(opts.unscaledWeaponAfflictions, true); for (const [id, mul] of Object.entries(opts.afflictionBonuses)) applied.push([id, mul * 10]); },
     applyTimedDebuff: (target, id, durationS, opts) => applied.push([id, opts.stacks]),
     bleedOut: (target, amount) => applied.push(['bleedout', amount]),
   },
@@ -28,26 +28,59 @@ assert.ok(progression.getTree('pokeCombo', 'sharp')[3].some(option => option.qui
 assert.equal(progression.getTree('swingCombo', 'sharp')[2].filter(option => option.quickBonusDebuff).length, 0, 'other ranks do not');
 
 window.__hobunjiPlayerProfile = {};
-const effectId = row[index].effectId;
+assert.doesNotMatch(row[index].desc, /once per|cooldown/i);
 // Demonstration preview is the public way to apply a choice without owning its lesson.
 progression.beginPreview('axe', 'swingCombo', 2, index, { demonstration: true });
 const target = { health: 50 };
 const hit = () => window.CombatAttackEvents.hit(null, { attacker: player, target, abilityId: 'swingCombo', weaponKey: 'axe', actualDamage: 3 });
 hit();
+now += 100;
 hit();
-assert.deepEqual(applied, [['exposed', 2]], 'one proc per cooldown per target');
-now += 4001;
+assert.deepEqual(applied, [['exposed', 2], ['exposed', 2]], 'both hits build stacks within the old four-second cooldown');
+now += 100;
 hit();
-assert.equal(applied.length, 2);
+assert.equal(applied.length, 3);
 window.CombatAttackEvents.hit(null, { attacker: {}, target: { health: 5 }, abilityId: 'swingCombo', weaponKey: 'axe' });
-assert.equal(applied.length, 2, 'another actor never borrows the player weapon mastery');
+assert.equal(applied.length, 3, 'another actor never borrows the player weapon mastery');
 
 // A Hyped/Echoed pair splits the bonus: each strike applies its share, stack counts rounded up.
-now += 4001;
 applied.length = 0;
 const paired = window.CombatAttackEvents.hit(null, { attacker: player, target, abilityId: 'swingCombo', weaponKey: 'axe', actualDamage: 3, metadata: { feyHypedShare: 0.58 } });
 paired.feyEchoBonus();
 assert.deepEqual(applied, [['exposed', 2], ['exposed', 2]], '2 stacks x 58% rounds up on each strike');
+
+// All basic ability contact paths (including fast flurry ticks) share this rule.
+for (const abilityId of ['pokeCombo', 'chargedBreaker', 'acceleratingFlurry', 'counterShield']) {
+  const options = progression.getTree(abilityId, 'sharp')[1];
+  const pick = options.findIndex(option => option.quickBonusDebuff?.id === 'exposed');
+  progression.beginPreview('axe', abilityId, 2, pick, { demonstration: true });
+  applied.length = 0;
+  for (let i = 0; i < 3; i++) window.CombatAttackEvents.hit(null, { attacker: player, target, abilityId, weaponKey: 'axe' });
+  const stacks = abilityId === 'pokeCombo' ? 2 : 8;
+  assert.deepEqual(applied, Array(3).fill(['exposed', stacks]), abilityId + ' builds on every hit');
+}
+
+// Burst afflictions also accumulate per hit, not just timed debuffs.
+const burstIndex = row.findIndex(option => option.quickBonusAfflictions);
+progression.beginPreview('axe', 'swingCombo', 2, burstIndex, { demonstration: true });
+applied.length = 0;
+hit();
+hit();
+assert.equal(applied.length, 2);
+assert.ok(applied[0][1] > 0);
+assert.deepEqual(applied[0], applied[1]);
+
+// Bleedout converts a fixed amount of existing Bleeding Health on each hit.
+const bleedoutIndex = row.findIndex(option => option.quickBonusInstantEffect?.id === 'bleedout');
+assert.doesNotMatch(row[bleedoutIndex].desc, /once per|cooldown/i);
+progression.beginPreview('axe', 'swingCombo', 2, bleedoutIndex, { demonstration: true });
+applied.length = 0;
+hit();
+hit();
+assert.deepEqual(applied, [['bleedout', 1.9], ['bleedout', 1.9]], 'two consecutive hits each request only the light amount');
+const bleedPair = window.CombatAttackEvents.hit(null, { attacker: player, target, abilityId: 'swingCombo', weaponKey: 'axe', actualDamage: 3, metadata: { feyHypedShare: .5 } });
+bleedPair.feyEchoBonus();
+assert.deepEqual(applied.slice(-2), [['bleedout', .95], ['bleedout', .95]], 'paired strikes still split the requested amount');
 
 const heavyExposed = progression.getTree('chargedBreaker', 'sharp')[1].find(option => option.quickBonusDebuff?.id === 'exposed');
 assert.equal(heavyExposed.quickBonusDebuff.stacks, undefined, 'only combos are lightened; held attacks keep the standard contact grant');

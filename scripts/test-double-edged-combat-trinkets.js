@@ -463,6 +463,21 @@ mixedBuild(['harlyaoAfflictionCenser','venomousBlood'],{empowerDamageEffects:2})
 mixed=mixedHit({attackPower:10,afflictionBonuses:{bleedingHealth:.5}});
 R.applyDamage(mixed.target,mixed.health,mixed.packet.options);
 close(R.getAffliction(mixed.target,'bleedingHealth'),11.4,'Venomous +60%, Censer +24% add before purchased +24%');
+const directContact = makeStatusTarget(); // Basic mastery contact does not pass through the damage wrapper.
+R.applyAttackAfflictions(directContact,{attacker:player,attackPower:10,afflictionBonuses:{bleedingHealth:.5},unscaledWeaponAfflictions:true});
+close(R.getAffliction(directContact,'bleedingHealth'),11.4,'basic mastery grants use the same aggregated trinket and purchased perk as ordinary hits');
+const savedDocument = w.document; delete w.document; load('docs/js/inventory-character-effects.js'); w.document = savedDocument;
+const finalStats = () => w.InventoryCharacterEffects.__test.composeSnapshot().final;
+close(finalStats().outgoingDamageAfflictionMul,1.84*1.24,'Gear shows the live damage-family multiplier');
+close(finalStats().damageAfflictionMul,1.4,'Gear shows the Venomous Blood incoming drawback');
+mixedBuild(['bloodrush']);
+close(finalStats().attackSpeedMul,T.combatMultiplier('attackSpeed'),'Gear attack speed includes Bloodrush');
+close(finalStats().attackStaminaCostMul,R.playerStaminaCostMultiplier(player,['attackStaminaCost']),'Gear attack cost includes Bloodrush');
+mixedBuild(['glassFang','brawlersRing']);
+close(finalStats().damageDealtMul,T.combatMultiplier('outgoingHealthDamage'),'Gear displays live outgoing Health modifier');
+close(finalStats().damageTakenMul,T.combatMultiplier('incomingHealthDamage'),'Gear displays live incoming Health modifier');
+close(finalStats().footingDamageMul,T.combatMultiplier('outgoingFootingDamage'),'Gear displays independent Footing modifier');
+
 mixedBuild(['harlyaoBloodPact','harlyaoCrushingWeight','harlyaoWardingPlate']);
 mixed=mixedHit({heavy:true,category:'defensiveHold'});
 close(mixed.health,18,'raw +32%, heavy +24%, defensive +24% share one equipment budget');

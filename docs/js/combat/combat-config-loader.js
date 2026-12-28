@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261215reactableStagger1').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json', { cache: 'no-cache' }).then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -98,7 +98,7 @@
     ['js/clothing-weaving-system.js?v=20261227engraving5', () => Number(window.ClothingWeavingSystem?.version) >= 1],
     ['js/fur-hood-leatherworking.js?v=20261213coatInversion3', () => !!window.FurHoodLeatherworking],
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
-    ['js/inventory-character-effects.js?v=20261222h03dc4f3', () => Number(window.InventoryCharacterEffects?.version) >= 1],
+    ['js/inventory-character-effects.js?v=20261228h0fb4b95', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261213flaskHolster2', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
     ['js/combat/technique-scrolls.js?v=20261227lockpick2932', () => !!window.TechniqueScrolls],
     ['js/combat/combat-vocalizations.js?v=20261213rootledootVoice2', () => Number(window.CombatVocalizations?.version) >= 9],

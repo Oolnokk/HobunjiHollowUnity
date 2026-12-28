@@ -39,6 +39,11 @@ const window = {
 require('./support/instant-attack-commit')(window);
 vm.runInNewContext(source, { window, performance: { now: () => time * 1000 }, console });
 window.Combat.applyFlurryConfig(config.flurry);
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combo-maneuvers.js', 'utf8'), { window });
+const triple = window.ComboManeuvers.get('comboTripleStrike'); // Authored sweep follow-up, using the real maneuver timing resolver.
+const tripleImpact = window.ComboManeuvers.impactStep(config.combo.swingCombo[1], triple, 0);
+const tripleCadence = tripleImpact.windupS + tripleImpact.strikeS;
+near(config.flurry.NEXT_STRIKE_BASE_S - config.flurry.NEXT_STRIKE_DECAY_PER_STRIKE, tripleCadence);
 assert.equal(config.flurry.LUNGE_TILE_MUL, config.combo.LUNGE_SCALE);
 assert.equal(window.Combat.flurryData.LUNGE_TILE_MUL, 1.5);
 assert.equal(config.flurry.LUNGE_DISTANCE_GROWTH, growth);
@@ -49,6 +54,7 @@ ability.onHoldUpdate(); // First eligible update at the very same clock time: no
 assert.equal(lunges.length, 1);
 assert.equal(costs.length, 1);
 assert.equal(actions.length, 1);
+near(window.Combat.flurryDebug.snapshot().nextStrikeDelayS, tripleCadence);
 ability.onHoldUpdate();
 assert.equal(costs.length, 1, 'immediate startup must not bypass the repeat guard');
 time = 1;
@@ -213,4 +219,77 @@ ability.onHoldUpdate();
 assert.equal(costs.length, beforeRestart + 1, 'first strike is eligible immediately after its blocker clears');
 actions.at(-1).onComplete();
 ability.onHoldEnd();
-console.log('Accelerating Flurry per-strike lunge regression passed');
+// Exercise the actual input owner as well as the actual flurry ability. The
+// echo is a temporary action reservation, not a physical input cancellation.
+player.lunging = false;
+window.Combat.loadout = { getSlot: () => 'acceleratingFlurry' };
+window.Combat.abilities.get = () => ability;
+window.Combat.update = () => {};
+window.addEventListener = () => {};
+window.dispatchEvent = () => {};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-input.js', 'utf8'), {
+  window, performance: { now: () => time * 1000 }, console,
+  document: { readyState: 'loading', addEventListener() {} }, CustomEvent: class {},
+});
+const input = window.Combat.input;
+const beforePhysicalHold = costs.length; // Verify actual input threshold rather than calling the ability directly.
+input.pressStart(1);
+time += input.HOLD_THRESHOLD_S - .001;
+input.update(input.HOLD_THRESHOLD_S - .001);
+assert.equal(costs.length, beforePhysicalHold, 'a tap-eligible press must not start flurry');
+time += .002;
+input.update(.002);
+assert.equal(costs.length, beforePhysicalHold + 1, 'the first paid windup starts on the hold-threshold frame, just like Charged Breaker');
+near(window.Combat.flurryDebug.snapshot().nextStrikeDelayS, tripleCadence);
+const paidBeforeEcho = costs.length;
+assert.equal(window.Combat.flurryDebug.snapshot().active, true);
+actions.at(-1).onComplete();
+player.lunging = false;
+window.FeyHypedAttacks.isReplaying = actor => actor === player;
+time += 1;
+input.update(1);
+assert.equal(window.Combat.flurryDebug.snapshot().active, true, 'echo must preserve active flurry');
+assert.equal(input.getState(1).down, true, 'echo must preserve the physical hold');
+assert.equal(costs.length, paidBeforeEcho, 'echo never starts a third overlapping swing');
+input.pressStart(2);
+assert.equal(input.getState(2).down, false, 'echo blocks new attacks');
+window.FeyHypedAttacks.isReplaying = () => false;
+time += 1;
+input.update(1);
+assert.equal(costs.length, paidBeforeEcho + 1, 'held flurry automatically resumes');
+assert.equal(window.Combat.flurryDebug.snapshot().strikes, 2, 'acceleration does not restart');
+actions.at(-1).onComplete();
+player.lunging = false;
+window.FeyHypedAttacks.isReplaying = () => true;
+input.pressEnd(1);
+assert.equal(window.Combat.flurryDebug.snapshot().active, false, 'physical release still ends a flurry during replay');
+window.FeyHypedAttacks.isReplaying = () => false;
+time += 1;
+input.update(1);
+assert.equal(costs.length, paidBeforeEcho + 1, 'released flurry cannot restart after echo');
+// A synthetic hold discovered only on release must not launch a stray strike.
+const beforeReleaseOnly = costs.length;
+input.pressStart(1);
+time += input.HOLD_THRESHOLD_S + .01;
+input.pressEnd(1);
+assert.equal(costs.length, beforeReleaseOnly, 'release-only hold reconstruction must not commit a flurry strike');
+// Normal held repeats respect the actual new timing, including attack-speed scaling.
+deps.combatBurstSpeedScale = 2;
+input.pressStart(1);
+time += input.HOLD_THRESHOLD_S + .001;
+input.update(input.HOLD_THRESHOLD_S + .001);
+const paidAtStart = costs.length;
+assert.equal(paidAtStart, beforeReleaseOnly + 1);
+const firstInterval = tripleCadence / 2;
+near(window.Combat.flurryDebug.snapshot().nextStrikeDelayS, firstInterval);
+actions.at(-1).onComplete();
+player.lunging = false;
+time += firstInterval - .001;
+input.update(firstInterval - .001);
+assert.equal(costs.length, paidAtStart, 'no early repeat even when the stage has completed');
+time += .002;
+input.update(.002);
+assert.equal(costs.length, paidAtStart + 1, 'the repeat starts as soon as the new cadence is due');
+assert.ok(window.Combat.flurryDebug.snapshot().nextStrikeDelayS < firstInterval, 'the following strike still accelerates');
+input.pressEnd(1);
+console.log('Accelerating Flurry cadence, hold-start and per-strike lunge regression passed');
