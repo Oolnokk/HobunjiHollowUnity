@@ -1637,8 +1637,22 @@
     window.__farmLog?.('[burden] ' + lastEvent, 'world');
     return true;
   }
+  // A wagon being sent home sets its cargo down where it stood.
+  function unloadPlacedBurden(burden, anchor, x, z) {
+    if (!burden || burden.exploded || burden.group?.parent !== anchor) return false;
+    const origin = nearestOpen(grid(), Math.floor(x), Math.floor(z), 2);
+    if (origin) { burden.col = origin.col; burden.row = origin.row; }
+    records.get(burden.mapId)?.scene.add(burden.group);
+    burden.group.quaternion?.identity?.();
+    burden.group.scale?.setScalar?.(1);
+    burden.group.position.set(burden.col + .5, baseHeight(burden.col, burden.row), burden.row + .5);
+    refreshMeshBounds(burden);
+    burden.plinthAttached = false; burden.plinthAnchor = null; burden.plinthSurfaceId = '';
+    return true;
+  }
   function drop() {
     if(!held)return false;
+    if (window.WagonPrototype?.loadBurden?.()) return true; // Beside or aboard a wagon with room, it goes in the bed.
     if (held.kind === 'soursap') return startFruitFall(held, 'drop'); // Fruit bursts when physically dropped; chopping its tree is the safe release.
     cancelShatterAim();setHeldRearXray(null);
     const cask=held,p=playerPosition(),g=grid();
@@ -2093,8 +2107,8 @@
   }
   // The existing gameplay controller dispatcher recognizes the literal 'pickup' claim.
   // Keep that claim for back-stow too, so pointer, key and pad all use one Tool Select owner.
-  function toolArchAction(){return held&&!backCarried?'pickup':!held&&facedShattercask()?'pickup':null;}
-  function toolArchTap(){return toolArchAction()==='pickup'&&(held?stowOnBack():pickUp(facedShattercask()));}
+  function toolArchAction(){return held&&!backCarried?'pickup':!held&&(facedShattercask()||window.WagonPrototype?.cargoInReach?.())?'pickup':null;}
+  function toolArchTap(){return toolArchAction()==='pickup'&&(held?stowOnBack():facedShattercask()?pickUp(facedShattercask()):window.WagonPrototype.unloadCargo());}
   let lastToolArchAction=null;
   function syncToolArchPickup() {
     if(typeof document==='undefined')return;
@@ -3105,7 +3119,7 @@
     hasBackBurden:()=>!!backCarried&&!backCarried.exploded, // Allocation-free per-frame form of backCarriedInfo.
     stowOnBack,takeFromBack,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
-    heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,
+    heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
     // The player's held/stowed Burden meshes and the rear-portrait passes that sandwich them.
     // The actor-depth sorter ranks these WITH the carrier so their renderOrder stays meaningful
     // (otherwise every portrait sorts at order 2 and a stowed Burden at 2.15 paints over the front face).

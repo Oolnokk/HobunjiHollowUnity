@@ -1,0 +1,249 @@
+# Vehicles: the wagon (plan)
+
+Status: **phase 0 prototype only.** A dev-only box wagon (developer settings →
+Wagon Prototype; furniture-textured parts, real creature sprites in harness) drives on outdoor maps: gaits, hitch physics, collision, road
+speed, canter stamina, four seats and camera follow (`docs/js/vehicles/`,
+`scripts/test-wagon-sim.js`). It is not saved, has no final model or hitching, does not
+block walkers and does not cross map exits. The fit check (0b) is not done.
+Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
+
+**Owning and calling wagons.** Hold the mount button for the vehicle arch (wagons left, boats right and empty for
+now); tap still mounts. The carpenter sells wagons for gold, wood and copper bars (`VehicleDefs.wagon.cost`), and Farm →
+Wagons assigns a draft animal, names it, and dresses each part (chassis, wheels, hitch, shafts) with a varnish or
+paint dye and a painted pattern, plus overpass patterns on the four outer sides (`wagon-garage.js`, `wagon-ui.js`,
+`vehicle-summon.js`). Records are world data. A hitched animal is hidden from the farm while its wagon is out.
+
+**The bed.** "Get up" on the wheel stands you in the bed (`wagon-deck.js`). Position and footholds are wagon-local, so
+planted feet follow its pitch and roll; the leg IK reaches them while the body stays upright, and attacks and aim stay
+in world space. No gravity or lunge up there. A jump ungrounds you: the game's own air physics takes over from bed
+height with the wagon's momentum, and coming down over the bed stands you in it again, anywhere else puts you on the
+ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button sits you down (front) or hops you off.
+A driver who gets up leaves the animal carrying on at its pace. Four cargo spots take burdens: the normal drop action
+loads one when aboard or beside the wagon, pick-up takes it back, and sending a wagon home sets its load on the ground.
+Cargo lasts only as long as the wagon is out; it is not saved. All of this is local-player only: co-op will need deck
+and cargo state owned by the host.
+
+**Riding (prototype; replaces the gait and stamina controls described below).** Autorun, braked by default: one
+push forward keeps it going until a back input or hopping off settles it. It turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat
+each; a pad's confirm button stands in for Jump). Holding Action 3 aboard opens a wheel. The camera follows the
+draft animal. Reverse with the stick straight rewinds the path just driven.
+
+**Getting round things.** It swerves slightly round obstacles (`scan()` in `wagon-sim.js`) and tips over low rock
+tiles under one wheel. The animal still treats rocks as solid. A one-tile gap is read from tile data (`findGap`):
+an open tile with a blocked tile on both sides rolls the wagon 90° about the drawbar and lines the rig up on that
+row of tiles until it is through. While threading it is no longer a hinged trailer: the animal leads and the
+shafts and wagon sit on the exact line it walked (`thread()`). A hard stick cancels the line-up. Crouch tips it by hand.
+
+**Feel (mount-like).** The sim moves every frame by the frame's own time (split above 1/60 s). The driver holds a
+`course`; detours steer away from it and back, so automatic swerves do not swing the camera. Walls bleed speed and
+leave autorun on. The rider takes the same shake as the bed, faces along the wagon and never gaits or bobs.
+
+**Never wedged.** Only the draft animal's footprint (under one tile) can stop the rig. The wagon tips when
+something solid is on both sides of it, and otherwise rides through whatever it clips: gameplay comes before
+realism here. Only a drift still asks for room.
+
+**Hinges, drift and jump.** The shafts pivot at the hitch and point at the animal; the wagon trails behind.
+Animal, hitch and axle each have their own height (`heights()`), leave the ground in turn and bounce on landing.
+Holding the stick hard over at speed swings the rear out (`VehicleDefs.wagon.drift`). No other physics is wanted.
+
+## What should make it fun
+
+1. **Weight you can feel.** The animal pulls, the wagon follows. It swings wide
+   on turns, settles on roads and rattles over rough ground.
+2. **Every seat does something.** A passenger is never just waiting to arrive.
+3. **It is a place, not a speed buff.** A mount is the fast, nimble option. The
+   wagon is the one you load up, sit in together and leave parked as a camp.
+4. **The animal matters.** Which beast you hitch changes how it drives.
+
+## Player experience
+
+### Getting and hitching
+- Bought from the Carpenter (built or delivered to the farm), behind a Town
+  Value requirement like the larger barns.
+- It belongs to the **world**: one record, one place, stays where it is left. It
+  cannot be whistled to you.
+- Draft animals are **world livestock** (farm animals), adult and Large by
+  `CreatureGenetics.creatureSizeClass`. That covers Large-by-default species
+  (Uumkao'ii, Nelk, Nazgraku, Grehlr, Voorg-Ass, Moot) and Large-bred
+  individuals of others. Personal stable mounts are excluded: they are
+  character-scoped and would disappear when that character left.
+- Hitch by interacting with the empty shafts and picking an eligible animal. It
+  walks over and backs in (skippable after the first time). Unhitching sends it
+  home.
+- A hitched animal keeps its barn, feeding and produce. Only its wandering actor
+  is removed.
+
+### Driving
+- **Gaits instead of an analog throttle:** stop, walk, trot, canter. Push forward
+  to go up a gait, pull back to go down, hold back to brake and then reverse
+  slowly. The wagon holds its gait with the stick released.
+- Steering turns the **animal**; the wagon trails it on a hitch. Turning is
+  sharp at a walk and wide at a canter.
+- **Canter** spends the animal's stamina. Reuse the mount's wheat HUD as the
+  indicator, recovering at a walk or halt.
+- **Roads** (`path` tiles) give full speed and a smooth ride. Off road is about
+  25% slower, with bounce, creaks and dust.
+- **Follow the road:** toggle on a road and the animal keeps to it until a
+  junction, obstacle or enemy. The driver can look around, use an item or move
+  to the back. This is the main comfort feature for long trips.
+- **Bumping into things** gives a jolt, a complaint from the animal and a loss of
+  speed. No wagon damage and no repair chore.
+
+Speeds, as multiples of the player's run speed on a road: walk 0.55, trot 1.0,
+canter 1.25. A ridden mount (1.1, plus wheat surges) stays better off road.
+
+### The animal changes the drive
+
+| Draft | Character | Perk |
+| --- | --- | --- |
+| Uumkao'ii | Slow, very steady | Hauls more, barely spooks |
+| Voorg-Ass / Moot | Middle of the road | Longer canter |
+| Nelk | Light, quick | Fastest, handles slopes well, spooks easily |
+| Nazgraku | Strong swimmer | Can ford shallow streams |
+| Grehlr | Heavy puller | Keeps speed uphill, enemies hesitate |
+
+Heart level adds a little stamina and calm, so looking after your animals pays
+off. A species without a row uses a default profile.
+
+### Riding (up to 4, matching `ActorRegistry.MAX_PLAYERS`)
+
+| Seat | Can do |
+| --- | --- |
+| Driver (bench) | Reins, gaits, lantern, a bell or call that shoos wildlife |
+| Bench partner | Free look, spyglass, ranged weapons, map, take the reins if the driver leaves |
+| Two in the bed | Free look in any direction, ranged weapons, eat, drink, play an instrument, sleep, sort cargo |
+
+- **Jump to board, jump to leave**, including while it moves. The interact button
+  also works. Jumping off at speed is a short roll, not damage.
+- An empty driver seat does not stop the wagon abruptly: it eases down a gait at
+  a time, or keeps following the road if that was on.
+- The active companion hops into the bed. It is a small thing that sells it.
+- Camera: the normal shoulder camera from the seat, pulled further back for the
+  driver and widening slightly at a canter, as mounts do.
+
+### Reasons to take it
+The bag has no carry limit I could find, so "more storage" alone is not a
+reason. In order of value:
+
+1. **Rolling camp.** Lantern, bedroll rest and a shared chest wherever you leave
+   it. It gives wilderness trips a base.
+2. **Gun platform.** One drives while others shoot from the bed.
+3. **Big hauls.** Things too large to bag, such as whole creature carcasses to
+   butcher at home, felled logs and boulders.
+4. **Delivery runs** (later). Bulk orders from townsfolk that must arrive by
+   wagon, paid better than the Shipping Box.
+
+### Danger
+- Riders can be hit and can shoot back. A heavy hit knocks a rider out of the
+  seat.
+- The draft animal **never dies** from this. Enough damage spooks it: the wagon
+  halts, or bolts briefly and then halts, until someone calms it by petting or
+  feeding.
+
+## Technical plan
+
+### Modules (`docs/js/vehicles/`, each wired by one `init(deps)`)
+
+| File | Owns |
+| --- | --- |
+| `vehicle-defs.js` | Data: dimensions, seats, gait speeds, draft profiles |
+| `vehicle-state.js` | World records, load/save, hitch and seat ownership |
+| `wagon-sim.js` | Kinematics and collision. No THREE or DOM, so it runs in Node tests |
+| `vehicle-riders.js` | Boarding, seat poses, input routing |
+| `wagon-visuals.js` | Mesh, wheels, shafts, harness, cargo, sound |
+
+Record, saved through `WorldMetaStore` next to `livestock`:
+
+```js
+{ id, type: 'wagon', areaId, x, y, heading, hitchHeading,
+  draft: [livestockId], cargo: {}, gait, follow }
+```
+
+`draft` is a list so a two-animal team can come later. Seat occupancy is session
+state and is not saved: on load everyone stands beside the wagon.
+
+### Motion
+Tractor and trailer. The animal has a heading and speed (same turn-rate-falls-
+with-speed idea as `js/mount-system.js`). The wagon follows:
+
+```
+wagonHeading += (speed / hitchToAxle) * sin(animalHeading - wagonHeading) * dt
+```
+
+Clamp the angle between them so it cannot jackknife. Simulate at a fixed step so
+it behaves the same at any frame rate.
+
+### Collision
+- Sample circles along animal and wagon through `WorldCollision.blocksBox` plus
+  tile rules: no rock, cliff face, water (except fords), trench or planted crop.
+  Ramps and bridges are fine.
+- Make the collision body **narrower than the art** (about 1.3 tiles for a wagon
+  drawn about 1.8 wide) and nudge it past near-misses. Snagging on corners would
+  ruin the feel faster than anything else.
+- If a step is blocked, slide along the obstacle and lose speed. Never push
+  through, never leave the wagon stuck: reversing must always free it.
+- Expose the parked and moving wagon to on-foot and creature collision as a
+  dynamic blocker.
+
+### Riders
+A seated player's position is **derived** from wagon pose plus seat offset every
+frame, never simulated separately. Reuse the pinning approach of
+`pinMountedRiderMesh` and the existing seated pose. `updateMovement` gets one
+early branch beside the mounted one. Walking freely on a moving bed is left out:
+moving-platform physics is a lot of risk for little gain.
+
+### Areas and saving
+- Drivable areas are the ones mounts allow: farm, town and wilderness zones.
+  Interiors are not.
+- Driving through an exit moves the wagon, animal and all riders together. The
+  arrival point must fit the whole length; search inward for a clear pose.
+- If the wilderness regenerates (Tothal Shift) under a parked wagon, or its
+  saved pose no longer fits, return it to the farm with a notice.
+- Offer the same "bring it home" recovery from the Farm tab, for a small fee.
+
+### Visuals
+Follow `docs/architecture/visual-authoring.md`: the wagon is a real 3D mesh with
+generated outlines; riders and animals stay PNG planes with none added. Add a
+per-species `harnessPoint` anchor beside the existing saddle anchors, with a
+fallback from model width. Shafts and simple rope traces avoid needing to deform
+the head art for reins.
+
+### Multiplayer
+No networking exists yet, so build it in the right shape now:
+- Seats take **intents** (`{ steer, gaitUp, gaitDown, brake }`) from a player id,
+  never raw local input. The host will run `wagon-sim` from those.
+- Guests need only the wagon record and seat map; rider positions follow.
+- Seats are claimed atomically, so two players cannot take one.
+- Riders in different seats must be hittable through `DamageAuthority`.
+- A sleeping passenger must not have their rest cancelled by the ride:
+  `TimeConsensus` cancels after moving 48 px from where they lay down, so anchor
+  that rest to the wagon. An awake driver still blocks the time skip.
+- A guest driving into a zone the host is not in depends on the unfinished
+  multi-area simulation in `MULTIPLAYER.md`.
+- Test with `DevDummyPlayer` in each seat, including a dummy driving while the
+  local player rides.
+
+## Build order
+
+| Phase | Delivers | Done when |
+| --- | --- | --- |
+| 0. Feel prototype | Box wagon in the dev arena: gaits, hitch physics, collision, camera | Driving it is enjoyable for five minutes. Tune here before anything else |
+| 0b. Fit check | Script or debug overlay testing the footprint against town paths, zone ramps and border gates | We know where it cannot go, and fix width or maps |
+| 1. Real wagon | Art, hitching, farm livestock, saving, purchase | Buy, hitch, drive, reload, and it is where you left it |
+| 2. The world | Area transitions, road follow, terrain feel, sound, recovery | A farm to town to wilderness round trip works |
+| 3. Riding together | Four seats, boarding, passenger actions, dummy players | Dummy drives while you shoot from the bed |
+| 4. Purpose | Camp, chest, hauling, ambush danger | Players choose it over a mount for some trips |
+| 5. Later | Delivery orders, two-animal teams, other vehicles | |
+
+Phase 0b matters early: tile widths of ramps and gates have not been measured,
+and they decide the wagon's size.
+
+## Decisions to confirm
+
+| Question | Recommended |
+| --- | --- |
+| Draft from farm livestock or the personal stable? | Farm livestock |
+| Can the wagon be destroyed? | No |
+| How many wagons per world? | One to start; the save format allows more |
+| Time skip while travelling? | Not at first; road follow covers the tedium |
+| Which purpose ships first? | Rolling camp, then carcass hauling |

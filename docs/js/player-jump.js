@@ -782,6 +782,7 @@
     init(injected) { deps = injected; },
     start, startVault, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
     leaveRoofSupport,
+    release(reason) { if (deps?.player) reset(deps.player, reason); }, // A support outside this module (a wagon bed) caught the body.
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     followForcedMove,
     easeOutOfWall, // Falls owned elsewhere (js/support-lunge.js) keep clear of walls the same way.

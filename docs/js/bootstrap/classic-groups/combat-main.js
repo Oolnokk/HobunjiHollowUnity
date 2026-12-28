@@ -38,12 +38,12 @@
     "js/combat/combat-blink-dodge.js?v=20261220hf36351b",
     "js/combat/combat-charged-breaker.js?v=20261228h26a8121",
     "js/combat/combat-flurry.js?v=20261224h0784f0d",
-    "js/combat/combat-loadout-ui.js?v=20261228he8e826e",
+    "js/combat/combat-loadout-ui.js?v=20261228h15a333e",
     "js/combat/combat-enchantments.js?v=20261228h63b44f4",
     "js/combat/player-attack-reach.js?v=20261215reticleAudit4",
     "js/combat/fey-illusions.js?v=20261228hba07d70",
     "js/combat/fey-hyped-attacks.js?v=20261228hef9d392",
-    "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
+    "js/combat/weapon-enchantment-vfx.js?v=20261228h496bc9b",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

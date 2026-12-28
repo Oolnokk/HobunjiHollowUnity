@@ -603,6 +603,7 @@
     if (factions.length) {
       const section = document.createElement('div'); // Renders standing in the existing Relationships tab for mobile/controller players.
       section.className = 'shop-row relationship-row';
+      section.setAttribute?.('data-ctrl-item', ''); // Controller focus steps card by card and scrolls each into view.
       const heading = document.createElement('div'); // Labels the group ledger without replacing personal NPC rows.
       heading.className = 'sh-name';
       heading.textContent = 'Group Reputation';
@@ -638,6 +639,7 @@
         const rapportPct = Number.isFinite(rapport) ? rapport : 0; // Used as the clamped width/value for the 0–100 rapport bar.
         const row = document.createElement('div');
         row.className = 'shop-row relationship-row';
+        row.setAttribute?.('data-ctrl-item', ''); // Controller focus steps card by card and scrolls each into view.
         row.dataset.npcId = npcId;
         row.innerHTML = `
           <div class="relationship-summary">
