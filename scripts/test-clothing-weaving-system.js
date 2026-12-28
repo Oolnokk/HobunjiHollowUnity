@@ -141,6 +141,19 @@ vm.runInContext(fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8'), c
 
 const api = windowStub.ClothingWeavingSystem;
 assert(api, 'ClothingWeavingSystem exported');
+// Both the flat preview and the portrait URL registry must follow the same physical material.
+vm.runInContext(fs.readFileSync('docs/js/wood-engraving.js', 'utf8'), context);
+windowStub.ClothingDyeGroups = { groupFor: id => id.startsWith('festivalmask_') ? 'varnish' : 'cloth' };
+for (const id of ['festivalmask_grehlr','festivalmask_gar-wolf',"festivalmask_uumkao'ii",'festivalmask_voorg-ass']) {
+  const cfg = JSON.parse(fs.readFileSync('docs/config/cosmetics/clothes/masks/' + id + '.json', 'utf8'));
+  const urls = api.__test.woodLayerUrlsForCosmetic(id, cfg);
+  for (const species of ['mao-ao','mashtzarr']) for (const gender of ['male','female']) {
+    for (const layer of api.__test.resolveIconLayerUrls(cfg, species, gender)) {
+      assert.strictEqual(urls.has(layer.url), layer.paletteKey === 'A', id + ' ' + species + ' ' + gender + ' ' + layer.role);
+    }
+  }
+}
+delete windowStub.ClothingDyeGroups;
 // Clothing icon compositor must follow the same species+gender fallback as world portraits,
 // including in authoring tools that load the compositor before portrait-utils.
 const bowlCfg = JSON.parse(fs.readFileSync('docs/config/cosmetics/kenk_bowlkasa.json', 'utf8')); // Actual authored Bowl-Kasa variants, not a second stock definition.
@@ -925,7 +938,7 @@ assert.match(metalPatternSource, /colorFillApi\(\)\.hsvValueFillPixels/,
   'tool metal and verdigris value-preserving fills use the same ColorFill module');
 assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?sampleMask: garmentMask,[\s\S]*?applyMask: primaryApply,/,
   'woven motif color samples the whole authored cloth/body region separately from the motif paint mask');
-assert.match(source, /applyPatternStackToTintedImage\((?:tinted|decorated), patterns, colorHex, prefix, img, 'woven-motif', rasterOptions\)/,
+assert.match(source, /applyPatternStackToTintedImage\(decorated, patterns, colorHex, rasterPrefix, shadingSource, 'woven-motif', rasterOptions\)/,
   'runtime woven portrait composition passes both optional pattern slots, original authored raster, clothing diagnostic label, and scheduling options');
 assert.match(source, /clearanceWidth:overpassIndex>=0\?scaledOutlineWidth\([^\n]+\)\*overpassClearanceMultiplier\(active\[overpassIndex\]\?\.pattern\)/,
   'shared compositor punches the primary with the authored overpass clearance multiplier');
