@@ -7,6 +7,20 @@ speed, canter stamina, four seats and camera follow (`docs/js/vehicles/`,
 block walkers and does not cross map exits. The fit check (0b) is not done.
 Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
 
+**Owning and calling wagons.** Hold the mount button for the vehicle arch (wagons left, boats right and empty for
+now); tap still mounts. The carpenter sells wagons for gold, wood and copper bars (`VehicleDefs.wagon.cost`), and Farm →
+Wagons assigns a draft animal, names it, and dresses each part (chassis, wheels, hitch, shafts) with a varnish or
+paint dye and a painted pattern, plus overpass patterns on the four outer sides (`wagon-garage.js`, `wagon-ui.js`,
+`vehicle-summon.js`). Records are world data. A hitched animal is hidden from the farm while its wagon is out.
+
+**The bed.** "Get up" on the wheel stands you in the bed (`wagon-deck.js`). Position and footholds are wagon-local, so
+planted feet follow its pitch and roll; the leg IK reaches them while the body stays upright, and attacks and aim stay
+in world space. No gravity, lunge, roll or jump up there. The mount button sits you down (front) or hops you off.
+A driver who gets up leaves the animal carrying on at its pace. Four cargo spots take burdens: the normal drop action
+loads one when aboard or beside the wagon, pick-up takes it back, and sending a wagon home sets its load on the ground.
+Cargo lasts only as long as the wagon is out; it is not saved. All of this is local-player only: co-op will need deck
+and cargo state owned by the host.
+
 **Riding (prototype; replaces the gait and stamina controls described below).** Autorun, braked by default: one
 push forward keeps it going until a back input or hopping off settles it. It turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat
 each; a pad's confirm button stands in for Jump). Holding Action 3 aboard opens a wheel. The camera follows the

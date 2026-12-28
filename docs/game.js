@@ -12412,7 +12412,7 @@
         playerGaitTravel.area = area;
         playerGaitTravel.x = x;
         playerGaitTravel.y = y;
-        if (typeof window !== 'undefined' && window.WagonPrototype?.riderFacingRad != null) { gaitSpeed = 0; source = 'carried'; } // Seated on the wagon: travel is not walking.
+        if (typeof window !== 'undefined' && (window.WagonPrototype?.riderFacingRad != null || window.WagonPrototype?.standing)) { gaitSpeed = 0; source = 'carried'; } // Aboard the wagon: its travel is not walking.
         playerGaitTravel.speed = gaitSpeed;
         playerGaitTravel.reportedSpeed = Number.isFinite(reportedTilesPerSecond) ? reportedTilesPerSecond : 0;
         playerGaitTravel.source = source;
@@ -21961,6 +21961,24 @@
         }
       }
 
+      // World-space walk intent for someone up in a wagon bed (js/vehicles/wagon-deck.js): the same camera-relative
+      // input and facing as ordinary walking, without any of its collision or physics.
+      function wagonBedWalkIntent(dt) {
+        const keys = getKeyboardVector();
+        let ix = keys.active ? keys.x : input.x, iy = keys.active ? keys.y : input.y;
+        if (window.RangedWeapons?.movementDirectionMultiplier?.(player) === -1) { ix = -ix; iy = -iy; }
+        const length = Math.hypot(ix, iy);
+        const strength = length > 0.08 ? (keys.active ? 1 : Math.min(1, length)) : 0;
+        if (strength) { ix /= length; iy /= length; } else ix = iy = 0;
+        if (activeCameraMode === SHOULDER_SURF_MODE && strength) {
+          const aim = shoulderPerspectiveFacingAngle(), s = Math.sin(aim), c = Math.cos(aim);
+          [ix, iy] = [-ix * s - iy * c, ix * c - iy * s];
+        }
+        player.inputX = ix; player.inputY = iy; player.inputStrength = strength;
+        updatePlayerLocomotionFacing(dt, ix, iy, strength);
+        return { x: ix, y: iy, strength };
+      }
+
       function updateMovement(dt) {
         player._cookieFinalSweep = false; // A skipped Combat.update cannot leak the previous frame's completion receipt.
         player._comboPursuitFinalSweep = false;
@@ -28994,6 +29012,10 @@
         if (pairedPoseLocked) { /* Kiss/dance solves its own actual legs at the pre-render checkpoint. */ }
         else if (window.ImpactRagdollPlayback?.isActive()) window.ImpactRagdollPlayback.update(dt);
         else if (window.PlayerCrawl?.isActive?.() && playerLegs) window.PlayerCrawl.applyLegs(playerLegs); // Downed crawl poses the legs itself (js/player-crawl.js).
+        else if (window.WagonPrototype?.standing && playerLegs) { // Walking the wagon bed: stand, then reach each foot to it.
+          playerLegs.update(dt, 0, false, undefined, { combat: isPlayerInCombat() });
+          window.WagonPrototype.poseDeckLegs(playerLegs, playerMesh.rotation.y + playerLegs.group.rotation.y, dt);
+        }
         else playerLegs?.update(dt, gaitSpeed, legsSuppressed, seatedPose, {
           combat: isPlayerInCombat() || player.lunging,
           allowSpeedRun: true,
@@ -33800,6 +33822,7 @@
         const dir = e.deltaY > 0 ? 1 : -1;
         if(window._desktopSelectionArc?.entryControllerStick?.()){e.preventDefault();return true;} // A mouse wheel cannot navigate or zoom during a controller-owned world hold.
         if(heldOverflowSelection){e.preventDefault();window._desktopSelectionArc?.scrollEntries(-dir);return true;}
+        if (window._desktopSelectionArc?.currentMode?.()?.startsWith('entries:vehicle-')) { e.preventDefault(); window._desktopSelectionArc.scrollEntries(-dir); return true; } // Mount button held: the wheel picks a vehicle.
         const heldEntrySelectorKind = window._desktopSelectionArc?.heldSelectionKind?.(); // Includes keyboard/controller and pointer-held action buttons.
         if (isDesktop && (potionAction3Press.down || heldEntrySelectorKind === 'potions')) {
           e.preventDefault();
@@ -34965,6 +34988,7 @@
       window.WagonUI?.init({ showToast });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
+        walkIntent: wagonBedWalkIntent,
         TILE,
         player,
         input,
