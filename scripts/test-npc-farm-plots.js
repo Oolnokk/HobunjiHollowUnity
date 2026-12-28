@@ -427,4 +427,17 @@ api.registerMap('map_hobunji_town', []);
 assert.equal(soilScene.children[0].children.length, 0, 'reloaded town removes all stale plot objects');
 assert.ok(liveGeometries.every(geometry => geometry.disposed), 'reloaded town disposes every offset soil geometry without leaking buffers');
 console.log('ok - Ginju soil uses continuous world UVs, sculpts beds, and disposes reloaded plot buffers');
+// An unseen worker only finishes a town job their schedule actually chose.
+api.init({ findWalker: id => walkers[id] || null, normalizeNpcArea: id => id, getCurrentArea: () => 'town', getAreaScene: () => null, surfaceY: () => 0 });
+hour.value = 10; win.FestivalSystem.festivalHours = () => false; win.WaterSystem.isTownFloodEmergency = () => false;
+api.registerMap('map_gate', [{ id: 'gate', kind: 'dig', tiles: [[30, 30]], diggers: ['gatedigger'], hours: [0, 24], startWorked: false }]);
+walkers.gatedigger = { area: 'farm', rec: { id: 'gatedigger' }, root: { position: { x: 0, z: 0 } }, currentScheduleTarget: { id: 'bed' } };
+const gateTarget = () => api._test.jobsFor(api.plots().find(p => p.id === 'gate'), 'gatedigger').length;
+assert.ok(overrides['farm-plots']({ id: 'gatedigger' }));
+for (let i = 0; i < 60; i++) tick();
+assert.equal(gateTarget(), 1, 'the job waits while the worker is doing something else');
+walkers.gatedigger.currentScheduleTarget = overrides['farm-plots']({ id: 'gatedigger' });
+for (let i = 0; i < 60; i++) tick();
+assert.equal(gateTarget(), 0, 'it completes off screen once their schedule picks it');
+console.log('ok - off-screen town work follows the schedule');
 process.exit(0);

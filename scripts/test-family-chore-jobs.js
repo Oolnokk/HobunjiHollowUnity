@@ -161,3 +161,28 @@ assert.equal(worldStore.saveLivestockAndStorage('test', [{ id: 'cow', resourceRe
 assert.equal(JSON.parse(meta).worlds[0].livestock[0].resourceReady, false);
 assert.equal(JSON.parse(meta).worlds[0].storage.milk, 1);
 console.log('Family livestock, storage, large/small processor queues and scheduler interruptions: PASS');
+
+// ── Skipped hours (Sleep/Wait) do the work; a schedule that picked something else does not ──
+config.processing = { press1: { workerId: 'worker', inputKey: 'fruit' } };
+config.livestock = ''; stock.fruit = 5; smallJob = null; hour = 10; carried = false; permission = true;
+win.FarmProduction.load([{ id: 'press1', key: 'press', col: 12, row: 12 }]);
+api.invalidateFamilyChores();
+walker.rec = { id: 'worker' }; walker.area = 'farmhouse';
+let chosenElsewhere = true;
+win.NpcScheduling = { resolveNpcScheduleTarget: rec => chosenElsewhere ? { id: 'bed' } : api.targetFor(rec, { familyOnly: true }) };
+api.onClockHour({ source: 'natural', hour: 10 });
+api.onClockHour({ source: 'sleep', hour: 10 });
+assert.equal(stock.fruit, 5, 'no work when the schedule chose something else');
+assert.equal(api.workedSkippedHour('worker'), false);
+chosenElsewhere = false;
+api.onClockHour({ source: 'natural', hour: 10 });
+assert.equal(stock.fruit, 5, 'watched hours are left to the walking worker');
+api.onClockHour({ source: 'sleep', hour: 10 });
+assert.equal(stock.fruit, 4, 'a skipped hour loads the idle processor even though the worker is indoors');
+assert.equal(api.workedSkippedHour('worker'), true);
+const juiceBefore = stock.juice || 0;
+calendar.day += 1; hour = 11;
+api.onClockHour({ source: 'wait', hour: 11 });
+assert.equal(stock.juice, juiceBefore + 2, 'finished batches are collected during the skip');
+assert.equal(stock.fruit, 3, 'and the processor is refilled');
+console.log('Skipped-hour family work: PASS');
