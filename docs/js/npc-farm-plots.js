@@ -517,7 +517,8 @@
     return debug.jobsDone > before;
   }
   function onClockHour(info) {
-    if (!deps || !info || !info.source || info.source === 'natural') return; // Watched time is walked and worked in tick().
+    if (!deps || !info || !info.source) return;
+    if (info.source === 'natural') { window.FarmAnimals?.onInactiveHouseholdHour?.(info); return; } // Active workers walk and work in tick().
     skippedWorkers = new Set();
     window.FarmProduction?.tick?.(); // Batches that finished during this hour can be collected and refilled.
     choreCache.clear();
@@ -526,6 +527,7 @@
         for (let n = 0; n < SKIPPED_JOBS_PER_HOUR && workSkippedJob(id); n++) skippedWorkers.add(id);
       } catch (error) { console.warn('[NpcFarmPlots] skipped-hour work failed', id, error); }
     }
+    window.FarmAnimals?.onInactiveHouseholdHour?.(info); // Resolve other households after the active household's skipped-hour jobs.
     syncVisuals(deps.getCurrentArea?.());
   }
 

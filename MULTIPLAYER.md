@@ -564,11 +564,27 @@ farm-wandering schedules. Inactive children age against the shared clock,
 sleep in their own home and play outside during the day; their ordinary
 NPC avatar is only created where observed and discarded once unobserved.
 These are deliberately reduced routines, not equivalent to the active
-family simulation. Their local baby-care, adoption/name prompts, chores,
-meal service and work progression do **not** run behind the player's back
-yet. Inactive family workers cannot debit the active player's work budget
-or be assigned to their farm jobs. Live/background household work,
-household access rules, and cabin expansions are still unfinished.
+family simulation. Inactive family workers cannot debit the active player's
+work budget or be assigned to their farm jobs.
+
+**Stage 4 (implemented in part; draft):** Inactive spouses and non-infant
+children eat at represented shared-clock meal boundaries (including skipped
+time). Their own saved cooking favorites and recipe unlocks determine food;
+shared ingredients can supplement a requested favorite only with that member's
+storage grant. One detached world-meta transaction commits the private meal
+state, ingredients/grades and that member's work points, without restoring
+any other character into live cooking/family/work singletons. Meal stamps
+prevent a replay of the same or earlier meal after a crash or character switch.
+Assigned inactive livestock workers can collect ready adult animal resources
+into shared Farm Storage and pet eligible animals, at most one chore per
+represented working hour; the actual animal cooldown, goods/grade, work
+points, activity log, usefulness XP and per-hour receipt commit together.
+The same job discovery, quality, age and budget rules are reused, with that
+resident's own permissions. Receipts remain intact when their character is
+loaded and saved again. No per-frame work or new background timers are added.
+These chores are logical, not animated service. Feeding troughs, crop plots,
+processors, baby care, adoption/name prompts and more complete NPC schedules
+are still pending, as are household access and cabin expansion.
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

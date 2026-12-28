@@ -277,7 +277,30 @@
     } catch { return false; }
   }
 
+  // Atomic detached household updates: the existing world and member records
+  // remain authoritative. Never substitute another member's live singleton.
+  function commitInactiveWorldUpdate(worldId, activeId, stage) {
+    const profile = window.__hobunjiPlayerProfile;
+    if (!worldId || !activeId || profile?.worldId !== worldId || profile.characterId !== activeId
+        || window.CalendarSystem?.getClockAuthority?.() === 'guest' || !stage) return { ok: false, changes: [] };
+    try {
+      const { meta, world } = readWorld(worldId);
+      if (!world?.members?.[activeId]) return { ok: false, changes: [] };
+      const changes = stage(world);
+      if (changes.length) localStorage.setItem(META_KEY, JSON.stringify(meta));
+      return { ok: true, changes };
+    } catch { return { ok: false, changes: [] }; } // Failed write leaves every staged side unchanged.
+  }
+
   window.WorldMetaStore = Object.freeze({
+    serveInactiveHouseholdMeals(worldId, activeId, meal, day) {
+      const result = commitInactiveWorldUpdate(worldId, activeId, window.FamilyMeals?.stageInactiveMeals && (world => window.FamilyMeals.stageInactiveMeals(world, activeId, meal, day)));
+      return { ok: result.ok, served: result.changes };
+    },
+    runInactiveLivestockJobs(worldId, activeId, info) {
+      const result = commitInactiveWorldUpdate(worldId, activeId, window.FarmAnimals?.stageInactiveLivestockJobs && (world => window.FarmAnimals.stageInactiveLivestockJobs(world, activeId, info)));
+      return { ok: result.ok, jobs: result.changes };
+    },
     loadLivestock,
     saveLivestock: (worldId, list) => writeField(worldId, 'livestock', list),
     saveLivestockAndStorage(worldId, list, stock) {

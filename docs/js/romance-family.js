@@ -50,29 +50,35 @@
   const toddlingDays = () => num(cfg().toddlingDays, 140);
   const usefulnessCfg = () => cfg().usefulness || {}; // Shared family-work tuning, used for levels, XP and product stars.
   const workActions = () => usefulnessCfg().jobXp || {};
-  function workProfileFor(workerId) {
-    const spouse = R?.getSpouse?.();
+  function workProfileFor(workerId, family = fam, spouse = R?.getSpouse?.(), day = undefined) {
     if (spouse?.npcId === workerId) {
-      if (fam.spouseUsefulness?.npcId !== workerId) fam.spouseUsefulness = { npcId: workerId, level: Math.max(1, num(usefulnessCfg().adultStartLevel, 2)), xp: 0 }; // One saved stat per spouse.
-      if (!(num(fam.spouseUsefulness.level, 0) >= 1)) fam.spouseUsefulness.level = Math.max(1, num(usefulnessCfg().adultStartLevel, 2)); // Repair malformed/legacy ranks before awarding work XP.
-      if (!(num(fam.spouseUsefulness.xp, -1) >= 0)) fam.spouseUsefulness.xp = 0;
-      return { record: fam.spouseUsefulness, stage: 'adult', multiplier: num(usefulnessCfg().intelligenceXpMultiplier?.adult, 1) };
+      if (family.spouseUsefulness?.npcId !== workerId) family.spouseUsefulness = { npcId: workerId, level: Math.max(1, num(usefulnessCfg().adultStartLevel, 2)), xp: 0 }; // One saved stat per spouse.
+      if (!(num(family.spouseUsefulness.level, 0) >= 1)) family.spouseUsefulness.level = Math.max(1, num(usefulnessCfg().adultStartLevel, 2)); // Repair malformed/legacy ranks before awarding work XP.
+      if (!(num(family.spouseUsefulness.xp, -1) >= 0)) family.spouseUsefulness.xp = 0;
+      return { record: family.spouseUsefulness, stage: 'adult', multiplier: num(usefulnessCfg().intelligenceXpMultiplier?.adult, 1) };
     }
-    const child = fam.children.find(entry => entry.id === workerId);
+    const child = (Array.isArray(family.children) ? family.children : []).find(entry => entry?.id === workerId);
     if (!child) return null;
-    const phase = phaseOf(child);
+    const phase = phaseOf(child, day);
     if (phase === 'basket') return null;
     if (!(num(child.usefulnessLevel, 0) >= 1)) child.usefulnessLevel = Math.max(1, num(usefulnessCfg().youngStartLevel, 1));
     if (!(num(child.usefulnessXp, -1) >= 0)) child.usefulnessXp = 0;
     return { record: child, stage: phase, multiplier: num(usefulnessCfg().intelligenceXpMultiplier?.[phase], phase === 'toddler' ? 0.25 : 0.5) };
   }
-  function usefulnessInfo(workerId) {
-    const profile = workProfileFor(workerId);
+  function usefulnessInfo(workerId, profile = workProfileFor(workerId)) {
     if (!profile) return null;
     const { record, stage, multiplier } = profile;
     const level = num(stage === 'adult' ? record.level : record.usefulnessLevel, stage === 'adult' ? 2 : 1);
     const xp = num(stage === 'adult' ? record.xp : record.usefulnessXp, 0);
     return { level, xp, nextLevelXp: Math.max(1, num(usefulnessCfg().xpPerLevelFactor, 40)) * level * level, stage, intelligenceMultiplier: multiplier };
+  }
+  // Meal staging uses the same authored maturity and usefulness defaults without swapping the active family.
+  function savedMealEaters(romance, day) {
+    if (!romance?.spouse?.npcId || !Number.isFinite(day)) return [];
+    const saved = romance.family || {}; // Missing legacy family data still permits the spouse to eat.
+    const family = { spouseUsefulness: { ...saved.spouseUsefulness }, children: Array.isArray(saved.children) ? saved.children.filter(Boolean).map(child => ({ ...child })) : [] }; // Profile defaults must not mutate the source before a meal commits.
+    const ids = new Set([romance.spouse.npcId, ...(Array.isArray(family.children) ? family.children.filter(child => child?.id && phaseOf(child, day) !== 'basket').map(child => child.id) : [])]);
+    return [...ids].map(id => ({ id, level: usefulnessInfo(id, workProfileFor(id, family, romance.spouse, day))?.level || 1 }));
   }
   // One saved usefulness XP pool; infants accumulate experience but cannot perform jobs.
   const BABY_OBSERVATION_XP_RATE = 0.01; // Share of actual player skill XP while back-stowed.
@@ -181,14 +187,13 @@
     for (let level = beforeLevel; level < afterLevel; level++) gain += factor * level * level;
     return Math.max(0, gain); // Report actual accepted XP, including level-up carryover but excluding overflow at cap.
   }
-  function awardWork(workerId, action) {
-    const profile = workProfileFor(workerId);
+  function applyWorkXp(profile, action, onLevel = null) {
     if (!profile || !Object.prototype.hasOwnProperty.call(workActions(), action)) return null;
     const { record, stage, multiplier } = profile;
     const levelKey = stage === 'adult' ? 'level' : 'usefulnessLevel';
     const xpKey = stage === 'adult' ? 'xp' : 'usefulnessXp';
     const maxLevel = Math.max(1, Math.floor(num(usefulnessCfg().maxLevel, 5)));
-    if (record[levelKey] >= maxLevel) return usefulnessInfo(workerId);
+    if (record[levelKey] >= maxLevel) return { gain: 0, capped: true };
     const previousLevel = record[levelKey], previousXp = Math.max(0, num(record[xpKey], 0));
     record[xpKey] = previousXp + Math.max(0, num(workActions()[action], 0)) * Math.max(0, multiplier);
     while (record[levelKey] < maxLevel) {
@@ -196,20 +201,34 @@
       if (record[xpKey] < threshold) break;
       record[xpKey] -= threshold;
       record[levelKey] += 1;
-      H.toast(`⭐ ${stage === 'adult' ? H.npcName(workerId) : record.name} reached usefulness level ${record[levelKey]}!`, true);
+      onLevel?.(record[levelKey]);
     }
     if (record[levelKey] >= maxLevel) record[xpKey] = 0;
-    presentUsefulnessGain(workerId, appliedUsefulnessGain(previousLevel, previousXp, record[levelKey], record[xpKey]));
-    H.persist();
+    return { gain: appliedUsefulnessGain(previousLevel, previousXp, record[levelKey], record[xpKey]), capped: false };
+  }
+  function awardWork(workerId, action) {
+    const profile = workProfileFor(workerId);
+    const result = applyWorkXp(profile, action, level => H.toast(`⭐ ${profile.stage === 'adult' ? H.npcName(workerId) : profile.record.name} reached usefulness level ${level}!`, true));
+    if (!result) return null;
+    if (!result.capped) { presentUsefulnessGain(workerId, result.gain); H.persist(); }
     return usefulnessInfo(workerId);
+  }
+  function awardSavedWork(romance, workerId, action, day) {
+    if (!romance?.spouse?.npcId) return null;
+    const family = romance.family ||= {}; // This is the detached persisted family, not the live singleton.
+    const profile = workProfileFor(workerId, family, romance.spouse, day);
+    return applyWorkXp(profile, action);
+  }
+  // Use the same quality roll regardless of which local character has the worker's household loaded.
+  function rollWorkQualityForLevel(level) {
+    const rank = Math.max(1, Math.min(5, Math.floor(num(level, 1))));
+    if (rank === 1) return 1; // New children genuinely average 1★ instead of being lifted by a lower clamp.
+    const roll = window.GameRandom?.random?.() ?? Math.random();
+    return clamp(rank + (roll < 0.2 ? -1 : roll >= 0.8 ? 1 : 0), 1, 5);
   }
   function rollWorkQuality(workerId) {
     const info = usefulnessInfo(workerId) || (window.WorkBudget?.isHired?.(workerId) ? { level: window.WorkBudget.HIRED_QUALITY_LEVEL } : null);
-    if (!info) return null;
-    const rank = Math.max(1, Math.min(5, Math.floor(info.level)));
-    if (rank === 1) return 1; // New children genuinely average 1★ instead of being lifted by a lower clamp.
-    const roll = window.GameRandom?.random?.() ?? Math.random();
-    return clamp(rank + (roll < 0.2 ? -1 : roll >= 0.8 ? 1 : 0), 1, 5); // Level two averages exactly 2★.
+    return info ? rollWorkQualityForLevel(info.level) : null;
   }
 
   // ── Pairing / case resolution ─────────────────────────────────────────
@@ -448,9 +467,9 @@
   }
 
   // ── Children ──────────────────────────────────────────────────────────
-  function ageDays(child) { return Math.max(0, H.rawDay() - num(child.bornRawDay, H.rawDay())); }
-  function phaseOf(child) {
-    const age = ageDays(child);
+  function ageDays(child, day = H.rawDay()) { return Math.max(0, day - num(child.bornRawDay, day)); }
+  function phaseOf(child, day = H.rawDay()) {
+    const age = ageDays(child, day);
     if (age < basketDays()) return 'basket';
     if (age < basketDays() + toddlingDays()) return 'toddler';
     if (age < Math.max(basketDays() + toddlingDays(), num(cfg().independentAfterDays, 168))) return 'toddler';
@@ -1521,6 +1540,7 @@
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
+    savedMealEaters, awardSavedWork, rollWorkQualityForLevel,
     _test: { childTree, tickCarryRapport, resolveKind, resolveKindFor, inheritedSpecies, maybeAnnounce, completeDream, migrateFamilyPlan, flushAdoptionMail, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, offlineChildTarget, updateOfflineChildren, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
   };
   window.RomanceFamily = api;

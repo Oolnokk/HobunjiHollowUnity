@@ -19,7 +19,8 @@ assert.match(geneticsSource, /if\s*\(puktukWool\)\s*puktukWool\.name\s*=\s*'Heav
 assert.match(geneticsSource, /name:\s*'Light Wool'/, 'Voorg-Ass wool is presented to the player as Light Wool');
 
 assert.match(farmSource, /deps\.inventory\[resDef\.itemKey\]\s*=\s*\(deps\.inventory\[resDef\.itemKey\]\s*\|\|\s*0\)\s*\+\s*1;/, 'Generic harvest adds one resource after the full-stack guard');
-assert.match(farmSource, /const\s+nextDays\s*=\s*Math\.max\(1,\s*Math\.round\(resDef\.cooldownDays/, 'Generic harvest retains the heart-adjusted cooldown');
+assert.match(farmSource, /const\s+nextDays\s*=\s*resourceCooldown\(rec,\s*resDef\)/, 'Generic harvest uses the shared heart-adjusted cooldown');
+assert.match(farmSource, /const\s+resourceCooldown\s*=.*Math\.max\(1,\s*Math\.round\(def\.cooldownDays\s*\*\s*\(1\s*-\s*resourceHearts\(rec\)\s*\*\s*0\.08\)\)/, 'Shared cooldown preserves the heart adjustment');
 assert.match(farmSource, /else\s*\{\s*rec\.resourceReady\s*=\s*false;\s*rec\.daysUntilResource\s*=\s*nextDays;\s*\}/, 'Primary wool collection resets its own readiness and cooldown');
 assert.match(farmSource, /const\s+offset\s*=\s*HARVEST_HANDLER_OFFSET\[animal\.animalKey\];[\s\S]*?if\s*\(!offset\)\s*\{\s*collectResource\(animal\.livestockId,\s*itemKey\);\s*return;\s*\}/, 'Species without an authored handler animation still harvest through the generic instant-collection fallback');
 

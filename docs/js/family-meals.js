@@ -39,17 +39,17 @@
   const cooking = () => window.CookingSystem;
   const spouseId = () => deps?.hasHousehold?.() === false ? '' : window.RomanceSystem?.getSpouse?.()?.npcId || '';
   const copy = value => JSON.parse(JSON.stringify(value || {}));
+  const mayUseSharedStock = () => window.FarmAccess?.hasFarmPermission?.('storage') !== false; // The loaded household's own grant, including preview defaults.
 
   // Keep the original owner's fields intact; cabins have private meal
   // metadata alongside the same shared Farm Storage item stacks.
   const homeId = () => deps?.homeId?.() ?? null; // Fixed for the loaded local member.
   const mealKey = (key, home = homeId()) => home ? key + ':' + home : key;
   const pantryFromStore = (store, home = homeId()) => store?.[mealKey(PANTRY_KEY, home)] || {};
-  function read() {
-    const store = deps.loadStore() || {};
-    const home = homeId(); // Capture once so the write addresses the same household.
+  function readFromStore(store, home) {
     return { store, home, pantry: copy(pantryFromStore(store, home)), pot: copy(store[mealKey(POT_KEY, home)]), state: { cook: true, tableId: '', stamp: '', dish: null, fed: [], ...copy(store[mealKey(STATE_KEY, home)]) } };
   }
+  function read() { return readFromStore(deps.loadStore() || {}, homeId()); }
   const withMeals = (store, { home, pantry, pot, state }) => ({ ...store, [mealKey(PANTRY_KEY, home)]: pantry, [mealKey(POT_KEY, home)]: pot, [mealKey(STATE_KEY, home)]: state });
   const write = data => deps.saveStore(withMeals(data.store, data)) !== false;
 
@@ -65,21 +65,28 @@
   const score = (definition, stars) => Math.max(1, Math.round(window.FestivalPotluckContest?.scoreCooked?.(definition, stars, deps.itemDefs()) ?? stars));
   const hourNow = () => Math.floor(Number(window.CalendarSystem?.getHour?.())); // The clock reports fractional hours.
   const currentMeal = () => MEALS.find(meal => meal.hour === hourNow()) || null;
-  const stampFor = meal => `${deps.calendar.day}:${meal.id}`;
+  const stampFor = (meal, day = deps.calendar.day) => `${day}:${meal.id}`;
+  // A save can survive an hour edge while the clock's next flush has not yet happened.
+  // Never replace a newer dish with an older meal when that hour is replayed.
+  function mealStampOrder(stamp) {
+    const [day, meal] = String(stamp || '').split(':');
+    const index = MEALS.findIndex(entry => entry.id === meal);
+    return day && Number.isSafeInteger(Number(day)) && index >= 0 ? Number(day) * MEALS.length + index : -Infinity;
+  }
   const openMeal = () => currentMeal()
     || (late && late.stamp === stampFor(late.meal) && hourNow() === late.meal.hour + 1 ? late.meal : null);
 
   // The favorite the player asked the spouse to make for this meal, if any.
-  const requestedFavorite = (data, meal) => (data.state.request?.stamp === stampFor(meal)
-    && cooking().favoriteRecipes.find(entry => entry.id === data.state.request.id)) || null;
+  const requestedFavorite = (data, meal, saved = null, day = deps.calendar.day) => (data.state.request?.stamp === stampFor(meal, day)
+    && (saved ? (Array.isArray(saved.favoriteRecipes) ? saved.favoriteRecipes : []) : cooking().favoriteRecipes).find(entry => entry?.id === data.state.request.id)) || null;
 
   // The queued pot food for this meal, else the next favorite the pantry can still make. Mutates `data` only on success.
-  function takeDish(data, meal) {
+  function takeDish(data, meal, { saved = null, day = deps.calendar.day, storageAllowed = mayUseSharedStock() } = {}) {
     const slot = data.pot[meal.id];
     const queued = slot && stocked(slot)[0];
     if (queued) {
       const definition = slot.__foodStock?.[queued]?.definition?.value || deps.itemDefs()[queued];
-      const stars = cooking().takeStorageQuality(slot, queued, 1)?.[0]?.stars;
+      const stars = definition && cooking().takeStorageQuality(slot, queued, 1)?.[0]?.stars;
       if (definition && stars) {
         delete data.pot[meal.id];
         return { source: 'pot', label: definition.label, stars, score: score(definition, stars), effects: cooking().ingredientEffectTotals(definition, stars) };
@@ -87,12 +94,12 @@
     }
     if (!data.state.cook) return null;
     const cooked = (dish, source) => ({ source, label: dish.label, stars: dish.stars, score: score(dish.definition, dish.stars), effects: dish.effects });
-    const favorite = requestedFavorite(data, meal);
+    const favorite = requestedFavorite(data, meal, saved, day);
     if (favorite) {
-      const dish = cooking().cookFromStock(favorite, data.pantry, data.store); // Farm Storage supplies what the pantry lacks; saved with the dish.
+      const dish = cooking().cookFromStock(favorite, data.pantry, storageAllowed ? data.store : null, saved); // Farm Storage supplies what the pantry lacks; saved with the dish.
       if (dish) { delete data.state.request; return cooked(dish, 'request'); }
     }
-    const spare = cooking().cookSpare(data.pantry); // The pantry meal worth the most work points.
+    const spare = cooking().cookSpare(data.pantry, saved); // The pantry meal worth the most work points.
     if (!spare) return null;
     return cooked(spare.dish, 'pantry');
   }
@@ -102,6 +109,7 @@
   // The meal's single dish, taken or cooked on first use. Returns the unsaved world record, or null with nothing to serve.
   function openDish(meal) {
     const data = read(), stamp = stampFor(meal);
+    if (mealStampOrder(data.state.stamp) > mealStampOrder(stamp)) return null; // An older replay can never consume another dish.
     if (data.state.stamp !== stamp) Object.assign(data.state, { stamp, dish: null, fed: [] });
     served = { stamp, fed: new Set(data.state.fed), dish: !!data.state.dish };
     data.state.dish ||= takeDish(data, meal);
@@ -241,7 +249,7 @@
     const { meal, stamp } = upcomingMeal();
     const data = read();
     if (!data.state.cook || data.state.askedStamp === stamp || stocked(data.pot[meal.id]).length) return false;
-    const options = cooking().favoriteRecipes.filter(favorite => cooking().canCookFromStock(favorite, data.pantry, data.store));
+    const options = cooking().favoriteRecipes.filter(favorite => cooking().canCookFromStock(favorite, data.pantry, mayUseSharedStock() ? data.store : null));
     if (!options.length) return false; // Asked later if the pantry is restocked in time.
     configure({ askedStamp: stamp });
     const spouse = spouseId(), mealName = meal.label.toLowerCase();
@@ -270,7 +278,7 @@
     if (now - stockCache.at < 2000 && stockCache.meal === meal.id) return stockCache.value;
     const data = read();
     const value = (data.state.stamp === stampFor(meal) && !!data.state.dish) || !!stocked(data.pot[meal.id]).length
-      || (data.state.cook && (cooking().canCookSpare(data.pantry) || !!requestedFavorite(data, meal) && cooking().canCookFromStock(requestedFavorite(data, meal), data.pantry, data.store)));
+      || (data.state.cook && (cooking().canCookSpare(data.pantry) || !!requestedFavorite(data, meal) && cooking().canCookFromStock(requestedFavorite(data, meal), data.pantry, mayUseSharedStock() ? data.store : null)));
     stockCache = { at: now, meal: meal.id, value };
     return value;
   }
@@ -548,10 +556,50 @@
     if (cradle) releaseBaby();
   }
 
+  // Called only inside WorldMetaStore's single detached world transaction.
+  // No active player, renderer, cooked inventory, toast, or WorkBudget globals are switched.
+  function stageInactiveMeals(world, activeId, meal, day) {
+    if (!deps || !Number.isSafeInteger(day) || !MEALS.includes(meal)) return [];
+    const servedHouseholds = []; // One diagnostic result per changed household, no per-NPC writes.
+    for (const household of window.FarmMembership.otherHouseholds(world, activeId)) {
+      const { characterId, homeId, romance } = household;
+      if (!romance.spouse?.npcId || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) continue;
+      const member = world.members[characterId];
+      const eaters = window.RomanceFamily?.savedMealEaters?.(romance, day) || [];
+      const data = readFromStore(copy(world.storage), homeId), stamp = stampFor(meal, day);
+      if (mealStampOrder(data.state.stamp) > mealStampOrder(stamp)) continue;
+      if (data.state.stamp !== stamp) Object.assign(data.state, { stamp, dish: null, fed: [] });
+      if (!Array.isArray(data.state.fed)) data.state.fed = [];
+      const hungry = eaters.filter(({ id }) => !data.state.fed.includes(id));
+      if (!hungry.length || !window.WorkBudget?.feedSaved) continue;
+      data.state.dish ||= takeDish(data, meal, { saved: member.cookingState || {}, day, storageAllowed: window.FarmMembership.permissions(world, characterId).storage });
+      const points = Number(data.state.dish?.score);
+      if (!Number.isFinite(points) || points <= 0) continue; // No food means no work points and no debit.
+      for (const { id, level } of hungry) {
+        window.WorkBudget.feedSaved(member, id, points, level);
+        data.state.fed.push(id);
+      }
+      world.storage = withMeals(data.store, data); // Food, fed markers and the member ledger all commit together.
+      servedHouseholds.push({ characterId, homeId, stamp, eaters: hungry.map(({ id }) => id), points });
+    }
+    return servedHouseholds;
+  }
+
+  function serveInactiveAtHour(info) {
+    const profile = window.__hobunjiPlayerProfile;
+    if (window.__hobunjiGameStarted !== true || !profile?.worldId || !profile.characterId) return;
+    const hour = Number(info?.hour);
+    const meal = MEALS.find(entry => entry.hour + 1 === hour || (info?.source && info.source !== 'natural' && entry.hour === hour));
+    if (!meal || !window.FarmAccess?.otherHouseholds?.().length) return;
+    const result = window.WorldMetaStore?.serveInactiveHouseholdMeals?.(profile.worldId, profile.characterId, meal, Number(info.day ?? deps.calendar.day));
+    debug.inactiveMeals = result || { ok: false, served: [] }; // Available through the existing mobile household snapshot.
+  }
+
   // A meal hour crossed by Sleep/Wait or another skip is cooked and served at once, so the family have its work points
   // and the pot holds the dish as leftovers. The hour after a meal: unfed family are fed. A player's bowl still coming, or not yet eaten, keeps the table another hour.
   function onClockHour(info) {
     if (!deps) return;
+    serveInactiveAtHour(info); // Natural time, Wait and Sleep share the same hour edges.
     ensurePot();
     const skipped = info?.source && info.source !== 'natural' && MEALS.find(entry => entry.hour === Number(info.hour));
     if (skipped) { for (const id of family()) serve(skipped, id); return; }
@@ -738,7 +786,7 @@
 
   window.FamilyMeals = {
     MEALS, init, onClockHour, tick, babyTarget, tableCareFor, serve, targetFor, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
-    pantryFromStore,
+    pantryFromStore, stageInactiveMeals,
     snapshot: () => ({ homeId: homeId(), ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
       orders: [...orders.values()].map(({ id, leg, spot, stand }) => ({ id, leg, spot, stand })), bowls: [...bowls.keys()] } }),
   };
