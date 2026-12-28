@@ -30094,7 +30094,8 @@
         window.BandageSystem?.update?.(dt, paused); // Heal after gameplay damage using the same clock/pause state as combat.
 
         // ── Camera smooth follow ─────────────────────────────────
-        const targetPosition = activeCameraTarget?.position;
+        const wagonTarget = activeCameraTarget ? null : window.WagonPrototype?.cameraTarget; // Aboard, the view follows the draft animal.
+        const targetPosition = activeCameraTarget?.position || wagonTarget;
         const wx = targetPosition ? targetPosition.x : player.x / TILE;
         const wz = targetPosition ? targetPosition.z : player.y / TILE;
         // Shoulder-surf tracks the actual rendered player mesh height rather
@@ -30106,7 +30107,8 @@
         const wy = targetPosition ? targetPosition.y
           : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY());
         const dialogueFollowAlpha = updateDialogueCameraFraming(dt); // Orbits the dialogue camera onto the NPC's face side before this frame's updateCameraPosition().
-        const camLerp = dialogueFollowAlpha ?? cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
+        const followLerp = cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
+        const camLerp = dialogueFollowAlpha ?? (wagonTarget ? Math.max(followLerp, 0.22) : followLerp); // A slow lerp would slide back to the rider at a gallop.
         camTargetX += (wx - camTargetX) * camLerp;
         camTargetZ += (wz - camTargetZ) * camLerp;
         camTargetY += (wy - camTargetY) * camLerp;
@@ -34943,6 +34945,7 @@
         updateCreatureAnimFrame,
         despawnCreature,
         makeGenotype: kind => window.CreatureGenetics.makeDefaultGenotype(kind),
+        isShoulderSurfMode: () => activeCameraMode === SHOULDER_SURF_MODE,
         surfaceY: activeSurfaceYAtWorld,
         getActiveGrid: () => window.GridTileAccessors.getActiveGrid(),
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),

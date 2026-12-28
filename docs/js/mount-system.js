@@ -89,6 +89,7 @@
   const MOUNT_ROCK_SCAN_INTERVAL_S = 0.07; // Fast enough to catch rocks at boosted speed without a per-frame radius scan.
   let mountWheatHud = null; // Retained DOM view; only updated when charge/state changes.
   let lastHudSignature = ''; // Avoids per-frame DOM mutation and MutationObserver loops.
+  let externalWheat = null; // { count, surging } while a wagon borrows the riding HUD.
   let mountActionsClaimed = false; // Mirrors the action router's mounted dodge/jump overrides.
   const ridingDebug = { boosts: 0, autoRockJumps: 0, manualJumps: 0, lastWhistle: null, lastBreath: null }; // Mobile-readable mount behavior diagnostics.
 
@@ -150,19 +151,28 @@
 
   function refreshMountWheatHud() {
     if (!mountWheatHud) return;
-    const visible = mountRideState === 'mounted';
-    const surging = mountBoostS > 0 || vaultSurgeS > 0;
-    const signature = [visible, wheatRemaining, surging].join(':');
+    const visible = mountRideState === 'mounted' || externalWheat !== null;
+    const remaining = externalWheat !== null ? externalWheat.count : wheatRemaining;
+    const surging = externalWheat !== null ? externalWheat.surging : mountBoostS > 0 || vaultSurgeS > 0;
+    const signature = [visible, remaining, surging].join(':');
     if (lastHudSignature === signature) return;
     lastHudSignature = signature;
     document.getElementById('vitalsBar')?.classList.toggle('with-mounted-wheat', visible); // Wheat stays visible at full health even if all resource rows are hidden; never activates those rows.
     mountWheatHud.style.display = visible ? 'flex' : 'none';
-    mountWheatHud.setAttribute('aria-label', 'Mount acceleration: ' + wheatRemaining + ' of ' + WHEAT_MAX + ' wheat charges');
+    mountWheatHud.setAttribute('aria-label', 'Mount acceleration: ' + remaining + ' of ' + WHEAT_MAX + ' wheat charges');
     for (let i = 0; i < mountWheatHud.children.length; i++) {
       const child = mountWheatHud.children[i];
-      child.classList.toggle('empty', i >= wheatRemaining);
+      child.classList.toggle('empty', i >= remaining);
       child.classList.toggle('boosting', surging);
     }
+  }
+
+  // The wagon (js/vehicles/wagon-prototype.js) shows its own charges on the same HUD; null hands it back.
+  function showWheat(count, surging) {
+    if (count === null && externalWheat === null) return;
+    if (externalWheat?.count === count && externalWheat.surging === surging) return;
+    externalWheat = count === null ? null : { count, surging };
+    refreshMountWheatHud();
   }
 
   function pressMountedAction(actionId) {
@@ -1709,6 +1719,7 @@
     mountedWheatPeakSpeedPxS,
     get ridingDebug() { return { ...ridingDebug, autoRockSurface: !!mountRideEntity?._mountHop?.legs?.[mountRideEntity._mountHop.legIndex]?.surface, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, vaultSurgeSeconds: vaultSurgeS, rushFovDeg: mountRushFovDeg, gaitRateMul: mountGaitRateMul, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
     accelerateMount, jumpMount,
+    showWheat, applyVaultTilt: applyMountVaultTilt, clearVaultTilt: removeMountVaultTilt,
     canOccupyRockGround: (x, y) => deps?.canPlayerOccupy?.(x, y) === true, // Shared obstacle planner checks the native riding ground predicate.
     settleRockHopOnDeath: m => { if (m === mountRideEntity && m?._mountHop?.obstacleHop) clearMountHop(m, m.areaId === deps.getCurrentArea()); },
     beginMountedCombatBurst, setMountedCombatWindupBoost, clearMountedCombatWindupBoost, mountedMeleeDamageMultiplier, mountedMeleeStaminaMultiplier,

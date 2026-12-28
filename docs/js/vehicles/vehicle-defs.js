@@ -5,26 +5,32 @@
   const RUN = 238 / 55; // Player full run (game.js MOVE_SPEED / TILE).
 
   const wagon = {
-    hitchToAxle: 1.6,      // Trailer length: larger swings wider and reacts later.
+    hitchToAxle: 1.3,      // Trailer length: larger swings wider and reacts later.
     hitchToAnimal: 1.05,   // Animal centre ahead of the hitch.
     maxArticulation: 70 * Math.PI / 180, // Jackknife stop.
-    gaitSpeed: [0, RUN * 0.55, RUN, RUN * 1.25], // halt, walk, trot, canter
+    // Riding follows the mount rules (js/mount-system.js): it cruises hands-free, wheat surges it, back brakes.
+    cruiseSpeed: RUN * 1.1, // Fallback; in game the live mounted top speed (player run, buffs, training) is used.
+    boostRatio: 1.85,      // Peak speed on wheat.
+    boostKick: 0.65,       // Share of the missing speed granted on the press.
+    boostSeconds: 3.6,
+    wheatMax: 6,
+    wheatRecoverSeconds: 3.3,
     reverseSpeed: RUN * 0.3,
+    // Jump: animal, hitch and axle each leave the ground in turn and fall on their own, so both hinges see-saw.
+    jump: { speed: 5.2, gravity: 11.8, hitchDelay: 0.09, axleDelay: 0.22, bounce: 0.34, impulse: 0.6 },
     accel: 2.6,
     coast: 2.2,            // Slowing to a lower gait.
     brake: 6,
     turnRateStill: 2.4,    // Animal turn rate at rest...
-    turnRateFast: 1.0,     // ...and at canter.
+    turnRateFast: 1.0,     // ...and at cruise speed.
     offRoadSpeed: 0.75,
-    canterSeconds: 12,     // Full stamina at canter.
-    recoverSeconds: 16,    // Empty to full at walk or halt.
     maxStep: 0.42,         // Same step limit as walking.
-    // Drift: hold the reins hard over at a canter and the rear swings out past the animal's line.
+    // Drift: hold the reins hard over at speed and the rear swings out past the animal's line.
     drift: {
       steer: 0.8,          // Stick needed to break loose...
       hold: 0.22,          // ...held this long, so a tap is still an ordinary turn.
       keepSteer: 0.5,      // Ease below this to recover.
-      minSpeed: 0.7,       // Share of canter speed needed.
+      minSpeed: 0.7,       // Share of cruise speed needed.
       angle: 52 * Math.PI / 180,
       stiffness: 49,       // Spring driving the swing.
       grip: 8.4,           // Damping while drifting...
