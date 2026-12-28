@@ -36011,7 +36011,8 @@
         npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
         walker: id => npcWalkers.find(walker => !walker._doorstepVisitor && walker.rec?.id === id), // Table service watches the spouse arrive.
         seatedAim: () => ({ ray: sampleGameplayInteractionRay() }), // Same real camera ray as ordinary world interactions.
-        canUseBowl: () => sitInteraction?.phase === 'active' && !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0 && !window.ControllerUI?.isActive?.(), // Match the seated world-action gate.
+        getCurrentArea: () => currentArea, // Bowl interaction is limited to its actual room.
+        canUseBowl: () => sitInteraction?.phase === 'active' && !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0 && !areaLoadingGeneration() && !window.ControllerUI?.isActive?.(), // Match the seated world-action gate.
       });
       window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
         hold: () => {

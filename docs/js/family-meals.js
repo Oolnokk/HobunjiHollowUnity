@@ -188,8 +188,9 @@
     return along > 0 && Math.hypot(to.x - d.x * along, to.y - d.y * along, to.z - d.z * along) <= 0.3;
   }
   function hasUneatenBowl() {
-    const meal = deps && openMeal();
-    return !!(meal && tableStamp === stampFor(meal) && bowls.has('player')
+    const meal = deps && openMeal(), bowl = bowls.get('player');
+    return !!(meal && tableStamp === stampFor(meal) && bowl
+      && (!deps.getCurrentArea || deps.getCurrentArea() === bowl.userData?.familyMealArea)
       && deps.canUseBowl?.() !== false && !window.MealPrompt?.isOpen?.()
       && !(served.stamp === tableStamp && served.fed.has(playerFedId())));
   }
@@ -203,7 +204,7 @@
   }
   function chooseFromBowl() {
     const meal = deps && openMeal();
-    if (!meal || !hasUneatenBowl()) return false;
+    if (!meal || !hasUneatenBowl() || (deps.seatedAim && !bowlButton())) return false; // Recheck the live ray on press, not just on prompt rendering.
     serve(meal, 'player');
     return true;
   }
@@ -303,8 +304,9 @@
   function targetFor(rec) {
     const meal = deps && openMeal();
     if (!meal || !family().includes(rec?.id)) return null;
-    const seat = canServe(meal) ? seatFor(rec, meal) : null; // Family remain at the table throughout the extended meal.
-    const service = rec.id === spouseId() ? babyStop() || serviceTarget(nextOrder()) : null;
+    const available = canServe(meal); // Do not send the spouse to an empty pot before food becomes available.
+    const seat = available ? seatFor(rec, meal) : null; // Family remain at the table throughout the extended meal.
+    const service = rec.id === spouseId() && available ? babyStop() || serviceTarget(nextOrder()) : null;
     if (seat) window.FurnitureTableSystem?.setSeatTarget?.(rec.id, seat); // Their chair stays theirs while they serve.
     if (service) return service;
     return seat && { ...seat, stationId: 'family_meal_' + rec.id, activity: 'eating with the family' };
@@ -325,8 +327,8 @@
   // Marks the diner's place (once per meal) for the spouse to bring a bowl to.
   function order(meal, id, table, chairId, seatIndex = 0, isPlayer = false) {
     const stamp = stampFor(meal), chair = deps.furniture().find(item => item.id === chairId);
-    if (bowls.has(id) || orders.has(id) || !table?.mesh || !chair?.mesh || !canServe(meal)) return;
-    if (isPlayer) playerDiners.add(id); // Only a valid place with a serviceable dish admits a player.
+    if (bowls.has(id) || orders.has(id) || !table?.mesh || !chair?.mesh || (!isPlayer && !canServe(meal))) return;
+    if (isPlayer) playerDiners.add(id); // A valid seated player is admitted even if the pantry is restocked later.
     loadBowl();
     const spot = bowlSpot(table, chair, seatIndex);
     const { state } = read(); // Already ate this meal (e.g. before a reload): the bowl is simply still there.
@@ -482,6 +484,7 @@
     if (++job.waited < 2) return; // A beat at each stop.
     job.waited = 0;
     if (job.leg === 'pot') {
+      if (!canServe(meal)) return; // Retain player orders while waiting for restocking.
       const data = openDish(meal);
       if (!data || !write(data)) { if (!playerDiners.has(job.id)) orders.delete(job.id); return; }
       served.dish = true;
@@ -509,11 +512,13 @@
   function orderPlayer(meal, member) {
     order(meal, member.id, member.table, member.chairId, member.seatIndex, true);
   }
-  function onPlayerSeated() {
-    const meal = deps && spouseId() && currentMeal();
-    if (!meal) return;
+  function admitSeatedPlayers(meal) {
+    if (!meal || !spouseId()) return;
     beginTable(meal);
     for (const member of seatedDiners()) if (isPlayerMember(member)) orderPlayer(meal, member);
+  }
+  function onPlayerSeated() {
+    if (deps) admitSeatedPlayers(currentMeal());
   }
 
   // Twice a second: admit diners only during the advertised hour, then finish already accepted orders.
@@ -554,6 +559,7 @@
     if (!scene) return;
     const bowl = api.buildGroup(bowlData, '#906344');
     bowl.name = 'family_meal_bowl';
+    (bowl.userData ||= {}).familyMealArea = table.area; // Same-world ray coordinates can repeat in different rooms.
     bowl.position.copy(table.mesh.position);
     bowl.position.x = spot.x; bowl.position.z = spot.z;
     bowl.position.y = tabletopY(table.mesh, spot);
@@ -603,6 +609,7 @@
     if (starts) {
       if (tableStamp && tableStamp !== stampFor(starts)) clearTable();
       if (skipped) for (const id of family()) serve(starts, id);
+      else admitSeatedPlayers(starts); // Already seated at the first instant of the advertised hour also counts.
       return;
     }
     const meal = MEALS.find(entry => entry.hour + 1 === Number(info?.hour));
@@ -611,7 +618,7 @@
       return;
     }
     for (const id of family()) serve(meal, id);
-    if (skipped || tableStamp !== stampFor(meal) || !playerDiners.size) { clearTable(); return; }
+    if (skipped || tableStamp !== stampFor(meal) || !playerDiners.size || !canServe(meal)) { clearTable(); return; } // No dish exists to extend if the pantry stayed empty.
     late = { meal, stamp: tableStamp, until: allPlayersServed() ? meal.hour + 1 + MEAL_GRACE_HOURS : null };
   }
 

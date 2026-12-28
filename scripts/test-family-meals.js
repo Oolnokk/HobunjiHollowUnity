@@ -112,13 +112,13 @@ assert.equal(buffs, 2, 'no service outside meal hours');
 assert.equal(meals.targetFor({ id: 'kid' }), null);
 // Seated, aiming at one's own uneaten bowl brings the question back.
 {
-  let asked = 0, aimX = 0, aimDirection = { x: 0, y: -1, z: 0 };
+  let asked = 0, aimX = 0, aimDirection = { x: 0, y: -1, z: 0 }, playerArea = 'interior';
   win.CookingSystem.currentFoodEffects = () => [{ key: 'vigor', stacks: 1, remainingHours: 3 }];
   win.MealPrompt = { isOpen: () => false, open: spec => { asked++; spec.onCancel?.(); return true; } };
   meals.init({
     calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
     itemDefs: () => ({}), furniture: () => [table, chair, floorPot], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: key => key === 'stool',
-    playerId: () => 'me', walker: () => spouseWalker, seatedAim: () => ({ pointer: false, ray: { origin: { x: aimX, y: 3, z: onTable[0].position.z }, direction: aimDirection } }),
+    playerId: () => 'me', walker: () => spouseWalker, getCurrentArea: () => playerArea, seatedAim: () => ({ pointer: false, ray: { origin: { x: aimX, y: 3, z: onTable[0].position.z }, direction: aimDirection } }),
     sceneFor: () => ({ add: bowl => { bowl.parent = { remove: gone => onTable.splice(onTable.indexOf(gone), 1) }; onTable.push(bowl); } }),
   });
   calendar.day = 3; hour = 7.2; store.__pantry = { root: 5 }; meals.configure({}); members = [{ id: 'player', chairId: 'c' }];
@@ -128,11 +128,17 @@ assert.equal(meals.targetFor({ id: 'kid' }), null);
   assert.equal(onTable.length > 0, true, 'an uneaten bowl stays for the thirty-minute grace period');
   aimX = 99;
   assert.equal(meals.bowlButton(), null, 'aiming elsewhere offers nothing');
+  assert.equal(meals.chooseFromBowl(), false, 'a stale Eat press cannot bypass the live ray');
   aimX = onTable[0].position.x;
   aimDirection = { x: 0, y: 1, z: 0 };
   assert.equal(meals.bowlButton(), null, 'the reticle must point down to the actual bowl, not merely share its horizontal bearing');
   aimDirection = { x: 0, y: -1, z: 0 };
   assert.equal(meals.bowlButton().action, 'obj_meal_choice');
+  playerArea = 'map_i_inn';
+  assert.equal(meals.hasUneatenBowl(), false, 'no neutral meal sight in a different room');
+  assert.equal(meals.bowlButton(), null, 'identical ray coordinates in another area cannot target the bowl');
+  assert.equal(meals.chooseFromBowl(), false);
+  playerArea = 'interior';
   meals.chooseFromBowl(); meals.chooseFromBowl();
   assert.equal(asked, 2, 'leaving it lets the player use Eat again');
   win.CookingSystem.currentFoodEffects = () => [];
@@ -249,3 +255,30 @@ console.log('family meals during skipped hours: ok');
   assert.equal(meals.snapshot().debug.waitingForPlayers,false);
 }
 console.log('family meals, multiple timely players and closed admission: ok');
+
+// The advertised window opens for players already seated, including those who
+// stand before the next 500 ms service tick; temporary lack of stock isn't a missed seat.
+{
+  hour = 10; meals.tick();
+  calendar.day = 22; hour = 7; store = {__pantry:{pebble:5}}; meals.configure({});
+  members = [{id:'player', chairId:'c'}];
+  meals.onClockHour({hour:7, source:'natural'});
+  assert.deepEqual(Array.from(meals.snapshot().debug.admittedPlayers), ['player'], 'capture a player already seated at the opening boundary');
+  assert.equal(meals.targetFor({id:'spouse'}), null, 'the spouse does not walk to an empty pot');
+  members = []; // Leave the chair before the first service tick.
+  hour = 7.8; store.__pantry = {root:5}; meals.configure({});
+  meals.tick(); spouseWalker.root.position = new Vector3();
+  hour = 8; meals.onClockHour({hour:8, source:'natural'});
+  assert.equal(meals.snapshot().debug.waitingForPlayers, true, 'restocked food still serves the player who sat earlier');
+  deliver();
+  assert.ok(meals.snapshot().debug.bowls.includes('player'));
+  assert.equal(meals.snapshot().debug.graceUntil, 8.5);
+  hour = 8.5; meals.tick();
+  calendar.day = 23; hour = 7; store = {__pantry:{pebble:5}}; meals.configure({});
+  members = [{id:'player',chairId:'c'}];
+  meals.onClockHour({hour:7,source:'natural'});
+  hour = 8; meals.onClockHour({hour:8,source:'natural'});
+  assert.equal(meals.snapshot().debug.waitingForPlayers, false, 'a meal with no food at all does not hold the household indefinitely');
+  assert.equal(meals.targetFor({id:'spouse'}), null);
+}
+console.log('family meals, opening-boundary admission and restocked food: ok');
