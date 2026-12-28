@@ -303,7 +303,24 @@
     return runs;
   }
 
+  // A text billboard is one canvas/texture as wide as its string. Past the GPU's
+  // texture limit (8192) WebGPU rejects the texture and can lose the device, so
+  // cap the characters drawn and report the offending text for tracing.
+  const MAX_POPUP_CHARS = 90; // 90 glyphs at the largest (98px) font stays under 8192px.
+  let lastClippedText = null; // Also stops a per-frame rebuild from flooding the console.
+  function clipPopupText(value, source) {
+    const text = String(value ?? '');
+    if (text.length <= MAX_POPUP_CHARS) return text;
+    if (lastClippedText !== text) {
+      lastClippedText = text;
+      console.warn(`[WorldPopupText] clipped ${text.length}-char ${source} text: ${text.slice(0, 400)}`);
+    }
+    return text.slice(0, MAX_POPUP_CHARS - 1) + '…';
+  }
+  const MAX_POPUP_CANVAS_PX = 8192; // Final guard for rows made of several segments.
+
   function makePlane(text, kind, layout, color, bonusReward = false) {
+    text = clipPopupText(text, kind);
     const THREE = state.deps.THREE;
     const size = layout.worldHeight * (bonusReward ? 116 / 92 : 1); // Preserve glyph size despite the extra halo padding.
     const canvas = document.createElement('canvas');
@@ -367,14 +384,15 @@
     const fontPx = 64; // makePlane's loot-row size.
     const smallFontPx = 50; // Label words stay visibly subordinate to their values.
     const gapPx = 16; // Space between segments unless a segment asks to sit tight against the previous one.
-    const parts = segments.filter(segment => segment && String(segment.text ?? '') !== '');
+    const parts = segments.filter(segment => segment && String(segment.text ?? '') !== '')
+      .map(segment => ({ ...segment, text: clipPopupText(segment.text, 'info row') }));
     const fontFor = segment => `900 ${segment.small ? smallFontPx : fontPx}px ${POPUP_FONT_FAMILY}`;
     let total = 0;
     parts.forEach((segment, index) => {
       ctx.font = fontFor(segment);
       total += ctx.measureText(String(segment.text)).width + (index && !segment.tight ? gapPx : 0);
     });
-    canvas.width = Math.max(64, Math.ceil(total + 28));
+    canvas.width = Math.min(MAX_POPUP_CANVAS_PX, Math.max(64, Math.ceil(total + 28)));
     canvas.height = 92;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -412,7 +430,7 @@
     const ctx = canvas.getContext('2d'); // Used to measure and paint each independently styled text segment.
     const inputPrefix = String(prompt.inputPrefix || '').trim(); // Hold hints share the bound glyph's existing color and spacing.
     const inputHint = String(prompt.inputHint || '').trim(); // Rendered in the semantic color of its matching arch input.
-    const label = String(prompt.label || prompt.text || '').trim(); // Split below so only the leading verb receives emphasis.
+    const label = clipPopupText(String(prompt.label || prompt.text || '').trim(), 'interaction prompt'); // Split below so only the leading verb receives emphasis.
     const words = label.split(/\s+/).filter(Boolean); // Used to style each label word according to its grammatical role.
     const mainFontPx = 98; // Used for every meaningful word, including the input hint, verb, and object/context words.
     const connectorFontPx = 78; // Used to preserve the former prompt size for grammatical glue such as “to.”
@@ -430,7 +448,7 @@
       const fontPx = INTERACTION_CONNECTORS.has(word.toLowerCase()) ? connectorFontPx : mainFontPx;
       return total + textWidth(word, fontPx) + (index ? wordGapPx : 0);
     }, 0);
-    canvas.width = Math.max(64, Math.ceil(28 + prefixWidth + (inputPrefix ? wordGapPx : 0) + inputWidth + (inputHint ? gapPx : 0) + labelWidth));
+    canvas.width = Math.min(MAX_POPUP_CANVAS_PX, Math.max(64, Math.ceil(28 + prefixWidth + (inputPrefix ? wordGapPx : 0) + inputWidth + (inputHint ? gapPx : 0) + labelWidth)));
     canvas.height = 112;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
