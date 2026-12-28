@@ -229,7 +229,7 @@
 
   // Once per meal, while the player is at home and the spouse is awake, between meal hours.
   function maybeAsk() {
-    if (!deps?.onFarm?.() || !spouseId() || !window.MealPrompt || window.MealPrompt.isOpen() || deps.busy?.()) return false;
+    if (!deps?.onFarm?.() || !spouseId() || !window.MealPrompt || window.MealPrompt.isOpen() || deps.busy?.() || window.CalendarSystem?.isTimePassageActive?.()) return false; // Never over Sleep/Wait.
     const hour = hourNow();
     if (!(hour >= 7 && hour < 22) || currentMeal()) return false;
     const { meal, stamp } = upcomingMeal();
@@ -536,10 +536,13 @@
     if (cradle) releaseBaby();
   }
 
-  // The hour after a meal: unfed family are fed. A player's bowl still coming, or not yet eaten, keeps the table another hour.
+  // A meal hour crossed by Sleep/Wait or another skip is cooked and served at once, so the family have its work points
+  // and the pot holds the dish as leftovers. The hour after a meal: unfed family are fed. A player's bowl still coming, or not yet eaten, keeps the table another hour.
   function onClockHour(info) {
     if (!deps) return;
     ensurePot();
+    const skipped = info?.source && info.source !== 'natural' && MEALS.find(entry => entry.hour === Number(info.hour));
+    if (skipped) { for (const id of family()) serve(skipped, id); return; }
     const meal = MEALS.find(entry => entry.hour + 1 === Number(info?.hour));
     if (!meal) return;
     seats.clear();

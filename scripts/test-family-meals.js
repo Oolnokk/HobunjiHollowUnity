@@ -177,3 +177,22 @@ console.log('family meals: ok');
   assert.equal(Math.floor(babyWalker.root.position.x), 7, 'back to the basket after the meal');
 }
 console.log('family meals, newborn at the table: ok');
+
+// Sleep/Wait: a skipped meal is cooked and served as its hour starts, and waits in the pot for the player.
+{
+  delete win.RomanceFamily.careContext;
+  meals.init({ calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
+    itemDefs: () => ({}), furniture: () => [table, chair, floorPot], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: key => key === 'stool', playerId: () => 'me' });
+  calendar.day = 20; hour = 7; store = { __pantry: { root: 5 } }; for (const id of Object.keys(fed)) delete fed[id];
+  meals.onClockHour({ hour: 7, source: 'natural' });
+  assert.equal(fed.kid, undefined, 'watched meals wait for the family to sit');
+  meals.onClockHour({ hour: 7, source: 'sleep' });
+  assert.deepEqual([fed.spouse, fed.kid, fed.baby], [12, 12, undefined]);
+  hour = 8; meals.onClockHour({ hour: 8, source: 'sleep' });
+  assert.equal(fed.kid, 12, 'fed once per meal');
+  assert.equal(meals.leftovers().dish.label, 'Stew', 'the pot holds what the player slept through');
+  hour = 12; meals.onClockHour({ hour: 12, source: 'wait' });
+  assert.equal(fed.kid, 24);
+  assert.equal(store.__pantry.root, 3, 'each skipped meal is cooked from the pantry');
+}
+console.log('family meals during skipped hours: ok');
