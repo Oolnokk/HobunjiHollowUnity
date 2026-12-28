@@ -120,6 +120,59 @@ assert.equal(100 - player.stamina, paidAtCancel);
 assert.ok(log.includes('cancelSwing') && log.includes('cancelLunge') && !log.includes('strike'));
 assert.equal(action.cancelledByDodge, true);
 
+// Straight back is a default-on alternative for active lunges only. It shares
+// the existing cancellation/Flurry/queue semantics without starting a dodge.
+{
+  const changes = {};
+  const storage = new Map();
+  window.localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
+  window.Combat.input = { clearQueuedAttacks: () => log.push('clearQueue') };
+  const checkbox = { checked: false, addEventListener: (type, fn) => { changes[type] = fn; } };
+  AC.bindBackwardCancelSetting(checkbox);
+  assert.equal(checkbox.checked, true);
+  ({ action } = start());
+  travel(action, 0.05);
+  for (const [x, y, keyboard] of [[0, 0, false], [0, -1, false], [1, 0, false], [1, 1, true], [-1, 1, true], [0.6, 0.8, false], [-0.6, 0.8, false], [0, 0.03, false]]) {
+    assert.equal(AC.cancelByBackwardMovement(x, y, true, keyboard), false, 'not straight-back movement');
+  }
+  const spent = player.stamina;
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), true);
+  assert.equal(action.cancelledByDodge, true);
+  assert.equal(player.lunging, false);
+  assert.equal(AC.debugSnapshot().lastCancelSource, 'backwardMovement');
+  run(action, 1);
+  assert.equal(player.stamina, spent);
+  assert.ok(log.includes('cancelSwing') && log.includes('cancelLunge') && log.includes('clearQueue') && !log.includes('strike'));
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false, 'cannot cancel twice');
+
+  ({ action } = start());
+  checkbox.checked = false; changes.change();
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false);
+  assert.equal(AC.cancelByDodge(), true, 'disabling the option does not disable dodge');
+  assert.equal(AC.debugSnapshot().lastCancelSource, 'dodge');
+  // The setting is restored from local storage in a new module instance.
+  const reloaded = { Combat: window.Combat, localStorage: window.localStorage };
+  vm.runInNewContext(read('docs/js/combat/attack-commit.js'), { window: reloaded, console });
+  const restored = { checked: true, addEventListener() {} };
+  reloaded.AttackCommit.bindBackwardCancelSetting(restored);
+  assert.equal(restored.checked, false);
+  checkbox.checked = true; changes.change();
+
+  ({ action } = start({ travels: false }));
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false, 'stationary windup is not a lunge');
+  assert.equal(AC.cancelByDodge(), true, 'stationary dodge cancel is unchanged');
+  ({ action } = start());
+  Object.assign(player, { lungeDirX: 1, lungeDirY: 0 });
+  assert.equal(AC.cancelByBackwardMovement(0, 1, false, true), false, 'world-relative side movement');
+  assert.equal(AC.cancelByBackwardMovement(-1, 0, false, true), true, 'world-relative straight back');
+  ({ action } = start());
+  assert.equal(AC.cancelByBackwardMovement(0.05, 0.8, true, false), true, 'small analog stick drift is tolerated');
+  ({ action } = start());
+  player._lungeContact = true;
+  run(action, 0.2);
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false, 'strike already committed');
+}
+
 // Once the strike has started there is nothing left to cancel.
 ({ action } = start());
 player._lungeContact = true;

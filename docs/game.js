@@ -22138,6 +22138,15 @@
         }
 
         if (player.lunging) {
+          // Use the raw input already sampled this frame, not the biased walking vector.
+          if (window.AttackCommit?.cancelByBackwardMovement(
+            viewModeKeyboard.active ? viewModeKeyboard.x : input.x,
+            viewModeKeyboard.active ? viewModeKeyboard.y : input.y,
+            activeCameraMode === SHOULDER_SURF_MODE, viewModeKeyboard.active
+          )) {
+            player.vx = 0; player.vy = 0;
+            return; // No dodge roll or further lunge displacement on the cancellation frame.
+          }
           // Stop in place the instant a hostile is already inside this
           // lunge's own attack — checked before this frame's movement, so
           // the target is guaranteed to still be within the collider right
@@ -29543,6 +29552,7 @@
         });
       })();
 
+      window.AttackCommit?.bindBackwardCancelSetting(document.getElementById('settingBackwardLungeCancel'));
       const settingMeleeReticleOrbitEl = document.getElementById('settingMeleeReticleOrbit'); // Attack setting works independently of Dev Mode.
       if (settingMeleeReticleOrbitEl) {
         settingMeleeReticleOrbitEl.checked = s_meleeReticleOrbit;
