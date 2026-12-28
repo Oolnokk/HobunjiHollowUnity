@@ -120,6 +120,131 @@ assert.equal(100 - player.stamina, paidAtCancel);
 assert.ok(log.includes('cancelSwing') && log.includes('cancelLunge') && !log.includes('strike'));
 assert.equal(action.cancelledByDodge, true);
 
+// Straight back is a default-on alternative for active lunges only. It shares
+// the existing cancellation/Flurry/queue semantics without starting a dodge.
+{
+  const changes = {};
+  const storage = new Map();
+  window.localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
+  window.Combat.input = { clearQueuedAttacks: () => log.push('clearQueue') };
+  const checkbox = { checked: false, addEventListener: (type, fn) => { changes[type] = fn; } };
+  AC.bindBackwardCancelSetting(checkbox);
+  assert.equal(checkbox.checked, true);
+  ({ action } = start());
+  travel(action, 0.05);
+  for (const [x, y, keyboard] of [[0, 0, false], [0, -1, false], [1, 0, false], [1, 1, true], [-1, 1, true], [0.6, 0.8, false], [-0.6, 0.8, false], [0, 0.03, false]]) {
+    assert.equal(AC.cancelByBackwardMovement(x, y, true, keyboard), false, 'not straight-back movement');
+  }
+  const spent = player.stamina;
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), true);
+  assert.equal(action.cancelledByDodge, true);
+  assert.equal(player.lunging, false);
+  assert.equal(AC.debugSnapshot().lastCancelSource, 'backwardMovement');
+  run(action, 1);
+  assert.equal(player.stamina, spent);
+  assert.ok(log.includes('cancelSwing') && log.includes('cancelLunge') && log.includes('clearQueue') && !log.includes('strike'));
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false, 'cannot cancel twice');
+
+  ({ action } = start());
+  checkbox.checked = false; changes.change();
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false);
+  assert.equal(AC.cancelByDodge(), true, 'disabling the option does not disable dodge');
+  assert.equal(AC.debugSnapshot().lastCancelSource, 'dodge');
+  // The setting is restored from local storage in a new module instance.
+  const reloaded = { Combat: window.Combat, localStorage: window.localStorage };
+  vm.runInNewContext(read('docs/js/combat/attack-commit.js'), { window: reloaded, console });
+  const restored = { checked: true, addEventListener() {} };
+  reloaded.AttackCommit.bindBackwardCancelSetting(restored);
+  assert.equal(restored.checked, false);
+  checkbox.checked = true; changes.change();
+
+  ({ action } = start({ travels: false }));
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false, 'stationary windup is not a lunge');
+  assert.equal(AC.cancelByDodge(), true, 'stationary dodge cancel is unchanged');
+  ({ action } = start());
+  Object.assign(player, { lungeDirX: 1, lungeDirY: 0 });
+  assert.equal(AC.cancelByBackwardMovement(0, 1, false, true), false, 'world-relative side movement');
+  assert.equal(AC.cancelByBackwardMovement(-1, 0, false, true), true, 'world-relative straight back');
+  ({ action } = start());
+  assert.equal(AC.cancelByBackwardMovement(0.05, 0.8, true, false), true, 'small analog stick drift is tolerated');
+  ({ action } = start());
+  player._lungeContact = true;
+  run(action, 0.2);
+  assert.equal(AC.cancelByBackwardMovement(0, 1, true, true), false, 'strike already committed');
+}
+
+// Exercise the actual game.js movement gate, keyboard reader and native lunge
+// cleanup together. The next cone probe is a sentinel for continuing a lunge.
+{
+  const game = read('docs/game.js');
+  const takeFunction = (start, end) => {
+    const a = game.indexOf('      function ' + start);
+    const b = game.indexOf(end, a);
+    assert.ok(a >= 0 && b > a, 'production function available: ' + start);
+    return game.slice(a, b);
+  };
+  const movement = takeFunction('updateMovement(dt)', '      function canOccupyAt(');
+  const keyboard = takeFunction('getKeyboardVector()', '      // Calendar day/week/month/year');
+  const cancelLunge = takeFunction('cancelCombatLunge()', '      const MIDAIR_LUNGE_HIT_WINDOW_MS');
+  const input = { keys: new Set(), x: 0, y: 0 };
+  const continuingLunge = new Error('continue native lunge sweep');
+  const ctx = {
+    window, player, input,
+    activeCameraMode: 'shoulderSurf', SHOULDER_SURF_MODE: 'shoulderSurf',
+    PLAYER_ACTION_LOCK_ID: 'player', playerAutoWalk: null,
+    characterViewMode: { enabled: false }, sitInteraction: null, dialogueOpen: false,
+    updateMobileArchCombatAimLifecycle() {}, updateMeleeAttackFacingCommitLifecycle() {},
+    isHostileInLungeCone() { throw continuingLunge; },
+  };
+  window.FarmAnimals = { isHarvesting: () => false };
+  window.SupportLunge = { settle() {} };
+  vm.runInNewContext(movement + keyboard + cancelLunge + '\nthis.updateMovement = updateMovement; this.cancelCombatLunge = cancelCombatLunge;', ctx);
+  const originalCancel = deps.cancelCombatLunge;
+  deps.cancelCombatLunge = () => { log.push('cancelLunge'); ctx.cancelCombatLunge(); };
+  try {
+    for (const [keys, x, y, shouldCancel] of [
+      [['s'], 0, 0, true], [['arrowdown'], 0, 0, true],
+      [['s', 'a'], 0, 0, false], [['arrowdown', 'arrowright'], 0, 0, false],
+      [['w'], 0, 1, false], [[], 0, 1, true], [[], 0.04, 0.8, true],
+      [[], 0.6, 0.8, false], [[], 0, 0, false],
+    ]) {
+      ({ action } = start());
+      Object.assign(player, {
+        vx: 30, vy: 20, knockbackT: 0, _lungeHitConfirmEligibleUntilMs: 100,
+        lungeHitTest: {}, lungeHopCurrent: 0.2, lungeFlightWorldY: 2, lungeVerticalTravelUnits: 1,
+      });
+      input.keys = new Set(keys); input.x = x; input.y = y;
+      if (shouldCancel) {
+        ctx.updateMovement(0.016);
+        assert.equal(player.lunging, false);
+        assert.equal(player.vx, 0); assert.equal(player.vy, 0);
+        assert.equal(player.lungeHitTest, null);
+        assert.equal(player._lungeHitConfirmEligibleUntilMs, 0);
+        assert.equal(player.lungeFlightWorldY, 2, 'cancelled aerial lunge retains its physical height');
+        assert.equal(player.lungeLandingPending, true);
+        assert.equal(!!player.dodging, false);
+        run(action, 1);
+        assert.ok(!log.includes('strike'));
+      } else {
+        assert.throws(() => ctx.updateMovement(0.016), err => err === continuingLunge);
+        assert.equal(player.lunging, true);
+        assert.equal(action.cancelled, false);
+        AC.cancelByDodge();
+      }
+    }
+    ({ action } = start());
+    input.keys = new Set(['s']); input.x = input.y = 0;
+    window.CharacterActionLocks = { isLocked: () => true };
+    ctx.updateMovement(0.016);
+    assert.equal(action.cancelled, false, 'movement locks take priority over the new input');
+    delete window.CharacterActionLocks;
+    AC.cancelByDodge();
+  } finally {
+    deps.cancelCombatLunge = originalCancel;
+    delete window.FarmAnimals; delete window.SupportLunge; delete window.CharacterActionLocks;
+  }
+}
+
 // Once the strike has started there is nothing left to cancel.
 ({ action } = start());
 player._lungeContact = true;

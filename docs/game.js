@@ -5308,8 +5308,8 @@
 
       // ── Chair sitting (docs/config/furniture-authored seat anchors) ──
       // Same lerp-in/lerp-out shape as beginHarvestInteraction, but
-      // indefinite-duration: the player stays seated (camera zoomed tight,
-      // free 360° look via the 'seated' camera mode) until they explicitly
+      // indefinite-duration: the player stays seated (normal shoulder gameplay
+      // camera and free look) until they explicitly
       // stand, rather than auto-releasing after a fixed timer. See
       // updateSitInteraction's early-return in the main tick and
       // computeActionButtons'/useActiveAction's top-priority sitInteraction
@@ -5491,22 +5491,10 @@
           prevCameraMode: activeCameraMode, prevCameraTarget: activeCameraTarget,
         };
         window.NpcScheduling?.invalidateTargetDecisions?.(); // A newly occupied seat must immediately invalidate cached NPC destinations.
-        activeCameraMode = 'seated';
-        activeCameraTarget = { position: new THREE.Vector3(seat.x, seatAbsoluteWorldY + 0.15, seat.z) };
-        // Start looking at the seated character's BACK rather than whatever
-        // the 'seated' mode's base azimuth happens to be (which has no
-        // relationship to which way the character is actually facing).
-        // updateCameraPosition's own azimuth convention: azimuth=0 sits the
-        // camera due south of the target looking north (see its comment);
-        // targetAngle is in the atan2(z,x) convention facingAngle/player.angle
-        // use elsewhere (0 = +X), so the world direction the character is
-        // FACING is (cos(targetAngle), sin(targetAngle)) in (X,Z) — camera
-        // needs to sit on the OPPOSITE side (the character's back), i.e. at
-        // world azimuth atan2(-cos(targetAngle), -sin(targetAngle)), which
-        // simplifies to 270° − targetAngle(deg).
-        const behindAzimuthDeg = 270 - targetAngle * 180 / Math.PI;
-        cameraAzimuthOffsetDeg = wrapAzimuthDeg(behindAzimuthDeg - (cameraModeConfig('seated').azimuthDeg ?? 0));
-        cameraAngleOffsetDeg = 0;
+        // Keep the same shoulder camera, offsets and pointer-lock as walking.
+        // Its normal follow target already includes the seated avatar's mesh height.
+        if (activeCameraMode !== SHOULDER_SURF_MODE) enterDefaultCameraMode();
+        activeCameraTarget = null;
         return { ok: true, message: 'You sit down.' };
       }
 
@@ -5523,8 +5511,8 @@
         if (s.phase === 'active') {
           facingAngle = s.targetAngle; player.angle = facingAngle;
           // Movement input can't actually move a seated character — redirect
-          // it into rotating the free-look seated camera around them
-          // instead (see the 'seated' camera mode's freeRotate), so the
+          // it into rotating the normal free-look shoulder camera around them
+          // instead, so the
           // same controls still do something useful rather than going dead
           // the instant you sit down. Same keyboard-wins-over-joystick
           // source selection as the normal movement read just above in the
@@ -5551,17 +5539,14 @@
         facingAngle = fromAngle + angleDiff(toAngle, fromAngle) * e;
         player.angle = facingAngle;
         if (e >= 1) {
-          if (s.phase === 'in') { s.phase = 'active'; s.t = 0; }
+          if (s.phase === 'in') {
+            s.phase = 'active'; s.t = 0;
+            window.FamilyMeals?.onPlayerSeated?.(); // Capture arrivals immediately, even just before the meal hour closes.
+          }
           else {
-            enterDefaultCameraMode(s.prevCameraMode);
+            // The gameplay camera never left, so don't reset the player's aim on standing.
+            if (activeCameraMode !== s.prevCameraMode) enterDefaultCameraMode(s.prevCameraMode);
             activeCameraTarget = s.prevCameraTarget ?? null;
-            // enterDefaultCameraMode already snapped these behind the player
-            // when landing back in shoulder-surf — don't stomp that back to
-            // due-south here too.
-            if (activeCameraMode !== SHOULDER_SURF_MODE) {
-              cameraAzimuthOffsetDeg = 0;
-              cameraAngleOffsetDeg = 0;
-            }
             sitInteraction = null;
             window.NpcScheduling?.invalidateTargetDecisions?.(); // A vacated seat is immediately available to NPC planners again.
           }
@@ -22145,6 +22130,15 @@
         }
 
         if (player.lunging) {
+          // Use the raw input already sampled this frame, not the biased walking vector.
+          if (window.AttackCommit?.cancelByBackwardMovement?.(
+            viewModeKeyboard.active ? viewModeKeyboard.x : input.x,
+            viewModeKeyboard.active ? viewModeKeyboard.y : input.y,
+            activeCameraMode === SHOULDER_SURF_MODE, viewModeKeyboard.active
+          )) {
+            player.vx = 0; player.vy = 0;
+            return; // No dodge roll or further lunge displacement on the cancellation frame.
+          }
           // Stop in place the instant a hostile is already inside this
           // lunge's own attack — checked before this frame's movement, so
           // the target is guaranteed to still be within the collider right
@@ -22676,10 +22670,11 @@
       function getKeyboardVector() {
         let x = 0;
         let y = 0;
-        if (input.keys.has('ArrowLeft') || input.keys.has('a')) x -= 1;
-        if (input.keys.has('ArrowRight') || input.keys.has('d')) x += 1;
-        if (input.keys.has('ArrowUp') || input.keys.has('w')) y -= 1;
-        if (input.keys.has('ArrowDown') || input.keys.has('s')) y += 1;
+        // The keydown/keyup handlers store event.key.toLowerCase() for both WASD and arrow keys.
+        if (input.keys.has('arrowleft') || input.keys.has('a')) x -= 1;
+        if (input.keys.has('arrowright') || input.keys.has('d')) x += 1;
+        if (input.keys.has('arrowup') || input.keys.has('w')) y -= 1;
+        if (input.keys.has('arrowdown') || input.keys.has('s')) y += 1;
         return { x, y, active: x !== 0 || y !== 0 };
       }
 
@@ -24148,9 +24143,13 @@
       function currentPlayerInteractionRay() {
         if (menuOpen || farmEditMode || dialogueOpen || sitInteraction ||
             window.Fishing?.state?.active || window.MusicMinigame?.state?.active) return null;
+        return sampleGameplayInteractionRay(); // Only the dedicated bowl action can use this same ray while seated.
+      }
+
+      function sampleGameplayInteractionRay() {
         // Desktop normal-camera interactions follow the cursor; mobile and shoulder use the center.
         const ndc = !isDesktop || activeCameraMode === SHOULDER_SURF_MODE ? currentCombatReticleNDC() : _mouseNDC;
-        return window.InteractionTargeting.sampleCameraRay(camera, ndc, _shoulderSurfReticleRaycaster); // Shared immutable snapshot; never use the muzzle-convergence ray for interaction.
+        return window.InteractionTargeting.sampleCameraRay(camera, ndc, _shoulderSurfReticleRaycaster);
       }
 
       // World-space head origin used by every player-authored convergence ray.
@@ -29550,6 +29549,7 @@
         });
       })();
 
+      window.AttackCommit?.bindBackwardCancelSetting?.(document.getElementById('settingBackwardLungeCancel'));
       const settingMeleeReticleOrbitEl = document.getElementById('settingMeleeReticleOrbit'); // Attack setting works independently of Dev Mode.
       if (settingMeleeReticleOrbitEl) {
         settingMeleeReticleOrbitEl.checked = s_meleeReticleOrbit;
@@ -32047,6 +32047,7 @@
             proneThrowT: player.proneThrowT, ledgeFall: !!player._knockbackLedgeFall,
             knockbackT: player.knockbackT, dodging: !!player.dodging, dodgeT: player.dodgeT,
             lunging: !!player.lunging, lungeT: player.lungeT,
+            attackCommit: window.AttackCommit?.debugSnapshot?.() || null, // Included in the mobile-accessible copied debug log.
             staggered: player.staggered ? { active: !!player.staggered.active, endsAt: player.staggered.endsAt } : null,
             ragdoll: window.ImpactRagdollPlayback?.getDebug?.() || null,
           },
@@ -36009,10 +36010,9 @@
           || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
         npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
         walker: id => npcWalkers.find(walker => !walker._doorstepVisitor && walker.rec?.id === id), // Table service watches the spouse arrive.
-        seatedAim: () => {
-          const pointer = isDesktop && activeCameraMode !== SHOULDER_SURF_MODE;
-          return { pointer, ray: window.InteractionTargeting.sampleCameraRay(camera, pointer ? _mouseNDC : currentCombatReticleNDC(), _shoulderSurfReticleRaycaster) };
-        },
+        seatedAim: () => ({ ray: sampleGameplayInteractionRay() }), // Same real camera ray as ordinary world interactions.
+        getCurrentArea: () => currentArea, // Bowl interaction is limited to its actual room.
+        canUseBowl: () => sitInteraction?.phase === 'active' && !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0 && !areaLoadingGeneration() && !window.ControllerUI?.isActive?.(), // Match the seated world-action gate.
       });
       window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
         hold: () => {
@@ -36463,7 +36463,8 @@
         cancelRuinSeat: () => { // A forced reroll/exit must not carry an old seat or camera into a different scene.
           if (sitInteraction?.furnitureKey !== 'ruinStoneBench') return;
           const previous = sitInteraction; sitInteraction = null;
-          enterDefaultCameraMode(previous.prevCameraMode); activeCameraTarget = previous.prevCameraTarget ?? null;
+          if (activeCameraMode !== previous.prevCameraMode) enterDefaultCameraMode(previous.prevCameraMode);
+          activeCameraTarget = previous.prevCameraTarget ?? null;
           window.NpcScheduling?.invalidateTargetDecisions?.();
         },
         canUseAreaNavigation: areaNavigationAvailable, // Native ruin doors use the same player/modal eligibility gate.
