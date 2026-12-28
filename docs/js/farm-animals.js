@@ -1896,6 +1896,12 @@
   // a specific character's personal stable (characterId required so the
   // pair still resolves correctly even if a *different* character is the
   // one currently playing when gestation completes).
+  // Only animals of one species can breed. Den-mother, wild and herd-mother
+  // kinds count as their base species (the same aliasing genetics uses).
+  function sameSpecies(kindA, kindB) {
+    const base = kind => window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind;
+    return !!kindA && !!kindB && base(kindA) === base(kindB);
+  }
   function refsEqual(a, b) {
     return !!a && !!b && a.source === b.source && a.id === b.id;
   }
@@ -1988,6 +1994,11 @@
       const parentA = resolveBreedingParent(pair.parentA, livestock, stableCache);
       const parentB = resolveBreedingParent(pair.parentB, livestock, stableCache);
       if (!parentA || !parentB) { changed = true; continue; } // a parent was sold/removed/stable-emptied — pair quietly lapses
+      if (!sameSpecies(parentA.kind, parentB.kind)) { // Mixed pairs saved before this rule end here instead of producing young.
+        changed = true;
+        deps.showToast(`${parentA.name || 'An animal'} and ${parentB.name || 'its mate'} are different species — their breeding pair was ended.`, false);
+        continue;
+      }
       // Migrate a pre-heart-level pair (readyDay, no progress field yet)
       // to an equivalent starting progress instead of losing its head start.
       pair.progress = normalizeBreedingProgress(pair);
@@ -2237,6 +2248,7 @@
     breedingFollowDebug: () => ({ followers: [...breedingFollowerMap()].map(([followerId, leader]) => ({ followerId, leaderId: leader.livestockId })) }), // Mobile farm-layout debug reads pair movement bindings without DevTools.
     respawnWorldLivestock,
     refsEqual,
+    sameSpecies,
     currentCharacterId,
     resolveBreedingParent,
     shiftedSizeClass,
