@@ -193,7 +193,7 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   assert.equal(ResourceSystem.getAffliction(player, id), 32);
   assert.equal(ResourceSystem.movementDebug(player).windYawDeg, direction, 'one gust keeps its direction');
   tick(player, .5);
-  assert.equal(ResourceSystem.getAffliction(player, id), 29.2, 'Windblown sheds fast while its victim is not walking with the wind');
+  assert.equal(ResourceSystem.getAffliction(player, id), 31.5, 'lull allows quarter-speed recovery');
   assert.equal(playerApplications, 1);
   tick(player, .5);
   assert.equal(playerApplications, 2, 'next gust is one fresh application');
@@ -204,7 +204,7 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   fireSources = [{ x: 1, z: 1, y: 0, radius: 1.5 }];
   nowMs += 151;
   tick(player, 1);
-  assert(Math.abs(ResourceSystem.getAffliction(player, id) - (beforeFire - 3.375 * 5)) <= .11, 'nearby fire cancels buildup and triples passive recovery');
+  assert(Math.abs(ResourceSystem.getAffliction(player, id) - (beforeFire - 3.375)) <= .11, 'nearby fire cancels buildup and triples passive recovery');
   assert.equal(ResourceSystem.movementDebug(player).stormWindPhaseS, null, 'fire terminates the old gust');
   const beforeIndoor = ResourceSystem.getAffliction(player, id);
   area = 'map_i_test';
@@ -249,9 +249,9 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
       ResourceSystem.addAffliction(actor, id, 40);
       ResourceSystem.addAffliction(actor, 'leadboundStamina', 40);
       for (let i = 0; i < fps * 4; i++) tick(actor, 1 / fps);
-      assert.equal(ResourceSystem.getAffliction(actor, id), rested ? 31 : 35.5, 'combat-inflicted Windblown recovers four times slower in clear weather');
+      assert.equal(ResourceSystem.getAffliction(actor, id), rested ? 0 : 17.5, 'combat-inflicted Windblown sheds at punisher pace once clear of the storm and not walking with it');
       assert.equal(ResourceSystem.getAffliction(actor, 'leadboundStamina'), rested ? 4 : 22, 'other affliction recovery is unchanged');
-      assert.equal(ResourceSystem.removeAffliction(actor, id, 10), 10, 'explicit cleanses are not slowed');
+      assert.equal(ResourceSystem.removeAffliction(actor, id, 10), rested ? 0 : 10, 'explicit cleanses are not slowed');
     }
   }
   strength = 1;

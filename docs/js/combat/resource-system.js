@@ -2203,12 +2203,12 @@
     if (!healthRecoveryBlocked && recovered > 0) applyHealthRecovery(entity, recovered);
   }
 
-  function getAfflictionRecoveryMultiplier(entity, id, rested = false, includeTimed = true) {
+  function getAfflictionRecoveryMultiplier(entity, id, rested = false, includeTimed = true, punisherPace = true) {
     const def = AFFLICTIONS[id];
     if (!def?.recovers) return 0;
     let multiplier = rested ? 2 : 1; // Used by diagnostics/tests and the real recovery loop so displayed tuning cannot drift from gameplay.
     if (def.resource === "stamina" || def.staminaPaced) multiplier *= STAMINA_RECOVERY_MULTIPLIER; // Stacks that used to ride the Stamina bar keep its pace.
-    if (def.punishedAction) {
+    if (def.punishedAction && punisherPace) {
       const forcedAvoidanceRecovery = entity?.prone === true; // Used so prone actors recover action-punishing afflictions quickly even when ineffectual held/input paths keep attempting the punished action.
       const elapsedSinceActionMs = getPunishedActionElapsedMs(entity, def.punishedAction); // Used after prone ends to reward refraining from whichever action this affliction explicitly punishes.
       if (forcedAvoidanceRecovery || elapsedSinceActionMs >= ACTION_PUNISHMENT_RECOVERY_GRACE_MS) multiplier *= punishmentRecoveryMultiplier(def.punishment);
@@ -2292,9 +2292,10 @@
     return true; // Active gust suspends ordinary Windblown recovery; brief lulls resume it.
   }
 
+  // Weather keeps its own authored build/clear rhythm; only Windblown left over in clear weather sheds at punisher pace.
   function recoverWindblown(entity, seconds, rest, cfg) {
     if (!hasWindblown(entity)) return;
-    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested, false) * seconds);
+    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested, false, false) * seconds);
   }
 
   function resolveGenericRecovery(entity, dt, rest, cfg, windHandled = false) {
