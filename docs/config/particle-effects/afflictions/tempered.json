@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "status-temperedHeld",
-  "name": "Tempered Held",
+  "id": "status-tempered",
+  "name": "Tempered",
   "seed": 2394122371,
   "layers": [
     {

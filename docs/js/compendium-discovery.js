@@ -6,8 +6,8 @@
   const LORE = Object.freeze((Array.isArray(window.CompendiumLoreData) ? window.CompendiumLoreData : [])
     .map(entry => Object.freeze({title:entry.title, description:entry.description, aliases:Object.freeze([...entry.aliases])})));
   const ENCHANT_EFFECTS = Object.freeze({
-    fury: ['furiousStamina'], ancestralMercy: ['unshackledStamina'],
-    ...Object.fromEntries(['Combo', 'Quick', 'Held'].flatMap(type => [['tempered' + type, ['tempered' + type]], ['feyHyped' + type, ['hyped' + type]]])),
+    fury: ['furiousStamina'], tempered: ['tempered'], ancestralMercy: ['unshackledStamina'],
+    ...Object.fromEntries(['Combo', 'Quick', 'Held'].flatMap(type => [['feyHyped' + type, ['hyped' + type]]])),
     resolve: ['resoluteFooting','resoluteHealth'], burning: ['burningHealth'],
     frostbitten: ['frostbittenStamina'], mirrored: ['mirroredHealth'],
     livingFlame: ['burningHealth','kindlingHealth'],

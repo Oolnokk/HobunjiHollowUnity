@@ -62,20 +62,14 @@
     Held: Object.freeze(['tap1', 'tap2']),
   });
   const ATTACK_TYPE_NAMES = Object.freeze({
-    Combo: Object.freeze({ tempered: 'Annealed', hyped: 'Encore' }),
-    Quick: Object.freeze({ tempered: 'Quenched', hyped: 'Double Take' }),
-    Held: Object.freeze({ tempered: 'Forged', hyped: 'Reverberation' }),
+    Combo: Object.freeze({ hyped: 'Encore' }),
+    Quick: Object.freeze({ hyped: 'Double Take' }),
+    Held: Object.freeze({ hyped: 'Reverberation' }),
   });
   function attackTypeFlourishes() {
     const out = {};
     for (const [type, allowedSlots] of Object.entries(ATTACK_TYPE_SLOTS)) {
       const label = type + ' attack';
-      out['tempered' + type] = Object.freeze({
-        id: 'tempered' + type, displayName: ATTACK_TYPE_NAMES[type].tempered, type: 'Flourish', alignment: 'Hronal', allowedSlots,
-        icon: '◆', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
-        grantAffliction: Object.freeze({ id: 'tempered' + type, amount: 10 }),
-        description: `Grants ${ATTACK_TYPE_NAMES[type].tempered} stacks: each gives your ${label}s +2% Attack Power (affliction buildup), up to +100%. Values scale with Immundanity; Flurry hits grant one quarter.`,
-      });
       out['feyHyped' + type] = Object.freeze({
         id: 'feyHyped' + type, displayName: ATTACK_TYPE_NAMES[type].hyped, type: 'Flourish', alignment: 'Fey', allowedSlots,
         icon: '✦', flurryBehavior: 'proc',
@@ -87,6 +81,12 @@
 
   const DEFINITIONS = Object.freeze({
     ...attackTypeFlourishes(),
+    tempered: Object.freeze({
+      id: 'tempered', displayName: 'Tempered', type: 'Flourish', alignment: 'Hronal',
+      icon: '◆', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
+      grantAffliction: Object.freeze({ id: 'tempered', amount: 10 }),
+      description: 'Grants Tempered stacks: each gives every attack +2% Attack Power (affliction buildup), up to +100%. Losing Footing removes them. Values scale with Immundanity; Flurry hits grant one quarter.',
+    }),
     sicced: Object.freeze({
       id: 'sicced', displayName: 'Sicced', type: 'Flourish', alignment: 'Kanthic',
       icon: '🐾', flurryBehavior: 'proc',
@@ -200,7 +200,7 @@
   const AFFLICTION_RANK_IDS = new Set([
     'burning', 'frostbitten', 'mirrored', 'livingFlame', 'stormwake', 'stonebind', 'soulweight', 'ancestralSight',
     'sicced', 'fury', 'resolve', 'stormRenewal', 'blackBargain', 'ancestralMercy',
-    ...['Combo', 'Quick', 'Held'].flatMap(type => ['tempered' + type, 'feyHyped' + type]),
+    'tempered', 'feyHypedCombo', 'feyHypedQuick', 'feyHypedHeld',
     'feyDementedStamina', 'feyPanickedStamina', 'feyPanicPulse',
   ]); // Used by rankMultiplier for affliction-producing enchantments only; no extra work in resource ticks.
 
@@ -212,14 +212,14 @@
     feyEchoDread: 'feyPanicPulse',
     feyDreadPulse: 'feyPanicPulse',
   }); // Migrates previously obtained Fey weapons and learned enchantments without deleting their unlock progress.
-  // Moralized is retired: its Held role is Fury's and its Combo role is Unshackled's.
-  const RETIRED_MORALIZED = /^moralized(Combo|Quick|Held)?$/;
-  const moralizedSuccessor = (id, slotId) => id === 'moralizedHeld' || slotId === 'tap1' ? 'fury' : 'ancestralMercy';
-  const SPLIT_FLOURISHES = Object.freeze({ bedrock: 'tempered', feyHypedPulse: 'feyHyped' }); // Former all-attack Flourish -> per-type family.
+  // Retired ids: Moralized's Held role is Fury's and its Combo role is Unshackled's; Tempered is one buff again.
+  const RETIRED_FLOURISHES = /^(moralized(Combo|Quick|Held)?|bedrock|tempered(Combo|Quick|Held))$/;
+  const flourishSuccessor = (id, slotId) => !id.startsWith('moralized') ? 'tempered' : id === 'moralizedHeld' || slotId === 'tap1' ? 'fury' : 'ancestralMercy';
+  const SPLIT_FLOURISHES = Object.freeze({ feyHypedPulse: 'feyHyped' }); // Former all-attack Flourish -> per-type family.
   // An old all-attack Flourish keeps its slot by becoming a type that slot may hold.
   function migratedId(id, slotId) {
     const current = LEGACY_FEY_IDS[id] || id;
-    if (RETIRED_MORALIZED.test(current)) return moralizedSuccessor(current, slotId);
+    if (RETIRED_FLOURISHES.test(current)) return flourishSuccessor(current, slotId);
     const family = SPLIT_FLOURISHES[current];
     return family && slotId ? family + (slotId === 'tap1' ? 'Held' : 'Combo') : current;
   }
@@ -284,7 +284,7 @@
       const levels={};
       for(const id of [...base,...Object.entries(flourishes).map(([slot,id])=>id+'@'+slot)]) {
         const [name,slot] = id.split('@');
-        const oldName = slot && ['moralized', 'moralizedCombo', 'moralizedQuick', 'moralizedHeld', ...Object.keys(SPLIT_FLOURISHES)].find(old => migratedId(old, slot) === name && raw.levels[old+'@'+slot] != null);
+        const oldName = slot && ['moralized', 'moralizedCombo', 'moralizedQuick', 'moralizedHeld', 'bedrock', 'temperedCombo', 'temperedQuick', 'temperedHeld', ...Object.keys(SPLIT_FLOURISHES)].find(old => migratedId(old, slot) === name && raw.levels[old+'@'+slot] != null);
         const n=raw.levels[id] ?? (oldName ? raw.levels[oldName+'@'+slot] : undefined); if(Number.isInteger(n)&&n>=2&&n<=5) levels[id]=n;
       }
       if(Object.keys(levels).length) clean.levels=levels;
@@ -371,11 +371,11 @@
         delete u.flourish[key];
       }
     }
-    // A learned Moralized Flourish teaches its successor in the same slot.
+    // A learned retired Flourish teaches its successor in the same slot.
     for (const key of Object.keys(u.flourish)) {
       const [id, slot] = key.split('@');
-      if (!RETIRED_MORALIZED.test(id) || !u.flourish[key]) continue;
-      const next = moralizedSuccessor(id, slot);
+      if (!RETIRED_FLOURISHES.test(id) || !u.flourish[key]) continue;
+      const next = flourishSuccessor(id, slot);
       u.flourish[`${next}@${slot}`] = true;
       u.formulas[next] = (u.formulas[next] || 0) | (u.formulas[id] || 1);
       delete u.flourish[key];
@@ -761,10 +761,10 @@
   }
 
   const FLOURISH_HANDLERS = { sicced: applySicced, fury: applyFury, resolve: applyResolve,
-    stormRenewal: applyRealmFlourish, blackBargain: applyRealmFlourish, ancestralMercy: applyRealmFlourish,
+    stormRenewal: applyRealmFlourish, tempered: applyRealmFlourish, blackBargain: applyRealmFlourish, ancestralMercy: applyRealmFlourish,
     feyPanicPulse: applyFeyFlourish,
     ...Object.fromEntries(Object.keys(ATTACK_TYPE_SLOTS).flatMap(type => [
-      ['tempered' + type, applyRealmFlourish], ['feyHyped' + type, applyFeyFlourish],
+      ['feyHyped' + type, applyFeyFlourish],
     ])) };
 
   function applyFlourish(event, state = stateFor(event.weaponKey), basePower = null) {

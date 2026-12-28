@@ -253,29 +253,11 @@
       "gameplayCycle": false
     },
     {
-      "id": "temperedCombo",
-      "name": "Annealed",
+      "id": "tempered",
+      "name": "Tempered",
       "category": "enhanced",
-      "recipe": "status-temperedCombo",
-      "path": "afflictions/temperedCombo.json",
-      "metaphor": "Rare warm forge sparks at planted feet",
-      "gameplayCycle": false
-    },
-    {
-      "id": "temperedQuick",
-      "name": "Quenched",
-      "category": "enhanced",
-      "recipe": "status-temperedQuick",
-      "path": "afflictions/temperedQuick.json",
-      "metaphor": "Rare warm forge sparks at planted feet",
-      "gameplayCycle": false
-    },
-    {
-      "id": "temperedHeld",
-      "name": "Forged",
-      "category": "enhanced",
-      "recipe": "status-temperedHeld",
-      "path": "afflictions/temperedHeld.json",
+      "recipe": "status-tempered",
+      "path": "afflictions/tempered.json",
       "metaphor": "Rare warm forge sparks at planted feet",
       "gameplayCycle": false
     },

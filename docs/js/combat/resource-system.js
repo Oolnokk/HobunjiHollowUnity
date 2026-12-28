@@ -99,21 +99,16 @@
   // Buffs that help attacks are one per attack type, so no weapon can feed an
   // attack from its own Flourish (see combat-enchantments.js's allowedSlots).
   const ATTACK_TYPES = Object.freeze({
-    Combo: Object.freeze({ label: "Combo", kinds: /^combatCombo$/, tempered: "Annealed", hyped: "Encore" }),
-    Quick: Object.freeze({ label: "Quick Attack", kinds: /^combatQuickAttack$/, tempered: "Quenched", hyped: "Double Take" }),
-    Held: Object.freeze({ label: "Held attack", kinds: /^offensiveHeld(Charge|Flurry)$/, tempered: "Forged", hyped: "Reverberation" }),
+    Combo: Object.freeze({ label: "Combo", kinds: /^combatCombo$/, hyped: "Encore" }),
+    Quick: Object.freeze({ label: "Quick Attack", kinds: /^combatQuickAttack$/, hyped: "Double Take" }),
+    Held: Object.freeze({ label: "Held attack", kinds: /^offensiveHeld(Charge|Flurry)$/, hyped: "Reverberation" }),
   });
   const UNTYPED_ATTACK_KINDS = /^(combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/; // NPC and animal strikes have no slot; any attack-type buff helps them.
   const attackKindMatches = (type, kind) => ATTACK_TYPES[type].kinds.test(kind) || UNTYPED_ATTACK_KINDS.test(kind);
 
   function attackTypeEffects() {
     const out = {};
-    for (const [type, { label, tempered, hyped }] of Object.entries(ATTACK_TYPES)) {
-      out[`tempered${type}`] = {
-        name: tempered, resource: null, stack: true, maxStacks: 50, priority: 38, recovers: false, enhanced: true,
-        family: "enhanced", tags: ["enhanced", "hronal"],
-        desc: `Stacking buff. ${label}s gain +2% Attack Power (affliction buildup) per stack, up to +100%, and use up one stack per point of Stamina they cost.`,
-      };
+    for (const [type, { label, hyped }] of Object.entries(ATTACK_TYPES)) {
       out[`hyped${type}`] = {
         name: hyped, resource: null, stack: true, maxStacks: 100, priority: 37, recovers: false, enhanced: true,
         family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
@@ -123,7 +118,7 @@
     return out;
   }
   // Older saves and configs used one all-attack reserve; keep those ids readable.
-  const LEGACY_AFFLICTION_IDS = Object.freeze({ moralizedStamina: "unshackledStamina", moralizedComboStamina: "unshackledStamina", moralizedQuickStamina: "unshackledStamina", moralizedHeldStamina: "furiousStamina", temperedFooting: "temperedCombo", hypedStamina: "hypedCombo" });
+  const LEGACY_AFFLICTION_IDS = Object.freeze({ moralizedStamina: "unshackledStamina", moralizedComboStamina: "unshackledStamina", moralizedQuickStamina: "unshackledStamina", moralizedHeldStamina: "furiousStamina", temperedFooting: "tempered", temperedCombo: "tempered", temperedQuick: "tempered", temperedHeld: "tempered", hypedStamina: "hypedCombo" });
   const HYPED_IDS = Object.freeze(Object.keys(ATTACK_TYPES).map(type => `hyped${type}`));
 
   const AFFLICTIONS = {
@@ -206,6 +201,11 @@
       name: "Kindling Health", resource: "health", extend: "currentBack", priority: 89, recovers: false,
       family: "damage", tags: ["fire", "kindling"],
       desc: "Slow-burning Health buildup from Living Flame. Additional Kindling can ignite the whole stack, and ordinary Burning always converts it into equivalent Burning Health."
+    },
+    tempered: {
+      name: "Tempered", resource: null, stack: true, maxStacks: 50, priority: 38, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "hronal"],
+      desc: "Stacking buff. Every attack gains +2% Attack Power (affliction buildup) per stack, up to +100%. Attacking does not use it up; each point of Footing you lose removes one stack.",
     },
     furiousStamina: {
       name: "Furious Stamina", resource: "stamina", extend: "currentBack", priority: 36, recovers: false, enhanced: true,
@@ -313,11 +313,9 @@
   const attackBuff = (type, extra) => Object.freeze({ benefitsTransaction: tx => attackKindMatches(type, String(tx?.actionKind || "")), ...extra });
   const ATTACK_BUFF_DEFS = Object.freeze({
     ...Object.fromEntries(Object.keys(ATTACK_TYPES).flatMap(type => [
-      [`tempered${type}`, attackBuff(type)],
       [`hyped${type}`, attackBuff(type, { hyped: true, benefitsTransaction: tx => attackKindMatches(type, String(tx?.actionKind || "")) && String(tx?.abilityId || "") !== "thrownWeapon" })], // Thrown/ranged shots use a separate projectile pipeline and cannot swing twice.
     ])),
   });
-  const temperedSnapshots = new WeakMap(); // Attack Power the current attack was funded with, read when its strike lands.
   const enhancedByResource = Object.create(null); // Immutable definition groups used by resource transactions; never cache live amounts.
   for (const entry of Object.entries(ENHANCED_RESOURCE_DEFS)) (enhancedByResource[entry[1].resource] ||= []).push(entry);
   // Short-lived combat debuffs are deliberately separate from resource-ring
@@ -1611,24 +1609,21 @@
   // (Hyped's echo reads them) but never reduce the cost.
   function spendAttackBuffs(entity, requested, hypedRequired, transaction, consumed, tempoSnapshot, pools) {
     if (!(requested > 0) || !entity) return;
-    let temperedStacks = 0;
     const otherStamina = !entity.exhaustion?.active && (Number(entity.stamina) || 0) > 0 || pools.some(pool => !pool.def.requiresBeneficialTransaction || pool.benefitsTransaction); // Only eligible reserves count as other Stamina.
     for (const id in ATTACK_BUFF_DEFS) {
       const def = ATTACK_BUFF_DEFS[id];
       const amount = getAffliction(entity, id);
       if (!(amount > 0) || !def.benefitsTransaction(transaction)) continue;
       if (def.hyped && (transaction.hypedDisabled === true || (otherStamina && amount + 1e-8 < hypedRequired))) continue; // An underfunded Hyped stack keeps building.
-      if (id.startsWith("tempered")) temperedStacks = Math.max(temperedStacks, amount);
       const removed = removeAffliction(entity, id, round1(Math.min(requested, amount)));
       if (!(removed > 0)) continue;
       consumed.push({ id, rawConsumed: removed, effectivePaid: 0, conversionRate: 1, tempoMultiplier: 1, benefitsTransaction: true });
     }
-    if (/attack|combo|held|melee|special/i.test(String(transaction.actionKind || ""))) temperedSnapshots.set(entity, temperedStacks);
   }
 
   function addEnhancedResource(entity, id, amount, options = {}) {
     id = LEGACY_AFFLICTION_IDS[id] || id;
-    if (!ENHANCED_RESOURCE_DEFS[id] && !ATTACK_BUFF_DEFS[id]) return 0;
+    if (!ENHANCED_RESOURCE_DEFS[id] && !ATTACK_BUFF_DEFS[id] && id !== "tempered") return 0;
     return addAffliction(entity, id, amount, options);
   }
 
@@ -1725,7 +1720,9 @@
     const ordinaryLoss = enhanced.ordinaryRemaining;
     const before = entity.footing;
     entity.footing = round1(clamp(before - ordinaryLoss, 0, getEffectiveMax(entity, "footing")));
-    return round1(before - entity.footing);
+    const lost = round1(before - entity.footing);
+    if (lost > 0) removeAffliction(entity, "tempered", lost); // Being knocked off balance is what wears Tempered off.
+    return lost;
   }
 
   // Spending through the [0, afflictionAmount] band of a zero-based stamina
@@ -1778,7 +1775,7 @@
   function attackPowerForAttack(opts = {}) {
     const raw = Number(opts.attackPower ?? opts.attacker?.def?.attackPower ?? opts.attacker?.def?.weaponShapeStats?.attackPower ?? (opts.attacker === window.Combat?.deps?.player ? window.WeaponShapeStats?.current?.()?.attackPower : null) ?? DEFAULT_ATTACK_POWER); // Player shape, NPC shape, or ranged weapon declares offensive status strength.
     const basePower = Number.isFinite(raw) ? Math.max(0, Math.min(500, raw)) : DEFAULT_ATTACK_POWER; // Retain the authored base limit, then apply the enhanced reserve.
-    return basePower * (1 + Math.min(50, Math.max(0, temperedSnapshots.get(opts.attacker) || 0)) * 0.02); // Tempered, as funded by this attack: buildup only, never direct Health or Footing damage.
+    return basePower * (1 + Math.min(50, Math.max(0, getAffliction(opts.attacker, "tempered"))) * 0.02); // Tempered: buildup only, never direct Health or Footing damage.
   }
 
   // Both the core damage path and the Drunken Health compatibility adapter use this single owner.

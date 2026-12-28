@@ -1720,11 +1720,11 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
 
   const flourishes = [
     ['stormRenewal', 'currentStamina', 8.8, 2.2],
-    ['temperedQuick', 'temperedQuick', 11, 2.8],
+    ['tempered', 'tempered', 11, 2.8],
     ['blackBargain', 'pactHealth', 8.8, 2.2],
   ];
   for (const [id, status, full, quarter] of flourishes) {
-    assert(RS.ENHANCED_RESOURCE_DEFS[status] || RS.ATTACK_BUFF_DEFS[status]);
+    assert(RS.AFFLICTIONS[status]);
     equip([], { tap1: id });
     hit({ comboFinisher: false });
     close(amount(attacker, status), 0);
@@ -1753,24 +1753,24 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   clear(attacker, 'currentStamina');
 
   attacker.footing = 50; attacker.stamina = 40;
-  RS.addEnhancedResource(attacker, 'temperedCombo', 50);
+  RS.addEnhancedResource(attacker, 'tempered', 50);
   RS.spendStamina(attacker, 6, 'combo attack', { actionKind: 'combatCombo' });
   close(attacker.stamina, 34);
-  close(amount(attacker, 'temperedCombo'), 44);
+  close(amount(attacker, 'tempered'), 50); // Attacking never uses Tempered up.
   close(RS.attackPowerForAttack({ attacker, attackPower: 12 }), 24);
   const overCap = makeEntity();
-  RS.addEnhancedResource(overCap, 'temperedCombo', 100);
-  close(amount(overCap, 'temperedCombo'), 50);
+  RS.addEnhancedResource(overCap, 'tempered', 100);
+  close(amount(overCap, 'tempered'), 50);
   RS.spendStamina(overCap, 4, 'quick attack', { actionKind: 'combatQuickAttack' });
-  close(RS.attackPowerForAttack({ attacker: overCap, attackPower: 12 }), 12);
+  close(RS.attackPowerForAttack({ attacker: overCap, attackPower: 12 }), 24);
   attacker.stamina = 20;
   const victim = makeEntity();
   close(RS.applyDamage(victim, 4, { attacker, attackPower: 10, afflictionBonuses: { bleedingHealth: .5 } }), 4);
   close(amount(victim, 'bleedingHealth'), 10);
   RS.spendFooting(attacker, 4);
   close(attacker.footing, 46);
-  close(amount(attacker, 'temperedCombo'), 44);
-  clear(attacker, 'temperedCombo');
+  close(amount(attacker, 'tempered'), 46); // Lost Footing wears it off.
+  clear(attacker, 'tempered');
   attacker.footing = 50; attacker.stamina = 20;
 
   attacker.health = 100; attacker.stamina = 50;
@@ -1952,10 +1952,10 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     assert.ok(Math.abs(RS.getAffliction(attacker, 'kindlingHealth') - 5 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'Living Flame self-cost scales alongside enemy Burning');
   }
   for (let rank = 1; rank <= 5; rank++) {
-    gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'temperedHeld' }, levels: { 'temperedHeld@tap1': rank } } } };
+    gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'tempered' }, levels: { 'tempered@tap1': rank } } } };
     const attacker = makeEntity(), target = makeEntity();
     CAE.hit(CAE.prepare({ attacker, weaponKey: weapon, abilityId: 'swingCombo', slotId: 'tap1', comboStep: 3, comboFinisher: true }), { target, actualDamage: 10 });
-    assert.ok(Math.abs(RS.getAffliction(attacker, 'temperedHeld') - 10 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'ranked Tempered Flourish grant');
+    assert.ok(Math.abs(RS.getAffliction(attacker, 'tempered') - 10 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'ranked Tempered Flourish grant');
   }
   gear = previousGear; weapon = previousWeapon;
   console.log('Affliction-specific formula ranks and real hit applications passed');
@@ -1964,20 +1964,20 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
 // A committed projectile carries its Base and Headshot Flourish IDs AND ranks.
 {
   const previousGear=gear, key=ES.rangedKey('crossbow');
-  gear={weaponEnchantments:{[key]:{base:['burning'],flourishes:{headshot:'temperedHeld'},levels:{burning:2,'temperedHeld@headshot':3}}}};
+  gear={weaponEnchantments:{[key]:{base:['burning'],flourishes:{headshot:'tempered'},levels:{burning:2,'tempered@headshot':3}}}};
   const immediate=makeEntity(), delayed=makeEntity(), target1=makeEntity(), target2=makeEntity();
   const first=ES.prepareRangedAttack(immediate,'crossbow'), second=ES.prepareRangedAttack(delayed,'crossbow');
   ES.applyRangedImpact(immediate,target1,'crossbow',10,true,first);
-  assert(RS.getAffliction(immediate,'temperedHeld')>0 && RS.getAffliction(target1,'burningHealth')>0);
+  assert(RS.getAffliction(immediate,'tempered')>0 && RS.getAffliction(target1,'burningHealth')>0);
   gear.weaponEnchantments[key]={base:[],flourishes:{},levels:{}};
   ES.applyRangedImpact(delayed,target2,'crossbow',10,true,second);
-  assert.equal(RS.getAffliction(delayed,'temperedHeld'),RS.getAffliction(immediate,'temperedHeld'),'late equipment changes cannot downgrade a committed Headshot Flourish');
+  assert.equal(RS.getAffliction(delayed,'tempered'),RS.getAffliction(immediate,'tempered'),'late equipment changes cannot downgrade a committed Headshot Flourish');
   assert.equal(RS.getAffliction(target2,'burningHealth'),RS.getAffliction(target1,'burningHealth'),'a committed Base retains rank and alignment as well');
   const unenchanted=makeEntity(), target3=makeEntity(), clean=ES.prepareRangedAttack(unenchanted,'crossbow');
-  gear.weaponEnchantments[key]={base:['burning'],flourishes:{headshot:'temperedHeld'},levels:{burning:5,'temperedHeld@headshot':5}};
+  gear.weaponEnchantments[key]={base:['burning'],flourishes:{headshot:'tempered'},levels:{burning:5,'tempered@headshot':5}};
   ES.applyRangedImpact(unenchanted,target3,'crossbow',10,true,clean);
   assert.equal(RS.getAffliction(target3,'burningHealth'),0,'late enchantments cannot imbue an already released unenchanted shot');
-  assert.equal(RS.getAffliction(unenchanted,'temperedHeld'),0);
+  assert.equal(RS.getAffliction(unenchanted,'tempered'),0);
   gear=previousGear;
 }
 
@@ -2005,14 +2005,14 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     const slot = def.type==='Base' ? 0 : def.allowedSlots?.[0] || 'tap1';
     assert.ok(ES.previewSelection('sword',def.id,slot)?.summary.match(/\d/),def.id+' has numerical preview');
   }
-  gear.weaponEnchantments.sword = { base: [], flourishes: { tap1: 'temperedHeld', hold1: 'temperedCombo' }, levels: { 'temperedHeld@tap1': 1 } };
-  const tap = ES.previewSelection('sword','temperedHeld','tap1');
-  const hold = ES.previewSelection('sword','temperedCombo','hold1');
+  gear.weaponEnchantments.sword = { base: [], flourishes: { tap1: 'tempered', hold1: 'tempered' }, levels: { 'tempered@tap1': 1 } };
+  const tap = ES.previewSelection('sword','tempered','tap1');
+  const hold = ES.previewSelection('sword','tempered','hold1');
   assert.equal(tap.isChange,false,'already equipped rank is not a payable change');
   assert.match(tap.summary,/combo finishers/);
   assert.doesNotMatch(tap.summary,/Flurry/,'Flurry does not activate on tap slots');
-  assert.match(hold.summary,/Flurry: \+3 Annealed per hit/);
-  assert.match(ES.previewSelection('sword','temperedCombo','hold2').summary,/defensive blocks/);
+  assert.match(hold.summary,/Flurry: \+3 Tempered per hit/);
+  assert.match(ES.previewSelection('sword','tempered','hold2').summary,/defensive blocks/);
   assert.doesNotMatch(ES.previewSelection('sword','feyPanicPulse','hold2').summary,/defensive blocks/,'Fey cannot proc on defense');
   assert.equal(ES.appliedEffectSummary('sword','fury','hold1'),'Inactive legacy Flourish in this slot');
   gear=oldGear;
