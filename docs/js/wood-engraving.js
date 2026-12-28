@@ -5,8 +5,8 @@
 // recoloured result, so dyes and metal finishes can't move the carving:
 //   * tools    — per-sprite sampled wood hexes (TOOL_WOOD_HEXES). Teal metal,
 //     cord grips, bindings and black ink are deliberately not listed.
-//   * clothing — every non-outline pixel of a cosmetic authored `material: wood`,
-//     except its purple pixel-dye cords.
+//   * clothing — eligible wooden layers (whole wood garments, explicit wood layers,
+//     or varnish-channel layers of mixed garments); ink and purple cords stay protected.
 // Carved masses step darker toward their middles and get the same thick black pattern
 // outline as weaving/verdigris. A cut subtracts darkness from the art
 // underneath, keeping its painted shadows but not its highlights. Each
@@ -99,6 +99,18 @@
   }
 
   function toolHasWood(def) { return !!(def?.sprite && (def.modular || woodHexesFor(def.sprite))); }
+
+  // Material membership is authored, not guessed from current dye RGB or a layer's name.
+  function clothingLayerHasWood(cosmeticId, config, layer) {
+    if (!config || !layer || ['BODY', 'NONE'].includes(layer.paletteKey)) return false;
+    if (layer.materialKind) return layer.materialKind === 'wood'; // Explicit layer material overrides article-wide material.
+    if (config.material === 'wood') return true;
+    return layer.paletteKey === 'A' && window.ClothingDyeGroups?.groupFor?.(cosmeticId, 'A') === 'varnish'; // Hachutukara wood may be named base OR trim.
+  }
+
+  function toolGroup(def) {
+    return def?.isInstrument || def?.slots?.includes('instrument') ? 'Instruments' : 'Weapons / Tools'; // Canonical equipment-slot classification, not sprite naming.
+  }
 
   // Listed colours find the wood; then every painted pixel of a mostly-wood cell
   // (black-ink or empty-space bounded) counts, so the soft pixels between two
@@ -286,15 +298,21 @@
   // Pure: cuts `carved` pixels into `data` in place. Each carved mass is darker
   // than the wood around it, stepping down toward its middle; `outline` pixels
   // are then inked solid black.
-  function cutPixels(data, wood, carved, width, height, { outline = null, soften = 2, lift = liftFor() } = {}) {
+  function cutPixels(data, wood, carved, width, height, { outline = null, soften = 2, lift = liftFor(), shadingData = null } = {}) {
     const uncut = wood.map((value, p) => value && !carved[p] ? 1 : 0); // Only these border the new outlines.
     const depth = woodDistance(wood, uncut, width, height);
-    const tones = cellTones(data, wood, width); // Read before any pixel is changed.
     const fromOutline = woodDistance(wood, outline || uncut, width, height);
     const zones = carvedZones(carved, outline, depth, fromOutline, width, width + height);
     const inside = carved.map((value, p) => value && !outline?.[p] ? 1 : 0);
     const coreWeight = feather(Float32Array.from(zones, zone => zone === ZONE_CORE ? 1 : 0), inside, width, soften);
     const lipWeight = feather(Float32Array.from(zones, zone => zone === ZONE_LIP ? 1 : 0), inside, width, soften);
+    const cut = shadeCutPixels(data, wood, carved, width, outline, coreWeight, lipWeight, lift); // Shared geometry for dyed art and the optional undyed weaving shade source.
+    if (shadingData && shadingData !== data) shadeCutPixels(shadingData, wood, carved, width, outline, coreWeight, lipWeight, lift);
+    return cut;
+  }
+
+  function shadeCutPixels(data, wood, carved, width, outline, coreWeight, lipWeight, lift) {
+    const tones = cellTones(data, wood, width); // Read before painting, independently for dyed and original art.
     let cut = 0;
     for (let p = 0; p < wood.length; p++) {
       const i = p * 4;
@@ -407,17 +425,25 @@
 
   // Returns `base` itself when there is nothing to carve, otherwise a new canvas
   // (the inputs are shared caches and are never painted on).
-  async function carve(base, source, carving, { kind = 'tool', spritePath = '' } = {}) {
+  async function carve(base, source, carving, options = {}) {
+    return (await carveLayers(base, source, carving, options)).canvas;
+  }
+
+  // For combined engraving/weaving, return one rasterized carving plus the undyed shade reference and mass geometry.
+  // No second motif raster, distance transform or outline computation; ordinary engravings don't allocate the extra mask.
+  async function carveLayers(base, source, carving, { kind = 'tool', spritePath = '', includeShading = false } = {}) {
+    const unchanged = { canvas: base, shadingSource: source, engraving: null }; // Every no-op keeps the unmodified source available to weaving.
     const pattern = resolvePattern(carving);
     const hexes = kind === 'tool' ? woodHexesFor(spritePath) : null;
-    if (!base || !source || !pattern || (kind === 'tool' && !hexes)) return base;
+    if (!base || !source || !pattern || (kind === 'tool' && !hexes)) return unchanged;
     const weaving = window.ClothingWeavingSystem;
     const compositor = weaving?.applyPatternStackToTintedImage;
-    if (!compositor) return base;
+    if (!compositor) return unchanged;
     const [width, height] = sizeOf(base);
-    const sourcePixels = canvasOf(source, width, height).getContext('2d').getImageData(0, 0, width, height).data;
+    const sourceCanvas = canvasOf(source, width, height), sourceCtx = sourceCanvas.getContext('2d'); // Private original raster, reused as a shade canvas only for combined patterns.
+    const sourceImage = sourceCtx.getImageData(0, 0, width, height), sourcePixels = sourceImage.data;
     const wood = kind === 'tool' ? toolWoodMask(sourcePixels, hexes, width) : clothingWoodMask(sourcePixels);
-    if (!wood.includes(1)) return base;
+    if (!wood.includes(1)) return unchanged;
     const stencil = Object.assign(document.createElement('canvas'), { width, height });
     const stencilCtx = stencil.getContext('2d');
     const flat = stencilCtx.createImageData(width, height);
@@ -426,11 +452,11 @@
     // Tool art is several times the resolution of garment art, so the same authored scale needs a larger motif to read as carving.
     const placed = carvingPattern(carving, kind, pattern);
     const ink = await compositor(stencil, [placed], '#000000', 'wood-carving', stencil, 'wood-carving', { inkOnly: true, cellShiftX: Math.max(1, Math.round(width / 30)), cache: false });
-    if (!ink || ink === stencil) return base; // Unresolvable motif: leave the wood alone rather than cut all of it.
+    if (!ink || ink === stencil) return unchanged; // Unresolvable motif: leave the wood alone rather than cut all of it.
     const inkPixels = ink.getContext('2d').getImageData(0, 0, width, height).data;
     const carved = new Uint8Array(wood.length);
     for (let p = 0; p < carved.length; p++) carved[p] = wood[p] && inkPixels[p * 4 + 3] > 16 ? 1 : 0;
-    if (!carved.includes(1)) return base; // Pre-thinning can erase narrow motifs; do not turn empty wood cells into cuts.
+    if (!carved.includes(1)) return unchanged; // Pre-thinning can erase narrow motifs; do not turn empty wood cells into cuts.
     const out = canvasOf(base, width, height);
     const outCtx = out.getContext('2d');
     const image = outCtx.getImageData(0, 0, width, height);
@@ -441,10 +467,21 @@
     const radius = Math.max(1, Math.round(lineWidth * 5)), rim = Math.floor(radius / 2);
     const masses = tidyCarving(widenCarving(carved, wood, width, height, rim), wood, width, radius * radius);
     const outline = bridgeInk(closeNotches(weaving.buildPatternOutlineMask(masses, wood, width, height, lineWidth), wood, width), sourcePixels, wood, width, rim);
-    cutPixels(image.data, wood, masses, width, height, { outline, soften: Math.max(1, Math.round(radius * .3)), lift: liftFor(carving) });
+    let cellMask = null; // Original cell membership keeps the uncarved weaving's sampling position unchanged.
+    if (includeShading) {
+      cellMask = new Uint8Array(wood.length);
+      for (let p = 0, i = 0; p < cellMask.length; p++, i += 4) {
+        cellMask[p] = weaving.patternGarmentPixelEligible(sourcePixels[i + 3], Math.max(sourcePixels[i], sourcePixels[i + 1], sourcePixels[i + 2]), false) ? 1 : 0;
+      }
+    }
+    cutPixels(image.data, wood, masses, width, height, { outline, soften: Math.max(1, Math.round(radius * .3)), lift: liftFor(carving), shadingData: includeShading ? sourcePixels : null });
     outCtx.putImageData(image, 0, 0);
     if (base.modularFrame) out.modularFrame = { ...base.modularFrame }; // Held-plane geometry reads this off the canvas.
-    return out;
+    if (includeShading) {
+      sourceCtx.putImageData(sourceImage, 0, 0);
+      return { canvas: out, shadingSource: sourceCanvas, engraving: { cellMask, massMask: masses, outline } };
+    }
+    return { canvas: out, shadingSource: source, engraving: null };
   }
 
   // ── Station menu ───────────────────────────────────────────────────────
@@ -470,8 +507,12 @@
     const rows = [];
     for (const copies of ownedClothing()) {
       const item = copies[0];
-      const config = await system?.cosmeticConfig?.(system.baseCosmeticId(item)).catch(() => null);
-      if (config?.material === 'wood') rows.push({ item, copies });
+      if (!system) break;
+      const id = system.baseCosmeticId(item); // Resolve the actual cosmetic, not a crafted-instance ID.
+      const config = await system.cosmeticConfig(id).catch(() => null);
+      if (!config) continue;
+      const layers = await system.resolveLayersForCosmetic(id); // Species-aware layer list shared with the actual preview.
+      if (layers.some(layer => clothingLayerHasWood(id, config, layer))) rows.push({ item, copies });
     }
     return rows;
   }
@@ -517,6 +558,7 @@
       const def = deps.TOOL_ITEM_DEFS[itemKey];
       return {
         id: 'tool:' + itemKey,
+        group: toolGroup(def),
         label: def.label,
         carving: () => toolCarving(itemKey),
         render: draft => window.ToolMetalRecolor.getRecoloredCanvas(def.sprite, { ...deps.toolRecolorOptions(itemKey), carving: draft }),
@@ -527,13 +569,14 @@
       const system = window.ClothingWeavingSystem;
       return {
         id: 'clothing:' + (item.uid || index),
+        group: 'Clothing',
         label: item.label || item.name || system.baseCosmeticId(item),
         carving: () => item.carving || null,
         render: draft => system.renderItemPreview(item, draft),
         apply: next => setClothingCarving(copies, next),
       };
     });
-    return [...tools, ...clothing];
+    return [...tools.filter(piece => piece.group === 'Weapons / Tools'), ...tools.filter(piece => piece.group === 'Instruments'), ...clothing];
   }
 
   // Tool sprites are mostly empty canvas; trim to the art so the carving reads.
@@ -584,7 +627,7 @@
         <div class="loomcraft-head"><h2>🪚 Engraving Station</h2><button class="loomcraft-close" type="button" aria-label="Close">✕</button></div>
         <div class="loomcraft-body">
           <div>
-            <div class="loomcraft-card loomcraft-operation"><h3>Piece to carve</h3><div class="loomcraft-field"><label>Wooden tool or clothing</label><select data-field="piece"></select></div><div class="loomcraft-note" data-piece-note>Looking over your gear…</div></div>
+            <div class="loomcraft-card loomcraft-operation"><h3>Piece to carve</h3><div class="loomcraft-field"><label>Item to engrave</label><select data-field="piece"></select></div><div class="loomcraft-note" data-piece-note>Looking over your gear…</div></div>
             <div class="loomcraft-card"><h3>Carving pattern</h3><div class="loomcraft-field"><label>Saved or unlocked pattern</label><select data-field="pattern"></select></div><div class="loomcraft-field"><label>Carve depth</label><select data-field="depth" aria-label="Carve depth">${depthOptions()}</select></div><div class="loomcraft-field"><label for="engravingPatternScale">Pattern scale <span data-scale-value></span></label><input id="engravingPatternScale" type="range" data-field="scale" aria-label="Pattern scale" min="${PATTERN_SCALE.min}" max="${PATTERN_SCALE.max}" step="${PATTERN_SCALE.step}" value="${PATTERN_SCALE.standard}"></div>${frameControlsHTML()}<div class="loomcraft-field"><button type="button" data-act="author">Create / edit pattern</button></div><div class="loomcraft-note">Only the wood is cut; metal, cord and ink are left alone.</div></div>
           </div>
           <div class="loomcraft-preview-column"><div class="loomcraft-card"><h3>Preview</h3><div class="loomcraft-preview" data-preview><span class="loomcraft-note">Loading preview…</span></div></div><button class="loomcraft-craft" type="button" data-act="carve" disabled>Carve</button><div class="loomcraft-pattern-actions" style="margin-top:8px"><button class="loomcraft-craft" type="button" data-act="plane" disabled>Plane smooth</button></div></div>
@@ -763,9 +806,15 @@
         note.textContent = 'You own nothing with wood to carve.';
         return showMessage('Nothing to preview.');
       }
-      for (const entry of pieces) {
-        entry.customDraft = entry.carving()?.pattern ? entry.carving() : null;
-        pieceSelect.appendChild(Object.assign(document.createElement('option'), { value: entry.id, textContent: entry.label + (entry.carving() ? ' (Carved)' : '') }));
+      for (const label of ['Weapons / Tools', 'Instruments', 'Clothing']) {
+        const entries = pieces.filter(entry => entry.group === label); // Native select options remain controller-accessible; omit empty sections.
+        if (!entries.length) continue;
+        const group = Object.assign(document.createElement('optgroup'), { label });
+        for (const entry of entries) {
+          entry.customDraft = entry.carving()?.pattern ? entry.carving() : null;
+          group.appendChild(Object.assign(document.createElement('option'), { value: entry.id, textContent: entry.label + (entry.carving() ? ' (Carved)' : '') }));
+        }
+        pieceSelect.appendChild(group);
       }
       return choosePiece(pieces[0].id);
     }).catch(error => window.__farmLog?.('[engraving] ' + error.message, 'error'));
@@ -773,8 +822,8 @@
   }
 
   const api = {
-    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
-    resolvePattern, scaleOf, frameOf, effectivePattern, updateFrame, randomizeCarvingFrame, carvingPattern, cacheKey, carve, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
+    TOOL_WOOD_HEXES, woodHexesFor, toolHasWood, toolGroup, clothingLayerHasWood, toolWoodMask, clothingWoodMask, cellStencil, widenCarving, tidyCarving, bridgeInk, cutPixels, depthOf, liftFor,
+    resolvePattern, scaleOf, frameOf, effectivePattern, updateFrame, randomizeCarvingFrame, carvingPattern, cacheKey, carve, carveLayers, init, openStation, close, toolCarving, setToolCarving, setClothingCarving,
   };
   window.WoodEngraving = api;
 })();
