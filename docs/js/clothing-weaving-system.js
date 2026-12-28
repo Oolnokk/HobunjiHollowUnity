@@ -3348,11 +3348,17 @@
     };
     // Serialize the complete expensive path, not merely the final worker call.
     // Standalone and tiny icons remain immediate to avoid needless queue latency.
+    if(width*height*4<WEAVING_WORKER_MIN_BYTES){
+      // Kept on the main thread by size. Named here so a hitch export says which art this is.
+      smallBakes.count++;
+      smallBakes.recent=[...smallBakes.recent.slice(-5),{width,height,label:debugLabel,source:String(cachePrefix).slice(0,80),cached:options.cache!==false}];
+    }
     if(!sharedPixelWork||width*height*4<WEAVING_WORKER_MIN_BYTES)return compose();
     return queueWeavingRaster(compose,pixelPriority);
   }
 
   const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
+  const smallBakes={count:0,recent:[]}; // Bakes under the worker threshold, newest last.
   const weavingRasterQueue=[]; // Still one raster at a time; pending initial-pet paint can overtake ordinary clothes.
   let weavingRasterActive=false, weavingRasterStreak=0;
   let runningRaster=null, rasterPromotions=0; // Only the current serial owner inherits waiting pet priority.
@@ -3891,7 +3897,7 @@
     reweaveMaterialCost,
     woolCostForSlot: slot => WOOL_COST_BY_SLOT[slot] || 1, // Commission quotes reuse the loom's actual wool cost per garment slot.
     debugSnapshot,
-    rasterQueueSnapshot:()=>({pending:weavingRasterQueue.length,active:!!runningRaster,activePriority:runningRaster?.rank??null,promotions:rasterPromotions}), // Cheap primitive snapshot for the existing hitch recorder.
+    rasterQueueSnapshot:()=>({pending:weavingRasterQueue.length,active:!!runningRaster,activePriority:runningRaster?.rank??null,promotions:rasterPromotions,smallBakes:{count:smallBakes.count,recent:smallBakes.recent}}), // Cheap primitive snapshot for the existing hitch recorder.
     __test: Object.freeze({ composeWeavingPixels, readWeavingAlpha, prepareWeavingMotif, prepareWeavingMotifBuffer, buildPatternMaskAsync, festivalMaskRecipe, hasCollectedFestivalMask, missingMaskMaterial, consumeFestivalMaskMaterials, weavingUsesCrossDyePatterns, patternInkHexForLayer, dyeRoutedPatterns, spriteLayerPaletteKey, paletteKeysForCosmeticSprites, isReweavableClothComponent, clothingColorHex, resolvePatternHex, baseCosmeticId, uniqueCraftCosmeticId, thirdTintKey, buildPatternMask, applyPatternToTintedImage, applyPatternStackToTintedImage, labelPatternCells, behindViewUrlsFor, behindViewResultFor, buildPortraitPatternMap, collectPatternImageUrls, woodLayerUrlsForCosmetic, resolveIconLayerUrls, patternRolesForLayers, layersUseSecondaryDye, iconLayersForView, cosmeticConfig, summarizeWeavingLabel, weavingPatternForRole, weavingPatternsForRole, normalizePatternStack, fuseSampledPatternMasks, compactPatternCacheKey, cachedPatternedCanvas, rememberPatternedCanvas, clearPatternedCanvases, forcedOverpassPatternForWeaving, withForcedOverpass, weavingSwapsPatternColorsForRole, weavingHasAnyPattern, weavingHasOptionalTrim, weavingHasAnyDecoration, normalizeTrimDyeSlot, clothingTrimConfig, authoredTrimPatternFromManifest, authoredTrimPatternForCosmetic, variantKeyForSourceUrl, trimColorHexForDescriptor, weavingCarriesSavedPattern, gearHasEquippedWovenClothing, requestSessionReadyPlayerAvatarRefresh, decorateAvatarDataWithWovenItems, materializeWeavingLibrarySnapshots, docsRelativeUrl, standaloneAssetUrl, frameShapeFor, wovenIconVisualKey, reweaveMaterialCost, consumeWoolWithQuality, craftFromLoom, resolvedPatternMeshScale, buildMotifClusterSeparatorMask, adjustMaskThickness, buildPatternOutlineMask, scaledOutlineWidth, overpassClearanceMultiplier, exactDirectMaskPass, patternWorkPad, patternGarmentPixelEligible, directTrimOutlineSurfacePixelEligible, directTrimAuthoredOutlinePixel, suppressGeneratedOutlineAgainstAuthoredOutline, patternCellOffset }),
   });
   window.__clothingWeavingDebug = debugSnapshot;

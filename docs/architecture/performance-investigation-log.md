@@ -9,7 +9,8 @@ Input: a 43 s trace from the player (build 6ed9f29, wilderness zone with bandits
 **Changed.** `getImageData` was 5 ms a frame, mostly 10-80 ms reads with one of 342 ms. Weaving mask, tint and tool-pattern canvases that are read straight back are now created with `willReadFrequently`, so no GPU readback. Not measured on a device; headless Chromium has no GPU canvas to compare against.
 
 **Seen, not changed.**
-- Weaving snapshot reads went through `readCanvasPixels`' main-thread fallback, and the pixel worker ran no `weaving-readback` job. The trace cannot say whether the transport disabled itself or the canvases were under 128 KiB; `PixelWorkYield.hitchContext().canvasReadback` can.
+- **What the pixel worker did:** 14 `weaving-motif` jobs (2-6 ms each), no `weaving-compose`, no `weaving-readback`. Composition ran on the main thread with only 0.1-1.3 ms of its own loops per bake, so (inferred) the bakes were under `WEAVING_WORKER_MIN_BYTES` (128 KiB), which keeps readback and composition local by design; motif buffers have their own 32 KiB threshold. Headless, a 234x173 bake sent all three job types to the worker with no fallback, so the transport works.
+- Each of those small bakes still paid a 10-40 ms `getImageData`. Inferred: the wait is for the GPU to finish queued work because the source canvas is GPU-backed, which does not shrink with size, so the threshold's "transfer costs more" reasoning does not cover it. The trace cannot name the art or which source canvas. `hitchContext().weavingRaster.smallBakes` now lists the last six.
 - Opening the menu cost 790, 640 and 290 ms tasks: `controller-ui-nav.js` visibility checks forcing style after the rebuild, and `enforceMenuReadability`.
 - JS heap averaged 660 MB and peaked at 1 GB; one major GC took 314 ms. The trace does not say what holds it.
 
