@@ -2029,7 +2029,8 @@
             if (key === 'gold') {
               window.WorldPopupText.queueReward('currency', `${delta > 0 ? '+' : '-'}${Math.abs(delta)}g`);
             } else if (delta > 0) {
-              const def = ITEM_DEFS[key];
+              // Bound weapons encode their whole record in the key; some paths fill the bag before naming it.
+              const def = ITEM_DEFS[key] || window.HarlyaoRelics?.ensureBoundItemDef?.(key);
               window.CompendiumDiscovery?.inventoryItem?.(key, def);
               window.WorldPopupText.queueReward('loot', `+${delta} ${def?.label || key}`);
             }
