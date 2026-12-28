@@ -1896,13 +1896,15 @@
       try {
         const cfg = await cosmeticConfig(descriptor.baseCosmeticId);
         const paletteLayerMap = cfg?.palette?.layers && typeof cfg.palette.layers === 'object' ? cfg.palette.layers : null; // Used by runtime color swapping to choose the exact base-vs-trim dye for each sprite layer.
+        const woodenUrls = descriptor.carving ? woodLayerUrlsForCosmetic(descriptor.baseCosmeticId, cfg) : null; // Only carved garments need a material-layer lookup.
         const spritePaletteKeys = paletteKeysForCosmeticSprites(cfg); // Some older authored roles lack map entries but declare A/B on the image itself.
         for (const [url, role] of collectPatternImageUrls(cfg)) {
           const paletteKey = spritePaletteKeys.get(url) || (role && paletteLayerMap ? paletteLayerMap[role] : null); // Matches loom/icon layer classification for portrait textures.
           const variantKey = weavingHasOptionalTrim(descriptor.weaving) ? variantKeyForSourceUrl(cfg, url) : null; // Connects this raster to its exact species/gender trim authoring record.
           const trimPattern = variantKey ? authoredTrimPatternFromManifest(trimManifest, descriptor.baseCosmeticId, variantKey, view) : null;
-          if (!descriptor.furHood && !(descriptor.furTrimColorName && role === 'trim') && !weavingPatternsForRole(descriptor.weaving, naturalHoodWeavingRole(role, descriptor.furHood)).length && !trimPattern && !window.FurHoodLeatherworking?.markingsFor?.(descriptor.furHood, role)?.length && !descriptor.carving) continue; // Every natural fur layer enters the runtime tint map, even when no drawn motif exists.
-          const entry = { ...descriptor, role, paletteKey, trimPattern };
+          const layerCarving = woodenUrls?.has(url) ? descriptor.carving : null; // Never engrave cloth, accents, metal or fixed art.
+          if (!descriptor.furHood && !(descriptor.furTrimColorName && role === 'trim') && !weavingPatternsForRole(descriptor.weaving, naturalHoodWeavingRole(role, descriptor.furHood)).length && !trimPattern && !window.FurHoodLeatherworking?.markingsFor?.(descriptor.furHood, role)?.length && !layerCarving) continue; // Every natural fur layer enters the runtime tint map, even when no drawn motif exists.
+          const entry = { ...descriptor, ...(descriptor.carving ? { carving: layerCarving } : {}), role, paletteKey, trimPattern };
           map.set(url, entry);
           for (const behindUrl of behindViewUrlsFor(url, descriptor.baseCosmeticId)) map.set(behindUrl, entry);
         }
@@ -1911,7 +1913,7 @@
           for (const part of animalParts) {
             const role = part.role; // Natural ink uses the animal-front/back role while player overweaves reuse the hood-base role.
             // Even an unpatterned animal part may need genotype base/stripe/trim tint; don't gate this on a PNG motif.
-            map.set(normalizeAssetPath(part.url), { ...descriptor, role, paletteKey: 'A', trimPattern: null }); // This per-portrait entry keeps other animals and other players' hoods isolated.
+            map.set(normalizeAssetPath(part.url), { ...descriptor, ...(descriptor.carving ? { carving: null } : {}), role, paletteKey: 'A', trimPattern: null }); // This per-portrait entry keeps other animals and other players' hoods isolated.
           }
         }
       } catch (error) {
@@ -1950,6 +1952,22 @@
     }
     spritePaletteKeysCache.set(cfg, paletteByUrl); // One config scan, not a repeat per portrait upload.
     return paletteByUrl;
+  }
+
+  const woodenLayerUrlCache = new WeakMap(); // Authored config objects are stable; don't rescan species variants for every carved portrait.
+  function woodLayerUrlsForCosmetic(cosmeticId, cfg) {
+    if (!cfg || !window.WoodEngraving) return new Set();
+    const cached = woodenLayerUrlCache.get(cfg);
+    if (cached) return cached;
+    const urls = new Set(); // Exact source and explicitly authored rear-view images belonging to wooden layers.
+    const parts = [cfg.parts, ...Object.values(cfg.speciesVariants || {}).map(variant => variant?.parts)];
+    for (const part of parts) for (const layer of collectLayerImageUrls(part, cfg.palette?.layers, [])) {
+      if (!window.WoodEngraving.clothingLayerHasWood(cosmeticId, cfg, layer)) continue;
+      urls.add(layer.url);
+      if (layer.behindUrl) urls.add(layer.behindUrl);
+    }
+    woodenLayerUrlCache.set(cfg, urls);
+    return urls;
   }
 
   function collectLayerImageUrls(partsNode, paletteLayerMap, into) {
@@ -2174,6 +2192,7 @@
     const resolvedSpeciesId = speciesId || playerVariant.speciesId; // Pattern Editor passes an explicit species so authored trim can be positioned against every variant.
     const resolvedGender = gender || playerVariant.gender; // Pattern Editor passes an explicit gender alongside the species override.
     const resolvedLayers = await resolveIconLayers(baseCosmeticIdValue, resolvedSpeciesId, resolvedGender); // Keeps all authored sprites available so view selection can distinguish an explicit hood rear layer from an ordinary layered garment.
+    const engravingConfig = carving && window.WoodEngraving ? await cosmeticConfig(baseCosmeticIdValue).catch(() => null) : null; // Configuration only matters for an actual engraving.
     const iconBaseLayers = iconLayersForView(resolvedLayers, view); // Base garment artwork remains authored by wearer species and view.
     const furParts = furHood ? (window.FurHoodLeatherworking?.specialPartsFor?.(furHood, resolvedSpeciesId, resolvedGender) || []) : []; // Extra animal trophy sprites are optional, independently authored.
     const extraLayers = furParts.map(part => ({ ...part, url: normalizeAssetPath(part.url), paletteKey: 'A', slot: 'hood', layerName: part.pos })); // Species front and back both exist on both planes.
@@ -2238,7 +2257,7 @@
         rendered.push(img); // Never tint the faceguard with Dye A/B/C or stamp a woven textile motif over it.
         continue;
       }
-      const shadingSource = img; // Original authored raster; pattern ink samples this light/shadow field even after the base dye is applied.
+      let shadingSource = img; // Undyed authored raster; when engraved, replaced with the equally carved shade reference.
       const patterns = dyeRoutedPatterns(weaving, weavingPatternsForRole(weaving, naturalHoodWeavingRole(role, furHood))); // Cross mode also suppresses explicit per-motif overpass ink without changing saved patterns.
       const pattern = patterns[0] || null; // Retained as the primary-pattern compatibility name used by color/swap code below.
       const swapPatternColors = !furHood && patterns.length > 0 && weavingSwapsPatternColorsForRole(weaving, role); // Swaps only this garment layer's cloth and shared pattern dye.
@@ -2276,23 +2295,31 @@
       const naturalMarkings = ['base', 'animalFront', 'animalBack'].includes(role) && Array.isArray(furHoodMarkingsOverride)
         ? furHoodMarkingsOverride : (window.FurHoodLeatherworking?.markingsFor?.(furHood, role) || []); // Tool preview may show an unsaved animal-pattern draft without changing the runtime manifest.
       const naturalPartKey = keyedAnimal ? ':' + furApi.patternColorFor?.(furHood,'coloredstripe') : ''; // Otherwise identical Grehlr coats with different stripe genes must not share patterned preview caches.
-      for (const mark of naturalMarkings) {
-        img = await applyPatternStackToTintedImage(img, [mark.pattern], mark.colorHex, `fur:${url}:${tintValue}${naturalPartKey}:${mark.geneId}`, shadingSource, 'fur-hood-marking', { cache: !uncachedPatternPreview }); // Dev brush previews avoid retaining a new full-size canvas for every transient data-URL motif.
+      let engraving = null, carveKey = ''; // Only wooden layers receive grooves or a carve-dependent pattern cache key.
+      if (engravingConfig && window.WoodEngraving.clothingLayerHasWood(baseCosmeticIdValue, engravingConfig, { role, paletteKey, materialKind })) {
+        const cut = await window.WoodEngraving.carveLayers(img, shadingSource, carving, { kind: 'clothing', includeShading: !!(patterns.length || naturalMarkings.length || trimPattern) });
+        img = cut.canvas;
+        shadingSource = cut.shadingSource;
+        engraving = cut.engraving;
+        carveKey = '|carve:' + compactPatternCacheKey(window.WoodEngraving.cacheKey(carving));
       }
-      if (patterns.length) img = await applyPatternStackToTintedImage(img, patterns, layerPatternHex, `layer:${url}:${tintValue}${naturalPartKey}:swap${swapPatternColors ? 1 : 0}`, shadingSource, 'woven-motif', { cache: !uncachedPatternPreview });
+      const rasterOptions = { cache: !uncachedPatternPreview, engraving }; // Engraved mass masks apply only to the subsequent pattern passes.
+      for (const mark of naturalMarkings) {
+        img = await applyPatternStackToTintedImage(img, [mark.pattern], mark.colorHex, `fur:${url}:${tintValue}${naturalPartKey}${carveKey}:${mark.geneId}`, shadingSource, 'fur-hood-marking', rasterOptions); // Dev brush previews avoid retaining a new full-size canvas for every transient data-URL motif.
+      }
+      if (patterns.length) img = await applyPatternStackToTintedImage(img, patterns, layerPatternHex, `layer:${url}:${tintValue}${naturalPartKey}${carveKey}:swap${swapPatternColors ? 1 : 0}`, shadingSource, 'woven-motif', rasterOptions);
       if (trimPattern) {
         img = await applyPatternStackToTintedImage(
           img,
           [{ ...trimPattern, tiling: false }],
           trimColorHex,
-          `layer:${url}:${tintValue}:trim:${trimDyeSlot}:${JSON.stringify(normalizePatternStack(patterns))}`,
+          `layer:${url}:${tintValue}${carveKey}:trim:${trimDyeSlot}:${JSON.stringify(normalizePatternStack(patterns))}`,
           shadingSource,
-          'clothing-trim'
+          'clothing-trim', rasterOptions
         ); // Second pass deliberately sits above ordinary patterns and builds its own black outline/unmerge boundary.
       }
       const protectedArt=furHood ? (furApi?.preserveProtectedColors?.(shadingSource,img,furHood,role) || img) : img; // Natural hide markings are already baked.
-      let finished = !furPaintMaskOnly&&furHood?.veteran ? (window.VeteranWildlife?.scarredCanvas(protectedArt,furHood.veteran,role)||protectedArt) : protectedArt; // Exact source detail survives drawn motifs and regular reweaving.
-      if (carving && window.WoodEngraving) finished = await window.WoodEngraving.carve(finished, shadingSource, carving, { kind: 'clothing' }); // Cut last, through dye and pattern alike.
+      const finished = !furPaintMaskOnly&&furHood?.veteran ? (window.VeteranWildlife?.scarredCanvas(protectedArt,furHood.veteran,role)||protectedArt) : protectedArt; // Exact source detail survives drawn motifs and regular reweaving.
       rendered.push(finished);
     }
     if (!rendered.length) return { canvas: null, layers };
@@ -3124,6 +3151,7 @@
       + (options.inkOnly ? ':ink' : '')
       + (options.continuousSurface === true ? ':continuous' : '')
       + (options.cellShiftX ? `:cellx${options.cellShiftX}` : '')
+      + (options.engraving ? ':engraved' : '')
       + `:fused:${requestedFusedCount}`; // One hash covers every motif; outline mode also prevents cross-workflow cache poisoning.
   }
 
@@ -3218,7 +3246,8 @@
 
     const directMaskPass = exactDirectMaskPass(active); // Exact garment trim masks must bypass every generic repeating-pattern translation/scaling seam.
     const cellShiftX = directMaskPass ? 0 : Math.max(0, Math.round(Number(options.cellShiftX) || 0)); // Opt-in: cells shift sideways by this step instead of the small diagonal one.
-    const pad = patternWorkPad(directMaskPass) + cellShiftX * (CELL_OFFSET_CYCLE - 1); // Room for the widest sideways cell shift.
+    const engraving = options.engraving?.cellMask?.length === width * height && options.engraving?.massMask?.length === width * height && options.engraving?.outline?.length === width * height ? options.engraving : null; // Private masks from the preceding carving bake.
+    const pad = patternWorkPad(directMaskPass) + cellShiftX * (CELL_OFFSET_CYCLE - 1) + (engraving && !directMaskPass ? CELL_OFFSET_STEP : 0); // Room for the widest sideways cell shift.
     const maskWidth = width + pad * 2, maskHeight = height + pad * 2;
     // Capture both source canvases synchronously, before any queue wait: callers
     // can edit their source while a bake is waiting. Defer the expensive RGBA
@@ -3276,6 +3305,7 @@
         outlineWidth:scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[0]?.pattern,debugLabel,width,height),
         clearanceWidth:overpassIndex>=0?scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[overpassIndex]?.pattern,debugLabel,width,height)*overpassClearanceMultiplier(active[overpassIndex]?.pattern):0,
         debugLabel,config:shadeConfig,
+        engraving,
         shadeSourceData:shadeSourceData===base.data?null:shadeSourceData}; // Only cloneable raster data and scalar settings cross the worker boundary.
       const readMask=async index=>{
         const {pattern,motif}=active[index];
@@ -3302,7 +3332,8 @@
               prepareArgs:async copy=>{
                 const masks=[];
                 for(const m of args.masks)masks.push({alpha:await copy(m.alpha),separator:m.separator?await copy(m.separator):null});
-                return {...args,masks,shadeSourceData:args.shadeSourceData?await copy(args.shadeSourceData):null};
+                const carved = args.engraving; // Transfer worker-owned copies; later trim passes still use the same masks.
+                return {...args,masks,engraving:carved?{...carved,cellMask:await copy(carved.cellMask),massMask:await copy(carved.massMask),outline:await copy(carved.outline)}:null,shadeSourceData:args.shadeSourceData?await copy(args.shadeSourceData):null};
               }
             });
         }
@@ -3378,7 +3409,7 @@
   // Shared by the existing pixel worker and standalone/local fallback. No DOM or canvas.
   async function composeWeavingPixels(data,recipe,readMask=null,yieldPixelWork=null) {
     const {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,anchored,continuousSurface,
-      inkOnly,primaryRgb,overpassRgb,outlineWidth,clearanceWidth,debugLabel,config,masks,cellShiftX}=recipe;
+      inkOnly,primaryRgb,overpassRgb,outlineWidth,clearanceWidth,debugLabel,config,masks,cellShiftX,engraving}=recipe;
     const [r,g,b]=primaryRgb; // Both paths use the same authored ink values.
     // With no separate source, the overpass pass would otherwise read the primary ink as its "authored" shading.
     const shadeSourceData=recipe.shadeSourceData || (overpassRgb && overpassIndex >= 0 ? new Uint8ClampedArray(data) : data);
@@ -3389,12 +3420,14 @@
     const directAuthoredOutlineMask = directMaskPass ? new Uint8Array(pixelCount) : null; // Existing near-black/anti-aliased sprite border suppresses any adjacent generated trim border.
     for (let p = 0, i = 0; i < data.length; i += 4, p++) {
       const maxChannel = Math.max(shadeSourceData[i], shadeSourceData[i + 1], shadeSourceData[i + 2]);
-      if (patternGarmentPixelEligible(shadeSourceData[i + 3], maxChannel, directMaskPass)) garmentMask[p] = 1;
-      if (directOutlineSurfaceMask && directTrimOutlineSurfacePixelEligible(shadeSourceData[i + 3], maxChannel)) directOutlineSurfaceMask[p] = 1;
-      if (directAuthoredOutlineMask && directTrimAuthoredOutlinePixel(shadeSourceData[i + 3], maxChannel)) directAuthoredOutlineMask[p] = 1;
+      const carvedOutline = engraving?.outline[p]; // A weave can shade the dark cut but never paints over its black border.
+      if (!carvedOutline && (engraving && !directMaskPass ? engraving.cellMask[p] : patternGarmentPixelEligible(shadeSourceData[i + 3], maxChannel, directMaskPass))) garmentMask[p] = 1;
+      const originalMax = engraving ? (engraving.cellMask[p] ? 255 : 0) : maxChannel; // Darkened cut interiors are not authored ink.
+      if (!carvedOutline && directOutlineSurfaceMask && directTrimOutlineSurfacePixelEligible(shadeSourceData[i + 3], originalMax)) directOutlineSurfaceMask[p] = 1;
+      if (directAuthoredOutlineMask && (carvedOutline || directTrimAuthoredOutlinePixel(shadeSourceData[i + 3], originalMax))) directAuthoredOutlineMask[p] = 1;
     }
 
-    const { labels: cellLabels } = labelPatternCells(garmentMask, width, height);
+    const { labels: cellLabels } = labelPatternCells(engraving && !directMaskPass ? engraving.cellMask : garmentMask, width, height); // Carved borders don't reassign unrelated original cells.
     await yieldPixelWork?.();
     const sampledMasks = []; // Used below to apply the Celtic-knot-style overpass before any visible black outline is generated.
     const sampledSeparators = [];
@@ -3407,7 +3440,8 @@
         if (!garmentMask[p]) continue;
         const x = p % width, y = (p / width) | 0;
         const off = patternCellOffset(cellLabels[p], directMaskPass || anchored[patternIndex] || continuousSurface); // Animal body and beard share the same atlas origin rather than independent fur-island shifts.
-        const mx = x + pad - (cellShiftX ? off / CELL_OFFSET_STEP * cellShiftX : off), my = y + pad - (cellShiftX ? 0 : off); // Direct masks sample the exact authored (x,y); only reusable motifs receive per-cell visual variation.
+        const cutOffset = !directMaskPass && engraving?.massMask[p] ? CELL_OFFSET_STEP : 0; // Displace the motif inside the cut by the existing cell-offset step on both axes.
+        const mx = x + pad - (cellShiftX ? off / CELL_OFFSET_STEP * cellShiftX : off) - cutOffset, my = y + pad - (cellShiftX ? 0 : off) - cutOffset; // Direct masks sample the exact authored (x,y); only reusable motifs receive per-cell visual variation.
         const mi = my * maskWidth + mx;
         if (paddedMaskData[mi]) mask[p] = 1;
         if (separator && paddedSeparatorData[mi]) separator[p] = 1;
@@ -3459,11 +3493,13 @@
     await yieldPixelWork?.();
     // Per-pixel flag arrays rather than predicates: ColorFill's mask fast path picks the same
     // pixels without a closure call per pixel, which kept this one step a long task on big sprites.
+    const shadeReference = directMaskPass ? engraving?.shadeReferences?.direct : engraving?.shadeReferences?.woven; // Retain the undamaged garment's original dye normalization.
     const overpassStrand = overpassRgb && overpassIndex >= 0 ? sampledMasks[overpassIndex] : null;
     const primaryApply = new Uint8Array(pixelCount);
     for (let p = 0; p < pixelCount; p++) primaryApply[p] = garmentMask[p] && combinedMask[p] && !(overpassStrand && overpassStrand[p]) ? 1 : 0;
     directShadeFill(data, [r, g, b], {
       sourceData: shadeSourceData,
+      shadeReference,
       debugLabel, config,
       samplePredicate: i => !!garmentMask[i >> 2],
       sampleMask: garmentMask,
@@ -3477,6 +3513,7 @@
       for (let p = 0; p < pixelCount; p++) overpassApply[p] = garmentMask[p] && overpassStrand[p] ? 1 : 0;
       directShadeFill(data, overpassRgb, {
         sourceData: shadeSourceData,
+        shadeReference,
         debugLabel, config,
         samplePredicate: i => !!garmentMask[i >> 2],
         sampleMask: garmentMask,
@@ -3530,7 +3567,7 @@
     const trimPattern = descriptor?.trimPattern && weavingHasOptionalTrim(descriptor.weaving) ? { ...descriptor.trimPattern, tiling: false } : null; // Repo trim geometry is fixed and is intentionally not a third reusable pattern slot.
     const naturalHex = (descriptor?.furTrimColorName && descriptor?.role === 'trim' ? furApi?.trimHexForName?.(descriptor.furTrimColorName) : null) || furApi?.colorForRole?.(descriptor?.furHood, descriptor?.role) || null; // Base/trim/part colors are resolved directly from the saved hide, including motif-free genes.
     const keyedAnimal = furApi?.recolorAnimalPart?.(img, descriptor?.furHood, descriptor?.role) || null; // Grehlr keeps white unless coloredstripe and tints mint back from base.
-    const carving = window.WoodEngraving && descriptor?.carving || null; // Engraving Station cut, applied after every dye and weave pass.
+    const carving = window.WoodEngraving && descriptor?.carving || null; // Wooden layer only; carve after dye but before weaving.
     if (!patterns.length && !trimPattern && !naturalMarkings.length && !naturalHex && !carving) return baseTintResolver(img, sourceKey, tint);
     portraitPatternStats.patternedTintCalls++;
     const swapPatternColors = !descriptor?.furHood && patterns.length > 0 && weavingSwapsPatternColorsForRole(descriptor.weaving, descriptor.role); // Trim alone never swaps the underlying cloth/pattern colors.
@@ -3561,28 +3598,34 @@
     portraitPatternStats.cacheMisses++;
     let pending = pendingPatternCanvasPromises.get(fullKey);
     if (!pending) {
-      const rasterOptions = { pixelPriority }; // Scheduling only; identical pixels and cache keys for menu and gameplay consumers.
+      const rasterOptions = { pixelPriority, engraving: null }; // Shared pattern pass options; filled by the preceding carving bake if present.
       if (pixelPriority > 0) portraitPatternStats.foregroundBakes++;
       const pendingEpoch = patternedCanvasEpoch; // Woven garments obey the same appearance-reset epoch as animal surface paint.
       pending = (async () => {
-        let decorated = tinted;
-        for (const mark of naturalMarkings) {
-          decorated = await applyPatternStackToTintedImage(decorated, [mark.pattern], mark.colorHex, `${prefix}:fur:${mark.geneId}`, img, 'fur-hood-marking', rasterOptions); // Never writes the gene to weaving.layers.
+        let decorated = tinted, shadingSource = img; // Carving first updates both color art and the separate undyed shade reference.
+        if (carving) {
+          const cut = await window.WoodEngraving.carveLayers(decorated, img, carving, { kind: 'clothing', includeShading: !!(patterns.length || naturalMarkings.length || trimPattern) });
+          decorated = cut.canvas;
+          shadingSource = cut.shadingSource;
+          rasterOptions.engraving = cut.engraving;
         }
-        if (patterns.length) decorated = await applyPatternStackToTintedImage(decorated, patterns, colorHex, prefix, img, 'woven-motif', rasterOptions);
+        const rasterPrefix = prefix + carveKey; // Intermediate weaves must not share caches across carvings.
+        for (const mark of naturalMarkings) {
+          decorated = await applyPatternStackToTintedImage(decorated, [mark.pattern], mark.colorHex, `${rasterPrefix}:fur:${mark.geneId}`, shadingSource, 'fur-hood-marking', rasterOptions); // Never writes the gene to weaving.layers.
+        }
+        if (patterns.length) decorated = await applyPatternStackToTintedImage(decorated, patterns, colorHex, rasterPrefix, shadingSource, 'woven-motif', rasterOptions);
         if (trimPattern) {
           decorated = await applyPatternStackToTintedImage(
             decorated,
             [trimPattern],
             trimColorHex,
-            `${prefix}:garment-trim:${trimSlot}:${compactPatternCacheKey(JSON.stringify(normalizePatternStack(patterns)))}`,
-            img,
+            `${rasterPrefix}:garment-trim:${trimSlot}:${compactPatternCacheKey(JSON.stringify(normalizePatternStack(patterns)))}`,
+            shadingSource,
             'clothing-trim',
             rasterOptions
           ); // Trim goes last so it overlaps reusable motifs and receives its own independent black outline.
         }
         if (descriptor?.furHood) decorated = finishFur(decorated); // Last pass protects the immutable source swatches even from optional motifs.
-        if (carving) decorated = await window.WoodEngraving.carve(decorated, img, carving, { kind: 'clothing' });
         rememberPatternedCanvas(fullKey, decorated, pendingEpoch); // Old in-flight garment work cannot repopulate a reset cache.
         return decorated;
       })()
@@ -3820,17 +3863,18 @@
     combatActive,
     learnOwnedBlueprints,
     renderClothingLayers,
-    cosmeticConfig, // Engraving Station reads `material: wood` from the authored cosmetic.
+    cosmeticConfig, // Engraving Station resolves authored garment/layer material metadata.
     baseCosmeticId,
     renderItemPreview: async (item, carving) => (await renderClothingLayers(baseCosmeticId(item), { // One owned article, dyed and woven as worn, with a proposed cut.
       primaryHex: clothingColorHex(item?.colorA), secondaryHex: clothingColorHex(item?.colorB, clothingColorHex(item?.colorA)),
-      patternHex: clothingColorHex(item?.colorC), weaving: item?.weaving, carving, uncachedPatternPreview: true,
+      patternHex: clothingColorHex(item?.colorC), weaving: item?.weaving, carving, metalItem: item, furHood: item?.furHood, furTrimColorName: item?.furTrimColorName, uncachedPatternPreview: true,
     })).canvas,
     garmentPaintSettings, // Shared canonical non-tiling weaving settings for direct hood paint and future garment-space author tools.
     garmentPaintToMotif, // Inverts the exact mesh scale/rotation/offsets before a normal motif PNG is exported.
     garmentMotifToPaint, // Restores a saved full-canvas motif to the direct-paint surface using the same transform.
     buildPatternOutlineMask, // The canonical thick black pattern border; wood carving reuses it.
     scaledOutlineWidth,
+    patternGarmentPixelEligible, // Shared original surface mask for combined engraving + weaving sampling.
     injectStationStyles: injectStyles, // Loom panel styling shared with the Engraving Station.
     applyPatternToTintedImage, // Save-compatible single-pattern wrapper.
     applyPatternStackToTintedImage, // Shared primary+overpass and opt-in fused-primary compositor; slot 2 punches an authored 3×..12×-outline-width invisible clearance through slot 1 before black outlining.
@@ -3847,7 +3891,7 @@
     woolCostForSlot: slot => WOOL_COST_BY_SLOT[slot] || 1, // Commission quotes reuse the loom's actual wool cost per garment slot.
     debugSnapshot,
     rasterQueueSnapshot:()=>({pending:weavingRasterQueue.length,active:!!runningRaster,activePriority:runningRaster?.rank??null,promotions:rasterPromotions}), // Cheap primitive snapshot for the existing hitch recorder.
-    __test: Object.freeze({ composeWeavingPixels, readWeavingAlpha, prepareWeavingMotif, prepareWeavingMotifBuffer, buildPatternMaskAsync, festivalMaskRecipe, hasCollectedFestivalMask, missingMaskMaterial, consumeFestivalMaskMaterials, weavingUsesCrossDyePatterns, patternInkHexForLayer, dyeRoutedPatterns, spriteLayerPaletteKey, paletteKeysForCosmeticSprites, isReweavableClothComponent, clothingColorHex, resolvePatternHex, baseCosmeticId, uniqueCraftCosmeticId, thirdTintKey, buildPatternMask, applyPatternToTintedImage, applyPatternStackToTintedImage, labelPatternCells, behindViewUrlsFor, behindViewResultFor, buildPortraitPatternMap, collectPatternImageUrls, resolveIconLayerUrls, patternRolesForLayers, layersUseSecondaryDye, iconLayersForView, cosmeticConfig, summarizeWeavingLabel, weavingPatternForRole, weavingPatternsForRole, normalizePatternStack, fuseSampledPatternMasks, compactPatternCacheKey, cachedPatternedCanvas, rememberPatternedCanvas, clearPatternedCanvases, forcedOverpassPatternForWeaving, withForcedOverpass, weavingSwapsPatternColorsForRole, weavingHasAnyPattern, weavingHasOptionalTrim, weavingHasAnyDecoration, normalizeTrimDyeSlot, clothingTrimConfig, authoredTrimPatternFromManifest, authoredTrimPatternForCosmetic, variantKeyForSourceUrl, trimColorHexForDescriptor, weavingCarriesSavedPattern, gearHasEquippedWovenClothing, requestSessionReadyPlayerAvatarRefresh, decorateAvatarDataWithWovenItems, materializeWeavingLibrarySnapshots, docsRelativeUrl, standaloneAssetUrl, frameShapeFor, wovenIconVisualKey, reweaveMaterialCost, consumeWoolWithQuality, craftFromLoom, resolvedPatternMeshScale, buildMotifClusterSeparatorMask, adjustMaskThickness, buildPatternOutlineMask, scaledOutlineWidth, overpassClearanceMultiplier, exactDirectMaskPass, patternWorkPad, patternGarmentPixelEligible, directTrimOutlineSurfacePixelEligible, directTrimAuthoredOutlinePixel, suppressGeneratedOutlineAgainstAuthoredOutline, patternCellOffset }),
+    __test: Object.freeze({ composeWeavingPixels, readWeavingAlpha, prepareWeavingMotif, prepareWeavingMotifBuffer, buildPatternMaskAsync, festivalMaskRecipe, hasCollectedFestivalMask, missingMaskMaterial, consumeFestivalMaskMaterials, weavingUsesCrossDyePatterns, patternInkHexForLayer, dyeRoutedPatterns, spriteLayerPaletteKey, paletteKeysForCosmeticSprites, isReweavableClothComponent, clothingColorHex, resolvePatternHex, baseCosmeticId, uniqueCraftCosmeticId, thirdTintKey, buildPatternMask, applyPatternToTintedImage, applyPatternStackToTintedImage, labelPatternCells, behindViewUrlsFor, behindViewResultFor, buildPortraitPatternMap, collectPatternImageUrls, woodLayerUrlsForCosmetic, resolveIconLayerUrls, patternRolesForLayers, layersUseSecondaryDye, iconLayersForView, cosmeticConfig, summarizeWeavingLabel, weavingPatternForRole, weavingPatternsForRole, normalizePatternStack, fuseSampledPatternMasks, compactPatternCacheKey, cachedPatternedCanvas, rememberPatternedCanvas, clearPatternedCanvases, forcedOverpassPatternForWeaving, withForcedOverpass, weavingSwapsPatternColorsForRole, weavingHasAnyPattern, weavingHasOptionalTrim, weavingHasAnyDecoration, normalizeTrimDyeSlot, clothingTrimConfig, authoredTrimPatternFromManifest, authoredTrimPatternForCosmetic, variantKeyForSourceUrl, trimColorHexForDescriptor, weavingCarriesSavedPattern, gearHasEquippedWovenClothing, requestSessionReadyPlayerAvatarRefresh, decorateAvatarDataWithWovenItems, materializeWeavingLibrarySnapshots, docsRelativeUrl, standaloneAssetUrl, frameShapeFor, wovenIconVisualKey, reweaveMaterialCost, consumeWoolWithQuality, craftFromLoom, resolvedPatternMeshScale, buildMotifClusterSeparatorMask, adjustMaskThickness, buildPatternOutlineMask, scaledOutlineWidth, overpassClearanceMultiplier, exactDirectMaskPass, patternWorkPad, patternGarmentPixelEligible, directTrimOutlineSurfacePixelEligible, directTrimAuthoredOutlinePixel, suppressGeneratedOutlineAgainstAuthoredOutline, patternCellOffset }),
   });
   window.__clothingWeavingDebug = debugSnapshot;
 
