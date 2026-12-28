@@ -61,7 +61,7 @@
     return UTILITY_SLOTS.has(slot) && !!deps.equipmentSlots?.[slot];
   }
 
-  function gameplayReticleSuppressed() {
+  function gameplayReticleSuppressed(allowSeated = false) {
     const combatDeps = window.Combat?.deps; // Used below to read the game's authoritative dialogue-open state.
     const dialogueEl = document.getElementById('npcDialogue'); // Visible-dialogue fallback keeps the reticle hidden even if a late module reload temporarily misses Combat deps.
     const sitInteraction = window.__hobunjiFurnitureDebug?.sitInteraction; // Used below to suppress the sight throughout the seated transition and active seat state.
@@ -72,7 +72,7 @@
       || !!window.MusicMinigame?.state?.active // A player-owned instrument puzzle or performance must never display a combat sight.
       || !!window.MelodyCameraFraming?.isPlateActive?.(combatDeps?.getCurrentArea?.()) // The score starts on the plate even before the player opens an instrument.
       || !!window.HOBUNJI_CHARACTER_VIEW_STATUS?.enabled
-      || (!!sitInteraction && sitInteraction.phase !== 'out');
+      || (!allowSeated && !!sitInteraction && sitInteraction.phase !== 'out');
   }
 
   function ensureReticle() {
@@ -121,9 +121,11 @@
     if (!image) return false;
 
     const torchAiming = window.AdventuringTools?.isThrowAiming?.() === true; // Only the held windup owns the torch's HUD sight.
-    const combatAiming = torchAiming || rangedWeaponDrawn(); // Combat aiming always wins, even if its sight is suppressed.
-    const utilityAiming = !combatAiming && utilityToolDrawn() && !window.FarmworkUI?.isPlanning?.(); // Farm planning retains its own ground-tile selector.
-    const suppressed = (combatAiming || utilityAiming) && gameplayReticleSuppressed(); // Evaluate shared HUD suppression at most once per frame.
+    const seated = window.__hobunjiFurnitureDebug?.sitInteraction?.phase === 'active'; // Seated bowl interaction uses the neutral sight, never combat prediction.
+    const mealAiming = seated && window.FamilyMeals?.hasUneatenBowl?.() === true;
+    const combatAiming = !seated && (torchAiming || rangedWeaponDrawn());
+    const utilityAiming = mealAiming || (!seated && !combatAiming && utilityToolDrawn() && !window.FarmworkUI?.isPlanning?.());
+    const suppressed = (combatAiming || utilityAiming) && gameplayReticleSuppressed(mealAiming); // Evaluate suppression only once.
     const visible = combatAiming && !suppressed; // Only combat aim may query hit prediction.
     const utilityVisible = utilityAiming && !suppressed; // Neutral center cue, not a replacement for farm tile targeting.
     if (utilityVisible !== lastUtilityVisible) {
@@ -198,7 +200,7 @@
       opacity: lastUtilityVisible ? UTILITY_RETICLE_OPACITY : RETICLE_OPACITY,
       sizePx: [RETICLE_WIDTH_PX, RETICLE_HEIGHT_PX],
       centeredOn: '#canvasWrap',
-      latestChange: 'Hollow utility sight follows equipped tools and jug; empty slots and farm planning hide it; combat prediction remains separate.',
+      latestChange: 'A seated player with their uneaten household meal gets the neutral center sight; combat prediction remains separate.',
     }),
   };
 

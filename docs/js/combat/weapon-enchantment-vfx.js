@@ -337,7 +337,9 @@
         lastEvent = 'opaque anchor image failed: ' + spritePath;
         resolve(null);
       };
-      image.src = url;
+      const parts = window.ModularWeapons?.decode?.(spritePath); // A modular key is composed, not fetched.
+      if (!parts) { image.src = url; return; }
+      window.ModularWeapons.compose(parts.shaft, parts.head).then(canvas => { image.src = canvas.toDataURL('image/png'); }, image.onerror);
     });
     OPAQUE_ANCHOR_CACHE.set(cacheKey, task);
     return task;

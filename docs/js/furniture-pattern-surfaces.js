@@ -18,7 +18,7 @@
     return {
       ...record,
       slot: String(record.slot || 'surface'),
-      mode: ['cloth', 'glass', 'engraving'].includes(record.mode) ? record.mode : 'cloth',
+      mode: ['cloth', 'glass', 'engraving', 'paint'].includes(record.mode) ? record.mode : 'cloth',
       selector: String(record.selector || 'all'),
       scale: Math.max(.05, Math.min(20, finite(record.scale, 1))),
       palette: [hex(record.palette?.[0], '#b7a185'), hex(record.palette?.[1], '#315b67'),
@@ -250,7 +250,7 @@
       shading.getContext('2d').drawImage(canvas, 0, 0);
       ctx.fillStyle = record.palette[0]; ctx.fillRect(0, 0, canvas.width, canvas.height);
       if (backdrop) ctx.drawImage(dyedBackdrop(backdrop, record.backdrop, record.palette[0]), ...area);
-      const result = await compositor(canvas, patterns, record.palette[1], `furniture:${key}`, shading, 'woven-motif', {inkOnly: record.mode === 'engraving', cache:false}); // Use authored settings without an extra purpose-specific magnification.
+      const result = await compositor(canvas, patterns, record.palette[1], `furniture:${key}`, shading, 'woven-motif', {inkOnly: record.mode === 'engraving' || record.mode === 'paint', cache:false}); // 'paint' is opaque ink only, leaving the surface between strokes bare. // Use authored settings without an extra purpose-specific magnification.
       if (record.mode !== 'engraving') return result;
       const engraving = document.createElement('canvas'); // Never mutate the compositor's cached mask.
       engraving.width = canvas.width; engraving.height = canvas.height;
@@ -655,10 +655,11 @@
       if (!complete) continue;
       for(const {geometry,index:materialIndex} of splitSurfaceMaterials(complete)) {
       const side=mesh.userData?.ruinCeilingPattern?THREE.FrontSide:THREE.DoubleSide; // Preserve the roof's overhead-camera backface culling.
-      const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', { side, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() })
-        || new THREE.MeshBasicMaterial({ side, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() });
+      const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', { side, transparent: record.mode === 'engraving' || record.mode === 'paint' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.mode !== 'paint' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' || record.mode === 'paint' ? .001 : png?.alphaTest?.() })
+        || new THREE.MeshBasicMaterial({ side, transparent: record.mode === 'engraving' || record.mode === 'paint' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.mode !== 'paint' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' || record.mode === 'paint' ? .001 : png?.alphaTest?.() });
       const overlay = new THREE.Mesh(geometry, material); // Surface child inherits furniture transforms and existing disposal lifecycle.
       overlay.name = `pattern:${record.slot}`;
+      if (record.layer) overlay.renderOrder = record.layer; // Stacked paint on one face: higher layers draw over lower ones.
       overlay.visible = false; // Keep the furniture's authored base visible until its composed tile is ready.
       overlay.userData.furniturePattern = { slot: record.slot, mode: record.mode, patternId: record.patternId || 'custom', palette: record.palette, scale: record.scale, status: 'loading' };
       overlay.userData.devRuinFootprintIgnore = true;

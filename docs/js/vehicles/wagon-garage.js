@@ -1,0 +1,148 @@
+// Owned wagons: ordering, draft animal, wood finishes and painted patterns. Wagons belong to the world (saved through
+// WorldMetaStore), not to a character. The driving itself is js/vehicles/wagon-prototype.js; the menus are
+// js/vehicles/wagon-ui.js. A wagon record:
+//   { id, name, livestockId, finish: { <part>: dyeId }, paint: { <part>: paintRecord }, overpass: { <side>: paintRecord } }
+// where paintRecord = { patternId, pattern, dyeId }.
+(() => {
+  'use strict';
+  let deps = null;
+
+  // Parts the player can finish separately, and the chassis faces an overpass can go on.
+  const PARTS = [
+    { id: 'chassis', label: 'Chassis' },
+    { id: 'wheels', label: 'Wheels' },
+    { id: 'hitch', label: 'Hitch and hinge' },
+    { id: 'shafts', label: 'Shafts' },
+  ];
+  const SIDES = [
+    { id: 'front', label: 'Front' },
+    { id: 'back', label: 'Back' },
+    { id: 'left', label: 'Left side' },
+    { id: 'right', label: 'Right side' },
+  ];
+
+  const def = () => window.VehicleDefs.wagon;
+  const list = () => deps.loadWagons();
+  const get = id => list().find(wagon => wagon.id === id) || null;
+  const fail = message => ({ ok: false, message });
+
+  // ── Ordering ─────────────────────────────────────────────────────
+  const woodHeld = () => (Number(deps.inventory.pineLog) || 0) + (Number(deps.inventory.shadewoodLog) || 0);
+  function ingredients() {
+    return Object.entries(def().cost).map(([key, amount]) => ({
+      key, amount,
+      have: key === 'wood' ? woodHeld() : Number(deps.inventory[key]) || 0,
+      label: key === 'gold' ? 'ganang' : key === 'wood' ? 'Wood (Pine/Shadewood Log)' : deps.itemLabel(key),
+    }));
+  }
+  function spend(key, amount) {
+    if (key === 'wood') {
+      for (const log of ['pineLog', 'shadewoodLog']) {
+        const take = Math.min(Number(deps.inventory[log]) || 0, amount);
+        if (take > 0) { deps.inventory[log] -= take; deps.clampInventoryStack(log); amount -= take; }
+      }
+      return;
+    }
+    deps.inventory[key] -= amount;
+    if (key !== 'gold') deps.clampInventoryStack(key);
+  }
+  function buy() {
+    if (!deps.canManage()) return fail("Only the farm's owner (or a granted farmhand) can order a wagon.");
+    const wagons = list();
+    if (wagons.length >= def().maxOwned) return fail(`The farm has room for ${def().maxOwned} wagons.`);
+    const rows = ingredients();
+    const missing = rows.find(row => row.have < row.amount);
+    if (missing) return fail(`Not enough ${missing.label}: need ${missing.amount}.`);
+    let number = 1;
+    while (wagons.some(wagon => wagon.name === `Wagon ${number}`)) number++;
+    wagons.push({ id: 'wagon_' + Math.random().toString(36).slice(2, 10), name: `Wagon ${number}`, livestockId: null, finish: {}, paint: {}, overpass: {} });
+    if (!deps.saveWagons(wagons)) return fail('The order could not be saved.'); // Nothing is spent unless the wagon exists.
+    for (const row of rows) spend(row.key, row.amount);
+    deps.buildInventoryGrid();
+    deps.saveMemberWorldData();
+    return { ok: true, message: `Wagon ${number} is built. Give it an animal in Farm → Wagons.` };
+  }
+
+  // ── Editing ──────────────────────────────────────────────────────
+  function edit(id, change) {
+    if (!deps.canManage()) return fail("Only the farm's owner (or a granted farmhand) can change wagons.");
+    const wagons = list();
+    const wagon = wagons.find(entry => entry.id === id);
+    if (!wagon) return fail('That wagon is gone.');
+    const refused = change(wagon, wagons);
+    if (refused) return refused;
+    if (!deps.saveWagons(wagons)) return fail('The change could not be saved.');
+    window.WagonPrototype?.refresh(wagon); // Repaints or re-harnesses it if it is out.
+    return { ok: true, wagon };
+  }
+
+  function rename(id, name) {
+    const clean = String(name || '').trim().slice(0, 24);
+    return clean ? edit(id, wagon => { wagon.name = clean; }) : fail('A wagon needs a name.');
+  }
+
+  // Large livestock that can stand between the shafts.
+  const candidates = () => deps.loadLivestock().filter(animal => !!window.VehicleDefs.drafts[animal.kind]);
+  const animalFor = wagon => (wagon?.livestockId && candidates().find(animal => animal.id === wagon.livestockId)) || null;
+
+  function assign(id, livestockId) {
+    return edit(id, (wagon, wagons) => {
+      if (livestockId && !candidates().some(animal => animal.id === livestockId)) return fail('That animal cannot pull a wagon.');
+      for (const other of wagons) {
+        if (other !== wagon && livestockId && other.livestockId === livestockId) { // One animal, one wagon.
+          other.livestockId = null;
+          window.WagonPrototype?.refresh(other);
+        }
+      }
+      wagon.livestockId = livestockId || null;
+    });
+  }
+
+  const owns = dyeId => !!window.DyeSystem?.owns?.(dyeId);
+  const dye = dyeId => (dyeId && window.DyeSystem?.getById?.(dyeId)) || null;
+
+  // A varnish or a paint dye from the player's collection; null returns the part to bare timber.
+  function setFinish(id, part, dyeId) {
+    if (dyeId && !owns(dyeId)) return fail("You haven't unlocked that shade.");
+    return edit(id, wagon => {
+      wagon.finish ||= {};
+      if (dyeId) wagon.finish[part] = dyeId;
+      else delete wagon.finish[part];
+    });
+  }
+
+  function patternSnapshot(patternId) {
+    // The motif travels with the wagon, so players without it in their own collection still see it.
+    const pattern = window.PatternLibrary?.getById?.(patternId);
+    return pattern && window.PatternLibrary?.getSaved?.(patternId) ? { ...pattern } : null;
+  }
+  // field: 'paint' (keyed by part) or 'overpass' (keyed by chassis side). choice: { patternId, dyeId } or null.
+  function setDecal(id, field, key, choice) {
+    return edit(id, wagon => {
+      wagon[field] ||= {};
+      if (!choice?.patternId) { delete wagon[field][key]; return; }
+      const previous = wagon[field][key];
+      const pattern = previous?.patternId === choice.patternId ? previous.pattern : patternSnapshot(choice.patternId);
+      wagon[field][key] = { patternId: choice.patternId, pattern, dyeId: choice.dyeId || previous?.dyeId || null };
+    });
+  }
+
+  // ── Summoning ────────────────────────────────────────────────────
+  function summon(id) {
+    const wagon = get(id);
+    if (!wagon) return false;
+    const animal = animalFor(wagon);
+    if (!animal) { deps.showToast(`${wagon.name} needs an animal. Assign one in Farm → Wagons.`, false); return false; }
+    return !!window.WagonPrototype?.summon(wagon, animal);
+  }
+
+  // True while this farm animal is out pulling a wagon, so the farm does not show it twice.
+  const isHitched = livestockId => !!livestockId && window.WagonPrototype?.hitchedLivestockId === livestockId;
+
+  function init(injected) { deps = injected; }
+
+  window.WagonGarage = {
+    init, PARTS, SIDES, list, get, buy, ingredients, rename, assign, candidates, animalFor,
+    setFinish, setDecal, dye, summon, isHitched,
+  };
+})();

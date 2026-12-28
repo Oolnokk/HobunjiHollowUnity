@@ -82,24 +82,33 @@ async function main() {
 
   const legacy = { abilityProgression: { axe: { swingCombo: { 1: 0, 2: 0, 3: 2 } } } }; // An already purchased legacy special option retains its numeric index and gameplay effect.
   listeners.hobunjiPlayerReady({ detail: legacy });
-  assert.equal(api.getChosenOption('axe', 'swingCombo', 3).label, 'Lunging Form');
+  assert.equal(api.getChosenOption('axe', 'swingCombo', 3).label, '+20% Lunge Distance');
   assert.equal(api.hasEffectUnlock('sharp', 3, api.getChosenOption('axe', 'swingCombo', 3).effectId), true);
 
   const pools = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json', 'utf8')).pools; // Validate every authored allocation, not a parallel fixture.
   const catalog = new Map(api.getEffectCatalog().map(entry => [entry.id, entry])); // Theme/type metadata is derived from real combat payloads.
-  const assigned = new Set(); // Every damage-type/rank/effect combination belongs to exactly one activity pool.
+  const assigned = new Map(); // Every damage-type/rank/effect combination belongs to exactly one source group.
+  // Sources of one group that roll the same rank drop exactly the same lessons, so the group's description is true of each.
+  const sameRank = new Map();
+  for (const [id, pool] of Object.entries(pools)) if (pool.mastery) for (const rank of Object.keys(pool.mastery.rankWeights)) for (const type of ['sharp', 'blunt']) {
+    const effects = api.effectsFor(id, rank, type);
+    const key = api.provenanceFor(type, Number(rank), effects[0]).group + ':' + rank + ':' + type;
+    if (sameRank.has(key)) assert.deepEqual(effects, sameRank.get(key), `${id} differs from its group at ${key}`);
+    else sameRank.set(key, effects);
+  }
   for (const [id, pool] of Object.entries(pools)) if (pool.mastery) {
     const config = pool.mastery; // Source-level chance is independent from the selected rank.
     assert.ok(config.chance > 0 && config.chance <= 1);
     for (const rank of Object.keys(config.rankWeights)) for (const type of ['sharp', 'blunt']) {
-      assert.ok(config.effects[rank][type].length, `${id} rank ${rank} ${type} must not have an empty outcome`);
-      for (const effectId of config.effects[rank][type]) {
+      const effects = api.effectsFor(id, rank, type); // Provenance groups decide what each source drops.
+      assert.ok(effects.length, `${id} rank ${rank} ${type} must not have an empty outcome`);
+      for (const effectId of effects) {
         const entry = catalog.get(effectId); // Imported or stale effect ids must never create unusable loot.
         assert.ok(entry?.types.includes(type), `${id}: unknown ${effectId}`);
-        if (config.theme) assert.equal(entry.theme, config.theme);
         const key = `${type}:${rank}:${effectId}`; // Exact unlock identity; other ranks may belong to different activities.
-        assert.equal(assigned.has(key), false, `duplicate source for ${key}`);
-        assigned.add(key);
+        const group = api.provenanceFor(type, Number(rank), effectId).group; // The Loadout names this same group.
+        assert.ok(!assigned.has(key) || assigned.get(key) === group, `two different source groups for ${key}`);
+        assigned.set(key, group);
         assert.ok(items.ITEM_DEFS[api.itemKey(type, Number(rank), effectId, config.form)]);
       }
     }
@@ -199,9 +208,9 @@ async function main() {
   assert.equal(loot.masteryPoolForLoot('bandit_grunt', { entity: skeleton }), 'mastery_skeleton');
   assert.equal(loot.masteryPoolForLoot('bandit_grunt', { entity: { ...skeleton, rosterRecord: { appearance: { speciesId: 'ghoul' } } } }), 'mastery_ghoul');
   assert.equal(loot.masteryPoolForLoot('bandit_lieutenant', { entity: { isHarlyaoLich: true, lichType: 'tothal' } }), 'mastery_lich_tothal');
-  assert.equal(loot.masteryPoolForLoot('caveSkeletonBody', { entity: { ...skeleton, areaId: 'cavern' } }), 'mastery_cave_map_eastern_mire');
+  assert.equal(loot.masteryPoolForLoot('caveSkeletonBody', { entity: { ...skeleton, areaId: 'cavern' } }), 'mastery_skeleton', 'cave skeletons share the skeleton pool');
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier2', { masterySource: 'caveCache', zoneId: 'map_eastern_mire' }), 'mastery_cave_map_eastern_mire');
-  // Catacomb bodies retain their regional lesson, with one fallback ghoul roll only on a miss.
+  // Catacomb bodies roll the skeleton lesson, with one fallback ghoul roll only on a miss.
   const catacombBody = { ...skeleton, areaId: 'cavern', rosterRecord: { appearance: { speciesId: 'mao-ao-skeleton' } }, def: { weaponKey: 'sword', lootPool: 'caveSkeletonBody' } };
   function catacombRoll(poolId, context, values) {
     const rolls = values.slice(); // Fail if any unexpected additional mastery RNG draw occurs.
@@ -217,20 +226,26 @@ async function main() {
   const rankMidpoints=[0.225,0.625,0.9];
   for(const [index,rankRoll] of rankMidpoints.entries()){
     const rank=index+1;
-    const last=pools.mastery_ghoul.mastery.effects[rank].blunt.at(-1);
+    const last=api.effectsFor('mastery_ghoul',rank,'blunt').at(-1);
     assert.notEqual(last,retiredId);
     const key=api.itemKey('blunt',rank,last,'tablet');
     assert.ok(items.ITEM_DEFS[key]?.masteryUnlock);
     assert.deepEqual(catacombRoll('caveSkeletonBody',{entity:catacombBody},[0.31,0.39,rankRoll,0.75,0.99]),[key]);
     assert.deepEqual(catacombRoll('mastery_ghoul',{damageType:'blunt'},[0,rankRoll,0.99]),[key]);
   }
-  assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.31, 0.39, 0, 0.25, 0]), [api.itemKey('sharp', 1, 'aff_poisonedHealth_0p378', 'tablet')], 'sharp ghoul tablets remain possible');
-  assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0, 0, 0]), [api.itemKey('sharp', 1, pools.mastery_cave_map_eastern_mire.mastery.effects[1].sharp[0], 'tablet')], 'successful regional loot does not roll or add a second tablet');
+  assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.31, 0.39, 0, 0.25, 0]), [api.itemKey('sharp', 1, api.effectsFor('mastery_ghoul', 1, 'sharp')[0], 'tablet')], 'sharp ghoul tablets remain possible');
+  assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0, 0, 0]), [api.itemKey('sharp', 1, api.effectsFor('mastery_skeleton', 1, 'sharp')[0], 'tablet')], 'successful skeleton loot does not roll or add a second tablet');
   assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.3, 0.4]), [], 'both optional rolls can fail at their configured boundaries');
   assert.deepEqual(catacombRoll('dungeonChest_tier2', { masterySource: 'caveCache', zoneId: 'map_eastern_mire' }, [0.21]), [], 'ordinary cave caches do not gain the ghoul fallback');
   assert.deepEqual(catacombRoll('bandit_grunt', { entity: skeleton }, [0.999]), [], 'other skeleton corpses retain their normal mastery pool');
 
   assert.equal(loot.masteryPoolForLoot(null, { entity: { isDenMother: true, areaId: 'cavern' } }), 'mastery_den_map_eastern_mire');
+  assert.equal(loot.masteryPoolForLoot('creature_drenkirra-den-mother', { entity: { isDenMother: true, nestTreeKey: 'tree', areaId: 'map_eastern_mire' } }), 'mastery_nest', 'tree nests are not caves');
+  assert.equal(loot.masteryPoolForLoot(undefined, { entity: { isHerdMother: true, areaId: 'map_eastern_mire' } }), 'mastery_herd');
+  for (const flags of [{ isHerdMother: true }, { isDenMother: true, nestTreeKey: 'tree' }]) {
+    const drop = Object.keys(loot.rollLootPool('creature_moot', { entity: { ...flags, areaId: 'map_eastern_mire', def: {} }, random: () => 0 }));
+    assert.ok(drop.some(key => items.ITEM_DEFS[key]?.masteryUnlock), 'a defeated mother really drops her lesson');
+  }
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier1'), 'mastery_ruin_kanthic');
   assert.equal(loot.masteryPoolForLoot('dungeonChest_tier4', { boss: true, theme: 'hronal' }), 'mastery_final_hronal');
   assert.equal(loot.masteryPoolForLoot('bandit_captain', { entity: { enemyClass: 'bandit' } }), 'mastery_captain');

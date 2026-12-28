@@ -27,7 +27,13 @@
   const round1 = value => Math.round(value * 10) / 10;
   const nowMs = () => (window.SimClock ? window.SimClock.now() : performance.now()); // Shared sim clock (js/sim-clock.js).
   const STAMINA_RECOVERY_MULTIPLIER = 1.25; // Used by every time-based Stamina recovery path: ordinary regen, Exhausted debt, and Stamina-affliction recovery.
-  const ACTION_PUNISHMENT_RECOVERY_MULTIPLIER = 4; // Used by action-punishing afflictions after the entity deliberately avoids their punished action.
+  // Action-punishing recovery: how badly the player needs the punished action
+  // versus how hard the punishment hits. Recovery is 1 + action × penalty once
+  // the action has been avoided. Dodging cannot be put off, walking nearly so,
+  // attacking can wait, and an optional tactical choice earns no bonus at all.
+  const PUNISHED_ACTION_WEIGHT = Object.freeze({ dodge: 5, movement: 4, attack: 2.5, tactical: 0 });
+  const PUNISHMENT_PENALTY_WEIGHT = Object.freeze({ damage: 1, affliction: 0.6 }); // Direct resource loss vs. a follow-on status.
+  const punishmentRecoveryMultiplier = punishment => 1 + (PUNISHED_ACTION_WEIGHT[punishment?.action] || 0) * (PUNISHMENT_PENALTY_WEIGHT[punishment?.penalty] || 0);
   const ACTION_PUNISHMENT_RECOVERY_GRACE_MS = 750; // Used to require a short pause after the punished action before the accelerated recovery engages.
   const punishedActionTimes = new WeakMap(); // Used to keep session-relative action timestamps off saveable entities while action-punishing afflictions decide whether avoidance recovery is active.
   const staminaRegenBlockers = new WeakMap(); // Used by held actions to compose temporary Stamina-regeneration locks without storing transient Sets on saveable entities.
@@ -90,6 +96,18 @@
   // set up in initEntity/tick alongside health/stamina below. Most afflictions
   // still target Health/Stamina; Shambling Footing is the permanent Footing
   // reservation used by Minion-class undead.
+  // Buffs that help attacks are one per attack type, so no weapon can feed an
+  // attack from its own Flourish (see combat-enchantments.js's allowedSlots).
+  const ATTACK_TYPES = Object.freeze({
+    Combo: Object.freeze({ label: "Combo", kinds: /^combatCombo$/ }),
+    Quick: Object.freeze({ label: "Quick Attack", kinds: /^combatQuickAttack$/ }),
+    Held: Object.freeze({ label: "Held attack", kinds: /^offensiveHeld(Charge|Flurry)$/ }),
+  });
+  // Older saves and configs used one all-attack reserve; keep those ids readable.
+  const LEGACY_AFFLICTION_IDS = Object.freeze({ moralizedStamina: "unshackledStamina", moralizedComboStamina: "unshackledStamina", moralizedQuickStamina: "unshackledStamina", moralizedHeldStamina: "furiousStamina", temperedFooting: "tempered", temperedCombo: "tempered", temperedQuick: "tempered", temperedHeld: "tempered", hypedCombo: "hypedStamina", hypedQuick: "echoedStamina", hypedHeld: "echoedStamina" });
+  // Each strike a paying attack makes becomes two. Both reserves only pay attacks, never movement or dodges.
+  const HYPED_IDS = Object.freeze(["hypedStamina", "echoedStamina"]);
+
   const AFFLICTIONS = {
     shamblingFooting: {
       name: "Shambling Footing", resource: "footing", extend: "maxBack", priority: 105, recovers: false, immutable: true, reducesEffectiveMax: true,
@@ -97,7 +115,7 @@
       desc: "Permanent reserved Footing carried by Minions; it cannot be added to, cleansed, reduced, or recovered. While prone, refilling all remaining unshambled Footing is enough to stand."
     },
     woundedStamina: {
-      name: "Wounded Stamina", resource: "stamina", extend: "zero", priority: 55, recovers: true, punishedAction: "staminaSpend",
+      name: "Wounded Stamina", resource: "stamina", extend: "zero", priority: 55, recovers: true, punishedAction: "staminaSpend", punishment: { action: "dodge", penalty: "damage" },
       family: "damage", tags: ["physical", "breath"],
       desc: "Application only converts Stamina into Wounded buildup; spending through that afflicted Stamina later deals lethal Health damage. Avoiding Stamina spend makes it recover much faster."
     },
@@ -117,7 +135,7 @@
       desc: "Rended life permanently reserves maximum Health until the bearer enters sacred ground (such as a Root Totem or the Life Temple)."
     },
     infectedStamina: {
-      name: "Infected Stamina", resource: "stamina", extend: "zero", priority: 65, recovers: true, punishedAction: "staminaSpend",
+      name: "Infected Stamina", resource: "stamina", extend: "zero", priority: 65, recovers: true, punishedAction: "staminaSpend", punishment: { action: "dodge", penalty: "damage" },
       family: "damage", tags: ["toxin", "infection"],
       desc: "Application only converts Stamina into Infected buildup; spending through it later deals lethal Health damage. Avoiding Stamina spend makes it recover much faster; it can also cause vomiting, adding Winded Stamina and Poisoned Health."
     },
@@ -127,7 +145,7 @@
       desc: "Lowers effective maximum Stamina and makes Exhausted easier to enter."
     },
     frostbittenStamina: {
-      name: "Frostbitten Stamina", resource: "stamina", extend: "zero", priority: 92, recovers: true, punishedAction: "staminaSpend",
+      name: "Frostbitten Stamina", resource: "stamina", extend: "zero", priority: 92, recovers: true, punishedAction: "staminaSpend", punishment: { action: "dodge", penalty: "damage" },
       family: "control", tags: ["cold", "frost"],
       desc: "Cold-stiffened Stamina. Application only converts Stamina into Frostbitten buildup; spending through that frosted Stamina later deals the same amount as Footing damage."
     },
@@ -142,7 +160,7 @@
       desc: "Power hits spend Bruising for two bonus damage per point, up to twice normal damage as a bonus; remaining old Bruising can add twice its value to newly applied damaging Health afflictions."
     },
     shatteredStamina: {
-      name: "Shattered Stamina", resource: "stamina", extend: "zero", priority: 62, recovers: true, punishedAction: "staminaSpend",
+      name: "Shattered Stamina", resource: "stamina", extend: "zero", priority: 62, recovers: true, punishedAction: "staminaSpend", punishment: { action: "dodge", penalty: "affliction" },
       family: "damage", tags: ["physical"],
       desc: "Application only converts Stamina into Shattered buildup; spending through it later applies Bleeding Health rather than immediate Health damage. Avoiding Stamina spend makes it recover much faster."
     },
@@ -171,25 +189,25 @@
       family: "damage", tags: ["fire", "kindling"],
       desc: "Slow-burning Health buildup from Living Flame. Additional Kindling can ignite the whole stack, and ordinary Burning always converts it into equivalent Burning Health."
     },
+    tempered: {
+      name: "Tempered", resource: null, stack: true, maxStacks: 50, priority: 38, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "hronal"],
+      desc: "Stacking buff. Every attack gains +2% Attack Power (affliction buildup) per stack, up to +100%. Attacking does not use it up; each point of Footing you lose removes one stack.",
+    },
     furiousStamina: {
       name: "Furious Stamina", resource: "stamina", extend: "currentBack", priority: 36, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "fury"],
-      desc: "Offensive Held attacks snapshot Furious Stamina before spending; +2% speed per point, up to +200%. Pays Held attack costs one for one."
+      desc: "Enhanced Stamina that only Held attacks spend, worth three ordinary Stamina per point. Held attacks also gain +2% speed per point held, up to +200%.",
     },
     unshackledStamina: {
       name: "Unshackled Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "ohthic", "tempo"],
-      desc: "Combo attacks snapshot Unshackled Stamina before spending; +2% speed per point, up to +200%. Pays Combo attack costs one for one."
+      desc: "Enhanced Stamina that only Combos spend, worth three ordinary Stamina per point. Combos also gain +2% speed per point held, up to +200%.",
     },
     weightlessStamina: {
-      name: "Weightless Stamina", resource: "stamina", extend: "zero", priority: 32, recovers: true, enhanced: true,
+      name: "Weightless", resource: null, staminaPaced: true, stack: true, maxStacks: 100, priority: 32, recovers: true, enhanced: true,
       family: "enhanced", tags: ["enhanced", "ohthic"],
-      desc: "Each point grants +2% movement and dodge speed and attack lunge distance, up to +200%. Occupies the last Stamina spent and naturally fades."
-    },
-    moralizedStamina: {
-      name: "Moralized Stamina", resource: "stamina", extend: "currentBack", priority: 35, recovers: false, enhanced: true,
-      family: "enhanced", tags: ["enhanced", "moralized"],
-      desc: "Enhanced Stamina worth three ordinary Stamina per point when paying costs or drains."
+      desc: "Stacking buff. Each stack grants +2% movement and dodge speed and attack lunge distance, up to +200%. Naturally fades."
     },
     resoluteFooting: {
       name: "Resolute Footing", resource: "footing", extend: "currentBack", priority: 35, recovers: false, enhanced: true,
@@ -207,14 +225,14 @@
       desc: "Enhanced Health generated from actual damage dealt; it absorbs incoming Health loss before ordinary Health."
     },
     windblownStamina: {
-      name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
+      name: "Windblown", resource: null, staminaPaced: true, stack: true, maxStacks: 100, priority: 91, recovers: true, punishedAction: "windwardMove", punishment: { action: "movement", penalty: "damage" },
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 133.3% of available speed on the ground and 200% in midair at 100 points; direct full-speed movement against the wind stops at 50 points in midair or 75 on the ground; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); any knockdown while Windblown spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
+      desc: "Stacking debuff. Each application changes the world-space wind direction. Additive movement reaches 133.3% of available speed on the ground and 200% in midair at 100 stacks; direct full-speed movement against the wind stops at 50 stacks in midair or 75 on the ground; voluntary movement with the wind rapidly costs Footing (also 50% stronger in midair); any knockdown while Windblown spins the victim downwind until recovery. Tothal storms build it in gusts; fire and interiors accelerate recovery."
     },
     leadboundStamina: {
-      name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
+      name: "Leadbound", resource: null, staminaPaced: true, stack: true, maxStacks: 100, priority: 96, recovers: true,
       family: "control", tags: ["hronal", "earth"],
-      desc: "Each point reduces movement speed, dodge speed and lunge distance by 0.75%, up to 75%. Ordinary Stamina expenditure clears it first; it also naturally recovers."
+      desc: "Stacking debuff. Each stack reduces movement speed, dodge speed and lunge distance by 0.75%, up to 75%. Spending Stamina removes a stack per point; it also naturally recovers."
     },
     soulweightedHealth: {
       name: "Soulweighted Health", resource: "health", extend: "currentBack", priority: 84, recovers: true,
@@ -231,11 +249,6 @@
       family: "enhanced", tags: ["enhanced", "tothal"],
       desc: "A reserve only dodges may spend. Each point pays for two ordinary Stamina."
     },
-    temperedFooting: {
-      name: "Tempered Footing", resource: "footing", extend: "currentBack", priority: 38, recovers: false, enhanced: true,
-      family: "enhanced", tags: ["enhanced", "hronal"],
-      desc: "Each point grants +2% Attack Power (affliction buildup), up to +100% at 50 points. Absorbs Footing loss one for one and does not naturally decay."
-    },
     pactHealth: {
       name: "Pact Health", resource: "health", extend: "currentBack", priority: 38, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "kanthic"],
@@ -247,38 +260,42 @@
       desc: "Absorbs damage dealt through the Health-affliction damage channel at two for one. Direct weapon damage cannot spend it."
     },
     dementedStamina: {
-      name: "Demented Stamina", resource: "stamina", extend: "currentBack", priority: 32, recovers: true,
+      name: "Demented Stamina", resource: "stamina", extend: "currentBack", priority: 32, recovers: true, punishedAction: "staminaSpend", punishment: { action: "dodge", penalty: "affliction" },
       family: "control", tags: ["fey", "illusion", "vertigo"],
       desc: "Each point of Stamina spent rotates perceived movement/facing eight degrees in a random direction, eased across the action."
     },
     panickedStamina: {
-      name: "Panicked Stamina", resource: "stamina", extend: "currentBack", priority: 33, recovers: true,
+      name: "Panicked Stamina", resource: "stamina", extend: "currentBack", priority: 33, recovers: true, punishedAction: "dodge", punishment: { action: "dodge", penalty: "affliction" },
       family: "control", tags: ["fey", "illusion", "panic"],
       desc: "Spared during normal exertion. The next dodge spends all of it on top of its normal cost, gaining 35% reach per point (up to 12× travel) and potentially colliding with allies or walls."
     },
     hypedStamina: {
       name: "Hyped Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
-      desc: "An attack can spend this reserve only if it covers the full cost, or no other usable Stamina remains. Triggers a rapid second strike at 2% power per point spent."
+      desc: "Pays for combos, only when it covers the full cost or no other usable Stamina remains. Every strike lands twice at double speed; the pair deals the strike plus 2% of it per point spent."
+    },
+    echoedStamina: {
+      name: "Echoed Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
+      family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
+      desc: "Pays for quick and held attacks, only when it covers the full cost or no other usable Stamina remains. Every strike lands twice at double speed; the pair deals the strike plus 2% of it per point spent."
     }
   };
 
+  // Stamina that only one attack type spends, three points of cost per point, and that speeds that type while held.
+  const enhancedTempo = type => Object.freeze({
+    resource: "stamina", conversionRate: 3, normalPriority: 5, beneficialPriority: 130, tempoMultiplier: 3,
+    requiresBeneficialTransaction: true, benefitsTransaction: tx => ATTACK_TYPES[type].kinds.test(String(tx?.tempoActionKind || tx?.actionKind || "")),
+  });
+  // NPC and animal strikes have no slot, so either reserve doubles them.
+  const hypedReserve = kinds => Object.freeze({
+    resource: "stamina", conversionRate: 1, normalPriority: 10, beneficialPriority: 110, hyped: true, requiresBeneficialTransaction: true,
+    benefitsTransaction: tx => kinds.test(String(tx?.actionKind || "")) && String(tx?.abilityId || "") !== "thrownWeapon", // Thrown/ranged shots use a separate projectile pipeline and cannot swing twice.
+  });
   const ENHANCED_RESOURCE_DEFS = Object.freeze({
-    furiousStamina: Object.freeze({
-      resource: "stamina", conversionRate: 1, normalPriority: 5, beneficialPriority: 130, tempoMultiplier: 3,
-      requiresBeneficialTransaction: true, benefitsTransaction: tx => (tx?.tempoActionKind || tx?.actionKind) === "offensiveHeldCharge" || (tx?.tempoActionKind || tx?.actionKind) === "offensiveHeldFlurry",
-    }),
-    unshackledStamina: Object.freeze({
-      resource: "stamina", conversionRate: 1, normalPriority: 5, beneficialPriority: 130, tempoMultiplier: 3,
-      requiresBeneficialTransaction: true, benefitsTransaction: tx => (tx?.tempoActionKind || tx?.actionKind) === "combatCombo",
-    }),
-    moralizedStamina: Object.freeze({ resource: "stamina", conversionRate: 3, normalPriority: 50 }),
-    hypedStamina: Object.freeze({
-      resource: "stamina", conversionRate: 1, normalPriority: 10, beneficialPriority: 110,
-      requiresBeneficialTransaction: true, // Hyped is NEVER burned by walking, loading, dodging or other unrelated Stamina actions.
-      benefitsTransaction: tx => /^(combatCombo|combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/.test(String(tx?.actionKind || ''))
-        && String(tx?.abilityId || '') !== 'thrownWeapon', // Thrown/ranged shots use a separate ammo/projectile pipeline and cannot perform a physical second melee swing.
-    }),
+    hypedStamina: hypedReserve(/^(combatCombo|combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/),
+    echoedStamina: hypedReserve(/^(combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|combatWeaponAttack|combatNpcMelee|combatCreatureSpecial)$/),
+    furiousStamina: enhancedTempo("Held"),
+    unshackledStamina: enhancedTempo("Combo"),
     resoluteFooting: Object.freeze({ resource: "footing", conversionRate: 3, normalPriority: 50 }),
     resoluteHealth: Object.freeze({ resource: "health", conversionRate: 3, normalPriority: 50 }),
     mirroredHealth: Object.freeze({ resource: "health", conversionRate: 1, normalPriority: 30 }),
@@ -286,7 +303,6 @@
       resource: "stamina", conversionRate: 2, normalPriority: 5, beneficialPriority: 120,
       requiresBeneficialTransaction: true, benefitsTransaction: isDodgeTransaction,
     }),
-    temperedFooting: Object.freeze({ resource: "footing", conversionRate: 1, normalPriority: 60 }),
     pactHealth: Object.freeze({
       resource: "health", conversionRate: 2, normalPriority: 5, beneficialPriority: 90,
       requiresBeneficialTransaction: true, benefitsTransaction: tx => tx?.source === "directDamage",
@@ -505,6 +521,24 @@
     }));
   }
 
+  // Active resource-free stack buffs/debuffs, for status strips and diagnostics.
+  function getStackEffects(entity) {
+    const out = [];
+    for (const id in entity?.afflictions) {
+      const def = AFFLICTIONS[id];
+      const stacks = def?.stack ? Math.ceil(getAffliction(entity, id)) : 0;
+      if (stacks > 0) out.push({ id, name: def.name, stacks, maxStacks: def.maxStacks, buff: def.enhanced === true, desc: def.desc });
+    }
+    return out;
+  }
+
+  // Hyped/Echoed Stamina an attack of this actionKind could spend.
+  function getHypedReserve(entity, actionKind) {
+    let total = 0;
+    for (const id of HYPED_IDS) if (ENHANCED_RESOURCE_DEFS[id].benefitsTransaction({ actionKind })) total += getAffliction(entity, id);
+    return total;
+  }
+
   function hasTimedDebuff(entity, id) {
     cleanupTimedDebuffs(entity);
     return !!timedDebuffStore(entity)?.[id];
@@ -524,7 +558,7 @@
   }
 
   function planarAmountMultiplier(entity, id) {
-    return 1 + Math.min(id === 'temperedFooting' ? 50 : 100, Math.max(0, getAffliction(entity, id))) * 0.02; // Tempered caps at 2×; other planar reserves retain 3×.
+    return 1 + Math.min(100, Math.max(0, getAffliction(entity, id))) * 0.02; // Planar stack buffs cap at 3×.
   }
 
   function attackTempoMultiplier(entity, actionKind) {
@@ -766,6 +800,7 @@
     if (!entity || !motion?.wind) return;
     windMotionFrames.add(entity);
     const cost = Math.max(0, Number(motion.footingCost) || 0) * Math.max(0, Math.min(1, Number(fraction) || 0));
+    if (cost > 0) recordPunishedAction(entity, "windwardMove"); // Walking with the wind is what Windblown punishes.
     if (!cost || entity.prone || !Number.isFinite(entity.footing)) return;
     // Accumulate effective cost AFTER resistance. Quantize against the next
     // enhanced pool's conversion rate, so 0.1-point updates cannot bypass a
@@ -787,7 +822,7 @@
   function quantizedWindFootingCost(entity, total) {
     // Only consult the enhanced priority table when an enhanced reserve is
     // actually present; ordinary Windblown movement stays allocation-free.
-    const pools = getAffliction(entity, "temperedFooting") > 0 || getAffliction(entity, "resoluteFooting") > 0
+    const pools = getAffliction(entity, "resoluteFooting") > 0
       ? getEnhancedResources(entity, "footing", { kind: "loss", reason: "Windblown movement" }) : [];
     let remaining = total;
     for (const entry of pools) {
@@ -972,7 +1007,7 @@
   }
 
   function maxAfflictionAmount(entity, def) {
-    if (def === AFFLICTIONS.leadboundStamina) return Math.max(0, Math.min(entity?.maxStamina || 0, Number(entity?.stamina) || 0)); // Current-anchored burden never hides beyond the spendable ordinary pool.
+    if (def?.stack) return def.maxStacks; // Stack buffs and debuffs occupy no resource bar.
     if (def?.resource === "health") return entity?.maxHealth || 0; // Health afflictions clamp against Health.
     if (def?.resource === "footing") return entity?.maxFooting || 0; // Footing afflictions clamp against Footing.
     return entity?.maxStamina || 0; // Existing non-Health afflictions default to Stamina.
@@ -1058,6 +1093,7 @@
     return grant;
   }
   function addAffliction(entity, id, amount, options) {
+    id = LEGACY_AFFLICTION_IDS[id] || id;
     return applyAfflictionAmount(entity, id, amount, true, false, options); // Preserve the existing public three-argument contract and hit wrappers.
   }
 
@@ -1386,7 +1422,6 @@
     entity.stamina = entity.exhaustion.active
       ? 0
       : round1(clamp(entity.stamina, 0, getEffectiveMax(entity, "stamina"))); // While Exhausted, black Stamina is the only live stamina pool.
-    if (getAffliction(entity, "leadboundStamina") > entity.stamina) setAffliction(entity, "leadboundStamina", entity.stamina); // Direct drains and capacity changes cannot leave an invisible burden.
     entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina, 0, 100));
     if (Number.isFinite(entity.footing)) entity.footing = round1(clamp(entity.footing, 0, getEffectiveMax(entity, "footing")));
   }
@@ -1523,11 +1558,11 @@
 
     const pools = getEnhancedResources(entity, resourceKey, transaction); // Snapshot usable reserves before any payment mutates them.
     const hypedRequired = round1(Math.max(requested, Number(transaction.hypedMinimumCost) || 0)); // Held charge supplies its full funding threshold rather than its tiny frame debit.
-    const otherStamina = resourceKey === "stamina" && (!entity?.exhaustion?.active && (Number(entity?.stamina) || 0) > 0 || pools.some(pool => pool.id !== "hypedStamina" && (!pool.def.requiresBeneficialTransaction || pool.benefitsTransaction))); // Only eligible reserves count as other Stamina.
+    const otherStamina = resourceKey === "stamina" && (!entity?.exhaustion?.active && (Number(entity?.stamina) || 0) > 0 || pools.some(pool => !pool.def.hyped && (!pool.def.requiresBeneficialTransaction || pool.benefitsTransaction))); // Only eligible reserves count as other Stamina.
     for (const entry of pools) {
       if (!(remaining > 0)) break;
       if (entry.def.requiresBeneficialTransaction && !entry.benefitsTransaction) continue; // Protects authored action-conditional enhancements until their eligible action.
-      if (entry.id === "hypedStamina" && (transaction.hypedDisabled === true || (otherStamina && entry.amount + 1e-8 < hypedRequired))) continue; // Never chip away at an underfunded Hyped reserve while other Stamina is available.
+      if (entry.def.hyped && (transaction.hypedDisabled === true || (otherStamina && entry.amount + 1e-8 < hypedRequired))) continue; // Never chip away at an underfunded reserve while other Stamina is available.
       const rate = Math.max(0.0001, Number(entry.def.conversionRate) || 1);
       const effectiveAvailable = entry.amount * rate;
       const effectivePaid = Math.min(remaining, effectiveAvailable);
@@ -1552,11 +1587,7 @@
       if (entry.id === "pactHealth") {
         addAffliction(entity, "soulweightedHealth", removed); // The borrowed shield's debt is charged only when it is actually consumed.
       }
-      if (entry.id === "moralizedStamina") {
-        window.EnchantmentSystem?.logEvent?.(`${removed} Moralized Stamina paid ${round1(actualEffectivePaid)} Stamina`);
-      } else if (entry.id === "furiousStamina" && tempo > 1) {
-        window.EnchantmentSystem?.logEvent?.(`Furious Stamina accelerated ${transaction.actionKind === "offensiveHeldCharge" ? "charge segment" : "flurry segment"} ×${tempo}`);
-      }
+      if (tempo > 1) window.EnchantmentSystem?.logEvent?.(`${AFFLICTIONS[entry.id].name} paid ${round1(actualEffectivePaid)} Stamina and sped up ${transaction.actionKind} ×${tempo}`);
     }
 
     const enhancedPaid = round1(requested - remaining);
@@ -1572,7 +1603,8 @@
   }
 
   function addEnhancedResource(entity, id, amount, options = {}) {
-    if (!ENHANCED_RESOURCE_DEFS[id]) return 0;
+    id = LEGACY_AFFLICTION_IDS[id] || id;
+    if (!ENHANCED_RESOURCE_DEFS[id] && id !== "tempered") return 0;
     return addAffliction(entity, id, amount, options);
   }
 
@@ -1612,6 +1644,7 @@
     };
     if (!(amount > 0) && !(panicSpent > 0)) return finish({ spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1 });
     recordPunishedAction(entity, "staminaSpend");
+    if (dodge) recordPunishedAction(entity, "dodge");
     const hypedMinimumCost = baseAmount > 0 ? Math.max(0, Number(transaction.hypedMinimumCost) || 0) * amount / baseAmount : 0; // Same effective discounts/taxes as the actual debit.
     const enhanced = resolveEnhancedResourceTransaction(entity, "stamina", amount, { ...transaction, hypedMinimumCost, reason });
     const ordinaryCost = enhanced.ordinaryRemaining + panicSpent; // Enhanced points do not cover the panic surcharge.
@@ -1631,9 +1664,9 @@
       const consumedPanic = Math.max(0, normalSpent - Math.max(0, before - panicReserved)); // Remaining portion after non-panic Stamina paid.
       if (consumedPanic > 0) removeAffliction(entity, "panickedStamina", consumedPanic);
     }
-    const leadboundSpent = normalSpent > 0 ? removeAffliction(entity, "leadboundStamina", normalSpent) : 0; // Current-anchored burden is paid before overlapping lower bands, never by enhanced reserves.
+    if (normalSpent > 0) removeAffliction(entity, "leadboundStamina", normalSpent); // Exertion shakes Leadbound off, one stack per ordinary point spent.
     entity.stamina = after;
-    if (normalSpent > leadboundSpent) resolveSpentAfflictions(entity, after, before - leadboundSpent);
+    if (normalSpent > 0) resolveSpentAfflictions(entity, after, before);
     if (excess > 0) enterExhausted(entity, excess, reason);
     enforceCaps(entity);
     return finish({ spent: normalSpent, excess, enhancedPaid: enhanced.enhancedPaid, consumed: enhanced.consumed, tempoMultiplier: enhanced.tempoMultiplier });
@@ -1668,7 +1701,9 @@
     const ordinaryLoss = enhanced.ordinaryRemaining;
     const before = entity.footing;
     entity.footing = round1(clamp(before - ordinaryLoss, 0, getEffectiveMax(entity, "footing")));
-    return round1(before - entity.footing);
+    const lost = round1(before - entity.footing);
+    if (lost > 0) removeAffliction(entity, "tempered", lost); // Being knocked off balance is what wears Tempered off.
+    return lost;
   }
 
   // Spending through the [0, afflictionAmount] band of a zero-based stamina
@@ -1690,15 +1725,13 @@
     const frostbittenOverlap = consumeZeroBasedSpend(entity, "frostbittenStamina", spendEnd, spendStart); // Frostbitten Stamina converts only the spent overlap into equal Footing damage.
     const footingLost = frostbittenOverlap > 0 ? spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina") : 0; // Actual unabsorbed Footing damage.
     if (footingLost > 0) window.StatusVfx?.trigger?.(entity,'frostbittenStamina');
-    consumeZeroBasedSpend(entity, "weightlessStamina", spendEnd, spendStart); // Last ordinary Stamina band, after all expenditure punishments.
     const punishedAmount = Math.max(0, woundedLoss) + Math.max(0, infectedLoss) + Math.max(0, bleedingAdded) + Math.max(0, footingLost); // One cry per expenditure even when several afflicted bands overlap.
     if (punishedAmount > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, punishedAmount, 'staminaSpend');
   }
 
   function consumeZeroBasedSpend(entity, id, spendEnd, spendStart) {
     const amount = getAffliction(entity, id);
-    const offset = id === "weightlessStamina" ? 0 : getAffliction(entity, "weightlessStamina"); // Punishing zero-based bands sit immediately above Weightless.
-    const overlap = getRangeOverlap(spendEnd, spendStart, offset, offset + amount);
+    const overlap = getRangeOverlap(spendEnd, spendStart, 0, amount);
     if (overlap <= 0) return 0;
     removeAffliction(entity, id, overlap);
     return round1(overlap);
@@ -1723,7 +1756,7 @@
   function attackPowerForAttack(opts = {}) {
     const raw = Number(opts.attackPower ?? opts.attacker?.def?.attackPower ?? opts.attacker?.def?.weaponShapeStats?.attackPower ?? (opts.attacker === window.Combat?.deps?.player ? window.WeaponShapeStats?.current?.()?.attackPower : null) ?? DEFAULT_ATTACK_POWER); // Player shape, NPC shape, or ranged weapon declares offensive status strength.
     const basePower = Number.isFinite(raw) ? Math.max(0, Math.min(500, raw)) : DEFAULT_ATTACK_POWER; // Retain the authored base limit, then apply the enhanced reserve.
-    return basePower * planarAmountMultiplier(opts.attacker, "temperedFooting"); // Buildup only: never changes direct Health or Footing damage.
+    return basePower * (1 + Math.min(50, Math.max(0, getAffliction(opts.attacker, "tempered"))) * 0.02); // Tempered: buildup only, never direct Health or Footing damage.
   }
 
   // Both the core damage path and the Drunken Health compatibility adapter use this single owner.
@@ -2140,15 +2173,15 @@
     if (!healthRecoveryBlocked && recovered > 0) applyHealthRecovery(entity, recovered);
   }
 
-  function getAfflictionRecoveryMultiplier(entity, id, rested = false, includeTimed = true) {
+  function getAfflictionRecoveryMultiplier(entity, id, rested = false, includeTimed = true, punisherPace = true) {
     const def = AFFLICTIONS[id];
     if (!def?.recovers) return 0;
     let multiplier = rested ? 2 : 1; // Used by diagnostics/tests and the real recovery loop so displayed tuning cannot drift from gameplay.
-    if (def.resource === "stamina") multiplier *= STAMINA_RECOVERY_MULTIPLIER;
-    if (def.punishedAction) {
+    if (def.resource === "stamina" || def.staminaPaced) multiplier *= STAMINA_RECOVERY_MULTIPLIER; // Stacks that used to ride the Stamina bar keep its pace.
+    if (def.punishedAction && punisherPace) {
       const forcedAvoidanceRecovery = entity?.prone === true; // Used so prone actors recover action-punishing afflictions quickly even when ineffectual held/input paths keep attempting the punished action.
       const elapsedSinceActionMs = getPunishedActionElapsedMs(entity, def.punishedAction); // Used after prone ends to reward refraining from whichever action this affliction explicitly punishes.
-      if (forcedAvoidanceRecovery || elapsedSinceActionMs >= ACTION_PUNISHMENT_RECOVERY_GRACE_MS) multiplier *= ACTION_PUNISHMENT_RECOVERY_MULTIPLIER;
+      if (forcedAvoidanceRecovery || elapsedSinceActionMs >= ACTION_PUNISHMENT_RECOVERY_GRACE_MS) multiplier *= punishmentRecoveryMultiplier(def.punishment);
     }
     return multiplier * getAfflictionNaturalRecoveryScale(id) * statModifier(entity, 'afflictionRecovery') * (includeTimed ? harmfulRecoveryModifier(entity, id) : 1);
   }
@@ -2229,9 +2262,10 @@
     return true; // Active gust suspends ordinary Windblown recovery; brief lulls resume it.
   }
 
+  // Weather keeps its own authored build/clear rhythm; only Windblown left over in clear weather sheds at punisher pace.
   function recoverWindblown(entity, seconds, rest, cfg) {
     if (!hasWindblown(entity)) return;
-    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested, false) * seconds);
+    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested, false, false) * seconds);
   }
 
   function resolveGenericRecovery(entity, dt, rest, cfg, windHandled = false) {
@@ -2270,6 +2304,7 @@
 
   function getSegmentBox(entity, resourceKey, id) {
     const def = AFFLICTIONS[id];
+    if (def?.stack) return null; // Stack effects are status icons, not bar segments.
     const max = maxFieldFor(entity, resourceKey);
     const current = resourceKey === "health" ? entity.health : resourceKey === "footing" ? entity.footing : entity.stamina;
     const amount = clamp(getAffliction(entity, id), 0, max || 0);
@@ -2280,8 +2315,7 @@
       leftPoints = clamp((max || 0) - amount, 0, max || 0); // Footing reservations occupy the unavailable end of the ring.
       widthPoints = clamp(amount, 0, max || 0);
     } else if (resourceKey === "stamina" && ["woundedStamina", "infectedStamina", "shatteredStamina", "frostbittenStamina"].includes(id)) {
-      leftPoints = clamp(getAffliction(entity, "weightlessStamina"), 0, max || 0);
-      widthPoints = clamp(amount, 0, Math.max(0, max - leftPoints));
+      widthPoints = clamp(amount, 0, max || 0); // Spend-punishing bands sit at the bottom of the bar.
     } else if (def.extend === "currentBack") {
       const right = clamp(current, 0, max || 0);
       leftPoints = clamp(right - amount, 0, max || 0);
@@ -2294,6 +2328,11 @@
   window.ResourceSystem = {
     AFFLICTIONS,
     ENHANCED_RESOURCE_DEFS,
+    HYPED_IDS,
+    ATTACK_TYPE_IDS: Object.keys(ATTACK_TYPES),
+    punishmentRecoveryMultiplier,
+    getStackEffects,
+    getHypedReserve,
     TIMED_DEBUFFS,
     applyTimedDebuff,
     getTimedDebuff,

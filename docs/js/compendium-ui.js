@@ -170,7 +170,7 @@
   function effectEntryDefinition(id) {
     const definition = window.ResourceSystem?.AFFLICTIONS?.[id];
     if (definition) {
-      const resource = pretty(definition.resource || 'status');
+      const resource = definition.stack ? (definition.enhanced ? 'Stacking buff' : 'Stacking debuff') : pretty(definition.resource || 'status');
       const family = definition.family ? pretty(definition.family) + ' family' : '';
       const tags = Array.isArray(definition.tags) && definition.tags.length
         ? 'Tags: ' + definition.tags.map(pretty).join(', ') + '.' : '';
@@ -191,7 +191,7 @@
       return {
         effectId: id,
         title: definition.name || pretty(id),
-        icon: definition?.resource === 'stamina' ? '◆' : definition?.resource === 'footing' ? '⬡' : '♥',
+        icon: definition?.stack ? '✦' : definition?.resource === 'stamina' ? '◆' : definition?.resource === 'footing' ? '⬡' : '♥',
         iconColor: window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors?.[id],
         kicker: [resource, family].filter(Boolean).join(' · '),
         text: definition.desc || 'A status effect tracked by the resource system.',
@@ -821,7 +821,7 @@
     render();
     if (!window.CompendiumContextLinks && !document.querySelector('script[data-hobunji-compendium-links]')) {
       const script = document.createElement('script'); // Loads the shared menu-description link adapter once, after the Compendium is ready.
-      script.src = 'js/compendium-context-links.js?v=20261220hd98375c';
+      script.src = 'js/compendium-context-links.js?v=20261228he795454';
       script.async = false;
       script.dataset.hobunjiCompendiumLinks = 'true';
       script.onerror = () => debug.errors.push('Contextual Compendium links failed to load');

@@ -174,6 +174,7 @@
     list.innerHTML = '';
     const world = deps.lootShopWorldState();
     renderFarmExpansions(list);
+    window.WagonUI?.renderShop(list, renderCarpenterShopPage);
 
     const planHdr = document.createElement('div');
     planHdr.className = 'shop-section-label';

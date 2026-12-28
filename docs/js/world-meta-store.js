@@ -468,6 +468,10 @@
     },
     saveCropProvenance: (worldId, ledger) => writeField(worldId, 'cropProvenance', ledger), // Same atomic world-field save path used by barn breeding and incubators.
     fiveBlossomsFinder, claimFiveBlossomsFinder, releaseFiveBlossomsFinder,
+    loadWagons(worldId) { // Owned wagons (js/vehicles/wagon-garage.js).
+      try { const list = readWorldField(worldId, 'wagons'); return Array.isArray(list) ? list : []; } catch { return []; }
+    },
+    saveWagons: (worldId, list) => writeField(worldId, 'wagons', list),
     loadStorage,
     saveStorage: (worldId, store) => writeField(worldId, 'storage', store),
     loadPendingSupplyOrders,

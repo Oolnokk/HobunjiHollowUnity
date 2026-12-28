@@ -240,7 +240,7 @@
        window.InputBindings.loadInputBindings() during its own setup. -->
   <script src="js/input-bindings.js?v=20261224h2ece47d"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
-  <script src="js/world-action-input-claims.js?v=20261227h3a6f1bd"></script>
+  <script src="js/world-action-input-claims.js?v=20261228h8028f7d"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
   <script src="js/interaction-targeting.js?v=20261204worldInputAudit1"></script>
   <script src="js/activity-events.js?v=20261213materialAudit5"></script>
@@ -258,7 +258,7 @@
        window.LootRolling.init(...) and .loadLootShopConfig() during its
        own setup, and before every other module whose init(deps) is handed
        window.LootRolling.rollItemStars/starRatingText/etc. -->
-  <script src="js/loot-rolling.js?v=20261222h64287df"></script>
+  <script src="js/loot-rolling.js?v=20261228h46a7b75"></script>
   <!-- Seed planting/crop harvesting, extracted out of game.js. Must load
        before game.js, which calls window.CropPlanting.init(...). -->
   <script src="js/item-acquisition-rarity.js?v=20261114queenPerf1"></script> <!-- Acquisition odds, crop value premiums, and festival ingredient-source rarity. -->
@@ -286,7 +286,7 @@
        window.HudUpdate.refreshItemScroll, so must load after it and before
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
-  <script src="js/action-arc-ui.js?v=20261228h6525870"></script>
+  <script src="js/action-arc-ui.js?v=20261228ha616d65"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -340,7 +340,7 @@
   <noscript><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
-  <script src="config/config.js?v=20261226h7f21eb2"></script>
+  <script src="config/config.js?v=20261228h6fc7475"></script>
   <script src="config/scratchbones-config.js?v=20261228h96798ea"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
@@ -427,7 +427,7 @@
   <script src="js/skeeri-livestock-registration.js?v=20261222ha5e5c07"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261222ha4339b9"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261222h14a1047"></script>
-  <script src="js/animal-attack-mastery.js?v=20261215animalBalanceAudit2"></script>
+  <script src="js/animal-attack-mastery.js?v=20261228he48cd81"></script>
   <script src="js/veteran-wildlife.js?v=20261214wildlifePhase1"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
@@ -477,7 +477,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261225h6de170b"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20261228h984b13e"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -544,8 +544,8 @@
   <script src="js/remote-area-tick.js?v=20261219h2b41d1f"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
-  <script src="js/compendium-discovery.js?v=20261223hfbe98f9"></script>
-  <script src="js/combat/resource-system.js?v=20261223hd2b939a"></script>
+  <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
+  <script src="js/combat/resource-system.js?v=20261228h4a6e23a"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261227h181590c"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -608,7 +608,7 @@
   <!-- Shared timed-effect HUD, skill progression, food processing rules, and
        hearth cooking. These modules own their state/UI and expose narrow
        adapters to game.js. -->
-  <script src="js/effect-buff-bar.js?v=20261223h45b8aed"></script>
+  <script src="js/effect-buff-bar.js?v=20261228h0a57085"></script>
   <script src="js/skill-system.js?v=20261206worldSkillsAudit2"></script>
   <script src="js/perk-system.js?v=20261226h6673887"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
@@ -793,7 +793,7 @@
   <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261227h36e6974"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261228hc931e4f"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261227h2d89dab"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261226hb6216e8"></script>
@@ -854,7 +854,7 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.CarpenterShop.init(...) during its own setup. -->
-  <script src="js/carpenter-shop.js?v=20261130farmRebase1"></script>
+  <script src="js/carpenter-shop.js?v=20261228h920c882"></script>
   <!-- Off-save storage for a per-item "Custom" pattern's motif PNG
        (window.MotifStore) — see the file's own header comment. No deps
        injection and everything on it fails soft, so load order doesn't
@@ -894,7 +894,7 @@
   <script src="config/modular-weapons.js?v=20261217h9d7babe"></script>
   <script src="js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script>
   <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
-  <script src="js/bandit-captain-armaments.js?v=20261225h4aecd69"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
+  <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261227h2508996"></script>
   <script src="js/mail-delivery.js?v=20261226hcea680f"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
@@ -948,6 +948,13 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
+  <script src="js/vehicles/vehicle-defs.js?v=1"></script>
+  <script src="js/vehicles/wagon-sim.js?v=1"></script>
+  <script src="js/vehicles/wagon-deck.js?v=1"></script>
+  <script src="js/vehicles/wagon-prototype.js?v=1"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=1"></script>
+  <script src="js/vehicles/wagon-ui.js?v=1"></script>
+  <script src="js/vehicles/vehicle-summon.js?v=1"></script>
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
@@ -1044,7 +1051,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261227h315eba4"></script>
+  <script src="js/equipment-panel.js?v=20261228h2993f89"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -1136,7 +1143,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261227h07ee1e3"></script>
+  <script src="js/shattercasks.js?v=20261228h54af8ac"></script>
   <script src="js/crate-piles.js?v=20261224h77f9ebd"></script>
   <script src="js/hronal-witch-bombs.js?v=20261224h986dc5d"></script>
   <script src="js/pingdort-flocks.js?v=20261215animalBalanceAudit2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -1811,6 +1818,12 @@
             <div id="farmBreedingPairsNote" class="farm-note"></div>
             <div id="farmBreedingPairsList" class="farm-list"></div>
             <div id="farmLivestockList" class="farm-list"></div>
+          </div>
+
+          <div class="farm-section" id="farmSectionWagons" aria-label="Wagons">
+            <div class="settings-section-title">Wagons</div>
+            <div class="farm-note">Give each wagon a large animal, then hold the mount button outdoors to call it.</div>
+            <div id="farmWagonList" class="farm-list"></div>
           </div>
 
           <div class="farm-section farm-menu-page" id="farmPageProduction" aria-label="Production" data-ctrl-initial-subtab="farmSectionProductionBuildings">
@@ -2808,6 +2821,13 @@
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
+              <div class="settings-name">Wagon Prototype</div>
+              <div class="settings-desc">Spawn (or remove) a box wagon on the current outdoor map to try the driving. Board with the on-screen button or V / D-pad down. Push forward or back to change gait, hold back to brake. Not saved.</div>
+            </div>
+            <button type="button" id="devWagonBtn" class="settings-small-btn">Spawn</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
               <div class="settings-name">Teleport to Empty Test Room</div>
               <div class="settings-desc">Warp to a bare interior room with nothing in it, to see whether this machine can reach 30 fps at all (Debug → Base cost A/B works here too). Press again to warp back to where you were.</div>
             </div>
@@ -3414,7 +3434,7 @@
   <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
-  <script src="js/controller-ui-nav.js?v=20261226ha10c6fb"></script>
+  <script src="js/controller-ui-nav.js?v=20261228hd1f4af4"></script>
   <script src="js/controller-keyboard.js?v=20261226osk1"></script> <!-- Controller on-screen keyboard. -->
   <!-- ◀/▶ stepper buttons beside every <select> so controller players can change any dropdown. -->
   <script src="js/controller-select-steppers.js?v=20261220hc0049bf"></script>

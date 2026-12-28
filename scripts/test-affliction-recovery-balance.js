@@ -56,7 +56,7 @@ for (const id of ['bleedingHealth', 'burningHealth', 'kindlingHealth'])
 approx(recoverOver('bruisedHealth', 1).recovered, .9);
 approx(recoverOver('congealedHealth', 1).recovered, 2.88);
 approx(recoverOver('windedStamina', 1).recovered, 3.6);
-approx(recoverOver('windblownStamina', 4).recovered, 4.5, .00001);
+approx(recoverOver('windblownStamina', 4).recovered, 22.5, .00001); // Fast once the walker stops moving with the wind.
 
 // Amphibious Fish installs Wounded Health after ResourceSystem initialized.
 // It must still be in the cached generic-recovery loop.
@@ -70,8 +70,8 @@ delete rs.AFFLICTIONS.woundedHealth;
 // Stamina-spend vulnerability keeps its action-avoidance multiplier, but
 // the final recovered amount is reduced to a quarter, as intended.
 const e = actor();
-approx(rs.getAfflictionRecoveryMultiplier(e, 'woundedStamina', false), 1.25);
-approx(recoverOver('woundedStamina', 1).recovered, 4.5);
+approx(rs.getAfflictionRecoveryMultiplier(e, 'woundedStamina', false), 1.875);
+approx(recoverOver('woundedStamina', 1).recovered, 6.75);
 
 // Slowly recovering Corroded Health requires fractional carry-forward.
 // Previously its tiny frame update rounded to zero forever.

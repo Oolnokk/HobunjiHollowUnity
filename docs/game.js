@@ -5355,8 +5355,8 @@
 
       // ── Chair sitting (docs/config/furniture-authored seat anchors) ──
       // Same lerp-in/lerp-out shape as beginHarvestInteraction, but
-      // indefinite-duration: the player stays seated (camera zoomed tight,
-      // free 360° look via the 'seated' camera mode) until they explicitly
+      // indefinite-duration: the player stays seated (normal shoulder gameplay
+      // camera and free look) until they explicitly
       // stand, rather than auto-releasing after a fixed timer. See
       // updateSitInteraction's early-return in the main tick and
       // computeActionButtons'/useActiveAction's top-priority sitInteraction
@@ -5538,22 +5538,10 @@
           prevCameraMode: activeCameraMode, prevCameraTarget: activeCameraTarget,
         };
         window.NpcScheduling?.invalidateTargetDecisions?.(); // A newly occupied seat must immediately invalidate cached NPC destinations.
-        activeCameraMode = 'seated';
-        activeCameraTarget = { position: new THREE.Vector3(seat.x, seatAbsoluteWorldY + 0.15, seat.z) };
-        // Start looking at the seated character's BACK rather than whatever
-        // the 'seated' mode's base azimuth happens to be (which has no
-        // relationship to which way the character is actually facing).
-        // updateCameraPosition's own azimuth convention: azimuth=0 sits the
-        // camera due south of the target looking north (see its comment);
-        // targetAngle is in the atan2(z,x) convention facingAngle/player.angle
-        // use elsewhere (0 = +X), so the world direction the character is
-        // FACING is (cos(targetAngle), sin(targetAngle)) in (X,Z) — camera
-        // needs to sit on the OPPOSITE side (the character's back), i.e. at
-        // world azimuth atan2(-cos(targetAngle), -sin(targetAngle)), which
-        // simplifies to 270° − targetAngle(deg).
-        const behindAzimuthDeg = 270 - targetAngle * 180 / Math.PI;
-        cameraAzimuthOffsetDeg = wrapAzimuthDeg(behindAzimuthDeg - (cameraModeConfig('seated').azimuthDeg ?? 0));
-        cameraAngleOffsetDeg = 0;
+        // Keep the same shoulder camera, offsets and pointer-lock as walking.
+        // Its normal follow target already includes the seated avatar's mesh height.
+        if (activeCameraMode !== SHOULDER_SURF_MODE) enterDefaultCameraMode();
+        activeCameraTarget = null;
         return { ok: true, message: 'You sit down.' };
       }
 
@@ -5570,8 +5558,8 @@
         if (s.phase === 'active') {
           facingAngle = s.targetAngle; player.angle = facingAngle;
           // Movement input can't actually move a seated character — redirect
-          // it into rotating the free-look seated camera around them
-          // instead (see the 'seated' camera mode's freeRotate), so the
+          // it into rotating the normal free-look shoulder camera around them
+          // instead, so the
           // same controls still do something useful rather than going dead
           // the instant you sit down. Same keyboard-wins-over-joystick
           // source selection as the normal movement read just above in the
@@ -5598,17 +5586,14 @@
         facingAngle = fromAngle + angleDiff(toAngle, fromAngle) * e;
         player.angle = facingAngle;
         if (e >= 1) {
-          if (s.phase === 'in') { s.phase = 'active'; s.t = 0; }
+          if (s.phase === 'in') {
+            s.phase = 'active'; s.t = 0;
+            window.FamilyMeals?.onPlayerSeated?.(); // Capture arrivals immediately, even just before the meal hour closes.
+          }
           else {
-            enterDefaultCameraMode(s.prevCameraMode);
+            // The gameplay camera never left, so don't reset the player's aim on standing.
+            if (activeCameraMode !== s.prevCameraMode) enterDefaultCameraMode(s.prevCameraMode);
             activeCameraTarget = s.prevCameraTarget ?? null;
-            // enterDefaultCameraMode already snapped these behind the player
-            // when landing back in shoulder-surf — don't stomp that back to
-            // due-south here too.
-            if (activeCameraMode !== SHOULDER_SURF_MODE) {
-              cameraAzimuthOffsetDeg = 0;
-              cameraAngleOffsetDeg = 0;
-            }
             sitInteraction = null;
             window.NpcScheduling?.invalidateTargetDecisions?.(); // A vacated seat is immediately available to NPC planners again.
           }
@@ -12469,6 +12454,7 @@
         playerGaitTravel.area = area;
         playerGaitTravel.x = x;
         playerGaitTravel.y = y;
+        if (typeof window !== 'undefined' && (window.WagonPrototype?.riderFacingRad != null || window.WagonPrototype?.standing)) { gaitSpeed = 0; source = 'carried'; } // Aboard the wagon: its travel is not walking.
         playerGaitTravel.speed = gaitSpeed;
         playerGaitTravel.reportedSpeed = Number.isFinite(reportedTilesPerSecond) ? reportedTilesPerSecond : 0;
         playerGaitTravel.source = source;
@@ -22049,6 +22035,24 @@
         }
       }
 
+      // World-space walk intent for someone up in a wagon bed (js/vehicles/wagon-deck.js): the same camera-relative
+      // input and facing as ordinary walking, without any of its collision or physics.
+      function wagonBedWalkIntent(dt) {
+        const keys = getKeyboardVector();
+        let ix = keys.active ? keys.x : input.x, iy = keys.active ? keys.y : input.y;
+        if (window.RangedWeapons?.movementDirectionMultiplier?.(player) === -1) { ix = -ix; iy = -iy; }
+        const length = Math.hypot(ix, iy);
+        const strength = length > 0.08 ? (keys.active ? 1 : Math.min(1, length)) : 0;
+        if (strength) { ix /= length; iy /= length; } else ix = iy = 0;
+        if (activeCameraMode === SHOULDER_SURF_MODE && strength) {
+          const aim = shoulderPerspectiveFacingAngle(), s = Math.sin(aim), c = Math.cos(aim);
+          [ix, iy] = [-ix * s - iy * c, ix * c - iy * s];
+        }
+        player.inputX = ix; player.inputY = iy; player.inputStrength = strength;
+        updatePlayerLocomotionFacing(dt, ix, iy, strength);
+        return { x: ix, y: iy, strength };
+      }
+
       function updateMovement(dt) {
         player._cookieFinalSweep = false; // A skipped Combat.update cannot leak the previous frame's completion receipt.
         player._comboPursuitFinalSweep = false;
@@ -22129,6 +22133,7 @@
         if (sitInteraction) { updateSitInteraction(dt); return; }
         if (window.Fishing?.state?.active) return;
         if (window.MusicMinigame?.state?.active) return;
+        if (window.WagonPrototype?.update(dt)) return; // Dev wagon prototype (js/vehicles/wagon-prototype.js): seated riders do not walk.
         if (window.Mounts?.rideState === 'mounted') { window.Mounts.updateMountedMovement(dt); return; }
         if (player._knockbackLedgeFall) { advanceKnockbackLedgeFall(player, dt); return; }
         // Zero-Footing ragdoll/prone — see enterProneIfFootingDepleted above
@@ -24247,9 +24252,13 @@
       function currentPlayerInteractionRay() {
         if (menuOpen || farmEditMode || dialogueOpen || sitInteraction ||
             window.Fishing?.state?.active || window.MusicMinigame?.state?.active) return null;
+        return sampleGameplayInteractionRay(); // Only the dedicated bowl action can use this same ray while seated.
+      }
+
+      function sampleGameplayInteractionRay() {
         // Desktop normal-camera interactions follow the cursor; mobile and shoulder use the center.
         const ndc = !isDesktop || activeCameraMode === SHOULDER_SURF_MODE ? currentCombatReticleNDC() : _mouseNDC;
-        return window.InteractionTargeting.sampleCameraRay(camera, ndc, _shoulderSurfReticleRaycaster); // Shared immutable snapshot; never use the muzzle-convergence ray for interaction.
+        return window.InteractionTargeting.sampleCameraRay(camera, ndc, _shoulderSurfReticleRaycaster);
       }
 
       // World-space head origin used by every player-authored convergence ray.
@@ -25754,7 +25763,7 @@
           }
         }
         const baseDistance = (modeCfg.distanceTiles ?? 14) / effectiveZoomScale * cutsceneZoomMul;
-        let distance = dialogueZoomActive() ? baseDistance / dialogueZoomFactor() : baseDistance;
+        let distance = dialogueZoomActive() ? baseDistance / dialogueZoomFactor() : baseDistance * (window.WagonPrototype?.cameraDistanceScale || 1);
         const angle = THREE.MathUtils.degToRad((modeCfg.angleFromGroundDeg ?? 32.73) + clampCameraPitchOffsetDeg(cameraAngleOffsetDeg, modeCfg.angleFromGroundDeg ?? 32.73));
         const azimuth = THREE.MathUtils.degToRad((modeCfg.azimuthDeg ?? 0) + cameraAzimuthOffsetDeg
           + (window.FeyIllusions?.cameraYawDeg?.(player) || 0)); // Rendered camera and movement bearing share the same hallucinated turn.
@@ -25785,6 +25794,7 @@
           activeCameraMode === SHOULDER_SURF_MODE && !portraitAim && !cutscenePreviewActive && !dialogueZoomActive() && !window.__mapEditorOrbitActive && !window.DevInspectTools?.ownsCamera?.(),
           performance.now()); // Existing camera update owns the lift; the actual camera ray automatically targets revealed surface items.
         if (surfaceView) { lookY += surfaceView.lift; distance *= surfaceView.distanceScale; }
+        lookY += window.WagonPrototype?.cameraLiftTiles || 0;
         const melodyFrame=window.MelodyCameraFraming?.update?.({
           area:currentArea,playerX:player.x/TILE,playerZ:player.y/TILE,camera,
           baseTarget:{x:lookAtX,y:lookY,z:lookAtZ},baseDistance:distance,azimuth,angle,
@@ -25818,7 +25828,7 @@
         // Very short ground-limited booms need a smaller near plane to keep
         // the nearby character visible; other modes retain the normal plane.
         camera.near = _cameraBoomDebug ? Math.min(0.1, Math.max(0.01, _cameraBoomDebug.solvedDistance * 0.2)) : 0.1;
-        camera.fov = (modeCfg.fovDeg ?? 42)+(melodyFrame?.fovExtra||0)+(window.Mounts?.cameraFovKickDeg||0); // Authored mode FOV, plus melody framing and the galloping mount's rush.
+        camera.fov = (modeCfg.fovDeg ?? 42)+(melodyFrame?.fovExtra||0)+(window.Mounts?.cameraFovKickDeg||0)+(window.WagonPrototype?.cameraFovKickDeg||0); // Authored mode FOV, plus melody framing and the galloping mount's rush.
         camera.aspect = cameraContainerAspect();
         camera.updateProjectionMatrix();
         window.DialogueCameraFraming?.apply(camera, !!portraitAim);
@@ -28961,6 +28971,7 @@
         // independent lerps. Mounting/dismounting states intentionally keep
         // the transition positioning above.
         if (!pairedPoseLocked) window.Mounts?.pinMountedRiderMesh(playerMesh, mountSeatLift); // Ignore ordinary saddle pin while an exclusive body pose is active.
+        if (!pairedPoseLocked) window.WagonPrototype?.pinRider(playerMesh);
         const shadowSurfaceY = player._freeJump && !supportedJump
           ? (window.HobunjiWalkableElevation?.worldSurfaceTopAt?.(wx, wz, activeSurfaceYAtWorld(wx, wz), currentArea,
               Number.isFinite(player.physicalFeetY) ? player.physicalFeetY : Infinity) ?? activeSurfaceYAtWorld(wx, wz))
@@ -28995,6 +29006,14 @@
           playerFacing = window.PerpRotation.clampedRotation(player.perpState, playerFacing, chairFacing, playerCameraPerps(), 0.18);
           playerMesh.rotation.y = playerFacing;
           if (playerLegs?.group) playerLegs.group.rotation.y = chairFacing - playerFacing;
+        } else if (window.WagonPrototype?.riderFacingRad !== null && window.WagonPrototype?.riderFacingRad !== undefined) {
+          // Seated on the wagon: face along it like a chair sitter, so look input and the travel dead zone cannot flick the portrait.
+          const seatFacing = -window.WagonPrototype.riderFacingRad + Math.PI / 2;
+          player.perpState ||= {};
+          window.PerpRotation.setMovementHint(player.perpState, null);
+          playerFacing = window.PerpRotation.clampedRotation(player.perpState, playerFacing, seatFacing, playerCameraPerps(), 0.18);
+          playerMesh.rotation.y = playerFacing;
+          if (playerLegs?.group) playerLegs.group.rotation.y = seatFacing - playerFacing;
         } else if (mountRideEntity && mountRideState !== 'rushingIn' && mountRideState !== 'rushingOut') {
           // Glued to a mount (same guard as mountSeatLift above): track the
           // mount's own PNG-plane rotation (c.pngRot, kept current every
@@ -29072,7 +29091,7 @@
           normalDeg: sitInteraction.seatNormalDeg,
           footprintHalfDepth: sitInteraction.seatFootprintHalfDepth,
           anchorZ: sitInteraction.seatAnchorZ,
-        } : undefined;
+        } : window.WagonPrototype?.seatedPose();
         // Stagger/Footing ragdoll playback (docs/js/combat/impact-ragdoll-
         // playback.js) owns both legs and playerMesh's tilt/height for as
         // long as it's active/holding — skip the normal gait solve entirely
@@ -29083,6 +29102,10 @@
         if (pairedPoseLocked) { /* Kiss/dance solves its own actual legs at the pre-render checkpoint. */ }
         else if (window.ImpactRagdollPlayback?.isActive()) window.ImpactRagdollPlayback.update(dt);
         else if (window.PlayerCrawl?.isActive?.() && playerLegs) window.PlayerCrawl.applyLegs(playerLegs); // Downed crawl poses the legs itself (js/player-crawl.js).
+        else if (window.WagonPrototype?.standing && playerLegs) { // Walking the wagon bed: stand, then reach each foot to it.
+          playerLegs.update(dt, 0, false, undefined, { combat: isPlayerInCombat() });
+          window.WagonPrototype.poseDeckLegs(playerLegs, playerMesh.rotation.y + playerLegs.group.rotation.y, dt);
+        }
         else playerLegs?.update(dt, gaitSpeed, legsSuppressed, seatedPose, {
           combat: isPlayerInCombat() || player.lunging,
           allowSpeedRun: true,
@@ -29091,7 +29114,7 @@
             || ordinaryLungeHopY > 0.03 || (Number.isFinite(player.lungeFlightWorldY) && player.lungeFlightWorldY > groundedTargetY + 0.03)
             || !!player._knockbackLedgeAir || !!player._knockbackLedgeFall
             || (player.climbing && player.climbSurfaceEndY < player.climbSurfaceStartY)
-            || (!player.climbing && !player.onBranch && !player.onClimbSurface && playerMesh.position.y > groundedTargetY + 0.12),
+            || (window.WagonPrototype?.riderFacingRad == null && !player.climbing && !player.onBranch && !player.onClimbSurface && playerMesh.position.y > groundedTargetY + 0.12),
           directionX: player.lungeDirX, directionZ: player.lungeDirY,
         });
       }
@@ -30193,7 +30216,8 @@
         window.BandageSystem?.update?.(dt, paused); // Heal after gameplay damage using the same clock/pause state as combat.
 
         // ── Camera smooth follow ─────────────────────────────────
-        const targetPosition = activeCameraTarget?.position;
+        const wagonTarget = activeCameraTarget ? null : window.WagonPrototype?.cameraTarget; // Aboard, the view follows the draft animal.
+        const targetPosition = activeCameraTarget?.position || wagonTarget;
         const wx = targetPosition ? targetPosition.x : player.x / TILE;
         const wz = targetPosition ? targetPosition.z : player.y / TILE;
         // Shoulder-surf tracks the actual rendered player mesh height rather
@@ -30205,7 +30229,8 @@
         const wy = targetPosition ? targetPosition.y
           : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY());
         const dialogueFollowAlpha = updateDialogueCameraFraming(dt); // Orbits the dialogue camera onto the NPC's face side before this frame's updateCameraPosition().
-        const camLerp = dialogueFollowAlpha ?? cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
+        const followLerp = cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
+        const camLerp = dialogueFollowAlpha ?? (wagonTarget ? 1 - Math.pow(1 - Math.max(followLerp, 0.22), dt * 60) : followLerp); // Frame-rate independent; a slow lerp would slide back to the rider at a gallop.
         camTargetX += (wx - camTargetX) * camLerp;
         camTargetZ += (wz - camTargetZ) * camLerp;
         camTargetY += (wy - camTargetY) * camLerp;
@@ -32385,9 +32410,17 @@
 
       // Mobile mirror of the V key / D-pad down 'toggleMount' action —
       // .active is kept in sync with rideState in window.Mounts.updateMountRide.
-      btnCallMount?.addEventListener('pointerdown', ev => {
-        ev.preventDefault();
-        tapGameplayInput('toggleMount', 'touch-mount:' + ev.pointerId, ev);
+      // Tap calls/dismisses; holding opens the vehicle arch (js/vehicles/vehicle-summon.js), so drag to pick.
+      window.GameplayInputRouter.bindPointerGesture(btnCallMount, 'toggleMount', 'touch-mount', {
+        press: ev => {
+          if (areaLoadingGeneration()) return false;
+          try { btnCallMount.setPointerCapture(ev.pointerId); } catch (error) { /* Capture is optional. */ }
+          runInputAction('toggleMount', 'press', 'touch-mount:' + ev.pointerId, ev);
+          ev.preventDefault();
+        },
+        move: ev => window.VehicleSummon?.move(ev.clientX, ev.clientY),
+        release: ev => window.VehicleSummon?.release('touch-mount:' + ev.pointerId),
+        cancel: () => window.VehicleSummon?.cancel(),
       });
 
       let mobileAutoTargetWasInCombat = false; // Edge tracking allows explicit prey targeting outside an encounter.
@@ -32898,6 +32931,7 @@
           actionHeldDown = false;
         }
         if (ordinaryThrownPresses.delete(source)) window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('input-canceled');
+        if (actionId === 'toggleMount') window.VehicleSummon?.cancel();
         const selector = actionId === 'action3' ? potionAction3Press : actionId === 'action2' ? rangedAmmoAction2Press : actionId === 'toolSelect' ? toolSelectPress : null; // Never commit a held selector on disconnect or focus loss.
         if (selector?.down) {
           if (selector.timer) clearTimeout(selector.timer);
@@ -33115,6 +33149,7 @@
             && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (phase === 'release') {
           // The original held interaction wins over any newly opened modal, farm planner or equipment selection.
+          if (actionId === 'toggleMount') { window.VehicleSummon?.release(source); return; }
           if (dispatchWorldInputClaim(actionId,'release',source) || dispatchWorldInputClaim(actionId,'release','farmwork:'+source)) return;
           if (window.DevMapFurniture?.handleGameplayAction?.(actionId,'release') || window.WallOrnamentPlacement?.handleGameplayAction?.(actionId,'release')) return;
           if (campfireActionPresses.delete(actionId)) { window.WildernessCampfire?.endInteractionHold?.(actionId); return; }
@@ -33342,7 +33377,7 @@
         if (actionId === 'dodge') { performContextAction(); return; }
         if (actionId === 'jump') { performJumpAction(); return; }
         if (actionId === 'crouch') { window.PlayerCrouch?.toggle(); return; }
-        if (actionId === 'toggleMount') { window.Mounts?.toggleMount(); return; }
+        if (actionId === 'toggleMount') { window.VehicleSummon?.press(source); return; }
         if (actionId === 'lockOn') { toggleLockOn(); return; }
         if (actionId === 'swapTarget') {
           const aimAngle = controllerLookActive ? controllerLookAngle
@@ -33896,6 +33931,7 @@
         const dir = e.deltaY > 0 ? 1 : -1;
         if(window._desktopSelectionArc?.entryControllerStick?.()){e.preventDefault();return true;} // A mouse wheel cannot navigate or zoom during a controller-owned world hold.
         if(heldOverflowSelection){e.preventDefault();window._desktopSelectionArc?.scrollEntries(-dir);return true;}
+        if (window._desktopSelectionArc?.currentMode?.()?.startsWith('entries:vehicle-')) { e.preventDefault(); window._desktopSelectionArc.scrollEntries(-dir); return true; } // Mount button held: the wheel picks a vehicle.
         const heldEntrySelectorKind = window._desktopSelectionArc?.heldSelectionKind?.(); // Includes keyboard/controller and pointer-held action buttons.
         if (isDesktop && (potionAction3Press.down || heldEntrySelectorKind === 'potions')) {
           e.preventDefault();
@@ -35048,6 +35084,47 @@
 
       // The shoulder camera follows a ridden mount's intended heading (js/mounted-camera-follow.js).
       // It reads only Mounts.intendedHeading and adds its changes to cameraAzimuthOffsetDeg, so free-look is kept.
+      // Owned wagons, their menus and the mount button's vehicle arch live in js/vehicles/.
+      window.WagonGarage?.init({
+        inventory, showToast, clampInventoryStack, buildInventoryGrid, saveMemberWorldData,
+        loadWagons: () => window.WorldMetaStore.loadWagons(_tothalWorldId()),
+        saveWagons: list => window.WorldMetaStore.saveWagons(_tothalWorldId(), list),
+        loadLivestock: _loadWorldLivestock,
+        canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
+        itemLabel: key => ITEM_DEFS[key]?.label || key,
+      });
+      window.WagonUI?.init({ showToast });
+      window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
+      window.WagonPrototype?.init({
+        walkIntent: wagonBedWalkIntent,
+        TILE,
+        player,
+        input,
+        getKeyboardVector,
+        canOccupyAt,
+        makeCreatureEntity,
+        updateCreatureMesh,
+        updateCreatureAnimFrame,
+        despawnCreature,
+        makeGenotype: kind => window.CreatureGenetics.makeDefaultGenotype(kind),
+        tileSpeedAt,
+        isShoulderSurfMode: () => activeCameraMode === SHOULDER_SURF_MODE,
+        surfaceY: activeSurfaceYAtWorld,
+        getActiveGrid: () => window.GridTileAccessors.getActiveGrid(),
+        getActiveScene: () => window.GridTileAccessors.getActiveScene(),
+        getCurrentArea: () => currentArea,
+        isOutdoorArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
+        isDeepTile: type => CARVED_TILE_TYPES.has(type) && type !== TileType.RAISED,
+        isRoadTile: type => type === TileType.PATH,
+        cameraFacingAngleRad,
+        faceCameraAlong: heading => { // Shoulder cam looks down the road on boarding.
+          cameraAzimuthOffsetDeg = wrapAzimuthDeg(-heading * 180 / Math.PI - 90 - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0));
+          _cachedPerspectiveTargetAt = -1;
+        },
+        hipHeight: () => (Number(playerLegs?.standingPosteriorY) || playerAttachmentAnchorY('posterior') || 0) * (Number(playerMesh?.scale?.y) || 1),
+        showToast,
+        closeMenu,
+      });
       window.MountedCameraFollow?.init({
         isGameplayCamera: () => activeCameraMode === SHOULDER_SURF_MODE && !characterViewMode.enabled && !dialogueOpen
           && !cutscenePreviewActive && !window.AuthoredCutsceneRuntime?.isActive?.()
@@ -36101,10 +36178,9 @@
           || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
         npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,
         walker: id => npcWalkers.find(walker => !walker._doorstepVisitor && walker.rec?.id === id), // Table service watches the spouse arrive.
-        seatedAim: () => {
-          const pointer = isDesktop && activeCameraMode !== SHOULDER_SURF_MODE;
-          return { pointer, ray: window.InteractionTargeting.sampleCameraRay(camera, pointer ? _mouseNDC : currentCombatReticleNDC(), _shoulderSurfReticleRaycaster) };
-        },
+        seatedAim: () => ({ ray: sampleGameplayInteractionRay() }), // Same real camera ray as ordinary world interactions.
+        getCurrentArea: () => currentArea, // Bowl interaction is limited to its actual room.
+        canUseBowl: () => sitInteraction?.phase === 'active' && !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0 && !areaLoadingGeneration() && !window.ControllerUI?.isActive?.(), // Match the seated world-action gate.
       });
       window.MealPrompt?.init?.({ // Questions asked over whatever menu is open (js/meal-prompt.js): it is left as it was.
         hold: () => {
@@ -36555,7 +36631,8 @@
         cancelRuinSeat: () => { // A forced reroll/exit must not carry an old seat or camera into a different scene.
           if (sitInteraction?.furnitureKey !== 'ruinStoneBench') return;
           const previous = sitInteraction; sitInteraction = null;
-          enterDefaultCameraMode(previous.prevCameraMode); activeCameraTarget = previous.prevCameraTarget ?? null;
+          if (activeCameraMode !== previous.prevCameraMode) enterDefaultCameraMode(previous.prevCameraMode);
+          activeCameraTarget = previous.prevCameraTarget ?? null;
           window.NpcScheduling?.invalidateTargetDecisions?.();
         },
         canUseAreaNavigation: areaNavigationAvailable, // Native ruin doors use the same player/modal eligibility gate.

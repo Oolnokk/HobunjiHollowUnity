@@ -114,7 +114,7 @@ assert.equal(ES.flourishForSlot('tap1', 'sword'), 'sicced');
 assert.equal(ES.flourishForSlot('tap2', 'sword'), 'fury', '3. each slot holds its own Flourish');
 assert.equal(ES.flourishForSlot('hold1', 'sword'), null);
 ES.setFlourish('sword', 'tap1', 'moralized');
-assert.equal(ES.flourishForSlot('tap1', 'sword'), 'moralized', 'one Flourish per slot: setting replaces');
+assert.equal(ES.flourishForSlot('tap1', 'sword'), 'fury', 'one Flourish per slot: setting replaces');
 assert.ok(saves > 0, 'enchantment edits persist through saveGearInventory');
 
 // 1. Two Base enchantments operate simultaneously on one hit.
@@ -127,13 +127,13 @@ assert.ok(RS.getAffliction(enemy, 'frostbittenStamina') > 0, '1. Frostbitten app
 
 // ── 9-11: Immundanity ─────────────────────────────────────────────
 function immFor(state) { gear = { weaponEnchantments: { w: state } }; return ES.getWeaponImmundanity('w'); }
-// Planes: sicced=Kanthic fury=Hronal moralized=Tothal resolve=Ohthic frostbitten=Tothal burning=Hronal mirrored=Kanthic livingGust=Tothal livingFlame=Hronal
+// Planes: sicced=Kanthic fury=Hronal stormRenewal=Tothal resolve=Ohthic frostbitten=Tothal burning=Hronal mirrored=Kanthic livingGust=Tothal livingFlame=Hronal
 assert.equal(immFor({ base: ['frostbitten'], flourishes: {} }), 1, 'Tothal 1 → 1');
 assert.equal(immFor({ base: ['frostbitten', 'burning'], flourishes: {} }), 0, '9. Tothal + Hronal cancel');
-assert.equal(immFor({ base: ['frostbitten'], flourishes: { tap1: 'moralized', tap2: 'fury' } }), 1, 'Tothal 2, Hronal 1 → 1');
-assert.equal(immFor({ base: ['frostbitten', 'burning'], flourishes: { tap1: 'moralized', tap2: 'fury' } }), 0, '11. Tothal 2, Hronal 2 → 0 (one-for-one, not Cartesian)');
-assert.equal(immFor({ base: ['burning'], flourishes: { tap1: 'moralized' } }), 0, 'Moralized cancels Hronal');
-assert.equal(ES.planarCounts('w').Tothal, 1, 'Moralized has Tothal presentation');
+assert.equal(immFor({ base: ['frostbitten'], flourishes: { tap1: 'stormRenewal', tap2: 'fury' } }), 1, 'Tothal 2, Hronal 1 → 1');
+assert.equal(immFor({ base: ['frostbitten', 'burning'], flourishes: { tap1: 'stormRenewal', tap2: 'fury' } }), 0, '11. Tothal 2, Hronal 2 → 0 (one-for-one, not Cartesian)');
+assert.equal(immFor({ base: ['burning'], flourishes: { tap1: 'stormRenewal' } }), 0, 'Storm Renewal cancels Hronal');
+assert.equal(ES.planarCounts('w').Tothal, 1, 'Storm Renewal has Tothal presentation');
 assert.equal(immFor({ base: ['ancestralSight'], flourishes: { tap1: 'sicced' } }), 0, 'Sicced cancels Ohthic');
 assert.equal(ES.planarCounts('w').Kanthic, 1, 'Sicced has Kanthic presentation');
 assert.equal(immFor({ base: ['mirrored', 'ancestralSight'], flourishes: {} }), 0, '10. Kanthic + Ohthic cancel');
@@ -145,14 +145,14 @@ assert.equal(ES.planarCounts('w').Ohthic, 0, 'Living Gust is no longer Ohthic');
 assert.equal(immFor({ base: ['frostbitten', 'mirrored'], flourishes: { tap1: 'sicced' } }), 3, 'Tothal 1, Kanthic 2 → 3');
 assert.equal(ES.getEnchantmentPowerMultiplier('w'), 1.3, '12. +10% enchantment power per Immundanity');
 assert.ok(Math.abs(ES.getMasteryPowerMultiplier('w') - 0.7) < 1e-9, '12. −10% mastery power per Immundanity');
-gear = { weaponEnchantments: { w: { base: ['frostbitten', 'mirrored'], flourishes: { tap1: 'sicced', tap2: 'moralized', hold1: 'sicced', hold2: 'moralized' } } } };
+gear = { weaponEnchantments: { w: { base: ['frostbitten', 'mirrored'], flourishes: { tap1: 'sicced', tap2: 'stormRenewal', hold1: 'sicced', hold2: 'stormRenewal' } } } };
 assert.equal(ES.getWeaponImmundanity('w'), 6);
 assert.ok(Math.abs(ES.getMasteryPowerMultiplier('w') - 0.4) < 1e-9);
-gear.weaponEnchantments.w.flourishes = { tap1: 'sicced', tap2: 'moralized', hold1: 'sicced', hold2: 'moralized' };
+gear.weaponEnchantments.w.flourishes = { tap1: 'sicced', tap2: 'stormRenewal', hold1: 'sicced', hold2: 'stormRenewal' };
 gear.weaponEnchantments.w.base = ['frostbitten', 'mirrored'];
 // Force a huge Immundanity through the fallback-free path: mastery never negative.
 const hugeKey = 'huge';
-gear.weaponEnchantments[hugeKey] = { base: ['frostbitten', 'mirrored'], flourishes: { tap1: 'sicced', tap2: 'moralized', hold1: 'sicced', hold2: 'moralized' } };
+gear.weaponEnchantments[hugeKey] = { base: ['frostbitten', 'mirrored'], flourishes: { tap1: 'sicced', tap2: 'stormRenewal', hold1: 'sicced', hold2: 'stormRenewal' } };
 assert.ok(ES.getMasteryPowerMultiplier(hugeKey) >= 0, 'mastery multiplier never negative');
 
 // 12. Immundanity scales only mastery-derived effects (combat-progression), not perks.
@@ -167,12 +167,13 @@ assert.ok(Math.abs(magicTotal - plainTotal * 0.8) < 1e-9, '12. mastery-derived e
 
 // ── 4-8: Flourish trigger qualification ───────────────────────────
 reset();
-ES.setFlourish('sword', 'tap1', 'moralized');
-ES.setFlourish('sword', 'tap2', 'moralized');
-ES.setFlourish('sword', 'hold1', 'moralized');
-ES.setFlourish('sword', 'hold2', 'moralized');
-const moralized = () => RS.getAffliction(player, 'moralizedStamina');
-const clearMoralized = () => RS.removeAffliction(player, 'moralizedStamina', 999);
+ES.setFlourish('sword', 'tap1', 'resolve');
+ES.setFlourish('sword', 'tap2', 'resolve');
+ES.setFlourish('sword', 'hold1', 'resolve');
+ES.setFlourish('sword', 'hold2', 'resolve');
+const MORALIZED_IDS = ['resoluteHealth', 'resoluteFooting'];
+const moralized = () => MORALIZED_IDS.reduce((sum, id) => sum + RS.getAffliction(player, id), 0);
+const clearMoralized = () => MORALIZED_IDS.forEach(id => RS.removeAffliction(player, id, 999));
 for (const step of [1, 2]) {
   CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboStep: step, comboFinisher: false }), { target: enemy, actualDamage: 5 });
 }
@@ -215,6 +216,8 @@ assert.match(log(), /Defensive Flourish triggered on block/);
 clearMoralized();
 CAE.defensive({ attacker: player, abilityId: 'counterShield', defensiveResult: 'nearHitDodge', target: enemy });
 assert.ok(moralized() > 0, '8. near-hit dodge triggers the Defensive Flourish');
+
+clearMoralized(); // Resolve reserves must not absorb later Footing costs.
 
 // ── Quick Attack stackable percentage debuffs + Bleedout ──────────
 const quickSharpTree = context.CombatProgression.getTree('opportunistJab', 'sharp'); // Level-three options preserve the first cooldown-debuff indexes and append the broader pool.
@@ -313,11 +316,11 @@ assert.equal(RS.getAffliction(bleedTarget, 'bleedingHealth'), 0);
 // ── 15: Moralized / Resolute 3:1 ──────────────────────────────────
 reset();
 const p2 = makeEntity();
-RS.addEnhancedResource(p2, 'moralizedStamina', 4);
-const pay = RS.spendStamina(p2, 12, 'test');
-assert.equal(RS.getAffliction(p2, 'moralizedStamina'), 0, '15. 4 Moralized consumed');
+RS.addEnhancedResource(p2, 'unshackledStamina', 4);
+const pay = RS.spendStamina(p2, 12, 'test', { actionKind: 'combatCombo' });
+assert.equal(RS.getAffliction(p2, 'unshackledStamina'), 0, '15. 4 Unshackled consumed');
 assert.equal(pay.enhancedPaid, 12);
-assert.equal(p2.stamina, 100, '15. 4 Moralized paid all 12 Stamina');
+assert.equal(p2.stamina, 100, '15. 4 Unshackled paid all 12 Stamina');
 RS.addEnhancedResource(p2, 'resoluteFooting', 2);
 RS.spendFooting(p2, 9, 'hit');
 assert.equal(p2.footing, 97, '15. 2 Resolute Footing absorb 6 of 9 Footing loss');
@@ -328,15 +331,17 @@ assert.equal(p2.health, 100, '15. 5 Resolute Health absorb 15 Health loss');
 // ── 14: Furious Stamina snapshots the amount before payment ────────
 const p3 = makeEntity();
 RS.addEnhancedResource(p3, 'furiousStamina', 6);
-RS.addEnhancedResource(p3, 'moralizedStamina', 10);
+RS.addEnhancedResource(p3, 'unshackledStamina', 10);
 const charge = RS.spendStamina(p3, 12, 'charge', { actionKind: 'offensiveHeldCharge' });
-assert.equal(charge.consumed[0].id, 'furiousStamina', 'Furious outranks Moralized only for an action it benefits (priority mechanism, not a one-off check)');
+assert.equal(charge.consumed[0].id, 'furiousStamina', 'Furious pays before Unshackled only for an action it benefits (priority mechanism, not a one-off check)');
 assert.ok(Math.abs(charge.tempoMultiplier - 1.12) < 1e-9, '14. pre-payment 6 Furious points give +12% tempo');
 const walk = makeEntity();
 RS.addEnhancedResource(walk, 'furiousStamina', 6);
-RS.addEnhancedResource(walk, 'moralizedStamina', 10);
+RS.addEnhancedResource(walk, 'unshackledStamina', 10);
 const ordinary = RS.spendStamina(walk, 12, 'dodge');
-assert.equal(ordinary.consumed[0].id, 'moralizedStamina', 'Moralized is used first for ordinary costs');
+assert.equal(ordinary.consumed.length, 0, 'a dodge spends neither attack buff');
+const comboPayment = RS.spendStamina(walk, 12, 'combo', { actionKind: 'combatCombo' });
+assert.equal(comboPayment.consumed[0].id, 'unshackledStamina', 'Unshackled pays for its own attack type');
 assert.equal(ordinary.tempoMultiplier, 1, '14. no acceleration outside offensive held actions');
 
 // ── 16: Mirrored uses actual damage ───────────────────────────────
@@ -926,14 +931,14 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(fey.ensureBuffProvider(),true,'HUD registration stays idempotent');
   assert.equal(typeof feyBuffProvider,'function');
   const feyIds=Object.keys(ES.DEFINITIONS).filter(id=>ES.DEFINITIONS[id].alignment==='Fey');
-  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedPulse','feyPanicPulse'].sort());
+  same(feyIds.sort(),['feyDementedStamina','feyPanickedStamina','feyTurnabout','feyHypedPulse','feyEchoedPulse','feyPanicPulse'].sort());
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   for(const id of ['feyDementedStamina','feyPanickedStamina'])assert.equal(ES.addBase('fey-testing-blade',id),true);
   assert.equal(ES.setFlourish('fey-testing-blade','tap1','feyPanicPulse'),true);
   assert.equal(ES.getWeaponImmundanity('fey-testing-blade'),0);
   const migrated=ES.cleanWeaponState({base:['feyPhantomWound','burning'],flourishes:{tap1:'feyMazeStep'}});
   same(migrated.base,['feyDementedStamina','burning'],'old Fey Base remaps on load');
-  assert.equal(migrated.flourishes.tap1,'feyHypedPulse','old Fey Flourish remaps on load');
+  assert.equal(migrated.flourishes.tap1,'feyEchoedPulse','old Fey Flourish remaps on load');
   gear.weaponEnchantments['fey-mixed']=migrated;
   assert.equal(ES.getWeaponImmundanity('fey-mixed'),1,'ordinary Hronal still counts');
   assert.equal(fey.potency('fey-mixed'),1,'Fey ignores positive Immundanity');
@@ -1146,8 +1151,9 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert(Math.abs(hypedVisuals[1].duration-.15)<1e-6,'second authored animation runs at exactly double speed');
   hypedStages[1].onStrike(); // A second independently tested hit, not a copy of first on-hit damage.
   assert(secondary,'Hyped paid attack strikes independently a second time');
-  assert.equal(secondary.damage,4,'8 Hyped stamina produces a 16%-power second strike');
-  assert.equal(secondary.knockback,16,'secondary knockback scales with the same factor');
+  assert(Math.abs(secondary.damage-14.5)<1e-6,'8 Hyped stamina: each of the two strikes is half of 116% of 25');
+  assert(Math.abs(echo.modifiers.damage-.58)<1e-6,'the first strike is scaled to the same share');
+  assert(Math.abs(secondary.knockback-58)<1e-6,'knockback is split the same way');
   hypedStages[1].onComplete?.();
   assert.equal(context.FeyHypedAttacks.isReplaying(player),false,'the completed second strike releases its input lock');
   assert.equal(context.FeyHypedAttacks.debugSnapshot().replayCount,1,'second impact is recorded once');
@@ -1215,8 +1221,8 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert(Math.abs(hypedVisuals.at(-1).duration-.15)<1e-6,'second authored visual retains the accelerated first duration');
   secondary=null;
   equallyFastEcho.onStrike();
-  assert(Math.abs(secondary?.damage-3.2)<1e-6,'4 Hyped points copy 8% of the mastered first hit (40), not the weaker 15 base damage');
-  assert(Math.abs(secondary?.knockback-16)<1e-6,'Hyped also copies 8% of the fully mastered first 200 knockback');
+  assert(Math.abs(secondary?.damage-40)<1e-6,'the second strike matches what the first dealt (40), not the weaker 15 base damage');
+  assert(Math.abs(secondary?.knockback-200)<1e-6,'and the same knockback');
   equallyFastEcho.onComplete?.();
   for(const file of ['combat-combo.js','combat-quickattacks.js','combat-flurry.js','combat-charged-breaker.js']) {
     const source=fs.readFileSync('docs/js/combat/'+file,'utf8'); // Tests each actual ability's stage-tempo integration, not only a mocked combat facade.
@@ -1280,10 +1286,10 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   npcSecond.onComplete(npcSecond);
   assert.equal(npcStrikeCount,2,'same authored NPC attack executes two independent actual strikes');
   assert.equal(npcComplete,1,'NPC authored completion runs once, after both strikes');
-  assert.equal(npcResults[0].damage,40);
-  assert(Math.abs(npcResults[1].damage-6.4)<.00001,'8 Hyped points copy 16% of actual first NPC damage');
-  assert(Math.abs(npcResults[1].knockback-32)<.00001,'NPC secondary knockback respects the same ratio');
-  assert(Math.abs(npcResults[1].opts.afflictionBonuses.bleedingHealth-.32)<.00001,'NPC second status magnitude copies committed original');
+  assert(Math.abs(npcResults[0].damage-23.2)<.00001,'each NPC strike is half of 116% of the 40 damage');
+  assert(Math.abs(npcResults[1].damage-23.2)<.00001,'the second NPC strike matches the first');
+  assert(Math.abs(npcResults[1].knockback-116)<.00001,'knockback is split the same way');
+  assert(Math.abs(npcResults[1].opts.afflictionBonuses.bleedingHealth-1.16)<.00001,'NPC second status magnitude copies committed original');
   assert.equal(npcResults[1].opts.footingDamageMultiplier,1.4,'Footing effect does not get incorrectly multiplied by the ratio twice');
   assert.equal(npc._feyHypedNpcSequence,undefined,'completed NPC attacks release all target snapshots and stage state');
 
@@ -1301,7 +1307,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   catchNpc.onStrike(catchNpc);
   catchNpc.onComplete(catchNpc);
   assert.equal(npcResults.length,1,'second NPC strike can catch a target that dodged the original');
-  assert(Math.abs(npcResults[0].damage-4)<.00001,'a fresh second NPC hit is 10% power with 5 Hyped points');
+  assert(Math.abs(npcResults[0].damage-22)<.00001,'a missed first strike loses its half; the second still lands its own');
 
   // A target changed to another map after a valid first strike is never
   // damaged by the still-scheduled independent second collision check.
@@ -1409,9 +1415,9 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
       assert(secondStage&&Math.abs(secondStage.totalS-.15)<.00001,'real NPC combo echo stage is sped up 2x');
       secondStage.onStrike(secondStage);secondStage.onComplete(secondStage);
       assert.equal(liveNpcHits.length,2,'real NPC melee damage authority dispatches exactly two independently tested strikes');
-      assert.equal(liveNpcHits[0].damage,40);
-      assert(Math.abs(liveNpcHits[1].damage-3.2)<.00001,'real NPC second hit scales 2% per Hyped point actually spent (4 of 8 available after combo cost reduction)');
-      assert(Math.abs(liveNpcHits[1].knockback/liveNpcHits[0].knockback-.08)<.00001);
+      assert(Math.abs(liveNpcHits[0].damage-21.6)<.00001,'each strike is half of 108% of 40 (4 of 8 Hyped spent after combo cost reduction)');
+      assert(Math.abs(liveNpcHits[1].damage-21.6)<.00001,'the second real NPC hit matches the first');
+      assert(Math.abs(liveNpcHits[1].knockback/liveNpcHits[0].knockback-1)<.00001);
       assert.equal(liveLunges.length,2,'the second real NPC combo stage launches its own swept lunge');
       assert(Math.abs(liveLunges[1].distance/liveLunges[0].distance-.08)<.00001);
       assert.equal(npcCombatant._banditComboLandCount,1,'two Hyped hits count as one combo step for NPC chain timing');
@@ -1662,13 +1668,13 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(amount(blinkUser, 'currentStamina'), 7);
   close(amount(blinkUser, 'panickedStamina'), 0);
 
-  // Leadbound occupies current ordinary Stamina and never charges enhanced payments.
+  // Leadbound is a stack debuff: exertion shakes off one stack per ordinary Stamina spent.
   target.stamina = 100;
   RS.addAffliction(target, 'leadboundStamina', 50);
   close(RS.movementMultiplier(target, 'walk'), .625);
   close(RS.movementMultiplier(target, 'dodge'), .625);
   close(RS.movementMultiplier(target, 'lunge'), .625);
-  close(RS.getSegmentBox(target, 'stamina', 'leadboundStamina').leftPoints, 50);
+  assert.equal(RS.getSegmentBox(target, 'stamina', 'leadboundStamina'), null, 'stack effects draw no bar band');
   RS.addAffliction(target, 'weightlessStamina', 25);
   close(RS.movementMultiplier(target, 'walk'), .9375);
   close(RS.timedDebuffModifier(target, 'moveSpeed'), .9375);
@@ -1679,9 +1685,6 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(RS.movementMultiplier(target, 'dodge'), .9375 * .85);
   close(RS.movementMultiplier(target, 'lunge'), .9375 * .85);
   RS.clearTimedDebuff(target, 'heavy');
-  RS.addEnhancedResource(target, 'moralizedStamina', 2);
-  RS.spendStamina(target, 6, 'ordinary');
-  close(amount(target, 'leadboundStamina'), 50);
   RS.spendStamina(target, 10, 'ordinary');
   close(amount(target, 'leadboundStamina'), 40);
   close(amount(target, 'weightlessStamina'), 25);
@@ -1691,13 +1694,8 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   clear(target, 'weightlessStamina');
   target.stamina = 10;
   RS.addAffliction(target, 'leadboundStamina', 100);
-  close(amount(target, 'leadboundStamina'), 10);
-  RS.addAffliction(target, 'weightlessStamina', 10);
-  RS.spendStamina(target, 5, 'ordinary');
-  close(amount(target, 'leadboundStamina'), 5);
-  close(amount(target, 'weightlessStamina'), 10);
+  close(amount(target, 'leadboundStamina'), 100);
   clear(target, 'leadboundStamina');
-  clear(target, 'weightlessStamina');
   close(RS.movementMultiplier(target, 'walk'), 1);
 
   // Soulweight: ordinary direct Health loss drains ordinary Stamina, no debt.
@@ -1723,11 +1721,11 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
 
   const flourishes = [
     ['stormRenewal', 'currentStamina', 8.8, 2.2],
-    ['bedrock', 'temperedFooting', 11, 2.8],
+    ['tempered', 'tempered', 11, 2.8],
     ['blackBargain', 'pactHealth', 8.8, 2.2],
   ];
   for (const [id, status, full, quarter] of flourishes) {
-    assert(RS.ENHANCED_RESOURCE_DEFS[status]);
+    assert(RS.AFFLICTIONS[status]);
     equip([], { tap1: id });
     hit({ comboFinisher: false });
     close(amount(attacker, status), 0);
@@ -1755,22 +1753,26 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(amount(attacker, 'currentStamina'), 3);
   clear(attacker, 'currentStamina');
 
-  attacker.footing = 50; attacker.stamina = 20;
-  RS.addEnhancedResource(attacker, 'temperedFooting', 50);
+  attacker.footing = 50; attacker.stamina = 40;
+  RS.addEnhancedResource(attacker, 'tempered', 50);
+  RS.spendStamina(attacker, 6, 'combo attack', { actionKind: 'combatCombo' });
+  close(attacker.stamina, 34);
+  close(amount(attacker, 'tempered'), 50); // Attacking never uses Tempered up.
   close(RS.attackPowerForAttack({ attacker, attackPower: 12 }), 24);
   const overCap = makeEntity();
-  RS.addEnhancedResource(overCap, 'temperedFooting', 100);
+  RS.addEnhancedResource(overCap, 'tempered', 100);
+  close(amount(overCap, 'tempered'), 50);
+  RS.spendStamina(overCap, 4, 'quick attack', { actionKind: 'combatQuickAttack' });
   close(RS.attackPowerForAttack({ attacker: overCap, attackPower: 12 }), 24);
+  attacker.stamina = 20;
   const victim = makeEntity();
   close(RS.applyDamage(victim, 4, { attacker, attackPower: 10, afflictionBonuses: { bleedingHealth: .5 } }), 4);
   close(amount(victim, 'bleedingHealth'), 10);
-  close(RS.spendFooting(attacker, 6), 0);
-  close(attacker.stamina, 20);
-  close(amount(attacker, 'temperedFooting'), 44);
-  RS.spendFooting(attacker, 48);
+  RS.spendFooting(attacker, 4);
   close(attacker.footing, 46);
-  close(amount(attacker, 'temperedFooting'), 0);
-  close(RS.attackPowerForAttack({ attacker, attackPower: 12 }), 12);
+  close(amount(attacker, 'tempered'), 46); // Lost Footing wears it off.
+  clear(attacker, 'tempered');
+  attacker.footing = 50; attacker.stamina = 20;
 
   attacker.health = 100; attacker.stamina = 50;
   RS.addEnhancedResource(attacker, 'pactHealth', 8);
@@ -1809,16 +1811,12 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   attacker.stamina = 100;
   RS.addAffliction(attacker, 'weightlessStamina', 20);
   RS.addAffliction(attacker, 'woundedStamina', 10);
-  close(RS.getSegmentBox(attacker, 'stamina', 'woundedStamina').leftPoints, 20);
-  RS.spendStamina(attacker, 70, 'ordinary');
-  close(amount(attacker, 'weightlessStamina'), 20);
-  RS.spendStamina(attacker, 10, 'ordinary');
+  close(RS.getSegmentBox(attacker, 'stamina', 'woundedStamina').leftPoints, 0);
+  RS.spendStamina(attacker, 100, 'ordinary');
   close(amount(attacker, 'woundedStamina'), 0);
   close(amount(attacker, 'weightlessStamina'), 20);
-  RS.spendStamina(attacker, 5, 'ordinary');
-  close(amount(attacker, 'weightlessStamina'), 15);
   RS.tick(attacker, 2, { staminaRegenPerSec: 0, healthRegenPerSec: 0, footingRegenPerSec: 0 });
-  assert(amount(attacker, 'weightlessStamina') < 15, 'Weightless fades on the affliction tick');
+  assert(amount(attacker, 'weightlessStamina') < 20, 'Weightless fades on the affliction tick');
   clear(attacker, 'weightlessStamina');
   equip([], { tap2: 'ancestralMercy', hold1: 'ancestralMercy', hold2: 'ancestralMercy' });
   clear(attacker, 'unshackledStamina');
@@ -1836,8 +1834,8 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(RS.attackTempoMultiplier(attacker, 'combatQuickAttack'), 1);
   const combo = RS.spendStamina(attacker, 12, 'combo', { actionKind: 'combatCombo' });
   close(combo.tempoMultiplier, 3);
-  close(amount(attacker, 'unshackledStamina'), 88);
-  close(RS.attackTempoMultiplier(attacker, 'combatCombo'), 2.76);
+  close(amount(attacker, 'unshackledStamina'), 96); // Three Stamina per point.
+  close(RS.attackTempoMultiplier(attacker, 'combatCombo'), 2.92);
   assert(!ES.allowsFlourishSlot('fury', 'hold1'));
   assert(!ES.allowsFlourishSlot('ancestralMercy', 'tap1'));
   assert(ES.allowsFlourishSlot('ancestralMercy', 'hold2'));
@@ -1955,10 +1953,10 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     assert.ok(Math.abs(RS.getAffliction(attacker, 'kindlingHealth') - 5 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'Living Flame self-cost scales alongside enemy Burning');
   }
   for (let rank = 1; rank <= 5; rank++) {
-    gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'bedrock' }, levels: { 'bedrock@tap1': rank } } } };
+    gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'tempered' }, levels: { 'tempered@tap1': rank } } } };
     const attacker = makeEntity(), target = makeEntity();
     CAE.hit(CAE.prepare({ attacker, weaponKey: weapon, abilityId: 'swingCombo', slotId: 'tap1', comboStep: 3, comboFinisher: true }), { target, actualDamage: 10 });
-    assert.ok(Math.abs(RS.getAffliction(attacker, 'temperedFooting') - 10 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'ranked Tempered Flourish grant');
+    assert.ok(Math.abs(RS.getAffliction(attacker, 'tempered') - 10 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'ranked Tempered Flourish grant');
   }
   gear = previousGear; weapon = previousWeapon;
   console.log('Affliction-specific formula ranks and real hit applications passed');
@@ -1967,20 +1965,20 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
 // A committed projectile carries its Base and Headshot Flourish IDs AND ranks.
 {
   const previousGear=gear, key=ES.rangedKey('crossbow');
-  gear={weaponEnchantments:{[key]:{base:['burning'],flourishes:{headshot:'bedrock'},levels:{burning:2,'bedrock@headshot':3}}}};
+  gear={weaponEnchantments:{[key]:{base:['burning'],flourishes:{headshot:'tempered'},levels:{burning:2,'tempered@headshot':3}}}};
   const immediate=makeEntity(), delayed=makeEntity(), target1=makeEntity(), target2=makeEntity();
   const first=ES.prepareRangedAttack(immediate,'crossbow'), second=ES.prepareRangedAttack(delayed,'crossbow');
   ES.applyRangedImpact(immediate,target1,'crossbow',10,true,first);
-  assert(RS.getAffliction(immediate,'temperedFooting')>0 && RS.getAffliction(target1,'burningHealth')>0);
+  assert(RS.getAffliction(immediate,'tempered')>0 && RS.getAffliction(target1,'burningHealth')>0);
   gear.weaponEnchantments[key]={base:[],flourishes:{},levels:{}};
   ES.applyRangedImpact(delayed,target2,'crossbow',10,true,second);
-  assert.equal(RS.getAffliction(delayed,'temperedFooting'),RS.getAffliction(immediate,'temperedFooting'),'late equipment changes cannot downgrade a committed Headshot Flourish');
+  assert.equal(RS.getAffliction(delayed,'tempered'),RS.getAffliction(immediate,'tempered'),'late equipment changes cannot downgrade a committed Headshot Flourish');
   assert.equal(RS.getAffliction(target2,'burningHealth'),RS.getAffliction(target1,'burningHealth'),'a committed Base retains rank and alignment as well');
   const unenchanted=makeEntity(), target3=makeEntity(), clean=ES.prepareRangedAttack(unenchanted,'crossbow');
-  gear.weaponEnchantments[key]={base:['burning'],flourishes:{headshot:'bedrock'},levels:{burning:5,'bedrock@headshot':5}};
+  gear.weaponEnchantments[key]={base:['burning'],flourishes:{headshot:'tempered'},levels:{burning:5,'tempered@headshot':5}};
   ES.applyRangedImpact(unenchanted,target3,'crossbow',10,true,clean);
   assert.equal(RS.getAffliction(target3,'burningHealth'),0,'late enchantments cannot imbue an already released unenchanted shot');
-  assert.equal(RS.getAffliction(unenchanted,'temperedFooting'),0);
+  assert.equal(RS.getAffliction(unenchanted,'tempered'),0);
   gear=previousGear;
 }
 
@@ -2008,14 +2006,14 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     const slot = def.type==='Base' ? 0 : def.allowedSlots?.[0] || 'tap1';
     assert.ok(ES.previewSelection('sword',def.id,slot)?.summary.match(/\d/),def.id+' has numerical preview');
   }
-  gear.weaponEnchantments.sword = { base: [], flourishes: { tap1: 'bedrock', hold1: 'bedrock' }, levels: { 'bedrock@tap1': 1 } };
-  const tap = ES.previewSelection('sword','bedrock','tap1');
-  const hold = ES.previewSelection('sword','bedrock','hold1');
+  gear.weaponEnchantments.sword = { base: [], flourishes: { tap1: 'tempered', hold1: 'tempered' }, levels: { 'tempered@tap1': 1 } };
+  const tap = ES.previewSelection('sword','tempered','tap1');
+  const hold = ES.previewSelection('sword','tempered','hold1');
   assert.equal(tap.isChange,false,'already equipped rank is not a payable change');
   assert.match(tap.summary,/combo finishers/);
   assert.doesNotMatch(tap.summary,/Flurry/,'Flurry does not activate on tap slots');
-  assert.match(hold.summary,/Flurry: \+3 Tempered Footing per hit/);
-  assert.match(ES.previewSelection('sword','bedrock','hold2').summary,/defensive blocks/);
+  assert.match(hold.summary,/Flurry: \+3 Tempered per hit/);
+  assert.match(ES.previewSelection('sword','tempered','hold2').summary,/defensive blocks/);
   assert.doesNotMatch(ES.previewSelection('sword','feyPanicPulse','hold2').summary,/defensive blocks/,'Fey cannot proc on defense');
   assert.equal(ES.appliedEffectSummary('sword','fury','hold1'),'Inactive legacy Flourish in this slot');
   gear=oldGear;

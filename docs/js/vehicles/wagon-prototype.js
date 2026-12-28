@@ -1,0 +1,926 @@
+// Phase 0 driving-feel prototype (docs/architecture/vehicles-wagon.md): a dev-only box wagon to tune handling with
+// before any art, hitching or saving exists. Not persisted. Spawn from Settings (developer rows) on any outdoor map.
+(() => {
+  'use strict';
+  let deps = null;
+  let rig = null;        // { area, sim, group, parts } while a wagon exists
+  let seat = null;       // index into def.seats while the local player is seated aboard
+  let deck = null;       // js/vehicles/wagon-deck.js state while the local player is up and walking in the bed
+  // Cargo spots in the bed, wagon-local; each holds one physical burden (js/shattercasks.js).
+  const CARGO = [{ u: -0.66, w: -0.33 }, { u: -0.66, w: 0.33 }, { u: -0.22, w: -0.33 }, { u: -0.22, w: 0.33 }];
+  const deckBody = { x: 0, y: 0, z: 0 };
+  let leap = null;       // Ungrounded from the bed by a jump or roll; game.js physics owns the body until it comes down.
+  const carry = { x: 0, z: 0, lastX: 0, lastZ: 0 }; // How fast the spot under a standing rider is moving, tiles per second.
+  let draftKey = 'uumkaoii';
+  let ui = null;
+  let heldBack = 0;      // Seconds the stick has been held back while already stopped, before reversing.
+  let intent = 0;        // Where the driver is heading (the mount system's cruise heading).
+  let presses = {};      // Accelerate / jump presses waiting for the next step.
+  let tipped = false;    // Crouch toggles riding on its side, for when the automatic squeeze misjudges.
+  let claimed = false;    // false, 'seat' or 'bed'
+  let wheelHold = null;
+  let cargoWorld = null;
+  let carryPoint = null;
+  let landed = 0;
+  const focus = { x: 0, y: 0, z: 0 }; // Camera target: the draft animal (reused, no per-frame allocation).
+  let rebase = false;
+  let animPhase = 0;      // wagon rattle
+  let fovKick = 0;
+  let lastHud = '';
+  const debug = { spawnedIn: null, lastRefusal: null };
+
+  const defs = () => window.VehicleDefs;
+  const def = () => defs().wagon;
+  const riding = () => seat !== null && !!rig;            // Seated.
+  const standing = () => !!deck && !!rig;                 // Up in the bed.
+  const aboard = () => riding() || standing();
+  const driving = () => riding() && def().seats[seat].drives === true;
+  const MAX_ROCK = 0.85;
+  const NEIGHBOURS = [1, 0, -1, 0, 0, 1, 0, -1];
+  const WHEEL_OWNER = 'wagon-riding-wheel';
+  const REIN_DEADZONE = 0.2; // Same rein feel as mounts.
+  const FORWARD_SLOPE = Math.SQRT2 - 1; // tan(22.5°): straight ahead, not a diagonal.
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // ── World queries ────────────────────────────────────────────────
+  function tileType(x, z) {
+    return deps.getActiveGrid()?.[Math.floor(z)]?.[Math.floor(x)]?.type;
+  }
+  // A rock low enough to run a wheel over: an ordinary rock tile, never a boulder.
+  // The game's surface height on a rock tile is the top of the rock, so the ground under it is the lowest
+  // neighbouring tile that is not itself rock.
+  const isRock = tile => !!tile && String(tile.type).toLowerCase() === 'rock';
+  function underRock(col, row) {
+    const grid = deps.getActiveGrid();
+    let base = Infinity;
+    for (let i = 0; i < NEIGHBOURS.length; i += 2) {
+      const c = col + NEIGHBOURS[i], r = row + NEIGHBOURS[i + 1];
+      if (grid?.[r]?.[c] && !isRock(grid[r][c])) base = Math.min(base, deps.surfaceY(c + 0.5, r + 0.5));
+    }
+    return base;
+  }
+  function rockTop(tile, col, row) {
+    if (!isRock(tile) || tile.boulderId || tile.rockKind === 'undiggableBoulder') return 0;
+    const rise = deps.surfaceY(col + 0.5, row + 0.5) - underRock(col, row);
+    return rise > 0 && rise <= MAX_ROCK ? rise : 0;
+  }
+  // Ground the wheels measure slopes and steps from: rocks low enough to roll over do not count.
+  function groundY(x, z) {
+    const col = Math.floor(x), row = Math.floor(z);
+    return rockTop(deps.getActiveGrid()?.[row]?.[col], col, row) ? underRock(col, row) : deps.surfaceY(x, z);
+  }
+  function rockAt(x, z) {
+    const col = Math.floor(x), row = Math.floor(z);
+    const height = rockTop(deps.getActiveGrid()?.[row]?.[col], col, row);
+    if (!height) return 0;
+    const off = Math.min(1, Math.hypot(x - col - 0.5, z - row - 0.5) / 0.7); // Domed, so a wheel rolls up and off.
+    return height * (1 - off * off);
+  }
+  // Tile probe for wheels: low rocks count as open ground, everything else as usual.
+  function wheelProbe(wx, wy, ...rest) {
+    const col = Math.floor(wx / deps.TILE), row = Math.floor(wy / deps.TILE);
+    return rockTop(deps.getActiveGrid()?.[row]?.[col], col, row) ? 1 : deps.tileSpeedAt(wx, wy, ...rest);
+  }
+  function blocked(x, z, r, fromX, fromZ, airY, rocksOk) {
+    const T = deps.TILE;
+    const air = airY !== undefined && window.PlayerJump?.canOccupyAir; // Same airborne collision as jumps and mount vaults.
+    if (air) return ![[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].every(([dx, dz]) => air(x + dx, z + dz, airY));
+    if (!(rocksOk ? deps.canOccupyAt(x * T, z * T, r * T, null, 'body', null, null, wheelProbe)
+      : deps.canOccupyAt(x * T, z * T, r * T))) return true;
+    const type = tileType(x, z);
+    const height = rocksOk ? groundY : deps.surfaceY;
+    const y = height(x, z);
+    // Open water and trenches stop wheels unless something (a bridge deck) holds them above the bed.
+    if (deps.isDeepTile(type) && y < height(fromX, fromZ) - 0.05) return true;
+    const stride = Math.hypot(x - fromX, z - fromZ);
+    return Math.abs(y - height(fromX, fromZ)) > def().maxStep + stride; // Cliffs stop it, ramps do not.
+  }
+  // Tile data for the squeeze: does this tile stop a wheel, coming from that neighbour? Trees and cliffs do.
+  // Rocks are ridden over, so they are not walls; a step up or down the animal cannot take is.
+  const wall = (col, row, fromCol, fromRow) => blocked(col + 0.5, row + 0.5, 0.02, fromCol + 0.5, fromRow + 0.5, undefined, true)
+    || Math.abs(groundY(col + 0.5, row + 0.5) - groundY(fromCol + 0.5, fromRow + 0.5)) > def().maxStep + 0.2;
+  const env = { blocked, wall, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: groundY, rock: rockAt };
+
+  // ── Model ────────────────────────────────────────────────────────
+  // Built from furniture parts (ProceduralFurniture.buildPartMesh): every face is flat, so each gets one inked PNG
+  // stretched to fit and no generated outline (visual-authoring.md rule 2). Built along +X = forward.
+  const WOOD = 0x8a5a32, DARK_WOOD = 0x6e4526, BENCH = 0xa06d3e, WHEEL = 0x6b4a2e, CLOTH = 0xcbb489;
+
+  // `decals` are painted pattern records (js/furniture-pattern-surfaces.js) on this part.
+  function part(parent, name, [x, y, z], [sx, sy, sz], color, texture = 'log.png', rz = 0, decals = null) {
+    const mesh = window.ProceduralFurniture.buildPartMesh({
+      id: name, name, kind: 'box', color, transform: { x, y, z, rx: 0, ry: 0, rz, sx, sy, sz },
+      materialTexture: texture, materialUvMapping: 'connected-surface-stretch', materialUvMaxPatchWorldSize: 1.2,
+      materialFillEnabled: true, materialFillColor: '#' + color.toString(16).padStart(6, '0'),
+      ...(decals?.length ? { patternSurfaces: decals } : {}),
+    }, color);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  // ── Finishes ─────────────────────────────────────────────────────
+  // An owned wagon (js/vehicles/wagon-garage.js) colours and paints each part; the dev wagon stays bare timber.
+  const INK = '#2a2018';
+  const dyeHex = dyeId => window.WagonGarage?.dye(dyeId)?.hex || null;
+  // `part(...)` for one finishable group of the wagon.
+  function finisher(record, group) {
+    const stain = dyeHex(record?.finish?.[group]);
+    const paint = record?.paint?.[group];
+    return (parent, name, at, size, color, rz = 0, extra = null) => {
+      const decals = paint ? [decal(paint, 'all', 1, group === 'chassis' ? 0.7 : 0.3)] : [];
+      if (extra) decals.push(extra);
+      return part(parent, name, at, size, stain ? parseInt(stain.slice(1), 16) : color, 'log.png', rz, decals);
+    };
+  }
+  function decal(choice, face, layer, scale) {
+    return {
+      slot: `wagon-${layer}`, mode: 'paint', layer, scale, patternId: choice.patternId, pattern: choice.pattern || undefined,
+      palette: ['#8a5a32', dyeHex(choice.dyeId) || INK],
+      ...(Array.isArray(face) ? { normal: face } : { selector: face }),
+    };
+  }
+  // The overpass goes only on the outward face of one chassis board (+X is forward, +Z is the right side).
+  const OUTER = { front: [1, 0, 0], back: [-1, 0, 0], left: [0, 0, -1], right: [0, 0, 1] };
+  const overpassOn = (record, side) => record?.overpass?.[side] ? decal(record.overpass[side], OUTER[side], 2, 0.34) : null;
+
+  // A faceted wheel in the X/Y plane: flat rim segments, two crossed spokes and a hub.
+  function buildWheel(radius, paint) {
+    const wheel = new THREE.Group(), segments = 10;
+    const chord = 2 * radius * Math.tan(Math.PI / segments);
+    for (let i = 0; i < segments; i++) {
+      const at = i / segments * Math.PI * 2;
+      paint(wheel, `rim${i}`, [Math.cos(at) * radius, Math.sin(at) * radius, 0], [chord, 0.1, 0.12], WHEEL, at * 180 / Math.PI + 90);
+    }
+    for (const deg of [0, 90]) paint(wheel, `spoke${deg}`, [0, 0, 0], [radius * 2 - 0.06, 0.08, 0.07], DARK_WOOD, deg);
+    paint(wheel, 'hub', [0, 0, 0], [0.18, 0.18, 0.17], WHEEL);
+    return wheel;
+  }
+
+  function buildModel(record) {
+    const group = new THREE.Group();
+    group.name = 'wagonPrototype';
+    const wagon = new THREE.Group();
+    group.add(wagon);
+    const L = def().hitchToAxle;
+    const chassis = finisher(record, 'chassis'), wheelPart = finisher(record, 'wheels'), hitch = finisher(record, 'hitch');
+    // Wagon group origin is the axle.
+    chassis(wagon, 'bed', [0, 0.55, 0], [2.0, 0.14, 1.25], WOOD);
+    chassis(wagon, 'sideRight', [0, 0.79, 0.62], [2.0, 0.34, 0.1], DARK_WOOD, 0, overpassOn(record, 'right'));
+    chassis(wagon, 'sideLeft', [0, 0.79, -0.62], [2.0, 0.34, 0.1], DARK_WOOD, 0, overpassOn(record, 'left'));
+    chassis(wagon, 'tailboard', [-0.96, 0.79, 0], [0.1, 0.34, 1.14], DARK_WOOD, 0, overpassOn(record, 'back'));
+    chassis(wagon, 'frontboard', [0.98, 0.79, 0], [0.08, 0.34, 1.14], DARK_WOOD, 0, overpassOn(record, 'front'));
+    chassis(wagon, 'bench', [0.75, 0.74, 0], [0.36, 0.24, 1.14], BENCH);
+    part(wagon, 'cushion', [0.75, 0.89, 0], [0.34, 0.06, 1.0], CLOTH, 'canvas.png');
+    hitch(wagon, 'drawbar', [(1.0 + L) / 2, 0.55, 0], [L - 1.0, 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
+    hitch(wagon, 'hingePin', [L, 0.6, 0], [0.12, 0.22, 0.12], WHEEL);
+    wheelPart(wagon, 'axle', [-0.15, 0.45, 0], [0.1, 0.1, 1.5], WHEEL);
+    const wheels = [0.76, -0.76].map(z => {
+      const wheel = buildWheel(0.42, wheelPart);
+      wheel.position.set(-0.15, 0.47, z);
+      wagon.add(wheel);
+      return wheel;
+    });
+    group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    return { group, wagon, wheels };
+  }
+
+  // Shafts and their crossbar hinge at the hitch and point at the animal, so they turn with it rather than the wagon.
+  const SHAFT_SPREAD = 0.46; // Half the gap between the shafts: room for the animal between them.
+  const CROSSBAR = 0.14;     // Ahead of the pin, so it clears the wagon bed in a tight bend.
+  function buildShafts(length, record) {
+    const shafts = new THREE.Group();
+    shafts.name = 'wagonShafts';
+    const pole = finisher(record, 'shafts');
+    finisher(record, 'hitch')(shafts, 'link', [CROSSBAR / 2, 0, 0], [CROSSBAR, 0.09, 0.14], DARK_WOOD);
+    pole(shafts, 'crossbar', [CROSSBAR, 0, 0], [0.1, 0.09, SHAFT_SPREAD * 2 + 0.09], DARK_WOOD);
+    for (const z of [SHAFT_SPREAD, -SHAFT_SPREAD]) pole(shafts, 'shaft', [CROSSBAR + length / 2, 0, z], [length, 0.09, 0.09], DARK_WOOD);
+    shafts.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    return shafts;
+  }
+  function releaseShafts() {
+    if (!rig?.shafts) return;
+    rig.group.remove(rig.shafts);
+    rig.shafts.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    rig.shafts = null;
+  }
+  // Rebuilt with each animal, since shaft length follows how far ahead it stands.
+  function fitShafts() {
+    releaseShafts();
+    rig.shafts = buildShafts((rig.animal?.wagonLead || def().hitchToAnimal) + 0.55, rig.record);
+    rig.group.add(rig.shafts);
+  }
+  function poseShafts(shake) {
+    const { sim, shafts, animal } = rig;
+    if (!shafts) return;
+    const lead = animal?.wagonLead || def().hitchToAnimal;
+    const y = sim.lift[1].y ?? deps.surfaceY(sim.x, sim.z);
+    const tip = sim.lift[0].y ?? deps.surfaceY(sim.x + Math.cos(sim.heading) * lead, sim.z + Math.sin(sim.heading) * lead);
+    shafts.position.set(sim.x, y + 0.6 + shake, sim.z);
+    shafts.rotation.set(0, -sim.heading, Math.atan2(tip - y, lead), 'YXZ');
+  }
+
+  // ── Drift dust and skid marks ────────────────────────────────────
+  // Small fixed pools reused in turn; flat/soft marks only, so no outlines.
+  function buildSkidFx() {
+    const root = new THREE.Group();
+    const markGeo = new THREE.PlaneGeometry(0.34, 0.11).rotateX(-Math.PI / 2);
+    const puffGeo = new THREE.SphereGeometry(0.16, 6, 4);
+    const make = (geo, color, count) => Array.from({ length: count }, () => {
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false }));
+      mesh.visible = false;
+      root.add(mesh);
+      return { mesh, life: 0 };
+    });
+    return { root, marks: make(markGeo, 0x2a2018, 90), puffs: make(puffGeo, 0xb7a184, 28), mark: 0, puff: 0, since: 0 };
+  }
+  function updateSkidFx(dt) {
+    const fx = rig.fx, sim = rig.sim;
+    fx.since += dt;
+    if (sim.drifting && fx.since > 0.035) {
+      fx.since = 0;
+      const a = axle(sim), h = sim.wagonHeading;
+      for (const side of [0.76, -0.76]) {
+        const x = a.x - Math.sin(h) * side, z = a.z + Math.cos(h) * side, y = deps.surfaceY(x, z);
+        const mark = fx.marks[fx.mark++ % fx.marks.length];
+        mark.life = 2.4; mark.mesh.visible = true;
+        mark.mesh.position.set(x, y + 0.02, z);
+        mark.mesh.rotation.y = -sim.heading;
+        const puff = fx.puffs[fx.puff++ % fx.puffs.length];
+        puff.life = 0.5; puff.mesh.visible = true;
+        puff.mesh.position.set(x + (Math.random() - 0.5) * 0.2, y + 0.12, z + (Math.random() - 0.5) * 0.2);
+      }
+    }
+    for (const mark of fx.marks) {
+      if (mark.life <= 0) continue;
+      mark.life -= dt;
+      mark.mesh.material.opacity = Math.min(0.55, mark.life * 0.4);
+      mark.mesh.visible = mark.life > 0;
+    }
+    for (const puff of fx.puffs) {
+      if (puff.life <= 0) continue;
+      puff.life -= dt;
+      puff.mesh.position.y += dt * 0.5;
+      puff.mesh.scale.setScalar(1 + (0.5 - puff.life) * 2.4);
+      puff.mesh.material.opacity = Math.max(0, puff.life);
+      puff.mesh.visible = puff.life > 0;
+    }
+  }
+  function releaseSkidFx() {
+    rig.scene.remove(rig.fx.root);
+    const geos = new Set();
+    rig.fx.root.traverse(o => { if (o.isMesh) { geos.add(o.geometry); o.material.dispose(); } });
+    for (const geo of geos) geo.dispose();
+  }
+
+  // ── Draft animal ─────────────────────────────────────────────────
+  // An ordinary creature (real sprites, coat genotype, run frames) that no AI or combat collection owns; the
+  // wagon simulation is the only thing that moves it.
+  function makeAnimal(sim, owned) {
+    const kind = owned?.kind || draftKey;
+    // An owned animal keeps its own coat and size; the dev wagon makes up a large one.
+    const genotype = owned?.genotype ? structuredClone(owned.genotype) : deps.makeGenotype(kind);
+    if (genotype && !owned) genotype.sizeClass = 'large';
+    const x = (sim.x + Math.cos(sim.heading) * def().hitchToAnimal) * deps.TILE;
+    const y = (sim.z + Math.sin(sim.heading) * def().hitchToAnimal) * deps.TILE;
+    const animal = deps.makeCreatureEntity(kind, x, y, { genotype, state: 'idle', stableRole: 'mount', homeX: x, homeY: y });
+    if (!animal) return null;
+    animal.surfaceYOverride = () => deps.surfaceY(animal.x / deps.TILE, animal.y / deps.TILE);
+    animal.groupRot = -sim.heading + Math.PI / 2;
+    // Stand each species so its rump meets the shafts, whatever the width of its sprite.
+    animal.wagonLead = Math.max(0.7, (animal.visualModelWidth || 2) * 0.42);
+    animal.x = (sim.x + Math.cos(sim.heading) * animal.wagonLead) * deps.TILE;
+    animal.y = (sim.z + Math.sin(sim.heading) * animal.wagonLead) * deps.TILE;
+    return animal;
+  }
+
+  function releaseAnimal() {
+    if (!rig?.animal) return;
+    deps.despawnCreature(rig.animal);
+    rig.animal = null;
+  }
+
+  function poseAnimal(dt) {
+    const { sim, animal } = rig;
+    if (!animal) return;
+    animal.x = (sim.x + Math.cos(sim.heading) * animal.wagonLead) * deps.TILE;
+    animal.y = (sim.z + Math.sin(sim.heading) * animal.wagonLead) * deps.TILE;
+    deps.updateCreatureAnimFrame(animal, dt, Math.abs(sim.speed) > 0.1);
+    deps.updateCreatureMesh(animal, dt, sim.heading);
+    // The hitch is rigid: skip the renderer's usual catch-up easing, which would trail the shafts at speed.
+    const at = animal.avatarRef?.group?.position;
+    if (at) {
+      at.x = animal.x / deps.TILE; at.z = animal.y / deps.TILE;
+      animal.groundShadow?.position.set(at.x, animal.groundShadow.position.y, at.z);
+      // The body rides the simulated height; its shadow stays on the ground.
+      if (sim.lift[0].y !== null) at.y = sim.lift[0].y + (animal.groundLift ?? animal.halfHeight);
+    }
+    animal._mountVaultHeading = sim.heading;
+    animal._mountVaultPitch = sim.air ? Math.atan2(sim.lift[0].vy, Math.max(1.5, Math.abs(sim.speed))) * 0.7 : 0;
+    if (animal._mountVaultPitch) window.Mounts?.applyVaultTilt?.(animal);
+    else window.Mounts?.clearVaultTilt?.(animal);
+    if (animal.avatarRef) {
+    }
+    if (animal._ringHud) animal._ringHud.visible = false;
+  }
+
+  function axle(sim) {
+    return { x: sim.x - Math.cos(sim.wagonHeading) * def().hitchToAxle, z: sim.z - Math.sin(sim.wagonHeading) * def().hitchToAxle };
+  }
+
+  function pose(dt) {
+    if (!rig) return;
+    const { sim, parts } = rig;
+    const a = axle(sim);
+    const ay = sim.lift[2].y ?? deps.surfaceY(a.x, a.z), frontY = sim.lift[1].y ?? deps.surfaceY(sim.x, sim.z);
+    const rough = sim.onRoad ? 0 : 0.006;
+    animPhase += Math.abs(sim.speed) * dt * 4.2;
+    const moving = sim.air ? 0 : Math.min(1, Math.abs(sim.speed) / 2);
+    const rattle = Math.sin(animPhase * 2.3) * rough * moving;
+    const jolt = sim.bump > 0 ? Math.sin(sim.bump * 55) * sim.bump * 0.22 : 0;
+    rig.shake = rattle + Math.abs(jolt) * 0.3; // Riders take the same shake as the bed, so neither trembles against the other.
+    const roll = sim.roll + sim.rockRoll; // About the drawbar, not the ground.
+    const beam = def().beamHeight, swing = beam * Math.sin(roll);
+    const raise = beam * (1 - Math.cos(roll)) + 0.35 * Math.abs(Math.sin(sim.roll)); // On its side, keep the low wheel out of the dirt.
+    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, ay + rig.shake + raise, a.z - Math.cos(sim.wagonHeading) * swing);
+    const lean = sim.sliding ? (sim.wagonHeading - sim.heading) : 0; // Body rolls outward as the rear kicks out.
+    parts.wagon.rotation.set(roll + jolt * 0.25 - Math.atan2(Math.sin(lean), Math.cos(lean)) * 0.14, -sim.wagonHeading, Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
+    const spin = sim.speed * dt / 0.45;
+    for (const wheel of parts.wheels) wheel.rotation.z -= spin;
+    poseShafts(rattle);
+    if (sim.landings !== landed) { landed = sim.landings; if (riding()) window.GameFeel?.addTrauma?.(0.3); }
+    updateSkidFx(dt);
+    poseAnimal(dt);
+  }
+
+  // ── Spawn / board / leave ────────────────────────────────────────
+  function refuse(message) { debug.lastRefusal = message; deps.showToast(message, false); return false; }
+  function canSpawnHere() { return deps.isOutdoorArea(deps.getCurrentArea()); }
+
+  function fits(x, z, heading, fromX, fromZ) {
+    return window.WagonSim.circles(def(), x, z, heading, heading).every(c => !blocked(c.x, c.z, c.r, fromX ?? c.x, fromZ ?? c.z));
+  }
+  // Clear straight distance ahead of a pose, up to `limit` tiles.
+  function openRun(x, z, heading, limit = 10) {
+    let run = 0;
+    while (run < limit) {
+      const next = run + 0.5;
+      const nx = x + Math.cos(heading) * next, nz = z + Math.sin(heading) * next;
+      if (!fits(nx, nz, heading, x + Math.cos(heading) * run, z + Math.sin(heading) * run)) break;
+      run = next;
+    }
+    return run;
+  }
+  // Nearby spot where the whole wagon fits, favouring room to drive off and road underfoot.
+  function findSpawn() {
+    const T = deps.TILE, px = deps.player.x / T, pz = deps.player.y / T;
+    const facing = deps.cameraFacingAngleRad();
+    let best = null;
+    for (const dist of [2.6, 3.5, 4.5, 6, 8]) {
+      for (let turn = 0; turn < 8; turn++) {
+        const bearing = facing + turn * Math.PI / 4;
+        const x = px + Math.cos(bearing) * dist, z = pz + Math.sin(bearing) * dist;
+        for (let spin = 0; spin < 8; spin++) {
+          const heading = facing + spin * Math.PI / 4;
+          const clearOfPlayer = window.WagonSim.circles(def(), x, z, heading, heading)
+            .every(c => Math.hypot(c.x - px, c.z - pz) > c.r + 0.3);
+          if (!clearOfPlayer || !fits(x, z, heading)) continue;
+          const score = openRun(x, z, heading) + (env.onRoad(x, z) ? 4 : 0) - dist * 0.5 - (spin ? 0.1 : 0);
+          if (!best || score > best.score) best = { x, z, heading, score };
+        }
+      }
+    }
+    return best;
+  }
+
+  // `record` and `owned` are the garage's wagon and livestock entries; without them this is the dev wagon.
+  function spawn(at, record = null, owned = null) {
+    if (aboard()) return refuse('Hop off the wagon first.');
+    if (!canSpawnHere()) return refuse('The wagon needs an outdoor map.');
+    remove();
+    const place = at || findSpawn();
+    if (!place) return refuse('Not enough room for the wagon here.');
+    const scene = deps.getActiveScene();
+    const model = buildModel(record);
+    scene.add(model.group);
+    rig = {
+      area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
+      fx: buildSkidFx(),
+      sim: window.WagonSim.create(place.x, place.z, place.heading, def(), defs().drafts[owned?.kind || draftKey]),
+      cargo: CARGO.map(() => null), anchors: null,
+    };
+    mountAnchors();
+    debug.spawnedIn = rig.area;
+    scene.add(rig.fx.root);
+    rig.animal = makeAnimal(rig.sim, owned);
+    fitShafts();
+    pose(0);
+    deps.showToast(`${record?.name || 'Wagon'} ready. Walk up and tap Board (V / D-pad down).`, true);
+    return true;
+  }
+  const summon = (record, owned) => spawn(undefined, record, owned);
+
+  function releaseModel() {
+    rig.scene.remove(rig.group);
+    rig.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+  }
+
+  // The garage changed this wagon while it is out: repaint it, or swap the animal between the shafts.
+  function refresh(record) {
+    if (!rig?.record || rig.record.id !== record.id) return;
+    const owned = window.WagonGarage.animalFor(record);
+    if (!owned) { remove(); return; }
+    rig.record = record;
+    releaseShafts();
+    rig.anchors.forEach(anchor => anchor.parent?.remove(anchor)); // Loads move to the new model untouched.
+    releaseModel();
+    const model = buildModel(record);
+    rig.group = model.group; rig.parts = model;
+    rig.scene.add(model.group);
+    mountAnchors();
+    if (owned.id !== rig.livestock?.id) {
+      releaseAnimal();
+      rig.sim.draft = defs().drafts[owned.kind];
+      rig.animal = makeAnimal(rig.sim, owned);
+    }
+    rig.livestock = owned;
+    fitShafts();
+    pose(0);
+    refreshHud();
+  }
+
+  function remove() {
+    if (aboard() && !leave()) { seat = null; deck = null; syncClaims(); }
+    leap = null;
+    if (rig) {
+      rig.cargo.forEach((burden, i) => { // Whatever is still loaded goes on the ground.
+        if (!burden) return;
+        const at = window.WagonDeck.point(rig.parts.wagon, CARGO[i].u, CARGO[i].w, new window.THREE.Vector3());
+        window.Shattercasks?.unloadPlacedBurden?.(burden, rig.anchors[i], at.x, at.z);
+      });
+      rig.anchors.forEach(anchor => anchor.parent?.remove(anchor));
+      releaseAnimal();
+      releaseShafts();
+      releaseSkidFx();
+      landed = 0;
+      releaseModel();
+      rig = null;
+    }
+    refreshHud();
+  }
+
+  function nearWagon() {
+    if (!rig || rig.area !== deps.getCurrentArea()) return false;
+    const x = deps.player.x / deps.TILE, z = deps.player.y / deps.TILE;
+    return window.WagonSim.circles(def(), rig.sim.x, rig.sim.z, rig.sim.heading, rig.sim.wagonHeading)
+      .some(c => Math.hypot(c.x - x, c.z - z) < c.r + 1.0);
+  }
+
+  function board() {
+    if (riding() || !nearWagon()) return false;
+    if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return refuse('Dismount first.');
+    if (leap) { window.PlayerJump?.release?.('climbed aboard the wagon'); leap = null; }
+    seat = 0;
+    heldBack = 0; presses = {}; tipped = false;
+    intent = rig.sim.heading;
+    rebase = true;
+    placeRider();
+    syncClaims();
+    refreshHud();
+    return true;
+  }
+
+  // Up from a seat into the bed; anything driving carries on by itself.
+  function standUp() {
+    if (!riding() || Math.abs(rig.sim.roll) > 0.3) return false;
+    const s = def().seats[seat];
+    deck = window.WagonDeck.create(s.fwd - 0.3, s.right);
+    carry.lastX = NaN; duckT = Infinity;
+    seat = null;
+    presses = {}; tipped = false;
+    syncClaims();
+    placeRider();
+    refreshHud();
+    deps.showToast('Up in the bed. Mount: sit by the bench, or hop off further back.', true);
+    return true;
+  }
+  function sit(index) {
+    if (!standing()) return false;
+    deck = null;
+    seat = index;
+    presses = {}; heldBack = 0; intent = rig.sim.heading; rebase = true;
+    syncClaims();
+    placeRider();
+    refreshHud();
+    return true;
+  }
+  // The mount button in the bed: sit down up front, climb out anywhere else.
+  function leaveDeck() {
+    if (deck.u > 0.1) return sit(deck.w > 0 ? 1 : 0);
+    return leave();
+  }
+
+  // ── Cargo ────────────────────────────────────────────────────────
+  const cargoPoint = () => {
+    if (standing()) return deck;
+    const s = riding() ? def().seats[seat] : null;
+    return s ? { u: s.fwd, w: s.right } : { u: -0.5, w: 0 };
+  };
+  function nearestSlot(filled) {
+    const from = cargoPoint();
+    let best = -1, range = Infinity;
+    CARGO.forEach((spot, i) => {
+      const d = Math.hypot(spot.u - from.u, spot.w - from.w);
+      if (!!rig.cargo[i] === filled && d < range) { best = i; range = d; }
+    });
+    return best;
+  }
+  const canReachCargo = () => !!rig && rig.area === deps.getCurrentArea() && (aboard() || nearWagon());
+  // Called by the burden drop action: puts the carried burden in the bed instead of on the ground.
+  function loadBurden() {
+    if (!canReachCargo()) return false;
+    const i = nearestSlot(false);
+    if (i < 0) return false;
+    const burden = window.Shattercasks?.placeHeldBurdenOnSurface?.(rig.anchors[i], 'wagon-bed');
+    if (!burden) return false;
+    rig.cargo[i] = burden;
+    deps.showToast(`Loaded ${burden.displayName} onto the wagon.`, true);
+    return true;
+  }
+  const cargoInReach = () => canReachCargo() && rig.cargo.some(Boolean);
+  function unloadCargo() {
+    if (!cargoInReach()) return false;
+    const i = nearestSlot(true);
+    if (i < 0 || !window.Shattercasks?.retrievePlacedBurden?.(rig.cargo[i], rig.anchors[i])) return false;
+    rig.cargo[i] = null;
+    return true;
+  }
+  // Loads ride along: keep their hit volumes and tile where the wagon is, and forget any that burst or left.
+  function trackCargo(moved) {
+    for (let i = 0; i < CARGO.length; i++) {
+      const burden = rig.cargo[i];
+      if (!burden) continue;
+      if (burden.exploded || burden.group?.parent !== rig.anchors[i]) { rig.cargo[i] = null; continue; }
+      if (!moved) continue;
+      cargoWorld ||= new window.THREE.Vector3();
+      const at = window.WagonDeck.point(rig.parts.wagon, CARGO[i].u, CARGO[i].w, cargoWorld);
+      burden.col = Math.floor(at.x); burden.row = Math.floor(at.z);
+      window.Shattercasks?.refreshBurdenBounds?.(burden);
+    }
+  }
+  function mountAnchors() {
+    rig.anchors ||= CARGO.map((spot, i) => {
+      const anchor = new window.THREE.Group();
+      anchor.name = `wagonCargo${i}`;
+      anchor.position.set(spot.u, window.WagonDeck.TOP, spot.w);
+      return anchor;
+    });
+    rig.anchors.forEach(anchor => rig.parts.wagon.add(anchor));
+  }
+
+  function leave() {
+    if (!aboard()) return false;
+    const T = deps.TILE, a = axle(rig.sim), h = rig.sim.wagonHeading;
+    const side = (standing() ? deck.w : def().seats[seat].right) < 0 ? -1 : 1;
+    let spot = null;
+    for (const [s, dist] of [[side, 1.5], [-side, 1.5], [side, 2.2], [-side, 2.2]]) {
+      const x = a.x + Math.cos(h + Math.PI / 2) * s * dist, z = a.z + Math.sin(h + Math.PI / 2) * s * dist;
+      if (!blocked(x, z, 0.3, a.x, a.z)) { spot = { x, z }; break; }
+    }
+    if (!spot && rig.area === deps.getCurrentArea()) return refuse('No room to get down.');
+    seat = null; deck = null;
+    rig.sim.cruising = false; rig.sim.boost = 0;
+    syncClaims();
+    deps.player.vx = 0; deps.player.vy = 0;
+    if (spot && rig.area === deps.getCurrentArea()) { deps.player.x = spot.x * T; deps.player.y = spot.z * T; }
+    refreshHud();
+    return true;
+  }
+
+  // Board / leave share the mount button. Returns true when the wagon took the press.
+  function handleToggleMount() {
+    if (riding()) { leave(); return true; }
+    if (standing()) { leaveDeck(); return true; }
+    return nearWagon() ? (board(), true) : false;
+  }
+
+  function nextSeat() { if (riding()) { seat = (seat + 1) % def().seats.length; presses = {}; placeRider(); refreshHud(); } }
+  function nextDraft() {
+    if (rig?.record) return; // Owned wagons get their animal from the farm menu.
+    const keys = Object.keys(defs().drafts);
+    draftKey = keys[(keys.indexOf(draftKey) + 1) % keys.length];
+    if (rig) {
+      rig.sim.draft = defs().drafts[draftKey];
+      releaseAnimal();
+      rig.animal = makeAnimal(rig.sim);
+      fitShafts();
+      pose(0);
+    }
+    refreshHud();
+  }
+
+  function seatWorld() {
+    const s = def().seats[seat], a = axle(rig.sim), h = rig.sim.wagonHeading;
+    const tilt = Math.sin(rig.parts.wagon.rotation.z) * s.fwd; // Riders see-saw with the bed.
+    const roll = rig.sim.roll + rig.sim.rockRoll, beam = def().beamHeight, up = s.height - beam;
+    const right = up * Math.sin(roll) + s.right * Math.cos(roll); // ...and swing round with it.
+    const lift = up * Math.cos(roll) - s.right * Math.sin(roll) - up + 0.35 * Math.abs(Math.sin(rig.sim.roll));
+    return {
+      x: a.x + Math.cos(h) * s.fwd - Math.sin(h) * right,
+      z: a.z + Math.sin(h) * s.fwd + Math.cos(h) * right,
+      y: (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + s.height + tilt + lift + (rig.shake || 0),
+    };
+  }
+  const braced = () => standing() && Math.abs(rig.sim.roll) > 0.3; // Tipping through a gap: hang on until it levels.
+  function riderWorld() {
+    if (riding()) return seatWorld();
+    window.WagonDeck.stance(deck, rig.parts.wagon, deckBody);
+    return deckBody;
+  }
+  function placeRider() {
+    const at = riderWorld(), p = deps.player;
+    p.x = at.x * deps.TILE; p.y = at.z * deps.TILE;
+    p.vx = 0; p.vy = 0; p.dodging = false; p.dodgeT = 0; p.lunging = false; // No lunging off the wagon; strikes still land.
+  }
+
+  // ── Riding controls ──────────────────────────────────────────────
+  // Holding Action 3 aboard opens the shared command wheel; Dodge and Jump are the mount's accelerate and jump.
+  function wheelSource() {
+    return {
+      owner: WHEEL_OWNER, debugId: WHEEL_OWNER, lockReason: 'Choosing a wagon action',
+      centerLabel: () => 'Wagon',
+      blocked: () => !riding(),
+      options: () => [
+        { id: 'off', icon: '🦶', label: 'Hop off', run: leave },
+        { id: 'stand', icon: '🧍', label: 'Get up', run: standUp },
+        { id: 'seat', icon: '💺', label: 'Change seat', run: nextSeat },
+        ...(rig?.record ? [] : [{ id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft }]),
+        { id: 'remove', icon: '✖', label: rig?.record ? 'Send home' : 'Remove', run: remove },
+      ],
+    };
+  }
+  const wheelOpen = () => window.NpcCommandWheel?.activeSource?.()?.owner === WHEEL_OWNER;
+  function cancelHold() { if (wheelHold !== null) clearTimeout(wheelHold); wheelHold = null; }
+  function pressWheel() {
+    if (wheelOpen()) { window.NpcCommandWheel.commit(); return; }
+    cancelHold();
+    wheelHold = setTimeout(() => { wheelHold = null; window.NpcCommandWheel?.openCustom?.(wheelSource()); },
+      window.InputHoldTiming?.thresholdMs?.(320) ?? 320);
+  }
+  function releaseWheel(detail) {
+    cancelHold();
+    if (wheelOpen()) window.NpcCommandWheel.release(detail?.canceled);
+  }
+  function press(action) { if (driving()) presses[action] = true; return true; } // Passengers cannot hop out with Jump.
+
+  function syncClaims() {
+    const want = aboard() && rig.area === deps.getCurrentArea() ? (riding() ? 'seat' : 'bed') : false;
+    if (want === claimed) return;
+    const registry = window.WorldActionInputClaims;
+    if (!registry?.setClaims) return;
+    claimed = want;
+    if (want !== 'seat') {
+      cancelHold();
+      if (wheelOpen()) window.NpcCommandWheel.close();
+      registry.clearClaims(WHEEL_OWNER);
+      return; // In the bed everything works as on the ground, except that a roll ducks in place (duckInstead).
+    }
+    registry.setClaims(WHEEL_OWNER, [
+      { actionId: 'action3', label: 'Hold: wagon', hudIcon: '🛞', showInArch: true, priorityClass: 'equippedUtility', onPress: pressWheel, onRelease: releaseWheel },
+      { actionId: 'dodge', label: 'Accelerate wagon', priorityClass: 'mounted', onPress: () => press('accelerate') },
+      { actionId: 'jump', label: 'Jump wagon', priorityClass: 'mounted', onPress: () => press('jump') },
+      { actionId: 'crouch', label: 'Tip wagon', priorityClass: 'mounted', onPress: () => { if (driving()) tipped = !tipped; return true; } },
+    ]);
+  }
+
+  // Mount-style reins, but nothing runs on by itself: straight forward follows the camera; in shoulder view
+  // left/right turn on the spot until forward is held; otherwise the stick names a world direction; back brakes,
+  // then reverses.
+  function driverInput(dt) {
+    const sim = rig.sim;
+    const out = { steer: 0, tip: tipped, cruiseSpeed: (window.Mounts?.mountedTopSpeedPxS?.() || 0) / deps.TILE, ...presses };
+    presses = {};
+    const keys = deps.getKeyboardVector();
+    let ix = 0, iy = 0;
+    if (!wheelOpen()) { ix = keys.active ? keys.x : deps.input.x; iy = keys.active ? keys.y : deps.input.y; }
+    const back = iy > 0.2 && iy >= Math.abs(ix);
+    const forward = iy < 0 && Math.abs(ix) <= -iy * FORWARD_SLOPE;
+    const length = Math.hypot(ix, iy);
+    const strength = length > 0.001 ? (keys.active ? 1 : Math.min(1, length)) : 0;
+    if (length > 0.001) { ix /= length; iy /= length; }
+
+    if (back) {
+      heldBack = sim.speed <= 0.05 ? heldBack + dt : 0;
+      out.brake = sim.speed > 0.05;
+      out.reverse = heldBack > 0.15 || sim.speed < -0.05;
+      out.steer = Math.abs(ix) < 0.18 ? 0 : ix * 0.35; // Reversing steers the wagon itself: keep it gentle.
+      intent = sim.heading;
+      return out;
+    }
+    heldBack = 0;
+    // Stick let go while running: hold the course, so a detour comes back to it and never swings the camera.
+    if (strength <= 0.01) {
+      if (!sim.cruising || Math.abs(wrap(intent - sim.heading)) > 2) intent = sim.heading;
+      out.course = intent;
+      out.hands = false;
+      return out;
+    }
+    const relative = deps.isShoulderSurfMode();
+    out.drive = !relative || iy < -0.2;
+    if (forward) {
+      const bearing = deps.cameraFacingAngleRad();
+      if (Number.isFinite(bearing)) { intent = wrap(bearing); rebase = true; }
+    } else if (relative) {
+      const lateral = ix * strength;
+      if (Math.abs(lateral) >= REIN_DEADZONE) out.steer = Math.sign(lateral) * (Math.abs(lateral) - REIN_DEADZONE) / (1 - REIN_DEADZONE);
+      intent = wrap(sim.heading + out.steer * 0.5);
+      return out;
+    } else {
+      intent = Math.atan2(iy, ix);
+    }
+    out.course = intent;
+    const diff = wrap(intent - sim.heading);
+    out.steer = Math.abs(diff) < 0.02 ? 0 : clamp(diff / 0.3, -1, 1);
+    return out;
+  }
+
+  // Called from updateMovement. Returns true while the player is seated (walking is skipped).
+  // ── Roll in the bed ──────────────────────────────────────────────
+  // There is no room to roll: the accepted dodge (stamina and i-frames already granted) becomes a sudden duck in
+  // place, with a smooth return to standing. The planted feet make the knees take it.
+  const DUCK_DOWN = 0.08, DUCK_SECONDS = 0.55, DUCK_DEPTH = 0.45; // Depth as a share of hip height.
+  let duckT = Infinity;
+  function duckInstead() {
+    const p = deps.player;
+    window.FeyIllusions?.endDodge?.(p);
+    p.dodging = false; p.dodgeT = 0; // Keeps invulnUntil: the protection without the travel.
+    duckT = 0;
+  }
+  function duckDrop() {
+    if (duckT >= DUCK_SECONDS) return 0;
+    const back = clamp((duckT - DUCK_DOWN) / (DUCK_SECONDS - DUCK_DOWN), 0, 1);
+    return (duckT < DUCK_DOWN ? duckT / DUCK_DOWN : 1 - back * back * (3 - 2 * back)) * DUCK_DEPTH * deps.hipHeight();
+  }
+
+  // ── Jumping off the bed ──────────────────────────────────────────
+  // The game's own jump has just started: take it up to bed height and give it the wagon's momentum, so it leaves
+  // from the planks and can come back down on them.
+  function unground() {
+    const p = deps.player, flight = p._freeJump;
+    const at = riderWorld(), from = { x: at.x, y: at.y, z: at.z };
+    deck = null; duckT = Infinity;
+    refreshHud();
+    if (p.climbing || !flight || !window.PlayerJump?.beginFlight) return; // A grabbed ledge owns the body now.
+    const state = window.PlayerJump.beginFlight({
+      x: from.x, z: from.z, y: from.y, vy: flight.vy, safeX: from.x, safeZ: from.z, vx: carry.x, vz: carry.z,
+    }, { source: 'free jump' });
+    if (state) leap = { state, lastY: from.y };
+  }
+  function trackLeap() {
+    const p = deps.player, state = leap.state;
+    if (p._freeJump !== state || state.phase !== 'air') { leap = null; return; } // Came down somewhere else.
+    const lastY = leap.lastY;
+    leap.lastY = state.feetY;
+    if (state.vy > 0 || Math.abs(rig.sim.roll) > 0.3) return;
+    const wagon = rig.parts.wagon, bed = window.WagonDeck.BED;
+    wagon.updateWorldMatrix(true, false);
+    const local = wagon.worldToLocal(new window.THREE.Vector3(p.x / deps.TILE, state.feetY, p.y / deps.TILE));
+    if (local.x < bed.minU - 0.1 || local.x > bed.maxU + 0.1 || Math.abs(local.z) > bed.halfW + 0.1) return;
+    const top = window.WagonDeck.point(wagon, local.x, local.z, new window.THREE.Vector3()).y;
+    if (state.feetY > top || lastY < top - 0.05) return; // Not down to the planks yet, or coming from underneath.
+    window.PlayerJump.release('landed in the wagon bed');
+    leap = null;
+    deck = window.WagonDeck.create(local.x, local.z);
+    carry.lastX = NaN;
+    syncClaims(); placeRider(); refreshHud();
+  }
+
+  function update(dt) {
+    if (!rig) return false;
+    if (rig.area !== deps.getCurrentArea()) { rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; deck = null; refreshHud(); } leap = null; syncClaims(); return false; }
+    syncClaims();
+    // With nobody at the reins the animal carries on, so a passenger can feel the ride.
+    const input = driving() ? driverInput(dt) : {};
+    const drifts = rig.sim.drifts;
+    window.WagonSim.step(rig.sim, input, env, dt);
+    if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
+    pose(dt);
+    trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
+    if (leap) trackLeap();
+    if (standing() && (deps.player._freeJump?.phase === 'air' || deps.player.climbing)) unground();
+    duckT += dt;
+    if (standing() && deps.player.dodging) duckInstead();
+    if (standing()) {
+      const walk = deps.walkIntent(dt); // Also turns the player the way ordinary walking would.
+      window.WagonDeck.walk(deck, braced() || duckT < DUCK_SECONDS * 0.5 ? null : walk, rig.sim.wagonHeading, dt, CARGO.filter((spot, i) => rig.cargo[i]));
+    }
+    const sim = rig.sim;
+    const rush = sim.peak > sim.cruise ? clamp((sim.speed - sim.cruise) / (sim.peak - sim.cruise), 0, 1) : 0;
+    const wide = riding() ? 11 * rush + (sim.drifting ? 5 : 0) : 0;
+    fovKick += (wide - fovKick) * (1 - Math.exp(-3 * dt));
+    if (aboard()) placeRider();
+    if (standing()) { // After placing: the wagon's momentum, ready for the next jump.
+      const spot = window.WagonDeck.point(rig.parts.wagon, deck.u, deck.w, carryPoint ||= new window.THREE.Vector3());
+      const moved = Number.isFinite(carry.lastX) && dt > 0;
+      carry.x = moved ? (spot.x - carry.lastX) / dt - deck.walkX : 0;
+      carry.z = moved ? (spot.z - carry.lastZ) / dt - deck.walkZ : 0;
+      carry.lastX = spot.x; carry.lastZ = spot.z;
+    }
+    refreshHud();
+    return aboard();
+  }
+
+  // game.js calls this after it has written the player's mesh transform.
+  function pinRider(mesh) {
+    if (!aboard() || rig.area !== deps.getCurrentArea() || !mesh?.position) return;
+    const at = riderWorld();
+    mesh.position.set(at.x, riding() ? at.y - deps.hipHeight() : at.y - duckDrop(), at.z);
+  }
+
+  function seatedPose() {
+    return riding() ? { seatY: seatWorld().y, normalDeg: 0, footprintHalfDepth: 0.18, anchorZ: 0 } : undefined;
+  }
+
+  // Feet on the bed: after the normal leg update has set the stance, reach each foot to its foothold.
+  function poseDeckLegs(legs, bodyYaw, dt) {
+    if (standing() && rig.area === deps.getCurrentArea()) window.WagonDeck.poseFeet(deck, legs, rig.parts.wagon, bodyYaw, dt);
+  }
+
+  // Same contract MountedCameraFollow uses for mounts: the view turns with the animal, free-look is kept.
+  function cameraSource() {
+    if (!driving()) return null;
+    return {
+      carrier: rig.sim,
+      heading: intent,
+      consumeRebase() { const value = rebase; rebase = false; return value; },
+    };
+  }
+
+  // ── Status line ──────────────────────────────────────────────────
+  // Actions live on the Action 3 wheel; this only says who and what. Wheat uses the riding HUD.
+  function ensureUi() {
+    if (ui || typeof document === 'undefined') return;
+    const root = document.createElement('div');
+    root.id = 'wagonProtoHud';
+    root.style.cssText = 'position:fixed;left:50%;top:max(56px,env(safe-area-inset-top));transform:translateX(-50%);z-index:140;display:none;padding:6px 12px;border-radius:10px;background:rgba(12,17,12,.72);white-space:nowrap;font:600 13px system-ui,sans-serif;color:#f4ead2;pointer-events:none';
+    document.body.appendChild(root);
+    ui = { root };
+  }
+
+  function refreshHud() {
+    ensureUi();
+    const visible = !!rig && rig.area === deps.getCurrentArea();
+    const sim = rig?.sim;
+    window.Mounts?.showWheat?.(riding() && visible ? sim.wheat : null, !!sim?.boost);
+    if (!ui) return;
+    const pace = !sim ? '' : sim.air ? 'AIRBORNE!' : sim.drifting ? 'DRIFT!' : sim.speed < -0.05 ? 'Reverse'
+      : sim.speed < 0.05 ? 'Halt' : Math.abs(sim.roll) > 0.3 ? 'Squeezing!' : sim.boost > 0 ? 'Gallop' : 'Drive';
+    const text = !visible ? '' : standing()
+      ? `In the bed · Mount: ${deck.u > 0.1 ? 'sit' : 'hop off'} · ${pace}`
+      : riding()
+      ? `${def().seats[seat].label} · ${pace} · ${sim.onRoad ? 'road' : 'rough'} · ${rig.livestock?.name || sim.draft.label}`
+      : `${rig.record?.name || 'Wagon'} · ${rig.livestock?.name || sim.draft.label}`;
+    if (text === lastHud) return;
+    lastHud = text;
+    ui.root.style.display = visible ? 'block' : 'none';
+    ui.root.textContent = text;
+  }
+
+  function init(injected) {
+    deps = injected;
+    document.getElementById('devWagonBtn')?.addEventListener('click', () => {
+      deps.closeMenu();
+      if (rig && rig.area === deps.getCurrentArea()) remove();
+      else spawn();
+    });
+  }
+
+  window.WagonPrototype = {
+    init, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
+    get riding() { return riding(); },
+    get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
+    get hitchedLivestockId() { return rig?.livestock?.id || null; },
+    get driving() { return driving(); },
+    get riderFacingRad() { return riding() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading : null; },
+    get cameraDistanceScale() { return driving() ? 1.55 : 1; },
+    get cameraLiftTiles() { return driving() ? 0.5 : 0; }, // See the road past the animal.
+    get cameraTarget() {
+      if (standing() && rig.area === deps.getCurrentArea()) return riderWorld(); // Follow the walker as closely as a driver.
+      if (!riding() || rig.area !== deps.getCurrentArea()) return null;
+      const lead = rig.animal?.wagonLead || def().hitchToAnimal;
+      focus.x = rig.sim.x + Math.cos(rig.sim.heading) * lead;
+      focus.z = rig.sim.z + Math.sin(rig.sim.heading) * lead;
+      focus.y = rig.sim.lift[0].y ?? deps.surfaceY(focus.x, focus.z);
+      return focus;
+    },
+    get cameraFovKickDeg() { return fovKick; },
+    debugSnapshot() {
+      return {
+        ...debug, seat: seat === null ? null : def().seats[seat].id, deck: deck ? { u: deck.u, w: deck.w } : null, ungrounded: !!leap, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), draft: draftKey,
+        animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
+        sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>
+          ({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }))(rig.sim) : null,
+      };
+    },
+  };
+})();

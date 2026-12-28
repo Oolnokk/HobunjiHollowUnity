@@ -76,7 +76,7 @@
       drain(1 / WINDUP_PAYMENT_STEPS); // First windup tick lands with the input itself.
       // Predict the strike payment now: the attack's speed and echo are set up before it happens. Hyped
       // pays if it covers the strike half, or the windup will have left no other Stamina.
-      const hyped = Number(window.ResourceSystem?.getAffliction?.(player, 'hypedStamina')) || 0;
+      const hyped = Number(window.ResourceSystem?.getHypedReserve?.(player, transaction.actionKind)) || 0;
       const strikeCost = total - firstHalf;
       const otherStamina = !player.exhaustion?.active && player.stamina - (firstHalf - state.requested) > 0;
       state.hyped = hyped > 0 && (hyped >= strikeCost || !otherStamina);
