@@ -2278,7 +2278,7 @@
       else if (Number.isFinite(tintValue) && window.SpriteRecolor?.recolorImageData) {
         try {
           const tintCanvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth || img.width || 1, height: img.naturalHeight || img.height || 1 });
-          const tintCtx = tintCanvas.getContext('2d');
+          const tintCtx = tintCanvas.getContext('2d', { willReadFrequently: true });
           tintCtx.drawImage(img, 0, 0);
           const imageData = tintCtx.getImageData(0, 0, tintCanvas.width, tintCanvas.height);
           const untouched=furHood ? new Uint8ClampedArray(imageData.data) : null; // Snapshot exact original source swatches before whole-layer dye.
@@ -2606,7 +2606,7 @@
   function maskCanvas(mask, width, height) {
     if (!mask) return null;
     const canvas = Object.assign(document.createElement('canvas'), { width, height });
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Read back right after; a GPU-backed canvas stalls the frame on that readback.
     const image = ctx.createImageData(width, height);
     for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
       if (!mask[p]) continue;
@@ -2683,7 +2683,7 @@
     const patternDef = legacyFrameFields(rawPatternDef);
     if (patternDef?.directMask === true) {
       const canvas = Object.assign(document.createElement('canvas'), { width, height }); // Garment trim authoring uses an exact sprite-space alpha mask: no frame, centering, rotation, or mesh transform is allowed to move painted pixels afterward.
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(motifImg, 0, 0, width, height); // Authoring normally produces a same-size PNG; nearest-neighbor scaling is only a resilience fallback if an asset is later resized.
       const pixels = ctx.getImageData(0, 0, width, height).data;
@@ -2694,9 +2694,10 @@
       canvas.__motifClusterSeparatorCanvas = separator ? maskCanvas(separator, width, height) : null;
       return canvas;
     }
-    const canvas = Object.assign(document.createElement('canvas'), { width, height }), ctx = canvas.getContext('2d');
+    // This builder's canvases are all read back (here or by readWeavingAlpha), so they are CPU-backed: one GPU readback took 342 ms in a player trace.
+    const canvas = Object.assign(document.createElement('canvas'), { width, height }), ctx = canvas.getContext('2d', { willReadFrequently: true });
     const clusterSeparatorCanvas = Object.assign(document.createElement('canvas'), { width, height }); // Per-instance intra-motif watershed sampled alongside the ordinary alpha mask.
-    const clusterSeparatorCtx = clusterSeparatorCanvas.getContext('2d');
+    const clusterSeparatorCtx = clusterSeparatorCanvas.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingEnabled = false;
     clusterSeparatorCtx.imageSmoothingEnabled = false;
     const motifScale = Math.max(.05, Number(patternDef?.motifScale ?? patternDef?.scale) || 1);
@@ -2715,7 +2716,7 @@
     // the frame's own fixed size never has to know about it.
     const srcSize = Math.max(2, Math.ceil(Math.hypot(naturalW, naturalH)) + 2);
     const src = Object.assign(document.createElement('canvas'), { width: srcSize, height: srcSize });
-    const srcCtx = src.getContext('2d');
+    const srcCtx = src.getContext('2d', { willReadFrequently: true });
     srcCtx.imageSmoothingEnabled = false;
     srcCtx.translate(srcSize / 2, srcSize / 2);
     srcCtx.rotate(motifRad);

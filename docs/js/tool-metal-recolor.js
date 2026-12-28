@@ -358,7 +358,7 @@
   function maskCanvas(mask, width, height) {
     const canvas = document.createElement('canvas');
     canvas.width = width; canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const image = ctx.createImageData(width, height);
     for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
       if (!mask[p]) continue;
@@ -373,7 +373,7 @@
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingEnabled = false;
 
     // motifScale zooms the motif ink within its frame's own fixed crop;
@@ -404,7 +404,7 @@
     const src = document.createElement('canvas');
     src.width = srcSize;
     src.height = srcSize;
-    const srcCtx = src.getContext('2d');
+    const srcCtx = src.getContext('2d', { willReadFrequently: true });
     srcCtx.imageSmoothingEnabled = false;
     srcCtx.translate(srcSize / 2, srcSize / 2);
     srcCtx.rotate(motifRad);

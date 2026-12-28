@@ -1,5 +1,18 @@
 # Performance investigation log
 
+## 28 Dec 2026: canvas readback stalls; where one trace's time went
+
+Input: a 43 s trace from the player (build 6ed9f29, wilderness zone with bandits and NPCs, menu opened at the end). 4-38 s window: 294 frames, about 8.6 fps, median frame task 100 ms. No new steady-state cost stands out: rendering 41 ms, `(program)` 20 ms, scheduler phases 11 ms, `updateHostiles` 5 ms, `updateNpcWalkers` 4 ms.
+
+**Trap.** `CpuProfiler::StartProfiling` took 2.3 s and the first sample carries 1.9 s of it, on whatever stack was running (here `dual-wield syncNow`, which then looks like 6% of the trace and is 2 ms a frame). Cut the first seconds before summing.
+
+**Changed.** `getImageData` was 5 ms a frame, mostly 10-80 ms reads with one of 342 ms. Weaving mask, tint and tool-pattern canvases that are read straight back are now created with `willReadFrequently`, so no GPU readback. Not measured on a device; headless Chromium has no GPU canvas to compare against.
+
+**Seen, not changed.**
+- Weaving snapshot reads went through `readCanvasPixels`' main-thread fallback, and the pixel worker ran no `weaving-readback` job. The trace cannot say whether the transport disabled itself or the canvases were under 128 KiB; `PixelWorkYield.hitchContext().canvasReadback` can.
+- Opening the menu cost 790, 640 and 290 ms tasks: `controller-ui-nav.js` visibility checks forcing style after the rebuild, and `enforceMenuReadability`.
+- JS heap averaged 660 MB and peaked at 1 GB; one major GC took 314 ms. The trace does not say what holds it.
+
 ## 27 Dec 2026 (forts): four garrisons per zone, and forts built after the loading screen
 
 Input: a 19 s trace from the player (build ff15399, a fight outside a ruined fort): about 8 fps in every second, median frame 97 ms, main-thread bound. `Commit` is 6.3 ms of thread time per frame against 1.1 in the 13 Dec trace; that is not explained yet. `CpuProfiler::StartProfiling` (about 2 s) is not game work.
