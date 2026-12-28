@@ -617,3 +617,19 @@ console.log('ok - abandoned forts burn, then are reoccupied');
 }
 
 console.log('ok - a new gang rearranges the fort');
+
+// Parapet rails hold the follow camera: a level look across a roof edge hits one.
+{
+  const plan = forts._test.planFor('fort', 3, 0), rails = exteriorPieces(plan).flatMap(p => p.surfaces.rails || []);
+  assert.ok(rails.length, 'a fort roof has parapet rails');
+  let built = null;
+  const v3 = () => ({ setAttribute(name, value) { this[name] = value; }, computeBoundingSphere() {} });
+  window.THREE = { BufferGeometry: function () { return v3(); }, Float32BufferAttribute: function (array) { this.array = array; },
+    MeshBasicMaterial: function (o) { Object.assign(this, o); }, Mesh: function (geometry, material) { built = this; this.geometry = geometry; this.material = material; this.updateMatrixWorld = () => {}; }, DoubleSide: 2 };
+  assert.strictEqual(forts._test.parapetProxy(plan, 10, 20, 5), built);
+  assert.strictEqual(built.material.visible, false);
+  const at = built.geometry.position.array, first = rails[0][0][0];
+  assert.strictEqual(at.length, rails.reduce((n, rail) => n + rail.length, 0) * 18, 'two triangles per rail face');
+  assert.strictEqual(String(at.slice(0, 3)), String([10 + first[0], 5 + first[1], 20 + first[2]]));
+}
+console.log('parapet camera proxy ok');
