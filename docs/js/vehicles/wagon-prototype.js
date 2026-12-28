@@ -10,7 +10,7 @@
   let stickLatch = 0;    // -1 pushed back, 1 pushed forward, 0 centred: one gait change per push
   let heldBack = 0;
   let rebase = false;
-  let animPhase = 0;
+  let animPhase = 0;      // wagon rattle
   let fovKick = 0;
   let lastHud = '';
   const debug = { spawnedIn: null, lastRefusal: null };
@@ -19,6 +19,7 @@
   const def = () => defs().wagon;
   const riding = () => seat !== null && !!rig;
   const driving = () => riding() && def().seats[seat].drives === true;
+  const DRIVER_VIEW_YAW = -0.55; // Three-quarter start: dead astern the side-on animal sprite is edge-on and hidden.
   const GAIT_NAMES = { '-1': 'Reverse', 0: 'Halt', 1: 'Walk', 2: 'Trot', 3: 'Canter' };
 
   // ── World queries ────────────────────────────────────────────────
@@ -38,52 +39,98 @@
   const env = { blocked, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)) };
 
   // ── Model ────────────────────────────────────────────────────────
-  // Hard-edged boxes: no generated outlines (visual-authoring.md). Built along +X = forward.
-  function box(parent, w, h, d, color, x, y, z) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
-    mesh.position.set(x, y, z);
+  // Built from furniture parts (ProceduralFurniture.buildPartMesh): every face is flat, so each gets one inked PNG
+  // stretched to fit and no generated outline (visual-authoring.md rule 2). Built along +X = forward.
+  const WOOD = 0x8a5a32, DARK_WOOD = 0x6e4526, BENCH = 0xa06d3e, WHEEL = 0x6b4a2e, CLOTH = 0xcbb489;
+
+  function part(parent, name, [x, y, z], [sx, sy, sz], color, texture = 'log.png', rz = 0) {
+    const mesh = window.ProceduralFurniture.buildPartMesh({
+      id: name, name, kind: 'box', color, transform: { x, y, z, rx: 0, ry: 0, rz, sx, sy, sz },
+      materialTexture: texture, materialUvMapping: 'connected-surface-stretch', materialUvMaxPatchWorldSize: 1.2,
+      materialFillEnabled: true, materialFillColor: '#' + color.toString(16).padStart(6, '0'),
+    }, color);
     parent.add(mesh);
     return mesh;
   }
+
+  // A faceted wheel in the X/Y plane: flat rim segments, two crossed spokes and a hub.
+  function buildWheel(radius) {
+    const wheel = new THREE.Group(), segments = 10;
+    const chord = 2 * radius * Math.tan(Math.PI / segments);
+    for (let i = 0; i < segments; i++) {
+      const at = i / segments * Math.PI * 2;
+      part(wheel, `rim${i}`, [Math.cos(at) * radius, Math.sin(at) * radius, 0], [chord, 0.1, 0.12], WHEEL, 'log.png', at * 180 / Math.PI + 90);
+    }
+    for (const deg of [0, 90]) part(wheel, `spoke${deg}`, [0, 0, 0], [radius * 2 - 0.06, 0.08, 0.07], DARK_WOOD, 'log.png', deg);
+    part(wheel, 'hub', [0, 0, 0], [0.18, 0.18, 0.17], WHEEL);
+    return wheel;
+  }
+
   function buildModel() {
     const group = new THREE.Group();
     group.name = 'wagonPrototype';
-    const wagon = new THREE.Group(), animal = new THREE.Group();
-    group.add(wagon, animal);
+    const wagon = new THREE.Group();
+    group.add(wagon);
     const L = def().hitchToAxle;
     // Wagon group origin is the axle.
-    box(wagon, 2.0, 0.14, 1.25, 0x8a5a32, 0, 0.55, 0);              // bed
-    box(wagon, 2.0, 0.34, 0.1, 0x6e4526, 0, 0.79, 0.62);            // sides
-    box(wagon, 2.0, 0.34, 0.1, 0x6e4526, 0, 0.79, -0.62);
-    box(wagon, 0.1, 0.34, 1.25, 0x6e4526, -0.96, 0.79, 0);          // tailboard
-    box(wagon, 0.36, 0.3, 1.25, 0xa06d3e, 0.75, 0.77, 0);           // bench
-    box(wagon, 0.5, 0.34, 0.44, 0xb8914f, -0.7, 0.8, 0);            // a crate, so motion reads
-    box(wagon, L - 0.9, 0.08, 0.08, 0x5a3a20, (L + 0.9) / 2, 0.55, 0.36); // shafts
-    box(wagon, L - 0.9, 0.08, 0.08, 0x5a3a20, (L + 0.9) / 2, 0.55, -0.36);
-    const wheels = [];
-    for (const z of [0.74, -0.74]) {
-      const wheel = new THREE.Group();
-      wheel.position.set(-0.15, 0.45, z);
-      box(wheel, 0.9, 0.11, 0.1, 0x3b2716, 0, 0, 0);
-      box(wheel, 0.11, 0.9, 0.1, 0x3b2716, 0, 0, 0);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.06, 6, 18), new THREE.MeshLambertMaterial({ color: 0x2c1c10 }));
-      wheel.add(rim);
+    part(wagon, 'bed', [0, 0.55, 0], [2.0, 0.14, 1.25], WOOD);
+    part(wagon, 'sideRight', [0, 0.79, 0.62], [2.0, 0.34, 0.1], DARK_WOOD);
+    part(wagon, 'sideLeft', [0, 0.79, -0.62], [2.0, 0.34, 0.1], DARK_WOOD);
+    part(wagon, 'tailboard', [-0.96, 0.79, 0], [0.1, 0.34, 1.14], DARK_WOOD);
+    part(wagon, 'bench', [0.75, 0.74, 0], [0.36, 0.24, 1.14], BENCH);
+    part(wagon, 'cushion', [0.75, 0.89, 0], [0.34, 0.06, 1.0], CLOTH, 'canvas.png');
+    part(wagon, 'crate', [-0.7, 0.8, 0], [0.42, 0.36, 0.42], 0xb8914f, 'crate_side.png');
+    for (const z of [0.42, -0.42]) part(wagon, 'shaft', [(1.0 + L + 0.8) / 2, 0.6, z], [L - 0.2, 0.08, 0.08], DARK_WOOD); // Reach the animal's flanks.
+    part(wagon, 'axle', [-0.15, 0.45, 0], [0.1, 0.1, 1.5], WHEEL);
+    const wheels = [0.76, -0.76].map(z => {
+      const wheel = buildWheel(0.42);
+      wheel.position.set(-0.15, 0.47, z);
       wagon.add(wheel);
-      wheels.push(wheel);
-    }
-    // Animal group origin is its centre.
-    const body = box(animal, 1.0, 0.62, 0.62, 0x7d8a5a, 0, 0.85, 0);
-    const head = box(animal, 0.34, 0.34, 0.34, 0x97a56c, 0.66, 1.22, 0);
-    const legs = [[0.36, 0.2], [0.36, -0.2], [-0.36, 0.2], [-0.36, -0.2]].map(([x, z]) => box(animal, 0.14, 0.55, 0.14, 0x55603c, x, 0.28, z));
+      return wheel;
+    });
     group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    return { group, wagon, animal, body, head, legs, wheels };
+    return { group, wagon, wheels };
   }
 
-  const TINT = { uumkaoii: 0x7d8a5a, nelk: 0xa9855c, grehlr: 0x6c6570 };
-  function applyDraftLook() {
-    if (!rig) return;
-    rig.parts.body.material.color.setHex(TINT[draftKey] || 0x7d8a5a);
-    rig.sim.draft = defs().drafts[draftKey];
+  // ── Draft animal ─────────────────────────────────────────────────
+  // An ordinary creature (real sprites, coat genotype, run frames) that no AI or combat collection owns; the
+  // wagon simulation is the only thing that moves it.
+  function makeAnimal(sim) {
+    const genotype = deps.makeGenotype(draftKey);
+    if (genotype) genotype.sizeClass = 'large';
+    const x = (sim.x + Math.cos(sim.heading) * def().hitchToAnimal) * deps.TILE;
+    const y = (sim.z + Math.sin(sim.heading) * def().hitchToAnimal) * deps.TILE;
+    const animal = deps.makeCreatureEntity(draftKey, x, y, { genotype, state: 'idle', stableRole: 'mount', homeX: x, homeY: y });
+    if (!animal) return null;
+    animal.surfaceYOverride = () => deps.surfaceY(animal.x / deps.TILE, animal.y / deps.TILE);
+    animal.groupRot = -sim.heading + Math.PI / 2;
+    // Stand each species so its rump meets the shafts, whatever the width of its sprite.
+    animal.wagonLead = Math.max(0.7, (animal.visualModelWidth || 2) * 0.42);
+    animal.x = (sim.x + Math.cos(sim.heading) * animal.wagonLead) * deps.TILE;
+    animal.y = (sim.z + Math.sin(sim.heading) * animal.wagonLead) * deps.TILE;
+    return animal;
+  }
+
+  function releaseAnimal() {
+    if (!rig?.animal) return;
+    deps.despawnCreature(rig.animal);
+    rig.animal = null;
+  }
+
+  function poseAnimal(dt) {
+    const { sim, animal } = rig;
+    if (!animal) return;
+    animal.x = (sim.x + Math.cos(sim.heading) * animal.wagonLead) * deps.TILE;
+    animal.y = (sim.z + Math.sin(sim.heading) * animal.wagonLead) * deps.TILE;
+    deps.updateCreatureAnimFrame(animal, dt, Math.abs(sim.speed) > 0.1);
+    deps.updateCreatureMesh(animal, dt, sim.heading);
+    // The hitch is rigid: skip the renderer's usual catch-up easing, which would trail the shafts at speed.
+    const at = animal.avatarRef?.group?.position;
+    if (at) {
+      at.x = animal.x / deps.TILE; at.z = animal.y / deps.TILE;
+      animal.groundShadow?.position.set(at.x, animal.groundShadow.position.y, at.z);
+    }
+    if (animal._ringHud) animal._ringHud.visible = false;
   }
 
   function axle(sim) {
@@ -94,7 +141,6 @@
     if (!rig) return;
     const { sim, parts } = rig;
     const a = axle(sim);
-    const ax = sim.x + Math.cos(sim.heading) * def().hitchToAnimal, az = sim.z + Math.sin(sim.heading) * def().hitchToAnimal;
     const ay = deps.surfaceY(a.x, a.z), frontY = deps.surfaceY(sim.x, sim.z);
     const rough = sim.onRoad ? 0.006 : 0.022;
     animPhase += Math.abs(sim.speed) * dt * 4.2;
@@ -103,12 +149,9 @@
     const jolt = sim.bump > 0 ? Math.sin(sim.bump * 55) * sim.bump * 0.22 : 0;
     parts.wagon.position.set(a.x, ay + rattle + Math.abs(jolt) * 0.3, a.z);
     parts.wagon.rotation.set(jolt * 0.25, -sim.wagonHeading, Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
-    parts.animal.position.set(ax, deps.surfaceY(ax, az) + Math.abs(Math.sin(animPhase)) * 0.05 * moving, az);
-    parts.animal.rotation.set(0, -sim.heading, 0);
-    parts.legs.forEach((leg, i) => { leg.rotation.z = Math.sin(animPhase + (i === 0 || i === 3 ? 0 : Math.PI)) * 0.5 * moving; });
-    parts.head.position.y = 1.22 + Math.sin(animPhase * 2) * 0.03 * moving;
     const roll = sim.speed * dt / 0.45;
     for (const wheel of parts.wheels) wheel.rotation.z -= roll;
+    poseAnimal(dt);
   }
 
   // ── Spawn / board / leave ────────────────────────────────────────
@@ -164,7 +207,7 @@
       sim: window.WagonSim.create(place.x, place.z, place.heading, def(), defs().drafts[draftKey]),
     };
     debug.spawnedIn = rig.area;
-    applyDraftLook();
+    rig.animal = makeAnimal(rig.sim);
     pose(0);
     deps.showToast('Wagon ready. Walk up and tap Board (V / D-pad down).', true);
     return true;
@@ -173,6 +216,7 @@
   function remove() {
     if (riding()) leave();
     if (rig) {
+      releaseAnimal();
       rig.scene.remove(rig.group);
       rig.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
       rig = null;
@@ -193,7 +237,7 @@
     seat = 0;
     stickLatch = 0; heldBack = 0;
     rebase = true;
-    deps.faceCameraAlong(rig.sim.heading);
+    deps.faceCameraAlong(rig.sim.heading + DRIVER_VIEW_YAW);
     placeRider();
     refreshHud();
     return true;
@@ -226,7 +270,12 @@
   function nextDraft() {
     const keys = Object.keys(defs().drafts);
     draftKey = keys[(keys.indexOf(draftKey) + 1) % keys.length];
-    applyDraftLook();
+    if (rig) {
+      rig.sim.draft = defs().drafts[draftKey];
+      releaseAnimal();
+      rig.animal = makeAnimal(rig.sim);
+      pose(0);
+    }
     refreshHud();
   }
 
@@ -369,6 +418,7 @@
     debugSnapshot() {
       return {
         ...debug, seat: seat === null ? null : def().seats[seat].id, draft: draftKey,
+        animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, gait, stamina, onRoad, bumps, travelled }) =>
           ({ x, z, heading, wagonHeading, speed, gait, stamina, onRoad, bumps, travelled }))(rig.sim) : null,
       };

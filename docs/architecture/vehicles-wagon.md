@@ -1,9 +1,9 @@
 # Vehicles: the wagon (plan)
 
 Status: **phase 0 prototype only.** A dev-only box wagon (developer settings →
-Wagon Prototype) drives on outdoor maps: gaits, hitch physics, collision, road
+Wagon Prototype; furniture-textured parts, real creature sprites in harness) drives on outdoor maps: gaits, hitch physics, collision, road
 speed, canter stamina, four seats and camera follow (`docs/js/vehicles/`,
-`scripts/test-wagon-sim.js`). It is not saved, has no art or hitching, does not
+`scripts/test-wagon-sim.js`). It is not saved, has no final model or hitching, does not
 block walkers and does not cross map exits. The fit check (0b) is not done.
 Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
 
