@@ -122,6 +122,7 @@
   // ── Who is free to work ───────────────────────────────────────────────
   // A lineup NPC is skipped while they are following you (companion), on a date with you, or married to you.
   function unavailable(npcId, plot) {
+    if (plot?.family && window.FarmAccess?.otherHouseholdNpc?.(npcId)) return true; // Never charge another household's workers to the active member.
     if (window.RomanceSystem?.isOnDateWith?.(npcId)) return true;
     if (!plot?.family && window.RomanceSystem?.getSpouse?.()?.npcId === npcId) {
       // Only the spouse's scheduled town visit may operate their previous town field. The

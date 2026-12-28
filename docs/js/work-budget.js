@@ -37,14 +37,15 @@
     if (today === day) return;
     day = today; minedToday = 0;
   }
-  const isHired = id => id === HIRED_ID && window.RomanceSystem?.getSpouse?.()?.npcId !== HIRED_ID; // Married to him, he is family and works for points.
+  const isOtherHousehold = id => !!window.FarmAccess?.otherHouseholdNpc?.(id); // An inactive family cannot spend the active member's budget.
+  const isHired = id => id === HIRED_ID && !isOtherHousehold(id) && window.RomanceSystem?.getSpouse?.()?.npcId !== HIRED_ID; // Married to him, he is family and works for points.
   const costOf = job => COSTS[job] ?? 2;
   function capacity(id) { return BASE_POINTS + POINTS_PER_LEVEL * Math.max(1, Math.floor(num(window.RomanceFamily?.usefulnessInfo?.(id)?.level, 1))); }
-  const remaining = id => isHired(id) ? Math.floor(purse / GOLD_PER_POINT) : Math.max(0, Math.min(capacity(id), num(energy[id])));
+  const remaining = id => isOtherHousehold(id) ? 0 : isHired(id) ? Math.floor(purse / GOLD_PER_POINT) : Math.max(0, Math.min(capacity(id), num(energy[id])));
   // A meal gives its potluck score in points; they carry over, but never past a full pool.
   function feed(id, points) {
     const before = remaining(id);
-    if (!id || isHired(id)) return 0;
+    if (!id || isOtherHousehold(id) || isHired(id)) return 0;
     energy[id] = Math.min(capacity(id), before + Math.max(0, Math.round(num(points))));
     changed();
     return energy[id] - before;
@@ -53,7 +54,7 @@
   const trimLog = () => { for (const key of Object.keys(log)) if (Number(key) <= day - LOG_DAYS) delete log[key]; };
   // Family only: the hired hand is paid wages, not household work points.
   function record(id, what, points = 0, count = 1) {
-    if (!id || !what || isHired(id)) return;
+    if (!id || !what || isOtherHousehold(id) || isHired(id)) return;
     rollDay(); trimLog();
     const entry = (((log[day] ||= {})[id] ||= {})[what] ||= { count: 0, points: 0 });
     entry.count += count; entry.points += points;
@@ -66,7 +67,7 @@
   }
   const itemName = key => deps?.itemLabel?.(key) || key;
   function charge(id, job, detail = null) {
-    if (!id) return false;
+    if (!id || isOtherHousehold(id)) return false;
     rollDay();
     const cost = costOf(job);
     if (isHired(id)) purse = Math.max(0, purse - cost * GOLD_PER_POINT);
@@ -83,6 +84,7 @@
   function deposit(amount) {
     const gold = Math.floor(num(amount));
     const bag = deps?.inventory;
+    if (isOtherHousehold(HIRED_ID)) return { ok: false, message: 'This worker belongs to another household.' };
     if (!bag || gold < 1) return { ok: false, message: 'Nothing to deposit.' };
     if (num(bag.gold) < gold) return { ok: false, message: `Not enough gold. Need ${gold}g.` };
     bag.gold = num(bag.gold) - gold; purse += gold;
@@ -102,7 +104,7 @@
   function setMining(floor, perDay = mining?.perDay || MINE_PER_DAY[1]) {
     if (!floor) mining = null;
     else {
-      if (!mineFloors().includes(Number(floor))) return false;
+      if (isOtherHousehold(HIRED_ID) || !mineFloors().includes(Number(floor))) return false;
       mining = { floor: Number(floor), perDay: MINE_PER_DAY.includes(Number(perDay)) ? Number(perDay) : MINE_PER_DAY[1] };
     }
     deps?.saveNow?.();

@@ -679,6 +679,15 @@ for (const [why, event] of [
   W.dispatchEvent(event);
   assert.equal(timeouts.length, beforeDreamTimers, why + ' never opens the dream');
 }
+// The same due adoption is allowed only from the selected cabin, not the main farmhouse.
+W.FarmAccess = { householdHomeId: () => 'home:test' };
+W.dispatchEvent(slept());
+W.dispatchEvent(slept({ participants: [participant({ bed: { ...FARMHOUSE_BED, homeId: 'home:other' } })] }));
+assert.equal(timeouts.length, beforeDreamTimers, 'a farmhand cannot trigger a family arrival in someone else’s house');
+W.dispatchEvent(slept({ participants: [participant({ bed: { ...FARMHOUSE_BED, homeId: 'home:test' } })] }));
+assert.equal(timeouts.length, beforeDreamTimers + 1, 'sleeping in the assigned cabin triggers the same adoption lifecycle');
+beforeDreamTimers = timeouts.length;
+delete W.FarmAccess;
 const dreamNight = slept();
 W.dispatchEvent(dreamNight);
 assert.equal(timeouts.length, beforeDreamTimers + 1, 'dream is offered after the postponed day and a farmhouse sleep');

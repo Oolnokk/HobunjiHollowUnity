@@ -37,14 +37,20 @@
 
   const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const cooking = () => window.CookingSystem;
-  const spouseId = () => window.RomanceSystem?.getSpouse?.()?.npcId || '';
+  const spouseId = () => deps?.hasHousehold?.() === false ? '' : window.RomanceSystem?.getSpouse?.()?.npcId || '';
   const copy = value => JSON.parse(JSON.stringify(value || {}));
 
+  // Keep the original owner's fields intact; cabins have private meal
+  // metadata alongside the same shared Farm Storage item stacks.
+  const homeId = () => deps?.homeId?.() ?? null; // Fixed for the loaded local member.
+  const mealKey = (key, home = homeId()) => home ? key + ':' + home : key;
+  const pantryFromStore = (store, home = homeId()) => store?.[mealKey(PANTRY_KEY, home)] || {};
   function read() {
     const store = deps.loadStore() || {};
-    return { store, pantry: copy(store[PANTRY_KEY]), pot: copy(store[POT_KEY]), state: { cook: true, tableId: '', stamp: '', dish: null, fed: [], ...copy(store[STATE_KEY]) } };
+    const home = homeId(); // Capture once so the write addresses the same household.
+    return { store, home, pantry: copy(pantryFromStore(store, home)), pot: copy(store[mealKey(POT_KEY, home)]), state: { cook: true, tableId: '', stamp: '', dish: null, fed: [], ...copy(store[mealKey(STATE_KEY, home)]) } };
   }
-  const withMeals = (store, { pantry, pot, state }) => ({ ...store, [PANTRY_KEY]: pantry, [POT_KEY]: pot, [STATE_KEY]: state });
+  const withMeals = (store, { home, pantry, pot, state }) => ({ ...store, [mealKey(PANTRY_KEY, home)]: pantry, [mealKey(POT_KEY, home)]: pot, [mealKey(STATE_KEY, home)]: state });
   const write = data => deps.saveStore(withMeals(data.store, data)) !== false;
 
   // ── Who eats ───────────────────────────────────────────────────────────
@@ -582,7 +588,7 @@
   }
 
   function ensurePot() {
-    if (!deps || !spouseId()) return false;
+    if (!deps || !spouseId() || deps.hasHousehold?.() === false) return false;
     if (hearths().length) { syncPot(); return false; }
     if (floorPot()) return false;
     const placed = deps.placeFixture(POT_FURNITURE);
@@ -593,7 +599,7 @@
 
   // Adds the Meals / "Move pot here" button to a hearth's Cook interaction.
   function hearthInteractable(hearthId, base) {
-    if (!deps || !window.HearthMealPot) return base;
+    if (!deps || !window.HearthMealPot || !hearths().some(hearth => hearth.id === hearthId)) return base;
     return window.HearthMealPot.interactable(hearthId, base, {
       active: !!spouseId(), openMeals: open,
       extras: () => cachedLeftovers() ? [{ button: leftoversButton(), run: eatLeftovers }] : [],
@@ -602,7 +608,7 @@
 
   function interactableFor(item) {
     if (!deps || !item) return null;
-    if (item.key !== POT_FURNITURE) return null;
+    if (item.key !== POT_FURNITURE || (deps.ownsFurniture && !deps.ownsFurniture(item))) return null;
     return {
       interactIcon: '🍲', interactLabel: 'Meals',
       getButtons: () => [{ icon: '🍲', label: 'Meals', action: 'obj_meal', style: 'primary', allowed: true },
@@ -619,6 +625,7 @@
   // ── Stocking ───────────────────────────────────────────────────────────
   // Moves food between the Pack and the pantry or a pot slot, keeping grades; Pack and farm save together.
   function transfer(where, key, amount, direction, stars = null) {
+    if (deps?.hasHousehold?.() === false) return { ok: false, message: 'You need your own household first.' };
     const data = read();
     const target = where === 'pantry' ? data.pantry : (data.pot[where] ||= {});
     if (where !== 'pantry' && direction === 'deposit' && Object.keys(target).some(k => !k.startsWith('__') && target[k] > 0)) return { ok: false, message: 'That meal already has food queued.' };
@@ -630,9 +637,10 @@
     return result || { ok: false, message: 'That cannot go in there.' };
   }
   // The farmhouse hearth cooks from the pantry too (js/cooking-system.js). Null away from home.
-  function pantryStock() { return deps?.onFarm?.() ? read().pantry : null; }
+  function pantryStock() { return deps?.onFarm?.() && deps.hasHousehold?.() !== false ? read().pantry : null; }
   // Spends one unit of each { key, stars }; all or nothing.
   function takeFromPantry(selections) {
+    if (deps?.hasHousehold?.() === false || deps?.onFarm?.() === false) return false;
     const data = read();
     if (!selections.every(({ key, stars }) => cooking().takeStorageQuality(data.pantry, key, 1, stars))) return false;
     stockCache.at = 0;
@@ -644,6 +652,7 @@
   const packIngredients = () => Object.keys(deps.inventory).filter(key => deps.inventory[key] > 0 && cooking().isPantryIngredient(key));
 
   function configure(changes) {
+    if (deps?.hasHousehold?.() === false) return;
     const data = read();
     Object.assign(data.state, changes);
     write(data);
@@ -729,7 +738,8 @@
 
   window.FamilyMeals = {
     MEALS, init, onClockHour, tick, babyTarget, tableCareFor, serve, targetFor, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
-    snapshot: () => ({ ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
+    pantryFromStore,
+    snapshot: () => ({ homeId: homeId(), ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
       orders: [...orders.values()].map(({ id, leg, spot, stand }) => ({ id, leg, spot, stand })), bowls: [...bowls.keys()] } }),
   };
 })();

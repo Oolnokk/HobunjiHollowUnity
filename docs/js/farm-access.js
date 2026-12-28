@@ -22,6 +22,7 @@
   const DEFAULT_FARM_NAME = 'Hobunji Hollow';
 
   let deps = null; // { getWorldId, getPlayerData, showToast }
+  let householdCache = null; // Other residents' saved households, indexed once per local-character session.
   let commitmentCache = null; // Session-local NPC reservations for repeated command-wheel eligibility checks.
   let debugFarmRoleOverride = null; // Devtools-only role simulator state (see setDebugFarmRole).
 
@@ -104,11 +105,43 @@
 
   function canRomance() { const role = membershipRole(); return role === 'owner' || role === 'farmhand'; }
 
-  function canStartMarriage() {
-    // Until cabin geometry/interiors are independently routed, a new farmhand
-    // wedding would move the spouse into the owner's home. Do not let that happen.
-    return membershipRole() === 'owner';
+  // Null is the owner's legacy farmhouse storage/geometry namespace. A
+  // missing entitlement must not turn an accepted farmhand into the owner.
+  function householdHomeId() {
+    return membershipRole() === 'owner' ? null : ownCabinHomeId() || 'unplaced:' + (playerData()?.characterId || 'visitor');
   }
+  function hasHousehold() {
+    if (membershipRole() === 'owner') return true;
+    const homeId = ownCabinHomeId();
+    return !!homeId && !!window.HousePieces?.cabinForHome?.(homeId);
+  }
+  function canStartMarriage() {
+    // A visitor or a pending entitlement cannot move a spouse into the
+    // owner's house. A built cabin now has its own active family routing.
+    return canRomance() && hasHousehold();
+  }
+
+  const emptyHouseholds = { list: [], byNpc: new Map() }; // Pre-onboarding has no resident roster.
+  function otherHouseholdIndex() {
+    const profile = playerData(), id = worldId();
+    if (!profile?.characterId || !id) return emptyHouseholds;
+    if (householdCache?.profile === profile && householdCache.worldId === id) return householdCache;
+    let list = [];
+    try { list = window.FarmMembership.otherHouseholds(currentWorld(readSaveMeta()), profile.characterId); } catch {}
+    const byNpc = new Map(); // Stable NPC lookup for schedule and family-protection callers.
+    for (const household of list) {
+      const spouse = household.romance.spouse?.npcId;
+      if (spouse && !byNpc.has(spouse)) byNpc.set(spouse, { household, child: null });
+      const children = household.romance.family?.children; // Ignore malformed legacy family records.
+      for (const child of Array.isArray(children) ? children : []) {
+        if (child?.id && !byNpc.has(child.id)) byNpc.set(child.id, { household, child });
+      }
+    }
+    householdCache = { profile, worldId: id, list, byNpc };
+    return householdCache;
+  }
+  const otherHouseholds = () => otherHouseholdIndex().list;
+  const otherHouseholdNpc = npcId => otherHouseholdIndex().byNpc.get(npcId) || null;
 
   function npcReservedByOther(npcId, fresh = false) {
     const data = playerData();
@@ -158,7 +191,7 @@
       if (!world || playerData()?.characterId !== world.ownerCharacterId) return { ok: false, message: 'Only the owner can manage farmhands.' };
       if (!(meta.characters || []).some(character => character.id === characterId)) return { ok: false, message: 'Character not found.' };
       const result = action(world);
-      if (result.ok) localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta));
+      if (result.ok) { localStorage.setItem(SAVE_META_KEY, JSON.stringify(meta)); householdCache = null; }
       return result;
     } catch { return { ok: false, message: 'Could not save farmhand membership.' }; }
   }
@@ -195,7 +228,7 @@
   window.__hobunjiRemoveFarmhand = removeFarmhand;
 
   window.FarmAccess = {
-    init(injected) { deps = injected || null; commitmentCache = null; },
+    init(injected) { deps = injected || null; commitmentCache = null; householdCache = null; },
     getFarmName,
     setFarmName,
     getFarmOwnerName,
@@ -203,7 +236,7 @@
     defaultWorldMemberState,
     isFarmOwner,
     hasFarmPermission,
-    membershipRole, canRomance, canStartMarriage, npcReservedByOther,
+    membershipRole, canRomance, canStartMarriage, npcReservedByOther, householdHomeId, hasHousehold, otherHouseholds, otherHouseholdNpc,
     setDebugFarmRole,
     addFarmhand,
     removeFarmhand, cabinEntitlement, ownCabinHomeId,

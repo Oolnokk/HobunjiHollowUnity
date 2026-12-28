@@ -100,7 +100,7 @@
         // the player's actual scene instead uses the authored entrance.
         let landing = target;
         if (w.area !== destination && isSceneObserved(destination)) {
-          landing = arrivalDoor(w.area,destination);
+          landing = arrivalDoor(w.area,destination,w,target);
           if (!Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
           if (nearestObservationSquared(destination, landing.c + .5, landing.r + .5, true) < FAR_ENTER_TILES**2) {
             lightweight.delete(w);
@@ -192,11 +192,12 @@
     for (const p of remotePlayers()) key += '|' + String(window.ActorRegistry?.areaOf?.(p));
     return key;
   }
-  function arrivalDoor(from, destination) {
+  function arrivalDoor(from, destination, walker, target) {
+    const homes = deps.homeRouteOptions?.(from, destination, walker?.root?.position, target) || {}; // Preserve actual doors for logically parked residents too.
     const visited=new Set();
     while (from!==destination && !visited.has(from) && visited.size<32) {
       visited.add(from);
-      const link=window.NpcPathfinding?.findNpcAreaLink?.(from,destination,{warmBuildings:false});
+      const link=window.NpcPathfinding?.findNpcAreaLink?.(from,destination,{...homes,warmBuildings:false});
       if (!link?.toArea) return null;
       if (link.toArea===destination) return link.spawn;
       from=link.toArea;
@@ -241,7 +242,7 @@
     if (observed(targetArea)) {
       // The source is unobserved, but the arrival is visible. Use the real door
       // instead of appearing instantly at the final chair or workstation.
-      landing=arrivalDoor(w.area,targetArea);
+      landing=arrivalDoor(w.area,targetArea,w,target);
       if (!Number.isFinite(landing?.c)||!Number.isFinite(landing?.r)) {renew(true);logicalStats.fallback++;return false;}
     }
     const prior=w.currentScheduleTarget;
@@ -351,7 +352,7 @@
           if (deps.relocateLogical?.(w,target,target,{deferLoad:true})) batchStats.coveredPlacements++;
           else batchStats.fallbacks++;
         } else if (unseen) {
-          const landing = arrivalDoor(w.area, destination);
+          const landing = arrivalDoor(w.area, destination,w,target);
           if (Number.isFinite(landing?.c) && Number.isFinite(landing?.r)
               && deps.relocateLogical?.(w,target,landing,{deferLoad:true})) batchStats.arrivals++;
           else { nextDormant.add(w); batchStats.fallbacks++; } // No route: stay dormant instead of running unseen pathfinding or visibly teleporting.

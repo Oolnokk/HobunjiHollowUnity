@@ -10,10 +10,10 @@
     "js/social-groups.js?v=2",
     "js/den-pack-groups.js?v=1",
     "js/weekend-npc-cliques.js?v=20261226h18abb55",
-    "js/npc-farm-plots.js?v=20261228h2ee186e",
+    "js/npc-farm-plots.js?v=20261228h8167cb7",
     "config/npcs/social-relations.js?v=20261225h22dd422",
     "js/npc-social-seating-bridge.js?v=20261225h441106d",
-    "js/npc-pathfinding.js?v=20261208rosterNotify1",
+    "js/npc-pathfinding.js?v=20261228h7fe0674",
     "js/nohuknuk-wilderness.js?v=20261210sw05a1",
     "js/npc-route-graph.js?v=20261009h41465f3"
 ]; // Independently versioned modules loaded before game.js.

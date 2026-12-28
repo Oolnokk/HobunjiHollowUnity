@@ -541,17 +541,41 @@ room slots in a reserved strip of the existing interior grid (not three
 additional per-frame simulation loops). The area ID is still the shared
 legacy interior scene, not a real independent NPC simulation area. Private
 door entry is restricted to the resident pending visit/access rules. Sleep
-passages carry the cabin home ID. Main-house family routines still ignore
-cabin furniture and new farmhand marriages stay blocked. Partial restore or
-failed placement cannot silently discard an established cabin.
+passages carry the cabin home ID. At the end of stage 2, main-house family routines still ignored cabin furniture
+and new farmhand marriages were blocked. Partial restore or failed placement
+cannot silently discard an established cabin.
+
+**Stage 3 (implemented; draft):** Accepted residents with a built cabin can
+propose and marry. The same selected-member family runtime addresses beds,
+chairs, child baskets, child home IDs, meal pots, pantry, birth/adoption
+passages and adoption doorstep visits by the resident's housing ID. Owner
+pantry/meal keys remain unchanged; cabins have their own namespaced meal
+metadata in Farm Storage. Shared farm stock is still shared. Farmhouse and
+cabin NPC travel use the actual generated door approaches and full-size
+interior landing cells, including exiting one disconnected home before
+entering another. Furniture/partition edits stay in the active resident's
+home. Returning-character onboarding now restores the existing
+`npcFarmPlotState.work` ledger instead of silently dropping work points/wages.
+
+Inactive households are indexed from the existing world-member saves once
+per local session; no new persistent family registry or repeated save scans.
+Inactive spouses retain their own night/egg-bed, ordinary town work and
+farm-wandering schedules. Inactive children age against the shared clock,
+sleep in their own home and play outside during the day; their ordinary
+NPC avatar is only created where observed and discarded once unobserved.
+These are deliberately reduced routines, not equivalent to the active
+family simulation. Their local baby-care, adoption/name prompts, chores,
+meal service and work progression do **not** run behind the player's back
+yet. Inactive family workers cannot debit the active player's work budget
+or be assigned to their farm jobs. Live/background household work,
+household access rules, and cabin expansions are still unfinished.
+Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
 - Generalize cabin room expansion, architectural features, and linked windows
   to handle logical room dimensions independently of compressed farm occupancy.
-- Route NPC spouse/child schedules, beds, mealtime, pantry, birth/adoption,
-  kinship, and doorstep visits to the proper household/area; allow household
-  visiting with explicit access rules. Enable farmhand proposals and family
-  creation only when these operations are independently routed.
+- Complete world-wide kinship and household visits with explicit access
+  rules, and check the existing active-family lifecycle in live cabin play.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC
   ownership/commitment authority and the existing world clock. Do not poll

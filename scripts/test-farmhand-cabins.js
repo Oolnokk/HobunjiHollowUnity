@@ -23,6 +23,7 @@ load('docs/js/house-pieces-core.js');
 load('docs/js/farmhouse-login-spawn.js');
 load('docs/js/farm-editor.js');
 load('docs/js/farm-layout-editor.js');
+load('docs/js/npc-pathfinding.js');
 const { THREE, FarmAccess: access, FarmMembership: membership, HousePieces: house, FarmhouseRoomPlanner: planner, FarmhouseLoginSpawn: spawn, FarmEditor: editor } = ctx;
 const world = { id: 'world', ownerCharacterId: 'owner', farmhands: [], members: {} };
 for (const id of ['a','b','c']) { membership.joinVisitor(world, id, () => ({})); membership.acceptFarmhand(world, id, {}, () => ({})); }
@@ -159,4 +160,28 @@ const restored=house.cabinForHome('home:a');
 assert.equal(restored.col,12);
 assert.deepEqual(planner.roomRect(restored),room);
 assert.equal(spawn.frontDoor('home:a').pieceId,restored.id);
+// The real restored door geometry supplies an exact walkable transition
+// endpoint, distinct from the legacy owner farmhouse and adjacent cabins.
+const realLinks=house.npcHouseTransitions(house.computeInteriorLayout().doors);
+const pathing=ctx.NpcPathfinding;
+const townLinks=[{target:'farm',col:3,row:4,targetCol:17,targetRow:0}];
+pathing.init({
+  npcTransitionPool: area=>area==='town'?townLinks:realLinks.filter(link=>link.area===area),
+  isBuildingArea:()=>false, isZoneArea:()=>false,
+  getGrid:()=>grid, TileType:shared.TileType, isSolid:type=>type==='rock', worldObjects:objects,
+  isHouseFootprint:(c,r)=>pieces.some(p=>c>=p.col&&c<p.col+p.w&&r>=p.row&&r<p.row+p.h),
+  furnitureBlocksMovementAt:()=>false,
+});
+const cabinEntrance=realLinks.find(link=>link.area==='farm'&&link.homeId==='home:a');
+const ownerEntrance=realLinks.find(link=>link.area==='farm'&&!link.homeId);
+assert.equal(cabinEntrance.col,13); assert.equal(cabinEntrance.row,6);
+assert.equal(pathing.isNpcTileWalkable('farm',13,6),true,'reserved exterior approach is walkable to NPCs');
+assert.equal(pathing.isNpcTileWalkable('farm',13,5),false,'house wall remains solid');
+assert.equal(pathing.findNpcAreaLink('farm','interior',{toHomeId:'home:a'}).spawn.r,cabinEntrance.targetRow);
+assert.equal(pathing.findNpcAreaLink('farm','interior').spawn.r,ownerEntrance.targetRow);
+assert.equal(pathing.findNpcAreaLink('interior','farm',{fromHomeId:'home:a'}).spawn.c,13);
+assert.equal(pathing.findNpcAreaLink('interior','interior',{fromHomeId:'home:a',toHomeId:'home:b'}).toArea,'farm');
+assert.equal(pathing.findNpcAreaLink('interior','interior',{fromHomeId:'home:a',toHomeId:'home:a'}),null);
+assert.equal(pathing.findNpcAreaLink('farm','interior',{toHomeId:'home:missing'}),null);
+assert.equal(pathing.findNpcAreaLink('town','interior',{toHomeId:'home:b'}).toArea,'farm');
 console.log('farmhand cabins: real geometry, isolated interiors, world layout, membership, private entry, and relocation passed');

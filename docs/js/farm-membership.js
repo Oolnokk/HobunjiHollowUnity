@@ -88,6 +88,21 @@
     }
     return { ok: true };
   }
+  // Read-only logical household roster. Do not synthesize a second family
+  // save; each member's existing romanceState remains its authority.
+  function otherHouseholds(world, characterId) {
+    const result = [];
+    for (const [id, member] of Object.entries(world?.members || {})) {
+      if (id === characterId) continue;
+      const role = roleOf(world, id);
+      const romance = member?.romanceState;
+      if ((role !== 'owner' && role !== 'farmhand') || !romance) continue;
+      const homeId = role === 'owner' ? null : member.residence?.id;
+      if (role === 'farmhand' && !homeId) continue;
+      if (romance.spouse?.npcId || (Array.isArray(romance.family?.children) && romance.family.children.length)) result.push({ characterId: id, homeId, romance });
+    }
+    return result;
+  }
   function reservedNpcIds(world, characterId) {
     // Existing engagements/spouses are canonical even if their character is
     // not loaded. Preserve legacy reservations rather than choosing a winner.
@@ -102,5 +117,5 @@
   }
 
   window.FarmMembership = Object.freeze({ MAX_FARMHANDS, CABIN_SCALE, roleOf, grantFor, permissions,
-    ensureResidence, joinVisitor, acceptFarmhand, farmLayoutKey, hasPlacedCabin, canLeave, revokeFarmhand, reservedNpcIds });
+    ensureResidence, joinVisitor, acceptFarmhand, farmLayoutKey, hasPlacedCabin, canLeave, revokeFarmhand, reservedNpcIds, otherHouseholds });
 })();

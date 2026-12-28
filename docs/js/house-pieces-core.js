@@ -1357,6 +1357,23 @@
     return window.FarmhouseRoomPlanner?.apply?.({ floorSet, exitSet, doors, hearths }, deps.getHousePieces()) || { floorSet, exitSet, doors, hearths };
   }
 
+  // NPC links use the same resolved physical doors and room landing cells as
+  // player travel. Recomputed only when the house geometry changes.
+  function npcHouseTransitions(doors) {
+    const result = [];
+    for (const door of doors || []) {
+      const entry = deps.getHousePieces().find(piece => piece.id === door.pieceId);
+      const feature = entry?.features?.find(item => item.id === door.featureId);
+      if (feature?.invalid || !feature?._doorObj || !feature._approachKey) continue;
+      const [c, r] = feature._approachKey.split(',').map(Number);
+      if (![c, r, door.enter?.c, door.enter?.r].every(Number.isFinite)) continue;
+      const homeId = entry.homeId || null; // A cabin is a distinct route endpoint inside the shared scene.
+      result.push({ area: 'farm', col: c, row: r, target: 'interior', targetCol: door.enter.c, targetRow: door.enter.r, homeId },
+        { area: 'interior', col: door.enter.c, row: door.enter.r, target: 'farm', targetCol: c, targetRow: r, homeId });
+    }
+    return result;
+  }
+
   // Which entrance the player last went in by. Leaving the interior returns
   // the player to where they stood when entering (game.js's farmPlayerSave),
   // so this is also the door they come back out of — DoorstepVisits puts
@@ -1397,7 +1414,7 @@
 
   window.HousePieces = {
     roofPlan,
-    CABIN_SIZE, cabinForHome, canPlaceCabinAt, placeCabin, moveCabin,
+    CABIN_SIZE, cabinForHome, canPlaceCabinAt, placeCabin, moveCabin, npcHouseTransitions,
     init,
     canPlaceAt,
     clearFootprint,

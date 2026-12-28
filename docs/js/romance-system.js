@@ -501,7 +501,7 @@
     state.outing = null; // New weddings cannot inherit the prior partner's invitations.
     debug.lastWedding = { npcId, rawDay: rawDay(), at: Date.now() };
     window.DialogueContent?.recordNpcMemory?.(npcId, 'married');
-    toast(`💒 You married ${npcName(npcId)}! They'll move into the farmhouse.`, true);
+    toast(`💒 You married ${npcName(npcId)}! They'll move into your ${householdHomeId() ? 'cabin' : 'farmhouse'}.`, true);
     window.HobunjiActivityEvents?.emit('married', { npcId });
     persist();
     return true;
@@ -570,10 +570,11 @@
     }
     return null;
   }
-  function farmhouseDoorAnchor() {
+  const householdHomeId = () => window.FarmAccess?.householdHomeId?.() ?? null; // Selected resident's stable home namespace.
+  function farmhouseDoorAnchor(homeId = householdHomeId()) {
     const groups = window.HousePieces?.debugPieceFeatures?.() || [];
     for (const group of groups) {
-      if (group.homeId) continue; // Family households are still farmhouse-scoped until the next stage.
+      if ((group.homeId || null) !== homeId) continue;
       for (const feature of (group.features || [])) {
         if (feature.type !== 'entrance' || feature.invalid || !feature.doorTile) continue;
         const [c, r] = String(feature.doorTile).split(',').map(Number);
@@ -586,20 +587,22 @@
     }
     return null;
   }
-  function bedSpot() {
-    const beds = (deps?.getInteriorFurniture?.() || []).filter(obj => obj?.area === 'interior' && /bed/i.test(String(obj.key || '')));
+  function bedSpot(homeId = householdHomeId()) {
+    const beds = (deps?.getInteriorFurniture?.(homeId) || []).filter(obj => obj?.area === 'interior' && /bed/i.test(String(obj.key || '')));
     const bed = beds.find(obj => obj.key === 'doubleBed') || beds[0];
     if (!bed) return null;
     const spot = nearestWalkable('interior', bed.col, bed.row, 2);
+    if (spot && deps?.homeAtInteriorCell && deps.homeAtInteriorCell(spot.c, spot.r) !== homeId) return null;
     return spot ? {
       area: 'interior', c: spot.c, r: spot.r, rotY: bed.rotYDeg || 0, bed,
       pose: 'lie', furnitureId: bed.id || '', bedCol: bed.col, bedRow: bed.row,
     } : null; // Navigate to a walkable tile, then lie in one free slot of the referenced bed.
   }
-  function seatStations() {
+  function seatStations(homeId = householdHomeId()) {
     const find = window.NpcScheduling?.findStationsByRole;
     if (!find) return [];
-    return [...find('sit', { area: 'interior' }), ...find('sit', { area: 'farm' })];
+    const indoor = find('sit', { area: 'interior' }).filter(seat => !deps?.homeAtInteriorCell || deps.homeAtInteriorCell(seat.c, seat.r) === homeId);
+    return homeId ? indoor : [...indoor, ...find('sit', { area: 'farm' })];
   }
 
   // Shared ordinary-work gate for marriage and family/town farm-plot claims. Active household jobs
@@ -614,6 +617,9 @@
     if (window.FamilyAgenda?.busy?.(npcId)) return false; // Meals and weekly events come before any work.
     // Family harvesting/tilling wins; when free, an ordinary occupation may resume.
     if (window.NpcFarmPlots?.targetFor?.({ id: npcId }, { familyOnly: true })) return false;
+    return ordinarySpouseWorkWindow(npcId, hour);
+  }
+  function ordinarySpouseWorkWindow(npcId, hour) {
     if (npcId === 'jubmir') {
       const weekday = window.CalendarSystem?.currentWeekdayName?.(); // His authored visitor schedule is not a daily town residence.
       return ((weekday === 'Hronu' || weekday === 'Tothu') && inHourWindow(hour, 11, 17))
@@ -687,9 +693,29 @@
     return window.NpcFollowing.target(rec,date,num(cfg().followDistanceTiles,1.7));
   }
 
+  function offlineSpouseTarget(rec) {
+    if (!rec?.id || state.spouse?.npcId === rec.id || state.engagement?.npcId === rec.id) return null;
+    const resident = window.FarmAccess?.otherHouseholdNpc?.(rec.id);
+    if (!resident || resident.child) return null;
+    const { homeId, romance } = resident.household;
+    if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) return null;
+    const hour = clockHour(), scfg = cfg().spouse || {};
+    const sleep = scfg.sleepHours || { start: 22, end: 7 };
+    const pregnancy = romance.family?.pregnancy;
+    const egg = pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || '');
+    if (egg || inHourWindow(hour, num(sleep.start, 22), num(sleep.end, 7))) {
+      const bed = bedSpot(homeId);
+      if (bed) return { ...bed, activity: egg ? 'keeping the egg warm in bed' : 'sleeping', stationId: 'spouse_bed' };
+    }
+    if (ordinarySpouseWorkWindow(rec.id, hour)) return null;
+    const anchor = farmhouseDoorAnchor(homeId);
+    if (anchor) return { area: 'farm', ...anchor, activity: 'pottering around the farm', stationId: 'spouse_farm_wander', wanderMode: 'radius', wanderRadiusTiles: num(scfg.farmWanderRadiusTiles, 6) };
+    const bed = bedSpot(homeId);
+    return bed ? { area: bed.area, c: bed.c, r: bed.r, activity: 'at home' } : null;
+  }
   function scheduleOverride(rec) {
     if (window.RomanceWedding?.holds?.(rec?.id)) return null; // Seated guest / spouse at the reception: the wedding's own override places them.
-    return dateTarget(rec) || engagedTarget(rec) || spouseTarget(rec);
+    return dateTarget(rec) || engagedTarget(rec) || spouseTarget(rec) || offlineSpouseTarget(rec);
   }
 
   function tick() {
@@ -938,10 +964,10 @@
     // Shared helpers for js/romance-family.js
     helpers: {
       cfg, rawDay, hourStamp, clockHour, findWalker, npcRecord, npcName, npcAppearance, playerAppearance,
-      appearanceOf, say, toast, converse, persist, nearestWalkable, bedSpot, farmhouseDoorAnchor, hashInt,
+      appearanceOf, say, toast, converse, persist, nearestWalkable, bedSpot, farmhouseDoorAnchor, householdHomeId, hashInt,
       deps: () => deps,
     },
-    _test: { LIKE_RULES, LOSS_RULES, scheduleOverride, tick, dateTarget, spouseTarget, getState: () => state },
+    _test: { LIKE_RULES, LOSS_RULES, scheduleOverride, tick, dateTarget, spouseTarget, offlineSpouseTarget, getState: () => state },
   };
   window.RomanceSystem = api;
 })();

@@ -62,7 +62,7 @@ assert.match(portrait,/const modelWidth = baseModelWidth \* scaleMultiplier \* \
   'actual modelWidth uses separate child width factor');
 assert.match(portrait,/const modelHeight = baseModelHeight \* scaleMultiplier/,'modelHeight stays on child height');
 const fBegin=familySource.indexOf('  function phaseScaleFields(phase) {');
-const fEnd=familySource.indexOf('  function childRecord(child) {',fBegin);
+const fEnd=familySource.indexOf('  function childRecord(child, household = null) {',fBegin);
 assert(fBegin>0&&fEnd>fBegin,'real family child record adapter found');
 const familyFixture={cfg:()=>family};
 vm.runInNewContext(familySource.slice(fBegin,fEnd)+'\nthis.phaseScaleFields=phaseScaleFields;',familyFixture);

@@ -3762,7 +3762,7 @@
         }) || null;
       }
       function homeIdAtInteriorCell(col, row) {
-        return housePieceOwningInteriorCell(col, row)?.homeId || null;
+        return row < CABIN_INTERIOR_ROW ? null : housePieceOwningInteriorCell(col, row)?.homeId || null;
       }
       function furnitureHomeId(obj) {
         if (obj.area !== 'interior' || obj.row < CABIN_INTERIOR_ROW) return null;
@@ -3773,8 +3773,13 @@
         if (currentArea !== 'interior' || player.y / TILE < CABIN_INTERIOR_ROW) return null;
         return homeIdAtInteriorCell(Math.floor(player.x / TILE), Math.floor(player.y / TILE));
       }
+      function householdFurniture(homeId = window.FarmAccess.householdHomeId()) {
+        // Owner retains outdoor household seating; cabins only own their indoor furniture.
+        return interiorFurnitureObjects.filter(obj => furnitureHomeId(obj) === homeId && (!homeId || obj.area === 'interior'));
+      }
       function editableFurnitureHome(obj) {
-        return !!obj && (obj.area !== 'interior' || (currentArea === 'interior' && furnitureHomeId(obj) === playerCabinHomeId()));
+        return !!obj && (obj.area !== 'interior' || (currentArea === 'interior'
+          && furnitureHomeId(obj) === playerCabinHomeId() && playerCabinHomeId() === window.FarmAccess.householdHomeId()));
       }
       function furnitureOwnerFields(col, row) {
         const owner = housePieceOwningInteriorCell(col, row);
@@ -4503,18 +4508,21 @@
       // when the house is full, one ordinary decor piece (never a bed, hearth
       // or fixture) is moved to farm storage to make room.
       function placeInteriorFixtureFurniture(furnitureKey) {
-        if (!DECORATIVE_FURNITURE_DEFS[furnitureKey]) return null;
+        if (!DECORATIVE_FURNITURE_DEFS[furnitureKey] || !window.FarmAccess.hasHousehold()) return null;
+        const homeId = window.FarmAccess.householdHomeId(); // Fixture placement is tied to residency, not player location.
         const nearExit = (c, r) => { for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (_interiorExitTiles.has((c + dc) + ',' + (r + dr))) return true; return false; };
         const cells = [];
         for (const piece of housePieces) {
-          if (piece.stage !== 'built' || piece.homeId) continue;
-          for (let r = piece.row * 2; r < (piece.row + piece.h) * 2; r++) for (let c = piece.col * 2; c < (piece.col + piece.w) * 2; c++) cells.push([c, r]);
+          if (piece.stage !== 'built' || (piece.homeId || null) !== homeId) continue;
+          const rect = interiorRoomRect(piece);
+          if (!rect) continue;
+          for (let r = rect.row; r < rect.row + rect.h; r++) for (let c = rect.col; c < rect.col + rect.w; c++) cells.push([c, r]);
         }
         const open = cells.filter(([c, r]) => !nearExit(c, r) && canPlaceDecorativeFurnitureAt(c, r, null, furnitureKey, 0, 'interior'));
         let spot = open[Math.floor(open.length / 2)] || null;
         let stored = null;
         if (!spot) {
-          const movable = interiorFurnitureObjects.find(o => o.area === 'interior' && !furnitureHomeId(o) && !/bed|hearth/i.test(o.key) && !DECORATIVE_FURNITURE_DEFS[o.key]?.fixture && !nearExit(o.col, o.row));
+          const movable = interiorFurnitureObjects.find(o => o.area === 'interior' && furnitureHomeId(o) === homeId && !/bed|hearth/i.test(o.key) && !DECORATIVE_FURNITURE_DEFS[o.key]?.fixture && !nearExit(o.col, o.row));
           if (!movable) return null;
           stored = DECORATIVE_FURNITURE_DEFS[movable.key]?.name || movable.key;
           spot = [movable.col, movable.row];
@@ -5761,8 +5769,10 @@
       // Chimney hearths have no furniture record, so the meal pot knows them by their house piece and chimney.
       function derivedHearthId(hearth) { return 'chimney:' + hearth.pieceId + ':' + hearth.featureId; }
       function mealPotHearths() {
-        return [..._derivedHearthMeshes.map(hearth => ({ id: derivedHearthId(hearth), mesh: hearth.mesh })),
-          ...interiorFurnitureObjects.filter(obj => obj.area === 'interior' && !furnitureHomeId(obj) && obj.key === 'hearth').map(obj => ({ id: obj.id, mesh: obj.mesh }))];
+        const homeId = window.FarmAccess.householdHomeId();
+        return [..._derivedHearthMeshes.filter(hearth => (housePieces.find(piece => piece.id === hearth.pieceId)?.homeId || null) === homeId)
+          .map(hearth => ({ id: derivedHearthId(hearth), mesh: hearth.mesh })),
+          ...householdFurniture(homeId).filter(obj => obj.area === 'interior' && obj.key === 'hearth').map(obj => ({ id: obj.id, mesh: obj.mesh }))];
       }
 
       function makeLoomInteractable(advanced = false) {
@@ -11157,8 +11167,7 @@
       } = window.FarmAccess;
       function hasFarmPermission(action) {
         if (action === 'placeFurniture' && currentArea === 'interior') {
-          const homeId = playerCabinHomeId();
-          if (homeId) return homeId === window.FarmAccess.ownCabinHomeId();
+          return playerCabinHomeId() === window.FarmAccess.householdHomeId();
         }
         return window.FarmAccess.hasFarmPermission(action);
       }
@@ -12380,6 +12389,7 @@
       // Authored in docs/tools/map-editor and carried in hobunji_farm_layout_v3
       // as `transitions`, `routes`, and legacy `npcPaths`. area: 'farm' | 'interior'.
       let worldTransitions     = [];   // farm+interior: { id, label, area, col, row, target, targetCol, targetRow }
+      let npcHouseTransitions = []; // Rebuilt with the actual farm doors, never serialized as a second layout.
       let worldTownTransitions = [];   // town: same shape
       let worldRoutes          = [];   // shared routes: { id, label, area, nodes: [[c,r],...] }
       let worldTownRoutes      = [];   // town shared routes
@@ -15008,7 +15018,19 @@
             targetCol: config.townReturnCol, targetRow: config.townReturnRow,
           }];
         }
-        return worldTransitions.filter(t => (t.area || 'farm') === area);
+        const authored = worldTransitions.filter(t => (t.area || 'farm') === area);
+        if ((area === 'farm' || area === 'interior') && npcHouseTransitions.length) {
+          // Current modular doors replace only legacy farm/interior links.
+          return [...authored.filter(t => t.target !== (area === 'farm' ? 'interior' : 'farm')),
+            ...npcHouseTransitions.filter(t => t.area === area)];
+        }
+        return authored;
+      }
+
+      function npcHomeRouteOptions(fromArea, toArea, from, target) {
+        const fromHomeId = fromArea === 'interior' ? homeIdAtInteriorCell(Math.floor(from.x), Math.floor(from.z)) : null;
+        const toHomeId = toArea === 'interior' ? homeIdAtInteriorCell(Math.floor(target.c), Math.floor(target.r)) : null;
+        return { fromHomeId, toHomeId }; // Only used when resolving a cross-area or cross-household route.
       }
 
       // areaLinksFrom/findNpcAreaLink now live in js/npc-pathfinding.js —
@@ -15375,6 +15397,7 @@
         isBuildingArea: _isBuildingArea, // Shared town map discovery uses authored building classification.
         isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
         resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
+        homeRouteOptions: npcHomeRouteOptions,
         normalizeArea: normalizeNpcArea,
         reportError: (w,error) => window.__farmLog?.('[schedule] dormant '+w.rec?.id+': '+String(error?.message || error),'warn'),
         relocateLogical: (w, target, landing, options = {}) => {
@@ -15936,9 +15959,11 @@
             let target = scheduledTarget && scheduledTarget.pose !== 'lie' && /sleep/i.test(String(scheduledTarget.activity || ''))
               ? { ...scheduledTarget, pose: 'lie' } : scheduledTarget; // Unifies all humanoid sleepers with existing authored pose:'lie' stations.
             const targetArea = target ? normalizeNpcArea(target.area) : null;
-            let seatTransform = targetArea === this.area ? npcSeatTransformForTarget(target) : null; // Resolve once before publishing reservation and navigation.
+            const differentHome = targetArea === 'interior' && this.area === 'interior'
+              && homeIdAtInteriorCell(Math.floor(root.position.x), Math.floor(root.position.z)) !== homeIdAtInteriorCell(Math.floor(target.c), Math.floor(target.r));
+            let seatTransform = targetArea === this.area && !differentHome ? npcSeatTransformForTarget(target) : null; // Resolve once before publishing reservation and navigation.
             if (seatTransform?.furnitureId && window.FurnitureTableSystem?.isPlayerSeatTaken?.(this.area, target)) seatTransform = null; // The player wins even during a stale schedule decision lease.
-            if (targetArea === this.area) target = npcSeatNavigationTarget(this, target, seatTransform);
+            if (targetArea === this.area && !differentHome) target = npcSeatNavigationTarget(this, target, seatTransform);
             window.FurnitureTableSystem?.setSeatTarget(this.rec.id, target); // Publish the reservation before movement/arrival so later walkers cannot choose the same physical seat.
             this.currentScheduleTarget = target || null;
             // Running remains limited to player-following, guard pursuit, combat escape and flood evacuation.
@@ -15949,7 +15974,7 @@
             this._animalSleepRequested = !!this.animalDef && /sleep/i.test(String(target?.activity || '')); // Schedule-authored sleeping named animals enter the same visual sleep system before any state module can early-return.
             if (this._animalSleepRequested && this.rec && typeof this.rec._animalDialogueEyesOpen !== 'boolean') this.rec._animalDialogueEyesOpen = false; // Closed is the safe default until an authored dialogue system explicitly wakes the animal's eyes.
             const bedTransform = window.FurnitureTableSystem?.lieTransform?.(
-              this.area, targetArea === this.area && !this.animalDef ? target : null, this);
+              this.area, targetArea === this.area && !differentHome && !this.animalDef ? target : null, this);
             this._bedLieSurface = null; // Clear stale bedroom contacts before state handlers can return early.
             if (window.NpcCharacterState?.update?.(this, dt, {
               resolveScheduleTarget: resolveNpcScheduleTarget,
@@ -16021,13 +16046,20 @@
               despawnNpcVisitor(this); // Used to remove a recurring visitor only after they physically reach the authored exit.
               return;
             }
-            if (targetArea !== this.area) {
+            if (targetArea !== this.area || differentHome) {
+              const homes = npcHomeRouteOptions(this.area, targetArea, root.position, target);
+              if (this._exitRouteFrom !== this.area || this._exitRouteTarget !== targetArea
+                  || this._exitRouteFromHome !== homes.fromHomeId || this._exitRouteToHome !== homes.toHomeId) {
+                this._exitSpot = null; this._entrySpot = null; this._exitToArea = null;
+                this._exitRouteFrom = this.area; this._exitRouteTarget = targetArea;
+                this._exitRouteFromHome = homes.fromHomeId; this._exitRouteToHome = homes.toHomeId;
+              }
               // When a wilderness scene has not been rendered, its NPC grid
               // is unavailable. Offscreen residents must still reach the inn,
               // home and festivals; advance one logical area-graph hop instead
               // of leaving them forever unable to walk on an unloaded grid.
               if (_isZoneArea(this.area) && !npcGridForArea(this.area)) {
-                const hop = findNpcAreaLink(this.area, targetArea, { warmBuildings: !window.OffAreaNpcTick?.canPark?.(this) }); // Reuses real exterior and building entrances, not a fabricated position.
+                const hop = findNpcAreaLink(this.area, targetArea, { ...homes, warmBuildings: !window.OffAreaNpcTick?.canPark?.(this) }); // Reuses real exterior and building entrances, not a fabricated position.
                 const nextArea = hop?.toArea || targetArea; // Retains the existing missing-link fallback for genuinely disconnected destinations.
                 const landing = hop?.spawn || target; // The next walkable destination is checked by transferToArea.
                 if (nextArea !== this.area) {
@@ -16042,7 +16074,7 @@
                 // whose destination (_exitToArea) can differ from the ultimate
                 // targetArea. Arriving there re-enters this branch and resolves
                 // the next leg, so a multi-hop trip is walked leg by leg.
-                const link = findNpcAreaLink(this.area, targetArea, { warmBuildings: !window.OffAreaNpcTick?.canPark?.(this) });
+                const link = findNpcAreaLink(this.area, targetArea, { ...homes, warmBuildings: !window.OffAreaNpcTick?.canPark?.(this) });
                 if (link) { this._exitSpot = link.exit; this._entrySpot = link.spawn; this._exitToArea = link.toArea; }
               }
               if (this._exitSpot) {
@@ -16068,6 +16100,7 @@
                 }
                 return;
               }
+              if (homes.fromHomeId || homes.toHomeId) return; // A missing cabin route must not teleport a resident through another household.
               window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: instant transfer "${this.area}"→"${targetArea}" (no exit spot — area link missing in map data)`, 'info');
               this.transferToArea(targetArea, target);
               return;
@@ -16358,7 +16391,7 @@
           if (normalizeNpcArea(target.area) !== toArea) continue;
           const link = (w._exitSpot && w._entrySpot)
             ? { exit: w._exitSpot, spawn: w._entrySpot, toArea: w._exitToArea || toArea }
-            : findNpcAreaLink(fromArea, toArea);
+            : findNpcAreaLink(fromArea, toArea, npcHomeRouteOptions(fromArea, toArea, w.root.position, target));
           if (!link) continue;
           // findNpcAreaLink may return an intermediate leg (e.g. fromArea is
           // several hops from toArea) — only fast-forward the "caught leaving"
@@ -24752,6 +24785,8 @@
         _interiorGeometryBuilt = true;
         window.FarmWorldSettings.tintMaterial(interiorFloorMaterial, 'wood'); // Existing shared floor material follows the current world even after a world switch.
         const { floorSet, exitSet, doors, doorTiles = [], hearths } = window.HousePieces.computeInteriorLayout();
+        npcHouseTransitions = window.HousePieces.npcHouseTransitions(doors);
+        window.NpcScheduling?.invalidateTargetDecisions?.();
         _interiorExitTiles = exitSet; // ONLY outdoor thresholds trigger Exit House; room-door corridors never do.
         _interiorRoomDoorTiles = new Set(doorTiles.map(([c, r]) => c + ',' + r)); // Generated interior doors must remain unobstructed.
         _interiorArrivalTiles = new Set(doors.map(d => d.enter.c + ',' + d.enter.r)); // Existing entrance triggers remain on the floorless marker.
@@ -35948,7 +35983,8 @@
         showToast,
         openNpcDialogue: walker => openNpcDialogue(walker),
         openDialogueNode: (walker, node) => { if (!walker || !node) return false; if (dialogueOpen) closeNpcDialogue(); openNpcDialogue(walker, { node }); return true; },
-        getInteriorFurniture: () => interiorFurnitureObjects.filter(obj => !furnitureHomeId(obj)),
+        getInteriorFurniture: householdFurniture,
+        homeAtInteriorCell: homeIdAtInteriorCell,
         furniture: { placeInteriorFixture: placeInteriorFixtureFurniture, removeInteriorFurniture: removeInteriorFurnitureById },
         despawnNpcWalker: walker => despawnNpcVisitor(walker),
         rebuildBuildingForActiveLayout,
@@ -36060,7 +36096,10 @@
         saveNow: () => saveMemberWorldData(),
         refreshInventory: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
         itemDefs: () => ITEM_DEFS,
-        furniture: () => interiorFurnitureObjects.filter(obj => !furnitureHomeId(obj)),
+        furniture: householdFurniture,
+        homeId: window.FarmAccess.householdHomeId,
+        hasHousehold: window.FarmAccess.hasHousehold,
+        ownsFurniture: obj => furnitureHomeId(obj) === window.FarmAccess.householdHomeId(),
         furnitureSize: decorativeFurnitureSize,
         furnitureName: key => DECORATIVE_FURNITURE_DEFS[key]?.name || key,
         seatFurniture: key => !!DECORATIVE_FURNITURE_DEFS[key]?.sit,
@@ -36072,7 +36111,7 @@
         isRestoring: () => !!window.FarmEditor?.isRestoringLayout?.(),
         markOutline: _markOutline,
         potColor: DECORATIVE_FURNITURE_DEFS.mealPot.color,
-        onFarm: () => currentArea === 'farm' || currentArea === 'interior',
+        onFarm: () => currentArea === 'farm' || (currentArea === 'interior' && playerCabinHomeId() === window.FarmAccess.householdHomeId()),
         busy: () => !window.__hobunjiGameStarted || dialogueOpen || cutscenePreviewActive || farmEditMode || sceneTransDir !== 0 || isPlayerInCombat()
           || !!areaLoadingGeneration() || !!window.PlayerDowned?.isDowned?.(),
         npcProfile: id => npcWalkers.find(walker => walker.rec?.id === id)?.profile,

@@ -1715,6 +1715,7 @@
       townMineState:     memberState.townMineState || null,
       doorstepVisitState: { ...(memberState.doorstepVisitState || {}) },
       romanceState:      memberState.romanceState || null,
+      npcFarmPlotState:  memberState.npcFarmPlotState || null, // Includes this member's work points, wages and farm-work history.
       lastPosition:      memberState.lastPosition || null,
       isNewWorld,
     };
@@ -2151,6 +2152,7 @@
       playerData.townMineState = memberState.townMineState || null;
       playerData.doorstepVisitState = { ...(memberState.doorstepVisitState || {}) };
       playerData.romanceState = memberState.romanceState || null;
+      playerData.npcFarmPlotState = memberState.npcFarmPlotState || null;
       playerData.lastPosition = memberState.lastPosition || null;
       playerData.isNewWorld     = true;
     }

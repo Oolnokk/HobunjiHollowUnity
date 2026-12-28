@@ -54,6 +54,7 @@ function boot(characterId, worldId, join = false) {
   W.__offlineTest.open(characterId, worldId, join);
   assert.ok(ready, 'real save-select emits a playable profile');
   W.FarmAccess.init({ getWorldId: () => ready.worldId, getPlayerData: () => ready });
+  W.HousePieces = { cabinForHome: id => JSON.parse(backing.get(W.FarmMembership.farmLayoutKey(worldId)) || '{}').housePieces?.find(piece => piece.homeId === id) || null };
   load('docs/js/romance-system.js');
   const walkers = ['taken', 'free'].map(id => ({ rec: { id, name: id, relationship: { canDate: true } }, area: 'town' }));
   W.RomanceSystem.init({ npcWalkers: walkers, getNpcRecord: id => walkers.find(w => w.rec.id === id)?.rec,
@@ -133,4 +134,24 @@ assert.equal(visitor.ready.membershipRole, 'visitor');
 assert.equal(visitor.ready.residence, null);
 assert.equal(visitor.W.RomanceSystem.activeDate(), null);
 assert.equal(visitor.ready.npcRelationships.free.favor, 120);
-console.log('Offline visitor → accepted farmhand → character switch, relationship exclusivity and residence entitlements pass.');
+// A real placed-cabin record (the geometry/serialization are exercised in test-farmhand-cabins).
+const thirdMeta = getMeta();
+thirdMeta.worlds[0].members.third.npcFarmPlotState = { work: { energy: { free: 9 }, purse: 7 } };
+setMeta(thirdMeta);
+backing.set(membership.farmLayoutKey('farm'), JSON.stringify({housePieces:[{homeId:'home:third',stage:'built'}]}));
+const resident = boot('third', 'farm');
+assert.equal(resident.ready.npcFarmPlotState.work.energy.free, 9, 'work budget is restored through actual save-select');
+assert.equal(resident.W.FarmAccess.canStartMarriage(), true);
+assert.equal(resident.W.RomanceSystem.startDate('free'), true);
+assert.equal(resident.W.RomanceSystem.engage('free'), true);
+assert.equal(resident.W.RomanceSystem.completeWedding('free'), true);
+const restoredOwner = boot('owner', 'farm');
+assert.equal(restoredOwner.W.RomanceSystem.getSpouse().npcId, 'taken');
+assert.equal(restoredOwner.W.FarmAccess.otherHouseholdNpc('free').household.homeId, 'home:third');
+assert.equal(restoredOwner.W.RomanceSystem.askEligibility('free').reason, 'npc-committed');
+const beforeIndexReads = reads;
+for(let i=0;i<100;i++) restoredOwner.W.FarmAccess.otherHouseholdNpc('free');
+assert.equal(reads,beforeIndexReads,'inactive household scheduling indexes once, not on each lookup');
+assert.equal(boot('third', 'farm').W.RomanceSystem.getSpouse().npcId, 'free');
+assert.equal(boot('third', 'other', true).W.FarmAccess.otherHouseholdNpc('free'), null, 'household index is world-scoped');
+console.log('Offline visitor → accepted farmhand → character switch, placed cabin marriage, relationship exclusivity and residence entitlements pass.');

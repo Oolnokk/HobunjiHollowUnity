@@ -19,7 +19,7 @@
   function knownAlready() {
     const memory = window.DialogueContent?.npcDlgState;
     if (NEWCOMERS.some(id => memory?.get?.(id)?.memory?.length)) return true;
-    if (NEWCOMERS.includes(window.RomanceSystem?.getSpouse?.()?.npcId)) return true;
+    if (NEWCOMERS.includes(window.RomanceSystem?.getSpouse?.()?.npcId) || NEWCOMERS.some(id => { const resident = window.FarmAccess?.otherHouseholdNpc?.(id); return resident && !resident.child; })) return true;
     return !!(window.WorkBudget?.purse?.() > 0 || window.WorkBudget?.mining?.());
   }
   const introduced = () => !!doorstep()?.isDone?.(INTRO_FLAG) || knownAlready();
@@ -77,7 +77,7 @@
     id: 'takua_mining_offer', priority: 60,
     next() {
       if (!started() || !introduced() || !miningOpen() || doorstep().isDone(MINING_FLAG)) return null;
-      if (window.WorkBudget?.mining?.() || window.RomanceSystem?.getSpouse?.()?.npcId === TAKUA) return null; // Nothing left to offer.
+      if (window.WorkBudget?.mining?.() || window.RomanceSystem?.getSpouse?.()?.npcId === TAKUA || window.FarmAccess?.otherHouseholdNpc?.(TAKUA)) return null; // Nothing left to offer.
       return { key: MINING_FLAG, npcId: TAKUA, tree: miningTree() };
     },
     onComplete() { doorstep().markDone(MINING_FLAG); return true; },

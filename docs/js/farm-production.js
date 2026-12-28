@@ -363,7 +363,7 @@
     if (!rule) return stock[inputKey] > 0 ? inputKey : '';
     const needs = favoriteNeeds();
     return Object.keys(stock).filter(key => {
-      if (key.startsWith('__') || !(stock[key] > (needs[key] || 0) - (Number(stock.__pantry?.[key]) || 0))) return false; // What a saved recipe needs as it is stays put.
+      if (key.startsWith('__') || !(stock[key] > (needs[key] || 0) - (Number((window.FamilyMeals?.pantryFromStore?.(stock) || stock.__pantry)?.[key]) || 0))) return false; // What a saved recipe needs as it is stays put.
       if (!deps.ITEM_DEFS[key]) window.CookingSystem?.hydrateStorageDefinition?.(stock, key);
       return rule.match(deps.ITEM_DEFS[key]?.tags || [], key) && accepts(id, key);
     }).sort()[0] || '';
