@@ -29,6 +29,17 @@
   // <head> before <body> exists, so a top-level getElementById() here would
   // always capture null.
   let _itemBtn = null;
+  let _infoQueued = false; // Coalesces highlight changes into one detail-card update per tick.
+  // Reports the highlighted slot to js/selection-arch-info.js, which owns the readable detail card.
+  function _queueInfo() {
+    if (!window.SelectionArchInfo || _infoQueued) return;
+    _infoQueued = true;
+    queueMicrotask(() => {
+      _infoQueued = false;
+      if (!_arcOpen) window.SelectionArchInfo.hide();
+      else window.SelectionArchInfo.show(_arcOpen.startsWith('entries:') ? 'entries' : _arcOpen, _arcSlots[_arcActive]?.data, deps);
+    });
+  }
   const ARC_S = 175, ARC_E = 95;
   const mobileControls = window.SCRATCHBONES_CONFIG?.game?.mobileControls || {};
   const configuredSafeMarginPx = Number(mobileControls.safeMarginPx);
@@ -83,6 +94,7 @@
     _arcSlots = []; _arcActive = -1; _arcOpen = null; _entryControllerStick = null; _entryControllerSource = null; _toolItemSession = false;
     deps.toolBtn.style.visibility = '';
     if (_itemBtn) _itemBtn.style.visibility = '';
+    _queueInfo();
   }
 
   function _mkSlot(deg, icon, label, extra, radius = _outerR()) {
@@ -104,6 +116,7 @@
     if (_arcSlots[_arcActive]) _arcSlots[_arcActive].el.classList.remove('arc-active');
     _arcActive = idx;
     if (_arcSlots[idx]) _arcSlots[idx].el.classList.add('arc-active');
+    _queueInfo();
   }
 
   function _openToolArc() {
@@ -131,6 +144,7 @@
     });
     if (_arcActive < 0) _setActive(Math.max(0, slots.indexOf(deps.WHEEL_SLOTS[0]))); // Default to the first real tool, not the optional burden or gateway.
     if (deps.getInventoryStackItems?.()?.length && document.head) _showItemCategoryControls(); // The same category controls also enter the remembered item group from Tools.
+    _queueInfo();
   }
 
   function _openAdventuringArc() {
@@ -290,6 +304,7 @@
       else if (_arcActive < 0 && entry.active) _arcActive = index;
     });
     if (_arcActive < 0 && entries.length) _setActive(Math.floor((entries.length - 1) / 2));
+    _queueInfo();
   }
 
   function _selectHeldInventoryKey(itemKey) {
@@ -426,6 +441,7 @@
 
     _arcSlots = newSlots;
     _arcActive = newSlots.findIndex(s => s.data.type === 'item' && s.data.index === activeItemIndex);
+    _queueInfo();
   }
 
   function _jumpItemCategory(direction) {
@@ -488,11 +504,12 @@
       ].join('\n');
       document.head.appendChild(style);
     }
+    const device = typeof window !== 'undefined' ? window.ActionPromptUI?.getLastInputDevice?.() : null; // Prompts name only the buttons of the device in hand.
     const controls = document.createElement('div'); // Created only for an open item arch and removed by _clearArc().
     controls.id = 'itemCategoryControls';
     for (const [direction, className, desktopLabel, mobileArrow, accessibleLabel] of [
-      [-1, 'item-category-prev', '◀  LMB / A', '↑', 'Previous item category'],
-      [1, 'item-category-next', 'RMB / Y  ▶', '↓', 'Next item category'],
+      [-1, 'item-category-prev', device === 'controller' ? '◀  A' : device === 'desktop' ? '◀  LMB' : '◀  LMB / A', '↑', 'Previous item category'],
+      [1, 'item-category-next', device === 'controller' ? 'Y  ▶' : device === 'desktop' ? 'RMB  ▶' : 'RMB / Y  ▶', '↓', 'Next item category'],
     ]) {
       const button = document.createElement('button'); // Each on-screen prompt is also a usable control, including for mobile multitouch.
       button.type = 'button'; button.className = 'item-category-control ' + className;
@@ -699,6 +716,7 @@
           s.el.classList.toggle('arc-active', active);
           if (active) _arcActive = i;
         });
+        _queueInfo();
       },
       scrollAmmo(dir) {
         if (_arcOpen !== 'entries:ammo') _openAmmoArc();

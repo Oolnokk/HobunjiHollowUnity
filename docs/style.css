@@ -193,6 +193,12 @@
     .sb-time { font-family: 'KhymeryyanRomanLetters+Numbers', 'Pixelify Sans', monospace; font-size: 13px; color: var(--accent); letter-spacing: 0.03em; flex-shrink: 0; }
     .sb-div  { width: 1px; height: 12px; background: var(--border-bright); flex-shrink: 0; }
     .sb-info { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+    /* The bar's box is authored (UI editor override). When the text is too long the date, then the held item,
+       shorten so that tile, water and money are never pushed off screen. */
+    #statusBar :is(#spDay, #spItem) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #statusBar #spDay { flex-shrink: 4; }
+    #statusBar #spItem { flex-shrink: 1; }
+    #statusBar #spTile { flex-shrink: 0; }
     button.sb-daybtn {
       font: inherit; font-size: 11px; color: var(--muted);
       background: none; border: none; padding: 0; margin: 0;
@@ -3350,6 +3356,7 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    #mpCrafting .supply-tab { min-height: 32px; } /* The crafting grid row is content-sized; without this the filters collapse to a sliver. */
     .supply-tab.active {
       color: var(--accent);
       border-color: rgba(249,226,138,0.45);

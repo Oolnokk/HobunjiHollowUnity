@@ -98,6 +98,7 @@
       content.appendChild(bar);
     }
     row.append(content, amount);
+    row.setAttribute('data-ctrl-item', '');
     return row;
   }
 
@@ -109,6 +110,8 @@
     lastSnapshot = data;
     renderCount += 1;
     const page = node('div', 'town-progress-page');
+    page.setAttribute('data-ctrl-group', '');
+    page.setAttribute('data-ctrl-auto-enter', ''); // Controller focus lands on the cards, not the tab bar.
     const hero = node('section', 'town-progress-hero');
     const heroLabel = node('div', 'town-progress-kicker', 'Town Value');
     const value = node('div', 'town-progress-value', data.townValue === null ? '—' : data.townValue);
@@ -116,6 +119,7 @@
       data.townValue === null ? 'Town progression is not loaded.' :
       'Permanent town improvements and mine-ladder extensions determine this value.');
     hero.append(heroLabel, value, heroDetail);
+    hero.setAttribute('data-ctrl-item', '');
     page.appendChild(hero);
 
     const feySection = node('section', 'town-progress-section');
@@ -156,6 +160,7 @@
           'Quest 1: Three-Fish Pie · Quest 2: Nine Leaf Tea · Quests 3–5: not yet playable.'));
       }
       card.appendChild(node('p', 'town-progress-detail', entry.next));
+      card.setAttribute('data-ctrl-item', '');
       cards.appendChild(card);
     }
     feySection.appendChild(cards);

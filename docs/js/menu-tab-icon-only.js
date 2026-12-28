@@ -105,7 +105,7 @@
       .menu-page-context { flex: 0 0 auto; padding: 7px 12px; border-bottom: 1px solid var(--border); background: #0002; }
       .menu-page-context strong { display: block; color: var(--accent); font-size: 12px; }
       .menu-page-context p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
-      @media (max-height: 500px) {
+      @media (max-height: 820px) {
         .menu-page-context { padding-block: 4px; display: flex; align-items: baseline; gap: 10px; }
         .menu-page-context strong { flex: 0 0 auto; }
         .menu-page-context p { margin: 0; font-size: 10px; }
