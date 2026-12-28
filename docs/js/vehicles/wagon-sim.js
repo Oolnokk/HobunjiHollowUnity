@@ -20,9 +20,9 @@
       // Heights of the three hinged points; `wait` is the delay before that point takes off.
       lift: [0, 1, 2].map(() => ({ y: null, vy: 0, wait: -1 })), air: false, jumps: 0, landings: 0,
       roll: 0, rockRoll: 0,                    // Squeezing onto its side; a wheel up on a rock.
-      squeeze: 0, squeezeSide: 1, avoid: 0, rail: null, threading: false, lead: 0, ax: 0, az: 0, path: [], scanWait: 0, squeezes: 0,
+      squeeze: 0, squeezeSide: 1, avoid: 0, ease: 0, rail: null, threading: false, lead: 0, ax: 0, az: 0, path: [], scanWait: 0, squeezes: 0,
       trail: [], // Recent forward poses, so reversing can always back out the way it came in.
-      bump: 0, bumps: 0, travelled: 0, acc: 0, def, draft,
+      bump: 0, bumps: 0, travelled: 0, def, draft,
       drifting: false, sliding: false, slideVel: 0, steerHold: 0, drifts: 0, // sliding covers the drift and its fishtail.
     };
   }
@@ -230,7 +230,7 @@
     return out;
   }
   const hitchAt = {}, axleAt = {};
-  function thread(state, env, turn, steer, dt) {
+  function thread(state, env, turn, forced, dt) {
     const def = state.def, lead_ = def.hitchToAnimal, r = def.body[0].r;
     if (!state.threading) {
       state.threading = true;
@@ -242,7 +242,7 @@
       lay(state, state.ax, state.az);
     }
     state.lead = wrap(state.lead + turn);
-    const rail = Math.abs(steer) < 0.7 ? state.rail : null; // A hard stick takes the reins back.
+    const rail = forced ? null : state.rail; // A hard stick takes the reins back.
     let shift = 0;
     if (rail) { // Ease the animal square to the gap and down its middle.
       state.lead = wrap(state.lead + clamp(wrap(rail.angle - state.lead), -4 * dt, 4 * dt));
@@ -256,14 +256,13 @@
       const x = state.ax + Math.cos(state.lead + deflect) * travel + (rail && !rail.alongX ? shift : 0);
       const z = state.az + Math.sin(state.lead + deflect) * travel + (rail?.alongX ? shift : 0);
       if (!stuck && env.blocked(x, z, r, state.ax, state.az, airY)) continue;
-      state.lead = wrap(state.lead + deflect);
+      state.lead = wrap(state.lead + clamp(deflect, -5 * dt, 5 * dt)); // Slides past; turns into it gradually.
       state.ax = x; state.az = z;
       moved = true;
       break;
     }
     if (!moved) {
-      if (state.speed > 0.6) { state.bump = 0.35; state.bumps++; }
-      state.speed = 0; state.cruising = false; state.boost = 0;
+      halt(state, dt);
       return;
     }
     const last = state.path[state.path.length - 1];
@@ -278,19 +277,19 @@
   }
 
   // Head for a gap if there is one; otherwise, if something is in the way, swerve as little as will do.
-  function scan(state, env) {
+  function scan(state, env, base) {
     const full = Math.max(...state.def.body.map(c => c.r));
     const gap = findGap(state, env);
     if (gap) return { avoid: 0, rail: gap, squeeze: true };
     // Already threading something: hold the line, or the swerve would pull it off the far side of the gap.
     if (state.squeeze > 0 || Math.abs(state.roll) > 0.5) return { avoid: 0, squeeze: false };
-    if (laneClear(state, env, state.heading, full)) return { avoid: 0, squeeze: false };
+    if (laneClear(state, env, base, full)) return { avoid: 0, squeeze: false };
     const angle = [0.14, -0.14, 0.28, -0.28, 0.45, -0.45, 0.65, -0.65]
-      .find(a => laneClear(state, env, state.heading + a, full));
+      .find(a => laneClear(state, env, base + a, full));
     return { avoid: angle || 0, squeeze: false };
   }
 
-  function steerAssist(state, env, dt, tip) {
+  function steerAssist(state, env, dt, tip, base) {
     const a = state.def.assist;
     state.scanWait -= dt;
     state.squeeze = Math.max(0, state.squeeze - dt);
@@ -298,7 +297,7 @@
     if ((state.speed < 0.3 && !state.cruising) || state.speed < 0 || state.air || state.drifting) { state.avoid = 0; }
     else if (state.scanWait <= 0) {
       state.scanWait = 0.1;
-      const found = scan(state, env);
+      const found = scan(state, env, base);
       state.avoid = found.avoid;
       state.rail = found.rail || null; // Past the gap, the driver steers again.
       if (found.squeeze) {
@@ -343,7 +342,7 @@
         if (p.wait >= 0) { p.y = ground; return; }
         p.vy = j.speed;
       }
-      if (p.vy === 0 && p.y - ground < 0.25) { p.y = ground; return; } // Rolling: follow slopes and steps.
+      if (p.vy === 0 && p.y - ground < 0.25) { p.y += (ground - p.y) * Math.min(1, dt * 16); return; } // Rolling: ease over slopes and steps.
       p.vy -= j.gravity * dt;
       p.y += p.vy * dt;
       if (p.y <= ground) {
@@ -354,6 +353,13 @@
       if (p.vy !== 0) air = true;
     });
     state.air = air;
+  }
+
+  // Walls take the speed off quickly but leave the autorun on, so it sets off again as soon as it is turned away.
+  function halt(state, dt) {
+    if (Math.abs(state.speed) > 0.6) { state.bump = 0.35; state.bumps++; state.speed *= 0.3; }
+    state.speed *= Math.exp(-20 * dt);
+    state.boost = 0;
   }
 
   function tick(state, input, env, dt) {
@@ -382,14 +388,18 @@
     const fast = clamp(Math.abs(state.speed) / def.cruiseSpeed, 0, 1);
     const turnRate = (def.turnRateStill + (def.turnRateFast - def.turnRateStill) * fast) * draft.turn;
     const steer = clamp(input.steer || 0, -1, 1);
-    let turn = steer * turnRate * dt;
-    steerAssist(state, env, dt, !!input.tip);
-    if (state.avoid && Math.abs(steer) < 0.7) turn += clamp(state.avoid * 4, -1, 1) * def.assist.rate * dt;
+    // `course` is where the driver wants to go; detours steer away from it and come back, as a mount does.
+    const course = input.course;
+    const forced = input.hands !== false && Math.abs(steer) >= 0.7;
+    steerAssist(state, env, dt, !!input.tip, course ?? state.heading);
+    state.ease = approach(state.ease, forced ? 0 : state.avoid, 4 * dt);
+    let turn = course === undefined ? steer * turnRate * dt + clamp(state.ease * 4, -1, 1) * def.assist.rate * dt
+      : clamp(wrap(course + state.ease - state.heading) / 0.3, -1, 1) * turnRate * dt;
 
     if (Math.abs(state.speed) < 1e-5 && !turn && !state.cruising) { endSlide(state); heights(state, env, dt); return; }
     if ((state.squeeze > 0 || Math.abs(state.roll) > 0.5) && (state.speed > 0 || (state.speed === 0 && state.cruising))) {
       endSlide(state);
-      thread(state, env, turn, steer, dt);
+      thread(state, env, state.rail && !forced ? 0 : turn, forced, dt);
       heights(state, env, dt);
       return;
     }
@@ -424,34 +434,31 @@
     // Nudge round near misses before calling it a collision, so corners do not snag.
     if (state.speed > 0) {
       for (const deflect of [0.05, -0.05, 0.11, -0.11, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65]) {
-        const p = pose(state, turn + deflect, dt);
+        const p = pose(state, turn, dt), travel = state.speed * dt, along = state.heading + turn + deflect;
+        p.x = state.x + Math.cos(along) * travel; p.z = state.z + Math.sin(along) * travel;
+        p.heading = wrap(p.heading + clamp(deflect, -5 * dt, 5 * dt)); // Slides past; turns into it gradually.
         if (!poseClear(state, env, p.x, p.z, p.heading, p.wagonHeading)) continue;
         commit(state, p);
-        state.speed *= 0.995;
+        state.speed *= Math.exp(-0.3 * dt);
         heights(state, env, dt);
         return;
       }
     }
-    if (Math.abs(state.speed) > 0.6) { state.bump = 0.35; state.bumps++; }
-    state.speed = 0;
-    state.cruising = false;
-    state.boost = 0;
+    halt(state, dt);
     endSlide(state);
     heights(state, env, dt);
   }
 
-  // Runs whole fixed steps so handling is the same at any frame rate. Press intents apply on the first step only;
-  // if a frame is too short for a step they are kept for the next one.
+  // Moves on every frame by exactly the frame's time, split so no step exceeds STEP: handling stays the same at any
+  // frame rate and nothing stutters between two clocks. Press intents apply after the first step.
   function step(state, input, env, dt) {
-    if (input.accelerate) state.pendingBoost = true;
-    if (input.jump) state.pendingJump = true;
-    state.acc = Math.min(state.acc + dt, 0.25);
-    while (state.acc >= STEP) {
-      state.acc -= STEP;
-      tick(state, input, env, STEP);
-      if (state.pendingBoost) accelerate(state); // After tick: cruise and peak speeds are current.
-      if (state.pendingJump) jump(state);
-      state.pendingBoost = state.pendingJump = false;
+    const span = Math.min(dt, 0.25);
+    const count = Math.ceil(span / STEP - 1e-6);
+    for (let i = 0; i < count; i++) {
+      tick(state, input, env, span / count);
+      if (i > 0) continue;
+      if (input.accelerate) accelerate(state); // After the tick: cruise and peak speeds are current.
+      if (input.jump) jump(state);
     }
     return state;
   }

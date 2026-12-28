@@ -292,15 +292,16 @@
     const { sim, parts } = rig;
     const a = axle(sim);
     const ay = sim.lift[2].y ?? deps.surfaceY(a.x, a.z), frontY = sim.lift[1].y ?? deps.surfaceY(sim.x, sim.z);
-    const rough = sim.onRoad ? 0.006 : 0.022;
+    const rough = sim.onRoad ? 0 : 0.006;
     animPhase += Math.abs(sim.speed) * dt * 4.2;
     const moving = sim.air ? 0 : Math.min(1, Math.abs(sim.speed) / 2);
     const rattle = Math.sin(animPhase * 2.3) * rough * moving;
     const jolt = sim.bump > 0 ? Math.sin(sim.bump * 55) * sim.bump * 0.22 : 0;
+    rig.shake = rattle + Math.abs(jolt) * 0.3; // Riders take the same shake as the bed, so neither trembles against the other.
     const roll = sim.roll + sim.rockRoll; // About the drawbar, not the ground.
     const beam = def().beamHeight, swing = beam * Math.sin(roll);
     const raise = beam * (1 - Math.cos(roll)) + 0.35 * Math.abs(Math.sin(sim.roll)); // On its side, keep the low wheel out of the dirt.
-    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, ay + rattle + Math.abs(jolt) * 0.3 + raise, a.z - Math.cos(sim.wagonHeading) * swing);
+    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, ay + rig.shake + raise, a.z - Math.cos(sim.wagonHeading) * swing);
     const lean = sim.sliding ? (sim.wagonHeading - sim.heading) : 0; // Body rolls outward as the rear kicks out.
     parts.wagon.rotation.set(roll + jolt * 0.25 - Math.atan2(Math.sin(lean), Math.cos(lean)) * 0.14, -sim.wagonHeading, Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
     const spin = sim.speed * dt / 0.45;
@@ -455,7 +456,7 @@
     return {
       x: a.x + Math.cos(h) * s.fwd - Math.sin(h) * right,
       z: a.z + Math.sin(h) * s.fwd + Math.cos(h) * right,
-      y: (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + s.height + tilt + lift,
+      y: (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + s.height + tilt + lift + (rig.shake || 0),
     };
   }
   function placeRider() {
@@ -538,7 +539,13 @@
       return out;
     }
     heldBack = 0;
-    if (strength <= 0.01) { intent = sim.heading; return out; }
+    // Stick let go while running: hold the course, so a detour comes back to it and never swings the camera.
+    if (strength <= 0.01) {
+      if (!sim.cruising || Math.abs(wrap(intent - sim.heading)) > 2) intent = sim.heading;
+      out.course = intent;
+      out.hands = false;
+      return out;
+    }
     const relative = deps.isShoulderSurfMode();
     out.drive = !relative || iy < -0.2;
     if (forward) {
@@ -552,6 +559,7 @@
     } else {
       intent = Math.atan2(iy, ix);
     }
+    out.course = intent;
     const diff = wrap(intent - sim.heading);
     out.steer = Math.abs(diff) < 0.02 ? 0 : clamp(diff / 0.3, -1, 1);
     return out;
@@ -639,6 +647,7 @@
     init, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, remove, board, leave, nextSeat, nextDraft,
     get riding() { return riding(); },
     get driving() { return driving(); },
+    get riderFacingRad() { return riding() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading : null; },
     get cameraDistanceScale() { return driving() ? 1.55 : 1; },
     get cameraLiftTiles() { return driving() ? 0.5 : 0; }, // See the road past the animal.
     get cameraTarget() {

@@ -18,6 +18,10 @@ an open tile with a blocked tile on both sides rolls the wagon 90° about the dr
 row of tiles until it is through. While threading it is no longer a hinged trailer: the animal leads and the
 shafts and wagon sit on the exact line it walked (`thread()`). A hard stick cancels the line-up. Crouch tips it by hand.
 
+**Feel (mount-like).** The sim moves every frame by the frame's own time (split above 1/60 s). The driver holds a
+`course`; detours steer away from it and back, so automatic swerves do not swing the camera. Walls bleed speed and
+leave autorun on. The rider takes the same shake as the bed, faces along the wagon and never gaits or bobs.
+
 **Never wedged.** Only the draft animal's footprint (under one tile) can stop the rig. The wagon tips when
 something solid is on both sides of it, and otherwise rides through whatever it clips: gameplay comes before
 realism here. Only a drift still asks for room.

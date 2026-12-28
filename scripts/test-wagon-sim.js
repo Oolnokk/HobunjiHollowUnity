@@ -70,13 +70,12 @@ test('brake stops and stays stopped; holding back reverses', () => {
   assert.ok(s.x < from - 1);
 });
 
-test('a wall stops the wagon with a bump, and reversing gets it away', () => {
+test('a dead end stops the wagon with one bump, and reversing gets it away', () => {
   const wall = { blocked: (x, z, r) => x + r > 6 || Math.abs(z) + r > 0.75, onRoad: () => true }; // Dead end: no way round.
   const s = run(make(), drive, wall, 0.5);
   run(s, drive, wall, 5);
   run(s, {}, wall, 1);
-  assert.equal(s.speed, 0);
-  assert.equal(s.cruising, false);
+  assert.ok(s.speed < 0.6 && s.cruising, 'autorun stays on');
   assert.ok(s.bumps >= 1);
   assert.ok(sim.circles(s.def, s.x, s.z, s.heading, s.wagonHeading).every(c => c.x + c.r <= 6));
   const stoppedAt = s.x;
@@ -248,3 +247,30 @@ test('threading, the cart walks the exact line the animal did, round a one-tile 
   }
   assert.ok(worst < 0.25, `cart strayed ${worst.toFixed(2)} from the line`);
 });
+
+test('it moves every frame at any frame rate, and ends up in the same place', () => {
+  const ends = [30, 60, 144].map(hz => {
+    const s = make();
+    for (let i = 0; i < hz * 2; i++) {
+      const before = s.x;
+      sim.step(s, drive, open, 1 / hz);
+      assert.ok(s.x > before, `stood still on a frame at ${hz} Hz`);
+    }
+    return s.x;
+  });
+  assert.ok(Math.max(...ends) - Math.min(...ends) < 0.15, String(ends));
+});
+
+test('a detour comes back to the course, without the heading ever snapping', () => {
+  const env = solid((x, z, r) => Math.hypot(x - 8, z - 0.2) < r + 0.3);
+  const s = make();
+  let last = s.heading, jump = 0;
+  for (let i = 0; i < 420; i++) {
+    sim.step(s, { drive: true, course: 0, hands: false }, env, 1 / 60);
+    jump = Math.max(jump, Math.abs(s.heading - last));
+    last = s.heading;
+  }
+  assert.ok(s.x > 12 && Math.abs(s.heading) < 0.05, `x ${s.x}, heading ${s.heading}`);
+  assert.ok(jump < 0.2, `snapped ${jump}`);
+});
+

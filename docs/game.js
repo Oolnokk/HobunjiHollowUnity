@@ -12412,6 +12412,7 @@
         playerGaitTravel.area = area;
         playerGaitTravel.x = x;
         playerGaitTravel.y = y;
+        if (typeof window !== 'undefined' && window.WagonPrototype?.riderFacingRad != null) { gaitSpeed = 0; source = 'carried'; } // Seated on the wagon: travel is not walking.
         playerGaitTravel.speed = gaitSpeed;
         playerGaitTravel.reportedSpeed = Number.isFinite(reportedTilesPerSecond) ? reportedTilesPerSecond : 0;
         playerGaitTravel.source = source;
@@ -28897,6 +28898,14 @@
           playerFacing = window.PerpRotation.clampedRotation(player.perpState, playerFacing, chairFacing, playerCameraPerps(), 0.18);
           playerMesh.rotation.y = playerFacing;
           if (playerLegs?.group) playerLegs.group.rotation.y = chairFacing - playerFacing;
+        } else if (window.WagonPrototype?.riderFacingRad !== null && window.WagonPrototype?.riderFacingRad !== undefined) {
+          // Seated on the wagon: face along it like a chair sitter, so look input and the travel dead zone cannot flick the portrait.
+          const seatFacing = -window.WagonPrototype.riderFacingRad + Math.PI / 2;
+          player.perpState ||= {};
+          window.PerpRotation.setMovementHint(player.perpState, null);
+          playerFacing = window.PerpRotation.clampedRotation(player.perpState, playerFacing, seatFacing, playerCameraPerps(), 0.18);
+          playerMesh.rotation.y = playerFacing;
+          if (playerLegs?.group) playerLegs.group.rotation.y = seatFacing - playerFacing;
         } else if (mountRideEntity && mountRideState !== 'rushingIn' && mountRideState !== 'rushingOut') {
           // Glued to a mount (same guard as mountSeatLift above): track the
           // mount's own PNG-plane rotation (c.pngRot, kept current every
@@ -28993,7 +29002,7 @@
             || ordinaryLungeHopY > 0.03 || (Number.isFinite(player.lungeFlightWorldY) && player.lungeFlightWorldY > groundedTargetY + 0.03)
             || !!player._knockbackLedgeAir || !!player._knockbackLedgeFall
             || (player.climbing && player.climbSurfaceEndY < player.climbSurfaceStartY)
-            || (!player.climbing && !player.onBranch && !player.onClimbSurface && playerMesh.position.y > groundedTargetY + 0.12),
+            || (window.WagonPrototype?.riderFacingRad == null && !player.climbing && !player.onBranch && !player.onClimbSurface && playerMesh.position.y > groundedTargetY + 0.12),
           directionX: player.lungeDirX, directionZ: player.lungeDirY,
         });
       }
@@ -30108,7 +30117,7 @@
           : (activeCameraMode === SHOULDER_SURF_MODE ? playerMesh.position.y : _playerGroundY());
         const dialogueFollowAlpha = updateDialogueCameraFraming(dt); // Orbits the dialogue camera onto the NPC's face side before this frame's updateCameraPosition().
         const followLerp = cameraModeConfig(activeCameraMode).followLerp ?? 0.08;
-        const camLerp = dialogueFollowAlpha ?? (wagonTarget ? Math.max(followLerp, 0.22) : followLerp); // A slow lerp would slide back to the rider at a gallop.
+        const camLerp = dialogueFollowAlpha ?? (wagonTarget ? 1 - Math.pow(1 - Math.max(followLerp, 0.22), dt * 60) : followLerp); // Frame-rate independent; a slow lerp would slide back to the rider at a gallop.
         camTargetX += (wx - camTargetX) * camLerp;
         camTargetZ += (wz - camTargetZ) * camLerp;
         camTargetY += (wy - camTargetY) * camLerp;
