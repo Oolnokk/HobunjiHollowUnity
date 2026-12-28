@@ -24,6 +24,8 @@
   const def = () => defs().wagon;
   const riding = () => seat !== null && !!rig;
   const driving = () => riding() && def().seats[seat].drives === true;
+  const MAX_ROCK = 0.85;
+  const NEIGHBOURS = [1, 0, -1, 0, 0, 1, 0, -1];
   const WHEEL_OWNER = 'wagon-riding-wheel';
   const REIN_DEADZONE = 0.2; // Same rein feel as mounts.
   const FORWARD_SLOPE = Math.SQRT2 - 1; // tan(22.5°): straight ahead, not a diagonal.
@@ -34,19 +36,56 @@
   function tileType(x, z) {
     return deps.getActiveGrid()?.[Math.floor(z)]?.[Math.floor(x)]?.type;
   }
-  function blocked(x, z, r, fromX, fromZ, airY) {
+  // A rock low enough to run a wheel over: an ordinary rock tile, never a boulder.
+  // The game's surface height on a rock tile is the top of the rock, so the ground under it is the lowest
+  // neighbouring tile that is not itself rock.
+  const isRock = tile => !!tile && String(tile.type).toLowerCase() === 'rock';
+  function underRock(col, row) {
+    const grid = deps.getActiveGrid();
+    let base = Infinity;
+    for (let i = 0; i < NEIGHBOURS.length; i += 2) {
+      const c = col + NEIGHBOURS[i], r = row + NEIGHBOURS[i + 1];
+      if (grid?.[r]?.[c] && !isRock(grid[r][c])) base = Math.min(base, deps.surfaceY(c + 0.5, r + 0.5));
+    }
+    return base;
+  }
+  function rockTop(tile, col, row) {
+    if (!isRock(tile) || tile.boulderId || tile.rockKind === 'undiggableBoulder') return 0;
+    const rise = deps.surfaceY(col + 0.5, row + 0.5) - underRock(col, row);
+    return rise > 0 && rise <= MAX_ROCK ? rise : 0;
+  }
+  // Ground the wheels measure slopes and steps from: rocks low enough to roll over do not count.
+  function groundY(x, z) {
+    const col = Math.floor(x), row = Math.floor(z);
+    return rockTop(deps.getActiveGrid()?.[row]?.[col], col, row) ? underRock(col, row) : deps.surfaceY(x, z);
+  }
+  function rockAt(x, z) {
+    const col = Math.floor(x), row = Math.floor(z);
+    const height = rockTop(deps.getActiveGrid()?.[row]?.[col], col, row);
+    if (!height) return 0;
+    const off = Math.min(1, Math.hypot(x - col - 0.5, z - row - 0.5) / 0.7); // Domed, so a wheel rolls up and off.
+    return height * (1 - off * off);
+  }
+  // Tile probe for wheels: low rocks count as open ground, everything else as usual.
+  function wheelProbe(wx, wy, ...rest) {
+    const col = Math.floor(wx / deps.TILE), row = Math.floor(wy / deps.TILE);
+    return rockTop(deps.getActiveGrid()?.[row]?.[col], col, row) ? 1 : deps.tileSpeedAt(wx, wy, ...rest);
+  }
+  function blocked(x, z, r, fromX, fromZ, airY, rocksOk) {
     const T = deps.TILE;
     const air = airY !== undefined && window.PlayerJump?.canOccupyAir; // Same airborne collision as jumps and mount vaults.
     if (air) return ![[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].every(([dx, dz]) => air(x + dx, z + dz, airY));
-    if (!deps.canOccupyAt(x * T, z * T, r * T)) return true;
+    if (!(rocksOk ? deps.canOccupyAt(x * T, z * T, r * T, null, 'body', null, null, wheelProbe)
+      : deps.canOccupyAt(x * T, z * T, r * T))) return true;
     const type = tileType(x, z);
-    const y = deps.surfaceY(x, z);
+    const height = rocksOk ? groundY : deps.surfaceY;
+    const y = height(x, z);
     // Open water and trenches stop wheels unless something (a bridge deck) holds them above the bed.
-    if (deps.isDeepTile(type) && y < deps.surfaceY(fromX, fromZ) - 0.05) return true;
+    if (deps.isDeepTile(type) && y < height(fromX, fromZ) - 0.05) return true;
     const stride = Math.hypot(x - fromX, z - fromZ);
-    return Math.abs(y - deps.surfaceY(fromX, fromZ)) > def().maxStep + stride; // Cliffs stop it, ramps do not.
+    return Math.abs(y - height(fromX, fromZ)) > def().maxStep + stride; // Cliffs stop it, ramps do not.
   }
-  const env = { blocked, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: (x, z) => deps.surfaceY(x, z) };
+  const env = { blocked, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: groundY, rock: rockAt };
 
   // ── Model ────────────────────────────────────────────────────────
   // Built from furniture parts (ProceduralFurniture.buildPartMesh): every face is flat, so each gets one inked PNG
@@ -253,12 +292,15 @@
     const moving = sim.air ? 0 : Math.min(1, Math.abs(sim.speed) / 2);
     const rattle = Math.sin(animPhase * 2.3) * rough * moving;
     const jolt = sim.bump > 0 ? Math.sin(sim.bump * 55) * sim.bump * 0.22 : 0;
-    parts.wagon.position.set(a.x, ay + rattle + Math.abs(jolt) * 0.3, a.z);
+    const roll = sim.roll + sim.rockRoll; // About the drawbar, not the ground.
+    const beam = def().beamHeight, swing = beam * Math.sin(roll);
+    const raise = beam * (1 - Math.cos(roll)) + 0.35 * Math.abs(Math.sin(sim.roll)); // On its side, keep the low wheel out of the dirt.
+    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, ay + rattle + Math.abs(jolt) * 0.3 + raise, a.z - Math.cos(sim.wagonHeading) * swing);
     const lean = sim.sliding ? (sim.wagonHeading - sim.heading) : 0; // Body rolls outward as the rear kicks out.
-    parts.wagon.rotation.set(jolt * 0.25 - Math.atan2(Math.sin(lean), Math.cos(lean)) * 0.14, -sim.wagonHeading, Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
-    const roll = sim.speed * dt / 0.45;
-    for (const wheel of parts.wheels) wheel.rotation.z -= roll;
-    poseShafts(parts.wagon.position.y - ay);
+    parts.wagon.rotation.set(roll + jolt * 0.25 - Math.atan2(Math.sin(lean), Math.cos(lean)) * 0.14, -sim.wagonHeading, Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
+    const spin = sim.speed * dt / 0.45;
+    for (const wheel of parts.wheels) wheel.rotation.z -= spin;
+    poseShafts(rattle);
     if (sim.landings !== landed) { landed = sim.landings; if (riding()) window.GameFeel?.addTrauma?.(0.3); }
     updateSkidFx(dt);
     poseAnimal(dt);
@@ -353,7 +395,6 @@
     seat = 0;
     heldBack = 0; presses = {};
     intent = rig.sim.heading;
-    rig.sim.cruising = true; // Boarding sets off hands-free, like mounting.
     rebase = true;
     placeRider();
     syncClaims();
@@ -403,10 +444,13 @@
   function seatWorld() {
     const s = def().seats[seat], a = axle(rig.sim), h = rig.sim.wagonHeading;
     const tilt = Math.sin(rig.parts.wagon.rotation.z) * s.fwd; // Riders see-saw with the bed.
+    const roll = rig.sim.roll + rig.sim.rockRoll, beam = def().beamHeight, up = s.height - beam;
+    const right = up * Math.sin(roll) + s.right * Math.cos(roll); // ...and swing round with it.
+    const lift = up * Math.cos(roll) - s.right * Math.sin(roll) - up + 0.35 * Math.abs(Math.sin(rig.sim.roll));
     return {
-      x: a.x + Math.cos(h) * s.fwd - Math.sin(h) * s.right,
-      z: a.z + Math.sin(h) * s.fwd + Math.cos(h) * s.right,
-      y: rig.parts.wagon.position.y + s.height + tilt,
+      x: a.x + Math.cos(h) * s.fwd - Math.sin(h) * right,
+      z: a.z + Math.sin(h) * s.fwd + Math.cos(h) * right,
+      y: (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + s.height + tilt + lift,
     };
   }
   function placeRider() {
@@ -463,8 +507,9 @@
     ]);
   }
 
-  // The mount reins (js/mount-system.js): cruise hands-free; straight forward follows the camera; in shoulder view
-  // left/right turn the intended heading, otherwise the stick names a world direction; back brakes, then reverses.
+  // Mount-style reins, but nothing runs on by itself: straight forward follows the camera; in shoulder view
+  // left/right turn on the spot until forward is held; otherwise the stick names a world direction; back brakes,
+  // then reverses.
   function driverInput(dt) {
     const sim = rig.sim;
     const out = { steer: 0, cruiseSpeed: (window.Mounts?.mountedTopSpeedPxS?.() || 0) / deps.TILE, ...presses };
@@ -474,7 +519,6 @@
     if (!wheelOpen()) { ix = keys.active ? keys.x : deps.input.x; iy = keys.active ? keys.y : deps.input.y; }
     const back = iy > 0.2 && iy >= Math.abs(ix);
     const forward = iy < 0 && Math.abs(ix) <= -iy * FORWARD_SLOPE;
-    if (!keys.active && iy < 0 && !forward && Math.abs(ix) > -iy * FORWARD_SLOPE && -iy >= Math.abs(ix) * FORWARD_SLOPE) { ix = 0; iy = 0; }
     const length = Math.hypot(ix, iy);
     const strength = length > 0.001 ? (keys.active ? 1 : Math.min(1, length)) : 0;
     if (length > 0.001) { ix /= length; iy /= length; }
@@ -482,39 +526,28 @@
     if (back) {
       heldBack = sim.speed <= 0.05 ? heldBack + dt : 0;
       out.brake = sim.speed > 0.05;
-      out.reverse = heldBack > 0.5 || sim.speed < -0.05;
-      out.steer = Math.abs(ix) < 0.18 ? 0 : ix;
+      out.reverse = heldBack > 0.15 || sim.speed < -0.05;
+      out.steer = Math.abs(ix) < 0.18 ? 0 : ix * 0.35; // Reversing steers the wagon itself: keep it gentle.
       intent = sim.heading;
       return out;
     }
     heldBack = 0;
-    out.drive = strength > 0.01;
+    if (strength <= 0.01) { intent = sim.heading; return out; }
     const relative = deps.isShoulderSurfMode();
-    if (forward && strength > 0.01) {
+    out.drive = !relative || iy < -0.2;
+    if (forward) {
       const bearing = deps.cameraFacingAngleRad();
       if (Number.isFinite(bearing)) { intent = wrap(bearing); rebase = true; }
-    } else if (relative && strength > 0.001) {
+    } else if (relative) {
       const lateral = ix * strength;
-      if (Math.abs(lateral) >= REIN_DEADZONE) {
-        out.steer = Math.sign(lateral) * (Math.abs(lateral) - REIN_DEADZONE) / (1 - REIN_DEADZONE);
-        intent = wrap(sim.heading + out.steer * 0.5);
-        return out;
-      }
-    } else if (strength > 0.01) {
+      if (Math.abs(lateral) >= REIN_DEADZONE) out.steer = Math.sign(lateral) * (Math.abs(lateral) - REIN_DEADZONE) / (1 - REIN_DEADZONE);
+      intent = wrap(sim.heading + out.steer * 0.5);
+      return out;
+    } else {
       intent = Math.atan2(iy, ix);
     }
-    let aim = intent;
-    if (strength <= 0.01 && sim.speed > 0.3 && !sim.air) { // Hands off: pick a way round obstacles, as a mount does.
-      const T = deps.TILE;
-      const around = window.GroundObstacleAvoidance?.steer('mounted', rig.area, sim.x * T, sim.z * T,
-        Math.cos(intent), Math.sin(intent), T, (x, y) => deps.canOccupyAt(x, y, 0.62 * T), dt);
-      if (around) {
-        aim = Math.atan2(around.y, around.x);
-        if (Math.abs(wrap(aim - sim.heading)) > 0.7) out.speedCap = sim.cruise * Math.max(0.22, Math.cos(wrap(aim - sim.heading)));
-      }
-    }
-    const diff = wrap(aim - sim.heading);
-    out.steer = Math.abs(diff) < 0.02 ? 0 : clamp(diff / 0.5, -1, 1);
+    const diff = wrap(intent - sim.heading);
+    out.steer = Math.abs(diff) < 0.02 ? 0 : clamp(diff / 0.3, -1, 1);
     return out;
   }
 
@@ -577,7 +610,7 @@
     window.Mounts?.showWheat?.(riding() && visible ? sim.wheat : null, !!sim?.boost);
     if (!ui) return;
     const pace = !sim ? '' : sim.air ? 'AIRBORNE!' : sim.drifting ? 'DRIFT!' : sim.speed < -0.05 ? 'Reverse'
-      : sim.speed < 0.05 ? 'Halt' : sim.boost > 0 ? 'Gallop' : 'Cruise';
+      : sim.speed < 0.05 ? 'Halt' : Math.abs(sim.roll) > 0.3 ? 'Squeezing!' : sim.boost > 0 ? 'Gallop' : 'Drive';
     const text = !visible ? '' : riding()
       ? `${def().seats[seat].label} · ${pace} · ${sim.onRoad ? 'road' : 'rough'} · ${sim.draft.label}`
       : `Wagon · ${sim.draft.label}`;
@@ -615,8 +648,8 @@
       return {
         ...debug, seat: seat === null ? null : def().seats[seat].id, draft: draftKey,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
-        sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts }) =>
-          ({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts }))(rig.sim) : null,
+        sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>
+          ({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }))(rig.sim) : null,
       };
     },
   };

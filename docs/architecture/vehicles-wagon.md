@@ -7,15 +7,18 @@ speed, canter stamina, four seats and camera follow (`docs/js/vehicles/`,
 block walkers and does not cross map exits. The fit check (0b) is not done.
 Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
 
-**Riding (prototype; replaces the gait and stamina controls described below).** It rides like a mount: boarding
-sets off hands-free, straight forward follows the camera, shoulder view turns the intent left/right, back brakes
-(then reverses, which mounts cannot), Dodge spends a wheat to surge and Jump spends one to hop. Holding Action 3
-aboard opens a wheel (hop off, seat, animal, remove). The camera follows the draft animal.
+**Riding (prototype; replaces the gait and stamina controls described below).** No autorun: it drives only while
+asked, turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat
+each; a pad's confirm button stands in for Jump). Holding Action 3 aboard opens a wheel. The camera follows the
+draft animal. Reverse with the stick straight rewinds the path just driven.
+
+**Getting round things.** It swerves slightly round obstacles (`scan()` in `wagon-sim.js`), rolls 90° about the
+drawbar to thread gaps too narrow to drive flat, and tips over low rock tiles under one wheel. The animal still
+treats rocks as solid.
 
 **Hinges, drift and jump.** The shafts pivot at the hitch and point at the animal; the wagon trails behind.
-Animal, hitch and axle each have their own height (`heights()` in `wagon-sim.js`), leave the ground in turn and
-bounce on landing, so both hinges pitch. Holding the stick hard over at speed swings the rear out
-(`VehicleDefs.wagon.drift`). No other physics is wanted: no general momentum, tipping or load simulation.
+Animal, hitch and axle each have their own height (`heights()`), leave the ground in turn and bounce on landing.
+Holding the stick hard over at speed swings the rear out (`VehicleDefs.wagon.drift`). No other physics is wanted.
 
 ## What should make it fun
 

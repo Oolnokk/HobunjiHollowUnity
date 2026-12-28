@@ -34945,6 +34945,7 @@
         updateCreatureAnimFrame,
         despawnCreature,
         makeGenotype: kind => window.CreatureGenetics.makeDefaultGenotype(kind),
+        tileSpeedAt,
         isShoulderSurfMode: () => activeCameraMode === SHOULDER_SURF_MODE,
         surfaceY: activeSurfaceYAtWorld,
         getActiveGrid: () => window.GridTileAccessors.getActiveGrid(),

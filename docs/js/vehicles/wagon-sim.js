@@ -3,7 +3,8 @@
 // { steer: -1..1, drive, brake, reverse, accelerate, jump, cruiseSpeed?, speedCap? }; accelerate and jump are one
 // press each. An empty intent keeps whatever the wagon was doing (a passenger alone aboard).
 //
-// env: { blocked(x, z, r, fromX, fromZ, airY) -> bool, onRoad(x, z) -> bool, ground?(x, z) -> height }
+// env: { blocked(x, z, r, fromX, fromZ, airY, rocksOk) -> bool, onRoad(x, z) -> bool, ground?(x, z) -> height,
+//        rock?(x, z) -> height of a low rock a wheel can ride over }
 (function (root) {
   'use strict';
   const STEP = 1 / 60;
@@ -18,16 +19,22 @@
       wheat: def.wheatMax, wheatClock: 0, boost: 0, cruise: 0, peak: 0,
       // Heights of the three hinged points; `wait` is the delay before that point takes off.
       lift: [0, 1, 2].map(() => ({ y: null, vy: 0, wait: -1 })), air: false, jumps: 0, landings: 0,
+      roll: 0, rockRoll: 0,                    // Squeezing onto its side; a wheel up on a rock.
+      squeeze: 0, squeezeSide: 1, avoid: 0, scanWait: 0, squeezes: 0,
+      trail: [], // Recent forward poses, so reversing can always back out the way it came in.
       bump: 0, bumps: 0, travelled: 0, acc: 0, def, draft,
       drifting: false, sliding: false, slideVel: 0, steerHold: 0, drifts: 0, // sliding covers the drift and its fishtail.
     };
   }
 
   // Circle centres for the pose, animal first. `at` > 0 lies behind the hitch along the wagon.
-  function circles(def, x, z, heading, wagonHeading) {
+  // A wagon rolled onto its side is narrower.
+  function circles(def, x, z, heading, wagonHeading, roll = 0) {
+    const k = Math.min(1, Math.abs(roll) / (Math.PI / 2));
     return def.body.map(c => {
       const h = c.at < 0 ? heading : wagonHeading;
-      return { x: x - Math.cos(h) * c.at, z: z - Math.sin(h) * c.at, r: c.r };
+      const r = c.at < 0 ? c.r : c.r - (c.r - def.assist.narrowRadius) * k;
+      return { x: x - Math.cos(h) * c.at, z: z - Math.sin(h) * c.at, r };
     });
   }
 
@@ -35,14 +42,17 @@
   // (bad spawn, something placed on top of us) may move freely, so the wagon can always work its way out.
   function poseClear(state, env, x, z, heading, wagonHeading) {
     const airY = state.air ? state.lift[1].y : undefined;
-    const now = circles(state.def, state.x, state.z, state.heading, state.wagonHeading);
-    const next = circles(state.def, x, z, heading, wagonHeading);
-    return next.every((c, i) => !env.blocked(c.x, c.z, c.r, now[i].x, now[i].z, airY)
-      || env.blocked(now[i].x, now[i].z, now[i].r, now[i].x, now[i].z, airY));
+    const now = circles(state.def, state.x, state.z, state.heading, state.wagonHeading, state.roll);
+    const next = circles(state.def, x, z, heading, wagonHeading, state.roll);
+    return next.every((c, i) => {
+      const wheels = state.def.body[i].at > 0; // Wagon circles may run over low rocks; the animal may not.
+      return !env.blocked(c.x, c.z, c.r, now[i].x, now[i].z, airY, wheels)
+        || env.blocked(now[i].x, now[i].z, now[i].r, now[i].x, now[i].z, airY, wheels);
+    });
   }
 
   // `bend` (wagon heading minus animal heading) overrides the trailer rule while the wagon is sliding.
-  function pose(state, turn, dt, bend) {
+  function pose(state, turn, dt, bend, keep) {
     const def = state.def, travel = state.speed * dt;
     let heading = wrap(state.heading + turn);
     const x = state.x + Math.cos(heading) * travel;
@@ -61,7 +71,7 @@
     } else {
       // Backing a trailer for real is fiddly and not fun: steer the wagon directly and let the animal follow.
       wagonHeading = wrap(wagonHeading + turn);
-      heading = wrap(wagonHeading + wrap(state.heading - state.wagonHeading) * Math.exp(-4 * dt));
+      heading = wrap(wagonHeading + wrap(state.heading - state.wagonHeading) * (keep ? 1 : Math.exp(-4 * dt)));
       return {
         x: state.x + Math.cos(wagonHeading) * travel, z: state.z + Math.sin(wagonHeading) * travel,
         heading, wagonHeading,
@@ -70,9 +80,44 @@
     return { x, z, heading, wagonHeading };
   }
 
+  const CRUMB = 0.12, TRAIL = 100; // About twelve tiles of way back.
+  function breadcrumb(state) {
+    if (state.air || state.speed <= 0) return;
+    const last = state.trail[state.trail.length - 1];
+    if (last && Math.hypot(state.x - last.x, state.z - last.z) < CRUMB) return;
+    const c = state.trail.length >= TRAIL ? state.trail.shift() : {}; // Reused, so a long drive allocates nothing.
+    c.x = state.x; c.z = state.z; c.heading = state.heading; c.wagonHeading = state.wagonHeading; c.roll = state.roll;
+    state.trail.push(c);
+  }
+
+  // Back along the trail, `distance` tiles. False once there is no trail or something now stands on it.
+  function retrace(state, env, distance) {
+    let moved = false;
+    while (distance > 1e-9 && state.trail.length) {
+      const c = state.trail[state.trail.length - 1];
+      const gap = Math.hypot(c.x - state.x, c.z - state.z);
+      const k = gap <= distance ? 1 : distance / gap;
+      const p = {
+        x: state.x + (c.x - state.x) * k, z: state.z + (c.z - state.z) * k,
+        heading: wrap(state.heading + wrap(c.heading - state.heading) * k),
+        wagonHeading: wrap(state.wagonHeading + wrap(c.wagonHeading - state.wagonHeading) * k),
+      };
+      const roll = state.roll;
+      state.roll += (c.roll - state.roll) * k; // Squeeze back out the same way it squeezed in.
+      if (!poseClear(state, env, p.x, p.z, p.heading, p.wagonHeading)) { state.roll = roll; state.trail.length = 0; break; }
+      commit(state, p);
+      if (Math.abs(state.roll) > 0.5) { state.squeeze = Math.max(state.squeeze, 0.1); state.squeezeSide = Math.sign(state.roll); }
+      moved = true;
+      distance -= gap * k;
+      if (k === 1) state.trail.pop();
+    }
+    return moved;
+  }
+
   function commit(state, p) {
     state.travelled += Math.hypot(p.x - state.x, p.z - state.z);
     state.x = p.x; state.z = p.z; state.heading = p.heading; state.wagonHeading = p.wagonHeading;
+    breadcrumb(state);
   }
 
   function endSlide(state) { state.drifting = false; state.sliding = false; state.slideVel = 0; }
@@ -112,16 +157,68 @@
     if (!spendWheat(state)) return;
     state.speed += Math.max(0, state.peak - state.speed) * state.def.boostKick;
     state.boost = state.def.boostSeconds;
-    state.cruising = true;
   }
   function jump(state) {
     const j = state.def.jump;
     if (state.air || !spendWheat(state)) return;
     state.jumps++;
+    state.trail.length = 0; // It may land beyond something it cannot back through.
     state.air = true;
     state.lift[0].wait = 0; state.lift[1].wait = j.hitchDelay; state.lift[2].wait = j.axleDelay;
     if (state.speed >= 0) state.speed = Math.max(state.speed, Math.min(state.peak, state.speed + state.cruise * j.impulse));
-    state.cruising = true;
+  }
+
+  // Is the lane ahead of the hitch clear for this half-width?
+  function laneClear(state, env, heading, radius) {
+    const reach = state.def.hitchToAnimal + state.def.assist.reach;
+    let px = state.x, pz = state.z;
+    for (let s = 0.7; s <= reach; s += 0.35) {
+      const x = state.x + Math.cos(heading) * s, z = state.z + Math.sin(heading) * s;
+      if (env.blocked(x, z, radius, px, pz)) return false;
+      px = x; pz = z;
+    }
+    return true;
+  }
+
+  // Straight on if it fits; else a slight swerve; else roll onto its side and thread straight through; else a
+  // bigger swerve, rolled if need be.
+  function scan(state, env) {
+    const full = Math.max(...state.def.body.map(c => c.r)), narrow = state.def.assist.narrowRadius;
+    const pick = (angles, radius) => angles.find(a => laneClear(state, env, state.heading + a, radius));
+    if (laneClear(state, env, state.heading, full)) return { avoid: 0, squeeze: false };
+    const slight = pick([0.14, -0.14, 0.28, -0.28], full);
+    if (slight !== undefined) return { avoid: slight, squeeze: false };
+    if (laneClear(state, env, state.heading, narrow)) return { avoid: 0, squeeze: true };
+    const wide = pick([0.45, -0.45, 0.65, -0.65], full);
+    if (wide !== undefined) return { avoid: wide, squeeze: false };
+    const tight = pick([0.14, -0.14, 0.28, -0.28, 0.45, -0.45], narrow);
+    return tight !== undefined ? { avoid: tight, squeeze: true } : { avoid: 0, squeeze: false };
+  }
+
+  function steerAssist(state, env, dt) {
+    const a = state.def.assist;
+    state.scanWait -= dt;
+    state.squeeze = Math.max(0, state.squeeze - dt);
+    if (state.speed < 0.3 || state.air || state.drifting) { state.avoid = 0; }
+    else if (state.scanWait <= 0) {
+      state.scanWait = 0.1;
+      const found = scan(state, env);
+      state.avoid = found.avoid;
+      if (found.squeeze) {
+        if (state.squeeze <= 0 && Math.abs(state.roll) < 0.2) {
+          state.squeezes++;
+          const side = state.heading + Math.PI / 2; // Lean away from whichever side is crowding it.
+          state.squeezeSide = env.blocked(state.x + Math.cos(side), state.z + Math.sin(side), 0.3, state.x, state.z) ? -1 : 1;
+        }
+        state.squeeze = a.hold;
+      }
+    }
+    // Stay on its side until there is room to drop back down.
+    const flat = circles(state.def, state.x, state.z, state.heading, state.wagonHeading, 0);
+    const cramped = Math.abs(state.roll) > 0.05 && flat.some((c, i) => state.def.body[i].at > 0
+      && env.blocked(c.x, c.z, c.r, c.x, c.z, undefined, true));
+    const want = state.squeeze > 0 || cramped ? state.squeezeSide * Math.PI / 2 : 0;
+    state.roll = approach(state.roll, want, a.rollSpeed * dt);
   }
 
   function heights(state, env, dt) {
@@ -130,7 +227,15 @@
     const points = [along(def.hitchToAnimal, state.heading), along(0, 0), along(-def.hitchToAxle, state.wagonHeading)];
     let air = false;
     state.lift.forEach((p, i) => {
-      const ground = env.ground?.(points[i].x, points[i].z) || 0;
+      let ground = env.ground?.(points[i].x, points[i].z) || 0;
+      if (i === 2) { // The axle rides on its two wheels, either of which may be up on a rock.
+        const sx = -Math.sin(state.wagonHeading) * def.wheelTrack / 2, sz = Math.cos(state.wagonHeading) * def.wheelTrack / 2;
+        const right = env.rock?.(points[i].x + sx, points[i].z + sz) || 0;
+        const left = env.rock?.(points[i].x - sx, points[i].z - sz) || 0;
+        ground += (left + right) / 2;
+        const tip = state.air || Math.abs(state.roll) > 0.1 ? 0 : -Math.atan2(right - left, def.wheelTrack);
+        state.rockRoll += (tip - state.rockRoll) * Math.min(1, dt * 18);
+      }
       if (p.y === null) p.y = ground;
       if (p.wait >= 0) {
         air = true;
@@ -164,22 +269,31 @@
     }
 
     if (input.brake || input.reverse) { state.cruising = false; state.boost = 0; }
-    else if (input.drive) state.cruising = true;
-    let target = state.cruising ? (state.boost > 0 ? state.peak : state.cruise) : 0;
+    else state.cruising = !!input.drive; // No autorun: it goes while the driver asks.
+    let target = state.boost > 0 ? state.peak : state.cruising ? state.cruise : 0;
     if (input.reverse && state.speed <= 0.01) target = -def.reverseSpeed;
     if (state.drifting) target *= def.drift.speed;
     if (input.speedCap) target = Math.min(target, input.speedCap);
     let rate = def.accel * draft.accel;
     if (input.brake) rate = def.brake;
-    else if (target >= 0 && state.speed > target) rate = state.cruising ? def.coast * 0.5 : def.coast; // Surges fade gently.
+    else if (target >= 0 && state.speed > target) rate = state.cruising ? def.coast * 0.25 : def.coast; // Surges fade gently.
     if (!state.air || input.brake) state.speed = approach(state.speed, target, rate * dt);
 
     const fast = clamp(Math.abs(state.speed) / def.cruiseSpeed, 0, 1);
     const turnRate = (def.turnRateStill + (def.turnRateFast - def.turnRateStill) * fast) * draft.turn;
     const steer = clamp(input.steer || 0, -1, 1);
     let turn = steer * turnRate * dt;
+    steerAssist(state, env, dt);
+    if (state.avoid && Math.abs(steer) < 0.7) turn += clamp(state.avoid * 4, -1, 1) * def.assist.rate * dt;
 
     if (Math.abs(state.speed) < 1e-5 && !turn) { endSlide(state); heights(state, env, dt); return; }
+    // Reverse with the stick straight rewinds the way in; steering backs freely, where there is room.
+    if (state.speed < 0 && state.trail.length) {
+      const free = Math.abs(steer) > 0.05 && pose(state, turn, dt);
+      if (!(free && poseClear(state, env, free.x, free.z, free.heading, free.wagonHeading))
+          && retrace(state, env, -state.speed * dt)) { heights(state, env, dt); return; }
+      state.trail.length = 0; // Leaving the trail makes the rest of it unreachable.
+    }
     const bend = slide(state, steer, dt);
     if (state.drifting) turn *= def.drift.turnBoost;
     if (bend !== undefined) {
@@ -190,6 +304,16 @@
     }
     const wanted = pose(state, turn, dt);
     if (poseClear(state, env, wanted.x, wanted.z, wanted.heading, wanted.wagonHeading)) { commit(state, wanted); heights(state, env, dt); return; }
+    // Backing out: if the animal has no room to line up, keep the bend, then try either side.
+    if (state.speed < 0) {
+      for (const deflect of [0, 0.03, -0.03, 0.07, -0.07]) {
+        const p = pose(state, turn + deflect, dt, undefined, true);
+        if (!poseClear(state, env, p.x, p.z, p.heading, p.wagonHeading)) continue;
+        commit(state, p);
+        heights(state, env, dt);
+        return;
+      }
+    }
     // Nudge round near misses before calling it a collision, so corners do not snag.
     if (state.speed > 0) {
       for (const deflect of [0.05, -0.05, 0.11, -0.11, 0.2, -0.2]) {

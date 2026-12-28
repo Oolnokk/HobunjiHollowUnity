@@ -16,26 +16,30 @@
     wheatMax: 6,
     wheatRecoverSeconds: 3.3,
     reverseSpeed: RUN * 0.3,
+    // Self-steering round things in the way, and rolling onto its side to slip through gaps.
+    assist: { reach: 2.6, rate: 2.2, narrowRadius: 0.44, rollSpeed: 7, hold: 0.45 },
+    wheelTrack: 1.52,      // Between the wheels; a low rock under one of them tips the wagon.
+    beamHeight: 0.55,      // The drawbar the wagon rolls around.
     // Jump: animal, hitch and axle each leave the ground in turn and fall on their own, so both hinges see-saw.
     jump: { speed: 5.2, gravity: 11.8, hitchDelay: 0.09, axleDelay: 0.22, bounce: 0.34, impulse: 0.6 },
-    accel: 2.6,
-    coast: 2.2,            // Slowing to a lower gait.
-    brake: 6,
-    turnRateStill: 2.4,    // Animal turn rate at rest...
-    turnRateFast: 1.0,     // ...and at cruise speed.
+    accel: 6,
+    coast: 5,              // Letting go of the stick.
+    brake: 11,
+    turnRateStill: 10.5,    // Animal turn rate at rest...
+    turnRateFast: 4.4,      // ...and at cruise speed.
     offRoadSpeed: 0.75,
     maxStep: 0.42,         // Same step limit as walking.
     // Drift: hold the reins hard over at speed and the rear swings out past the animal's line.
     drift: {
       steer: 0.8,          // Stick needed to break loose...
-      hold: 0.22,          // ...held this long, so a tap is still an ordinary turn.
+      hold: 0.35,          // ...held this long, so a quick turn is still an ordinary one.
       keepSteer: 0.5,      // Ease below this to recover.
       minSpeed: 0.7,       // Share of cruise speed needed.
       angle: 52 * Math.PI / 180,
       stiffness: 49,       // Spring driving the swing.
       grip: 8.4,           // Damping while drifting...
       recover: 4.6,        // ...and after, lower so the wagon fishtails once as it catches.
-      turnBoost: 1.45,     // The animal cuts tighter while drifting.
+      turnBoost: 1.15,     // The animal cuts tighter while drifting.
       speed: 0.93,         // A little speed scrubbed off.
     },
     // Collision circles. `at` is distance behind the hitch (negative = ahead). Narrower than the art on purpose.
