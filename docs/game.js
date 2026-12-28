@@ -32541,9 +32541,11 @@
         else if (e.pointerType === 'mouse' || e.pointerType === 'pen') lastInputDevice = 'desktop';
       }, { capture: true, passive: true });
       window.addEventListener('keydown', () => { lastInputDevice = 'desktop'; }, { capture: true });
-      // Controller presses are marked in pollControllerInput() itself (see
-      // below), since that's the only place an actual button-down edge is
-      // detected rather than just continuous stick state.
+      // Controller use is read from the shared snapshot, ahead of every consumer, so menus and held selectors
+      // (which suspend gameplay polling) also switch prompts to controller glyphs.
+      window.ControllerInput?.subscribe?.('last-input-device', frame => {
+        if (frame.pressed.size || frame.move.magnitude > 0.001 || frame.look.magnitude > 0.001) lastInputDevice = 'controller';
+      }, 1);
 
       // Begins the shared drink-style hold for a processor-insertion action
       // (obj_process_<furnitureKey> while a valid held ingredient targets an

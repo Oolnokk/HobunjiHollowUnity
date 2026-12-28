@@ -120,9 +120,19 @@
     const pairBtn = document.getElementById('farmPairBtn');
     if (pairBtn) pairBtn.onclick = () => {
       const [a, b] = [...farmPairPicks.values()];
-      if (a && b) setBreedingPair(a, b);
-      farmPairPicks.clear();
-      renderFarmLivestock();
+      if (a && b) {
+        setBreedingPair(a, b);
+        farmPairPicks.clear();
+        renderFarmLivestock();
+        return;
+      }
+      window.FarmBreedingPicker?.init({
+        candidates: breedingPickerCandidates,
+        picks: () => farmPairPicks,
+        setPair: (refA, refB) => { setBreedingPair(refA, refB); farmPairPicks.clear(); renderFarmLivestock(); },
+        onClose: () => renderFarmLivestock(), // Roster checkboxes follow whatever was picked here.
+      });
+      window.FarmBreedingPicker?.open();
     };
     const addFarmhandBtn = document.getElementById('farmAddFarmhandBtn');
     if (addFarmhandBtn) addFarmhandBtn.onclick = () => {
@@ -1455,6 +1465,28 @@
   }
 
   let expandedLivestockId = null; // Keep the selected animal's management controls open across roster refreshes.
+  // One labelled group of full-width choices in the Manage picker. Buttons rather
+  // than a dropdown: every option stays visible and reachable with a d-pad.
+  function _manageChoices(label, idPrefix, options, current, onPick) {
+    const group = document.createElement('div');
+    group.className = 'farm-manage-choices';
+    group.appendChild(Object.assign(document.createElement('div'), { className: 'farm-note', textContent: label }));
+    for (const option of options) {
+      const button = document.createElement('button');
+      const chosen = option.value === current;
+      button.type = 'button';
+      button.className = 'settings-small-btn';
+      button.id = `${idPrefix}_${option.value || 'none'}`;
+      button.textContent = (chosen ? '✓ ' : '') + option.text;
+      button.disabled = !!option.disabled;
+      button.setAttribute('aria-pressed', String(chosen));
+      if (chosen) button.setAttribute('data-picker-current', '');
+      button.addEventListener('click', () => { if (!chosen) onPick(option.value); });
+      group.appendChild(button);
+    }
+    return group;
+  }
+
   function renderFarmLivestock() {
     const list = document.getElementById('farmLivestockList');
     if (!list) return;
@@ -1469,6 +1501,7 @@
     const owner = deps.isFarmOwner();
     const care = window.FarmAnimals?.livestockStatus?.(livestock.map(entry => entry.id)); // One batch read for the visible roster.
     list.innerHTML = '';
+    let managePicker = null; // The animal whose Manage options are showing in the shared picker.
     if (!livestock.length) list.appendChild(Object.assign(document.createElement('div'), { className: 'farm-note', textContent: 'No livestock on the farm yet.' }));
     livestock.forEach(entry => {
       const queued = window.PendingAnimalSales?.pendingFor?.(entry); // Used by the roster's reversible shipping action.
@@ -1502,7 +1535,7 @@
       // offer-for-sale controls; a visiting farmhand gets Buy (if priced)
       // and Take to Stable (if the owner flagged this one stable-able).
       const extra = document.createElement('div');
-      extra.className = 'farm-row-extra';
+      extra.className = 'farm-manage-options';
       const status = care?.get(entry.id);
       if (status) {
         const welfare = document.createElement('span'); welfare.className = 'farm-note';
@@ -1525,28 +1558,18 @@
           houseNote.textContent = '🍯 Lives in its Honeyfuzzle House — manage it from the house on the farm map.';
           extra.appendChild(houseNote);
         } else {
-          const housingSelect = document.createElement('select');
-          housingSelect.className = 'settings-select farm-barn-select';
-          housingSelect.title = 'Assign to a barn to bring it out onto the farm — unassigned livestock stay in stasis (hidden, cooldown paused).';
-          const stasisOpt = document.createElement('option');
-          stasisOpt.value = ''; stasisOpt.textContent = '🚫 Stasis (no barn)';
-          housingSelect.appendChild(stasisOpt);
-          farmBuildings.filter(b => b.kind === 'barn' && b.stage === 'built').forEach(b => {
+          const barns = farmBuildings.filter(b => b.kind === 'barn' && b.stage === 'built' && (BARN_TIERS[b.tier]?.slots > 0 || entry.barnId === b.id)).map( // The baby Nursery has no adult slots.
+            b => {
             const tier = BARN_TIERS[b.tier];
             const occupants = livestock.filter(l => l.barnId === b.id).length;
-            const opt = document.createElement('option');
-            opt.value = b.id;
-            opt.textContent = `${tier.label} (${occupants}/${tier.slots})`;
-            opt.disabled = occupants >= tier.slots && entry.barnId !== b.id;
-            housingSelect.appendChild(opt);
+            return { value: b.id, text: `${tier.label} (${occupants}/${tier.slots})`, disabled: occupants >= tier.slots && entry.barnId !== b.id };
           });
-          housingSelect.value = entry.barnId || '';
-          housingSelect.addEventListener('change', () => {
-            const result = housingSelect.value ? window.FarmAnimals.assignToBarn(entry.id, housingSelect.value) : window.FarmAnimals.unassignFromBarn(entry.id);
+          extra.appendChild(_manageChoices('Housing', 'farmBarn_' + entry.id, [{ value: '', text: '🌿 Outdoors (no barn)' }, ...barns], entry.barnId || '', barnId => {
+            const result = barnId ? window.FarmAnimals.assignToBarn(entry.id, barnId) : window.FarmAnimals.unassignFromBarn(entry.id);
             deps.showToast(result.message, result.ok);
             renderFarmLivestock(); renderFarmGridGlance();
-          });
-          extra.appendChild(housingSelect);
+          }));
+          extra.appendChild(Object.assign(document.createElement('div'), { className: 'farm-note', textContent: 'Adults without a barn keep roaming outside and lose happiness each night.' }));
         }
         if (entry.resourceReady) {
           const readyBadge = document.createElement('span');
@@ -1559,57 +1582,53 @@
         // and only once it's actually housed (same gate as the cooldowns).
         if (entry.barnId && window.DewVats.vatCanAccept(entry.kind, entry.genotype)) {
           const vats = [...deps.processingFurnitureObjects].filter(o => deps.PROCESSING_FURNITURE_DEFS[o.furnitureKey]?.method === 'squeezing');
-          const vatSelect = document.createElement('select');
-          vatSelect.className = 'settings-select farm-barn-select';
-          vatSelect.title = 'Assign this Small Uumkao’ii to a placed squeezing vat — its dew is squeezed into milk/curds automatically each cooldown instead of dropping a pile to dig up.';
-          const noneOpt = document.createElement('option');
-          noneOpt.value = ''; noneOpt.textContent = '🚫 No vat (drops a pile)';
-          vatSelect.appendChild(noneOpt);
-          vats.forEach(v => {
+          const stations = vats.map(v => {
             const takenBy = window.DewVats.assignedWorkerForVat(v.id, livestock); // Children occupy the same exclusive worker slot as livestock.
-            const opt = document.createElement('option');
-            opt.value = v.id;
             const occupied = !!(takenBy && (takenBy.external || takenBy.id !== entry.id)); // External workers never share the animal's assignment slot.
-            opt.textContent = v.label + (occupied ? ` (worked by ${takenBy.name})` : '');
-            opt.disabled = occupied;
-            vatSelect.appendChild(opt);
+            return { value: v.id, text: v.label + (occupied ? ` (worked by ${takenBy.name})` : ''), disabled: occupied };
           });
-          vatSelect.value = entry.assignedVatId || '';
-          vatSelect.addEventListener('change', () => {
-            const result = vatSelect.value ? window.DewVats.assignToVat(entry.id, vatSelect.value) : window.DewVats.unassignFromVat(entry.id);
+          extra.appendChild(_manageChoices('Squeezing vat', 'farmVat_' + entry.id, [{ value: '', text: '🚫 No vat (drops a pile)' }, ...stations], entry.assignedVatId || '', vatId => {
+            const result = vatId ? window.DewVats.assignToVat(entry.id, vatId) : window.DewVats.unassignFromVat(entry.id);
             deps.showToast(result.message, result.ok);
             renderFarmLivestock(); renderFarmProcessors();
-          });
-          extra.appendChild(vatSelect);
+          }));
         }
       }
       if (owner) {
         const moveBtn = document.createElement('button');
         moveBtn.className = 'settings-small-btn';
+        moveBtn.id = 'farmMove_' + entry.id;
         moveBtn.textContent = '→ My Stable';
         moveBtn.title = 'Move into your personal stable (untradeable, leaves this farm)';
         moveBtn.addEventListener('click', () => moveLivestockToStable(entry.id));
         extra.appendChild(moveBtn);
 
-        const stableableLabel = document.createElement('label');
-        stableableLabel.className = 'farm-stableable-toggle';
-        stableableLabel.innerHTML = `<input type="checkbox" ${entry.stableable ? 'checked' : ''}> Stable-able`;
-        stableableLabel.querySelector('input').addEventListener('change', e => setLivestockStableable(entry.id, e.target.checked));
-        extra.appendChild(stableableLabel);
+        const stableableBtn = document.createElement('button');
+        stableableBtn.type = 'button';
+        stableableBtn.className = 'settings-small-btn';
+        stableableBtn.id = 'farmStableable_' + entry.id;
+        stableableBtn.textContent = `Farmhands may take it: ${entry.stableable ? 'Yes' : 'No'}`;
+        stableableBtn.setAttribute('aria-pressed', String(!!entry.stableable));
+        stableableBtn.addEventListener('click', () => setLivestockStableable(entry.id, !entry.stableable));
+        extra.appendChild(stableableBtn);
 
         if (entry.forSale) {
           const cancelBtn = document.createElement('button');
           cancelBtn.className = 'settings-small-btn';
           cancelBtn.textContent = `For Sale: ${entry.forSale.price}g (Cancel)`;
+          cancelBtn.id = 'farmSaleCancel_' + entry.id;
           cancelBtn.addEventListener('click', () => setLivestockForSale(entry.id, null));
           extra.appendChild(cancelBtn);
         } else {
           const priceInput = document.createElement('input');
           priceInput.type = 'number'; priceInput.min = '1'; priceInput.placeholder = 'Price';
           priceInput.className = 'farm-price-input';
+          priceInput.id = 'farmPrice_' + entry.id;
+          priceInput.setAttribute('aria-label', 'Sale price');
           const offerBtn = document.createElement('button');
           offerBtn.className = 'settings-small-btn';
           offerBtn.textContent = 'Offer for Sale';
+          offerBtn.id = 'farmOffer_' + entry.id;
           offerBtn.addEventListener('click', () => {
             const price = Number(priceInput.value);
             if (!Number.isSafeInteger(price) || price < 1) { deps.showToast('Enter a whole price of at least 1g.', false); return; }
@@ -1637,17 +1656,12 @@
       if (extra.children.length) {
         const manage = document.createElement('button');
         manage.className = 'settings-small-btn'; manage.type = 'button';
-        const expanded = expandedLivestockId === entry.id;
-        manage.textContent = expanded ? 'Hide details' : 'Manage';
-        manage.setAttribute('aria-expanded', String(expanded)); extra.hidden = !expanded;
-        extra.style.display = expanded ? '' : 'none'; // Explicitly override the existing flex rule while collapsed.
-        manage.onclick = () => {
-          expandedLivestockId = expandedLivestockId === entry.id ? null : entry.id;
-          renderFarmLivestock();
-          document.getElementById('farmManage_' + entry.id)?.focus?.();
-        };
+        manage.textContent = 'Manage';
+        manage.setAttribute('aria-haspopup', 'dialog');
+        manage.onclick = () => { expandedLivestockId = entry.id; renderFarmLivestock(); };
         manage.id = 'farmManage_' + entry.id;
-        row.appendChild(manage); row.appendChild(extra);
+        row.appendChild(manage);
+        if (expandedLivestockId === entry.id) managePicker = livestockManageSpec(entry, extra, row.querySelector('.farm-note')?.textContent);
       }
       list.appendChild(row);
     });
@@ -1672,12 +1686,55 @@
     if (addBtn) addBtn.disabled = !canManage;
     const pairBtn = document.getElementById('farmPairBtn');
     if (pairBtn) {
-      pairBtn.disabled = !canManage || farmPairPicks.size !== 2;
-      pairBtn.textContent = farmPairPicks.size === 2 ? 'Set Breeding Pair' : 'Set Breeding Pair (select 2)';
+      pairBtn.disabled = !canManage;
+      pairBtn.textContent = farmPairPicks.size === 2 ? 'Set Breeding Pair' : 'Find a Breeding Pair';
     }
     const note = document.getElementById('farmBreedingPairsNote');
     if (note) note.textContent = pairs.length ? `${pairs.length} pair${pairs.length === 1 ? '' : 's'} currently breeding:` : '';
     renderFarmBreedingPairsList(pairs, livestock);
+    if (managePicker) window.FocusPicker?.open(managePicker);
+    else window.FocusPicker?.close('farm-manage'); // Sold, moved or queued: nothing left to manage.
+    window.FarmBreedingPicker?.refresh();
+  }
+
+  // Manage options open in the shared picker with the animal pinned above them,
+  // instead of unfolding inside the roster and pushing the animal off screen.
+  function livestockManageSpec(entry, options, welfare) {
+    const name = entry.name || window.CreatureGenetics.defaultLivestockName(entry.kind);
+    const value = entry.genotype?.fur || entry.genotype?.base ? window.CreatureGenetics.sellValueFor(entry.genotype, entry.kind) : null;
+    return {
+      key: 'farm-manage',
+      owner: document.getElementById('farmLivestockList'),
+      title: name,
+      subtitle: [value ? `${value.amount}g · ${value.tier}` : null, welfare].filter(Boolean).join(' · '),
+      returnFocusId: 'farmManage_' + entry.id,
+      onClose: () => { expandedLivestockId = null; },
+      media: el => {
+        const icon = Object.assign(document.createElement('span'), { className: 'farm-row-icon', textContent: STABLE_KIND_ICONS[entry.kind] || '🦆' });
+        window.InventoryStacks?.applyHeadIcon?.(icon, entry.kind, entry.genotype);
+        el.appendChild(icon);
+      },
+      context: el => { el.innerHTML = _livestockTraitsHtml(entry.genotype, entry.kind); },
+      body: el => el.appendChild(options),
+    };
+  }
+
+  // Candidate list for FarmBreedingPicker: the same animals the roster offers.
+  function breedingPickerCandidates() {
+    const pairs = deps._loadWorldBreedingPairs();
+    const characterId = window.FarmAnimals.currentCharacterId();
+    const paired = ref => pairs.some(p => window.FarmAnimals.refsEqual(p.parentA, ref) || window.FarmAnimals.refsEqual(p.parentB, ref));
+    const make = (entry, ref) => ({
+      key: `${ref.source}:${ref.id}`, ref, entry, stable: ref.source === 'stable', paired: paired(ref),
+      name: entry.name || window.CreatureGenetics.defaultLivestockName(entry.kind),
+      value: entry.genotype?.fur || entry.genotype?.base ? window.CreatureGenetics.sellValueFor(entry.genotype, entry.kind).amount : 0,
+    });
+    return [
+      ...deps._loadWorldLivestock()
+        .filter(entry => entry.lifeStage !== 'baby' && !window.PendingAnimalSales?.pendingFor?.(entry))
+        .map(entry => make(entry, { source: 'world', id: entry.id })),
+      ...stableBreedingCandidates(deps.getStable()).map(entry => make(entry, { source: 'stable', id: entry.id, characterId })),
+    ];
   }
 
   // Per-pair breeding detail — which two animals, and a live progress bar
