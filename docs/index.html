@@ -947,6 +947,9 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
+  <script src="js/vehicles/vehicle-defs.js?v=1"></script>
+  <script src="js/vehicles/wagon-sim.js?v=1"></script>
+  <script src="js/vehicles/wagon-prototype.js?v=1"></script> <!-- Dev-only driving prototype; game.js calls init(...). -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
@@ -2797,6 +2800,13 @@
               <div class="settings-desc">Warp to an empty sandbox area with a creature-spawning menu (replaces the farm editor pencil while you're there). Press again to warp back to where you were.</div>
             </div>
             <button type="button" id="devTeleportArenaBtn" class="settings-small-btn">Teleport</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Wagon Prototype</div>
+              <div class="settings-desc">Spawn (or remove) a box wagon on the current outdoor map to try the driving. Board with the on-screen button or V / D-pad down. Push forward or back to change gait, hold back to brake. Not saved.</div>
+            </div>
+            <button type="button" id="devWagonBtn" class="settings-small-btn">Spawn</button>
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">

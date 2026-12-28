@@ -22040,6 +22040,7 @@
         if (sitInteraction) { updateSitInteraction(dt); return; }
         if (window.Fishing?.state?.active) return;
         if (window.MusicMinigame?.state?.active) return;
+        if (window.WagonPrototype?.update(dt)) return; // Dev wagon prototype (js/vehicles/wagon-prototype.js): seated riders do not walk.
         if (window.Mounts?.rideState === 'mounted') { window.Mounts.updateMountedMovement(dt); return; }
         if (player._knockbackLedgeFall) { advanceKnockbackLedgeFall(player, dt); return; }
         // Zero-Footing ragdoll/prone — see enterProneIfFootingDepleted above
@@ -25653,7 +25654,7 @@
           }
         }
         const baseDistance = (modeCfg.distanceTiles ?? 14) / effectiveZoomScale * cutsceneZoomMul;
-        let distance = dialogueZoomActive() ? baseDistance / dialogueZoomFactor() : baseDistance;
+        let distance = dialogueZoomActive() ? baseDistance / dialogueZoomFactor() : baseDistance * (window.WagonPrototype?.cameraDistanceScale || 1);
         const angle = THREE.MathUtils.degToRad((modeCfg.angleFromGroundDeg ?? 32.73) + clampCameraPitchOffsetDeg(cameraAngleOffsetDeg, modeCfg.angleFromGroundDeg ?? 32.73));
         const azimuth = THREE.MathUtils.degToRad((modeCfg.azimuthDeg ?? 0) + cameraAzimuthOffsetDeg
           + (window.FeyIllusions?.cameraYawDeg?.(player) || 0)); // Rendered camera and movement bearing share the same hallucinated turn.
@@ -25684,6 +25685,7 @@
           activeCameraMode === SHOULDER_SURF_MODE && !portraitAim && !cutscenePreviewActive && !dialogueZoomActive() && !window.__mapEditorOrbitActive && !window.DevInspectTools?.ownsCamera?.(),
           performance.now()); // Existing camera update owns the lift; the actual camera ray automatically targets revealed surface items.
         if (surfaceView) { lookY += surfaceView.lift; distance *= surfaceView.distanceScale; }
+        lookY += window.WagonPrototype?.cameraLiftTiles || 0;
         const melodyFrame=window.MelodyCameraFraming?.update?.({
           area:currentArea,playerX:player.x/TILE,playerZ:player.y/TILE,camera,
           baseTarget:{x:lookAtX,y:lookY,z:lookAtZ},baseDistance:distance,azimuth,angle,
@@ -25717,7 +25719,7 @@
         // Very short ground-limited booms need a smaller near plane to keep
         // the nearby character visible; other modes retain the normal plane.
         camera.near = _cameraBoomDebug ? Math.min(0.1, Math.max(0.01, _cameraBoomDebug.solvedDistance * 0.2)) : 0.1;
-        camera.fov = (modeCfg.fovDeg ?? 42)+(melodyFrame?.fovExtra||0)+(window.Mounts?.cameraFovKickDeg||0); // Authored mode FOV, plus melody framing and the galloping mount's rush.
+        camera.fov = (modeCfg.fovDeg ?? 42)+(melodyFrame?.fovExtra||0)+(window.Mounts?.cameraFovKickDeg||0)+(window.WagonPrototype?.cameraFovKickDeg||0); // Authored mode FOV, plus melody framing and the galloping mount's rush.
         camera.aspect = cameraContainerAspect();
         camera.updateProjectionMatrix();
         window.DialogueCameraFraming?.apply(camera, !!portraitAim);
@@ -28860,6 +28862,7 @@
         // independent lerps. Mounting/dismounting states intentionally keep
         // the transition positioning above.
         if (!pairedPoseLocked) window.Mounts?.pinMountedRiderMesh(playerMesh, mountSeatLift); // Ignore ordinary saddle pin while an exclusive body pose is active.
+        if (!pairedPoseLocked) window.WagonPrototype?.pinRider(playerMesh);
         const shadowSurfaceY = player._freeJump && !supportedJump
           ? (window.HobunjiWalkableElevation?.worldSurfaceTopAt?.(wx, wz, activeSurfaceYAtWorld(wx, wz), currentArea,
               Number.isFinite(player.physicalFeetY) ? player.physicalFeetY : Infinity) ?? activeSurfaceYAtWorld(wx, wz))
@@ -28971,7 +28974,7 @@
           normalDeg: sitInteraction.seatNormalDeg,
           footprintHalfDepth: sitInteraction.seatFootprintHalfDepth,
           anchorZ: sitInteraction.seatAnchorZ,
-        } : undefined;
+        } : window.WagonPrototype?.seatedPose();
         // Stagger/Footing ragdoll playback (docs/js/combat/impact-ragdoll-
         // playback.js) owns both legs and playerMesh's tilt/height for as
         // long as it's active/holding — skip the normal gait solve entirely
@@ -33227,7 +33230,7 @@
         if (actionId === 'dodge') { performContextAction(); return; }
         if (actionId === 'jump') { performJumpAction(); return; }
         if (actionId === 'crouch') { window.PlayerCrouch?.toggle(); return; }
-        if (actionId === 'toggleMount') { window.Mounts?.toggleMount(); return; }
+        if (actionId === 'toggleMount') { if (!window.WagonPrototype?.handleToggleMount()) window.Mounts?.toggleMount(); return; }
         if (actionId === 'lockOn') { toggleLockOn(); return; }
         if (actionId === 'swapTarget') {
           const aimAngle = controllerLookActive ? controllerLookAngle
@@ -34929,6 +34932,28 @@
 
       // The shoulder camera follows a ridden mount's intended heading (js/mounted-camera-follow.js).
       // It reads only Mounts.intendedHeading and adds its changes to cameraAzimuthOffsetDeg, so free-look is kept.
+      window.WagonPrototype?.init({
+        TILE,
+        player,
+        input,
+        getKeyboardVector,
+        canOccupyAt,
+        surfaceY: activeSurfaceYAtWorld,
+        getActiveGrid: () => window.GridTileAccessors.getActiveGrid(),
+        getActiveScene: () => window.GridTileAccessors.getActiveScene(),
+        getCurrentArea: () => currentArea,
+        isOutdoorArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
+        isDeepTile: type => CARVED_TILE_TYPES.has(type) && type !== TileType.RAISED,
+        isRoadTile: type => type === TileType.PATH,
+        cameraFacingAngleRad,
+        faceCameraAlong: heading => { // Shoulder cam looks down the road on boarding.
+          cameraAzimuthOffsetDeg = wrapAzimuthDeg(-heading * 180 / Math.PI - 90 - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0));
+          _cachedPerspectiveTargetAt = -1;
+        },
+        hipHeight: () => (Number(playerLegs?.standingPosteriorY) || playerAttachmentAnchorY('posterior') || 0) * (Number(playerMesh?.scale?.y) || 1),
+        showToast,
+        closeMenu,
+      });
       window.MountedCameraFollow?.init({
         isGameplayCamera: () => activeCameraMode === SHOULDER_SURF_MODE && !characterViewMode.enabled && !dialogueOpen
           && !cutscenePreviewActive && !window.AuthoredCutsceneRuntime?.isActive?.()
