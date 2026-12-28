@@ -3330,7 +3330,13 @@
           return { ok: true, started: true, durationHours };
         }
         let nextFamilyDeliveryHour = -Infinity; // Dedicated vat retry cadence; no repeated storage writes every rendered frame.
-        function usesSharedOutput() { return !!job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore'; }
+        // Every batch goes to Farm Storage, however it was loaded. The Pack is only the fallback for a player without
+        // storage permission, or an output the shared ledger cannot hold.
+        function usesSharedOutput() {
+          if (job?.sharedDelivery || job?.source === 'family' || job?.source === 'family-chore') return true;
+          return !!job?.outputs?.length && !!window.FarmProduction?.familyStorageAccess?.()
+            && !job.outputs.some(output => window.AlchemySystem?.parseBrewedItemKey?.(output.key) || window.AnimalHides?.isHide?.(output.key));
+        }
         function finishSharedJob(notify = true) {
           if (!job || !hasFarmPermission('storage')) return { ok: false, message: 'Storage permission required.' };
           const production = window.FarmProduction;
@@ -3356,11 +3362,11 @@
           return { ok: true, message };
         }
         function collectAutomaticFamilyOutput() {
-          if (job?.source !== 'family' || jobRemainingHours() > 0) return false; // Generic chore batches still wait for their worker's actual collection claim.
+          if (job?.kind !== 'timed' || familyBatch() || !usesSharedOutput() || jobRemainingHours() > 0) return false; // Generic chore batches still wait for their worker's actual collection claim.
           const hour = window.ItemProcessing?.gameHour?.();
           if (!Number.isFinite(hour) || hour < nextFamilyDeliveryHour) return false;
           nextFamilyDeliveryHour = hour + 0.125;
-          return finishSharedJob(false).ok;
+          return finishSharedJob(job.source !== 'family').ok; // A batch you loaded yourself says where it went.
         }
         function familyBatch() { return job?.source === 'family-chore'; } // Generic family assignments collect their own finished batch.
         function familyOutputFits() {
@@ -3405,8 +3411,8 @@
         }
         function updateVfx(dt) {
           // Non-authored stations still need to complete queued work after time passes.
-          if (job?.source === 'family') collectAutomaticFamilyOutput();
-          else if (job?.kind === 'timed' && !familyBatch() && !job.sharedDelivery && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked and family batches wait for an actual collection claim.
+          if (usesSharedOutput()) collectAutomaticFamilyOutput(); // Also runs from FarmProduction's tick while you are away from the farm.
+          else if (job?.kind === 'timed' && !job.awaitingCollection && jobRemainingHours() <= 0) finishTimedJob(); // Blocked batches wait for an actual collection claim.
           if (!authoredVfx) return;
           vfxT += dt;
           if (burstRemaining > 0) burstRemaining = Math.max(0, burstRemaining - dt);
@@ -3456,6 +3462,7 @@
             return !!worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id));
           },
           familyReady() { return !!job && !!job.outputs?.length && jobRemainingHours() <= 0; },
+          storesToFarm: usesSharedOutput, // The Farm panel labels its collect button with the real destination.
           collectAutomaticFamilyOutput,
           startFamilyJob(itemKey, workerId) {
             if (!obj.familyEligible || !obj.familyCanLoad() || job || !workerId || !hasFarmPermission('storage')) return { ok: false };
@@ -30490,8 +30497,9 @@
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
+        window.FamilyMeals?.onClockHour?.(info); // Skipped meals are served before the work they pay for; also clears the table and feeds late diners.
+        window.NpcFarmPlots?.onClockHour?.(info); // Farm work for hours skipped by Sleep/Wait; before mining, which yields to it.
         window.WorkBudget?.onClockHour?.(info); // Hired mining, including hours skipped by Sleep/Wait.
-        window.FamilyMeals?.onClockHour?.(info); // Clears the table after a meal hour and feeds anyone who missed their chair.
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
         // (the pipeline runs onDay first), so crops are not ticked a second time here.
         if (info.hour === MORNING_HOUR) { window.WeatherFX.checkForMajorStorm(); worldObjectMorningTick(); }
@@ -35907,6 +35915,7 @@
         normalizeNpcArea,
         cropData,
         isRaining: () => !!calendar.isRaining,
+        isPaused: () => worldPaused(), // No work, wages or points while a menu holds the single-player world still.
         surfaceY: (areaId, c, r) => npcSurfaceY(areaId, c, r),
         getAreaScene: areaId => areaId === 'town' ? townScene : areaId === 'farm' ? scene : (_isZoneArea(areaId) ? (_zoneScenes.get(areaId)?.scene || null) : null),
         buildCropMesh: (crop, growth, ready, c, r) => window.VegetationCropRendering?.buildStandaloneCropMesh?.(crop, growth, ready, c, r) || null,

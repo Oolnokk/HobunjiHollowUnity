@@ -294,7 +294,7 @@
         const assignment = chores.processing?.[station.id] || {};
         return `<div class="fw-settings" data-fwstation="${esc(station.id)}"><strong>${esc(station.label)} (${station.col}, ${station.row})</strong>
           <label>Worker<select data-fwprocessworker>${workerOptions(assignment.workerId)}</select></label>
-          <label>Ingredient<select data-fwprocessinput><option value="">Collect only</option>${station.inputs.map(input => `<option value="${esc(input.key)}" ${assignment.inputKey === input.key ? 'selected' : ''}>${esc(input.label)} (${input.count} in storage)</option>`).join('')}</select></label></div>`;
+          ${priorityHTML(station, assignment)}</div>`;
       }).join('')}
       ${stations.length ? '' : '<p class="fw-note">Place a processor or production building to assign a worker.</p>'}
       </div>`;
@@ -303,9 +303,9 @@
       window.RomanceFamily?.setFamilyChore?.('livestock', '', event.target.value); render();
     });
     view.querySelectorAll('[data-fwstation]').forEach(row => {
-      const worker = row.querySelector('[data-fwprocessworker]'), input = row.querySelector('[data-fwprocessinput]');
-      const update = () => { window.RomanceFamily?.setFamilyChore?.('processing', row.dataset.fwstation, worker.value, input.value); render(); };
-      worker.addEventListener('change', update); input.addEventListener('change', update);
+      const worker = row.querySelector('[data-fwprocessworker]'), inputs = [...row.querySelectorAll('[data-fwprocessinput]')];
+      const update = () => { window.RomanceFamily?.setFamilyChore?.('processing', row.dataset.fwstation, worker.value, inputs.map(input => input.value)); render(); }; // Blank choices drop out, so later ones move up.
+      for (const control of [worker, ...inputs]) control.addEventListener('change', update);
     });
     if (visualPlots !== farmPlots || visualTiles.length !== farmPlots.length || visualTiles.some((tiles, i) => tiles !== farmPlots[i].tiles)) lastVisualAt = -Infinity;
     view.querySelectorAll('[data-fwnew]').forEach(button => button.addEventListener('click', () => create(button.dataset.fwnew)));
@@ -327,6 +327,11 @@
     view.querySelectorAll('[data-fwseedaction]').forEach(button => button.addEventListener('click', () => editBlockPriority(button.dataset.fwseedaction, Number(button.dataset.fwseedindex))));
     view.querySelector('[data-fwseedappend]')?.addEventListener('click', () => editBlockPriority('append'));
     view.querySelector('[data-fwdelete]')?.addEventListener('click', removeCurrent);
+  }
+  // One select per ranked ingredient order, plus a blank one while there is another left to add.
+  function priorityHTML(station, assignment) {
+    const chosen = (assignment.inputs || [assignment.inputKey]).filter(Boolean);
+    return (!chosen.length || chosen.length < station.inputs.length ? [...chosen, ''] : chosen).map((value, i) => `<label>${i ? 'Choice ' + (i + 1) : 'Ingredient (first choice)'}<select name="fw-input-${esc(station.id)}-${i}" data-fwprocessinput><option value="">${i ? (value ? 'Remove' : 'Add a fallback…') : 'Collect only'}</option>${station.inputs.filter(input => input.key === value || !chosen.includes(input.key)).map(input => `<option value="${esc(input.key)}" ${value === input.key ? 'selected' : ''}>${esc(input.label)} (${input.count} in storage)</option>`).join('')}</select></label>`).join('');
   }
   function seedBlocksHTML(chosen, cropOptions) {
     const blocks = chosen.seedBlocks || []; // Controller-visible rows give each seed block a separate editable subarea.

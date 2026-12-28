@@ -94,4 +94,15 @@ assert.equal(budget.remaining(HIRED), 2);
 assert.equal(budget.purse(), purse, 'family are not paid wages');
 assert.equal(budget.onClockHour({ hour: 11 }), null, 'two points cannot buy a load');
 
+// The household's activity list keeps a week of what each member did and what it cost.
+calendar.day = 20; budget.feed('kid', 30);
+budget.charge('kid', 'till'); budget.charge('kid', 'till'); budget.charge('kid', 'harvest', { label: 'Harvested Heftroot' });
+budget.record('kid', 'Squeezed dew at the vat');
+assert.deepEqual(JSON.parse(JSON.stringify(budget.activity()[0])), { day: 20, members: { kid: [
+  { what: 'Tilled soil', count: 2, points: 6 }, { what: 'Harvested Heftroot', count: 1, points: 2 }, { what: 'Squeezed dew at the vat', count: 1, points: 0 }] } });
+const ledger = budget.serialize(); budget.restore({}); budget.restore(ledger);
+assert.equal(budget.activity()[0].members.kid.length, 3, 'the list survives a save');
+calendar.day = 26; assert.ok(budget.activity().some(entry => entry.day === 20));
+calendar.day = 27; assert.ok(!budget.activity().some(entry => entry.day === 20), 'the eighth day drops off');
+
 console.log('test-work-budget: ok');
