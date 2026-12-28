@@ -62,7 +62,6 @@
     else {
       if (picks.size >= 2) picks.delete([...picks.keys()].pop()); // Keep the first parent; swap the second.
       picks.set(candidate.key, candidate.ref);
-      if (picks.size === 1) species = candidate.entry.kind; // Narrow to likely mates; "All species" stays available.
     }
     render(`breedingCandidate_${candidate.key}`);
   }
@@ -86,12 +85,19 @@
     region.appendChild(slots);
   }
 
+  // Once a parent is chosen only its species can be listed.
+  function fits(candidate, candidates) {
+    const first = candidates.find(c => deps.picks().has(c.key));
+    return first ? window.FarmAnimals.sameSpecies(first.entry.kind, candidate.entry.kind)
+      : !species || window.FarmAnimals.sameSpecies(species, candidate.entry.kind);
+  }
+
   function renderList(list, candidates) {
     list.textContent = '';
     const picks = deps.picks();
     const needle = search.trim().toLowerCase();
     const shown = candidates.filter(candidate => !candidate.paired
-      && (!species || candidate.entry.kind === species)
+      && fits(candidate, candidates)
       && (!needle || [candidate.name, speciesLabel(candidate.entry.kind), traitLine(candidate).textContent].join(' ').toLowerCase().includes(needle)));
     const sizeRank = candidate => SIZE_ORDER[traitsOf(candidate)?.size.sizeClass] ?? 3;
     shown.sort((a, b) => (sort === 'value' ? b.value - a.value : sort === 'size' ? sizeRank(a) - sizeRank(b) : 0)
@@ -153,8 +159,12 @@
           const list = document.getElementById('breedingCandidateList');
           if (list) renderList(list, deps.candidates());
         });
-        filters.append(input,
-          select('breedingSpecies', 'Species', [['', 'All species'], ...kinds.map(kind => [kind, speciesLabel(kind)])], species, value => { species = value; }),
+        const locked = chosen[0]?.entry.kind;
+        const speciesSelect = select('breedingSpecies', 'Species',
+          locked ? [[locked, speciesLabel(locked)]] : [['', 'All species'], ...kinds.map(kind => [kind, speciesLabel(kind)])],
+          locked || species, value => { species = value; });
+        speciesSelect.disabled = !!locked;
+        filters.append(input, speciesSelect,
           select('breedingSort', 'Sort by', [['value', 'Highest value'], ['size', 'Largest first'], ['name', 'Name']], sort, value => { sort = value; }));
         region.appendChild(filters);
       },
@@ -167,8 +177,8 @@
       footer: region => {
         const [a, b] = chosen;
         region.appendChild(el('span', 'farm-note', a && b
-          ? `Offspring will be a ${speciesLabel(a.entry.kind)} (Parent 1's species).`
-          : 'Pick two parents.'));
+          ? `Offspring will be a ${speciesLabel(a.entry.kind)}.`
+          : a ? `Pick another ${speciesLabel(a.entry.kind)}.` : 'Pick two parents.'));
         const confirm = el('button', 'settings-small-btn', 'Set Breeding Pair');
         confirm.type = 'button';
         confirm.id = 'breedingConfirm';
@@ -190,8 +200,7 @@
     open() {
       if (!deps || !window.FocusPicker) return false;
       const picks = deps.picks();
-      const first = deps.candidates().find(c => picks.has(c.key));
-      species = first ? first.entry.kind : '';
+      species = '';
       search = '';
       render();
       return true;

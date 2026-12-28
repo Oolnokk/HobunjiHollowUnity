@@ -1278,6 +1278,10 @@
       if (onRename) row.querySelector('.farm-row-name').addEventListener('change', e => onRename(e.target.value));
       row.querySelector('.farm-pick').addEventListener('change', e => {
         if (e.target.checked) {
+          const livestock = deps._loadWorldLivestock();
+          for (const [key, other] of farmPairPicks) { // Picking another species starts the selection over.
+            if (!window.FarmAnimals.sameSpecies(window.FarmAnimals.resolveBreedingParent(other, livestock)?.kind, entry.kind)) farmPairPicks.delete(key);
+          }
           farmPairPicks.set(pickKey, ref);
           if (farmPairPicks.size > 2) farmPairPicks.delete(farmPairPicks.keys().next().value);
         } else farmPairPicks.delete(pickKey);
@@ -1823,6 +1827,14 @@
     const pairs = deps._loadWorldBreedingPairs();
     if (pairs.some(pair => [pair.parentA, pair.parentB].some(ref => window.FarmAnimals.refsEqual(ref, refA) || window.FarmAnimals.refsEqual(ref, refB)))) {
       deps.showToast('One of those animals is already in a breeding pair.', false);
+      return;
+    }
+    const livestock = deps._loadWorldLivestock();
+    const parentA = window.FarmAnimals.resolveBreedingParent(refA, livestock);
+    const parentB = window.FarmAnimals.resolveBreedingParent(refB, livestock);
+    if (!parentA || !parentB) { deps.showToast('One of those animals is no longer available to breed.', false); return; }
+    if (!window.FarmAnimals.sameSpecies(parentA.kind, parentB.kind)) {
+      deps.showToast('Only animals of the same species can breed.', false);
       return;
     }
     pairs.push({ id: 'pair_' + Math.random().toString(36).slice(2, 10), parentA: refA, parentB: refB, startedDay: deps.calendar.day, progress: 0 });
