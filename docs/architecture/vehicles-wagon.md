@@ -15,7 +15,9 @@ paint dye and a painted pattern, plus overpass patterns on the four outer sides 
 
 **The bed.** "Get up" on the wheel stands you in the bed (`wagon-deck.js`). Position and footholds are wagon-local, so
 planted feet follow its pitch and roll; the leg IK reaches them while the body stays upright, and attacks and aim stay
-in world space. No gravity, lunge, roll or jump up there. The mount button sits you down (front) or hops you off.
+in world space. No gravity or lunge up there. A jump ungrounds you: the game's own air physics takes over from bed
+height with the wagon's momentum, and coming down over the bed stands you in it again, anywhere else puts you on the
+ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button sits you down (front) or hops you off.
 A driver who gets up leaves the animal carrying on at its pace. Four cargo spots take burdens: the normal drop action
 loads one when aboard or beside the wagon, pick-up takes it back, and sending a wagon home sets its load on the ground.
 Cargo lasts only as long as the wagon is out; it is not saved. All of this is local-player only: co-op will need deck

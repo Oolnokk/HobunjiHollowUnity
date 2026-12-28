@@ -9,6 +9,8 @@
   // Cargo spots in the bed, wagon-local; each holds one physical burden (js/shattercasks.js).
   const CARGO = [{ u: -0.66, w: -0.33 }, { u: -0.66, w: 0.33 }, { u: -0.22, w: -0.33 }, { u: -0.22, w: 0.33 }];
   const deckBody = { x: 0, y: 0, z: 0 };
+  let leap = null;       // Ungrounded from the bed by a jump or roll; game.js physics owns the body until it comes down.
+  const carry = { x: 0, z: 0, lastX: 0, lastZ: 0 }; // How fast the spot under a standing rider is moving, tiles per second.
   let draftKey = 'uumkaoii';
   let ui = null;
   let heldBack = 0;      // Seconds the stick has been held back while already stopped, before reversing.
@@ -18,6 +20,7 @@
   let claimed = false;    // false, 'seat' or 'bed'
   let wheelHold = null;
   let cargoWorld = null;
+  let carryPoint = null;
   let landed = 0;
   const focus = { x: 0, y: 0, z: 0 }; // Camera target: the draft animal (reused, no per-frame allocation).
   let rebase = false;
@@ -448,6 +451,7 @@
 
   function remove() {
     if (aboard() && !leave()) { seat = null; deck = null; syncClaims(); }
+    leap = null;
     if (rig) {
       rig.cargo.forEach((burden, i) => { // Whatever is still loaded goes on the ground.
         if (!burden) return;
@@ -475,6 +479,7 @@
   function board() {
     if (riding() || !nearWagon()) return false;
     if (window.Mounts?.rideState && window.Mounts.rideState !== 'none') return refuse('Dismount first.');
+    if (leap) { window.PlayerJump?.release?.('climbed aboard the wagon'); leap = null; }
     seat = 0;
     heldBack = 0; presses = {}; tipped = false;
     intent = rig.sim.heading;
@@ -490,6 +495,7 @@
     if (!riding() || Math.abs(rig.sim.roll) > 0.3) return false;
     const s = def().seats[seat];
     deck = window.WagonDeck.create(s.fwd - 0.3, s.right);
+    carry.lastX = NaN; duckT = Infinity;
     seat = null;
     presses = {}; tipped = false;
     syncClaims();
@@ -677,12 +683,7 @@
       cancelHold();
       if (wheelOpen()) window.NpcCommandWheel.close();
       registry.clearClaims(WHEEL_OWNER);
-      // In the bed, weapons and tools work as on the ground; only rolling and jumping off it are withheld.
-      if (want) registry.setClaims(WHEEL_OWNER, [
-        { actionId: 'dodge', label: 'Steady on the wagon', priorityClass: 'mounted', onPress: () => true },
-        { actionId: 'jump', label: 'Steady on the wagon', priorityClass: 'mounted', onPress: () => true },
-      ]);
-      return;
+      return; // In the bed everything works as on the ground, except that a roll ducks in place (duckInstead).
     }
     registry.setClaims(WHEEL_OWNER, [
       { actionId: 'action3', label: 'Hold: wagon', hudIcon: '🛞', showInArch: true, priorityClass: 'equippedUtility', onPress: pressWheel, onRelease: releaseWheel },
@@ -744,9 +745,59 @@
   }
 
   // Called from updateMovement. Returns true while the player is seated (walking is skipped).
+  // ── Roll in the bed ──────────────────────────────────────────────
+  // There is no room to roll: the accepted dodge (stamina and i-frames already granted) becomes a sudden duck in
+  // place, with a smooth return to standing. The planted feet make the knees take it.
+  const DUCK_DOWN = 0.08, DUCK_SECONDS = 0.55, DUCK_DEPTH = 0.45; // Depth as a share of hip height.
+  let duckT = Infinity;
+  function duckInstead() {
+    const p = deps.player;
+    window.FeyIllusions?.endDodge?.(p);
+    p.dodging = false; p.dodgeT = 0; // Keeps invulnUntil: the protection without the travel.
+    duckT = 0;
+  }
+  function duckDrop() {
+    if (duckT >= DUCK_SECONDS) return 0;
+    const back = clamp((duckT - DUCK_DOWN) / (DUCK_SECONDS - DUCK_DOWN), 0, 1);
+    return (duckT < DUCK_DOWN ? duckT / DUCK_DOWN : 1 - back * back * (3 - 2 * back)) * DUCK_DEPTH * deps.hipHeight();
+  }
+
+  // ── Jumping off the bed ──────────────────────────────────────────
+  // The game's own jump has just started: take it up to bed height and give it the wagon's momentum, so it leaves
+  // from the planks and can come back down on them.
+  function unground() {
+    const p = deps.player, flight = p._freeJump;
+    const at = riderWorld(), from = { x: at.x, y: at.y, z: at.z };
+    deck = null; duckT = Infinity;
+    refreshHud();
+    if (p.climbing || !flight || !window.PlayerJump?.beginFlight) return; // A grabbed ledge owns the body now.
+    const state = window.PlayerJump.beginFlight({
+      x: from.x, z: from.z, y: from.y, vy: flight.vy, safeX: from.x, safeZ: from.z, vx: carry.x, vz: carry.z,
+    }, { source: 'free jump' });
+    if (state) leap = { state, lastY: from.y };
+  }
+  function trackLeap() {
+    const p = deps.player, state = leap.state;
+    if (p._freeJump !== state || state.phase !== 'air') { leap = null; return; } // Came down somewhere else.
+    const lastY = leap.lastY;
+    leap.lastY = state.feetY;
+    if (state.vy > 0 || Math.abs(rig.sim.roll) > 0.3) return;
+    const wagon = rig.parts.wagon, bed = window.WagonDeck.BED;
+    wagon.updateWorldMatrix(true, false);
+    const local = wagon.worldToLocal(new window.THREE.Vector3(p.x / deps.TILE, state.feetY, p.y / deps.TILE));
+    if (local.x < bed.minU - 0.1 || local.x > bed.maxU + 0.1 || Math.abs(local.z) > bed.halfW + 0.1) return;
+    const top = window.WagonDeck.point(wagon, local.x, local.z, new window.THREE.Vector3()).y;
+    if (state.feetY > top || lastY < top - 0.05) return; // Not down to the planks yet, or coming from underneath.
+    window.PlayerJump.release('landed in the wagon bed');
+    leap = null;
+    deck = window.WagonDeck.create(local.x, local.z);
+    carry.lastX = NaN;
+    syncClaims(); placeRider(); refreshHud();
+  }
+
   function update(dt) {
     if (!rig) return false;
-    if (rig.area !== deps.getCurrentArea()) { rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; deck = null; refreshHud(); } syncClaims(); return false; }
+    if (rig.area !== deps.getCurrentArea()) { rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; deck = null; refreshHud(); } leap = null; syncClaims(); return false; }
     syncClaims();
     // With nobody at the reins the animal carries on, so a passenger can feel the ride.
     const input = driving() ? driverInput(dt) : {};
@@ -755,15 +806,26 @@
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
     pose(dt);
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
+    if (leap) trackLeap();
+    if (standing() && (deps.player._freeJump?.phase === 'air' || deps.player.climbing)) unground();
+    duckT += dt;
+    if (standing() && deps.player.dodging) duckInstead();
     if (standing()) {
       const walk = deps.walkIntent(dt); // Also turns the player the way ordinary walking would.
-      window.WagonDeck.walk(deck, braced() ? null : walk, rig.sim.wagonHeading, dt, CARGO.filter((spot, i) => rig.cargo[i]));
+      window.WagonDeck.walk(deck, braced() || duckT < DUCK_SECONDS * 0.5 ? null : walk, rig.sim.wagonHeading, dt, CARGO.filter((spot, i) => rig.cargo[i]));
     }
     const sim = rig.sim;
     const rush = sim.peak > sim.cruise ? clamp((sim.speed - sim.cruise) / (sim.peak - sim.cruise), 0, 1) : 0;
     const wide = riding() ? 11 * rush + (sim.drifting ? 5 : 0) : 0;
     fovKick += (wide - fovKick) * (1 - Math.exp(-3 * dt));
     if (aboard()) placeRider();
+    if (standing()) { // After placing: the wagon's momentum, ready for the next jump.
+      const spot = window.WagonDeck.point(rig.parts.wagon, deck.u, deck.w, carryPoint ||= new window.THREE.Vector3());
+      const moved = Number.isFinite(carry.lastX) && dt > 0;
+      carry.x = moved ? (spot.x - carry.lastX) / dt - deck.walkX : 0;
+      carry.z = moved ? (spot.z - carry.lastZ) / dt - deck.walkZ : 0;
+      carry.lastX = spot.x; carry.lastZ = spot.z;
+    }
     refreshHud();
     return aboard();
   }
@@ -772,7 +834,7 @@
   function pinRider(mesh) {
     if (!aboard() || rig.area !== deps.getCurrentArea() || !mesh?.position) return;
     const at = riderWorld();
-    mesh.position.set(at.x, riding() ? at.y - deps.hipHeight() : at.y, at.z);
+    mesh.position.set(at.x, riding() ? at.y - deps.hipHeight() : at.y - duckDrop(), at.z);
   }
 
   function seatedPose() {
@@ -854,7 +916,7 @@
     get cameraFovKickDeg() { return fovKick; },
     debugSnapshot() {
       return {
-        ...debug, seat: seat === null ? null : def().seats[seat].id, deck: deck ? { u: deck.u, w: deck.w } : null, cargo: rig?.cargo.map(b => b?.displayName || null), draft: draftKey,
+        ...debug, seat: seat === null ? null : def().seats[seat].id, deck: deck ? { u: deck.u, w: deck.w } : null, ungrounded: !!leap, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), draft: draftKey,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>
           ({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }))(rig.sim) : null,

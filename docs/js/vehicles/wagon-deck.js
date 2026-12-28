@@ -20,7 +20,7 @@
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
   function create(u, w) {
-    return { u: clamp(u, BED.minU, BED.maxU), w: clamp(w, -BED.halfW, BED.halfW), vu: 0, vw: 0, feet: null, legs: null, anatomy: null };
+    return { u: clamp(u, BED.minU, BED.maxU), w: clamp(w, -BED.halfW, BED.halfW), vu: 0, vw: 0, walkX: 0, walkZ: 0, feet: null, legs: null, anatomy: null };
   }
 
   // Move by a world-space intent {x, y, strength}; `heading` is the wagon's, `loads` are occupied cargo spots.
@@ -30,6 +30,7 @@
     const cos = Math.cos(heading), sin = Math.sin(heading);
     state.vu = x * cos + z * sin;
     state.vw = -x * sin + z * cos;
+    const wasU = state.u, wasW = state.w;
     let u = state.u + state.vu * dt, w = state.w + state.vw * dt;
     for (const load of loads) { // Step round what is stacked there.
       const du = u - load.u, dw = w - load.w, d = Math.hypot(du, dw), room = BODY + CARGO;
@@ -37,6 +38,10 @@
     }
     state.u = clamp(u, BED.minU, BED.maxU);
     state.w = clamp(w, -BED.halfW, BED.halfW);
+    // Walking actually achieved, in world axes: a jump's momentum must not count it (steering adds it again).
+    const du = dt > 0 ? (state.u - wasU) / dt : 0, dw = dt > 0 ? (state.w - wasW) / dt : 0;
+    state.walkX = du * cos - dw * sin;
+    state.walkZ = du * sin + dw * cos;
   }
 
   // World position of a bed point. The wagon group must have current matrices.
