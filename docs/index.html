@@ -1011,6 +1011,8 @@
        so load order relative to the other systems above doesn't matter;
        must load before game.js, which calls window.FarmPanel.init(...)
        during its own setup. -->
+  <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
+  <script src="js/farm-breeding-picker.js?v=20261228focus1"></script>
   <script src="js/farm-panel.js?v=20261228h205b37c"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
@@ -1812,7 +1814,7 @@
             <div class="settings-section-title">Livestock</div>
             <div class="farm-toolbar">
               <button id="farmAddLivestockBtn" class="settings-small-btn">Add Livestock ▾</button>
-              <button id="farmPairBtn" class="settings-small-btn" disabled>Set Breeding Pair (select 2)</button>
+              <button id="farmPairBtn" class="settings-small-btn" disabled>Find a Breeding Pair</button>
             </div>
             <div id="farmAddLivestockPicker" class="farm-list" hidden></div>
             <div id="farmBreedingPairsNote" class="farm-note"></div>

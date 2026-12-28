@@ -409,7 +409,8 @@ const rebuild = async target => { for (const observer of observers) observer([{ 
   const loadoutSource = fs.readFileSync('docs/js/combat/combat-loadout-ui.js', 'utf8'); // Uses the real authored rank buttons and handlers.
   const pickerSource = loadoutSource.slice(loadoutSource.indexOf('  function renderLevelPicker'), loadoutSource.indexOf('  function render(preferredFocusId'));
   document.createElement = tag => new Element(tag);
-  vm.runInNewContext(`let expandedFor = null; ${pickerSource}\nfunction render() { for (const child of rankCard.children) child.parentElement = null; rankCard.children = []; renderLevelPicker(rankCard, 'axe', 'swing'); }\nrender();`, context);
+  // The shared FocusPicker hosts the options in game; this navigator check mounts them under the rank row.
+  vm.runInNewContext(`let expandedFor = null, masteryPicker; const masteryRankStrip = () => null; const masteryPickerSpec = (...args) => { rankCard.appendChild(args[5]); }; ${pickerSource}\nfunction render() { for (const child of rankCard.children) child.parentElement = null; rankCard.children = []; renderLevelPicker(rankCard, 'axe', 'swing'); }\nrender();`, context);
   body.append(masteryPanel);
   for (const observer of observers) observer([{ target: body, addedNodes: [masteryPanel], removedNodes: [] }]);
   await Promise.resolve();
