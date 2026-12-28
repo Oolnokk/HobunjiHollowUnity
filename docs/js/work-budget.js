@@ -100,7 +100,8 @@
     const hour = num(info?.hour, -1);
     if (!mining || !inWorkDay(hour) || minedToday >= mining.perDay) return null;
     if (away()) { debug.miningBlocked = 'away with you'; return null; }
-    if (window.NpcFarmPlots?.isWorking?.(HIRED_ID)) { debug.miningBlocked = 'farm work first'; return null; }
+    const farming = info.source && info.source !== 'natural' ? window.NpcFarmPlots?.workedSkippedHour?.(HIRED_ID) : window.NpcFarmPlots?.isWorking?.(HIRED_ID); // A skipped hour is judged by what he actually did in it.
+    if (farming) { debug.miningBlocked = 'farm work first'; return null; }
     if (!canAfford(HIRED_ID, 'mine')) { debug.miningBlocked = isHired(HIRED_ID) ? 'out of wages' : 'out of work points'; return null; }
     if (!mineFloors().includes(mining.floor)) { debug.miningBlocked = 'no ladder to that floor'; return null; }
     const oreKey = window.TownMine?.rollHiredOre?.(mining.floor);

@@ -508,15 +508,16 @@
     window.NpcFarmPlots?.invalidateFamilyChores?.(); H?.persist?.(); return true;
   }
   function familyChores() { return fam.farmChores || null; } // Saved assignments belong to the family, not the map.
-  function setFamilyChore(kind, stationId, workerId, inputKey = '') {
+  function setFamilyChore(kind, stationId, workerId, input = '') { // `input`: one ingredient order, or a priority list of them.
+    const inputs = [...new Set((Array.isArray(input) ? input : [input]).filter(Boolean))];
     if (workerId && !workProfileFor(workerId) && !window.WorkBudget?.isHired?.(workerId)) return false;
     if (!fam.farmChores || typeof fam.farmChores !== 'object') fam.farmChores = { livestock: '', processing: {} };
     if (kind === 'livestock') fam.farmChores.livestock = workerId || '';
     else if (kind === 'processing') {
-      if (!window.FarmProduction?.isFamilyStation?.(stationId, inputKey)) return false;
+      if (!window.FarmProduction?.isFamilyStation?.(stationId, inputs)) return false;
       if (!fam.farmChores.processing || typeof fam.farmChores.processing !== 'object') fam.farmChores.processing = {};
-      if (!workerId && !inputKey) delete fam.farmChores.processing[stationId];
-      else fam.farmChores.processing[stationId] = { workerId: workerId || '', inputKey: inputKey || '' };
+      if (!workerId && !inputs.length) delete fam.farmChores.processing[stationId];
+      else fam.farmChores.processing[stationId] = { workerId: workerId || '', inputKey: inputs[0] || '', inputs };
     } else return false;
     window.NpcFarmPlots?.invalidateFamilyChores?.(); H.persist(); return true;
   }

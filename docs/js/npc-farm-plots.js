@@ -235,7 +235,7 @@
     if (cached && now - cached.at < TICK_MS) return cached.jobs;
     const jobs = assignments.livestock ? (window.FarmAnimals?.familyJobs?.() || []) : [];
     for (const [stationId, assignment] of assignments.processing) {
-      const job = window.FarmProduction?.familyJob?.(stationId, assignment.inputKey);
+      const job = window.FarmProduction?.familyJob?.(stationId, assignment.inputs || assignment.inputKey);
       if (job) jobs.push(job);
     }
     choreCache.set(id, { at: now, jobs });
@@ -268,6 +268,16 @@
     return { area: 'farm', c: claim.standC, r: claim.standR, pose: 'stand', id: 'family-chore:' + claim.key,
       activity: claim.activity, rotY: (-Math.atan2(claim.r - claim.standR, claim.c - claim.standC) + Math.PI / 2) * 180 / Math.PI };
   }
+  function finishFamilyClaim(id, claim) {
+    releaseFamilyClaim(id);
+    const assignments = familyChoreAssignments(id); // Revalidate actual assignment immediately before mutation.
+    const assignment = assignments?.processing.find(([stationId]) => stationId === claim.stationId)?.[1];
+    const ok = claim.source === 'livestock' ? assignments?.livestock && window.FarmAnimals?.applyFamilyJob?.(claim, id)
+      : assignment && window.FarmProduction?.applyFamilyJob?.(claim, assignment.inputs || assignment.inputKey, id);
+    choreCache.clear(); // Fresh stock/resource state for the next claim.
+    if (ok) { budget()?.charge?.(id, claim.job); window.RomanceFamily?.awardWork?.(id, claim.job); debug.jobsDone++; debug.lastJob = { worker: id, job: claim.job, key: claim.key, at: Date.now() }; }
+    return !!ok;
+  }
   function tickFamilyChores(dt) {
     for (const [id, previous] of [...familyClaims]) { // Snapshot iteration: a moving target may replace its claim.
       const walker = deps.findWalker?.(id);
@@ -283,13 +293,7 @@
       if (at || (active && unseen && claim.ageS > 6)) claim.workedS += dt;
       else claim.workedS = 0;
       if (claim.workedS >= 3) {
-        releaseFamilyClaim(id);
-        const assignments = familyChoreAssignments(id); // Revalidate actual assignment immediately before mutation.
-        const assignment = assignments?.processing.find(([stationId]) => stationId === claim.stationId)?.[1];
-        const ok = claim.source === 'livestock' ? assignments?.livestock && window.FarmAnimals?.applyFamilyJob?.(claim, id)
-          : assignment && window.FarmProduction?.applyFamilyJob?.(claim, assignment.inputKey, id);
-        choreCache.clear(); // Fresh stock/resource state for the next claim.
-        if (ok) { budget()?.charge?.(id, claim.job); window.RomanceFamily?.awardWork?.(id, claim.job); debug.jobsDone++; debug.lastJob = { worker: id, job: claim.job, key: claim.key, at: Date.now() }; }
+        finishFamilyClaim(id, claim);
       } else if (claim.ageS > 180) releaseFamilyClaim(id);
     }
   }
@@ -349,6 +353,9 @@
   }
 
   // ── Schedule override ─────────────────────────────────────────────────
+  const claimTargetId = claim => `farm-${claim.job}-${claim.plotId}-${claim.c},${claim.r}`;
+  // A claim is only a plan; a walker that publishes a schedule target must have chosen this one.
+  const choseTarget = (walker, targetId) => !walker || !('currentScheduleTarget' in walker) || walker.currentScheduleTarget?.id === targetId;
   function targetFor(rec, options = {}) {
     const farm = farmTargetFor(rec, options);
     // Married to Taku'a, his mining order is part of the household's work (hired, it is handled below).
@@ -386,7 +393,7 @@
       : claim.job === 'dig' ? { toolKey: window.ToolActivityStages?.toolKeyFor?.('dig') || 'pickshovel', toolActivity: 'dig', toolFlip: true }
       : {};
     return {
-      area: claim.area, c: claim.standC, r: claim.standR, pose: 'stand', id: `farm-${claim.job}-${claim.plotId}-${claim.c},${claim.r}`,
+      area: claim.area, c: claim.standC, r: claim.standR, pose: 'stand', id: claimTargetId(claim),
       activity: JOB_LABEL[claim.job], rotY: (-Math.atan2(claim.r - claim.standR, claim.c - claim.standC) + Math.PI / 2) * 180 / Math.PI,
       ...tool,
     };
@@ -459,9 +466,53 @@
         && Math.hypot(walker.root.position.x - (claim.standC + 0.5), walker.root.position.z - (claim.standR + 0.5)) <= 1.2;
       // A walker that is not simulating (another area, not drawn) has no path to wait on: the work simply takes its time.
       const unseen = !walker || walker.area !== deps.getCurrentArea?.();
-      if (at || (unseen && claim.ageS > JOB_SECONDS[claim.job] * 2)) claim.workedS += dt;
+      const chosen = choseTarget(walker, claimTargetId(claim)); // Bed, a visit or any other schedule may have won over this job.
+      if (!chosen) claim.workedS = 0;
+      else if (at || (unseen && claim.ageS > JOB_SECONDS[claim.job] * 2)) claim.workedS += dt;
       if (claim.workedS >= JOB_SECONDS[claim.job]) { releaseClaim(npcId); applyJob(plot, claim); }
       else if (claim.ageS > 180) releaseClaim(npcId); // Unreachable tile: let the planner pick something else.
+    }
+    syncVisuals(deps.getCurrentArea?.());
+  }
+
+  // ── Skipped time ──────────────────────────────────────────────────────
+  // Sleep/Wait, blackout and dev skips cross hours without anyone walking to a tile, so each crossed
+  // hour completes what the worker would have done in it.
+  const SKIPPED_JOBS_PER_HOUR = 8;
+  let skippedWorkers = new Set(); // Who did farm work in the last skipped hour (WorkBudget: no mining then).
+  function workerCandidates() {
+    const config = window.RomanceFamily?.familyChores?.() || {};
+    const ids = new Set(workerIds);
+    if (config.livestock) ids.add(config.livestock);
+    for (const assignment of Object.values(config.processing || {})) if (assignment?.workerId) ids.add(assignment.workerId);
+    const hiredId = budget()?.HIRED_ID;
+    if (hiredId && budget().isHired(hiredId) && budget().purse() > 0) ids.add(hiredId);
+    return ids;
+  }
+  // One job, chosen by the same schedule that would have walked them there.
+  function workSkippedJob(id) {
+    const walker = deps.findWalker?.(id) || null;
+    const resolve = walker?.rec && window.NpcScheduling?.resolveNpcScheduleTarget;
+    const chosen = resolve ? window.NpcScheduling.resolveNpcScheduleTarget(walker.rec, { logical: true })
+      : targetFor({ id }, { familyOnly: true }) || targetFor({ id });
+    const chore = familyClaims.get(id);
+    if (chore && chosen?.id === 'family-chore:' + chore.key) return finishFamilyClaim(id, chore);
+    const claim = claims.get(id), plot = claim && plotsById.get(claim.plotId);
+    if (!plot || chosen?.id !== claimTargetId(claim) || unavailable(id, plot)) return false;
+    const before = debug.jobsDone;
+    releaseClaim(id);
+    applyJob(plot, claim);
+    return debug.jobsDone > before;
+  }
+  function onClockHour(info) {
+    if (!deps || !info || !info.source || info.source === 'natural') return; // Watched time is walked and worked in tick().
+    skippedWorkers = new Set();
+    window.FarmProduction?.tick?.(); // Batches that finished during this hour can be collected and refilled.
+    choreCache.clear();
+    for (const id of workerCandidates()) {
+      try {
+        for (let n = 0; n < SKIPPED_JOBS_PER_HOUR && workSkippedJob(id); n++) skippedWorkers.add(id);
+      } catch (error) { console.warn('[NpcFarmPlots] skipped-hour work failed', id, error); }
     }
     syncVisuals(deps.getCurrentArea?.());
   }
@@ -700,7 +751,7 @@
   const api = {
     registersCropSpritePlaceholders: true, // Both gameplay crop producers now notify the sprite bridge.
     init, registerMap, registerFarmPlots, isManagedTile, onNewDay, serialize, restore,
-    targetFor, isWorking, tick, invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
+    targetFor, isWorking, tick, onClockHour, workedSkippedHour: id => skippedWorkers.has(id), invalidateFamilyChores, invalidateFamilyChoreJobs: () => choreCache.clear(), // A completed production queue invalidates cached job discovery without dropping active claims.
     plots: () => [...plotsById.values()],
     snapshot: () => ({
       plots: [...plotsById.values()].map(p => ({ id: p.id, area: p.area, kind: p.kind, managed: p.managed, tiles: p.tiles.length, hours: p.hours })),

@@ -41,6 +41,25 @@ const load = (context, name) => vm.runInContext(fs.readFileSync('docs/js/' + nam
   delete stock.ashfin;
   assert.equal(api.familyJob('smoker', 'any:raw-fish').inputKey, 'coalbar');
 
+  // A priority list: the first order with something in stock wins.
+  const list = ['coalbar', 'ashfin', 'any:raw-fish'];
+  Object.assign(stock, { coalbar: 1, ashfin: 1, coalbarSmoked: 0 });
+  assert.equal(api.familyJob('smoker', list).inputKey, 'coalbar');
+  delete stock.coalbar;
+  assert.equal(api.familyJob('smoker', list).inputKey, 'ashfin', 'the next choice covers a missing one');
+  delete stock.ashfin;
+  assert.equal(api.familyJob('smoker', list), null);
+  assert.equal(api.isFamilyStation('smoker', list), true);
+  assert.equal(api.isFamilyStation('mill', list), false, 'every order in a list must fit the station');
+
+  // "Any …" leaves alone what a saved recipe needs as it is; a named choice is taken at its word.
+  window.CookingSystem = { favoriteRecipes: [{ ingredients: { a: 'ashfin' } }] };
+  Object.assign(stock, { ashfin: 1, coalbar: 1 });
+  assert.equal(api.familyJob('smoker', 'any:raw-fish').inputKey, 'coalbar');
+  assert.equal(api.familyJob('smoker', ['ashfin', 'any:raw-fish']).inputKey, 'ashfin');
+  delete window.CookingSystem;
+  delete stock.ashfin;
+
   stock.cv_bigSeeds = 9;
   assert.equal(api.familyJob('mill', 'any:heftroot'), null, 'variety seeds are never ground');
   stock.cv_big = 1;

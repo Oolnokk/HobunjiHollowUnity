@@ -338,17 +338,39 @@
     const entry = buildings.find(candidate => candidate.id === id);
     return !!(entry && outputsFor(entry.key, itemKey)?.length);
   };
-  // The stored item an order stands for right now; the same stock always gives the same answer, so a claim stays valid.
-  function resolveInput(id, inputKey, stock) {
+  // How many of each exact item the hungriest saved recipe calls for; "Any …" never processes those away.
+  function favoriteNeeds() {
+    const needs = {};
+    for (const favorite of window.CookingSystem?.favoriteRecipes || []) {
+      const own = {};
+      for (const key of Object.values(favorite.ingredients || {})) own[key] = (own[key] || 0) + 1;
+      for (const [key, count] of Object.entries(own)) needs[key] = Math.max(needs[key] || 0, count);
+    }
+    return needs;
+  }
+  // A station's orders are a priority list (exact items and "Any …" entries); one key is a list of one.
+  const orders = input => (Array.isArray(input) ? input : [input]).filter(Boolean);
+  // The stored item those orders stand for right now; the same stock always gives the same answer, so a claim stays valid.
+  function resolveInput(id, input, stock) {
+    for (const inputKey of orders(input)) {
+      const key = resolveOrder(id, inputKey, stock);
+      if (key) return key;
+    }
+    return '';
+  }
+  function resolveOrder(id, inputKey, stock) {
     const rule = INPUT_RULES[inputKey];
     if (!rule) return stock[inputKey] > 0 ? inputKey : '';
-    return Object.keys(stock).filter(key => !key.startsWith('__') && stock[key] > 0).sort().find(key => {
+    const needs = favoriteNeeds();
+    return Object.keys(stock).filter(key => {
+      if (key.startsWith('__') || !(stock[key] > (needs[key] || 0) - (Number(stock.__pantry?.[key]) || 0))) return false; // What a saved recipe needs as it is stays put.
       if (!deps.ITEM_DEFS[key]) window.CookingSystem?.hydrateStorageDefinition?.(stock, key);
       return rule.match(deps.ITEM_DEFS[key]?.tags || [], key) && accepts(id, key);
-    }) || '';
+    }).sort()[0] || '';
   }
   function isFamilyStation(id, inputKey = '') {
     if (!deps) return false;
+    if (Array.isArray(inputKey)) return isFamilyStation(id) && orders(inputKey).every(key => isFamilyStation(id, key));
     if (INPUT_RULES[inputKey]) return INPUT_RULES[inputKey].methods.includes(stationMethod(id));
     const small = smallStation(id);
     if (small) return !inputKey || !!small.familyRecipe?.(inputKey)?.length;
@@ -368,16 +390,16 @@
     ];
     const stockedKeys = includeInputs ? Object.keys(stock).filter(key => stock[key] > 0) : []; // Read storage once when opening Farmwork.
     const large = buildings.filter(entry => isFamilyStation(entry.id)).map(entry => {
-      const selected = assignments[entry.id]?.inputKey;
-      const inputs = [...new Set([...stockedKeys, ...(includeInputs && selected ? [selected] : [])])]
+      const selected = orders(assignments[entry.id]?.inputs || assignments[entry.id]?.inputKey);
+      const inputs = [...new Set([...stockedKeys, ...(includeInputs ? selected : [])])]
         .filter(key => outputsFor(entry.key, key)?.length)
         .map(key => ({ key, label: deps.ITEM_DEFS[key]?.label || key, count: stock[key] || 0 }));
       return { id: entry.id, label: catalog[entry.key].label, col: entry.col, row: entry.row, inputs: withRules(entry.id, inputs, stock) };
     });
     for (const obj of deps?.processingFurnitureObjects || []) {
       if (!obj.familyEligible) continue;
-      const selected = assignments[obj.id]?.inputKey;
-      const inputs = [...new Set([...stockedKeys, ...(includeInputs && selected ? [selected] : [])])]
+      const selected = orders(assignments[obj.id]?.inputs || assignments[obj.id]?.inputKey);
+      const inputs = [...new Set([...stockedKeys, ...(includeInputs ? selected : [])])]
         .filter(key => obj.familyRecipe?.(key)?.length)
         .map(key => ({ key, label: deps.ITEM_DEFS[key]?.label || key, count: stock[key] || 0 }));
       large.push({ id: obj.id, label: obj.label, col: obj.col, row: obj.row, inputs: withRules(obj.id, inputs, stock) });
@@ -387,13 +409,13 @@
   function familyJob(id, inputKey) {
     const storage = familyStorageAccess();
     if (!storage) return null;
-    if (inputKey && !INPUT_RULES[inputKey] && !deps.ITEM_DEFS[inputKey]) window.CookingSystem?.hydrateStorageDefinition?.(storage.load(), inputKey); // Resolve an unknown shared identity only when needed, not every worker tick.
-    if (!isFamilyStation(id, inputKey)) return null;
+    for (const key of orders(inputKey)) if (!INPUT_RULES[key] && !deps.ITEM_DEFS[key]) window.CookingSystem?.hydrateStorageDefinition?.(storage.load(), key); // Resolve an unknown shared identity only when needed, not every worker tick.
+    if (!isFamilyStation(id)) return null;
     const small = smallStation(id);
     if (small) {
       const common = { source: 'processing', key: 'processing:' + id, stationId: id, c: small.col, r: small.row };
       if (small.familyReady?.()) return { ...common, job: 'processingCollect', activity: 'collecting processed goods' };
-      if (small.getJob?.() || small.familyCanLoad?.() === false || !inputKey) return null;
+      if (small.getJob?.() || small.familyCanLoad?.() === false || !orders(inputKey).length) return null;
       const itemKey = resolveInput(id, inputKey, storage.load());
       return itemKey ? { ...common, job: 'processingLoad', inputKey: itemKey, activity: 'loading the processor' } : null;
     }
@@ -404,7 +426,7 @@
     if (entry.sharedDelivery || entry.ready.some(result => result.count > 0))
       return { ...common, job: 'processingCollect', activity: 'collecting processed goods' };
     // Never grow unattended queues or consume ingredients other than the selected recipe.
-    if (entry.ready.length || entry.queue.length || entry.nextAt != null || !inputKey) return null;
+    if (entry.ready.length || entry.queue.length || entry.nextAt != null || !orders(inputKey).length) return null;
     const itemKey = resolveInput(id, inputKey, storage.load());
     return itemKey ? { ...common, job: 'processingLoad', inputKey: itemKey, activity: 'loading the processor' } : null;
   }

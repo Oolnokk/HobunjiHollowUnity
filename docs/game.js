@@ -30497,6 +30497,7 @@
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
+        window.NpcFarmPlots?.onClockHour?.(info); // Farm work for hours skipped by Sleep/Wait; before mining, which yields to it.
         window.WorkBudget?.onClockHour?.(info); // Hired mining, including hours skipped by Sleep/Wait.
         window.FamilyMeals?.onClockHour?.(info); // Clears the table after a meal hour and feeds anyone who missed their chair.
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
