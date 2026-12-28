@@ -268,6 +268,16 @@
     return { area: 'farm', c: claim.standC, r: claim.standR, pose: 'stand', id: 'family-chore:' + claim.key,
       activity: claim.activity, rotY: (-Math.atan2(claim.r - claim.standR, claim.c - claim.standC) + Math.PI / 2) * 180 / Math.PI };
   }
+  // What a finished job reads as in the household's activity list.
+  function livestockDeed(claim) {
+    return claim.job === 'livestockCollect' && claim.itemKey ? { label: `Collected ${budget()?.itemName?.(claim.itemKey) || claim.itemKey}` } : null;
+  }
+  function plotDeed(job, crop) {
+    if (job !== 'seed' && job !== 'harvest') return null;
+    const key = cropDef(crop)?.cropKey || crop;
+    const name = budget()?.itemName?.(key) || key;
+    return name ? { label: `${job === 'seed' ? 'Sowed' : 'Harvested'} ${name}` } : null;
+  }
   function finishFamilyClaim(id, claim) {
     releaseFamilyClaim(id);
     const assignments = familyChoreAssignments(id); // Revalidate actual assignment immediately before mutation.
@@ -275,7 +285,7 @@
     const ok = claim.source === 'livestock' ? assignments?.livestock && window.FarmAnimals?.applyFamilyJob?.(claim, id)
       : assignment && window.FarmProduction?.applyFamilyJob?.(claim, assignment.inputs || assignment.inputKey, id);
     choreCache.clear(); // Fresh stock/resource state for the next claim.
-    if (ok) { budget()?.charge?.(id, claim.job); window.RomanceFamily?.awardWork?.(id, claim.job); debug.jobsDone++; debug.lastJob = { worker: id, job: claim.job, key: claim.key, at: Date.now() }; }
+    if (ok) { budget()?.charge?.(id, claim.job, claim.did || livestockDeed(claim)); window.RomanceFamily?.awardWork?.(id, claim.job); debug.jobsDone++; debug.lastJob = { worker: id, job: claim.job, key: claim.key, at: Date.now() }; }
     return !!ok;
   }
   function tickFamilyChores(dt) {
@@ -419,6 +429,7 @@
       const allowedJob = plot.kind === 'dig' ? claim.job === 'dig' : ['till', 'seed', 'harvest'].includes(claim.job);
       const authoritative = window.FarmPlotEditor?.plots?.().find(owner => owner.tiles?.some(tile => tile[0] === claim.c && tile[1] === claim.r));
       const crop = claim.job === 'seed' ? seedForTile(plot, claim.c, claim.r) : null;
+      const deed = plotDeed(claim.job, crop || claim.crop);
       if (!inPlot || !allowedJob || (claim.job === 'seed' && !crop) || (authoritative && (authoritative.id !== plot.id || authoritative.kind !== plot.kind))) {
         debug.rejectedJobs = (debug.rejectedJobs || 0) + 1;
         debug.lastRejected = { plot: plot.id, job: claim.job, c: claim.c, r: claim.r, at: Date.now() };
@@ -426,7 +437,7 @@
       }
       if (deps?.applyFarmJob?.(claim.job, claim.c, claim.r, crop || plot.crop, plot.id, claim.npcId)) {
         if (claim.npcId) window.RomanceFamily?.awardWork?.(claim.npcId, claim.job); // Only completed real jobs train usefulness.
-        budget()?.charge?.(claim.npcId, claim.job); // Only completed real jobs cost points or wages.
+        budget()?.charge?.(claim.npcId, claim.job, deed); // Only completed real jobs cost points or wages.
         debug.jobsDone += 1; debug.lastJob = { plot: plot.id, worker: claim.npcId || null, job: claim.job, crop: crop || null, c: claim.c, r: claim.r, at: Date.now() };
       }
       return;

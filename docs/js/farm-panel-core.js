@@ -158,6 +158,7 @@
         <span class="farm-note">${escape(status)}</span>
       </div>`;
     }).join('') : '<p class="farm-note">No spouse or children yet.</p>';
+    renderFamilyActivity(family, escape);
     const refresh = document.getElementById('farmFamilyRefreshBtn');
     if (refresh) refresh.onclick = renderFamilyProgress;
     const choresButton = document.getElementById('farmFamilyChoresBtn'); // Reuse the in-world farmwork editor rather than duplicate assignments.
@@ -168,6 +169,19 @@
         if (window.FarmworkUI.open()) deps.closeMenu?.();
       };
     }
+  }
+  // Last seven days: what each family member did and the work points it cost.
+  function renderFamilyActivity(family, escape) {
+    const host = document.getElementById('farmFamilyActivity');
+    if (!host) return;
+    const names = new Map(family.map(member => [member.id, member.name]));
+    const today = window.WorkBudget?.activity?.() || [];
+    const now = Number(deps?.calendar?.day ?? window.CalendarSystem?.getDay?.());
+    const dayName = day => day === now ? 'Today' : day === now - 1 ? 'Yesterday' : `Day ${day}`;
+    host.innerHTML = today.map(({ day, members }) => `<div class="farm-row" style="display:grid;gap:5px;align-items:start"><strong>${escape(dayName(day))}</strong>${Object.entries(members).map(([id, things]) =>
+      `<span>${escape(names.get(id) || id)} · ${things.reduce((sum, thing) => sum + thing.points, 0)} work points</span>${things.map(thing =>
+        `<span class="farm-note">${escape(thing.what)}${thing.count > 1 ? ' ×' + thing.count : ''} (${thing.points} points)</span>`).join('')}`).join('')}</div>`).join('')
+      || '<p class="farm-note">No family work recorded in the last seven days.</p>';
   }
   function refreshVisibleFamilyProgress() {
     if (typeof document === 'undefined') return;

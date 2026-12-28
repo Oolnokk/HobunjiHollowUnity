@@ -786,6 +786,8 @@
   function childTarget(child) {
     const phase = phaseOf(child);
     const hour = H.clockHour();
+    const atTable = phase === 'basket' && window.FamilyMeals?.babyTarget?.(child.id); // Set in a chair for the household meal.
+    if (atTable) return atTable;
     if (phase === 'basket' || isCarryFollowing(child.id) || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) {
       const following = window.FamilyBabyFollow?.scheduleTarget?.(child, phase);
       if (following) return following;
@@ -975,6 +977,7 @@
       const status = window.DewVats?.squeezePileWithExternalWorker?.(worker.vatId);
       if (status === 'started') {
         awardWork(worker.id, 'squeeze');
+        window.WorkBudget?.record?.(worker.id, 'Squeezed dew at the vat'); // Costs no work points.
         H.toast(`🥛 ${worker.name} squeezed dew at the vat (${num(cfg().vatEfficacyMultiplier, 2)}× yield).`, true);
       }
     }

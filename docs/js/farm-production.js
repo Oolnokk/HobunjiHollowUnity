@@ -434,6 +434,15 @@
     const current = familyJob(job.stationId, inputKey);
     if (!current || current.job !== job.job || current.inputKey !== job.inputKey || current.c !== job.c || current.r !== job.r) return false;
     const small = smallStation(job.stationId);
+    const itemName = key => deps.ITEM_DEFS[key]?.label || key;
+    const stationName = small?.label || catalog[buildings.find(entry => entry.id === job.stationId)?.key]?.label || 'processor';
+    // `job.did` is read back by the scheduler for the household's activity list.
+    if (job.job === 'processingLoad') job.did = { label: `Loaded ${itemName(job.inputKey)} into ${stationName}` };
+    else {
+      const made = small ? small.getJob?.()?.outputs || [] : buildings.find(entry => entry.id === job.stationId)?.ready || [];
+      const names = [...new Set(made.map(output => output.label || itemName(output.key)))];
+      if (names.length) job.did = { label: `Collected ${names.join(', ')}`, count: made.reduce((sum, output) => sum + (output.count || 1), 0) };
+    }
     if (small) {
       if (job.job === 'processingCollect') return small.collectFamilyJob?.().ok === true;
       if (!workerId) return false;

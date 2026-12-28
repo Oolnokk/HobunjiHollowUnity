@@ -275,13 +275,13 @@
   const chairsAt = table => deps.furniture().filter(item => item.tableId === table.id && item.area === table.area && deps.seatFurniture(item.key));
 
   // A free chair at the assigned dinner table, else at the largest table, else at any table with room.
-  function freeSeat(id, assignedId) {
+  function freeSeat(id, assignedId, taken = null) {
     const ordered = tables().sort((a, b) => (b.id === assignedId) - (a.id === assignedId) || tableArea(b) - tableArea(a));
     for (const table of ordered) for (const chair of chairsAt(table)) {
       const count = window.AuthoredFurniture?.seatCount?.(window.AuthoredFurniture.peek(chair.key)) || 1;
       for (let seatIndex = 0; seatIndex < count; seatIndex++) {
         const target = { area: chair.area, furnitureId: chair.id, furnitureKey: chair.key, c: chair.col, r: chair.row, seatIndex, rotY: chair.rotYDeg || 0, pose: 'sit' };
-        if (!window.FurnitureTableSystem?.isSeatTaken?.(chair.area, target, id)) return target;
+        if (!taken?.has(`${chair.id}:${seatIndex}`) && !window.FurnitureTableSystem?.isSeatTaken?.(chair.area, target, id)) return target;
       }
     }
     return null;
@@ -292,7 +292,7 @@
     const meal = deps && openMeal();
     if (!meal || !family().includes(rec?.id)) return null;
     const seat = currentMeal() && canServe(meal) ? seatFor(rec, meal) : null;
-    const service = rec.id === spouseId() ? serviceTarget(nextOrder()) : null;
+    const service = rec.id === spouseId() ? babyStop() || serviceTarget(nextOrder()) : null;
     if (seat) window.FurnitureTableSystem?.setSeatTarget?.(rec.id, seat); // Their chair stays theirs while they serve.
     if (service) return service;
     return seat && { ...seat, stationId: 'family_meal_' + rec.id, activity: 'eating with the family' };
@@ -323,9 +323,91 @@
     } else orders.set(id, { id, stamp, table, spot, leg: 'pot', stand: null, waited: 0 });
   }
 
-  // The player first, then the children, the spouse's own bowl last. A trip to the table is finished once started.
+  // ── The baby's place ───────────────────────────────────────────────────
+  // Before serving, the spouse sets a newborn in a chair with the family (any free table if theirs is full). It is
+  // for show: the baby's bowl comes last and earns no work points.
+  let cradle = null; // { id, stamp, stage: 'fetch' | 'carry' | 'seated' | 'gone', seat, waited }
+  const careContext = () => window.RomanceFamily?.careContext?.() || null;
+  const cradleChild = ctx => ctx?.family?.children?.find(child => child.id === cradle?.id) || null;
+  const tableCareFor = id => cradle?.id === id && cradle.stage !== 'gone';
+  const babyTarget = id => cradle?.id === id && cradle.stage === 'seated'
+    ? { ...cradle.seat, stationId: 'family_meal_' + id, activity: 'at the family table' } : null;
+
+  function moveBaby(ctx, child, c, r) {
+    if (child.carryBy === 'spouse') { window.FamilyBabyBurdens?.returnToBasket?.(child, { col: c, row: r }); return; }
+    const walker = ctx.walkerFor(child);
+    if (!walker?.root) return;
+    if (walker.area !== 'interior') walker.transferToArea?.('interior', { c, r });
+    walker.root.position.x = c + 0.5; walker.root.position.z = r + 0.5;
+    child.carrySpot = null;
+  }
+
+  function releaseBaby() {
+    const ctx = careContext(), child = cradleChild(ctx), was = cradle?.stage;
+    cradle = null;
+    if (!child) return;
+    window.FurnitureTableSystem?.setSeatTarget?.(child.id, null);
+    const basket = child.carryBy !== 'player' && was !== 'gone' && was !== 'fetch' && ctx.basketObject(child);
+    if (basket) moveBaby(ctx, child, basket.col, basket.row);
+  }
+
+  function seatBaby() {
+    const ctx = careContext(), child = cradleChild(ctx);
+    if (!child) return;
+    moveBaby(ctx, child, cradle.seat.c, cradle.seat.r);
+    cradle.stage = 'seated';
+  }
+
+  // Where the spouse walks while fetching and carrying the baby.
+  function babyStop() {
+    if (cradle?.stage !== 'fetch' && cradle?.stage !== 'carry') return null;
+    const ctx = careContext(), child = cradleChild(ctx), walker = child && ctx.walkerFor(child);
+    const at = cradle.stage === 'carry' ? { area: cradle.seat.area, x: cradle.seat.c + 0.5, z: cradle.seat.r + 0.5 }
+      : walker?.root && { area: walker.area, x: walker.root.position.x, z: walker.root.position.z };
+    const tile = at && standNear(at.area, at);
+    return tile ? { area: at.area, c: tile.c, r: tile.r, stationId: `family_meal_baby_${cradle.stage}`, activity: 'bringing the baby to the table' } : null;
+  }
+
+  function tickBaby(meal) {
+    const ctx = careContext();
+    if (!ctx) return;
+    const stamp = stampFor(meal);
+    if (cradle && cradle.stamp !== stamp) releaseBaby();
+    if (!cradle) {
+      if (!currentMeal() || !canServe(meal)) return;
+      const child = ctx.family.children.find(entry => ctx.phaseOf(entry) === 'basket' && entry.carryBy !== 'player' && !entry.followPlayer);
+      if (!child) return;
+      for (const id of family()) { // The family choose their chairs first.
+        const chair = seatFor({ id }, meal);
+        if (chair) window.FurnitureTableSystem?.setSeatTarget?.(id, chair);
+      }
+      const taken = new Set([...seats.values()].filter(seat => seat.stamp === stamp).map(seat => `${seat.target.furnitureId}:${seat.target.seatIndex}`));
+      const seat = freeSeat(child.id, read().state.tableId, taken);
+      if (!seat) return;
+      window.FurnitureTableSystem?.setSeatTarget?.(child.id, seat);
+      cradle = { id: child.id, stamp, stage: 'fetch', seat, waited: 0 };
+    }
+    const child = cradleChild(ctx);
+    if (!child || child.carryBy === 'player' || child.followPlayer) { if (cradle.stage !== 'gone') cradle.stage = 'gone'; return; } // The player has them now.
+    if (cradle.stage === 'seated') {
+      const chair = deps.furniture().find(item => item.id === cradle.seat.furnitureId);
+      order(meal, child.id, tables().find(table => table.id === chair?.tableId && table.area === chair.area), chair?.id, cradle.seat.seatIndex);
+      return;
+    }
+    if (cradle.stage === 'gone') return;
+    const spouse = deps.walker?.(spouseId()), baby = ctx.walkerFor(child), stop = babyStop();
+    const carry = () => window.FamilyBabyBurdens?.spouseCarry?.(child, baby, spouse, 'arms', ctx.persist) === true;
+    if (cradle.stage === 'carry' && !carry()) { seatBaby(); return; } // Out of sight there is no carry to show.
+    const arrived = spouse && stop && spouse.area === stop.area && Math.hypot(spouse.root.position.x - stop.c - 0.5, spouse.root.position.z - stop.r - 0.5) <= 0.8;
+    if (!spouse || !baby?.root || !stop || ++cradle.waited > 60) { seatBaby(); return; } // Half a minute: never hold up the meal.
+    if (!arrived) return;
+    if (cradle.stage === 'carry' || !carry()) seatBaby();
+    else { cradle.stage = 'carry'; cradle.waited = 0; }
+  }
+
+  // The player first, then the children, the spouse, and the baby last. A trip to the table is finished once started.
   function nextOrder() {
-    const spouse = spouseId(), rank = id => (id === 'player' ? 0 : id === spouse ? 2 : 1);
+    const spouse = spouseId(), rank = id => (id === cradle?.id ? 3 : id === 'player' ? 0 : id === spouse ? 2 : 1);
     let job = orders.get(jobId);
     if (!job || job.leg === 'pot') job = [...orders.values()].sort((a, b) => rank(a.id) - rank(b.id))[0];
     jobId = job?.id || '';
@@ -403,11 +485,12 @@
     // The spouse's own bowl is marked when the others are served, so they fetch it before sitting down to eat.
     for (const { id, table, chairId, seatIndex } of diners) if (id !== spouseId()) order(meal, id, table, chairId, seatIndex);
     const own = seats.get(spouseId());
-    if (own?.stamp === stamp && !orders.size) {
+    if (own?.stamp === stamp && ![...orders.keys()].some(id => id !== cradle?.id)) {
       const chair = deps.furniture().find(item => item.id === own.target.furnitureId);
       order(meal, spouseId(), tables().find(table => table.id === chair?.tableId && table.area === chair.area), chair?.id, own.target.seatIndex);
     }
-    serveOrders(meal);
+    tickBaby(meal);
+    if (cradle?.stage !== 'fetch' && cradle?.stage !== 'carry') serveOrders(meal); // The baby is settled before anyone is served.
     for (const { id } of diners) if (id !== 'player' && bowls.has(id)) serve(meal, id); // Nobody eats before their bowl arrives.
   }
 
@@ -450,6 +533,7 @@
     bowls.clear();
     orders.clear();
     late = null;
+    if (cradle) releaseBaby();
   }
 
   // The hour after a meal: unfed family are fed. A player's bowl still coming, or not yet eaten, keeps the table another hour.
@@ -635,7 +719,7 @@
   }
 
   window.FamilyMeals = {
-    MEALS, init, onClockHour, tick, serve, targetFor, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
+    MEALS, init, onClockHour, tick, babyTarget, tableCareFor, serve, targetFor, bowlButton, chooseFromBowl, maybeAsk, leftovers, eatLeftovers, pantryStock, takeFromPantry, ensurePot, interactableFor, hearthInteractable, transfer, configure, open, close,
     snapshot: () => ({ ...read().state, pantry: read().pantry, pot: read().pot, debug: { ...debug,
       orders: [...orders.values()].map(({ id, leg, spot, stand }) => ({ id, leg, spot, stand })), bowls: [...bowls.keys()] } }),
   };

@@ -143,3 +143,37 @@ console.log('family meals: ok');
   assert.deepEqual(removed, ['old-pot']);
   assert.deepEqual(placedFixtures, []);
 }
+
+// A newborn is set in its own chair before anyone is served, gets the last bowl and no work points.
+{
+  const chairs = [chair, { ...chair, id: 'c2', col: 3 }];
+  const baby = { id: 'baby', carryBy: null }, babyWalker = { area: 'interior', root: { position: new Vector3(6.5, 0, 6.5) } };
+  let carried = 0;
+  win.RomanceFamily.careContext = () => ({ family: { children: [baby] }, phaseOf: () => 'basket', walkerFor: () => babyWalker, basketObject: () => ({ col: 7, row: 7 }), persist() {} });
+  win.FamilyBabyBurdens = { spouseCarry: child => { child.carryBy = 'spouse'; carried++; return true; },
+    returnToBasket: (child, at) => { child.carryBy = null; babyWalker.root.position = new Vector3(at.col + 0.5, 0, at.row + 0.5); } };
+  members = []; onTable.length = 0; hour = 10; meals.tick();
+  meals.init({
+    calendar, loadStore: () => store, saveStore: next => { store = next; return true; }, saveNow() {}, showToast() {},
+    itemDefs: () => ({}), furniture: () => [table, ...chairs, floorPot], furnitureSize: () => ({ fw: 4, fd: 1 }), seatFurniture: key => key === 'stool',
+    playerId: () => 'me', walker: () => spouseWalker,
+    sceneFor: () => ({ add: bowl => { bowl.parent = { remove: gone => onTable.splice(onTable.indexOf(gone), 1) }; onTable.push(bowl); } }),
+  });
+  const arrive = () => { const at = meals.targetFor({ id: 'spouse' }); spouseWalker.root.position = new Vector3(at.c + 0.5, 0, at.r + 0.5); meals.tick(); return at; };
+  calendar.day = 9; hour = 12.2; store = { __pantry: { root: 5 } }; meals.configure({}); delete fed.baby;
+  meals.tick();
+  assert.equal(meals.targetFor({ id: 'spouse' }).stationId, 'family_meal_baby_fetch', 'the spouse goes for the baby first');
+  assert.equal(meals.tableCareFor('baby'), true);
+  arrive(); assert.ok(carried > 0);
+  assert.equal(arrive().stationId, 'family_meal_baby_carry');
+  assert.ok(meals.babyTarget('baby').furnitureId, 'the baby sits in a chair');
+  assert.equal(Math.floor(babyWalker.root.position.x), meals.babyTarget('baby').c);
+  members = [{ id: 'kid', chairId: 'c' }]; meals.tick();
+  for (let i = 0; i < 12 && onTable.length < 2; i++) { if (meals.targetFor({ id: 'spouse' })?.stationId?.startsWith('family_meal_serve')) arrive(); meals.tick(); }
+  assert.equal(onTable.length, 2, 'the baby is brought a bowl too');
+  assert.equal(fed.baby, undefined, 'and earns no work points for it');
+  hour = 13.1; meals.onClockHour({ hour: 13 });
+  assert.equal(meals.babyTarget('baby'), null);
+  assert.equal(Math.floor(babyWalker.root.position.x), 7, 'back to the basket after the meal');
+}
+console.log('family meals, newborn at the table: ok');
