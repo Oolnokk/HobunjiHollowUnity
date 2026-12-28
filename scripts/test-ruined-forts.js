@@ -557,6 +557,14 @@ console.log('ruined forts OK');
   forts.recordDeath({ fortMapId: mapId, hideoutSlot: 0 });
   assert(state.occupantsCleared && state.clearedDay === 10, 'the clearing day is saved');
   assert(removed.includes(lookout) && !hostileObjects.has(lookout), 'lookouts flee');
+  const { BLAZE_DAYS, blazeDay, ABANDONED_DAYS } = forts._test;
+  assert.strictEqual(BLAZE_DAYS.length, ABANDONED_DAYS, 'one blaze size a day');
+  for (let passed = 0; passed < ABANDONED_DAYS; passed++) {
+    day = 10 + passed;
+    assert.strictEqual(blazeDay(state), passed);
+    if (passed) assert(BLAZE_DAYS[passed].scale < BLAZE_DAYS[passed - 1].scale, 'the flames die down');
+  }
+  day = 10;
   day = 10 + forts._test.ABANDONED_DAYS - 1;
   forts._test.sweepAbandoned();
   assert(state.occupantsCleared, 'still empty');
@@ -579,3 +587,33 @@ for (const variant of ['fort', 'tower']) {
   assert(points.every(p => p.x > 99 && p.x < 101 + plan.W && p.z > 199 && p.z < 201 + plan.H && p.y > 1.5), `${variant}: flames on the walls`);
 }
 console.log('ok - abandoned forts burn, then are reoccupied');
+
+// Each new gang rearranges the rooms: purposes, fittings and levers move, and
+// every lever stays reachable on the near side of the bars.
+{
+  forts.init({ TILE: 32, save() {}, showToast() {} });
+  forts.restore(null);
+  const [fort] = forts.sitesForZone('reroll', 1, stamp), mapId = fort.profile.mapId;
+  const look = () => JSON.stringify([forts._test.purposesFor(mapId), forts._test.furnitureFor(mapId), forts._test.indoorLevers(mapId).map(l => l.at)]);
+  const looks = new Set(), leverSpots = new Set();
+  for (let occupation = 0; occupation < 8; occupation++) {
+    fort.state.occupation = occupation;
+    looks.add(look());
+    const tiles = new Set();
+    for (const [x0, y0, x1, y1] of INTERIOR.rooms) for (let r = y0; r <= y1; r++) for (let c = x0; c <= x1; c++) tiles.add(`${c},${r}`);
+    for (const spot of INTERIOR.doors.concat([INTERIOR.exit])) tiles.add(String(spot));
+    const solid = new Set(window.RuinedFortFurnishing.solidTiles(forts._test.furnitureFor(mapId)).map(String));
+    const before = reach(INTERIOR.exit.join(','), key => tiles.has(key) && !solid.has(key) && key !== INTERIOR.barred.join(','));
+    for (const { at: [c, r] } of forts._test.indoorLevers(mapId)) {
+      assert(before.has(`${c},${r}`), `occupation ${occupation}: lever ${c},${r} unreachable`);
+      leverSpots.add(`${c},${r}`);
+    }
+    const plan = forts._test.planForMap(mapId), access = forts._test.accessPlan(plan, INTERIOR.ladderSpots);
+    const sites = forts._test.roofLeverSites(mapId, plan, access).filter(Boolean);
+    assert.strictEqual(new Set(sites.map(s => String(s.tile))).size, sites.length, 'roof levers keep apart');
+  }
+  assert(looks.size >= 7, `occupations differ: ${looks.size}`);
+  assert(leverSpots.size > 4, `levers move: ${leverSpots.size}`);
+}
+
+console.log('ok - a new gang rearranges the fort');

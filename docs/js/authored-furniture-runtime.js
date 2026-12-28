@@ -635,6 +635,26 @@
     return { points: halo, update, dispose };
   }
 
+  // Flame particles are soft round puffs, not the square a bare point draws.
+  // Size and motion stay exactly as authored; only the edge fades.
+  const SOFT_FLAME_CORE = 0.2; // Core radius, in particle widths, drawn at full strength.
+  function softenFlame(material, useNode) {
+    if (useNode) {
+      const { materialOpacity, positionGeometry, smoothstep, float } = THREE.TSL;
+      if (!materialOpacity || !positionGeometry || !smoothstep) return; // A renderer stand-in without the shader vocabulary keeps plain points.
+      // The sprite quad's own corners span -0.5..0.5, so no extra vertex attribute is needed.
+      material.opacityNode = materialOpacity.mul(float(1).sub(smoothstep(float(SOFT_FLAME_CORE), float(.5), positionGeometry.xy.length())));
+      return;
+    }
+    const patch = material.onBeforeCompile, key = material.customProgramCacheKey?.() || '';
+    material.onBeforeCompile = (shader, renderer) => {
+      patch?.call(material, shader, renderer);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>',
+        `diffuseColor.a *= 1.0 - smoothstep(${SOFT_FLAME_CORE}, 0.5, length(gl_PointCoord - 0.5));\n#include <alphatest_fragment>`);
+    };
+    material.customProgramCacheKey = () => 'softFlame|' + key;
+  }
+
   // The same authored emitter as createEmitterVisual, moved entirely on the GPU
   // for fires too large to simulate per particle: each particle's path is a
   // function of one clock, so a frame costs one uniform write. `origins` are
@@ -671,6 +691,7 @@
       };
       material.customProgramCacheKey = () => 'gpuFire|' + key;
     }
+    softenFlame(material, useInstanced); // Every field is fire.
     shared = { material, clock, life };
     gpuFireMaterials.set(key, shared);
     return shared;
@@ -734,6 +755,7 @@
     const Attribute = useInstanced ? THREE.InstancedBufferAttribute : THREE.BufferAttribute; // Both backends consume the same particle positions and colors.
     const posAttr = new Attribute(new Float32Array(cap * 3), 3);
     const colorAttr = new Attribute(new Float32Array(cap * 3), 3);
+    const flame = emitter.type === 'fire'; // Smoke, drips and sparks keep their plain points.
     const settings = { size: Math.max(0.01, emitter.size || 0.05), transparent: true, opacity: 0.85, depthWrite: false, sizeAttenuation: true };
     let mat, points, geo; // One drawable per emitter on either backend.
     if (useInstanced) {
@@ -755,6 +777,7 @@
       mat = new THREE.PointsMaterial({ ...settings, vertexColors: true });
       points = new THREE.Points(geo, mat);
     }
+    if (flame) softenFlame(mat, useInstanced);
     points.name = `authored_furniture_emitter_${emitter.name || emitter.id || 'unnamed'}`;
     points.userData.hobunjiEmitterBackend = useInstanced ? 'instanced-sprite' : 'points'; // Mobile probe can distinguish the backend.
     points.userData.authoredEmitterId = emitter.id || null; // Used by Pixel Probe/runtime diagnostics to distinguish VFX from furniture geometry.

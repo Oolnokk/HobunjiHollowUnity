@@ -85,6 +85,8 @@ Prefer `window.HobunjiSpritePngSurface` in `docs/js/portrait-utils.js` for PNG m
 - Preserve gameplay-specific hit volumes, ignition rules, and light sources independently from rendering. Smoke or sparks can still be distinct non-fire effects; they do not justify a second flame renderer.
 - Shared source definitions are immutable: never mutate the cached campfire JSON in place. Handle delayed loading and removal/disposal, and update only live emitters (avoid unnecessary per-frame work).
 
+Flame particles (`type: "fire"`) are soft round puffs in both renderers (`softenFlame` in `authored-furniture-runtime.js`), never bare square points; change the look there so every fire follows.
+
 Huge or very numerous fire that would be too costly to simulate per particle (an abandoned fort's parapets) uses `PersistentGroundFire.attachCampfireBlaze(anchor, origins, {scale, perOrigin})`: the same campfire emitter settings, with `AuthoredFurniture.createGpuEmitterField` computing each particle's path in the shader.
 
 Existing shared reference: `docs/js/persistent-ground-fire.js` already clones the authored campfire flame and exposes `PersistentGroundFire.attachCampfireFlame(anchor, {scale, rateScale, colorA, colorB})`. Prefer this for independently attached fire when its lifecycle fits. `docs/js/interior-fire-floor-runtime.js` hosts the scheduler-owned ambient furniture VFX and should remain the only ambient update owner.
