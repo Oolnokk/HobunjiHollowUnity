@@ -32416,10 +32416,8 @@
             return;
           }
           const wasHeld = finishDesktopHoldKey(key);
-          if (!wasHeld) {
-            if (key === 'c') window._desktopSelectionArc?.tapUtility?.();
-            else tapGameplayInput(key === 'e' ? 'interact' : 'action2', source + ':tap', detail.event);
-          }
+          if (!wasHeld && key !== 'c') tapGameplayInput(key === 'e' ? 'interact' : 'action2', source + ':tap', detail.event);
+          else if (!wasHeld && key === 'c') window._desktopSelectionArc?.tapUtility?.();
         });
       }
 
