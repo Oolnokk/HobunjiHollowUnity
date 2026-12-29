@@ -244,6 +244,26 @@
     return window.getShadeFillCanvas(image, `furniture-backdrop:${name}`, { mode: 'shadeFill', rgb, options: window.getPortraitTintingConfig?.() }); // Same recolor as building textures.
   }
 
+  // `outline: true` on a paint record: a thick black border round the strokes, as the other pattern systems give.
+  // The ink mask is stamped round a circle (wrapping at the edges, since the tile repeats) and the paint laid on top.
+  const PAINT_OUTLINE_PX = 3; // At full tile density; wider floods the gaps of a dense motif black.
+  function outlinedPaint(mask, painted, radius) {
+    const { width, height } = painted;
+    const out = document.createElement('canvas');
+    out.width = width; out.height = height;
+    const brush = out.getContext('2d');
+    const steps = Math.max(8, radius * 4);
+    for (let i = 0; i < steps; i++) {
+      const angle = i / steps * Math.PI * 2, dx = Math.round(Math.cos(angle) * radius), dy = Math.round(Math.sin(angle) * radius);
+      for (const x of [dx - width, dx, dx + width]) for (const y of [dy - height, dy, dy + height]) brush.drawImage(mask, x, y);
+    }
+    brush.globalCompositeOperation = 'source-in';
+    brush.fillStyle = '#000'; brush.fillRect(0, 0, width, height);
+    brush.globalCompositeOperation = 'source-over';
+    brush.drawImage(painted, 0, 0);
+    return out;
+  }
+
   async function renderTile(raw, patternOverride, size = [TILE_PX, TILE_PX]) {
     const record = normalize(raw); // Validation is shared by the author preview and runtime.
     if(record.solid){const canvas=document.createElement('canvas');canvas.width=size[0];canvas.height=size[1];const ctx=canvas.getContext('2d');ctx.fillStyle=record.palette[0];ctx.fillRect(0,0,canvas.width,canvas.height);return canvas;} // Solid glass shares the same pane and projected-light path without inventing a motif.
@@ -254,7 +274,7 @@
     if (!compositor) throw new Error('The weaving pattern renderer has not loaded');
     const patterns = placedPatterns(record, patternOverride, size); // Furniture previews share the canonical primary/overpass stack.
     if (patterns[1] && record.palette[2]) patterns[1] = { ...patterns[1], inkColorHex: record.palette[2] }; // The third dye is an instance placement color, not a mutation of a saved motif.
-    const key = JSON.stringify([record.mode, record.palette, patterns, size, record.mode === 'engraving' ? [record.opacity,record.engravingCoreOpacity] : null]); // Scale/opacity belong to placement rather than the reusable tile pixels.
+    const key = JSON.stringify([record.mode, record.palette, patterns, size, record.outline === true, record.mode === 'engraving' ? [record.opacity,record.engravingCoreOpacity] : null]); // Scale/opacity belong to placement rather than the reusable tile pixels.
     const hit = cachedTile(key);
     if (hit) return hit;
     if (record.mode === 'paint') { // The slow part is the ink mask, which no colour changes; tinting it is instant.
@@ -275,7 +295,7 @@
         brush.drawImage(ink, 0, 0);
         brush.globalCompositeOperation = 'source-in';
         brush.fillStyle = record.palette[1]; brush.fillRect(0, 0, painted.width, painted.height);
-        return painted;
+        return record.outline === true ? outlinedPaint(ink, painted, Math.max(1, Math.round(PAINT_OUTLINE_PX * (size[2] || 1)))) : painted;
       });
       cacheTile(key, tinted, size);
       return tinted;

@@ -5498,8 +5498,30 @@
         return { ok: true, message: 'You sit down.' };
       }
 
+      // A seat that moves (a wagon's): source.live() is {x, y, z, facingRad} or null when it is gone, and
+      // source.canStand() says whether they may get up; source.stand() puts them on their feet once they have.
+      function beginMovingSeat(source) {
+        if (sitInteraction || window.FarmAnimals.isHarvesting() || dialogueOpen || (window.Mounts?.rideState ?? 'none') !== 'none') return { ok: false, message: 'Cannot sit right now.' };
+        if (player._freeJump) window.PlayerJump?.release?.('sat down');
+        sitInteraction = { live: source, phase: 'in', t: 0, startX: player.x, startY: player.y, startAngle: facingAngle,
+          seatNormalDeg: { x: 0, z: 0 }, seatFootprintHalfDepth: 0.18, seatAnchorZ: 0, prevCameraMode: activeCameraMode, prevCameraTarget: activeCameraTarget };
+        if (!followMovingSeat(sitInteraction)) { sitInteraction = null; return { ok: false, message: 'Nowhere to sit there.' }; }
+        if (activeCameraMode !== SHOULDER_SURF_MODE) enterDefaultCameraMode();
+        activeCameraTarget = null;
+        return { ok: true, message: 'You sit down.' };
+      }
+      function followMovingSeat(s) {
+        const at = s.live.live();
+        if (!at) return false;
+        const surfaceY = activeSurfaceYAtWorld(at.x, at.z);
+        s.targetX = at.x * TILE; s.targetY = at.z * TILE; s.targetAngle = at.facingRad;
+        s.seatSurfaceY = surfaceY; s.seatAbsoluteWorldY = at.y; s.seatWorldY = at.y - surfaceY;
+        return true;
+      }
+
       function endSitInteraction() {
         if (!sitInteraction || sitInteraction.phase === 'out') return;
+        if (sitInteraction.live && !sitInteraction.live.canStand()) return;
         sitInteraction.phase = 'out';
         sitInteraction.t = 0;
       }
@@ -5508,7 +5530,9 @@
         const s = sitInteraction;
         if (!s) return;
         player.vx = 0; player.vy = 0;
+        if (s.live && !followMovingSeat(s)) { sitInteraction = null; return; }
         if (s.phase === 'active') {
+          if (s.live) { player.x = s.targetX; player.y = s.targetY; }
           facingAngle = s.targetAngle; player.angle = facingAngle;
           // Movement input can't actually move a seated character — redirect
           // it into rotating the normal free-look shoulder camera around them
@@ -5530,6 +5554,11 @@
           return;
         }
         s.t = Math.min(1, s.t + dt / SIT_TRANSITION_S);
+        if (s.live && s.phase === 'out') { // Still on the moving seat until up: the press that stood can't also sit back down.
+          player.x = s.targetX; player.y = s.targetY;
+          if (s.t >= 1) { sitInteraction = null; s.live.stand(); }
+          return;
+        }
         const e = s.t;
         const [fromX, fromY, fromAngle, toX, toY, toAngle] = s.phase === 'in'
           ? [s.startX, s.startY, s.startAngle, s.targetX, s.targetY, s.targetAngle]
@@ -22041,10 +22070,11 @@
         }
         if (dialogueOpen) { updateNpcDialogueStaging(dt); return; }
         if (window.FarmAnimals.isHarvesting()) { window.FarmAnimals.updateHarvestInteraction(dt); return; }
+        const onWagon = window.WagonPrototype?.update(dt); // js/vehicles/wagon-prototype.js; it rolls on whatever else the player is doing.
         if (sitInteraction) { updateSitInteraction(dt); return; }
         if (window.Fishing?.state?.active) return;
         if (window.MusicMinigame?.state?.active) return;
-        if (window.WagonPrototype?.update(dt)) return; // Dev wagon prototype (js/vehicles/wagon-prototype.js): seated riders do not walk.
+        if (onWagon) return; // Aboard, the wagon moves the player; there is no ordinary walking.
         if (window.Mounts?.rideState === 'mounted') { window.Mounts.updateMountedMovement(dt); return; }
         if (player._knockbackLedgeFall) { advanceKnockbackLedgeFall(player, dt); return; }
         // Zero-Footing ragdoll/prone — see enterProneIfFootingDepleted above
@@ -23717,7 +23747,7 @@
       function resolveObjActionTarget(action) {
         const _r = getReticleTile();
         if (action === 'obj_loot_corpse') return getCorpseObjectForAction(action, _r.col, _r.row); // A corpse action never resolves to overlapping door/furniture.
-        const furniture = window.FurnitureTableSystem?.objectAt(currentArea, _r.col, _r.row); // Same target used by the action bar, across every map kind.
+        const furniture = window.WagonPrototype?.seatInteraction() || window.FurnitureTableSystem?.objectAt(currentArea, _r.col, _r.row); // Same target used by the action bar, across every map kind.
         if (furniture) return furniture;
         // worldObjects is farm-scene-only (see its declaration) — interior
         // interactables (e.g. a bed) live in interiorFurnitureObjects
@@ -28995,12 +29025,12 @@
         // either continues flat or drops straight to the floor depending on
         // whether the knee is still over the seat, instead of one fixed
         // forward-offset/bend approximation for every chair.
-        const seatedPose = (sitInteraction && sitInteraction.phase !== 'out') ? {
+        const seatedPose = window.WagonPrototype?.seatedPose() ?? ((sitInteraction && sitInteraction.phase !== 'out') ? {
           seatY: sitInteraction.seatWorldY,
           normalDeg: sitInteraction.seatNormalDeg,
           footprintHalfDepth: sitInteraction.seatFootprintHalfDepth,
           anchorZ: sitInteraction.seatAnchorZ,
-        } : window.WagonPrototype?.seatedPose();
+        } : undefined);
         // Stagger/Footing ragdoll playback (docs/js/combat/impact-ragdoll-
         // playback.js) owns both legs and playerMesh's tilt/height for as
         // long as it's active/holding — skip the normal gait solve entirely
@@ -31090,7 +31120,7 @@
         }
         if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
           return adventuringToolActionButtons(); // Fire-hazard furniture interactions cannot replace the torch's own swing/throw buttons.
-        const directFurniture = !entranceCorpse && !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
+        const directFurniture = !entranceCorpse && !farmEditMode && (window.WagonPrototype?.seatInteraction() || window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row));
         const directFurnitureButtons = directFurniture?.getButtons?.() || [];
         if (directFurnitureButtons.length) {
           const eligible = eligibleWorldButtons(directFurnitureButtons).filter(button => !isAreaNavigationAction(button.action));
@@ -35024,6 +35054,8 @@
       });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
+        beginMovingSeat,
+        aimPoint: () => { const aim = getReticleTile(); return { x: aim.probeX / TILE, z: aim.probeY / TILE }; },
         walkIntent: wagonBedWalkIntent,
         worldId: _tothalWorldId,
         loadParked: () => window.WorldMetaStore.loadParkedWagon(_tothalWorldId()),
