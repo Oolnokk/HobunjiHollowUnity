@@ -8896,6 +8896,7 @@
     workspace.runtimeClearings = (map.runtimeClearings || []).map(c => ({ use: c.use, x: c.x * clearingScale, y: c.y * clearingScale, w: c.w * clearingScale, h: c.h * clearingScale }));
     workspace.entry = map.entry ? { col: map.entry.x, row: map.entry.y, side: map.entry.side } : null;
     workspace.tradeExit = map.tradeExit ? { col: map.tradeExit.x, row: map.tradeExit.y, side: map.tradeExit.side } : null;
+    workspace.zoneMapId = settings.zoneMapId || null; // Lets the road pass (js/wilderness-roads.js) know which zone it is cutting.
     workspace.warnings = map.warnings.slice();
     workspace.plateauSteepnessReport = map.plateauSteepnessReport || null; // Small optional debug record, readable in downloaded wilderness lab exports.
     workspace.hydrologyReport = map.hydrologyReport || null; // Mobile-friendly regression summary for final river/pond grading.

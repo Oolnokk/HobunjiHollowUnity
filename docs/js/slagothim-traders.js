@@ -89,6 +89,7 @@
   // Tile costs for road-following routes. Missing => blocked.
   const TILE_COST = Object.freeze({ path: 1, ramp: 1.5, grass: 3, weeds: 3.5, tilled: 4, river: 16, stream: 10 });
   const INCLINE_EXTRA_COST = 8; // Cliff walls are climbable but a caravan avoids them.
+  const ROADED_INCLINE_EXTRA_COST = 200; // Still allows a camp that can only be climbed to.
   const FALLBACK_NAMES = Object.freeze(['Tlaxo', 'Huemac', 'Itzal', 'Chimal', 'Xoco', 'Nenetl', 'Ocelo', 'Teyol']);
 
   let deps = null;
@@ -274,20 +275,23 @@
     const cost = new Float32Array(cols * rows).fill(-1);
     const tier = new Int16Array(cols * rows);
     const incline = new Uint8Array(cols * rows);
+    const ramp = new Uint8Array(cols * rows);
+    const hasRoads = layout.tiles.some(tile => tile?.road); // With a real road (js/wilderness-roads.js) a cliff face is never worth it as a shortcut.
     for (const tile of layout.tiles) {
       if (!(tile?.c >= 0 && tile.c < cols && tile.r >= 0 && tile.r < rows)) continue;
       const index = tile.r * cols + tile.c;
       const base = TILE_COST[tile.type];
       tier[index] = num(tile.elevTier, 0);
       incline[index] = tile.incline ? 1 : 0;
+      ramp[index] = tile.type === 'ramp' ? 1 : 0;
       if (base == null) continue;
-      cost[index] = base + (tile.incline ? INCLINE_EXTRA_COST : 0);
+      cost[index] = tile.road ? TILE_COST.path : base + (tile.incline ? (hasRoads ? ROADED_INCLINE_EXTRA_COST : INCLINE_EXTRA_COST) : 0); // A road's ramps are as good as its level stretches.
     }
     const block = (x, y, w = 1, h = 1) => blockFootprint(cost, cols, rows, x, y, w, h);
     for (const building of (layout.buildings || [])) block(building.gridX, building.gridZ, building.footprintW ?? building.w ?? 1, building.footprintD ?? building.h ?? 1);
     for (const den of (layout.dens || [])) block(den.x, den.y, den.w, den.h);
     for (const instance of (layout.localeInstances || [])) for (const object of (instance.objects || [])) block(object.x, object.y, object.w, object.h);
-    const grid = { area, source: layout, cols, rows, cost, tier, incline, routes: new Map() };
+    const grid = { area, source: layout, cols, rows, cost, tier, incline, ramp, routes: new Map() };
     gridCache.set(area, grid);
     return grid;
   }
@@ -295,7 +299,7 @@
   const passable = (grid, c, r) => c >= 0 && r >= 0 && c < grid.cols && r < grid.rows && grid.cost[r * grid.cols + c] >= 0;
   function stepAllowed(grid, a, b) {
     if (!grid.tier) return true;
-    return grid.tier[a] === grid.tier[b] || grid.incline[a] === 1 || grid.incline[b] === 1;
+    return grid.tier[a] === grid.tier[b] || grid.incline[a] === 1 || grid.incline[b] === 1 || grid.ramp?.[a] === 1 || grid.ramp?.[b] === 1;
   }
 
   function snapToPassable(grid, c, r, maxRadius = 18) {

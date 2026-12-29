@@ -11625,6 +11625,7 @@
               ],
               toTownExit, mesas: merged.mesas, buildings: [...(merged.buildings || []), ...tentBuilding], decor: tentDecor, furniture: [],
               tradeExit: workspace.tradeExit || null, // Southern Cloud Forest's road out of the region — see js/slagothim-traders.js.
+              northGate: workspace.northGate || null, // Northern Cliffs' reserved far-north entrance — see js/wilderness-roads.js.
               dens: workspace.animalDens || [],
               rootTotems: workspace.rootTotems || [],
               foliagePatches: workspace.foliagePatches || [],

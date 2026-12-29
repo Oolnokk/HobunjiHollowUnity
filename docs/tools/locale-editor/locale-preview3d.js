@@ -179,7 +179,7 @@
       localeEditorTextureLoad.__localeEditorPathRemap = true;
       THREE.TextureLoader.prototype.load = localeEditorTextureLoad;
     }
-    await loadScript('../../js/terrain-preview.js?v=20261225h4073df6', () => !!window.TerrainPreview?.buildRockMoundBumpField);
+    await loadScript('../../js/terrain-preview.js?v=20261229h846d605', () => !!window.TerrainPreview?.buildRockMoundBumpField);
     await loadScript('../../js/procedural-furniture.js?v=20261229hdc65611', () => !!window.ProceduralFurniture?.buildPartMesh);
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
     window.__hobunjiFurnitureConfigBase ||= '../../config/furniture-authored/'; // The shared loader must resolve the repository asset from this nested editor.
@@ -190,7 +190,7 @@
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);
     await loadScript('../../js/wilderness-placement-rules.js?v=20261226hb67036d', () => !!window.WildernessPlacementRules?.sourceAreaFree);
     await loadScript('../../js/den-cliff-placement.js?v=20261201placement3', () => !!window.DenCliffPlacement?.findSites); // Den-entrance templates fit dens into cliffs inside the generator.
-    await loadScript('../../js/wilderness-map-generator.js?v=20261227h8c91690', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
+    await loadScript('../../js/wilderness-map-generator.js?v=20261229h2d1c29e', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
     await loadScript('../../js/wilderness-object-footprints.js?v=20261226he956e14', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
     await loadScript('../../js/locale-terrain-placement.js?v=20261226h666ca95', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);
