@@ -35,6 +35,22 @@
     return false;
   }
 
+  // Descending wall recovery uses the actor's actual feet. Legacy providers retain
+  // their original foot-level probe; finite-volume providers can translate it
+  // to their own collision shape without changing projectile or walking queries.
+  function wallRecoveryBlocks(area, x, z, half, feetY) {
+    if (!Number.isFinite(feetY)) return false;
+    const radius = Math.max(0, Number(half) || 0); // Normalize once for every recovery provider.
+    for (const provider of providers.values()) {
+      if (provider.area != null && provider.area !== area) continue;
+      if (provider.enabled && !provider.enabled()) continue;
+      if (typeof provider.wallRecoveryBlocks === 'function') {
+        if (provider.wallRecoveryBlocks(x, z, radius, feetY)) return true;
+      } else if (provider.blocksBox(x, z, radius, feetY + 0.05)) return true;
+    }
+    return false;
+  }
+
   // Only the providers' railings (railBlocks(x, z, half, feetY)): what a lunge
   // begun on that floor stops at however high it has risen since.
   function railBlocks(area, x, z, half, feetY) {
@@ -113,6 +129,7 @@
     hasSurfaceProvider,
     supportAt,
     railBlocks,
+    wallRecoveryBlocks,
     blocksBox,
     blocksPoint:(area, x, z) => blocksBox(area, x, z, 0),
     providerIds:() => [...providers.keys()],
