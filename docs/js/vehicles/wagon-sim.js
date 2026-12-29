@@ -18,7 +18,7 @@
       x, z, heading, wagonHeading: heading, speed: 0, cruising: false, onRoad: false,
       wheat: def.wheatMax, wheatClock: 0, boost: 0, cruise: 0, peak: 0,
       // Heights of the three hinged points; `wait` is the delay before that point takes off.
-      lift: [0, 1, 2].map(() => ({ y: null, vy: 0, wait: -1 })), air: false, jumps: 0, landings: 0,
+      lift: [0, 1, 2].map(() => ({ y: null, vy: 0, wait: -1, grounded: true })), air: false, jumps: 0, landings: 0,
       roll: 0, rockRoll: 0,                    // Squeezing onto its side; a wheel up on a rock.
       squeeze: 0, squeezeSide: 1, avoid: 0, ease: 0, rail: null, threading: false, lead: 0, ax: 0, az: 0, path: [], scanWait: 0, squeezes: 0,
       trail: [], // Recent forward poses, so reversing can always back out the way it came in.
@@ -345,16 +345,18 @@
       if (p.wait >= 0) {
         air = true;
         p.wait -= dt;
-        if (p.wait >= 0) { p.y = ground; return; }
+        if (p.wait >= 0) { p.y = ground; p.grounded = true; return; }
         p.vy = j.speed;
       }
-      if (p.vy === 0 && p.y - ground < 0.25) { p.y += (ground - p.y) * Math.min(1, dt * 16); return; } // Rolling: ease over slopes and steps.
+      if (p.vy === 0 && p.y - ground < 0.25) { p.y += (ground - p.y) * Math.min(1, dt * 16); p.grounded = true; return; } // Rolling: ease over slopes and steps.
+      p.grounded = false; // Airborne even at the instant vertical velocity is zero at the apex.
       p.vy -= j.gravity * dt;
       p.y += p.vy * dt;
       if (p.y <= ground) {
         if (i === 2 && p.vy < -2) state.landings++;
         p.y = ground;
         p.vy = p.vy < -1.6 ? -p.vy * j.bounce : 0;
+        p.grounded = p.vy === 0; // A bouncing axle is immediately airborne again.
       }
       if (p.vy !== 0) air = true;
     });

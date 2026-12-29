@@ -3784,6 +3784,8 @@ window.SCRATCHBONES_CONFIG = {
           },
           "igniteLarge": { "url": "assets/audio/sfx/sfx_ignite_big.m4a", "volume": 0.85, "preload": true },
           "igniteSmall": { "url": "assets/audio/sfx/sfx_ignite_small.m4a", "volume": 0.78, "preload": true },
+          "wagonWheels": { "url": "assets/audio/sfx/sfx_wagon_wheels.mp3", "volume": 0.8, "preload": true },
+          "wagonLanding": { "url": "assets/audio/sfx/sfx_wagon_landing.mp3", "volume": 0.9, "preload": true },
           "stoneActivator": { "url": "assets/audio/sfx/sfx_stone_activator.m4a", "volume": 0.8, "preload": true },
           "stoneMechanism": { "url": "assets/audio/sfx/sfx_stone_mechanism.m4a", "volume": 0.86, "preload": true },
           "stoneBeat1": { "url": "assets/audio/sfx/sfx_stonebeat-1.mp3", "volume": 0.8, "preload": true },
