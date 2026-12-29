@@ -336,8 +336,17 @@
     if (![tiles, troughs, processors].every(Array.isArray) || [tiles, troughs, processors].filter(list => list.length).length !== 1) return false;
     return tiles.every(tile => Number.isInteger(tile.c) && Number.isInteger(tile.r) && tile.after)
       && troughs.every(patch => Array.isArray(patch.after) && layout.buildings?.some(barn => barn.id === patch.id && barn.kind === 'barn' && barn.tier === patch.tier && barn.stage === 'built'))
-      && processors.every(patch => patch.after && Array.isArray(patch.after.queue) && Array.isArray(patch.after.ready)
-        && layout.productionBuildings?.some(entry => entry.id === patch.id && entry.key === patch.key));
+      && new Set(processors.map(patch => patch.id)).size === processors.length
+      && processors.every(patch => {
+        if (patch.kind !== 'furniture') return patch.after && Array.isArray(patch.after.queue) && Array.isArray(patch.after.ready)
+          && layout.productionBuildings?.some(entry => entry.id === patch.id && entry.key === patch.key);
+        const after = patch.after; // Absolute small-station job, null when the ledger has credited collection.
+        const placement = layout.furniture?.find(entry => entry.key === patch.key && entry.col === patch.c && entry.row === patch.r);
+        return Number.isSafeInteger(patch.c) && Number.isSafeInteger(patch.r) && patch.id === 'processor_' + patch.key + '_' + patch.c + '_' + patch.r
+          && !!placement && !placement.job?.sharedDelivery && (after === null ? !!placement.job : !placement.job)
+          && (after === null || (['timed','aging'].includes(after?.kind) && after.source === 'family-chore'
+            && Array.isArray(after.outputs) && after.outputs.length > 0 && Number.isFinite(after.readyAtGameHour)));
+      });
   }
 
   function recoverInactivePlotLayout(layout) {
@@ -354,7 +363,8 @@
     // and moisture entries; preserve all later unrelated construction.
     if (!validateInactiveLayoutPatch(layout, pending)) return layout;
     const pendingTiles = pending.tiles || [], pendingTroughs = new Map((pending.troughs || []).map(patch => [patch.id, patch.after]));
-    const pendingProcessors = new Map((pending.processors || []).map(patch => [patch.id, patch.after]));
+    const pendingProcessors = new Map((pending.processors || []).filter(patch => patch.kind !== 'furniture').map(patch => [patch.id, patch.after]));
+    const pendingFurniture = new Map((pending.processors || []).filter(patch => patch.kind === 'furniture').map(patch => [patch.id, patch.after]));
     const edited = new Set(pendingTiles.map(tile => tile.c + ',' + tile.r));
     const tiles = (layout.tiles || []).filter(tile => !edited.has(tile.c + ',' + tile.r));
     const water = (layout.water || []).filter(([c, r]) => !edited.has(c + ',' + r));
@@ -366,6 +376,13 @@
     layout = { ...layout, tiles, water, inactivePlotReceipt: pending.id };
     if (pendingTroughs.size) layout.buildings = layout.buildings.map(barn => pendingTroughs.has(barn.id) ? { ...barn, troughs: pendingTroughs.get(barn.id) } : barn);
     if (pendingProcessors.size) layout.productionBuildings = layout.productionBuildings.map(entry => pendingProcessors.has(entry.id) ? { ...entry, ...pendingProcessors.get(entry.id) } : entry);
+    if (pendingFurniture.size) layout.furniture = layout.furniture.map(entry => {
+      const id = 'processor_' + entry.key + '_' + entry.col + '_' + entry.row;
+      if (!pendingFurniture.has(id)) return entry;
+      const { job: previousJob, ...placement } = entry; // Collection removes the job only, not the furniture or its rotation.
+      const after = pendingFurniture.get(id);
+      return after === null ? placement : { ...placement, job:after };
+    });
     try {
       localStorage.setItem(farmLayoutKey(), JSON.stringify(layout));
       store.acknowledgeInactivePlotJob(worldId, pending.id);

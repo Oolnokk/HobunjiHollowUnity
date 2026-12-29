@@ -280,13 +280,14 @@
        toolEmoji/actionName/formatClock, so must load after it and before
        game.js, which calls window.HudUpdate.init(...) (binds its own
        itemPrev/itemNext listeners) during its own setup. -->
-  <script src="js/hud-update.js?v=20261210ropeControlAudit1"></script>
+  <script src="js/hud-update.js?v=20261228hf6d7588"></script>
   <!-- Desktop/touch radial arc selector (tool/item wheels, ammo/potion
        entry menus, utilities wheel), extracted out of game.js; uses
        window.HudUpdate.refreshItemScroll, so must load after it and before
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
-  <script src="js/action-arc-ui.js?v=20261228ha616d65"></script>
+  <script src="js/selection-arch-info.js?v=20261228info1"></script> <!-- Readable detail card for the selection arch; ActionArcUI reports to it. -->
+  <script src="js/action-arc-ui.js?v=20261228hdeef301"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -427,7 +428,7 @@
   <script src="js/skeeri-livestock-registration.js?v=20261222ha5e5c07"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261222ha4339b9"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261222h14a1047"></script>
-  <script src="js/animal-attack-mastery.js?v=20261228he48cd81"></script>
+  <script src="js/animal-attack-mastery.js?v=20261228hed911c4"></script>
   <script src="js/veteran-wildlife.js?v=20261214wildlifePhase1"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261218hb98c180"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
@@ -500,7 +501,7 @@
   <!-- Local database overrides (window.LocalDBOverrides) — lets docs/tools/
        editors save edited repo-tracked JSON into localStorage and have the
        game load that instead of the repo file when Local source is selected. -->
-  <script src="js/local-db-overrides.js?v=20261225hf678083"></script>
+  <script src="js/local-db-overrides.js?v=20261228h7480eb8"></script>
   <script>
     // species-pose-scaling parser-loads earlier for avatar consumers, then
     // re-resolves its config now that LocalDBOverrides knows the selected
@@ -545,7 +546,7 @@
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-lore-data.js?v=20261215loreRebase1"></script>
   <script src="js/compendium-discovery.js?v=20261228hfdeff51"></script>
-  <script src="js/combat/resource-system.js?v=20261228h4a6e23a"></script>
+  <script src="js/combat/resource-system.js?v=20261228h0b81880"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261227h181590c"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -594,7 +595,7 @@
   <script src="js/ruined-fort-locks.js?v=20261227h31fb0ee"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261228h53b01a3"></script>
-  <script src="js/ruined-forts.js?v=20261228heae95f3"></script>
+  <script src="js/ruined-forts.js?v=20261228hbf5d5d0"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -648,7 +649,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.DewVats.init(...) during its own
        setup. -->
-  <script src="js/dew-vats.js?v=20261130farmRebase1"></script>
+  <script src="js/dew-vats.js?v=20261229hd022dcf"></script>
   <!-- Wild berry bushes (window.WildBerries) — self-contained aside from
        deps injected via init(), so load order relative to the other
        systems above doesn't matter; must load before game.js, which
@@ -668,11 +669,11 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.FarmAnimals.init(...) during its own setup. -->
-  <script src="js/farm-production.js?v=20261228h076ff89"></script>
+  <script src="js/farm-production.js?v=20261229hd804d3d"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
-  <script src="js/farm-layout-editor.js?v=20261228h364673d"></script>
-  <script src="js/world-meta-store.js?v=20261228h1d9a38c"></script>
-  <script src="js/farm-animals.js?v=20261228h8871641"></script>
+  <script src="js/farm-layout-editor.js?v=20261229h364673d"></script>
+  <script src="js/world-meta-store.js?v=20261229h1d9a38c"></script>
+  <script src="js/farm-animals.js?v=20261229ha60fa5e"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
   <!-- Death ragdoll → lootable corpse (window.CreatureDeath) —
@@ -761,7 +762,7 @@
        global by then), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.RelationshipsPanel.init(...) during its own setup. -->
-  <script src="js/relationships-panel.js?v=20261204bonding1"></script>
+  <script src="js/relationships-panel.js?v=20261228h0cf8abd"></script>
   <!-- Debug hitbox/collider overlay, Settings → Dev Tools → Show Hitboxes
        (window.DebugHitboxes) — self-contained aside from deps injected via
        init(), so load order relative to the other systems above doesn't
@@ -1011,7 +1012,9 @@
        so load order relative to the other systems above doesn't matter;
        must load before game.js, which calls window.FarmPanel.init(...)
        during its own setup. -->
-  <script src="js/farm-panel.js?v=20261228h69a2717"></script>
+  <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
+  <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
+  <script src="js/farm-panel.js?v=20261229h0bd3cdd"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -1671,7 +1674,7 @@
         </div>
 
         <!-- Page scroller (Pack only): x:34/54 y:13/28 w:2 h:14 -->
-        <div class="inv-pgscroll inv-pgscroll--short" id="invPgScroll">
+        <div class="inv-pgscroll inv-pgscroll--short" id="invPgScroll" data-ctrl-skip>
           <button class="ips-btn" id="invPgUp">▲</button>
           <div class="ips-fill"></div>
           <button class="ips-btn" id="invPgDown">▼</button>
@@ -1812,7 +1815,7 @@
             <div class="settings-section-title">Livestock</div>
             <div class="farm-toolbar">
               <button id="farmAddLivestockBtn" class="settings-small-btn">Add Livestock ▾</button>
-              <button id="farmPairBtn" class="settings-small-btn" disabled>Set Breeding Pair (select 2)</button>
+              <button id="farmPairBtn" class="settings-small-btn" disabled>Find a Breeding Pair</button>
             </div>
             <div id="farmAddLivestockPicker" class="farm-list" hidden></div>
             <div id="farmBreedingPairsNote" class="farm-note"></div>
@@ -2152,7 +2155,7 @@
       <!-- ── Relationships pane: friendship tier per NPC talked to — see
            renderRelationshipsPanel() in game.js. ───────────────────────── -->
       <div class="mp-pane" id="mpRelationships">
-        <div class="menu-section">
+        <div class="menu-section" data-ctrl-auto-enter>
           <div class="menu-section-title">Friendship</div>
           <div id="relationshipsList" class="supply-list"></div>
         </div>
@@ -3268,7 +3271,7 @@
   <script src="js/tutorial-unlock-visits.js?v=20260930doorstep1"></script>
   <script src="js/farmhouse-login-spawn.js?v=20261228h63a3caa"></script>
   <script src="js/banubu-questline.js?v=20261203startupLifecycle1"></script>
-  <script src="js/world-town-progress.js?v=20261112townProgressReviewed2"></script> <!-- Save-backed World → Town Progress pane; no polling or extra quest storage. -->
+  <script src="js/world-town-progress.js?v=20261228hdd3992d"></script> <!-- Save-backed World → Town Progress pane; no polling or extra quest storage. -->
   <!-- Completed world-space loot and XP rewards move into the five-row, screen-fixed reading queue. -->
   <script src="js/reward-readout.js?v=20261201compendiumDiscovery1"></script>
   <!-- World-space Float+ combat text and centered five-row reward lists. -->
@@ -3427,7 +3430,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261228h7d9de86"></script>
+  <script src="game.js?v=20261229hd496064"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

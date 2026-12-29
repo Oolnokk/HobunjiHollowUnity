@@ -80,12 +80,14 @@ function session(id, withPlots = false, withProduction = false) {
     hasFarmPermission:W.FarmAccess.hasFarmPermission});
   if (withPlots) {
     const makeTile=()=>({type:'grass',crop:'',water:0,depth:0,cropAge:0,cropReady:false}); // Real editor uses a sparse day-one baseline.
+    const processingFurnitureObjects=new Set(); // Shared actual station instances for capture and production.
+    W.fixtureProcessors=processingFurnitureObjects;
     const grid=[[makeTile(),makeTile()]];
     W.fixtureGrid=grid;
     const TileType={GRASS:'grass',WEEDS:'weeds',TILLED:'tilled',RAISED:'raised',TRENCH:'trench'};
     for(const f of ['farm-editor','farm-plot-editor'])vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
     W.FarmEditor.init({getGrid:()=>grid,getPlayerData:()=>profile,getShippingBoxObject:()=>null,getSupplyBoxObject:()=>null,
-      COLS:2,ROWS:1,TileType,CropType:{NONE:''},createDayOneTile:makeTile,processingFurnitureObjects:[],interiorFurnitureObjects:[],
+      COLS:2,ROWS:1,TileType,CropType:{NONE:''},createDayOneTile:makeTile,processingFurnitureObjects,interiorFurnitureObjects:[],
       getHousePieces:()=>[],getFarmBuildings:()=>withProduction?barns:[],getWorldRoutes:()=>[],getWorldNpcPaths:()=>[],getWorldTransitions:()=>[],
       threeContainer:{addEventListener(){}},debugLog(){},markTileDirty(){},getCurrentArea:()=> 'town',worldObjects:new Map()});
     W.NpcFarmPlots.init({getCurrentArea:()=> 'town',cropData:{root:{seedKey:'rootSeed',cropKey:'root'}},
@@ -98,10 +100,20 @@ function session(id, withPlots = false, withProduction = false) {
       W.FarmWorldSettings={read:()=>({world:state()})};
       W.AuthoredFurniture={load:async()=>null};
       vm.runInContext(fs.readFileSync('docs/config/farm-specializations.js','utf8'),ctx);
-      for(const f of ['item-processing','farm-production'])vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
+      for(const f of ['item-processing','farm-production','dew-vats'])vm.runInContext(fs.readFileSync('docs/js/'+f+'.js','utf8'),ctx,{filename:f});
       const cropData={needlegrain:{cropKey:'needlegrain',growDays:3}};
       W.ItemProcessing.init({ITEM_DEFS:defs,cropData,getActiveInventoryItem:()=>null});
-      W.FarmProduction.init({calendar:{get day(){return day;},get time01(){return (hour-6)/24;}},inventory,ITEM_DEFS:defs,cropData,
+      // Evaluate the actual game factory without booting the Three.js scene.
+      const game=fs.readFileSync('docs/game.js','utf8'); // Real furniture job and quality state machine.
+      Object.assign(ctx,{inventory,ITEM_DEFS:defs,PROCESSING_METHOD_CLASSES:{grinding:'quick',barrelAging:'aging',squeezing:'quick'},
+        PROCESSING_FURNITURE_DEFS:{handMill:{method:'grinding',name:'Hand Mill',icon:'M'},agingBarrel:{method:'barrelAging',name:'Barrel',icon:'B'},
+          squeezer:{method:'squeezing',name:'Vat',icon:'V'}},PROCESSING_SFX_KEY:{},AGING_METHODS:new Set(['barrelAging']),AUTHORED_FURNITURE_KEYS:new Set(),
+        PROCESS_BURST_S:1.2,scene:{add(){}},buildFurnitureVisual:()=>({position:{set(){}},rotation:{}}),farmSurfaceYAtWorld:()=>0,
+        _markOutline(){},_markFurnitureEdgeId(){},baseProcessingHours:W.ItemProcessing.baseProcessHours,hasFarmPermission:W.FarmAccess.hasFarmPermission,
+        showToast(){},saveMemberWorldData(){},buildInventoryGrid(){},refreshActionBar(){}});
+      const factory=vm.runInContext(game.slice(game.indexOf('      function resolveProcessedBatch('),game.indexOf('      function placeProcessingFurniture('))+'\nmakeProcessingFurniture;',ctx);
+      for (const f of recovered?.furniture || []) processingFurnitureObjects.add(factory(f.col,f.row,f.key,f.job,f.rotYDeg));
+      W.FarmProduction.init({processingFurnitureObjects,calendar:{get day(){return day;},get time01(){return (hour-6)/24;}},inventory,ITEM_DEFS:defs,cropData,
         COLS:20,ROWS:20,scene:{add(){},remove(){}},worldObjects:new Map(),getGrid:()=>grid,surfaceY:()=>0,
         hasFarmPermission:W.FarmAccess.hasFarmPermission,loadStorage:()=>W.WorldMetaStore.loadStorage('world'),
         saveStorage:stock=>W.WorldMetaStore.saveStorage('world',stock),saveFarmLayout:()=>W.FarmEditor.saveFarmLayout(),debugLog(){}});
@@ -391,3 +403,92 @@ assert.equal(state().storage.needlegrainFlour,3,'collection does not duplicate a
 assert.equal(ledger('hand').energy.spouseHand,44);
 assert.equal(session('hand',true,true).WorkBudget.serialize().lastInactivePlotHour,day*24+9);
 console.log('Inactive large processors: assigned recipe, member permissions, quality/yield, queue and collection recovery, and replay passed.');
+
+// Real small-station codecs and one mixed-domain receipt: an absent owner
+// operates a building while an absent farmhand operates furniture.
+world=state();day+=1;hour=10;
+world.members.owner.npcFarmPlotState={work:{day,energy:{spouseOwner:50},log:{}}};
+world.members.owner.romanceState.family.farmChores={processing:{mill:{workerId:'spouseOwner',inputs:['needlegrain']}}};
+const smallId='processor_handMill_1_0', agingId='processor_agingBarrel_0_0';
+world.members.hand.romanceState.family.farmChores={processing:{[smallId]:{workerId:'spouseHand',inputs:['needlegrain']}}};
+world.members.hand.npcFarmPlotState.work.energy.spouseHand=50;
+world.storage.needlegrain=4;
+raw=JSON.stringify({worlds:[world],characters:[]});
+const snapshot=JSON.parse(extraStorage.get(layoutKey));
+snapshot.furniture=[{key:'handMill',col:1,row:0,rotYDeg:90},{key:'agingBarrel',col:0,row:0,rotYDeg:180}];
+extraStorage.set(layoutKey,JSON.stringify(snapshot));
+chores=session('visitor',true,true);
+const station=id=>[...chores.fixtureProcessors].find(o=>o.id===id);
+fail=true;workEdge(chores,10);fail=false;
+assert.equal(station(smallId).getJob(),null);
+assert.equal(mill().queue.length,0);
+assert.equal(state().storage.needlegrain,4);
+failLayout=true;workEdge(chores,10);failLayout=false;
+assert.equal(state().pendingInactivePlotJob.processors.length,2,'mixed household receipt covers building and furniture');
+assert.equal(station(smallId).getJob().kind,'timed');
+assert.equal(station(smallId).getJob().inputStars,2);
+assert.equal(station(smallId).getJob().readyAtGameHour,day*24+11);
+assert.equal(mill().queue.length,1);
+assert.equal(state().storage.needlegrain,2);
+chores=session('owner',true,true);
+assert.equal(station(smallId).getJob().source,'family-chore');
+assert.equal(station(smallId).rotYDeg,90);
+assert.equal(mill().queue.length,1);
+assert(!state().pendingInactivePlotJob);
+workEdge(chores,10);
+assert.equal(state().storage.needlegrain,2,'repeated hour does not debit again');
+const flourBefore=state().storage.needlegrainFlour;
+failAck=true;workEdge(chores,11);failAck=false;
+assert.equal(station(smallId).getJob(),null);
+assert.equal(state().storage.needlegrainFlour,flourBefore+1);
+assert(state().pendingInactivePlotJob);
+chores=session('visitor',true,true);
+assert.equal(station(smallId).getJob(),null);
+assert(!state().pendingInactivePlotJob);
+assert.equal(state().storage.needlegrainFlour,flourBefore+1);
+assert.equal(ledger('hand').energy.spouseHand,46);
+world=state();world.members.hand.romanceState.family.farmChores={processing:{[agingId]:{workerId:'spouseHand',inputs:['needlegrain']}}};
+world.members.owner.romanceState.family.farmChores={};raw=JSON.stringify({worlds:[world],characters:[]});
+chores=session('visitor',true,true);
+workEdge(chores,12); // Noon meal has priority, so choose the next represented work hour.
+workEdge(chores,13);
+assert.equal(station(agingId).getJob().kind,'aging');
+const readyHour=station(agingId).getJob().readyAtGameHour;
+assert.equal(readyHour,day*24+13+168);
+assert.equal(station(agingId).getJob().inputStars,2);
+workEdge(chores,14);assert.equal(station(agingId).getJob().readyAtGameHour,readyHour);
+day+=7;hour=14;chores=session('visitor',true,true);
+failLayout=true;workEdge(chores,14);failLayout=false;
+assert.equal(state().storage.needlegrainSake,1);
+assert.equal(station(agingId).getJob(),null);
+assert.equal(state().pendingInactivePlotJob.processors[0].after,null);
+chores=session('hand',true,true);
+assert.equal(station(agingId).getJob(),null);
+assert.equal(station(agingId).rotYDeg,180);
+assert.equal(state().storage.needlegrainSake,1);
+assert(!state().pendingInactivePlotJob);
+console.log('Inactive small processors: real timed and aging recipes, mixed receipts, absolute clock, interrupted loading/collection, and member switches passed.');
+
+// Saved vat eligibility is evaluated without registering or spawning another
+// household's child, and without lending the visitor storage privileges.
+world=state();
+world.livestock=[];
+const vatId='processor_squeezer_0_1';
+const toddler=world.members.hand.romanceState.family.children.find(c=>c.id==='toddler');
+toddler.vatId=vatId;
+assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),true);
+toddler.carryBy='player';
+assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),false);
+toddler.carryBy=null;toddler.followPlayer=true;
+assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),false);
+toddler.vatId=null;
+world.members.hand.romanceState.family.children.find(c=>c.id==='baby').vatId=vatId;
+// Reset age to newborn; the real maturity check rejects basket infants.
+world.members.hand.romanceState.family.children.find(c=>c.id==='baby').bornRawDay=day;
+assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),false);
+chores.CreatureGenetics={creatureSizeClass:(_kind,genotype)=>genotype.size};
+world.livestock=[{id:'livestock',kind:'cow',genotype:{size:'small'},assignedVatId:vatId,barnId:'barn'}];
+assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),true);
+world.livestock[0].barnId=null;
+assert.equal(chores.DewVats.hasSavedVatWorker(world,'visitor',vatId,day),false);
+console.log('Inactive vat eligibility: housed Small livestock and available saved children only.');

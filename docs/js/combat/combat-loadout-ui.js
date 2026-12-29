@@ -71,6 +71,7 @@
   // abilityId+level pair (toolKey is implicitly whatever's equipped right
   // now, since the whole pane re-renders on any equip change). Not
   // persisted; purely local UI state.
+  let masteryPicker = null; // Shared-picker spec for the mastery rank being chosen, rebuilt by each render.
   let expandedFor = null;
   let lastLoadoutControlChange = null; // Used by the in-menu mobile/controller diagnostic copy button to report the most recent slot mutation.
 
@@ -485,6 +486,8 @@
             const state = progression.secondaryLevelState(toolKey, abilityId, level);
             const donor = progression.getSecondaryQuickAttack(toolKey, abilityId);
             const hidden = new Map();
+            const choices = document.createElement('div');
+            choices.className = 'loadout-options';
             for (const entry of progression.secondaryRows(toolKey, abilityId, level)) {
               const found = progression.provenanceFor?.(weaponType, level, entry.option.effectId)?.text;
               if (progression.isOptionDiscovered && !progression.isOptionDiscovered(toolKey, donor, level, entry.index)) {
@@ -496,6 +499,7 @@
               btn.className = 'loadout-option-btn';
               btn.id = `mastery-${toolKey}-${abilityId}-secondary-${level}-option-${entry.index}`;
               btn.setAttribute('data-ctrl-inspect', '');
+              if (entry.chosen) btn.setAttribute('data-picker-current', '');
               btn.disabled = !entry.learned || motes < cost || !['available', 'chosen'].includes(state);
               if (!entry.learned) { btn.style.filter = 'grayscale(1)'; btn.style.opacity = '0.45'; }
               appendOptionText(btn, toolKey, donor, entry.option, cost, entry.learned ? '' : ' Read the matching Mastery Tablet or Scroll to unlock.', entry.learned ? null : found);
@@ -503,9 +507,10 @@
                 if (progression.chooseSecondaryMastery(toolKey, abilityId, level, entry.index)) expandedFor = null;
                 render();
               });
-              secondaryPanel.appendChild(btn);
+              choices.appendChild(btn);
             }
-            appendUndiscovered(secondaryPanel, hidden);
+            appendUndiscovered(choices, hidden);
+            masteryPicker = masteryPickerSpec(toolKey, abilityId, level, true, masteryRankStrip(row, abilityId, true), choices);
           }
         }
       }
@@ -543,7 +548,7 @@
         panel.appendChild(btn);
       });
       appendUndiscovered(panel, hidden);
-      container.appendChild(panel);
+      masteryPicker = masteryPickerSpec(toolKey, abilityId, expandedFor.level, false, masteryRankStrip(levels, abilityId, false), panel);
     }
   }
 
@@ -673,6 +678,7 @@
     const restoreFocusId = requestedFocusId || focusedLoadoutControlId(pane); // Used to keep repeated controller swaps on the same slot instead of snapping focus back to the menu header.
     const previousScroll = pane.scrollTop; // Only the left loadout list scrolls; rerenders retain its scroll position while the right preview remains fixed.
     pane.innerHTML = '';
+    masteryPicker = null; // Rebuilt below if a mastery rank is still being chosen.
     const loadoutRoot = document.getElementById('mpLoadout'); // Non-weapon tabs use the full pane and suspend the weapon viewport.
     pane.setAttribute('aria-label',activeSubtab === 'companion' ? 'Companion attack masteries' : activeSubtab === 'instrument' ? 'Instrument patterns' : 'Weapon attacks and enchantment settings');
     loadoutRoot?.classList.toggle('instrument-subtab',activeSubtab === 'instrument');
@@ -693,12 +699,14 @@
     }
     pane.appendChild(subtabs);
     if (activeSubtab === 'companion') {
+      syncMasteryPicker();
       renderCompanionLoadout(pane);
       pane.scrollTop = previousScroll;
       restoreLoadoutControlFocus(pane,restoreFocusId);
       return;
     }
     if (activeSubtab === 'instrument') {
+      syncMasteryPicker();
       renderInstrumentLoadout(pane);
       restoreLoadoutControlFocus(pane,restoreFocusId);
       return;
@@ -744,6 +752,54 @@
       scrollDetailIntoView = false;
       try { pane.querySelector('.loadout-detail')?.scrollIntoView?.({ block: 'nearest' }); } catch (_) {}
     }
+    syncMasteryPicker();
+  }
+
+  // Mastery choices open in the shared picker with the attack and rank pinned,
+  // rather than unfolding under the rank row and pushing it off screen.
+  function syncMasteryPicker() {
+    if (masteryPicker) window.FocusPicker?.open(masteryPicker);
+    else window.FocusPicker?.close('loadout-mastery');
+  }
+
+  function masteryPickerSpec(toolKey, abilityId, level, secondary, strip, options) {
+    const progression = window.CombatProgression;
+    const motes = window.Combat.deps?.getMotesOfProwess?.() ?? 0;
+    const cost = secondary ? progression.moteCostForLevel(level)
+      : progression.selectionCost?.(toolKey, abilityId, level) ?? progression.moteCostForLevel(level);
+    const state = secondary ? progression.secondaryLevelState(toolKey, abilityId, level) : progression.getLevelState(toolKey, abilityId, level);
+    const status = state === 'mastery-locked' ? `needs weapon Mastery ${level}`
+      : state === 'chosen' || state === 'available' ? (motes < cost ? 'not enough Motes' : 'choose one') : 'choose the earlier rank first';
+    const track = abilityId.endsWith('Finisher') ? `${abilityLabel(abilityId.slice(0, -8))} finisher` : abilityLabel(abilityId);
+    return {
+      key: 'loadout-mastery',
+      owner: document.getElementById('combatLoadoutPane'),
+      title: `${track} · ${secondary ? 'Secondary ' : ''}Mastery Lv${level}`,
+      subtitle: `${window.Combat.deps?.currentWeaponLabel?.() || 'Weapon'} · costs ${cost}◆, you have ${motes}◆ · ${status}`,
+      returnFocusId: `mastery-${toolKey}-${abilityId}-${secondary ? 'secondary-' : ''}${level}`,
+      onClose: () => { expandedFor = null; masteryPicker = null; },
+      context: el => el.appendChild(strip),
+      body: el => el.appendChild(options),
+    };
+  }
+
+  // Rank strip pinned in the picker: shows what every rank holds and switches ranks without closing.
+  function masteryRankStrip(row, abilityId, secondary) {
+    const strip = document.createElement('div');
+    strip.className = 'loadout-levels';
+    Array.from(row.children).forEach((source, index) => {
+      const level = index + 1;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = source.id + '-rank';
+      button.className = source.className + (expandedFor.level === level ? ' viewing' : '');
+      button.setAttribute('aria-pressed', String(expandedFor.level === level));
+      button.innerHTML = source.innerHTML;
+      if (expandedFor.level === level) button.setAttribute('data-picker-current', '');
+      button.addEventListener('click', () => { expandedFor = secondary ? { abilityId, level, secondary: true } : { abilityId, level }; render(button.id); });
+      strip.appendChild(button);
+    });
+    return strip;
   }
 
   function isCustomizableCombo(slot, abilityId, mode, toolKey) {

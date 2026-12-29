@@ -328,7 +328,10 @@
         }); // Secondary illusion buildup and the 50% turning chance both scale by the echo's power.
       }
     }
-    first?.feyEchoBonus?.(); // Contact mastery bonuses the first strike earned.
+    if (first?.feyEchoBonus) first.feyEchoBonus(); // Repeat the first strike's resolved mastery.
+    else if (!first) window.CombatProgression?.applyContactBonuses?.({
+      ...attack.context, target, metadata: { ...attack.context.metadata, feyHypedReplay: true },
+    }, true); // An independently intersected target receives its own contact mastery, without replaying other hit listeners.
     attack.onEchoTarget?.(target);
     attack.onEchoHit?.(target, window.Combat?.comboData?.landedKnockbackDistance?.(target, previousKnockback, hitX, hitY) || 0);
     replayCount++;

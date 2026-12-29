@@ -468,8 +468,8 @@
     return result.ok === true;
   }
   // Detached processing respects the inactive member's own saved assignment,
-  // recipes, storage grant, work points and usefulness. Only full-sized
-  // production buildings are handled here; furniture has separate job codecs.
+  // recipes, storage grant, work points and usefulness. Both processor types
+  // share one paid layout receipt, while retaining their own job codecs.
   function stageInactiveProcessingJobs(world, activeId, info) {
     const B = window.WorkBudget, family = window.RomanceFamily, day = Number(info?.day), hour = Number(info?.hour);
     if (!loaded || !deps || !B?.inWorkDay?.(hour) || !Number.isSafeInteger(day) || !Number.isSafeInteger(hour) || world.pendingInactivePlotJob
@@ -485,37 +485,48 @@
         if (taken.has(id) || window.NpcFarmPlots?.hasFamilyChoreClaim?.('processing:' + id)) continue;
         const worker = assignment?.workerId, eater = eaters.find(e => e.id === worker);
         const pregnancy = romance.family?.pregnancy;
-        if (!eater || window.NpcFollowing?.isCompanion?.(worker) || romance.family?.children?.some(child => child?.id === worker && child.vatId)
+        if (!eater || window.NpcFollowing?.isCompanion?.(worker) || romance.family?.children?.some(child => child?.id === worker && (child.vatId || child.carryBy || child.followPlayer))
           || (worker === romance.spouse?.npcId && pregnancy?.announced && !pregnancy.born && /_egg$/.test(pregnancy.kind || ''))) continue;
+        const small = smallStation(id); // Furniture jobs use the same assignment and work budget as buildings.
         const entry = buildings.find(candidate => candidate.id === id), def = catalog[entry?.key];
-        if (!def?.method || def.family === 'seedMaker' || entry.sharedDelivery) continue; // Existing active escrow retains custody of a pending delivery.
-        const job = entry.ready.some(result => result.count > 0) ? 'processingCollect'
-          : !entry.ready.length && !entry.queue.length && entry.nextAt == null ? 'processingLoad' : null;
-        if (job && B.savedRemaining(member, worker, eater.level) >= B.costOf(job)) candidates.push({ id, entry, def, assignment, eater, worker, job });
+        if (!small && (!def?.method || def.family === 'seedMaker' || entry.sharedDelivery)) continue;
+        const job = small ? small.inactiveFamilyJobKind?.()
+          : entry.ready.some(result => result.count > 0) ? 'processingCollect'
+            : !entry.ready.length && !entry.queue.length && entry.nextAt == null ? 'processingLoad' : null;
+        if (job && B.savedRemaining(member, worker, eater.level) >= B.costOf(job)) candidates.push({ id, entry, def, small, assignment, eater, worker, job });
       }
       candidates.sort((a, b) => Number(a.job === 'processingLoad') - Number(b.job === 'processingLoad'));
-      for (const { id, entry, def, assignment, eater, worker, job } of candidates) {
-        const stock = { ...world.storage }, after = { ready:copy(entry.ready), queue:copy(entry.queue), nextAt:entry.nextAt };
+      for (const { id, entry, def, small, assignment, eater, worker, job } of candidates) {
+        const stock = { ...world.storage }; // Discard staged debits/credits if any output or assignment is invalid.
+        let after = small ? null : { ready:copy(entry.ready), queue:copy(entry.queue), nextAt:entry.nextAt };
         let detail, inputKey = null;
         if (job === 'processingCollect') {
-          const ready = after.ready;
-          if (!ready.length || !ready.every(result => window.CookingSystem?.stageStorageOutput?.(stock, result.key, result.stars, result.count))) continue;
+          const ready = small ? small.planInactiveFamilyCollection?.() : after.ready;
+          if (!ready?.length || !ready.every(result => window.CookingSystem?.stageStorageOutput?.(stock, result.key, result.stars, result.count))) continue;
           detail = { label:'Collected ' + [...new Set(ready.map(output => output.label || B.itemName(output.key)))].join(', '), count:ready.reduce((sum, output) => sum + output.count, 0) };
-          after.ready = [];
+          if (!small) after.ready = [];
         } else {
           inputKey = resolveInput(id, assignment.inputs || assignment.inputKey, stock, { cooking:member.cookingState || {}, homeId });
-          const outputs = inputKey && outputsFor(entry.key, inputKey);
-          if (!outputs?.length || !reserveStorageIngredients(stock, inputKey, 1)) continue;
-          const stars = family.rollWorkQualityForLevel(eater.level);
-          after.queue.push({ itemKey:inputKey, count:1, stars, outputs:copy(outputs), familyOwned:true });
-          after.nextAt = now() + def.daysPerInput;
-          detail = { label:`Loaded ${B.itemName(inputKey)} into ${def.label}` };
+          if (!inputKey) continue;
+          if (small) {
+            const vatAllowed = small.method !== 'squeezing' || window.DewVats?.hasSavedVatWorker?.(world, activeId, id, day);
+            if (!vatAllowed) continue;
+            after = small.planInactiveFamilyJob?.(inputKey, family.rollWorkQualityForLevel(eater.level), vatAllowed);
+            if (!after || !reserveStorageIngredients(stock, inputKey, 1)) continue;
+          } else {
+            const outputs = outputsFor(entry.key, inputKey);
+            if (!outputs?.length || !reserveStorageIngredients(stock, inputKey, 1)) continue;
+            const stars = family.rollWorkQualityForLevel(eater.level);
+            after.queue.push({ itemKey:inputKey, count:1, stars, outputs:copy(outputs), familyOwned:true });
+            after.nextAt = now() + def.daysPerInput;
+          }
+          detail = { label:`Loaded ${B.itemName(inputKey)} into ${small?.label || def.label}` };
         }
         if (!B.chargeSaved(member, worker, eater.level, job, detail, day)) return [];
         work.lastInactivePlotHour = stamp; // One layout chore per represented hour, shared with crop work.
         family.awardSavedWork(romance, worker, job, day);
         world.storage = stock; taken.add(id);
-        patches.push({ id, key:entry.key, after });
+        patches.push(small ? { id, kind:'furniture', key:small.furnitureKey, c:small.col, r:small.row, after } : { id, key:entry.key, after });
         changes.push({ characterId, worker, job, stationId:id, inputKey });
         break;
       }
@@ -526,9 +537,20 @@
 
   function applyInactiveProcessorChanges(changes) {
     if (!loaded) return false;
-    const pairs = changes.map(patch => [buildings.find(entry => entry.id === patch.id && entry.key === patch.key), patch]);
-    if (pairs.some(([entry, patch]) => !entry || entry.sharedDelivery || !Array.isArray(patch.after?.queue) || !Array.isArray(patch.after?.ready))) return false;
-    for (const [entry, patch] of pairs) Object.assign(entry, copy(patch.after));
+    const ids = new Set(); // A malformed receipt must not apply the same station twice.
+    const pairs = changes.map(patch => [patch.kind === 'furniture' ? smallStation(patch.id)
+      : buildings.find(entry => entry.id === patch.id && entry.key === patch.key), patch]);
+    for (const [entry, patch] of pairs) {
+      if (!entry || ids.has(patch.id)) return false;
+      ids.add(patch.id);
+      if (patch.kind === 'furniture') {
+        if (entry.furnitureKey !== patch.key || entry.col !== patch.c || entry.row !== patch.r || !entry.canApplyInactiveFamilyJob?.(patch.after)) return false;
+      } else if (entry.sharedDelivery || !Array.isArray(patch.after?.queue) || !Array.isArray(patch.after?.ready)) return false;
+    }
+    for (const [entry, patch] of pairs) {
+      if (patch.kind === 'furniture') entry.applyInactiveFamilyJob(copy(patch.after));
+      else Object.assign(entry, copy(patch.after));
+    }
     window.NpcFarmPlots?.invalidateFamilyChoreJobs?.();
     return true;
   }

@@ -3317,19 +3317,26 @@
           const color = outputs?.[0]?.spriteColor;
           return Number.isFinite(color) ? '#' + Number(color).toString(16).padStart(6, '0') : processTimeline?.substanceColor;
         }
+        function processingJobRecord(outputs, inputStars, inputLabel, source, yieldMultiplier, aging = false) {
+          const now = window.ItemProcessing?.gameHour?.(); // Use the same absolute clock for active and detached batches.
+          const durationHours = baseProcessingHours(def.method);
+          if (!Number.isFinite(now) || !Number.isFinite(durationHours) || durationHours <= 0 || !outputs?.length) return null;
+          const record = { kind: aging ? 'aging' : 'timed', outputs, inputStars, inputLabel, source, yieldMultiplier,
+            durationHours, readyAtGameHour: now + durationHours };
+          if (!aging) record.substanceColor = timelineSubstanceColor(outputs);
+          return record;
+        }
         function startTimedJob(outputs, inputStars, inputLabel, source = 'manual', yieldMultiplier = 1) {
           if (job) return { ok: false, busy: true, message: `${def.name} is already working on a batch.` };
-          const now = window.ItemProcessing?.gameHour?.(); // No input is consumed if the game clock cannot schedule a job.
-          if (!Number.isFinite(now)) return { ok: false, message: 'The game calendar is not ready for processing.' };
-          const durationHours = baseProcessingHours(def.method);
+          const record = processingJobRecord(outputs, inputStars, inputLabel, source, yieldMultiplier);
+          if (!record) return { ok: false, message: 'The recipe or game calendar is not ready for processing.' };
           nextFamilyDeliveryHour = -Infinity;
-          job = { kind: 'timed', outputs, inputStars, inputLabel, source, yieldMultiplier,
-            durationHours, readyAtGameHour: now + durationHours, substanceColor: timelineSubstanceColor(outputs) };
+          job = record;
           const saved = window.FarmEditor.saveFarmLayout();
           if ((source === 'family-chore' || source === 'family') && saved === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; } // Family caller refunds the reserved ingredient.
           window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().processStart);
           triggerBurst(); // Authored timeline/particle animations remain on render-time seconds, distinct from production.
-          return { ok: true, started: true, durationHours };
+          return { ok: true, started: true, durationHours: record.durationHours };
         }
         let nextFamilyDeliveryHour = -Infinity; // Dedicated vat retry cadence; no repeated storage writes every rendered frame.
         // Every batch goes to Farm Storage, however it was loaded. The Pack is only the fallback for a player without
@@ -3466,6 +3473,39 @@
           familyReady() { return !!job && !!job.outputs?.length && jobRemainingHours() <= 0; },
           storesToFarm: usesSharedOutput, // The Farm panel labels its collect button with the real destination.
           collectAutomaticFamilyOutput,
+          // Detached planning never consults the loaded character's storage grant or performs a save.
+          inactiveFamilyJobKind() {
+            if (!obj.familyEligible || job?.sharedDelivery) return null;
+            if (!job) return 'processingLoad';
+            const hour = window.ItemProcessing?.gameHour?.(); // Do not mutate a legacy clock during detached planning.
+            return job.outputs?.length && Number.isFinite(hour) && Number.isFinite(job.readyAtGameHour) && job.readyAtGameHour <= hour
+              ? 'processingCollect' : null;
+          },
+          planInactiveFamilyJob(itemKey, inputStars, vatAllowed) {
+            if (obj.inactiveFamilyJobKind() !== 'processingLoad' || (def.method === 'squeezing' && !vatAllowed)) return null;
+            return processingJobRecord(obj.familyRecipe(itemKey), inputStars, ITEM_DEFS[itemKey]?.label || itemKey, 'family-chore', 1, isAging);
+          },
+          planInactiveFamilyCollection() {
+            if (obj.inactiveFamilyJobKind() !== 'processingCollect') return null;
+            // Preserve an already rolled batch; otherwise use its input grade, never the visiting player's perks.
+            const plan = job.collectionPlan || resolveProcessedBatch(job.inputStars, def.method, job.yieldMultiplier, true);
+            if (!Number.isSafeInteger(plan.stars) || plan.stars < 1 || plan.stars > 5 || !Number.isSafeInteger(plan.units) || plan.units < 1) return null;
+            for (const output of job.outputs) window.ItemProcessing.ensureProcessedItemDef(output);
+            return job.outputs.map(output => ({ key:output.key, label:output.label, stars:plan.stars, count:plan.units }));
+          },
+          canApplyInactiveFamilyJob(after) {
+            if (after === null) return obj.inactiveFamilyJobKind() === 'processingCollect';
+            return obj.inactiveFamilyJobKind() === 'processingLoad' && after?.kind === (isAging ? 'aging' : 'timed')
+              && after.source === 'family-chore' && after.outputs?.length > 0 && Number.isFinite(after.readyAtGameHour);
+          },
+          applyInactiveFamilyJob(after) {
+            // FarmProduction validates the whole receipt before applying any station. Storage and work are already paid.
+            job = after;
+            nextFamilyDeliveryHour = -Infinity;
+            if (!job) {
+              try { window.FarmAnimals?.clearVatWorkerPose?.(obj.id); } catch { /* Visual cleanup cannot prevent a paid batch from clearing. */ }
+            }
+          },
           startFamilyJob(itemKey, workerId) {
             if (!obj.familyEligible || !obj.familyCanLoad() || job || !workerId || !hasFarmPermission('storage')) return { ok: false };
             const outputs = obj.familyRecipe(itemKey);
@@ -3474,8 +3514,8 @@
             const inputStars = window.RomanceFamily?.rollWorkQuality?.(workerId) ?? 1;
             const inputLabel = ITEM_DEFS[itemKey]?.label || itemKey;
             if (isAging) {
-              const durationHours = baseProcessingHours(def.method);
-              job = { kind: 'aging', outputs, readyAtGameHour: now + durationHours, durationHours, inputStars, inputLabel, source: 'family-chore' };
+              job = processingJobRecord(outputs, inputStars, inputLabel, 'family-chore', 1, true);
+              if (!job) return { ok: false };
               if (window.FarmEditor.saveFarmLayout() === false) { job = null; return { ok: false, message: 'Could not save the processor batch.' }; }
               window.AudioSystem?.playObjectSfx(window.AudioSystem?.objectSfxConfig().processStart);
               return { ok: true };
@@ -25316,7 +25356,7 @@
       function occlusionSafeCameraPosition(lookAtX, lookAtY, lookAtZ, idealX, idealY, idealZ) {
         const originalIdealX = idealX, originalIdealZ = idealZ; // Authored X/Z intent, preserved for diagnostics.
         const horizontalObstacles = currentAreaOcclusionMeshes() // Same tagged walls/furniture used by the existing full 3D boom collision,
-          .concat(window.RuinedForts?.roofCameraWalls?.(currentArea) || []); // plus the open canopy's walls while the player is on a fort roof.
+          .concat(window.RuinedForts?.roofCameraWalls?.(currentArea) || []); // plus the parapet rails and open canopy walls while the player is up on a fort.
         const activeCinematicShot = window.CinematicCameraRuntime?.activeRecord?.(); // The active authored shot alone controls whether extra horizontal collision probes run.
         const horizontalSqueezeEnabled = activeCinematicShot?.camera?.horizontalCameraCollision === true; // Off in ordinary gameplay, interiors and unmarked cutscenes.
         const shotSignature = activeCinematicShot?.signature || null;
@@ -25664,7 +25704,7 @@
           }
         }
         const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles
-          : (list => window.BattleBarricades?.addCameraObstacles(currentArea, list) || list)([window.RuinedForts?.cameraObstacles?.(currentArea)].filter(Boolean));
+          : (list => window.BattleBarricades?.addCameraObstacles(currentArea, list) || list)([window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean));
         if (shell.length) { // Recheck the final camera against ruin and fort masonry: the framing
           // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;
@@ -32632,9 +32672,11 @@
         else if (e.pointerType === 'mouse' || e.pointerType === 'pen') lastInputDevice = 'desktop';
       }, { capture: true, passive: true });
       window.addEventListener('keydown', () => { lastInputDevice = 'desktop'; }, { capture: true });
-      // Controller presses are marked in pollControllerInput() itself (see
-      // below), since that's the only place an actual button-down edge is
-      // detected rather than just continuous stick state.
+      // Controller use is read from the shared snapshot, ahead of every consumer, so menus and held selectors
+      // (which suspend gameplay polling) also switch prompts to controller glyphs.
+      window.ControllerInput?.subscribe?.('last-input-device', frame => {
+        if (frame.pressed.size || frame.move.magnitude > 0.001 || frame.look.magnitude > 0.001) lastInputDevice = 'controller';
+      }, 1);
 
       // Begins the shared drink-style hold for a processor-insertion action
       // (obj_process_<furnitureKey> while a valid held ingredient targets an

@@ -163,17 +163,32 @@
     const skillAttackMul = safeNumber(() => skill?.attackMultiplier?.(), 1); // Used in final outgoing damage exactly as the gameplay skill/food helper contributes it.
     const hasGroupedGear = typeof trinkets?.combinedStatMultiplier === 'function' && !!player; // Real gear API supplies additive direct and rank-derived effects.
     const gearMultiplier = keys => hasGroupedGear ? safeNumber(() => trinkets.combinedStatMultiplier(player, keys), 1) : 1;
+    const grouped = keys => safeNumber(() => resources?.combinedStatModifier?.(player, keys), gearMultiplier(keys)); // Same additive equipment groups as actual combat transactions.
+    const stat = key => safeNumber(() => resources?.statModifier?.(player, key), gearMultiplier([key]));
+    const timed = key => safeNumber(() => resources?.timedDebuffModifier?.(player, key), 1);
+    const exhaustionIncoming = safeNumber(() => resources?.exhaustionIncomingMultiplier?.(player), 1); // Incoming damage/afflictions while exhausted.
+    const prayer = window.TemplePrayerRestBlessings?.activePrayer?.(); // Current prayer affects Health recovery and damage resistance.
+    const lowHealth = player?.health > 0 && player.health < safeNumber(() => resources?.getEffectiveMax?.(player, 'health'), player.maxHealth) * .35;
+    const healthKeys = ['outgoingHealthDamage', 'perk:empowerRawDamage', ...(lowHealth ? ['lowHealthDamage'] : [])]; // General non-prone melee damage, with current Health threshold.
+    const staminaCost = keys => safeNumber(() => resources?.playerStaminaCostMultiplier?.(player, keys), gearMultiplier(['perk:reduceStaminaUse', ...keys])) * timed('staminaCost') * safeNumber(() => alchemy?.getStaminaSpendMultiplier?.(), 1);
+    const healKeys = ['healthRegen', ...(lowHealth ? ['lowHealthHealing'] : [])]; // Current low-Health drawback applies to both recovery states.
+    const healthRecovery = safeNumber(() => alchemy?.getHealthRegenMultiplier?.(), 1) * timed('healthRegen') * timed('healingReceived') * (prayer?.healingMultiplier ?? 1);
+    const affliction = family => safeNumber(() => resources?.attackAfflictionMultiplier?.(family, { attacker: player, unscaledWeaponAfflictions: true }), gearMultiplier(['outgoingAffliction']));
     const perkDamageMul = safeNumber(() => perks?.combatDamageMultiplier?.(hasGroupedGear ? {trinketAttackPerksApplied:true} : {}), 1); // Empty context intentionally requests only universally applicable combat damage perks.
     const alchemyDamageMul = safeNumber(() => alchemy?.getOutgoingDamageMultiplier?.(), 1); // Used for current Strength/Fury-style outgoing damage buffs.
     const skillDamageTakenMul = safeNumber(() => skill?.damageTakenMultiplier?.(), 1); // Used for current Fortitude food mitigation.
     const cookingMoveMul = safeNumber(() => cooking?.getSpeedMultiplier?.(), 1); // Used for current Speed food.
     const alchemyMoveMul = safeNumber(() => alchemy?.getMovementSpeedMultiplier?.() ?? alchemy?.getSpeedMul?.(), 1); // Used for current movement potions without depending on one alias.
     const combatMoveMul = safeNumber(() => combat?.getMovementSpeedMul?.(), 1); // Includes current combat-only outfit burden and any other Combat-owned movement policy.
-    const attackSpeedMul = player
+    const footingMoveMul = player?.maxFooting > 0 ? .55 + .45 * clamp(player.footing / player.maxFooting, 0, 1) : 1; // Mirrors native getFootingSpeedMul in game.js; regression test guards the minimum.
+    const attackSpeedMul = (player
       ? safeNumber(() => resources?.getExhaustionSpeed?.(player), safeNumber(() => alchemy?.getAttackSpeedMultiplier?.(), 1))
-      : safeNumber(() => alchemy?.getAttackSpeedMultiplier?.(), 1); // ResourceSystem already folds Alchemy into exhaustion timing for the player.
+      : safeNumber(() => alchemy?.getAttackSpeedMultiplier?.(), 1)) * stat('attackSpeed'); // ResourceSystem already folds Alchemy into exhaustion timing for the player.
     const staminaRegenMul = safeNumber(() => cooking?.getStaminaRegenMultiplier?.(), 1)
-      * safeNumber(() => alchemy?.getStaminaRegenMultiplier?.(), 1); // Mirrors PlayerVitals + ResourceSystem's two-stage Stamina recovery composition.
+      * safeNumber(() => alchemy?.getStaminaRegenMultiplier?.(), 1)
+      * timed('staminaRegen') * grouped(['staminaRegen', 'ordinaryStaminaRegen'])
+      * safeNumber(() => window.FestivalSystem?.blessingMultiplier?.('vigor'), 1)
+      * (window.TemplePrayerRestBlessings?.isWellRested?.() ? 1.3 : 1); // Mirrors PlayerVitals + ResourceSystem's two-stage Stamina recovery composition.
 
     const effectiveMax = (key, fallbackKey) => player
       ? safeNumber(() => resources?.getEffectiveMax?.(player, key), finite(player?.[fallbackKey], 0))
@@ -190,17 +205,33 @@
         combatMoveMul: clamp(outfit.combatMoveMul ?? 1, 0, 99),
       },
       final: {
-        damageDealtMul: skillAttackMul * perkDamageMul * alchemyDamageMul * gearMultiplier(['outgoingHealthDamage', 'perk:empowerRawDamage']),
-        damageTakenMul: skillDamageTakenMul * finite(outfit.damageTakenMul, 1),
-        footingDamageMul: safeNumber(() => alchemy?.getFootingDamageMultiplier?.(), 1),
-        footingTakenMul: finite(outfit.footingTakenMul, 1) * footingPerkTakenMul * gearMultiplier(['incomingFootingDamage', 'perk:increaseFootingResistance']),
+        damageDealtMul: skillAttackMul * perkDamageMul * alchemyDamageMul * timed('outgoingDamage') * grouped(healthKeys),
+        damageTakenMul: skillDamageTakenMul * finite(outfit.damageTakenMul, 1) * stat('incomingHealthDamage') * timed('incomingDamage') * exhaustionIncoming * (prayer?.damageTakenMultiplier ?? 1),
+        footingDamageMul: skillAttackMul * perkDamageMul * alchemyDamageMul * timed('outgoingDamage')
+          * grouped(['outgoingFootingDamage', 'perk:empowerRawDamage', 'perk:increaseFootingDamage'])
+          * safeNumber(() => perks?.footingDamageMultiplier?.({trinketAttackPerksApplied: hasGroupedGear}), 1) * safeNumber(() => alchemy?.getFootingDamageMultiplier?.(), 1),
+        footingTakenMul: safeNumber(() => resources?.footingLossMultiplier?.(player), finite(outfit.footingTakenMul, 1) * footingPerkTakenMul * gearMultiplier(['incomingFootingDamage', 'perk:increaseFootingResistance'])) * exhaustionIncoming,
         knockbackTakenMul: safeNumber(() => resources?.getKnockbackTakenMultiplier?.(player), finite(outfit.knockbackTakenMul, 1) * gearMultiplier(['knockbackDistance'])), // Same incoming displacement stat as accepted hits.
-        moveSpeedMul: cookingMoveMul * alchemyMoveMul * combatMoveMul,
+        moveSpeedMul: cookingMoveMul * alchemyMoveMul * combatMoveMul
+          * footingMoveMul
+          * safeNumber(() => window.RangedWeapons?.movementSpeedMultiplier?.(player), 1)
+          * safeNumber(() => window.FestivalSystem?.blessingMultiplier?.('speed'), 1)
+          * safeNumber(() => window.PerceptionMode?.speedMultiplier?.(), 1)
+          * safeNumber(() => window.PlayerCrouch?.speedMultiplier?.(), 1), // Well Rested already wraps Combat; terrain and analog input are not character stats.
         attackSpeedMul,
-        staminaCostMul: safeNumber(() => alchemy?.getStaminaSpendMultiplier?.(), 1),
+        staminaCostMul: staminaCost([]),
+        attackStaminaCostMul: staminaCost(['attackStaminaCost']),
+        heavyStaminaCostMul: staminaCost(['attackStaminaCost', 'heavyAttackStaminaCost']),
+        dodgeStaminaCostMul: staminaCost(['dodgeStaminaCost']),
         staminaRegenMul,
-        healthRegenMul: safeNumber(() => alchemy?.getHealthRegenMultiplier?.(), 1),
-        damageAfflictionMul: safeNumber(() => alchemy?.getIncomingDamageAfflictionMultiplier?.(), 1),
+        exhaustionRegenMul: timed('staminaRegen') * grouped(['staminaRegen', 'exhaustionRecovery']),
+        healthRegenMul: healthRecovery * grouped(healKeys),
+        combatHealthRegenMul: healthRecovery * grouped([...healKeys, 'healthRegenInCombat']),
+        outgoingDamageAfflictionMul: affliction('damage'),
+        outgoingControlAfflictionMul: affliction('control'),
+        outgoingOffensiveAfflictionMul: affliction('offensiveDebuff'),
+        outgoingDefensiveAfflictionMul: affliction('defensiveDebuff'),
+        damageAfflictionMul: safeNumber(() => alchemy?.getIncomingDamageAfflictionMultiplier?.(), 1) * stat('incomingAffliction') * exhaustionIncoming,
         positiveFavorMul: safeNumber(() => alchemy?.getPositiveFavorMultiplier?.(), 1),
         perceptionMul: safeNumber(() => alchemy?.getPerceptionMultiplier?.(), 1),
         maxHealth: effectiveMax('health', 'maxHealth'),
@@ -504,16 +535,25 @@
 
       renderRows(ui.finalCard.querySelector('.gear-effects-list'), [
         rowSpec('Damage dealt', `×${formatMultiplier(final.damageDealtMul)}`, 'General result from current stat/food, universal combat perks, and active buffs.'),
-        rowSpec('Damage taken', `×${formatMultiplier(final.damageTakenMul)}`, 'Current general Health-damage result from Fortitude-style stats and outfit defense.'),
+        rowSpec('Damage taken', `×${formatMultiplier(final.damageTakenMul)}`, 'General incoming Health damage including active outfit, buffs, trinkets and exhaustion; excludes attack-specific effects.'),
         rowSpec('Footing dealt', `×${formatMultiplier(final.footingDamageMul)}`, 'Current outgoing Footing-damage multiplier.'),
-        rowSpec('Footing taken', `×${formatMultiplier(final.footingTakenMul)}`, 'Current outfit + Footing Resistance perk result.'),
+        rowSpec('Footing taken', `×${formatMultiplier(final.footingTakenMul)}`, 'Current incoming Footing damage including outfit, perks, trinkets and exhaustion.'),
         rowSpec('Knockback resistance', `${Math.round((1 - final.knockbackTakenMul) * 100)}%`, 'Combined species, outfit and equipped trinket resistance; does not reduce Health or Footing damage.'),
-        rowSpec('Move speed', `×${formatMultiplier(final.moveSpeedMul)}`, 'Current food, buff, Combat, and active-combat outfit movement result.'),
-        rowSpec('Attack speed', `×${formatMultiplier(final.attackSpeedMul)}`, 'Current attack timing after active buffs and exhaustion.'),
+        rowSpec('Move speed', `×${formatMultiplier(final.moveSpeedMul)}`, 'Current character movement modifiers, including Footing and status effects; excludes terrain, input strength and developer speed.'),
+        rowSpec('Attack speed', `×${formatMultiplier(final.attackSpeedMul)}`, 'Current attack timing multiplier after buffs, trinkets and exhaustion, before weapon and move timing.'),
         rowSpec('Stamina cost', `×${formatMultiplier(final.staminaCostMul)}`, 'Current general Stamina-spend multiplier.'),
+        rowSpec('Attack Stamina cost', `×${formatMultiplier(final.attackStaminaCostMul)}`, 'Ordinary attack Stamina cost including applicable trinkets.'),
+        rowSpec('Heavy Stamina cost', `×${formatMultiplier(final.heavyStaminaCostMul)}`, 'Heavy attack Stamina cost including applicable trinkets.'),
+        rowSpec('Dodge Stamina cost', `×${formatMultiplier(final.dodgeStaminaCostMul)}`, 'Dodge Stamina cost including applicable trinkets.'),
         rowSpec('Stamina regen', `×${formatMultiplier(final.staminaRegenMul)}`, 'Current food + active-buff recovery multiplier; situational resting remains contextual.'),
-        rowSpec('Health regen', `×${formatMultiplier(final.healthRegenMul)}`, 'Current active-buff Health recovery multiplier; situational resting remains contextual.'),
-        rowSpec('Damage buildup', `×${formatMultiplier(final.damageAfflictionMul)}`, 'Current incoming Damage-family affliction buildup multiplier.'),
+        rowSpec('Exhaustion recovery', `×${formatMultiplier(final.exhaustionRegenMul)}`, 'Black Stamina recovery before quiet-rest bonus.'),
+        rowSpec('Health regen', `×${formatMultiplier(final.healthRegenMul)}`, 'Health regeneration while rested, before quiet-rest bonus.'),
+        rowSpec('Combat Health regen', `×${formatMultiplier(final.combatHealthRegenMul)}`, 'Health recovery before quiet rest, including combat-only trinkets.'),
+        rowSpec('Damage buildup dealt', `×${formatMultiplier(final.outgoingDamageAfflictionMul)}`, 'Damage-family buildup before target-specific modifiers.'),
+        rowSpec('Control buildup dealt', `×${formatMultiplier(final.outgoingControlAfflictionMul)}`, 'Control-family buildup before target-specific modifiers.'),
+        rowSpec('Offensive debuff buildup', `×${formatMultiplier(final.outgoingOffensiveAfflictionMul)}`, 'Offensive affliction buildup, not fixed timed-debuff stacks.'),
+        rowSpec('Defensive debuff buildup', `×${formatMultiplier(final.outgoingDefensiveAfflictionMul)}`, 'Defensive affliction buildup, not fixed timed-debuff stacks.'),
+        rowSpec('Damage buildup taken', `×${formatMultiplier(final.damageAfflictionMul)}`, 'Current incoming Damage-family affliction buildup multiplier.'),
         rowSpec('Positive favor', `×${formatMultiplier(final.positiveFavorMul)}`, 'Current positive favor-gain multiplier.'),
         rowSpec('Perception', `×${formatMultiplier(final.perceptionMul)}`, 'Current perception multiplier where perception checks apply.'),
         rowSpec('Max Health', formatNumber(final.maxHealth), 'Current effective Health maximum after perks and capacity reductions.', true),

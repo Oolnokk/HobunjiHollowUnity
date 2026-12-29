@@ -193,6 +193,12 @@
     .sb-time { font-family: 'KhymeryyanRomanLetters+Numbers', 'Pixelify Sans', monospace; font-size: 13px; color: var(--accent); letter-spacing: 0.03em; flex-shrink: 0; }
     .sb-div  { width: 1px; height: 12px; background: var(--border-bright); flex-shrink: 0; }
     .sb-info { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+    /* The bar's box is authored (UI editor override). When the text is too long the date, then the held item,
+       shorten so that tile, water and money are never pushed off screen. */
+    #statusBar :is(#spDay, #spItem) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #statusBar #spDay { flex-shrink: 4; }
+    #statusBar #spItem { flex-shrink: 1; }
+    #statusBar #spTile { flex-shrink: 0; }
     button.sb-daybtn {
       font: inherit; font-size: 11px; color: var(--muted);
       background: none; border: none; padding: 0; margin: 0;
@@ -2664,6 +2670,43 @@
        distinct from .locked (mastery/sequence gate) so the player can tell
        the two "can't choose yet" reasons apart at a glance. */
     .loadout-level.insufficient { border-color: rgba(255,180,80,0.4); color: #ffb450; opacity: 0.75; }
+    /* Shared option picker (js/focus-picker.js): the subject stays pinned above the scrolling options. */
+    #menuPanel .mp-body { position: relative; }
+    .focus-picker-backdrop { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 6px; background: rgba(0,0,0,.6); }
+    .focus-picker { display: flex; flex-direction: column; width: min(620px, 100%); height: 100%; min-height: 0; border: 1px solid var(--accent); border-radius: 10px; background: #16231f; color: var(--text); overflow: hidden; }
+    .focus-picker-header { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    .focus-picker .farm-row-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 40px; height: 40px; font-size: 24px; }
+    .focus-picker-titles { flex: 1 1 auto; min-width: 0; }
+    .focus-picker-title { font-size: 14px; color: var(--accent); overflow-wrap: anywhere; }
+    .focus-picker-subtitle { font-size: 10px; color: var(--muted); }
+    .focus-picker-close { flex: 0 0 auto; min-width: 34px; min-height: 34px; cursor: pointer; border: 1px solid var(--border-bright); border-radius: 6px; background: rgba(255,255,255,.06); color: var(--text); }
+    .focus-picker-context { flex: 0 0 auto; max-height: 45%; overflow-y: auto; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    .focus-picker-context .loadout-levels { margin-top: 0; flex-wrap: wrap; }
+    .focus-picker-context .loadout-level { flex: 1 1 44px; }
+    .focus-picker-context .loadout-level.viewing { outline: 2px solid var(--accent); }
+    .focus-picker-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px; }
+    .focus-picker-body .loadout-options { margin-top: 0; }
+    .focus-picker-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--border); }
+    .focus-picker [hidden] { display: none; }
+    .farm-manage-options { display: flex; flex-direction: column; gap: 8px; }
+    .farm-manage-options > :is(button, input), .farm-manage-choices > button { width: 100%; min-height: 36px; }
+    .farm-manage-choices { display: flex; flex-direction: column; gap: 4px; }
+    .farm-manage-choices > button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .breeding-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
+    .breeding-slot, .breeding-candidate { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 8px; text-align: left; border-radius: 8px; border: 1px solid var(--border-bright); background: rgba(255,255,255,.05); color: var(--text); }
+    .breeding-slot { border-style: dashed; font-size: 11px; min-height: 44px; }
+    .breeding-slot.filled { border-style: solid; border-color: var(--accent); cursor: pointer; }
+    .breeding-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+    .breeding-filters > * { flex: 1 1 110px; min-width: 0; }
+    .breeding-search { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-bright); background: rgba(0,0,0,.3); color: var(--text); }
+    .breeding-list { display: flex; flex-direction: column; gap: 4px; }
+    .breeding-candidate { cursor: pointer; flex: 0 0 auto; }
+    .breeding-candidate.picked { border-color: var(--accent); background: rgba(249,226,138,.14); }
+    .breeding-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .breeding-name { font-size: 12px; color: var(--accent); overflow-wrap: anywhere; }
+    .breeding-meta { font-size: 10px; color: var(--muted); }
+    .breeding-traits { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 10px; }
+    .breeding-color i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; border-radius: 50%; }
     .loadout-options {
       display: flex; flex-direction: column; gap: 5px; margin-top: 8px;
       padding: 8px; border-radius: 8px; background: rgba(0,0,0,0.18); border: 1px solid var(--border);
@@ -3350,6 +3393,7 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    #mpCrafting .supply-tab { min-height: 32px; } /* The crafting grid row is content-sized; without this the filters collapse to a sliver. */
     .supply-tab.active {
       color: var(--accent);
       border-color: rgba(249,226,138,0.45);
@@ -3688,15 +3732,7 @@
       background: rgba(255,255,255,0.025); border: 1px solid var(--border);
     }
     .farm-row.selected { outline: 2px solid var(--accent, #f9e28a); background: rgba(249,226,138,0.08); }
-    /* Ownership-transfer/marketplace controls — full-width so they wrap onto
-       their own line under the main pick/name/value row instead of cramming
-       into it. */
-    .farm-row-extra {
-      width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-      margin-top: 2px; padding-top: 6px; border-top: 1px dashed var(--border);
-    }
-    .farm-stableable-toggle { display: flex; align-items: center; gap: 3px; font-size: 9px; color: var(--muted); }
-    .farm-price-input { width: 56px; font-size: 10px; border: 1px solid var(--border-bright); border-radius: 6px; background: rgba(255,255,255,0.05); color: var(--text); padding: 3px 5px; }
+    .farm-price-input { font-size: 12px; border: 1px solid var(--border-bright); border-radius: 6px; background: rgba(255,255,255,0.05); color: var(--text); padding: 3px 5px; }
     .farm-row-icon { font-size: 14px; flex-shrink: 0; }
     .farm-row-name {
       flex: 1; min-width: 0; background: transparent; border: 1px solid transparent;

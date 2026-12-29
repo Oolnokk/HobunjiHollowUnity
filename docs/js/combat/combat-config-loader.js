@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261215reactableStagger1').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json', { cache: 'no-cache' }).then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -98,7 +98,7 @@
     ['js/clothing-weaving-system.js?v=20261227engraving5', () => Number(window.ClothingWeavingSystem?.version) >= 1],
     ['js/fur-hood-leatherworking.js?v=20261213coatInversion3', () => !!window.FurHoodLeatherworking],
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
-    ['js/inventory-character-effects.js?v=20261222h03dc4f3', () => Number(window.InventoryCharacterEffects?.version) >= 1],
+    ['js/inventory-character-effects.js?v=20261228h4f321ac', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261213flaskHolster2', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
     ['js/combat/technique-scrolls.js?v=20261227lockpick2932', () => !!window.TechniqueScrolls],
     ['js/combat/combat-vocalizations.js?v=20261213rootledootVoice2', () => Number(window.CombatVocalizations?.version) >= 9],
@@ -122,7 +122,7 @@
     ['js/sleep-passage-action-bridge.js?v=20261214constitutionAudit2', () => Number(window.HobunjiSleepPassageActionBridge?.version) >= 5],
     ['js/day-progress-review.js?v=20261204bonding1', () => Number(window.DayProgressReview?.version) >= 1],
     ['js/day-progress-review-relationship-ui.js?v=20261016h4aa30ec', () => Number(window.DayProgressReviewRelationshipUi?.version) >= 1],
-    ['js/menu-tab-icon-only.js?v=20261111worldProgress2', () => Number(window.HobunjiMenuTabIcons?.version) >= 1],
+    ['js/menu-tab-icon-only.js?v=20261228h81179a7', () => Number(window.HobunjiMenuTabIcons?.version) >= 1],
     ['js/npc-social-seating-bridge.js?v=20261225h441106d', () => !!window.HobunjiNpcSocialSeating],
     ['js/performance-loop-optimizations.js?v=20261203h51163af', () => !!window.HobunjiPerformanceLoopOptimizations],
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
@@ -137,7 +137,7 @@
     ['js/prone-motion-exclusivity.js?v=20261105perchAudit3', () => !!window.HobunjiProneMotionExclusivity],
     ['js/footing-damage-recovery-bridge.js?v=20261209proneTiming2', () => !!window.HobunjiFootingDamageRecovery],
     ['js/combat/combat-grehlr-burrow.js?v=20261214wildlifeFinal14', () => !!window.HobunjiGrehlrBurrow],
-    ['js/combat/combat-grehlr-stink.js?v=20261215animalBalanceAudit2', () => !!window.HobunjiGrehlrStink],
+    ['js/combat/combat-grehlr-stink.js?v=20261228hc3ddbe2', () => !!window.HobunjiGrehlrStink],
     ['js/combat/combat-corroded-health.js?v=20261214constitutionAudit2', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
     ['js/combat/combat-death-mark.js?v=20261213comboEnchant3', () => !!window.HobunjiDeathMark],

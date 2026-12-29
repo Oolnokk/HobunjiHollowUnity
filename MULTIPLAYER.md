@@ -610,9 +610,20 @@ durable patch/receipt mechanism used for crops covers both barn troughs and
 production queues. An existing active delivery escrow or live claim is never
 stolen. Livestock work outranks processing, which outranks crop work; at most
 one logical job per inactive household per represented hour, with meals first.
-Small furniture processors (aging/timed batches), child care, adoption/name
-prompts and more complete NPC schedules are still pending, as are household
-access and cabin expansion.
+**Stage 7 (implemented in part; draft):** Reconciled main at fbabc34,
+including the new livestock breeding and combat changes. Inactive household
+assignments now cover ordinary timed processing furniture and aging vessels
+using the same recipe resolver, game-hour deadlines, input quality and work
+budget as the active station. Mixed furniture/building patches are recovered
+together from a single paid receipt; collection removes only the saved job,
+not the placement or rotation. Squeezing starts require a housed Small
+livestock worker or an available, non-infant saved child assigned to the vat.
+Existing collection plans retain their exact amount and grade; otherwise a
+detached worker uses the input grade/yield without another character's perks.
+Existing delivery escrow is not taken over; multi-input tea remains manual.
+Dedicated inactive child dew-pile gathering and other child care, adoption/name
+prompts and fuller NPC schedules are still pending, as are household access
+and cabin expansion.
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

@@ -1875,29 +1875,36 @@
     return added;
   }
 
+  const AFFLICTION_FAMILY_PERK = Object.freeze({ damage: 'empowerDamageEffects', control: 'empowerControlEffects', offensiveDebuff: 'empowerOffensiveDebuffs', defensiveDebuff: 'empowerDefensiveDebuffs' }); // Shared by normal hits, contact mastery and Gear.
+  function attackAfflictionMultiplier(family, opts = {}, entity) {
+    const perkId = AFFLICTION_FAMILY_PERK[family];
+    const player = window.Combat?.deps?.player;
+    const playerSource = opts.attacker ? opts.attacker === player : !Object.hasOwn(opts, 'attacker') && entity !== player;
+    const rank = perkId ? (playerSource ? purchasedCombatRank(perkId) : opts.attacker?.def?.combatPerks?.[perkId] || 0) : 0;
+    let multiplier = 1 + rank * 0.12;
+    if (playerSource && opts.unscaledWeaponAfflictions) {
+      // Contact bonuses bypass the weapon damage adapter, so apply the complete group here.
+      multiplier *= combinedStatModifier(player, perkId ? ['outgoingAffliction', 'perk:' + perkId] : ['outgoingAffliction']);
+    } else if (perkId && playerSource) {
+      const direct = Number(opts.trinketAfflictionMultiplier); // The weapon adapter already applied the direct channel.
+      const hasDirect = Number.isFinite(direct) && direct > 0;
+      const keys = hasDirect ? ['outgoingAffliction', 'perk:' + perkId] : ['perk:' + perkId];
+      const gear = window.TrinketSystem?.combinedStatMultiplier?.(player, keys, hasDirect ? { outgoingAffliction: direct } : undefined) ?? 1;
+      multiplier *= gear / (hasDirect ? direct : 1);
+    }
+    return multiplier;
+  }
+
   function applyAttackAfflictions(entity, opts = {}) {
     if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     if (opts.afflictionBonuses) {
       const buildupAttackPower = attackPowerForAttack(opts); // One shared attack-power basis for all live hit adapters.
-      const FAMILY_PERK = { damage: 'empowerDamageEffects', control: 'empowerControlEffects', offensiveDebuff: 'empowerOffensiveDebuffs', defensiveDebuff: 'empowerDefensiveDebuffs' }; // Shared affliction family vocabulary for player and NPC attackers.
       for (const [id, mul] of Object.entries(opts.afflictionBonuses)) {
         const definition = AFFLICTIONS[id]; // Ranged weapon archetypes may register a 40× buildup alias for B'shuakauitl darts.
         if (!definition || !(mul > 0)) continue;
         const actualId = definition.rangedAliasFor && AFFLICTIONS[definition.rangedAliasFor] ? definition.rangedAliasFor : id; // Never store an internal alias as a separate, unspendable status.
         const aliasScale = actualId !== id ? Math.max(1, Number(definition.rangedScale) || 1) : 1; // Converts authored alias into the real affliction exactly once.
-        const perkId = FAMILY_PERK[AFFLICTIONS[actualId].family];
-        const player = window.Combat?.deps?.player; // Legacy anonymous player hits on creatures retain their old behavior; known NPCs use their own ranks.
-        const playerSource = opts.attacker ? opts.attacker === player : !Object.hasOwn(opts, 'attacker') && entity !== player; // Preserve explicit NPC/null source isolation.
-        const attackerRank = playerSource ? purchasedCombatRank(perkId) : opts.attacker?.def?.combatPerks?.[perkId] || 0;
-        let familyMul = perkId ? 1 + attackerRank * 0.12 : 1;
-        if (perkId && playerSource) {
-          const trinkets = window.TrinketSystem;
-          const direct = Number(opts.trinketAfflictionMultiplier); // Already applied by the weapon adapter, so only apply the incremental grouped factor.
-          const hasDirect = Number.isFinite(direct) && direct > 0;
-          const keys = hasDirect ? ['outgoingAffliction', 'perk:' + perkId] : ['perk:' + perkId];
-          const gear = trinkets?.combinedStatMultiplier?.(player, keys, hasDirect ? { outgoingAffliction: direct } : undefined) ?? 1;
-          familyMul *= gear / (hasDirect ? direct : 1);
-        }
+        const familyMul = attackAfflictionMultiplier(AFFLICTIONS[actualId].family, opts, entity);
         addAttackAffliction(entity, actualId, buildupAttackPower * mul * aliasScale * familyMul, opts); // Status buildup follows Attack Power, not the dart/club's Health damage.
       }
     }
@@ -2416,7 +2423,7 @@
     combatLifeVersion: actor => lifeVersions.get(actor) || 0, // Shared life token for pending combat opportunities.
     createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
     recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, isLastReceivedDirectImpact, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
-    applyAttackAfflictions, addAttackAffliction, showAttackEffect, applyRangedHeadshotMastery, // Shared with the Drunken Health live damage adapter.
+    applyAttackAfflictions, attackAfflictionMultiplier, footingLossMultiplier, addAttackAffliction, showAttackEffect, applyRangedHeadshotMastery, // Shared with the Drunken Health live damage adapter.
     convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.
     attackPowerForAttack, // Shared by the Drunken Health adapter and mobile combat diagnostics.
     tick,

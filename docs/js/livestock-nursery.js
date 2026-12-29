@@ -996,13 +996,6 @@
         row.remove();
         return;
       }
-      const select = row.querySelector('.farm-barn-select');
-      if (!select) return;
-      const first = select.options?.[0];
-      if (first && first.value === '' && first.textContent !== '🌿 Outdoors (no barn)') first.textContent = '🌿 Outdoors (no barn)';
-      const barnTitle = 'Adults without a barn keep roaming outside and lose happiness each night.';
-      if (select.title !== barnTitle) select.title = barnTitle;
-      [...select.options].forEach(option => { if (option.value === NURSERY_ID) option.remove(); });
     });
     renderBabyCompactList(container);
   }

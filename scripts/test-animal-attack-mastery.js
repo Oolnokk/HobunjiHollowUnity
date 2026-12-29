@@ -103,6 +103,8 @@ assert.equal(controls[0].value,'bio_poisonedHealth','invalid empty selection res
 assert.equal(saves,1,'invalid selection does not save');
 controls[0].listeners.change();assert.equal(saves,1,'unchanged selection does not save');
 assert.equal(editor.modifyHit(dog,0,100,{attacker:dog,animalAttackId:'guardCharge'}).opts.afflictionBonuses.poisonedHealth,.42);
+const scaledMastery=editor.modifyHit(dog,5,100,{attacker:dog,animalAttackId:'guardCharge',afflictionBonuses:{poisonedHealth:.3},companionOffense:{affliction:1.5},feyHypedShare:.5});
+assert(Math.abs(scaledMastery.opts.afflictionBonuses.poisonedHealth-(.3+.42*1.5*.5))<1e-12,'mastery coefficient scales once without rescaling already-scaled base afflictions');
 entry.level=12;
 const secondPanel=new Element('div');secondPanel.id='combatLoadoutPane';editor.appendUI(secondPanel,entry,[{id:'guardCharge',label:'Guard Charge'}],progress,{});
 controls=secondPanel.children[0].children.filter(el=>el.tag==='select');
@@ -140,6 +142,27 @@ const victim={health:100}, attack={attacker:a,animalMasteryId:'pounce',animalMas
 m.applyAccepted(victim,attack,10);
 m.applyAccepted(victim,attack,10); // Same target and attack are still on cooldown.
 assert.deepEqual(appliedStacks,[{id:'exposed',durationS:12,stacks:8}]);
+appliedStacks.length=0;
+const appliedBuildup=[], appliedInstant=[];
+w.ResourceSystem.addAffliction=(_target,id,amount)=>appliedBuildup.push([id,amount]);
+w.ResourceSystem.bleedOut=(_target,amount)=>appliedInstant.push(amount);
+const basic={...attack,animalMasteryId:'basic',animalMasteryEffects:{afflictions:{},quick:{bleedingHealth:.2},debuffs:[{id:'exposed',durationS:12,stacks:2}],instant:[{id:'bleedout',amount:1.9}]}};
+m.applyAccepted(victim,basic,10);
+m.applyAccepted(victim,basic,10);
+assert.deepEqual(appliedStacks,Array(2).fill({id:'exposed',durationS:12,stacks:2}),'basic bites build stacks for both hits even with an instant mastery');
+assert.deepEqual(appliedBuildup,Array(2).fill(['bleedingHealth',2]));
+assert.deepEqual(appliedInstant,[1.9,1.9],'basic bites convert capped Bleeding Health on every accepted contact');
+const signature={...attack,animalMasteryEffects:{afflictions:{},quick:{},debuffs:[],instant:[{id:'bleedout',amount:6}]}};
+const signatureVictim={health:100};
+m.applyAccepted(signatureVictim,signature,10);
+m.applyAccepted(signatureVictim,signature,10);
+assert.deepEqual(appliedInstant,[1.9,1.9,6],'the signature attack cooldown remains intact');
+const scaledBasic={...basic,companionOffense:{affliction:1.5},animalMasteryEffects:{afflictions:{bleedingHealth:.4},quick:{bleedingHealth:.2},debuffs:[],instant:[]}};
+m.applyAccepted(victim,scaledBasic,0);
+assert.deepEqual(appliedBuildup.slice(-2),[['bleedingHealth',6],['bleedingHealth',3]],'zero-damage contact and mastery burst both use sampled companion buildup');
+m.applyAccepted({...victim,health:0},basic,10);
+assert.equal(appliedStacks.length,2,'dead targets cannot build stacks');
+
 console.log('Animal attack mastery policy passed');
 
 // Use the real mastery catalog and a serialized pre-retirement Stable build.
@@ -174,6 +197,13 @@ console.log('Animal attack mastery policy passed');
     if(burst)assert.match(burst.desc,/4 seconds/);
     const bleedout=row.find(o=>o.quickBonusInstantEffect?.id==='bleedout');
     if(bleedout){assert.equal(bleedout.quickBonusInstantEffect.amount,6);assert.match(bleedout.desc,/6 existing/);}
+  }
+  for(const type of ['sharp','blunt','biological'])for(const rank of [2,4]){
+    const basics=mastery.row(type,'basic',rank);
+    for(const choice of basics){
+      if(choice.quickBonusAfflictions||choice.quickBonusDebuff)assert.doesNotMatch(choice.desc,/4 seconds/);
+      if(choice.quickBonusInstantEffect)assert.doesNotMatch(choice.desc,/4 seconds/);
+    }
   }
   assert.match(progression.getTree('opportunistJab','sharp')[0][0].desc,/condition-bonus/,'weapon conditional wording remains intact');
   for(const type of ['sharp','blunt'])for(let rank=1;rank<=5;rank++){
@@ -271,6 +301,7 @@ console.log('Retired companion mastery migration passed.');
   m.applyDirect(sprayer,{health:100},'grehlrStink',12);
   m.applyDirect(sprayer,{health:100},'grehlrStink',6);
   m.applyDirect(sprayer,{health:100},'grehlrStink',0);
-  assert.deepEqual(directEffects,[{id:'windedStamina',amount:12*.9},{id:'windedStamina',amount:6*.9}]);
+  m.applyDirect(sprayer,{health:100},'grehlrStink',6,.5,1.5);
+  assert.deepEqual(directEffects,[{id:'windedStamina',amount:12*.9},{id:'windedStamina',amount:6*.9},{id:'windedStamina',amount:6*.9*1.5}]);
 }
 console.log('Authored companion baseline passed.');

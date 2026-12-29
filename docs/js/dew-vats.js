@@ -322,6 +322,18 @@
   function assignedWorkerForVat(vatId, list = deps.loadWorldLivestock()) {
     return list.find(rec => rec.assignedVatId === vatId && _workerCanOperate(rec)) || externalWorkers.get(vatId) || null;
   }
+  function hasSavedVatWorker(world, activeId, vatId, day) {
+    // The inactive chore may load a vat only if its regular stomper requirement is satisfied.
+    const worker = assignedWorkerForVat(vatId, world.livestock || []);
+    if (worker && (!worker.familyWorker || !window.RomanceFamily?.isFamilyWorkUnavailable?.(worker.id))) return true;
+    for (const { homeId, romance } of window.FarmMembership.otherHouseholds(world, activeId)) {
+      if (homeId && !window.HousePieces?.cabinForHome?.(homeId)) continue;
+      const child = romance.family?.children?.find(entry => entry?.vatId === vatId && !entry.carryBy && !entry.followPlayer);
+      if (child && !window.NpcFollowing?.isCompanion?.(child.id)
+        && window.RomanceFamily?.savedMealEaters?.(romance, day).some(eater => eater.id === child.id)) return true;
+    }
+    return false;
+  }
   function findVatById(vatId) {
     for (const obj of deps.processingFurnitureObjects) if (obj.id === vatId) return obj;
     return null;
@@ -484,7 +496,7 @@
     drop,
     dropOnRandomOpenTile,
     vatCanAccept,
-    assignedWorkerForVat,
+    assignedWorkerForVat, hasSavedVatWorker,
     findVatById,
     findSqueezingVatById,
     assignToVat,

@@ -247,6 +247,7 @@ const clearContext = vm.createContext({
   _arcBd:{remove(){overlayRemovals++;}},_arcEls:[],_fadingEls:[],_arcSlots:[{data:{}}],_arcActive:0,_arcOpen:'item',
   _itemBtn:{style:{visibility:'hidden'}},deps:{toolBtn:{style:{visibility:'hidden'}}},
   clearInterval(){intervalStops++;},
+  _queueInfo(){}, // Detail-card reporting is not part of cleanup behavior.
 }); // A minimal model of the exact state left by a mid-scroll item wheel.
 vm.runInContext(clearSource,clearContext);
 vm.runInContext('_clearArc()',clearContext);
