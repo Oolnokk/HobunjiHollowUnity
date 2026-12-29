@@ -1813,6 +1813,7 @@
       }
     }
     activeObjectCrossfadeLoops.add(handle);
+    activePositionalCombat.add(handle); // Pending decodes belong to the same loading/intro cleanup owner as playing spatial voices.
     const cached=combatDecodedByUrl.get(url);
     if(cached?.buffer){begin(cached.buffer);return handle;}
     prepareCombatPositionalClip(url,true); // Shared bounded decode queue; no duplicate fetch or recurring frame poll.
@@ -2546,7 +2547,6 @@
     for (const playing of [...liveWingflapPlays]) releaseWingflapPlay(playing, true);
     for (const audio of activeSfx) audio.pause?.();
     activeSfx.clear();
-    for (const loop of activeObjectCrossfadeLoops) loop.stop(); // Includes pending decodes that do not yet have a spatial voice.
     for (const source of [...activePositionalCombat]) source.pause();
   }
 
@@ -2561,7 +2561,6 @@
     for (const playing of [...liveWingflapPlays]) releaseWingflapPlay(playing, true); // Intro mix cancels pending native wingbeats as well as live decoded sources.
     for (const audio of activeSfx) audio.pause?.();
     activeSfx.clear();
-    for (const loop of activeObjectCrossfadeLoops) loop.stop(); // Includes pending decodes that do not yet have a spatial voice.
     for (const source of [...activePositionalCombat]) source.pause(); // Intro wind must replace in-flight 3D weapon and impact tails too.
     window.AnimalVoiceIndependentPlayback?.stopAll?.();
     const context = window._footstepAudioCtx; // Pause synthesized/recorded Web Audio tails without routing the wind through the suspended context.
