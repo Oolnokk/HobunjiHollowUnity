@@ -54,6 +54,43 @@ for (const [part, materials] of [['outer', 1], ['inner', 1], ['hatch', 2]]) { //
   assert.deepStrictEqual(corners(merged[part]), corners(plain[part]), `${part}: every timber stays put with its own texture face`);
 }
 
+// Mixed static geometry: an unsupported multi-material mesh must not prevent
+// ordinary opaque meshes from merging, nor change the unsupported draw.
+{
+  const group=new THREE.Group(), material=new THREE.MeshBasicMaterial();
+  const a=new THREE.Mesh(new THREE.PlaneGeometry(),material);
+  const b=new THREE.Mesh(new THREE.PlaneGeometry(),material);
+  a.position.set(2,3,4);b.position.set(-2,1,3);
+  const unsupported=new THREE.Mesh(new THREE.BoxGeometry(),[material,material]);
+  const transparent=new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial({transparent:true}));
+  group.add(a,b,unsupported,transparent);group.updateMatrixWorld(true);
+  const before=corners(group);
+  assert.strictEqual(HousePieceGen.mergeStaticMeshes(group),false);
+  assert.strictEqual(HousePieceGen.mergeStaticMeshes(group,true),true);
+  group.updateMatrixWorld(true);
+  assert.strictEqual(meshes(group).length,3,'two matching opaque draws become one');
+  assert.strictEqual(unsupported.parent,group);
+  assert.strictEqual(transparent.parent,group);
+  assert.deepStrictEqual(corners(group),before,'partial batching preserves every vertex and UV');
+}
+
+// The fort batch's immutable local matrices follow a moved or tilted parent.
+{
+  window.HousePieceGen=HousePieceGen;
+  vm.runInContext(read('js/ruined-forts.js'),sandbox);
+  const g=new THREE.Group(), mat=new THREE.MeshBasicMaterial();
+  const a=new THREE.Mesh(new THREE.PlaneGeometry(),mat), b=new THREE.Mesh(new THREE.PlaneGeometry(),mat);
+  a.position.set(2,3,4);b.position.set(-2,1,3);
+  g.add(a,b);g.updateMatrixWorld(true);
+  const before=corners(g);
+  window.RuinedForts._test.batch(g);g.updateMatrixWorld(true);
+  assert.deepStrictEqual(corners(g),before,'freezing the local matrices does not move the geometry');
+  assert(meshes(g).every(mesh=>!mesh.matrixAutoUpdate),'static mesh local transforms are immutable');
+  g.position.x+=7;g.updateMatrixWorld(true);
+  const shifted=before.map(row=>{const parts=row.split(',');parts[0]=(Number(parts[0])+7).toFixed(3);return parts.join(',');}).sort();
+  assert.deepStrictEqual(corners(g),shifted,'world matrices still follow the parent');
+}
+
 // Every fixed fitting of a fort is then baked together, still without moving a vertex.
 const together = window.RuinedFortLocks.bakeTogether(THREE, merged.scene, [merged.outer, merged.inner, merged.hatch]);
 merged.scene.updateMatrixWorld(true);

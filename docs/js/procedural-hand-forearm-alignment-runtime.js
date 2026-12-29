@@ -27,7 +27,7 @@
   }
 
   function socketFor(record, side) {
-    return record.rig?.group?.getObjectByName?.(`${side}_hand_socket`) || null;
+    return record.rig?.getHandSocket?.(side) || record.rig?.group?.getObjectByName?.(`${side}_hand_socket`) || null;
   }
 
   function profileShoulder(record, side) {

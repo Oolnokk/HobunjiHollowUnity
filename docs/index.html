@@ -212,11 +212,11 @@
   <script src="js/path-brick-builder.js?v=20261205pathBricks1"></script>
   <script src="js/house-wall-fixtures.js?v=20261224h4fb3950"></script>
   <script src="js/house-balconies.js?v=20261224h2f784d1"></script>
-  <script src="js/HousePieceGen.js?v=20261227h5557594&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
+  <script src="js/HousePieceGen.js?v=20261229h5f6f52a&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
   <script src="js/interior-scene-builder.js?v=20261225h476ce67"></script>
   <script src="js/interior-ceilings.js?v=20261224h2d42616"></script>
   <script src="js/building-door.js?v=20261225h4bfbbe8"></script>
-  <script src="js/tile-pathfinding.js?v=20261214herdRoute7"></script>
+  <script src="js/tile-pathfinding.js?v=20261229hf375639"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
   <script src="js/ground-obstacle-avoidance.js?v=20261222h11392fe"></script>
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
@@ -333,7 +333,7 @@
        further down game.js. Doesn't touch the DOM (see player-vitals.js's
        comment above and the plan notes on that bug class). -->
   <script src="js/item-processing.js?v=20261219heb53ede"></script>
-  <script src="js/inventory-wheel-list.js?v=20261226h2f0e167"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
+  <script src="js/inventory-wheel-list.js?v=20261229hde3de65"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <!-- Non-blocking: a plain rel="stylesheet" here holds back every script below it until the third-party host answers, so a slow or
        blocked fonts.googleapis.com stalled the whole game startup. media="print" fetches without blocking; onload applies it (font-display:swap). -->
@@ -367,7 +367,7 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261227hed4b506"></script>
+  <script src="js/portrait-utils.js?v=20261229h72b4580"></script>
   <script src="js/portrait-breathing.js?v=20261214hed78731"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261216h9553a98"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
@@ -386,14 +386,14 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261227ha3538ec"></script>
+  <script src="js/held-action-animations.js?v=20261229hc3442b6"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261224hef9f95c"></script>
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261215bowShoulderAudit3"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261228h923b966"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261229h19c3c88"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261225h6716c04"></script>
   <script src="js/rig-map-change-reset.js?v=20261223h8ad5608"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
@@ -492,7 +492,7 @@
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-generation"></script>
   <script src="js/foliage-furniture-renderer.js?v=20261208lungeStream1"></script>
-  <script src="js/foliage-furniture-runtime.js?v=20261213branchLifecycle4"></script>
+  <script src="js/foliage-furniture-runtime.js?v=20261229h7687463"></script>
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
        scans an already-generated wilderness zone for a site instead of
        reserving one before generation; used by bandit camps. -->
@@ -596,7 +596,7 @@
   <script src="js/ruined-fort-locks.js?v=20261227h31fb0ee"></script>
   <script src="js/ruined-fort-traps.js?v=1"></script>
   <script src="js/ruined-fort-loot.js?v=20261228h53b01a3"></script>
-  <script src="js/ruined-forts.js?v=20261228hbf5d5d0"></script>
+  <script src="js/ruined-forts.js?v=20261229h8348a61"></script>
   <script src="js/ruined-fort-pets.js?v=20261225roofpets1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
@@ -1202,11 +1202,11 @@
   <script src="js/crop-growth.js?v=20261218h16b4aec"></script>
   <!-- Perception Mode: toggleable eagle-vision highlights + crop/livestock
        info lists (window.PerceptionMode; game.js calls init/update/renderOverlay). -->
-  <script src="js/perception-mask-renderer.js?v=20261205h81d49ca"></script>
+  <script src="js/perception-mask-renderer.js?v=20261229h77dce39"></script>
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261226hf15e298"></script>
   <script src="js/portrait-gpu-breathing.js?v=20261220h4d14b89"></script>
-  <script src="js/world-portrait-life.js?v=20261227h0be3ea7"></script>
+  <script src="js/world-portrait-life.js?v=20261229h304e887"></script>
   <script src="js/health-change-popups.js?v=20261212regenTimer1"></script>
   <script>delete document.body.dataset.hobunjiBootShell; window.HobunjiBootSplash?.mark('Building game interface');</script> <!-- Original body boundary. -->
   <!-- Game world -->
@@ -3437,7 +3437,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261229ha005d87"></script>
+  <script src="game.js?v=20261229h5d041a9"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

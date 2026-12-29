@@ -281,7 +281,7 @@
     let disposed = false;
 
     function socketFor(side) {
-      return cachedHandSocket(rig.group, side);
+      return rig.getHandSocket?.(side) || cachedHandSocket(rig.group, side);
     }
 
     function weightsFor(side) {

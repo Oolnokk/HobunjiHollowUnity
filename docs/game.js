@@ -2013,10 +2013,13 @@
         };
       }
       window.PackRecent = createPackRecent();
+      let inventoryMembershipRevision = 0; // Item wheel membership validation; ordinary count changes do not invalidate it.
       const inventory = new Proxy({ ...STARTING_INVENTORY }, {
         set(target, key, value) {
           const before = Number(target[key]) || 0;
+          const wasOwned = typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0; // Wheel membership before assignment.
           const applied = Reflect.set(target, key, value);
+          if (applied && wasOwned !== (typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0)) inventoryMembershipRevision++;
           const delta = (Number(value) || 0) - before;
           if (applied && delta && window.__hobunjiGameStarted && typeof key === 'string' && key !== 'gold') {
             if (delta > 0) {
@@ -2038,9 +2041,16 @@
           return applied;
         },
         deleteProperty(target, key) {
+          const wasOwned = typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0; // Detect removal of a positive stack.
           const applied = Reflect.deleteProperty(target, key); // Direct stack deletions also retire their Recent entries.
+          if (applied && wasOwned) inventoryMembershipRevision++;
           if (applied && typeof key === 'string') window.PackRecent.forget('item', key);
           return applied;
+        },
+        defineProperty(target, key, descriptor) {
+          const applied = Reflect.defineProperty(target, key, descriptor); // Rare descriptor-level edits must not bypass membership invalidation.
+          if (applied) inventoryMembershipRevision = ('get' in descriptor || 'set' in descriptor) ? NaN : inventoryMembershipRevision + 1;
+          return applied; // Accessors may change their value externally: disable revision caching thereafter.
         },
       });
 
@@ -20590,7 +20600,8 @@
         },
       }); // Physical Pack trinkets are registered into character Gear through an atomic transaction.
       window.InventoryWheelList.init({ inventory, ITEM_DEFS, inventoryItems, getInventoryStackKeys,
-        getManualHeldItem: () => manualHeldItem, getFrameSerial: () => gameFrameSerial });
+        getManualHeldItem: () => manualHeldItem, getFrameSerial: () => gameFrameSerial,
+        getMembershipRevision: () => inventoryMembershipRevision });
 
       function getActiveInventoryItem(stacks = getInventoryStackItems()) {
         // Used by planting, shipping-box quick deposit, HUD, and item scroll.

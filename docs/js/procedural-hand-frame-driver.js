@@ -1168,7 +1168,7 @@
     for (const side of ['left', 'right']) {
       const group = record.rig?.group; // The owning rig builds left/right sockets as direct children.
       const name = side + '_hand_socket';
-      const socket = group?.children?.find(child => child.name === name) || group?.getObjectByName?.(name); // Legacy/nested authoring hosts retain recursive discovery.
+      const socket = record.rig?.getHandSocket?.(side) || group?.children?.find(child => child.name === name) || group?.getObjectByName?.(name); // Legacy/nested authoring hosts retain recursive discovery.
       if (!socket?.parent) continue;
       compositor.setSolvedBase(socket, 'position', socket.position);
       compositor.setSolvedBase(socket, 'quaternion', socket.quaternion); // The complete scale-free shoulder/grip solve is the neutral orientation.

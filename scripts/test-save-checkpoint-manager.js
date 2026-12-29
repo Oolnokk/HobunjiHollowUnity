@@ -230,6 +230,15 @@ const vm = require('node:vm');
   assert.equal(statsBuilds()-beforeStats,1,'browser manual record builds checkpoint stats exactly once');
   assert.equal(manualResult.record.stats.bytes,JSON.stringify(manualResult.record.snapshot,(k,v)=>k==='_mesh'?undefined:v).length,'native size is identical to the original canonical replacer');
   assert.ok(window.__hobunjiSaveCheckpointDebug.snapshot().checkpointNativeSizePasses>0);
+  const sizeBefore=window.__hobunjiSaveCheckpointDebug.snapshot();
+  const safeSnapshot=manualResult.record.snapshot;
+  assert.equal(api.evaluateSnapshotForFolderWrite(safeSnapshot,{canonicalPayloadLength:JSON.stringify(safeSnapshot).length}).ok,true);
+  const sizeAfter=window.__hobunjiSaveCheckpointDebug.snapshot();
+  assert.equal(sizeAfter.checkpointSizeReuses,sizeBefore.checkpointSizeReuses+1,'known exact size avoids another JSON pass');
+  assert.equal(sizeAfter.checkpointNativeSizePasses,sizeBefore.checkpointNativeSizePasses,'no native full snapshot serialization for this guard');
+  const smaller=JSON.parse(JSON.stringify(safeSnapshot));smaller.meta.characters=[];
+  assert.equal(api.evaluateSnapshotForFolderWrite(smaller,{canonicalPayloadLength:JSON.stringify(smaller).length}).ok,false,'entity-count guard still applies with exact size reuse');
+
   assert.equal(flushes, 1, 'manual save flushes runtime farm/member data before snapshotting');
   assert.ok(store.has('hobunjiSaveCheckpoint.manual.v1'));
   assert.equal(store.has('hobunjiSaveCheckpoint.auto.v1'), false, 'manual save does not overwrite rolling autosave');

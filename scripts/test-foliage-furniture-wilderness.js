@@ -118,6 +118,16 @@ runtime.init({
   assert(runtime.blocksPoint('map_test', 4.5, 5.5));
   assert(runtime.blocksPoint('map_test', 8.5, 10.5));
   assert(!runtime.blocksPoint('map_test', 7.5, 10.5));
+  assert(!runtime.blocksPoint('map_test',9,10),'upper footprint boundary is exclusive');
+  const fractional = [{id:'fractional',sourceObjectType:'stump',col:-1.25,row:-0.5,footprintW:1,footprintD:1}];
+  layouts.set('fractional',{wildernessFoliageFurniture:fractional});
+  for(let x=-2;x<=1;x+=0.125) for(let z=-1;z<=1;z+=0.125){
+    const expected=x>=-1.25&&x<-.25&&z>=-.5&&z<.5;
+    assert.equal(runtime.blocksPoint('fractional',x,z),expected,'fractional and negative tile index matches exact footprint');
+  }
+  runtime.disposeMap('fractional');
+  layouts.set('fractional',{wildernessFoliageFurniture:[]});
+  assert(!runtime.blocksPoint('fractional',-1,-.25),'eviction destroys stale footprint index');
   const logObject = runtime.objectAt('map_test', 8, 10);
   assert(logObject?.foliageFurniture);
   assert.equal(logObject.getButtons().length, 2);

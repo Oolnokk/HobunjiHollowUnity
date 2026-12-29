@@ -1380,7 +1380,7 @@
     global.BrickTopCoat?.apply(group, opts.topCoat, { owned: farm, ownedShingles: farm || !!opts.shingleMaterial });
   }
 
-  function _mergeStaticShingles(faceGroup) {
+  function _mergeStaticShingles(faceGroup, partialOpaque = false) {
     faceGroup.updateMatrixWorld(true);
     var toFace = new THREE.Matrix4().copy(faceGroup.matrixWorld).invert();
     var buckets = [], byKey = {}, ok = true;
@@ -1389,15 +1389,23 @@
       for (var n = o; n && n !== faceGroup; n = n.parent) if (n.visible === false) return;
       var g = o.geometry, mat = o.material;
       if (!g || !g.isBufferGeometry || !mat || Array.isArray(mat) || o.isInstancedMesh || o.isSkinnedMesh ||
-          (g.groups && g.groups.length) || Object.keys(g.morphAttributes || {}).length || !g.getAttribute('position')) { ok = false; return; }
+          (g.groups && g.groups.length) || Object.keys(g.morphAttributes || {}).length || !g.getAttribute('position')) { if (!partialOpaque) ok = false; return; }
       var names = Object.keys(g.attributes).sort();
-      for (var i = 0; i < names.length; i++) if (g.attributes[names[i]].isInterleavedBufferAttribute) { ok = false; return; }
-      var key = mat.uuid + '|' + names.join(',') + '|' + (g.index ? 'i' : 'n') + '|' + o.layers.mask + '|' + o.castShadow + o.receiveShadow + '|' + o.renderOrder;
+      for (var i = 0; i < names.length; i++) if (g.attributes[names[i]].isInterleavedBufferAttribute) { if (!partialOpaque) ok = false; return; }
+      // A fort containing one unsupported mesh used to defeat the whole batch.
+      // On the explicit fallback path leave transparent, clipped, or custom
+      // draws untouched; merge only matching ordinary opaque static meshes.
+      if (partialOpaque && (mat.transparent || !mat.depthWrite || !mat.depthTest || mat.blending !== THREE.NormalBlending ||
+          g.drawRange.start !== 0 || g.drawRange.count < (g.index?.count ?? g.getAttribute('position').count) ||
+          o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || o.onAfterRender !== THREE.Object3D.prototype.onAfterRender)) return;
+      var attributeKey = partialOpaque ? names.map(name => { var a = g.attributes[name]; return name + ':' + a.itemSize + ':' + a.normalized + ':' + a.array.constructor.name; }).join(',') : names.join(',');
+      var key = mat.uuid + '|' + attributeKey + '|' + (g.index ? 'i' : 'n') + '|' + o.layers.mask + '|' + o.castShadow + o.receiveShadow + '|' + o.renderOrder;
       var b = byKey[key];
       if (!b) { b = byKey[key] = { mesh: o, names: names, items: [] }; buckets.push(b); }
       b.items.push(o);
     });
-    if (!ok || !buckets.length) return;
+    if (partialOpaque) buckets = buckets.filter(b => b.items.length > 1); // Don't create replacement geometry for a singleton.
+    if (!ok || !buckets.length) return false;
 
     var m = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3();
     var merged = buckets.map(function (b) {
@@ -1462,8 +1470,14 @@
       mesh.userData = Object.assign({}, src.userData, { mergedShingleCount: b.items.length });
       return mesh;
     });
-    for (var c = faceGroup.children.length - 1; c >= 0; c--) faceGroup.remove(faceGroup.children[c]);
+    if (partialOpaque) {
+      // The unsupported portion keeps both its original objects and parents.
+      buckets.forEach(b => b.items.forEach(o => o.parent.remove(o)));
+    } else {
+      for (var c = faceGroup.children.length - 1; c >= 0; c--) faceGroup.remove(faceGroup.children[c]);
+    }
     merged.forEach(function (mesh) { faceGroup.add(mesh); });
+    return true;
   }
 
   // ── buildGroupFromPiece ─────────────────────────────────────────────────────

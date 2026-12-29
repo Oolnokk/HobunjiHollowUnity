@@ -142,6 +142,7 @@
 
   function breathFrameComposer(composer, expression, step) {
     const fixed = Object.create(composer);
+    fixed.hobunjiFixedBreathingOf = composer; // The canonical, quantized warp can safely share identical hood pixels.
     fixed.getExpression = () => expression;
     fixed.getOverlayOnlyPoints = () => null;
     fixed.getInterpolatedPoints = (speciesId, gender) => {

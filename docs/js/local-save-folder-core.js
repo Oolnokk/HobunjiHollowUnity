@@ -527,7 +527,7 @@
     finally { window.GameplayHitchRecorder?.endActivity?.(token,raw?.length); }
   }
 
-  async function prepareChangedFiles(meta, layouts) {
+  async function prepareChangedFiles(meta, layouts, privateSnapshot = null) {
     const committed = _committedFileState; // Existing canonical digests let unchanged entities be serialized exactly once.
     const stamp = writerProvenance(); // Per-entity stamps are applied only when the canonical entity's data actually changed.
     const digests = new Map(); // Expected file fingerprints, including new/removed entities.
@@ -535,6 +535,16 @@
     const byId = entries => new Map((entries || []).filter(entry => entry?.id).map(entry => [String(entry.id), entry])); // Durable records for preserving prior per-entity writer metadata.
     const previousCharacters = byId(_lastKnownFolderMeta?.characters); // Character provenance must survive unrelated saves.
     const previousWorlds = byId(_lastKnownFolderMeta?.worlds); // World provenance must survive unrelated saves.
+    // Detached runtime captures are plain JSON. Count the exact serialized
+    // entity lengths while hashing, then serialize only their small envelope.
+    // A legacy _mesh anywhere still requires the checkpoint's original replacer.
+    let envelope = committed && privateSnapshot && {
+      ...privateSnapshot,
+      meta: { ...meta, characters: meta.characters.map(() => null), worlds: meta.worlds.map(() => null) },
+      farmLayouts: { ...layouts },
+    }; // Never mutate the actual snapshot.
+    let mayReferenceMotifs = false; // Exact JSON property-name check; only the private metadata envelope may prove absence.
+    let payloadAdjustment = 0; // Difference between each JSON payload and its null placeholder.
     const visit = async (dirName, filename, value, previous = null) => {
       const key = fileKey(dirName, filename);
       if (stamp && (dirName === CHARACTERS_DIR || dirName === WORLDS_DIR)) {
@@ -561,6 +571,16 @@
           digest = await contentFingerprintSliced(raw);
         }
       }
+      if (envelope) {
+        if (dirName !== FARM_LAYOUTS_DIR && raw.includes('"customMotifId":')) mayReferenceMotifs = true;
+        if (raw.includes('"_mesh":')) envelope = null;
+        else if (dirName === FARM_LAYOUTS_DIR) {
+          envelope.farmLayouts[value.worldId] = null;
+          payloadAdjustment += raw.length - JSON.stringify({ worldId: value.worldId, layout: null }).length;
+        } else {
+          payloadAdjustment += raw.length - 4;
+        }
+      }
       digests.set(key, digest);
       if (oldDigest !== digest) changed = true;
     };
@@ -576,7 +596,14 @@
       if (!world?.id || !Object.prototype.hasOwnProperty.call(layouts, world.id)) continue;
       await visit(FARM_LAYOUTS_DIR, farmLayoutFilename(world.id), { worldId: world.id, layout: layouts[world.id] });
     }
-    return committed ? { digests, changed: changed || digests.size !== committed.size } : null;
+    let canonicalPayloadLength; // Optional exact checkpoint size, not a substitute for the other integrity checks.
+    let noReferencedMotifs = false; // Fall back to full motif discovery if any part of the envelope was ineligible.
+    if (envelope) {
+      const shell = JSON.stringify(envelope);
+      if (!shell.includes('"_mesh":')) canonicalPayloadLength = shell.length + payloadAdjustment;
+      noReferencedMotifs = !mayReferenceMotifs && !shell.includes('"customMotifId":');
+    }
+    return committed ? { digests, changed: changed || digests.size !== committed.size, canonicalPayloadLength, noReferencedMotifs } : null;
   }
 
   async function writeTrackedFile(dirHandle, dirName, filename, payload, delta, next, work) {
@@ -1183,7 +1210,7 @@
     const guard = window.HobunjiSaveCheckpoints?.evaluateSnapshotForFolderWrite; // Shared checkpoint heuristic blocks canonical writes before any folder file changes.
     if (typeof guard !== 'function') return null;
     try {
-      const result = guard(snapshot, { automatic: !!options.automatic, recoveryKind: options.recoveryKind || 'auto' });
+      const result = guard(snapshot, { automatic: !!options.automatic, recoveryKind: options.recoveryKind || 'auto', canonicalPayloadLength: options.canonicalPayloadLength });
       return result?.ok === false ? (result.warning || 'recovery checkpoint integrity guard rejected this save') : null;
     } catch (error) {
       return `recovery checkpoint integrity check failed: ${String(error?.message || error)}`;
@@ -1288,7 +1315,7 @@
       if (_handle.beginDriveCommit || !(force && recoveryKind === 'restore')) await assertNoInterruptedNativeCommit();
       const driveVerified = _handle.assertDriveUnchanged ? await _handle.assertDriveUnchanged() : false; // Verify every Drive revision before any canonical write.
       if (force) _committedFileState = null; // Forced recovery replaces bytes, never trusts stale incremental hashes.
-      const delta = await prepareChangedFiles(meta, farmLayouts); // Compare the captured live snapshot, not only browser cache keys.
+      const delta = await prepareChangedFiles(meta, farmLayouts, capturedHere ? saveSnapshot : null); // Compare the captured live snapshot, not only browser cache keys.
       if (automatic && !force && recoveryKind === 'auto' && !_recoveryNeedsRefresh && delta && !delta.changed && !_lastError
         && (driveVerified || (await canonicalFilesUnmodified() && await farmLayoutFilesUnmodified()))) {
         _lastSaveWork = { written: 0, unchanged: delta.digests.size };
@@ -1352,7 +1379,7 @@
             return getStatus();
           }
         }
-        const checkpointRisk = checkpointIntegrityRisk(saveSnapshot, { automatic, force, recoveryKind }); // Farm-specific inventory/storage/livestock reset detection runs before canonical writes.
+        const checkpointRisk = checkpointIntegrityRisk(saveSnapshot, { automatic, force, recoveryKind, canonicalPayloadLength: delta?.canonicalPayloadLength }); // Farm-specific inventory/storage/livestock reset detection runs before canonical writes.
         if (checkpointRisk) {
           _lastDataLossRisk = checkpointRisk;
           _lastError = `Skipped saving to the folder: ${checkpointRisk}. Use recovery or force an intentional overwrite.`;
@@ -1379,7 +1406,11 @@
       _lastPatternMirror = null;
       const mirrorReferencedMotifs = window.MotifStore?.mirrorReferencedMotifs;
       if (typeof mirrorReferencedMotifs === 'function') {
-        try { _lastPatternMirror = await mirrorReferencedMotifs(meta); }
+        try {
+          _lastPatternMirror = delta?.noReferencedMotifs
+            ? { referenced: 0, mirrored: 0, missing: 0, failed: 0 }
+            : await mirrorReferencedMotifs(meta);
+        }
         catch (error) { _lastPatternMirror = { error: String(error?.message || error) }; }
       }
 

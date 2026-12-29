@@ -52,6 +52,20 @@ assert.equal(treeChunk.visible, true, 'a chunk with a shell-tagged descendant st
 assert.equal(plainChunk.visible, false, 'a chunk with nothing shell-tagged is skipped in the outline pass');
 end();
 
+// A transient perception layer added after union collection protects its
+// exact scene root; unrelated static scenery can still be skipped.
+{
+  const selected = chunk(WORLD), unrelated = chunk(WORLD);
+  const sc = {children:[selected,unrelated]};
+  P.beginFrame(sc);
+  selected.children[0].children[0].layers.mask |= (1<<25);
+  const done = P.beginPass(sc, 1<<25, new Set([selected]));
+  assert.equal(selected.visible,true,'transient selected mesh root stays visible');
+  assert.equal(unrelated.visible,false,'unrelated cached static root pruned');
+  done();
+  assert.equal(unrelated.visible,true,'restore after mask');
+}
+
 // A changed direct child count fails open until the next revalidation sees the new content.
 plainChunk.children.push(node(PNG));
 end = P.beginPass(scene, PNG);

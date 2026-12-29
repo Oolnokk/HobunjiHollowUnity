@@ -469,8 +469,9 @@
     return JSON.stringify(snapshot || null, (key, value) => key === '_mesh' ? undefined : value).length;
   }
 
+  let checkpointSizeReuses = 0; // Full snapshot JSON passes avoided using exact folder delta lengths.
   let checkpointStatsBuilds = 0; // Diagnostic: number of full checkpoint statistics serializations.
-  function checkpointStats(snapshot) {
+  function checkpointStats(snapshot, canonicalPayloadLength) {
     checkpointStatsBuilds++;
     const meta = snapshot?.meta || {};
     const ids = activeIds();
@@ -479,8 +480,10 @@
     const member = world?.members?.[ids.characterId] || null;
     const memberInventory = member?.nonGearInventory || {};
     const worldStorage = world?.storage || {};
+    const reuseSize = Number.isSafeInteger(canonicalPayloadLength) && canonicalPayloadLength > 0; // Only supplied by the detached folder capture.
+    if (reuseSize) checkpointSizeReuses++;
     return {
-      bytes: checkpointPayloadBytes(snapshot),
+      bytes: reuseSize ? canonicalPayloadLength : checkpointPayloadBytes(snapshot),
       canonicalBytes: true, // Marks bytes as already excluding runtime-only _mesh payloads so integrityRisk can trust it instead of re-serializing the baseline every autosave.
       characterCount: (meta.characters || []).length,
       worldCount: (meta.worlds || []).length,
@@ -578,7 +581,7 @@
     return readSlot('auto') || readSlot('mapChange') || readSlot('manual') || readSlot('campfire');
   }
 
-  function evaluateSnapshotForFolderWrite(snapshot, { recoveryKind = 'auto', force = false, automatic = false } = {}) {
+  function evaluateSnapshotForFolderWrite(snapshot, { recoveryKind = 'auto', force = false, automatic = false, canonicalPayloadLength } = {}) {
     if (recoveryKind === 'restore') return { ok: true };
     if (restoreInProgress) return { ok: false, deferred: true, warning: 'Recovery is in progress.' };
     if (force) return { ok: true };
@@ -587,7 +590,9 @@
       lastAction = 'folder-write-deferred-hydration';
       return { ok: false, deferred: true, warning: 'gameplay state is still hydrating; automatic folder save is paused' };
     }
-    const risk = integrityRisk(baselineRecord(), snapshot);
+    const baseline = baselineRecord(); // Avoid stats work when no prior checkpoint exists.
+    const risk = integrityRisk(baseline, snapshot, baseline?.snapshot && canonicalPayloadLength !== undefined
+      ? checkpointStats(snapshot, canonicalPayloadLength) : null);
     if (!risk) return { ok: true };
     lastIntegrityWarning = risk;
     lastAction = 'folder-write-blocked-integrity';
@@ -1679,7 +1684,7 @@
       folderRecoveryWrites,
       browserMirrorsSkipped,
       browserCheckpointParses,
-      checkpointStatsBuilds, checkpointNativeSizePasses, checkpointLegacySizePasses,
+      checkpointStatsBuilds, checkpointNativeSizePasses, checkpointLegacySizePasses, checkpointSizeReuses,
       browserFingerprintDeferred: lastAutosaveFingerprint === null, // True while folder-owned recovery avoids browser-only serialization.
       autosaveScheduler: window.HobunjiAutosaveScheduler?.getStatus?.() || null,
       committedRecoveryMirrors,
