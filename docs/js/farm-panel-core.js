@@ -1135,6 +1135,7 @@
       renderFarmBuildings();
     };
     if (entry.homeId) {
+      if (entry.stage === 'built') mk('Rotate Roof', () => afterAction(deps.rotateHouseRoof(entry.id)));
       if (entry.pieceKey === 'starter') return; // The starter retains the fixed exterior entrance.
       if (entry.stage === 'foundation') mk('Build', () => afterAction(deps.buildHousePiece(entry.id)));
       mk('Rotate 90°', () => afterAction(deps.rotateHousePiece(entry.id)));
@@ -1219,14 +1220,16 @@
     const wrap = document.getElementById('houseLayoutArchitecture');
     if (!wrap) return;
     wrap.innerHTML = '';
-    if (!deps.hasFarmPermission('alterFarm') || !_ownHouseLayoutPieces().some(piece => !piece.homeId)) return;
+    const rooms = _ownHouseLayoutPieces(); // The editor only exposes fixtures belonging to this residence.
+    if (!deps.hasFarmPermission('alterFarm') || !rooms.length) return;
+    const cabin = !!rooms[0].homeId;
     const title = document.createElement('div');
     title.className = 'house-layout-section-title';
     title.textContent = 'Architecture';
     wrap.appendChild(title);
     const toggles = document.createElement('div');
     toggles.className = 'house-layout-actions';
-    [['entrance', '🚪 Entrance'], ['chimney', '🧱 Chimney'], ['remove', '🗑 Remove']].forEach(([mode, label]) => {
+    (cabin ? [['chimney', '🧱 Chimney'], ['remove', '🗑 Remove']] : [['entrance', '🚪 Entrance'], ['chimney', '🧱 Chimney'], ['remove', '🗑 Remove']]).forEach(([mode, label]) => {
       const btn = document.createElement('button');
       btn.className = 'settings-small-btn';
       const armed = _houseLayoutFeatureMode === mode;
@@ -1238,7 +1241,7 @@
       toggles.appendChild(btn);
     });
     wrap.appendChild(toggles);
-    const fixtures = deps.getHouseFixtureInventory();
+    const fixtures = deps.getHouseFixtureInventory(rooms[0].homeId || null);
     if (fixtures.length) {
       const entranceCount = fixtures.filter(f => f.type === 'entrance').length;
       const chimneyCount = fixtures.filter(f => f.type === 'chimney').length;

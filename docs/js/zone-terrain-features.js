@@ -59,33 +59,41 @@
       return n ? sum / n : null;
     };
 
-    const pos = [], uv = [], idx = [];
-    let vi = 0;
-    for (const [c, r] of rampCells) {
-      const fallback = deps.NORMAL_TOP + (zGrid[r][c].rampElevation || 0) * deps.PLATEAU_UNIT;
-      const y00 = cornerY(c, r)     ?? fallback;
-      const y10 = cornerY(c+1, r)   ?? fallback;
-      const y01 = cornerY(c, r+1)   ?? fallback;
-      const y11 = cornerY(c+1, r+1) ?? fallback;
-      pos.push(c,y00,r,  c+1,y10,r,  c,y01,r+1,  c+1,y11,r+1);
-      uv.push(c,r,  c+1,r,  c,r+1,  c+1,r+1); // world-space (X,Z), same convention as _mergeTileGeos
-      idx.push(vi,vi+2,vi+3, vi,vi+3,vi+1); vi += 4;
-    }
+    // Road ramps are paved (js/terrain-geometry.js) over grass, like level paths.
+    const build = (cells, type) => {
+      if (!cells.length) return [];
+      const pos = [], uv = [], idx = [];
+      let vi = 0;
+      for (const [c, r] of cells) {
+        const fallback = deps.NORMAL_TOP + (zGrid[r][c].rampElevation || 0) * deps.PLATEAU_UNIT;
+        const y00 = cornerY(c, r)     ?? fallback;
+        const y10 = cornerY(c+1, r)   ?? fallback;
+        const y01 = cornerY(c, r+1)   ?? fallback;
+        const y11 = cornerY(c+1, r+1) ?? fallback;
+        pos.push(c,y00,r,  c+1,y10,r,  c,y01,r+1,  c+1,y11,r+1);
+        uv.push(c,r,  c+1,r,  c,r+1,  c+1,r+1); // world-space (X,Z), same convention as _mergeTileGeos
+        idx.push(vi,vi+2,vi+3, vi,vi+3,vi+1); vi += 4;
+      }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(new THREE.BufferAttribute(idx.length > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
-    deps.displaceZoneGeometry(geo, mapId);
-    geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, deps.resolveTileMat(mapId, deps.TileType.PATH));
-    mesh.receiveShadow = true;
-    mesh.userData.wildernessChunkOwnsGeometry = true;
-    zScene.add(mesh);
-    deps.markTerrainEdgeId(mesh, deps.terrainCategoryFor(deps.TileType.PATH));
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(new THREE.BufferAttribute(idx.length > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
+      deps.displaceZoneGeometry(geo, mapId);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, deps.resolveTileMat(mapId, type));
+      mesh.receiveShadow = true;
+      mesh.userData.wildernessChunkOwnsGeometry = true;
+      zScene.add(mesh);
+      deps.markTerrainEdgeId(mesh, deps.terrainCategoryFor(type));
+      return [mesh];
+    };
 
     console.log(`%c[zone:${mapId}] ramp mesh built: ${rampCells.length} tile(s)`, 'color:#22c55e;font-weight:bold');
-    return [mesh];
+    return [
+      ...build(rampCells.filter(([c, r]) => !zGrid[r][c].road), deps.TileType.PATH),
+      ...build(rampCells.filter(([c, r]) => zGrid[r][c].road), deps.TileType.GRASS),
+    ];
   }
 
   // Ramp side curtains: a 1-tile sloped skirt on every cell flagged `rampCurtain`
@@ -108,41 +116,53 @@
       let sum = 0, n = 0;
       for (const [dc, dr] of [[0,0],[-1,0],[0,-1],[-1,-1]]) {
         const t = zGrid[cj + dr]?.[ci + dc];
-        if (t && t.type === deps.TileType.RAMP) { sum += deps.NORMAL_TOP + (t.rampElevation || 0) * deps.PLATEAU_UNIT; n++; }
+        if (t && (t.type === deps.TileType.RAMP || t.road)) { // Level road tiles hold their edge of the skirt too.
+          sum += deps.NORMAL_TOP + (t.type === deps.TileType.RAMP ? t.rampElevation || 0 : t.elevTier || 0) * deps.PLATEAU_UNIT; n++;
+        }
       }
       return n ? sum / n : fallback;
     };
 
-    const pos = [], uv = [], idx = [];
-    let vi = 0;
-    for (const [c, r] of cells) {
+    // Beside a road the skirt is a cliff face: steep cells take the plateau's stone.
+    const corners = ([c, r]) => {
       const ground = deps.NORMAL_TOP + (zGrid[r][c].elevTier || 0) * deps.PLATEAU_UNIT;
-      const y00 = cornerY(c, r, ground);
-      const y10 = cornerY(c + 1, r, ground);
-      const y01 = cornerY(c, r + 1, ground);
-      const y11 = cornerY(c + 1, r + 1, ground);
-      pos.push(c, y00, r,  c + 1, y10, r,  c, y01, r + 1,  c + 1, y11, r + 1);
-      uv.push(c,r,  c+1,r,  c,r+1,  c+1,r+1); // world-space (X,Z), same convention as _mergeTileGeos
-      idx.push(vi, vi + 2, vi + 3, vi, vi + 3, vi + 1); vi += 4;
-    }
+      return [cornerY(c, r, ground), cornerY(c + 1, r, ground), cornerY(c, r + 1, ground), cornerY(c + 1, r + 1, ground)];
+    };
+    const byRoad = (c, r) => [[1,0],[-1,0],[0,1],[0,-1]].some(([dc, dr]) => zGrid[r + dr]?.[c + dc]?.road);
+    const stone = cells.filter(cell => { const y = corners(cell); return Math.max(...y) - Math.min(...y) > 0.9 && byRoad(...cell); });
+    const stoneSet = new Set(stone);
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(new THREE.BufferAttribute(idx.length > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
-    deps.displaceZoneGeometry(geo, mapId);
-    geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, deps.resolveTileMat(mapId, deps.TileType.GRASS));
-    mesh.receiveShadow = true;
-    mesh.userData.wildernessChunkOwnsGeometry = true;
-    zScene.add(mesh);
-    deps.markTerrainEdgeId(mesh, deps.terrainCategoryFor(deps.TileType.GRASS));
+    const build = (list, type) => {
+      if (!list.length) return [];
+      const pos = [], uv = [], idx = [];
+      let vi = 0;
+      for (const cell of list) {
+        const [c, r] = cell;
+        const [y00, y10, y01, y11] = corners(cell);
+        pos.push(c, y00, r,  c + 1, y10, r,  c, y01, r + 1,  c + 1, y11, r + 1);
+        uv.push(c,r,  c+1,r,  c,r+1,  c+1,r+1); // world-space (X,Z), same convention as _mergeTileGeos
+        idx.push(vi, vi + 2, vi + 3, vi, vi + 3, vi + 1); vi += 4;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(new THREE.BufferAttribute(idx.length > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
+      deps.displaceZoneGeometry(geo, mapId);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, deps.resolveTileMat(mapId, type));
+      mesh.receiveShadow = true;
+      mesh.userData.wildernessChunkOwnsGeometry = true;
+      if (type === deps.TileType.ROCK) mesh.userData.cameraObstacle = true;
+      zScene.add(mesh);
+      deps.markTerrainEdgeId(mesh, deps.terrainCategoryFor(type));
+      return [mesh];
+    };
 
     // Steep ramp-curtain skin is now emitted by buildRockFormationMeshes,
     // after unioning ramp side spans with neighboring plateau cliff spans.
 
-    console.log(`%c[zone:${mapId}] ramp curtain skirt built: ${cells.length} tile(s)`, 'color:#22c55e;font-weight:bold');
-    return [mesh];
+    console.log(`%c[zone:${mapId}] ramp curtain skirt built: ${cells.length} tile(s), ${stone.length} as road cliff`, 'color:#22c55e;font-weight:bold');
+    return [...build(cells.filter(cell => !stoneSet.has(cell)), deps.TileType.GRASS), ...build(stone, deps.TileType.ROCK)];
   }
 
   // Unified solved non-walkable rock layer. This mirrors
@@ -443,6 +463,7 @@
         // steps aren't rendered by any other mesh, so those still need this
         // solver.
         if (kind === 'plateau_cliff') continue;
+        if ((t.road && nt?.rampCurtain) || (nt?.road && t.rampCurtain)) continue; // The road's tapered cliff is the face here; a flat wall would hide it.
         if (side === 'E') add(`x:${c + 1}:${r}`, 'x', c + 1, r, c + 1, r + 1, top0, top1, bottom0, bottom1, kind);
         else add(`z:${r + 1}:${c}`, 'z', c, r + 1, c + 1, r + 1, top0, top1, bottom0, bottom1, kind);
       }

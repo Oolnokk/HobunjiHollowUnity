@@ -3783,6 +3783,11 @@
     const clearing = { use: spec.use, x: best.x, y: best.y, w: size, h: size };
     placed.push(clearing);
     (map.runtimeClearings ||= []).push(clearing);
+    if (spec.use === 'big') { // The chief's ground has a road of its own.
+      const goals = [];
+      for (let k = 1; k < size - 1; k++) goals.push([best.x + k, best.y - 1], [best.x + k, best.y + size], [best.x - 1, best.y + k], [best.x + size, best.y + k]);
+      reserveRoadCorridor(goals.filter(([c, r]) => tileAt(c, r)));
+    }
   }
 
   // A second pass, once camps have their pads and dens have their cliffs but
@@ -3797,6 +3802,50 @@
     const placed = (map.runtimeClearings || []).slice();
     for (const spec of EXTRA_FORT_PADS) reserveRuntimeClearing(spec, placed);
     rng = shared;
+  }
+
+  // The road corridor (js/wilderness-roads.js) is planned right after the
+  // terrain and held as `path` tiles, which every placement below refuses.
+  function roadRules() {
+    if (typeof globalThis !== 'undefined' && globalThis.WildernessRoads) return globalThis.WildernessRoads;
+    return typeof require === 'function' ? require('./wilderness-roads.js') : null;
+  }
+
+  function reserveRoadCorridor(goals) {
+    const roads = roadRules();
+    if (!roads || !settings.zoneMapId || !map.entry || map.archipelago || !goals.length) return;
+    const sources = allTiles().filter(tile => tile.roadReserve).map(tile => [tile.x, tile.y]);
+    sources.push([map.entry.x, map.entry.y]);
+    const path = roads.planCorridor({
+      cols: settings.width, rows: settings.height, sources, goals,
+      height: (c, r) => tileHeight(tileAt(c, r)),
+      penalty: (c, r) => {
+        const tile = tileAt(c, r);
+        return (tile.water ? 9 : 0) + (tile.borderEscarpment || tile.distantBoundaryLandscape ? 12 : 0) + (tile.occupiedBy ? 30 : 0);
+      },
+    });
+    for (const [c, r] of path || []) for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const tile = tileAt(c + dc, r + dr);
+      if (!tile || tile.path || tile.occupiedBy || tile.runtimeClearing) continue;
+      tile.path = true;
+      tile.roadReserve = true;
+    }
+  }
+
+  function reserveMainRoads() {
+    const roads = roadRules();
+    if (!roads) return;
+    if (map.tradeExit) reserveRoadCorridor([[map.tradeExit.x, map.tradeExit.y]]);
+    if (roads.NORTH_GATE_ZONES.includes(settings.zoneMapId)) {
+      const goals = [];
+      for (let c = Math.floor(settings.width * 0.3); c < settings.width * 0.7; c++) goals.push([c, 1]);
+      reserveRoadCorridor(goals);
+    }
+  }
+
+  // Terrain placement is done: give the tiles back, keeping the marker.
+  function releaseRoadCorridor() {
+    for (const tile of allTiles()) if (tile.roadReserve) tile.path = false;
   }
 
   function stampLocales() {
@@ -8872,12 +8921,14 @@
       stabilizeGeneratedHydrology();
       applyManualPlateauPaintingRules(); // Terrain-dependent placement sees the final graded river and pond floors.
     }
+    reserveMainRoads(); // before anything claims the ground they cross
     stampLocales(); // hand-authored locales get first pick of open ground
     placeCaves();
     placeAnimalDens();
     reserveExtraFortClearings();
     placeVeteranLandmarkAnchors();
     placeRootTotems();
+    releaseRoadCorridor();
     generatePaths();
     applyVeteranMapDesignPass();
     generateInvisibleNavigation();
@@ -8896,6 +8947,8 @@
     workspace.runtimeClearings = (map.runtimeClearings || []).map(c => ({ use: c.use, x: c.x * clearingScale, y: c.y * clearingScale, w: c.w * clearingScale, h: c.h * clearingScale }));
     workspace.entry = map.entry ? { col: map.entry.x, row: map.entry.y, side: map.entry.side } : null;
     workspace.tradeExit = map.tradeExit ? { col: map.tradeExit.x, row: map.tradeExit.y, side: map.tradeExit.side } : null;
+    workspace.zoneMapId = settings.zoneMapId || null; // Lets the road pass (js/wilderness-roads.js) know which zone it is cutting.
+    workspace.roadReserve = allTiles().filter(tile => tile.roadReserve).map(tile => tile.x + ',' + tile.y); // Corridor later placements also keep off.
     workspace.warnings = map.warnings.slice();
     workspace.plateauSteepnessReport = map.plateauSteepnessReport || null; // Small optional debug record, readable in downloaded wilderness lab exports.
     workspace.hydrologyReport = map.hydrologyReport || null; // Mobile-friendly regression summary for final river/pond grading.

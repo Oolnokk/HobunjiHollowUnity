@@ -3770,6 +3770,11 @@
               const isOwnCurrentTile = ignoreObj && ignoreObj.col === c && ignoreObj.row === r;
               if (!placingRug && occupyingWorldObject && !isOwnCurrentTile) return false;
             }
+            if (area === 'interior' && r >= CABIN_INTERIOR_ROW && !placingRug && _derivedHearthMeshes.some(hearth => {
+              const dx = c + 0.5 - hearth.cx, dz = r + 0.5 - hearth.cz;
+              return Math.abs(dx * Math.cos(hearth.yaw) + dz * Math.sin(hearth.yaw)) < 1
+                && Math.abs(-dx * Math.sin(hearth.yaw) + dz * Math.cos(hearth.yaw)) < 0.5;
+            })) return false; // Derived hearths are real fixtures, not movable furniture records.
             if (area === 'interior' && !placingRug && !DECORATIVE_FURNITURE_DEFS[furnitureKey]?.walkable
                 && seatClearanceClaims(c, r, ignoreId)) return false; // The space behind a seated table side stays open.
           }
@@ -5127,6 +5132,20 @@
         });
       }
 
+      function canPlaceCabinHearth(hearth, homeId) {
+        const vertical = Math.abs(Math.sin(hearth.yaw)) > 0.5;
+        const width = vertical ? 1 : 2, depth = vertical ? 2 : 1; // Existing derived hearth collision dimensions.
+        const col = hearth.cx - width / 2, row = hearth.cz - depth / 2;
+        const yaw = Math.round(hearth.yaw * 180 / Math.PI);
+        if (!canPlaceDecorativeFurnitureAt(col, row, null, 'hearth', yaw, 'interior')) return false;
+        for (let r = row; r < row + depth; r++) for (let c = col; c < col + width; c++) {
+          if (homeIdAtInteriorCell(c,r) !== homeId || furnitureOnlyBlocksMovementAt('interior', c + 0.5, r + 0.5)) return false;
+          if (npcWalkers.some(npc => npc.area === 'interior' && npc.root?.position
+            && Math.floor(npc.root.position.x) === c && Math.floor(npc.root.position.z) === r)) return false;
+        }
+        return true;
+      }
+
       function beginCabinRoomEdit(entry, removing, rotating = false) {
         const owned = householdFurniture(entry.homeId); // Snapshot only the cabin whose indoor origins can change.
         const occupied = npcWalkers.filter(walker => walker.area === 'interior' && walker.root?.position).map(walker => {
@@ -5684,6 +5703,14 @@
         if (activeCameraMode !== SHOULDER_SURF_MODE) enterDefaultCameraMode();
         activeCameraTarget = null;
         return { ok: true, message: 'You sit down.' };
+      }
+      // Leave a moving seat at once, without the stand-up: its owner is putting the player somewhere else.
+      function endMovingSeat() {
+        const s = sitInteraction;
+        if (!s?.live) return;
+        if (activeCameraMode !== s.prevCameraMode) enterDefaultCameraMode(s.prevCameraMode);
+        activeCameraTarget = s.prevCameraTarget ?? null;
+        sitInteraction = null;
       }
       function followMovingSeat(s) {
         const at = s.live.live();
@@ -11809,6 +11836,7 @@
               ],
               toTownExit, mesas: merged.mesas, buildings: [...(merged.buildings || []), ...tentBuilding], decor: tentDecor, furniture: [],
               tradeExit: workspace.tradeExit || null, // Southern Cloud Forest's road out of the region — see js/slagothim-traders.js.
+              northGate: workspace.northGate || null, // Northern Cliffs' reserved far-north entrance — see js/wilderness-roads.js.
               dens: workspace.animalDens || [],
               rootTotems: workspace.rootTotems || [],
               foliagePatches: workspace.foliagePatches || [],
@@ -12192,6 +12220,17 @@
           player.vx = 0; player.vy = 0;
           if (!beginKnockbackLedgeFall(player)) window.KnockbackCollisionImpact?.cancel?.(player);
         }
+      }
+
+      // The wagon places its riders, so a hit cannot move them, but it must still wear off. Without this a shove or
+      // knockdown taken aboard never expires, and Dodge and Jump stay refused for as long as they stay on the bed.
+      function updatePlayerAboard(dt) {
+        if (player.knockbackT > 0 || player.proneThrowT > 0) window.KnockbackCollisionImpact?.cancel?.(player);
+        player.knockbackT = Math.max(0, player.knockbackT - dt);
+        player.knockbackVX = 0; player.knockbackVY = 0;
+        player.proneThrowT = 0; player.proneThrowVX = 0; player.proneThrowVY = 0;
+        clearKnockbackLedgeMotion(player);
+        if (player.prone) updateProneState(dt);
       }
 
       function updateProneState(dt) {
@@ -13739,7 +13778,7 @@
         // elevTier (rendered below as continuous heightfield mesas, one per tier
         // transition, in the same visual style as the distant boundary terrain beyond
         // the playable area) and, for ramp tiles, its own slope-following rampElevation.
-        for (const { c, r, type, elevTier, rampElevation, skipFloor, mesaGroundOwned, incline, floraKind, rockKind, boulderId, mapBoundary } of (zoneData?.tiles || [])) {
+        for (const { c, r, type, elevTier, rampElevation, skipFloor, mesaGroundOwned, incline, floraKind, rockKind, boulderId, mapBoundary, road, rampCurtain } of (zoneData?.tiles || [])) {
           if (!zGrid[r]?.[c]) continue;
           zGrid[r][c].type = type || TileType.GRASS;
           zGrid[r][c].elevTier = elevTier || 0;
@@ -13750,6 +13789,8 @@
           // movement, climbing and spawning alike.
           if (mapBoundary) zGrid[r][c].mapBoundary = true;
           if (type === TileType.RAMP) zGrid[r][c].rampElevation = rampElevation || 0;
+          if (rampCurtain) zGrid[r][c].rampCurtain = true; // Tapered cliff beside a raised road (js/wilderness-roads.js).
+          if (road) zGrid[r][c].road = true; // Generated wilderness road (js/wilderness-roads.js): paved and hedged.
           // Which generated object (copse/bush/fruitBush/mushroomPatch/beehive)
           // produced this SHRUB tile — see terrain-preview.js's floraKind and
           // _buildZoneFloorMeshes below. Missing/undefined (hand-authored map
@@ -22289,6 +22330,7 @@
         if (dialogueOpen) { updateNpcDialogueStaging(dt); return; }
         if (window.FarmAnimals.isHarvesting()) { window.FarmAnimals.updateHarvestInteraction(dt); return; }
         const onWagon = window.WagonPrototype?.update(dt); // js/vehicles/wagon-prototype.js; it rolls on whatever else the player is doing.
+        if (onWagon) updatePlayerAboard(dt); // Passengers included: they take the sit path just below.
         if (sitInteraction) { updateSitInteraction(dt); return; }
         if (window.Fishing?.state?.active) return;
         if (window.MusicMinigame?.state?.active) return;
@@ -31228,7 +31270,7 @@
       function seatedControlButtons() {
         const ready = sitInteraction?.phase === 'active';
         return window.GameplayInputRouter.seatedControlButtons(sitInteraction, !!window.CalendarSystem?.openTimePassage,
-          ready ? window.TemplePrayerRestBlessings?.getPrayerAction?.() : null,
+          ready ? window.WagonPrototype?.passengerControl() || window.TemplePrayerRestBlessings?.getPrayerAction?.() : null,
           ready ? window.FestivalSystem?.seatedMealAction?.() : null);
       }
       // Resolve only on a physical edge, not during HUD refresh or movement polling.
@@ -33286,6 +33328,7 @@
         if(actionId==='action3'){
           const button=sitInteraction?seatedButtonForAction(actionId):computeActionButtons().find(b=>b.controlState&&b.inputAction===actionId);
           if(button?.overflowChoices)return overflowExecutor(button,source);
+          if(button?.action==='wagon_wheel')return window.WagonPrototype.passengerWheel; // A hold, so it needs both edges.
         }
         const seat = sitInteraction; // Pin the control state to the original physical press.
         if (seat) {
@@ -35279,6 +35322,7 @@
         beginMovingSeat,
         aimPoint: () => { const aim = getReticleTile(); return { x: aim.probeX / TILE, z: aim.probeY / TILE }; },
         walkIntent: wagonBedWalkIntent,
+        endMovingSeat,
         worldId: _tothalWorldId,
         loadParked: () => window.WorldMetaStore.loadParkedWagon(_tothalWorldId()),
         saveParked: value => window.WorldMetaStore.saveParkedWagon(_tothalWorldId(), value),
@@ -35306,7 +35350,7 @@
         getCurrentArea: () => currentArea,
         isOutdoorArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
         isDeepTile: type => CARVED_TILE_TYPES.has(type) && type !== TileType.RAISED,
-        isRoadTile: type => type === TileType.PATH,
+        isRoadTile: type => type === TileType.PATH || type === TileType.RAMP, // Roads climb on ramps (js/wilderness-roads.js).
         cameraFacingAngleRad,
         faceCameraAlong: heading => { // Shoulder cam looks down the road on boarding.
           cameraAzimuthOffsetDeg = wrapAzimuthDeg(-heading * 180 / Math.PI - 90 - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0));
@@ -36182,7 +36226,7 @@
         canPlaceHouseFeatureAt: (col, row) => window.HousePieces.canPlaceFeatureAt(col, row),
         placeHouseFeature: (col, row, worldX, worldZ, type) => window.HousePieces.placeFeature(col, row, worldX, worldZ, type),
         removeHouseFeatureAt: (col, row) => window.HousePieces.removeFeatureAt(col, row),
-        getHouseFixtureInventory: () => window.HousePieces.getFixtureInventory(),
+        getHouseFixtureInventory: homeId => window.HousePieces.getFixtureInventory(homeId),
         housePieceLabel: (entry) => window.HousePieces.label(entry),
         scene,
         getFarmBuildings: () => farmBuildings,
@@ -38310,7 +38354,7 @@
         canChangeCabinGeometry: () => currentArea !== 'interior', // Step outside before cabin rooms are built or the whole structure is moved.
         seedCabinBed, removeCabinBed,
         onPieceGeometryChanged: options => rebuildInteriorGeometry(options),
-        beginCabinRoomEdit, transformFurnitureWithHousePiece,
+        beginCabinRoomEdit, transformFurnitureWithHousePiece, canPlaceCabinHearth,
         recoverFurnitureInInteriorRect: (c0, r0, w, h) => recoverFurnitureInInteriorRect(c0, r0, w, h),
         getPieceCatalog: () => HOUSE_PIECE_CATALOG,
         getHousePieces: () => housePieces,

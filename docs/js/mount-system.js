@@ -33,6 +33,7 @@
   let mountRideState = 'none';
   let _lastMountActiveClass = null; // Caches the last DOM class write so updateMountRide's every-frame call only touches the DOM when the active state actually flips.
   let mountRideEntity = null;
+  const pathFollower = { caught: false }; // Whether the ride has caught on to a path.
   let mountAngle = 0;              // the mount's own heading; momentum-turned in updateMountedMovement
   let mountCruiseHeading = 0; // Persistent requested world bearing, independent of camera, detours and temporary ranged orbit.
   let mountHeadingRebased = false; // Camera-aligned forward command or vault commit: MountedCameraFollow must not turn the view for this bearing.
@@ -1569,9 +1570,19 @@
           mountCruiseHeading = deps.angleDiff(mountCruiseHeading + reinTurn * turnRate * dt, 0);
         }
       }
+      // Released reins while moving along a path: it catches on and follows (js/path-follow.js).
+      let pathCourse = null;
+      if (manualSteering || orbit || m._mountHop || mountCurrentSpeedPxS <= 5) window.PathFollow?.reset(pathFollower);
+      else if (window.PathFollow) {
+        const grid = window.GridTileAccessors?.getActiveGrid?.();
+        const onPath = (x, z) => window.PathFollow.isPathTile(grid?.[Math.floor(z)]?.[Math.floor(x)]);
+        pathCourse = window.PathFollow.course(pathFollower, onPath, m.x / deps.TILE, m.y / deps.TILE, mountAngle, 3 + mountCurrentSpeedPxS / deps.TILE * 0.25);
+        if (pathCourse !== null) mountCruiseHeading = pathCourse;
+      }
+      ridingDebug.followingPath = pathCourse !== null;
       if (!m._mountHop?.overRock) {
         ridingDebug.hadSteeringIntent = true;
-        ridingDebug.steeringOwner = manualSteering ? 'reins' : orbit ? 'ranged-orbit' : 'autonomous';
+        ridingDebug.steeringOwner = manualSteering ? 'reins' : orbit ? 'ranged-orbit' : pathCourse !== null ? 'path' : 'autonomous';
         const steerX = orbit?.x ?? Math.cos(mountCruiseHeading);
         const steerY = orbit?.y ?? Math.sin(mountCruiseHeading);
         // The existing planner throttles scans/replans; feed it the requested bearing, not its own detour output.

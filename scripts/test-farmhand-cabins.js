@@ -110,6 +110,10 @@ assert.deepEqual(planner.roomRect('house_starter'),original);
 const layout=house.computeInteriorLayout();
 assert.equal(layout.doors.length,4);
 assert.equal(layout.partitions.length,1,'only farmhouse rooms join; adjacent cabins never share a wall');
+for (const cabin of pieces.filter(p=>p.homeId)) {
+  const roof = cabin._mesh.children.find(m=>m.userData.housePieceRoofOnly);
+  assert.ok(roof && roof.userData.housePieceRoofExtension===false,'adjacent separate households never extend roofs into each other');
+}
 assert.equal(layout.floorSet.size, 48+36+1+3*64);
 assert.equal(layout.exitSet.size,4);
 assert.equal(layout.floorSet.has((room.col+5)+','+(room.row+7)),true);
@@ -266,8 +270,9 @@ assert.equal(extra.stage,'foundation');
 rejectSave=false;
 assert.equal(house.build(extra.id).ok,true);
 assert.equal(extra._mesh.scale.y,1,'vertical dimensions remain authored');
-assert.equal(extra._mesh.scale.x,2/3,'odd footprint rounds up to a whole exterior cell');
-assert.equal(extra._mesh.scale.z,2/3);
+assert.equal(extra._mesh.scale.x,.5,'all cabin roofs use the same authored lattice and horizontal scale');
+assert.equal(extra._mesh.scale.z,.5);
+assert.ok(extra._mesh.children.some(m=>m.userData.housePieceRoofOnly && m.userData.housePieceRoofExtension),'attached roofs penetrate across the shared edge');
 let expansionLayout=house.computeInteriorLayout();
 assert.deepEqual([planner.roomRect(extra).w,planner.roomRect(extra).h],[6,6]);
 const seam=expansionLayout.partitions.find(s=>s.homeId==='home:a');
@@ -335,11 +340,11 @@ Object.assign(ctx, {
   householdFurniture:homeId=>decor.filter(o=>o.area==='interior' && (pieces.find(p=>p.id===o.ownerPieceId)?.homeId || homeAt(o.col,o.row))===homeId),
   TileType:{ROCK:'rock'}, interiorGrid:editGrid, npcWalkers:[],
   _interiorRoomDoorTiles:new Set(), _interiorArrivalTiles:new Set(),
-  decorativeFurnitureSize:(key,yaw=0)=>key==='testTable' ? (Math.round(yaw/90)%2 ? {fw:1,fd:2} : {fw:2,fd:1}) : {fw:1,fd:1},
+  decorativeFurnitureSize:(key,yaw=0)=>['testTable','hearth'].includes(key) ? (Math.round(yaw/90)%2 ? {fw:1,fd:2} : {fw:2,fd:1}) : {fw:1,fd:1},
   DECORATIVE_FURNITURE_DEFS:{}, normalizeNpcArea:area=>area,
   registerChairNpcStation(){}, unregisterChairNpcStation(){},
 });
-const realEdits=vm.runInContext(gameSource.slice(transformStart,transformEnd)+'\n({transformFurnitureWithHousePiece,beginCabinRoomEdit,syncFurnitureWithIndoorRoomOrigins})',ctx);
+const realEdits=vm.runInContext(gameSource.slice(transformStart,transformEnd)+'\n({transformFurnitureWithHousePiece,beginCabinRoomEdit,syncFurnitureWithIndoorRoomOrigins,canPlaceCabinHearth})',ctx);
 shared.transformFurnitureWithHousePiece = realEdits.transformFurnitureWithHousePiece;
 shared.beginCabinRoomEdit = realEdits.beginCabinRoomEdit;
 let recoverySuppressed = false;
@@ -442,7 +447,82 @@ assert.deepEqual([reloadedTable.localCol,reloadedTable.localRow],[10,2]);
 assert.equal(reloadedTable.col,planner.roomRect(reloadedWing).col+10);
 assert.equal(reloadedTable.row,planner.roomRect(reloadedWing).row+2);
 assert.equal(planner.serialize().walls.find(w=>w.id==='wing-local-wall').a.c,6);
+// Joined cabin geometry, fixtures and roof pins are persisted and private.
+const liveStarter=house.cabinForHome('home:a');
+const foreignStarter=house.cabinForHome('home:b');
+const initialAxis=liveStarter.roofAxis;
+assert.equal(house.rotateRoofAxis(foreignStarter.id).ok,false);
+rejectSave=true;
+assert.equal(house.rotateRoofAxis(liveStarter.id).ok,false);
+assert.equal(liveStarter.roofAxis,initialAxis);
+rejectSave=false;
+assert.equal(house.rotateRoofAxis(liveStarter.id).ok,true);
+const pinnedAxis=liveStarter.roofAxis;
+assert.ok(['x','z'].includes(pinnedAxis));
+assert.equal(editor.loadFarmLayout().housePieces.find(p=>p.id===liveStarter.id).roofAxis,pinnedAxis);
+assert.equal(house.computeInteriorLayout().doors.filter(d=>d.pieceId===liveStarter.id).length,1);
+assert.equal(house.removeFeatureAt(liveStarter.col+1,liveStarter.row+1).ok,false);
+assert.equal(house.placeFeature(liveStarter.col,liveStarter.row,liveStarter.col+.5,liveStarter.row+.1,'entrance').ok,false);
+// Run the production hearth clearance adapter with the same planner and occupancy data.
+ctx.canPlaceDecorativeFurnitureAt=(col,row,ignore,key,yaw,area)=>{
+  const size=ctx.decorativeFurnitureSize(key,yaw);
+  for(let r=row;r<row+size.fd;r++) for(let c=col;c<col+size.fw;c++) {
+    if(editGrid[r]?.[c]?.type!=='grass'||ctx._interiorArrivalTiles.has(c+','+r)||ctx._interiorRoomDoorTiles.has(c+','+r)) return false;
+    if(decor.some(o=>o.col===c&&o.row===r)) return false;
+  }
+  return area==='interior';
+};
+ctx.furnitureOnlyBlocksMovementAt=(area,x,z)=>editLayout.hearths.some(h=>{
+  const dx=x-h.cx,dz=z-h.cz,cos=Math.cos(h.yaw),sin=Math.sin(h.yaw);
+  return Math.abs(dx*cos+dz*sin)<1&&Math.abs(-dx*sin+dz*cos)<.5;
+});
+shared.canPlaceCabinHearth=realEdits.canPlaceCabinHearth;
+shared.onPieceGeometryChanged({skipFurnitureRecovery:true});
+const fc=liveStarter.col,fr=liveStarter.row;
+const placeChimney=()=>house.placeFeature(fc,fr,fc+.5,fr+.01,'chimney');
+const starterRect=planner.roomRect(liveStarter);
+ctx.npcWalkers.push({area:'interior',root:{position:{x:starterRect.col+1.5,z:starterRect.row+.5}}});
+assert.equal(placeChimney().ok,false,'occupied hearth cells reject construction');
+ctx.npcWalkers.length=0;
+const obstruction={id:'hearth-obstruction',key:'basicBed',area:'interior',ownerPieceId:liveStarter.id,
+  col:starterRect.col+1,row:starterRect.row,localCol:1,localRow:0,mesh:new THREE.Group()};
+decor.push(obstruction);
+assert.equal(placeChimney().ok,false,'a new hearth cannot displace a furnishing');
+decor.splice(decor.indexOf(obstruction),1);
+assert.equal(realEdits.canPlaceCabinHearth({cx:starterRect.col+2,cz:starterRect.row+.5,yaw:0},'home:b'),false);
+rejectSave=true;
+assert.equal(placeChimney().ok,false);
+assert.equal(liveStarter.features.length,1);
+rejectSave=false;
+assert.equal(placeChimney().ok,true);
+const chimney=liveStarter.features.find(f=>f.type==='chimney');
+assert.ok(liveStarter._mesh.children.some(m=>m.userData.isChimney));
+assert.ok(house.computeInteriorLayout().hearths.some(h=>h.featureId===chimney.id&&h.cx===starterRect.col+2&&h.cz===starterRect.row+.5));
+assert.equal(house.rotatePiece(reloadedWing.id).ok,false,'remove architectural hearths before editing room arrangement');
+rejectSave=true;
+assert.equal(house.removeFeatureAt(fc,fr).ok,false);
+assert.ok(liveStarter.features.includes(chimney));
+rejectSave=false;
+assert.equal(house.removeFeatureAt(fc,fr).ok,true);
+assert.equal(house.getFixtureInventory('home:a').find(f=>f.id===chimney.id).homeId,'home:a');
+assert.equal(house.getFixtureInventory('home:b').some(f=>f.id===chimney.id),false);
+assert.equal(house.getFixtureInventory(null).some(f=>f.id===chimney.id),false);
+assert.equal(placeChimney().ok,true);
+assert.ok(liveStarter.features.some(f=>f.id===chimney.id),'reuse the same recovered fixture ID');
+const withChimney=editor.loadFarmLayout();
+house.clearAll(); decor.length=0;
+house.seedStarter(26,2);
+editor.applyFarmLayoutObjects(withChimney);
+const finalStarter=house.cabinForHome('home:a');
+assert.equal(finalStarter.roofAxis,pinnedAxis);
+assert.ok(finalStarter.features.some(f=>f.id===chimney.id));
+assert.ok(finalStarter._mesh.children.some(m=>m.userData.isChimney));
+assert.ok(house.computeInteriorLayout().hearths.some(h=>h.featureId===chimney.id));
+const badChimney=JSON.parse(JSON.stringify(withChimney));
+badChimney.housePieces.find(p=>p.id===finalStarter.id).features.find(f=>f.id===chimney.id).lx=99;
+assert.throws(()=>editor.applyFarmLayoutObjects(badChimney),/Invalid cabin chimney/);
+assert.ok(house.cabinForHome('home:a').features.some(f=>f.id===chimney.id),'malformed fixture load cannot erase a home');
 const broken=JSON.parse(JSON.stringify(expandedSave));
 broken.housePieces.find(p=>p.id===wing.id).cabinSlot=2;
 assert.throws(()=>editor.applyFarmLayoutObjects(broken),/Invalid cabin room/);
-console.log('farmhand cabins: geometry, private expansion, full interiors, connected moves/turns, furniture rollback, empty demolition and foundation refund passed');
+console.log('farmhand cabins: compressed geometry, private expansion, full interiors, connected moves/turns, furniture rollback, removal, joined roofs, private chimneys and fixture save/reload passed');

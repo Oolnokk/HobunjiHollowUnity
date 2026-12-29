@@ -757,6 +757,17 @@
               || layout.housePieces.some(other => other !== saved && overlap(saved,other))
               || layout.housePieces.some(other => other !== starter && overlap({col:starter.col+1,row:starter.row+starter.h,w:1,h:1},other)))
               throw new Error('Invalid cabin room: ' + saved.id);
+            const fixtures = new Set(isStarter ? ['1,1'] : []); // The immutable cabin entrance owns its tile.
+            for (const fixture of (Array.isArray(saved.features) ? saved.features : [])) {
+              if (fixture?.type !== 'chimney') continue; // Older saves have only the derived starter door.
+              const tile = fixture.lx + ',' + fixture.ly;
+              const onWall = { north: fixture.ly === 0, south: fixture.ly === saved.h - 1,
+                west: fixture.lx === 0, east: fixture.lx === saved.w - 1 };
+              if (saved.stage !== 'built' || typeof fixture.id !== 'string' || !fixture.id || !Number.isInteger(fixture.lx) || !Number.isInteger(fixture.ly)
+                || fixture.lx < 0 || fixture.ly < 0 || fixture.lx >= saved.w || fixture.ly >= saved.h
+                || !Object.hasOwn(onWall, fixture.side) || !onWall[fixture.side] || fixtures.has(tile)) throw new Error('Invalid cabin chimney: ' + saved.id);
+              fixtures.add(tile);
+            }
           }
           for (const [homeId, starter] of cabinHomes) {
             const rooms = cabinRecords.filter(piece => piece.homeId === homeId);

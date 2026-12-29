@@ -525,7 +525,10 @@
   const EASE_OUT = [0.04, 0.08, 0.16, 0.3, 0.5, 0.8], WALK_RADIUS = 0.2; // The ground walker's box is a little wider than a jumper's.
   function easeOutOfWall(feetY) {
     const player = deps.player, x = player.x / deps.TILE, z = player.y / deps.TILE;
-    const walled = (px, pz) => !!window.AreaFootprintBlockers?.blocksBox?.(deps.getCurrentArea(), px, pz, WALK_RADIUS, feetY + 0.05);
+    const blockers = window.AreaFootprintBlockers, area = deps.getCurrentArea(); // Read once for the recovery sweep.
+    const walled = (px, pz) => blockers?.wallRecoveryBlocks
+      ? blockers.wallRecoveryBlocks(area, px, pz, WALK_RADIUS, feetY)
+      : !!blockers?.blocksBox?.(area, px, pz, WALK_RADIUS, feetY + 0.05); // Legacy providers/test hosts keep the original foot slice.
     if (!walled(x, z)) return false;
     for (const distance of EASE_OUT) for (let turn = 0; turn < 8; turn++) {
       const tx = x + Math.cos(turn * Math.PI / 4) * distance, tz = z + Math.sin(turn * Math.PI / 4) * distance;

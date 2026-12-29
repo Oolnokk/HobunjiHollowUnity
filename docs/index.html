@@ -342,7 +342,7 @@
   <script src="debug.js?v=20261226hbb161c0"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261228h6fc7475"></script>
-  <script src="config/scratchbones-config.js?v=20261228h96798ea"></script>
+  <script src="config/scratchbones-config.js?v=20261229h9a2aa02"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261215statueRevival1"></script>
   <script src="js/gpu-color-fill.js?v=20261215statueRevival1"></script>
@@ -453,7 +453,7 @@
   <script src="js/ice-stalagmite-coverage.js?v=20261130spikeDepth1"></script>
   <script src="js/foliage-generator.js?v=20261227hb524332"></script>
   <script src="js/root-materials.js?v=20261221rootMaterials1"></script>
-  <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
+  <script src="js/roadside-koma-hedges.js?v=20261229h4fe59ca"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
   <script src="js/procedural-furniture.js?v=20261229hdc65611"></script>
@@ -484,7 +484,8 @@
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
   <script src="js/map-boundary-guard.js?v=1"></script>
-  <script src="js/terrain-preview.js?v=20261225h4073df6"></script>
+  <script src="js/wilderness-roads.js?v=0"></script>
+  <script src="js/terrain-preview.js?v=20261229h846d605"></script>
   <script src="js/wilderness-placement-rules.js?v=20261226hb67036d"></script>
   <script src="js/den-cliff-placement.js?v=20261201placement3"></script>
   <script src="js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
@@ -573,7 +574,7 @@
   <script src="js/projectile-tile-cover.js?v=20261015a"></script>
   <!-- Sub-tile prop footprints consulted by game.js canOccupyAt()/furnitureBlocksMovementAt(); must load before game.js. -->
   <script src="js/movement-block-debug.js?v=20261206preciseAudit3"></script>
-  <script src="js/area-footprint-blockers.js?v=20261227h50a469f"></script>
+  <script src="js/area-footprint-blockers.js?v=20261229h9164a6b"></script>
   <script src="js/world-collision.js?v=20261227he6a8503"></script> <!-- Canonical collision queries; native providers register as before. -->
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
@@ -736,7 +737,7 @@
   <script src="js/boney-shinjimi-rewards.js?v=20261210trinketPackAudit3"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261227he966bd6"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
-  <script src="js/slagothim-traders.js?v=20261225h0aca9d5"></script>
+  <script src="js/slagothim-traders.js?v=20261229h797cf9a"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
        self-contained aside from deps injected via init(), so load order
@@ -795,7 +796,7 @@
   <script src="js/cliff-route-network.js?v=20261208localDig8"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261229h4434be5"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261229hc1473e2"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261227h2d89dab"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261226hb6216e8"></script>
@@ -812,7 +813,7 @@
   <script src="js/ruin-wall-faces.js?v=20261122hbe445a3"></script> <!-- Merged stretch-to-fit wall faces; shaft-hub.js builds its stone from them. -->
   <script src="js/ruin-reaching-obelisks.js?v=20261122h9db07df"></script> <!-- Complete stateful vertical traversal, after CellGrid3D and the climb pipeline. -->
   <script src="js/ruin-shaft-support-pillars.js?v=20261127hc667397"></script> <!-- Original square furniture, vertical IKMC-style span, slim square bases. -->
-  <script src="js/ruin-jump-shaft.js?v=20261130wingPitClearance2"></script> <!-- Free-jump platform staircase shaft traversal (replaces the reaching obelisks for generated ruins); before shaft-hub.js. -->
+  <script src="js/ruin-jump-shaft.js?v=20261229h2278c32"></script> <!-- Free-jump platform staircase shaft traversal (replaces the reaching obelisks for generated ruins); before shaft-hub.js. -->
   <script src="js/ruin-rope-shaft.js?v=20261122h3c9a090"></script> <!-- Default central-shaft puzzle: spaced-out slabs + swing ropes (window.RuinRopeShaft); after ruin-jump-shaft.js, before shaft-hub.js. -->
   <script src="js/shaft-hub.js?v=20261122h7fb6f80"></script>
   <script src="js/ruin-layer-plan.js?v=20261223h070ee67"></script>
@@ -951,10 +952,12 @@
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
   <script src="js/vehicles/vehicle-defs.js?v=20261229h5b97e2c"></script>
-  <script src="js/vehicles/wagon-sim.js?v=20261229h1c4562b"></script>
+  <script src="js/path-follow.js?v=0"></script> <!-- Mounts and wagons keep to paths when the reins are let go. -->
+  <script src="js/vehicles/wagon-sim.js?v=20261229hf6277f1"></script>
   <script src="js/vehicles/wagon-deck.js?v=20261229h51d6fd9"></script>
+  <script src="js/vehicles/wagon-audio.js?v=20261229hfd55a1d"></script>
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261229h0bb8cf8"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261229h5ab51b1"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/wagon-garage.js?v=20261229hb3c4e53"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261229hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
@@ -1017,7 +1020,7 @@
        during its own setup. -->
   <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
   <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
-  <script src="js/farm-panel.js?v=20261229h0b120a4"></script>
+  <script src="js/farm-panel.js?v=20261229h45df4b0"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -1134,7 +1137,7 @@
        window.ZoneTerrainFeatures.init(...) alongside its sibling systems
        and its build*(...) functions lazily, from buildZoneScene, never
        synchronously during initial boot. -->
-  <script src="js/zone-terrain-features.js?v=20261205hd8c6d50"></script>
+  <script src="js/zone-terrain-features.js?v=20261229h3b17023"></script>
   <script src="js/character-ground-shadow.js?v=20261012cgs1"></script>
   <!-- Wilderness-zone animal-den rock mounds and root totem meshes
        (window.ZoneDenTotemFeatures) — pure scene-graph generation, no
@@ -3433,7 +3436,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261229h6109064"></script>
+  <script src="game.js?v=20261229h1c89e4a"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

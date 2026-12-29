@@ -657,11 +657,33 @@ in the existing social graph; cached roster identity avoids repeated
 inactive scans, and no new persistent kinship state is introduced. Authored
 NPC kinship and active spouse in-law labels remain intact. Current main's
 wagon-workshop changes are integrated.
+**Stages 10–11 (implemented; draft):** Accepted farmhands with the owner's
+construction grant can consume the existing room deeds in their own home.
+Each cabin uses a compact integral exterior rectangle but keeps the deed's
+full indoor room size. Built passages, room-local furniture and private wall
+partitions follow room relocation and rotation. Invalid edits, occupied or
+wall-decorated rooms, disconnected passages and failed saves are rejected or
+rolled back. Empty additions may be demolished; unbuilt foundation cancellation
+returns its deed. The farm owner may move an entire cabin without changing
+its indoor coordinates. The fixed starter door remains protected.
+
+**Stage 12 (implemented; draft):** Exterior roof voting, same-ridge overlap,
+partial bridges and cross-gables reuse the farmhouse's single roof planner
+inside each separate household. The common authored exterior lattice uses
+half-scale X/Z and unchanged vertical dimensions, with exact deed sizes still
+used for the interior. Authorized residents can pin the roof direction and
+place or remove a chimney on an exposed compact wall cell if the derived
+two-cell hearth fits; recovered chimneys are stored per home and both fixture
+and roof edits roll back on a failed layout write. The fixed starter door
+remains the only cabin entrance. Built-room layout work requires removing
+cabins' existing chimneys first (whole-cabin relocation does not change
+their indoor positions). Cabin linked windows and wall-mounted decoration
+relocation remain pending.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
-- Generalize cabin room expansion, architectural features, and linked windows
-  to handle logical room dimensions independently of compressed farm occupancy.
+- Complete cabin linked windows, movable wall-mounted decorations and architectural-fixture relocation through room layout changes.
 - Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC

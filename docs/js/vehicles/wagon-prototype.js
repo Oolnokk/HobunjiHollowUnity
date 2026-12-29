@@ -41,6 +41,7 @@
   const aboard = () => seated() || standing();
   const driving = () => riding();
   const MAX_ROCK = 0.85;
+  const ROAD_STEP = 0.55; // World units: the game's walking step limit.
   const NEIGHBOURS = [1, 0, -1, 0, 0, 1, 0, -1];
   const WHEEL_OWNER = 'wagon-riding-wheel';
   const REIN_DEADZONE = 0.2; // Same rein feel as mounts.
@@ -103,7 +104,9 @@
     // Open water and trenches stop wheels unless something (a bridge deck) holds them above the bed.
     if (deps.isDeepTile(type) && y < height(fromX, fromZ) - 0.05) return true;
     const stride = Math.hypot(x - fromX, z - fromZ);
-    return Math.abs(y - height(fromX, fromZ)) > def().maxStep + stride; // Cliffs stop it, ramps do not.
+    // Roads climb on stepped ramps built to the walking limit, so on one the wheels manage what a walker can.
+    const step = deps.isRoadTile(type) && deps.isRoadTile(tileType(fromX, fromZ)) ? Math.max(def().maxStep, ROAD_STEP) : def().maxStep;
+    return Math.abs(y - height(fromX, fromZ)) > step + stride; // Cliffs stop it, ramps do not.
   }
   // Tile data for the squeeze: does this tile stop a wheel, coming from that neighbour? Trees and cliffs do.
   // Rocks are ridden over, so they are not walls; a step up or down the animal cannot take is.
@@ -422,6 +425,7 @@
     for (const wheel of parts.wheels) wheel.rotation.z -= spin;
     poseShafts(rattle);
     if (sim.landings !== landed) { landed = sim.landings; if (riding()) window.GameFeel?.addTrauma?.(0.3); }
+    rig.audio.update(sim, a.x, a.z, ay, dt);
     updateSkidFx(dt);
     poseAnimal(dt);
   }
@@ -531,6 +535,7 @@
     rig = {
       area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
       fx: buildSkidFx(), sim, animal,
+      audio: window.WagonAudio.create(deps.getCurrentArea(), deps.TILE), // One spatial loop owner per live wagon.
       cargo: CARGO.map(() => null), anchors: null,
     };
     mountAnchors();
@@ -622,6 +627,7 @@
   function unload() {
     if (aboard() && !leave()) { seat = null; passenger = null; deck = null; syncClaims(); }
     if (rig) {
+      rig.audio.stop();
       rig.cargo.forEach((burden, i) => { // Whatever is still loaded goes on the ground.
         if (!burden) return;
         const at = window.WagonDeck.point(rig.parts.wagon, CARGO[i].u, CARGO[i].w, new window.THREE.Vector3());
@@ -757,15 +763,29 @@
   }
 
   // ── Seats ────────────────────────────────────────────────────────
-  // Every seat is used like any chair: aim at it, Sit, and Stand to get up. The reins seat hands the wagon over;
+  // Every seat is used like any chair: aim at it, Sit, and Stand to get up. The reins seat ("Take reins") hands the wagon over;
   // the others are game.js's own sit interaction, fed this seat's moving position.
   const SEAT_REACH = 1.7, SEAT_AIM = 0.65; // Tiles from the sitter, and from the aimed spot without a camera ray.
+  // An empty driver's seat is easier to take hold of: longer reach, a bigger target, and it wins over the others.
+  const REINS_REACH = 2.5, REINS_AIM = 1.4;
+  const seatBox = (at, half, up) => ({ min: { x: at.x - half, y: at.y - half, z: at.z - half }, max: { x: at.x + half, y: at.y + up, z: at.z + half } });
+  function aimedReins(px, pz) {
+    const index = def().seats.findIndex(s => s.drives);
+    if (index < 0 || seat === index) return null;
+    const at = seatWorld(index);
+    if (Math.hypot(at.x - px, at.z - pz) > REINS_REACH) return null;
+    if (window.InteractionTargeting?.focusCandidates([{ index, at, box: seatBox(at, 0.55, 0.9) }], 40)?.candidate) return index;
+    const aim = deps.aimPoint?.();
+    return aim && Math.hypot(at.x - aim.x, at.z - aim.z) < REINS_AIM ? index : null;
+  }
   function aimedSeat() {
     const p = deps.player, px = p.x / deps.TILE, pz = p.y / deps.TILE;
+    const reins = aimedReins(px, pz);
+    if (reins !== null) return reins;
     const near = def().seats.map((s, index) => ({ index, at: seatWorld(index) }))
       .filter(c => Math.hypot(c.at.x - px, c.at.z - pz) <= SEAT_REACH);
     if (!near.length) return null;
-    for (const c of near) c.box = { min: { x: c.at.x - 0.25, y: c.at.y - 0.25, z: c.at.z - 0.25 }, max: { x: c.at.x + 0.25, y: c.at.y + 0.45, z: c.at.z + 0.25 } };
+    for (const c of near) c.box = seatBox(c.at, 0.25, 0.45);
     const hit = window.InteractionTargeting?.focusCandidates(near, 40)?.candidate;
     if (hit) return hit.index;
     const aim = deps.aimPoint?.();
@@ -786,7 +806,7 @@
     const promptRoot = rig.seatMarks[index];
     return {
       id: `wagon-seat:${index}`, promptRoot,
-      getButtons: () => [{ icon: '💺', label: 'Sit', action: 'obj_sit', style: 'primary', allowed: true, worldInteraction: true, promptRoot }],
+      getButtons: () => [{ ...(def().seats[index].drives ? { icon: '🛞', label: 'Take reins' } : { icon: '💺', label: 'Sit' }), action: 'obj_sit', style: 'primary', allowed: true, worldInteraction: true, promptRoot }],
       onAction: action => action === 'obj_sit' || action === 'obj_interact' ? takeSeat(index) : { ok: false, message: 'Unknown action.' },
     };
   }
@@ -996,14 +1016,25 @@
     return true;
   }
 
+  // From another seat: straight to the empty reins, or down off the wagon.
+  function leaveSeatFor(next) {
+    if (passenger === null || Math.abs(rig.sim.roll) > 0.3) return false;
+    deps.endMovingSeat();
+    return next();
+  }
+  const takeReins = () => leaveSeatFor(() => { passenger = null; return takeSeat(def().seats.findIndex(s => s.drives)).ok; });
+
   // ── Riding controls ──────────────────────────────────────────────
   // Holding Action 3 aboard opens the shared command wheel; Dodge and Jump are the mount's accelerate and jump.
   function wheelSource() {
     return {
       owner: WHEEL_OWNER, debugId: WHEEL_OWNER, lockReason: 'Choosing a wagon action',
       centerLabel: () => 'Wagon',
-      blocked: () => !riding(),
-      options: () => [
+      blocked: () => !seated(),
+      options: () => !riding() ? [
+        ...(seat === null ? [{ id: 'reins', icon: '🛞', label: 'Take reins', run: takeReins }] : []),
+        { id: 'off', icon: '🦶', label: 'Hop off', run: () => leaveSeatFor(leave) },
+      ] : [
         { id: 'off', icon: '🦶', label: 'Hop off', run: leave },
         { id: 'unstuck', icon: '🧭', label: 'Unstuck', run: unstick },
         ...(rig?.record ? [] : [{ id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft }]),
@@ -1022,6 +1053,14 @@
   function releaseWheel(detail) {
     cancelHold();
     if (wheelOpen()) window.NpcCommandWheel.release(detail?.canceled);
+  }
+  // A passenger sits as on any chair, where game.js owns the controls: it puts this in the Action 3 slot and
+  // sends the hold back here.
+  const passengerControl = () => (passenger !== null && rig && rig.area === deps.getCurrentArea()
+    ? { icon: '🛞', label: 'Hold: wagon', action: 'wagon_wheel', style: 'secondary', allowed: true } : null);
+  function passengerWheel(actionId, phase) {
+    if (phase === 'press') pressWheel(); else releaseWheel({ canceled: phase !== 'release' });
+    return true;
   }
   function press(action) { if (driving()) presses[action] = true; return true; }
 
@@ -1046,6 +1085,17 @@
     ]);
   }
 
+  // The path the draft animal has caught on to (js/path-follow.js), as a course to steer, or null.
+  const pathFollower = { caught: false };
+  function pathCourse() {
+    const sim = rig.sim, follow = window.PathFollow;
+    if (!follow) return null;
+    if (!sim.cruising || sim.speed < 0.3 || sim.air) { follow.reset(pathFollower); return null; }
+    const lead = def().hitchToAnimal; // The animal leads, so it is what reads the path.
+    return follow.course(pathFollower, (x, z) => env.onRoad(x, z), sim.x + Math.cos(sim.heading) * lead, sim.z + Math.sin(sim.heading) * lead,
+      sim.heading, 3 + sim.speed * 0.25);
+  }
+
   // Mount-style reins, but nothing runs on by itself: straight forward follows the camera; in shoulder view
   // left/right turn on the spot until forward is held; otherwise the stick names a world direction; back brakes,
   // then reverses.
@@ -1063,6 +1113,7 @@
     if (length > 0.001) { ix /= length; iy /= length; }
 
     if (back) {
+      window.PathFollow?.reset(pathFollower);
       heldBack = sim.speed <= 0.05 ? heldBack + dt : 0;
       out.brake = sim.speed > 0.05;
       out.reverse = heldBack > 0.15 || sim.speed < -0.05;
@@ -1071,9 +1122,13 @@
       return out;
     }
     heldBack = 0;
-    // Stick let go while running: hold the course, so a detour comes back to it and never swings the camera.
+    if (strength > 0.01) window.PathFollow?.reset(pathFollower);
+    // Stick let go while running: follow the path it has caught on to, else hold the course, so a detour comes
+    // back to it and never swings the camera.
     if (strength <= 0.01) {
-      if (!sim.cruising || Math.abs(wrap(intent - sim.heading)) > 2) intent = sim.heading;
+      const path = pathCourse();
+      if (path !== null) intent = path;
+      else if (!sim.cruising || Math.abs(wrap(intent - sim.heading)) > 2) intent = sim.heading;
       out.course = intent;
       out.hands = false;
       return out;
@@ -1133,10 +1188,11 @@
     restore();
     arrive();
     if (!rig) return false;
-    if (rig.area !== deps.getCurrentArea()) { rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
+    if (rig.area !== deps.getCurrentArea()) { rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
-    // With nobody at the reins the animal carries on, so a passenger can feel the ride.
-    const input = driving() ? driverInput(dt) : {};
+    // With nobody at the reins the animal carries on (keeping to a path it is on), so a passenger can feel the ride.
+    const course = driving() ? null : pathCourse();
+    const input = driving() ? driverInput(dt) : course === null ? {} : { course, hands: false };
     const drifts = rig.sim.drifts;
     window.WagonSim.step(rig.sim, input, env, dt);
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
@@ -1149,7 +1205,7 @@
     if (standing() && deps.player.dodging) duckInstead();
     if (standing()) {
       const walk = deps.walkIntent(dt); // Also turns the player the way ordinary walking would.
-      window.WagonDeck.walk(deck, braced() || duckT < DUCK_SECONDS * 0.5 ? null : walk, rig.sim.wagonHeading, dt, CARGO.filter((spot, i) => rig.cargo[i]));
+      window.WagonDeck.walk(deck, braced() || deps.player.prone || duckT < DUCK_SECONDS * 0.5 ? null : walk, rig.sim.wagonHeading, dt, CARGO.filter((spot, i) => rig.cargo[i]));
     }
     const sim = rig.sim;
     const rush = sim.peak > sim.cruise ? clamp((sim.speed - sim.cruise) / (sim.peak - sim.cruise), 0, 1) : 0;
@@ -1213,7 +1269,7 @@
   }
 
   window.WagonPrototype = {
-    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, seatInteraction, takeSeat, landAboard, refresh, remove, leave, nextDraft,
+    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, nextDraft,
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
     get hitchedLivestockId() { return rig?.livestock?.id || parked()?.livestockId || null; }, // Still in harness while parked out of sight.
@@ -1243,6 +1299,7 @@
     debugSnapshot() {
       return {
         ...debug, seat: seated() ? def().seats[seatIndex()].id : null, deck: deck ? { u: deck.u, w: deck.w } : null, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), draft: draftKey,
+        audio: rig?.audio.debugSnapshot() ?? null,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>
           ({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }))(rig.sim) : null,

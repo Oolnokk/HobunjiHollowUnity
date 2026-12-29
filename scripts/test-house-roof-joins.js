@@ -141,13 +141,13 @@ assert.match(generator, /excludeQuads: \(gableExtra\.excludeQuads \|\| \[\]\)\.c
 // extended roof as a separate child; entrances/windows are measured there.
 assert.match(core, /bodyOnly: true/);
 assert.match(core, /roofOnly: true/);
-assert.match(core, /const roofRect = _renderRectFor\(entry, exts\)/);
-assert.match(core, /HousePieceGen\.buildGroup\(THREE, wallRect\.col/);
-assert.match(core, /idx: .*col - wallRect\.col/);
-assert.match(core, /len: .*wallRect\.w : wallRect\.h/);
+assert.match(core, /const plan = roofPlan\(rooms\)/);
+assert.match(core, /HousePieceGen\.buildGroup\(THREE, room\.col/);
+assert.match(core, /idx: .*col - room\.col/);
+assert.match(core, /len: .*room\.w : room\.h/);
 assert.match(core, /function _sharedWallCutsFor\(entry, all\)/);
-assert.match(core, /wallCuts: _sharedWallCutsFor\(entry, built\)/);
-assert.match(core, /roofOnly: true,[\s\S]{0,200}axisOverride: e\.axis/);
+assert.match(core, /wallCuts: _sharedWallCutsFor\(room, rooms\)/);
+assert.match(core, /roofOnly: true,[\s\S]{0,200}axisOverride: axis/);
 
 // Force fresh production scripts in the player's page and nested loader.
 assert.match(indexHtml, /HousePieceGen\.js\?v=[A-Za-z0-9_-]+/);

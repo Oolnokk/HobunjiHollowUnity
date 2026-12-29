@@ -288,3 +288,11 @@ and they decide the wagon's size.
 | How many wagons per world? | One to start; the save format allows more |
 | Time skip while travelling? | Not at first; road follow covers the tedium |
 | Which purpose ships first? | Rolling camp, then carcass hauling |
+
+**Wagon audio.** The live rig owns a `WagonAudio` controller. Rear-axle displacement and ground contact determine
+whether the wheel recording plays; the existing axle impact counter triggers the landing recording, including
+falls without a jump command. Both use the axle's actual world position and the standard object SFX mixer.
+`AudioSystem.startObjectSfxCrossfadeLoop` bakes and caches the half-overlap wheel waveform and tracks the
+moving emitter through its existing directional audio scheduler. Removing the wagon or leaving its area stops
+the loop (including pending decodes). A skipped simulation frame (menu, dialogue or other movement lock)
+also stops the loop through the same audio scheduler. The wagon debug snapshot includes wheel-loop state and landing count.

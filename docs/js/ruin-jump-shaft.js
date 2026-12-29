@@ -278,6 +278,24 @@
     return false;
   }
 
+  function platformSlabBlocker(platforms,getPlayerY,enabled){
+    // The same provider handles both shaft layouts; no new collider or support registry.
+    return {
+      area:'map_i_dev_random_ruin',
+      enabled,
+      blocksBox:(x,z,half,worldY)=>{
+        const explicitY=worldY!=null?Number(worldY):NaN; // Height-aware probes use their supplied volume center.
+        if(Number.isFinite(explicitY))return platformSlabBlocksAt(platforms,x,z,half,explicitY,half);
+        const supportY=Number(getPlayerY?.()); // Heightless forced movement uses the current player support.
+        return platformSlabBlocksAt(platforms,x,z,half,supportY);
+      },
+      wallRecoveryBlocks:(x,z,half,feetY)=>{
+        const verticalHalf=Math.max(.025,half); // Match the actual finite slab probe's minimum vertical radius.
+        return platformSlabBlocksAt(platforms,x,z,half,feetY+verticalHalf+.055,verticalHalf);
+      },
+    };
+  }
+
   function wingPitDepth(storySpacing,lowerCeilingHeight){
     if(![storySpacing,lowerCeilingHeight].every(Number.isFinite))throw new Error('Invalid wing pit clearance inputs');
     const available=storySpacing-lowerCeilingHeight-PIT_UNDERSIDE-WING_PIT_CLEARANCE;
@@ -405,16 +423,7 @@
     let disposed = false, hazardsAttached = false, plasmHandles = [], fallEvents = 0;
     const slabBlockerId=scope+'-platform-slabs'; // Reuses the ordinary forced-movement blocker registry and is removed on disposal.
     const footprintBlockers=root.AreaFootprintBlockers; // One shared authority for walking, dodging, lunging and creatures.
-    footprintBlockers?.register?.(slabBlockerId,{
-      area:'map_i_dev_random_ruin',
-      enabled:()=>!disposed,
-      blocksBox:(x,z,half,worldY)=>{
-        const explicitY=worldY!=null?Number(worldY):NaN; // Ranged shots use the supplied point height instead of the player's story.
-        if(Number.isFinite(explicitY))return platformSlabBlocksAt(plan.platforms,x,z,half,explicitY,half);
-        const supportY=Number(deps.getPlayerY?.()); // Heightless forced movement uses the actual current player support.
-        return platformSlabBlocksAt(plan.platforms,x,z,half,supportY);
-      },
-    });
+    footprintBlockers?.register?.(slabBlockerId,platformSlabBlocker(plan.platforms,()=>deps.getPlayerY?.(),()=>!disposed));
     const pillarRecords = [], attachedPillars = new Set(), attachedPlasm = new Set(); // Retry an incomplete theme mount without duplicating hazards.
     // The theme composer (lich-themes) owns pillar/plasm behaviour; it may not
     // have built its world yet when the shaft mounts, so attach on first ticks.
@@ -494,7 +503,7 @@
   let active = null;
   const mountTracked = (plan, deps) => { active?.dispose?.(); const runtime = mount(plan, deps); const dispose = runtime.dispose; active = runtime; runtime.dispose = () => { if (active === runtime) active = null; dispose(); }; return runtime; };
   return Object.freeze({
-    buildDeathPit, wingPitDepth, WING_DEATH_DEPTH, PIT_UNDERSIDE, WING_PIT_CLEARANCE, TRAVERSAL, RISE, GALLERY, PILLAR_RADIUS, reach, compose, verify, assignFixture, mount: mountTracked, plasmTiles, platformSlabBlocksAt, // Pure helper is also used by platform regression tests.
+    buildDeathPit, wingPitDepth, WING_DEATH_DEPTH, PIT_UNDERSIDE, WING_PIT_CLEARANCE, TRAVERSAL, RISE, GALLERY, PILLAR_RADIUS, reach, compose, verify, assignFixture, mount: mountTracked, plasmTiles, platformSlabBlocksAt, platformSlabBlocker, // Pure helper is also used by platform regression tests.
     THICKNESS, EDGE, FIXTURE_MARGIN, SAFE_GAP_FRACTION, DEATH_DEPTH, perimeterPoint, edgeGap, // Shared layout primitives for js/ruin-rope-shaft.js (same slabs, other layout).
     isIceAt: (x, z, y) => !!active?.isIceAt?.(x, z, y),
     flightBlockedAt:(x,z,radius,y,verticalRadius=radius)=>!!active&&platformSlabBlocksAt(active.plan.platforms,x,z,radius,y,verticalRadius), // Skeeri hit the same real slab volume as other flying projectiles.

@@ -36,7 +36,7 @@
       const m = el && el.src.match(/[?&]v=([^&]+)/);
       return m ? m[1] : 'noversion';
     };
-    versionTag = `${versionOf('wilderness-map-generator.js')}_${versionOf('terrain-preview.js')}_${versionOf('locale-terrain-placement.js')}`; // Isolated cliff placement changes invalidate old cave sites.
+    versionTag = `${versionOf('wilderness-map-generator.js')}_${versionOf('terrain-preview.js')}_${versionOf('locale-terrain-placement.js')}_${versionOf('wilderness-roads.js')}`; // Isolated cliff placement changes invalidate old cave sites.
     return versionTag;
   }
 
@@ -106,6 +106,7 @@
       workspace: {
         entry: workspace.entry || null,
         tradeExit: workspace.tradeExit || null,
+        northGate: workspace.northGate || null,
         animalDens: workspace.animalDens || [],
         localeInstances: workspace.localeInstances || [],
         localeTransitions: (workspace.maps || []).find(map => map && !map.isSubmap)?.transitions?.filter(t => t?.generatedLocaleId) || [], // Restored zones need the stamped cave entrances as well as their instance markers.
