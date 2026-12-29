@@ -18,14 +18,15 @@
   let WINDUP_S = 0.0525, STRIKE_S = 0.085;
   let LUNGE_TILE_MUL = 1.5; // First-strike travel budget: the ordinary combo step's full base (not its doubled opener).
   let LUNGE_DISTANCE_GROWTH = 1.1; // Multiplies the unbuffed budget after each committed held strike.
-  let NEXT_STRIKE_MIN_S = 0.10, NEXT_STRIKE_BASE_S = 0.42, NEXT_STRIKE_DECAY_PER_STRIKE = 0.026;
+  // First repeat interval is 0.19256 s: one sweeping Triple Strike impact (0.332 × 0.58).
+  let NEXT_STRIKE_MIN_S = 0.10, NEXT_STRIKE_BASE_S = 0.21856, NEXT_STRIKE_DECAY_PER_STRIKE = 0.026;
   let MOVE_SPEED_MUL_BASE = 1.15, MOVE_SPEED_MUL_PER_STRIKE = 0.05, MOVE_SPEED_MUL_MAX = 1.9;
   let HOLD_S = 0.49125;
   let GLOW_FULL_S = 3.0; // Used to expand/brighten the Counter-Shield-style weapon glow while the button remains held.
   const GLOW_COLOR = 0xc7a7ff;
 
   let nextLungeMultiplier = 1; // Cached for the next committed strike and the read-only melee HUD.
-  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1 }; // Used by mobile-friendly diagnostics.
+  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1, nextStrikeDelayS: 0 }; // Used by mobile-friendly diagnostics.
 
   function now() { return window.Combat.playerAttackClockSeconds?.() ?? performance.now() / 1000; }
   function clamp01(value) { return Math.max(0, Math.min(1, Number(value) || 0)); }
@@ -244,6 +245,7 @@
 
       count += 1;
       debugState.strikes = count;
+      debugState.nextStrikeDelayS = nextStrikeDelayS; // Mobile diagnostics report the effective interval after all speed modifiers.
       nextStrikeAt = now() + nextStrikeDelayS;
     }
 
@@ -252,8 +254,8 @@
       count = 0;
       nextLungeMultiplier = 1;
       startedAt = now();
-      nextStrikeAt = startedAt; // No additional player startup delay; the first hold update can commit through the normal strike guards.
-      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1 };
+      nextStrikeAt = startedAt; // The live held-input callback starts the first windup immediately, subject to the normal strike guards.
+      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1, nextStrikeDelayS: 0 };
       setGlow(0);
       window.Combat.setMovementSpeedMul(speedMul);
       window.Combat.deps.showToast('Accelerating Flurry started.', true);
@@ -283,12 +285,14 @@
       count = 0;
       nextLungeMultiplier = 1;
       debugState.nextLungeMultiplier = 1;
+      debugState.nextStrikeDelayS = 0;
     }
 
     window.Combat.abilities.register('acceleratingFlurry', {
       label: 'Accelerating Flurry',
       slotFamily: 'hold',
       category: 'offensiveHold',
+      updateOnHoldStart: true, // Begin the first windup on the same input handoff as Charged Breaker.
       onHoldStart,
       onHoldUpdate,
       onHoldEnd,

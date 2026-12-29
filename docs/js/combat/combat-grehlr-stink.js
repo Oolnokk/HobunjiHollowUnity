@@ -234,7 +234,7 @@
     const baseWinded = creature.def?.stinkWindedAmount ?? tuning.CHOKED_STAMINA_AMOUNT; // Authored per-species direct status strength, independent of owner.
     const amount = resourceSystem.addAffliction?.(target, 'windedStamina', baseWinded * multiplier * echoScale) || 0;
     resourceSystem.recordCombatImpact?.(target, { attacker: creature, damageSource: 'grehlrStink' }, amount); // Initial spray affliction has its own source, without changing its magnitude.
-    window.AnimalAttackMastery?.applyDirect(creature,target,'grehlrStink',baseWinded*echoScale,echoScale); // Preserve the special's authored potency and paid echo ratio in mastery application.
+    window.AnimalAttackMastery?.applyDirect(creature,target,'grehlrStink',baseWinded*echoScale,echoScale,multiplier); // Preserve the special's authored potency and paid echo ratio in mastery application.
     resourceSystem.enforceCaps?.(target);
     return amount;
   }

@@ -312,6 +312,14 @@ assert.equal(bleedTarget.health, 88);
 const shortBleedout = RS.bleedOut(bleedTarget, 20, { source: 'test' });
 assert.equal(shortBleedout.consumed, 8, 'Bleedout clamps to the Bleeding Health actually available');
 assert.equal(RS.getAffliction(bleedTarget, 'bleedingHealth'), 0);
+// Two light Bleedouts consume only their respective budgets from the real resource pool.
+const lightBleedTarget = makeEntity({ health: 100 });
+RS.addAffliction(lightBleedTarget, 'bleedingHealth', 5);
+for (let i = 0; i < 2; i++) assert.equal(RS.bleedOut(lightBleedTarget, 1.9).consumed, 1.9);
+assert.equal(RS.getAffliction(lightBleedTarget, 'bleedingHealth'), 1.2);
+assert.equal(RS.bleedOut(lightBleedTarget, 1.9).consumed, 1.2, 'the final hit consumes only the remainder');
+assert.equal(RS.bleedOut(lightBleedTarget, 1.9).damage, 0, 'empty bleeding pools cannot grant extra damage');
+
 
 // ── 15: Moralized / Resolute 3:1 ──────────────────────────────────
 reset();
@@ -1149,14 +1157,29 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(hypedStages.length,2,'first attack schedules exactly one independent second staged attack');
   assert.equal(hypedVisuals.length,2,'Hyped attack replays the actual authored animation');
   assert(Math.abs(hypedVisuals[1].duration-.15)<1e-6,'second authored animation runs at exactly double speed');
+  const newlyIntersected = makeEntity({name:'Echo-only target',health:90,x:10});
+  const rejectedEcho = makeEntity({name:'Rejected echo target',health:90,x:10});
+  hostileObjects.push(newlyIntersected, rejectedEcho);
+  const echoMastery = [];
+  context.CombatProgression = {applyContactBonuses(event, echoOnly) { echoMastery.push([event.target, event.metadata.feyHypedShare, echoOnly]); }};
+  context.Combat.meleeHit = (_actor,target) => [echoTarget,newlyIntersected,rejectedEcho].includes(target);
+  context.Combat.deps.damageCreature = (target,damage,x,y,knockback,opts) => {
+    if (target === rejectedEcho) return false;
+    secondary = {target,damage,knockback,opts};
+  };
   hypedStages[1].onStrike(); // A second independently tested hit, not a copy of first on-hit damage.
+  assert.deepEqual(echoMastery,[[newlyIntersected,.58,true]],'only a newly intersected accepted target gets independent echo mastery');
+  hostileObjects.splice(hostileObjects.indexOf(newlyIntersected),1);
+  hostileObjects.splice(hostileObjects.indexOf(rejectedEcho),1);
+  context.Combat.meleeHit=(_actor,target)=>target===echoTarget;
+  delete context.CombatProgression;
   assert(secondary,'Hyped paid attack strikes independently a second time');
   assert(Math.abs(secondary.damage-14.5)<1e-6,'8 Hyped stamina: each of the two strikes is half of 116% of 25');
   assert(Math.abs(echo.modifiers.damage-.58)<1e-6,'the first strike is scaled to the same share');
   assert(Math.abs(secondary.knockback-58)<1e-6,'knockback is split the same way');
   hypedStages[1].onComplete?.();
   assert.equal(context.FeyHypedAttacks.isReplaying(player),false,'the completed second strike releases its input lock');
-  assert.equal(context.FeyHypedAttacks.debugSnapshot().replayCount,1,'second impact is recorded once');
+  assert.equal(context.FeyHypedAttacks.debugSnapshot().replayCount,2,'each accepted second-strike contact is recorded once');
   assert.equal(CAE.prepare({attacker:player,abilityId:'swingCombo'}).metadata.feyHypedUsed,undefined,'echo credit spent once');
 
   const hypeReserved=RS.getAffliction(player,'hypedStamina');
