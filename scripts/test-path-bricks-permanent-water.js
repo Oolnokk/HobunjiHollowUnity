@@ -93,7 +93,7 @@ function makeBrickGroup() {
 }
 
 const scene = { children: [], userData: {}, add(group) { this.children.push(group); } }; // The compatibility hook handles both existing and later async road chunks.
-const raisedRoad = { ...spline, elevTierAt: () => 2, bounds: { minX: 0, maxX: 9, minZ: 0, maxZ: 9 } };
+const raisedRoad = { ...spline, liftAt: () => 5, bounds: { minX: 0, maxX: 9, minZ: 0, maxZ: 9 } };
 terrain.init({ TileType, WATERWAY_TYPES: waterTypes, NORMAL_TOP: 0, PLATEAU_UNIT: 2.5, pathWallBuilder: { build: makeBrickGroup } });
 const [raisedChunk] = terrain.buildAllPathBrickChunks(raisedRoad, scene);
 const [raisedMesh] = raisedChunk.children;

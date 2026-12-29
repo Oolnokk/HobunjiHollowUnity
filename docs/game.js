@@ -13574,7 +13574,7 @@
         // elevTier (rendered below as continuous heightfield mesas, one per tier
         // transition, in the same visual style as the distant boundary terrain beyond
         // the playable area) and, for ramp tiles, its own slope-following rampElevation.
-        for (const { c, r, type, elevTier, rampElevation, skipFloor, mesaGroundOwned, incline, floraKind, rockKind, boulderId, mapBoundary } of (zoneData?.tiles || [])) {
+        for (const { c, r, type, elevTier, rampElevation, skipFloor, mesaGroundOwned, incline, floraKind, rockKind, boulderId, mapBoundary, road, rampCurtain } of (zoneData?.tiles || [])) {
           if (!zGrid[r]?.[c]) continue;
           zGrid[r][c].type = type || TileType.GRASS;
           zGrid[r][c].elevTier = elevTier || 0;
@@ -13585,6 +13585,8 @@
           // movement, climbing and spawning alike.
           if (mapBoundary) zGrid[r][c].mapBoundary = true;
           if (type === TileType.RAMP) zGrid[r][c].rampElevation = rampElevation || 0;
+          if (rampCurtain) zGrid[r][c].rampCurtain = true; // Tapered cliff beside a raised road (js/wilderness-roads.js).
+          if (road) zGrid[r][c].road = true; // Generated wilderness road (js/wilderness-roads.js): paved and hedged.
           // Which generated object (copse/bush/fruitBush/mushroomPatch/beehive)
           // produced this SHRUB tile — see terrain-preview.js's floraKind and
           // _buildZoneFloorMeshes below. Missing/undefined (hand-authored map

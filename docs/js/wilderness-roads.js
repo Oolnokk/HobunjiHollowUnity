@@ -38,6 +38,7 @@
   function buildField(merged, workspace) {
     const cols = merged.cols, rows = merged.rows, n = cols * rows;
     const tiles = new Array(n), natural = new Float32Array(n), penalty = new Float32Array(n);
+    const reserved = new Set(workspace.roadReserve || []);
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const i = r * cols + c, t = merged.tiles.get(c + ',' + r);
       tiles[i] = t || null;
@@ -45,6 +46,7 @@
       natural[i] = tileHeight(t);
       if (WATER.has(t.type)) penalty[i] += 9;
       if (t.type === 'path' || t.type === 'ramp') penalty[i] -= 0.35; // Follow roads the generator already painted.
+      if (reserved.has(c + ',' + r)) penalty[i] -= 0.45; // Follow the corridor kept clear for the road.
       if (t.mapBoundary) penalty[i] += 12;
       if (c < EDGE_MARGIN || r < EDGE_MARGIN || c >= cols - EDGE_MARGIN || r >= rows - EDGE_MARGIN) penalty[i] += 8;
     }
@@ -60,7 +62,10 @@
     for (const inst of workspace.localeInstances || []) for (const o of inst.objects || []) block(o.x, o.y, o.w || 1, o.h || 1);
     for (const c of workspace.runtimeClearings || []) if (c.use !== 'big') block(c.x, c.y, c.w, c.h, HALF_WIDTH);
     for (const b of merged.buildings || []) block(b.gridX, b.gridZ, b.footprintW || b.w || 1, b.footprintD || b.h || 1);
-    return { cols, rows, tiles, natural, penalty, blocked, road: new Float32Array(n).fill(NaN), pad: new Uint8Array(n) };
+    const keep = new Uint8Array(n); // Camp clearings, which road walls and cliff edges leave alone.
+    for (const k of workspace.runtimeClearings || [])
+      for (let r = k.y - 1; r <= k.y + k.h; r++) for (let c = k.x - 1; c <= k.x + k.w; c++) if (c >= 0 && r >= 0 && c < cols && r < rows) keep[r * cols + c] = 1;
+    return { cols, rows, tiles, natural, penalty, blocked, keep, road: new Float32Array(n).fill(NaN), pad: new Uint8Array(n) };
   }
 
   // ── Search ───────────────────────────────────────────────────────────
@@ -117,6 +122,22 @@
       }
     }
     return null;
+  }
+
+  // ── Early reservation ────────────────────────────────────────────────
+  // The generator calls this on its own (half-scale) grid before anything is
+  // placed, so dens, locales and camps keep off the line a road will take.
+  // Returns the [c, r] centerline from any source to any goal, or null.
+  function planCorridor({ cols, rows, height, penalty, sources, goals }) {
+    const n = cols * rows;
+    const field = { cols, rows, natural: new Float32Array(n), penalty: new Float32Array(n), blocked: new Uint8Array(n), pad: new Uint8Array(n) };
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      field.natural[i] = height(c, r);
+      field.penalty[i] = penalty(c, r) + (c < 3 || r < 3 || c >= cols - 3 || r >= rows - 3 ? 8 : 0);
+    }
+    const path = search(field, sources.map(([c, r]) => r * cols + c), new Set(goals.map(([c, r]) => r * cols + c)));
+    return path && path.map(i => [i % cols, (i / cols) | 0]);
   }
 
   // ── Grading ──────────────────────────────────────────────────────────
@@ -230,7 +251,7 @@
       if (Number.isNaN(road[i])) continue;
       around(i, j => {
         const t = tiles[j];
-        if (!t || !Number.isNaN(road[j])) return;
+        if (!t || !Number.isNaN(road[j]) || field.keep[j]) return;
         const height = tileHeight(t);
         if (height <= road[i] + 0.15) return;
         t.incline = true; t.skipFloor = true;
@@ -238,17 +259,34 @@
         if (t.type === 'ramp') { t.type = 'grass'; t.rampElevation = 0; }
       });
     }
+    // Where the ground falls away beside the road, an outline of solid tiles
+    // carries a tapered cliff face down to it, as around a plateau.
+    const edges = new Set();
+    for (let i = 0; i < road.length; i++) {
+      if (Number.isNaN(road[i])) continue;
+      around(i, j => {
+        const t = tiles[j];
+        if (!t || !Number.isNaN(road[j]) || field.keep[j] || t.mapBoundary || WATER.has(t.type)) return; // Camp clearings stay as generated.
+        if (field.natural[j] >= road[i] - 0.2) return;
+        if (t.boulderId) boulders.add(t.boulderId);
+        t.incline = true; t.skipFloor = true; t.rampCurtain = true;
+        t.type = 'grass'; t.rampElevation = 0;
+        t.elevTier = Math.floor(field.natural[j] + 0.001);
+        delete t.floraKind; delete t.rockKind; delete t.boulderId;
+        edges.add(t.c + ',' + t.r);
+      });
+    }
     // A boulder clipped by the road goes entirely.
     for (const t of merged.tiles.values()) {
       if (t.boulderId && boulders.has(t.boulderId)) { t.type = 'grass'; delete t.rockKind; delete t.boulderId; }
     }
     for (const mesa of merged.mesas || []) {
-      if (mesa.maskWorldKeys) for (const key of roadKeys) mesa.maskWorldKeys.delete(key);
+      if (mesa.maskWorldKeys) for (const key of [...roadKeys, ...edges]) mesa.maskWorldKeys.delete(key);
     }
     if (workspace.wildernessFoliageFurniture) {
       workspace.wildernessFoliageFurniture = workspace.wildernessFoliageFurniture.filter(item => {
         for (let r = item.row; r < item.row + (item.footprintD || 1); r++)
-          for (let c = item.col; c < item.col + (item.footprintW || 1); c++) if (roadKeys.has(c + ',' + r)) return false;
+          for (let c = item.col; c < item.col + (item.footprintW || 1); c++) if (roadKeys.has(c + ',' + r) || edges.has(c + ',' + r)) return false;
         return true;
       });
     }
@@ -404,5 +442,5 @@
     return null;
   }
 
-  return { MAX_GRADE, applyMergedTiles, anchors, route };
+  return { MAX_GRADE, NORTH_GATE_ZONES, planCorridor, applyMergedTiles, anchors, route };
 });
