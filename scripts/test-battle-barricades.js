@@ -231,6 +231,9 @@ for (hips of [0.35, 0.6, 0.8]) {
   assert.equal(WorldCollision.blocksBox(area, x, 10.5, 0.16), true, 'nobody else climbs');
   assert.equal(B.blocksClimb(area, x - 0.05, 10.5), false);
   assert.equal(swing(), false, 'swings go over the top');
+  // Up there, a knockback or lunge can carry the player across (js/wall-tumble.js); from the ground it cannot.
+  assert.equal(B.perchAt(area, x, 10.5).dirX, 1, 'over the face, away from the climber');
+  assert.equal(B.perchAt(area, 11.05, 10.5), null);
   // Shots from up there fly past the wall stood on: its face, its top and its planks.
   const pass = B.shotPass(player);
   assert.equal(pass.size, 2);

@@ -22028,6 +22028,7 @@
           player.inputX = 0; player.inputY = 0; player.inputStrength = 0;
           return;
         }
+        window.WallTumble?.tick(); // A knockback or lunge into a wall being looked over goes across it (js/wall-tumble.js).
         if (player.prone && (player._freeJump?.phase === 'air' || (player.climbing && player._climbFall))) {
           // Gravity outranks dialogue, fishing, music, movement locks and mounted-control gates.
           // Those modes may have been active when the airborne hit arrived.
@@ -22459,7 +22460,8 @@
         // Physical steering is independent of intended input, aim, and facing.
         // Auto-walk already has its own path; ice, crawl and scripted motion
         // keep their existing movement rules.
-        const onBarricade = Number.isFinite(window.BattleBarricades?.footingAt(currentArea, player.x / TILE, player.y / TILE)); // Its top is where to stop, not something to walk round.
+        const onBarricade = Number.isFinite(window.BattleBarricades?.footingAt(currentArea, player.x / TILE, player.y / TILE)) // Its top is where to stop, not something to walk round.
+          || Number.isFinite(window.WagonPrototype?.sideFootingAt(player.x / TILE, player.y / TILE)); // Likewise the side of a wagon, which is climbed.
         if (window.GroundObstacleAvoidance && (playerAutoWalk || icePhysics || crawlMotion || onBarricade)) {
           window.GroundObstacleAvoidance.reset('foot'); // Scripted/low-traction movement must not resume an old manual route.
         }
@@ -28784,6 +28786,7 @@
           : ordinaryStandY; // Absolute porch, stair or stage top is the actual standing surface, not a render offset.
         if ((!player._freeJump || supportedJump) && !player.climbing && !player.onBranch && !player.onClimbSurface) {
           physicalSurfaceY = Math.max(physicalSurfaceY, window.BattleBarricades?.footingAt(currentArea, wx, wz) ?? -Infinity); // Up the back of a barricade.
+          if ((window.Mounts?.rideState ?? 'none') === 'none') physicalSurfaceY = Math.max(physicalSurfaceY, window.WagonPrototype?.sideFootingAt(wx, wz) ?? -Infinity); // Up the side of a wagon.
         }
         if (physicalGroundOwnedByWalk) {
           const stoodOnPreviousSupport = player._walkableStandingArea === currentArea
@@ -35077,7 +35080,24 @@
         renderScene: scene => window.WorldRenderPipeline.renderStageScene(scene),
       });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
+      window.WallTumble?.init({ player, TILE, getCurrentArea: () => currentArea });
       window.WagonPrototype?.init({
+        roadExits: () => { // Travel spots a road can run off this map through (js/vehicles/wagon-road-crossing.js).
+          const area = _travelAreaOf(currentArea);
+          const pool = _isZoneArea(area) ? _zoneScenes.get(area)?.transitions || []
+            : area === 'town' ? worldTownTransitions : area === 'farm' ? worldTransitions.filter(t => t.area === 'farm') : [];
+          return pool.filter(t => (t.target === 'town' || t.target === 'farm' || t.target === 'zone' && !!t.targetMapId)
+            && (!t.requiresKeyItem || !!window.KeyItemSystem?.has?.(t.requiresKeyItem)));
+        },
+        travelByRoad: t => {
+          if (sceneTransDir !== 0 || window.JailSystem?.active?.()) return false;
+          if (t.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
+            showToast(window.OpeningStoryCutscene.farmGuideExitMessage, true);
+            return false;
+          }
+          startSceneTransition(() => performTravel(t), { preparedDestination: t.target === 'zone' ? t.targetMapId : null });
+          return true;
+        },
         beginMovingSeat,
         aimPoint: () => { const aim = getReticleTile(); return { x: aim.probeX / TILE, z: aim.probeY / TILE }; },
         walkIntent: wagonBedWalkIntent,
