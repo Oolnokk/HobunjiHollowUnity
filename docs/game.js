@@ -593,7 +593,7 @@
       const INTERIOR_COLS        = COLS * 3; // One added indoor grid cell per joined section fits within 3× the exterior bounds.
       const FARMHOUSE_INTERIOR_ROWS = ROWS * 3; // Existing farmhouse coordinates are unchanged.
       const CABIN_INTERIOR_ROW = FARMHOUSE_INTERIOR_ROWS + 24; // Disconnected cabin slots, with a camera-sized void buffer.
-      const INTERIOR_ROWS = CABIN_INTERIOR_ROW + 10; // Three full-size starter cabin rooms share a bounded indoor grid strip.
+      const INTERIOR_ROWS = CABIN_INTERIOR_ROW + 34; // Bounded independent cabin slots support full-size expanded rooms and exit markers.
       const INTERIOR_WALL_HEIGHT = 1.75; // wall height in world units
 
       // ── Voxel render constants ──
@@ -3762,7 +3762,8 @@
             const tile = g[r]?.[c];
             if (!tile || tile.type === TileType.ROCK) return false;
             if (area === 'interior' && (_interiorRoomDoorTiles.has(c + ',' + r)
-                || _interiorArrivalTiles.has(c + ',' + r))) return false; // Keep room doors and exterior entrance landings free of furniture.
+                || _interiorArrivalTiles.has(c + ',' + r)
+                || (r >= CABIN_INTERIOR_ROW && window.FarmhouseRoomPlanner?.cabinHomeAtCell?.(c, r)))) return false; // Protect the entire cabin passage, door and exterior landing.
             if (area === 'farm') {
               if (window.GridTileAccessors.isHouseFootprint(c, r)) return false;
               const occupyingWorldObject = getWorldObjectAt(c, r);
@@ -3802,7 +3803,7 @@
         }) || null;
       }
       function homeIdAtInteriorCell(col, row) {
-        return row < CABIN_INTERIOR_ROW ? null : housePieceOwningInteriorCell(col, row)?.homeId || null;
+        return row < CABIN_INTERIOR_ROW ? null : housePieceOwningInteriorCell(col, row)?.homeId || window.FarmhouseRoomPlanner?.cabinHomeAtCell?.(col, row) || null;
       }
       function furnitureHomeId(obj) {
         if (obj.area !== 'interior' || obj.row < CABIN_INTERIOR_ROW) return null;
@@ -4992,7 +4993,7 @@
           const { fw, fd } = decorativeFurnitureSize(obj.key, obj.rotYDeg || 0, obj);
           const clearFootprint = (c, r) => {
             for (let y = r; y < r + fd; y++) for (let x = c; x < c + fw; x++) {
-              if (!interiorGrid[y]?.[x] || interiorGrid[y][x].type === TileType.ROCK || _interiorRoomDoorTiles.has(x + ',' + y) || _interiorArrivalTiles.has(x + ',' + y)) return false;
+              if (!interiorGrid[y]?.[x] || interiorGrid[y][x].type === TileType.ROCK || _interiorRoomDoorTiles.has(x + ',' + y) || _interiorArrivalTiles.has(x + ',' + y) || (y >= CABIN_INTERIOR_ROW && window.FarmhouseRoomPlanner?.cabinHomeAtCell?.(x, y))) return false;
             }
             return true;
           };
@@ -35154,6 +35155,7 @@
         saveWagons: list => window.WorldMetaStore.saveWagons(_tothalWorldId(), list),
         loadLivestock: _loadWorldLivestock,
         canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
+        canSummon: () => hasFarmPermission('wagon'), // The owner holds every permission.
         itemLabel: key => ITEM_DEFS[key]?.label || key,
         creatureLabel: kind => CREATURE_DB[kind]?.label || kind,
         isMountable: animal => !!CREATURE_DB[animal.kind]?.sprites && window.CreatureGenetics.creatureSizeTrait(animal.kind, animal.genotype).role === 'mount',
@@ -35173,6 +35175,13 @@
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
         walkIntent: wagonBedWalkIntent,
+        worldId: _tothalWorldId,
+        loadParked: () => window.WorldMetaStore.loadParkedWagon(_tothalWorldId()),
+        saveParked: value => window.WorldMetaStore.saveParkedWagon(_tothalWorldId(), value),
+        canSummon: () => hasFarmPermission('wagon'),
+        travelTo: (areaId, col, row) => startSceneTransition(() => areaId === 'farm' || areaId === 'town'
+          ? performTravel({ target: areaId, targetCol: col, targetRow: row }) : enterZone(areaId, col, row)),
+        snapCamera: () => _snapCameraTarget(),
         TILE,
         player,
         input,
@@ -38194,6 +38203,7 @@
         startSceneTransition,
         enterInterior,
         canEnterCabin: window.FarmAccess.canVisitHome,
+        canChangeCabinGeometry: () => currentArea !== 'interior', // Step outside before cabin rooms are built or the whole structure is moved.
         seedCabinBed, removeCabinBed,
         onPieceGeometryChanged: () => rebuildInteriorGeometry(),
         transformFurnitureWithHousePiece,

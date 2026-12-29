@@ -471,7 +471,7 @@
 
     window.FarmLayoutEditor?.renderLauncher?.(customization); // Whole-farm structure layout (house, barns, production buildings, shipping box).
 
-    const pieces = deps.getHousePieces().filter(piece => !piece.homeId);
+    const pieces = _ownHouseLayoutPieces();
     if (pieces.length) {
       const built = pieces.filter(p => p.stage === 'built').length;
       const foundations = pieces.length - built;
@@ -480,7 +480,7 @@
       const status = foundations
         ? `${pieces.length} room${pieces.length === 1 ? '' : 's'} (${foundations} unbuilt)`
         : `${pieces.length} room${pieces.length === 1 ? '' : 's'}`;
-      row.innerHTML = `<span class="farm-row-name">🏠 House</span><span class="farm-note">${deps.esc(status)}</span>`;
+      row.innerHTML = `<span class="farm-row-name">🏠 ${pieces[0].homeId ? "Your Cabin" : "House"}</span><span class="farm-note">${deps.esc(status)}</span>`;
       const btn = document.createElement('button');
       btn.className = 'settings-small-btn';
       btn.textContent = 'Edit Layout';
@@ -532,7 +532,12 @@
   let _layoutCancelPointer = null; // Closing/switching editors releases captured gestures before another building is opened.
   let _layoutAdapter = null; // Barn-specific data/actions use the same house modal, renderer, and pointer handlers.
   const HOUSE_LAYOUT_MARGIN = 2;
-  function _layoutPieces() { return _layoutAdapter ? _layoutAdapter.getPieces() : deps.getHousePieces().filter(piece => !piece.homeId); }
+  function _ownHouseLayoutPieces() {
+    const homeId = window.FarmAccess?.householdHomeId?.() || null; // Default editor represents the current character's residence.
+    if (window.FarmAccess?.ownsHome && !window.FarmAccess.ownsHome(homeId)) return [];
+    return deps.getHousePieces().filter(piece => (piece.homeId || null) === homeId);
+  }
+  function _layoutPieces() { return _layoutAdapter ? _layoutAdapter.getPieces() : _ownHouseLayoutPieces(); }
   const _layoutCursor = { active: false, col: 0, row: 0, carry: null, direction: '', nextMove: 0, confirmDown: false, cancelDown: false }; // Shared by farm/house/barn top-down controller editing; pointer handling remains independent.
   const LAYOUT_CURSOR_INITIAL_REPEAT = 380; // Matching ControllerUI's first held-direction repeat.
   const LAYOUT_CURSOR_REPEAT = 140; // Matching ControllerUI's subsequent tile steps.
@@ -545,7 +550,7 @@
     _houseLayoutSelectedId = adapter?.selectedId || null;
     _houseLayoutPlacementMode = adapter?.initialPlacement || null;
     _setLayoutCursorActive(false); // The previous editor must not leave its cursor/carry state behind.
-    const title = adapter?.title || 'House Layout'; // Shared header reflects the currently edited building.
+    const title = adapter?.title || (_ownHouseLayoutPieces().some(piece => piece.homeId) ? 'Cabin Layout' : 'House Layout'); // Shared header reflects the currently edited building.
     modal.querySelector('.house-layout-title').textContent = title;
     const listTitle = modal.querySelector('.house-layout-side > .house-layout-section-title'); // Adapters name their own piece list (rooms, structures).
     if (listTitle) listTitle.textContent = adapter?.listTitle || 'Rooms';
@@ -624,10 +629,11 @@
       maxC = Math.max(maxC, p.col + p.w); maxR = Math.max(maxR, p.row + p.h);
     });
     const limits = _layoutAdapter?.kind === 'barn' ? window.FarmExpansion?.bounds : null; // Barn editors must frame relocated structures; house rooms retain their original interior-coordinate domain.
-    const col = Math.max(limits?.minCol ?? 0, minC - HOUSE_LAYOUT_MARGIN);
-    const row = Math.max(0, minR - HOUSE_LAYOUT_MARGIN);
-    const w = Math.min(limits?.cols ?? deps.COLS, maxC + HOUSE_LAYOUT_MARGIN) - col;
-    const h = Math.min(limits?.rows ?? deps.ROWS, maxR + HOUSE_LAYOUT_MARGIN) - row;
+    const margin = !_layoutAdapter && pieces.some(piece => piece.homeId) ? 4 : HOUSE_LAYOUT_MARGIN; // Frame the compact large-wing footprint.
+    const col = Math.max(limits?.minCol ?? 0, minC - margin);
+    const row = Math.max(0, minR - margin);
+    const w = Math.min(limits?.cols ?? deps.COLS, maxC + margin) - col;
+    const h = Math.min(limits?.rows ?? deps.ROWS, maxR + margin) - row;
     return { col, row, w, h };
   }
 
@@ -798,7 +804,9 @@
     }
   }
   function _previewArmedPlan(world) {
-    const preview = world && _layoutAdapter?.previewPlacement?.(world, _houseLayoutPlacementMode); // The same snap and validation as confirm.
+    const preview = world && (_layoutAdapter?.previewPlacement?.(world, _houseLayoutPlacementMode)
+      || (!_layoutAdapter && _houseLayoutPlacementMode?.type === 'placeHouseDeed'
+        ? window.HousePieces?.previewDeedPlacement?.(_houseLayoutPlacementMode.pieceKey, Math.floor(world.x), Math.floor(world.z)) : null)); // The same snap and validation as confirm.
     if (!preview) return;
     const ghost = _houseLayout3d?.ghostMesh;
     const signature = [preview.col, preview.row, preview.w, preview.h, preview.valid].join(',');
@@ -897,7 +905,7 @@
       if (!deps.hasFarmPermission('alterFarm')) return;
       const result = deps.placeHouseDeed(_houseLayoutPlacementMode.pieceKey, Math.floor(world.x), Math.floor(world.z));
       deps.showToast(result.message, result.ok);
-      if (result.ok) _houseLayoutPlacementMode = null;
+      if (result.ok) { _hideGhost(); _houseLayoutPlacementMode = null; _houseLayoutSelectedId = result.addition?.id || _houseLayoutSelectedId; }
       renderHouseLayoutModal();
       renderFarmBuildings();
       return;
@@ -943,7 +951,7 @@
     }
     if (_houseLayoutPlacementMode || _houseLayoutFeatureMode) { _applyHouseLayoutTile(world); return; }
     const piece = _housePieceAt(world.x, world.z);
-    if (piece && piece.id === _houseLayoutSelectedId && deps.hasFarmPermission('alterFarm') && (!_layoutAdapter || _layoutAdapter.canDrag(piece))) {
+    if (piece && !(!_layoutAdapter && piece.homeId) && piece.id === _houseLayoutSelectedId && deps.hasFarmPermission('alterFarm') && (!_layoutAdapter || _layoutAdapter.canDrag(piece))) {
       _layoutCursor.carry = {
         entry: piece, moved: true,
         grabDX: _layoutCursor.col - piece.col, grabDZ: _layoutCursor.row - piece.row,
@@ -1024,7 +1032,7 @@
       if (_houseLayoutPlacementMode || _houseLayoutFeatureMode || !deps.hasFarmPermission('alterFarm')) return;
       const world = _screenToWorldXZ(e.clientX, e.clientY);
       const piece = world && _housePieceAt(world.x, world.z);
-      if (!piece || (_layoutAdapter && !_layoutAdapter.canDrag(piece))) return;
+      if (!piece || (!_layoutAdapter && piece.homeId) || (_layoutAdapter && !_layoutAdapter.canDrag(piece))) return;
       _houseLayoutSelectedId = piece.id;
       _houseLayoutDrag = {
         entry: piece, moved: false,
@@ -1086,6 +1094,7 @@
     hint.textContent = !deps.hasFarmPermission('alterFarm') ? "Only the farm's owner (or a granted farmhand) can edit the house."
       : _houseLayoutPlacementMode ? `Tap where the ${HOUSE_PIECE_CATALOG[_houseLayoutPlacementMode.pieceKey]?.label || 'piece'} should go.`
       : _houseLayoutFeatureMode ? featureHints[_houseLayoutFeatureMode]
+      : _ownHouseLayoutPieces().some(piece => piece.homeId) ? 'Place deeds beside a built room of your cabin. Tap a foundation to build it.'
       : 'Drag a room to move it. Tap a room to select it and see its options.';
     if (_layoutCursor.active) hint.textContent += _layoutCursor.carry ? ' · Move with stick/D-pad · A drop · B cancel move' : ' · Stick/D-pad: tile · A select/pick up/place · B back';
   }
@@ -1129,6 +1138,7 @@
       mk('Build', () => afterAction(deps.buildHousePiece(entry.id)));
       return;
     }
+    if (entry.homeId) return; // Cabin additions are placed and built here; room rotation and architectural edits are not yet supported.
     // Roof rotation is separate from footprint rotation (Rotate 90° below):
     // it never touches col/row/w/h, so it can't fail a clear-ground/
     // touching check and works on every built piece — including the main
@@ -1157,7 +1167,7 @@
     const wrap = document.getElementById('houseLayoutDeeds');
     if (!wrap) return;
     wrap.innerHTML = '';
-    if (!deps.hasFarmPermission('alterFarm')) return;
+    if (!deps.hasFarmPermission('alterFarm') || !_ownHouseLayoutPieces().length) return;
     const HOUSE_PIECE_CATALOG = deps.getHousePieceCatalog();
     const owned = Object.entries(HOUSE_PIECE_CATALOG).filter(([, def]) => def.deedItem && (deps.inventory[def.deedItem] || 0) > 0);
     if (!owned.length) return;
@@ -1191,7 +1201,7 @@
     const wrap = document.getElementById('houseLayoutArchitecture');
     if (!wrap) return;
     wrap.innerHTML = '';
-    if (!deps.hasFarmPermission('alterFarm')) return;
+    if (!deps.hasFarmPermission('alterFarm') || !_ownHouseLayoutPieces().some(piece => !piece.homeId)) return;
     const title = document.createElement('div');
     title.className = 'house-layout-section-title';
     title.textContent = 'Architecture';
@@ -2136,7 +2146,7 @@
     transferFarmStock(key, amount, 'withdraw', stars, variant);
   }
 
-  const FARMHAND_PERM_LABELS = { storage: 'Storage', plant: 'Plant', harvest: 'Harvest', placeFurniture: 'Furniture', alterFarm: 'Till/Dig', livestock: 'Livestock' };
+  const FARMHAND_PERM_LABELS = { storage: 'Storage', plant: 'Plant', harvest: 'Harvest', placeFurniture: 'Furniture', alterFarm: 'Till/Dig', livestock: 'Livestock', wagon: 'Call wagon' };
 
   // Owner-only: manage farmhand grants. Reads hobunjiSaveMeta directly
   // (like _loadWorldLivestock() etc.) since farmhands/characters live

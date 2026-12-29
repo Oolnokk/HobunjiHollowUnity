@@ -22,27 +22,43 @@
     if (n < 2 || n > 100) return [];
     return Array.from({ length: n + 1 }, (_, i) => cell(a.c + Math.sign(b.c - a.c) * i, a.r + Math.sign(b.r - a.r) * i));
   }
-  function layoutBuiltRooms(pieces) {
-    const cabins = pieces.filter(p => p.stage === 'built' && p.homeId); // Stable isolated indoor slots; their outdoor positions never affect room shape.
-    const built = pieces.filter(p => p.stage === 'built' && !p.homeId);
-    const verticalCuts = new Set(); // Global indoor X separation lines; count monotonically so sections can never overlap after shifting.
-    const horizontalCuts = new Set(); // Same for Z separation: outdoor geometry is unaffected by either list.
-    for (const a of built) for (const b of built) {
+  const CABIN_SLOT_WIDTH = 36, CABIN_ROOM_WIDTH = 28, CABIN_ROOM_HEIGHT = 32; // Reserved per household, with room for an exit marker.
+  function groupLayout(rooms, scale, offsetCol, offsetRow, normalize) {
+    if (!rooms.length) return new Map();
+    const verticalCuts = new Set(), horizontalCuts = new Set(); // Indoor-only separation at shared exterior edges.
+    for (const a of rooms) for (const b of rooms) {
       if (a === b) continue;
       if (a.col + a.w === b.col
         && Math.min(a.row + a.h, b.row + b.h) > Math.max(a.row, b.row)) verticalCuts.add(b.col);
       if (a.row + a.h === b.row
         && Math.min(a.col + a.w, b.col + b.w) > Math.max(a.col, b.col)) horizontalCuts.add(b.row);
     }
-    const xs = [...verticalCuts].sort((a, b) => a - b), zs = [...horizontalCuts].sort((a, b) => a - b);
-    roomOrigins = new Map(built.map(piece => [piece.id, {
-      col: piece.col * 2 + xs.filter(x => x <= piece.col).length,
-      row: piece.row * 2 + zs.filter(z => z <= piece.row).length,
-      w: piece.w * 2, h: piece.h * 2,
-    }])); // Every room keeps its full area; all original non-overlap relations remain valid.
-    for (const cabin of cabins) {
-      roomOrigins.set(cabin.id, { col: 8 + cabin.cabinSlot * 36, row: deps.cabinInteriorRow,
-        w: cabin.w * 4, h: cabin.h * 4 }); // Authored full size, not the compressed 2×2 exterior.
+    const xs = [...verticalCuts], zs = [...horizontalCuts];
+    const minCol = normalize ? Math.min(...rooms.map(p => p.col)) : 0;
+    const minRow = normalize ? Math.min(...rooms.map(p => p.row)) : 0;
+    return new Map(rooms.map(piece => [piece.id, {
+      col: offsetCol + (piece.col - minCol) * scale + xs.filter(x => x <= piece.col).length,
+      row: offsetRow + (piece.row - minRow) * scale + zs.filter(z => z <= piece.row).length,
+      w: normalize ? (piece.authoredW || piece.w * 2) * 2 : piece.w * 2,
+      h: normalize ? (piece.authoredH || piece.h * 2) * 2 : piece.h * 2,
+    }]));
+  }
+  function cabinLayoutFits(rooms) {
+    const layout = groupLayout(rooms, 4, 0, 0, true); // Includes foundations to reserve space before the deed is consumed.
+    return [...layout.values()].every(rect => rect.col + rect.w <= CABIN_ROOM_WIDTH && rect.row + rect.h <= CABIN_ROOM_HEIGHT);
+  }
+  function layoutBuiltRooms(pieces) {
+    const built = pieces.filter(p => p.stage === 'built');
+    roomOrigins = groupLayout(built.filter(p => !p.homeId), 2, 0, 0, false);
+    // Independently normalize each household so moving the whole cabin leaves its indoor layout untouched.
+    const groups = new Map();
+    for (const room of built) if (room.homeId) {
+      if (!groups.has(room.homeId)) groups.set(room.homeId, []);
+      groups.get(room.homeId).push(room);
+    }
+    for (const rooms of groups.values()) {
+      const origins = groupLayout(rooms, 4, 8 + rooms[0].cabinSlot * CABIN_SLOT_WIDTH, deps.cabinInteriorRow, true);
+      for (const [id, rect] of origins) roomOrigins.set(id, rect);
     }
     return roomOrigins;
   }
@@ -58,7 +74,7 @@
     const result = [];
     for (let i = 0; i < built.length; i++) for (let j = i + 1; j < built.length; j++) {
       const a = built[i], b = built[j], ar = roomRect(a), br = roomRect(b);
-      if (a.homeId || b.homeId) continue; // A cabin is a separate household, even if walls touch.
+      if ((a.homeId || null) !== (b.homeId || null)) continue; // Only rooms in the same household share a passage.
       const zOverlap = Math.min(a.row + a.h, b.row + b.h) - Math.max(a.row, b.row);
       const xOverlap = Math.min(a.col + a.w, b.col + b.w) - Math.max(a.col, b.col);
       let strip = [], edge = null;
@@ -80,7 +96,7 @@
         edge = { axis: 'z', first: top, second: bottom, gapStart, gapEnd };
       }
       if (!strip.length || !edge) continue;
-      result.push({ id: 'join:' + [a.id, b.id].sort().join(':'), strip, edge, builtIn: true });
+      result.push({ id: 'join:' + [a.id, b.id].sort().join(':'), strip, edge, roomIds: [a.id,b.id], homeId: a.homeId || null, cabinSlot: a.cabinSlot, builtIn: true });
     }
     return result;
   }
@@ -189,6 +205,7 @@
     });
     const blocked = new Set();
     const doorTiles = [], resolved = [], skipped = [];
+    const corridorHomes = new Map(); // Cache the household of generated passage cells at rebuild time.
     const reservedDoors = new Set(); // Every join owns a distinct door, even at a four-room corner.
     const hardObstacles = new Set([...base.floorSet, ...exitSet]); // Never paint a corridor onto an exterior exit.
     for (const segment of [...joins, ...manual]) {
@@ -228,7 +245,10 @@
             || hardObstacles.has(k) || reservedDoors.has(k) || floorSet.has(k)) continue;
           examined.add(k);
           const route = corridorForJoin(segment, candidate, hardObstacles);
-          if (route && route.every(withinGrid) && !route.some(p => exitSet.has(key(p.c, p.r)))) {
+          const withinHome = p => !segment.homeId || (p.c >= 8 + segment.cabinSlot * CABIN_SLOT_WIDTH
+            && p.c < 8 + segment.cabinSlot * CABIN_SLOT_WIDTH + CABIN_ROOM_WIDTH
+            && p.r >= deps.cabinInteriorRow && p.r < deps.cabinInteriorRow + CABIN_ROOM_HEIGHT);
+          if (route && route.every(p => withinGrid(p) && withinHome(p)) && !route.some(p => exitSet.has(key(p.c, p.r)))) {
             chosen = { candidate, route }; break;
           }
         }
@@ -237,17 +257,35 @@
           continue;
         }
         door = chosen.candidate;
-        chosen.route.forEach(p => floorSet.add(key(p.c, p.r))); // Add a connecting passage without removing a room floor.
+        chosen.route.forEach(p => {
+          const k = key(p.c, p.r); // Floor ownership is needed even outside a room's rectangular footprint.
+          floorSet.add(k);
+          if (segment.homeId) corridorHomes.set(k, segment.homeId);
+        }); // Add a connecting passage without removing a room floor.
         if (!allowed.some(p => p.c === door.c && p.r === door.r)) resolvedStrip = [...allowed, door];
       } else for (const p of allowed) if (p !== door) blocked.add(key(p.c, p.r));
       reservedDoors.add(key(door.c, door.r));
       doorTiles.push([door.c, door.r]);
-      resolved.push({ id: segment.id, builtIn: inGap, homeId: inGap ? null : built.find(piece => piece.id === segment.ownerPieceId)?.homeId || null, strip: resolvedStrip, door });
+      resolved.push({ id: segment.id, builtIn: inGap, roomIds: segment.roomIds, homeId: inGap ? segment.homeId : built.find(piece => piece.id === segment.ownerPieceId)?.homeId || null, strip: resolvedStrip, door });
     }
     for (const k of blocked) floorSet.delete(k);
-    latest = { originalFloor: new Set(base.floorSet), exitSet, segments: resolved, floorSet, blocked, skipped, entrances, protectedHearths,
+    latest = { originalFloor: new Set(base.floorSet), exitSet, segments: resolved, floorSet, blocked, skipped, entrances, protectedHearths, corridorHomes,
       pieces: built.map(p => ({ id:p.id, homeId: p.homeId || null, ...roomRect(p) })) }; // Every owner's bounds now use its indoor offset.
     return { ...base, floorSet, exitSet, doorTiles, wallCells: blocked, partitions: resolved, roomRects: [...roomOrigins.entries()].map(([id, rect]) => ({ id, ...rect })) };
+  }
+  function cabinRoomsConnected(homeId) {
+    const rooms = latest?.pieces.filter(piece => piece.homeId === homeId) || [];
+    if (!rooms.length) return false;
+    const reached = new Set(['cabin:' + homeId]); // Verify actual resolved joins, not just nominal outdoor adjacency.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const join of latest.segments) {
+        if (!join.builtIn || join.homeId !== homeId || !join.roomIds?.some(id => reached.has(id))) continue;
+        for (const id of join.roomIds) if (!reached.has(id)) { reached.add(id); changed = true; }
+      }
+    }
+    return rooms.every(room => reached.has(room.id));
   }
   function ownerForCell(p) {
     return latest?.pieces?.find(piece => p.c >= piece.col && p.c < piece.col + piece.w
@@ -346,7 +384,8 @@
       wallTiles: latest?.blocked.size || 0, roomRects: [...roomOrigins.entries()].map(([id, rect]) => ({ id, ...rect })) };
   }
   window.FarmhouseRoomPlanner = { init, apply, seamRecords, points, armWall, armDoor, cancel, canTarget, confirm, removeWall,
-    transformWithPiece, onPieceRemoved, serialize, restore, debug, layoutBuiltRooms, roomRect,
+    transformWithPiece, onPieceRemoved, serialize, restore, debug, layoutBuiltRooms, roomRect, cabinLayoutFits, cabinRoomsConnected,
+    cabinHomeAtCell: (col, row) => latest?.corridorHomes.get(key(col,row)) || null,
     isArmed: () => !!mode, stage: () => firstCorner ? 'second corner' : mode?.type || '',
     segments: () => (latest?.segments || []).filter(segment => canEditHome(segment.homeId)) };
 })();

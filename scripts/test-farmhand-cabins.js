@@ -38,15 +38,17 @@ const COLS=36, ROWS=26;
 const grid = Array.from({length:ROWS}, () => Array.from({length:COLS}, () => ({type:'grass',crop:''})));
 const scene = new THREE.Scene();
 const objects = new Map();
-let pieces = [], decor = [], saves = 0, selected = null, rejectSave = false;
-planner.init({ cabinInteriorRow: 102, interiorCols:108, interiorRows:112 });
+let pieces = [], decor = [], saves = 0, selected = null, rejectSave = false, rejectMemberSave = false, insideCabin = false;
+planner.init({ cabinInteriorRow: 102, interiorCols:108, interiorRows:136 });
+const catalog = {starter:{w:4,h:3},smallRoom:{w:3,h:3,deedItem:'smallDeed',label:'Small Room Deed'},largeWing:{w:5,h:7,deedItem:'largeDeed',label:'Large Wing Deed'}};
+const inventory = {smallDeed:5,largeDeed:2}; // Normal deed placement and rollback share one local member inventory.
 const shared = {
   COLS, ROWS, TileType: { GRASS:'grass', PATH:'path', ROCK:'rock', TILLED:'tilled' }, CropType: { NONE:'' },
   getGrid:()=>grid, getHousePieces:()=>pieces, setHousePieces:value=>{pieces=value;}, getFarmBuildings:()=>[],
-  getPlayerData:()=>profile, hasFarmPermission:access.hasFarmPermission, getPieceCatalog:()=>({starter:{w:4,h:3}}),
-  getHousePieceCatalog:()=>({starter:{w:4,h:3}}),
+  getPlayerData:()=>profile, hasFarmPermission:access.hasFarmPermission, getPieceCatalog:()=>catalog,
+  getHousePieceCatalog:()=>catalog, inventory, clampInventoryStack(){},
   threeContainer:{addEventListener(){}}, scene, worldObjects:objects, loadHousePieceFaceTexture:()=>new THREE.MeshLambertMaterial(),
-  debugLog(){}, markTileDirty(){}, recomputeWater(){}, saveMemberWorldData(){},
+  debugLog(){}, markTileDirty(){}, recomputeWater(){}, saveMemberWorldData(){return !rejectMemberSave;},
   getShippingBoxObject:()=>null, getSupplyBoxObject:()=>null, createDayOneTile:()=>({type:'grass'}),
   DECORATIVE_FURNITURE_DEFS:{basicBed:{}}, getInteriorScene:()=>scene, getScene:()=>scene, getBarnTiers:()=>({}),
   makeDecorativeFurnitureMesh:()=>({mesh:new THREE.Group()}), registerChairNpcStation(){return null;}, normalizeNpcArea:area=>area,
@@ -58,9 +60,9 @@ const shared = {
     return true;
   },
   removeCabinBed(entry) { const i=decor.findIndex(obj=>obj.ownerPieceId===entry.id); if(i>=0) decor.splice(i,1); },
-  saveFarmLayout() { saves++; return !rejectSave && editor.saveFarmLayout(); },
+  saveFarmLayout(options) { saves++; return !rejectSave && editor.saveFarmLayout(options); },
   onPieceGeometryChanged:()=>house.computeInteriorLayout(),
-  canEnterCabin:access.canVisitHome,
+  canEnterCabin:access.canVisitHome, canChangeCabinGeometry:()=>!insideCabin,
   startSceneTransition:fn=>fn(), enterInterior:(id, featureId)=>{selected={id,featureId};},
 };
 house.init(shared);
@@ -224,4 +226,95 @@ assert.equal(actions.editableFurnitureHome(scope),true);
 assert.match(actions.placeDecorativeFurniture(scope.col,scope.row,'nonexistent').message,/Unknown furniture/,'own household reaches normal placement validation');
 assert.equal(actions.makePlacedBedInteractable(scope,'interior').onAction('obj_interact').ok,true);
 assert.equal(sleepOpened,1);
-console.log('farmhand cabins: real geometry, isolated interiors, world layout, membership, resident visits, private ownership, and relocation passed');
+// Expansion uses ordinary deeds only when the current accepted resident owns the home and has alterFarm.
+const starter = house.cabinForHome('home:a');
+assert.equal(house.placeDeed('smallRoom',14,4).ok,false); // No land alteration grant.
+profile.farmhandPermissions={alterFarm:true};
+assert.equal(house.placeDeed('smallRoom',8,4).ok,false,'cannot attach to B’s home');
+assert.equal(house.placeDeed('smallRoom',12,6).ok,false,'cannot swallow the starter’s approach');
+assert.equal(house.placeDeed('smallRoom',28,13).ok,false,'cannot attach a cabin deed to the farmhouse');
+rejectSave=true;
+assert.equal(house.placeDeed('smallRoom',14,4).ok,false);
+assert.equal(inventory.smallDeed,5);
+assert.equal(objects.get('14,4'),undefined);
+rejectSave=false;
+rejectMemberSave=true;
+assert.equal(house.placeDeed('smallRoom',14,4).ok,false);
+assert.equal(inventory.smallDeed,5,'member save failure refunds the deed');
+assert.equal(objects.get('14,4'),undefined);
+assert.equal(editor.loadFarmLayout().housePieces.filter(p=>p.homeId==='home:a').length,1,'compensation removed the persisted foundation');
+rejectMemberSave=false;
+assert.equal(house.previewDeedPlacement('smallRoom',14,4).valid,true);
+assert.equal(house.previewDeedPlacement('smallRoom',12,6).valid,false);
+assert.equal(house.placeDeed('smallRoom',14,4).ok,true);
+const extra = pieces.find(p=>p.homeId==='home:a' && p.pieceKey==='smallRoom');
+assert.equal(inventory.smallDeed,4);
+assert.deepEqual([extra.w,extra.h,extra.authoredW,extra.authoredH],[2,2,3,3]);
+assert.equal(extra.stage,'foundation');
+assert.equal(house.cabinForHome('home:a').id,starter.id);
+assert.equal(house.placeDeed('smallRoom',16,4).ok,false,'new additions must touch a built room');
+const memberProfile = profile;
+profile={worldId:'world',characterId:'owner',membershipRole:'owner',isWorldOwner:true};
+assert.equal(house.build(extra.id).ok,false,'owner cannot build a private cabin room');
+profile=memberProfile;
+insideCabin=true;
+assert.equal(house.build(extra.id).ok,false,'building from indoors cannot strand the player');
+insideCabin=false;
+rejectSave=true;
+assert.equal(house.build(extra.id).ok,false);
+assert.equal(extra.stage,'foundation');
+rejectSave=false;
+assert.equal(house.build(extra.id).ok,true);
+assert.equal(extra._mesh.scale.y,1,'vertical dimensions remain authored');
+assert.equal(extra._mesh.scale.x,2/3,'odd footprint rounds up to a whole exterior cell');
+assert.equal(extra._mesh.scale.z,2/3);
+let expansionLayout=house.computeInteriorLayout();
+assert.deepEqual([planner.roomRect(extra).w,planner.roomRect(extra).h],[6,6]);
+const seam=expansionLayout.partitions.find(s=>s.homeId==='home:a');
+assert.ok(seam,'same home has a walkable indoor join');
+assert.equal(planner.cabinHomeAtCell(seam.door.c,seam.door.r),'home:a');
+assert.equal(expansionLayout.floorSet.has(seam.door.c+','+seam.door.r),true);
+assert.equal(expansionLayout.doors.filter(d=>d.pieceId===extra.id).length,0,'extensions do not create extra exterior entrances');
+assert.equal(house.placeDeed('largeWing',16,4).ok,true);
+const wing = pieces.find(p=>p.homeId==='home:a' && p.pieceKey==='largeWing');
+assert.deepEqual([wing.w,wing.h],[3,4]);
+assert.equal(house.build(wing.id).ok,true);
+assert.deepEqual([planner.roomRect(wing).w,planner.roomRect(wing).h],[10,14]);
+assert.equal(house.placeDeed('smallRoom',19,4).ok,false,'bounded independent cabin slot cannot overflow');
+assert.equal(house.rotatePiece('house_starter_annex').ok,false);
+assert.equal(house.moveHouse(24,2).ok,false);
+const wingRect=planner.roomRect(wing);
+profile={worldId:'world',characterId:'owner',membershipRole:'owner',isWorldOwner:true};
+const farmAdapter=ctx.FarmLayoutEditor.createAdapter();
+assert.equal(farmAdapter.getPieces().filter(p=>p.homeId==='home:a').length,1);
+assert.equal(farmAdapter.getPieces().find(p=>p.homeId==='home:a').rooms,3);
+rejectSave=true;
+assert.equal(house.moveCabin(starter.id,12,15).ok,false);
+assert.equal(wing.row,4);
+rejectSave=false;
+assert.equal(house.moveCabin(starter.id,12,15).ok,true);
+assert.deepEqual([starter.row,extra.row,wing.row],[15,15,15]);
+assert.deepEqual(planner.roomRect(wing),wingRect,'whole-cabin relocation keeps full indoor room coordinates');
+profile={worldId:'world',characterId:'b',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:b'},farmhandPermissions:{alterFarm:true}};
+const bStarter = house.cabinForHome('home:b');
+assert.equal(house.placeDeed('smallRoom',bStarter.col,bStarter.row-2).ok,true);
+const north = pieces.find(p=>p.homeId==='home:b' && p.pieceKey==='smallRoom');
+assert.equal(house.build(north.id).ok,true);
+assert.equal(house.computeInteriorLayout().partitions.filter(p=>p.homeId==='home:b').length,1);
+assert.equal(planner.cabinRoomsConnected('home:b'),true);
+assert.equal(planner.cabinRoomsConnected('home:a'),true);
+assert.deepEqual(planner.roomRect(wing),wingRect,'another cabin’s addition never moves our indoor coordinates');
+profile={worldId:'world',characterId:'owner',membershipRole:'owner',isWorldOwner:true};
+const expandedSave=editor.loadFarmLayout();
+assert.equal(expandedSave.housePieces.find(p=>p.id===wing.id).authoredH,7);
+house.clearAll(); decor.length=0;
+house.seedStarter(26,2);
+editor.applyFarmLayoutObjects(expandedSave);
+assert.equal(house.cabinForHome('home:a').row,15);
+assert.deepEqual(planner.roomRect(wing.id),wingRect);
+assert.equal(house.computeInteriorLayout().partitions.filter(p=>p.homeId==='home:a').length,2);
+assert.equal(decor.find(o=>o.id==='bed:home:a').ownerPieceId,starter.id);
+const broken=JSON.parse(JSON.stringify(expandedSave));
+broken.housePieces.find(p=>p.id===wing.id).cabinSlot=2;
+assert.throws(()=>editor.applyFarmLayoutObjects(broken),/Invalid cabin room/);
+console.log('farmhand cabins: real geometry, private expansion, full-size interior, bounded joins, membership, reload, and cluster relocation passed');

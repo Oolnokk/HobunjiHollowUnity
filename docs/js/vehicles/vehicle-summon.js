@@ -49,6 +49,7 @@
     if (kind !== 'wagons') return [note('boats-later', '⛵', 'No boats yet')];
     const wagons = window.WagonGarage?.list() || [];
     if (!wagons.length) return [note('no-wagons', '🪚', 'Order at the carpenter')];
+    if (!window.WagonGarage.canSummon()) return [note('wagon-locked', '🔒', 'The owner or a permitted farmhand calls it')];
     return wagons.map(wagon => {
       const animal = window.WagonGarage.animalFor(wagon);
       return {

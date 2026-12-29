@@ -5,7 +5,7 @@
   'use strict';
   const MAX_FARMHANDS = 3; // One owner plus three resident farmhands.
   const CABIN_SCALE = Object.freeze({ x: 0.5, y: 1, z: 0.5, interior: 1 });
-  const PERMISSION_KEYS = Object.freeze(['storage', 'plant', 'harvest', 'placeFurniture', 'alterFarm', 'livestock']);
+  const PERMISSION_KEYS = Object.freeze(['storage', 'plant', 'harvest', 'placeFurniture', 'alterFarm', 'livestock', 'wagon']);
 
   function grantFor(world, id) {
     return (world?.farmhands || []).find(grant => grant.characterId === id) || null;
