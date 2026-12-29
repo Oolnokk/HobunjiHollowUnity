@@ -168,6 +168,29 @@
     for (const [j, { h }] of near) if (Number.isNaN(road[j])) road[j] = h;
   }
 
+  // Where roads run side by side or join, their tiles can carry different
+  // heights: a ledge across the road. Level those out. Fixed tiles (where the
+  // road meets ground that is not changing) stay put.
+  function smooth(field, fixed) {
+    const { cols, road } = field, limit = MAX_GRADE;
+    for (let pass = 0; pass < 40; pass++) {
+      let moved = false;
+      for (let i = 0; i < road.length; i++) {
+        if (Number.isNaN(road[i])) continue;
+        for (const j of [i % cols < cols - 1 ? i + 1 : -1, i + cols]) {
+          if (j < 0 || j >= road.length || Number.isNaN(road[j])) continue;
+          const gap = road[i] - road[j], excess = Math.abs(gap) - limit;
+          if (excess <= 0.005 || (fixed.has(i) && fixed.has(j))) continue;
+          const shift = Math.sign(gap) * excess / (fixed.has(i) || fixed.has(j) ? 1 : 2);
+          if (!fixed.has(i)) road[i] = round(road[i] - shift);
+          if (!fixed.has(j)) road[j] = round(road[j] + shift);
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+  }
+
   // ── Writing the grid ─────────────────────────────────────────────────
   function carve(field, merged, workspace) {
     const { cols, rows, tiles, road } = field;
@@ -313,6 +336,9 @@
       connect('chiefCamp', goals, natural[centre]);
     } else warnings.push('no chief camp clearing reserved');
 
+    const fixed = new Set();
+    for (const i of Object.values(anchors)) for (const step of [0, -1, 1, -cols, cols]) if (!Number.isNaN(road[i + step])) fixed.add(i + step);
+    smooth(field, fixed);
     const roadKeys = carve(field, merged, workspace);
     if (clearing) openClearingSide(field, merged, clearing);
     const named = {};
