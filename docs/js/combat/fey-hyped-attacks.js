@@ -354,7 +354,9 @@
     }
     const context = attack.context;
     const ratio = attack.share; // Uncapped: the second strike matches the first.
-    const duration = Math.max(MIN_SECOND_S, numeric(firstAction?.totalS, 0.22) / (attack.primaryAccelerated ? 1 : 2)); // Both swings run at 2x normal speed; legacy untimed owners get a double-speed echo fallback.
+    const primaryDuration = numeric(firstAction?.totalS, 0.22) / (attack.primaryAccelerated ? 1 : 2); // Both swings run at 2x speed.
+    const flurryEcho = context.abilityId === 'acceleratingFlurry'; // Rapid held strikes already have a positive, authored repeat floor.
+    const duration = flurryEcho && primaryDuration > 0 ? primaryDuration : Math.max(MIN_SECOND_S, primaryDuration); // Do not impose a second minimum on Flurry's paid cadence.
     const tempoDivisor = attack.primaryAccelerated ? 1 : 2; // The second impact must align with the same authored strike phase as the first.
     const lead = Math.min(duration, Math.max(0, numeric(firstAction?.windupS) / tempoDivisor));
     const last = attack.presentation;
@@ -366,7 +368,7 @@
       coneRangePx: context.rangePx, coneHalfConeRad: context.halfConeRad,
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
     };
-    const visualDuration = Math.max(MIN_SECOND_S, numeric(last?.duration, duration * tempoDivisor) / tempoDivisor); // Preserve an authored return tail without shifting the physical impact time.
+    const visualDuration = Math.max(flurryEcho ? 0 : MIN_SECOND_S, numeric(last?.duration, duration * tempoDivisor) / tempoDivisor); // Preserve an authored return tail without shifting the physical impact time.
     deps.triggerWeaponSwingVisual?.(visualDuration, {
       ...visual,
       holdS: Math.max(0, numeric(visual.holdS)) / tempoDivisor,
@@ -384,6 +386,7 @@
 
     nativeStaged.call(combat, {
       playerAttackTiming: true,
+      useVisualRecovery: !flurryEcho, // A Flurry echo follows the paid cadence, not its decorative hold tail.
       windupS: lead, strikeS: Math.max(0, duration - lead), recoverS: 0,
       data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
         ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}),
