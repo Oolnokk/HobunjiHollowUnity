@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261202hd045e53",
-    "js/combat/combat-core.js?v=20261225h6e89851",
+    "js/combat/combat-core.js?v=20261229h9053b75",
     "js/combat/lunge-trail-renderer.js?v=script-1ac46fbfc0bfd5b3",
     "js/combat/hook-flight-collision.js?v=20261227hfc3d6f4",
     "js/combat/battle-barricades.js?v=20261229h3183bd3",
@@ -29,7 +29,7 @@
     "js/combat/enemy-pet-targeting.js?v=20261206mastery2",
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",
     "js/combat/combat-input.js?v=20261228h0c4dbe7",
-    "js/combat/attack-commit.js?v=20261229hcb1e3e2",
+    "js/combat/attack-commit.js?v=20261229h5179e5c",
     "js/combat/attack-pose-templates.js?v=20261210quickAimAudit1",
     "js/combat/combat-combo.js?v=20261229he863cea",
     "js/combat/combat-quickattacks.js?v=20261229h9ee60ad",
@@ -42,7 +42,7 @@
     "js/combat/combat-enchantments.js?v=20261228h63b44f4",
     "js/combat/player-attack-reach.js?v=20261215reticleAudit4",
     "js/combat/fey-illusions.js?v=20261228hba07d70",
-    "js/combat/fey-hyped-attacks.js?v=20261229hfef89be",
+    "js/combat/fey-hyped-attacks.js?v=20261229h2fbb4a1",
     "js/combat/weapon-enchantment-vfx.js?v=20261228h496bc9b",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.
