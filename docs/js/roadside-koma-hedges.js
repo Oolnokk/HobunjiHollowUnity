@@ -79,6 +79,7 @@
     if (cached?.mapId === mapId) return cached.sites;
     const candidates = { vertical: new Map(), horizontal: new Map() }; // One list of road-adjacent grass coordinates per straight roadway.
     const rows = grid.length, cols = grid[0]?.length || 0; // Used by the one-time grid scan to avoid off-map hedges.
+    if (grid.some(row => row.some(t => t?.road))) return roadPlan(grid, mapId, rows, cols);
     const isRoad = (c, r) => String(tile(grid, c, r)?.type || '').toLowerCase() === 'path'; // Existing walkable road topology is never modified.
     const isOpen = (c, r, source) => {
       const dest = tile(grid, c, r);
@@ -135,6 +136,33 @@
     lastPlan = { mapId, rows, cols, runs, bushes: sites.size, mode: 'visual-only; no tile or collision changes' };
     planCache.set(grid, { mapId, sites });
     window.__farmLog?.('[koma-hedges] ' + mapId + ': ' + sites.size + ' cosmetic bushes in ' + runs + ' parallel road rows', 'world');
+    return sites;
+  }
+
+  // Generated roads (js/wilderness-roads.js) bend, climb and run diagonally,
+  // so their hedges go on every other open grass cell along both edges, level
+  // with the road beside it. Canyons and banks have no room and get none. The
+  // bushes are off the road and have no collision, so wagons pass freely.
+  const ROAD_BUSH_CAP = 2000;
+  function roadPlan(grid, mapId, rows, cols) {
+    const sites = new Set();
+    const height = t => String(t.type).toLowerCase() === 'ramp' ? t.rampElevation || 0 : t.elevTier || 0;
+    for (let r = 2; r < rows - 2; r++) for (let c = 2; c < cols - 2; c++) {
+      const here = grid[r][c];
+      if ((c + r) % 2 || sites.size >= ROAD_BUSH_CAP) continue;
+      if (here.road || String(here.type).toLowerCase() !== 'grass' || here.mapBoundary || here.incline || here.mesaCliffFace) continue;
+      let beside = false, level = true;
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        const next = grid[r + dr]?.[c + dc];
+        if (!next?.road) continue;
+        beside = true;
+        if (Math.abs(height(next) - (here.elevTier || 0)) > 0.2) level = false;
+      }
+      if (beside && level) sites.add(c + ',' + r);
+    }
+    lastPlan = { mapId, rows, cols, bushes: sites.size, mode: 'visual-only; both edges of generated roads' };
+    planCache.set(grid, { mapId, sites });
+    window.__farmLog?.('[koma-hedges] ' + mapId + ': ' + sites.size + ' cosmetic bushes along roads', 'world');
     return sites;
   }
 

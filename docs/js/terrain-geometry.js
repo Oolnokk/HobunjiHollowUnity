@@ -626,10 +626,12 @@
   function preparePathSplineData(srcGrid, gcols, grows, routes, mapId) {
     const width = 3.25, tol = 0.05; // matches the preview tool's exported path.pathWidth/edgeTolerance
     const pathTiles = new Set();
+    let generatedRoad = false; // js/wilderness-roads.js roads climb on ramps and are paved exactly where they run.
     let tileMinC = Infinity, tileMaxC = -Infinity, tileMinR = Infinity, tileMaxR = -Infinity;
     for (let r = 0; r < grows; r++) for (let c = 0; c < gcols; c++)
-      if (srcGrid[r]?.[c]?.type === deps.TileType.PATH) {
+      if (srcGrid[r]?.[c]?.type === deps.TileType.PATH || srcGrid[r]?.[c]?.road) {
         pathTiles.add(c + ',' + r);
+        if (srcGrid[r][c].road) generatedRoad = true;
         if (c < tileMinC) tileMinC = c; if (c > tileMaxC) tileMaxC = c;
         if (r < tileMinR) tileMinR = r; if (r > tileMaxR) tileMaxR = r;
       }
@@ -640,7 +642,30 @@
     // a WallBuilder brick corridor built at one single flat Y would land
     // underground/off in the air the moment the route crosses onto a
     // raised tier. Snapped per-instance in buildPathBrickChunkAt below.
-    const elevTierAt = (x, z) => srcGrid[Math.floor(z)]?.[Math.floor(x)]?.elevTier || 0;
+    // Height of the paving above ground level. Road ramps follow the same
+    // corner-averaged slope as their surface mesh (buildZoneRampMeshes).
+    const rampCorner = (ci, cj, fallback) => {
+      let sum = 0, n = 0;
+      for (let dr = -1; dr <= 0; dr++) for (let dc = -1; dc <= 0; dc++) {
+        const t = srcGrid[cj + dr]?.[ci + dc];
+        if (t?.type === deps.TileType.RAMP) { sum += t.rampElevation || 0; n++; }
+      }
+      return n ? sum / n : fallback;
+    };
+    const liftAt = (x, z) => {
+      const c = Math.floor(x), r = Math.floor(z), tile = srcGrid[r]?.[c];
+      if (tile?.type !== deps.TileType.RAMP) return (tile?.elevTier || 0) * deps.PLATEAU_UNIT;
+      const own = tile.rampElevation || 0, u = x - c, v = z - r;
+      const y00 = rampCorner(c, r, own), y11 = rampCorner(c + 1, r + 1, own);
+      let y;
+      if (v >= u) { const y01 = rampCorner(c, r + 1, own); y = y00 + (y11 - y01) * u + (y01 - y00) * v; }
+      else { const y10 = rampCorner(c + 1, r, own); y = y00 + (y10 - y00) * u + (y11 - y10) * v; }
+      return y * deps.PLATEAU_UNIT;
+    };
+    const hasTiles = (minX, minZ, size) => {
+      for (let r = minZ - 1; r <= minZ + size; r++) for (let c = minX - 1; c <= minX + size; c++) if (pathTiles.has(c + ',' + r)) return true;
+      return false;
+    };
     const isPermanentWaterAt = (x, z) => deps.WATERWAY_TYPES.has(srcGrid[Math.floor(z)]?.[Math.floor(x)]?.type);
     // A static tile lookup for rivers, streams and waterfalls; rain/wetness and bridgeCrossing do not paint over permanent water.
     if (!pathTiles.size) {
@@ -670,7 +695,7 @@
     const good = scored.filter(x => x[1] >= 0.45).map(x => x[0]);
     const selected = good.length ? good : (scored.length ? [scored[0][0]] : []);
 
-    const samples = selected.length ? selected.map(_routeCurvePoints).filter(s => s.length >= 2) : [];
+    const samples = selected.length && !generatedRoad ? selected.map(_routeCurvePoints).filter(s => s.length >= 2) : [];
     if (samples.length) {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (const arr of samples) for (const p of arr) {
@@ -688,7 +713,7 @@
         return false;
       }
       deps.debugLog(`Path brick surface (${mapId}): spline mode, ${selected.length} route(s), ${pathTiles.size} PATH tile(s).`);
-      return { samples, containsPoint, isPermanentWaterAt, elevTierAt, bounds: { minX, maxX, minZ, maxZ } };
+      return { samples, containsPoint, isPermanentWaterAt, liftAt, bounds: { minX, maxX, minZ, maxZ } };
     }
 
     // No authored route data overlaps this map's painted path tiles at
@@ -703,7 +728,8 @@
       samples: null,
       containsPoint: (x, z) => !isPermanentWaterAt(x, z) && pathTiles.has(Math.floor(x) + ',' + Math.floor(z)),
       isPermanentWaterAt, // Tile-locked paving obeys the same permanent-water exclusion.
-      elevTierAt,
+      liftAt,
+      hasTiles, // Only cells with paving get built: a road network spans the whole zone.
       bounds: { minX: tileMinC, maxX: tileMaxC + 1, minZ: tileMinR, maxZ: tileMaxR + 1 },
     };
   }
@@ -762,6 +788,7 @@
   }
 
   function buildPathBrickChunkAt(splineData, chunkMinX, chunkMinZ, size) {
+    if (splineData.hasTiles && !splineData.hasTiles(chunkMinX, chunkMinZ, size)) return null;
     const minX = chunkMinX, maxX = chunkMinX + size, minZ = chunkMinZ, maxZ = chunkMinZ + size;
     const y = deps.NORMAL_TOP + 0.01; // small lift above the flat path/grass mesh beneath, avoids z-fighting
     const panel = {
@@ -777,6 +804,7 @@
     group.name = 'PathBrickSurfaceChunk';
 
     const matrix = new THREE.Matrix4(); // Reused for clipping, raising, and compacting each brick instance.
+    const turn = new THREE.Matrix4(), tilt = new THREE.Quaternion(), normal = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const elements = matrix.elements; // Column-major translation occupies indices 12 through 14.
     let anyKept = false;
     group.traverse(o => {
@@ -790,14 +818,21 @@
         const x = elements[12], z = elements[14]; // World-space center used for corridor clipping and the plateau lookup.
         if (!splineData.containsPoint(x, z)) continue;
         if (pathBrickTouchesPermanentWater(matrix, brickBounds, splineData.isPermanentWaterAt)) continue; // Reject brick edges reaching river/stream/waterfall tiles.
-        // Re-lift this one instance onto its own tile's elevation tier —
-        // see elevTierAt's comment in preparePathSplineData. The panel
-        // itself was built flat at the zone's base Y, so every brick
-        // needs its own per-instance correction rather than one offset
-        // for the whole chunk.
-        const tier = splineData.elevTierAt?.(x, z) || 0; // Raises the brick even when it stays at its original index.
-        if (tier) elements[13] += tier * deps.PLATEAU_UNIT;
-        if (tier || kept !== i) o.setMatrixAt(kept, matrix);
+        // Re-lift this one instance onto the ground under it (tier, or road
+        // ramp slope). The panel itself was built flat at the zone's base Y.
+        const lift = splineData.liftAt?.(x, z) || 0;
+        const slopeX = (splineData.liftAt?.(x + 0.1, z) - splineData.liftAt?.(x - 0.1, z)) / 0.2 || 0;
+        const slopeZ = (splineData.liftAt?.(x, z + 0.1) - splineData.liftAt?.(x, z - 0.1)) / 0.2 || 0;
+        const sloped = (slopeX || slopeZ) && Math.abs(slopeX) < 1 && Math.abs(slopeZ) < 1; // A tier edge is a step, not a slope.
+        const y = elements[13];
+        if (sloped) { // Lay the brick along the slope about its own centre.
+          tilt.setFromUnitVectors(up, normal.set(-slopeX, 1, -slopeZ).normalize());
+          elements[12] = 0; elements[13] = 0; elements[14] = 0;
+          matrix.premultiply(turn.makeRotationFromQuaternion(tilt));
+          elements[12] = x; elements[14] = z;
+        }
+        elements[13] = y + lift + (sloped ? 0.02 : 0);
+        if (lift || sloped || kept !== i) o.setMatrixAt(kept, matrix);
         kept++;
       }
       o.count = kept;

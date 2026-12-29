@@ -952,6 +952,10 @@
     const diagnostics = []; // Workspace diagnostics power the Wilderness Lab overlay and mobile-visible debugging.
     // Camp and fort ground set aside by the generator is already spoken for.
     context.claimed = new Set();
+    for (const key of workspace.roadReserve || []) { // The road corridor the generator kept clear (js/wilderness-roads.js).
+      const [c, r] = key.split(',').map(Number);
+      context.claimed.add(sourceKey(c, r));
+    }
     for (const clearing of workspace.runtimeClearings || []) {
       for (let r = clearing.y - 1; r <= clearing.y + clearing.h; r++) for (let c = clearing.x - 1; c <= clearing.x + clearing.w; c++) context.claimed.add(sourceKey(c, r));
     }
