@@ -17,7 +17,9 @@
   let rows = [];          // Rows of the current page.
   let change = null;      // Previewed, unbought change.
   let previewAnimalId = null;
-  let shown = null;       // { key, group, animalId, lead }
+  let shown = null;       // { key, group } on screen.
+  let pending = null;     // { key, group } still being painted.
+  let syncTimer = 0;
   let animal = null;
   let lastAt = 0;
   let savedCamera = null;
@@ -27,7 +29,9 @@
   const VIEWS = {
     wagon: { at: [1.0, 0.8, 0], yaw: 0.95, pitch: 0.3, dist: 7.2 },
     animal: { at: [2.4, 0.9, 0], yaw: 1.3, pitch: 0.18, dist: 5.2 },
-    chassis: { at: [0, 0.8, 0], yaw: 2.2, pitch: 0.42, dist: 4.6 },
+    sides: { at: [0, 0.8, 0], yaw: 2.2, pitch: 0.32, dist: 4.6 },
+    bed: { at: [0, 0.65, 0], yaw: 2.2, pitch: 0.85, dist: 4.2 },
+    hull: { at: [0, 0.55, 0], yaw: 1.9, pitch: 0.06, dist: 3.9 },
     wheels: { at: [-0.15, 0.55, 0.7], yaw: 1.6, pitch: 0.12, dist: 3.1 },
     hitch: { at: [1.25, 0.6, 0], yaw: 1.1, pitch: 0.55, dist: 3.2 },
     shafts: { at: [1.9, 0.6, 0], yaw: 1.55, pitch: 0.7, dist: 3.8 },
@@ -121,11 +125,48 @@
   const leadOf = () => Math.max(0.7, (animal?.visualModelWidth || 2) * 0.42); // As wagon-prototype.js harnesses it.
 
   function removeModel() {
+    dropPending();
     if (shown) window.WagonPrototype.disposeShowroom(shown.group);
     shown = null;
   }
+  // A repainted wagon is built off screen and swapped in once its patterns are ready, so the old one stays up
+  // meanwhile instead of flashing back to bare wood.
+  function dropPending() {
+    if (pending) window.WagonPrototype.disposeShowroom(pending.group);
+    pending = null;
+    ui?.busy.classList.remove('on');
+  }
+  function show(next) {
+    if (shown) window.WagonPrototype.disposeShowroom(shown.group);
+    stage.scene.add(next.group);
+    shown = next;
+  }
+  function buildNext(key, preview, lead, radius) {
+    dropPending();
+    const group = window.WagonPrototype.buildShowroom(preview, lead, radius);
+    const at = origin();
+    group.position.set(at.x, 0, at.z);
+    const settled = [];
+    group.traverse(o => { if (o.userData?.patternSettled) settled.push(o.userData.patternSettled); });
+    const next = { key, group };
+    if (!shown) { show(next); return; } // Nothing to keep up yet: watch it being painted.
+    pending = next;
+    if (settled.length) ui.busy.classList.add('on');
+    Promise.all(settled).then(() => {
+      if (pending !== next) return; // Superseded or closed.
+      pending = null;
+      ui.busy.classList.remove('on');
+      show(next);
+    });
+  }
+  // Scrolling down a list should not paint every row on the way.
+  function syncSoon() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncModel, 180);
+  }
   // Rebuilds only what the previewed state actually changed.
   function syncModel() {
+    clearTimeout(syncTimer);
     if (!open || !stage) return;
     const record = wagon();
     if (!record) { close(); return; }
@@ -140,14 +181,8 @@
     const lead = animal ? leadOf() : window.VehicleDefs.wagon.hitchToAnimal;
     const radius = window.WagonPrototype.wheelRadius(animal);
     const key = JSON.stringify([preview.finish, preview.paint, preview.overpass, lead, radius]);
-    if (shown?.key !== key) {
-      removeModel();
-      const group = window.WagonPrototype.buildShowroom(preview, lead, radius);
-      const at = origin();
-      group.position.set(at.x, 0, at.z);
-      stage.scene.add(group);
-      shown = { key, group };
-    }
+    if (shown?.key === key) dropPending(); // Back to what is already up.
+    else if (pending?.key !== key) buildNext(key, preview, lead, radius);
     placeAnimal(lead);
   }
 
@@ -236,13 +271,28 @@
       if (current && !list.some(entry => entry.id === current.patternId)) list.push({ id: current.patternId, label: 'Current pattern' });
       return {
         title: `${partLabel(b)} · Pattern`, view: b, rows: [
-          ...(current ? [{ label: 'Ink Colour', value: current.dyeId ? dyeLabel(current.dyeId) : 'Dark ink', to: `ink:${a}:${b}`, help: 'The colour the pattern is painted in.' }] : []),
+          ...(current ? [
+            { label: 'Ink Colour', value: current.dyeId ? dyeLabel(current.dyeId) : 'Dark ink', to: `ink:${a}:${b}`, help: 'The colour the pattern is painted in.' },
+            { label: 'Pattern Size', value: sizeLabel(current.size || 1), to: `size:${a}:${b}`, help: 'How large the motif is painted.' },
+            { label: 'Randomize Framing', action: true, help: 'Crop and turn the motif a different way. Take it again for another.', apply: () => randomizeFraming(a, b) },
+            { label: 'Reset Framing', action: true, help: 'Back to the pattern as it was drawn.', apply: () => garage().setDecal(wagonId, a, b, { patternId: current.patternId, pattern: null }) },
+          ] : []),
+          { label: current ? 'Edit in Pattern Editor' : 'Draw a New Pattern', action: true, help: 'Open the pattern editor.', apply: () => openPatternEditor(a, b) },
           { label: 'None', installed: !current, change: decal(null), help: 'No pattern here.', apply: () => garage().setDecal(wagonId, a, b, null) },
           ...list.map(entry => ({
             label: entry.label, installed: current?.patternId === entry.id, change: decal({ patternId: entry.id }), help: `Paint ${entry.label}.`,
             apply: () => garage().setDecal(wagonId, a, b, { patternId: entry.id }),
           })),
         ],
+      };
+    }
+    if (kind === 'size') {
+      return {
+        title: `${partLabel(b)} · Size`, view: b, rows: SIZES.map(size => ({
+          label: sizeLabel(size), installed: (current?.size || 1) === size, change: decal({ patternId: current?.patternId, size }),
+          help: `Paint the motif at ${sizeLabel(size)} its usual size.`,
+          apply: () => garage().setDecal(wagonId, a, b, { patternId: current?.patternId, size }),
+        })),
       };
     }
     const ink = (dyeId, label) => ({
@@ -254,6 +304,46 @@
     const inks = [ink('', 'Dark ink'), ...owned.map(dye => ink(dye.id, dye.label))];
     if (current?.dyeId && !owned.some(dye => dye.id === current.dyeId)) inks.push(ink(current.dyeId, dyeLabel(current.dyeId)));
     return { title: `${partLabel(b)} · Ink`, view: b, rows: inks };
+  }
+
+  // ── Pattern options ──────────────────────────────────────────────
+  const SIZES = [0.5, 0.75, 1, 1.5, 2, 3];
+  const sizeLabel = size => `${size}×`;
+  const rerollers = new Map(); // One per painted surface and motif, so repeated rolls never keep shrinking the crop.
+  function randomizeFraming(field, key) {
+    const current = wagon()[field]?.[key];
+    const pattern = current && (current.pattern || window.FurniturePatternSurfaces.resolvePattern({ patternId: current.patternId }));
+    if (!pattern) return { ok: false, message: 'That pattern cannot be reframed.' };
+    const id = `${wagonId}:${field}:${key}:${current.patternId}`;
+    if (!rerollers.has(id)) rerollers.set(id, window.PatternQuickControls.createFrameReroller());
+    return garage().setDecal(wagonId, field, key, { patternId: current.patternId, pattern: rerollers.get(id)(pattern) });
+  }
+  const editorOpen = () => !!document.querySelector('.pa-overlay');
+  function openPatternEditor(field, key) {
+    const surfaces = window.FurniturePatternSurfaces, id = wagonId, current = wagon()[field]?.[key];
+    const library = window.PatternLibrary;
+    const preview = {
+      mode: 'cloth', scale: 0.5, patternId: current?.patternId,
+      palette: ['#8a5a32', (current?.dyeId && garage().dye(current.dyeId)?.hex) || '#2a2018'],
+    };
+    const fail = error => { console.warn('[WagonWorkshop] pattern editor:', error); ui.help.textContent = 'The pattern editor could not open.'; };
+    Promise.resolve(current ? surfaces.editablePattern({ patternId: current.patternId, pattern: current.pattern }) : undefined).then(initialPattern => {
+      if (!open || wagonId !== id) return;
+      window.PatternAuthoring.openEditor({
+        title: `${partLabel(key)} pattern`, initialPattern,
+        library: library ? {
+          list: () => library.listAvailable(), get: entry => library.getById(entry),
+          save: (label, data) => library.saveToLibrary(label, data), remove: entry => library.removeSaved(entry),
+        } : null,
+        renderPreview: pattern => surfaces.renderTile(preview, pattern),
+        onSave: (data, libraryId) => surfaces.editablePattern({ pattern: data }).then(pattern => {
+          const result = garage().setDecal(id, field, key, { patternId: libraryId || 'custom', pattern });
+          render();
+          if (result.ok === false) ui.help.textContent = result.message;
+        }).catch(fail),
+      });
+    }).catch(fail);
+    return { ok: true };
   }
 
   function setView(name) {
@@ -291,7 +381,7 @@
     previewAnimalId = row.animalId !== undefined ? row.animalId : null;
     setView(row.view || page(stack[stack.length - 1].id).view);
     renderStats(row.stats);
-    syncModel();
+    syncSoon();
   }
 
   function choose(index) {
@@ -333,7 +423,7 @@
       button.append(el('span', 'ww-mark', row.installed ? '✓' : row.to ? '›' : ''));
       // A finger has no hover, so its first tap previews a row and the second one takes it.
       let previewTap = false;
-      button.addEventListener('pointerdown', event => { previewTap = event.pointerType === 'touch' && !row.to && stack[stack.length - 1].index !== index; });
+      button.addEventListener('pointerdown', event => { previewTap = event.pointerType === 'touch' && !row.to && !row.action && stack[stack.length - 1].index !== index; });
       button.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') highlight(index); });
       button.addEventListener('focus', () => highlight(index));
       button.addEventListener('click', () => { const only = previewTap; previewTap = false; if (only) highlight(index); else choose(index); });
@@ -371,11 +461,12 @@
     list.setAttribute('data-ctrl-scroll', '');
     list.setAttribute('data-ctrl-transparent', '');
     const help = el('div', 'ww-help');
-    menu.append(header, bar, list, help);
+    const busy = el('div', 'ww-busy', 'Painting…');
+    menu.append(header, bar, list, busy, help);
     const stats = el('div', 'ww-stats');
     root.append(drag, menu, stats);
     document.body.append(root);
-    ui = { root, menu, banner, title, count, list, help, stats, backButton };
+    ui = { root, menu, banner, title, count, list, help, busy, stats, backButton };
     bindCamera(drag);
   }
 
@@ -410,7 +501,7 @@
 
   // Arrows and Enter are ControllerUI's; this adds back and keeps game hotkeys from acting behind the barn.
   function onKey(event) {
-    if (!open) return;
+    if (!open || editorOpen()) return; // The pattern editor has its own keys, typing included.
     event.stopImmediatePropagation();
     if (event.key === 'Escape' || event.key === 'Backspace') { event.preventDefault(); if (!event.repeat) back(); }
   }

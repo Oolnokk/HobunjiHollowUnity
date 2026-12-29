@@ -21,7 +21,9 @@
   let cargoWorld = null;
   let carryPoint = null;
   let landed = 0;
-  const focus = { x: 0, y: 0, z: 0 }; // Camera target: the draft animal (reused, no per-frame allocation).
+  const focus = { x: 0, y: 0, z: 0 }; // Camera target (reused, no per-frame allocation).
+  const AIR_FOLLOW = 0.35;  // Share of a jump's height the camera rises with it.
+  const TURN_FOLLOW = 3;    // Camera yaw catch-up per second (a mount's is 14): a long lazy swing, not a locked one.
   let rebase = false;
   let animPhase = 0;      // wagon rattle
   let fovKick = 0;
@@ -99,7 +101,13 @@
   // Rocks are ridden over, so they are not walls; a step up or down the animal cannot take is.
   const wall = (col, row, fromCol, fromRow) => blocked(col + 0.5, row + 0.5, 0.02, fromCol + 0.5, fromRow + 0.5, undefined, true)
     || Math.abs(groundY(col + 0.5, row + 0.5) - groundY(fromCol + 0.5, fromRow + 0.5)) > def().maxStep + 0.2;
-  const env = { blocked, wall, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: groundY, rock: rockAt };
+  // Map-boundary tiles (js/map-boundary-guard.js) and anything off the grid: nowhere the wagon may ever be.
+  const sealedTile = (x, z) => {
+    const tile = deps.getActiveGrid()?.[Math.floor(z)]?.[Math.floor(x)];
+    return !tile || !!window.MapBoundaryGuard?.isBoundaryTile?.(tile);
+  };
+  const sealed = (x, z, r) => sealedTile(x - r, z - r) || sealedTile(x + r, z - r) || sealedTile(x - r, z + r) || sealedTile(x + r, z + r);
+  const env = { blocked, sealed, wall, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: groundY, rock: rockAt };
 
   // ── Model ────────────────────────────────────────────────────────
   // Built from furniture parts (ProceduralFurniture.buildPartMesh): every face is flat, so each gets one inked PNG
@@ -127,14 +135,14 @@
     const stain = dyeHex(record?.finish?.[group]);
     const paint = record?.paint?.[group];
     return (parent, name, at, size, color, rz = 0, extra = null) => {
-      const decals = paint ? [decal(paint, 'all', 1, group === 'chassis' ? 0.7 : 0.3)] : [];
+      const decals = paint ? [decal(paint, 'all', 1, 0.3)] : [];
       if (extra) decals.push(extra);
       return part(parent, name, at, size, stain ? parseInt(stain.slice(1), 16) : color, 'log.png', rz, decals);
     };
   }
   function decal(choice, face, layer, scale) {
     return {
-      slot: `wagon-${layer}`, mode: 'paint', layer, scale, patternId: choice.patternId, pattern: choice.pattern || undefined,
+      slot: `wagon-${layer}`, mode: 'paint', layer, scale: scale * (choice.size || 1), patternId: choice.patternId, pattern: choice.pattern || undefined,
       palette: ['#8a5a32', dyeHex(choice.dyeId) || INK],
       ...(Array.isArray(face) ? { normal: face } : { selector: face }),
     };
@@ -145,8 +153,8 @@
 
   // ── Chassis ──────────────────────────────────────────────────────
   // Authored in the furniture editor's Wagon Chassis mode (tools/furniture-avatar-author/wagon-chassis-mode.js):
-  // pieces in furniture part format plus wagonSide (takes that side's overpass pattern on its outward face) and
-  // wagonFinish false (never dyed or patterned), then the walkable area and the attachment points.
+  // pieces in furniture part format plus wagonGroup (which of sides/bed/hull the player finishes it with), wagonSide
+  // (takes that side's overpass pattern on its outward face) and wagonFinish false (never dyed or patterned), then the walkable area and the attachment points.
   const CHASSIS_URL = 'config/vehicles/wagon-chassis.json';
   let chassisParts = [];
   // Attachment points from the same file. The defaults only cover the moment before it loads.
@@ -174,9 +182,10 @@
     }).then(setChassis).catch(error => console.error('[Wagon] chassis did not load:', error));
   }
   function buildChassis(wagon, record) {
-    const stain = dyeHex(record?.finish?.chassis), paint = record?.paint?.chassis;
     for (const authored of chassisParts) {
       const finished = authored.wagonFinish !== false;
+      const group = authored.wagonGroup || (authored.wagonSide ? 'sides' : 'bed');
+      const stain = dyeHex(record?.finish?.[group]), paint = record?.paint?.[group];
       const decals = [...(authored.patternSurfaces || [])];
       if (finished && paint) decals.push(decal(paint, 'all', 1, 0.7));
       const overpass = authored.wagonSide && overpassOn(record, authored.wagonSide);
@@ -921,6 +930,7 @@
     return {
       carrier: rig.sim,
       heading: intent,
+      followRate: TURN_FOLLOW,
       consumeRebase() { const value = rebase; rebase = false; return value; },
     };
   }
@@ -951,13 +961,14 @@
     get riderFacingRad() { return riding() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading : null; },
     get cameraDistanceScale() { return driving() ? 1.55 : 1; },
     get cameraLiftTiles() { return driving() ? 0.5 : 0; }, // See the road past the animal.
+    // The camera stays on the rider (not the animal, which swings in an arc ahead of the hinge) and takes only part
+    // of a jump, so the cart leaps within a steady frame.
     get cameraTarget() {
-      if (standing() && rig.area === deps.getCurrentArea()) return riderWorld(); // Follow the walker as closely as a driver.
-      if (!riding() || rig.area !== deps.getCurrentArea()) return null;
-      const lead = rig.animal?.wagonLead || def().hitchToAnimal;
-      focus.x = rig.sim.x + Math.cos(rig.sim.heading) * lead;
-      focus.z = rig.sim.z + Math.sin(rig.sim.heading) * lead;
-      focus.y = rig.sim.lift[0].y ?? deps.surfaceY(focus.x, focus.z);
+      if (!aboard() || rig.area !== deps.getCurrentArea()) return null;
+      const at = standing() ? riderWorld() : rig.sim; // The hinge, just ahead of the driver.
+      const ground = deps.surfaceY(at.x, at.z), height = standing() ? at.y - window.WagonDeck.TOP : rig.sim.lift[1].y ?? ground;
+      focus.x = at.x; focus.z = at.z;
+      focus.y = ground + Math.max(0, height - ground) * AIR_FOLLOW;
       return focus;
     },
     get cameraFovKickDeg() { return fovKick; },

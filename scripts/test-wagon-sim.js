@@ -274,3 +274,15 @@ test('a detour comes back to the course, without the heading ever snapping', () 
   assert.ok(jump < 0.2, `snapped ${jump}`);
 });
 
+
+test('the map edge is never crossed, jumping, squeezing or walking out included', () => {
+  const sealed = x => x > 6;
+  // Everything is "blocked", so the walking-out exemption is wide open; the edge still holds.
+  for (const blocked of [() => false, () => true]) {
+    const env = { blocked, onRoad: () => true, sealed: (x, z, r) => sealed(x + r) };
+    const s = make();
+    for (let i = 0; i < 600; i++) sim.step(s, { drive: true, jump: i % 90 === 0 }, env, 1 / 60);
+    const head = sim.circles(defs.wagon, s.x, s.z, s.heading, s.wagonHeading)[0];
+    assert.ok(head.x + head.r <= 6 + 1e-6, `crossed to ${head.x + head.r}`);
+  }
+});

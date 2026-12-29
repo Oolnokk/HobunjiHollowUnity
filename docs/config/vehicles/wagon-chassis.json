@@ -7,26 +7,50 @@
   },
   "parts": [
     {
-      "id": "bed",
-      "name": "Bed",
+      "id": "hull",
+      "name": "Hull",
       "kind": "box",
-      "color": "#8a5a32",
+      "color": "#6e4526",
       "transform": {
         "x": 0,
-        "y": 0.55,
+        "y": 0.535,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
         "sx": 2.0,
-        "sy": 0.14,
+        "sy": 0.11,
         "sz": 1.25
       },
       "materialTexture": "log.png",
       "materialUvMapping": "connected-surface-stretch",
       "materialUvMaxPatchWorldSize": 1.2,
       "materialFillEnabled": true,
-      "materialFillColor": "#8a5a32"
+      "materialFillColor": "#6e4526",
+      "wagonGroup": "hull"
+    },
+    {
+      "id": "bed",
+      "name": "Bed",
+      "kind": "box",
+      "color": "#8a5a32",
+      "transform": {
+        "x": 0,
+        "y": 0.605,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 1.9,
+        "sy": 0.03,
+        "sz": 1.14
+      },
+      "materialTexture": "log.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#8a5a32",
+      "wagonGroup": "bed"
     },
     {
       "id": "sideRight",
@@ -49,7 +73,8 @@
       "materialUvMaxPatchWorldSize": 1.2,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "right"
+      "wagonSide": "right",
+      "wagonGroup": "sides"
     },
     {
       "id": "sideLeft",
@@ -72,7 +97,8 @@
       "materialUvMaxPatchWorldSize": 1.2,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "left"
+      "wagonSide": "left",
+      "wagonGroup": "sides"
     },
     {
       "id": "tailboard",
@@ -95,7 +121,8 @@
       "materialUvMaxPatchWorldSize": 1.2,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "back"
+      "wagonSide": "back",
+      "wagonGroup": "sides"
     },
     {
       "id": "frontboard",
@@ -118,7 +145,8 @@
       "materialUvMaxPatchWorldSize": 1.2,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "front"
+      "wagonSide": "front",
+      "wagonGroup": "sides"
     },
     {
       "id": "bench",
@@ -140,7 +168,8 @@
       "materialUvMapping": "connected-surface-stretch",
       "materialUvMaxPatchWorldSize": 1.2,
       "materialFillEnabled": true,
-      "materialFillColor": "#a06d3e"
+      "materialFillColor": "#a06d3e",
+      "wagonGroup": "bed"
     },
     {
       "id": "cushion",

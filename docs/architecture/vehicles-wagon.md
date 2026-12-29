@@ -19,11 +19,15 @@ animal's standing height (`VehicleDefs.wagon.wheel`), and the bed, shafts, seats
 **The Workshop** (`wagon-workshop.js`, `wagon-workshop.css`). Opened from a Farm → Wagons card or the carpenter shop.
 A GTA-style customization screen in a log barn that exists only for this screen
 (`config/maps/map_i_wagon_barn.json`, built with the interior scene builder and two ceiling gables). It chooses the
-draft animal, dresses each part (chassis, wheels, hitch, shafts) with a varnish or paint dye and a painted pattern,
+draft animal, dresses each part (sides, bed, hull, wheels, hitch, shafts) with a varnish or paint dye and a painted pattern,
 and sets overpass patterns on the four outer sides. Rows preview on hover or focus and apply on selection. While open,
 it replaces the world render and holds the local player; with 2+ players the world itself keeps running.
 
-**Editing the chassis.** `config/vehicles/wagon-chassis.json` holds the bed, boards and bench pieces, the walkable
+**Patterns in the workshop.** Besides the motif and ink, each painted surface has a size, randomize/reset framing and
+the pattern editor. A record is `{ patternId, pattern, dyeId, size }`; `pattern` holds a reframed or newly drawn motif.
+A repaint is built off screen and swapped in once its atlases are ready, and ink changes only re-tint a cached mask.
+
+**Editing the chassis.** `config/vehicles/wagon-chassis.json` holds the hull, bed, boards and bench pieces (each with the `wagonGroup` it is painted as), the walkable
 bed area and the attachment points: seats (and which hold the reins), cargo spots, the wheel position, the hitch
 hinge and the shaft gap. Edit it in the furniture editor (`tools/furniture-avatar-author`) with the header's Wagon
 Chassis switch. The hitch and wheel points also set the sim's `hitchToAxle` and `wheelTrack`. Wheels, hitch and
@@ -41,8 +45,9 @@ and cargo state owned by the host.
 
 **Riding (prototype; replaces the gait and stamina controls described below).** Autorun, braked by default: one
 push forward keeps it going until a back input or hopping off settles it. It turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat
-each; a pad's confirm button stands in for Jump). Holding Action 3 aboard opens a wheel. The camera follows the
-draft animal. Reverse with the stick straight rewinds the path just driven.
+each; a pad's confirm button stands in for Jump). Holding Action 3 aboard opens a wheel. The camera
+follows the rider (not the draft animal), turns after the heading lazily (`followRate` 3/s against a mount's 14/s)
+and takes only 35% of a jump's height. The map's boundary tiles are sealed: no jump, squeeze or walk-out crosses them. Reverse with the stick straight rewinds the path just driven.
 
 **Getting round things.** It swerves slightly round obstacles (`scan()` in `wagon-sim.js`) and tips over low rock
 tiles under one wheel. The animal still treats rocks as solid. A one-tile gap is read from tile data (`findGap`):

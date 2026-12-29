@@ -80,7 +80,8 @@
   function syncRole() {
     if (mode !== 'wagon') return;
     const part = state.selectedType === 'part' ? selectedPart() : null;
-    for (const id of ['wagonSideSelect', 'wagonFinishCheck']) el(id).disabled = !part;
+    for (const id of ['wagonGroupSelect', 'wagonSideSelect', 'wagonFinishCheck']) el(id).disabled = !part;
+    el('wagonGroupSelect').value = part?.wagonGroup || (part?.wagonSide ? 'sides' : 'bed');
     el('wagonSideSelect').value = part?.wagonSide || '';
     el('wagonFinishCheck').checked = !!part && part.wagonFinish !== false;
   }
@@ -90,6 +91,7 @@
     change(part);
     queueUndoHistory('wagon piece');
   }
+  el('wagonGroupSelect').onchange = event => writeRole(part => { part.wagonGroup = event.target.value; });
   el('wagonSideSelect').onchange = event => writeRole(part => {
     if (event.target.value) part.wagonSide = event.target.value; else delete part.wagonSide;
   });

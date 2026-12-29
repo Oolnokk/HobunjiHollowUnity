@@ -3,7 +3,7 @@
   // Mounts, companion movement, sound effects and music (AudioSystem before its consumers).
   const scriptUrls = [
     "js/mount-system.js?v=20261228h548aaa4",
-    "js/mounted-camera-follow.js?v=20261228h13e84ee",
+    "js/mounted-camera-follow.js?v=20261229hca7e39b",
     "js/companion-movement-speed.js?v=20261124companionRebase1",
     "js/audio-system.js?v=20261223hd94632d",
     "js/honeyfuzzle-audio.js?v=20261210fullBoot3",

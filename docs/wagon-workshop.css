@@ -9,7 +9,7 @@
 #wagonWorkshop.loading::after { content: 'Opening the barn…'; position: absolute; inset: 45% 0 auto; text-align: center; }
 /* The barn takes the screen: hide the game's HUD, keep its 3D canvas. */
 body.wagon-workshop-open * { visibility: hidden !important; } /* Some HUD buttons set their own visibility inline. */
-body.wagon-workshop-open :is(#threeContainer, #threeContainer *, #wagonWorkshop, #wagonWorkshop *) { visibility: visible !important; }
+body.wagon-workshop-open :is(#threeContainer, #threeContainer *, #wagonWorkshop, #wagonWorkshop *, .pa-overlay, .pa-overlay *) { visibility: visible !important; }
 
 .ww-drag { position: absolute; inset: 0; touch-action: none; cursor: grab; }
 .ww-drag:active { cursor: grabbing; }
@@ -54,3 +54,6 @@ body.wagon-workshop-open :is(#threeContainer, #threeContainer *, #wagonWorkshop,
   .ww-menu { left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); width: auto; max-height: calc(50% - 30vw); min-height: 220px; }
   .ww-stats { right: 8px; top: max(8px, env(safe-area-inset-top)); bottom: auto; width: 200px; }
 }
+
+.ww-busy { display: none; padding: 4px 14px; color: #ffe38a; font-size: 0.8rem; }
+.ww-busy.on { display: block; }

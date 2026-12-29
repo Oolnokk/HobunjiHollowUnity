@@ -9,7 +9,9 @@
 
   // Parts the player can finish separately, and the chassis faces an overpass can go on.
   const PARTS = [
-    { id: 'chassis', label: 'Chassis' },
+    { id: 'sides', label: 'Sides' },
+    { id: 'bed', label: 'Bed' },
+    { id: 'hull', label: 'Hull' },
     { id: 'wheels', label: 'Wheels' },
     { id: 'hitch', label: 'Hitch and hinge' },
     { id: 'shafts', label: 'Shafts' },
@@ -22,7 +24,17 @@
   ];
 
   const def = () => window.VehicleDefs.wagon;
-  const list = () => deps.loadWagons();
+  // The chassis used to be one part; its saved finish and paint carry over to the three it became.
+  function migrate(wagon) {
+    for (const field of ['finish', 'paint']) {
+      const old = wagon?.[field]?.chassis;
+      if (!old) continue;
+      for (const part of ['sides', 'bed', 'hull']) wagon[field][part] ??= structuredClone(old);
+      delete wagon[field].chassis;
+    }
+    return wagon;
+  }
+  const list = () => deps.loadWagons().map(migrate);
   const get = id => list().find(wagon => wagon.id === id) || null;
   const fail = message => ({ ok: false, message });
 
@@ -117,14 +129,20 @@
     const pattern = window.PatternLibrary?.getById?.(patternId);
     return pattern && window.PatternLibrary?.getSaved?.(patternId) ? { ...pattern } : null;
   }
-  // field: 'paint' (keyed by part) or 'overpass' (keyed by chassis side). choice: { patternId, dyeId } or null.
-  // A choice without a dyeId keeps the ink already there; dyeId: null goes back to dark ink.
+  // field: 'paint' (keyed by part) or 'overpass' (keyed by chassis side). choice: { patternId, dyeId, size, pattern }
+  // or null. Anything left out keeps what is already there; dyeId: null goes back to dark ink, pattern: null to the
+  // library's own framing. `pattern` is a reframed or newly drawn motif, `size` a multiple of the part's usual tile.
   function applyDecal(wagon, field, key, choice) {
     wagon[field] ||= {};
     if (!choice?.patternId) { delete wagon[field][key]; return; }
     const previous = wagon[field][key];
-    const pattern = previous?.patternId === choice.patternId ? previous.pattern : patternSnapshot(choice.patternId);
-    wagon[field][key] = { patternId: choice.patternId, pattern, dyeId: choice.dyeId !== undefined ? choice.dyeId || null : previous?.dyeId || null };
+    const kept = previous?.patternId === choice.patternId && choice.pattern !== null ? previous.pattern : patternSnapshot(choice.patternId);
+    const size = choice.size !== undefined ? choice.size : previous?.size;
+    wagon[field][key] = {
+      patternId: choice.patternId, pattern: choice.pattern || kept,
+      dyeId: choice.dyeId !== undefined ? choice.dyeId || null : previous?.dyeId || null,
+      ...(size && size !== 1 ? { size } : {}),
+    };
   }
   const setDecal = (id, field, key, choice) => edit(id, wagon => applyDecal(wagon, field, key, choice));
 
