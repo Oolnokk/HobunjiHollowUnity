@@ -75,6 +75,15 @@ wheelList.setCrossFrameEnabled(false); // Settings → Render optimizations → 
 context.gameFrameSerial++; wheelClock += 16;
 assert.deepEqual(keys(), [], 'with cross-frame reuse off, the next frame reclassifies (the previous behaviour)');
 wheelList.setCrossFrameEnabled(true);
+// Inherited setters can mutate the raw target; the production proxy deliberately
+// abandons revision reuse after a prototype change rather than missing edits.
+context.window.ItemProcessing.isWheelEligible=()=>true;
+assert(keys().includes('food'));
+Object.setPrototypeOf(stock,{set hiddenWriter(value){this.food=value;}});
+stock.hiddenWriter=0;
+assert(Number.isNaN(vm.runInContext('inventoryMembershipRevision',context)));
+assert(!keys().includes('food'),'untrackable prototype setter falls back to live enumeration');
+
 
 const lyre = fs.readFileSync('docs/assets/minigames/lyre-performance.html', 'utf8'); // Shared visible and ambient performance owner.
 function functionSource(name) {

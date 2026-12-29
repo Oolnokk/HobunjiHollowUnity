@@ -1804,10 +1804,12 @@
     // (including the leaning canopy), but don't recompose immutable local
     // transforms on each main, shadow, depth and outline traversal.
     plain.traverse(node => {
-      if (node.matrixAutoUpdate) {
+      if (node.matrixAutoUpdate && node.updateMatrix === T.Object3D.prototype.updateMatrix
+          && node.onBeforeRender === T.Object3D.prototype.onBeforeRender
+          && node.onAfterRender === T.Object3D.prototype.onAfterRender) {
         node.updateMatrix();
         node.matrixAutoUpdate = false;
-      }
+      } // A custom transform/render hook retains its original live matrix behavior.
     });
     group.add(plain);
     for (const { source, matrices, colors } of bricks.values()) {

@@ -74,6 +74,21 @@ for (const [part, materials] of [['outer', 1], ['inner', 1], ['hatch', 2]]) { //
   assert.deepStrictEqual(corners(group),before,'partial batching preserves every vertex and UV');
 }
 
+// A mask/shader-specific draw cannot safely become an ordinary opaque batch.
+{
+  const group=new THREE.Group(),material=new THREE.MeshBasicMaterial();
+  const ordinary=[0,1].map(i=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(),material);m.position.x=i;return m;});
+  const special=new THREE.Mesh(new THREE.PlaneGeometry(),material);
+  special.customDepthMaterial=new THREE.MeshDepthMaterial();
+  const customShader=new THREE.Mesh(new THREE.PlaneGeometry(),new THREE.MeshBasicMaterial());
+  customShader.material.onBeforeCompile=()=>{};
+  group.add(...ordinary,special,customShader);
+  assert.strictEqual(HousePieceGen.mergeStaticMeshes(group,true),true);
+  assert.strictEqual(special.parent,group,'custom depth material retained');
+  assert.strictEqual(customShader.parent,group,'custom shader retained');
+  assert.strictEqual(meshes(group).length,3);
+}
+
 // The fort batch's immutable local matrices follow a moved or tilted parent.
 {
   window.HousePieceGen=HousePieceGen;

@@ -12,6 +12,20 @@ const window = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/tile-pathfinding.js'), 'utf8'), { window, Math, Map, Set });
 const { findPath, boxAround } = window.TilePathfinding;
 
+// Exact priority order, including equal priorities and diagnostic callers
+// passing a non-finite number. The original heap compared left then right.
+const {MinHeap}=window.TilePathfinding;
+class ReferenceHeap {
+  constructor(){this.items=[];}
+  push(item,priority){this.items.push({item,priority});let i=this.items.length-1;while(i>0){const p=(i-1)>>1;if(this.items[p].priority<=this.items[i].priority)break;[this.items[p],this.items[i]]=[this.items[i],this.items[p]];i=p;}}
+  pop(){const top=this.items[0],last=this.items.pop();if(this.items.length){this.items[0]=last;let i=0;for(;;){const l=i*2+1,r=l+1;let smallest=i;if(l<this.items.length&&this.items[l].priority<this.items[smallest].priority)smallest=l;if(r<this.items.length&&this.items[r].priority<this.items[smallest].priority)smallest=r;if(smallest===i)break;[this.items[smallest],this.items[i]]=[this.items[i],this.items[smallest]];i=smallest;}}return top?.item;}
+}
+for(const values of [[1,2,2,1,3,0,1],[NaN,5,-Infinity,Infinity,2,NaN,1],[0,0,0,0,0]]){
+  const current=new MinHeap(),reference=new ReferenceHeap();
+  values.forEach((priority,i)=>{current.push(i,priority);reference.push(i,priority);});
+  while(current.size) assert.equal(current.pop(),reference.pop(),'heap comparison preserves exact original ordering');
+}
+
 function oracleCost(sc, sr, tc, tr, walkable, diagonal, bounds) {
   const inBounds = (c, r) => !bounds || (c >= bounds.minCol && c <= bounds.maxCol && r >= bounds.minRow && r <= bounds.maxRow);
   const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1]];

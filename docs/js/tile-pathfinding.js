@@ -42,9 +42,10 @@
         let i = 0;
         for (;;) {
           const l = i * 2 + 1, r = i * 2 + 2;
-          if (l >= this.items.length) break;
-          const child = r < this.items.length && this.items[r].priority < this.items[l].priority ? r : l; // Ties still prefer the left child.
-          if (this.items[child].priority >= last.priority) break;
+          let child = -1; // Match the original comparison order, including equal and non-finite priorities.
+          if (l < this.items.length && this.items[l].priority < last.priority) child = l;
+          if (r < this.items.length && this.items[r].priority < (child < 0 ? last.priority : this.items[child].priority)) child = r;
+          if (child < 0) break;
           this.items[i] = this.items[child];
           i = child;
         }

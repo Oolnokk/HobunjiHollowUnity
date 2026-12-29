@@ -1397,6 +1397,8 @@
       // draws untouched; merge only matching ordinary opaque static meshes.
       if (partialOpaque && (mat.transparent || !mat.depthWrite || !mat.depthTest || mat.blending !== THREE.NormalBlending ||
           g.drawRange.start !== 0 || g.drawRange.count < (g.index?.count ?? g.getAttribute('position').count) ||
+          o.customDepthMaterial || o.customDistanceMaterial || o.frustumCulled === false ||
+          g.getAttribute('tangent') || mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
           o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || o.onAfterRender !== THREE.Object3D.prototype.onAfterRender)) return;
       var attributeKey = partialOpaque ? names.map(name => { var a = g.attributes[name]; return name + ':' + a.itemSize + ':' + a.normalized + ':' + a.array.constructor.name; }).join(',') : names.join(',');
       var key = mat.uuid + '|' + attributeKey + '|' + (g.index ? 'i' : 'n') + '|' + o.layers.mask + '|' + o.castShadow + o.receiveShadow + '|' + o.renderOrder;

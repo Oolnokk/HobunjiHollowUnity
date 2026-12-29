@@ -150,12 +150,52 @@ runtime.init({
   runtime.disposeMap('map_test');
   assert.equal(runtime.objectAt('map_test', 8, 10), null);
 
+  // Register actual static bounds through WorldCollision. They extend outside
+  // the generated tile and replace it, including finite-Y boundary behavior.
+  global.THREE = {Box3:class {
+    setFromObject(mesh){this.min=mesh.min;this.max=mesh.max;return this;}
+    isEmpty(){return false;}
+  }};
+  global.WorldCollision = require(path.join(repoRoot,'docs/js/world-collision.js'));
+  const physicalRecord={...campLog,id:'physical',col:30,row:30};
+  const physicalMesh={min:{x:29.5,y:1,z:29.5},max:{x:30.5,y:2,z:30.5}};
+  const physicalData=builtByKey.benchlog;
+  const physicalInstance={parent:{},children:[{userData:{meshById:new Map([[physicalData.parts[0].id,physicalMesh]])}}],updateWorldMatrix(){}};
+  runtime.registerExternalInstance('physical-map',physicalRecord,physicalData,physicalInstance);
+  for(const x of [29.5,29.75,30,30.5,31]) for(const z of [29.5,30,30.5]) for(const y of [null,1,1.5,2]) {
+    const registered=global.WorldCollision.blocksBox('physical-map',x,z,0,y);
+    assert.equal(runtime.blocksPoint('physical-map',x,z,y),registered,'legacy direct physical bounds match shared owner');
+    assert.equal(registered||runtime.blocksPoint('physical-map',x,z,y,true),registered,'shared result needs no duplicate physical scan');
+  }
+  // The raw footprint still blocks when a nearby renderer has not registered a physical proxy.
+  runtime.registerExternalInstance('physical-map',{...physicalRecord,id:'pending',col:33,row:33},physicalData,{});
+  assert(runtime.blocksPoint('physical-map',33.5,33.5,null,true),'unregistered footprints remain blocking after shared check');
+  runtime.disposeMap('physical-map');
+  assert(!global.WorldCollision.blocksBox('physical-map',30,30,0,1.5),'disposal unregisters authored physical bounds');
+  delete global.WorldCollision; delete global.THREE;
+
   const game = read('docs/game.js').toString('utf8');
   assert(game.includes('window.FoliageFurnitureRuntime?.init({'));
   assert(game.includes('window.FoliageFurnitureRuntime?.spawnForMap(mapId);'));
   assert(game.includes('window.FoliageFurnitureRuntime?.disposeMap(mapId);'));
   assert(game.includes('window.FoliageFurnitureRuntime?.objectAt(currentArea, col, row)'));
-  assert(game.includes('window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)'));
+  assert(game.includes('window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY, sharedFoliageChecked)'));
+  assert(game.includes('return furnitureOnlyBlocksMovementAt(area, x, z, worldY, true, false, true)'));
+  assert(game.includes('furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true, false, true)'));
+  // Exercise the shipped point wrapper, not just its textual wiring.
+  const vm=require('node:vm'), calls=[];
+  const env={window:{WorldCollision:{blocksBox:()=>false},FoliageFurnitureRuntime:{blocksPoint(...args){calls.push(args);return false;}}},
+    _isZoneArea:()=>true,interiorFurnitureObjects:[]};
+  vm.createContext(env);
+  vm.runInContext(game.slice(game.indexOf('      function furnitureBlocksMovementAt('),game.indexOf('      function knockbackFurnitureDescriptor(')),env);
+  assert.equal(env.furnitureBlocksMovementAt('physical-map',30,30,1.5),false);
+  assert.equal(calls.at(-1)[4],true,'shared-tested point skips only registered foliage geometry');
+  delete env.window.WorldCollision;
+  assert.equal(env.furnitureBlocksMovementAt('physical-map',30,30,1.5),false);
+  assert.equal(calls.at(-1)[4],false,'legacy no-shared-owner point still checks real bounds');
+  env.furnitureOnlyBlocksMovementAt('physical-map',30,30,1.5,true,true);
+  assert.equal(calls.at(-1)[4],false,'player special-height checks keep original foliage collision');
+
   assert(game.includes('wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || []'));
   assert.match(game, /const ruinGroundY = currentArea === 'map_i_dev_random_ruin' \? window\.DevRandomRuin\?\.getPlayerGroundSupportY\?\.\(\) : null;/);
   assert.match(game, /const seatSurfaceY = ruinSeatSupport\?\.y \?\? ruinGroundY \?\? activeSurfaceYAtWorld\(seat\.x, seat\.z\);[\s\S]{0,300}const seatAbsoluteWorldY = Number\.isFinite\(seat\.worldY\) \? seat\.worldY : seatSurfaceY \+ seat\.y;/);

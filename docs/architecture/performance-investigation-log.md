@@ -14,6 +14,8 @@ Changes relative to the newer main (749baba):
 
 Synthetic Node VM comparison against the previous code (median of five passes, same inputs, exact output parity): 180 bounded A* routes, 97.73 -> 83.51 ms; 12,000 point queries with 650 generated foliage records, 75.54 -> 7.26 ms. These isolate CPU work; neither is a live frame-rate prediction. No end-to-end replay on the player's GPU yet. Native disk writes and remaining main-pass transparent drawing are still candidates for separate measurement; no aggressive world-matrix reuse across changing passes.
 
+Review follow-up: the two callers with an already-completed shared body-collision query now pass that fact to foliage furniture; the special player/height/legacy paths retain their independent check. This removes the duplicate linear sweep over registered seats, not just the generated fallback footprints. In an intentionally dense synthetic fixture (650 actually registered seats, 12,000 point queries, five-run median), the combined shared+foliage check took 1461.59 ms on the original base versus 24.87 ms after the review, with exact result parity. This worst-case synthetic test is not representative of real-world FPS. The heap now also preserves the old comparison order with unusual non-finite priorities; mixed-geometry fallback avoids custom shaders/depth materials/tangents and custom render hooks keep live local transforms. Regression tests now cover positive motif references, physical collider height/boundary parity and the actual inventory proxy on prototype edits.
+
 
 ## 27 Dec 2026 (forts): four garrisons per zone, and forts built after the loading screen
 
