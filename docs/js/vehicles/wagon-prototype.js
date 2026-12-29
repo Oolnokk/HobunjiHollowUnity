@@ -422,6 +422,7 @@
     for (const wheel of parts.wheels) wheel.rotation.z -= spin;
     poseShafts(rattle);
     if (sim.landings !== landed) { landed = sim.landings; if (riding()) window.GameFeel?.addTrauma?.(0.3); }
+    rig.audio.update(sim, a.x, a.z, ay, dt);
     updateSkidFx(dt);
     poseAnimal(dt);
   }
@@ -531,6 +532,7 @@
     rig = {
       area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
       fx: buildSkidFx(), sim, animal,
+      audio: window.WagonAudio.create(deps.getCurrentArea(), deps.TILE), // One spatial loop owner per live wagon.
       cargo: CARGO.map(() => null), anchors: null,
     };
     mountAnchors();
@@ -622,6 +624,7 @@
   function unload() {
     if (aboard() && !leave()) { seat = null; passenger = null; deck = null; syncClaims(); }
     if (rig) {
+      rig.audio.stop();
       rig.cargo.forEach((burden, i) => { // Whatever is still loaded goes on the ground.
         if (!burden) return;
         const at = window.WagonDeck.point(rig.parts.wagon, CARGO[i].u, CARGO[i].w, new window.THREE.Vector3());
@@ -1133,7 +1136,7 @@
     restore();
     arrive();
     if (!rig) return false;
-    if (rig.area !== deps.getCurrentArea()) { rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
+    if (rig.area !== deps.getCurrentArea()) { rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
     // With nobody at the reins the animal carries on, so a passenger can feel the ride.
     const input = driving() ? driverInput(dt) : {};
@@ -1243,6 +1246,7 @@
     debugSnapshot() {
       return {
         ...debug, seat: seated() ? def().seats[seatIndex()].id : null, deck: deck ? { u: deck.u, w: deck.w } : null, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), draft: draftKey,
+        audio: rig?.audio.debugSnapshot() ?? null,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>
           ({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }))(rig.sim) : null,
