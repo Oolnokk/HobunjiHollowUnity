@@ -156,7 +156,14 @@
     return wheel;
   }
 
-  function buildModel(record) {
+  // Full-size with no animal; otherwise scaled to how high the top of its sprite stands off the ground.
+  function wheelRadius(animal) {
+    const { radius, min, perHeight } = def().wheel;
+    const tall = animal ? (animal.groundLift ?? animal.halfHeight) + animal.halfHeight : NaN;
+    return Number.isFinite(tall) ? Math.min(radius, Math.max(min, tall * perHeight)) : radius;
+  }
+
+  function buildModel(record, radius = def().wheel.radius) {
     const group = new THREE.Group();
     group.name = 'wagonPrototype';
     const wagon = new THREE.Group();
@@ -175,13 +182,13 @@
     hitch(wagon, 'hingePin', [L, 0.6, 0], [0.12, 0.22, 0.12], WHEEL);
     wheelPart(wagon, 'axle', [-0.15, 0.45, 0], [0.1, 0.1, 1.5], WHEEL);
     const wheels = [0.76, -0.76].map(z => {
-      const wheel = buildWheel(0.42, wheelPart);
-      wheel.position.set(-0.15, 0.47, z);
+      const wheel = buildWheel(radius, wheelPart);
+      wheel.position.set(-0.15, 0.47, z); // Local height: the whole wagon drops by `drop`, which puts the rim on the ground.
       wagon.add(wheel);
       return wheel;
     });
     group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    return { group, wagon, wheels };
+    return { group, wagon, wheels, radius, drop: def().wheel.radius - radius };
   }
 
   // Shafts and their crossbar hinge at the hitch and point at the animal, so they turn with it rather than the wagon.
@@ -215,7 +222,7 @@
     const lead = animal?.wagonLead || def().hitchToAnimal;
     const y = sim.lift[1].y ?? deps.surfaceY(sim.x, sim.z);
     const tip = sim.lift[0].y ?? deps.surfaceY(sim.x + Math.cos(sim.heading) * lead, sim.z + Math.sin(sim.heading) * lead);
-    shafts.position.set(sim.x, y + 0.6 + shake, sim.z);
+    shafts.position.set(sim.x, y + 0.6 - rig.parts.drop + shake, sim.z);
     shafts.rotation.set(0, -sim.heading, Math.atan2(tip - y, lead), 'YXZ');
   }
 
@@ -341,10 +348,10 @@
     const roll = sim.roll + sim.rockRoll; // About the drawbar, not the ground.
     const beam = def().beamHeight, swing = beam * Math.sin(roll);
     const raise = beam * (1 - Math.cos(roll)) + 0.35 * Math.abs(Math.sin(sim.roll)); // On its side, keep the low wheel out of the dirt.
-    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, ay + rig.shake + raise, a.z - Math.cos(sim.wagonHeading) * swing);
+    parts.wagon.position.set(a.x + Math.sin(sim.wagonHeading) * swing, ay + rig.shake + raise - parts.drop, a.z - Math.cos(sim.wagonHeading) * swing);
     const lean = sim.sliding ? (sim.wagonHeading - sim.heading) : 0; // Body rolls outward as the rear kicks out.
     parts.wagon.rotation.set(roll + jolt * 0.25 - Math.atan2(Math.sin(lean), Math.cos(lean)) * 0.14, -sim.wagonHeading, Math.atan2(frontY - ay, def().hitchToAxle), 'YXZ');
-    const spin = sim.speed * dt / 0.45;
+    const spin = sim.speed * dt / (parts.radius + 0.03); // To the rim's middle.
     for (const wheel of parts.wheels) wheel.rotation.z -= spin;
     poseShafts(rattle);
     if (sim.landings !== landed) { landed = sim.landings; if (riding()) window.GameFeel?.addTrauma?.(0.3); }
@@ -400,18 +407,18 @@
     const place = at || findSpawn();
     if (!place) return refuse('Not enough room for the wagon here.');
     const scene = deps.getActiveScene();
-    const model = buildModel(record);
+    const sim = window.WagonSim.create(place.x, place.z, place.heading, def(), draftFor(owned?.kind || draftKey));
+    const animal = makeAnimal(sim, owned); // First: the wheels are sized to it.
+    const model = buildModel(record, wheelRadius(animal));
     scene.add(model.group);
     rig = {
       area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
-      fx: buildSkidFx(),
-      sim: window.WagonSim.create(place.x, place.z, place.heading, def(), draftFor(owned?.kind || draftKey)),
+      fx: buildSkidFx(), sim, animal,
       cargo: CARGO.map(() => null), anchors: null,
     };
     mountAnchors();
     debug.spawnedIn = rig.area;
     scene.add(rig.fx.root);
-    rig.animal = makeAnimal(rig.sim, owned);
     fitShafts();
     pose(0);
     deps.showToast(`${record?.name || 'Wagon'} ready. Walk up and tap Board (V / D-pad down).`, true);
@@ -421,10 +428,11 @@
 
   // The wagon standing still for the workshop (js/vehicles/wagon-workshop.js): +X forward, axle at the group origin,
   // shafts reaching `lead` tiles past the hitch. The caller owns it and disposes it with disposeShowroom.
-  function buildShowroom(record, lead) {
-    const model = buildModel(record);
+  function buildShowroom(record, lead, radius = def().wheel.radius) {
+    const model = buildModel(record, radius);
+    model.wagon.position.y = -model.drop;
     const shafts = buildShafts(lead + 0.55, record);
-    shafts.position.set(def().hitchToAxle, 0.6, 0);
+    shafts.position.set(def().hitchToAxle, 0.6 - model.drop, 0);
     model.group.add(shafts);
     return model.group;
   }
@@ -438,26 +446,31 @@
     rig.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
   }
 
+  // A fresh model for the current record and animal, shafts included.
+  function rebuildModel() {
+    releaseShafts();
+    rig.anchors.forEach(anchor => anchor.parent?.remove(anchor)); // Loads move to the new model untouched.
+    releaseModel();
+    const model = buildModel(rig.record, wheelRadius(rig.animal));
+    rig.group = model.group; rig.parts = model;
+    rig.scene.add(model.group);
+    mountAnchors();
+    fitShafts();
+  }
+
   // The garage changed this wagon while it is out: repaint it, or swap the animal between the shafts.
   function refresh(record) {
     if (!rig?.record || rig.record.id !== record.id) return;
     const owned = window.WagonGarage.animalFor(record);
     if (!owned) { remove(); return; }
     rig.record = record;
-    releaseShafts();
-    rig.anchors.forEach(anchor => anchor.parent?.remove(anchor)); // Loads move to the new model untouched.
-    releaseModel();
-    const model = buildModel(record);
-    rig.group = model.group; rig.parts = model;
-    rig.scene.add(model.group);
-    mountAnchors();
     if (owned.id !== rig.livestock?.id) {
       releaseAnimal();
       rig.sim.draft = draftFor(owned.kind);
       rig.animal = makeAnimal(rig.sim, owned);
     }
     rig.livestock = owned;
-    fitShafts();
+    rebuildModel();
     pose(0);
     refreshHud();
   }
@@ -626,7 +639,7 @@
       rig.sim.draft = draftFor(draftKey);
       releaseAnimal();
       rig.animal = makeAnimal(rig.sim);
-      fitShafts();
+      rebuildModel();
       pose(0);
     }
     refreshHud();
@@ -635,13 +648,14 @@
   function seatWorld() {
     const s = def().seats[seat], a = axle(rig.sim), h = rig.sim.wagonHeading;
     const tilt = Math.sin(rig.parts.wagon.rotation.z) * s.fwd; // Riders see-saw with the bed.
-    const roll = rig.sim.roll + rig.sim.rockRoll, beam = def().beamHeight, up = s.height - beam;
+    const height = s.height - rig.parts.drop;
+    const roll = rig.sim.roll + rig.sim.rockRoll, beam = def().beamHeight, up = height - beam;
     const right = up * Math.sin(roll) + s.right * Math.cos(roll); // ...and swing round with it.
     const lift = up * Math.cos(roll) - s.right * Math.sin(roll) - up + 0.35 * Math.abs(Math.sin(rig.sim.roll));
     return {
       x: a.x + Math.cos(h) * s.fwd - Math.sin(h) * right,
       z: a.z + Math.sin(h) * s.fwd + Math.cos(h) * right,
-      y: (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + s.height + tilt + lift + (rig.shake || 0),
+      y: (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + height + tilt + lift + (rig.shake || 0),
     };
   }
   const braced = () => standing() && Math.abs(rig.sim.roll) > 0.3; // Tipping through a gap: hang on until it levels.
@@ -886,7 +900,7 @@
   }
 
   window.WagonPrototype = {
-    init, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
+    init, wheelRadius, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
     get hitchedLivestockId() { return rig?.livestock?.id || null; },

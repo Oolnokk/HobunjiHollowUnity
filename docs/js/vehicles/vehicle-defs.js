@@ -22,6 +22,9 @@
     reverseSpeed: RUN * 0.3,
     // Self-steering round things in the way, and rolling onto its side to slip through gaps.
     assist: { reach: 2.6, rate: 2.2, narrowRadius: 0.36, rollSpeed: 7, hold: 0.45 },
+    // Wheels are sized to the draft animal (radius per tile of its standing height), and the whole cart sits that
+    // much lower, so a short animal is not dwarfed by it. `radius` is full size.
+    wheel: { radius: 0.42, min: 0.2, perHeight: 0.29 },
     wheelTrack: 1.52,      // Between the wheels; a low rock under one of them tips the wagon.
     beamHeight: 0.55,      // The drawbar the wagon rolls around.
     // Jump: animal, hitch and axle each leave the ground in turn and fall on their own, so both hinges see-saw.

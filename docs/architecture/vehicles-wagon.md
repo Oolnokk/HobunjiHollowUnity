@@ -13,7 +13,8 @@ Wagons names a wagon and picks its draft animal (`wagon-ui.js`, `wagon-garage.js
 world data. A hitched animal is hidden from the farm while its wagon is out.
 
 **Draft animals.** Any adult Large farm animal of a mountable species. Uumkao'ii, Nelk and Nazgraku have their own
-draft stats in `VehicleDefs.wagon.drafts`; every other species uses the default profile.
+draft stats in `VehicleDefs.wagon.drafts`; every other species uses the default profile. Wheels are sized to the
+animal's standing height (`VehicleDefs.wagon.wheel`), and the bed, shafts, seats and cargo sit that much lower.
 
 **The Workshop** (`wagon-workshop.js`, `wagon-workshop.css`). Opened from a Farm → Wagons card or the carpenter shop.
 A GTA-style customization screen in a log barn that exists only for this screen

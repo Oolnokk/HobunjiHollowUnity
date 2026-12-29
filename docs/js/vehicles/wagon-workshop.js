@@ -138,10 +138,11 @@
       if (animal) animal.workshopId = owned.id;
     }
     const lead = animal ? leadOf() : window.VehicleDefs.wagon.hitchToAnimal;
-    const key = JSON.stringify([preview.finish, preview.paint, preview.overpass, lead]);
+    const radius = window.WagonPrototype.wheelRadius(animal);
+    const key = JSON.stringify([preview.finish, preview.paint, preview.overpass, lead, radius]);
     if (shown?.key !== key) {
       removeModel();
-      const group = window.WagonPrototype.buildShowroom(preview, lead);
+      const group = window.WagonPrototype.buildShowroom(preview, lead, radius);
       const at = origin();
       group.position.set(at.x, 0, at.z);
       stage.scene.add(group);
