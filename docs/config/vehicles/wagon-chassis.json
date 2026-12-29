@@ -1,272 +1,2558 @@
 {
   "schema": "hobunji_furniture_surface_author.v58",
   "id": "wagon_chassis",
-  "notes": "The wagon's chassis, edited in the furniture author's Wagon Chassis mode and read by js/vehicles/wagon-prototype.js. Origin is the axle, +X forward.",
-  "tileBase": {
-    "visible": false
+  "notes": "The wagon's chassis, edited in the furniture author's Wagon Chassis mode and read by js/vehicles/wagon-prototype.js. Origin is the front axle, +X forward. Seats take a yaw in degrees (180 faces back); each wheel point is one axle's pair.",
+  "portraitFogMaskHidden": false,
+  "bladedHazard": false,
+  "stoneStalagmiteAutoBlade": false,
+  "fireHazard": false,
+  "createdAt": "2026-12-29T04:11:10.333Z",
+  "surfaceRecognition": {
+    "splitAngleDeg": 24,
+    "colorCode": false,
+    "selectSurfaces": true,
+    "multiSelect": true
   },
+  "partMultiSelect": true,
+  "tileBase": {
+    "visible": false,
+    "tileSize": 1,
+    "footprintW": 2,
+    "footprintD": 1,
+    "y": 0,
+    "gridOpacity": 0.55
+  },
+  "tileSpan": {
+    "version": 1,
+    "enabled": false,
+    "axis": "x",
+    "baseHeight": 1.4,
+    "targetHeight": 1.4,
+    "verticalTarget": null,
+    "startTiles": 2,
+    "endTiles": 2,
+    "middleTiles": 1,
+    "baseTiles": 5,
+    "totalTiles": 5,
+    "tileSize": 1
+  },
+  "placementGrid": {
+    "visible": true,
+    "snap": true,
+    "opacity": 0.85
+  },
+  "seating": {
+    "visible": true,
+    "opacity": 0.9,
+    "surfaceId": null,
+    "defaultSpecies": "mao-ao",
+    "defaultGender": "male",
+    "cellSpanScale": 1,
+    "showLegs": true,
+    "showLegBones": true
+  },
+  "seatLegModel": {
+    "version": 14,
+    "sourceCommit": "48ccf77f607a6ec62fcdeef4d7f202640d6d1468",
+    "solver": "fixed-equal-half-reach-v4",
+    "runtimeReferenceSolver": "docs/js/leg-bones.js solveTwoBoneLeg",
+    "sourcePose": "equal fixed bones; thigh projected flush to the area-weighted average seat plane; calf stays exactly straight while the knee is over the seat footprint and bends exactly 90 degrees only after clearing the edge",
+    "footSource": "scratchbones-config proceduralFeet species GLBs or exact generated runtime fallback",
+    "coordinateSpace": "actor floor-relative; PNGPlaneAvatar visual model lifted portraitModelHeight/2 as required by its authored portrait-space anchors",
+    "posteriorSource": "species+gender attachment-rig heightPercentOffset applied to PNGPlaneAvatar portrait-derived handAttachY/baseY",
+    "handAttachYFallback": "local alpha-bottom scan using PNGPlaneAvatar placement formula, then the profile heightPercentOffset",
+    "legSpacingSource": "runtime torso-only widest-opaque-row pixel scan, cached by species+gender",
+    "anchorDifference": "measured posterior is directly verified against the authored chair seat anchor",
+    "hipDifference": "semantic 90-degree seated hip turn is solved directly as a thigh tangent to the averaged seat plane",
+    "seatSurfaceRule": "recognized seat faces contribute an area-weighted average normal; each thigh is projected to that plane with 0.001 clearance",
+    "calfRule": "two-state seated chain: calf is exactly collinear with the thigh while the knee projection remains inside the seat-face bounds; exact 90-degree drop opposite the average normal after the knee clears the edge",
+    "seatGeometryCalibration": {
+      "source": "adjustedchair2.json",
+      "currentBasicSeat": {
+        "x": 0.65,
+        "z": 0.65
+      },
+      "adjustedSeat": {
+        "x": 0.5158,
+        "z": 0.4164
+      },
+      "scaleX": 0.7935384615384615,
+      "scaleZ": 0.6406153846153846,
+      "benchWidthScale": 1,
+      "benchDepthScale": 0.6406153846153846,
+      "defaultSeatNormalOffset": 0.01,
+      "backrestHeightMultiplier": 1.1,
+      "standardBackrestHeight": 0.458
+    },
+    "anchorLocalYRule": "seat-anchor normal offset is authored per anchor; new and reset anchors use the adjusted-chair-derived 0.01 default",
+    "backrestRule": "seat backrests are shortened from the top while preserving their lower attachment; target height is 1.10 times seat depth, so bench width is never used",
+    "edgeBehavior": "seat-face footprint bounds determine whether the calf remains straight or drops 90 degrees; no furniture-edge raycast is needed",
+    "standingComparison": "per-avatar optional linked half-width viewport using the runtime standing leg solver, posterior marker, outer-box edges, and optional billboarded numeric labels",
+    "posteriorAdjustmentPreview": "per-avatar non-destructive portrait-relative draft with draggable 2D guide, exact numeric fields, one-tap posterior-X centering between live left/right leg X values, live seated/standing preview, persisted override, repository reset, and copyable attachment-profile patch",
+    "portraitFogMask": "global authoring toggle removes fighter.opacityMaskLayer from every generated front/rear portrait without changing the deterministic avatar profile"
+  },
+  "seatedAvatars": [],
+  "seatAnchors": [],
+  "particleEmitters": [],
+  "processingWarps": [],
+  "processTimelines": [],
+  "stompAttachPoints": [],
+  "avatar": {
+    "visible": false,
+    "sourceMode": "runtimePortrait",
+    "sourcePixels": [
+      200,
+      200
+    ],
+    "baseModelWidth": 0.9,
+    "scaleMultiplier": 0.8,
+    "placementRatio": 1.1,
+    "widthMode": "world",
+    "visualLift": 0,
+    "transform": {
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "rx": 0,
+      "ry": 0,
+      "rz": 0
+    },
+    "textureDataUrl": null,
+    "textureName": "actual GitHub Mao\u2019ao render",
+    "calculated": {
+      "pxW": 200,
+      "pxH": 200,
+      "aspect": 1,
+      "width": 0.7200000000000001,
+      "height": 0.7200000000000001,
+      "placementRatio": 1.1,
+      "assemblyOffsetY": 0.4320000000000001,
+      "authoredAnchorY": 0,
+      "visualLift": 0,
+      "visualRootY": 0.36000000000000004,
+      "visibleBottomY": 0,
+      "visibleTopY": 0.7200000000000001,
+      "groundContactY": 0.36000000000000004
+    }
+  },
+  "surfaceGrowth": [],
   "parts": [
     {
-      "id": "hull",
-      "name": "Hull",
-      "kind": "box",
-      "color": "#6e4526",
-      "transform": {
-        "x": 0,
-        "y": 0.535,
-        "z": 0,
-        "rx": 0,
-        "ry": 0,
-        "rz": 0,
-        "sx": 2.0,
-        "sy": 0.11,
-        "sz": 1.25
-      },
-      "materialTexture": "log.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
-      "materialFillEnabled": true,
-      "materialFillColor": "#6e4526",
-      "wagonGroup": "hull"
-    },
-    {
       "id": "bed",
-      "name": "Bed",
       "kind": "box",
-      "color": "#8a5a32",
+      "name": "Bed",
       "transform": {
-        "x": 0,
-        "y": 0.605,
+        "x": -0.21053649265498536,
+        "y": 0.39769999999999994,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 1.9,
-        "sy": 0.03,
-        "sz": 1.14
+        "sx": 2.527072985309971,
+        "sy": 0.1346,
+        "sz": 1.1559719590368958
       },
+      "color": "#8a5a32",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 0.92,
+      "bottomScaleZ": 0.92,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
       "materialTexture": "log.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
       "materialFillColor": "#8a5a32",
-      "wagonGroup": "bed"
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2
     },
     {
       "id": "sideRight",
-      "name": "Right side",
       "kind": "box",
-      "color": "#6e4526",
+      "name": "Right side",
       "transform": {
-        "x": 0,
-        "y": 0.79,
-        "z": 0.62,
-        "rx": 0,
-        "ry": 0,
-        "rz": 0,
-        "sx": 2.0,
-        "sy": 0.34,
-        "sz": 0.1
+        "x": 0.39001154601537785,
+        "y": 0.5544155205418673,
+        "z": 0.5531618986933404,
+        "rx": 12.307725915594485,
+        "ry": -2.258020461157676,
+        "rz": -10.236508883723022,
+        "sx": 1.1758,
+        "sy": 0.6778211544844701,
+        "sz": 0.0983
       },
+      "color": "#6e4526",
+      "segments": 4,
+      "taperAxis": "x",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 0.5803571428571428,
+      "bottomScaleZ": 1,
+      "topSkewX": 0.5917302837790452,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
       "materialTexture": "log.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "right",
-      "wagonGroup": "sides"
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "wagonSide": "right"
     },
     {
       "id": "sideLeft",
-      "name": "Left side",
       "kind": "box",
-      "color": "#6e4526",
+      "name": "Left side",
       "transform": {
-        "x": 0,
-        "y": 0.79,
-        "z": -0.62,
-        "rx": 0,
-        "ry": 0,
-        "rz": 0,
-        "sx": 2.0,
-        "sy": 0.34,
-        "sz": 0.1
+        "x": 0.39001154601537785,
+        "y": 0.5544155205418673,
+        "z": -0.5531618986933404,
+        "rx": -12.307725915594485,
+        "ry": 2.258020461157676,
+        "rz": -10.236508883723022,
+        "sx": 1.1758,
+        "sy": 0.6778211544844701,
+        "sz": 0.0983
       },
+      "color": "#6e4526",
+      "segments": 4,
+      "taperAxis": "x",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 0.5803571428571428,
+      "bottomScaleZ": 1,
+      "topSkewX": 0.5917302837790452,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
       "materialTexture": "log.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "left",
-      "wagonGroup": "sides"
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "wagonSide": "left"
     },
     {
       "id": "tailboard",
-      "name": "Tailboard",
       "kind": "box",
-      "color": "#6e4526",
+      "name": "Tailboard",
       "transform": {
-        "x": -0.96,
-        "y": 0.79,
+        "x": -1.44759009232947,
+        "y": 0.66815,
         "z": 0,
         "rx": 0,
         "ry": 0,
-        "rz": 0,
-        "sx": 0.1,
-        "sy": 0.34,
-        "sz": 1.14
+        "rz": 12.878,
+        "sx": 0.0743,
+        "sy": 0.4331962528294328,
+        "sz": 1.3489394199666984
       },
+      "color": "#6e4526",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 0.9649943724173564,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
       "materialTexture": "log.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "back",
-      "wagonGroup": "sides"
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "wagonSide": "back"
     },
     {
       "id": "frontboard",
-      "name": "Front board",
       "kind": "box",
-      "color": "#6e4526",
+      "name": "Front board",
       "transform": {
-        "x": 0.98,
-        "y": 0.79,
+        "x": 1.0190139244002334,
+        "y": 0.7688499999999999,
         "z": 0,
         "rx": 0,
         "ry": 0,
-        "rz": 0,
-        "sx": 0.08,
-        "sy": 0.34,
-        "sz": 1.14
+        "rz": -10.48,
+        "sx": 0.1306,
+        "sy": 0.7366359697956517,
+        "sz": 1.4283112397338984
       },
+      "color": "#6e4526",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 0.7711379010280163,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
       "materialTexture": "log.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
       "materialFillColor": "#6e4526",
-      "wagonSide": "front",
-      "wagonGroup": "sides"
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "wagonSide": "front"
     },
     {
       "id": "bench",
-      "name": "Bench",
       "kind": "box",
-      "color": "#a06d3e",
+      "name": "Bench",
       "transform": {
-        "x": 0.75,
-        "y": 0.74,
+        "x": 0.6496,
+        "y": 0.765,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.36,
-        "sy": 0.24,
-        "sz": 1.14
+        "sx": 0.521,
+        "sy": 0.3038,
+        "sz": 1.1218689083927078
       },
+      "color": "#a06d3e",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 0.92,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 0.8798318247887186,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
       "materialTexture": "log.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
       "materialFillColor": "#a06d3e",
-      "wagonGroup": "bed"
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2
     },
     {
       "id": "cushion",
-      "name": "Cushion",
       "kind": "box",
-      "color": "#cbb489",
+      "name": "Cushion",
       "transform": {
-        "x": 0.75,
-        "y": 0.89,
+        "x": 0.632,
+        "y": 0.958,
         "z": 0,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.34,
-        "sy": 0.06,
-        "sz": 1.0
+        "sx": 0.4831,
+        "sy": 0.0825,
+        "sz": 1.1584121788725081
       },
+      "color": "#cbb489",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 0.92,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 0.9683965392614914,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
       "materialTexture": "canvas.png",
-      "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 1.2,
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
       "materialFillEnabled": true,
       "materialFillColor": "#cbb489",
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
       "wagonFinish": false
+    },
+    {
+      "id": "part_my842rbi_l7445",
+      "kind": "box",
+      "name": "Driver footrest",
+      "transform": {
+        "x": 0.82,
+        "y": 0.67,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.521,
+        "sy": 0.1385,
+        "sz": 1.2045
+      },
+      "color": "#a06d3e",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 0.92,
+      "topScaleZ": 0.92,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 1,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0.015,
+      "materialTexture": "log.png",
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
+      "materialFillEnabled": true,
+      "materialFillColor": "#a06d3e",
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2
+    },
+    {
+      "id": "part_my8498n4_mml5w",
+      "kind": "box",
+      "name": "Rear left side",
+      "transform": {
+        "x": -0.7699999999999999,
+        "y": 0.66815,
+        "z": -0.6127425540325248,
+        "rx": -3.2,
+        "ry": 0,
+        "rz": 0,
+        "sx": 1.39,
+        "sy": 0.4229594935919798,
+        "sz": 0.1
+      },
+      "color": "#6e4526",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 0.932486011191047,
+      "bottomScaleZ": 1,
+      "topSkewX": -0.026378896882494028,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
+      "materialTexture": "log.png",
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
+      "materialFillEnabled": true,
+      "materialFillColor": "#6e4526",
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "wagonSide": "left"
+    },
+    {
+      "id": "part_my84a40u_lhokq",
+      "kind": "box",
+      "name": "Rear right side",
+      "transform": {
+        "x": -0.7699999999999999,
+        "y": 0.66815,
+        "z": 0.6127425540325248,
+        "rx": 3.2,
+        "ry": 0,
+        "rz": 0,
+        "sx": 1.39,
+        "sy": 0.4229594935919798,
+        "sz": 0.1
+      },
+      "color": "#6e4526",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 0.932486011191047,
+      "bottomScaleZ": 1,
+      "topSkewX": -0.026378896882494028,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
+      "materialTexture": "log.png",
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
+      "materialFillEnabled": true,
+      "materialFillColor": "#6e4526",
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "wagonSide": "right"
+    },
+    {
+      "id": "axleBench",
+      "kind": "box",
+      "name": "Rear axle bench",
+      "transform": {
+        "x": 0.2157,
+        "y": 0.5269,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.38,
+        "sy": 0.3488,
+        "sz": 1.125
+      },
+      "color": "#a06d3e",
+      "segments": 4,
+      "taperAxis": "y",
+      "topScaleX": 1,
+      "topScaleZ": 1,
+      "bottomScaleX": 1,
+      "bottomScaleZ": 0.96,
+      "topSkewX": 0,
+      "topSkewZ": 0,
+      "innerScale": 0.68,
+      "basinDepth": 0.18,
+      "liquidContainerId": null,
+      "liquidLevel": 0.5,
+      "wonkiness": 0,
+      "materialTexture": "log.png",
+      "materialRotationDeg": 0,
+      "materialCapTexture": null,
+      "materialCapRotationDeg": 0,
+      "materialFillEnabled": true,
+      "materialFillColor": "#a06d3e",
+      "surfaceOpacity": 1,
+      "substanceColor": "#8b6540",
+      "substanceFillOpacity": 0,
+      "timelineUseSubstanceColor": false,
+      "textureDataUrl": null,
+      "textureName": "",
+      "textureTransparent": true,
+      "textureTileSize": 1,
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2
     }
   ],
-  "walkArea": {
-    "top": 0.62,
-    "minU": -0.78,
-    "maxU": 0.5,
-    "halfW": 0.42
+  "runtimeVariants": null,
+  "surfaceSettings": {
+    "bed:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#8a5a32",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bed:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#8a5a32",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bed:surface:4": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#8a5a32",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bed:surface:6": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#8a5a32",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bed:surface:8": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#8a5a32",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bed:surface:10": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#8a5a32",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideRight:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideRight:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideRight:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideRight:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideRight:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideRight:surface:10": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideLeft:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideLeft:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideLeft:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideLeft:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideLeft:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "sideLeft:surface:10": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "tailboard:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "tailboard:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "tailboard:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "tailboard:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "tailboard:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "tailboard:surface:10": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "frontboard:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "frontboard:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "frontboard:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "frontboard:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "frontboard:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "frontboard:surface:10": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bench:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bench:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bench:surface:4": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bench:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bench:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "bench:surface:10": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "cushion:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": true,
+        "fillColor": "#cbb489",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "cushion:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": true,
+        "fillColor": "#cbb489",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "cushion:surface:4": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": true,
+        "fillColor": "#cbb489",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "cushion:surface:6": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": true,
+        "fillColor": "#cbb489",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "cushion:surface:8": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": true,
+        "fillColor": "#cbb489",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "cushion:surface:10": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": true,
+        "fillColor": "#cbb489",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my842rbi_l7445:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my842rbi_l7445:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my842rbi_l7445:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my842rbi_l7445:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my842rbi_l7445:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my842rbi_l7445:surface:10": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my8498n4_mml5w:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my8498n4_mml5w:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my8498n4_mml5w:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my8498n4_mml5w:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my8498n4_mml5w:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my8498n4_mml5w:surface:10": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my84a40u_lhokq:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my84a40u_lhokq:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my84a40u_lhokq:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my84a40u_lhokq:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my84a40u_lhokq:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "part_my84a40u_lhokq:surface:10": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "axleBench:surface:0": {
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "axleBench:surface:2": {
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "axleBench:surface:4": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "axleBench:surface:6": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "axleBench:surface:8": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    "axleBench:surface:10": {
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#a06d3e",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    }
+  },
+  "recognizedSurfaces": [
+    {
+      "id": "sideLeft:surface:0",
+      "partId": "sideLeft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        0,
+        1
+      ],
+      "area": 0.03866905736032433,
+      "localCentroid": [
+        -0.5879,
+        0,
+        0
+      ],
+      "localNormal": [
+        -1,
+        0,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        1
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.049150001257658005,
+        "maxU": 0.049150001257658005,
+        "minV": -0.19668899476528168,
+        "maxV": 0.19668899476528168
+      },
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "sideLeft:surface:2",
+      "partId": "sideLeft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        2,
+        3
+      ],
+      "area": 0.06662980445908281,
+      "localCentroid": [
+        0.5879,
+        0.401087,
+        0
+      ],
+      "localNormal": [
+        1,
+        0,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        -1
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.049150001257658005,
+        "maxU": 0.049150001257658005,
+        "minV": 0.06217699870467186,
+        "maxV": 0.7399979829788208
+      },
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "sideLeft:surface:4",
+      "partId": "sideLeft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        4,
+        5
+      ],
+      "area": 0.6297578584135988,
+      "localCentroid": [
+        0.052036,
+        0.218294,
+        -0.04915
+      ],
+      "localNormal": [
+        0,
+        0,
+        -1
+      ],
+      "basisU": [
+        -1,
+        0,
+        0
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.5878999829292297,
+        "maxU": 0.5878999829292297,
+        "minV": -0.19668899476528168,
+        "maxV": 0.7399979829788208
+      },
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "sideLeft:surface:6",
+      "partId": "sideLeft",
+      "recognizedType": "upward top",
+      "faceIndices": [
+        6,
+        7
+      ],
+      "area": 0.12732374815663502,
+      "localCentroid": [
+        0,
+        0.468343,
+        0
+      ],
+      "localNormal": [
+        -0.41946,
+        0.907774,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        1
+      ],
+      "basisV": [
+        0.907774,
+        0.41946,
+        0
+      ],
+      "bounds": {
+        "minU": -0.049150001257658005,
+        "maxU": 0.049150001257658005,
+        "minV": -0.45117684340494285,
+        "maxV": 0.8440799714338652
+      },
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "sideLeft:surface:8",
+      "partId": "sideLeft",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        8,
+        9
+      ],
+      "area": 0.6297578584135988,
+      "localCentroid": [
+        0.052036,
+        0.218294,
+        0.04915
+      ],
+      "localNormal": [
+        0,
+        0,
+        1
+      ],
+      "basisU": [
+        1,
+        0,
+        0
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.5878999829292297,
+        "maxU": 0.5878999829292297,
+        "minV": -0.19668899476528168,
+        "maxV": 0.7399979829788208
+      },
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "sideLeft:surface:10",
+      "partId": "sideLeft",
+      "recognizedType": "underside",
+      "faceIndices": [
+        10,
+        11
+      ],
+      "area": 0.11834916818086595,
+      "localCentroid": [
+        0,
+        -0.067256,
+        0
+      ],
+      "localNormal": [
+        0.215012,
+        -0.976611,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        -1
+      ],
+      "basisV": [
+        0.976611,
+        0.215012,
+        0
+      ],
+      "bounds": {
+        "minU": -0.049150001257658005,
+        "maxU": 0.049150001257658005,
+        "minV": -0.6164403442377515,
+        "maxV": 0.587518609501096
+      },
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "frontboard:surface:0",
+      "partId": "frontboard",
+      "recognizedType": "underside",
+      "faceIndices": [
+        0,
+        1
+      ],
+      "area": 0.14384597756676243,
+      "localCentroid": [
+        0,
+        -0.368318,
+        0
+      ],
+      "localNormal": [
+        0,
+        -1,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        -1
+      ],
+      "basisV": [
+        1,
+        0,
+        0
+      ],
+      "bounds": {
+        "minU": -0.550711989402771,
+        "maxU": 0.550711989402771,
+        "minV": -0.06530000269412994,
+        "maxV": 0.06530000269412994
+      },
+      "label": "Underside",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "frontboard:surface:2",
+      "partId": "frontboard",
+      "recognizedType": "upward top",
+      "faceIndices": [
+        2,
+        3
+      ],
+      "area": 0.18653754758354424,
+      "localCentroid": [
+        0,
+        0.368318,
+        0
+      ],
+      "localNormal": [
+        0,
+        1,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        1
+      ],
+      "basisV": [
+        1,
+        0,
+        0
+      ],
+      "bounds": {
+        "minU": -0.7141559720039368,
+        "maxU": 0.7141559720039368,
+        "minV": -0.06530000269412994,
+        "maxV": 0.06530000269412994
+      },
+      "label": "Upward Top",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "frontboard:surface:4",
+      "partId": "frontboard",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        4,
+        5
+      ],
+      "area": 0.09854430367845504,
+      "localCentroid": [
+        0,
+        0,
+        -0.632434
+      ],
+      "localNormal": [
+        0,
+        -0.216611,
+        -0.976258
+      ],
+      "basisU": [
+        -1,
+        0,
+        0
+      ],
+      "basisV": [
+        0,
+        0.976258,
+        -0.216611
+      ],
+      "bounds": {
+        "minU": -0.06530000269412994,
+        "maxU": 0.06530000269412994,
+        "minV": -0.24028307842757385,
+        "maxV": 0.5142674545949428
+      },
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "frontboard:surface:6",
+      "partId": "frontboard",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        6,
+        7
+      ],
+      "area": 0.9317472541037226,
+      "localCentroid": [
+        0.0653,
+        0.015864,
+        0
+      ],
+      "localNormal": [
+        1,
+        0,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        -1
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.7141559720039368,
+        "maxU": 0.7141559720039368,
+        "minV": -0.36831799149513245,
+        "maxV": 0.36831799149513245
+      },
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "frontboard:surface:8",
+      "partId": "frontboard",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        8,
+        9
+      ],
+      "area": 0.09854430367845504,
+      "localCentroid": [
+        0,
+        0,
+        0.632434
+      ],
+      "localNormal": [
+        0,
+        -0.216611,
+        0.976258
+      ],
+      "basisU": [
+        1,
+        0,
+        0
+      ],
+      "basisV": [
+        0,
+        0.976258,
+        0.216611
+      ],
+      "bounds": {
+        "minU": -0.06530000269412994,
+        "maxU": 0.06530000269412994,
+        "minV": -0.24028307842757385,
+        "maxV": 0.5142674545949428
+      },
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    },
+    {
+      "id": "frontboard:surface:10",
+      "partId": "frontboard",
+      "recognizedType": "vertical side",
+      "faceIndices": [
+        10,
+        11
+      ],
+      "area": 0.9317472541037226,
+      "localCentroid": [
+        -0.0653,
+        0.015864,
+        0
+      ],
+      "localNormal": [
+        -1,
+        0,
+        0
+      ],
+      "basisU": [
+        0,
+        0,
+        1
+      ],
+      "basisV": [
+        0,
+        1,
+        0
+      ],
+      "bounds": {
+        "minU": -0.7141559720039368,
+        "maxU": 0.7141559720039368,
+        "minV": -0.36831799149513245,
+        "maxV": 0.36831799149513245
+      },
+      "label": "Vertical Side",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/log.png",
+        "name": "log.png",
+        "fillEnabled": true,
+        "fillColor": "#6e4526",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true,
+        "verdigrisMastery": 0
+      }
+    }
+  ],
+  "itemPlacements": [],
+  "globalCharacterDeadzoneDeg": 40,
+  "elevation": {
+    "version": 1,
+    "mode": "auto",
+    "measured": {
+      "sizeX": 2.462,
+      "sizeY": 1.262,
+      "sizeZ": 1.523,
+      "minY": 0.12,
+      "maxY": 1.382,
+      "cellsW": 3,
+      "cellsD": 2,
+      "cellsH": 2
+    },
+    "manual": {}
   },
   "attachments": [
     {
       "id": "driver",
       "type": "seat",
-      "x": 0.75,
-      "y": 0.92,
-      "z": -0.36,
+      "x": 0.632,
+      "y": 0.99925,
+      "z": -0.267,
       "label": "Driver",
       "drives": true
     },
     {
       "id": "partner",
       "type": "seat",
-      "x": 0.75,
-      "y": 0.92,
-      "z": 0.36,
+      "x": 0.632,
+      "y": 0.99925,
+      "z": 0.267,
       "label": "Bench"
     },
     {
       "id": "bedLeft",
       "type": "seat",
-      "x": -0.45,
-      "y": 0.62,
-      "z": -0.36,
-      "label": "Bed left"
+      "x": 0.2157,
+      "y": 0.7013,
+      "z": -0.273,
+      "label": "Rear bench left",
+      "yaw": 180
     },
     {
       "id": "bedRight",
       "type": "seat",
-      "x": -0.45,
-      "y": 0.62,
-      "z": 0.36,
-      "label": "Bed right"
+      "x": 0.2157,
+      "y": 0.7013,
+      "z": 0.273,
+      "label": "Rear bench right",
+      "yaw": 180
     },
     {
       "id": "cargo1",
       "type": "cargo",
-      "x": -0.66,
-      "y": 0.62,
+      "x": -1.26,
+      "y": 0.46499999999999997,
       "z": -0.33
     },
     {
       "id": "cargo2",
       "type": "cargo",
-      "x": -0.66,
-      "y": 0.62,
+      "x": -1.26,
+      "y": 0.46499999999999997,
       "z": 0.33
     },
     {
       "id": "cargo3",
       "type": "cargo",
-      "x": -0.22,
-      "y": 0.62,
+      "x": -0.94,
+      "y": 0.46499999999999997,
       "z": -0.33
     },
     {
       "id": "cargo4",
       "type": "cargo",
-      "x": -0.22,
-      "y": 0.62,
+      "x": -0.94,
+      "y": 0.46499999999999997,
       "z": 0.33
     },
     {
       "id": "wheel",
       "type": "wheel",
-      "x": -0.15,
+      "x": 0.241,
       "y": 0.47,
       "z": 0.76
     },
@@ -283,6 +2569,128 @@
       "x": 1.9,
       "y": 0.6,
       "z": 0.46
+    },
+    {
+      "id": "rearWheel",
+      "type": "wheel",
+      "x": -1.04,
+      "y": 0.47,
+      "z": 0.76,
+      "label": "Rear wheel pair"
     }
-  ]
+  ],
+  "walkArea": {
+    "top": 0.46499999999999997,
+    "minU": -1.18,
+    "maxU": 0.02,
+    "halfW": 0.42
+  },
+  "carryable": {
+    "enabled": false,
+    "billboardAnchor": {
+      "coordinateSpace": "posterior-relative",
+      "position": {
+        "x": 0,
+        "y": 0.53,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "posteriorOffset": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "size": 1
+    },
+    "backCarry": {
+      "position": {
+        "x": 0,
+        "y": 0.53,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 180,
+        "z": 0
+      },
+      "posteriorOffset": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "size": 1,
+      "portraitAnchor": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    },
+    "hitbox": {
+      "enabled": true,
+      "center": {
+        "x": 0.025,
+        "y": 0.25,
+        "z": 0
+      },
+      "size": {
+        "x": 0.43,
+        "y": 0.49,
+        "z": 0.31
+      }
+    },
+    "handTargets": {
+      "left": {
+        "x": -0.3,
+        "y": 0.46,
+        "z": 0.08,
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        }
+      },
+      "right": {
+        "x": 0.3,
+        "y": 0.46,
+        "z": 0.08,
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        }
+      }
+    }
+  },
+  "decals": [],
+  "decalAuthoring": {
+    "version": 4,
+    "coordinateSpace": "recognized-surface-local",
+    "sizeUnits": "surface-fraction",
+    "offsetUnits": "half-surface-span",
+    "sourceTypes": [
+      "image",
+      "tankanText"
+    ],
+    "tankanLayout": "vertical-word-columns",
+    "tankanSizing": "container-fit-down-v1",
+    "tankanRingLayout": "concentric-equal-angle-v1"
+  },
+  "daylightWindowAuthoring": {
+    "version": 1,
+    "role": "daylightWindow",
+    "lightingModel": "interior-overlay-aperture",
+    "surfaceTint": "live-outdoor-rgb-over-neutralized-texture"
+  },
+  "pieceAnimations": [],
+  "pieceAnimationAuthoring": {
+    "version": 2,
+    "model": "rigid-piece-relative",
+    "separateFromProcessingWarps": true,
+    "windDirection": "furniture-local horizontal degrees",
+    "windAxisBias": true
+  }
 }

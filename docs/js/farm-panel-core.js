@@ -2130,7 +2130,7 @@
     transferFarmStock(key, amount, 'withdraw', stars, variant);
   }
 
-  const FARMHAND_PERM_LABELS = { storage: 'Storage', plant: 'Plant', harvest: 'Harvest', placeFurniture: 'Furniture', alterFarm: 'Till/Dig', livestock: 'Livestock' };
+  const FARMHAND_PERM_LABELS = { storage: 'Storage', plant: 'Plant', harvest: 'Harvest', placeFurniture: 'Furniture', alterFarm: 'Till/Dig', livestock: 'Livestock', wagon: 'Call wagon' };
 
   // Owner-only: manage farmhand grants. Reads hobunjiSaveMeta directly
   // (like _loadWorldLivestock() etc.) since farmhands/characters live

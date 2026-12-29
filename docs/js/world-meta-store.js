@@ -423,6 +423,10 @@
       try { const list = readWorldField(worldId, 'wagons'); return Array.isArray(list) ? list : []; } catch { return []; }
     },
     saveWagons: (worldId, list) => writeField(worldId, 'wagons', list),
+    loadParkedWagon(worldId) { // Where the farm's one wagon stands in the world, or null (js/vehicles/wagon-prototype.js).
+      try { return readWorldField(worldId, 'parkedWagon') || null; } catch { return null; }
+    },
+    saveParkedWagon: (worldId, value) => writeField(worldId, 'parkedWagon', value),
     loadStorage,
     saveStorage: (worldId, store) => writeField(worldId, 'storage', store),
     loadPendingSupplyOrders,
