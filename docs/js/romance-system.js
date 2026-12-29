@@ -707,6 +707,8 @@
       const bed = bedSpot(homeId);
       if (bed) return { ...bed, activity: egg ? 'keeping the egg warm in bed' : 'sleeping', stationId: 'spouse_bed' };
     }
+    const nursery = window.FamilyBabyCare?.offlineSpouseTarget?.(rec, resident.household, hour); // Preserve the same newborn home hours without borrowing the loaded player's care state.
+    if (nursery) return nursery;
     if (ordinarySpouseWorkWindow(rec.id, hour)) return null;
     const anchor = farmhouseDoorAnchor(homeId);
     if (anchor) return { area: 'farm', ...anchor, activity: 'pottering around the farm', stationId: 'spouse_farm_wander', wanderMode: 'radius', wanderRadiusTiles: num(scfg.farmWanderRadiusTiles, 6) };

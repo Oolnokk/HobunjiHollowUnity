@@ -237,6 +237,7 @@
     isFarmOwner,
     hasFarmPermission,
     membershipRole, canRomance, canStartMarriage, npcReservedByOther, householdHomeId, hasHousehold, otherHouseholds, otherHouseholdNpc,
+    invalidateOtherHouseholds() { householdCache = null; commitmentCache = null; }, // Called once after a successful detached family update.
     setDebugFarmRole,
     addFarmhand,
     removeFarmhand, cabinEntitlement, ownCabinHomeId,

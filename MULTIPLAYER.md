@@ -621,9 +621,26 @@ livestock worker or an available, non-infant saved child assigned to the vat.
 Existing collection plans retain their exact amount and grade; otherwise a
 detached worker uses the input grade/yield without another character's perks.
 Existing delivery escrow is not taken over; multi-input tea remains manual.
-Dedicated inactive child dew-pile gathering and other child care, adoption/name
-prompts and fuller NPC schedules are still pending, as are household access
-and cabin expansion.
+**Stage 8 (implemented in part; draft):** The authoritative represented
+morning now progresses absent residents' own marriages and family plans,
+using their saved character appearance and the actual spouse, never the
+loaded player's identity. A biological birth or egg hatch requires a built
+resident home with a bed; a qualifying simulated morning commits the exact
+birth day and frozen child identity in that member's metadata. The active
+player still requires their own real sleep passage. Inactive born children
+exist immediately with a provisional name; the original naming prompt
+renames the same child on returning to that character (no duplicate birth
+or reset of age/usefulness). Adoption letters wait in the recipient's
+outbox; dreams, consent, appearance selection and doorstep arrival remain
+player-driven. Existing accepted adoptions that are interrupted before
+naming can likewise retain the child's identity. Nursery baskets reconcile
+from saved child IDs, with exact home ownership, no displacement of inactive
+residents' decor, retryable separate layout checkpoints, and age-based
+retirement. The inactive spouse follows existing morning/evening nursery
+hours; no cross-household carry handles or chores are fabricated.
+Dedicated inactive child dew-pile gathering, fuller child carry/social
+schedules, world-wide kinship and household access, cabin expansion, and
+interactive offline playtesting remain pending.
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**

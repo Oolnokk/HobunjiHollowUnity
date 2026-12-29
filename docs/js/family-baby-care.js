@@ -8,6 +8,9 @@
   function context() { return window.RomanceFamily?.careContext?.() || null; }
   function isNewborn(child, ctx) { return ctx?.phaseOf?.(child) === 'basket'; }
 
+  function careShift(hour) {
+    return { sleeping: hour >= 22 || hour < 7, stayHome: hour >= 7 && hour < 22 && (hour < 8 || hour >= 18) };
+  }
   function planFor(child, ctx = context()) {
     const H = ctx?.helpers, R = ctx?.romance; // Existing family clock/romance API remains the only schedule authority.
     const spouse = R?.getSpouse?.();
@@ -17,13 +20,13 @@
     const walker = H?.findWalker?.(spouse.npcId); // Physical caregiver for same-area pickup and attachment.
     if (!walker?.root) return null;
     const hour = H.clockHour(); // 22–07 sleep, 08–18 ordinary job block, other hours at home.
-    const sleeping = hour >= 22 || hour < 7;
+    const { sleeping, stayHome } = careShift(hour);
     const farmwork = !!window.NpcFarmPlots?.targetFor?.(walker.rec, { familyOnly: true }); // Only unfinished, affordable family work stows the baby on the back; once done, it is back in arms.
     const slot = Math.floor(H.hourStamp() * 2); // Half-hour holds feel natural without any per-frame random rerolls.
     const takingBreak = H.hashInt(child.id + ':' + slot + ':holding-break') % 4 === 0;
     const pose = farmwork ? 'back' : !sleeping && !takingBreak ? 'arms' : null;
     return { child, spouse: walker, hour, farmwork, sleeping, slot,
-      pose, stayHome: hour >= 7 && hour < 22 && (hour < 8 || hour >= 18) }; // Off-schedule hours are spent with the baby.
+      pose, stayHome }; // Off-schedule hours are spent with the baby.
   }
 
   function tick() {
@@ -71,6 +74,20 @@
       wanderMode: 'radius', wanderRadiusTiles: 1 };
   }
 
+  // Logical nursery schedule for another resident. No carry handles or
+  // player commands are registered for their child in the active session.
+  function offlineSpouseTarget(rec, household, hour) {
+    if (!rec?.id || !household || !careShift(hour).stayHome) return null;
+    const ctx = context();
+    const child = household.romance.family?.children?.find(c => c?.otherParentId === rec.id && isNewborn(c, ctx));
+    if (!child) return null;
+    const H = ctx.helpers, homeId = household.homeId;
+    const basket = (H.deps()?.getInteriorFurniture?.(homeId) || []).find(obj => obj.id === child.basketId && obj.key === 'babyBasket');
+    const anchor = basket ? { area:'interior', c:basket.col, r:basket.row } : H.bedSpot(homeId);
+    return anchor ? { area:anchor.area, c:anchor.c, r:anchor.r, stationId:'spouse_newborn_care', activity:'caring for the baby',
+      wanderMode:'radius', wanderRadiusTiles:1 } : null;
+  }
+
   function commandOptionsFor(walker) {
     const ctx = context(), id = walker?.rec?.id;
     if (!ctx || !id) return [];
@@ -100,7 +117,7 @@
 
   function clear() { lastDecision.clear(); }
   window.FamilyBabyCare = Object.freeze({
-    tick, spouseTarget, commandOptionsFor, planFor, clear,
+    tick, spouseTarget, offlineSpouseTarget, commandOptionsFor, planFor, clear,
     snapshot: () => [...lastDecision].map(([id, value]) => ({ id, ...value })),
   });
 })();

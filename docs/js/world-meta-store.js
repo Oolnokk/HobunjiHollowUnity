@@ -286,7 +286,7 @@
     try {
       const { meta, world } = readWorld(worldId);
       if (!world?.members?.[activeId]) return { ok: false, changes: [] };
-      const changes = stage(world);
+      const changes = stage(world, meta);
       if (changes.length) localStorage.setItem(META_KEY, JSON.stringify(meta));
       return { ok: true, changes };
     } catch { return { ok: false, changes: [] }; } // Failed write leaves every staged side unchanged.
@@ -318,6 +318,10 @@
     serveInactiveHouseholdMeals(worldId, activeId, meal, day) {
       const result = commitInactiveWorldUpdate(worldId, activeId, window.FamilyMeals?.stageInactiveMeals && (world => window.FamilyMeals.stageInactiveMeals(world, activeId, meal, day)));
       return { ok: result.ok, served: result.changes };
+    },
+    runInactiveFamilyLifecycle(worldId, activeId, day, simulateNight) {
+      return commitInactiveWorldUpdate(worldId, activeId, window.RomanceFamily?.stageInactiveFamilyLifecycle && ((world, meta) =>
+        window.RomanceFamily.stageInactiveFamilyLifecycle(world, activeId, day, meta.characters || [], simulateNight)));
     },
     runInactiveLivestockJobs(worldId, activeId, info) {
       return runInactiveLayoutJobs(worldId, activeId, info, window.FarmAnimals?.stageInactiveLivestockJobs);

@@ -4547,9 +4547,12 @@
       // Tiles touching an interior exit are skipped so the door stays usable;
       // when the house is full, one ordinary decor piece (never a bed, hearth
       // or fixture) is moved to farm storage to make room.
-      function placeInteriorFixtureFurniture(furnitureKey) {
-        if (!DECORATIVE_FURNITURE_DEFS[furnitureKey] || !window.FarmAccess.hasHousehold()) return null;
-        const homeId = window.FarmAccess.householdHomeId(); // Fixture placement is tied to residency, not player location.
+      function placeInteriorFixtureFurniture(furnitureKey, options = {}) {
+        if (!DECORATIVE_FURNITURE_DEFS[furnitureKey] || (!options.detached && !window.FarmAccess.hasHousehold())) return null;
+        const homeId = options.detached ? options.homeId : window.FarmAccess.householdHomeId(); // Explicit detached home only from the validated nursery reconciler.
+        const existing = options.id && interiorFurnitureObjects.find(obj => obj.id === options.id);
+        if (existing) return existing.key === furnitureKey && existing.area === 'interior' && furnitureHomeId(existing) === homeId
+          ? { id:existing.id, col:existing.col, row:existing.row } : null;
         const nearExit = (c, r) => { for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (_interiorExitTiles.has((c + dc) + ',' + (r + dr))) return true; return false; };
         const cells = [];
         for (const piece of housePieces) {
@@ -4562,6 +4565,7 @@
         let spot = open[Math.floor(open.length / 2)] || null;
         let stored = null;
         if (!spot) {
+          if (options.detached) return null; // Never rearrange another character's room to place a cradle.
           const movable = interiorFurnitureObjects.find(o => o.area === 'interior' && furnitureHomeId(o) === homeId && !/bed|hearth/i.test(o.key) && !DECORATIVE_FURNITURE_DEFS[o.key]?.fixture && !nearExit(o.col, o.row));
           if (!movable) return null;
           stored = DECORATIVE_FURNITURE_DEFS[movable.key]?.name || movable.key;
@@ -4572,12 +4576,23 @@
         const [col, row] = spot;
         const result = makeDecorativeFurnitureMesh(col, row, furnitureKey, interiorScene, 'interior');
         if (!result) return null;
-        const id = 'decor_' + Math.random().toString(36).slice(2, 10);
+        const id = options.id || 'decor_' + Math.random().toString(36).slice(2, 10);
         const fixture = { id, key: furnitureKey, col, row, mesh: result.mesh, light: result.light, sfxSource: result.sfxSource, area: 'interior', rotYDeg: 0, ...furnitureOwnerFields(col, row) }; // Stable fixture id is registered once after spawning.
         interiorFurnitureObjects.push(fixture);
         window.FurnitureTableSystem?.registerPlacement('interior', fixture, result.mesh, DECORATIVE_FURNITURE_DEFS[furnitureKey]);
-        window.FarmEditor.saveFarmLayout();
+        if (!options.detached) window.FarmEditor.saveFarmLayout(); // Detached nursery changes are saved together once per morning.
         return { id, col, row, stored };
+      }
+      function reconcileOfflineBabyBasket(childId, needed) {
+        const resident = window.FarmAccess.otherHouseholdNpc(childId); // Read the just-committed saved child's exact household and fixture ID.
+        const child = resident?.child, homeId = resident?.household?.homeId;
+        if (!child?.basketId || (homeId && !window.HousePieces?.cabinForHome?.(homeId))) return false;
+        const fixture = interiorFurnitureObjects.find(obj => obj.id === child.basketId);
+        if (fixture && (fixture.key !== 'babyBasket' || fixture.area !== 'interior' || furnitureHomeId(fixture) !== homeId)) return false;
+        if (needed) return !fixture && !!placeInteriorFixtureFurniture('babyBasket', { id:child.basketId, homeId, detached:true });
+        if (!fixture) return false;
+        disposeDecorativeFurniture(fixture, false); // Retire only this child's actual basket, not other decor or inventory.
+        return true;
       }
       function seedCabinBed(entry) {
         const rect = interiorRoomRect(entry);
@@ -30664,6 +30679,7 @@
         if (info.hour === 0 && window.CalendarSystem.isTothalShiftNight(info.day, info.time01)) checkTothalShift();
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
+        window.RomanceFamily?.onInactiveClockHour?.(info); // Morning household progression precedes meals and farmwork.
         window.FamilyMeals?.onClockHour?.(info); // Skipped meals are served before the work they pay for; also clears the table and feeds late diners.
         window.NpcFarmPlots?.onClockHour?.(info); // Farm work for hours skipped by Sleep/Wait; before mining, which yields to it.
         window.WorkBudget?.onClockHour?.(info); // Hired mining, including hours skipped by Sleep/Wait.
@@ -36104,7 +36120,7 @@
         openDialogueNode: (walker, node) => { if (!walker || !node) return false; if (dialogueOpen) closeNpcDialogue(); openNpcDialogue(walker, { node }); return true; },
         getInteriorFurniture: householdFurniture,
         homeAtInteriorCell: homeIdAtInteriorCell,
-        furniture: { placeInteriorFixture: placeInteriorFixtureFurniture, removeInteriorFurniture: removeInteriorFurnitureById },
+        furniture: { placeInteriorFixture: placeInteriorFixtureFurniture, removeInteriorFurniture: removeInteriorFurnitureById, reconcileOfflineBabyBasket },
         despawnNpcWalker: walker => despawnNpcVisitor(walker),
         rebuildBuildingForActiveLayout,
         closeNpcDialogue: () => { if (dialogueOpen) closeNpcDialogue(); },
