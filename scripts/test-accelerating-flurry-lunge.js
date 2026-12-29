@@ -376,13 +376,20 @@ for (const [staminaId, burstSpeed] of [['hypedStamina', 1], ['echoedStamina', 1]
   assert.equal(echo.data.feyHypedReplay, true);
   assert.equal(echo.useVisualRecovery, false);
   near(primary.totalS, tripleCadence / burstSpeed / 2);
-  near(echo.windupS + echo.strikeS, tripleCadence / burstSpeed / 2);
-  near(primary.totalS + echo.windupS + echo.strikeS, tripleCadence / burstSpeed); // Exactly two impacts in one ordinary interval.
+  near(echo.windupS + echo.strikeS + echo.recoverS, tripleCadence / burstSpeed / 2);
+  near(primary.totalS + echo.windupS + echo.strikeS + echo.recoverS, tripleCadence / burstSpeed); // Exactly two impacts in one ordinary interval.
 
   assert.equal(fey.isReplaying(player), true);
+  const firstLunge = lunges.at(-1); // Echo chase waits until the second approach actually nears impact.
+  echo.approach.tick({ t: 0 });
+  assert.equal(lunges.at(-1), firstLunge, 'the chase must not stop early while the victim is still being pushed');
+  echo.approach.tick({ t: echo.windupS * .999 });
   assert.equal(lunges.at(-1).cone.comboPursuitPx, 160);
   assert.equal(lunges.at(-1).cone.comboPursuitContacts.get(target), 160);
-  assert.equal(lunges.at(-1).duration, echo.windupS);
+  assert.ok(lunges.at(-1).duration <= echo.windupS / 3 + 1e-9);
+  assert.ok(lunges.at(-1).distance / lunges.at(-1).duration >= 3 * firstLunge.distance / firstLunge.duration);
+  assert.equal(echo.approach.ready(), false, 'damage waits for the actual chase');
+
   const paidBefore = costs.length;
   time += 1;
   ability.onHoldUpdate();
