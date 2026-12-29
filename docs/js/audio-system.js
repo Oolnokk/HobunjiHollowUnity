@@ -1729,7 +1729,7 @@
 
   function startObjectSfxCrossfadeLoop(key,source=null) {
     const cfg=objectSfxConfig()[key],audioCfg=gameAudioConfig();
-    if(!cfg?.url||audioCfg.enabled===false||objectSfxConfig().enabled===false||areaAudioSleeping())return null;
+    if(!cfg?.url||audioCfg.enabled===false||objectSfxConfig().enabled===false||areaAudioSleeping()||source?.isLoopActive?.()===false)return null;
     const loopVolume=()=>Math.max(0,Math.min(1,Number(cfg.volume??0.8)))*Math.max(0,Number(gameAudioConfig().sfxVolume??1)); // Live mixer gain for persistent object cues.
     let volume=loopVolume();
     if(volume<=0.002||source?.areaId&&source.areaId!==deps?.getCurrentArea?.())return null;
@@ -1739,7 +1739,7 @@
       get state(){return stopped?'stopped':started?'playing':'loading';},
       get backend(){return native?'native-fallback':bufferSource?'baked-crossfade':'pending';},
       update(){
-        if(gameAudioConfig().enabled===false||objectSfxConfig().enabled===false||
+        if(gameAudioConfig().enabled===false||objectSfxConfig().enabled===false||source?.isLoopActive?.()===false||
           (source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;}
         volume=loopVolume();
         if(volume<=0.002){handle.stop();return;}
@@ -1774,7 +1774,7 @@
     function fallback(){
       if(stopped||started)return;
       if(areaAudioSleeping()||introductionMix||gameAudioConfig().enabled===false
-        ||objectSfxConfig().enabled===false||(source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;} // Do not start a late fallback after a scene transition.
+        ||objectSfxConfig().enabled===false||source?.isLoopActive?.()===false||(source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;} // Do not start a late fallback after a scene transition.
       if(typeof Audio!=='function'){handle.stop();return;}
       try{
         native=createObjectSfxAudio(url);native.loop=true;native.volume=Math.min(1,volume*(objectSfxSpatial(source,cfg)?.gain??1));
@@ -1786,7 +1786,7 @@
       waitingEntry=null;notifyReady=null;
       if(stopped||started)return;
       if(areaAudioSleeping()||introductionMix||gameAudioConfig().enabled===false
-        ||objectSfxConfig().enabled===false||(source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;} // Shared decoder may finish after the player left the challenge.
+        ||objectSfxConfig().enabled===false||source?.isLoopActive?.()===false||(source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;} // Shared decoder may finish after the player left the challenge.
       const ctx=ensureCombatPositionalContext();
       if(!buffer||!ctx){fallback();return;}
       try{

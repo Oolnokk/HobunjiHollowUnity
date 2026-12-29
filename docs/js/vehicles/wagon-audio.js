@@ -10,6 +10,17 @@
     let retry = 0; // Throttle start attempts while the audio mixer is asleep or disabled.
     let landings = 0; // Last rear-axle impact count consumed by the landing one-shot.
     let rolling = false; // Exposed in the existing wagon debug snapshot.
+    let movementFrame = null; // Last positive-dt update, compared by AudioSystem's existing post-game tick.
+    source.isLoopActive = () => {
+      const frame = root.RuntimeFrameScheduler?.frameId?.();
+      if (frame != null && movementFrame !== frame) {
+        // Menus, dialogue and other movement owners can skip wagon physics entirely.
+        // Do not leave a sound playing on a frozen rig, even if its last speed was nonzero.
+        rolling = false;
+        retry = 0;
+      }
+      return rolling;
+    };
 
     function stop() {
       loop?.stop();
@@ -17,6 +28,7 @@
       retry = 0;
       rolling = false;
       positioned = false;
+      movementFrame = null;
     }
 
     function update(sim, x, z, worldY, dt) {
@@ -32,6 +44,7 @@
         root.AudioSystem?.playObjectSfxKeyAt?.('wagonLanding', x, z, areaId, worldY);
       }
       if (dt <= 0) return; // Spawn and cosmetic rebuilds only update the emitter pose.
+      movementFrame = root.RuntimeFrameScheduler?.frameId?.() ?? null;
       // The animal takes off before the axle; the wagon wheels stop sounding only when they leave ground.
       rolling = moved && sim.lift[2].grounded;
       if (!rolling) {
@@ -48,7 +61,7 @@
     }
 
     return { update, stop, debugSnapshot: () => ({
-      rolling, loop: loop?.state ?? 'idle', backend: loop?.backend ?? null, landings, source: positioned ? { ...source } : null,
+      rolling, loop: loop?.state ?? 'idle', backend: loop?.backend ?? null, landings, source: positioned ? { name: source.name, x: source.x, y: source.y, worldY: source.worldY, areaId } : null,
     }) };
   }
 

@@ -125,7 +125,7 @@ test('both authored assets are registered and exist', () => {
 test('shared audio engine uses one cached Web Audio loop, follows the wagon, and cancels pending loads', async () => {
   const vm = require('node:vm');
   const sources = [], panners = [], gains = [], voices = [];
-  let audioTick, area = 'farm';
+  let audioTick, area = 'farm', frameId = 1; // Same browser-frame clock used by the wagon motion owner.
   const param = () => ({ value: 0, setTargetAtTime(value) { this.value = value; }, cancelScheduledValues() {} });
   const node = () => ({ connect(next) { return next; }, disconnect() {} });
   class Media {
@@ -158,7 +158,7 @@ test('shared audio engine uses one cached Web Audio loop, follows the wagon, and
     enabled: true, wagonWheels: { url: 'wheels.mp3', volume: 0.8, preload: true },
   } };
   const window = { AudioContext: Context, SCRATCHBONES_CONFIG: { game: { audio: config } },
-    RuntimeFrameScheduler: { register(name, fn) { if (name === 'combat-spatial-listener') audioTick = fn; } },
+    RuntimeFrameScheduler: { frameId: () => frameId, register(name, fn) { if (name === 'combat-spatial-listener') audioTick = fn; } },
   };
   const fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
   vm.runInNewContext(fs.readFileSync('docs/js/audio-system.js', 'utf8'), {
@@ -197,6 +197,28 @@ test('shared audio engine uses one cached Web Audio loop, follows the wagon, and
   assert.equal(second.state, 'stopped');
   assert.equal(engine.objectSfxDebugSnapshot().crossfadeLoops.active, 0);
   assert.equal(voices.length, 0);
+
+  // Execute the actual wagon controller and audio engine together. When the game
+  // skips the wagon's simulation for a menu or dialogue the post-game tick still runs.
+  area = 'farm';
+  vm.runInNewContext(fs.readFileSync('docs/js/vehicles/wagon-audio.js', 'utf8'), { window });
+  const wagon = window.WagonAudio.create(area, 64);
+  const state = sim.create(0, 0, 0, defs.wagon, defs.drafts.uumkaoii);
+  wagon.update(state, 0, 0, 0, 0);
+  wagon.update(state, 1, 0, 0, dt);
+  assert.equal(wagon.debugSnapshot().loop, 'playing');
+  audioTick({ timestamp: 400 });
+  assert.equal(wagon.debugSnapshot().loop, 'playing');
+  frameId++;
+  audioTick({ timestamp: 500 }); // No wagon.update: movement was suspended.
+  assert.equal(wagon.debugSnapshot().loop, 'stopped');
+  assert.equal(wagon.debugSnapshot().rolling, false);
+  assert.equal(engine.objectSfxDebugSnapshot().crossfadeLoops.active, 0);
+  frameId++;
+  wagon.update(state, 2, 0, 0, dt);
+  audioTick({ timestamp: 600 });
+  assert.equal(wagon.debugSnapshot().loop, 'playing', 'resuming movement immediately restarts the wheels');
+  wagon.stop();
 });
 
 test('native audio fallback follows moving-world distance and releases on area change', () => {
