@@ -23,6 +23,7 @@
   // Early contact: the pose still reaches this much of the windup, at a rate that would cover all of it in EARLY_WINDUP_S.
   const EARLY_WINDUP_POSE = 0.7, EARLY_WINDUP_S = 0.2;
   const earlyWindup = (progress, dt, durationS = EARLY_WINDUP_S) => Math.max(progress, Math.min(EARLY_WINDUP_POSE, progress + dt / Math.max(1e-6, durationS)));
+  const contactWindupDuration = (windupS, tempo) => Math.min(EARLY_WINDUP_S / tempo, windupS);
   const WINDUP_PAYMENT_STEPS = 5; // Discrete so on-spend afflictions punish a few times per windup, not every frame.
   let current = null; // The player's live committed attack, if any.
   let cancelCount = 0;
@@ -104,16 +105,20 @@
   // Enemy form of the same rule, for a staged attack whose lunge (js/combat/combat-bandit.js) has already
   // started: action.t follows the lunge, so the enemy's pose does too, and the hit lands after the strike
   // travel. An attack with no lunge to travel (target already in reach) keeps its timed windup.
-  function driveByLunge(action, actor) {
+  function driveByLunge(action, actor, tempo = 1) {
     const distancePx = Number(actor?._banditLungeDistancePx) || 0;
     if (!action || !actor?._banditLunging || !(distancePx > 0)) return action;
-    let progress = 0, clock = false, setT = 0;
+    let progress = 0, clock = false, setT = 0, elapsedS = 0, savingsS = 0;
+    const lungeS = actor._banditLungeDur, contactWindupS = contactWindupDuration(action.windupS, tempo); // Snapshot before contact clears native motion.
     action.strikeAtS = action.windupS + action.strikeS;
     action.approach = {
       atS: action.windupS,
-      tick(staged) {
+      lungeS, getLungeSpeedPxS: () => distancePx / Math.max(1e-6, lungeS),
+      getEarlyContactSavingsS: () => savingsS,
+      tick(staged, dt) {
+        elapsedS += dt ?? Math.max(0, staged.t - setT);
         if (actor._banditLungeContact) {
-          progress = earlyWindup(progress, Math.max(0, staged.t - setT));
+          progress = earlyWindup(progress, Math.max(0, staged.t - setT), contactWindupS);
           setT = staged.t = progress >= EARLY_WINDUP_POSE ? staged.windupS : staged.windupS * progress;
           return;
         }
@@ -126,6 +131,7 @@
       ready() {
         if (actor._banditLungeContact) {
           // Early contact: strike from the partial pose, like the player's early release.
+          savingsS = Math.max(0, action.windupS - elapsedS);
           const slice = deps().partialCombatPoseAtCharge;
           if (progress < 1 && slice && actor._banditSwingPose) actor._banditSwingPose = slice(actor._banditSwingPose, progress);
           return true;
@@ -139,7 +145,7 @@
   function begin(options, { payment, windupS, lunge = null, lungeS = 0 } = {}) {
     const commit = { action: null, lungeStarted: false, traveling: false, striking: false, lunge, progress: 0, setT: 0, lungeSpeedPxS: 0, earlyContactSavingsS: 0 };
     const paidTempo = options.attackContext?.metadata?.feyHypedId ? 2 : 1; // The contact pose must accelerate with a funded double strike.
-    const contactWindupS = Math.min(EARLY_WINDUP_S / paidTempo, windupS); // Fast attacks must never wait through a fixed real-time contact windup.
+    const contactWindupS = contactWindupDuration(windupS, paidTempo); // Fast attacks must never wait through a fixed real-time contact windup.
     const startedAtS = window.Combat.playerAttackClockSeconds?.(); // Same hit-stop-aware clock as the staged action; no wall-time recovery drift.
 
     function startLunge() {
