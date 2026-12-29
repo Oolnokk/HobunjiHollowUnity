@@ -5095,7 +5095,11 @@
       function transformFurnitureWithHousePiece(pieceId, oldRect, newRect, rotateClockwise) {
         window.FarmhouseRoomPlanner?.transformWithPiece?.(pieceId, oldRect, newRect, rotateClockwise); // Room-owned walls remain in local coordinates.
         const oldRoom = interiorRoomRect({ ...oldRect, id: pieceId }); // Cached old indoor origin before the geometry rebuild.
-        const indoorScale = housePieces.find(piece => piece.id === pieceId)?.homeId ? 4 : 2; // Cabin exterior is half scale.
+        const piece = housePieces.find(piece => piece.id === pieceId), cabin = !!piece?.homeId;
+        const oldDepth = oldRoom?.h ?? (oldRect.authoredH || (cabin ? oldRect.h * 2 : oldRect.h)) * 2; // Actual authored room cells, not rounded exterior cells.
+        // Older layout-restoration callers pass only the compact rectangle; the live room supplies its authored dimensions.
+        const newWidth = (newRect.authoredW || (cabin ? piece.authoredW || newRect.w * 2 : newRect.w)) * 2;
+        const newDepth = (newRect.authoredH || (cabin ? piece.authoredH || newRect.h * 2 : newRect.h)) * 2;
         interiorFurnitureObjects.filter(o => o.area === 'interior').forEach(obj => {
           if (obj.derivedLinkedWindow || obj.tableAttachment || window.WallOrnamentPlacement?.isPlayerMounted?.(obj.id)) return;
           const insideOld = oldRoom && obj.col >= oldRoom.col && obj.col < oldRoom.col + oldRoom.w
@@ -5106,20 +5110,87 @@
           let localRow = Number.isFinite(obj.localRow) ? obj.localRow : obj.row - oldRoom.row;
           let fw = size.fw, fd = size.fd;
           if (rotateClockwise) {
-            const nextCol = oldRect.h * indoorScale - (localRow + fd);
+            const nextCol = oldDepth - (localRow + fd);
             const nextRow = localCol;
             localCol = nextCol; localRow = nextRow;
-            obj.rotYDeg = ((obj.rotYDeg || 0) + 90) % 360;
+            obj.rotYDeg = ((obj.rotYDeg || 0) + (cabin ? 270 : 90)) % 360;
             obj.mesh.rotation.y = obj.rotYDeg * Math.PI / 180;
+            obj._roomTransformDirty = true; // Even a rotation whose anchor stays fixed must refresh geometry and seat registration.
             const rotated = decorativeFurnitureSize(obj.key, obj.rotYDeg, obj);
             fw = rotated.fw; fd = rotated.fd;
           }
           obj.ownerPieceId = pieceId;
-          obj.localCol = Math.max(0, Math.min(newRect.w * indoorScale - fw, localCol));
-          obj.localRow = Math.max(0, Math.min(newRect.h * indoorScale - fd, localRow));
+          obj.localCol = Math.max(0, Math.min(newWidth - fw, localCol));
+          obj.localRow = Math.max(0, Math.min(newDepth - fd, localRow));
           // The whole-house/section geometry callback updates every room's
           // absolute furniture positions once the new offsets are known.
         });
+      }
+
+      function beginCabinRoomEdit(entry, removing, rotating = false) {
+        const owned = householdFurniture(entry.homeId); // Snapshot only the cabin whose indoor origins can change.
+        const occupied = npcWalkers.filter(walker => walker.area === 'interior' && walker.root?.position).map(walker => {
+          const col = Math.floor(walker.root.position.x), row = Math.floor(walker.root.position.z);
+          const owner = housePieceOwningInteriorCell(col,row);
+          return { col,row, ownerId: owner?.id, rect: interiorRoomRect(owner) };
+        }).filter(occupant => homeIdAtInteriorCell(occupant.col,occupant.row) === entry.homeId); // Edit-time only; do not strand a sleeping or visiting NPC in an altered room.
+        if (occupied.some(occupant => occupant.ownerId === entry.id && (removing || rotating)))
+          return { ok: false, message: 'Wait until this room is empty of residents before changing it.' };
+        const mounted = window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {};
+        if (owned.some(obj => mounted[obj.id] || obj.derivedLinkedWindow))
+          return { ok: false, message: 'Remove wall-mounted decorations in this cabin before changing its layout.' };
+        const room = interiorRoomRect(entry);
+        const belongsToRoom = obj => obj.ownerPieceId === entry.id || (!obj.ownerPieceId && room
+          && obj.col >= room.col && obj.col < room.col + room.w && obj.row >= room.row && obj.row < room.row + room.h);
+        if (removing && owned.some(belongsToRoom))
+          return { ok: false, message: 'Empty this room before demolishing it, including beds and attached furniture.' };
+        const snapshots = owned.filter(obj => !obj.tableAttachment).map(obj => ({
+          obj, ownerPieceId: obj.ownerPieceId, localCol: obj.localCol, localRow: obj.localRow, rotYDeg: obj.rotYDeg,
+          yaw: obj.mesh.rotation.y,
+        }));
+        for (const { obj } of snapshots) {
+          const owner = housePieces.find(piece => piece.id === obj.ownerPieceId) || housePieceOwningInteriorCell(obj.col, obj.row);
+          const origin = interiorRoomRect(owner);
+          if (!owner || !origin) return { ok: false, message: 'A cabin furnishing needs a valid room before editing.' };
+        }
+        for (const { obj } of snapshots) {
+          const owner = housePieces.find(piece => piece.id === obj.ownerPieceId) || housePieceOwningInteriorCell(obj.col, obj.row);
+          const origin = interiorRoomRect(owner);
+          obj.ownerPieceId = owner.id;
+          if (!Number.isFinite(obj.localCol)) obj.localCol = obj.col - origin.col;
+          if (!Number.isFinite(obj.localRow)) obj.localRow = obj.row - origin.row;
+        }
+        return {
+          ok: true,
+          restore() {
+            for (const snapshot of snapshots) {
+              const { obj, ownerPieceId, localCol, localRow, rotYDeg, yaw } = snapshot;
+              Object.assign(obj, { ownerPieceId, localCol, localRow, rotYDeg, _roomTransformDirty: true });
+              obj.mesh.rotation.y = yaw;
+            }
+          },
+          validate() {
+            for (const occupant of occupied) {
+              if (homeIdAtInteriorCell(occupant.col, occupant.row) !== entry.homeId || interiorGrid[occupant.row]?.[occupant.col]?.type === TileType.ROCK) return false;
+              if (occupant.ownerId) {
+                const next = window.FarmhouseRoomPlanner.roomRect(occupant.ownerId);
+                if (!next || ['col','row','w','h'].some(field => next[field] !== occupant.rect?.[field])) return false;
+              }
+            }
+            // The geometry callback has already realigned the room's furnishings. Never let automatic recovery dispose of them on a tentative edit.
+            for (const obj of owned) {
+              const size = decorativeFurnitureSize(obj.key, obj.rotYDeg || 0, obj);
+              for (let r = Math.floor(obj.row + 1e-6); r < Math.ceil(obj.row + size.fd - 1e-6); r++) {
+                for (let c = Math.floor(obj.col + 1e-6); c < Math.ceil(obj.col + size.fw - 1e-6); c++) {
+                  if (!interiorGrid[r]?.[c] || interiorGrid[r][c].type === TileType.ROCK
+                    || homeIdAtInteriorCell(c,r) !== entry.homeId || _interiorRoomDoorTiles.has(c + ',' + r)
+                    || _interiorArrivalTiles.has(c + ',' + r) || window.FarmhouseRoomPlanner?.cabinHomeAtCell?.(c,r)) return false;
+                }
+              }
+            }
+            return true;
+          },
+        };
       }
 
       function syncFurnitureWithIndoorRoomOrigins() {
@@ -5134,7 +5205,8 @@
           const localRow = Number.isFinite(obj.localRow) ? obj.localRow : obj.row - piece.row * 2;
           const col = rect.col + localCol, row = rect.row + localRow;
           obj.ownerPieceId = piece.id; obj.localCol = localCol; obj.localRow = localRow;
-          if (obj.col === col && obj.row === row) continue;
+          if (obj.col === col && obj.row === row && !obj._roomTransformDirty) continue;
+          delete obj._roomTransformDirty;
           const size = decorativeFurnitureSize(obj.key, obj.rotYDeg || 0, obj);
           const def = DECORATIVE_FURNITURE_DEFS[obj.key];
           unregisterChairNpcStation(obj.key, obj.col, obj.row, normalizeNpcArea(obj.area), obj.npcStationId);
@@ -5601,8 +5673,30 @@
         return { ok: true, message: 'You sit down.' };
       }
 
+      // A seat that moves (a wagon's): source.live() is {x, y, z, facingRad} or null when it is gone, and
+      // source.canStand() says whether they may get up; source.stand() puts them on their feet once they have.
+      function beginMovingSeat(source) {
+        if (sitInteraction || window.FarmAnimals.isHarvesting() || dialogueOpen || (window.Mounts?.rideState ?? 'none') !== 'none') return { ok: false, message: 'Cannot sit right now.' };
+        if (player._freeJump) window.PlayerJump?.release?.('sat down');
+        sitInteraction = { live: source, phase: 'in', t: 0, startX: player.x, startY: player.y, startAngle: facingAngle,
+          seatNormalDeg: { x: 0, z: 0 }, seatFootprintHalfDepth: 0.18, seatAnchorZ: 0, prevCameraMode: activeCameraMode, prevCameraTarget: activeCameraTarget };
+        if (!followMovingSeat(sitInteraction)) { sitInteraction = null; return { ok: false, message: 'Nowhere to sit there.' }; }
+        if (activeCameraMode !== SHOULDER_SURF_MODE) enterDefaultCameraMode();
+        activeCameraTarget = null;
+        return { ok: true, message: 'You sit down.' };
+      }
+      function followMovingSeat(s) {
+        const at = s.live.live();
+        if (!at) return false;
+        const surfaceY = activeSurfaceYAtWorld(at.x, at.z);
+        s.targetX = at.x * TILE; s.targetY = at.z * TILE; s.targetAngle = at.facingRad;
+        s.seatSurfaceY = surfaceY; s.seatAbsoluteWorldY = at.y; s.seatWorldY = at.y - surfaceY;
+        return true;
+      }
+
       function endSitInteraction() {
         if (!sitInteraction || sitInteraction.phase === 'out') return;
+        if (sitInteraction.live && !sitInteraction.live.canStand()) return;
         sitInteraction.phase = 'out';
         sitInteraction.t = 0;
       }
@@ -5611,7 +5705,9 @@
         const s = sitInteraction;
         if (!s) return;
         player.vx = 0; player.vy = 0;
+        if (s.live && !followMovingSeat(s)) { sitInteraction = null; return; }
         if (s.phase === 'active') {
+          if (s.live) { player.x = s.targetX; player.y = s.targetY; }
           facingAngle = s.targetAngle; player.angle = facingAngle;
           // Movement input can't actually move a seated character — redirect
           // it into rotating the normal free-look shoulder camera around them
@@ -5633,6 +5729,11 @@
           return;
         }
         s.t = Math.min(1, s.t + dt / SIT_TRANSITION_S);
+        if (s.live && s.phase === 'out') { // Still on the moving seat until up: the press that stood can't also sit back down.
+          player.x = s.targetX; player.y = s.targetY;
+          if (s.t >= 1) { sitInteraction = null; s.live.stand(); }
+          return;
+        }
         const e = s.t;
         const [fromX, fromY, fromAngle, toX, toY, toAngle] = s.phase === 'in'
           ? [s.startX, s.startY, s.startAngle, s.targetX, s.targetY, s.targetAngle]
@@ -22187,10 +22288,11 @@
         }
         if (dialogueOpen) { updateNpcDialogueStaging(dt); return; }
         if (window.FarmAnimals.isHarvesting()) { window.FarmAnimals.updateHarvestInteraction(dt); return; }
+        const onWagon = window.WagonPrototype?.update(dt); // js/vehicles/wagon-prototype.js; it rolls on whatever else the player is doing.
         if (sitInteraction) { updateSitInteraction(dt); return; }
         if (window.Fishing?.state?.active) return;
         if (window.MusicMinigame?.state?.active) return;
-        if (window.WagonPrototype?.update(dt)) return; // Dev wagon prototype (js/vehicles/wagon-prototype.js): seated riders do not walk.
+        if (onWagon) return; // Aboard, the wagon moves the player; there is no ordinary walking.
         if (window.Mounts?.rideState === 'mounted') { window.Mounts.updateMountedMovement(dt); return; }
         if (player._knockbackLedgeFall) { advanceKnockbackLedgeFall(player, dt); return; }
         // Zero-Footing ragdoll/prone — see enterProneIfFootingDepleted above
@@ -23863,7 +23965,7 @@
       function resolveObjActionTarget(action) {
         const _r = getReticleTile();
         if (action === 'obj_loot_corpse') return getCorpseObjectForAction(action, _r.col, _r.row); // A corpse action never resolves to overlapping door/furniture.
-        const furniture = window.FurnitureTableSystem?.objectAt(currentArea, _r.col, _r.row); // Same target used by the action bar, across every map kind.
+        const furniture = window.WagonPrototype?.seatInteraction() || window.FurnitureTableSystem?.objectAt(currentArea, _r.col, _r.row); // Same target used by the action bar, across every map kind.
         if (furniture) return furniture;
         // worldObjects is farm-scene-only (see its declaration) — interior
         // interactables (e.g. a bed) live in interiorFurnitureObjects
@@ -24847,7 +24949,7 @@
       // the same InteriorSceneBuilder.buildWallPanels/buildWallGroup
       // algorithm every other building interior in the game already uses
       // (see loadBuildingScene's hobunji_building_interior.v1 branch).
-      function rebuildInteriorGeometry() {
+      function rebuildInteriorGeometry(options) {
         _interiorGeometryBuilt = true;
         window.FarmWorldSettings.tintMaterial(interiorFloorMaterial, 'wood'); // Existing shared floor material follows the current world even after a world switch.
         const { floorSet, exitSet, doors, doorTiles = [], hearths } = window.HousePieces.computeInteriorLayout();
@@ -24884,7 +24986,7 @@
           }
         }
         syncFurnitureWithIndoorRoomOrigins(); // All room furniture keeps its full local coordinate even if a neighboring room moves.
-        if (!window.FarmEditor?.isRestoringLayout?.()) {
+        if (!options?.skipFurnitureRecovery && !window.FarmEditor?.isRestoringLayout?.()) {
           reconcileFurnitureWithFarmhousePartitions(); // Intermediate room builds during a save restore must not displace saved furniture.
         }
 
@@ -29143,12 +29245,12 @@
         // either continues flat or drops straight to the floor depending on
         // whether the knee is still over the seat, instead of one fixed
         // forward-offset/bend approximation for every chair.
-        const seatedPose = (sitInteraction && sitInteraction.phase !== 'out') ? {
+        const seatedPose = window.WagonPrototype?.seatedPose() ?? ((sitInteraction && sitInteraction.phase !== 'out') ? {
           seatY: sitInteraction.seatWorldY,
           normalDeg: sitInteraction.seatNormalDeg,
           footprintHalfDepth: sitInteraction.seatFootprintHalfDepth,
           anchorZ: sitInteraction.seatAnchorZ,
-        } : window.WagonPrototype?.seatedPose();
+        } : undefined);
         // Stagger/Footing ragdoll playback (docs/js/combat/impact-ragdoll-
         // playback.js) owns both legs and playerMesh's tilt/height for as
         // long as it's active/holding — skip the normal gait solve entirely
@@ -31239,7 +31341,7 @@
         }
         if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
           return adventuringToolActionButtons(); // Fire-hazard furniture interactions cannot replace the torch's own swing/throw buttons.
-        const directFurniture = !entranceCorpse && !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
+        const directFurniture = !entranceCorpse && !farmEditMode && (window.WagonPrototype?.seatInteraction() || window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row));
         const directFurnitureButtons = directFurniture?.getButtons?.() || [];
         if (directFurnitureButtons.length) {
           const eligible = eligibleWorldButtons(directFurnitureButtons).filter(button => !isAreaNavigationAction(button.action));
@@ -35174,6 +35276,8 @@
       });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
+        beginMovingSeat,
+        aimPoint: () => { const aim = getReticleTile(); return { x: aim.probeX / TILE, z: aim.probeY / TILE }; },
         walkIntent: wagonBedWalkIntent,
         worldId: _tothalWorldId,
         loadParked: () => window.WorldMetaStore.loadParkedWagon(_tothalWorldId()),
@@ -38205,8 +38309,8 @@
         canEnterCabin: window.FarmAccess.canVisitHome,
         canChangeCabinGeometry: () => currentArea !== 'interior', // Step outside before cabin rooms are built or the whole structure is moved.
         seedCabinBed, removeCabinBed,
-        onPieceGeometryChanged: () => rebuildInteriorGeometry(),
-        transformFurnitureWithHousePiece,
+        onPieceGeometryChanged: options => rebuildInteriorGeometry(options),
+        beginCabinRoomEdit, transformFurnitureWithHousePiece,
         recoverFurnitureInInteriorRect: (c0, r0, w, h) => recoverFurnitureInInteriorRect(c0, r0, w, h),
         getPieceCatalog: () => HOUSE_PIECE_CATALOG,
         getHousePieces: () => housePieces,

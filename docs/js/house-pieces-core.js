@@ -97,6 +97,119 @@
     if (!rooms.some(b => b.stage === 'built' && rectsAdjacent(candidate.col, candidate.row, candidate.w, candidate.h, b.col, b.row, b.w, b.h))) return false;
     return window.FarmhouseRoomPlanner.cabinLayoutFits([...rooms, candidate]);
   }
+  function cabinClusterValid(rooms, homeId) {
+    const starter = rooms.find(isCabinStarter); // All rooms (including foundations) must stay attached, and built rooms must be walkable without a foundation.
+    if (!starter || starter.homeId !== homeId || !window.FarmhouseRoomPlanner.cabinLayoutFits(rooms)) return false;
+    const built = rooms.filter(room => room.stage === 'built');
+    return _connectedRoomIds(rooms, starter.id).size === rooms.length
+      && _connectedRoomIds(built, starter.id).size === built.length
+      && rooms.filter(room => room.stage === 'foundation').every(room => built.some(other =>
+        rectsAdjacent(room.col, room.row, room.w, room.h, other.col, other.row, other.w, other.h)));
+  }
+  function canRearrangeCabinRoom(entry, candidate) {
+    if (!isCabin(entry) || isCabinStarter(entry) || !canEditRoom(entry) || deps.canChangeCabinGeometry?.() === false) return false;
+    const rooms = homeRooms(entry.homeId).map(room => room.id === entry.id ? candidate : room);
+    if (!cabinClusterValid(rooms, entry.homeId)) return false;
+    _unregisterFootprint(entry); // A dragged room may overlap its own previous footprint.
+    try { return cabinRoomGroundClear(candidate.col, candidate.row, candidate.w, candidate.h); }
+    finally { _registerFootprint(entry); }
+  }
+
+  // One transaction for cabin translations and quarter-turns. Never run furniture recovery
+  // on tentative geometry: a rejected edit must not dispose of or transfer furniture.
+  function rearrangeCabinRoom(entry, next, rotate) {
+    if (!canRearrangeCabinRoom(entry, { ...entry, ...next })) return { ok: false, message: 'Choose clear ground outside, keeping every cabin room and its entrance connected.' };
+    const old = { col: entry.col, row: entry.row, w: entry.w, h: entry.h, authoredW: entry.authoredW, authoredH: entry.authoredH };
+    const planner = window.FarmhouseRoomPlanner;
+    const built = entry.stage === 'built';
+    const furnishing = built ? deps.beginCabinRoomEdit?.(entry, false, rotate) : null; // Snapshot the affected household only.
+    if (built && !furnishing?.ok) return furnishing || { ok: false, message: 'Cabin furniture could not be checked.' };
+    const partitions = built ? planner.serialize() : null;
+    const rebuild = () => {
+      if (built) _rebuildAllStructureMeshes({ skipFurnitureRecovery: true });
+      else { _disposeMesh(entry._mesh); entry._mesh = _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h); }
+    };
+    let error = '';
+    try {
+      _unregisterFootprint(entry);
+      Object.assign(entry, next);
+      if (built) deps.transformFurnitureWithHousePiece?.(entry.id, old, next, rotate);
+      _registerFootprint(entry);
+      rebuild();
+      if (built && !planner.cabinRoomsConnected(entry.homeId)) error = 'The rearrangement would disconnect an indoor passage.';
+      else if (built && furnishing?.validate?.() === false) error = 'Wait for affected residents to leave and move any obstructing furniture before changing this room.';
+      else if (deps.saveFarmLayout() === false) error = 'Could not save the cabin edit.';
+    } catch (e) { error = 'Cabin edit failed: ' + (e?.message || e); }
+    if (error) {
+      _unregisterFootprint(entry);
+      Object.assign(entry, old);
+      furnishing?.restore?.();
+      if (partitions) planner.restore(partitions);
+      _registerFootprint(entry);
+      rebuild();
+      return { ok: false, message: error + ' Original room restored.' };
+    }
+    return { ok: true, message: (rotate ? 'Rotated ' : 'Moved ') + label(entry) + '.' };
+  }
+
+  function removeCabinRoom(entry) {
+    if (isCabinStarter(entry)) return { ok: false, message: 'The starter cabin cannot be demolished.' };
+    if (deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before removing a cabin room.' };
+    if (!cabinClusterValid(homeRooms(entry.homeId).filter(room => room !== entry), entry.homeId))
+      return { ok: false, message: 'Removing this room would disconnect another room.' };
+    const planner = window.FarmhouseRoomPlanner, built = entry.stage === 'built';
+    const furnishing = built ? deps.beginCabinRoomEdit?.(entry, true) : null;
+    if (built && !furnishing?.ok) return furnishing || { ok: false, message: 'Cabin furniture could not be checked.' };
+    const partitions = built ? planner.serialize() : null;
+    const pieces = deps.getHousePieces(), index = pieces.indexOf(entry);
+    const deed = !built && deps.getPieceCatalog()[entry.pieceKey]?.deedItem; // Cancelled foundations refund the original deed, not a new room.
+    if (!built && !deed) return { ok: false, message: 'Original deed is unavailable.' };
+    const previousCount = deed ? deps.inventory[deed] || 0 : 0;
+    if (deed) {
+      deps.inventory[deed] = previousCount + 1;
+      deps.clampInventoryStack(deed);
+      if (deps.inventory[deed] !== previousCount + 1) {
+        deps.inventory[deed] = previousCount;
+        return { ok: false, message: 'Make room in your bag for the returned deed.' };
+      }
+    }
+    const rebuild = () => { if (built) _rebuildAllStructureMeshes({ skipFurnitureRecovery: true }); };
+    const restore = () => {
+      pieces.splice(index, 0, entry);
+      if (deed) deps.inventory[deed] = previousCount;
+      furnishing?.restore?.();
+      if (partitions) planner.restore(partitions);
+      _registerFootprint(entry);
+      if (!built) entry._mesh = _buildFoundationMesh(entry.col, entry.row, entry.w, entry.h);
+      rebuild();
+    };
+    let layoutSaved = false, error = '';
+    try {
+      _unregisterFootprint(entry); _disposeMesh(entry._mesh); entry._mesh = null;
+      pieces.splice(index, 1);
+      planner.onPieceRemoved(entry.id);
+      rebuild();
+      if (built && (!planner.cabinRoomsConnected(entry.homeId) || furnishing?.validate?.() === false)) error = 'The remaining cabin needs clear passages, furnishings, and safe resident positions.';
+      else {
+        layoutSaved = deps.saveFarmLayout({ removeCabinRoomId: entry.id }) !== false;
+        if (!layoutSaved) error = 'Could not save removal.';
+        else if (deed && deps.saveMemberWorldData() === false) error = 'Could not save the returned deed.';
+      }
+    } catch (e) { error = 'Cabin removal failed: ' + (e?.message || e); }
+    if (error) {
+      restore();
+      if (layoutSaved && deps.saveFarmLayout() === false) {
+        // The saved layout still lacks the foundation. Align live state with that layout and keep the refund pending.
+        _unregisterFootprint(entry); _disposeMesh(entry._mesh); entry._mesh = null;
+        pieces.splice(index, 1); if (deed) deps.inventory[deed] = previousCount + 1;
+        deps.debugLog?.('Cabin foundation removal compensation failed. Save again before switching characters.', 'error');
+        return { ok: false, message: 'Removal was saved but the deed refund needs another save before switching characters.' };
+      }
+      return { ok: false, message: error + ' Original room restored.' };
+    }
+    return { ok: true, message: built ? 'Empty cabin room demolished.' : 'Foundation cancelled; deed returned.' };
+  }
+
   const farmhousePieces = () => deps.getHousePieces().filter(entry => !isCabin(entry));
   function cabinForHome(homeId) {
     return homeId ? deps?.getHousePieces?.().find(entry => entry.homeId === homeId && isCabinStarter(entry)) || null : null;
@@ -699,7 +812,7 @@
     _registerFeatureDoors(entry);
   }
 
-  function _rebuildAllStructureMeshes() {
+  function _rebuildAllStructureMeshes(options) {
     if (typeof HousePieceGen === 'undefined') { deps.debugLog('HousePieceGen not loaded — house pieces shown as foundation slabs', 'warn'); return; }
     const allBuilt = deps.getHousePieces().filter(p => p.stage === 'built');
     const built = allBuilt.filter(p => !isCabin(p)); // Cabins never vote on farmhouse roofs or share walls.
@@ -790,7 +903,7 @@
       deps.scene.add(mesh);
       _extensionProxyMeshes.push(mesh);
     });
-    deps.onPieceGeometryChanged();
+    deps.onPieceGeometryChanged(options);
     window.HouseWindowLinkage?.onHouseGeometryRebuilt?.(); // Whole-room moves keep paired window meshes aligned to their stable piece-local wall binding after the new exterior geometry exists.
   }
 
@@ -1012,7 +1125,7 @@
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
     if (!entry || !canEditRoom(entry)) return { ok: false, message: 'This room is not yours to demolish.' };
-    if (isCabin(entry)) return { ok: false, message: 'Cabin room demolition is not available yet.' };
+    if (isCabin(entry)) return removeCabinRoom(entry);
     if (entry.pieceKey === 'starter') return { ok: false, message: "The original house can't be demolished." };
     if (!_preservesHouseConnections(pieces.filter(piece => piece.id !== id)))
       return { ok: false, message: 'Cannot demolish this room while it connects other rooms. Move those rooms first.' };
@@ -1092,7 +1205,8 @@
   function canMovePieceTo(id, col, row) {
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
-    if (!entry || !canEditRoom(entry) || isCabin(entry) || entry.id === 'house_starter') return false;
+    if (!entry || !canEditRoom(entry) || entry.id === 'house_starter') return false;
+    if (isCabin(entry)) return canRearrangeCabinRoom(entry, { ...entry, col, row });
     const others = pieces.filter(p => p.id !== id);
     if (!_preservesHouseConnections(pieces.map(piece => piece.id === id ? { ...piece, col, row } : piece))) return false;
     _unregisterFeatureDoors(entry);
@@ -1118,7 +1232,11 @@
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
     if (!entry) return { ok: false, message: 'House piece not found.' };
-    if (!canEditRoom(entry) || isCabin(entry)) return { ok: false, message: 'This room cannot be edited here.' };
+    if (!canEditRoom(entry)) return { ok: false, message: 'This room cannot be edited here.' };
+    if (isCabin(entry)) {
+      if (newCol === entry.col && newRow === entry.row) return { ok: false, message: 'Already there.' };
+      return rearrangeCabinRoom(entry, { col: newCol, row: newRow, w: entry.w, h: entry.h, authoredW: entry.authoredW, authoredH: entry.authoredH }, false);
+    }
     if (entry.id === 'house_starter') return { ok: false, message: 'Move the whole house instead of the main room on its own.' };
     if (newCol === entry.col && newRow === entry.row) return { ok: false, message: 'Already there.' };
     if (!canMovePieceTo(id, newCol, newRow)) {
@@ -1159,7 +1277,8 @@
     const pieces = deps.getHousePieces();
     const entry = pieces.find(p => p.id === id);
     if (!entry) return { ok: false, message: 'House piece not found.' };
-    if (!canEditRoom(entry) || isCabin(entry)) return { ok: false, message: 'This room cannot be edited here.' };
+    if (!canEditRoom(entry)) return { ok: false, message: 'This room cannot be edited here.' };
+    if (isCabin(entry)) return rearrangeCabinRoom(entry, { col: entry.col, row: entry.row, w: entry.h, h: entry.w, authoredW: entry.authoredH, authoredH: entry.authoredW }, true);
     if (entry.id === 'house_starter') return { ok: false, message: "The main room can't be rotated on its own." };
     const newW = entry.h, newH = entry.w;
     if (!_preservesHouseConnections(pieces.map(piece => piece.id === id ? { ...piece, w: newW, h: newH } : piece)))

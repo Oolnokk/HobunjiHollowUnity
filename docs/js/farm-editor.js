@@ -507,11 +507,13 @@
     // on the same version-3 shape rather than bumping the version, so
     // older saves without these fields still load fine.
     const housePieces = deps.getHousePieces();
-    // Cabins have no demolition path yet. Losing a persisted residence
+    // The starter cabin is permanent. Losing a persisted residence
     // during a partial restore must never be mistaken for intentional removal.
+    const removeId = options?.removeCabinRoomId; // Explicit empty-room removal, scoped to the current household.
     const rollbackId = options?.rollbackCabinFoundationId; // Narrow compensation for a newly persisted deed whose member inventory write failed.
     if (previousLayout?.housePieces?.some(piece => piece.homeId && !housePieces.some(live => live.id === piece.id && live.homeId === piece.homeId)
-      && !(piece.id === rollbackId && piece.stage === 'foundation' && piece.pieceKey !== 'starter' && window.FarmAccess?.ownsHome?.(piece.homeId)))) {
+      && !(piece.pieceKey !== 'starter' && window.FarmAccess?.ownsHome?.(piece.homeId)
+        && ((piece.id === rollbackId && piece.stage === 'foundation') || (piece.id === removeId && window.FarmAccess?.hasFarmPermission?.('alterFarm')))))) {
       throw new Error('Farm layout capture blocked: an established cabin was not restored.');
     }
     if (housePieces.length) {
@@ -888,7 +890,7 @@
       // no-op transform: it repairs old/global coordinates while keeping
       // the saved local placement unchanged.
       housePieces.filter(p => p.stage === 'built').forEach(piece => {
-        const rect = { col: piece.col, row: piece.row, w: piece.w, h: piece.h };
+        const rect = { col: piece.col, row: piece.row, w: piece.w, h: piece.h, authoredW: piece.authoredW, authoredH: piece.authoredH };
         deps.transformFurnitureWithHousePiece(piece.id, rect, rect, false);
       });
       deps.rebuildInteriorGeometry();

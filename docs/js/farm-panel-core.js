@@ -951,7 +951,7 @@
     }
     if (_houseLayoutPlacementMode || _houseLayoutFeatureMode) { _applyHouseLayoutTile(world); return; }
     const piece = _housePieceAt(world.x, world.z);
-    if (piece && !(!_layoutAdapter && piece.homeId) && piece.id === _houseLayoutSelectedId && deps.hasFarmPermission('alterFarm') && (!_layoutAdapter || _layoutAdapter.canDrag(piece))) {
+    if (piece && !(!_layoutAdapter && piece.homeId && piece.pieceKey === 'starter') && piece.id === _houseLayoutSelectedId && deps.hasFarmPermission('alterFarm') && (!_layoutAdapter || _layoutAdapter.canDrag(piece))) {
       _layoutCursor.carry = {
         entry: piece, moved: true,
         grabDX: _layoutCursor.col - piece.col, grabDZ: _layoutCursor.row - piece.row,
@@ -1032,7 +1032,7 @@
       if (_houseLayoutPlacementMode || _houseLayoutFeatureMode || !deps.hasFarmPermission('alterFarm')) return;
       const world = _screenToWorldXZ(e.clientX, e.clientY);
       const piece = world && _housePieceAt(world.x, world.z);
-      if (!piece || (!_layoutAdapter && piece.homeId) || (_layoutAdapter && !_layoutAdapter.canDrag(piece))) return;
+      if (!piece || (!_layoutAdapter && piece.homeId && piece.pieceKey === 'starter') || (_layoutAdapter && !_layoutAdapter.canDrag(piece))) return;
       _houseLayoutSelectedId = piece.id;
       _houseLayoutDrag = {
         entry: piece, moved: false,
@@ -1094,7 +1094,7 @@
     hint.textContent = !deps.hasFarmPermission('alterFarm') ? "Only the farm's owner (or a granted farmhand) can edit the house."
       : _houseLayoutPlacementMode ? `Tap where the ${HOUSE_PIECE_CATALOG[_houseLayoutPlacementMode.pieceKey]?.label || 'piece'} should go.`
       : _houseLayoutFeatureMode ? featureHints[_houseLayoutFeatureMode]
-      : _ownHouseLayoutPieces().some(piece => piece.homeId) ? 'Place deeds beside a built room of your cabin. Tap a foundation to build it.'
+      : _ownHouseLayoutPieces().some(piece => piece.homeId) ? 'Drag an added room to move it. Select a room for building, rotation, or removal.'
       : 'Drag a room to move it. Tap a room to select it and see its options.';
     if (_layoutCursor.active) hint.textContent += _layoutCursor.carry ? ' · Move with stick/D-pad · A drop · B cancel move' : ' · Stick/D-pad: tile · A select/pick up/place · B back';
   }
@@ -1134,11 +1134,29 @@
       renderHouseLayoutModal();
       renderFarmBuildings();
     };
+    if (entry.homeId) {
+      if (entry.pieceKey === 'starter') return; // The starter retains the fixed exterior entrance.
+      if (entry.stage === 'foundation') mk('Build', () => afterAction(deps.buildHousePiece(entry.id)));
+      mk('Rotate 90°', () => afterAction(deps.rotateHousePiece(entry.id)));
+      if (entry.stage === 'foundation') {
+        mk('Cancel Foundation', () => afterAction(deps.demolishHousePiece(entry.id)));
+      } else {
+        // A second explicit action works with touch and controller without opening a native browser dialog.
+        mk('Demolish Empty Room', () => {
+          wrap.innerHTML = '';
+          const note = document.createElement('div');
+          note.textContent = 'Demolish this room? The used deed will not be refunded.';
+          wrap.appendChild(note);
+          mk('Confirm Demolition', () => afterAction(deps.demolishHousePiece(entry.id)));
+          mk('Cancel', () => renderHouseLayoutModal());
+        });
+      }
+      return;
+    }
     if (entry.stage === 'foundation') {
       mk('Build', () => afterAction(deps.buildHousePiece(entry.id)));
       return;
     }
-    if (entry.homeId) return; // Cabin additions are placed and built here; room rotation and architectural edits are not yet supported.
     // Roof rotation is separate from footprint rotation (Rotate 90° below):
     // it never touches col/row/w/h, so it can't fail a clear-ground/
     // touching check and works on every built piece — including the main

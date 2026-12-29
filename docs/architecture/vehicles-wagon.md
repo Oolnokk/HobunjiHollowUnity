@@ -3,20 +3,30 @@
 Status: **phase 0 prototype only.** A dev-only box wagon (developer settings →
 Wagon Prototype; furniture-textured parts, real creature sprites in harness) drives on outdoor maps: gaits, hitch physics, collision, road
 speed, canter stamina, four seats and camera follow (`docs/js/vehicles/`,
-`scripts/test-wagon-sim.js`). It has no final model or hitching, does not
-block walkers and does not cross map exits. The fit check (0b) is not done.
+`scripts/test-wagon-sim.js`). It has no final model or hitching and does not
+cross map exits. The fit check (0b) is not done.
 Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
 
 **The parked wagon: a second portable base.** Only one wagon stands in the world. An owned one is saved with the
 world, not a character (`parkedWagon` in `WorldMetaStore`: wagon, animal, area, hinge position, heading), when it is
 called, when it comes to rest and every few seconds on a long drive; it is rebuilt when someone enters that area.
 Utilities → Travel to Wagon takes anyone there from anywhere. Calling it and sending it home need the world owner or a
-farmhand with the `wagon` permission (Farm → Farmhands → Call wagon); boarding and taking the reins are open to
+farmhand with the `wagon` permission (Farm → Farmhands → Call wagon); sitting and taking the reins are open to
 everyone. Calling another wagon moves the one presence in the world. The dev wagon is never saved. Cargo is not saved
 across a reload. When networking lands, the host must replicate `parkedWagon` and the rig to guests.
 
 **Unstuck.** Whoever holds the reins has it on the Action 3 wheel: the rig hops to nearby clear ground, turned toward
 the longest open run.
+
+**Seats.** Each seat is used like any chair: aim at it, Sit, and Stand to get up (which leaves you on your feet in the
+bed). There is no boarding button. Only the reins seat (`drives`) hands over the driving camera and controls; the others
+run game.js's ordinary sit interaction (`beginMovingSeat`), following the moving seat.
+
+**Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
+with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
+and shots all collide with the cart's actual shape. A body off the ground may vault an edge up to `VAULT_REACH` above it
+(the boards stand just over a jump's peak). Landing on it puts you in the bed. A moving cart shoulders aside whoever it
+drives into. The draft animal is not part of this shape.
 
 **Owning and calling wagons.** Hold the mount button for the vehicle arch (wagons left, boats right and empty for
 now); tap still mounts. The carpenter sells wagons for gold, wood and copper bars (`VehicleDefs.wagon.cost`). Farm →
@@ -44,11 +54,11 @@ hinge and the shaft gap. A seat's `yaw` (degrees) turns the sitter; 180 faces ba
 Chassis switch. The hitch and wheel points also set the sim's `hitchToAxle` and `wheelTrack`. Wheels, hitch and
 shaft meshes are still built in code, and `VehicleDefs.wagon.seats` is only the fallback.
 
-**The bed.** "Get up" on the wheel stands you in the bed (`wagon-deck.js`). Position and footholds are wagon-local, so
+**The bed.** Standing from any seat, or jumping onto the cart, puts you in the bed (`wagon-deck.js`). Position and footholds are wagon-local, so
 planted feet follow its pitch and roll; the leg IK reaches them while the body stays upright, and attacks and aim stay
 in world space. No gravity or lunge up there. A jump ungrounds you: the game's own air physics takes over from bed
 height with the wagon's momentum, and coming down over the bed stands you in it again, anywhere else puts you on the
-ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button sits you on a seat within reach, else hops you off.
+ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button hops you off.
 A driver who gets up leaves the animal carrying on at its pace. Four cargo spots take burdens: the normal drop action
 loads one when aboard or beside the wagon, pick-up takes it back, and sending a wagon home sets its load on the ground.
 Cargo lasts only as long as the wagon is out; it is not saved. All of this is local-player only: co-op will need deck

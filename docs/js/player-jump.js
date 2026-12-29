@@ -557,6 +557,13 @@
     });
   }
 
+  // Down on the cart: its bed walking takes over from here (js/vehicles/wagon-prototype.js).
+  function boardWagon(player) {
+    if (player.prone || !window.WagonPrototype?.landAboard?.()) return false;
+    reset(player, 'landed on the wagon');
+    return true;
+  }
+
   function land(state, support, skipFallCost = false) {
     const player = deps.player;
     state.feetY = support.y;
@@ -573,6 +580,7 @@
     });
     if (cliffImpact?.lethal) { reset(player, 'lethal prone cliff landing'); return; }
     state.proneFall = false; // A supported roof landing must not charge the impact again on its next tick.
+    if (support.kind === 'wagon' && boardWagon(player)) return;
     if (state.windFall) { state.windFall = null; state.noGrab = false; state.deliberate = true; state.launchGround = support.y; } // Future ordinary departures must not inherit this fall's height or intent.
     if (handOffBalcony(player, support)) return;
     if (support.kind === 'ground') {
@@ -683,6 +691,7 @@
         if (after && after.y >= state.feetY - CONFIG.maxStepUp) {
           state.feetY = after.y;
           if (handOffBalcony(player, after)) return !nativeDodge; // A recovered actor or a landing near the lip can transfer once safely inside the shelf.
+          if (after.kind === 'wagon' && boardWagon(player)) return !nativeDodge;
           if (after.kind === 'ground') { reset(player, 'walked onto ground'); return !nativeDodge; }
           setElevation(player, state);
           player.vx = 0; player.vy = 0;

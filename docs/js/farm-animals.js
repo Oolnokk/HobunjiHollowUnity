@@ -517,6 +517,7 @@
       if (!deps.getGrid()[nr]?.[nc]) continue;
       if (!canSpawnAt(nc, nr)) continue;
       if (isBlocked?.(nc, nr)) continue;
+      if (window.AreaFootprintBlockers?.blocksBox?.('farm', nc + 0.5, nr + 0.5, 0.3)) continue; // Parked carts and other sub-tile solids.
       const oldCol = animal.col, oldRow = animal.row;
       deps.worldObjects.delete(animal.col + ',' + animal.row);
       animal.col = nc; animal.row = nr; animal.targetCol = nc; animal.targetRow = nr;

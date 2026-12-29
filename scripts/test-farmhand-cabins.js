@@ -314,7 +314,135 @@ assert.equal(house.cabinForHome('home:a').row,15);
 assert.deepEqual(planner.roomRect(wing.id),wingRect);
 assert.equal(house.computeInteriorLayout().partitions.filter(p=>p.homeId==='home:a').length,2);
 assert.equal(decor.find(o=>o.id==='bed:home:a').ownerPieceId,starter.id);
+// Exercise the exact production furniture migration and rollback adapters on real planner footprints.
+const gameSource = fs.readFileSync('docs/game.js','utf8');
+const transformStart = gameSource.indexOf('      function transformFurnitureWithHousePiece(');
+const transformEnd = gameSource.indexOf('      function clearInteriorFurniture()', transformStart);
+assert.ok(transformStart >= 0 && transformEnd > transformStart);
+let editLayout = house.computeInteriorLayout();
+const editGrid = Array.from({length:136},()=>Array.from({length:108},()=>({type:'rock'})));
+const readRoom = piece => planner.roomRect(piece);
+const roomOwner = (col,row) => pieces.find(p => {
+  const rect = p.stage==='built' && readRoom(p);
+  return rect && col >= rect.col && col < rect.col+rect.w && row >= rect.row && row < rect.row+rect.h;
+});
+const homeAt = (col,row) => roomOwner(col,row)?.homeId || planner.cabinHomeAtCell(col,row);
+Object.defineProperties(ctx, {
+  housePieces:{get:()=>pieces}, interiorFurnitureObjects:{get:()=>decor},
+});
+Object.assign(ctx, {
+  interiorRoomRect:readRoom, housePieceOwningInteriorCell:roomOwner, homeIdAtInteriorCell:homeAt,
+  householdFurniture:homeId=>decor.filter(o=>o.area==='interior' && (pieces.find(p=>p.id===o.ownerPieceId)?.homeId || homeAt(o.col,o.row))===homeId),
+  TileType:{ROCK:'rock'}, interiorGrid:editGrid, npcWalkers:[],
+  _interiorRoomDoorTiles:new Set(), _interiorArrivalTiles:new Set(),
+  decorativeFurnitureSize:(key,yaw=0)=>key==='testTable' ? (Math.round(yaw/90)%2 ? {fw:1,fd:2} : {fw:2,fd:1}) : {fw:1,fd:1},
+  DECORATIVE_FURNITURE_DEFS:{}, normalizeNpcArea:area=>area,
+  registerChairNpcStation(){}, unregisterChairNpcStation(){},
+});
+const realEdits=vm.runInContext(gameSource.slice(transformStart,transformEnd)+'\n({transformFurnitureWithHousePiece,beginCabinRoomEdit,syncFurnitureWithIndoorRoomOrigins})',ctx);
+shared.transformFurnitureWithHousePiece = realEdits.transformFurnitureWithHousePiece;
+shared.beginCabinRoomEdit = realEdits.beginCabinRoomEdit;
+let recoverySuppressed = false;
+shared.onPieceGeometryChanged=options=>{
+  recoverySuppressed = options?.skipFurnitureRecovery === true;
+  editLayout=house.computeInteriorLayout();
+  for (let r=0;r<editGrid.length;r++) for(let c=0;c<editGrid[r].length;c++) editGrid[r][c].type=editLayout.floorSet.has(c+','+r)?'grass':'rock';
+  ctx._interiorRoomDoorTiles = new Set(editLayout.doorTiles.map(([c,r])=>c+','+r));
+  ctx._interiorArrivalTiles = new Set(editLayout.doors.map(d=>d.enter.c+','+d.enter.r));
+  realEdits.syncFurnitureWithIndoorRoomOrigins();
+};
+for(const obj of decor) if(!obj.mesh) obj.mesh=new THREE.Group();
+const liveWing=pieces.find(p=>p.id===wing.id), liveExtra=pieces.find(p=>p.id===extra.id);
+const tableRect=planner.roomRect(liveWing);
+const table={id:'test-table',key:'testTable',area:'interior',ownerPieceId:liveWing.id,localCol:2,localRow:3,col:tableRect.col+2,row:tableRect.row+3,rotYDeg:0,mesh:new THREE.Group()};
+table.mesh.position.set(table.col+1,0,table.row+.5);decor.push(table);
+const foreignRoom=planner.roomRect(north.id);
+assert.equal(house.movePiece(liveWing.id,14,17).ok,false,'owner cannot rearrange another household');
+profile={worldId:'world',characterId:'a',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:a'},farmhandPermissions:{alterFarm:true}};
+assert.equal(house.canMovePieceTo(liveExtra.id,20,20),false,'bridge room cannot disconnect the wing');
+assert.equal(house.demolish(starter.id).ok,false,'starter residence is permanent');
+assert.equal(house.demolish(liveWing.id).ok,false,'furnished rooms cannot be demolished');
+assert.equal(house.canMovePieceTo(liveWing.id,14,17),true);
+ctx.npcWalkers.push({area:'interior',root:{position:{x:tableRect.col+.5,z:tableRect.row+.5}}});
+assert.equal(house.movePiece(liveWing.id,14,17).ok,false,'occupied rooms cannot strand their residents');
+ctx.npcWalkers.length=0;
+rejectSave=true;
+assert.equal(house.movePiece(liveWing.id,14,17).ok,false);
+assert.deepEqual([liveWing.col,liveWing.row],[16,15]);
+assert.deepEqual([table.col,table.row],[tableRect.col+2,tableRect.row+3]);
+rejectSave=false;
+assert.equal(house.movePiece(liveWing.id,14,17).ok,true);
+assert.equal(recoverySuppressed,true,'temporary layout must not recover furniture to storage');
+assert.equal(table.col,planner.roomRect(liveWing).col+2);
+assert.equal(table.row,planner.roomRect(liveWing).row+3);
+const movedRect = planner.roomRect(liveWing);
+const movedTable=[table.col,table.row,table.rotYDeg];
+const partitionState=planner.serialize();
+partitionState.walls.push({id:'wing-local-wall',ownerPieceId:liveWing.id,a:{c:5,r:7},b:{c:5,r:10},door:{c:5,r:8}});
+planner.restore(partitionState);
+house.computeInteriorLayout();
+rejectSave=true;
+assert.equal(house.rotatePiece(liveWing.id).ok,false);
+assert.deepEqual([liveWing.w,liveWing.h,liveWing.authoredW,liveWing.authoredH],[3,4,5,7]);
+assert.deepEqual([table.col,table.row,table.rotYDeg],movedTable);
+const restoredWall=planner.serialize().walls.find(w=>w.id==='wing-local-wall');
+assert.deepEqual([restoredWall.a.c,restoredWall.a.r],[5,7]);
+rejectSave=false;
+assert.equal(house.rotatePiece(liveWing.id).ok,true);
+assert.deepEqual([liveWing.w,liveWing.h,liveWing.authoredW,liveWing.authoredH],[4,3,7,5]);
+const turnedRect=planner.roomRect(liveWing);
+assert.deepEqual([turnedRect.w,turnedRect.h],[14,10]);
+const turnedWall=planner.serialize().walls.find(w=>w.id==='wing-local-wall');
+assert.deepEqual([turnedWall.a.c,turnedWall.a.r,turnedWall.b.c,turnedWall.b.r],[6,5,3,5],'private partitions rotate using uncompressed interior depth');
+assert.deepEqual([table.localCol,table.localRow,table.rotYDeg],[movedRect.h-(3+1),2,270]);
+assert.equal(table.col,turnedRect.col+table.localCol);
+assert.equal(table.row,turnedRect.row+table.localRow);
+const compactRect={col:liveWing.col,row:liveWing.row,w:liveWing.w,h:liveWing.h};
+realEdits.transformFurnitureWithHousePiece(liveWing.id,compactRect,compactRect,false);
+assert.deepEqual([table.localCol,table.localRow],[10,2],'legacy restore calls must not clamp furniture to compact exterior dimensions');
+ctx.WallOrnamentPlacement={getAllPlayerPlacements:()=>({[table.id]:{}})};
+assert.equal(house.rotatePiece(liveWing.id).ok,false,'wall-mounted items require removal before geometry edits');
+delete ctx.WallOrnamentPlacement;
+assert.deepEqual(planner.roomRect(north.id),foreignRoom,'other dwellings do not move');
+assert.equal(house.demolish(liveExtra.id).ok,false,'bridge room cannot be demolished');
+assert.equal(house.demolish(liveWing.id).ok,false,'furniture survives refused demolition');
+const rotatedSave=editor.loadFarmLayout();
+assert.equal(rotatedSave.housePieces.find(p=>p.id===liveWing.id).authoredW,7);
+decor.splice(decor.indexOf(table),1);
+rejectSave=true;
+assert.equal(house.demolish(liveWing.id).ok,false);
+assert.ok(pieces.includes(liveWing));
+rejectSave=false;
+assert.equal(house.demolish(liveWing.id).ok,true);
+assert.ok(!editor.loadFarmLayout().housePieces.some(p=>p.id===liveWing.id));
+const beforeCancel=inventory.smallDeed;
+assert.equal(house.placeDeed('smallRoom',10,15).ok,true);
+const foundation=pieces.find(p=>p.homeId==='home:a' && p.stage==='foundation');
+assert.equal(house.canMovePieceTo(foundation.id,12,13),true);
+assert.equal(house.movePiece(foundation.id,12,13).ok,true);
+rejectMemberSave=true;
+assert.equal(house.demolish(foundation.id).ok,false);
+assert.ok(pieces.includes(foundation));
+assert.equal(inventory.smallDeed,beforeCancel-1);
+rejectMemberSave=false;
+assert.equal(house.demolish(foundation.id).ok,true);
+assert.equal(inventory.smallDeed,beforeCancel);
+assert.equal(editor.loadFarmLayout().housePieces.some(p=>p.id===foundation.id),false);
+// Reload the rotated, furnished layout (including its local partition) through the production layout restorer.
+shared.DECORATIVE_FURNITURE_DEFS.testTable={};
+shared.rebuildInteriorGeometry=()=>shared.onPieceGeometryChanged();
+house.clearAll();decor.length=0;
+house.seedStarter(26,2);
+editor.applyFarmLayoutObjects(rotatedSave);
+const reloadedWing=pieces.find(p=>p.id===liveWing.id);
+assert.deepEqual([reloadedWing.authoredW,reloadedWing.authoredH],[7,5]);
+const reloadedTable=decor.find(o=>o.id===table.id);
+assert.ok(reloadedTable,'rotated furniture must reload');
+assert.deepEqual([reloadedTable.localCol,reloadedTable.localRow],[10,2]);
+assert.equal(reloadedTable.col,planner.roomRect(reloadedWing).col+10);
+assert.equal(reloadedTable.row,planner.roomRect(reloadedWing).row+2);
+assert.equal(planner.serialize().walls.find(w=>w.id==='wing-local-wall').a.c,6);
 const broken=JSON.parse(JSON.stringify(expandedSave));
 broken.housePieces.find(p=>p.id===wing.id).cabinSlot=2;
 assert.throws(()=>editor.applyFarmLayoutObjects(broken),/Invalid cabin room/);
-console.log('farmhand cabins: real geometry, private expansion, full-size interior, bounded joins, membership, reload, and cluster relocation passed');
+console.log('farmhand cabins: geometry, private expansion, full interiors, connected moves/turns, furniture rollback, empty demolition and foundation refund passed');

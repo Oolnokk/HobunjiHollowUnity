@@ -362,13 +362,13 @@
     if (!clockwise) return; // Local coordinates follow translation automatically; only rotation rewrites them.
     customWalls.forEach(w => {
       if (w.ownerPieceId !== pieceId) return;
-      const rotated = p => isCell(p) ? cell(oldRect.h * 2 - 1 - p.r, p.c) : p;
+      const rotated = p => isCell(p) ? cell((oldRect.authoredH || oldRect.h) * 2 - 1 - p.r, p.c) : p;
       w.a = rotated(w.a); w.b = rotated(w.b); w.door = rotated(w.door);
     });
   }
   function onPieceRemoved(pieceId) {
     customWalls = customWalls.filter(w => w.ownerPieceId !== pieceId); // Demolishing a wing also removes its custom partitions.
-    for (const id of Object.keys(joinDoors)) if (id.split(':').includes(pieceId)) delete joinDoors[id];
+    for (const id of Object.keys(joinDoors)) if (latest?.segments.some(segment => segment.id === id && segment.roomIds?.includes(pieceId)) || id.split(':').includes(pieceId)) delete joinDoors[id];
   }
   function serialize() { return { roomSpaceVersion: 2, walls: clone(customWalls), joinDoors: clone(joinDoors) }; }
   function restore(saved) {
