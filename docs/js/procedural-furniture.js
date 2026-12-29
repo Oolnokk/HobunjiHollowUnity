@@ -26,6 +26,8 @@
     return shade(baseColor, part.tint != null ? part.tint : 1);
   }
 
+  // Same shape as the authoring tool's tapered box: topSkew shifts the top face, taperAxis turns which way it
+  // tapers. (The tool's `wonkiness` jitter is not applied here.)
   function createTaperedBoxGeometry(part) {
     const t = part.transform;
     const sx = Math.max(0.001, t.sx || 0.001);
@@ -33,12 +35,19 @@
     const sz = Math.max(0.001, t.sz || 0.001);
     const topX = part.topScaleX ?? 1, topZ = part.topScaleZ ?? 1;
     const botX = part.bottomScaleX ?? 1, botZ = part.bottomScaleZ ?? 1;
+    const skewX = part.topSkewX ?? 0, skewZ = part.topSkewZ ?? 0;
+    const axis = part.taperAxis || 'y';
     const verts = [
       [-0.5 * botX, -0.5, -0.5 * botZ], [0.5 * botX, -0.5, -0.5 * botZ], [0.5 * botX, -0.5, 0.5 * botZ], [-0.5 * botX, -0.5, 0.5 * botZ],
-      [-0.5 * topX, 0.5, -0.5 * topZ], [0.5 * topX, 0.5, -0.5 * topZ], [0.5 * topX, 0.5, 0.5 * topZ], [-0.5 * topX, 0.5, 0.5 * topZ],
+      [-0.5 * topX + skewX, 0.5, -0.5 * topZ + skewZ], [0.5 * topX + skewX, 0.5, -0.5 * topZ + skewZ],
+      [0.5 * topX + skewX, 0.5, 0.5 * topZ + skewZ], [-0.5 * topX + skewX, 0.5, 0.5 * topZ + skewZ],
     ];
     const pos = [];
-    verts.forEach(v => pos.push(v[0] * sx, v[1] * sy, v[2] * sz));
+    for (const v of verts) {
+      if (axis === 'x') pos.push(v[1] * sx, v[0] * sy, v[2] * sz);
+      else if (axis === 'z') pos.push(v[0] * sx, v[2] * sy, v[1] * sz);
+      else pos.push(v[0] * sx, v[1] * sy, v[2] * sz);
+    }
     // Outward-facing winding (verified to match the corrected winding used by the
     // furniture-avatar-author authoring tool's tapered-box primitive).
     const idx = [
@@ -49,6 +58,8 @@
       2, 7, 3, 2, 6, 7,
       3, 4, 0, 3, 7, 4,
     ];
+    // Swapping two axes mirrors the box, which turns every face inside out.
+    if (axis !== 'y') for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setIndex(idx);
