@@ -9,7 +9,7 @@ instead of re-implementing shake/sound/camera tricks locally.
 | --- | --- | --- |
 | Camera shake | Trauma model (shake = trauma²), smooth multi-sine noise, camera-space offset + tiny roll. Applied at the `RuntimeFrameScheduler` **pre-render** checkpoint and removed in **post-game**, so `updateCameraPosition()`'s smoothing/collision never integrates it. | `addTrauma(a)` — melee hits (`CombatAttackEvents 'hit'`), `WorldEvents 'blast'`, `playerHurt`, moving stone, solves, chests, sinking gates |
 | Controller rumble | Same events (≥ 0.12 trauma), throttled, through `ControllerInput.frame().pad` | `addTrauma` |
-| Hit-stop | `gameLoop` asks `GameFeel.frameDt(dt)`; for 55–100 ms the simulation runs at 7 % speed | melee hits, player damage |
+| Hit-stop | `gameLoop` asks `GameFeel.frameDt(dt)`; for 55–100 ms (12 ms for Accelerating Flurry) the simulation runs at 7 % speed | melee hits, player damage |
 | Hurt flash | Fixed red vignette div, DOM written only on the event | `game.js damagePlayer` → `playerHurt(amount)` |
 | Solve motif | Kurraya pluck recording pitched into the existing five-note solve motif (bell fallback if asset unavailable) | `RuinInteractionAudio.puzzleComplete()` → `puzzleSolved()` |
 | Progress notes | One rising pitched Kurraya pluck per partial success | `RuinInteractionAudio.progress(step, total)` |
