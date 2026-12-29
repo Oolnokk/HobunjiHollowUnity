@@ -20,7 +20,9 @@ the longest open run.
 
 **Seats.** Each seat is used like any chair: aim at it, Sit, and Stand to get up (which leaves you on your feet in the
 bed). There is no boarding button. Only the reins seat (`drives`) hands over the driving camera and controls; the others
-run game.js's ordinary sit interaction (`beginMovingSeat`), following the moving seat.
+run game.js's ordinary sit interaction (`beginMovingSeat`), following the moving seat. The reins remain accessible
+while tipped through a gap, including direct passenger-to-driver transfers; standing in the bed and boarding
+ordinary passenger seats still require the wagon to level.
 
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
