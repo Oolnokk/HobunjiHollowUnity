@@ -60,7 +60,7 @@ const shared = {
   removeCabinBed(entry) { const i=decor.findIndex(obj=>obj.ownerPieceId===entry.id); if(i>=0) decor.splice(i,1); },
   saveFarmLayout() { saves++; return !rejectSave && editor.saveFarmLayout(); },
   onPieceGeometryChanged:()=>house.computeInteriorLayout(),
-  canEnterCabin:id=>access.ownCabinHomeId()===id,
+  canEnterCabin:access.canVisitHome,
   startSceneTransition:fn=>fn(), enterInterior:(id, featureId)=>{selected={id,featureId};},
 };
 house.init(shared);
@@ -135,9 +135,25 @@ const player={};
 assert.equal(spawn.frontDoor().pieceId,'house_starter');
 assert.equal(spawn.frontDoor('home:a').pieceId,a.id);
 assert.equal(spawn.frontDoor('home:visitor'),null);
-assert.equal(objects.get('13,5').onAction('obj_enter_house').ok,false,'owner cannot impersonate resident');
+assert.equal(objects.get('13,5').onAction('obj_enter_house').ok,true,'owner can visit a built cabin');
+assert.equal(selected.id,a.id);
+assert.equal(access.ownsHome(null),true);
+assert.equal(access.ownsHome(a.homeId),false,'entrance permission never grants ownership');
+assert.equal(access.canVisitHome('home:missing'),false);
+profile={worldId:'world',characterId:'visitor',membershipRole:'visitor',isWorldOwner:false};
+assert.equal(access.canVisitHome(null),true,'preserve farmhouse visit access');
+assert.equal(access.ownsHome(null),false);
+assert.equal(access.canVisitHome(a.homeId),false,'unaccepted visitors cannot enter cabins');
+assert.equal(objects.get('13,5').getButtons()[0].allowed,false);
+assert.equal(objects.get('13,5').onAction('obj_enter_house').ok,false);
 // Switch character without changing layout. Private door and normal login route to its real entrance.
 profile={worldId:'world',characterId:'a',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:a',kind:'cabin'}};
+assert.equal(access.ownsHome(a.homeId),true);
+assert.equal(access.ownsHome(null),false);
+assert.equal(access.ownsHome('home:b'),false);
+assert.equal(access.canVisitHome('home:b'),true);
+assert.equal(objects.get('7,5').onAction('obj_enter_house').ok,true,'accepted farmhand visits another resident');
+assert.equal(selected.id,house.cabinForHome('home:b').id);
 assert.equal(house.moveCabin(a.id,14,4).ok,false);
 assert.equal(house.placeCabin('a',14,4).ok,false);
 assert.equal(objects.get('13,5').onAction('obj_enter_house').ok,true);
@@ -184,4 +200,28 @@ assert.equal(pathing.findNpcAreaLink('interior','interior',{fromHomeId:'home:a',
 assert.equal(pathing.findNpcAreaLink('interior','interior',{fromHomeId:'home:a',toHomeId:'home:a'}),null);
 assert.equal(pathing.findNpcAreaLink('farm','interior',{toHomeId:'home:missing'}),null);
 assert.equal(pathing.findNpcAreaLink('town','interior',{toHomeId:'home:b'}).toArea,'farm');
-console.log('farmhand cabins: real geometry, isolated interiors, world layout, membership, private entry, and relocation passed');
+// The actual gameplay mutators must still deny private actions after a successful visit.
+const gameplay=fs.readFileSync('docs/game.js','utf8');
+const extract=(from,to)=>gameplay.slice(gameplay.indexOf('      function '+from+'('),gameplay.indexOf('      function '+to+'('));
+const scope={col:room.col+1,row:room.row+1,homeId:a.homeId,area:'interior',id:'bed-a',key:'basicBed'};
+let observedHome=a.homeId, sleepOpened=0;
+Object.assign(ctx,{currentArea:'interior',playerCabinHomeId:()=>observedHome,homeIdAtInteriorCell:()=>observedHome,
+  furnitureHomeId:obj=>obj.homeId,DECORATIVE_FURNITURE_DEFS:{},sitInteraction:null,dialogueOpen:false,
+  FarmAnimals:{isHarvesting:()=>false},HobunjiSleepPassageActionBridge:{openSharedSleepPassage:()=>{sleepOpened++;return true;}}});
+const actions=vm.runInContext(extract('editableFurnitureHome','furnitureOwnerFields')
+  +extract('makePlacedBedInteractable','getInteriorInteractableAt')
+  +extract('placeDecorativeFurniture','placeInteriorFixtureFurniture')
+  +'\n({editableFurnitureHome,makePlacedBedInteractable,placeDecorativeFurniture})',ctx);
+profile={worldId:'world',characterId:'owner',membershipRole:'owner',isWorldOwner:true};
+assert.equal(access.canVisitHome(a.homeId),true);
+assert.equal(actions.editableFurnitureHome(scope),false);
+assert.match(actions.placeDecorativeFurniture(scope.col,scope.row,'chair').message,/own household/);
+assert.equal(actions.makePlacedBedInteractable(scope,'interior').getButtons()[0].allowed,false);
+assert.equal(actions.makePlacedBedInteractable(scope,'interior').onAction('obj_interact').ok,false);
+assert.equal(sleepOpened,0);
+profile={worldId:'world',characterId:'a',membershipRole:'farmhand',isWorldOwner:false,residence:{id:a.homeId}};
+assert.equal(actions.editableFurnitureHome(scope),true);
+assert.match(actions.placeDecorativeFurniture(scope.col,scope.row,'nonexistent').message,/Unknown furniture/,'own household reaches normal placement validation');
+assert.equal(actions.makePlacedBedInteractable(scope,'interior').onAction('obj_interact').ok,true);
+assert.equal(sleepOpened,1);
+console.log('farmhand cabins: real geometry, isolated interiors, world layout, membership, resident visits, private ownership, and relocation passed');

@@ -121,6 +121,7 @@
     }
     // Placement is authoritative in the world layout, never a second
     // independently saved copy of its position in member metadata.
+    window.FarmAccess?.invalidateOtherHouseholds?.(); // A previously pending residence can now appear in family/social rosters.
     return { ok: true, message: 'Starter cabin placed.', addition: entry };
   }
   function moveCabin(id, col, row) {
@@ -803,7 +804,7 @@
         getButtons() { return [{ icon: '🚪', label: 'Enter', action: 'obj_enter_house', style: 'primary', allowed: !isCabin(entry) || deps.canEnterCabin?.(entry.homeId) === true }]; },
         onAction(action) {
           if (action === 'obj_enter_house') {
-            if (isCabin(entry) && !deps.canEnterCabin?.(entry.homeId)) return { ok: false, message: 'This is another household’s cabin.' };
+            if (isCabin(entry) && !deps.canEnterCabin?.(entry.homeId)) return { ok: false, message: 'Cabins are available to accepted farm residents.' };
             recordEnteredEntrance(entry.id, f.id);
             deps.startSceneTransition(() => deps.enterInterior(entry.id, f.id)); // Each attached doorway enters through its own interior landing, even when multiple doors share a room.
             return { ok: true, message: 'Entering the house…' };

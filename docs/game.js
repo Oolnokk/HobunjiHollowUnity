@@ -3819,7 +3819,7 @@
       }
       function editableFurnitureHome(obj) {
         return !!obj && (obj.area !== 'interior' || (currentArea === 'interior'
-          && furnitureHomeId(obj) === playerCabinHomeId() && playerCabinHomeId() === window.FarmAccess.householdHomeId()));
+          && furnitureHomeId(obj) === playerCabinHomeId() && window.FarmAccess.ownsHome(playerCabinHomeId())));
       }
       function furnitureOwnerFields(col, row) {
         const owner = housePieceOwningInteriorCell(col, row);
@@ -4377,7 +4377,7 @@
       // All bed placements use the same Sleep action and pass their identity to CalendarSystem.
       function makePlacedBedInteractable(o, area) {
         const bed = { id: o.id ?? null, key: o.key, areaId: area, col: o.col, row: o.row, ownerPieceId: o.ownerPieceId ?? null, homeId: furnitureHomeId(o) };
-        const allowed = () => !sitInteraction && !dialogueOpen && !window.FarmAnimals.isHarvesting() && (window.Mounts?.rideState ?? 'none') === 'none';
+        const allowed = () => (area !== 'interior' || window.FarmAccess.ownsHome(bed.homeId)) && !sitInteraction && !dialogueOpen && !window.FarmAnimals.isHarvesting() && (window.Mounts?.rideState ?? 'none') === 'none';
         return {
           interactIcon: '😴', interactLabel: 'Sleep', bed,
           getButtons: () => [{ icon: '😴', label: 'Sleep', action: 'obj_interact', style: 'primary', allowed: allowed() }],
@@ -4493,7 +4493,7 @@
       }
 
       function placeDecorativeFurniture(col, row, furnitureKey, source = 'bag', dimensions = null, rotYDeg = 0) {
-        if (currentArea === 'interior' && homeIdAtInteriorCell(col, row) !== playerCabinHomeId()) return { ok: false, message: 'Choose a spot in your current household.' };
+        if (currentArea === 'interior' && (!window.FarmAccess.ownsHome(playerCabinHomeId()) || homeIdAtInteriorCell(col, row) !== playerCabinHomeId())) return { ok: false, message: 'Choose a spot in your own household.' };
         const def = DECORATIVE_FURNITURE_DEFS[furnitureKey];
         if (!def) return { ok: false, message: 'Unknown furniture type.' };
         const isInInterior = currentArea === 'interior';
@@ -11207,7 +11207,7 @@
       } = window.FarmAccess;
       function hasFarmPermission(action) {
         if (action === 'placeFurniture' && currentArea === 'interior') {
-          return playerCabinHomeId() === window.FarmAccess.householdHomeId();
+          return window.FarmAccess.ownsHome(playerCabinHomeId());
         }
         return window.FarmAccess.hasFarmPermission(action);
       }
@@ -16497,6 +16497,7 @@
         getArea: () => currentArea,
         getWalkers: () => npcWalkers,
         getPlayerSeat: () => sitInteraction,
+        canUseWardrobe: obj => window.FarmAccess.ownsHome(furnitureHomeId(obj)), // Town/NPC lockpicking remains independent.
         getPlayerPosition: () => ({x:player.x/TILE,z:player.y/TILE}),
         getInteractionRay: currentPlayerInteractionRay, // Same immutable ray used for both the furniture cache key and geometric query.
         focusCandidates: (candidates,range) => window.InteractionTargeting.focusCandidates(candidates,range), // Neutral world target authority selects NPCs, chairs and serving objects together.
@@ -19731,7 +19732,7 @@
       // called without one, e.g. legacy 'interior' travel transitions.
       function enterInterior(pieceId, featureId = null) {
         const destination = housePieces.find(piece => piece.id === pieceId);
-        if (destination?.homeId && window.FarmAccess.ownCabinHomeId() !== destination.homeId) return false;
+        if (destination?.homeId && !window.FarmAccess.canVisitHome(destination.homeId)) return false;
         const fromScene = currentArea === 'town' ? townScene : scene;
         farmPlayerSave = { x: player.x, y: player.y, angle: player.angle, area: currentArea };
         currentArea    = 'interior';
@@ -30594,7 +30595,10 @@
       // gameLoop's world render — render-scoped culls/batches, the world-frame
       // presentation bracket, the main/outline/mist/seam passes and the
       // composite — now lives in js/world-render-pipeline.js (renderFrame).
-      function renderWorldPasses(now) { window.WorldRenderPipeline.renderFrame(now); }
+      function renderWorldPasses(now) {
+        if (window.WagonWorkshop?.isOpen) window.WagonWorkshop.render(now); // The wagon's barn replaces the world on screen.
+        else window.WorldRenderPipeline.renderFrame(now);
+      }
       window.WorldRenderPipeline.registerRenderScope({
         id: 'bandage-held-props', owner: 'bandage-system.js', order: 4500,
         suspend: () => window.BandageSystem?.suspendHeldVisuals?.(toolHolder, heldItemHolder),
@@ -34332,6 +34336,7 @@
       }
       function commitFurniturePlacementAt(col, row) {
         if (!furniturePlacementModeArmed()) return false;
+        if (!hasFarmPermission('placeFurniture')) { cancelFurniturePlacementMode(); return false; }
         if (window.FarmhouseRoomPlanner?.isArmed?.()) {
           const result = window.FarmhouseRoomPlanner.confirm(col, row); // First corner stays armed; second corner commits the full wall.
           showToast(result.message, result.ok);
@@ -35150,8 +35155,21 @@
         loadLivestock: _loadWorldLivestock,
         canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
         itemLabel: key => ITEM_DEFS[key]?.label || key,
+        creatureLabel: kind => CREATURE_DB[kind]?.label || kind,
+        isMountable: animal => !!CREATURE_DB[animal.kind]?.sprites && window.CreatureGenetics.creatureSizeTrait(animal.kind, animal.genotype).role === 'mount',
       });
       window.WagonUI?.init({ showToast });
+      window.WagonWorkshop?.init({ // The wagon's 3D editor, standing in its own barn (js/vehicles/wagon-workshop.js).
+        renderer, camera, TILE, wallBuilder: houseWallBuilder, showToast, openMenu, closeMenu,
+        holdPlayer: () => { // Same hold as a menu: the local player stops; single-player time stops with them. closeMenu releases it.
+          menuOpen = true; paused = true;
+          window.GameplayInputRouter?.cancelPhysical();
+          releaseShoulderSurfPointerLock();
+        },
+        markOutline: _markOutline,
+        makeCreatureEntity, updateCreatureAnimFrame, despawnCreature,
+        renderScene: scene => window.WorldRenderPipeline.renderStageScene(scene),
+      });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
         walkIntent: wagonBedWalkIntent,
@@ -35165,6 +35183,8 @@
         updateCreatureAnimFrame,
         despawnCreature,
         makeGenotype: kind => window.CreatureGenetics.makeDefaultGenotype(kind),
+        creatureLabel: kind => CREATURE_DB[kind]?.label || kind,
+        mountableKinds: () => Object.keys(CREATURE_DB).filter(kind => CREATURE_DB[kind].mountSpeed && window.CreatureGenetics.creatureSizeTrait(kind, { sizeClass: 'large' }).role === 'mount' && !CREATURE_DB[kind].hostile),
         tileSpeedAt,
         isShoulderSurfMode: () => activeCameraMode === SHOULDER_SURF_MODE,
         surfaceY: activeSurfaceYAtWorld,
@@ -36219,7 +36239,7 @@
         furniture: householdFurniture,
         homeId: window.FarmAccess.householdHomeId,
         hasHousehold: window.FarmAccess.hasHousehold,
-        ownsFurniture: obj => furnitureHomeId(obj) === window.FarmAccess.householdHomeId(),
+        ownsFurniture: obj => window.FarmAccess.ownsHome(furnitureHomeId(obj)),
         furnitureSize: decorativeFurnitureSize,
         furnitureName: key => DECORATIVE_FURNITURE_DEFS[key]?.name || key,
         seatFurniture: key => !!DECORATIVE_FURNITURE_DEFS[key]?.sit,
@@ -38173,7 +38193,7 @@
         houseWallBuilder,
         startSceneTransition,
         enterInterior,
-        canEnterCabin: homeId => window.FarmAccess.ownCabinHomeId() === homeId,
+        canEnterCabin: window.FarmAccess.canVisitHome,
         seedCabinBed, removeCabinBed,
         onPieceGeometryChanged: () => rebuildInteriorGeometry(),
         transformFurnitureWithHousePiece,
@@ -38795,7 +38815,7 @@
         enterZone, enterTown, enterBuilding,
         placeInFarmhouse: (savedCol, savedRow) => {
           const homeId = homeIdAtInteriorCell(savedCol, savedRow);
-          if (homeId && window.FarmAccess.ownCabinHomeId() !== homeId) return false;
+          if (homeId && !window.FarmAccess.canVisitHome(homeId)) return false;
           if (savedRow >= CABIN_INTERIOR_ROW && !homeId) return false;
           return window.FarmhouseLoginSpawn?.placeInFarmhouse({ player, TILE, enterInterior, homeId,
             setFacingAngle: angle => { facingAngle = angle; } });

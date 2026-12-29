@@ -110,11 +110,19 @@
   function householdHomeId() {
     return membershipRole() === 'owner' ? null : ownCabinHomeId() || 'unplaced:' + (playerData()?.characterId || 'visitor');
   }
-  function hasHousehold() {
-    if (membershipRole() === 'owner') return true;
-    const homeId = ownCabinHomeId();
-    return !!homeId && !!window.HousePieces?.cabinForHome?.(homeId);
+  // Entering a residence is not authority over its private fixtures or family.
+  // Keep the original farmhouse visit behavior, even for unaccepted visitors.
+  function canVisitHome(homeId) {
+    if (homeId === null) return true;
+    const role = membershipRole(); // Only accepted residents may visit cabin interiors.
+    return (role === 'owner' || role === 'farmhand')
+      && !!homeId && window.HousePieces?.cabinForHome?.(homeId)?.stage === 'built';
   }
+  function ownsHome(homeId) {
+    if (homeId === null) return membershipRole() === 'owner';
+    return !!homeId && homeId === ownCabinHomeId() && canVisitHome(homeId);
+  }
+  function hasHousehold() { return ownsHome(householdHomeId()); }
   function canStartMarriage() {
     // A visitor or a pending entitlement cannot move a spouse into the
     // owner's house. A built cabin now has its own active family routing.
@@ -236,7 +244,7 @@
     defaultWorldMemberState,
     isFarmOwner,
     hasFarmPermission,
-    membershipRole, canRomance, canStartMarriage, npcReservedByOther, householdHomeId, hasHousehold, otherHouseholds, otherHouseholdNpc,
+    membershipRole, canRomance, canStartMarriage, npcReservedByOther, householdHomeId, hasHousehold, canVisitHome, ownsHome, otherHouseholds, otherHouseholdNpc,
     invalidateOtherHouseholds() { householdCache = null; commitmentCache = null; }, // Called once after a successful detached family update.
     setDebugFarmRole,
     addFarmhand,

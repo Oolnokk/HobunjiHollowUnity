@@ -68,7 +68,7 @@
     if (elapsed > 0) {
       // Apply the whole subvisual tail instead of invalidating perspective forever
       // or dropping small angles that would accumulate across repeated turns.
-      const step = Math.abs(pendingRad) <= SETTLE_RAD ? pendingRad : pendingRad * -Math.expm1(-FOLLOW_RATE_PER_S * elapsed);
+      const step = Math.abs(pendingRad) <= SETTLE_RAD ? pendingRad : pendingRad * -Math.expm1(-(wagon?.followRate || FOLLOW_RATE_PER_S) * elapsed);
       if (step !== 0) {
         pendingRad -= step;
         const stepDeg = step * 180 / Math.PI;

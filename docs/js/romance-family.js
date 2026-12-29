@@ -40,7 +40,10 @@
   let pendingBabyPromptScheduled = false; // Prevents the lifecycle tick from racing an already queued birth/naming overlay.
   let registeredSocialGraph = null; // Previously linked social graph, used to detect world changes.
   const DEFAULT_CHILD_FRIENDS = Object.freeze(['gantami_ginju']); // Stable fallback for the family friendship graph.
-  let registeredChildIds = []; // Last linked IDs, compared without sorting or serializing during the lifecycle tick.
+  let registeredChildIds = []; // Active roster identity, compared without allocating in the lifecycle tick.
+  let registeredChildParents = []; // Parent changes must invalidate kinship even if the child IDs stay the same.
+  const EMPTY_HOUSEHOLDS = Object.freeze([]); // Stable fallback when residency is unavailable (e.g. preview).
+  let registeredOtherHouseholds = null; // FarmAccess replaces its cached roster after detached changes.
   let registeredFriendIds = []; // Last linked friend IDs; also detects in-place authoring changes.
 
   function defaultFamily() {
@@ -925,6 +928,7 @@
         }
         if (!observed || spawning.has(child.id) || performance.now() < num(spawnRetryAt.get(child.id), 0)) continue;
         if (!deps().spawnNpcRecord) continue;
+        registerChildDialogue(child); // Neutral greetings use the current world roster, not a stale saved copy.
         spawning.add(child.id);
         Promise.resolve(deps().spawnNpcRecord(childRecord(child, household), target))
           .then(walker => { if (!walker) spawnRetryAt.set(child.id, performance.now() + 10000); })
@@ -1084,40 +1088,68 @@
   function syncChildFriendships() {
     const relationships = window.SCRATCHBONES_CONFIG?.game?.socialRelationships?.relationships;
     if (!Array.isArray(relationships)) return;
-    const friends = cfg().childTown?.friendNpcIds || DEFAULT_CHILD_FRIENDS; // Authored first friend; configurable without changing NPC AI.
-    if (relationships === registeredSocialGraph
+    const friends = cfg().childTown?.friendNpcIds || DEFAULT_CHILD_FRIENDS; // Authored first friend.
+    const households = window.FarmAccess?.otherHouseholds?.() || EMPTY_HOUSEHOLDS;
+    if (relationships === registeredSocialGraph && households === registeredOtherHouseholds
         && fam.children.length === registeredChildIds.length && friends.length === registeredFriendIds.length) {
-      let unchanged = true; // Only scan the small ID lists; no temporary arrays, sorting or JSON in steady state.
-      for (let i = 0; i < fam.children.length; i++) if (fam.children[i].id !== registeredChildIds[i]) { unchanged = false; break; }
+      let unchanged = true; // Only scan the active small ID lists; inactive records already have an identity cache.
+      for (let i = 0; i < fam.children.length; i++) {
+        if (fam.children[i].id !== registeredChildIds[i] || fam.children[i].otherParentId !== registeredChildParents[i]) { unchanged = false; break; }
+      }
       if (unchanged) for (let i = 0; i < friends.length; i++) if (friends[i] !== registeredFriendIds[i]) { unchanged = false; break; }
       if (unchanged) return;
     }
     for (let i = relationships.length - 1; i >= 0; i--) {
-      if (relationships[i]?.familyChildFriend === true) relationships.splice(i, 1); // Remove links left by a different loaded world.
+      if (relationships[i]?.familyChildFriend === true || relationships[i]?.familyChildKin === true) relationships.splice(i, 1);
     }
-    for (const child of fam.children) {
-      for (const friendId of friends) {
-        if (friendId !== child.id) relationships.push({ type: 'friend', members: [child.id, friendId], familyChildFriend: true });
+    const linkedChildren = new Set(); // One generated friendship/parent record per actual NPC, even with duplicate legacy IDs.
+    function linkChildren(children) {
+      if (!Array.isArray(children)) return;
+      const siblings = []; // Only children in the same saved household are siblings.
+      for (const child of children) {
+        if (!child?.id || linkedChildren.has(child.id)) continue;
+        linkedChildren.add(child.id);
+        siblings.push(child.id);
+        for (const friendId of friends) {
+          if (friendId !== child.id) relationships.push({ type: 'friend', members: [child.id, friendId], familyChildFriend: true });
+        }
+        if (child.otherParentId && child.otherParentId !== child.id) {
+          relationships.push({ type: 'family', members: [child.id, child.otherParentId], familyChildKin: true });
+        }
       }
+      if (siblings.length > 1) relationships.push({ type: 'family', members: siblings, familyChildKin: true });
+    }
+    linkChildren(fam.children);
+    for (const household of households) {
+      if (household.homeId && window.HousePieces?.cabinForHome?.(household.homeId)?.stage !== 'built') continue;
+      linkChildren(household.romance.family?.children);
     }
     registeredSocialGraph = relationships;
+    registeredOtherHouseholds = households;
     registeredChildIds = fam.children.map(child => child.id);
+    registeredChildParents = fam.children.map(child => child.otherParentId);
     registeredFriendIds = Array.from(friends);
     window.NpcSocialSeating?.invalidateRelationships?.(); // Child graph edits may preserve the same array length.
   }
 
   // ── Dialogue for children ─────────────────────────────────────────────
-  function childTree(child) {
+  function childTree(child, own = true) {
     const phase = phaseOf(child);
     const lines = phase === 'basket' ? ['*gurgles happily*', '*grabs at your finger*']
-      : phase === 'toddler' ? ['Da! Da!', '*wobbles toward you and plops down*', 'Up! Up!']
-      : [`Hi! Can I help on the farm today?`, `I saw a big bug by the barn!`, `${parentTitleFor(child.id, child.otherParentId) || H.npcName(child.otherParentId)} says I'm getting really tall.`, 'When I grow up I want to be just like you.'];
+      : phase === 'toddler' ? (own ? ['Da! Da!', '*wobbles toward you and plops down*', 'Up! Up!'] : ['Hi!', '*waves shyly*', '*points at a passing bird*'])
+      : own ? [`Hi! Can I help on the farm today?`, `I saw a big bug by the barn!`, `${parentTitleFor(child.id, child.otherParentId) || H.npcName(child.otherParentId)} says I'm getting really tall.`, 'When I grow up I want to be just like you.']
+      : ['Hi! Have you seen any bugs today?', 'I like playing outside.', 'Look how tall I am getting!', 'Do you live on the farm too?'];
     const text = lines[(H.rawDay() + child.id.length) % lines.length];
     return { id: `tree_${child.id}`, label: `${child.name}`, trigger: 'interact', priority: 1, entryNode: `${child.id}_n1`, nodes: [{ id: `${child.id}_n1`, type: 'text', text, next: null, expression: 'smile' }] };
   }
   function registerChildDialogue(child) {
-    window.DialogueContent?.registerTreeProvider?.(child.id, () => childTree(child));
-    syncChildAmbientGreetings(child); // Standalone voice policy, original family Talk trees unchanged.
+    const id = child.id; // Resolve live identity at interaction time, including a changed local character or renamed child.
+    window.DialogueContent?.registerTreeProvider?.(id, () => {
+      const own = fam.children.find(entry => entry.id === id);
+      const current = own || otherChild(id);
+      return current ? childTree(current, !!own) : null;
+    });
+    syncChildAmbientGreetings(child);
   }
 
   // ── Command wheel (child/toddler squeezing jobs) ──────────────────────

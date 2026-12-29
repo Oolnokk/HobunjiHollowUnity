@@ -153,7 +153,7 @@
     const relations = familyGraph();
     const family = new Set();
     for (const edge of relations) {
-      if (edge.type === 'family' && edge.members.includes(spouse)) {
+      if (edge.type === 'family' && !edge.familyChildKin && edge.members.includes(spouse)) {
         edge.members.filter(id => id !== spouse).forEach(id => family.add(id));
       }
     }

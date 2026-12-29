@@ -44,6 +44,7 @@ function fixture() {
   }
   return { clock, calendar, advance, ticks: () => ticks, context, window, water,
     setSpeed: speed => panels.get('time-weather').onAction('speed', { speed }),
+    openSleep(bed) { document.body = { appendChild: root => roots.push(root) }; return clock.openTimePassage('sleep', {bed}); },
     openWait() {
       document.body = { appendChild: root => roots.push(root) };
       assert.equal(clock.openTimePassage('wait'), true);
@@ -146,3 +147,13 @@ console.log('water/calendar cadence: eight ticks per game hour across speed chan
   water.advanceFarmClock(clock.getAbsoluteGameHour());
   assert.equal(solves,2,'backward restore also does no work');
 }
+
+// The actual shared calendar entry point is also used by the intercepted keyboard/controller Sleep action.
+const sleepingVisitor=fixture();
+sleepingVisitor.window.FarmAccess={ownsHome: id=>id==='home:local'};
+assert.equal(sleepingVisitor.openSleep({areaId:'interior',homeId:'home:other',id:'foreign-bed'}),false);
+assert.equal(sleepingVisitor.openSleep({areaId:'interior',id:'owner-bed'}),false);
+assert.equal(sleepingVisitor.openSleep({areaId:'interior',homeId:'home:local',id:'own-bed'}),true);
+sleepingVisitor.closeWait();
+assert.equal(sleepingVisitor.openSleep({areaId:'map_i_inn',id:'inn-bed'}),true,'public bed sleep unaffected');
+sleepingVisitor.closeWait();

@@ -35,7 +35,12 @@ function session(id) {
     isWorldOwner:id==='owner',membershipRole:id==='owner'?'owner':id==='visitor'?'visitor':'farmhand',
     residence:m.residence,farmhandPermissions:{}};
   const furniture=clone(layout); // Layout is reloaded independently, as in the real game.
-  const W={__hobunjiGameStarted:true,__hobunjiPlayerProfile:profile,CalendarSystem:{getRawDay:()=>day,getHour:()=>hour,getClockAuthority:()=>cloudGuest?'guest':'local'},
+  let area='town', position={x:1,z:1};
+  const trees=new Map(), walkers=[], graph=[{type:'friend',members:['authored1','authored2']}];
+  let invalidations=0;
+  const W={SCRATCHBONES_CONFIG:{game:{socialRelationships:{relationships:graph}}},
+    NpcSocialSeating:{invalidateRelationships(){invalidations++;}},DialogueContent:{registerTreeProvider(id,fn){trees.set(id,fn);}},
+    __hobunjiGameStarted:true,__hobunjiPlayerProfile:profile,CalendarSystem:{getRawDay:()=>day,getHour:()=>hour,getClockAuthority:()=>cloudGuest?'guest':'local'},
     HousePieces:{cabinForHome:id=>houses.find(h=>h.homeId===id)},addEventListener(){},
     MailDelivery:{registerSeries(){},sendSeries(){sent++;return {ok:true};}},
     FarmEditor:{saveFarmLayout(){if(failLayout)return false;layout=furniture.map(({mesh,...f})=>f);return true;}}};
@@ -52,12 +57,14 @@ function session(id) {
   for(const file of ['docs/config/romance-config.js','docs/config/romance-family-reproduction.js',...['farm-membership','farm-access','world-meta-store','romance-family','romance-system','family-baby-care'].map(f=>'docs/js/'+f+'.js')])
     vm.runInContext(fs.readFileSync(file,'utf8'),ctx,{filename:file});
   W.FarmAccess.init({getWorldId:()=>profile.worldId,getPlayerData:()=>profile});
-  W.RomanceSystem.init({npcWalkers:[],getNpcRecord:id=>npcs[id],getCurrentArea:()=> 'town',getInteriorFurniture:(target=W.FarmAccess.householdHomeId())=>furniture.filter(f=>f.homeId===target),
+  W.RomanceSystem.init({npcWalkers:walkers,getNpcRecord:id=>npcs[id],getCurrentArea:()=>area,
+    getPlayerTilePosition:()=>position,spawnNpcRecord(rec,target){walkers.push({rec,area:target.area,root:{position:{x:target.c,z:target.r}}});return Promise.resolve(walkers.at(-1));},getInteriorFurniture:(target=W.FarmAccess.householdHomeId())=>furniture.filter(f=>f.homeId===target),
     homeAtInteriorCell:(c,r)=>roomAt(c,r)?.homeId ?? null,furniture:fixture,
     saveMemberWorldData(){const meta=JSON.parse(raw);meta.worlds[0].members[id].romanceState=W.RomanceSystem.serialize();raw=JSON.stringify(meta);},
     showToast(){}});
   W.RomanceSystem.restore(id==='visitor'?null:m.romanceState);
   W.fixture=furniture;
+  W.social={trees,walkers,graph,invalidations:()=>invalidations,observe(next,pos){area=next;position=pos;}};
   return W;
 }
 const edge=(W,d,h,source='natural')=>{day=d;hour=h;W.RomanceFamily.onInactiveClockHour({day,hour,isMorning:h===6,source});};
@@ -167,3 +174,40 @@ assert.equal(saved('adopt').children.length,1);
 assert.equal(saved('adopt').children[0].id,adopted.id);
 assert.equal(saved('adopt').children[0].name,'Adopted Name');
 console.log('An accepted adoption awaiting naming also preserves its chosen appearance, date and exact cabin fixture.');
+
+// Social links are ordinary NPC graph edges, not player-relative romances or duplicated saved family state.
+const familyMeta=JSON.parse(raw);
+const sibling={...familyMeta.worlds[0].members.hand.romanceState.family.children[0],id:'sibling',name:'Sibling'};
+familyMeta.worlds[0].members.hand.romanceState.family.children.push(sibling);
+familyMeta.worlds[0].members.missing.romanceState.family.children.push({...sibling,id:'unbuilt-child',otherParentId:'missingSpouse'});
+raw=JSON.stringify(familyMeta);
+W=session('owner');
+const graph=W.social.graph;
+const kin=(...ids)=>graph.some(link=>link.type==='family'&&ids.every(id=>link.members.includes(id)));
+assert.ok(kin(handBaby.id,'handSpouse'),'inactive NPC parent link');
+assert.ok(kin(handBaby.id,'sibling'),'inactive siblings are kin');
+assert.ok(!kin(handBaby.id,adopted.id),'unrelated households are not siblings');
+assert.ok(!kin('unbuilt-child','missingSpouse'),'unbuilt home excluded');
+const length=graph.length, invalidations=W.social.invalidations();
+for(let i=0;i<100;i++) W.RomanceFamily._test.syncChildFriendships();
+assert.equal(graph.length,length);
+assert.equal(W.social.invalidations(),invalidations,'steady state must not rebuild graph');
+day=141;hour=22;W.social.observe('interior',{x:1,z:101});
+W.RomanceFamily._test.updateOfflineChildren();
+assert.ok(W.social.walkers.some(w=>w.rec.id===handBaby.id&&w.rec.homeId===home));
+assert.ok(!W.social.walkers.some(w=>w.rec.id===adopted.id),'unobserved cabin does not spawn child rig');
+const provider=W.social.trees.get(handBaby.id);
+assert.ok(provider,'visited child has actual interaction dialogue');
+for(let i=0;i<4;i++){day=141+i;assert.doesNotMatch(provider().nodes[0].text,/Da!|Papa|Mama|just like you/);}
+const renamed=JSON.parse(raw);
+renamed.worlds[0].members.hand.romanceState.family.children[0].name='New Name';
+raw=JSON.stringify(renamed);
+W.FarmAccess.invalidateOtherHouseholds();
+assert.equal(provider().label,'New Name','dialogue resolves live roster after cache invalidation');
+W.RomanceFamily._test.syncChildFriendships();
+assert.equal(graph.length,length);
+assert.equal(graph.filter(link=>link.members.includes('authored1')).length,1,'authored graph survives rebuild');
+W=session('hand');
+assert.ok(W.social.graph.some(link=>link.type==='family'&&link.members.includes(handBaby.id)&&link.members.includes('sibling')));
+assert.equal(W.social.trees.get(handBaby.id)().label,'New Name');
+console.log('Inactive child visit dialogue, parent/sibling kinship, no unrelated/dangling kinship, cache stability and role switch: passed.');

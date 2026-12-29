@@ -639,15 +639,30 @@ residents' decor, retryable separate layout checkpoints, and age-based
 retirement. The inactive spouse follows existing morning/evening nursery
 hours; no cross-household carry handles or chores are fabricated.
 Dedicated inactive child dew-pile gathering, fuller child carry/social
-schedules, world-wide kinship and household access, cabin expansion, and
-interactive offline playtesting remain pending.
+schedules, cabin expansion, and interactive offline playtesting remain
+pending.
+
+**Stage 9 (implemented in part; draft):** Accepted residents can visit any
+built cabin; entering does not transfer household authority. The original
+farmhouse visit access remains, including for non-resident visitors, but
+only the actual household owner may edit its rooms/furniture, use its own
+beds or access private wardrobe contents. Shared farm permissions and the
+existing household-specific romance, meal and parenting systems remain
+distinct. Normal door entry and exact-placement restore use the same visit
+gate, while normal login still prefers the active character's own home.
+Inactive children use the ordinary observed-area NPC registry and neutral
+dialogue, with current saved identity, not parent-only lines. NPC child
+friendship/parent/sibling edges are generated for all established families
+in the existing social graph; cached roster identity avoids repeated
+inactive scans, and no new persistent kinship state is introduced. Authored
+NPC kinship and active spouse in-law labels remain intact. Current main's
+wagon-workshop changes are integrated.
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
 - Generalize cabin room expansion, architectural features, and linked windows
   to handle logical room dimensions independently of compressed farm occupancy.
-- Complete world-wide kinship and household visits with explicit access
-  rules, and check the existing active-family lifecycle in live cabin play.
+- Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC
   ownership/commitment authority and the existing world clock. Do not poll

@@ -106,6 +106,7 @@ hr{border:0;border-top:1px solid rgba(255,255,255,.11);margin:9px 0}
       <div class="muted">Surface-aware Hobunji furniture editor with centroid group transforms, procedural open vessels and liquid levels, tile-cell placement, undo/redo, portable local furniture databases, and material styling.</div>
     </div>
     <div class="row" style="margin:0">
+      <span id="documentModeSwitch" role="group" aria-label="What is being edited"><button id="modeFurnitureBtn" type="button" class="active" aria-pressed="true">🪑 Furniture</button> <button id="modeWagonBtn" type="button" aria-pressed="false">🛞 Wagon Chassis</button></span>
       <span class="pill" id="statsPill">0 parts · 0 surfaces · 0 previews</span>
       <button id="undoBtn" title="Undo the last edit" disabled>↶ Undo</button>
       <button id="redoBtn" title="Redo the last undone edit" disabled>↷ Redo</button>
@@ -117,6 +118,7 @@ hr{border:0;border-top:1px solid rgba(255,255,255,.11);margin:9px 0}
 
   <aside class="panel">
     <div class="tabs">
+      <button data-left-tab="wagon" class="hidden">Chassis</button>
       <button class="active" data-left-tab="parts">Pieces</button>
       <button data-left-tab="presets">Presets</button>
       <button data-left-tab="surfaces">Surfaces</button>
@@ -132,6 +134,34 @@ hr{border:0;border-top:1px solid rgba(255,255,255,.11);margin:9px 0}
     </div>
 
     <div id="tab-foliage" class="hidden"></div>
+    <div id="tab-wagon" class="hidden">
+      <div class="section">
+        <h2>Mark surfaces</h2>
+        <p class="muted tight">Pick what to mark, then tap the top of a piece in the view.</p>
+        <div class="g2"><button type="button" data-wagon-mark="driver">Driver seat</button><button type="button" data-wagon-mark="seat">Passenger seat</button><button type="button" data-wagon-mark="cargo">Cargo spot</button><button type="button" data-wagon-mark="bed">Walkable bed floor</button></div>
+        <p id="wagonMarkStatus" class="muted tight" role="status"></p>
+      </div>
+      <div class="section">
+        <h2>Attachment points</h2>
+        <p class="muted tight">Invisible in game. Tap one here or in the view, then drag its arrows. +X is forward, origin is the axle.</p>
+        <div id="wagonPointList" class="list"></div>
+        <div class="g3"><label>X <input id="wagonPointX" type="number" step="0.01"></label><label>Y <input id="wagonPointY" type="number" step="0.01"></label><label>Z <input id="wagonPointZ" type="number" step="0.01"></label></div>
+        <label>Seat name <input id="wagonPointLabel" type="text"></label>
+        <label class="row"><input id="wagonPointDrives" type="checkbox"> Holds the reins</label>
+        <button id="wagonPointDelete" class="bad" type="button">Delete point</button>
+      </div>
+      <div class="section">
+        <h2>Walkable bed area</h2>
+        <div class="g2"><label>Back <input id="wagonBedMinU" type="number" step="0.01"></label><label>Front <input id="wagonBedMaxU" type="number" step="0.01"></label><label>Half width <input id="wagonBedHalfW" type="number" step="0.01"></label><label>Floor height <input id="wagonBedTop" type="number" step="0.01"></label></div>
+      </div>
+      <div class="section">
+        <h2>Selected piece</h2>
+        <label>Painted as <select id="wagonGroupSelect"><option value="sides">Sides</option><option value="bed">Bed</option><option value="hull">Hull</option></select></label>
+        <label>Overpass pattern side <select id="wagonSideSelect"><option value="">None</option><option value="front">Front</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option></select></label>
+        <label class="row"><input id="wagonFinishCheck" type="checkbox"> Takes the player's varnish, paint and pattern</label>
+        <p class="muted tight">Add, move and resize pieces under Pieces. When done, press Download JSON and save it as <code>docs/config/vehicles/wagon-chassis.json</code>.</p>
+      </div>
+    </div>
     <div id="tab-ice" class="hidden"></div>
     <div id="tab-carry" class="hidden"><div class="section"><h2>Carryable world objects</h2><p id="carryAuthorLoadStatus" role="status">Carryable controls have not initialized. If they remain unavailable, check the on-screen debug log.</p></div></div>
     <div id="tab-parts">
@@ -2392,14 +2422,14 @@ function selectedPartGroup() { return state.selectedType==='partGroup'?selectedP
 function selectedPlacement() { return state.selectedType==='placement'?placementRecord():null; }
 function selectedSeatAnchor() { return state.selectedType==='seatAnchor'?(state.seatAnchors||[]).find(anchor=>anchor.id===state.selectedId):null; }
 function objectForSelection() { if(state.selectedType==='partGroup')return partGroupTransformProxy;if(state.selectedType==='part'){const part=selectedPart();return part?.kind==='liquidSurface'?liquidTransformProxy:meshes.get(state.selectedId);}if(state.selectedType==='placement')return itemPreviewMeshes.get(state.selectedId);if(state.selectedType==='seatAnchor')return selectedSeatAnchor()?seatAnchorTransformProxy:null;if(state.selectedType==='emitter')return selectedEmitter()?emitterTransformProxy:null;return null; }
-function selectionTypeForMode(mode=activeEditorMode) { return (mode==='parts'||mode==='foliage'||mode==='ice')?'part':mode==='surfaces'?'surface':mode==='placement'?'placement':mode==='avatar'?'seatAnchor':mode==='effects'?'emitter':null; }
+function selectionTypeForMode(mode=activeEditorMode) { return (mode==='parts'||mode==='wagon'||mode==='foliage'||mode==='ice')?'part':mode==='surfaces'?'surface':mode==='placement'?'placement':mode==='avatar'?'seatAnchor':mode==='effects'?'emitter':null; }
 function selectionAllowed(type,force=false) { const allowed=selectionTypeForMode();return !!force||allowed===type||(type==='partGroup'&&allowed==='part'); }
 function clearCurrentSelection() { state.selectedSurfaceIds=[];state.selectedPartIds=[];state.selectedType=null;state.selectedId=null;partGroupTransformBaseline=null;liquidTransformBaseline=null;transform.detach();configureTransformAxesForSelection();refreshSelectionUI();updateLists();refreshSurfaceHighlights();refreshPartHighlights();updateEmitterMarkerStyles();rebuildPlacementGrid();renderSeatingUI(); }
 function setEditorMode(mode) {
   if(mode==='effects'&&['part','partGroup'].includes(state.selectedType))state.effectTargetPartIds=activePartIds();
   activeEditorMode=mode;
   document.querySelectorAll('[data-left-tab]').forEach(button=>button.classList.toggle('active',button.dataset.leftTab===mode));
-  ['parts','presets','surfaces','placement','effects','foliage','ice','repo','avatar','carry','base','io'].forEach(tab=>$('tab-'+tab).classList.toggle('hidden',tab!==mode));
+  ['wagon','parts','presets','surfaces','placement','effects','foliage','ice','repo','avatar','carry','base','io'].forEach(tab=>$('tab-'+tab).classList.toggle('hidden',tab!==mode));
   emitterMarkerRoot.visible=mode==='effects';stompAttachMarkerRoot.visible=mode==='effects';
   if(mode==='ice')window.IceStalagmiteAuthoring?.refresh?.(); // Reflect imported/saved layers when the dedicated ice tab opens.
   const allowed=selectionTypeForMode(mode);
@@ -2731,8 +2761,11 @@ log(`Ready. Latest change: festival structures and serving furniture import with
 <script src="../../js/climb-surfaces.js?v=20261205h6369bcb"></script>
 <script src="../../js/climb-wall-tiles.js?v=1"></script>
 <script src="climb-wall-properties.js?v=1"></script>
-<script src="foliage-furniture-mode.js?v=20261228h1ad92f8"></script>
+<script src="foliage-furniture-mode.js?v=20261228hb35c409"></script>
 <script src="ice-stalagmites.js?v=20261105stoneAudit3"></script>
+<script src="../../js/vehicles/vehicle-defs.js"></script>
+<script src="../../js/vehicles/wagon-prototype.js"></script>
+<script src="wagon-chassis-mode.js"></script>
 <script src="../../config/family-baby-carry-pose.js?v=20261123babyMidpoint7"></script>
 <script src="carryable-objects.js?v=20261208portraitSackTests3" onload="if(!window.HobunjiCarryableFurnitureAuthor){const status=document.getElementById('carryAuthorLoadStatus');if(status)status.textContent='Carryable editor failed to initialize. See the on-screen debug log.';}" onerror="const status=document.getElementById('carryAuthorLoadStatus');if(status)status.textContent='Carryable editor script failed to load. Reload the page and check the on-screen debug log.';"></script>
 </body>

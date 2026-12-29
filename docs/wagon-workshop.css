@@ -1,0 +1,59 @@
+/* The wagon workshop (js/vehicles/wagon-workshop.js): a mod-shop layout in the gameplay menu's look
+   (gameplay-ui-theme.css): translucent blurred shells, hairline borders, outlined lettering, accent wash. */
+#wagonWorkshop {
+  position: fixed; inset: 0; z-index: 400; display: none; color: var(--text);
+  font-family: var(--gameplay-font-family); text-shadow: var(--game-ui-text-outline);
+}
+#wagonWorkshop.open { display: block; }
+#wagonWorkshop.loading { background: #120d09; }
+#wagonWorkshop.loading::after { content: 'Opening the barn…'; position: absolute; inset: 45% 0 auto; text-align: center; }
+/* The barn takes the screen: hide the game's HUD, keep its 3D canvas. */
+body.wagon-workshop-open * { visibility: hidden !important; } /* Some HUD buttons set their own visibility inline. */
+body.wagon-workshop-open :is(#threeContainer, #threeContainer *, #wagonWorkshop, #wagonWorkshop *, .pa-overlay, .pa-overlay *) { visibility: visible !important; }
+
+.ww-drag { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.ww-drag:active { cursor: grabbing; }
+.ww-menu, .ww-stats {
+  position: absolute; background: var(--game-ui-surface); border: 1px solid var(--game-ui-line-bright);
+  border-radius: 14px; box-shadow: var(--game-ui-shadow);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.ww-menu {
+  left: max(16px, env(safe-area-inset-left)); top: max(16px, env(safe-area-inset-top));
+  width: min(340px, 44vw); max-height: calc(100% - 32px); display: flex; flex-direction: column; overflow: hidden;
+}
+.ww-header { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; padding: 10px 12px; background: rgba(255,255,255,.025); border-bottom: 1px solid var(--game-ui-line); }
+.ww-shop { font-size: 12px; color: var(--accent); letter-spacing: .08em; text-transform: uppercase; }
+.ww-banner { grid-column: 1; font-size: 22px; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ww-back { grid-column: 2; grid-row: 1 / span 2; width: auto; padding: 0 10px; white-space: nowrap; text-shadow: var(--game-ui-text-outline); }
+.ww-bar-title { display: flex; justify-content: space-between; padding: 6px 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; background: var(--game-ui-surface-strong); }
+.ww-list { overflow-y: auto; min-height: 0; padding: 4px; }
+.ww-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px;
+  background: transparent; border: 1px solid transparent; border-radius: 8px; color: inherit;
+  font: inherit; font-size: 14px; text-align: left; text-shadow: var(--game-ui-text-outline); cursor: pointer;
+}
+.ww-row.current { background: var(--game-ui-active-fill); border-color: rgba(249,226,138,.48); color: var(--accent); }
+.ww-label { flex: 1; min-width: 0; }
+.ww-value { font-size: 11px; opacity: .75; text-align: right; }
+.ww-mark { width: 12px; text-align: center; color: var(--accent); }
+.ww-swatch { width: 14px; height: 14px; flex: none; border-radius: 4px; border: 1px solid #000; }
+.ww-empty { padding: 8px 10px; font-size: 13px; opacity: .8; }
+.ww-help { padding: 8px 12px; min-height: 1.4em; font-size: 12px; border-top: 1px solid var(--game-ui-line); background: var(--game-ui-soft-fill); }
+.ww-stats {
+  right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+  width: min(260px, 36vw); padding: 10px 12px; display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; font-size: 12px; pointer-events: none;
+}
+.ww-stats-title { grid-column: 1 / -1; font-size: 14px; color: var(--accent); }
+.ww-bar { height: 6px; background: rgba(0,0,0,.55); border-radius: 3px; overflow: hidden; }
+.ww-bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.loading .ww-menu, .loading .ww-stats { display: none; }
+
+/* Upright screens: the game's picture is a wide band across the middle, so the menu goes under it and the stats over it. */
+@media (orientation: portrait) {
+  .ww-menu { left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); width: auto; max-height: calc(50% - 30vw); min-height: 220px; }
+  .ww-stats { right: 8px; top: max(8px, env(safe-area-inset-top)); bottom: auto; width: 200px; }
+}
+
+.ww-busy { display: none; padding: 4px 14px; color: #ffe38a; font-size: 0.8rem; }
+.ww-busy.on { display: block; }

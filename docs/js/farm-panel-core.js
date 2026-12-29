@@ -172,7 +172,7 @@
     }).join('') : window.FarmAccess?.membershipRole?.() === 'visitor'
       ? '<p class="farm-note">Visitors can make friends. The farm owner must accept you as a farmhand before you can date or establish a family.</p>'
       : window.FarmAccess?.membershipRole?.() === 'farmhand'
-        ? '<p class="farm-note">' + (window.HousePieces?.cabinForHome?.(window.FarmAccess.ownCabinHomeId()) ? 'Your cabin is established.' : 'Your starter cabin is reserved.') + ' Dating is available; marriage awaits household simulation.</p>'
+        ? '<p class="farm-note">' + (window.HousePieces?.cabinForHome?.(window.FarmAccess.ownCabinHomeId()) ? 'Your cabin is established. Dating and marriage are available.' : 'Your starter cabin is reserved. You can date now; build the cabin before marrying.') + '</p>'
         : '<p class="farm-note">No spouse or children yet.</p>';
     renderFamilyActivity(family, escape);
     const refresh = document.getElementById('farmFamilyRefreshBtn');
