@@ -25225,7 +25225,7 @@
       function occlusionSafeCameraPosition(lookAtX, lookAtY, lookAtZ, idealX, idealY, idealZ) {
         const originalIdealX = idealX, originalIdealZ = idealZ; // Authored X/Z intent, preserved for diagnostics.
         const horizontalObstacles = currentAreaOcclusionMeshes() // Same tagged walls/furniture used by the existing full 3D boom collision,
-          .concat(window.RuinedForts?.roofCameraWalls?.(currentArea) || []); // plus the open canopy's walls while the player is on a fort roof.
+          .concat(window.RuinedForts?.roofCameraWalls?.(currentArea) || []); // plus the parapet rails and open canopy walls while the player is up on a fort.
         const activeCinematicShot = window.CinematicCameraRuntime?.activeRecord?.(); // The active authored shot alone controls whether extra horizontal collision probes run.
         const horizontalSqueezeEnabled = activeCinematicShot?.camera?.horizontalCameraCollision === true; // Off in ordinary gameplay, interiors and unmarked cutscenes.
         const shotSignature = activeCinematicShot?.signature || null;
@@ -25573,7 +25573,7 @@
           }
         }
         const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles
-          : (list => window.BattleBarricades?.addCameraObstacles(currentArea, list) || list)([window.RuinedForts?.cameraObstacles?.(currentArea)].filter(Boolean));
+          : (list => window.BattleBarricades?.addCameraObstacles(currentArea, list) || list)([window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean));
         if (shell.length) { // Recheck the final camera against ruin and fort masonry: the framing
           // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;

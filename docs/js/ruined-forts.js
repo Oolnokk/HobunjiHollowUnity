@@ -1954,12 +1954,33 @@
     return mesh;
   }
 
-  // Camera only (sight and aim pass through the open frame), and only while the
-  // player is up on a roof.
+  // The parapet rails, where their tilted, leaning bricks actually stand (null
+  // for the tower, which has none).
+  function parapetProxy(plan, anchorX, anchorY, elevationY) {
+    const positions = [];
+    for (const { surfaces } of exteriorPieces(plan)) for (const rail of surfaces.rails || []) {
+      for (const [a, b, c, d] of rail) for (const [x, y, z] of [a, b, c, a, c, d]) positions.push(anchorX + x, elevationY + y, anchorY + z);
+    }
+    if (!positions.length) return null;
+    const geometry = new root.THREE.BufferGeometry();
+    geometry.setAttribute('position', new root.THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeBoundingSphere();
+    const mesh = new root.THREE.Mesh(geometry, new root.THREE.MeshBasicMaterial({ visible: false, side: root.THREE.DoubleSide }));
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  }
+
+  // Camera only, and only while the player is up off the ground: the parapet
+  // rails, and the open canopy's walls once up on a roof. Kept out of
+  // cameraObstacles, which also blocks auto-target and enemy sight — those still
+  // pass over a low rail and through the open timber frame.
   function roofCameraWalls(area) {
     const player = deps?.getPlayer?.();
     if (!player?._freeJump) return [];
-    return zoneEntries(area).filter(e => e.canopyRoom && player.physicalFeetY > e.elevationY + 1.4).map(e => e.canopyRoom);
+    return zoneEntries(area).flatMap(e => [
+      player.physicalFeetY > e.elevationY + 0.5 && e.parapets, // Low enough for a sunken wing's roof.
+      player.physicalFeetY > e.elevationY + 1.4 && e.canopyRoom,
+    ].filter(Boolean));
   }
 
   // The outer gate is boarded over with jury-rigged planking: it blocks walkers,
@@ -2141,7 +2162,8 @@
       col: state.anchorX + plan.door.x, row: state.anchorY + plan.door.y };
     zi.transitions?.push(transition);
     const entry = { group, zi, zoneId, state, blocked, unblock, posts, transition, id, key: state.key, elevationY,
-      center: { x: state.anchorX + plan.door.x, z: state.anchorY + plan.door.y }, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY) };
+      center: { x: state.anchorX + plan.door.x, z: state.anchorY + plan.door.y }, hatches: [], ladders: [], objects: new Map(), obstacles: obstacleProxies(plan, state.anchorX, state.anchorY, elevationY),
+      parapets: parapetProxy(plan, state.anchorX, state.anchorY, elevationY) };
     addRoofFittings(entry, plan, state); // After batch(): the levers move.
     prepareFortRoof(state);
     meshes.set(state.key, entry);
@@ -2236,6 +2258,6 @@
   root.RuinedForts = { saplingSite, preparingArrival,
     petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
-    _test: { playerNear, hiddenChest, addBanners, leverSite, indoorLevers, roofLeverSites, planForMap, parapetFirePoints, sweepAbandoned, ABANDONED_DAYS, BLAZE_DAYS, blazeDay, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, roofPoint, railTops, addCanopies, canopyRoomProxy },
+    _test: { playerNear, hiddenChest, addBanners, leverSite, indoorLevers, roofLeverSites, planForMap, parapetFirePoints, sweepAbandoned, ABANDONED_DAYS, BLAZE_DAYS, blazeDay, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, roofPoint, railTops, addCanopies, canopyRoomProxy, parapetProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
