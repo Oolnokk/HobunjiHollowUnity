@@ -26,7 +26,7 @@
   const GLOW_COLOR = 0xc7a7ff;
 
   let nextLungeMultiplier = 1; // Cached for the next committed strike and the read-only melee HUD.
-  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1, nextStrikeDelayS: 0 }; // Used by mobile-friendly diagnostics.
+  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastEarnedPursuitPx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1, nextStrikeDelayS: 0 }; // Used by mobile-friendly diagnostics.
 
   function now() { return window.Combat.playerAttackClockSeconds?.() ?? performance.now() / 1000; }
   function clamp01(value) { return Math.max(0, Math.min(1, Number(value) || 0)); }
@@ -63,6 +63,8 @@
     let nextStrikeAt = -99;
     let startedAt = -1;
     let strikePending = false; // Prevent a new payment while a committed strike still awaits impact.
+    let pursuitReceipt = null; // Surviving recipients and ownership of the preceding paid strike (including its echo).
+    let stanceSerial = 0; // An old strike finishing after release cannot fund a new hold.
 
     function speedMul() {
       return active
@@ -129,7 +131,22 @@
       let damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
       let knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
       const modifiedLungePx = baseLungePx * (attackContext.modifiers?.lunge ?? 1); // Same shared lunge modifier path as combos.
-      const lungePx = Number.isFinite(modifiedLungePx) ? Math.max(0, modifiedLungePx) : 0; // Never publish non-finite movement or enemy threat budgets.
+      const authoredLungePx = Number.isFinite(modifiedLungePx) ? Math.max(0, modifiedLungePx) : 0; // Keep growth and buffs separate from earned world-pixel travel.
+      const area = deps.getCurrentArea(); // Scope all pursuit receipts to this strike's committed area.
+      const combo = window.Combat.comboData; // Reuse the ordinary combo pursuit authority.
+      const earnedContacts = pursuitReceipt?.player === deps.player && pursuitReceipt?.weapon === deps.currentWeaponKey() && pursuitReceipt?.area === area
+        ? pursuitReceipt.contacts : null; // Spend only this actor/weapon/area's previous receipt, even on a miss.
+      const earnedPursuitPx = Math.max(0, combo?.livePursuitDistance?.(earnedContacts, area, deps.hostileObjects) ?? 0);
+      pursuitReceipt = null;
+      const lungePx = authoredLungePx + earnedPursuitPx;
+      const strikeStance = stanceSerial; // Only this hold may inherit the completed impact.
+      const strikePlayer = deps.player, strikeWeapon = deps.currentWeaponKey(); // Prevent a world/weapon change from transferring contact credit.
+      let impactContacts = null; // Allocated only after a surviving admitted hit.
+      function recordPursuitContact(target, distancePx) {
+        if (!combo?.pursuitTargetLive?.(target, area)) return;
+        impactContacts ||= new Map();
+        impactContacts.set(target, Math.max(impactContacts.get(target) || 0, Number.isFinite(distancePx) ? distancePx : 0));
+      }
       let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
       const dmgType = deps.currentWeaponDamageType();
@@ -155,6 +172,7 @@
       let lungeStarted = false; // Known once the windup completes.
       debugState.lastLungeStarted = false;
       debugState.lastRequestedLungePx = lungePx;
+      debugState.lastEarnedPursuitPx = earnedPursuitPx; // Existing Flurry diagnostics distinguish normal growth from knockback pursuit.
       debugState.lastLungeDurationS = lungeDurationS;
 
       strikePending = true;
@@ -166,8 +184,15 @@
         windupS: attackDurationS,
         strikeS: 0,
         recoverS: Math.max(0, nextStrikeDelayS - attackDurationS),
-        onComplete: () => { strikePending = false; },
-        onCancel: action => { strikePending = false; if (action?.cancelledByDodge) onHoldEnd(); }, // Cancelling drops the whole stance.
+        deferCompletionThroughEcho: true, // The second physical hit must finish before the held chain commits its next strike.
+        getFeyHypedPursuitContacts: () => impactContacts,
+        getFeyHypedPursuitPx: () => Math.max(0, combo?.livePursuitDistance?.(impactContacts, area, deps.hostileObjects) ?? 0),
+        onFeyHypedEchoHit: recordPursuitContact,
+        onComplete: () => {
+          strikePending = false;
+          if (active && stanceSerial === strikeStance && deps.player === strikePlayer && deps.getCurrentArea() === area && deps.currentWeaponKey() === strikeWeapon) pursuitReceipt = impactContacts ? { contacts: impactContacts, player: strikePlayer, weapon: strikeWeapon, area } : null;
+        },
+        onCancel: action => { strikePending = false; pursuitReceipt = null; if (action?.cancelledByDodge) onHoldEnd(); }, // Cancelled actions cannot fund a pursuit.
         attackContext,
         onStrike: () => {
           if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
@@ -186,12 +211,13 @@
             ? Math.atan2(aim.z, aim.x) + dirSign * SIDE_OFFSET_DEG * Math.PI / 180 : strikeAngle; // Keep the alternating authored sweep offset.
           const hitGeometry = { rangePx, halfConeRad, yaw: impactYaw, pitch: deps.getPlayerMeleeAimPitch?.() || 0 }; // One 3D cone reused for all candidates, including aerial lunges.
           const probe = window.Combat.createMeleeStrikeProbe?.(deps.player, hitGeometry) || (target => window.Combat.meleeHit(deps.player, target, hitGeometry)); // One strike volume.
-          const area = deps.getCurrentArea(); // Snapshot the current area once for this strike.
+          const impactArea = deps.getCurrentArea(); // Preserve the live hit area's existing admission check.
           for (const c of deps.hostileObjects) {
-            if (c.health <= 0 || c.areaId !== area) continue;
+            if (c.health <= 0 || c.areaId !== impactArea) continue;
             if (!probe(c)) continue;
 
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used by Mirrored Health to reward only damage that truly landed.
+            const previousReceipt = c._knockbackCollisionImpact, hitX = c.x, hitY = c.y; // Snapshot the native displacement receipt before damage.
             const applied = deps.damageCreature(c, damage, deps.player.x, deps.player.y, knockbackPxS, { // Explicit false means a dodge or otherwise rejected hit.
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
               meleeContactVerified: true, abilityId: 'acceleratingFlurry', // Identifies the committed hit for authored training objectives.
@@ -202,6 +228,7 @@
             });
             if (applied === false) continue;
             ordinaryHitTargets.add(c);
+            recordPursuitContact(c, combo?.landedKnockbackDistance?.(c, previousReceipt, hitX, hitY) ?? 0);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,
               actualDamage: Math.max(0, healthBefore - (Number(c.health) || 0)),
@@ -234,7 +261,7 @@
       }, {
         payment, windupS: attackDurationS * windupS / (windupS + strikeS), lungeS: lungeDurationS,
         lunge: !lungePlanned ? null : () => {
-          lungeStarted = deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad }) !== false; // Native denial still permits the strike but not distance growth.
+          lungeStarted = deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad, ...(earnedPursuitPx > 0 ? { comboPursuit: true, comboPursuitPx: earnedPursuitPx, comboPursuitContacts: earnedContacts } : {}) }) !== false; // Native denial still permits the strike but not distance growth.
           debugState.lastLungeStarted = lungeStarted;
           if (!lungeStarted) return;
           const grownMultiplier = nextLungeMultiplier * LUNGE_DISTANCE_GROWTH; // Advance only after actual movement is accepted, never on a cancelled or denied attempt.
@@ -251,11 +278,13 @@
 
     function onHoldStart() {
       active = true;
+      stanceSerial++;
+      pursuitReceipt = null;
       count = 0;
       nextLungeMultiplier = 1;
       startedAt = now();
       nextStrikeAt = startedAt; // The live held-input callback starts the first windup immediately, subject to the normal strike guards.
-      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1, nextStrikeDelayS: 0 };
+      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastEarnedPursuitPx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1, nextStrikeDelayS: 0 };
       setGlow(0);
       window.Combat.setMovementSpeedMul(speedMul);
       window.Combat.deps.showToast('Accelerating Flurry started.', true);
@@ -272,6 +301,7 @@
     function onHoldEnd() {
       if (!active) return;
       active = false;
+      pursuitReceipt = null;
       startedAt = -1;
       clearGlow();
       window.Combat.setMovementSpeedMul(null);
