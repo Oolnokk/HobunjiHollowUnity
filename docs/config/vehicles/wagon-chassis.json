@@ -1,0 +1,259 @@
+{
+  "schema": "hobunji_furniture_surface_author.v58",
+  "id": "wagon_chassis",
+  "notes": "The wagon's chassis, edited in the furniture author's Wagon Chassis mode and read by js/vehicles/wagon-prototype.js. Origin is the axle, +X forward.",
+  "tileBase": {
+    "visible": false
+  },
+  "parts": [
+    {
+      "id": "bed",
+      "name": "Bed",
+      "kind": "box",
+      "color": "#8a5a32",
+      "transform": {
+        "x": 0,
+        "y": 0.55,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 2.0,
+        "sy": 0.14,
+        "sz": 1.25
+      },
+      "materialTexture": "log.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#8a5a32"
+    },
+    {
+      "id": "sideRight",
+      "name": "Right side",
+      "kind": "box",
+      "color": "#6e4526",
+      "transform": {
+        "x": 0,
+        "y": 0.79,
+        "z": 0.62,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 2.0,
+        "sy": 0.34,
+        "sz": 0.1
+      },
+      "materialTexture": "log.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#6e4526",
+      "wagonSide": "right"
+    },
+    {
+      "id": "sideLeft",
+      "name": "Left side",
+      "kind": "box",
+      "color": "#6e4526",
+      "transform": {
+        "x": 0,
+        "y": 0.79,
+        "z": -0.62,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 2.0,
+        "sy": 0.34,
+        "sz": 0.1
+      },
+      "materialTexture": "log.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#6e4526",
+      "wagonSide": "left"
+    },
+    {
+      "id": "tailboard",
+      "name": "Tailboard",
+      "kind": "box",
+      "color": "#6e4526",
+      "transform": {
+        "x": -0.96,
+        "y": 0.79,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.1,
+        "sy": 0.34,
+        "sz": 1.14
+      },
+      "materialTexture": "log.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#6e4526",
+      "wagonSide": "back"
+    },
+    {
+      "id": "frontboard",
+      "name": "Front board",
+      "kind": "box",
+      "color": "#6e4526",
+      "transform": {
+        "x": 0.98,
+        "y": 0.79,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.08,
+        "sy": 0.34,
+        "sz": 1.14
+      },
+      "materialTexture": "log.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#6e4526",
+      "wagonSide": "front"
+    },
+    {
+      "id": "bench",
+      "name": "Bench",
+      "kind": "box",
+      "color": "#a06d3e",
+      "transform": {
+        "x": 0.75,
+        "y": 0.74,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.36,
+        "sy": 0.24,
+        "sz": 1.14
+      },
+      "materialTexture": "log.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#a06d3e"
+    },
+    {
+      "id": "cushion",
+      "name": "Cushion",
+      "kind": "box",
+      "color": "#cbb489",
+      "transform": {
+        "x": 0.75,
+        "y": 0.89,
+        "z": 0,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "sx": 0.34,
+        "sy": 0.06,
+        "sz": 1.0
+      },
+      "materialTexture": "canvas.png",
+      "materialUvMapping": "connected-surface-stretch",
+      "materialUvMaxPatchWorldSize": 1.2,
+      "materialFillEnabled": true,
+      "materialFillColor": "#cbb489",
+      "wagonFinish": false
+    }
+  ],
+  "walkArea": {
+    "top": 0.62,
+    "minU": -0.78,
+    "maxU": 0.5,
+    "halfW": 0.42
+  },
+  "attachments": [
+    {
+      "id": "driver",
+      "type": "seat",
+      "x": 0.75,
+      "y": 0.92,
+      "z": -0.36,
+      "label": "Driver",
+      "drives": true
+    },
+    {
+      "id": "partner",
+      "type": "seat",
+      "x": 0.75,
+      "y": 0.92,
+      "z": 0.36,
+      "label": "Bench"
+    },
+    {
+      "id": "bedLeft",
+      "type": "seat",
+      "x": -0.45,
+      "y": 0.62,
+      "z": -0.36,
+      "label": "Bed left"
+    },
+    {
+      "id": "bedRight",
+      "type": "seat",
+      "x": -0.45,
+      "y": 0.62,
+      "z": 0.36,
+      "label": "Bed right"
+    },
+    {
+      "id": "cargo1",
+      "type": "cargo",
+      "x": -0.66,
+      "y": 0.62,
+      "z": -0.33
+    },
+    {
+      "id": "cargo2",
+      "type": "cargo",
+      "x": -0.66,
+      "y": 0.62,
+      "z": 0.33
+    },
+    {
+      "id": "cargo3",
+      "type": "cargo",
+      "x": -0.22,
+      "y": 0.62,
+      "z": -0.33
+    },
+    {
+      "id": "cargo4",
+      "type": "cargo",
+      "x": -0.22,
+      "y": 0.62,
+      "z": 0.33
+    },
+    {
+      "id": "wheel",
+      "type": "wheel",
+      "x": -0.15,
+      "y": 0.47,
+      "z": 0.76
+    },
+    {
+      "id": "hitch",
+      "type": "hitch",
+      "x": 1.3,
+      "y": 0.6,
+      "z": 0
+    },
+    {
+      "id": "shaft",
+      "type": "shaft",
+      "x": 1.9,
+      "y": 0.6,
+      "z": 0.46
+    }
+  ]
+}

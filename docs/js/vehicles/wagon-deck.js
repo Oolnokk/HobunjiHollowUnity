@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   const BED = { minU: -0.78, maxU: 0.5, halfW: 0.42 }; // Walkable rectangle, wagon-local (+u forward, +w right).
-  const TOP = 0.62;            // Bed surface above the wagon group's origin.
+  let TOP = 0.62;              // Bed surface above the wagon group's origin. Both follow the authored chassis: fit().
   const WALK = 1.7;            // Tiles per second; a bed is no place to run.
   const BODY = 0.18, CARGO = 0.2;
   const STRIDE = 0.17;         // A foot steps once its resting spot has drifted this far.
@@ -106,5 +106,10 @@
     legs.pants?.update?.();
   }
 
-  window.WagonDeck = { BED, TOP, create, walk, point, stance, poseFeet };
+  function fit({ top, minU, maxU, halfW }) {
+    TOP = top;
+    BED.minU = minU; BED.maxU = Math.max(minU, maxU); BED.halfW = Math.max(0, halfW);
+  }
+
+  window.WagonDeck = { BED, get TOP() { return TOP; }, fit, create, walk, point, stance, poseFeet };
 })();

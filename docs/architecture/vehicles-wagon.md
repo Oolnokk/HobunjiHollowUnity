@@ -23,6 +23,12 @@ draft animal, dresses each part (chassis, wheels, hitch, shafts) with a varnish 
 and sets overpass patterns on the four outer sides. Rows preview on hover or focus and apply on selection. While open,
 it replaces the world render and holds the local player; with 2+ players the world itself keeps running.
 
+**Editing the chassis.** `config/vehicles/wagon-chassis.json` holds the bed, boards and bench pieces, the walkable
+bed area and the attachment points: seats (and which hold the reins), cargo spots, the wheel position, the hitch
+hinge and the shaft gap. Edit it in the furniture editor (`tools/furniture-avatar-author`) with the header's Wagon
+Chassis switch. The hitch and wheel points also set the sim's `hitchToAxle` and `wheelTrack`. Wheels, hitch and
+shaft meshes are still built in code, and `VehicleDefs.wagon.seats` is only the fallback.
+
 **The bed.** "Get up" on the wheel stands you in the bed (`wagon-deck.js`). Position and footholds are wagon-local, so
 planted feet follow its pitch and roll; the leg IK reaches them while the body stays upright, and attacks and aim stay
 in world space. No gravity or lunge up there. A jump ungrounds you: the game's own air physics takes over from bed

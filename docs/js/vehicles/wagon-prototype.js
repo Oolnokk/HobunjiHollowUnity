@@ -6,7 +6,7 @@
   let rig = null;        // { area, sim, group, parts } while a wagon exists
   let seat = null;       // index into def.seats while the local player is seated aboard
   let deck = null;       // js/vehicles/wagon-deck.js state while the local player is up and walking in the bed
-  // Cargo spots in the bed, wagon-local; each holds one physical burden (js/shattercasks.js).
+  // Cargo spots in the bed, wagon-local; each holds one physical burden (js/shattercasks.js). Set by the chassis file.
   const CARGO = [{ u: -0.66, w: -0.33 }, { u: -0.66, w: 0.33 }, { u: -0.22, w: -0.33 }, { u: -0.22, w: 0.33 }];
   const deckBody = { x: 0, y: 0, z: 0 };
   let leap = null;       // Ungrounded from the bed by a jump or roll; game.js physics owns the body until it comes down.
@@ -143,6 +143,53 @@
   const OUTER = { front: [1, 0, 0], back: [-1, 0, 0], left: [0, 0, -1], right: [0, 0, 1] };
   const overpassOn = (record, side) => record?.overpass?.[side] ? decal(record.overpass[side], OUTER[side], 2, 0.34) : null;
 
+  // ── Chassis ──────────────────────────────────────────────────────
+  // Authored in the furniture editor's Wagon Chassis mode (tools/furniture-avatar-author/wagon-chassis-mode.js):
+  // pieces in furniture part format plus wagonSide (takes that side's overpass pattern on its outward face) and
+  // wagonFinish false (never dyed or patterned), then the walkable area and the attachment points.
+  const CHASSIS_URL = 'config/vehicles/wagon-chassis.json';
+  let chassisParts = [];
+  // Attachment points from the same file. The defaults only cover the moment before it loads.
+  let wheelAt = { x: -0.15, z: 0.76 }; // The right wheel; the left one mirrors it.
+  let shaftY = 0.6;                    // Height of the hinge and the shafts.
+  let shaftSpread = 0.46;              // Half the gap between the shafts: room for the animal between them.
+  function setChassis(data) {
+    chassisParts = Array.isArray(data?.parts) ? data.parts : [];
+    const points = Array.isArray(data?.attachments) ? data.attachments : [];
+    const of = type => points.filter(point => point.type === type);
+    const seats = of('seat').sort((a, b) => !!b.drives - !!a.drives) // Boarding takes the first: a driver's.
+      .map(p => ({ id: p.id, label: p.label || p.id, drives: !!p.drives, fwd: p.x, right: p.z, height: p.y }));
+    if (seats.length) def().seats = seats;
+    if (of('cargo').length) CARGO.splice(0, CARGO.length, ...of('cargo').map(p => ({ u: p.x, w: p.z })));
+    const wheel = of('wheel')[0], hitch = of('hitch')[0], shaft = of('shaft')[0];
+    if (wheel) { wheelAt = { x: wheel.x, z: Math.abs(wheel.z) }; def().wheelTrack = clamp(wheelAt.z * 2, 0.8, 2.4); }
+    if (hitch) { def().hitchToAxle = clamp(hitch.x, 0.9, 2.5); shaftY = hitch.y; } // The physics follows the hinge.
+    if (shaft) shaftSpread = clamp(Math.abs(shaft.z), 0.2, 1);
+    if (data?.walkArea) window.WagonDeck?.fit(data.walkArea);
+  }
+  function loadChassis() {
+    return fetch(CHASSIS_URL).then(response => {
+      if (!response.ok) throw new Error(`${response.status} ${CHASSIS_URL}`);
+      return response.json();
+    }).then(setChassis).catch(error => console.error('[Wagon] chassis did not load:', error));
+  }
+  function buildChassis(wagon, record) {
+    const stain = dyeHex(record?.finish?.chassis), paint = record?.paint?.chassis;
+    for (const authored of chassisParts) {
+      const finished = authored.wagonFinish !== false;
+      const decals = [...(authored.patternSurfaces || [])];
+      if (finished && paint) decals.push(decal(paint, 'all', 1, 0.7));
+      const overpass = authored.wagonSide && overpassOn(record, authored.wagonSide);
+      if (overpass) decals.push(overpass);
+      const color = finished && stain ? stain : authored.color;
+      const mesh = window.ProceduralFurniture.buildPartMesh({
+        ...authored, color, ...(finished && stain ? { materialFillColor: stain } : {}),
+        ...(decals.length ? { patternSurfaces: decals } : {}),
+      }, parseInt(String(color).slice(1), 16));
+      wagon.add(mesh);
+    }
+  }
+
   // A faceted wheel in the X/Y plane: flat rim segments, two crossed spokes and a hub.
   function buildWheel(radius, paint) {
     const wheel = new THREE.Group(), segments = 10;
@@ -163,27 +210,21 @@
     return Number.isFinite(tall) ? Math.min(radius, Math.max(min, tall * perHeight)) : radius;
   }
 
-  function buildModel(record, radius = def().wheel.radius) {
+  function buildModel(record, radius = def().wheel.radius, withChassis = true) {
     const group = new THREE.Group();
     group.name = 'wagonPrototype';
     const wagon = new THREE.Group();
     group.add(wagon);
     const L = def().hitchToAxle;
-    const chassis = finisher(record, 'chassis'), wheelPart = finisher(record, 'wheels'), hitch = finisher(record, 'hitch');
+    const wheelPart = finisher(record, 'wheels'), hitch = finisher(record, 'hitch');
     // Wagon group origin is the axle.
-    chassis(wagon, 'bed', [0, 0.55, 0], [2.0, 0.14, 1.25], WOOD);
-    chassis(wagon, 'sideRight', [0, 0.79, 0.62], [2.0, 0.34, 0.1], DARK_WOOD, 0, overpassOn(record, 'right'));
-    chassis(wagon, 'sideLeft', [0, 0.79, -0.62], [2.0, 0.34, 0.1], DARK_WOOD, 0, overpassOn(record, 'left'));
-    chassis(wagon, 'tailboard', [-0.96, 0.79, 0], [0.1, 0.34, 1.14], DARK_WOOD, 0, overpassOn(record, 'back'));
-    chassis(wagon, 'frontboard', [0.98, 0.79, 0], [0.08, 0.34, 1.14], DARK_WOOD, 0, overpassOn(record, 'front'));
-    chassis(wagon, 'bench', [0.75, 0.74, 0], [0.36, 0.24, 1.14], BENCH);
-    part(wagon, 'cushion', [0.75, 0.89, 0], [0.34, 0.06, 1.0], CLOTH, 'canvas.png');
-    hitch(wagon, 'drawbar', [(1.0 + L) / 2, 0.55, 0], [L - 1.0, 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
-    hitch(wagon, 'hingePin', [L, 0.6, 0], [0.12, 0.22, 0.12], WHEEL);
-    wheelPart(wagon, 'axle', [-0.15, 0.45, 0], [0.1, 0.1, 1.5], WHEEL);
-    const wheels = [0.76, -0.76].map(z => {
+    if (withChassis) buildChassis(wagon, record);
+    hitch(wagon, 'drawbar', [(1.0 + L) / 2, shaftY - 0.05, 0], [Math.max(0.05, L - 1.0), 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
+    hitch(wagon, 'hingePin', [L, shaftY, 0], [0.12, 0.22, 0.12], WHEEL);
+    wheelPart(wagon, 'axle', [wheelAt.x, 0.45, 0], [0.1, 0.1, wheelAt.z * 2 - 0.02], WHEEL);
+    const wheels = [wheelAt.z, -wheelAt.z].map(z => {
       const wheel = buildWheel(radius, wheelPart);
-      wheel.position.set(-0.15, 0.47, z); // Local height: the whole wagon drops by `drop`, which puts the rim on the ground.
+      wheel.position.set(wheelAt.x, 0.47, z); // Local height: the whole wagon drops by `drop`, which puts the rim on the ground.
       wagon.add(wheel);
       return wheel;
     });
@@ -192,15 +233,14 @@
   }
 
   // Shafts and their crossbar hinge at the hitch and point at the animal, so they turn with it rather than the wagon.
-  const SHAFT_SPREAD = 0.46; // Half the gap between the shafts: room for the animal between them.
   const CROSSBAR = 0.14;     // Ahead of the pin, so it clears the wagon bed in a tight bend.
   function buildShafts(length, record) {
     const shafts = new THREE.Group();
     shafts.name = 'wagonShafts';
     const pole = finisher(record, 'shafts');
     finisher(record, 'hitch')(shafts, 'link', [CROSSBAR / 2, 0, 0], [CROSSBAR, 0.09, 0.14], DARK_WOOD);
-    pole(shafts, 'crossbar', [CROSSBAR, 0, 0], [0.1, 0.09, SHAFT_SPREAD * 2 + 0.09], DARK_WOOD);
-    for (const z of [SHAFT_SPREAD, -SHAFT_SPREAD]) pole(shafts, 'shaft', [CROSSBAR + length / 2, 0, z], [length, 0.09, 0.09], DARK_WOOD);
+    pole(shafts, 'crossbar', [CROSSBAR, 0, 0], [0.1, 0.09, shaftSpread * 2 + 0.09], DARK_WOOD);
+    for (const z of [shaftSpread, -shaftSpread]) pole(shafts, 'shaft', [CROSSBAR + length / 2, 0, z], [length, 0.09, 0.09], DARK_WOOD);
     shafts.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     return shafts;
   }
@@ -222,7 +262,7 @@
     const lead = animal?.wagonLead || def().hitchToAnimal;
     const y = sim.lift[1].y ?? deps.surfaceY(sim.x, sim.z);
     const tip = sim.lift[0].y ?? deps.surfaceY(sim.x + Math.cos(sim.heading) * lead, sim.z + Math.sin(sim.heading) * lead);
-    shafts.position.set(sim.x, y + 0.6 - rig.parts.drop + shake, sim.z);
+    shafts.position.set(sim.x, y + shaftY - rig.parts.drop + shake, sim.z);
     shafts.rotation.set(0, -sim.heading, Math.atan2(tip - y, lead), 'YXZ');
   }
 
@@ -246,7 +286,7 @@
     if (sim.drifting && fx.since > 0.035) {
       fx.since = 0;
       const a = axle(sim), h = sim.wagonHeading;
-      for (const side of [0.76, -0.76]) {
+      for (const side of [wheelAt.z, -wheelAt.z]) {
         const x = a.x - Math.sin(h) * side, z = a.z + Math.cos(h) * side, y = deps.surfaceY(x, z);
         const mark = fx.marks[fx.mark++ % fx.marks.length];
         mark.life = 2.4; mark.mesh.visible = true;
@@ -401,6 +441,7 @@
 
   // `record` and `owned` are the garage's wagon and livestock entries; without them this is the dev wagon.
   function spawn(at, record = null, owned = null) {
+    if (!chassisParts.length) { loadChassis(); return refuse('The wagon is still being built. Try again in a moment.'); }
     if (aboard()) return refuse('Hop off the wagon first.');
     if (!canSpawnHere()) return refuse('The wagon needs an outdoor map.');
     remove();
@@ -428,11 +469,12 @@
 
   // The wagon standing still for the workshop (js/vehicles/wagon-workshop.js): +X forward, axle at the group origin,
   // shafts reaching `lead` tiles past the hitch. The caller owns it and disposes it with disposeShowroom.
-  function buildShowroom(record, lead, radius = def().wheel.radius) {
-    const model = buildModel(record, radius);
+  // `chassis: false` leaves it out, for the editor that is drawing its own.
+  function buildShowroom(record, lead, radius = def().wheel.radius, { chassis = true } = {}) {
+    const model = buildModel(record, radius, chassis);
     model.wagon.position.y = -model.drop;
     const shafts = buildShafts(lead + 0.55, record);
-    shafts.position.set(def().hitchToAxle, 0.6 - model.drop, 0);
+    shafts.position.set(def().hitchToAxle, shaftY - model.drop, 0);
     model.group.add(shafts);
     return model.group;
   }
@@ -892,6 +934,7 @@
 
   function init(injected) {
     deps = injected;
+    loadChassis();
     document.getElementById('devWagonBtn')?.addEventListener('click', () => {
       deps.closeMenu();
       if (rig && rig.area === deps.getCurrentArea()) remove();
@@ -900,7 +943,7 @@
   }
 
   window.WagonPrototype = {
-    init, wheelRadius, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
+    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
     get hitchedLivestockId() { return rig?.livestock?.id || null; },
