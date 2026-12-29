@@ -60,8 +60,8 @@
   let lastCombatSpatialDebug = null; // Retains source distance/elevation/gain for the mobile-copyable combat audio report.
   const combatDecodedByUrl = new Map(); // Cache shares decoded one-shot weapons, impacts and blocks without allocating a new media source per hit.
   const reversedObjectBuffers = new Map(); // One decoded/reversed buffer per special object recording; Kanthic blasts reuse the combat HRTF context and ruin wet bus.
-  const objectCrossfadeBuffers = new Map(); // One half-duration baked overlap per recording; continuous stone grinds use ONE looping audio voice.
-  const activeObjectCrossfadeLoops = new Set(); // Only currently playing or pending pedestal grinds; exposes voice count to mobile audio diagnostics.
+  const objectCrossfadeBuffers = new Map(); // One half-duration baked overlap per recording; continuous object sounds use ONE looping audio voice.
+  const activeObjectCrossfadeLoops = new Set(); // Only currently playing or pending object loops; exposes voice count to mobile audio diagnostics.
   const combatDecodeQueue = []; // Bounded preloads prevent large simultaneous decode spikes during wilderness startup.
   const activePositionalCombat = new Set(); // Stops positional Web Audio sources when the introduction takes sole ownership of the soundscape.
   const activeDirectionalRoutes = new Set(); // Retains HRTF routes only for the duration of their active audio source.
@@ -1130,6 +1130,7 @@
     if (now - lastDirectionalRouteUpdateMs < 80) return;
     lastDirectionalRouteUpdateMs = now;
     if (liveWingflapPlays.size) updateNativeLargeWingflaps();
+    for (const loop of activeObjectCrossfadeLoops) loop.update(); // Moving native fallbacks need the same low-rate distance tracking.
     for (const route of activeDirectionalRoutes) {
       const pos = acousticPosition3D(route.actor); // Sample the current player and emitting actor, not their starting positions.
       if (!pos) continue;
@@ -1729,12 +1730,25 @@
   function startObjectSfxCrossfadeLoop(key,source=null) {
     const cfg=objectSfxConfig()[key],audioCfg=gameAudioConfig();
     if(!cfg?.url||audioCfg.enabled===false||objectSfxConfig().enabled===false||areaAudioSleeping())return null;
-    const volume=Math.max(0,Math.min(1,Number(cfg.volume??0.8)))*Math.max(0,Number(audioCfg.sfxVolume??1));
+    const loopVolume=()=>Math.max(0,Math.min(1,Number(cfg.volume??0.8)))*Math.max(0,Number(gameAudioConfig().sfxVolume??1)); // Live mixer gain for persistent object cues.
+    let volume=loopVolume();
     if(volume<=0.002||source?.areaId&&source.areaId!==deps?.getCurrentArea?.())return null;
     const url=cfg.url;
     let stopped=false,started=false,bufferSource=null,gainNode=null,route=null,native=null,waitingEntry=null,notifyReady=null;
     const handle={
       get state(){return stopped?'stopped':started?'playing':'loading';},
+      get backend(){return native?'native-fallback':bufferSource?'baked-crossfade':'pending';},
+      update(){
+        if(gameAudioConfig().enabled===false||objectSfxConfig().enabled===false||
+          (source?.areaId&&source.areaId!==deps?.getCurrentArea?.())){handle.stop();return;}
+        volume=loopVolume();
+        if(volume<=0.002){handle.stop();return;}
+        if(route?.followGain)route.followGain.unattenuatedVolume=volume;
+        if(native){
+          const nextVolume=Math.min(1,volume*(objectSfxSpatial(source,cfg)?.gain??1));
+          if(native.volume!==nextVolume)native.volume=nextVolume;
+        }
+      },
       stop(){
         if(stopped)return;
         stopped=true;activeObjectCrossfadeLoops.delete(handle);activePositionalCombat.delete(handle);
@@ -1764,8 +1778,9 @@
       if(typeof Audio!=='function'){handle.stop();return;}
       try{
         native=createObjectSfxAudio(url);native.loop=true;native.volume=Math.min(1,volume*(objectSfxSpatial(source,cfg)?.gain??1));
-        native.play?.().catch?.(()=>{});started=true;activePositionalCombat.add(handle); // Native loop is still owned by world-audio loading/introduction cleanup.
-      }catch(error){combatSpatialLastError='stone loop native: '+String(error);handle.stop();}
+        native.addEventListener?.('error',()=>handle.stop(),{once:true});
+        native.play?.().catch?.(()=>handle.stop());started=true;activeObjectCrossfadeLoops.add(handle);activePositionalCombat.add(handle); // Native loop is still owned by world-audio loading/introduction cleanup.
+      }catch(error){combatSpatialLastError='object loop native: '+String(error);handle.stop();}
     }
     function begin(buffer){
       waitingEntry=null;notifyReady=null;
@@ -1792,7 +1807,7 @@
         bufferSource.onended=cleanup;
         bufferSource.start(at);started=true;activePositionalCombat.add(handle);
       }catch(error){
-        combatSpatialLastError='stone loop: '+String(error);
+        combatSpatialLastError='object loop: '+String(error);
         try{bufferSource?.stop?.();}catch(_){}
         cleanup();fallback();
       }
@@ -2531,6 +2546,7 @@
     for (const playing of [...liveWingflapPlays]) releaseWingflapPlay(playing, true);
     for (const audio of activeSfx) audio.pause?.();
     activeSfx.clear();
+    for (const loop of activeObjectCrossfadeLoops) loop.stop(); // Includes pending decodes that do not yet have a spatial voice.
     for (const source of [...activePositionalCombat]) source.pause();
   }
 
@@ -2545,6 +2561,7 @@
     for (const playing of [...liveWingflapPlays]) releaseWingflapPlay(playing, true); // Intro mix cancels pending native wingbeats as well as live decoded sources.
     for (const audio of activeSfx) audio.pause?.();
     activeSfx.clear();
+    for (const loop of activeObjectCrossfadeLoops) loop.stop(); // Includes pending decodes that do not yet have a spatial voice.
     for (const source of [...activePositionalCombat]) source.pause(); // Intro wind must replace in-flight 3D weapon and impact tails too.
     window.AnimalVoiceIndependentPlayback?.stopAll?.();
     const context = window._footstepAudioCtx; // Pause synthesized/recorded Web Audio tails without routing the wind through the suspended context.
@@ -2607,7 +2624,7 @@
     objectSfxConfig,
     playObjectSfx,
     playObjectSfxKey,
-    startObjectSfxCrossfadeLoop, // One cached half-overlap buffer and one persistent native audio-thread source per moving key-statue pedestal.
+    startObjectSfxCrossfadeLoop, // One cached half-overlap buffer and one persistent native audio-thread source per continuous world object.
     objectSfxSourceAt, // Converts world objects to combat-compatible actor coordinates, including multi-story shaft height.
     playObjectSfxKeyAt(key, worldX, worldZ, areaId, worldY = null, opts = {}) {
       const source = objectSfxSourceAt(worldX, worldZ, areaId, worldY); // Required: no source means the legacy non-positional call remains available.
