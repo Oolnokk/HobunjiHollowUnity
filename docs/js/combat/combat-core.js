@@ -1168,14 +1168,15 @@
     if (action.cancelled || action.phase === 'done') return;
     const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player); // Player locks must never cancel hostile attacks.
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return; }
-    action.t += action.playerAttackTiming ? getPlayerAttackFrameDelta(dt, action.startedAtMs) : dt;
+    const stageDelta = action.playerAttackTiming ? getPlayerAttackFrameDelta(dt, action.startedAtMs) : dt; // Actual time even when the approach pose is clamped.
+    action.t += stageDelta;
     if (action.playerAttackTiming && action.totalS - action.t < 1e-7) action.t = Math.max(action.t, action.totalS);
     if (action.onUpdate) action.onUpdate(action);
     if (action.cancelled || action.phase === 'done') return;
     const approach = action.approach;
     if (approach && !action.approachDone) {
       action.t = Math.min(action.t, approach.atS); // The clock stops at full windup until the lunge arrives.
-      approach.tick?.(action);
+      approach.tick?.(action, stageDelta);
       if (action.t >= approach.atS) {
         action.phase = 'approach';
         if (!approach.ready(action) || action.cancelled) return;
