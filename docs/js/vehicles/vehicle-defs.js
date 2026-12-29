@@ -50,7 +50,7 @@
       speed: 0.93,         // A little speed scrubbed off.
     },
     // Collision circles. `at` is distance behind the hitch (negative = ahead). Narrower than the art on purpose.
-    body: [{ at: -1.05, r: 0.36 }, { at: 0.85, r: 0.62 }, { at: 1.9, r: 0.62 }],
+    body: [{ at: -1.05, r: 0.36 }, { at: 0.85, r: 0.62 }, { at: 2.15, r: 0.62 }],
     // Seat offsets from the axle: forward, right, top of seat above ground.
     seats: [
       { id: 'driver', label: 'Driver', fwd: 0.75, right: -0.36, height: 0.92, drives: true },

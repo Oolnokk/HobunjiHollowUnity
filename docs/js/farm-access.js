@@ -70,7 +70,7 @@
   // Single source of truth for the permission-key set within the game
   // runtime (onboarding.js keeps its own copy — the two share no module).
   function defaultFarmhandPermissions() {
-    return { storage: false, plant: false, harvest: false, placeFurniture: false, alterFarm: false, livestock: false };
+    return { storage: false, plant: false, harvest: false, placeFurniture: false, alterFarm: false, livestock: false, wagon: false };
   }
 
   function defaultWorldMemberState() {

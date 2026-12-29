@@ -102,14 +102,14 @@
   // ── Attachment points and the walkable area ──────────────────────
   // Markers live outside the edited root (never exported as geometry) and draw through it.
   const COLORS = { seat: 0x4fd1ff, driver: 0xffd24f, cargo: 0xc08bff, wheel: 0x7dff8a, hitch: 0xff6b6b, shaft: 0xff9f43 };
-  const NAMES = { cargo: 'Cargo spot', wheel: 'Wheel (other side mirrors)', hitch: 'Hitch hinge', shaft: 'Shaft (sets the gap)' };
+  const NAMES = { cargo: 'Cargo spot', wheel: 'Wheel pair (other side mirrors)', hitch: 'Hitch hinge', shaft: 'Shaft (sets the gap)' };
   const MARKABLE = { driver: 'a driver seat', seat: 'a passenger seat', cargo: 'a cargo spot', bed: 'the walkable bed floor' };
   const markers = new THREE.Group();
   markers.name = 'wagonAttachmentMarkers';
   let selectedId = null, arming = null;
   const points = () => state.wagonAttachments || [];
   const selected = () => points().find(point => point.id === selectedId) || null;
-  const nameOf = point => point.type === 'seat' ? `${point.drives ? 'Driver' : 'Seat'}: ${point.label || point.id}` : NAMES[point.type] || point.type;
+  const nameOf = point => point.type === 'seat' ? `${point.drives ? 'Driver' : 'Seat'}: ${point.label || point.id}` : point.label || NAMES[point.type] || point.type;
   const markerFor = id => markers.children.find(child => child.userData.pointId === id);
 
   function shape(point) {
@@ -132,6 +132,7 @@
     else add(new THREE.SphereGeometry(0.08, 12, 8));
     group.userData.pointId = point.id;
     group.position.set(point.x, point.y, point.z);
+    group.rotation.y = (Number(point.yaw) || 0) * Math.PI / 180; // The seat's nose shows which way the sitter faces.
     return group;
   }
   function disposeAll(group) {
@@ -153,7 +154,7 @@
   // The wheels, hinge and shafts shown for scale follow the points.
   function redrawReference() {
     if (reference) { window.WagonPrototype.disposeShowroom(reference); reference = null; }
-    window.WagonPrototype.setChassis({ parts: [], attachments: points() });
+    window.WagonPrototype.setChassis({ parts: [], attachments: points(), walkArea: state.wagonWalkArea });
     showReference(true);
   }
 
@@ -185,8 +186,12 @@
     for (const axis of ['X', 'Y', 'Z']) { el(`wagonPoint${axis}`).disabled = !point; put(`wagonPoint${axis}`, point ? point[axis.toLowerCase()] : ''); }
     el('wagonPointLabel').disabled = el('wagonPointDrives').disabled = point?.type !== 'seat';
     put('wagonPointLabel', point?.label || '');
+    el('wagonPointYaw').disabled = point?.type !== 'seat';
+    put('wagonPointYaw', point?.type === 'seat' ? point.yaw || 0 : '');
     el('wagonPointDrives').checked = !!point?.drives;
-    el('wagonPointDelete').disabled = !point || !['seat', 'cargo'].includes(point.type); // The rig needs its one wheel, hitch and shaft.
+    // The rig needs its hitch, its shaft and at least one wheel pair.
+    const spareWheel = point?.type === 'wheel' && points().filter(p => p.type === 'wheel').length > 1;
+    el('wagonPointDelete').disabled = !point || !(spareWheel || ['seat', 'cargo'].includes(point.type));
     for (const [id, key] of [['wagonBedMinU', 'minU'], ['wagonBedMaxU', 'maxU'], ['wagonBedHalfW', 'halfW'], ['wagonBedTop', 'top']]) put(id, state.wagonWalkArea?.[key] ?? '');
   }
 
@@ -224,6 +229,24 @@
     changed('move point');
   };
   el('wagonPointLabel').onchange = event => { const point = selected(); if (point) { point.label = event.target.value; changed('seat name'); } };
+  el('wagonPointYaw').onchange = event => {
+    const point = selected();
+    if (!point) return;
+    const yaw = Math.round(+event.target.value || 0) % 360;
+    if (yaw) point.yaw = yaw; else delete point.yaw;
+    changed('seat facing');
+  };
+  el('wagonAddWheels').onclick = () => {
+    const rearmost = points().filter(p => p.type === 'wheel').reduce((last, p) => !last || p.x < last.x ? p : last, null);
+    let n = 1;
+    while (points().some(point => point.id === `wheel${n}`)) n++;
+    const point = { id: `wheel${n}`, type: 'wheel', x: (rearmost?.x ?? 0) - 1, y: 0, z: rearmost?.z ?? 0.76, label: `Wheel pair ${n + 1}` };
+    constrain(point);
+    state.wagonAttachments = [...points(), point];
+    selectedId = point.id;
+    clearCurrentSelection();
+    changed('add wheel pair');
+  };
   el('wagonPointDrives').onchange = event => { const point = selected(); if (point) { point.drives = event.target.checked; changed('seat reins'); } };
   el('wagonPointDelete').onclick = () => {
     state.wagonAttachments = points().filter(point => point.id !== selectedId);

@@ -1,5 +1,6 @@
-// Phase 0 driving-feel prototype (docs/architecture/vehicles-wagon.md): a dev-only box wagon to tune handling with
-// before any art, hitching or saving exists. Not persisted. Spawn from Settings (developer rows) on any outdoor map.
+// The wagon out in the world (docs/architecture/vehicles-wagon.md): driving, seats, the bed and cargo. An owned
+// wagon (js/vehicles/wagon-garage.js) is saved where it stands as the farm's one portable base: everyone in the world
+// finds it there and can travel to it or take the reins. The Settings developer row spawns an unsaved dev wagon.
 (() => {
   'use strict';
   let deps = null;
@@ -158,7 +159,7 @@
   const CHASSIS_URL = 'config/vehicles/wagon-chassis.json';
   let chassisParts = [];
   // Attachment points from the same file. The defaults only cover the moment before it loads.
-  let wheelAt = { x: -0.15, z: 0.76 }; // The right wheel; the left one mirrors it.
+  let wheelPairs = [{ x: -0.15, z: 0.76 }]; // Right wheel of each axle; the left one mirrors it.
   let shaftY = 0.6;                    // Height of the hinge and the shafts.
   let shaftSpread = 0.46;              // Half the gap between the shafts: room for the animal between them.
   function setChassis(data) {
@@ -166,11 +167,15 @@
     const points = Array.isArray(data?.attachments) ? data.attachments : [];
     const of = type => points.filter(point => point.type === type);
     const seats = of('seat').sort((a, b) => !!b.drives - !!a.drives) // Boarding takes the first: a driver's.
-      .map(p => ({ id: p.id, label: p.label || p.id, drives: !!p.drives, fwd: p.x, right: p.z, height: p.y }));
+      .map(p => ({ id: p.id, label: p.label || p.id, drives: !!p.drives, fwd: p.x, right: p.z, height: p.y,
+        yaw: (Number(p.yaw) || 0) * Math.PI / 180 })); // Which way the sitter faces: 0 forward, 180 back, +90 left.
     if (seats.length) def().seats = seats;
     if (of('cargo').length) CARGO.splice(0, CARGO.length, ...of('cargo').map(p => ({ u: p.x, w: p.z })));
-    const wheel = of('wheel')[0], hitch = of('hitch')[0], shaft = of('shaft')[0];
-    if (wheel) { wheelAt = { x: wheel.x, z: Math.abs(wheel.z) }; def().wheelTrack = clamp(wheelAt.z * 2, 0.8, 2.4); }
+    const wheels = of('wheel'), hitch = of('hitch')[0], shaft = of('shaft')[0];
+    if (wheels.length) {
+      wheelPairs = wheels.map(wheel => ({ x: wheel.x, z: Math.abs(wheel.z) }));
+      def().wheelTrack = clamp(wheelPairs[0].z * 2, 0.8, 2.4);
+    }
     if (hitch) { def().hitchToAxle = clamp(hitch.x, 0.9, 2.5); shaftY = hitch.y; } // The physics follows the hinge.
     if (shaft) shaftSpread = clamp(Math.abs(shaft.z), 0.2, 1);
     if (data?.walkArea) window.WagonDeck?.fit(data.walkArea);
@@ -230,12 +235,15 @@
     if (withChassis) buildChassis(wagon, record);
     hitch(wagon, 'drawbar', [(1.0 + L) / 2, shaftY - 0.05, 0], [Math.max(0.05, L - 1.0), 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
     hitch(wagon, 'hingePin', [L, shaftY, 0], [0.12, 0.22, 0.12], WHEEL);
-    wheelPart(wagon, 'axle', [wheelAt.x, 0.45, 0], [0.1, 0.1, wheelAt.z * 2 - 0.02], WHEEL);
-    const wheels = [wheelAt.z, -wheelAt.z].map(z => {
-      const wheel = buildWheel(radius, wheelPart);
-      wheel.position.set(wheelAt.x, 0.47, z); // Local height: the whole wagon drops by `drop`, which puts the rim on the ground.
-      wagon.add(wheel);
-      return wheel;
+    const axleY = Math.min(0.45, (window.WagonDeck?.TOP ?? 1) - 0.055); // Under the planks, never through a low bed.
+    const wheels = wheelPairs.flatMap(at => {
+      wheelPart(wagon, 'axle', [at.x, axleY, 0], [0.1, 0.1, at.z * 2 - 0.02], WHEEL);
+      return [at.z, -at.z].map(z => {
+        const wheel = buildWheel(radius, wheelPart);
+        wheel.position.set(at.x, 0.47, z); // Local height: the whole wagon drops by `drop`, which puts the rim on the ground.
+        wagon.add(wheel);
+        return wheel;
+      });
     });
     group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     return { group, wagon, wheels, radius, drop: def().wheel.radius - radius };
@@ -295,8 +303,9 @@
     if (sim.drifting && fx.since > 0.035) {
       fx.since = 0;
       const a = axle(sim), h = sim.wagonHeading;
-      for (const side of [wheelAt.z, -wheelAt.z]) {
-        const x = a.x - Math.sin(h) * side, z = a.z + Math.cos(h) * side, y = deps.surfaceY(x, z);
+      const rear = wheelPairs.reduce((last, at) => at.x < last.x ? at : last); // The rearmost wheels leave the marks.
+      for (const side of [rear.z, -rear.z]) {
+        const x = a.x + Math.cos(h) * rear.x - Math.sin(h) * side, z = a.z + Math.sin(h) * rear.x + Math.cos(h) * side, y = deps.surfaceY(x, z);
         const mark = fx.marks[fx.mark++ % fx.marks.length];
         mark.life = 2.4; mark.mesh.visible = true;
         mark.mesh.position.set(x, y + 0.02, z);
@@ -449,13 +458,17 @@
   }
 
   // `record` and `owned` are the garage's wagon and livestock entries; without them this is the dev wagon.
-  function spawn(at, record = null, owned = null) {
+  // `quiet` brings a parked wagon back without the call toast.
+  function spawn(at, record = null, owned = null, quiet = false) {
     if (!chassisParts.length) { loadChassis(); return refuse('The wagon is still being built. Try again in a moment.'); }
     if (aboard()) return refuse('Hop off the wagon first.');
     if (!canSpawnHere()) return refuse('The wagon needs an outdoor map.');
-    remove();
     const place = at || findSpawn();
     if (!place) return refuse('Not enough room for the wagon here.');
+    // Only one wagon stands in the world. A load left on a wagon on another map comes along to this one.
+    const load = rig && rig.area !== deps.getCurrentArea() ? rig.cargo.slice() : null;
+    if (load) { rig.anchors.forEach(anchor => anchor.clear()); rig.cargo.fill(null); }
+    unload();
     const scene = deps.getActiveScene();
     const sim = window.WagonSim.create(place.x, place.z, place.heading, def(), draftFor(owned?.kind || draftKey));
     const animal = makeAnimal(sim, owned); // First: the wheels are sized to it.
@@ -467,11 +480,19 @@
       cargo: CARGO.map(() => null), anchors: null,
     };
     mountAnchors();
+    load?.forEach((burden, i) => {
+      if (!burden?.group || i >= rig.cargo.length) return;
+      rig.anchors[i].add(burden.group);
+      burden.plinthAnchor = rig.anchors[i]; burden.mapId = rig.area;
+      rig.cargo[i] = burden;
+    });
     debug.spawnedIn = rig.area;
     scene.add(rig.fx.root);
     fitShafts();
     pose(0);
-    deps.showToast(`${record?.name || 'Wagon'} ready. Walk up and tap Board (V / D-pad down).`, true);
+    if (load) trackCargo(true);
+    savePark();
+    if (!quiet) deps.showToast(`${record?.name || 'Wagon'} ready. Walk up and tap Board (V / D-pad down).`, true);
     return true;
   }
   const summon = (record, owned) => spawn(undefined, record, owned);
@@ -511,10 +532,19 @@
 
   // The garage changed this wagon while it is out: repaint it, or swap the animal between the shafts.
   function refresh(record) {
-    if (!rig?.record || rig.record.id !== record.id) return;
     const owned = window.WagonGarage.animalFor(record);
-    if (!owned) { remove(); return; }
+    if (parked()?.wagonId === record.id) {
+      if (owned) storePark({ ...parked(), livestockId: owned.id }); else storePark(null);
+    }
+    if (!rig?.record || rig.record.id !== record.id) return;
+    if (!owned) { unload(); refreshHud(); return; }
     rig.record = record;
+    if (rig.area !== deps.getCurrentArea()) { // Rebuilt in its own scene when someone next arrives there.
+      rig.livestock = owned;
+      rig.sim.draft = draftFor(owned.kind);
+      rig.stale = true;
+      return;
+    }
     if (owned.id !== rig.livestock?.id) {
       releaseAnimal();
       rig.sim.draft = draftFor(owned.kind);
@@ -526,7 +556,16 @@
     refreshHud();
   }
 
+  // Send the wagon home: it leaves the world until someone allowed to calls it again.
   function remove() {
+    if (rig?.record && !deps.canSummon()) return refuse("Only the farm's owner or a permitted farmhand can send the wagon home.");
+    if (rig?.record) storePark(null);
+    unload();
+    refreshHud();
+    return true;
+  }
+  // Take the wagon out of the scene, without forgetting where the farm's wagon is parked.
+  function unload() {
     if (aboard() && !leave()) { seat = null; deck = null; syncClaims(); }
     leap = null;
     if (rig) {
@@ -543,7 +582,118 @@
       releaseModel();
       rig = null;
     }
-    refreshHud();
+  }
+
+  // ── The parked wagon ─────────────────────────────────────────────
+  // Saved in the world (not on a character): { wagonId, livestockId, areaId, x, z, heading }. x/z is the hinge.
+  let parkedRecord = null, parkedWorld, parkedSince = 0, restoreRetryAt = 0, arrivingUntil = 0;
+  function parked() {
+    if (!deps) return null;
+    const world = deps.worldId();
+    if (world !== parkedWorld) {
+      parkedWorld = world;
+      const saved = deps.loadParked();
+      parkedRecord = saved && saved.areaId && [saved.x, saved.z, saved.heading].every(Number.isFinite) ? saved : null;
+    }
+    return parkedRecord;
+  }
+  function storePark(next) {
+    parkedWorld = deps.worldId();
+    parkedRecord = next;
+    parkedSince = 0;
+    deps.saveParked(next);
+  }
+  function savePark() {
+    if (!rig?.record) return; // The dev wagon is never saved.
+    const { sim } = rig;
+    storePark({ wagonId: rig.record.id, livestockId: rig.livestock.id, areaId: rig.area, x: sim.x, z: sim.z, heading: sim.wagonHeading });
+  }
+  // Written when it comes to rest, and every few seconds on a long drive.
+  function trackPark(dt) {
+    if (!rig.record) return;
+    const at = parked(), { sim } = rig;
+    parkedSince += dt;
+    if (at && Math.hypot(at.x - sim.x, at.z - sim.z) < 0.15 && Math.abs(wrap(at.heading - sim.wagonHeading)) < 0.05) return;
+    if (!sim.air && (Math.abs(sim.speed) < 0.05 || parkedSince > 4)) savePark();
+  }
+  // The map may have changed since it was saved (a Tothal Shift): take the nearest spot it still fits.
+  function parkingNear(at) {
+    for (let dist = 0; dist <= 6; dist++) {
+      for (let turn = 0; turn < (dist ? 8 : 1); turn++) {
+        const x = at.x + Math.cos(turn * Math.PI / 4) * dist, z = at.z + Math.sin(turn * Math.PI / 4) * dist;
+        if (fits(x, z, at.heading)) return { x, z, heading: at.heading };
+      }
+    }
+    return at; // Never lose the base over a tight fit.
+  }
+  // Put the parked wagon into the scene of the map the player is now on.
+  function restore() {
+    const at = parked(), area = deps.getCurrentArea();
+    if (!at || at.areaId !== area) return;
+    const scene = deps.getActiveScene();
+    if (!scene || !deps.getActiveGrid()) return;
+    if (rig?.record?.id === at.wagonId && rig.area === area) {
+      if (rig.scene !== scene || rig.stale) rehome(scene);
+      return;
+    }
+    if (performance.now() < restoreRetryAt) return;
+    restoreRetryAt = performance.now() + 1000;
+    const record = window.WagonGarage?.get(at.wagonId), owned = record && window.WagonGarage.animalFor(record);
+    if (!owned || !chassisParts.length || aboard()) return;
+    if (spawn(parkingNear(at), record, owned, true)) restoreRetryAt = 0;
+  }
+  // The zone's scene was rebuilt, or the wagon changed while nobody was there.
+  function rehome(scene) {
+    rig.stale = false;
+    releaseAnimal();
+    rig.scene.remove(rig.group);
+    rig.scene.remove(rig.fx.root);
+    rig.scene = scene;
+    rig.animal = makeAnimal(rig.sim, rig.livestock);
+    rebuildModel();
+    scene.add(rig.fx.root);
+    pose(0);
+  }
+
+  // ── Fast travel ──────────────────────────────────────────────────
+  // Anyone in the world can travel to the parked wagon; who may move it elsewhere is canSummon's business.
+  function travel() {
+    const at = parked();
+    if (!at) return refuse('The farm has no wagon out.');
+    if (aboard()) return refuse('You are already on the wagon.');
+    if (window.JailSystem?.active?.()) return refuse('You cannot travel from jail.');
+    arrivingUntil = performance.now() + 60000;
+    if (at.areaId !== deps.getCurrentArea()) {
+      // Aim beside the axle; arrive() settles the exact spot once that map's ground can be read.
+      const back = def().hitchToAxle, side = at.heading + Math.PI / 2;
+      deps.travelTo(at.areaId,
+        Math.floor(at.x - Math.cos(at.heading) * back + Math.cos(side) * 1.5),
+        Math.floor(at.z - Math.sin(at.heading) * back + Math.sin(side) * 1.5));
+    }
+    return true;
+  }
+  function arrive() {
+    if (!arrivingUntil) return;
+    if (performance.now() > arrivingUntil) { arrivingUntil = 0; return; }
+    if (!rig || rig.area !== deps.getCurrentArea() || rig.record?.id !== parked()?.wagonId) return;
+    arrivingUntil = 0;
+    const spot = besideWagon(1, [1.5, 2.2, 3]);
+    if (!spot) return;
+    const p = deps.player;
+    p.x = spot.x * deps.TILE; p.y = spot.z * deps.TILE; p.vx = 0; p.vy = 0;
+    deps.snapCamera();
+    deps.showToast(`You join ${rig.record.name}.`, true);
+  }
+  // Open ground level with the axle, on the given side first.
+  function besideWagon(side, distances) {
+    const a = axle(rig.sim), h = rig.sim.wagonHeading;
+    for (const dist of distances) {
+      for (const s of [side, -side]) {
+        const x = a.x + Math.cos(h + Math.PI / 2) * s * dist, z = a.z + Math.sin(h + Math.PI / 2) * s * dist;
+        if (!blocked(x, z, 0.3, a.x, a.z)) return { x, z };
+      }
+    }
+    return null;
   }
 
   function nearWagon() {
@@ -578,7 +728,7 @@
     syncClaims();
     placeRider();
     refreshHud();
-    deps.showToast('Up in the bed. Mount: sit by the bench, or hop off further back.', true);
+    deps.showToast('Up in the bed. Mount: sit on a bench within reach, or hop off further from them.', true);
     return true;
   }
   function sit(index) {
@@ -591,10 +741,15 @@
     refreshHud();
     return true;
   }
-  // The mount button in the bed: sit down up front, climb out anywhere else.
+  // The mount button in the bed: sit on the nearest seat within reach, climb out anywhere else.
+  const SEAT_REACH = 0.45;
   function leaveDeck() {
-    if (deck.u > 0.1) return sit(deck.w > 0 ? 1 : 0);
-    return leave();
+    let best = -1, range = SEAT_REACH;
+    def().seats.forEach((s, i) => {
+      const d = Math.hypot(s.fwd - deck.u, s.right - deck.w);
+      if (d < range) { best = i; range = d; }
+    });
+    return best < 0 ? leave() : sit(best);
   }
 
   // ── Cargo ────────────────────────────────────────────────────────
@@ -657,13 +812,9 @@
 
   function leave() {
     if (!aboard()) return false;
-    const T = deps.TILE, a = axle(rig.sim), h = rig.sim.wagonHeading;
+    const T = deps.TILE;
     const side = (standing() ? deck.w : def().seats[seat].right) < 0 ? -1 : 1;
-    let spot = null;
-    for (const [s, dist] of [[side, 1.5], [-side, 1.5], [side, 2.2], [-side, 2.2]]) {
-      const x = a.x + Math.cos(h + Math.PI / 2) * s * dist, z = a.z + Math.sin(h + Math.PI / 2) * s * dist;
-      if (!blocked(x, z, 0.3, a.x, a.z)) { spot = { x, z }; break; }
-    }
+    const spot = besideWagon(side, [1.5, 2.2]);
     if (!spot && rig.area === deps.getCurrentArea()) return refuse('No room to get down.');
     seat = null; deck = null;
     rig.sim.cruising = false; rig.sim.boost = 0;
@@ -721,6 +872,39 @@
     p.vx = 0; p.vy = 0; p.dodging = false; p.dodgeT = 0; p.lunging = false; // No lunging off the wagon; strikes still land.
   }
 
+  // ── Unstuck ──────────────────────────────────────────────────────
+  // Any driver's way out of a jam: hop the whole rig to nearby clear ground, turned toward the longest open run.
+  function unstick() {
+    if (!driving()) return false;
+    const from = rig.sim, level = deps.surfaceY(from.x, from.z);
+    let best = null;
+    for (let dist = 1; dist <= 10; dist++) {
+      if (best && best.run >= 8 && dist > best.dist + 2) break; // Near and roomy is enough.
+      for (let turn = 0; turn < 16; turn++) {
+        const x = from.x + Math.cos(turn * Math.PI / 8) * dist, z = from.z + Math.sin(turn * Math.PI / 8) * dist;
+        for (let spin = 0; spin < 8; spin++) {
+          const heading = from.heading + spin * Math.PI / 4;
+          if (!fits(x, z, heading) || window.WagonSim.circles(def(), x, z, heading, heading).some(c => sealed(c.x, c.z, c.r))) continue;
+          const run = openRun(x, z, heading);
+          const score = run + (env.onRoad(x, z) ? 2 : 0) - dist * 0.4 - Math.abs(deps.surfaceY(x, z) - level) * 3 - (spin ? 0.1 : 0);
+          if (!best || score > best.score) best = { x, z, heading, run, dist, score };
+        }
+      }
+    }
+    if (!best) return refuse('No clear ground nearby to pull the wagon onto.');
+    const { wheat } = from;
+    Object.assign(from, window.WagonSim.create(best.x, best.z, best.heading, def(), from.draft), { wheat });
+    landed = 0; heldBack = 0; presses = {}; tipped = false;
+    intent = best.heading; rebase = true;
+    pose(0);
+    trackCargo(true);
+    placeRider();
+    deps.faceCameraAlong(best.heading);
+    savePark();
+    deps.showToast('The wagon is clear.', true);
+    return true;
+  }
+
   // ── Riding controls ──────────────────────────────────────────────
   // Holding Action 3 aboard opens the shared command wheel; Dodge and Jump are the mount's accelerate and jump.
   function wheelSource() {
@@ -732,8 +916,9 @@
         { id: 'off', icon: '🦶', label: 'Hop off', run: leave },
         { id: 'stand', icon: '🧍', label: 'Get up', run: standUp },
         { id: 'seat', icon: '💺', label: 'Change seat', run: nextSeat },
+        ...(driving() ? [{ id: 'unstuck', icon: '🧭', label: 'Unstuck', run: unstick }] : []),
         ...(rig?.record ? [] : [{ id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft }]),
-        { id: 'remove', icon: '✖', label: rig?.record ? 'Send home' : 'Remove', run: remove },
+        ...(!rig?.record || deps.canSummon() ? [{ id: 'remove', icon: '✖', label: rig?.record ? 'Send home' : 'Remove', run: remove }] : []),
       ],
     };
   }
@@ -874,6 +1059,8 @@
   }
 
   function update(dt) {
+    restore();
+    arrive();
     if (!rig) return false;
     if (rig.area !== deps.getCurrentArea()) { rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; deck = null; refreshHud(); } leap = null; syncClaims(); return false; }
     syncClaims();
@@ -883,6 +1070,7 @@
     window.WagonSim.step(rig.sim, input, env, dt);
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
     pose(dt);
+    trackPark(dt);
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
     if (leap) trackLeap();
     if (standing() && (deps.player._freeJump?.phase === 'air' || deps.player.climbing)) unground();
@@ -953,12 +1141,13 @@
   }
 
   window.WagonPrototype = {
-    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
+    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
-    get hitchedLivestockId() { return rig?.livestock?.id || null; },
+    get hitchedLivestockId() { return rig?.livestock?.id || parked()?.livestockId || null; }, // Still in harness while parked out of sight.
+    get parked() { return parked(); },
     get driving() { return driving(); },
-    get riderFacingRad() { return riding() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading : null; },
+    get riderFacingRad() { return riding() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading - (def().seats[seat].yaw || 0) : null; },
     get cameraDistanceScale() { return driving() ? 1.55 : 1; },
     get cameraLiftTiles() { return driving() ? 0.5 : 0; }, // See the road past the animal.
     // The camera stays on the rider (not the animal, which swings in an arc ahead of the hinge) and takes only part

@@ -287,7 +287,7 @@
        game.js, which calls window.ActionArcUI.init(...) (binds its own
        toolBtn/itemBtn/btnUtilityMenu listeners) during its own setup. -->
   <script src="js/selection-arch-info.js?v=20261228info1"></script> <!-- Readable detail card for the selection arch; ActionArcUI reports to it. -->
-  <script src="js/action-arc-ui.js?v=20261228hdeef301"></script>
+  <script src="js/action-arc-ui.js?v=20261229h2bcafe3"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
@@ -530,7 +530,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261227h840a7d1"></script>
+  <script src="onboarding.js?v=20261229hca9e5d5"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -672,7 +672,7 @@
   <script src="js/farm-production.js?v=20261228h8365ddc"></script>
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261224h3eabf64"></script>
-  <script src="js/world-meta-store.js?v=20261228h982a944"></script>
+  <script src="js/world-meta-store.js?v=20261229h46d9302"></script>
   <script src="js/farm-animals.js?v=20261228he60a147"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
@@ -949,13 +949,13 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
-  <script src="js/vehicles/vehicle-defs.js?v=20261228hb1fc2a4"></script>
+  <script src="js/vehicles/vehicle-defs.js?v=20261229h5b97e2c"></script>
   <script src="js/vehicles/wagon-sim.js?v=20261229h1c4562b"></script>
   <script src="js/vehicles/wagon-deck.js?v=20261229h51d6fd9"></script>
-  <script src="js/vehicles/wagon-prototype.js?v=20261228hd228f79"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/wagon-garage.js?v=20261228h0f18e5c"></script>
+  <script src="js/vehicles/wagon-prototype.js?v=20261229hb994078"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=20261229hb3c4e53"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
-  <script src="js/vehicles/vehicle-summon.js?v=1"></script>
+  <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
   <script src="js/vehicles/wagon-workshop.js?v=1"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
@@ -1015,7 +1015,7 @@
        during its own setup. -->
   <script src="js/focus-picker.js?v=20261228focus1"></script> <!-- Shared pinned-subject option picker (livestock, breeding, mastery). -->
   <script src="js/farm-breeding-picker.js?v=20261228heec7731"></script>
-  <script src="js/farm-panel.js?v=20261228h9acf014"></script>
+  <script src="js/farm-panel.js?v=20261229hdad3d0f"></script>
   <!-- Tasks tab (window.TasksPanel), Supplies tab (window.SupplyPage),
        whistle-equip row (window.WhistleEquip), and the Wildlife/genotype
        debug panel (window.WildlifeDebugPanel) — all read
@@ -3420,7 +3420,7 @@
   <!-- Tool mastery XP/level/award helpers extracted out of game.js; must
        load before game.js, which calls window.ToolMastery.init(...). -->
   <script src="js/tool-mastery.js?v=20261124babyFollowRebase1"></script>
-  <script src="js/farm-access.js?v=20261206worldSkillsAudit2"></script>
+  <script src="js/farm-access.js?v=20261229hed823e6"></script>
   <!-- Parser-ordered feature groups; edit their manifests rather than this shared entrypoint.
        See architecture/classic-script-groups.md. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="qol"></script>
@@ -3431,7 +3431,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261228ha525057"></script>
+  <script src="game.js?v=20261229hf5ce6c4"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
