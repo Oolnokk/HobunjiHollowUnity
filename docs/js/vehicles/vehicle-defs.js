@@ -57,13 +57,18 @@
     ],
   };
 
+  // Any Large mountable animal can pull (wagon-garage.js decides who); these are only the species tuned apart from
+  // the ordinary draft profile.
+  const draft = { speed: 1, accel: 1, stamina: 1, turn: 1 };
   const drafts = {
     uumkaoii: { label: "Uumkao'ii", speed: 0.88, accel: 0.8, stamina: 1.1, turn: 0.9 },
     nelk: { label: 'Nelk', speed: 1.12, accel: 1.25, stamina: 0.8, turn: 1.2 },
     grehlr: { label: 'Grehlr', speed: 0.96, accel: 1.1, stamina: 1.25, turn: 0.85 },
   };
 
-  const api = Object.freeze({ wagon, drafts });
+  const draftFor = (kind, label) => drafts[kind] || { label: label || kind, ...draft };
+
+  const api = Object.freeze({ wagon, drafts, draftFor });
   root.VehicleDefs = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

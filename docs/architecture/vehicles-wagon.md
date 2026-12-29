@@ -8,10 +8,19 @@ block walkers and does not cross map exits. The fit check (0b) is not done.
 Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
 
 **Owning and calling wagons.** Hold the mount button for the vehicle arch (wagons left, boats right and empty for
-now); tap still mounts. The carpenter sells wagons for gold, wood and copper bars (`VehicleDefs.wagon.cost`), and Farm →
-Wagons assigns a draft animal, names it, and dresses each part (chassis, wheels, hitch, shafts) with a varnish or
-paint dye and a painted pattern, plus overpass patterns on the four outer sides (`wagon-garage.js`, `wagon-ui.js`,
-`vehicle-summon.js`). Records are world data. A hitched animal is hidden from the farm while its wagon is out.
+now); tap still mounts. The carpenter sells wagons for gold, wood and copper bars (`VehicleDefs.wagon.cost`). Farm →
+Wagons names a wagon and picks its draft animal (`wagon-ui.js`, `wagon-garage.js`, `vehicle-summon.js`). Records are
+world data. A hitched animal is hidden from the farm while its wagon is out.
+
+**Draft animals.** Any adult Large farm animal of a mountable species. Uumkao'ii, Nelk and Nazgraku have their own
+draft stats in `VehicleDefs.wagon.drafts`; every other species uses the default profile.
+
+**The Workshop** (`wagon-workshop.js`, `wagon-workshop.css`). Opened from a Farm → Wagons card or the carpenter shop.
+A GTA-style customization screen in a log barn that exists only for this screen
+(`config/maps/map_i_wagon_barn.json`, built with the interior scene builder and two ceiling gables). It chooses the
+draft animal, dresses each part (chassis, wheels, hitch, shafts) with a varnish or paint dye and a painted pattern,
+and sets overpass patterns on the four outer sides. Rows preview on hover or focus and apply on selection. While open,
+it replaces the world render and holds the local player; with 2+ players the world itself keeps running.
 
 **The bed.** "Get up" on the wheel stands you in the bed (`wagon-deck.js`). Position and footholds are wagon-local, so
 planted feet follow its pitch and roll; the leg IK reaches them while the body stays upright, and attacks and aim stay
@@ -62,10 +71,9 @@ Holding the stick hard over at speed swings the rear out (`VehicleDefs.wagon.dri
   Value requirement like the larger barns.
 - It belongs to the **world**: one record, one place, stays where it is left. It
   cannot be whistled to you.
-- Draft animals are **world livestock** (farm animals), adult and Large by
-  `CreatureGenetics.creatureSizeClass`. That covers Large-by-default species
-  (Uumkao'ii, Nelk, Nazgraku, Grehlr, Voorg-Ass, Moot) and Large-bred
-  individuals of others. Personal stable mounts are excluded: they are
+- Draft animals are **world livestock** (farm animals), adult and of a
+  mountable size (`CreatureGenetics.creatureSizeTrait` role `mount`, i.e.
+  Large), whatever the species. Personal stable mounts are excluded: they are
   character-scoped and would disappear when that character left.
 - Hitch by interacting with the empty shafts and picking an eligible animal. It
   walks over and backs in (skippable after the first time). Unhitching sends it

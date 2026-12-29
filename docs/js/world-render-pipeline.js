@@ -797,6 +797,15 @@
     window.MobileRenderBudget?.sample(now, !deps.isPaused() && !window.PixelProbe?.armed && !window.PixelProbe?.recording);
   }
 
+  // A self-contained scene (js/vehicles/wagon-workshop.js) drawn with the world's outline passes and nothing
+  // world-bound: no render scopes, frame hooks, reticle target, mist or Perception Mode.
+  function renderStageScene(scene) {
+    const { renderer, camera } = deps;
+    if (deps.settings.outlines()) { renderOutlinedPasses(renderer, camera, scene, false, null, true); return; }
+    renderer.setRenderTarget(null);
+    renderer.render(scene, camera);
+  }
+
   function renderTargetPass(renderer, camera) {
     // Coloured target outline pass (TARGET_HIGHLIGHT — green allowed, red blocked).
     // Always the farm scene: targets only exist on the farm.
@@ -941,7 +950,7 @@
     }
   }
 
-  function renderOutlinedPasses(renderer, camera, activeScene, seamOn, area) {
+  function renderOutlinedPasses(renderer, camera, activeScene, seamOn, area, stage = false) {
     const PerfProfiler = window.PerfProfiler;
     // Colour + depth into an offscreen target so the composite can read real
     // per-pixel depth — rendering straight to the canvas would lose that
@@ -991,7 +1000,7 @@
       finally { window.PantsGarmentRenderer?.finishFootOcclusion?.(); endMaskPrune?.(); PerfProfiler?.end(maskPerf); }
     }
 
-    if (targetMeshes.length > 0) {
+    if (!stage && targetMeshes.length > 0) {
       pass('target');
       const rpTargetPerf = PerfProfiler?.begin('render: target outline');
       renderTargetPass(renderer, camera);
@@ -1000,8 +1009,8 @@
 
     // Generated ink must be present before mist/darkness, like authored PNG
     // ink. Preserve the explicit paint-first benchmark override for comparison.
-    const mistActive = (deps.settings.cloudForestFog() || window.CloudForestFog?.isDungeonMistActive?.()) && window.CloudForestFog?.isActive?.();
-    const kanthicLighting = window.CloudForestFog?.hasKanthicLightingPass?.() === true;
+    const mistActive = !stage && (deps.settings.cloudForestFog() || window.CloudForestFog?.isDungeonMistActive?.()) && window.CloudForestFog?.isActive?.();
+    const kanthicLighting = !stage && window.CloudForestFog?.hasKanthicLightingPass?.() === true;
     prepareCompositeInputs(camera, activeScene, seamOn);
     const screenInkBeforeAtmosphere = generatedOutlineMode === 'screen' && !!shellMaskRT
       && !!(mistActive || kanthicLighting) && window.PainterlyPostprocess?.getOutlineFirst?.() !== false;
@@ -1016,7 +1025,7 @@
     }
     pass('kanthicEngraving');
     const piercingPerf = PerfProfiler?.begin('render: darkness piercing replay');
-    try { window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene); } // World depth is still intact in mainRT.
+    try { if (!stage) window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene); } // World depth is still intact in mainRT.
     finally { PerfProfiler?.end(piercingPerf); }
     renderer.autoClearColor = true;
     renderer.autoClearDepth = true;
@@ -1057,7 +1066,7 @@
     // Perception Mode silhouettes go on top of the finished composite so the
     // painterly/outline post-process can't smear them.
     pass('perception');
-    window.PerceptionMode?.renderOverlay(renderer, activeScene, camera);
+    if (!stage) window.PerceptionMode?.renderOverlay(renderer, activeScene, camera);
     return screenInkBeforeAtmosphere;
   }
 
@@ -1169,7 +1178,7 @@
 
   const api = {
     init,
-    renderFrame,
+    renderFrame, renderStageScene,
     sceneMatrixCensus,
     resize,
     // Tagging

@@ -251,6 +251,15 @@
       ctx.fillStyle = record.palette[0]; ctx.fillRect(0, 0, canvas.width, canvas.height);
       if (backdrop) ctx.drawImage(dyedBackdrop(backdrop, record.backdrop, record.palette[0]), ...area);
       const result = await compositor(canvas, patterns, record.palette[1], `furniture:${key}`, shading, 'woven-motif', {inkOnly: record.mode === 'engraving' || record.mode === 'paint', cache:false}); // 'paint' is opaque ink only, leaving the surface between strokes bare. // Use authored settings without an extra purpose-specific magnification.
+      if (record.mode === 'paint') { // The ink-only pass is a black mask; the paint takes the record's ink colour.
+        const painted = document.createElement('canvas'); // Never mutate the compositor's cached mask.
+        painted.width = canvas.width; painted.height = canvas.height;
+        const brush = painted.getContext('2d');
+        brush.drawImage(result, 0, 0);
+        brush.globalCompositeOperation = 'source-in';
+        brush.fillStyle = record.palette[1]; brush.fillRect(0, 0, painted.width, painted.height);
+        return painted;
+      }
       if (record.mode !== 'engraving') return result;
       const engraving = document.createElement('canvas'); // Never mutate the compositor's cached mask.
       engraving.width = canvas.width; engraving.height = canvas.height;

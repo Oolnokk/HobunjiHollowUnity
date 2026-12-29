@@ -357,6 +357,7 @@
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
   <link rel="stylesheet" href="gameplay-ui-theme.css?v=20261025fontpolicy2">
+  <link rel="stylesheet" href="wagon-workshop.css?v=1">
   <!-- Portrait system (ScratchbonesGame) -->
   <script>
     /* scratchbones-config uses repo-root paths; fix them for docs/ serving */
@@ -478,7 +479,7 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261205h0064a6a"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261228h984b13e"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20261228h7b5f532"></script>
   <script src="js/ruin-pattern-surface-rules.js?v=20261213h5b6f907"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
@@ -948,13 +949,14 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
-  <script src="js/vehicles/vehicle-defs.js?v=1"></script>
+  <script src="js/vehicles/vehicle-defs.js?v=20261228hb1fc2a4"></script>
   <script src="js/vehicles/wagon-sim.js?v=1"></script>
   <script src="js/vehicles/wagon-deck.js?v=1"></script>
-  <script src="js/vehicles/wagon-prototype.js?v=1"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/wagon-garage.js?v=1"></script>
-  <script src="js/vehicles/wagon-ui.js?v=1"></script>
+  <script src="js/vehicles/wagon-prototype.js?v=20261228hd228f79"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-garage.js?v=20261228h0f18e5c"></script>
+  <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=1"></script>
+  <script src="js/vehicles/wagon-workshop.js?v=1"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
@@ -1824,7 +1826,7 @@
 
           <div class="farm-section" id="farmSectionWagons" aria-label="Wagons">
             <div class="settings-section-title">Wagons</div>
-            <div class="farm-note">Give each wagon a large animal, then hold the mount button outdoors to call it.</div>
+            <div class="farm-note">Give each wagon any Large mount to pull it, then hold the mount button outdoors to call it. The Workshop paints it.</div>
             <div id="farmWagonList" class="farm-list"></div>
           </div>
 
@@ -3429,7 +3431,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261228h7889fd0"></script>
+  <script src="game.js?v=20261228ha525057"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

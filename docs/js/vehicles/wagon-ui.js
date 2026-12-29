@@ -3,7 +3,6 @@
 (() => {
   'use strict';
   let deps = null;
-  let openId = null; // The wagon whose finishes are unfolded, kept across redraws.
 
   const garage = () => window.WagonGarage;
   const el = (tag, className, text) => {
@@ -36,6 +35,15 @@
     button.addEventListener('click', () => report(garage().buy(), redraw));
     row.append(el('div', 'sh-icon', '🛞'), info, button);
     list.append(header, row);
+    if (!owned) return;
+    const paintRow = el('div', 'shop-row');
+    const paintInfo = el('div', 'sh-info');
+    paintInfo.append(el('div', 'sh-name', 'Wagon Workshop'), el('div', 'sh-desc', 'Varnish, paint and patterns, and pick who pulls.'));
+    const enter = el('button', 'shop-buy-btn', 'Enter');
+    enter.type = 'button';
+    enter.addEventListener('click', () => window.WagonWorkshop?.open(garage().list()[0]?.id));
+    paintRow.append(el('div', 'sh-icon', '🔧'), paintInfo, enter);
+    list.append(paintRow);
   }
 
   // ── Farm tab ─────────────────────────────────────────────────────
@@ -45,56 +53,18 @@
     const input = el('select', 'settings-small-btn');
     input.style.maxWidth = '190px';
     input.setAttribute('aria-label', label);
-    for (const option of options) {
-      if (option.group) {
-        const group = el('optgroup');
-        group.label = option.group;
-        for (const entry of option.options) group.append(new Option(entry.label, entry.value));
-        input.append(group);
-      } else input.append(new Option(option.label, option.value));
-    }
+    for (const option of options) input.append(new Option(option.label, option.value));
     input.value = value || '';
     input.addEventListener('change', () => onPick(input.value));
     wrap.append(label, input);
     return wrap;
   }
 
-  function dyeOptions(current) {
-    const owned = window.DyeSystem?.getCatalog?.().filter(dye => window.DyeSystem.owns(dye.id)) || [];
-    const groups = [['Varnishes', 'varnish'], ['Paints (dyes)', 'cloth']].map(([title, group]) => ({
-      group: title,
-      options: owned.filter(dye => (dye.group || 'cloth') === group).map(dye => ({ value: dye.id, label: dye.label })),
-    })).filter(group => group.options.length);
-    // A shade another player applied stays listed, so the control shows what is really on the wagon.
-    if (current && !owned.some(dye => dye.id === current)) groups.push({ group: 'On this wagon', options: [{ value: current, label: garage().dye(current)?.label || current }] });
-    return groups;
-  }
-
-  function patternOptions(current) {
-    const entries = (window.PatternLibrary?.listAvailable?.() || []).map(entry => ({ value: entry.id, label: entry.label }));
-    if (current && !entries.some(entry => entry.value === current)) entries.push({ value: current, label: 'Current pattern' });
-    return [{ value: '', label: 'None' }, ...entries];
-  }
-
-  // A pattern and the ink to paint it in.
-  function decalControls(wagon, field, key, label, redraw) {
-    const current = wagon[field]?.[key];
-    const line = el('div');
-    line.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px 12px;margin:2px 0';
-    line.append(select(label, patternOptions(current?.patternId), current?.patternId, patternId =>
-      report(garage().setDecal(wagon.id, field, key, patternId ? { patternId, dyeId: current?.dyeId } : null), redraw)));
-    if (current) line.append(select('Ink', [{ value: '', label: 'Dark ink' }, ...dyeOptions(current.dyeId)], current.dyeId, dyeId => {
-      wagon[field][key].dyeId = dyeId || null; // setDecal keeps a previous ink when none is given, so clear it first.
-      report(garage().setDecal(wagon.id, field, key, { patternId: current.patternId, dyeId }), redraw);
-    }));
-    return line;
-  }
-
   function animalSelect(wagon, redraw) {
     const taken = new Map(garage().list().filter(other => other.id !== wagon.id && other.livestockId).map(other => [other.livestockId, other.name]));
     const options = [{ value: '', label: 'No animal' }, ...garage().candidates().map(animal => ({
       value: animal.id,
-      label: `${animal.name} (${window.VehicleDefs.drafts[animal.kind].label})${taken.has(animal.id) ? ` · from ${taken.get(animal.id)}` : ''}`,
+      label: `${animal.name} (${garage().draftOf(animal).label})${taken.has(animal.id) ? ` · from ${taken.get(animal.id)}` : ''}`,
     }))];
     return select('Animal', options, garage().animalFor(wagon)?.id, id => report(garage().assign(wagon.id, id), redraw));
   }
@@ -108,21 +78,11 @@
     name.maxLength = 24;
     name.setAttribute('aria-label', 'Wagon name');
     name.addEventListener('change', () => report(garage().rename(wagon.id, name.value), redraw));
-    const toggle = el('button', 'settings-small-btn', openId === wagon.id ? 'Paintwork ▴' : 'Paintwork ▾');
-    toggle.type = 'button';
-    toggle.addEventListener('click', () => { openId = openId === wagon.id ? null : wagon.id; redraw(); });
-    head.append(name, animalSelect(wagon, redraw), toggle);
+    const workshop = el('button', 'settings-small-btn', '🔧 Workshop');
+    workshop.type = 'button';
+    workshop.addEventListener('click', () => window.WagonWorkshop?.open(wagon.id, { returnPanel: 'farm' }));
+    head.append(name, animalSelect(wagon, redraw), workshop);
     card.append(head);
-    if (openId !== wagon.id) return card;
-    for (const part of garage().PARTS) {
-      card.append(el('div', 'settings-section-title', part.label));
-      const stain = wagon.finish?.[part.id];
-      card.append(select('Wood', [{ value: '', label: 'Bare timber' }, ...dyeOptions(stain)], stain, dyeId =>
-        report(garage().setFinish(wagon.id, part.id, dyeId), redraw)));
-      card.append(decalControls(wagon, 'paint', part.id, 'Painted pattern', redraw));
-    }
-    card.append(el('div', 'settings-section-title', 'Overpass patterns (outer chassis sides)'));
-    for (const side of garage().SIDES) card.append(decalControls(wagon, 'overpass', side.id, side.label, redraw));
     return card;
   }
 

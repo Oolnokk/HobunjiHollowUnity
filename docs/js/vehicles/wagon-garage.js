@@ -81,8 +81,9 @@
     return clean ? edit(id, wagon => { wagon.name = clean; }) : fail('A wagon needs a name.');
   }
 
-  // Large livestock that can stand between the shafts.
-  const candidates = () => deps.loadLivestock().filter(animal => !!window.VehicleDefs.drafts[animal.kind]);
+  // Any adult, Large, mountable livestock can stand between the shafts, whatever its species.
+  const candidates = () => deps.loadLivestock().filter(animal => !window.LivestockNursery?.isBaby?.(animal) && deps.isMountable(animal));
+  const draftOf = animal => window.VehicleDefs.draftFor(animal.kind, deps.creatureLabel(animal.kind));
   const animalFor = wagon => (wagon?.livestockId && candidates().find(animal => animal.id === wagon.livestockId)) || null;
 
   function assign(id, livestockId) {
@@ -117,14 +118,25 @@
     return pattern && window.PatternLibrary?.getSaved?.(patternId) ? { ...pattern } : null;
   }
   // field: 'paint' (keyed by part) or 'overpass' (keyed by chassis side). choice: { patternId, dyeId } or null.
-  function setDecal(id, field, key, choice) {
-    return edit(id, wagon => {
-      wagon[field] ||= {};
-      if (!choice?.patternId) { delete wagon[field][key]; return; }
-      const previous = wagon[field][key];
-      const pattern = previous?.patternId === choice.patternId ? previous.pattern : patternSnapshot(choice.patternId);
-      wagon[field][key] = { patternId: choice.patternId, pattern, dyeId: choice.dyeId || previous?.dyeId || null };
-    });
+  // A choice without a dyeId keeps the ink already there; dyeId: null goes back to dark ink.
+  function applyDecal(wagon, field, key, choice) {
+    wagon[field] ||= {};
+    if (!choice?.patternId) { delete wagon[field][key]; return; }
+    const previous = wagon[field][key];
+    const pattern = previous?.patternId === choice.patternId ? previous.pattern : patternSnapshot(choice.patternId);
+    wagon[field][key] = { patternId: choice.patternId, pattern, dyeId: choice.dyeId !== undefined ? choice.dyeId || null : previous?.dyeId || null };
+  }
+  const setDecal = (id, field, key, choice) => edit(id, wagon => applyDecal(wagon, field, key, choice));
+
+  // A copy of the wagon with a not-yet-bought change on it, for the workshop's live preview. Nothing is saved.
+  function preview(record, change) {
+    const copy = structuredClone(record);
+    if (change?.field === 'finish') {
+      copy.finish ||= {};
+      if (change.dyeId) copy.finish[change.key] = change.dyeId;
+      else delete copy.finish[change.key];
+    } else if (change?.field === 'paint' || change?.field === 'overpass') applyDecal(copy, change.field, change.key, change.choice);
+    return copy;
   }
 
   // ── Summoning ────────────────────────────────────────────────────
@@ -142,7 +154,7 @@
   function init(injected) { deps = injected; }
 
   window.WagonGarage = {
-    init, PARTS, SIDES, list, get, buy, ingredients, rename, assign, candidates, animalFor,
-    setFinish, setDecal, dye, summon, isHitched,
+    init, PARTS, SIDES, list, get, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
+    setFinish, setDecal, preview, dye, summon, isHitched,
   };
 })();

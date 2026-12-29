@@ -30448,7 +30448,10 @@
       // gameLoop's world render — render-scoped culls/batches, the world-frame
       // presentation bracket, the main/outline/mist/seam passes and the
       // composite — now lives in js/world-render-pipeline.js (renderFrame).
-      function renderWorldPasses(now) { window.WorldRenderPipeline.renderFrame(now); }
+      function renderWorldPasses(now) {
+        if (window.WagonWorkshop?.isOpen) window.WagonWorkshop.render(now); // The wagon's barn replaces the world on screen.
+        else window.WorldRenderPipeline.renderFrame(now);
+      }
       window.WorldRenderPipeline.registerRenderScope({
         id: 'bandage-held-props', owner: 'bandage-system.js', order: 4500,
         suspend: () => window.BandageSystem?.suspendHeldVisuals?.(toolHolder, heldItemHolder),
@@ -35003,8 +35006,21 @@
         loadLivestock: _loadWorldLivestock,
         canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
         itemLabel: key => ITEM_DEFS[key]?.label || key,
+        creatureLabel: kind => CREATURE_DB[kind]?.label || kind,
+        isMountable: animal => !!CREATURE_DB[animal.kind]?.sprites && window.CreatureGenetics.creatureSizeTrait(animal.kind, animal.genotype).role === 'mount',
       });
       window.WagonUI?.init({ showToast });
+      window.WagonWorkshop?.init({ // The wagon's 3D editor, standing in its own barn (js/vehicles/wagon-workshop.js).
+        renderer, camera, TILE, wallBuilder: houseWallBuilder, showToast, openMenu, closeMenu,
+        holdPlayer: () => { // Same hold as a menu: the local player stops; single-player time stops with them. closeMenu releases it.
+          menuOpen = true; paused = true;
+          window.GameplayInputRouter?.cancelPhysical();
+          releaseShoulderSurfPointerLock();
+        },
+        markOutline: _markOutline,
+        makeCreatureEntity, updateCreatureAnimFrame, despawnCreature,
+        renderScene: scene => window.WorldRenderPipeline.renderStageScene(scene),
+      });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
         walkIntent: wagonBedWalkIntent,
@@ -35018,6 +35034,8 @@
         updateCreatureAnimFrame,
         despawnCreature,
         makeGenotype: kind => window.CreatureGenetics.makeDefaultGenotype(kind),
+        creatureLabel: kind => CREATURE_DB[kind]?.label || kind,
+        mountableKinds: () => Object.keys(CREATURE_DB).filter(kind => CREATURE_DB[kind].mountSpeed && window.CreatureGenetics.creatureSizeTrait(kind, { sizeClass: 'large' }).role === 'mount' && !CREATURE_DB[kind].hostile),
         tileSpeedAt,
         isShoulderSurfMode: () => activeCameraMode === SHOULDER_SURF_MODE,
         surfaceY: activeSurfaceYAtWorld,

@@ -12,7 +12,6 @@
   let leap = null;       // Ungrounded from the bed by a jump or roll; game.js physics owns the body until it comes down.
   const carry = { x: 0, z: 0, lastX: 0, lastZ: 0 }; // How fast the spot under a standing rider is moving, tiles per second.
   let draftKey = 'uumkaoii';
-  let ui = null;
   let heldBack = 0;      // Seconds the stick has been held back while already stopped, before reversing.
   let intent = 0;        // Where the driver is heading (the mount system's cruise heading).
   let presses = {};      // Accelerate / jump presses waiting for the next step.
@@ -26,11 +25,11 @@
   let rebase = false;
   let animPhase = 0;      // wagon rattle
   let fovKick = 0;
-  let lastHud = '';
   const debug = { spawnedIn: null, lastRefusal: null };
 
   const defs = () => window.VehicleDefs;
   const def = () => defs().wagon;
+  const draftFor = kind => defs().draftFor(kind, deps.creatureLabel(kind));
   const riding = () => seat !== null && !!rig;            // Seated.
   const standing = () => !!deck && !!rig;                 // Up in the bed.
   const aboard = () => riding() || standing();
@@ -406,7 +405,7 @@
     rig = {
       area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
       fx: buildSkidFx(),
-      sim: window.WagonSim.create(place.x, place.z, place.heading, def(), defs().drafts[owned?.kind || draftKey]),
+      sim: window.WagonSim.create(place.x, place.z, place.heading, def(), draftFor(owned?.kind || draftKey)),
       cargo: CARGO.map(() => null), anchors: null,
     };
     mountAnchors();
@@ -419,6 +418,20 @@
     return true;
   }
   const summon = (record, owned) => spawn(undefined, record, owned);
+
+  // The wagon standing still for the workshop (js/vehicles/wagon-workshop.js): +X forward, axle at the group origin,
+  // shafts reaching `lead` tiles past the hitch. The caller owns it and disposes it with disposeShowroom.
+  function buildShowroom(record, lead) {
+    const model = buildModel(record);
+    const shafts = buildShafts(lead + 0.55, record);
+    shafts.position.set(def().hitchToAxle, 0.6, 0);
+    model.group.add(shafts);
+    return model.group;
+  }
+  function disposeShowroom(group) {
+    group.parent?.remove(group);
+    group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+  }
 
   function releaseModel() {
     rig.scene.remove(rig.group);
@@ -440,7 +453,7 @@
     mountAnchors();
     if (owned.id !== rig.livestock?.id) {
       releaseAnimal();
-      rig.sim.draft = defs().drafts[owned.kind];
+      rig.sim.draft = draftFor(owned.kind);
       rig.animal = makeAnimal(rig.sim, owned);
     }
     rig.livestock = owned;
@@ -607,10 +620,10 @@
   function nextSeat() { if (riding()) { seat = (seat + 1) % def().seats.length; presses = {}; placeRider(); refreshHud(); } }
   function nextDraft() {
     if (rig?.record) return; // Owned wagons get their animal from the farm menu.
-    const keys = Object.keys(defs().drafts);
-    draftKey = keys[(keys.indexOf(draftKey) + 1) % keys.length];
+    const keys = deps.mountableKinds(); // The dev wagon tries every species that comes in a Large, rideable size.
+    draftKey = keys[(keys.indexOf(draftKey) + 1) % keys.length] || draftKey;
     if (rig) {
-      rig.sim.draft = defs().drafts[draftKey];
+      rig.sim.draft = draftFor(draftKey);
       releaseAnimal();
       rig.animal = makeAnimal(rig.sim);
       fitShafts();
@@ -856,34 +869,11 @@
     };
   }
 
-  // ── Status line ──────────────────────────────────────────────────
-  // Actions live on the Action 3 wheel; this only says who and what. Wheat uses the riding HUD.
-  function ensureUi() {
-    if (ui || typeof document === 'undefined') return;
-    const root = document.createElement('div');
-    root.id = 'wagonProtoHud';
-    root.style.cssText = 'position:fixed;left:50%;top:max(56px,env(safe-area-inset-top));transform:translateX(-50%);z-index:140;display:none;padding:6px 12px;border-radius:10px;background:rgba(12,17,12,.72);white-space:nowrap;font:600 13px system-ui,sans-serif;color:#f4ead2;pointer-events:none';
-    document.body.appendChild(root);
-    ui = { root };
-  }
-
+  // ── Riding HUD ───────────────────────────────────────────────────
+  // No status banner: actions live on the Action 3 wheel, and wheat uses the riding HUD.
   function refreshHud() {
-    ensureUi();
     const visible = !!rig && rig.area === deps.getCurrentArea();
-    const sim = rig?.sim;
-    window.Mounts?.showWheat?.(riding() && visible ? sim.wheat : null, !!sim?.boost);
-    if (!ui) return;
-    const pace = !sim ? '' : sim.air ? 'AIRBORNE!' : sim.drifting ? 'DRIFT!' : sim.speed < -0.05 ? 'Reverse'
-      : sim.speed < 0.05 ? 'Halt' : Math.abs(sim.roll) > 0.3 ? 'Squeezing!' : sim.boost > 0 ? 'Gallop' : 'Drive';
-    const text = !visible ? '' : standing()
-      ? `In the bed · Mount: ${deck.u > 0.1 ? 'sit' : 'hop off'} · ${pace}`
-      : riding()
-      ? `${def().seats[seat].label} · ${pace} · ${sim.onRoad ? 'road' : 'rough'} · ${rig.livestock?.name || sim.draft.label}`
-      : `${rig.record?.name || 'Wagon'} · ${rig.livestock?.name || sim.draft.label}`;
-    if (text === lastHud) return;
-    lastHud = text;
-    ui.root.style.display = visible ? 'block' : 'none';
-    ui.root.textContent = text;
+    window.Mounts?.showWheat?.(riding() && visible ? rig.sim.wheat : null, !!rig?.sim.boost);
   }
 
   function init(injected) {
@@ -896,7 +886,7 @@
   }
 
   window.WagonPrototype = {
-    init, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
+    init, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, refresh, remove, board, leave, nextSeat, nextDraft,
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
     get hitchedLivestockId() { return rig?.livestock?.id || null; },
