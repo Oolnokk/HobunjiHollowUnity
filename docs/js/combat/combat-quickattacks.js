@@ -474,8 +474,15 @@
       // A Hyped/Echoed attack lands twice: each strike applies its share of the bonus, stack counts rounded up.
       const hypedShare = () => attackContext.metadata?.feyHypedShare ?? 1;
       const echoBonuses = new Map(); // Target -> the bonus its first strike earned, repeated by the second.
+      const comboPursuit = window.Combat.comboData; // Reuse the combo knockback receipt authority.
+      const committedArea = deps.getCurrentArea(); // Never carry a chase to a different area.
+      const echoPaid = !mounted && attackContext.metadata?.feyHypedId; // No pursuit allocation or extra collision work for ordinary or mounted jabs.
+      let echoContacts = null; // Only real surviving primary victims can fund the paid follow-up.
 
       busyAction = window.AttackCommit.begin({
+        deferCompletionThroughEcho: true, // One paid jab owns both strikes and their recovery.
+        getFeyHypedPursuitContacts: () => echoContacts,
+        getFeyHypedPursuitPx: () => Math.max(0, comboPursuit?.livePursuitDistance?.(echoContacts, committedArea, deps.hostileObjects) ?? 0),
         onFeyHypedEchoTarget: target => echoBonuses.get(target)?.(),
         playerAttackTiming: true,
         windupS,
@@ -574,6 +581,7 @@
                 : secondaryFraction ? (secondaryFraction === 1 ? secondaryPackage.afflictions : secondaryPackage.halfAfflictions) : null;
             const hitAfflictions = masteryProc ? mergeEffectMaps(attackAfflictions, masteryAfflictions) : attackAfflictions;
             const impactDamage = mounted ? Math.round(damage * (window.Mounts?.mountedMeleeDamageMultiplier?.() || 1)) : damage; // Strike-frame carrier velocity, never desired speed.
+            const previousReceipt = echoPaid ? c._knockbackCollisionImpact : null, hitX = c.x, hitY = c.y; // Native displacement before the admitted jab.
             const applied = deps.damageCreature(c, impactDamage, deps.player.x, deps.player.y, knockbackPxS, {
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
               meleeContactVerified: true, beforeAcceptedHit,
@@ -585,6 +593,10 @@
               afflictionBonuses: hitAfflictions,
             });
             if (applied === false) continue;
+            if (echoPaid && comboPursuit?.pursuitTargetLive?.(c, committedArea)) {
+              echoContacts ||= new Map();
+              echoContacts.set(c, comboPursuit.landedKnockbackDistance(c, previousReceipt, hitX, hitY));
+            }
             const applyBonusDebuffs = () => {
               if (!masteryProc || !(c.health > 0)) return;
               for (const pack of bonusPackages) {
