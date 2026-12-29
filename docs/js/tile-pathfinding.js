@@ -24,30 +24,32 @@
     constructor() { this.items = []; }
     get size() { return this.items.length; }
     push(item, priority) {
-      this.items.push({ item, priority });
-      let i = this.items.length - 1;
+      const entry = { item, priority }; // Move the hole, not pairs of entries, at each heap level.
+      let i = this.items.length;
+      this.items.push(entry);
       while (i > 0) {
         const parent = (i - 1) >> 1;
-        if (this.items[parent].priority <= this.items[i].priority) break;
-        [this.items[parent], this.items[i]] = [this.items[i], this.items[parent]];
+        if (this.items[parent].priority <= priority) break;
+        this.items[i] = this.items[parent];
         i = parent;
       }
+      this.items[i] = entry;
     }
     pop() {
       const top = this.items[0];
       const last = this.items.pop();
       if (this.items.length) {
-        this.items[0] = last;
         let i = 0;
         for (;;) {
           const l = i * 2 + 1, r = i * 2 + 2;
-          let smallest = i;
-          if (l < this.items.length && this.items[l].priority < this.items[smallest].priority) smallest = l;
-          if (r < this.items.length && this.items[r].priority < this.items[smallest].priority) smallest = r;
-          if (smallest === i) break;
-          [this.items[smallest], this.items[i]] = [this.items[i], this.items[smallest]];
-          i = smallest;
+          let child = -1; // Match the original comparison order, including equal and non-finite priorities.
+          if (l < this.items.length && this.items[l].priority < last.priority) child = l;
+          if (r < this.items.length && this.items[r].priority < (child < 0 ? last.priority : this.items[child].priority)) child = r;
+          if (child < 0) break;
+          this.items[i] = this.items[child];
+          i = child;
         }
+        this.items[i] = last;
       }
       return top?.item;
     }

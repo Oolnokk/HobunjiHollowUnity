@@ -8,7 +8,7 @@
     "js/combat/combat-core.js?v=20261225h6e89851",
     "js/combat/lunge-trail-renderer.js?v=script-1ac46fbfc0bfd5b3",
     "js/combat/hook-flight-collision.js?v=20261227hfc3d6f4",
-    "js/combat/battle-barricades.js?v=20261228h0e522ff",
+    "js/combat/battle-barricades.js?v=20261229h3183bd3",
     "js/bandit-cave-barricades.js?v=1",
     "js/combat/battle-tactics.js?v=20261228h7815fd5",
     "js/combat/enemy-search-ai.js?v=20261227haa92d03",

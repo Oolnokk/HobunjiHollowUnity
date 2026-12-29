@@ -298,3 +298,13 @@ falls without a jump command. Both use the axle's actual world position and the 
 moving emitter through its existing directional audio scheduler. Removing the wagon or leaving its area stops
 the loop (including pending decodes). A skipped simulation frame (menu, dialogue or other movement lock)
 also stops the loop through the same audio scheduler. The wagon debug snapshot includes wheel-loop state and landing count.
+
+**Leaving by road.** A moving wagon with the local player aboard that reaches the travel spot at the end of a road
+takes itself, its animal, load and riders to the other map and keeps driving (`js/vehicles/wagon-road-crossing.js`
+for the geometry, `seekRoadEnd`/`finishCrossing` in `wagon-prototype.js`). It uses the same travel spots and gates
+as walking. An unattended wagon never leaves. Co-op riders are not handled yet.
+
+**Looking over the side.** Walking up to a standing wagon climbs its side like a barricade's back ramp and pulls the
+camera in. Walking and dodging never cross the side; a knockback or melee lunge heading into it tumbles the player
+over (`js/wall-tumble.js`, also used by barricades), from outside into the bed or from the bed out, and an
+intentional jump clears it.

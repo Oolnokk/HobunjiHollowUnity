@@ -102,7 +102,7 @@
     for (let i = 0; i < hidden.length; i++) hidden[i].visible = true;
     hidden.length = 0;
   }
-  function beginPass(scene, passMask) {
+  function beginPass(scene, passMask, protectedRoots = null) {
     restore(); // Never nest: a missed restore must not leave scenery hidden.
     if (!enabled || !scene?.children) return restore;
     const profile = measuring();
@@ -112,7 +112,7 @@
     const children = scene.children;
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
-      if (child.visible === false || !isStaticSceneryRoot(child)) continue;
+      if (child.visible === false || protectedRoots?.has(child) || !isStaticSceneryRoot(child)) continue;
       if (profile) measured.rootsTested++;
       const union = unions.get(child);
       if (!union) { stats.unknownFailOpen++; continue; }

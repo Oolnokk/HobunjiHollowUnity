@@ -290,7 +290,7 @@
     const localQuaternion = new THREE.Quaternion();
 
     rig.placeHandWorld = function scaleFreePlaceHandWorld(side, worldPosition, worldQuaternion, modelCalibration = null) {
-      const socket = cachedHandSocket(rig.group, side);
+      const socket = rig.getHandSocket?.(side) || cachedHandSocket(rig.group, side);
       if (!socket || !worldPosition || !worldQuaternion) return false;
       rig.applyToolCalibration?.(side, modelCalibration); // Preserve the frame driver's fourth calibration argument while this wrapper owns only world→local socket conversion.
       parent.updateWorldMatrix?.(true, false);

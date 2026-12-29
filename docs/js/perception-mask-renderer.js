@@ -199,7 +199,19 @@
         renderer.clear(true, false, false);
         renderer.autoClear = false;
         camera.layers.set(LAYER);
-        renderer.render(scene, camera);
+        const prune = window.AuxPassRootPrune; // Reuse the existing fail-open static scenery pruning shared by auxiliary passes.
+        if (prune?.isEnabled?.() && !prune.passActive?.()) {
+          const protectedRoots = new Set(); // Temporary layer swaps were not present when the cached layer unions were built.
+          for (const entry of swapped) {
+            let node = entry.mesh;
+            while (node.parent && node.parent !== scene) node = node.parent;
+            if (node.parent === scene) protectedRoots.add(node);
+          }
+          try {
+            prune.beginPass(scene, 1 << LAYER, protectedRoots);
+            renderer.render(scene, camera);
+          } finally { prune.restore(); }
+        } else renderer.render(scene, camera);
         maskRendered = true;
       } finally {
         // Protect preparation as well as drawing: a material/texture failure

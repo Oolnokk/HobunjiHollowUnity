@@ -2348,7 +2348,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const canonicalArt = imageForTint === _imageForTint && !layerImageOverrides
       && PORTRAIT_CW === cutoutApi.SIZE && PORTRAIT_CH === cutoutApi.SIZE;
     // Custom preview composers may be stateful: never skip or resample their draws.
-    const canonicalBreathing = !breathingComposer || breathingComposer === window.portraitBreathingComposer
+    const fixedBreathing = !!window.portraitBreathingComposer && !!breathingComposer && breathingComposer.hobunjiFixedBreathingOf === window.portraitBreathingComposer; // Authored quantized player poses, not arbitrary preview composers.
+    const canonicalBreathing = fixedBreathing || !breathingComposer || breathingComposer === window.portraitBreathingComposer
       || (breathingComposer.hobunjiStaticBreathingOf === window.portraitBreathingComposer && !breathingComposer.getInterpolatedPoints()); // GPU-breathing variant: the shared composer with the body warp removed.
     const preparedBreathing = canonicalArt && canonicalBreathing ? (() => {
       const points = breathingComposer?.getInterpolatedPoints(speciesId,gender,nowMs,breathingPhaseOffset,seatId) || null;
@@ -2363,15 +2364,21 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const validStaticDeform = staticDeform == null || (Array.isArray(staticDeform)
       && staticDeform.every(point => point == null || (Array.isArray(point)
         && point.every(value => value == null || Number.isFinite(value)))));
-    const preparedHood = beardKey && preparedBreathing && !preparedBreathing.points && authoredPolicy && validStaticDeform ? new Map() : null;
+    // Include the exact warp inputs consumed by drawPortraitLayerWarped.
+    // A step number alone is not enough: authored fields may change.
+    const points = preparedBreathing?.points; // Current prepared canonical warp, if any.
+    const fixedWarp = fixedBreathing && Array.isArray(points) && points.every(point =>
+      Array.isArray(point) && point.length === 2 && point.every(Number.isFinite))
+      ? [preparedBreathing.anim?.gridCols ?? 4, preparedBreathing.anim?.gridRows ?? 6, points] : null;
+    const preparedHood = beardKey && preparedBreathing && (!points || fixedWarp) && authoredPolicy && validStaticDeform ? new Map() : null;
     const hoodKey = preparedHood ? beardHoodLayerKey(hoodLayers,imgMap,resolveXform,preparedHood) : null;
     // Static deformation and every authoring permission value participate.
-    // Animated hoods always negotiate their current pixels; the unwarped
+    // Continuously animated hoods still negotiate their current pixels; the unwarped
     // beard can still reuse its pristine readback independently.
     let resultKey = null; // Unserializable authoring data must not break the original compositor.
     if (hoodKey) {
       try {
-        resultKey = JSON.stringify([beardHoodIdentity(cutoutApi),beardKey,hoodKey,staticDeform,
+        resultKey = JSON.stringify([beardHoodIdentity(cutoutApi),beardKey,hoodKey,staticDeform,fixedWarp,
           paintedBeardMask,whiskerMask,tuftRoots,beardAuthoring.requestMode,
           beardAuthoring.maxStretch,beardAuthoring.subdivision,beardAuthoring.aboveInfluence,
           beardAuthoring.belowInfluence,hoodPolicy]);
@@ -2413,7 +2420,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       // Reuse only the same canonical, static draw; dynamic hoods and custom
       // preview composers keep their fresh readbacks. Beard-specific policy
       // is deliberately absent from this pristine cloth key.
-      const clothKey = resultKey ? JSON.stringify([hoodKey,staticDeform]) : null;
+      const clothKey = resultKey ? JSON.stringify([hoodKey,staticDeform,fixedWarp]) : null;
       let pristineCloth = clothKey ? _BEARD_HOOD_CLOTH_CACHE.get(clothKey) : null;
       if (pristineCloth) _beardHoodPerf.clothReadHits++;
       else if (clothKey) {
