@@ -33,6 +33,8 @@ function run(read, assert) {
       A.hit(ctx,{target:t,actualDamage:10*share});return ctx;
     }
     function tick(hit=true){const a=pending.shift();assert.ok(a,'expected staged impact');hittable=hit;now+=200;
+      // Like combat-core, step the windup through any approach so a late chase can launch before impact.
+      if(a.approach){for(let i=1;i<=30;i++){a.t=a.approach.atS*i/30;a.approach.tick(a,a.approach.atS/30);}assert.ok(a.approach.ready(a),'approach resolves before impact');}
       const fire=()=>a.onStrike?.(a);if(a.data?.attackOutcome)R.withAttackOutcome(a.data.attackOutcome,fire);else R.resolveTrackedStrike(player,fire,()=>a.cancelled);
       if(a.attackContext?.causedAttackerProne)E.finishLivingGustImpact(a.attackContext);
       if(!a.cancelled){a.phase='done';a.onComplete?.(a);}return a;}
@@ -87,9 +89,10 @@ function run(read, assert) {
   z.pending[0].totalS=z.pending[0].windupS+.2; // Model a real visual recovery after the impact.
   z.tick(false);
   assert.equal(z.pending.length,1,'paid primary schedules exactly one echo');
-  assert.equal(echoLunges.at(-1)[1],z.pending[0].windupS,'combo echo movement finishes at impact, not after recovery');
-  assert.ok(echoLunges.at(-1)[1]<z.pending[0].totalS,'echo fixture has a nonzero recovery');
-  z.tick(true);assert.equal(echoHitConfirms,1,'real echo hit can fund the next aerial lunge');
+  const primaryLunges=echoLunges.length,echoLead=z.pending[0].windupS;
+  z.tick(true);
+  assert.equal(echoLunges.length,primaryLunges+1,'echo launches its own late chase');
+  assert.ok(echoLunges.at(-1)[1]>0&&echoLunges.at(-1)[1]<=echoLead/3+1e-9,'combo echo movement is a short burst that fits before impact');assert.equal(echoHitConfirms,1,'real echo hit can fund the next aerial lunge');
   assert.equal(z.hits.length,1);assert.equal(z.hits[0].o.feyHypedReplay,true);assert.ok(!z.R.hasRecentAttackMiss(z.player),'echo contact belongs to original paid outcome');
   assert.ok(z.toasts.at(-1).includes('hit'),'echo-only success appears in final feedback');
   z.R.removeAffliction(z.player,'hypedStamina',1000);z.abilities.swingCombo.onTap();z.tick(true);z.abilities.swingCombo.onTap();z.tick(true);
