@@ -4,7 +4,7 @@
 // Executes the shipped world render pipeline and checks which native renders would
 // re-walk the scene's matrices (three.js does that while scene.autoUpdate is true).
 // The main pass walks; the outline passes that redraw the same scene from the same
-// camera right after it (screen mask, shell, target, seam ID) reuse those matrices.
+// camera right after it (screen mask, shell, target, seam ID, Perception overlay) reuse those matrices.
 // A failed main pass, a target pass on another scene, and the A/B switch all fall
 // back to a normal walk, and scene.autoUpdate is always restored.
 
@@ -53,6 +53,17 @@ const passRender = (events, pass) => events.filter(e => e.kind === 'render' && e
     'the shell, target and seam-ID passes all draw');
   assert.deepEqual(walkingPasses(events), ['main:active'], 'shell, target and seam-ID passes reuse the main-pass matrices');
   assert.equal(h.farmScene.autoUpdate, true);
+}
+
+// Perception/Farmwork mask overlay redraws the whole scene after the composite: it reuses too, outlines on or off.
+for (const outlines of [true, false]) {
+  const h = setup('screen');
+  h.settings.outlines = outlines;
+  h.window.PerceptionMode = { renderOverlay: (renderer, scene, camera, withMatrices) => withMatrices(scene, () => renderer.render(scene, camera)) };
+  const events = h.frame();
+  assert.equal(passRender(events, 'perception').length, 1, 'the overlay mask still draws');
+  assert.deepEqual(walkingPasses(events), ['main:active'], `perception overlay reuses the main-pass matrices (outlines ${outlines})`);
+  assert.equal(h.activeScene.autoUpdate, true);
 }
 
 // Target pass on the farm while the main pass drew a zone: the farm was not walked this frame.

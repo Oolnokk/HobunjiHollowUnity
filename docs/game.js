@@ -12241,6 +12241,7 @@
         const supportFeetY = window.SupportLunge.startFeetY(player); // js/support-lunge.js
         window.SupportLunge.begin(player, supportFeetY);
         player.lunging = true;
+        window.PerceptionMode?.setActive(false); // Lunging drops Perception Mode (and its extra silhouette pass).
         player._lungeContact = false;
         player.lungeT = durationS;
         player.lungeDur = durationS;

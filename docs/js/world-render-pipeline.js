@@ -605,7 +605,8 @@
 
   // ── Main-pass matrix reuse ───────────────────────────────────────────
   // three.js re-walks every scene matrix on each render() while scene.autoUpdate is on. The
-  // pipeline's outline passes (shell / screen mask / target / seam ID) redraw the same scene from
+  // pipeline's outline passes (shell / screen mask / target / seam ID) and the Perception/Farmwork
+  // mask overlay redraw the same scene from
   // the same camera right after the main pass, so they draw with the matrices it just computed,
   // as the PNG-depth pass already does (png-plane-outline-occluder.js). outline-render-performance.js
   // has a sequence-based version of this, but it only opens on a MASK_ALL 'base' render, which the
@@ -1066,7 +1067,7 @@
     // Perception Mode silhouettes go on top of the finished composite so the
     // painterly/outline post-process can't smear them.
     pass('perception');
-    if (!stage) window.PerceptionMode?.renderOverlay(renderer, activeScene, camera);
+    if (!stage) window.PerceptionMode?.renderOverlay(renderer, activeScene, camera, withMainPassMatrices); // Its mask pass redraws the scene from the same camera.
     return screenInkBeforeAtmosphere;
   }
 
@@ -1102,7 +1103,7 @@
       finishScore?.(worldPresented);
     }
     pass('perception');
-    window.PerceptionMode?.renderOverlay(renderer, activeScene, camera);
+    window.PerceptionMode?.renderOverlay(renderer, activeScene, camera, withMainPassMatrices);
   }
 
   // ── init ────────────────────────────────────────────────────────────

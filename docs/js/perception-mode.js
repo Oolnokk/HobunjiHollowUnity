@@ -286,10 +286,12 @@
     if (count !== undefined) lastStats.infoLists = count;
   }
 
-  function renderOverlay(renderer, scene, camera) {
+  // withMatrices(scene, draw) is the pipeline's main-pass matrix reuse; applied only when a mask is drawn.
+  function renderOverlay(renderer, scene, camera, withMatrices = null) {
     lastStats.rendered = 0;
     if ((!active && !window.FarmworkUI?.isOpen?.()) || !targets.length || !renderer || !scene || !camera) return;
-    lastStats.rendered = maskRenderer.renderOverlay(renderer, scene, camera, targets);
+    const draw = () => maskRenderer.renderOverlay(renderer, scene, camera, targets);
+    lastStats.rendered = withMatrices ? withMatrices(scene, draw) : draw();
   }
 
   // ── Screen tint / indicator (DOM touched only on toggle) ──────────────
