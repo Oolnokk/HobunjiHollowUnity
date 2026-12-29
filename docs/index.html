@@ -357,6 +357,7 @@
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
   <link rel="stylesheet" href="gameplay-ui-theme.css?v=20261025fontpolicy2">
+  <link rel="stylesheet" href="wagon-workshop.css?v=1">
   <!-- Portrait system (ScratchbonesGame) -->
   <script>
     /* scratchbones-config uses repo-root paths; fix them for docs/ serving */
@@ -956,6 +957,7 @@
   <script src="js/vehicles/wagon-garage.js?v=20261229hdcab81e"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261229hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=1"></script>
+  <script src="js/vehicles/wagon-workshop.js?v=1"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
@@ -1825,7 +1827,7 @@
 
           <div class="farm-section" id="farmSectionWagons" aria-label="Wagons">
             <div class="settings-section-title">Wagons</div>
-            <div class="farm-note">Give each wagon a large animal, then hold the mount button outdoors to call it.</div>
+            <div class="farm-note">Give each wagon any Large mount to pull it, then hold the mount button outdoors to call it. The Workshop paints it.</div>
             <div id="farmWagonList" class="farm-list"></div>
           </div>
 
