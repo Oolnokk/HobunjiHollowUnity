@@ -188,8 +188,9 @@ const gameSource = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf
 const bedStart = gameSource.indexOf('function makePlacedBedInteractable(');
 const bedEnd = gameSource.indexOf('function getInteriorInteractableAt(', bedStart);
 assert.ok(bedStart >= 0 && bedEnd > bedStart);
+let ownedBedHome = null; // The actual bed callback uses the active household's authority.
 const bedCallback = vm.runInNewContext('(' + gameSource.slice(bedStart, bedEnd).trim() + ')', {
-  window: { HobunjiSleepPassageActionBridge: bridge, FarmAnimals: { isHarvesting: () => false }, Mounts: { rideState: 'none' } },
+  window: { FarmAccess: { ownsHome: id => id === ownedBedHome }, HobunjiSleepPassageActionBridge: bridge, FarmAnimals: { isHarvesting: () => false }, Mounts: { rideState: 'none' } },
   sitInteraction: false, dialogueOpen: false, furnitureHomeId: obj => obj.homeId || null,
 });
 for (const key of ['basicBed', 'doubleBed', 'bedroll']) {
@@ -201,6 +202,8 @@ for (const key of ['basicBed', 'doubleBed', 'bedroll']) {
   assert.equal(contexts.at(-1)?.bed?.key, key, 'the bed interactable passes its own descriptor (not whatever the provider says)');
 }
 passageOpen = false;
+assert.equal(bedCallback({ key: 'basicBed', homeId: 'home:resident' }, 'interior').onAction('obj_interact').ok, false);
+ownedBedHome = 'home:resident';
 bedCallback({ key: 'basicBed', homeId: 'home:resident' }, 'interior').onAction('obj_interact');
 assert.equal(contexts.at(-1)?.bed?.homeId, 'home:resident', 'the actual cabin bed identity reaches the sleep bridge');
 assert.doesNotMatch(gameSource, /function (?:sleepInBed|performSleepToMorning|bedSleepGate)\(/, 'no legacy automatic morning skip remains in gameplay');

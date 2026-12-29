@@ -28,7 +28,7 @@ function session(id) {
   const walkers=[], feeds=[], spawns=[];
   const W={__hobunjiPlayerProfile:profile,__hobunjiGameStarted:true,
     addEventListener(){}, CalendarSystem:{getRawDay:()=>200,getHour:()=>hour},
-    HousePieces:{cabinForHome:id=>id===homeId?{homeId}:null,debugPieceFeatures:()=>[
+    HousePieces:{cabinForHome:id=>id===homeId?{homeId,stage:'built'}:null,debugPieceFeatures:()=>[
       {homeId:null,features:[{type:'entrance',doorTile:'20,2',approachTile:'20,3'}]},
       {homeId,features:[{type:'entrance',doorTile:'7,5',approachTile:'7,6'}]},
     ]},NpcPathfinding:{isNpcTileWalkable:()=>true},
@@ -54,7 +54,7 @@ function session(id) {
   });
   W.RomanceSystem.restore(saved.romanceState);
   W.FamilyMeals.init({calendar:{day:200},homeId:access.householdHomeId,hasHousehold:access.hasHousehold,
-    furniture:scoped,ownsFurniture:item=>item.homeId===access.householdHomeId(),
+    furniture:scoped,ownsFurniture:item=>access.ownsHome(item.homeId),
     loadStore:()=>store,saveStore:next=>{store=next;return true;},commitStore:next=>{store=next;return true;},
     itemDefs:()=>({}),inventory:{},onFarm:()=>true,playerId:()=>id});
   return {W,walkers,feeds,spawns};

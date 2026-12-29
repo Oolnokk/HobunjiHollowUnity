@@ -41,7 +41,7 @@ function session(id, withPlots = false, withProduction = false) {
   };
   const W={__hobunjiGameStarted:true,__hobunjiPlayerProfile:profile,
     CalendarSystem:{getRawDay:()=>day,getHour:()=>hour,getAbsoluteGameHour:()=>day*24+hour,isInitialized:()=>true,getClockAuthority:()=> 'local'},
-    HousePieces:{cabinForHome:id=>id===home?{homeId:id}:null,getFixtureInventory:()=>[]},
+    HousePieces:{cabinForHome:id=>id===home?{homeId:id,stage:'built'}:null,getFixtureInventory:()=>[]},
     FormatUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x))},
     HobunjiCookingData:{categoryLabels:{},itemNameTokenOverrides:{},identityNameRules:{},effectPrefixVariants:{},processingTiers:{raw:{multiplier:1}},items:{},recipes},
     EffectBuffBar:{registerProvider(){},refresh(){}},addEventListener(){},InventoryStacks:{MAX_TOTAL:999},
