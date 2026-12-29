@@ -133,3 +133,58 @@ assert(custom.now <= ordinaryCustom.now + 6, 'each custom impact is doubled with
 assert.equal(custom.moves[1].cone.comboPursuitPx, 160);
 assert.equal(custom.moves[3].cone.comboPursuitPx, 160);
 console.log('Fey paired melee timing, recovery, pursuit, payment and quick-contact regression passed');
+
+// NPCs use the same actual staged core and echo motion scheduler, with their own motion adapter.
+function npcFixture(staminaId, { earlyContact = false, retire = false, cancel = false } = {}) {
+  let now = 0, hits = 0, done = false, cancelled = false, pursuitPx = 0;
+  const window = {}, player = {health:100}, npc = {health:100,areaId:'test'}, victim = {health:100,areaId:'test'};
+  const sandbox = {window, THREE:{MathUtils:{degToRad:n=>n*Math.PI/180}}, performance:{now:()=>now}, console};
+  const load = name => vm.runInNewContext(read(name),sandbox);
+  load('combat-core'); load('attack-commit'); load('fey-hyped-attacks');
+  const combat = window.Combat; combat.init({player,TILE:64});
+  const moves = [];
+  function start(distance, travelS, pursuit) {
+    moves.push({distance,travelS,pursuit});
+    Object.assign(npc,{_banditLunging:true,_banditLungeDistancePx:distance,_banditLungeDur:travelS,_banditLungeT:travelS,_banditLungeContact:false});
+    return true;
+  }
+  const hype = window.FeyHypedAttacks;
+  if (staminaId) hype.onStaminaSpent(npc,{consumed:[{id:staminaId,rawConsumed:8}]},{abilityId:'npcMelee',actionKind:'combatNpcMelee'});
+  const payment = hype.claimNpcMelee(npc);
+  const tempo = payment?.tempo ?? 1;
+  start(100,.2/tempo,0);
+  const opts = {
+    windupS:.2,strikeS:.08,recoverS:.06,
+    data:{isBandit:true,attacker:npc},feyHypedNpcTarget:victim,
+    feyHypedNpcMotion:{authoredPrimaryPx:100,getPursuitPx:()=>victim.health>0?pursuitPx:0,canLaunch:()=>victim.health>0,
+      start,ready:()=>!npc._banditLunging||npc._banditLungeContact,cancel:()=>{npc._banditLunging=false;}},
+    onStrike(){hits++;pursuitPx=160;},onComplete(){done=true;},onCancel(){done=true;cancelled=true;},
+  };
+  npc._banditAction = window.AttackCommit.driveByLunge(payment?hype.beginNpcMelee(npc,opts,payment):combat.beginStagedAction(opts),npc,tempo);
+  const first = npc._banditAction;
+  while (!done && now<2000) {
+    now++;
+    if (npc._banditLunging) {
+      if (earlyContact && moves.length===1) {npc._banditLunging=false;npc._banditLungeContact=true;}
+      else {npc._banditLungeT=Math.max(0,npc._banditLungeT-.001);if(npc._banditLungeT<1e-8)npc._banditLunging=false;}
+    }
+    combat.update(.001);
+    if (retire && npc._banditAction!==first) victim.health=0;
+    if (cancel && moves.length===2 && npc._banditLunging) npc._banditAction.cancel();
+  }
+  assert(done,'NPC finishes its staged pair');
+  return {now,hits,moves,cancelled,first,second:npc._banditAction};
+}
+for (const stamina of ['hypedStamina','echoedStamina']) {
+  for (const earlyContact of [false,true]) {
+    const single=npcFixture(null,{earlyContact}),pair=npcFixture(stamina,{earlyContact});
+    assert.equal(pair.hits,2,'NPC pair delivers two independently staged strikes');
+    assert(pair.now<=single.now+5,'NPC pair matches normal cadence: '+pair.now+' vs '+single.now);
+    assert.equal(pair.moves[1].pursuit,160,'NPC second burst chases the admitted primary hit');
+    assert(pair.moves[1].distance/pair.moves[1].travelS>=3*pair.moves[0].distance/pair.moves[0].travelS-1e-6,'NPC uses the same 3x minimum planned echo speed');
+    assert.equal(pair.first.recoverS,pair.second.recoverS,'NPC pair preserves half recoveries');
+  }
+}
+assert.equal(npcFixture('echoedStamina',{retire:true}).hits,1,'retired NPC target cannot receive a second strike');
+assert.equal(npcFixture('hypedStamina',{cancel:true}).cancelled,true,'cancelled NPC echo releases movement');
+console.log('Shared NPC staged cadence, early contact, pursuit and cancellation passed');
