@@ -535,7 +535,7 @@
       const dmg = Math.max(0, Number(event?.actualDamage) || 0);
       if (!dmg) return;
       const heavy = /charge|breaker|finisher|heavy/i.test(String(event?.abilityId || event?.attackCategory || ''));
-      hitStop(heavy ? 0.1 : 0.055);
+      hitStop(event?.isFlurry || event?.abilityId === 'acceleratingFlurry' ? 0.012 : heavy ? 0.1 : 0.055); // Fast held strikes retain impact feel without freezing most of their repeat interval.
       addTrauma(heavy ? 0.36 : 0.22); // trauma² scaling: ~8 mm on a normal hit, ~2 cm on a heavy one at the default boom.
     });
     window.WorldEvents?.on?.('blast', payload => {
