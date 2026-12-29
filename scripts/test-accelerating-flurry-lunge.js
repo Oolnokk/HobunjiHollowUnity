@@ -9,6 +9,7 @@ const tile = 64; // Test world tile size in pixels.
 const baseLunge = tile * 1.5; // Full ordinary combo step distance.
 const growth = 1.1; // Each accepted movement lunge increases the next budget by 10%.
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)), `${actual} != ${expected}`); // Iterative multiplication and exponentiation can round differently.
+let simulatedShove = 0; // Native knockback receipt used by the pursuit cases below.
 let denyLunge = false; // Simulate native aerial refusal without suppressing the attack.
 let time = 0, ability, staggered = false, mastery = 0, modifier = 1, hits = 0, rejected = false; // Controlled clock, registered ability, and runtime modifiers.
 const lunges = [], actions = [], contexts = [], costs = [], visuals = []; // Calls observed at real production dependency boundaries.
@@ -21,11 +22,11 @@ const deps = {
   triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual(duration, options) { visuals.push({ duration, options }); }, showToast() {}, awardWeaponMasteryXp() {},
   beginCombatLunge(distance, duration, hop, cone) { assert.equal(player.lunging, false); if (denyLunge) return false; lunges.push({ distance, duration, hop, cone }); player.lunging = true; return true; },
   getPlayerMeleeAimPitch: () => 0.25,
-  damageCreature(c, damage) { if (rejected) return false; c.health -= damage; return true; },
+  damageCreature(c, damage) { if (rejected) return false; c.health -= damage; if (simulatedShove > 0) c._knockbackCollisionImpact = { intendedPx: simulatedShove }; return true; },
 };
 const window = {
   Combat: {
-    deps, abilities: { register(id, value) { assert.equal(id, 'acceleratingFlurry'); ability = value; } },
+    deps, abilities: { register(id, value) { if (id === 'acceleratingFlurry') ability = value; } },
     isStaggered: () => staggered, setMovementSpeedMul() {},
     meleeHit(attacker, target, geometry) { assert.equal(attacker, player); assert.equal(geometry.pitch, 0.25); return true; },
     beginStagedAction: action => actions.push(action),
@@ -37,6 +38,7 @@ const window = {
   PlayerLunge: { confirmEnemyHit() { hits++; } },
 };
 require('./support/instant-attack-commit')(window);
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-combo.js', 'utf8'), { window, performance: { now: () => time * 1000 }, console });
 vm.runInNewContext(source, { window, performance: { now: () => time * 1000 }, console });
 window.Combat.applyFlurryConfig(config.flurry);
 vm.runInNewContext(fs.readFileSync('docs/js/combat/combo-maneuvers.js', 'utf8'), { window });
@@ -292,4 +294,111 @@ input.update(.002);
 assert.equal(costs.length, paidAtStart + 1, 'the repeat starts as soon as the new cadence is due');
 assert.ok(window.Combat.flurryDebug.snapshot().nextStrikeDelayS < firstInterval, 'the following strike still accelerates');
 input.pressEnd(1);
-console.log('Accelerating Flurry cadence, hold-start and per-strike lunge regression passed');
+// A landed strike funds exactly the next held lunge; a paid echo gets its own pursuit.
+actions.at(-1).onComplete();
+player.lunging = false;
+deps.combatBurstSpeedScale = 1;
+mastery = 0; modifier = 1; simulatedShove = 180;
+ability.onHoldStart();
+ability.onHoldUpdate();
+const pursuedPrimary = actions.at(-1);
+player.lunging = false;
+pursuedPrimary.onStrike();
+assert.equal(pursuedPrimary.deferCompletionThroughEcho, true);
+assert.equal(pursuedPrimary.getFeyHypedPursuitPx(), 180);
+assert.equal(pursuedPrimary.getFeyHypedPursuitContacts().get(target), 180);
+pursuedPrimary.onFeyHypedEchoHit(target, 240);
+assert.equal(pursuedPrimary.getFeyHypedPursuitPx(), 240);
+pursuedPrimary.onComplete();
+time += 1;
+ability.onHoldUpdate();
+near(lunges.at(-1).distance, baseLunge * growth + 240);
+assert.equal(lunges.at(-1).cone.comboPursuitPx, 240);
+assert.equal(lunges.at(-1).cone.comboPursuitContacts.get(target), 240);
+assert.equal(window.Combat.flurryDebug.snapshot().lastEarnedPursuitPx, 240);
+player.lunging = false;
+rejected = true;
+actions.at(-1).onStrike();
+actions.at(-1).onComplete();
+time += 1;
+ability.onHoldUpdate();
+near(lunges.at(-1).distance, baseLunge * growth ** 2);
+assert.equal(lunges.at(-1).cone.comboPursuit, undefined, 'a rejected hit cannot fund another lunge');
+player.lunging = false;
+rejected = false;
+actions.at(-1).onStrike();
+actions.at(-1).onComplete();
+target._downed = true;
+time += 1;
+ability.onHoldUpdate();
+near(lunges.at(-1).distance, baseLunge * growth ** 3);
+target._downed = false;
+player.lunging = false;
+actions.at(-1).onStrike();
+ability.onHoldEnd();
+ability.onHoldStart();
+actions.at(-1).onComplete();
+time += 1;
+ability.onHoldUpdate();
+near(lunges.at(-1).distance, baseLunge, 'a released hold cannot leak its old pursuit into a fresh flurry');
+ability.onHoldEnd();
+// Exercise the real Fey bridge for both stamina IDs, not just its callback contract.
+actions.at(-1).onComplete();
+player.lunging = false;
+delete window.FeyHypedAttacks;
+vm.runInNewContext(fs.readFileSync('docs/js/combat/fey-hyped-attacks.js', 'utf8'), { window, performance: { now: () => time * 1000 }, console });
+const fey = window.FeyHypedAttacks; // Production replay owner.
+window.CombatAttackEvents.prepare = context => {
+  context.modifiers = { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 };
+  fey.prepare(context);
+  return context;
+};
+window.CombatAttackEvents.hit = (context, patch) => fey.onHit({ ...context, ...patch, metadata: { ...context.metadata, ...patch.metadata } });
+for (const [staminaId, burstSpeed] of [['hypedStamina', 1], ['echoedStamina', 1], ['echoedStamina', 4]]) {
+  deps.combatBurstSpeedScale = burstSpeed; // The fast case falls below the old generic echo floor.
+  // Simulate one paid doubled strike, then an ordinary repeat.
+  const originalSpend = window.ResourceSystem.spendStamina;
+  window.ResourceSystem.spendStamina = (p, cost, reason, transaction) => {
+    originalSpend(p, cost);
+    fey.onStaminaSpent(p, { consumed: [{ id: staminaId, rawConsumed: 5 }] }, transaction);
+  };
+  ability.onHoldStart();
+  time += 1;
+  ability.onHoldUpdate();
+  const primary = actions.at(-1); // Actual wrapped stage.
+  primary.totalS = primary.windupS + primary.strikeS + primary.recoverS;
+  simulatedShove = 160;
+  player.lunging = false;
+  primary.onStrike();
+  primary.onComplete(primary);
+  const echo = actions.at(-1); // The production bridge creates this separate stage.
+  assert.notEqual(echo, primary);
+  assert.equal(echo.data.feyHypedReplay, true);
+  assert.equal(echo.useVisualRecovery, false);
+  near(primary.totalS, tripleCadence / burstSpeed / 2);
+  near(echo.windupS + echo.strikeS, tripleCadence / burstSpeed / 2);
+  near(primary.totalS + echo.windupS + echo.strikeS, tripleCadence / burstSpeed); // Exactly two impacts in one ordinary interval.
+
+  assert.equal(fey.isReplaying(player), true);
+  assert.equal(lunges.at(-1).cone.comboPursuitPx, 160);
+  assert.equal(lunges.at(-1).cone.comboPursuitContacts.get(target), 160);
+  assert.equal(lunges.at(-1).duration, echo.windupS);
+  const paidBefore = costs.length;
+  time += 1;
+  ability.onHoldUpdate();
+  assert.equal(costs.length, paidBefore, 'no third attack while either kind of echo is active');
+  player.lunging = false;
+  simulatedShove = 220;
+  echo.onStrike();
+  echo.onComplete();
+  assert.equal(fey.isReplaying(player), false);
+  window.ResourceSystem.spendStamina = originalSpend;
+  time += 1;
+  ability.onHoldUpdate();
+  near(lunges.at(-1).distance, baseLunge * growth + 220);
+  assert.equal(window.Combat.flurryDebug.snapshot().strikes, 2, 'a doubled attack does not restart the hold');
+  player.lunging = false;
+  actions.at(-1).onComplete(actions.at(-1));
+  ability.onHoldEnd();
+}
+console.log('Accelerating Flurry cadence, hold-start, per-strike and doubled-hit pursuit regression passed');
