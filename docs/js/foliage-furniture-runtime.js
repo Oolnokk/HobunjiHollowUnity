@@ -11,6 +11,7 @@
   const DEFAULT_SEAT_NORMAL_OFFSET = 0.01;
   const GENERATED_KIND_TO_FURNITURE = Object.freeze({ stump: 'chairstump', fallenLog: 'benchlog' });
   const recordsByMapId = new Map();
+  const footprintIndexes = new WeakMap(); // Generated records are fixed for their map lifetime; indexes expire with them.
   const objectsByMapId = new Map();
   const externalRecordsByMapId = new Map(); // Tracks camp-owned sitting logs separately so their actions and collision disappear on camp teardown.
   const spawnStatesByMapId = new Map();
@@ -217,16 +218,51 @@
     return objectsByMapId.get(mapId)?.get(`${Math.floor(col)},${Math.floor(row)}`) || null;
   }
 
+  function footprintIndex(records) {
+    let index = footprintIndexes.get(records);
+    if (index) return index;
+    index = { rows: new Map(), oversized: [], ids: new Set() }; // Only footprint candidates; authored physical bounds can extend outside these tiles.
+    for (const record of records) {
+      index.ids.add(String(record.id));
+      const x0 = Math.floor(record.col), z0 = Math.floor(record.row);
+      const x1 = Math.ceil(record.col + record.footprintW), z1 = Math.ceil(record.row + record.footprintD);
+      // Malformed or unusually large authored footprints retain the exact linear test.
+      if (![x0,z0,x1,z1].every(Number.isSafeInteger) || (x1-x0)*(z1-z0) > 64) {
+        index.oversized.push(record);
+        continue;
+      }
+      for (let row = z0; row < z1; row++) {
+        let columns = index.rows.get(row);
+        if (!columns) index.rows.set(row, columns = new Map());
+        for (let col = x0; col < x1; col++) {
+          let entries = columns.get(col);
+          if (!entries) columns.set(col, entries = []);
+          entries.push(record);
+        }
+      }
+    }
+    footprintIndexes.set(records, index);
+    return index;
+  }
+
   function blocksPoint(mapId, x, z, worldY=null, sharedAlreadyChecked=false) {
-    const live=collisionByMapId.get(mapId); // Preserve legacy footprint until the asynchronous physical seat proxy is ready.
-    const overlaps = record => {
-      const registered=live?.get(String(record.id));
-      if(registered){if(sharedAlreadyChecked)return false;const b=registered.bounds;return x>b.minX&&x<b.maxX&&z>b.minZ&&z<b.maxZ&&(!Number.isFinite(worldY)||(worldY>b.minY&&worldY<b.maxY));}
-      return x >= record.col && x < record.col + record.footprintW && z >= record.row && z < record.row + record.footprintD;
-    }; // Same collision footprint for natural logs and externally registered camp benches.
-    if (recordsForMap(mapId).some(overlaps)) return true;
-    for (const entry of externalRecordsByMapId.get(mapId)?.values() || []) {
-      if (overlaps(entry.record)) return true; // Avoids allocating another record array on every movement collision query.
+    const live = collisionByMapId.get(mapId); // Registered physical bounds replace, not supplement, legacy footprints.
+    const external = externalRecordsByMapId.get(mapId);
+    const index = footprintIndex(recordsForMap(mapId));
+    if (!sharedAlreadyChecked && live) {
+      // Live bounds can move or stick out of the footprint, so read them directly.
+      for (const [id, registered] of live) {
+        if (!index.ids.has(id) && !external?.has(id)) continue;
+        const b = registered.bounds;
+        if (x>b.minX&&x<b.maxX&&z>b.minZ&&z<b.maxZ&&(!Number.isFinite(worldY)||(worldY>b.minY&&worldY<b.maxY))) return true;
+      }
+    }
+    const overlaps = record => !live?.has(String(record.id))
+      && x >= record.col && x < record.col + record.footprintW && z >= record.row && z < record.row + record.footprintD;
+    const candidates = index.rows.get(Math.floor(z))?.get(Math.floor(x)); // Avoid scanning distant stumps/logs for each A* tile.
+    if (candidates?.some(overlaps) || index.oversized.some(overlaps)) return true;
+    for (const entry of external?.values() || []) {
+      if (overlaps(entry.record)) return true; // Camp records retain their exact live footprint.
     }
     return false;
   }

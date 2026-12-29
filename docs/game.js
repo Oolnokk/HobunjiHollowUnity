@@ -2013,10 +2013,13 @@
         };
       }
       window.PackRecent = createPackRecent();
+      let inventoryMembershipRevision = 0; // Item wheel membership validation; ordinary count changes do not invalidate it.
       const inventory = new Proxy({ ...STARTING_INVENTORY }, {
         set(target, key, value) {
           const before = Number(target[key]) || 0;
+          const wasOwned = typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0; // Wheel membership before assignment.
           const applied = Reflect.set(target, key, value);
+          if (applied && wasOwned !== (typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0)) inventoryMembershipRevision++;
           const delta = (Number(value) || 0) - before;
           if (applied && delta && window.__hobunjiGameStarted && typeof key === 'string' && key !== 'gold') {
             if (delta > 0) {
@@ -2038,9 +2041,21 @@
           return applied;
         },
         deleteProperty(target, key) {
+          const wasOwned = typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0; // Detect removal of a positive stack.
           const applied = Reflect.deleteProperty(target, key); // Direct stack deletions also retire their Recent entries.
+          if (applied && wasOwned) inventoryMembershipRevision++;
           if (applied && typeof key === 'string') window.PackRecent.forget('item', key);
           return applied;
+        },
+        setPrototypeOf(target, prototype) {
+          const applied = Reflect.setPrototypeOf(target, prototype); // Inherited setters can mutate the raw target without passing through the proxy.
+          if (applied) inventoryMembershipRevision = NaN;
+          return applied;
+        },
+        defineProperty(target, key, descriptor) {
+          const applied = Reflect.defineProperty(target, key, descriptor); // Rare descriptor-level edits must not bypass membership invalidation.
+          if (applied) inventoryMembershipRevision = ('get' in descriptor || 'set' in descriptor) ? NaN : inventoryMembershipRevision + 1;
+          return applied; // Accessors may change their value externally: disable revision caching thereafter.
         },
       });
 
@@ -3798,16 +3813,16 @@
       function furnitureBlocksMovementAt(area, x, z, worldY = null) {
         if (window.WorldCollision) {
           if (window.WorldCollision.blocksBox(area, x, z, 0, worldY)) return true;
-          return furnitureOnlyBlocksMovementAt(area, x, z, worldY, true);
+          return furnitureOnlyBlocksMovementAt(area, x, z, worldY, true, false, true); // The shared point query already tested registered foliage bounds.
         }
         if (window.AreaFootprintBlockers?.blocksBox(area, x, z, 0, worldY)) return true;
         return furnitureOnlyBlocksMovementAt(area, x, z, worldY);
       }
 
       // NPC sweeps already checked the whole footprint against structural providers.
-      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false, playerOnly = false) {
+      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false, playerOnly = false, sharedFoliageChecked = false) {
         if (!skipTable && window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
-        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)) return true;
+        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY, sharedFoliageChecked)) return true;
         if (interiorFurnitureObjects.some(obj => obj.area === area && !(playerOnly && window.FurnitureTableSystem?.ownsPlacement?.(area,obj.mesh)) && decorativeFurnitureBlocksPoint(obj, x, z))) return true;
         if (area === 'interior' && _derivedHearthMeshes.some(h => {
           const dx = x - h.cx, dz = z - h.cz;
@@ -7580,7 +7595,7 @@
             }
           }
           if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half)) return false;
-          if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true)) return false;
+          if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true, false, true)) return false; // Whole-footprint shared check above includes the center point.
         }
         // Map-boundary escarpments are airtight to creatures too (fromX/Y lets
         // one that is already standing on one walk off it).
@@ -20590,7 +20605,8 @@
         },
       }); // Physical Pack trinkets are registered into character Gear through an atomic transaction.
       window.InventoryWheelList.init({ inventory, ITEM_DEFS, inventoryItems, getInventoryStackKeys,
-        getManualHeldItem: () => manualHeldItem, getFrameSerial: () => gameFrameSerial });
+        getManualHeldItem: () => manualHeldItem, getFrameSerial: () => gameFrameSerial,
+        getMembershipRevision: () => inventoryMembershipRevision });
 
       function getActiveInventoryItem(stacks = getInventoryStackItems()) {
         // Used by planting, shipping-box quick deposit, HUD, and item scroll.

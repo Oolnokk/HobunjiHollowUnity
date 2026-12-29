@@ -480,9 +480,17 @@
         if ((az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az)) inside = !inside;
         if (half <= 0) continue;
         let enter = 0, exit = 1; // Clip the edge to the square.
-        for (const [from, delta, centre] of [[ax, bx - ax, x], [az, bz - az, z]]) {
-          if (!delta) { if (Math.abs(from - centre) >= half) exit = -1; continue; }
-          const t0 = (centre - half - from) / delta, t1 = (centre + half - from) / delta;
+        // Scalar slab clipping: no temporary axis arrays in the A* hot path.
+        const dx = bx - ax, dz = bz - az; // Segment direction on each axis.
+        if (!dx) { if (Math.abs(ax - x) >= half) exit = -1; }
+        else {
+          const t0 = (x - half - ax) / dx, t1 = (x + half - ax) / dx;
+          enter = Math.max(enter, Math.min(t0, t1));
+          exit = Math.min(exit, Math.max(t0, t1));
+        }
+        if (!dz) { if (Math.abs(az - z) >= half) exit = -1; }
+        else {
+          const t0 = (z - half - az) / dz, t1 = (z + half - az) / dz;
           enter = Math.max(enter, Math.min(t0, t1));
           exit = Math.min(exit, Math.max(t0, t1));
         }
@@ -1789,7 +1797,20 @@
       }
       mesh.matrixAutoUpdate = true;
     }
-    root.HousePieceGen.mergeStaticMeshes?.(plain);
+    if (root.HousePieceGen.mergeStaticMeshes?.(plain) === false) {
+      root.HousePieceGen.mergeStaticMeshes(plain, true); // A single unsupported draw must not prevent batching all compatible opaque masonry.
+    }
+    // Every placement below plain is baked once. Keep parent transforms live
+    // (including the leaning canopy), but don't recompose immutable local
+    // transforms on each main, shadow, depth and outline traversal.
+    plain.traverse(node => {
+      if (node.matrixAutoUpdate && node.updateMatrix === T.Object3D.prototype.updateMatrix
+          && node.onBeforeRender === T.Object3D.prototype.onBeforeRender
+          && node.onAfterRender === T.Object3D.prototype.onAfterRender) {
+        node.updateMatrix();
+        node.matrixAutoUpdate = false;
+      } // A custom transform/render hook retains its original live matrix behavior.
+    });
     group.add(plain);
     for (const { source, matrices, colors } of bricks.values()) {
       const mesh = new T.InstancedMesh(source.geometry, source.material, matrices.length);
@@ -1802,6 +1823,8 @@
       mesh.raycast = source.raycast;
       mesh.userData = { ...source.userData };
       root.InstancedMeshBounds?.tag(mesh);
+      mesh.updateMatrix(); // Instance transforms are already baked in group space.
+      mesh.matrixAutoUpdate = false;
       group.add(mesh);
     }
     return group;
@@ -2258,6 +2281,6 @@
   root.RuinedForts = { saplingSite, preparingArrival,
     petMap, igniteTorchMelee, igniteTorchSegment, doorLock, doorLocked, barDrawn: leverPulled, canReach, prepareRoof, roofObjectAt, doorPoint, doorActors, steer, init, tick, serialize, restore, floorHeightAt, settleInterior, decorateInterior, cameraObstacles, roofCameraWalls, sitesForZone, openSeatTier, recordDeath, makeMapData, isFortMapId, debugSnapshot,
     hasFort: zoneId => currentStates(zoneId).length > 0,
-    _test: { playerNear, hiddenChest, addBanners, leverSite, indoorLevers, roofLeverSites, planForMap, parapetFirePoints, sweepAbandoned, ABANDONED_DAYS, BLAZE_DAYS, blazeDay, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, roofPoint, railTops, addCanopies, canopyRoomProxy, parapetProxy },
+    _test: { batch, playerNear, hiddenChest, addBanners, leverSite, indoorLevers, roofLeverSites, planForMap, parapetFirePoints, sweepAbandoned, ABANDONED_DAYS, BLAZE_DAYS, blazeDay, rollBoards, BOARDS_CHANCE, player: () => deps?.getPlayer?.(), accessPlan, stashPlan, furnitureFor, purposesFor, torchSpots, vaultOre, indoorStashes, pullLever, trapSpots, SIZES, layout, localeDef, exteriorPieces, pieceRecord, buildExterior, addCanopies, INTERIOR, TOWER_INTERIOR, spawnPoints, towerLayout, shearHeight, planFor, canopySections, solidBoxes, wallCollision, roofPoint, railTops, addCanopies, canopyRoomProxy, parapetProxy },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

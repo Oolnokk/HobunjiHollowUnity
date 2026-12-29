@@ -94,6 +94,30 @@ for (let i = 0; i < 3; i++) { frame++; clock += 16; W.getStackItems(); W.getStac
 assert.equal(builds(), before + 3, 'per-frame rebuild with cross-frame reuse off');
 W.setCrossFrameEnabled(true);
 
+// Revision-backed callers need no inventory enumeration on a hot read; unknown
+// definitions are still discovered and add/remove operations invalidate within a frame.
+let revision = 0, enumerations = 0;
+const raw = { seedA: 2, unknown: 3, gold: 1 };
+const tracked = new Proxy(raw, {
+  ownKeys(target) { enumerations++; return Reflect.ownKeys(target); },
+  set(target,key,value) { if ((target[key]>0)!==(value>0)) revision++; target[key]=value; return true; },
+  deleteProperty(target,key) { if (target[key]>0) revision++; return Reflect.deleteProperty(target,key); },
+});
+W.init({inventory:tracked,ITEM_DEFS,inventoryItems,getInventoryStackKeys:()=>Object.keys(tracked).filter(k=>k!=='gold'&&ITEM_DEFS[k]&&tracked[k]>0),
+  getManualHeldItem:()=>null,getFrameSerial:()=>frame,getMembershipRevision:()=>revision});
+let cached=W.getStackItems(), enumerated=enumerations;
+tracked.seedA=4;
+assert.equal(W.getStackItems(),cached);
+assert.equal(enumerations,enumerated,'count-only changes do not enumerate the proxy');
+ITEM_DEFS.unknown={icon:'u',label:'Unknown'};
+assert.ok(keysOf(W.getStackItems()).includes('unknown'),'late definition is visible within the same frame');
+delete tracked.seedA;
+assert.ok(!keysOf(W.getStackItems()).includes('seedA'),'same-frame deletion invalidates');
+tracked.seedA=1;
+assert.ok(keysOf(W.getStackItems()).includes('seedA'),'same-frame addition invalidates');
+revision=NaN;
+raw.seedA=0;
+assert.ok(!keysOf(W.getStackItems()).includes('seedA'),'untrackable accessors retain live enumeration fallback');
 // Wiring: game.js's delegation and init(deps) are executed by test-gorkunash-frame-costs.js; index.html loads it first.
 const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
 assert.ok(html.indexOf('js/inventory-wheel-list.js?v=') > 0 && html.indexOf('js/inventory-wheel-list.js?v=') < html.indexOf('game.js?v='), 'loaded before game.js');
