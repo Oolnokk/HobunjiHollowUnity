@@ -6,16 +6,19 @@ const vm = require('node:vm'); // Runs the owners with controlled inventory, aud
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Inventory owner under test.
 const wheelSource = game.slice(game.indexOf('      function matchesPackCategory('), game.indexOf('      function getActiveInventoryItem(')); // Both list builders and the delegation to js/inventory-wheel-list.js (which owns the cache).
 const defs = { food: { label: 'Food' }, material: { label: 'Material' }, seed: { label: 'Seed' } }; // Mutable catalog exercises runtime registration.
-const stock = { food: 2, material: 4, gold: 99 }; // Count-only changes must not rebuild the wheel.
+const startingStock = { food: 2, material: 4, gold: 99 }; // Real game inventory proxy copies these starting quantities.
 const catalog = [{ key: 'food' }, { key: 'material' }, { key: 'seed' }]; // Authoritative display order, including non-wheel items.
 let eligibilityCalls = 0; // Counts expensive recipe classification across repeated consumers.
 let wheelClock = 0; // The wheel list's safety refresh (REFRESH_MS) runs on performance.now().
 const context = vm.createContext({
-  inventory: stock, ITEM_DEFS: defs, inventoryItems: catalog, gameFrameSerial: 1, manualHeldItem: null,
+  STARTING_INVENTORY: startingStock, ITEM_DEFS: defs, inventoryItems: catalog, gameFrameSerial: 1, manualHeldItem: null,
   performance: { now: () => wheelClock }, Map, Object,
-  window: { ItemProcessing: { isWheelEligible: key => { eligibilityCalls++; return key !== 'material'; } } },
+  window: { PackRecent: { forget() {} }, ItemProcessing: { isWheelEligible: key => { eligibilityCalls++; return key !== 'material'; } } },
 }); // Shared VM exposes real frame and manual-hold mutations below.
 vm.runInContext(fs.readFileSync('docs/js/inventory-wheel-list.js', 'utf8'), context); // Loaded before game.js, as in index.html.
+const proxySource = game.slice(game.indexOf('      let inventoryMembershipRevision ='),game.indexOf('      let gearInventory =')); // Exercise the real revision owner, not a mock counter.
+vm.runInContext(proxySource,context);
+const stock = vm.runInContext('inventory',context); // Direct test mutations go through the production proxy.
 vm.runInContext(wheelSource, context);
 const wheelList = context.window.InventoryWheelList;
 const wheel = () => vm.runInContext('getInventoryStackItems()', context); // Calls the real builder without exporting production internals.
@@ -24,9 +27,12 @@ assert.deepEqual(keys(), ['food']);
 const first = wheel(); // Stable array reused by the same frame's read-only consumers.
 for (let i = 0; i < 100; i++) assert.equal(wheel(), first);
 assert.equal(eligibilityCalls, 2, 'eligibility is evaluated once per owned item per unchanged frame');
+const initialRevision=vm.runInContext('inventoryMembershipRevision',context); // Verify the proxy does not mark quantity-only changes as new membership.
 stock.food--;
+assert.equal(vm.runInContext('inventoryMembershipRevision',context),initialRevision);
 assert.equal(wheel(), first, 'changing a positive count leaves list membership intact');
 stock.seed = 1;
+assert.equal(vm.runInContext('inventoryMembershipRevision',context),initialRevision+1);
 assert.deepEqual(keys(), ['food', 'seed'], 'a newly acquired stack is available in the same frame');
 stock.food = 0;
 assert.deepEqual(keys(), ['seed'], 'last-item consumption cannot leave a stale held item');
