@@ -176,7 +176,27 @@ assert.match(authoredRuntimeSource, /resetWarp\(group, warp\);\s*group\.updateMa
 assert.doesNotMatch(authoredRuntimeSource, /box\.setFromObject\(mesh\)/, 'warp centroid excludes descendant VFX instead of recursively measuring particle children');
 assert.match(authoredRuntimeSource, /box\.copy\(geometry\.boundingBox\)\.applyMatrix4\(mesh\.matrixWorld\)/, 'warp centroid measures each furniture part geometry in world space');
 assert.match(authoredRuntimeSource, /authored_furniture_emitter_/, 'runtime emitter meshes are named for Pixel Probe diagnostics');
-assert.match(gameSource, /kind: 'timed'[\s\S]{0,500}readyAtGameHour: now \+ durationHours/, 'squeezing persists an in-game-hour production job instead of granting its output immediately');
+// Execute the real station job codec; timed and aging now share one record
+// builder, so pinning the exact object-literal spelling used to fail.
+{
+  let hour = 40, checkpoint = null, station;
+  const factory = vm.runInNewContext(gameSource.slice(gameSource.indexOf('      function makeProcessingFurniture('),
+    gameSource.indexOf('      function placeProcessingFurniture(')) + '\nmakeProcessingFurniture;', {
+    window: {ItemProcessing:{gameHour:()=>hour}, FarmEditor:{saveFarmLayout(){checkpoint=JSON.parse(JSON.stringify(station.getJob()));return true;}}},
+    PROCESSING_FURNITURE_DEFS:{squeezer:{method:'squeezing',name:'Squeezing Vat'}}, AGING_METHODS:new Set(),
+    AUTHORED_FURNITURE_KEYS:new Set(), PROCESS_BURST_S:1, baseProcessingHours:()=>1,
+    scene:{add(){}}, buildFurnitureVisual:()=>({position:{set(){}},rotation:{}}), farmSurfaceYAtWorld:()=>0,
+    _markOutline(){}, _markFurnitureEdgeId(){},
+  });
+  station = factory(0,0,'squeezer');
+  const result = station.startTimedJob({outputs:[{key:'crownedPineNutOil',label:'Pine nut oil'}],inputStars:2,inputLabel:'Pine nuts'});
+  assert.equal(result.ok,true);
+  assert.equal(checkpoint.kind,'timed');
+  assert.equal(checkpoint.readyAtGameHour,41,'squeezing persists its in-game-hour deadline');
+  assert.equal(checkpoint.outputs[0].key,'crownedPineNutOil');
+  assert.equal(station.familyReady(),false,'new vat batch is not collectible immediately');
+  hour=41;assert.equal(station.familyReady(),true,'ready only after the world clock reaches its deadline');
+}
 assert.match(gameSource, /const started = startTimedJob\(outputs, inputStars, inputLabel\)/, 'manual nut, meat, and fish inputs start a timed squeezing job independently of visual authoring');
 assert.match(farmAnimalsSource, /function setVatWorkerPose\(/, 'assigned livestock are rendered at the live vat anchor during a batch');
 assert.match(farmAnimalsSource, /targetMatrix\.clone\(\)\.multiply\(staticPose\.gripMatrix\)\.multiply\(staticPose\.sizeMatrix\)/, 'live vat workers use the editor hierarchy: target × inverse scaled grip × size');
