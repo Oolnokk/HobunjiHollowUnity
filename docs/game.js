@@ -35005,6 +35005,7 @@
         saveWagons: list => window.WorldMetaStore.saveWagons(_tothalWorldId(), list),
         loadLivestock: _loadWorldLivestock,
         canManage: () => isFarmOwner() || hasFarmPermission('livestock'),
+        canSummon: () => hasFarmPermission('wagon'), // The owner holds every permission.
         itemLabel: key => ITEM_DEFS[key]?.label || key,
         creatureLabel: kind => CREATURE_DB[kind]?.label || kind,
         isMountable: animal => !!CREATURE_DB[animal.kind]?.sprites && window.CreatureGenetics.creatureSizeTrait(animal.kind, animal.genotype).role === 'mount',
@@ -35024,6 +35025,13 @@
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
       window.WagonPrototype?.init({
         walkIntent: wagonBedWalkIntent,
+        worldId: _tothalWorldId,
+        loadParked: () => window.WorldMetaStore.loadParkedWagon(_tothalWorldId()),
+        saveParked: value => window.WorldMetaStore.saveParkedWagon(_tothalWorldId(), value),
+        canSummon: () => hasFarmPermission('wagon'),
+        travelTo: (areaId, col, row) => startSceneTransition(() => areaId === 'farm' || areaId === 'town'
+          ? performTravel({ target: areaId, targetCol: col, targetRow: row }) : enterZone(areaId, col, row)),
+        snapCamera: () => _snapCameraTarget(),
         TILE,
         player,
         input,

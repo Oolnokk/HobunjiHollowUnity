@@ -263,6 +263,13 @@
         },
       },
       {
+        id: 'travel-wagon', icon: '🛞', label: window.WagonPrototype?.parked ? 'Travel to Wagon' : 'No Wagon Out',
+        disabled: !window.WagonPrototype?.parked,
+        onSelect: () => {
+          if (window.WagonPrototype.travel()) window.CompanionDowned?.reviveAll?.({ reason: 'travel-wagon', teleport: 'deferred' }); // Like camp: a downed companion rejoins you there.
+        },
+      },
+      {
         id: 'return-farm', icon: '🏡', label: 'Return to Farm', // Lands indoors by the bed, so it is useful from the yard too.
         onSelect: () => {
           window.CompanionDowned?.reviveAll?.({ reason: 'return-farm', teleport: 'deferred' }); // Teleporting to the farm revives a downed companion beside you.

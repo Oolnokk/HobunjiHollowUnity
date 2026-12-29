@@ -158,7 +158,10 @@
   }
 
   // ── Summoning ────────────────────────────────────────────────────
+  // Calling the wagon moves the farm's one portable base, so it takes the owner or a farmhand granted the wagon.
+  // Driving a wagon that is already out, and travelling to it, are open to everyone.
   function summon(id) {
+    if (!deps.canSummon()) { deps.showToast("Only the farm's owner or a permitted farmhand can call the wagon.", false); return false; }
     const wagon = get(id);
     if (!wagon) return false;
     const animal = animalFor(wagon);
@@ -174,5 +177,6 @@
   window.WagonGarage = {
     init, PARTS, SIDES, list, get, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
     setFinish, setDecal, preview, dye, summon, isHitched,
+    canSummon: () => !!deps?.canSummon(),
   };
 })();

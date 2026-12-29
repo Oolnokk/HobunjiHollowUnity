@@ -788,7 +788,7 @@
   // breeding pairs — separate from 'alterFarm' (till/plant/dig) since a
   // farmhand may be trusted with crops but not with the animals.
   function makeDefaultFarmhandPermissions() {
-    return { storage: false, plant: false, harvest: false, placeFurniture: false, alterFarm: false, livestock: false };
+    return { storage: false, plant: false, harvest: false, placeFurniture: false, alterFarm: false, livestock: false, wagon: false };
   }
 
   function makeDefaultWorld(characterId) {
@@ -825,7 +825,7 @@
   // Owner gets implicit full permissions; farmhands get whatever's been granted.
   function getFarmhandPermissions(world, characterId) {
     if (isWorldOwner(world, characterId)) {
-      return { storage: true, plant: true, harvest: true, placeFurniture: true, alterFarm: true, livestock: true };
+      return { storage: true, plant: true, harvest: true, placeFurniture: true, alterFarm: true, livestock: true, wagon: true };
     }
     return { ...makeDefaultFarmhandPermissions(), ...(getFarmhandEntry(world, characterId)?.permissions || {}) };
   }

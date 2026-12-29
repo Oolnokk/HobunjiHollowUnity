@@ -3,9 +3,20 @@
 Status: **phase 0 prototype only.** A dev-only box wagon (developer settings →
 Wagon Prototype; furniture-textured parts, real creature sprites in harness) drives on outdoor maps: gaits, hitch physics, collision, road
 speed, canter stamina, four seats and camera follow (`docs/js/vehicles/`,
-`scripts/test-wagon-sim.js`). It is not saved, has no final model or hitching, does not
+`scripts/test-wagon-sim.js`). It has no final model or hitching, does not
 block walkers and does not cross map exits. The fit check (0b) is not done.
 Numbers below and in `vehicle-defs.js` are starting values to tune by playing.
+
+**The parked wagon: a second portable base.** Only one wagon stands in the world. An owned one is saved with the
+world, not a character (`parkedWagon` in `WorldMetaStore`: wagon, animal, area, hinge position, heading), when it is
+called, when it comes to rest and every few seconds on a long drive; it is rebuilt when someone enters that area.
+Utilities → Travel to Wagon takes anyone there from anywhere. Calling it and sending it home need the world owner or a
+farmhand with the `wagon` permission (Farm → Farmhands → Call wagon); boarding and taking the reins are open to
+everyone. Calling another wagon moves the one presence in the world. The dev wagon is never saved. Cargo is not saved
+across a reload. When networking lands, the host must replicate `parkedWagon` and the rig to guests.
+
+**Unstuck.** Whoever holds the reins has it on the Action 3 wheel: the rig hops to nearby clear ground, turned toward
+the longest open run.
 
 **Owning and calling wagons.** Hold the mount button for the vehicle arch (wagons left, boats right and empty for
 now); tap still mounts. The carpenter sells wagons for gold, wood and copper bars (`VehicleDefs.wagon.cost`). Farm →
@@ -28,8 +39,8 @@ the pattern editor. A record is `{ patternId, pattern, dyeId, size }`; `pattern`
 A repaint is built off screen and swapped in once its atlases are ready, and ink changes only re-tint a cached mask.
 
 **Editing the chassis.** `config/vehicles/wagon-chassis.json` holds the hull, bed, boards and bench pieces (each with the `wagonGroup` it is painted as), the walkable
-bed area and the attachment points: seats (and which hold the reins), cargo spots, the wheel position, the hitch
-hinge and the shaft gap. Edit it in the furniture editor (`tools/furniture-avatar-author`) with the header's Wagon
+bed area and the attachment points: seats (and which hold the reins), cargo spots, each axle's wheel position, the hitch
+hinge and the shaft gap. A seat's `yaw` (degrees) turns the sitter; 180 faces back. Edit it in the furniture editor (`tools/furniture-avatar-author`) with the header's Wagon
 Chassis switch. The hitch and wheel points also set the sim's `hitchToAxle` and `wheelTrack`. Wheels, hitch and
 shaft meshes are still built in code, and `VehicleDefs.wagon.seats` is only the fallback.
 
@@ -37,7 +48,7 @@ shaft meshes are still built in code, and `VehicleDefs.wagon.seats` is only the 
 planted feet follow its pitch and roll; the leg IK reaches them while the body stays upright, and attacks and aim stay
 in world space. No gravity or lunge up there. A jump ungrounds you: the game's own air physics takes over from bed
 height with the wagon's momentum, and coming down over the bed stands you in it again, anywhere else puts you on the
-ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button sits you down (front) or hops you off.
+ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button sits you on a seat within reach, else hops you off.
 A driver who gets up leaves the animal carrying on at its pace. Four cargo spots take burdens: the normal drop action
 loads one when aboard or beside the wagon, pick-up takes it back, and sending a wagon home sets its load on the ground.
 Cargo lasts only as long as the wagon is out; it is not saved. All of this is local-player only: co-op will need deck
