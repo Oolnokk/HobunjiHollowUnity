@@ -22,6 +22,9 @@
     reverseSpeed: RUN * 0.3,
     // Self-steering round things in the way, and rolling onto its side to slip through gaps.
     assist: { reach: 2.6, rate: 2.2, narrowRadius: 0.36, rollSpeed: 7, hold: 0.45 },
+    // Wheels are sized to the draft animal (radius per tile of its standing height), and the whole cart sits that
+    // much lower, so a short animal is not dwarfed by it. `radius` is full size.
+    wheel: { radius: 0.42, min: 0.2, perHeight: 0.29 },
     wheelTrack: 1.52,      // Between the wheels; a low rock under one of them tips the wagon.
     beamHeight: 0.55,      // The drawbar the wagon rolls around.
     // Jump: animal, hitch and axle each leave the ground in turn and fall on their own, so both hinges see-saw.
@@ -57,13 +60,18 @@
     ],
   };
 
+  // Any Large mountable animal can pull (wagon-garage.js decides who); these are only the species tuned apart from
+  // the ordinary draft profile.
+  const draft = { speed: 1, accel: 1, stamina: 1, turn: 1 };
   const drafts = {
     uumkaoii: { label: "Uumkao'ii", speed: 0.88, accel: 0.8, stamina: 1.1, turn: 0.9 },
     nelk: { label: 'Nelk', speed: 1.12, accel: 1.25, stamina: 0.8, turn: 1.2 },
     grehlr: { label: 'Grehlr', speed: 0.96, accel: 1.1, stamina: 1.25, turn: 0.85 },
   };
 
-  const api = Object.freeze({ wagon, drafts });
+  const draftFor = (kind, label) => drafts[kind] || { label: label || kind, ...draft };
+
+  const api = Object.freeze({ wagon, drafts, draftFor });
   root.VehicleDefs = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -47,9 +47,14 @@
     const next = circles(state.def, x, z, heading, wagonHeading, state.roll);
     const open = (to, from, r, wheels) => !env.blocked(to.x, to.z, r, from.x, from.z, airY, wheels)
       || env.blocked(from.x, from.z, r, from.x, from.z, airY, wheels);
+    // The map's edge is never crossed: no jump height, squeeze or walking-out exception applies to it. Checked on
+    // the leading end only, so the tail swinging out over it cannot wedge the rig.
+    if (crossesEdge(env, next[0], now[0]) || (state.speed < 0 && crossesEdge(env, next[2], now[2]))) return false;
     if (!open(next[0], now[0], next[0].r, false)) return false;
     return state.speed >= 0 || open(next[1], now[1], 0.1, true);
   }
+
+  const crossesEdge = (env, to, from) => !!env.sealed?.(to.x, to.z, to.r) && !env.sealed(from.x, from.z, to.r);
 
   // A drift is only a flourish, so it does ask for room: the rear does not swing out through a wall.
   function swingClear(state, env, p) {
@@ -255,6 +260,7 @@
     for (const deflect of [0, 0.05, -0.05, 0.11, -0.11, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65]) {
       const x = state.ax + Math.cos(state.lead + deflect) * travel + (rail && !rail.alongX ? shift : 0);
       const z = state.az + Math.sin(state.lead + deflect) * travel + (rail?.alongX ? shift : 0);
+      if (crossesEdge(env, { x, z, r }, { x: state.ax, z: state.az })) continue;
       if (!stuck && env.blocked(x, z, r, state.ax, state.az, airY)) continue;
       state.lead = wrap(state.lead + clamp(deflect, -5 * dt, 5 * dt)); // Slides past; turns into it gradually.
       state.ax = x; state.az = z;

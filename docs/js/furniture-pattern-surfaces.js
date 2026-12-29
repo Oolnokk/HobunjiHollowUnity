@@ -7,7 +7,26 @@
   const CARVING_TRACK_MAX_MS = 90000; // A ruin torn down mid-carve must not leave a loading task (and every later loader) waiting forever.
   const ATLAS_QUANTUM_PX = 64; // Atlas edges round up to this step so similarly sized surfaces share one composited GPU tile.
   const textureCache = new WeakMap(); // Identical tiles share one GPU texture while any furniture material still uses it.
-  const tileCache = new Map(); // Bounded composite promises shared by identical pattern/palette definitions.
+  const tileCache = new Map(); // {pending, pixels} per identical pattern/palette/size, least recently used first.
+  // Bounded by memory, not count: a painted wagon alone uses dozens of small tiles, and a count limit made every
+  // rebuild recompose all of them.
+  const TILE_CACHE_PIXELS = 12 * 1024 * 1024;
+  let tileCachePixels = 0;
+  function cacheTile(key, pending, size) {
+    tileCache.set(key, { pending, pixels: size[0] * size[1] });
+    tileCachePixels += size[0] * size[1];
+    while (tileCachePixels > TILE_CACHE_PIXELS && tileCache.size > 1) dropTile(tileCache.keys().next().value);
+    pending.catch(() => dropTile(key));
+  }
+  function cachedTile(key) {
+    const hit = tileCache.get(key);
+    if (hit) { tileCache.delete(key); tileCache.set(key, hit); }
+    return hit?.pending;
+  }
+  function dropTile(key) {
+    const entry = tileCache.get(key);
+    if (entry && tileCache.delete(key)) tileCachePixels -= entry.pixels;
+  }
   const ruinSignalTextures = new Map(); // Keyed by resolved path: a ruin's tradition motif replaces the generic rune.
   let ruinSignalTexture = null; // Shared repository PNG rune used by interactive stone markings, never by the stone body.
   const ruinAwardTargets = new WeakMap(); // Maps visual-only ruin groups to their owning gameplay root without serializable object cycles.
@@ -236,7 +255,31 @@
     const patterns = placedPatterns(record, patternOverride, size); // Furniture previews share the canonical primary/overpass stack.
     if (patterns[1] && record.palette[2]) patterns[1] = { ...patterns[1], inkColorHex: record.palette[2] }; // The third dye is an instance placement color, not a mutation of a saved motif.
     const key = JSON.stringify([record.mode, record.palette, patterns, size, record.mode === 'engraving' ? [record.opacity,record.engravingCoreOpacity] : null]); // Scale/opacity belong to placement rather than the reusable tile pixels.
-    if (tileCache.has(key)) return tileCache.get(key);
+    const hit = cachedTile(key);
+    if (hit) return hit;
+    if (record.mode === 'paint') { // The slow part is the ink mask, which no colour changes; tinting it is instant.
+      const maskKey = JSON.stringify(['paint-mask', patterns.map(({ inkColorHex, ...shape }) => shape), size]);
+      let mask = cachedTile(maskKey);
+      if (!mask) {
+        const base = document.createElement('canvas');
+        base.width = size[0]; base.height = size[1];
+        const brush = base.getContext('2d');
+        brush.fillStyle = '#c0c0c0'; brush.fillRect(0, 0, base.width, base.height);
+        mask = compositor(base, patterns, record.palette[1], `furniture:${maskKey}`, base, 'woven-motif', { inkOnly: true, cache: false }); // Ink only: the surface shows between strokes.
+        cacheTile(maskKey, mask, size);
+      }
+      const tinted = mask.then(ink => {
+        const painted = document.createElement('canvas'); // Never mutate the cached mask.
+        painted.width = size[0]; painted.height = size[1];
+        const brush = painted.getContext('2d');
+        brush.drawImage(ink, 0, 0);
+        brush.globalCompositeOperation = 'source-in';
+        brush.fillStyle = record.palette[1]; brush.fillRect(0, 0, painted.width, painted.height);
+        return painted;
+      });
+      cacheTile(key, tinted, size);
+      return tinted;
+    }
     const pending = (async () => {
       const canvas = document.createElement('canvas'); // Solid dyed base provides the same opaque eligibility mask as cloth.
       canvas.width = size[0]; canvas.height = size[1];
@@ -250,7 +293,7 @@
       shading.getContext('2d').drawImage(canvas, 0, 0);
       ctx.fillStyle = record.palette[0]; ctx.fillRect(0, 0, canvas.width, canvas.height);
       if (backdrop) ctx.drawImage(dyedBackdrop(backdrop, record.backdrop, record.palette[0]), ...area);
-      const result = await compositor(canvas, patterns, record.palette[1], `furniture:${key}`, shading, 'woven-motif', {inkOnly: record.mode === 'engraving' || record.mode === 'paint', cache:false}); // 'paint' is opaque ink only, leaving the surface between strokes bare. // Use authored settings without an extra purpose-specific magnification.
+      const result = await compositor(canvas, patterns, record.palette[1], `furniture:${key}`, shading, 'woven-motif', {inkOnly: record.mode === 'engraving', cache:false});
       if (record.mode !== 'engraving') return result;
       const engraving = document.createElement('canvas'); // Never mutate the compositor's cached mask.
       engraving.width = canvas.width; engraving.height = canvas.height;
@@ -258,10 +301,8 @@
       const core = await compositor(canvas, patterns.map(entry=>({...entry,motifThinPx:finite(entry.motifThinPx,0)+2,renderRasterScale:size[2] || 1})), record.palette[1], `furniture-core:${key}`, shading, 'woven-motif', {inkOnly:true,cache:false}); // Exactly the authoring slider's two-source-pixel thinning, including inversion and frame/mesh transforms.
       return window.HobunjiSpritePngSurface.carveCanvas(engraving,core,{strokeOpacity:.65*Math.min(.5,record.opacity),coreOpacity:record.engravingCoreOpacity});
     })();
-    tileCache.set(key, pending);
-    if (tileCache.size > 24) tileCache.delete(tileCache.keys().next().value);
-    try { return await pending; }
-    catch (error) { tileCache.delete(key); throw error; }
+    cacheTile(key, pending, size);
+    return pending;
   }
 
   // Planar-region identity of a triangle (rounded normal + plane offset), in
