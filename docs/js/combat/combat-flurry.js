@@ -126,7 +126,7 @@
         lungePx: baseLungePx,
         isFlurry: true,
         flurryHitIndex: strikeIndex,
-        metadata: { attackAngle: strikeAngle, fundedTempo },
+        metadata: { attackAngle: strikeAngle, feyEchoYawOffset: dirSign * SIDE_OFFSET_DEG * Math.PI / 180, fundedTempo },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
       let damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
       let knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
