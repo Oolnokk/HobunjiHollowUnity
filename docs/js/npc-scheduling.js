@@ -723,9 +723,10 @@
   function resolveTargetOverride(rec) {
     if (!orderedTargetOverrides.length || !rec?.id) return null;
     let hasWalker = null; // Resolved lazily; most providers bail out on npc id first.
+    const context = { get hasExistingWalker() { if (hasWalker === null) hasWalker = hasExistingNpcWalker(rec); return hasWalker; } }; // Shared by every provider asked about this NPC.
     for (const [ownerId, {provider}] of orderedTargetOverrides) {
       try {
-        const target = provider(rec, { get hasExistingWalker() { if (hasWalker === null) hasWalker = hasExistingNpcWalker(rec); return hasWalker; } });
+        const target = provider(rec, context);
         if (target) return { ...target, area: deps.normalizeNpcArea(target.area), overrideOwner: ownerId };
       } catch (error) {
         console.warn('[schedule] target override failed', ownerId, rec.id, error);

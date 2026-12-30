@@ -303,7 +303,16 @@
       }
       syncScene = null;
       syncPairedAuxiliaries();
-      for (const key of records.keys()) if (!seenKeys.has(key)) disposeRecord(key); // Despawned/left characters release their helpers (Map iteration tolerates deletion).
+      for (const [key, record] of records) { // Map iteration tolerates deletion.
+        if (seenKeys.has(key)) continue;
+        // Not visited is not the same as gone: the view cull hides off-camera
+        // characters while the frame renders, and the clear-water sync runs in
+        // there. Disposing then rebuilt every hidden character's mesh and
+        // materials on every frame. A hidden one keeps its helper; a despawned,
+        // rebuilt or departed one releases it.
+        if (belongsToScene(record.source, activeScene)) record.depthMesh.visible = false;
+        else disposeRecord(key);
+      }
       return;
     }
 

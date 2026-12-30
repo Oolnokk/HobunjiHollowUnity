@@ -1,5 +1,30 @@
 # Performance investigation log
 
+## 29 Dec 2026: garbage collection pauses at festivals and in forts
+
+**Method.** Default WebGPU renderer (SwiftShader, draw calls no-ops), Chromium started with `--js-flags=--trace-gc`, no profiler attached while timing. Two runs per build, 60 s at the Gorkunash gathering, then 60 s in a fort in the same session. "Surviving garbage" is CDP heap sampling with `includeObjectsCollectedByMajorGC` only: what outlives a young collection and so brings on the next major one. Live memory by allocation site is the same sampler started before page load; a heap snapshot of this game runs an 8 GB machine out of memory.
+
+| | before (2 runs) | after (2 runs) |
+|---|---|---|
+| festival: surviving garbage per frame | 143 / 146 KB | 32 / 31 KB |
+| festival: frames in 60 s | 1056 / 899 | 1902 / 1502 |
+| festival: JS heap after a major collection | 218-219 / 217-219 MB | 187-196 / 191-193 MB |
+| fort: JS heap after a major collection | 358-386 / 402 MB | 285-309 / 331 MB |
+| fort: major pauses | 262, 88 / 133 ms | 153, 95 / 91 ms |
+
+There are only one to four major collections a minute, so the pause rows are a handful of samples. Festival major pauses (36-68 ms) did not get measurably shorter, and surviving garbage in the fort did not change (about 30-50 KB a frame).
+
+**Changed.**
+- **`cloud-forest-avatar-depth-occluder.js` rebuilt a mesh and its materials for every town NPC on every frame.** The view cull hides off-camera characters while the frame renders; the clear-water sync ran inside that window, took them for departed and disposed their helpers, and the next frame built them again. A character that is still in the scene now keeps its helper, undrawn.
+- **`makeTerrainHeightSampler`** kept each terrain triangle as four arrays/objects plus string-keyed lists: 47 MB for one zone. Flat typed arrays now; 2.4 million random queries gave identical answers, slightly faster.
+- **The map generator** kept the last zone's working tiles (about 17 MB) for the session.
+- **The tribes' zone views** store only what differs from plain ground.
+- Shoulder sampling and NPC walk sweeps cleared a `Set`/`Map` per call. `clear()` drops the storage, so each call regrew it; both reuse fixed storage now.
+
+**Correction.** The entry below gave 70-260 ms for major collections. That was with the CPU profiler attached, which makes them several times slower at a festival.
+
+**Seen, not changed.** Frames of 0.8-1.2 s in the first minute at a festival and 1.4-1.8 s after entering a fort appear on both builds and are not garbage collection; not attributed yet. Largest live structures left in a fort session: the tribes' zone views, the merged zone grids, the exported zone layouts, three.js materials. three.js' own uniform updates are now the largest source of surviving garbage.
+
 ## 29 Dec 2026: character simulation inside forts and at town festivals
 
 Two paired headless runs per build (main a1f0675 against this change): Gorkunash gathering on a rainy afternoon with 16-17 guests in town, then a fight inside a ruined fort. WebGL renderer with the GL draw calls replaced by no-ops, so the numbers are CPU time only and frame-throttled work runs at a realistic rate. Worlds and garrisons differ per run; whole-frame totals are noisy, the per-system rows are not.
@@ -29,7 +54,7 @@ Same inputs, same page, seeded town queries, identical results before and after 
 - Species names are normalized once instead of on every hand and foot matrix update.
 - The Boney Shinjimi house search retried a failed 420-tile search every frame; once a second now.
 
-**Seen, not changed.** Guests' pants and legs (`updateWithPants`, 2-3 ms with a crowd) are the largest remaining simulation cost. A single wide path search can still take 15-30 ms: the 4 ms budget only decides whether another may start. Major garbage collections (70-260 ms) remain the worst single frames in both scenes.
+**Seen, not changed.** Guests' pants and legs (`updateWithPants`, 2-3 ms with a crowd) are the largest remaining simulation cost. A single wide path search can still take 15-30 ms: the 4 ms budget only decides whether another may start. Major garbage collections remain among the worst single frames; the 70-260 ms seen here were inflated by the CPU profiler (see the entry above).
 
 **Trap.** Headless Chromium stalls every fetch once six audio elements hold the connection pool; the fort loading screen then sits at 20% on either build. Serve 404 for audio files.
 

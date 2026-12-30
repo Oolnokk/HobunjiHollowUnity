@@ -179,7 +179,18 @@
   // A sweep samples every ~0.16 tiles, so it asks about each tile it crosses
   // several times. Tiles cannot change during one synchronous sweep; searches
   // that already share a tile cache keep their own.
-  const sweepTileCache = new Map();
+  // Direct-mapped and stamped, so starting a sweep allocates nothing (Map.clear()
+  // drops the table and regrows it). Two tiles sharing a slot are just asked again.
+  const SWEEP_SLOTS = 256;
+  const sweepKeys = new Int32Array(SWEEP_SLOTS), sweepStamps = new Int32Array(SWEEP_SLOTS), sweepClear = new Uint8Array(SWEEP_SLOTS);
+  let sweepStamp = 0;
+  const sweepSlot = key => ((key >> 16) * 31 + key) & (SWEEP_SLOTS - 1);
+  const sweepTileCache = {
+    begin() { sweepStamp = (sweepStamp + 1) | 0; return this; },
+    has(key) { const slot = sweepSlot(key); return sweepStamps[slot] === sweepStamp && sweepKeys[slot] === key; },
+    get(key) { return sweepClear[sweepSlot(key)] === 1; },
+    set(key, clear) { const slot = sweepSlot(key); sweepKeys[slot] = key; sweepStamps[slot] = sweepStamp; sweepClear[slot] = clear ? 1 : 0; },
+  };
 
   function canNpcTraverse(area, fromX, fromZ, toX, toZ, {
     ignoreFurnitureAtEnd = false,
@@ -189,7 +200,7 @@
     structuralTileCache = null,
   } = {}, knownClearCenters = false) {
     if (!deps || !Number.isFinite(fromX) || !Number.isFinite(fromZ) || !Number.isFinite(toX) || !Number.isFinite(toZ)) return false;
-    if (!structuralTileCache) { sweepTileCache.clear(); structuralTileCache = sweepTileCache; }
+    if (!structuralTileCache) structuralTileCache = sweepTileCache.begin();
     const dist = Math.hypot(toX - fromX, toZ - fromZ);
     const configuredStep = Number(deps.npcMovementConfig().beelineSampleStepTiles);
     const collisionRadius = npcCollisionRadiusTiles(); // Reused by every sweep sample rather than rereading NPC settings per position.

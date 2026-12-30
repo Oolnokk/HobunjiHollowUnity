@@ -593,6 +593,17 @@
   }
 
 
+  // Two tribes keep a view of every zone, tens of thousands of tiles each, and
+  // nearly all of them are plain ground. What plain ground lacks is answered by
+  // the prototype, so such a tile stores three values instead of twelve.
+  function ViewTile(height, terrain) {
+    this.height = height;
+    this.terrain = terrain;
+    this.occupiedBy = null;
+  }
+  Object.assign(ViewTile.prototype, { water: false, path: false, ramp: false, waterfall: false, rockKind: null, boulderId: null,
+    generatedObjectId: null, generatedObjectType: null, borderEscarpment: false });
+
   function buildZoneView(zoneId, layout) {
     if (!layout?.cols || !layout?.rows || !combatDeps) return null;
     const cols = layout.cols, rows = layout.rows;
@@ -602,20 +613,16 @@
       if (!(source.r >= 0 && source.r < rows && source.c >= 0 && source.c < cols)) continue;
       const rockKind = source.rockKind || (source.type === combatDeps.TileType?.ROCK ? source.generatedObjectType : null); // Some generated layouts retain object type but derive rockKind only when the live grid is built.
       const boulderId = source.boulderId || (rockKind === 'undiggableBoulder' ? source.generatedObjectId : null); // The source object ID groups every tile of a boulder even before live-grid rendering adds its map prefix.
-      const tile = {
-        height: source.elevTier || 0,
-        water: !!combatDeps.WATERWAY_TYPES?.has?.(source.type),
-        path: source.type === combatDeps.TileType?.PATH,
-        ramp: source.type === combatDeps.TileType?.RAMP || !!source.incline,
-        waterfall: source.type === combatDeps.TileType?.WATERFALL,
-        terrain: source.type,
-        rockKind: rockKind || null, // Retains the true source rock classification through reversible camp placement.
-        boulderId: boulderId || null, // Identifies the whole generated boulder even when its original layout has not acquired a runtime boulderId.
-        generatedObjectId: source.generatedObjectId || null, // Source resource identity required for restoration when a chief camp migrates.
-        generatedObjectType: source.generatedObjectType || null, // Resource kind is carried separately from the live grid's rockKind.
-        borderEscarpment: !!(source.borderEscarpment || source.mapBoundary), // Map-boundary rock/cliff walls are never bulldozed by a fallback camp.
-        occupiedBy: null,
-      };
+      const tile = new ViewTile(source.elevTier || 0, source.type);
+      if (combatDeps.WATERWAY_TYPES?.has?.(source.type)) tile.water = true;
+      if (source.type === combatDeps.TileType?.PATH) tile.path = true;
+      if (source.type === combatDeps.TileType?.RAMP || source.incline) tile.ramp = true;
+      if (source.type === combatDeps.TileType?.WATERFALL) tile.waterfall = true;
+      if (rockKind) tile.rockKind = rockKind; // Retains the true source rock classification through reversible camp placement.
+      if (boulderId) tile.boulderId = boulderId; // Identifies the whole generated boulder even when its original layout has not acquired a runtime boulderId.
+      if (source.generatedObjectId) tile.generatedObjectId = source.generatedObjectId; // Source resource identity required for restoration when a chief camp migrates.
+      if (source.generatedObjectType) tile.generatedObjectType = source.generatedObjectType; // Resource kind is carried separately from the live grid's rockKind.
+      if (source.borderEscarpment || source.mapBoundary) tile.borderEscarpment = true; // Map-boundary rock/cliff walls are never bulldozed by a fallback camp.
       tiles[source.r][source.c] = tile;
       const ordinaryRock = source.type === combatDeps.TileType?.ROCK && (!!boulderId || ['diggableRockOre', 'rockOutcrop', 'resourceNode'].includes(rockKind)); // Only identified replaceable rocks are ordinary camp clutter; untyped cliff rock stays protected.
       if (source.type === combatDeps.TileType?.SHRUB || ordinaryRock) {

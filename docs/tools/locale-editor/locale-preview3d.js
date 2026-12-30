@@ -191,7 +191,7 @@
     await loadScript('../../js/wilderness-roads.js', () => !!window.WildernessRoads?.planCorridor); // The generator reserves road corridors with it.
     await loadScript('../../js/wilderness-placement-rules.js?v=20261226hb67036d', () => !!window.WildernessPlacementRules?.sourceAreaFree);
     await loadScript('../../js/den-cliff-placement.js?v=20261201placement3', () => !!window.DenCliffPlacement?.findSites); // Den-entrance templates fit dens into cliffs inside the generator.
-    await loadScript('../../js/wilderness-map-generator.js?v=20261229h2d1c29e', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
+    await loadScript('../../js/wilderness-map-generator.js?v=20261230hcd71cdd', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
     await loadScript('../../js/wilderness-object-footprints.js?v=20261226he956e14', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
     await loadScript('../../js/locale-terrain-placement.js?v=20261229hc87acfe', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);

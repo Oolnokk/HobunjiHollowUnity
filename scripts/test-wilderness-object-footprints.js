@@ -191,12 +191,16 @@ assert.equal(occupant(banditView,15,9).localeMeta,true,'bandits must avoid outly
 assert.equal(banditView.sourceLayout,campMap,'the bandit temporary view shares the original layout reservations');
 
 const tribeSource = fs.readFileSync('docs/js/porakaneki-camps-runtime.js','utf8');
-const tribeViewSource = tribeSource.slice(tribeSource.indexOf('  function buildZoneView(zoneId, layout) {'),
-  tribeSource.indexOf('\n  const MIN_HUNTER_SEPARATION_TILES',tribeSource.indexOf('  function buildZoneView(zoneId, layout) {')));
-assert(tribeViewSource.startsWith('  function buildZoneView'), 'the production tribal view builder is still discoverable');
-const tribeView = vm.runInNewContext('('+tribeViewSource.trim()+')',{
+const tribeViewStart = tribeSource.indexOf('  function ViewTile('); // The tile type sits directly above the builder that uses it.
+const tribeViewSource = tribeSource.slice(tribeViewStart, tribeSource.indexOf('\n  const MIN_HUNTER_SEPARATION_TILES', tribeViewStart));
+assert(tribeViewStart > 0 && tribeViewSource.includes('  function buildZoneView(zoneId, layout) {'), 'the production tribal view builder is still discoverable');
+const tribeView = vm.runInNewContext('(() => {'+tribeViewSource+'\nreturn buildZoneView; })()',{
   combatDeps:{WATERWAY_TYPES:new Set(),TileType:tileTypes,EXTERIOR_ZONES:{}},KEY:'porakaneki',window:campBrowser
 })('map_test',campMap);
+for (const row of tribeView.tiles) for (const tile of row) if (tile) { // Plain ground answers every question a camp asks of a tile, never undefined.
+  for (const flag of ['water','path','ramp','waterfall','borderEscarpment']) assert.equal(typeof tile[flag],'boolean',flag);
+  for (const id of ['rockKind','boulderId','generatedObjectId','generatedObjectType']) assert(tile[id] === null || typeof tile[id] === 'string',id);
+}
 assert.equal(occupant(tribeView,9,9).localeMeta,true,'tribal tents cannot occupy an authored floor');
 assert.equal(occupant(tribeView,15,9).localeMeta,true,'tribal tents cannot occupy outlying locale props');
 assert.equal(tribeView.sourceLayout,campMap,'the tribal view retains the same original layout identity');
