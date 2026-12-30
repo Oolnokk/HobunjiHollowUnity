@@ -38,12 +38,8 @@
   const get = id => list().find(wagon => wagon.id === id) || null;
   // Update only cargo on the latest garage records; a paint or animal edit
   // must never overwrite a cargo snapshot (or vice versa).
-  function saveCargo(id, cargo) {
-    const wagons = list();
-    const wagon = wagons.find(entry => entry.id === id);
-    if (!wagon) return false;
-    wagon.cargo = cargo;
-    return deps.saveWagons(wagons);
+  function saveCargo(worldId, id, cargo, source = null) {
+    return window.WorldMetaStore.saveWagonCargo(worldId, id, cargo, source);
   }
   const fail = message => ({ ok: false, message });
 
@@ -108,16 +104,19 @@
   const animalFor = wagon => (wagon?.livestockId && candidates().find(animal => animal.id === wagon.livestockId)) || null;
 
   function assign(id, livestockId) {
-    return edit(id, (wagon, wagons) => {
+    const displaced = []; // Refresh displaced wagons only after the garage write succeeds.
+    const result = edit(id, (wagon, wagons) => {
       if (livestockId && !candidates().some(animal => animal.id === livestockId)) return fail('That animal cannot pull a wagon.');
       for (const other of wagons) {
         if (other !== wagon && livestockId && other.livestockId === livestockId) { // One animal, one wagon.
           other.livestockId = null;
-          window.WagonPrototype?.refresh(other);
+          displaced.push(other);
         }
       }
       wagon.livestockId = livestockId || null;
     });
+    if (result.ok) displaced.forEach(other => window.WagonPrototype?.refresh(other));
+    return result;
   }
 
   const owns = dyeId => !!window.DyeSystem?.owns?.(dyeId);

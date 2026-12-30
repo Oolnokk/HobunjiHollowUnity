@@ -32,13 +32,18 @@ class Box3 {
   constructor() { this.min=new Vector3(); }
   setFromObject(o) { o.getWorldPosition(this.min); return this; }
 }
-const initial = () => ({wagons:[{id:'a',name:'A'},{id:'b',name:'B'}],storage:new Map(),writes:0});
+const initial = () => ({
+  meta:{worlds:[{id:'test',wagons:[{id:'a',name:'A'},{id:'b',name:'B'}]}]},
+  get wagons(){return this.meta.worlds[0].wagons;},
+  storage:new Map(),writes:0,failMetaWrites:false,
+});
 function boot(memory) {
-  let scene=new Group(), area='farm', now=1000, loadGate=null;
+  let scene=new Group(), area='farm', now=1000, loadGate=null, cycle=1;
   const player={x:10,y:10};
   const window = {
     THREE:{Group,Vector3,Box3},
     __hobunjiPlayerProfile:{worldId:'test'},
+    CalendarSystem:{tothalCycle:()=>cycle},
     GridTileAccessors:{getCurrentArea:()=>area,getActiveScene:()=>scene},
     Combat:{deps:{player,TILE:1,getCurrentArea:()=>area,getActiveScene:()=>scene}},
     AuthoredFurniture:{
@@ -48,10 +53,22 @@ function boot(memory) {
   };
   const context=vm.createContext({
     window, console, structuredClone, performance:{now:()=>now},
-    localStorage:{getItem:k=>memory.storage.get(k)||null,setItem:(k,v)=>memory.storage.set(k,v)},
+    localStorage:{
+      getItem:k=>k==='hobunjiSaveMeta'?JSON.stringify(memory.meta):memory.storage.get(k)||null,
+      setItem(k,v){
+        if(k==='hobunjiSaveMeta'){
+          if(memory.failMetaWrites)throw Error('storage quota');
+          memory.meta=JSON.parse(v);memory.writes++;
+        }else memory.storage.set(k,v);
+      },
+    },
   });
-  for(const file of ['docs/js/shattercasks.js','docs/js/vehicles/vehicle-defs.js','docs/js/vehicles/wagon-sim.js',
-    'docs/js/vehicles/wagon-deck.js','docs/js/vehicles/wagon-garage.js','docs/js/crate-piles.js'])vm.runInContext(read(file),context);
+  for(const file of ['docs/js/world-meta-store.js','docs/js/vehicles/vehicle-defs.js','docs/js/vehicles/wagon-sim.js',
+    'docs/js/vehicles/wagon-deck.js','docs/js/vehicles/wagon-garage.js'])vm.runInContext(read(file),context);
+  vm.runInContext(read('docs/js/shattercasks.js').replace(/\}\)\(\);\s*$/, `
+    window.testBurdenPersistence = { loadPersistence, persisted, looseFruitHistory };
+  })();`),context);
+  vm.runInContext(read('docs/js/crate-piles.js'),context);
   // Exercise the real spawn/restore slot helpers without needing a GPU wagon model.
   vm.runInContext(read('docs/js/vehicles/wagon-prototype.js').replace(/\}\)\(\);\s*$/, `
     window.testRig = {
@@ -59,11 +76,13 @@ function boot(memory) {
     };
   })();`),context);
   window.WagonGarage.init({
-    loadWagons:()=>structuredClone(memory.wagons),
-    saveWagons:list=>{memory.wagons=structuredClone(list);memory.writes++;return true;},
+    loadWagons:()=>window.WorldMetaStore.loadWagons('test'),
+    saveWagons:list=>window.WorldMetaStore.saveWagons('test',list),
+    loadLivestock:()=>[{id:'ox',kind:'uumkaoii'}],isMountable:()=>true,canManage:()=>true,
   });
   const deps={player,TILE:1,worldId:()=> 'test',getCurrentArea:()=>area,getActiveScene:()=>scene,showToast(){}};
   const api=window.WagonPrototype, burdens=window.Shattercasks;
+  window.testBurdenPersistence.loadPersistence();
   let rig;
   function attach(id='a') {
     const record=window.WagonGarage.get(id);
@@ -80,6 +99,7 @@ function boot(memory) {
   return {window,api,burdens,attach,restore:()=>window.testRig.restoreCargo(),
     unload:()=>window.testRig.unload(),track:()=>window.testRig.trackCargo(false),
     advance:()=>{now+=1001;},
+    shiftCycle(){cycle++;window.testBurdenPersistence.loadPersistence();},
     setArea(id){area=id;scene=new Group();return scene;},
     gate(p){loadGate=p;},get scene(){return scene;},
     make(kind,id){return burdens.registerBurden({id,kind,group:new Group(),hanging:false,scene,mapId:area});},
@@ -95,7 +115,8 @@ test('owned wagon slots survive reload, remain individual, and clear on pickup o
   const index=rig.cargo.indexOf(source), id=source.id;
   assert.ok(id.startsWith('wagon_cargo_'));
   assert.equal(memory.wagons[0].cargo[index].id,id);
-  assert.ok(JSON.parse(memory.storage.get('hobunji.shattercasks.v1:test|1')).includes('farm:original_charge'));
+  assert.deepEqual(memory.meta.worlds[0].wagonCargoOrigins,{cycle:'1',sources:[{mapId:'farm',id:'original_charge',kind:'charge'}]});
+  assert.ok(first.window.testBurdenPersistence.persisted.has('farm:original_charge'));
   assert.equal(memory.wagons[1].cargo,undefined);
   const writes=memory.writes;
   for(let i=0;i<100;i++)first.track();
@@ -119,6 +140,7 @@ test('owned wagon slots survive reload, remain individual, and clear on pickup o
   assert.ok(memory.wagons[0].cargo.every(c=>c===null),'destroyed cargo is removed from storage immediately');
   const third=boot(memory);third.attach();third.restore();await settle();
   assert.equal(third.burdens.activeBurdenRecords().length,0);
+  assert.ok(third.window.testBurdenPersistence.persisted.has('farm:original_charge'),'source stays retired after cargo removal');
 });
 
 test('pending saved slots cannot be overwritten; a stale scene cannot register a late model', async () => {
@@ -162,4 +184,82 @@ test('crate cargo restores its native impact owner and stays saved when the wago
   assert.equal(b.burdens.getBurden(id,'farm'),null);
   assert.equal(b.burdens.getBurden(id,'town'),restored);
   assert.equal(restored.id,id);
+});
+
+test('failed cargo load or pickup never commits only one side of the transfer', async () => {
+  const memory=initial(), w=boot(memory), rig=w.attach();
+  const item=w.make('shattercask','source');
+  assert.equal(w.burdens.pickUp(item),true);
+  memory.failMetaWrites=true;
+  assert.equal(w.api.loadBurden(),true,'drop action is consumed while the item stays in hand');
+  assert.equal(w.burdens.heldBurdenInfo().id,'source');
+  assert.equal(memory.wagons[0].cargo,undefined);
+  assert.equal(memory.meta.worlds[0].wagonCargoOrigins,undefined);
+  assert.equal(w.window.testBurdenPersistence.persisted.has('farm:source'),false);
+  assert.ok(rig.cargo.every(c=>!c));
+  assert.equal(w.burdens.getBurden('source'),item);
+  memory.failMetaWrites=false;
+  assert.equal(w.api.loadBurden(),true);
+  const slot=rig.cargo.indexOf(item),savedId=item.id;
+  assert.equal(memory.wagons[0].cargo[slot].id,savedId);
+  memory.failMetaWrites=true;
+  assert.equal(w.api.unloadCargo(),false);
+  assert.equal(w.burdens.heldBurdenInfo(),null);
+  assert.equal(rig.cargo[slot],item);
+  assert.equal(memory.wagons[0].cargo[slot].id,savedId);
+  memory.failMetaWrites=false;
+  assert.equal(w.api.unloadCargo(),true);
+  assert.equal(memory.wagons[0].cargo[slot],null);
+});
+
+test('world-cycle and zone registry invalidation rebinds an intact live burden', async () => {
+  const memory=initial(), w=boot(memory), rig=w.attach();
+  const item=w.make('shattercask','source');
+  w.burdens.pickUp(item);w.api.loadBurden();
+  const id=item.id;
+  w.shiftCycle();
+  assert.equal(w.burdens.getBurden(id),null);
+  assert.equal(w.window.testBurdenPersistence.persisted.has('farm:source'),false,'new cycle may regenerate the procedural source');
+  w.restore();
+  assert.equal(w.burdens.getBurden(id),item);
+  w.burdens.releaseZone('farm');
+  assert.equal(w.burdens.getBurden(id),null);
+  w.restore();
+  assert.equal(w.burdens.getBurden(id),item);
+  assert.equal(rig.cargo.filter(Boolean).length,1);
+  assert.equal(w.api.unloadCargo(),true);
+});
+
+test('draft reassignment never refreshes a displaced wagon before its save commits', () => {
+  const memory=initial(), w=boot(memory);
+  memory.wagons[0].livestockId='ox';
+  const calls=[];
+  w.window.WagonPrototype.refresh=record=>calls.push(record.id);
+  memory.failMetaWrites=true;
+  assert.equal(w.window.WagonGarage.assign('b','ox').ok,false);
+  assert.deepEqual(calls,[]);
+  assert.equal(memory.wagons[0].livestockId,'ox');
+  memory.failMetaWrites=false;
+  assert.equal(w.window.WagonGarage.assign('b','ox').ok,true);
+  assert.deepEqual(calls,['b','a']);
+  assert.equal(memory.wagons[0].livestockId,null);
+  assert.equal(memory.wagons[1].livestockId,'ox');
+});
+
+test('destruction retries a failed storage write without restoring the destroyed burden', async () => {
+  const memory=initial(), w=boot(memory), rig=w.attach();
+  const item=w.make('shattercask','source');
+  w.burdens.pickUp(item);w.api.loadBurden();
+  const slot=rig.cargo.indexOf(item);
+  memory.failMetaWrites=true;
+  assert.equal(w.burdens.discardBurden(item),true);
+  assert.equal(rig.cargo[slot],null);
+  assert.equal(rig.cargoDirty,true);
+  assert.ok(memory.wagons[0].cargo[slot]);
+  assert.equal(w.window.testRig.flushCargoBeforeUnloading(),false);
+  memory.failMetaWrites=false;
+  w.advance();w.restore();await settle();
+  assert.equal(rig.cargoDirty,false);
+  assert.equal(memory.wagons[0].cargo[slot],null);
+  assert.equal(w.burdens.activeBurdenRecords().length,0);
 });

@@ -28,6 +28,7 @@
   const persisted = new Set(); // Already shattered/looted IDs, saved per player world.
   const terrainHistory = new Map(); // Area -> Map(tile -> original resource kind), preserves blasted openings on reload.
   const pileHistory = new Map(); // Area -> Map(pile id -> unlooted debris), restores one-input collectible piles.
+  const retiredWagonFruitIds = new Set(); // Prevent new fruit from reusing a source identity retired into cargo this cycle.
   const looseFruitHistory = new Map(); // Area -> Map(burden id -> intact safely dropped fruit); restores unthrown fruit after reload.
   const lastEquipment = { weapon:null, tool:null, item:null }; // Pickup-time equipment snapshot used to drop carried vases on selection changes.
   // All physical carryables share this record and Shattercask's pickup/drop/throw state machine.
@@ -130,8 +131,9 @@
     return p ? {x:p.x/t,z:p.y/t,angle:Number(p.angle ?? p.facing)||0} : null;
   }
   function worldId() {
+    const profileId=window.__hobunjiPlayerProfile?.worldId;
+    if (profileId) resolvedWorldId=String(profileId); // A live world switch cannot retain the old world's cargo ledger.
     if (!resolvedWorldId) {
-      const profileId=window.__hobunjiPlayerProfile?.worldId;
       // FarmWorldSettings resolves the same selected-world id as the game's save system;
       // unlike __hobunjiPlayerProfile it is present on ordinary production saves.
       const selected=profileId || window.FarmWorldSettings?.read?.()?.world?.id;
@@ -151,7 +153,7 @@
     // pointers, or a charge could remain visibly stuck on the next avatar.
     if(held||backCarried||backXray.size)setHeldRearXray(null);
     for(const burden of [held,backCarried])burden?.group?.parent?.remove?.(burden.group);
-    storeIdentity=identity;persisted.clear();terrainHistory.clear();pileHistory.clear();looseFruitHistory.clear();records.clear();placementCache.clear();
+    storeIdentity=identity;persisted.clear();terrainHistory.clear();pileHistory.clear();looseFruitHistory.clear();retiredWagonFruitIds.clear();records.clear();placementCache.clear();
     held=null;backCarried=null;observedCarrier=null;observedAttackAt=null; // A different world must not inherit physical charges.
     promptClaim='';
     if (identity.startsWith('session|')) return;
@@ -164,6 +166,11 @@
       const savedFruit=JSON.parse(localStorage.getItem('hobunji.burdens.looseFruit.v1:'+identity)||'{}');
       for(const [area,fruits] of Object.entries(savedFruit))looseFruitHistory.set(area,new Map(Object.entries(fruits)));
     }catch(error){window.__farmLog?.('[shattercask] partial persistence recovery: '+error.message,'warn');}
+    // Cargo origins are committed in the same world metadata as the saved slots.
+    // Merge them before any area spawns, even if the original area is entered first.
+    const cycle = identity.slice(identity.lastIndexOf('|')+1);
+    for (const source of window.WorldMetaStore?.loadWagonCargoOrigins?.(resolvedWorldId,cycle)||[]) retireWagonSource(source);
+    window.WagonPrototype?.cargoRegistryReset?.();
   }
   function persistWorld() {
     if(explosionBatchDepth){explosionBatchDirty=true;return;} // Chained detonations write one complete snapshot on exit.
@@ -209,6 +216,7 @@
   function releaseZone(mapId) {
     records.delete(mapId);
     placementCache.delete(mapId);
+    window.WagonPrototype?.cargoRegistryReset?.(mapId);
   }
   function recordFor(mapId, targetScene) {
     const existing=records.get(mapId);
@@ -1026,7 +1034,7 @@
     const rec = recordFor(mapId, targetScene);
     const stem = 'soursap_' + branch.col + '_' + branch.row; // Branch identity is stable; detached fruits need unique physical IDs.
     let id = stem, serial = 2; // Enables the same tree to regrow while its previous fruit is still intact nearby.
-    while (rec.vases.has(id) && !rec.vases.get(id).hanging) id = stem + '_' + serial++;
+    while (retiredWagonFruitIds.has(mapId+':'+id) || (rec.vases.has(id) && !rec.vases.get(id).hanging)) id = stem + '_' + serial++;
     const existing = rec.vases.get(id);
     if (existing && !existing.exploded) {
       existing.fruitBranch = branch; // Chunk regeneration replaces branch objects while preserving coordinates.
@@ -1175,6 +1183,8 @@
       group.parent?.remove(group);
       return null; // An asynchronous factory may never populate a stale ruin scene.
     }
+    const concurrent = rec.vases.get(id);
+    if (concurrent && !concurrent.exploded) return concurrent; // Another factory won while this one awaited its art.
     group.name=group.name||('burden_'+kind+'_'+id);
     if(options.anchor?.isObject3D){
       options.anchor.add(group);
@@ -1589,25 +1599,37 @@
     return !!burden && !burden.invulnerable && (isSolidShattercask(burden)
       || BURDEN_FACTORIES.has(burden.kind));
   }
+  function retireWagonSource(source) {
+    if (!source?.mapId || !source.id) return;
+    if (source.kind === 'charge') persisted.add(source.mapId+':'+source.id);
+    else if (source.kind === 'fruit') {
+      retiredWagonFruitIds.add(source.mapId+':'+source.id);
+      looseFruitHistory.get(source.mapId)?.delete(source.id);
+    }
+  }
   function prepareWagonBurden(burden) {
     if (!canPersistWagonBurden(burden)) return null;
-    if (!burden.id.startsWith('wagon_cargo_')) {
-      loadPersistence();
-      const rec = recordFor(burden.mapId, scene());
-      const oldId = burden.id;
-      if (rec.vases.get(oldId) === burden) rec.vases.delete(oldId);
-      // Static charges and safely detached fruit must not respawn as another
-      // item while an intact copy travels in the wagon.
-      if (isSolidShattercask(burden)) persisted.add(burden.mapId+':'+oldId);
-      if (burden.kind === 'soursap') looseFruitHistory.get(burden.mapId)?.delete(oldId);
-      if (isSolidShattercask(burden) || burden.kind === 'soursap') persistWorld();
-      burden.id = 'wagon_cargo_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2);
-      burden._backOriginalSpawnRetired = true;
-      burden._backTravelId = burden.id;
-      burden.group.userData.shattercaskId = burden.id;
-      rec.vases.set(burden.id, burden);
-    }
-    return snapshotWagonBurden(burden);
+    loadPersistence();
+    const snapshot = snapshotWagonBurden(burden);
+    if (burden.id.startsWith('wagon_cargo_')) return {snapshot,source:null};
+    // Prepare a serializable identity but leave the original object and
+    // source alone until the same save commits both cargo and source receipt.
+    snapshot.id = 'wagon_cargo_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2);
+    const kind = isSolidShattercask(burden) && !burden._backOriginalSpawnRetired ? 'charge'
+      : burden.kind === 'soursap' && looseFruitHistory.get(burden.mapId)?.has(burden.id) ? 'fruit' : null;
+    const source = kind ? {mapId:burden.mapId,id:burden.id,kind,cycle:storeIdentity.slice(storeIdentity.lastIndexOf('|')+1)} : null;
+    return {snapshot,source};
+  }
+  function commitWagonBurden(burden, prepared) {
+    const {snapshot,source} = prepared;
+    retireWagonSource(source); // Save already committed the receipt; no separate storage write can lose the item.
+    const rec = recordFor(burden.mapId, scene());
+    if (rec.vases.get(burden.id) === burden) rec.vases.delete(burden.id);
+    burden.id = snapshot.id;
+    burden._backOriginalSpawnRetired = true;
+    burden._backTravelId = burden.id;
+    burden.group.userData.shattercaskId = burden.id;
+    rec.vases.set(burden.id, burden);
   }
   function snapshotWagonBurden(burden) {
     const snapshot = {id:burden.id,kind:burden.kind,displayName:burden.displayName,localY:burden.group.position.y};
@@ -1698,8 +1720,9 @@
     window.__farmLog?.('[burden] ' + lastEvent, 'world');
     return burden;
   }
-  function retrievePlacedBurden(burden, anchor) {
+  function retrievePlacedBurden(burden, anchor, beforeRetrieve = null) {
     if (!burden || burden.exploded || !burden.plinthAttached || burden.group?.parent !== anchor || held || burden.mapId !== area()) return false;
+    if (beforeRetrieve && !beforeRetrieve()) return false;
     stowEquipmentForCarry();
     held = burden;
     burden.carried = true;
@@ -3200,7 +3223,7 @@
     stowOnBack,takeFromBack,impactBackOnCarrierHit,transferCarriedBurdenToArea,rebindRegisteredBurden,
     spawn:ensureArea,spawnRandomInDevArena,pickUp,drop,interact,toolArchAction,toolArchTap,actionButtons,
     heldBurdenInfo,placeHeldBurdenOnSurface,retrievePlacedBurden,unloadPlacedBurden,
-    prepareWagonBurden,snapshotWagonBurden,restoreWagonBurden,suspendWagonBurden,rehomeWagonBurden,
+    prepareWagonBurden,commitWagonBurden,snapshotWagonBurden,restoreWagonBurden,suspendWagonBurden,rehomeWagonBurden,
     // The player's held/stowed Burden meshes and the rear-portrait passes that sandwich them.
     // The actor-depth sorter ranks these WITH the carrier so their renderOrder stays meaningful
     // (otherwise every portrait sorts at order 2 and a stowed Burden at 2.15 paints over the front face).

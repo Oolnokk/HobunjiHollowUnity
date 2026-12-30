@@ -65,7 +65,9 @@ A driver who gets up leaves the animal carrying on at its pace. Four cargo spots
 loads one when aboard or beside the wagon, pick-up takes it back. Owned cargo stays with its individual wagon when it is sent home or swapped, until retrieved
 or destroyed. The garage stores only slot IDs, burden kind, display name, local seating height and any remaining fuse;
 Shattercasks rebuilds live models through the existing burden factories when called, and retires the original procedural
-source to prevent duplicates. Actor- and puzzle-owned burdens (babies, key statues) retain their own lifecycle instead
+source to prevent duplicates. Cargo and source retirement commit in the same metadata write; a failed write leaves
+loading or retrieval uncommitted, and a failed destruction save retries before stowing the wagon. Source retirement
+lasts until the next Tothal cycle. Actor- and puzzle-owned burdens (babies, key statues) retain their own lifecycle instead
 of being stored as cargo. The developer wagon still sets its load on the ground when removed. All of this is local-player
 only: co-op will need deck and cargo state owned by the host.
 
