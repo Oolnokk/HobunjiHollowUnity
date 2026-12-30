@@ -18,7 +18,7 @@
   // window.PixelProbe assignment if pixel-probe.js below hasn't loaded
   // yet.
   const scriptUrls = [
-    "js/rain-planes.js?v=20261226h66e602b",
+    "js/rain-planes.js?v=20261230h6101a88",
     "js/environment-surface-micro-plateau.js?v=20261224ha1e53a4",
     "js/brick-top-coat.js?v=1",
     "js/environment-surface-pixel-probe.js?v=20261204sleet1"

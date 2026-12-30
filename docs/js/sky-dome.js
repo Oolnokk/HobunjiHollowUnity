@@ -429,6 +429,7 @@
       const dst = (h - 1 - y) * w; // CanvasTexture uploads with flipY; a DataTexture does not, so flip rows here.
       for (let x = 0; x < w; x++) {
         let m = H0[r0 + x] * 2, v; // Units of 4x alpha from here on.
+        if (!m) continue; // Clear sky is already the minimum, and `out` starts at zero.
         v = H0[a1 + x] + H0[a2 + x]; if (v < m) m = v; v = H0[b1 + x] + H0[b2 + x]; if (v < m) m = v;
         v = Hm[r0 + x] * 2; if (v < m) m = v; v = Hm[a1 + x] + Hm[a2 + x]; if (v < m) m = v; v = Hm[b1 + x] + Hm[b2 + x]; if (v < m) m = v;
         v = Hp[r0 + x] * 2; if (v < m) m = v; v = Hp[a1 + x] + Hp[a2 + x]; if (v < m) m = v; v = Hp[b1 + x] + Hp[b2 + x]; if (v < m) m = v;
@@ -590,43 +591,77 @@
     debugLog(`moon rebuilt: day ${lastMoonDay}/28 · ${lunarPhaseName(lastMoonDay)} · ${Math.round(lunarIllumination(lastMoonDay) * 100)}% illuminated`);
   }
 
+  function disposeCloudBand(band) {
+    cloudGroup.remove(band.depthMesh, band.mesh);
+    band.mesh.geometry.dispose();
+    band.material.uniforms.uMap.value.dispose();
+    band.material.dispose();
+    band.depthMaterial.uniforms.uMask?.value?.dispose?.();
+    band.depthMaterial.dispose();
+  }
+
+  // Swaps in a complete set, so the sky never shows a half-changed weather.
+  function showCloudBands(bands) {
+    cloudBands.forEach(disposeCloudBand);
+    cloudBands = bands;
+    for (const band of bands) cloudGroup.add(band.depthMesh, band.mesh);
+  }
+
   function rebuildClouds(images) {
     if (!cloudGroup || !images.length) return;
-    for (const band of cloudBands) {
-      cloudGroup.remove(band.depthMesh, band.mesh);
-      band.mesh.geometry.dispose();
-      band.material.uniforms.uMap.value.dispose();
-      band.material.dispose();
-      band.depthMaterial.uniforms.uMask?.value?.dispose?.();
-      band.depthMaterial.dispose();
-    }
-    cloudBands = CLOUD_RADII.map((radius, index) => {
-      const atlas = createCloudAtlas(images, index);
-      const texture = new deps.THREE.CanvasTexture(atlas); texture.wrapS = deps.THREE.RepeatWrapping; texture.wrapT = deps.THREE.ClampToEdgeWrapping; texture.minFilter = deps.THREE.LinearFilter; texture.magFilter = deps.THREE.LinearFilter; texture.generateMipmaps = false; texture.needsUpdate = true; // Avoid derivative-driven mip selection at the longitude wrap becoming a one-pixel cloud seam.
-      const geometry = new deps.THREE.SphereGeometry(radius, 64, 36); // Shared by this band's invisible depth mask and visible cloud shell.
-      const erodedMask = erodedCloudMasks ? buildErodedCloudMaskTexture(atlas) : null;
-      const depthMaterial = erodedMask ? makeErodedCloudDepthMaskMaterial(erodedMask) : makeCloudDepthMaskMaterial(texture);
-      const depthMesh = new deps.THREE.Mesh(geometry, depthMaterial);
-      const material = makeCloudMaterial(texture);
-      const mesh = new deps.THREE.Mesh(geometry, material);
-      setSkyLayerDepth(depthMaterial, CLOUD_DEPTH_NDC[index]);
-      setSkyLayerDepth(material, CLOUD_DEPTH_NDC[index]);
-      depthMesh.name = `hobunji_cloud_depth_mask_${index}`;
-      depthMesh.frustumCulled = false;
-      depthMesh.renderOrder = (erodedCloudMasks ? CLOUD_DEPTH_MASK_RENDER_ORDER : -850) + index; // Nearest band first, after every opaque world mesh (see the constant).
-      depthMesh.layers.set(0);
-      depthMesh.userData.hobunjiNoOutline = true;
-      depthMesh.userData.noOutline = true; // Used by any generic outline traversal to keep this invisible occlusion shell out of auxiliary edge passes.
-      mesh.frustumCulled = false;
-      mesh.renderOrder = -800 + index;
-      mesh.layers.set(0);
-      mesh.userData.hobunjiNoOutline = true;
-      mesh.userData.noOutline = true; // Visible cloud art owns its authored PNG edges; sphere topology must never become an outline source.
-      mesh.userData.hobunjiDepthReplayInert = true; // depthWrite:false shell; HeldObjectRenderOrder leaves it out of colorless depth replays (the depth mask above stays in).
-      cloudGroup.add(depthMesh, mesh);
-      return { depthMesh, depthMaterial, mesh, material, speed: CLOUD_SPEEDS[index], offset: index * 0.173 };
-    });
-    lastCloudBucket = currentCloudBucket(); debugLog(`cloud domes rebuilt for weather bucket ${lastCloudBucket} · hard overlap masking active`);
+    dropPendingClouds();
+    lastCloudBucket = currentCloudBucket();
+    showCloudBands(CLOUD_RADII.map((_, index) => buildCloudBand(images, index)));
+    debugLog(`cloud domes rebuilt for weather bucket ${lastCloudBucket} · hard overlap masking active`);
+  }
+
+  // Changing weather repaints three 2048x1024 atlases, ~150 ms in one frame and
+  // just as often underground or indoors. One band is painted per frame while
+  // the old set stays up; a further change of weather starts over.
+  let pendingClouds = null; // { bucket, bands }
+  function dropPendingClouds() {
+    pendingClouds?.bands.forEach(disposeCloudBand);
+    pendingClouds = null;
+  }
+  function advanceCloudRebuild(images) {
+    const bucket = currentCloudBucket();
+    if (bucket === lastCloudBucket) { dropPendingClouds(); return; }
+    if (!cloudGroup || !images.length) return;
+    if (pendingClouds?.bucket !== bucket) { dropPendingClouds(); pendingClouds = { bucket, bands: [] }; }
+    pendingClouds.bands.push(buildCloudBand(images, pendingClouds.bands.length));
+    if (pendingClouds.bands.length < CLOUD_RADII.length) return;
+    const { bands } = pendingClouds;
+    pendingClouds = null;
+    lastCloudBucket = bucket;
+    showCloudBands(bands);
+    debugLog(`cloud domes rebuilt for weather bucket ${lastCloudBucket} · hard overlap masking active`);
+  }
+
+  function buildCloudBand(images, index) {
+    const radius = CLOUD_RADII[index];
+    const atlas = createCloudAtlas(images, index);
+    const texture = new deps.THREE.CanvasTexture(atlas); texture.wrapS = deps.THREE.RepeatWrapping; texture.wrapT = deps.THREE.ClampToEdgeWrapping; texture.minFilter = deps.THREE.LinearFilter; texture.magFilter = deps.THREE.LinearFilter; texture.generateMipmaps = false; texture.needsUpdate = true; // Avoid derivative-driven mip selection at the longitude wrap becoming a one-pixel cloud seam.
+    const geometry = new deps.THREE.SphereGeometry(radius, 64, 36); // Shared by this band's invisible depth mask and visible cloud shell.
+    const erodedMask = erodedCloudMasks ? buildErodedCloudMaskTexture(atlas) : null;
+    const depthMaterial = erodedMask ? makeErodedCloudDepthMaskMaterial(erodedMask) : makeCloudDepthMaskMaterial(texture);
+    const depthMesh = new deps.THREE.Mesh(geometry, depthMaterial);
+    const material = makeCloudMaterial(texture);
+    const mesh = new deps.THREE.Mesh(geometry, material);
+    setSkyLayerDepth(depthMaterial, CLOUD_DEPTH_NDC[index]);
+    setSkyLayerDepth(material, CLOUD_DEPTH_NDC[index]);
+    depthMesh.name = `hobunji_cloud_depth_mask_${index}`;
+    depthMesh.frustumCulled = false;
+    depthMesh.renderOrder = (erodedCloudMasks ? CLOUD_DEPTH_MASK_RENDER_ORDER : -850) + index; // Nearest band first, after every opaque world mesh (see the constant).
+    depthMesh.layers.set(0);
+    depthMesh.userData.hobunjiNoOutline = true;
+    depthMesh.userData.noOutline = true; // Used by any generic outline traversal to keep this invisible occlusion shell out of auxiliary edge passes.
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -800 + index;
+    mesh.layers.set(0);
+    mesh.userData.hobunjiNoOutline = true;
+    mesh.userData.noOutline = true; // Visible cloud art owns its authored PNG edges; sphere topology must never become an outline source.
+    mesh.userData.hobunjiDepthReplayInert = true; // depthWrite:false shell; HeldObjectRenderOrder leaves it out of colorless depth replays (the depth mask above stays in).
+    return { depthMesh, depthMaterial, mesh, material, speed: CLOUD_SPEEDS[index], offset: index * 0.173 };
   }
 
   function buildRoot() {
@@ -753,7 +788,7 @@
     attachToScene(); root.position.copy(deps.camera.position); syncScreenSkyUniforms(); updateSkyColors(hour);
     const sunUv = sunUvForHour(hour), moonUv = moonUvForHour(hour), sunOpacity = celestialOpacity('sun', hour), moonOpacity = celestialOpacity('moon', hour), moonIllumination = lunarIllumination();
     updateCelestialPack(sunPack, 'sun', sunUv, sunOpacity, 1); updateCelestialPack(moonPack, 'moon', moonUv, moonOpacity, moonIllumination); updateClouds(safeDt, sunUv, moonUv, sunOpacity, moonOpacity, moonIllumination);
-    if (assetsReady && currentCloudBucket() !== lastCloudBucket) rebuildClouds(root.userData.cloudImages || []); if (assetsReady && lunarDay() !== lastMoonDay) rebuildMoon();
+    if (assetsReady) advanceCloudRebuild(root.userData.cloudImages || []); if (assetsReady && lunarDay() !== lastMoonDay) rebuildMoon();
     const lanternActive = fullDayLightingState().a >= LANTERN_ACTIVATION_ALPHA;
     if (lanternActive !== lastLanternActive) {
       lastLanternActive = lanternActive;

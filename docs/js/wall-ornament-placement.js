@@ -519,6 +519,7 @@
     const def = objectDef(object);
     if (!isWallOrnamentKey(object.key, def)) { toast('That furniture has no authored wall attachment surface.', false); return false; }
     if (object.derivedLinkedWindow) { toast('Move the window from outside; the interior copy follows automatically.', false); return false; }
+    if (farmDeps?.canEditFurniture?.(object) === false) { toast('That furnishing belongs to another household.', false); return false; }
     if (isHouseWindowKey(object.key) && object.area !== 'farm') { toast('Windows can only be positioned from the outside.', false); return false; }
     const attachment = await loadAttachment(object.key, def);
     if (!attachment) { toast('Wall attachment metadata could not be loaded.', false); return false; }
@@ -571,6 +572,7 @@
 
   function unmountPlayerObject(id) {
     const object = placedObjectById(id); // Mounted object is restored to the transform it had immediately before first wall targeting.
+    if (!object || object.derivedLinkedWindow || farmDeps?.canEditFurniture?.(object) === false) return false;
     const store = readPlayerStore(); // Logical placement and captured base transform live together in the sidecar save.
     const placement = store.placements?.[id];
     if (object?.mesh && placement?.baseTransform) {
@@ -671,15 +673,27 @@
       return false;
     }
     const rawPlacement = placementFromPlayerWallHit(hit);
-    playerPlacement = isHouseWindowKey(playerObject.key)
-      ? window.HouseWindowLinkage?.snapExteriorPlayerPlacement?.(playerObject.key, rawPlacement, playerObject.id || null)
-      : rawPlacement;
+    let pieceRoot = hit.object; // Walk the hit's ancestry once, to find the generated household room.
+    while (pieceRoot && !pieceRoot.userData?.housePieceId) pieceRoot = pieceRoot.parent;
+    const windowKey = isHouseWindowKey(playerObject.key);
+    playerPlacement = windowKey
+      ? window.HouseWindowLinkage?.snapExteriorPlayerPlacement?.(playerObject.key, rawPlacement, playerObject.id || null, pieceRoot?.userData?.housePieceId || null)
+      : (playerObject.area === 'farm' && pieceRoot?.userData?.householdHomeId ? null : rawPlacement); // Generic exterior ornaments lack a movable cabin binding; do not mount them on cabin walls yet.
     if (!playerPlacement) {
       playerPreviewValid = false;
       if (playerObject.mesh) playerObject.mesh.visible = false;
       return false;
     }
+    if (playerObject.area === 'interior') {
+      const anchor = playerAnchorCell(playerPlacement, 'interior'); // The inward-facing wall contact must lie inside the player's own household.
+      if (farmDeps?.canMountInteriorWall?.(anchor.col, anchor.row) === false) {
+        playerPreviewValid = false;
+        if (playerObject.mesh) playerObject.mesh.visible = false;
+        return false;
+      }
+    }
     setMeshTransform(playerObject, playerAttachment, playerPlacement);
+    if (windowKey && playerMode === 'new') window.HouseWindowLinkage?.applyNewWindowPreview?.(playerObject, playerPlacement, playerAttachment);
     if (playerObject.mesh) playerObject.mesh.visible = true;
     playerPreviewValid = true;
     return true;
@@ -729,9 +743,10 @@
 
   function confirmPlayerReticlePlacement() {
     if (!playerObject || !playerAttachment) return false;
+    if (playerMode === 'move' && farmDeps?.canEditFurniture?.(playerObject) === false) { toast('That furnishing belongs to another household.', false); return false; }
     updatePlayerReticlePreview();
     if (!playerPreviewValid || !playerPlacement) {
-      toast(isHouseWindowKey(playerObject.key) ? 'Aim at an unused exterior window slot (one per 2 wall tiles).' : 'Aim at an actual wall surface first.', false);
+      toast(isHouseWindowKey(playerObject.key) ? 'Aim at an unused exterior window slot in your household.' : 'Aim at an actual wall surface first.', false);
       return false;
     }
     const placement = clone(playerPlacement), area = playerObject.area || farmDeps?.getCurrentArea?.();

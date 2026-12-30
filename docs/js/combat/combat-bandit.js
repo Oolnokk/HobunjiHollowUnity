@@ -1373,7 +1373,7 @@
       },
     }; // Shared Combat.beginStagedAction and FeyHypedAttacks both use this same lifecycle.
     const hype = window.FeyHypedAttacks; // Shared enhanced-Stamina executor owns the two NPC stages, not a duplicate AI or render pose.
-    const payment = hype?.claimNpcMelee?.(c); // Only actually spent, eligible Hyped Stamina is committed to this particular NPC melee attack.
+    const payment = options.feyHypedNpcPayment === undefined ? hype?.claimNpcMelee?.(c) : options.feyHypedNpcPayment; // Only actually spent, eligible Hyped Stamina is committed to this particular NPC melee attack.
     // Charged Breaker is a hold/release attack and keeps its own timing; the rest wind up during their lunge.
     const holdRelease = options.data?.voiceAbilityId === 'chargedBreaker';
     if (!payment) {
@@ -1389,8 +1389,22 @@
       c._banditLungeT /= payment.tempo;
     }
     const firstLungeDuration = options.feyHypedComboLunge ? options.feyHypedComboLunge.durationS / payment.tempo : Number(c._banditLungeDur) || 0; // Used only if the second authored strike also has a legal original lunge.
+    const pairedMotion = options.feyHypedComboLunge && !holdRelease ? {
+      authoredPrimaryPx: firstLunge.distancePx,
+      getPursuitPx: () => window.Combat?.comboData?.pursuitTargetLive?.(target, target?.areaId ? c.areaId : null) === false ? 0 : Math.max(0, Number(options.getFeyHypedNpcPursuitPx?.()) || 0),
+      canLaunch: () => target?.health > 0 && !target._downed && !target._denHidden && !target._inCutscene && (!target.areaId || target.areaId === c.areaId) && !window.Combat?.isStaggered?.(c),
+      start: (distance, travelS, pursuitPx) => {
+        if (c._banditLunging) cancelBanditLunge(c);
+        const hitTest = pursuitPx > 0 ? {...firstLunge.hitTest, comboPursuit:true, comboPursuitPx:pursuitPx} : firstLunge.hitTest;
+        beginBanditLunge(c, distance, travelS, hitTest, target);
+        return !!c._banditLunging;
+      },
+      ready: () => !c._banditLunging || c._banditLungeContact === true,
+      cancel: () => cancelBanditLunge(c),
+    } : null; // Actor-specific movement adapter only; the shared executor owns timing and speed.
     const paid = hype.beginNpcMelee(c, {
       ...guardedOptions,
+      feyHypedNpcMotion: pairedMotion,
       feyHypedNpcTarget: target, // Protects the second strike from a vanished or map-transitioned enemy.
       onFeyHypedNpcEchoStart: ratio => {
         if (!firstLunge || !(ratio > 0) || !target || !(Number(target.health) > 0)) return;
@@ -1400,7 +1414,7 @@
         beginBanditLunge(c, firstLunge.distancePx * ratio + echoPursuitPx, firstLungeDuration, echoHitTest, echoHitTest ? target : null);
       }, // NPC echo movement has the same original obstacle sweeps but 2%-per-point scaled travel, as player Hyped echoes do.
     }, payment);
-    return holdRelease ? paid : window.AttackCommit?.driveByLunge?.(paid, c) ?? paid;
+    return holdRelease ? paid : window.AttackCommit?.driveByLunge?.(paid, c, payment.tempo) ?? paid;
   }
 
   function resolvedBanditCombatTarget(c, fallbackTarget) {
@@ -1758,6 +1772,7 @@
     const maneuver=banditComboManeuver(loadout,comboStep),count=maneuver?.impacts.length||1;
     const baseShape=def.weaponShapeStats||window.WeaponShapeStats?.DEFAULT||{power:1,speed:1,range:1,efficiency:1};
     const shapeStats={...baseShape,speed:baseShape.speed*payBanditAttack(c,def,'combatCombo',loadout.tap1,maneuver?.staminaScale||1)};
+    const slotPayment=window.FeyHypedAttacks?.claimNpcMelee?.(c) ?? null; // Every physical impact in this one paid maneuver inherits the same pair.
     const configuredPitch=comboData.sfxPitchByStep?.[comboStep],sfxPitch=Number.isFinite(configuredPitch)&&configuredPitch>0?configuredPitch:undefined;
     const isFinalStep=comboStep===steps.length-1,base=banditAttackBaseline(def),area=c.areaId,weaponKey=def.weaponKey;
     const customChain=!!loadout.comboManeuvers?.some(id=>window.ComboManeuvers?.isManual(id)); // Resolve once per paid stage.
@@ -1826,6 +1841,7 @@
       const afflictions=staged?null:namedMasteryAfflictions(def,loadout.tap1),budget=impact?.effect??1;
       const scaled=budget===1?afflictions:Object.fromEntries(Object.entries(afflictions||{}).map(([id,value])=>[id,value*budget]));
       const action=beginBanditMeleeStage(c,{
+        feyHypedNpcPayment:slotPayment,
         ...(!staged?{feyHypedComboLunge:{distancePx:authoredLungePx, durationS:lungeDurationS,hitTest:{rangePx,halfConeRad}},getFeyHypedNpcPursuitPx:()=>targetPlayer.health>0?impactKnockbackPx:0}:{}),
         windupS:step.windupS/burstSpeed,strikeS:step.strikeS/burstSpeed,recoverS:0,
         data: {
@@ -1897,9 +1913,14 @@
     c._banditSwingPoseScale = 1; c._banditSwingWindupCurve = null;
     c._banditSwingHoldS = (qa.HOLD_S || 0) / shapeStats.speed; c._banditSwingReturnS = 0; // Same post-strike pause the player's quick attack swing visual gets.
     const burstSpeed = shapeStats.speed * (deps.combatBurstSpeedScale ?? 1); // Match player quick-attack movement and staged tempo.
-    beginBanditLunge(c, deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul'), (qa.WINDUP_S + qa.STRIKE_S) / burstSpeed, { rangePx, halfConeRad }, targetPlayer);
-    let techHit = false;
+    const lungePx = deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul');
+    const lungeDurationS = (qa.WINDUP_S + qa.STRIKE_S) / burstSpeed;
+    beginBanditLunge(c, lungePx, lungeDurationS, { rangePx, halfConeRad }, targetPlayer);
+    let techHit = false, impactKnockbackPx = 0; // Only a real admitted primary hit can fund the paired chase.
+
     c._banditAction = beginBanditMeleeStage(c, {
+      feyHypedComboLunge:{distancePx:lungePx,durationS:lungeDurationS,hitTest:{rangePx,halfConeRad}},
+      getFeyHypedNpcPursuitPx:()=>impactKnockbackPx,
       windupS: qa.WINDUP_S / burstSpeed, strikeS: qa.STRIKE_S / burstSpeed, recoverS: 0,
       data: { isBandit: true, attacker: c, voiceCategory: 'quickAttack', voiceAbilityId: loadout.tap2 }, // Shared vocal owner gives NPC quick attacks the same release grunt as the player.
       onStrike: () => {
@@ -1918,8 +1939,10 @@
           const impactTech = window.Combat.buildQuickAttack(techDef, impactConditions, !impactInvulnerable && (qa.isBonusEffectReady?.(targetPlayer) ?? true)); // Target conditions and the shared per-victim bonus cooldown are resolved at actual contact.
           const impactDamage = Math.max(1, Math.round(base.damage * impactTech.damageMul * namedMasteryScale(def,loadout.tap2,'damageMul')));
           const impactKnockback = base.knockbackPxS * impactTech.knockbackMul * shapeStats.power * namedMasteryScale(def,loadout.tap2,'knockbackMul');
+          const priorReceipt = targetPlayer._knockbackCollisionImpact, hitX = targetPlayer.x, hitY = targetPlayer.y;
           const impactOutcome = damageBanditCombatTarget(c, targetPlayer, impactDamage, c.x, c.y, impactKnockback, { tag: def.attackTag, enchantmentSlot: 'tap2', quickBonusEffectProc: impactTech.bonusActive, afflictionBonuses: namedMasteryAfflictions(def,loadout.tap2,impactTech.bonusActive) });
           if (impactInvulnerable || impactOutcome === false) return; // No bonus cooldown, impact sound or hit bookkeeping for an evaded/rejected attack.
+          impactKnockbackPx = window.Combat?.comboData?.landedKnockbackDistance?.(targetPlayer, priorReceipt, hitX, hitY) || 0;
           techHit = true;
           window.AudioSystem?.playWeaponHitSfx(def.attackTag, targetPlayer.x, targetPlayer.y, targetPlayer.areaId || c.areaId, undefined, impactTech.bonusActive ? 'huge' : 'small', false, targetPlayer);
           if (impactTech.bonusActive) {
@@ -1974,7 +1997,7 @@
     if(!f||c.stamina<banditFlurryCost(def))return false;
     const area=c.areaId,weapon=def.weaponKey,loadout=def.banditAbilityLoadout,shape=def.weaponShapeStats||{power:1,speed:1,range:1};
     const base=banditAttackBaseline(def),limit=c.banditRank==='grunt'?2:3; // Prevent indefinite held-AI pressure, and preserve an opening after the burst.
-    let hits=0,ended=false,index=0,lungeGrowth=1;
+    let hits=0,ended=false,index=0,lungeGrowth=1,nextPursuitPx=0; // Same admitted-target knockback receipt as combo strikes.
     function valid(){return c.health>0&&!c.prone&&!c._downed&&!window.Combat?.isStaggered?.(c)&&c.def===def&&def.weaponKey===weapon&&def.banditAbilityLoadout===loadout&&c.areaId===area&&target.health>0&&!target._downed&&!target._inCutscene&&!target.tzatzulCapturedBy&&(!target.areaId||!area||target.areaId===area)&&(!c._chunkCombatTarget||c._chunkCombatTarget===target);}
     function finish(cancelled=false){
       if(ended)return;ended=true;
@@ -2005,10 +2028,14 @@
       c._banditSwingHoldS=0;c._banditSwingReturnS=0; // Cadence owns recovery, not the decorative hold.
       if(c._banditLunging)cancelBanditLunge(c);
       const lungePx=deps.TILE*f.LUNGE_TILE_MUL*lungeGrowth*(def.combatPerkModifiers?.lunge??1)*namedMasteryScale(def,'acceleratingFlurry','lungeMul');
-      beginBanditLunge(c,lungePx,duration,{rangePx,halfConeRad,yaw:c.facing+dirSign*f.SIDE_OFFSET_DEG*Math.PI/180},target);
+      const hitTest={rangePx,halfConeRad,yaw:c.facing+dirSign*f.SIDE_OFFSET_DEG*Math.PI/180};
+      const earnedPx=nextPursuitPx; nextPursuitPx=0;
+      let impactKnockbackPx=0;
+      beginBanditLunge(c,lungePx+earnedPx,duration,{...hitTest,...(earnedPx>0?{comboPursuit:true,comboPursuitPx:earnedPx}:{})},target);
       if(c._banditLunging)lungeGrowth*=f.LUNGE_DISTANCE_GROWTH;
       index++;
       const action=beginBanditMeleeStage(c,{
+        feyHypedComboLunge:{distancePx:lungePx,durationS:duration,hitTest},getFeyHypedNpcPursuitPx:()=>impactKnockbackPx,
         windupS,strikeS:Math.max(0,duration-windupS),recoverS:Math.max(0,delay-duration),
         data:{isBandit:true,attacker:c,voiceCategory:'offensiveHold',voiceAbilityId:'acceleratingFlurry',retainAttackTurn:true,flurryHitIndex:index},
         onStrike:()=>{
@@ -2017,11 +2044,12 @@
           const angle=c.facing+dirSign*f.SIDE_OFFSET_DEG*Math.PI/180;
           spawnBanditTrailArc(c,rangePx,halfConeRad,angle);
           if(window.Combat?.meleeHit?.(c,target,{rangePx,halfConeRad,yaw:angle,pitch:c._banditAimPitch||0})){
+            const priorReceipt=target._knockbackCollisionImpact,hitX=target.x,hitY=target.y;
             const accepted=damageBanditCombatTarget(c,target,damage,c.x,c.y,knockbackPxS,{tag:def.attackTag,heavy:true,enchantmentSlot: 'hold1',afflictionBonuses:namedMasteryAfflictions(def,'acceleratingFlurry'),isFlurry:true});
-            if(accepted!==false){hits++;window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,undefined,index<=2?'small':'medium',false,target);}
+            if(accepted!==false){impactKnockbackPx=Math.max(impactKnockbackPx,window.Combat?.comboData?.landedKnockbackDistance?.(target,priorReceipt,hitX,hitY)||0);hits++;window.AudioSystem?.playWeaponHitSfx?.(def.attackTag,target.x,target.y,target.areaId||c.areaId,undefined,index<=2?'small':'medium',false,target);}
           }
         },
-        onComplete:()=>strike(),onCancel:()=>finish(true),
+        onComplete:()=>{nextPursuitPx=impactKnockbackPx;strike();},onCancel:()=>finish(true),
       },target);
       if(!action||action.cancelled){finish(true);return;}
       c._banditAction=action;

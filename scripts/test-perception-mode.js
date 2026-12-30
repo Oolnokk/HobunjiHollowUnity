@@ -334,10 +334,23 @@ renderer.passes.length = 0;
   renderer.passes.length = 0;
   assertRestored('proxy-hidden frames');
 }
+// The mask protects scene roots holding temporarily retagged descendants and
+// restores pruning even if a renderer throws.
+let pruneRestores=0, pruneBegins=0;
+sandbox.window.AuxPassRootPrune={
+  isEnabled:()=>true,passActive:()=>false,
+  beginPass(sc,mask,roots){pruneBegins++;assert.equal(sc,scene);assert.equal(mask,1<<25);assert(roots.has(wolf.avatarRef.group));},
+  restore(){pruneRestores++;},
+};
+PM.renderOverlay(renderer,scene,camera);
+assert.equal(pruneBegins,1);assert.equal(pruneRestores,1);
+renderer.passes.length=0;
 renderer.failMask = true;
 assert.throws(() => PM.renderOverlay(renderer, scene, camera), /mask failure/);
 assert.deepStrictEqual(renderer.passes, [], 'no composite of an incomplete mask');
 assertRestored('failed mask pass');
+assert.equal(pruneRestores,2,'pruning restored on failed mask render');
+delete sandbox.window.AuxPassRootPrune;
 
 // Material preparation can throw after an earlier mesh has already been swapped.
 renderer.failMask = false;

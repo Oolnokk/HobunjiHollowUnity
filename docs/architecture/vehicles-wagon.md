@@ -20,7 +20,9 @@ the longest open run.
 
 **Seats.** Each seat is used like any chair: aim at it, Sit, and Stand to get up (which leaves you on your feet in the
 bed). There is no boarding button. Only the reins seat (`drives`) hands over the driving camera and controls; the others
-run game.js's ordinary sit interaction (`beginMovingSeat`), following the moving seat.
+run game.js's ordinary sit interaction (`beginMovingSeat`), following the moving seat. The reins remain accessible
+while tipped through a gap, including direct passenger-to-driver transfers; standing in the bed and boarding
+ordinary passenger seats still require the wagon to level.
 
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
@@ -296,3 +298,13 @@ falls without a jump command. Both use the axle's actual world position and the 
 moving emitter through its existing directional audio scheduler. Removing the wagon or leaving its area stops
 the loop (including pending decodes). A skipped simulation frame (menu, dialogue or other movement lock)
 also stops the loop through the same audio scheduler. The wagon debug snapshot includes wheel-loop state and landing count.
+
+**Leaving by road.** A moving wagon with the local player aboard that reaches the travel spot at the end of a road
+takes itself, its animal, load and riders to the other map and keeps driving (`js/vehicles/wagon-road-crossing.js`
+for the geometry, `seekRoadEnd`/`finishCrossing` in `wagon-prototype.js`). It uses the same travel spots and gates
+as walking. An unattended wagon never leaves. Co-op riders are not handled yet.
+
+**Looking over the side.** Walking up to a standing wagon climbs its side like a barricade's back ramp and pulls the
+camera in. Walking and dodging never cross the side; a knockback or melee lunge heading into it tumbles the player
+over (`js/wall-tumble.js`, also used by barricades), from outside into the bed or from the bed out, and an
+intentional jump clears it.

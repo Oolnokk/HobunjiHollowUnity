@@ -680,10 +680,24 @@ cabins' existing chimneys first (whole-cabin relocation does not change
 their indoor positions). Cabin linked windows and wall-mounted decoration
 relocation remain pending.
 
+**Stage 13 (implemented; draft):** Linked windows now use the same primary/
+derived-peer system for every built household. Each compressed cabin cell
+provides one two-authored-tile window slot, preserving exterior vertical height
+and full-size indoor frames even for odd-sized deeds. The exterior wall cut is
+scoped to its physical room; the indoor cut maps through the private room
+planner. Window ownership, construction/furniture grants, occupied slots,
+door/chimney conflicts and foreign wall hits are checked before placement.
+Switching active characters restores other households' display-only peers
+without granting editing rights. Ordinary indoor wall mounts must also target
+the selected character's own floor. Cabin window interior offsets, generic
+exterior cabin ornaments, whole-cabin relocation with linked windows, and
+topology edits with mounted décor remain guarded until their transformations
+and save rollback are implemented. No new continuous simulation loop.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
-- Complete cabin linked windows, movable wall-mounted decorations and architectural-fixture relocation through room layout changes.
+- Complete transactional relocation of mounted windows, wall decorations and architectural fixtures through whole-cabin and room layout edits; add checked interior window offsets and generic exterior wall mounts.
 - Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC

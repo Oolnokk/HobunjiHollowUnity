@@ -68,6 +68,16 @@ ctx.__hit({ actualDamage: 10, abilityId: 'combo' });
 assert(GF.frameDt(0.016) < 0.005, 'hit-stop slows the simulation');
 now += 200;
 assert.equal(GF.frameDt(0.016), 0.016, 'hit-stop releases');
+// Flurry's shortest cadence must not spend most of its time frozen on contact.
+ctx.__hit({ actualDamage: 10, abilityId: 'acceleratingFlurry', isFlurry: true });
+assert(GF.frameDt(0.016) < 0.005, 'Flurry still gives impact feedback');
+now += 13;
+assert.equal(GF.frameDt(0.016), 0.016, 'Flurry hit-stop releases before the ordinary hit pause');
+ctx.__hit({ actualDamage: 10, abilityId: 'combo' });
+now += 13;
+assert(GF.frameDt(0.016) < 0.005, 'other attacks retain the original hit-stop');
+now += 200;
+
 
 // Shake is applied and fully removed again.
 GF.addTrauma(0.8);

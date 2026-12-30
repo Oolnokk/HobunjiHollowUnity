@@ -2015,10 +2015,13 @@
         };
       }
       window.PackRecent = createPackRecent();
+      let inventoryMembershipRevision = 0; // Item wheel membership validation; ordinary count changes do not invalidate it.
       const inventory = new Proxy({ ...STARTING_INVENTORY }, {
         set(target, key, value) {
           const before = Number(target[key]) || 0;
+          const wasOwned = typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0; // Wheel membership before assignment.
           const applied = Reflect.set(target, key, value);
+          if (applied && wasOwned !== (typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0)) inventoryMembershipRevision++;
           const delta = (Number(value) || 0) - before;
           if (applied && delta && window.__hobunjiGameStarted && typeof key === 'string' && key !== 'gold') {
             if (delta > 0) {
@@ -2040,9 +2043,21 @@
           return applied;
         },
         deleteProperty(target, key) {
+          const wasOwned = typeof key === 'string' && key !== 'gold' && Object.prototype.propertyIsEnumerable.call(target, key) && target[key] > 0; // Detect removal of a positive stack.
           const applied = Reflect.deleteProperty(target, key); // Direct stack deletions also retire their Recent entries.
+          if (applied && wasOwned) inventoryMembershipRevision++;
           if (applied && typeof key === 'string') window.PackRecent.forget('item', key);
           return applied;
+        },
+        setPrototypeOf(target, prototype) {
+          const applied = Reflect.setPrototypeOf(target, prototype); // Inherited setters can mutate the raw target without passing through the proxy.
+          if (applied) inventoryMembershipRevision = NaN;
+          return applied;
+        },
+        defineProperty(target, key, descriptor) {
+          const applied = Reflect.defineProperty(target, key, descriptor); // Rare descriptor-level edits must not bypass membership invalidation.
+          if (applied) inventoryMembershipRevision = ('get' in descriptor || 'set' in descriptor) ? NaN : inventoryMembershipRevision + 1;
+          return applied; // Accessors may change their value externally: disable revision caching thereafter.
         },
       });
 
@@ -3824,8 +3839,9 @@
         return interiorFurnitureObjects.filter(obj => furnitureHomeId(obj) === homeId && (!homeId || obj.area === 'interior'));
       }
       function editableFurnitureHome(obj) {
-        return !!obj && (obj.area !== 'interior' || (currentArea === 'interior'
-          && furnitureHomeId(obj) === playerCabinHomeId() && window.FarmAccess.ownsHome(playerCabinHomeId())));
+        return !!obj && !obj.derivedLinkedWindow && (obj.area !== 'interior'
+          ? window.HouseWindowLinkage?.canEditWindow?.(obj) !== false
+          : (currentArea === 'interior' && furnitureHomeId(obj) === playerCabinHomeId() && window.FarmAccess.ownsHome(playerCabinHomeId())));
       }
       function furnitureOwnerFields(col, row) {
         const owner = housePieceOwningInteriorCell(col, row);
@@ -3866,17 +3882,19 @@
       function furnitureBlocksMovementAt(area, x, z, worldY = null) {
         if (window.WorldCollision) {
           if (window.WorldCollision.blocksBox(area, x, z, 0, worldY)) return true;
-          return furnitureOnlyBlocksMovementAt(area, x, z, worldY, true);
+          return furnitureOnlyBlocksMovementAt(area, x, z, worldY, true, false, true); // The shared point query already tested registered foliage bounds.
         }
         if (window.AreaFootprintBlockers?.blocksBox(area, x, z, 0, worldY)) return true;
         return furnitureOnlyBlocksMovementAt(area, x, z, worldY);
       }
 
       // NPC sweeps already checked the whole footprint against structural providers.
-      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false, playerOnly = false) {
+      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false, playerOnly = false, sharedFoliageChecked = false) {
         if (!skipTable && window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
-        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)) return true;
-        if (interiorFurnitureObjects.some(obj => obj.area === area && !(playerOnly && window.FurnitureTableSystem?.ownsPlacement?.(area,obj.mesh)) && decorativeFurnitureBlocksPoint(obj, x, z))) return true;
+        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY, sharedFoliageChecked)) return true;
+        for (const obj of interiorFurnitureObjects) { // A plain loop: NPC searches ask thousands of times a frame, and a callback allocated its closure each time.
+          if (obj.area === area && !(playerOnly && window.FurnitureTableSystem?.ownsPlacement?.(area,obj.mesh)) && decorativeFurnitureBlocksPoint(obj, x, z)) return true;
+        }
         if (area === 'interior' && _derivedHearthMeshes.some(h => {
           const dx = x - h.cx, dz = z - h.cz;
           const cos = Math.cos(-h.yaw), sin = Math.sin(-h.yaw);
@@ -4942,7 +4960,7 @@
       function moveDecorativeFurniture(id, col, row, options = {}) {
         const area = options.area || currentArea; // Partition migration may move indoor furniture while the player is still outside.
         const obj = interiorFurnitureObjects.find(o => o.id === id && o.area === area);
-        if (!obj) return { ok: false, message: 'Furniture not found.' };
+        if (!obj || (!options.skipSave && !editableFurnitureHome(obj))) return { ok: false, message: 'Furniture not found.' };
         if (area === 'interior' && (furnitureHomeId(obj) !== homeIdAtInteriorCell(col,row) || (!options.skipSave && !editableFurnitureHome(obj)))) return { ok: false, message: 'Furniture cannot be moved between households.' };
         if (obj.tableAttachment) return { ok:false, message:'Detach this chair before moving it independently.' };
         const rotYDeg = options.rotYDeg ?? (obj.rotYDeg || 0); // A move may also turn the piece (Action 3 while aiming).
@@ -5146,6 +5164,10 @@
         return true;
       }
 
+      function hasMountedCabinDecor(homeId) {
+        const placements = window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}; // Edit-time guard only; mounted transforms cannot yet follow topology changes.
+        return householdFurniture(homeId).some(obj => placements[obj.id] || obj.derivedLinkedWindow);
+      }
       function beginCabinRoomEdit(entry, removing, rotating = false) {
         const owned = householdFurniture(entry.homeId); // Snapshot only the cabin whose indoor origins can change.
         const occupied = npcWalkers.filter(walker => walker.area === 'interior' && walker.root?.position).map(walker => {
@@ -5155,8 +5177,7 @@
         }).filter(occupant => homeIdAtInteriorCell(occupant.col,occupant.row) === entry.homeId); // Edit-time only; do not strand a sleeping or visiting NPC in an altered room.
         if (occupied.some(occupant => occupant.ownerId === entry.id && (removing || rotating)))
           return { ok: false, message: 'Wait until this room is empty of residents before changing it.' };
-        const mounted = window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {};
-        if (owned.some(obj => mounted[obj.id] || obj.derivedLinkedWindow))
+        if (hasMountedCabinDecor(entry.homeId))
           return { ok: false, message: 'Remove wall-mounted decorations in this cabin before changing its layout.' };
         const room = interiorRoomRect(entry);
         const belongsToRoom = obj => obj.ownerPieceId === entry.id || (!obj.ownerPieceId && room
@@ -7776,7 +7797,7 @@
             }
           }
           if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half)) return false;
-          if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true)) return false;
+          if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true, false, true)) return false; // Whole-footprint shared check above includes the center point.
         }
         // Map-boundary escarpments are airtight to creatures too (fromX/Y lets
         // one that is already standing on one walk off it).
@@ -14615,13 +14636,13 @@
           if (_finiteNpcFacePoint(animalFace)) return animalFace;
         }
 
-        walker.root.updateWorldMatrix?.(true, true); // Resolve this frame's root, chair and prone-pivot transforms before sampling the skinned head.
         const rig = walker.avatarGroup?.userData?.neckRig;
         const centroid = rig?.headCentroidPx;
         if (rig?.available && centroid && window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition) {
-          const skinnedFace = window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition(walker.avatarGroup, centroid);
+          const skinnedFace = window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition(walker.avatarGroup, centroid); // Refreshes the portrait and everything above it (root, chair, prone pivot) itself; legs, hands and held tools are not needed.
           if (_finiteNpcFacePoint(skinnedFace)) return skinnedFace;
         }
+        walker.root.updateWorldMatrix?.(true, true); // Without a skinned head, resolve this frame's root, chair and prone-pivot transforms here.
 
         if (walker.neckJoint?.getWorldPosition) {
           const head = walker.neckJoint.getWorldPosition(walker._faceWorldScratch ||= new THREE.Vector3()); // The bone follows seating and the combat prone pivot even when the source has no centroid.
@@ -16267,7 +16288,7 @@
                 if (Math.hypot(root.position.x - ex, root.position.z - ez) <= arrival) {
                   const hopArea = this._exitToArea || targetArea;
                   window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: transferring via exit spot "${this.area}"→"${hopArea}"${hopArea !== targetArea ? ` (en route to "${targetArea}")` : ''} | playerMap="${currentArea}"`, 'info');
-                  const spawn = this._entrySpot || this._exitSpot;
+                  const spawn = window.NpcPathfinding?.arrivalSpot?.(this.area, hopArea, this._exitSpot) || this._entrySpot || this._exitSpot; // The room may have finished building since the trip was planned.
                   this._exitSpot = null; this._entrySpot = null; this._exitToArea = null;
                   this.transferToArea(hopArea, spawn);
                 } else {
@@ -20827,7 +20848,8 @@
         },
       }); // Physical Pack trinkets are registered into character Gear through an atomic transaction.
       window.InventoryWheelList.init({ inventory, ITEM_DEFS, inventoryItems, getInventoryStackKeys,
-        getManualHeldItem: () => manualHeldItem, getFrameSerial: () => gameFrameSerial });
+        getManualHeldItem: () => manualHeldItem, getFrameSerial: () => gameFrameSerial,
+        getMembershipRevision: () => inventoryMembershipRevision });
 
       function getActiveInventoryItem(stacks = getInventoryStackItems()) {
         // Used by planting, shipping-box quick deposit, HUD, and item scroll.
@@ -21739,6 +21761,9 @@
         makeDecorativeFurnitureMesh,
         buildFurnitureVisual, // Side-effect-free live wall preview; inventory is consumed only on Action 1 commit.
         furnitureOwnerFields,
+        canEditFurniture: editableFurnitureHome, // Wall mounts use the same household authorization as floor furniture.
+        canMountInteriorWall: (col, row) => currentArea === 'interior' && interiorGrid[row]?.[col]?.type === TileType.GRASS
+          && homeIdAtInteriorCell(col, row) === playerCabinHomeId() && window.FarmAccess.ownsHome(playerCabinHomeId()),
         decorativeFurnitureSize,
         registerSitWorldObject,
         registerChairNpcStation,
@@ -22265,6 +22290,7 @@
           player.inputX = 0; player.inputY = 0; player.inputStrength = 0;
           return;
         }
+        window.WallTumble?.tick(); // A knockback or lunge into a wall being looked over goes across it (js/wall-tumble.js).
         if (player.prone && (player._freeJump?.phase === 'air' || (player.climbing && player._climbFall))) {
           // Gravity outranks dialogue, fishing, music, movement locks and mounted-control gates.
           // Those modes may have been active when the airborne hit arrived.
@@ -22696,7 +22722,8 @@
         // Physical steering is independent of intended input, aim, and facing.
         // Auto-walk already has its own path; ice, crawl and scripted motion
         // keep their existing movement rules.
-        const onBarricade = Number.isFinite(window.BattleBarricades?.footingAt(currentArea, player.x / TILE, player.y / TILE)); // Its top is where to stop, not something to walk round.
+        const onBarricade = Number.isFinite(window.BattleBarricades?.footingAt(currentArea, player.x / TILE, player.y / TILE)) // Its top is where to stop, not something to walk round.
+          || Number.isFinite(window.WagonPrototype?.sideFootingAt(player.x / TILE, player.y / TILE)); // Likewise the side of a wagon, which is climbed.
         if (window.GroundObstacleAvoidance && (playerAutoWalk || icePhysics || crawlMotion || onBarricade)) {
           window.GroundObstacleAvoidance.reset('foot'); // Scripted/low-traction movement must not resume an old manual route.
         }
@@ -29023,6 +29050,7 @@
           : ordinaryStandY; // Absolute porch, stair or stage top is the actual standing surface, not a render offset.
         if ((!player._freeJump || supportedJump) && !player.climbing && !player.onBranch && !player.onClimbSurface) {
           physicalSurfaceY = Math.max(physicalSurfaceY, window.BattleBarricades?.footingAt(currentArea, wx, wz) ?? -Infinity); // Up the back of a barricade.
+          if ((window.Mounts?.rideState ?? 'none') === 'none') physicalSurfaceY = Math.max(physicalSurfaceY, window.WagonPrototype?.sideFootingAt(wx, wz) ?? -Infinity); // Up the side of a wagon.
         }
         if (physicalGroundOwnedByWalk) {
           const stoodOnPreviousSupport = player._walkableStandingArea === currentArea
@@ -35318,7 +35346,24 @@
         renderScene: scene => window.WorldRenderPipeline.renderStageScene(scene),
       });
       window.VehicleSummon?.init({ isMenuOpen: () => menuOpen || farmEditMode });
+      window.WallTumble?.init({ player, TILE, getCurrentArea: () => currentArea });
       window.WagonPrototype?.init({
+        roadExits: () => { // Travel spots a road can run off this map through (js/vehicles/wagon-road-crossing.js).
+          const area = _travelAreaOf(currentArea);
+          const pool = _isZoneArea(area) ? _zoneScenes.get(area)?.transitions || []
+            : area === 'town' ? worldTownTransitions : area === 'farm' ? worldTransitions.filter(t => t.area === 'farm') : [];
+          return pool.filter(t => (t.target === 'town' || t.target === 'farm' || t.target === 'zone' && !!t.targetMapId)
+            && (!t.requiresKeyItem || !!window.KeyItemSystem?.has?.(t.requiresKeyItem)));
+        },
+        travelByRoad: t => {
+          if (sceneTransDir !== 0 || window.JailSystem?.active?.()) return false;
+          if (t.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
+            showToast(window.OpeningStoryCutscene.farmGuideExitMessage, true);
+            return false;
+          }
+          startSceneTransition(() => performTravel(t), { preparedDestination: t.target === 'zone' ? t.targetMapId : null });
+          return true;
+        },
         beginMovingSeat,
         aimPoint: () => { const aim = getReticleTile(); return { x: aim.probeX / TILE, z: aim.probeY / TILE }; },
         walkIntent: wagonBedWalkIntent,
@@ -37241,7 +37286,7 @@
         placeTableAttachedChair,
         tableSeatSlots,
         getPlacedFurniture: () => [
-          ...interiorFurnitureObjects.filter(o => o.area === currentArea && (currentArea !== 'interior' || furnitureHomeId(o) === playerCabinHomeId())).map(o => ({ ...o, placementKind: 'decorative' })),
+          ...interiorFurnitureObjects.filter(o => o.area === currentArea && editableFurnitureHome(o)).map(o => ({ ...o, placementKind: 'decorative' })),
           ...(currentArea === 'farm' ? [...processingFurnitureObjects].map(o => ({ ...o, key: o.furnitureKey, area: 'farm', placementKind: 'processing' })) : []),
         ],
         assignWardrobeOwner: (id, npcId) => {
@@ -38354,7 +38399,7 @@
         canChangeCabinGeometry: () => currentArea !== 'interior', // Step outside before cabin rooms are built or the whole structure is moved.
         seedCabinBed, removeCabinBed,
         onPieceGeometryChanged: options => rebuildInteriorGeometry(options),
-        beginCabinRoomEdit, transformFurnitureWithHousePiece, canPlaceCabinHearth,
+        beginCabinRoomEdit, hasMountedCabinDecor, transformFurnitureWithHousePiece, canPlaceCabinHearth,
         recoverFurnitureInInteriorRect: (c0, r0, w, h) => recoverFurnitureInInteriorRect(c0, r0, w, h),
         getPieceCatalog: () => HOUSE_PIECE_CATALOG,
         getHousePieces: () => housePieces,

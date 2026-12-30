@@ -1,5 +1,55 @@
 # Performance investigation log
 
+## 29 Dec 2026: character simulation inside forts and at town festivals
+
+Two paired headless runs per build (main a1f0675 against this change): Gorkunash gathering on a rainy afternoon with 16-17 guests in town, then a fight inside a ruined fort. WebGL renderer with the GL draw calls replaced by no-ops, so the numbers are CPU time only and frame-throttled work runs at a realistic rate. Worlds and garrisons differ per run; whole-frame totals are noisy, the per-system rows are not.
+
+| ms per frame | before (2 runs) | after (2 runs) |
+|---|---|---|
+| **fort** `gameLoop` | 25.1 / 22.0 | 21.5 / 13.8 |
+| fort floor heights (`floorHeightAt`) | 4.68 / 4.65 | 0.03 / 0.03 |
+| **festival** `gameLoop` | 33.3 / 32.4 | 35.1 / 24.8 |
+| guests' walk checks (`canNpcTraverse`) | 2.99 / 2.68 | 0.98 / 0.66 |
+| greeting scan (`tryGreeting`, includes some of the row above) | 1.64 / 1.55 | 0.09 / 0.06 |
+
+The festival's whole frame is **not** shown to be faster: rendering varied by more between runs than the simulation saved.
+
+Same inputs, same page, seeded town queries, identical results before and after (hash of all paths / answers): 120 wide A* searches 1100-1273 -> 675-757 ms; 120 straight-walk checks 23-25 -> 8-9 ms; 12,000 standing checks 40-46 -> 26-30 ms.
+
+**Fort: every height query laid out the whole fort again.** `floorHeightAt` -> `liesFor` -> `planForMap` rebuilt the exterior plan (0.25 ms) for the camera, the player, each bandit and the ceiling test, about 20 times a frame. The tilt of the rooms is now kept per map id until the saved size or damage changes.
+
+**Fort (and anywhere else): one NPC's trip built nine town interiors.** `findNpcAreaLink` warmed every building it passed while searching. When Father Hunundi (who cannot be parked) set out while the player was in a fort, the inn, smithy, store, mine and five more were built in a row, 0.3-0.7 s each. Door metadata already routes through unbuilt rooms, so only the room about to be entered is built; `arrivalSpot` re-reads its real entrance at the door. A search that finds no route still warms as before.
+
+**Everywhere: weather changes repainted the clouds in one ~150 ms frame,** underground too. One band per frame now (three frames of ~40 ms), swapped in together; the mask bake skips clear texels.
+
+**Festival.**
+- `tryGreeting` swept a walking path between every guest and each friend in town, five times a second, before checking they were within greeting range: 25-32 ms spikes. Range is checked first.
+- Walk sweeps remember tiles within one sweep; tile keys are numbers; building footprints reject by bounds; nine furniture point probes are skipped when nothing touches the body's box.
+- A walking guest's head aim refreshed the matrices of the whole body; the skinned-face sampler already refreshes what it reads (checked: 0 difference on 12 live guests after moving and turning them).
+- Species names are normalized once instead of on every hand and foot matrix update.
+- The Boney Shinjimi house search retried a failed 420-tile search every frame; once a second now.
+
+**Seen, not changed.** Guests' pants and legs (`updateWithPants`, 2-3 ms with a crowd) are the largest remaining simulation cost. A single wide path search can still take 15-30 ms: the 4 ms budget only decides whether another may start. Major garbage collections (70-260 ms) remain the worst single frames in both scenes.
+
+**Trap.** Headless Chromium stalls every fetch once six audio elements hold the connection pool; the fort loading screen then sits at 20% on either build. Serve 404 for audio files.
+
+## 29 Dec 2026: Cloud Forest parapet trace follow-up
+
+The supplied Chrome trace (bb92246, WebGPU, DPR 1.575, Perception off, standing on a fort parapet at night) contained 159 frames, about 13.33 FPS (median 62.77 ms). Main rendering averaged 21.76 ms; sampled render work including auxiliary passes averaged 35.18 ms. Matrix walks and projection were about 5.03 and 4.70 ms respectively. The apparent large geometry eligibility interval mostly belonged to profiler startup, not steady state. Separate spikes included 60.5 ms checkpoint size serialization, 36.6 ms native file write, 30.9 ms file serialization, 14.6 ms motif discovery, 66.8 ms portrait composition (including 33.77 ms native readback), and hostile pathfinding up to 28.8 ms.
+
+Changes relative to the newer main (749baba):
+- Existing fort batch first runs as before; if mixed incompatible geometry prevents merging at all, merge only compatible opaque static draws, preserving unsupported and transparent objects, transforms, shadows, and layers. Baked local matrices no longer compose each pass; moving the parent still updates world matrices.
+- Quantized canonical 2D breathing poses may reuse exact beard/hood negotiation and pristine cloth pixels, keyed by the actual grid and points. Dynamic/custom previews stay uncached. Existing bounded caches still own eviction.
+- Generated foliage-furniture footprints are spatially indexed per map's record lifetime; live authored bounds, external camp furniture, fractional boundaries, and height semantics are preserved. A* heap hole-sifting preserves priority ties; fort edge clipping uses scalars rather than temporary axis arrays.
+- Detached folder runtime captures reuse the exact canonical checkpoint string length from hashes' existing serialization, including provenance and layout wrappers. Caller-owned payloads and legacy _mesh exclusion fall back to the prior checks; count/inventory/livestock safeguards and write-time fingerprint verification are unchanged. Only a private JSON envelope proven to contain no customMotifId property may bypass recursive discovery.
+- Inventory proxy tracks positive stack membership; the wheel avoids enumeration on unchanged reads while checking catalog, definitions, eligibility rechecks, and same-frame changes. Accessors or callers without revisions fall back to the old validation.
+- Hand solvers use rig-owned socket references with compatibility lookup fallback. Perception/Farmwork mask rendering reuses auxiliary static root pruning, explicitly protecting roots containing every temporarily retagged target. No outline quality setting, resolution, animation rate, or gameplay rules changed.
+
+Synthetic Node VM comparison against the previous code (median of five passes, same inputs, exact output parity): 180 bounded A* routes, 97.73 -> 83.51 ms; 12,000 point queries with 650 generated foliage records, 75.54 -> 7.26 ms. These isolate CPU work; neither is a live frame-rate prediction. No end-to-end replay on the player's GPU yet. Native disk writes and remaining main-pass transparent drawing are still candidates for separate measurement; no aggressive world-matrix reuse across changing passes.
+
+Review follow-up: the two callers with an already-completed shared body-collision query now pass that fact to foliage furniture; the special player/height/legacy paths retain their independent check. This removes the duplicate linear sweep over registered seats, not just the generated fallback footprints. In an intentionally dense synthetic fixture (650 actually registered seats, 12,000 point queries, five-run median), the combined shared+foliage check took 1461.59 ms on the original base versus 24.87 ms after the review, with exact result parity. This worst-case synthetic test is not representative of real-world FPS. The heap now also preserves the old comparison order with unusual non-finite priorities; mixed-geometry fallback avoids custom shaders/depth materials/tangents and custom render hooks keep live local transforms. Regression tests now cover positive motif references, physical collider height/boundary parity and the actual inventory proxy on prototype edits.
+
+
 ## 27 Dec 2026 (forts): four garrisons per zone, and forts built after the loading screen
 
 Input: a 19 s trace from the player (build ff15399, a fight outside a ruined fort): about 8 fps in every second, median frame 97 ms, main-thread bound. `Commit` is 6.3 ms of thread time per frame against 1.1 in the 13 Dec trace; that is not explained yet. `CpuProfiler::StartProfiling` (about 2 s) is not game work.

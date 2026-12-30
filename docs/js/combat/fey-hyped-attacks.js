@@ -13,7 +13,8 @@
   const replayingActors = new WeakSet(); // Actors locked to the second swing until the staged action's complete/cancel callback.
   const attacks = new Map(); // Attack serial -> first-hit snapshots retained only through the short second strike.
   const MAX_CREDIT_AGE_MS = 12000; // Covers a slow held-charge windup without allowing a stale payment to buff unrelated combat.
-  const MIN_SECOND_S = 0.035; // Keeps a valid second-action cadence for zero-duration/instant staged effects.
+  const MIN_SECOND_S = 0.035; // Legacy instant effects only; authored melee pairs have their own positive cadence.
+  const ECHO_LUNGE_SPEED_MUL = 3; // The chase burst takes at most a third of the second strike's approach and is at least three times the primary planned speed.
   const ECHO_PER_POINT = 0.02;
   const SPLIT_ECHO_PER_POINT = 0.015; // Echo strength per Hyped point for a strike-funded attack.
   const TEMPO = 2; // Each of the two strikes takes half the authored time.
@@ -182,9 +183,10 @@
       sequence.firstHits.clear(); // Avoid keeping the previous duel target alive via a completed strike.
     };
     actor._feyHypedNpcSequence = sequence; // Existing NPC damage authority consults it only during this attack's two staged strikes.
+    const pairedCadence = !!opts.feyHypedNpcMotion; // Physical combo, quick and Flurry share the exact pair budget.
     const duration = {
-      windupS: Math.max(0.001, numeric(opts.windupS) / payment.tempo),
-      strikeS: Math.max(0.001, numeric(opts.strikeS) / payment.tempo),
+      windupS: Math.max(pairedCadence ? 0 : 0.001, numeric(opts.windupS) / payment.tempo),
+      strikeS: Math.max(pairedCadence ? 0 : 0.001, numeric(opts.strikeS) / payment.tempo),
       recoverS: Math.max(0, numeric(opts.recoverS) / payment.tempo),
     }; // The NPC's current SharedAttackPose timeline and its subsequent copy both run at twice the authored speed.
     const firstOpts = {
@@ -200,9 +202,13 @@
         sequence.echo = true; // Original onStrike still owns independent real-time NPC meleeHit and conditional bonuses.
         sequence.echoHits = 0;
         actor.telegraphState = 'windup';
-        opts.onFeyHypedNpcEchoStart?.(sequence.ratio); // The original NPC lunge owner may add a new, scaled and swept movement impulse for the second physical strike.
+        const timing = pairedCadence ? echoTiming(first, 1, true) : null;
+        const motion = timing ? echoMotion({firstAction:first, ...timing, pairedCadence:true, ratio:sequence.share, ...opts.feyHypedNpcMotion}) : null;
+        if (!pairedCadence) opts.onFeyHypedNpcEchoStart?.(sequence.ratio); // The original NPC lunge owner may add a new, scaled and swept movement impulse for the second physical strike.
         const second = combat.beginStagedAction({
           ...opts, ...duration,
+          ...(timing ? {windupS: Math.max(0, duration.windupS - timing.savedWindupS), strikeS: duration.strikeS, recoverS: timing.echoRecoveryS, approach: motion.approach,
+            onUpdate: stage => { if (!npcLive() || combat.isStaggered?.(actor)) stage.cancel(); }} : {}),
           data: { ...(opts.data || {}), feyHypedNpcEcho: true },
           onStrike: stage => { if (npcLive() && (!intendedTarget || (numeric(intendedTarget.health) > 0 && (!activeArea || !intendedTarget.areaId || intendedTarget.areaId === activeArea)))) originalStrike?.(stage); }, // Unloaded/dead targets cannot be damaged by a stale echo.
           onComplete: stage => {
@@ -210,15 +216,17 @@
             clean();
             finishOutcome(false);
             originalComplete?.(stage); // Cooldown, combo chaining and authored swing settle happen only after the second stage.
-            lastNpcEcho = { used: payment.used, ratio: payment.ratio, hits, ability: opts.data?.voiceAbilityId || opts.data?.comboId || 'npcMelee' };
+            lastNpcEcho = { used: payment.used, ratio: payment.ratio, hits, ...motion?.snapshot(), ability: opts.data?.voiceAbilityId || opts.data?.comboId || 'npcMelee' };
           },
           onCancel: stage => {
+            if (motion?.accepted()) opts.feyHypedNpcMotion.cancel?.();
             clean();
             finishOutcome(true);
             originalCancel?.(stage);
             lastNpcEcho = { used: payment.used, cancelled: true };
           },
         });
+        if (timing) second.strikeAtS = timing.lead; // Same actual impact phase as the primary, including early-contact savings.
         actor._banditAction = second; // EnemyWeaponStances/SharedAttackPose remain the single pose and animation owner.
         if (actor._banditSwingWindupCurve) actor._banditSwingWindupCurve.action = second; // A charged NPC repeats its existing partial-windup curve on the second strike.
       },
@@ -338,6 +346,44 @@
     return true;
   }
 
+  // One timing and pursuit policy for both player and NPC physical echoes.
+  function echoTiming(firstAction, tempoDivisor, pairedCadence) {
+    const authoredLead = Math.max(0, numeric(firstAction?.strikeAtS ?? firstAction?.windupS) / tempoDivisor);
+    const savedWindupS = pairedCadence ? Math.min(numeric(firstAction?.windupS) / tempoDivisor, Math.max(0, numeric(firstAction?.approach?.getEarlyContactSavingsS?.()) / tempoDivisor)) : 0; // Repeat the actual shortened windup, preserving the authored strike and recovery.
+    const primaryDuration = numeric(firstAction?.totalS, 0.22) / tempoDivisor - savedWindupS;
+    const duration = pairedCadence && primaryDuration > 0 ? primaryDuration : Math.max(MIN_SECOND_S, primaryDuration); // No generic minimum can stretch a paid melee pair.
+    const lead = Math.min(duration, Math.max(0, authoredLead - savedWindupS));
+    const echoRecoveryS = pairedCadence ? Math.min(Math.max(0, duration - lead), Math.max(0, numeric(firstAction?.recoverS) / tempoDivisor)) : 0; // Keep the original half-recovery distinct from the physical strike.
+    return { duration, lead, savedWindupS, echoRecoveryS };
+  }
+
+  function echoMotion({firstAction, duration, lead, pairedCadence, authoredPrimaryPx, ratio, getPursuitPx, canLaunch, start, ready}) {
+    const authoredEchoPx = authoredPrimaryPx * Math.max(0, 2 * ratio - 1);
+    const primaryLungeS = Math.max(1e-6, numeric(firstAction?.approach?.lungeS, lead) || lead);
+    const primarySpeed = Math.max(authoredPrimaryPx / primaryLungeS, numeric(firstAction?.approach?.getLungeSpeedPxS?.()));
+    let pursuitPx = Math.max(0, numeric(getPursuitPx?.())), distance = authoredEchoPx + pursuitPx;
+    const travelBudget = pairedCadence ? Math.min(lead / ECHO_LUNGE_SPEED_MUL, primarySpeed > 0 ? distance / (primarySpeed * ECHO_LUNGE_SPEED_MUL) : lead) : getPursuitPx ? lead : duration;
+    const launchAtS = Math.max(0, lead - travelBudget);
+    let travelS = 0, accepted = false, attempted = false, elapsedS = 0;
+    function launch(remainingS) {
+      if (attempted) return;
+      attempted = true;
+      pursuitPx = Math.max(0, numeric(getPursuitPx?.()));
+      distance = authoredEchoPx + pursuitPx;
+      if (!(distance > 0) || !(travelBudget > 0) || !canLaunch()) return;
+      travelS = pairedCadence ? Math.min(travelBudget, primarySpeed > 0 ? distance / (primarySpeed * ECHO_LUNGE_SPEED_MUL) : travelBudget, Math.max(1e-6, remainingS)) : travelBudget;
+      accepted = start(distance, travelS, pursuitPx);
+    }
+    if (!pairedCadence) launch(duration);
+    const approach = pairedCadence && distance > 0 && travelBudget > 0 ? {
+      atS: lead, lungeS: lead, overlapped: () => true, elapsedS: () => elapsedS,
+      tick(staged) { elapsedS = Math.min(lead, staged.t); if (staged.t + 1e-7 >= launchAtS) launch(lead - staged.t); },
+      ready: () => !accepted || ready(),
+    } : null;
+    return { approach, accepted: () => accepted, distance: () => distance,
+      snapshot: () => ({ travelS, echoLungeAccepted: accepted, echoPursuitPx: pursuitPx, primaryLungeSpeedPxS: primarySpeed, echoLungeSpeedPxS: travelS > 0 ? distance / travelS : 0 }) };
+  }
+
   function beginEcho(attack, firstAction, nativeStaged, continuation = null, cancelContinuation = null) {
     const combat = window.Combat, deps = combat?.deps;
     if (!attackValid(attack, deps)) {
@@ -354,9 +400,9 @@
     }
     const context = attack.context;
     const ratio = attack.share; // Uncapped: the second strike matches the first.
-    const duration = Math.max(MIN_SECOND_S, numeric(firstAction?.totalS, 0.22) / (attack.primaryAccelerated ? 1 : 2)); // Both swings run at 2x normal speed; legacy untimed owners get a double-speed echo fallback.
     const tempoDivisor = attack.primaryAccelerated ? 1 : 2; // The second impact must align with the same authored strike phase as the first.
-    const lead = Math.min(duration, Math.max(0, numeric(firstAction?.windupS) / tempoDivisor));
+    const pairedCadence = attack.pairedCadence === true; // Combos, quick attacks and Flurry own an explicitly timed two-hit action.
+    const { duration, lead, savedWindupS, echoRecoveryS } = echoTiming(firstAction, tempoDivisor, pairedCadence);
     const last = attack.presentation;
     replayingActors.add(attack.actor); // A consecutive double-speed second strike keeps the original player input locked until its recovery completes.
     const visual = last?.options || {
@@ -366,35 +412,48 @@
       coneRangePx: context.rangePx, coneHalfConeRad: context.halfConeRad,
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
     };
-    const visualDuration = Math.max(MIN_SECOND_S, numeric(last?.duration, duration * tempoDivisor) / tempoDivisor); // Preserve an authored return tail without shifting the physical impact time.
+    const authoredVisualS = numeric(last?.duration, (duration + savedWindupS) * tempoDivisor) / tempoDivisor;
+    const visualDuration = Math.max(pairedCadence ? 1e-6 : MIN_SECOND_S, authoredVisualS - savedWindupS); // Remove only discarded windup; preserve strike, hold and return.
     deps.triggerWeaponSwingVisual?.(visualDuration, {
       ...visual,
+      ...(savedWindupS > 0 ? { windupFrac: Math.max(0, authoredVisualS * numeric(visual.windupFrac) - savedWindupS) / visualDuration,
+        strikeFrac: Math.max(0, authoredVisualS * numeric(visual.strikeFrac, 1) - savedWindupS) / visualDuration } : {}),
       holdS: Math.max(0, numeric(visual.holdS)) / tempoDivisor,
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
       afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, context.modifiers?.affliction || 1) || {},
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
-    const echoPursuitPx = Math.max(0, numeric(attack.getEchoPursuitPx?.())); // Only the echo's own primary can earn this displacement.
-    const comboEcho = typeof attack.getEchoPursuitPx === 'function'; // Combo echo movement must arrive at its actual impact, not the end of its recovery.
-    const authoredEchoPx = Math.max(0, numeric(context.lungePx) * (comboEcho ? (context.modifiers?.lunge || 1) : 1) * (2 * ratio - 1)); // Only the bonus reach: the first strike already travelled the attack's own lunge.
-    const lunge = authoredEchoPx + echoPursuitPx;
-    const travelS = comboEcho ? lead : duration; // Other echo owners retain their existing travel timing.
-    const echoLungeAccepted = lunge > 0 && travelS > 0 && typeof deps.beginCombatLunge === 'function' && deps.beginCombatLunge(lunge, travelS, 0, {
-      rangePx: context.rangePx, halfConeRad: context.halfConeRad, ...(echoPursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:echoPursuitPx, comboPursuitContacts:attack.getEchoPursuitContacts?.()} : {}),
-    }) !== false;
+    const comboEcho = typeof attack.getEchoPursuitPx === 'function'; // The same chase receipts are supplied by all committed melee pair owners.
+    const authoredPrimaryPx = Math.max(0, numeric(context.lungePx) * (comboEcho ? (context.modifiers?.lunge ?? 1) : 1));
+    const motion = echoMotion({
+      firstAction, duration, lead, pairedCadence, authoredPrimaryPx, ratio,
+      getPursuitPx: attack.getEchoPursuitPx,
+      canLaunch: () => attackValid(attack, combat.deps) && !attack.actor.lunging,
+      start: (distance, travelS, pursuitPx) => typeof deps.beginCombatLunge === 'function' && deps.beginCombatLunge(distance, travelS, 0, {
+        rangePx: context.rangePx, halfConeRad: context.halfConeRad,
+        ...(pursuitPx > 0 ? {comboPursuit:true, comboPursuitPx:pursuitPx, comboPursuitContacts:attack.getEchoPursuitContacts?.()} : {}),
+      }) !== false,
+      ready: () => !attack.actor.lunging || attack.actor._lungeContact === true,
+    });
+    const pairedApproach = motion.approach;
 
     nativeStaged.call(combat, {
       playerAttackTiming: true,
-      windupS: lead, strikeS: Math.max(0, duration - lead), recoverS: 0,
+      useVisualRecovery: !pairedCadence, // The exact primary half-budget includes its recovery; the echo must not acquire another cosmetic gate.
+      windupS: lead, strikeS: Math.max(0, duration - lead - echoRecoveryS), recoverS: echoRecoveryS,
+      ...(pairedApproach ? { approach: pairedApproach } : {}),
+      ...(pairedCadence ? { onUpdate: action => { if (!attackValid(attack, combat.deps) || combat.isStaggered?.(attack.actor)) action.cancel(); } } : {}),
       data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
         ...(firstAction?.data?.attackOutcome ? {attackOutcome:firstAction.data.attackOutcome} : {}),
         ...(firstAction?.data?.vaultComboCommitment ? {vaultComboCommitment:firstAction.data.vaultComboCommitment} : {}), // Echo belongs to the same paid dive.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {
-          yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), lungePx: comboEcho && echoLungeAccepted ? Math.max(0,numeric(attack.actor.lungeDistancePx)) : 0, source: 'Hyped second strike',
+          yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), lungePx: comboEcho ? motion.distance() : 0, source: 'Hyped second strike',
         }) },
       onStrike: () => {
         if (!attackValid(attack, combat.deps) || typeof deps.damageCreature !== 'function') return;
         let hits = 0; // Counts real target intersections of this second swing, not copies of the first hit list.
-        const opts = {rangePx:context.rangePx,halfConeRad:context.halfConeRad,yaw:numeric(context.metadata?.attackAngle,numeric(attack.actor.angle)),pitch:deps.getPlayerMeleeAimPitch?.() || 0};
+        const aim = context.isFlurry ? deps.getPlayerMeleeAimDirection?.() : null; // Match the original Flurry sweep's camera-relative aim.
+        const yaw = pairedCadence ? (Number.isFinite(aim?.x) && Number.isFinite(aim?.z) && Math.hypot(aim.x, aim.z) > 1e-6 ? Math.atan2(aim.z, aim.x) : numeric(attack.actor.angle)) + numeric(context.metadata?.feyEchoYawOffset) : numeric(context.metadata?.attackAngle, numeric(attack.actor.angle));
+        const opts = {rangePx:context.rangePx,halfConeRad:context.halfConeRad,yaw,pitch:deps.getPlayerMeleeAimPitch?.() || 0};
         const strikeNow = now();
         let probe = null;
         for (const target of deps.hostileObjects || []) {
@@ -404,19 +463,20 @@
           if (!probe(target)) continue;
           if (replayTarget(attack, target, deps, ratio)) hits++; // Counts only a second impact admitted by the real damage authority.
         }
-        if (comboEcho && echoLungeAccepted && hits > 0) window.PlayerLunge?.confirmEnemyHit?.(); // A real echo hit renews the aerial window for the next paid combo impact.
-        lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, travelS, echoLungeAccepted, echoPursuitPx, abilityId: context.abilityId };
+        if (comboEcho && motion.accepted() && hits > 0) window.PlayerLunge?.confirmEnemyHit?.(); // A real echo hit renews the aerial window for the next paid combo impact.
+        lastEcho = { at: Date.now(), id: attack.id, used: attack.used, ratio, hits, duration, ...motion.snapshot(), abilityId: context.abilityId };
       },
       onComplete: () => {
         replayingActors.delete(attack.actor);
         attacks.delete(attack.id);
         continuation?.(firstAction); // A committed multi-impact combo may resume only after the echo releases its visual and movement.
       },
-      onCancel: () => {
+      onCancel: staged => {
+        if (pairedCadence && motion.accepted() && combat.deps?.player === attack.actor && attack.actor.lunging) deps.cancelCombatLunge?.();
         replayingActors.delete(attack.actor);
         attacks.delete(attack.id);
         lastEcho = { id: attack.id, cancelled: true, abilityId: context.abilityId };
-        cancelContinuation?.(firstAction);
+        cancelContinuation?.(staged || firstAction);
       },
     });
   }
@@ -438,6 +498,7 @@
       if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay || opts?.data?.hookThrow || (opts?.data?.attacker && opts.data.attacker !== actor) || (opts.attackContext && opts.attackContext !== attack.context)) return nativeStaged.call(this, opts); // Never attach a paid echo to another actor or context.
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
+      attack.pairedCadence = opts.deferCompletionThroughEcho === true; // Explicit opt-in to the primary half-budget.
       attack.getEchoPursuitPx = opts.getFeyHypedPursuitPx;
       attack.getEchoPursuitContacts = opts.getFeyHypedPursuitContacts; // Physical recipients constrain the echo's own travel prediction.
       attack.onEchoTarget = opts.onFeyHypedEchoTarget; // Optional per-target bonus repeat for the second strike.

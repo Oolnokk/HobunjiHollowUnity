@@ -932,6 +932,10 @@
       setPoseProvider(owner, provider) { if(provider || poseOwner===owner){poseOwner=provider?owner:null;poseProvider=provider||null;} },
       applyOwnedPose() { if(!poseProvider)return false;poseProvider(api);return true; },
       group: root,
+      getHandSocket(side) {
+        const socket = sockets[side]?.socket; // Direct reference to the rig-owned socket, not a recursive scene lookup.
+        return socket?.parent === root ? socket : null;
+      },
       parent,
       avatarRoot: options.avatarRoot || null,
       speciesId,

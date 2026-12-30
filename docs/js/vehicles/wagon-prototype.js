@@ -782,6 +782,8 @@
     const p = deps.player, px = p.x / deps.TILE, pz = p.y / deps.TILE;
     const reins = aimedReins(px, pz);
     if (reins !== null) return reins;
+    // A sideways wagon can still be driven; only ordinary seating needs a level bed.
+    if (Math.abs(rig.sim.roll) > 0.3) return null;
     const near = def().seats.map((s, index) => ({ index, at: seatWorld(index) }))
       .filter(c => Math.hypot(c.at.x - px, c.at.z - pz) <= SEAT_REACH);
     if (!near.length) return null;
@@ -799,7 +801,7 @@
   }
   // The world interactable for the seat being looked at, in the shape furniture seats use.
   function seatInteraction() {
-    if (!rig || rig.area !== deps.getCurrentArea() || seated() || Math.abs(rig.sim.roll) > 0.3) return null;
+    if (!rig || rig.area !== deps.getCurrentArea() || seated()) return null;
     if (deps.player._freeJump?.phase === 'air' || (window.Mounts?.rideState || 'none') !== 'none') return null;
     const index = aimedSeat();
     if (index === null) return null;
@@ -811,7 +813,7 @@
     };
   }
   function takeSeat(index) {
-    if (!rig || seated()) return { ok: false, message: 'Cannot sit right now.' };
+    if (!rig || rig.area !== deps.getCurrentArea() || seated() || !def().seats[index]) return { ok: false, message: 'Cannot sit right now.' };
     if (def().seats[index].drives) {
       if (deps.player._freeJump) window.PlayerJump?.release?.('took the reins');
       deck = null; seat = index;
@@ -820,6 +822,7 @@
       syncClaims(); placeRider(); refreshHud();
       return { ok: true, message: 'You take the reins.' };
     }
+    if (Math.abs(rig.sim.roll) > 0.3) return { ok: false, message: 'Wait until the wagon levels.' };
     const source = {
       live() {
         if (passenger !== index || !rig || rig.area !== deps.getCurrentArea()) return null;
@@ -1017,12 +1020,16 @@
   }
 
   // From another seat: straight to the empty reins, or down off the wagon.
-  function leaveSeatFor(next) {
-    if (passenger === null || Math.abs(rig.sim.roll) > 0.3) return false;
+  function leaveSeatFor(next, allowTipped = false) {
+    if (passenger === null || !rig || rig.area !== deps.getCurrentArea() || (!allowTipped && Math.abs(rig.sim.roll) > 0.3)) return false;
     deps.endMovingSeat();
     return next();
   }
-  const takeReins = () => leaveSeatFor(() => { passenger = null; return takeSeat(def().seats.findIndex(s => s.drives)).ok; });
+  function takeReins() {
+    const index = def().seats.findIndex(s => s.drives); // Validate the destination before leaving the passenger seat.
+    if (index < 0) return false;
+    return leaveSeatFor(() => { passenger = null; return takeSeat(index).ok; }, true);
+  }
 
   // ── Riding controls ──────────────────────────────────────────────
   // Holding Action 3 aboard opens the shared command wheel; Dodge and Jump are the mount's accelerate and jump.
@@ -1152,7 +1159,6 @@
     return out;
   }
 
-  // Called from updateMovement. Returns true while the player is seated (walking is skipped).
   // ── Roll in the bed ──────────────────────────────────────────────
   // There is no room to roll: the accepted dodge (stamina and i-frames already granted) becomes a sudden duck in
   // place, with a smooth return to standing. The planted feet make the knees take it.
@@ -1184,10 +1190,131 @@
     }, { source: 'free jump' });
   }
 
+  // ── Looking over the side ────────────────────────────────────────
+  // Walking up to the side of a standing wagon climbs it, the way a barricade's back ramp does: the nearer the body,
+  // the higher it rises, until the hips are just over the side boards. The wagon stays solid, so walking and
+  // dodging never cross it; js/wall-tumble.js sends a knockback or lunge over, and an ordinary jump clears it.
+  const SIDE_FULL = 0.42, SIDE_FOOT = 0.95; // Tiles out from the side boards: fully up, and where the climb begins.
+  const SIDE_RISE = 0.6, SIDE_ZOOM = 0.42;  // Highest climb, and the share of camera distance given up at the top.
+  const HIPS_OVER = 0.06;
+  let sideZoom = 0;
+  // The side boards: the thin tall pieces along the bed's edges. { face: |w| of their outer face, top: local height }.
+  function sideBoards() {
+    if (rig.parts.sides) return rig.parts.sides;
+    let face = 0, top = -Infinity;
+    for (const box of rig.parts.body) {
+      const w = (box.minW + box.maxW) / 2;
+      if (box.wheel || box.maxW - box.minW > 0.15 || Math.abs(w) < 0.4) continue;
+      face = Math.max(face, Math.abs(box.minW), Math.abs(box.maxW));
+      top = Math.max(top, box.maxY);
+    }
+    return (rig.parts.sides = { face, top });
+  }
+  function sideClimb(x, z) {
+    if (!rig || rig.area !== deps.getCurrentArea() || aboard()) return null;
+    if (Math.abs(rig.sim.roll) > 0.3 || Math.abs(rig.sim.speed) > 0.6) return null; // Not up the side of a moving cart.
+    const pose = bodyPose(), at = window.WagonBody.local(pose, x, z), { face, top } = sideBoards();
+    const out = Math.abs(at.w) - face, bed = window.WagonDeck.BED;
+    if (!face || out < -0.05 || out > SIDE_FOOT || at.u < bed.minU - 0.2 || at.u > bed.maxU + 0.2) return null;
+    const ground = deps.surfaceY(x, z), topY = pose.y + top;
+    const most = clamp(topY + HIPS_OVER - deps.hipHeight() - ground, 0, SIDE_RISE);
+    const share = clamp((SIDE_FOOT - out) / (SIDE_FOOT - SIDE_FULL), 0, 1);
+    return { pose, at, face, out, ground, topY, share, rise: most * share };
+  }
+  // game.js and player-jump.js: the player's footing beside the cart, or null away from it.
+  function sideFootingAt(x, z) {
+    const climb = sideClimb(x, z);
+    return climb ? climb.ground + climb.rise : null;
+  }
+  // js/wall-tumble.js: the wall the player is up looking over, and how to get past it.
+  function sidePerchAt(x, z) {
+    const climb = sideClimb(x, z);
+    if (!climb || climb.share < 0.75) return null;
+    const sign = Math.sign(climb.at.w) || 1, heading = climb.pose.heading;
+    return {
+      dirX: Math.sin(heading) * sign, dirZ: -Math.cos(heading) * sign, // Straight across, into the bed.
+      topY: climb.topY, landY: climb.pose.y + window.WagonDeck.TOP,
+      across: climb.face + climb.out, clear: climb.out + 0.2,
+    };
+  }
+  // Up in the bed, a knockback or a melee lunge that would carry past a side throws the player over it.
+  function thrownOut() {
+    const p = deps.player, push = window.WallTumble?.impulse(p, deps.TILE);
+    if (!push || !deck) return false;
+    const h = rig.sim.wagonHeading, w = -push.x * Math.sin(h) + push.y * Math.cos(h); // Sideways share of the push.
+    if (Math.abs(deck.w + w * push.distance) <= window.WagonDeck.BED.halfW + 0.12) return false;
+    const pose = bodyPose(), { face, top } = sideBoards(), sign = Math.sign(w);
+    const past = face + 0.5 - sign * deck.w; // Sideways tiles from here to open ground.
+    const across = past / Math.max(0.5, Math.abs(w));
+    const wall = {
+      dirX: push.x, dirZ: push.y, topY: pose.y + top, across, clear: across,
+      landY: deps.surfaceY(p.x / deps.TILE + push.x * across, p.y / deps.TILE + push.y * across),
+    };
+    if (!window.WallTumble.launch(wall, push.cause, carry.x, carry.z)) return false;
+    deck = null; duckT = Infinity;
+    syncClaims(); refreshHud();
+    return true;
+  }
+
+  // ── Leaving by road ──────────────────────────────────────────────
+  // A wagon that reaches the travel spot at the end of a road takes everyone aboard through it
+  // (js/vehicles/wagon-road-crossing.js). Only the local player is aboard today; co-op riders would travel together.
+  const CROSS_TIMEOUT_MS = 20000; // A refused or failed journey gives the reins back.
+  let crossing = null, crossScanAt = 0, crossArmedAt = 0;
+  function seekRoadEnd() {
+    const now = performance.now(), sim = rig.sim;
+    if (crossing || !aboard() || now < crossScanAt || now < crossArmedAt || sim.air) return;
+    crossScanAt = now + 120;
+    const lead = rig.animal?.wagonLead || def().hitchToAnimal;
+    const exit = window.WagonRoadCrossing?.reached({
+      animal: { x: sim.x + Math.cos(sim.heading) * lead, z: sim.z + Math.sin(sim.heading) * lead },
+      hinge: sim, heading: sim.heading, moving: sim.speed > 0.15 || sim.cruising && sim.speed >= 0,
+    }, deps.roadExits(), env.onRoad);
+    if (!exit) return;
+    const to = exit.target === 'zone' ? exit.targetMapId : exit.target;
+    if (!deps.travelByRoad(exit)) { crossScanAt = now + 4000; return; } // Refused: do not nag every frame.
+    crossing = { to, from: rig.area, until: now + CROSS_TIMEOUT_MS };
+    deps.showToast(`${rig.record?.name || 'The wagon'} takes the road${exit.label ? `: ${exit.label}` : ''}.`, true);
+  }
+  // The journey has put the player on the other map: bring the wagon, its animal, load and riders along.
+  function finishCrossing() {
+    if (!crossing) return;
+    if (!rig || performance.now() > crossing.until) { crossing = null; return; }
+    const area = deps.getCurrentArea(), scene = deps.getActiveScene(), grid = deps.getActiveGrid();
+    if (area !== crossing.to || !scene || !grid) return;
+    crossing = null;
+    crossArmedAt = performance.now() + 2000;
+    const roads = window.WagonRoadCrossing, old = rig.sim;
+    const arrival = { x: deps.player.x / deps.TILE, z: deps.player.y / deps.TILE }; // Where the journey set the player down.
+    const inward = roads.inward(arrival, deps.roadExits(), grid[0].length, grid.length);
+    const open = (x, z, h) => fits(x, z, h) && !window.WagonSim.circles(def(), x, z, h, h).some(c => sealed(c.x, c.z, c.r));
+    rig.area = area;
+    const place = roads.arrivalPose(arrival, inward, { fits: open, onRoad: env.onRoad, lead: def().hitchToAnimal })
+      || { x: arrival.x, z: arrival.z, heading: inward };
+    rig.audio.stop();
+    rig.audio = window.WagonAudio.create(area, deps.TILE);
+    rig.sim = window.WagonSim.create(place.x, place.z, place.heading, def(), old.draft);
+    Object.assign(rig.sim, { wheat: old.wheat, cruising: old.cruising, speed: old.speed });
+    landed = 0; heldBack = 0; presses = {}; tipped = false; pathFollower.caught = false;
+    intent = place.heading; rebase = true; carry.lastX = NaN;
+    rehome(scene);
+    for (const burden of rig.cargo) if (burden) burden.mapId = area;
+    trackCargo(true);
+    if (aboard()) placeRider();
+    deps.faceCameraAlong(place.heading);
+    deps.snapCamera();
+    savePark();
+    refreshHud();
+  }
+
+  // Called from updateMovement. Returns true while the player is aboard (walking is skipped).
   function update(dt) {
     restore();
     arrive();
+    finishCrossing();
+    if (!rig || rig.area !== deps.getCurrentArea()) sideZoom = 0;
     if (!rig) return false;
+    if (crossing && rig.area === deps.getCurrentArea()) { if (aboard()) placeRider(); return aboard(); } // Holds at the road's end while the screen covers.
     if (rig.area !== deps.getCurrentArea()) { rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
     // With nobody at the reins the animal carries on (keeping to a path it is on), so a passenger can feel the ride.
@@ -1200,6 +1327,7 @@
     trackPark(dt);
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
     shove(dt);
+    if (standing() && !braced()) thrownOut();
     if (standing() && (deps.player._freeJump?.phase === 'air' || deps.player.climbing)) unground();
     duckT += dt;
     if (standing() && deps.player.dodging) duckInstead();
@@ -1211,6 +1339,8 @@
     const rush = sim.peak > sim.cruise ? clamp((sim.speed - sim.cruise) / (sim.peak - sim.cruise), 0, 1) : 0;
     const wide = riding() ? 11 * rush + (sim.drifting ? 5 : 0) : 0;
     fovKick += (wide - fovKick) * (1 - Math.exp(-3 * dt));
+    const climb = sideClimb(deps.player.x / deps.TILE, deps.player.y / deps.TILE);
+    sideZoom += ((climb ? climb.share : 0) - sideZoom) * (1 - Math.exp(-6 * dt)); // Lean in to see what is over the side.
     if (aboard()) placeRider();
     if (standing()) { // After placing: the wagon's momentum, ready for the next jump.
       const spot = window.WagonDeck.point(rig.parts.wagon, deck.u, deck.w, carryPoint ||= new window.THREE.Vector3());
@@ -1220,6 +1350,7 @@
       carry.lastX = spot.x; carry.lastZ = spot.z;
     }
     refreshHud();
+    seekRoadEnd();
     return aboard();
   }
 
@@ -1277,7 +1408,9 @@
     get driving() { return driving(); },
     get passenger() { return passenger; },
     get riderFacingRad() { return seated() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading - (def().seats[seatIndex()].yaw || 0) : null; },
-    get cameraDistanceScale() { return driving() ? 1.55 : 1; },
+    get cameraDistanceScale() { return driving() ? 1.55 : 1 - SIDE_ZOOM * sideZoom; },
+    sideFootingAt, sidePerchAt,
+    get crossing() { return crossing?.to || null; },
     get cameraLiftTiles() { return driving() ? 0.5 : 0; }, // See the road past the animal.
     // The driving view stays on the rider (not the animal, which swings in an arc ahead of the hinge) and takes only
     // part of a jump, so the cart leaps within a steady frame. Passengers and walkers in the bed keep the ordinary

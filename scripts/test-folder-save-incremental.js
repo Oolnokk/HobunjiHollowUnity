@@ -175,6 +175,43 @@ async function main() {
     'an explicit save preserves exact character bytes when no character data changed');
   assert.equal(JSON.parse(await (await folder.files.get('manifest.json').getFile()).text()).writerProvenance.lastWriterDeviceId,
     'incremental-test-device', 'manifest alone advances the last-writer provenance');
+  // Only detached runtime captures can reuse exact delta sizes; verify the
+  // actual guard sees the complete JSON size, including provenance and layouts.
+  let measuredLength, expectedLength, motifScans=0;
+  window.MotifStore={mirrorReferencedMotifs:async()=>{motifScans++;return {referenced:0,mirrored:0,missing:0,failed:0};}};
+  window.HobunjiSaveCheckpoints={evaluateSnapshotForFolderWrite(snapshot,options){
+    measuredLength=options.canonicalPayloadLength;
+    expectedLength=JSON.stringify(snapshot).length;
+    return snapshot.meta.characters[0]._mesh ? {ok:false,warning:"fixture legacy payload"} : {ok:true};
+  }};
+  window.__hobunjiGameStarted=true;
+  const privateSnapshot=()=>({meta:JSON.parse(JSON.stringify(meta)),farmLayouts:{world:JSON.parse(JSON.stringify(layout))},
+    extra:'escaped " text \uD83D\uDE03'});
+  window.HobunjiRuntimeSave={isReady:()=>true,captureSnapshot:()=>({ok:true,snapshot:privateSnapshot()})};
+  assert.equal((await window.LocalSaveFolder.syncNow({automatic:false})).lastError,null);
+  assert.equal(measuredLength,expectedLength,'private delta size equals complete canonical JSON length');
+  assert.equal(motifScans,0,'ordinary private payload with no motif properties avoids recursive discovery');
+  const legacy=privateSnapshot(); legacy.meta.characters[0]._mesh={runtime:true};
+  window.HobunjiRuntimeSave.captureSnapshot=()=>({ok:true,snapshot:legacy});
+  assert.match((await window.LocalSaveFolder.syncNow({automatic:false})).lastError,/fixture legacy payload/);
+  assert.equal(measuredLength,undefined,'legacy mesh requires original exclusion pass');
+  window.HobunjiRuntimeSave.captureSnapshot=()=>({ok:true,snapshot:privateSnapshot()});
+  assert.equal((await window.LocalSaveFolder.syncNow({automatic:false})).lastError,null);
+  assert.equal(measuredLength,expectedLength,'size reuse resumes for ordinary payloads');
+  const withMotif=privateSnapshot();withMotif.meta.worlds[0].painting={customMotifId:'quoted-"motif-雪'};
+  window.HobunjiRuntimeSave.captureSnapshot=()=>({ok:true,snapshot:withMotif});
+  assert.equal((await window.LocalSaveFolder.syncNow({automatic:false})).lastError,null);
+  assert.equal(measuredLength,expectedLength,'changed world with motif retains exact serialized length');
+  assert.equal(motifScans,1,'a reference in an entity forces the original recursive scan');
+  window.HobunjiRuntimeSave.captureSnapshot=()=>({ok:true,snapshot:privateSnapshot()});
+  assert.equal((await window.LocalSaveFolder.syncNow({automatic:false})).lastError,null);
+  assert.equal(motifScans,1,'removing the motif restores the no-reference fast path');
+  assert.equal((await window.LocalSaveFolder.syncSnapshot(privateSnapshot(),{automatic:false})).lastError,null);
+  assert.equal(measuredLength,undefined,'external snapshot never supplies trusted size');
+  assert.equal(motifScans,2,'external snapshot retains recursive motif discovery');
+  console.log('OK  private capture exact sizes, legacy mesh fallback and positive/negative motif discovery');
+  delete window.MotifStore;
+  delete window.HobunjiRuntimeSave; delete window.HobunjiSaveCheckpoints; delete window.__hobunjiGameStarted;
   deviceId = 'second-device';
   const newDeviceSave = await window.LocalSaveFolder.syncNow({ automatic: false });
   assert.equal(newDeviceSave.lastError, null);

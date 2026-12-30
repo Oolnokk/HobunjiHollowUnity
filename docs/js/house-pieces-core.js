@@ -76,6 +76,7 @@
   // Architectural hearths are fixed wall fixtures; remove/re-place before
   // changing the indoor room arrangement. Whole-cabin moves preserve it.
   const cabinHasChimney = homeId => homeRooms(homeId).some(room => room.features?.some(f => f.type === 'chimney'));
+  const cabinHasWindow = homeId => !!window.HouseWindowLinkage?.hasWindowForHome?.(homeId); // Guard topology edits until mounted windows can move transactionally.
   // The role/grant and room namespace must both authorize construction, even for direct world-object interaction.
   function canEditRoom(entry) {
     return !!entry && deps.hasFarmPermission('alterFarm') && (window.FarmAccess?.ownsHome
@@ -111,7 +112,7 @@
   }
   function canRearrangeCabinRoom(entry, candidate) {
     if (!isCabin(entry) || isCabinStarter(entry) || !canEditRoom(entry) || deps.canChangeCabinGeometry?.() === false
-      || (entry.stage === 'built' && cabinHasChimney(entry.homeId))) return false;
+      || (entry.stage === 'built' && (cabinHasChimney(entry.homeId) || cabinHasWindow(entry.homeId)))) return false;
     const rooms = homeRooms(entry.homeId).map(room => room.id === entry.id ? candidate : room);
     if (!cabinClusterValid(rooms, entry.homeId)) return false;
     _unregisterFootprint(entry); // A dragged room may overlap its own previous footprint.
@@ -122,6 +123,7 @@
   // One transaction for cabin translations and quarter-turns. Never run furniture recovery
   // on tentative geometry: a rejected edit must not dispose of or transfer furniture.
   function rearrangeCabinRoom(entry, next, rotate) {
+    if (entry.stage === 'built' && cabinHasWindow(entry.homeId)) return { ok: false, message: 'Remove mounted cabin windows before rearranging built rooms.' };
     if (entry.stage === 'built' && cabinHasChimney(entry.homeId)) return { ok: false, message: 'Remove the cabin chimneys before rearranging built rooms.' };
     if (!canRearrangeCabinRoom(entry, { ...entry, ...next })) return { ok: false, message: 'Choose clear ground outside, keeping every cabin room and its entrance connected.' };
     const old = { col: entry.col, row: entry.row, w: entry.w, h: entry.h, authoredW: entry.authoredW, authoredH: entry.authoredH };
@@ -159,6 +161,7 @@
 
   function removeCabinRoom(entry) {
     if (isCabinStarter(entry)) return { ok: false, message: 'The starter cabin cannot be demolished.' };
+    if (entry.stage === 'built' && cabinHasWindow(entry.homeId)) return { ok: false, message: 'Remove mounted cabin windows before demolishing a room.' };
     if (entry.stage === 'built' && cabinHasChimney(entry.homeId)) return { ok: false, message: 'Remove the cabin chimneys before demolishing a room.' };
     if (deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before removing a cabin room.' };
     if (!cabinClusterValid(homeRooms(entry.homeId).filter(room => room !== entry), entry.homeId))
@@ -274,6 +277,7 @@
     if (deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before moving a cabin.' };
     const entry = deps.getHousePieces().find(piece => piece.id === id && isCabinStarter(piece));
     if (!entry || ![col, row].every(Number.isInteger)) return { ok: false, message: 'Cabin not found or invalid position.' };
+    if (cabinHasWindow(entry.homeId)) return { ok: false, message: 'Remove mounted cabin windows before moving the cabin.' };
     const dc = col - entry.col, dr = row - entry.row; // All built rooms and foundations retain their offsets.
     if (!dc && !dr) return { ok: false, message: 'Already there.' };
     const rooms = homeRooms(entry.homeId);
@@ -847,8 +851,8 @@
       };
       entry._mesh = HousePieceGen.buildGroup(THREE, room.col, room.col + room.w - 1, room.row, room.row + room.h - 1, {
         ...walls, bodyOnly: true, axisOverride: axis, wallCuts, doorCuts,
-        // Cabin rooms do not currently support linked exterior window edits.
-        windowCuts: cabin ? [] : (window.HouseWindowLinkage?.getExteriorWindowCuts?.(entry._exteriorRenderRect) || []),
+        // Physical cuts use compact farm coordinates, then map onto the same authored lattice as this room.
+        windowCuts: window.HouseWindowLinkage?.getExteriorWindowCuts?.(entry._exteriorRenderRect, entry.id) || [],
       });
       const roofMesh = HousePieceGen.buildGroup(THREE, roofRect.col, roofRect.col + roofRect.w - 1, roofRect.row, roofRect.row + roofRect.h - 1, {
         ...opts, roofOnly: true, axisOverride: axis,
@@ -868,6 +872,8 @@
           entry._mesh.add(HousePieceGen.buildChimneyGroup(THREE, col + (horizontal ? along : 0), row + (horizontal ? 0 : along), walls));
         }
       }
+      entry._mesh.userData.housePieceId = entry.id; // Reticle hits identify the actual household mesh, not a nearby tapered surface.
+      entry._mesh.userData.householdHomeId = entry.homeId || null;
       addRoot(entry._mesh);
       _registerFeatureDoors(entry);
     }
@@ -1018,6 +1024,8 @@
     if (isCabin(entry) && deps.canChangeCabinGeometry?.() === false) return { ok: false, message: 'Step outside before building a cabin room.' };
     if (isCabin(entry) && !homeRooms(entry.homeId).some(p => p.stage === 'built'
       && rectsAdjacent(entry.col, entry.row, entry.w, entry.h, p.col, p.row, p.w, p.h))) return { ok: false, message: 'Build the connecting cabin room first.' };
+    if (isCabin(entry) && cabinHasWindow(entry.homeId)) return { ok: false, message: 'Remove mounted cabin windows before constructing another room.' };
+    if (isCabin(entry) && deps.hasMountedCabinDecor?.(entry.homeId)) return { ok: false, message: 'Remove mounted cabin decorations before constructing another room.' };
     if (isCabin(entry) && cabinHasChimney(entry.homeId)) return { ok: false, message: 'Remove the cabin chimneys before constructing another room.' };
     entry.stage = 'built';
     _rebuildAllStructureMeshes();
@@ -1398,6 +1406,7 @@
     if (!side) return { ok: false, message: 'The ground just outside every exposed side of that tile is blocked — try a different spot.' };
     const edgeSlot = (side === 'north' || side === 'south') ? (fx < 0.5 ? 0 : 1) : (fz < 0.5 ? 0 : 1);
     const candidate = { type, lx, ly, side, edgeSlot: type === 'entrance' ? edgeSlot : undefined, autoGenerated: false, invalid: false };
+    if (isCabin(entry) && window.HouseWindowLinkage?.featureOverlapsWindow?.(entry, candidate)) return { ok: false, message: 'That wall slot already has a window.' };
     if (isCabin(entry) && deps.canPlaceCabinHearth?.(_chimneyHearthPlacement(entry, candidate), entry.homeId) !== true)
       return { ok: false, message: 'The interior hearth needs two clear floor cells away from doors, residents and furniture.' };
     const previousInventory = [..._fixtureInventory]; // Only mutate durable fixture storage after validation.

@@ -613,7 +613,7 @@
   // stores, not the raw step-array constant names, so a lookup by loadout
   // value works directly.
   window.Combat.comboStepPose = comboStepPose;
-  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, standardComboTempoLimit, landedKnockbackDistance, projectedKnockbackRange, knockbackWillLeaveRange };
+  window.Combat.comboData = { swingCombo: SWING_STEPS, pokeCombo: POKE_STEPS, sfxPitchByStep: SFX_PITCH_BY_STEP, RANGE_SCALE, LUNGE_SCALE, COMBO_RESET_S, NPC_COST_MUL, standardComboTempoLimit, landedKnockbackDistance, pursuitTargetLive, livePursuitDistance, projectedKnockbackRange, knockbackWillLeaveRange };
 
   // Applies docs/config/combat/attack-values.json's `combo` section (called
   // by combat-config-loader.js once it's fetched, after this module has

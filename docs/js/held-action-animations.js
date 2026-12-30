@@ -432,14 +432,14 @@
     new URL('js/wing-portrait-whisker.js?v=20261219hf035453', docsBase).href, // Portrait whisker: how long the wing may be without touching the portrait's opaque art.
     new URL('js/kenkari-wing-shape-keys.js?v=1', docsBase).href, // Kenkari wing shape keys: wing shortens as the hand nears its shoulder.
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
-    new URL('js/procedural-hand-attachments.js?v=20261218h9a19d3b', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20261229h051b4ec', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261227ha0998c0', docsBase).href,
-    new URL('js/procedural-hand-scale-free-world.js?v=20261220h0237477', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261230h759ffb1', docsBase).href,
+    new URL('js/procedural-hand-scale-free-world.js?v=20261229h87855ee', docsBase).href,
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/arm-elbow-limits.js?v=1', docsBase).href, // Elbow joint limits + automatic elbow placement, read by the shoulder aim below.
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261220hef49750', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261225h56987d9', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261229h00fd4a8', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261229h7f8ba82', docsBase).href,
   ];
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {
     // These standalone tools do not load the gameplay rig ledger. Share the

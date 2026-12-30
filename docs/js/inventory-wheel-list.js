@@ -39,13 +39,25 @@
   function sameInputs(eligible, held) {
     const { inventory, ITEM_DEFS, inventoryItems } = deps;
     if (cache.eligible !== eligible || cache.held !== held || inventoryItems.length !== cache.catalog.length) return false;
+    const revision = deps.getMembershipRevision?.(); // The inventory proxy owns membership, including direct writes/deletes.
+    if (Number.isSafeInteger(revision) && revision !== cache.membershipRevision) return false;
     // Validate membership without allocating/filtering a new key array on every
     // hot read. Direct inventory mutations remain visible in the same frame.
     let i = 0;
-    for (const key in inventory) {
-      if (!Object.prototype.hasOwnProperty.call(inventory, key) || key === 'gold' || !ITEM_DEFS[key] || !(inventory[key] > 0)) continue;
-      if (key !== cache.keys[i] || ITEM_DEFS[key] !== cache.defs[i]) return false;
-      i++;
+    if (Number.isSafeInteger(revision)) {
+      // No proxy enumeration or quantity reads; still detect late registration
+      // or replacement of a definition, even for previously unknown owned keys.
+      for (const key of cache.positiveKeys) {
+        if (!ITEM_DEFS[key]) continue;
+        if (key !== cache.keys[i] || ITEM_DEFS[key] !== cache.defs[i]) return false;
+        i++;
+      }
+    } else {
+      for (const key in inventory) {
+        if (!Object.prototype.hasOwnProperty.call(inventory, key) || key === 'gold' || !ITEM_DEFS[key] || !(inventory[key] > 0)) continue;
+        if (key !== cache.keys[i] || ITEM_DEFS[key] !== cache.defs[i]) return false;
+        i++;
+      }
     }
     if (i !== cache.keys.length) return false;
     for (let j = 0; j < inventoryItems.length; j++) if (inventoryItems[j] !== cache.catalog[j]) return false;
@@ -89,7 +101,9 @@
     });
     cache.frame = frame;
     cache.builtAt = cache.rebuiltAt = now();
-    const keys = Object.keys(inventory).filter(key => key !== 'gold' && ITEM_DEFS[key] && (inventory[key] || 0) > 0); // Allocate only on cache rebuild.
+    cache.positiveKeys = Object.keys(inventory).filter(key => key !== 'gold' && (inventory[key] || 0) > 0); // Include stacks whose definitions have not loaded yet.
+    cache.membershipRevision = deps.getMembershipRevision?.(); // Caller without a revision still receives the exact original validation.
+    const keys = cache.positiveKeys.filter(key => ITEM_DEFS[key]);
     cache.keys = keys;
     cache.defs = keys.map(key => ITEM_DEFS[key]);
     cache.catalog = inventoryItems.slice();

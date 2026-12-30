@@ -480,6 +480,16 @@
   }
   const climbDepth = () => RAMP_FOOT + slant * climbRise();
 
+  // Up at the top of the climb, looking over: the wall a knockback or lunge can carry the player across
+  // (js/wall-tumble.js). Walking and dodging stop there (blocksClimb).
+  function perchAt(area, x, z) {
+    const b = barricades.length ? at(Math.floor(x), Math.floor(z)) : null;
+    if (!b || b.area !== area) return null;
+    const { depth } = local(b, x, z), most = climbRise();
+    if (!(most > 0.05) || rampRise(depth) < most - 0.12) return null;
+    return { dirX: b.dx, dirZ: b.dz, topY: b.box.max.y, landY: b.y, across: 1 - depth + 0.4, clear: 1 - depth + 0.25 };
+  }
+
   // ── Firing from on top ───────────────────────────────────────────
   // The barricades of the wall the player is up on; empty for anyone else.
   function firingOver(actor) {
@@ -518,6 +528,6 @@
     return meshes;
   }
 
-  window.BattleBarricades = { TUNING, init, place, raiseFixed, standing, postAt, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
+  window.BattleBarricades = { TUNING, init, place, raiseFixed, standing, postAt, tick, clear, sweepMelee, stopsSwing, igniteTorchMelee, igniteTorchSegment, addCameraObstacles, footingAt, blocksClimb, perchAt, shotPass, aimIgnoreRoots, chargeStatus, chargeDisplayCode,
     debugSnapshot: () => ({ lastEvent, ...chargeStatus(), barricades: barricades.map(b => ({ id: b.id, area: b.area, col: b.col, row: b.row, dx: b.dx, dz: b.dz, y: b.y, height: b.height, hits: b.hits, burnLeft: b.burnLeft, planks: b.pieces.length })) }) };
 })();

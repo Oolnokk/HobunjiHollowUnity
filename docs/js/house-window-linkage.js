@@ -1,18 +1,18 @@
 // Farmhouse linked-window bridge.
 //
-// Player windows are authored only from the farmhouse exterior. Exterior
-// walls expose fixed two-tile slots; one owned window occupies one slot and
+// Player windows are authored only from their household exterior. Exterior
+// walls expose fixed two-authored-tile slots (one compact cabin cell); one owned window occupies one slot and
 // punches the matching hole. The interior representation is always synthetic
 // and simply mirrors that exterior slot/hole without becoming player-editable.
 (() => {
   'use strict';
 
-  if (Number(window.HouseWindowLinkage?.version) >= 15) return;
+  if (Number(window.HouseWindowLinkage?.version) >= 16) return;
 
-  const VERSION = 15; // v15 persists interior-only window alignment while keeping the exterior slot and cut fixed.
+  const VERSION = 16; // Household-aware window bindings preserve compressed cabin exteriors and full-size interiors.
   const WINDOW_KEYS = new Set(['simpleWindow', 'crossbarWindow', 'wideWindow']); // Only authored daylight-window furniture participates.
   const PEER_SUFFIX = ':house-window-peer'; // Deterministic suffix lets a primary decor id regenerate the same opposite-side id after load.
-  const INTERIOR_SCALE = 2; // HousePieces.computeInteriorLayout maps every exterior farm tile to a 2x2 interior footprint.
+  const INTERIOR_SCALE = 2; // Legacy farmhouse fallback; cabins use their actual planner room rectangles.
   const EXTERIOR_WALL_HEIGHT = 1.4; // HousePieceGen Highland body height used to normalize vertical window placement.
   const EXTERIOR_HEIGHT_SCALE = 0.5; // Exterior frame and brick opening are half the authored height (the farm exterior is drawn at half the interior scale), scaled around the unchanged attachment center.
   const EXTERIOR_SLOT_TILES = 2; // Fixed placement density: at most one window per two tiles of exposed exterior wall.
@@ -78,7 +78,7 @@
   }
 
   function builtPieces() {
-    return (farmDeps?.getHousePieces?.() || []).filter(piece => piece?.stage === 'built' && !piece.homeId); // Cabin exterior/interior scales differ; linked windows need household-aware mapping. Foundations do not have a linkable rendered wall.
+    return (farmDeps?.getHousePieces?.() || []).filter(piece => piece?.stage === 'built'); // Foundations do not have a linkable rendered wall.
   }
 
   function buildBoundaryRuns() {
@@ -156,12 +156,16 @@
       || FALLBACK_SILHOUETTES[key] || { minX: -0.5, maxX: 0.5, minY: 0, maxY: 1, width: 1, height: 1 };
   }
 
-  function exteriorWindowSilhouette(key) {
+  function exteriorHorizontalScale(run) {
+    return (run?.piece || pieceById(run?.pieceId))?.homeId ? (window.FarmMembership?.CABIN_SCALE?.x || 0.5) : 1;
+  }
+
+  function exteriorWindowSilhouette(key, run = null) {
     const silhouette = windowSilhouette(key); // Same authored frame bounds drive both the visible farm peer and its brick cut.
     const centerY = (silhouette.minY + silhouette.maxY) * 0.5; // Current window attachment anchors are authored at this visual center.
     const minY = centerY + (silhouette.minY - centerY) * EXTERIOR_HEIGHT_SCALE; // Lower frame edge around the unchanged wall attachment center.
     const maxY = centerY + (silhouette.maxY - centerY) * EXTERIOR_HEIGHT_SCALE; // Upper frame edge around the unchanged wall attachment center.
-    return Object.assign({}, silhouette, { centerY, minY, maxY, height: maxY - minY, scaleY: EXTERIOR_HEIGHT_SCALE });
+    return Object.assign({}, silhouette, { centerY, minY, maxY, width: silhouette.width * exteriorHorizontalScale(run), height: maxY - minY, scaleY: EXTERIOR_HEIGHT_SCALE });
   }
 
   function exteriorTaperScale(v01) {
@@ -232,13 +236,14 @@
   function exteriorSlotLayout(run) {
     if (!run) return null;
     const length = Math.max(0, finite(run.end) - finite(run.start));
-    const count = Math.floor(length / EXTERIOR_SLOT_TILES); // A wall shorter than two tiles intentionally exposes no window slot.
+    const spacing = EXTERIOR_SLOT_TILES * exteriorHorizontalScale(run); // One slot per two authored wall tiles, even after cabin compression.
+    const count = Math.floor(length / spacing);
     if (count < 1) return null;
-    const unused = length - count * EXTERIOR_SLOT_TILES; // Odd leftover wall is split evenly so the slot pattern stays centered.
+    const unused = length - count * spacing; // Odd leftover wall is split evenly so the slot pattern stays centered.
     return {
       count,
-      firstCenter: run.start + unused * 0.5 + EXTERIOR_SLOT_TILES * 0.5,
-      spacing: EXTERIOR_SLOT_TILES,
+      firstCenter: run.start + unused * 0.5 + spacing * 0.5,
+      spacing,
       length,
     };
   }
@@ -246,7 +251,7 @@
   function slotBlockedByWallFeature(run, canonicalAlong) {
     // Entrances (with their protruding entry tunnel) and chimneys own their wall
     // tile; a window there would sit behind tunnel bricks with no real opening.
-    const half = EXTERIOR_SLOT_TILES * 0.5;
+    const half = EXTERIOR_SLOT_TILES * exteriorHorizontalScale(run) * 0.5;
     return builtPieces().some(piece => (piece.features || []).some(feature => {
       if (!feature || feature.invalid || feature.side !== run.side) return false;
       const col = finite(piece.col) + finite(feature.lx), row = finite(piece.row) + finite(feature.ly);
@@ -291,17 +296,19 @@
   function indoorRoomForRun(run) {
     const piece = run?.piece || pieceById(run?.pieceId);
     const room = window.FarmhouseRoomPlanner?.roomRect?.(piece?.id); // Independent room origin leaves the entire outdoor house unchanged.
-    return piece ? { piece, col: room?.col ?? piece.col * INTERIOR_SCALE, row: room?.row ?? piece.row * INTERIOR_SCALE } : null;
+    if (!piece || (piece.homeId && !room)) return null; // Never map a cabin into the owner's space before the room planner has laid it out.
+    return { piece, col: room?.col ?? piece.col * INTERIOR_SCALE, row: room?.row ?? piece.row * INTERIOR_SCALE,
+      scaleX: room?.w ? room.w / piece.w : INTERIOR_SCALE, scaleZ: room?.h ? room.h / piece.h : INTERIOR_SCALE }; // Odd authored dimensions retain their exact indoor size.
   }
   function toIndoorPoint(run, farmX, farmZ, y) {
     const room = indoorRoomForRun(run); // Exterior farm position -> specific room's full-size interior wall point.
-    return room ? [room.col + (farmX - room.piece.col) * INTERIOR_SCALE, y,
-      room.row + (farmZ - room.piece.row) * INTERIOR_SCALE] : null;
+    return room ? [room.col + (farmX - room.piece.col) * room.scaleX, y,
+      room.row + (farmZ - room.piece.row) * room.scaleZ] : null;
   }
   function fromIndoorPoint(run, point) {
     const room = indoorRoomForRun(run); // Inverse of toIndoorPoint for edited window placement.
-    return room ? [room.piece.col + (finite(point[0]) - room.col) / INTERIOR_SCALE,
-      room.piece.row + (finite(point[2]) - room.row) / INTERIOR_SCALE] : null;
+    return room ? [room.piece.col + (finite(point[0]) - room.col) / room.scaleX,
+      room.piece.row + (finite(point[2]) - room.row) / room.scaleZ] : null;
   }
 
   function shiftInteriorPoint(point, side, shift) {
@@ -348,7 +355,8 @@
       }
       const overflow = canonicalAlong < run.start ? run.start - canonicalAlong : canonicalAlong > run.end ? canonicalAlong - run.end : 0; // Rejects geometrically nearby perpendicular/corner walls.
       const score = planeDistance * 4 + overflow * 6 + normalPenalty * 0.15; // Plane/segment geometry dominates the normal hint.
-      const tolerance = area === 'interior' ? PLANE_TOLERANCE / INTERIOR_SCALE : PLANE_TOLERANCE; // Interior coordinates are twice farm scale before canonical conversion.
+      const indoor = area === 'interior' ? indoorRoomForRun(run) : null; // Tolerance follows the actual room's aspect ratio.
+      const tolerance = indoor ? PLANE_TOLERANCE / (run.side === 'north' || run.side === 'south' ? indoor.scaleZ : indoor.scaleX) : PLANE_TOLERANCE;
       if (planeDistance > tolerance || overflow > 0.45) return;
       if (!best || score < best.score) best = { run, canonicalAlong, score };
     });
@@ -403,13 +411,47 @@
     });
   }
 
-  function snapExteriorPlayerPlacement(key, rawPlacement, excludePrimaryId = null) {
+  function mayEditRun(run) {
+    if (!run?.piece) return false;
+    const access = window.FarmAccess; // The same grants and private household authority as construction.
+    if (!access) return !run.piece.homeId;
+    return access.ownsHome(run.piece.homeId || null) && access.hasFarmPermission('alterFarm') && access.hasFarmPermission('placeFurniture');
+  }
+
+  function canEditWindow(object) {
+    if (!isWindowObject(object) || object.area !== 'farm') return true;
+    const placement = wallApi()?.getPlayerPlacement?.(object.id); // Resolve pending raw mounts as well as fully linked records.
+    if (!placement) return true;
+    const binding = placement.houseWindowLink?.binding || bindingFromPlacement('farm', placement, object.key);
+    return mayEditRun(resolveRun(binding));
+  }
+
+  function hasWindowForHome(homeId) {
+    return activePairRecords().some(record => pieceById(record.binding?.pieceId)?.homeId === homeId);
+  }
+
+  function featureOverlapsWindow(piece, feature) {
+    const horizontal = feature.side === 'north' || feature.side === 'south';
+    const along = horizontal ? piece.col + feature.lx : piece.row + feature.ly;
+    return activePairRecords().some(record => {
+      const run = resolveRun(record.binding);
+      if (run?.pieceId !== piece.id || run.side !== feature.side) return false;
+      const center = run.start + (run.end - run.start) * record.binding.u01;
+      const half = EXTERIOR_SLOT_TILES * exteriorHorizontalScale(run) * 0.5;
+      return along + 1 > center - half + 1e-5 && along < center + half - 1e-5;
+    }); // A later chimney cannot cover an existing slot.
+  }
+
+  function snapExteriorPlayerPlacement(key, rawPlacement, excludePrimaryId = null, hitPieceId = null) {
     if (!isWindowKey(key) || farmDeps?.getCurrentArea?.() !== 'farm' || !rawPlacement) return null;
     const binding = bindingFromPlacement('farm', rawPlacement, key, null);
-    if (!binding || exteriorSlotOccupied(binding, excludePrimaryId)) return null;
+    if (!binding || (hitPieceId && binding.pieceId !== hitPieceId) || exteriorSlotOccupied(binding, excludePrimaryId)) return null;
+    if (excludePrimaryId && !canEditWindow(findObject(excludePrimaryId))) return null;
     const run = resolveRun(binding); // New placements may not cover an entrance/chimney tile; already-saved windows still restore.
-    if (run && slotBlockedByWallFeature(run, run.start + (run.end - run.start) * binding.u01)) return null;
-    return placementForArea('farm', binding, key, rawPlacement.baseTransform || null, rawPlacement.normalOffset);
+    if (!mayEditRun(run) || slotBlockedByWallFeature(run, run.start + (run.end - run.start) * binding.u01)) return null;
+    const placement = placementForArea('farm', binding, key, rawPlacement.baseTransform || null, rawPlacement.normalOffset);
+    if (placement) Object.defineProperty(placement, 'previewBinding', { value: binding }); // Transient, non-enumerable: not written into the save sidecar.
+    return placement;
   }
 
   function baseTransformForObject(object) {
@@ -450,7 +492,8 @@
     if (!root || !visualRoot || !THREE?.Matrix4) return false;
 
     const farmSide = object.area === 'farm';
-    const widthScale = farmSide ? exteriorTaperScale(EXTERIOR_SLOT_V01) : 1;
+    const horizontalScale = farmSide ? exteriorHorizontalScale(resolveRun(binding)) : 1; // Only exterior X/Z are compressed; vertical frame height matches the farmhouse.
+    const widthScale = farmSide ? exteriorTaperScale(EXTERIOR_SLOT_V01) * horizontalScale : 1;
     const heightScale = farmSide ? EXTERIOR_HEIGHT_SCALE : 1;
     const silhouette = windowSilhouette(object.key);
     const pivotX = (finite(silhouette.minX) + finite(silhouette.maxX)) * 0.5;
@@ -485,8 +528,8 @@
     visualRoot.updateMatrix();
     let openingGuide = apertureRoot.userData.openingGuide; // Preview geometry is reused across pair resyncs and cannot intercept placement raycasts.
     if (!openingGuide) {
-      const bottomWidth = silhouette.width * exteriorTaperScale(EXTERIOR_SLOT_V01 - silhouette.height / (2 * EXTERIOR_WALL_HEIGHT)) / widthScale; // The generated wall tapers each cut edge independently of the midpoint width.
-      const topWidth = silhouette.width * exteriorTaperScale(EXTERIOR_SLOT_V01 + silhouette.height / (2 * EXTERIOR_WALL_HEIGHT)) / widthScale; // Widths are aperture-local before the common root's midpoint scale.
+      const bottomWidth = silhouette.width * horizontalScale * exteriorTaperScale(EXTERIOR_SLOT_V01 - silhouette.height / (2 * EXTERIOR_WALL_HEIGHT)) / widthScale; // The generated wall tapers each cut edge independently of the midpoint width.
+      const topWidth = silhouette.width * horizontalScale * exteriorTaperScale(EXTERIOR_SLOT_V01 + silhouette.height / (2 * EXTERIOR_WALL_HEIGHT)) / widthScale; // Widths are aperture-local before the common root's midpoint scale.
       const bottomLeft = new THREE.Vector3(-bottomWidth / 2, -silhouette.height / 2, 0);
       const bottomRight = new THREE.Vector3(bottomWidth / 2, -silhouette.height / 2, 0);
       const topLeft = new THREE.Vector3(-topWidth / 2, silhouette.height / 2, 0);
@@ -509,6 +552,21 @@
     root.userData.houseWindowExteriorVerticalShift = 0;
     root.userData.houseWindowExteriorNormalShift = 0;
     return true;
+  }
+
+  function applyNewWindowPreview(object, placement, attachment) {
+    const binding = placement?.previewBinding;
+    const mesh = object?.mesh;
+    if (!binding || !mesh) return;
+    const signature = [binding.pieceId, binding.side, binding.u01, ...placement.wallPoint].join('|'); // Only recompute the aperture assembly when the aimed slot changes.
+    if (mesh.userData.houseWindowPreviewSlot === signature) return;
+    if (applyLinkedWindowVisualScale(object, binding, attachment)) mesh.userData.houseWindowPreviewSlot = signature;
+  }
+
+  function canShiftInteriorWindow(object) {
+    const binding = wallApi()?.getPlayerPlacement?.(object?.id)?.houseWindowLink?.binding;
+    const run = resolveRun(binding);
+    return !!run && !run.piece.homeId && canEditWindow(object); // Only ordinary farmhouse windows currently support interior offsets.
   }
 
   function findObject(id) {
@@ -547,8 +605,9 @@
 
   function createSyntheticPeer(primaryObject, peerId, area, placement) {
     const point = placement?.wallPoint || [0, 0, 0]; // Initial tile anchor only seeds ordinary furniture construction before the wall transform is applied.
-    const col = Math.floor(finite(point[0])); // Synthetic record tile X is retained for collision/debug and possible promotion on unmount.
-    const row = Math.floor(finite(point[2])); // Synthetic record tile Z is retained for collision/debug and possible promotion on unmount.
+    const normal = placement?.wallNormal || [0, 0, 0]; // Inward epsilon selects the actual room on south/east boundary planes.
+    const col = Math.floor(finite(point[0]) + finite(normal[0]) * 0.05);
+    const row = Math.floor(finite(point[2]) + finite(normal[2]) * 0.05);
     const result = farmDeps?.makeDecorativeFurnitureMesh?.(col, row, primaryObject.key, sceneForArea(area), area, 0); // Reuses normal authored/procedural furniture rendering and daylight registration.
     if (!result?.mesh) return null;
     const owner = area === 'interior' ? (farmDeps?.furnitureOwnerFields?.(col, row) || {}) : {}; // Keeps interior ownership metadata coherent if this peer is promoted later.
@@ -591,6 +650,8 @@
       : bindingFromPlacement('farm', placement, object.key, previousBinding);
     const normalizedBinding = clampBindingForWindow(rawBinding, object.key);
     if (!normalizedBinding || exteriorSlotOccupied(normalizedBinding, primaryId)) return false;
+    const run = resolveRun(normalizedBinding);
+    if (!options.restoring && (!mayEditRun(run) || slotBlockedByWallFeature(run, run.start + (run.end - run.start) * normalizedBinding.u01))) return false;
 
     const sourcePlacement = placementForArea('farm', normalizedBinding, object.key, placement.baseTransform || baseTransformForObject(object), placement.normalOffset);
     if (!sourcePlacement) return false;
@@ -630,8 +691,9 @@
     const link = stored?.houseWindowLink;
     const step = Math.sign(Number(direction) || 0);
     if (!object || object.derivedLinkedWindow || object.area !== 'farm' || !isWindowKey(object.key)
-      || link?.role !== 'primary' || !step) return { ok: false, message: 'That window cannot be shifted.' };
+      || link?.role !== 'primary' || !step || !canEditWindow(object)) return { ok: false, message: 'That window cannot be shifted.' };
     const binding = clone(link.binding || {});
+    if (resolveRun(binding)?.piece?.homeId) return { ok: false, message: 'Cabin windows follow their centered wall slot.' }; // Odd-sized rooms and nearby fixtures need a dedicated interior adjustment check.
     const current = Math.max(-1, Math.min(1, Math.trunc(Number(binding.interiorShift) || 0)));
     const next = Math.max(-1, Math.min(1, current + step));
     if (next === current) return { ok: false, message: 'The interior window has reached its adjustment limit.' };
@@ -670,14 +732,14 @@
       if (!isWindowObject(object) || object.derivedLinkedWindow) continue; // Only the one owned primary is an authoritative restore seed.
       const savedLink = placement?.houseWindowLink;
       if (savedLink && savedLink.role === 'primary' && savedLink.primaryId === id) {
-        restoredAny = (await synchronizePair(id, placement, object, { useExistingBinding: true, skipGeometryRebuild: true, skipSave: true })) || restoredAny;
+        restoredAny = (await synchronizePair(id, placement, object, { restoring: true, useExistingBinding: true, skipGeometryRebuild: true, skipSave: true })) || restoredAny;
         continue;
       }
       if (placement?.wallPoint && placement?.wallNormal) {
         // Compatibility repair for saves captured before async pair metadata
         // finished attaching. The physical mount is enough to infer the
         // farmhouse boundary run and regenerate/persist the missing peer.
-        restoredAny = (await synchronizePair(id, placement, object, { useExistingBinding: false, skipGeometryRebuild: true, skipSave: false })) || restoredAny;
+        restoredAny = (await synchronizePair(id, placement, object, { restoring: true, useExistingBinding: false, skipGeometryRebuild: true, skipSave: false })) || restoredAny;
       }
     }
     if (options.rebuildAfter !== false && restoredAny) scheduleGeometryRebuild(); // Punch openings only after both physical representations exist.
@@ -777,7 +839,7 @@
     };
   }
 
-  function getExteriorWindowCuts(render) {
+  function getExteriorWindowCuts(render, pieceId = null) {
     if (!render) return [];
     const cuts = []; // Normalized HousePieceGen apertures for this one generated render rectangle.
     activePairRecords().forEach(record => {
@@ -785,7 +847,8 @@
       if (!run) return;
       const binding = clampBindingForWindow(record.binding, record.key); // Same fixed slot drives the visible exterior furniture and its cut.
       if (!binding) return;
-      const silhouette = exteriorWindowSilhouette(record.key); // Same authored-height exterior frame bounds drive both the visible peer and WallBuilder brick omission.
+      if (pieceId && run.pieceId !== pieceId) return; // Separate household meshes must never cut one another.
+      const silhouette = exteriorWindowSilhouette(record.key, run); // Same authored-height exterior frame bounds drive both the visible peer and WallBuilder brick omission.
       const renderFixed = run.side === 'north' ? finite(render.row)
         : run.side === 'south' ? finite(render.row) + Math.max(1, finite(render.h, 1))
         : run.side === 'west' ? finite(render.col)
@@ -852,6 +915,11 @@
     onHouseGeometryRebuilt,
     debugSnapshot,
     isWindowKey,
+    canEditWindow,
+    canShiftInteriorWindow,
+    applyNewWindowPreview,
+    hasWindowForHome,
+    featureOverlapsWindow,
     shiftInteriorWindow,
     snapExteriorPlayerPlacement,
     __test: Object.freeze({ slotBlockedByWallFeature, buildBoundaryRuns, windowSilhouette, exteriorWindowSilhouette, exteriorTaperScale, exteriorSlotLayout, snapBindingToExteriorSlot, exteriorSlotId, bindingFromPlacement, resolveRun, fromIndoorPoint, toIndoorPoint, shiftInteriorPoint, farmWallPoint, exteriorSlotSurface, exteriorCutCenterForRender, EXTERIOR_HEIGHT_SCALE, EXTERIOR_SLOT_TILES, EXTERIOR_SLOT_V01, ensureWindowSelectionRoot, isObjectMeshSceneAttached }),

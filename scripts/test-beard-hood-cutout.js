@@ -734,10 +734,15 @@ const buildCacheFixture=new Function('Canvas','Image','Cut',`
     const layerImageOverrides=config.imageOverrides||null;
     const staticDeform=config.staticDeform??null,emoteDeformedPts=config.emote?[[0,0]]:null;
     const speciesId='test',gender='male',nowMs=1,breathingPhaseOffset=0,seatId='npc';
-    const breathingComposer=window.portraitBreathingComposer={
+    const sharedComposer=window.portraitBreathingComposer={
       getInterpolatedPoints:()=>config.animated?[[0,0]]:null,
       getAnimData:()=>({gridCols:4,gridRows:6})
     };
+    const breathingComposer=config.fixedPoints ? Object.assign(Object.create(sharedComposer), {
+      hobunjiFixedBreathingOf:sharedComposer,
+      getInterpolatedPoints:()=>config.fixedPoints,
+      getAnimData:()=>({gridCols:config.fixedCols??4,gridRows:6}),
+    }) : sharedComposer;
     function drawEmoteLayers(layers,ctx,prepared){
       for(const entry of layers)ctx.drawImage(prepared?.get(entry)?.image||imageForTint(imgMap.get(entry.layer.url),entry.layer.url,entry.tint));
     }
@@ -791,6 +796,12 @@ assert.notEqual(tinted.beard,firstResult.beard);
 assert.notEqual(buildCacheFixture.render({...fixtureConfig,customTint:image=>image}).hood,firstResult.hood,'custom editor tint bypasses shared cache');
 assert.notEqual(buildCacheFixture.render({...fixtureConfig,renderOptions:{beardHoodCutoutMaskOverride:requestMask}}).hood,firstResult.hood,'editor mask override bypasses the result cache');
 assert.notEqual(buildCacheFixture.render({...fixtureConfig,pixelDye:true}).hood,firstResult.hood,'pixel-dye side effects cannot be cached away');
+const fixedPose={...fixtureConfig,fixedPoints:[[0,0],[1,0]]};
+const fixedResult=buildCacheFixture.render(fixedPose);
+assert.equal(buildCacheFixture.render({...fixedPose,fixedPoints:[[0,0],[1,0]]}).hood,fixedResult.hood,'identical quantized warp reuses the negotiated hood');
+assert.notEqual(buildCacheFixture.render({...fixedPose,fixedPoints:[[0,0],[1,0.1]]}).hood,fixedResult.hood,'different authored warp invalidates result');
+assert.notEqual(buildCacheFixture.render({...fixedPose,fixedCols:5}).hood,fixedResult.hood,'grid dimensions participate in cache identity');
+assert.notEqual(buildCacheFixture.render({...fixedPose,customTint:image=>image}).hood,fixedResult.hood,'custom preview still bypasses fixed-pose cache');
 for(let n=0;n<40;n++)buildCacheFixture.render({...fixtureConfig,layerSize:100+n});
 const cacheStats=buildCacheFixture.snapshot();
 assert(cacheStats.result.estimatedBytes<=cacheStats.result.budgetBytes);
