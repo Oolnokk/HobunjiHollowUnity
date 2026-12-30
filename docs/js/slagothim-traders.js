@@ -1289,6 +1289,7 @@
   }
   function isTraderWalker(walker) { return !!walker?._slagothimTrader; }
   function actionButtonFor(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return null;
     const caravan = caravanForWalker(walker);
     if (!caravan) return null;
     return { icon: '⚖', label: 'Trade', action: TRADE_ACTION, style: 'primary', allowed: true, worldInteraction: true };
@@ -1320,6 +1321,7 @@
     openCaravanId = null;
   }
   function openTrade(walker) {
+    if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return false;
     const caravan = caravanForWalker(walker) || state.caravans.find(c => c.id === openCaravanId);
     if (!caravan) return false;
     if (!caravan.eggStockReady && ensureEggStock(caravan)) deps?.save?.(); // Covers legacy visits before the first escort poll.

@@ -307,6 +307,7 @@
     // an NPC can accept another sip, not whether the player is allowed to offer.
     const offer = bridge.offerNpcSwig.bind(bridge); // Existing alcohol flow still consumes the sip and applies drunkenness.
     bridge.offerNpcSwig = function (walker, ...args) {
+      if (window.NpcInteractionPolicy?.isSleeping?.(walker)) return false; // Reject stale actions before dialogue or rapport rolls.
       const id = String(walker?.rec?.id || '');
       if (!id) return false;
       if (drinkCooldownRemaining(id) > 0) { refuseDrink(walker, 'cooldown'); return false; }

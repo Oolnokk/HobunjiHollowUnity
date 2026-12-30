@@ -16,7 +16,7 @@
     "js/festival-blossom-start-cue.js?v=20261119swatchDecal3",
     "js/festival-blossom-ceremony.js?v=20261227hc57d19c",
     "js/festival-duels.js?v=20261207habd0bba",
-    "js/festival-system.js?v=20261213maskRoots1",
+    "js/festival-system.js?v=20261230ha15eed9",
     "js/festival-dialogue.js?v=20261208clock60Audit2",
     "js/festival-ui.js?v=20261226h9a9643c"
 ]; // Independently versioned modules loaded before game.js.

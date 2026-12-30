@@ -800,6 +800,9 @@
     const originalNpcKneeLimit = bedside ? null : npcLegs.setStanceDropLimitFraction?.(KNEEL_LEG_FRACTION) ?? .55;
     active = {
       bedside, walker, player, playerModel, playerLegs, npcLegs, npcRigRoot, npcSink, composer, poseSession, renderReauthoredNodes,
+      bedsideRoot: bedside ? walker.root : null, // A rebuilt sleeping actor cannot inherit an in-progress kiss.
+      bedsideNpcPoint: bedside ? npcPoint : null, bedsidePlayerPoint: bedside ? playerPoint : null, // Fixed reach origin for the sleeping-head validation.
+      bedsideReachScratch: bedside ? new window.THREE.Vector3() : null, // No per-tick reach-validation allocations.
       playerParent: player.parent, // A rebuild or scene switch invalidates this exact paired character.
       originalPlayerPosition: { x: player.position.x, y: player.position.y, z: player.position.z }, // Festival-style root staging restores this on exit.
       originalPlayerYaw: player.rotation.y, // Turn the live player to face the partner during the action.
@@ -851,6 +854,7 @@
       const session = active; // A scoped festival-style render owner; never writes into a replaced character's rig.
       session.releasePlayerRenderPose = composer.addPostHeadAimHook(() => {
         if (active !== session || !session.lastPlayerPose) return;
+        if (session.bedside && !bedsideTargetStillValid(session)) { clearMotion('partner-or-rig-changed'); return; }
         // Late facing corrections are expected, but a changed world position means movement took over.
         if (session.poseSession && (!session.poseSession.ownsProperty(session.player, 'position')
             || !session.poseSession.canStamp(session.renderReauthoredNodes))) {
@@ -888,6 +892,21 @@
     return true;
   }
 
+  function bedsideTargetStillValid(session) {
+    const walker = session.walker;
+    if (!walker._bedLieActive || walker.root !== session.bedsideRoot ||
+        walker.avatarGroup?.userData?.neckRig?.neckJoint !== session.npcNeck ||
+        (walker.currentScheduleTarget != null && walker.currentScheduleTarget.pose !== 'lie') ||
+        window.NpcInteractionPolicy?.unavailableReason?.(walker)) return false;
+    const point = session.bedsideReachScratch; // Reuse one vector only during the active bedside interaction.
+    walker.root.getWorldPosition(point);
+    const initial = session.bedsideNpcPoint; // Original world root detects relocation even under a moving parent.
+    if (Math.hypot(point.x - initial.x, point.y - initial.y, point.z - initial.z) > .05 ||
+        Math.abs(point.y - session.bedsidePlayerPoint.y) > .5) return false;
+    session.npcNeck.getWorldPosition(point);
+    return Math.hypot(point.x - session.bedsidePlayerPoint.x, point.z - session.bedsidePlayerPoint.z) <= MAX_DISTANCE;
+  }
+
   function update(context = {}) {
     const session = active;
     if (!session) return;
@@ -898,9 +917,7 @@
         session.composer?.getPlayerMesh?.() !== session.player ||
         session.composer?.getPlayerLegHandle?.() !== session.playerLegs ||
         session.walker.legs !== session.npcLegs ||
-        (session.bedside && (!session.walker._bedLieActive ||
-          (session.walker.currentScheduleTarget != null && session.walker.currentScheduleTarget.pose !== 'lie'))) ||
-        (session.bedside && window.NpcInteractionPolicy?.unavailableReason?.(session.walker)) ||
+        (session.bedside && !bedsideTargetStillValid(session)) ||
         (window.__hobunjiPlayerProfile?.characterId || null) !== session.characterId ||
         (Number.isFinite(Number(window.Combat?.deps?.player?.health)) && Number(window.Combat.deps.player.health) <= 0) ||
         window.RomanceSystem?.getSpouse?.()?.npcId !== session.walker.rec.id) {

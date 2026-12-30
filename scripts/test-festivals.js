@@ -82,6 +82,13 @@ assert.equal(cs.seasonForDay(calendar.ordinal(9, 15) - 84).name, 'Longpour');
 assert.equal(cs.seasonForDay(calendar.ordinal(5, 8) - 84).name, 'Stormtide');
 // Gift thresholds, remote friends, capacity rejection, exactly-once persistence, and annual renewal.
 let prop = visit('mountaindawn', 'gifts');
+load(context, 'npc-interaction-policy');
+const sleepingFriend = { rec: npcs[0], _bedLieActive: true }; // Same eligible friend, but asleep.
+assert.equal(api.npcRewardAction(sleepingFriend), null);
+assert.equal(api.receiveNpcReward(sleepingFriend, 'festival_npc_gift').ok, false);
+assert.equal(api.claimed('gift:friend'), false);
+sleepingFriend._bedLieActive = false;
+assert(api.npcRewardAction(sleepingFriend), 'festival gift action returns after waking');
 assert.equal(api.giftMultiplier(), 2);
 assert.equal(perform(prop, { npcId: 'newfriend' }).ok, false);
 assert.equal(perform(prop, { npcId: 'deadfriend' }).ok, false);

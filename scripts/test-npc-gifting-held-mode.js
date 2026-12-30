@@ -66,6 +66,14 @@ function rejectsWithoutSideEffects(reason) {
 assert.equal(heldGift().key, 'apple', 'a drawn item resolves the selected inventory stack');
 assert.equal(vm.runInContext('getVisibleInventoryItem().key', context), 'apple', 'normal item rendering reads the same source');
 assert(gifting.getNpcGiftOfferAction(npc), 'Gift action appears while an item is really held');
+vm.runInContext(fs.readFileSync('docs/js/npc-interaction-policy.js', 'utf8'), context);
+npc._bedLieActive = true;
+const beforeSleepGift = stats(); // Confirm stale gift actions leave all inventory and relationship state intact.
+assert.equal(gifting.getNpcGiftOfferAction(npc), null);
+assert.equal(gifting.offerGift(npc), false);
+assert.deepEqual(stats(), beforeSleepGift);
+npc._bedLieActive = false;
+assert(gifting.getNpcGiftOfferAction(npc), 'Gift action returns after waking');
 context.heldMode = 'tool';
 context.activeTool = 'shovel';
 rejectsWithoutSideEffects('shovel drawn');

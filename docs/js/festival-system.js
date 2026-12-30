@@ -833,7 +833,7 @@
       action: 'festival_activity', allowed: true, style: 'primary' } : null;
   }
   function npcRewardAction(walker) {
-    if (!walker?.rec?.id || deps?.isBlocked?.()) return null;
+    if (!walker?.rec?.id || deps?.isBlocked?.() || window.NpcInteractionPolicy?.isSleeping?.(walker)) return null;
     // Reuse the existing secondary NPC festival action route; game.js already
     // dispatches festival_npc_gift to receiveNpcReward on every input platform.
     if (festival()?.id === 'five_blossoms' && walker.rec.id === 'father_hunundi_hodu'
