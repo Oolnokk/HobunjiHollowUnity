@@ -55,7 +55,9 @@
   const overallDrafts = new Map(); // Temporary uniform factors keyed by age stage and species/gender.
   let stageBasisCache = null; // Current-stage convergence reference, invalidated by individual edits or adult reference changes.
   let ageConvergenceBasis = null; // Cached relative adult dimensions across all loaded lineup identities; invalidated when adult art/scales change.
-  let ageModifiers = {}; // Editable age-wide values, initialized from gameplay configuration and then local editor overrides.
+  let ageModifiers = {}; // Editable age-wide (global) multipliers, initialized from gameplay configuration and then local editor overrides.
+  const AGE_PROFILE_AXES = ['width', 'height', 'head', 'hand', 'foot']; // Axes with a global multiplier and a species+gender multiplier on top of it; convergence stays whole-lineup only.
+  let ageSpeciesGenderMultipliers = {}; // Per-stage per-species/gender ratios on top of the global multipliers; ageProfiles stay baked as global x ratio so export/gameplay formats never change.
   let ageLimbTimer = 0; // Bounded retry window for hands/feet whose GLB visuals arrive after the portrait.
   const ageLimbBases = new WeakMap(); // Original per-visual limb scales, so switching modes never compounds multipliers.
   let selectedLayoutFrame = 0; // Batches per-species (non-age) width/head edits so neighboring lineup actors never overlap.
@@ -123,6 +125,38 @@
     return Number.isFinite(n) && n > 0 ? Math.max(axis === 'hand' || axis === 'foot' ? .5 : .1, Math.min(2, n)) : fallback;
   }
 
+  function clampAgeRatio(value, fallback = 1) {
+    const n = Number(value); // Ratios compose with a global in [.1, 2] into a baked profile in [.01, 20], so allow the full derivable range.
+    return Number.isFinite(n) && n > 0 ? Math.max(.0005, Math.min(200, n)) : fallback;
+  }
+
+  // Baked profiles are the authoritative effective values, so the editable ratio
+  // layer is always reconciled from them: old saves without ratios, preset
+  // migrations, and absolute bakes all keep identical effective values.
+  function deriveAgeSpeciesGenderMultipliers(mode = null) {
+    for (const stage of mode ? [mode] : AGE_MODES.slice(1)) {
+      const global = ageModifiers[stage] || {};
+      const ratios = {};
+      for (const [key, row] of Object.entries(ageProfiles[stage] || {})) {
+        ratios[key] = Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis,
+          clampAgeRatio(Number(row?.[axis]) / Number(global[axis]))]));
+      }
+      ageSpeciesGenderMultipliers[stage] = ratios;
+    }
+  }
+
+  function sanitizeAgeSpeciesGenderMultipliers(saved) {
+    const clean = {};
+    for (const stage of AGE_MODES.slice(1)) {
+      clean[stage] = {};
+      for (const [key, row] of Object.entries(saved?.[stage] || {})) {
+        if (!/^[a-z0-9-]+::(male|female)$/.test(key) || !row || typeof row !== 'object') continue;
+        clean[stage][key] = Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis, clampAgeRatio(row[axis])]));
+      }
+    }
+    return clean;
+  }
+
   function loadAgeModifiers() {
     const defaults = repositoryAgeModifiers(); // Gameplay defaults are the baseline when no user-authored phase override exists.
     let saved = null;
@@ -134,17 +168,19 @@
     const ageApi = window.HobunjiCharacterAgeRigConfig;
     if (saved?.schema === 'hobunji.character-age-rig-modifiers.v1' && ageApi?.upgradePresetProfiles) ageProfiles = ageApi.upgradePresetProfiles(saved.profiles,saved.presetVersion);
     else if (saved?.profiles) ageProfiles = ageApi?.sanitizeProfiles?.(saved.profiles) || saved.profiles;
-    if (saved?.schema !== 'hobunji.character-age-rig-modifiers.v1') return;
+    ageSpeciesGenderMultipliers = sanitizeAgeSpeciesGenderMultipliers(saved?.speciesGenderMultipliers); // Additive field; absent in old saves.
+    if (saved?.schema !== 'hobunji.character-age-rig-modifiers.v1') { deriveAgeSpeciesGenderMultipliers(); return; }
     const savedModifiers = ageApi?.upgradePresetModifiers?.(saved.modifiers, saved.presetVersion) || saved.modifiers; // Same head-only migration as gameplay; preserve other V2 authoring.
     for (const mode of AGE_MODES.filter(value => value !== 'adult')) for (const axis of AGE_AXES) {
       if (saved.profiles && axis.endsWith('Convergence')) continue; // Preview strength is not durable.
       ageModifiers[mode][axis] = clampAgeModifier(savedModifiers?.[mode]?.[axis] ?? ((axis === 'width' || axis === 'height') ? savedModifiers?.[mode]?.body : null), axis, defaults[mode][axis]); // Legacy body autosaves map to both axes.
     }
+    deriveAgeSpeciesGenderMultipliers(); // Reconcile ratios with the authoritative baked profiles so effective values never drift on load.
     if (ageApi?.presetVersion && !(Number(saved.presetVersion) >= ageApi.presetVersion)) persistAgeModifiers(); // Persist the shared migration once; retain subsequent authoring.
   }
 
   function persistAgeModifiers() {
-    try { localStorage.setItem(AGE_SAVE_KEY, JSON.stringify({ schema: 'hobunji.character-age-rig-modifiers.v1', presetVersion: window.HobunjiCharacterAgeRigConfig?.presetVersion, modifiers: Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}])), profiles: ageProfiles })); }
+    try { localStorage.setItem(AGE_SAVE_KEY, JSON.stringify({ schema: 'hobunji.character-age-rig-modifiers.v1', presetVersion: window.HobunjiCharacterAgeRigConfig?.presetVersion, modifiers: Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}])), profiles: ageProfiles, speciesGenderMultipliers: ageSpeciesGenderMultipliers })); }
     catch (error) { console.warn('[full-character-scale] age-mode autosave failed', error); }
   }
 
@@ -167,6 +203,27 @@
     const individual = ageProfiles[mode]?.[entry.key] || window.HobunjiCharacterAgeRigConfig?.profileFor?.(mode,entry.species,entry.gender,ageProfiles);
     return {width:base.width,height:base.height,head:base.head,hand:base.hand,foot:base.foot,...individual,widthConvergence:0,heightConvergence:0};
   }
+  function speciesGenderAgeMultipliers(entry, mode = ageMode) {
+    const global = ageModifiers[mode] || ageValues();
+    const effective = individualAgeValues(entry, mode);
+    return Object.fromEntries(AGE_PROFILE_AXES.map(axis => [axis,
+      clampAgeRatio(Number(effective[axis]) / Number(global[axis]))])); // 1 = exactly the global multiplier for this stage.
+  }
+
+  function editSpeciesGenderAgeMultiplier(axis, rawPercent) {
+    if (!selected || ageMode === 'adult' || !AGE_PROFILE_AXES.includes(axis)) return;
+    const parsed = Number(rawPercent) / 100;
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    const global = ageValues()[axis];
+    const effective = Math.max(.01, Math.min(20, global * clampAgeRatio(parsed))); // Baked profile bounds stay the binding constraint.
+    const ratios = speciesGenderAgeMultipliers(selected); // Capture other axes before the write; one small object per input event, no stage-wide rebuild.
+    ageProfiles[ageMode] ||= {};
+    ageProfiles[ageMode][selected.key] = { ...individualAgeValues(selected), [axis]: effective };
+    ratios[axis] = clampAgeRatio(effective / global);
+    (ageSpeciesGenderMultipliers[ageMode] ||= {})[selected.key] = ratios;
+    stageBasisCache = null; persistAgeModifiers(); syncAgeControls(); queueAgeRender(axis);
+  }
+
   function stageRows(mode = ageMode) {
     return Object.fromEntries(allAgeIdentities().map(entry=>[entry.key,individualAgeValues(entry,mode)]));
   }
@@ -198,6 +255,7 @@
     if (!Number.isFinite(n) || n <= 0) return;
     ageProfiles[ageMode] ||= {};
     ageProfiles[ageMode][selected.key] = {...individualAgeValues(selected),[axis]:Math.max(.01,Math.min(20,n))};
+    deriveAgeSpeciesGenderMultipliers(ageMode);
     stageBasisCache=null; persistAgeModifiers(); syncAgeControls(); queueAgeRender(axis);
   }
   function bakeConvergence() {
@@ -209,6 +267,7 @@
     const next = Object.fromEntries(Object.entries(rows).map(([key,row])=>[key,api.convergeProfile(row,basis[key],ageValues())]));
     if(Object.values(next).some(row=>[row.width,row.height].some(v=>!Number.isFinite(v)||v<.01||v>20))) {status('Cannot bake convergence: a resulting value exceeds the 1–2000% individual bounds. Reduce convergence strength.');return;}
     ageProfiles[ageMode] = next;
+    deriveAgeSpeciesGenderMultipliers(ageMode);
     ageValues().widthConvergence=0; ageValues().heightConvergence=0; stageBasisCache=null;
     persistAgeModifiers(); syncAgeControls(); queueAgeRender('width'); status('Convergence baked into individual values; sliders reset to zero.');
   }
@@ -283,6 +342,7 @@
       (ageProfiles[ageMode] ||= {})[entry.key] = next;
     }
     overallDrafts.delete(overallDraftKey(entry));
+    deriveAgeSpeciesGenderMultipliers(); // Adult compensation rewrites every stage; age bakes rewrite one. Reconcile all ratios either way.
     persistAgeModifiers();
     select(entry);
     queueAgeRender('width', entry);
@@ -489,6 +549,14 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
 #${PANEL_ID} #maaFullScaleAgeControls{display:grid;gap:4px;padding:8px;border:1px solid rgba(167,139,250,.4);border-radius:9px}
 #${PANEL_ID} #maaFullScaleAgeControls .scaleRow{grid-template-columns:80px minmax(0,1fr) 64px}
 #${PANEL_ID} #maaFullScaleAgeControls input[type=number]{min-width:0;width:100%}
+#${PANEL_ID} .ageMultiplierGroup{display:grid;gap:4px;padding:8px;border:1px solid rgba(255,255,255,.16);border-radius:8px}
+#${PANEL_ID} .ageGlobalGroup{border-color:rgba(167,139,250,.55)}
+#${PANEL_ID} .ageSpeciesGenderGroup{border-color:rgba(45,212,191,.45)}
+#${PANEL_ID} #maaFullScaleAgeControls .ageMultiplierRow{grid-template-columns:64px minmax(0,1fr) 62px 92px}
+#${PANEL_ID} .ageNumWrap{display:flex;align-items:center;gap:2px;min-width:0}
+#${PANEL_ID} .ageNumWrap input{flex:1 1 auto}
+#${PANEL_ID} .ageEffective{font-size:11px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#${PANEL_ID} .ageMultiplierGroup p{margin:0}
 #${PANEL_ID} #maaFullScaleLongoranControls{min-width:0;max-height:none;overflow:visible;border:1px solid rgba(255,255,255,.24);padding:8px;border-radius:9px} /* The outer editor rail owns the only scroll surface; 32vh nested clipping previously hid Hunch/Kyphosis. */
 #${PANEL_ID} #maaFullScaleLongoranControls .longoranIntro{display:block;margin:4px 0;font-size:11px;line-height:1.35;color:var(--muted)}
 #${PANEL_ID} #maaFullScaleLongoranControls .armLengthHint{margin:3px 0 0;font-size:10px;color:var(--muted)}
@@ -546,14 +614,36 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
           ${scaleRow('Overall','Overall scale',10,400,1,100,'Temporary uniform size of the selected species and gender at this age')}
           <button id="maaFullScaleBakeOverall" type="button" class="good">Bake overall scale</button>
         </section>
-        <section id="maaFullScaleAgeControls" aria-label="Individual age proportions" hidden>
-          <b>Selected species/gender — <span id="maaFullScaleAgeTitle">age</span> proportions</b>
-          ${[['Width','width',1,2000],['Height','height',1,2000],['Head','head',1,2000],['Hands','hand',1,2000],['Feet','foot',1,2000],['WidthConvergence','widthConvergence',0,100],['HeightConvergence','heightConvergence',0,100]].map(([name,axis,min,max]) => `
-          <div class="scaleRow"><label for="maaFullScaleAgeRange${name}">${name.replace("Convergence", " convergence")}</label>
-            <input id="maaFullScaleAgeRange${name}" type="range" min="${min}" max="${axis.endsWith('Convergence') ? 100 : 200}" step="0.1" value="100" aria-label="${name.toLowerCase()} for selected age mode">
-            <input id="maaFullScaleAgeNum${name}" type="number" min="${min}" max="${max}" step="0.1" value="100" aria-label="${name.toLowerCase()} percent (exact)">%
-          </div>`).join('')}
-          <p class="maaSmall maaMuted">Convergence is a temporary whole-lineup adjustment of the CURRENT proportions. Bake to save it into each species/gender and reset the sliders to zero. Overall scale applies to the selected character at the current age.</p>
+        <section id="maaFullScaleAgeControls" aria-label="Age stage multipliers" hidden>
+          <div class="ageMultiplierGroup ageGlobalGroup" aria-label="Global age multipliers">
+            <b>Global — <span id="maaFullScaleAgeTitle">age</span> multipliers</b>
+            <p class="maaSmall maaMuted">Applies to every species/gender at this stage. The species+gender multipliers below compose on top: effective = global × species+gender.</p>
+            ${[['Width','width',10],['Height','height',10],['Head','head',10],['Hands','hand',50],['Feet','foot',50]].map(([name,axis,min]) => `
+            <div class="scaleRow ageMultiplierRow"><label for="maaFullScaleAgeGlobalRange${name}">${name}</label>
+              <input id="maaFullScaleAgeGlobalRange${name}" type="range" min="${min}" max="200" step="0.1" value="100" aria-label="global ${name.toLowerCase()} multiplier for selected age stage">
+              <span class="ageNumWrap"><input id="maaFullScaleAgeGlobalNum${name}" type="number" min="${min}" max="200" step="0.1" value="100" aria-label="global ${name.toLowerCase()} multiplier percent (exact)">%</span>
+              <span class="ageEffective">all species</span>
+            </div>`).join('')}
+          </div>
+          <div class="ageMultiplierGroup ageSpeciesGenderGroup" aria-label="Species and gender age multipliers">
+            <b><span id="maaFullScaleAgeIdentityTitle">Selected species/gender</span> — <span id="maaFullScaleAgeStageTitle">age</span> multipliers on top of global</b>
+            <p class="maaSmall maaMuted">100% = exactly the global multiplier. The readout on the right is the effective value (global × this multiplier) that is baked and exported.</p>
+            ${[['Width','width'],['Height','height'],['Head','head'],['Hands','hand'],['Feet','foot']].map(([name,axis]) => `
+            <div class="scaleRow ageMultiplierRow"><label for="maaFullScaleAgeRange${name}">${name}</label>
+              <input id="maaFullScaleAgeRange${name}" type="range" min="1" max="200" step="0.1" value="100" aria-label="${name.toLowerCase()} species and gender multiplier on top of global for selected age stage">
+              <span class="ageNumWrap"><input id="maaFullScaleAgeNum${name}" type="number" min="1" max="20000" step="0.1" value="100" aria-label="${name.toLowerCase()} species and gender multiplier percent (exact)">%</span>
+              <output class="ageEffective" id="maaFullScaleAgeEffective${name}" aria-label="effective ${name.toLowerCase()} percent">→ —%</output>
+            </div>`).join('')}
+          </div>
+          <div class="ageMultiplierGroup" aria-label="Whole-lineup convergence">
+            <b>Whole-lineup convergence (temporary)</b>
+            ${[['WidthConvergence','widthConvergence'],['HeightConvergence','heightConvergence']].map(([name,axis]) => `
+            <div class="scaleRow"><label for="maaFullScaleAgeRange${name}">${name.replace("Convergence", " convergence")}</label>
+              <input id="maaFullScaleAgeRange${name}" type="range" min="0" max="100" step="0.1" value="0" aria-label="${name.toLowerCase()} for selected age mode">
+              <input id="maaFullScaleAgeNum${name}" type="number" min="0" max="100" step="0.1" value="0" aria-label="${name.toLowerCase()} percent (exact)">%
+            </div>`).join('')}
+            <p class="maaSmall maaMuted">Convergence is a temporary whole-lineup adjustment of the CURRENT proportions. Bake to save it into each species/gender and reset the sliders to zero. Overall scale applies to the selected character at the current age.</p>
+          </div>
           <button id="maaFullScaleBakeConvergence" type="button" class="good">Bake convergence</button>
           <div class="scaleActions"><button id="maaFullScaleAgeExport" type="button" class="secondary">Export age defaults JSON</button><button id="maaFullScaleAgeApply" type="button" class="good">Apply to game (same site)</button><button id="maaFullScaleAgeUnapply" type="button" class="secondary">Restore game's defaults</button></div>
           <div id="maaFullScaleRuntimeStatus" class="scaleStatus" aria-live="polite">Draft only until applied.</div>
@@ -614,26 +704,34 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
       overallNumber.addEventListener('change',()=>{previewOverall(Math.max(10,Math.min(400,Number(overallNumber.value)||100)));syncAgeControls();});
       panel.querySelector('#maaFullScaleBakeOverall').addEventListener('click',bakeOverall);
       panel.querySelector('#maaFullScaleBakeConvergence').addEventListener('click',bakeConvergence);
-      for (const [name, axis] of [['Width','width'],['Height','height'],['Head','head'],['Hands','hand'],['Feet','foot'],['WidthConvergence','widthConvergence'],['HeightConvergence','heightConvergence']]) {
-        const range = panel.querySelector(`#maaFullScaleAgeRange${name}`);
-        const number = panel.querySelector(`#maaFullScaleAgeNum${name}`);
-        range.addEventListener('input', () => { number.value = range.value; editIndividualAge(axis, range.value); });
+      const wireAgeRow = (range, number, edit, currentPercent) => {
+        range.addEventListener('input', () => { number.value = range.value; edit(range.value); });
         number.addEventListener('input', () => {
           const typed = Number(number.value); // Partial mobile entries below a slider's minimum are not forcibly snapped back.
           if (number.value !== '' && Number.isFinite(typed) && typed >= Number(number.min) && typed <= Number(number.max)) {
             range.value = number.value;
-            editIndividualAge(axis, number.value);
+            edit(number.value);
           }
         });
         number.addEventListener('change', () => {
           const value = Number(number.value);
           const percent = Number.isFinite(value) && number.value !== ''
             ? Math.min(Number(number.max), Math.max(Number(number.min), value))
-            : Math.round((axis.endsWith('Convergence')?ageValues():individualAgeValues(selected))[axis]*100);
+            : Math.round(currentPercent() * 10) / 10;
           number.value = String(percent);
           range.value = String(percent);
-          editIndividualAge(axis, percent);
+          edit(percent);
         });
+      };
+      for (const [name, axis] of [['Width','width'],['Height','height'],['Head','head'],['Hands','hand'],['Feet','foot']]) {
+        wireAgeRow(panel.querySelector(`#maaFullScaleAgeGlobalRange${name}`), panel.querySelector(`#maaFullScaleAgeGlobalNum${name}`),
+          value => applyAgeModifiers(axis, value), () => ageValues()[axis] * 100);
+        wireAgeRow(panel.querySelector(`#maaFullScaleAgeRange${name}`), panel.querySelector(`#maaFullScaleAgeNum${name}`),
+          value => editSpeciesGenderAgeMultiplier(axis, value), () => speciesGenderAgeMultipliers(selected)[axis] * 100);
+      }
+      for (const [name, axis] of [['WidthConvergence','widthConvergence'],['HeightConvergence','heightConvergence']]) {
+        wireAgeRow(panel.querySelector(`#maaFullScaleAgeRange${name}`), panel.querySelector(`#maaFullScaleAgeNum${name}`),
+          value => editIndividualAge(axis, value), () => ageValues()[axis] * 100);
       }
       for (const part of ['Hand', 'Foot']) for (const axis of ['X', 'Y', 'Z']) {
         const range = panel.querySelector('#maaFullScaleRange' + part + axis); // Slider and numeric field edit the same stored adult axis.
@@ -882,13 +980,34 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
       : 'Draft only. Apply to the same-site game for a local test, or export JSON for deployment.';
     const title = document.getElementById('maaFullScaleAgeTitle');
     if (title) title.textContent = ageMode;
-    const values = individualAgeValues(selected);
-    for (const [name, axis] of [['Width','width'],['Height','height'],['Head','head'],['Hands','hand'],['Feet','foot'],['WidthConvergence','widthConvergence'],['HeightConvergence','heightConvergence']]) {
-      const percent = String(Math.round((axis.endsWith('Convergence')?ageValues():values)[axis] * 1000)/10);
+    const stageTitle = document.getElementById('maaFullScaleAgeStageTitle');
+    if (stageTitle) stageTitle.textContent = ageMode;
+    const identityTitle = document.getElementById('maaFullScaleAgeIdentityTitle');
+    if (identityTitle) identityTitle.textContent = selected ? `${prettySpecies(selected.species)} ${selected.gender}` : 'Selected species/gender';
+    const global = ageValues();
+    const ratios = speciesGenderAgeMultipliers(selected);
+    const effective = individualAgeValues(selected);
+    const percentOf = percent => String(Math.round(percent * 10) / 10); // One decimal, matching the slider step.
+    for (const [name, axis] of [['Width','width'],['Height','height'],['Head','head'],['Hands','hand'],['Feet','foot']]) {
+      const globalPercent = percentOf(global[axis] * 100);
+      const globalRange = document.getElementById(`maaFullScaleAgeGlobalRange${name}`);
+      const globalNumber = document.getElementById(`maaFullScaleAgeGlobalNum${name}`);
+      if (globalRange) globalRange.value = globalPercent;
+      if (globalNumber && document.activeElement !== globalNumber) globalNumber.value = globalPercent;
+      const ratioPercent = percentOf(ratios[axis] * 100);
       const range = document.getElementById(`maaFullScaleAgeRange${name}`);
       const number = document.getElementById(`maaFullScaleAgeNum${name}`);
-      if (range) { if(!axis.endsWith('Convergence')) range.max=String(Math.max(200,Math.ceil(Number(percent)/100)*100)); range.value = percent; }
-      if (number && document.activeElement !== number) number.value = percent; // Do not overwrite partially entered percentages on mobile keyboards.
+      if (range) { range.max = String(Math.max(200, Math.ceil(Number(ratioPercent) / 100) * 100)); range.value = ratioPercent; range.disabled = !selected; }
+      if (number) { if (document.activeElement !== number) number.value = ratioPercent; number.disabled = !selected; } // Do not overwrite partially entered percentages on mobile keyboards.
+      const readout = document.getElementById(`maaFullScaleAgeEffective${name}`);
+      if (readout) readout.textContent = `→ ${percentOf(effective[axis] * 100)}% effective`;
+    }
+    for (const [name, axis] of [['WidthConvergence','widthConvergence'],['HeightConvergence','heightConvergence']]) {
+      const percent = percentOf(global[axis] * 100);
+      const range = document.getElementById(`maaFullScaleAgeRange${name}`);
+      const number = document.getElementById(`maaFullScaleAgeNum${name}`);
+      if (range) range.value = percent;
+      if (number && document.activeElement !== number) number.value = percent;
     }
   }
 
@@ -1077,12 +1196,27 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     const values = ageValues();
     const parsed = Number(rawPercent) / 100; // Incomplete numeric edits must not force the slider to an unrelated valid value.
     if (!Number.isFinite(parsed) || parsed < 0 || (parsed === 0 && !axis.endsWith('Convergence'))) return;
+    if (!axis.endsWith('Convergence') && Object.keys(ageProfiles[ageMode] || {}).some(key => !ageSpeciesGenderMultipliers[ageMode]?.[key]))
+      deriveAgeSpeciesGenderMultipliers(ageMode); // Safety net only: ratios are maintained at every write, so drags normally skip this rebuild.
     values[axis] = clampAgeModifier(parsed, axis, values[axis]);
+    if (!axis.endsWith('Convergence')) {
+      // Re-bake every authored species+gender profile as new global x its ratio,
+      // so the global edit moves all effective values while per-identity
+      // proportions relative to global are preserved. Identities without a
+      // baked profile already follow the global directly.
+      const ratios = ageSpeciesGenderMultipliers[ageMode] || {};
+      for (const [key, row] of Object.entries(ageProfiles[ageMode] || {})) {
+        row[axis] = Math.max(.01, Math.min(20, values[axis] * clampAgeRatio(ratios[key]?.[axis])));
+        if (ratios[key]) ratios[key][axis] = clampAgeRatio(row[axis] / values[axis]); // A clamped bake updates the ratio so the readout stays truthful.
+      }
+    }
     stageBasisCache=null;
     syncAgeControls();
     queueAgeRender(axis);
     persistAgeModifiers();
-    status(`${ageMode} ${axis} ${Math.round(values[axis] * 100)}% applies across ${entries.length} previews. Draft is separate from gameplay until explicitly applied.`);
+    status(axis.endsWith('Convergence')
+      ? `${ageMode} ${axis} ${Math.round(values[axis] * 100)}% applies across ${entries.length} previews. Draft is separate from gameplay until explicitly applied.`
+      : `Global ${ageMode} ${axis} ${Math.round(values[axis] * 100)}% applies across ${entries.length} previews; species+gender multipliers compose on top. Draft is separate from gameplay until explicitly applied.`);
   }
 
   function applyAgeToGame() {
@@ -1107,11 +1241,12 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     const values = Object.fromEntries(Object.entries(ageModifiers).map(([mode,row])=>[mode,{...row,widthConvergence:0,heightConvergence:0}])); // Export baked values only; species/gender rig-scale export remains backwards-compatible.
     const data = { schema: 'hobunji.character-age-rig-modifiers.v1',
       profiles: clone(ageProfiles), // Baked individual stage values are the portable authority.
+      speciesGenderMultipliers: clone(ageSpeciesGenderMultipliers), // Editable ratios on top of the global stage multipliers; additive, older importers ignore it.
       convergenceBasis: clone(lineupConvergenceBasis()), // Include the measured reference for portability to other domains.
       phaseScales: { basket: { ...clone(values.baby), body: values.baby.height }, toddler: { ...clone(values.toddler), body: values.toddler.height } }, // Height remains the legacy body alias for older game code consuming exported JSON.
       pngPlaneAvatar: { childScaleMultiplier: values.child.height, childWidthScaleMultiplier: values.child.width, childHeadScaleMultiplier: values.child.head, childWidthConvergence: values.child.widthConvergence, childHeightConvergence: values.child.heightConvergence, ageConvergenceBasis: clone(lineupConvergenceBasis()), ageProfiles: clone(ageProfiles) }, // Vertical height retains legacy child body alias.
       childLimbModifiers: { hand: values.child.hand, foot: values.child.foot },
-      note: 'Baked profiles are authoritative per growth stage and species/gender. Install pngPlaneAvatar.ageProfiles with the exported fallback phase and PNG settings; adultReference preserves dimensions across adult overall edits. Temporary convergence and overall preview adjustments are not exported.' };
+      note: 'Effective values are global stage multiplier x speciesGenderMultipliers ratio; baked profiles are authoritative per growth stage and species/gender. Install pngPlaneAvatar.ageProfiles with the exported fallback phase and PNG settings; adultReference preserves dimensions across adult overall edits. Temporary convergence and overall preview adjustments are not exported.' };
     const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -1430,7 +1565,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     const png = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar;
     return {
       rig: host()?.snapshotAuthoring?.(),
-      ageProfiles, ageModifiers, overall: [...overallDrafts],
+      ageProfiles, ageModifiers, ageSpeciesGenderMultipliers, overall: [...overallDrafts],
       longoran: window.HobunjiLongoranSpecies?.snapshotAuthorTuning?.(),
       hands: window.HobunjiHandModelProfiles?.data?.speciesScaleOverrides || null,
       feet: png?.proceduralFeet?.footScale || null,
@@ -1443,6 +1578,8 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     handScaleTimer = 0;
     ageConvergenceBasis = null; stageBasisCache = null;
     ageProfiles = state.ageProfiles; ageModifiers = state.ageModifiers;
+    ageSpeciesGenderMultipliers = state.ageSpeciesGenderMultipliers || {};
+    deriveAgeSpeciesGenderMultipliers(); // Reconcile with restored baked profiles even if an older snapshot lacks ratios.
     overallDrafts.clear();
     for (const [key, factor] of state.overall) overallDrafts.set(key, factor);
     if (state.longoran) window.HobunjiLongoranSpecies?.restoreAuthorTuning?.(state.longoran);
@@ -1482,6 +1619,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
     if (window.confirm && !window.confirm('Reset every species/gender scale, Longoran posture/gait, every per-NPC hunch, and the global baby/toddler/child proportions to repository defaults? This discards local overrides.')) return;
     ageProfiles=window.HobunjiCharacterAgeRigConfig?.repositoryProfiles?.() || {}; overallDrafts.clear(); stageBasisCache=null;
     ageModifiers = repositoryAgeModifiers(); // Reset global baby/toddler/child modifiers alongside per-species edits.
+    deriveAgeSpeciesGenderMultipliers();
     try { localStorage.removeItem(AGE_SAVE_KEY); } catch (_) {}
     syncAgeControls();
     try { window.HobunjiCharacterAgeRigConfig?.restoreRepositoryOnThisDevice?.(); } catch (error) { console.warn('[full-character-scale] game age reset failed', error); }
@@ -2237,6 +2375,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
       get previewCount() { return entries.length; },
       get ageMode() { return ageMode; }, // Exposes stage and modifiers to mobile UI diagnostics and the raw-head presentation bridge.
       get ageModifiers() { return clone(ageModifiers); },
+      get ageSpeciesGenderMultipliers() { return clone(ageSpeciesGenderMultipliers); },
       refreshSelectedPreview: () => {
         if (!selected) return;
         ageConvergenceBasis = null; stageBasisCache=null; // Raw PNG head edits also affect estimated crown height.
@@ -2272,6 +2411,7 @@ body[data-animation-author-mode="${MODE}"] #maaUndoBtn,body[data-animation-autho
         ageMode,
         individualAgeValues: clone(individualAgeValues(selected)), overallScalePreview: overallFactorFor(), overallScaleTarget: selected ? { key: selected.key, age: ageMode } : null, bakedAgeProfiles: Object.keys(ageProfiles[ageMode]||{}).length,
         globalAgeModifiers: clone(ageValues()), // Confirms the active phase is shared by every lineup avatar.
+        speciesGenderAgeMultipliers: clone(speciesGenderAgeMultipliers(selected)), // Ratio layer on top of global; effective = global x ratio.
         selectedAgeAxes: selected ? clone(previewAgeValues(selected)) : null, // Effective selected width/height after convergence.
         ageConvergenceMeasuredProfiles: Object.keys(lineupConvergenceBasis()).length, // Mobile diagnostics: distinguish measured convergence from nominal fallback.
         runtimeAgeConfig: window.HobunjiCharacterAgeRigConfig?.snapshot?.() || null, // Distinguishes local drafts from the explicit game override.

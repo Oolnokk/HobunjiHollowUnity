@@ -1361,8 +1361,11 @@
       const lastCueAgeMs = lastCue ? Math.max(0, Math.round(performance.now() - lastCue.atMs)) : null; // Distinguishes a recent tool cue from unrelated companion footsteps.
       lines.push(`Tool SFX: preload ready=${ready}/${objectSfxDebug.preloads.length} last=${lastCue ? `${lastCue.key}/${lastCueAgeMs}ms ago found=${lastCue.found} preloaded=${lastCue.preloaded} readyState=${lastCue.readyState}` : 'none'}`);
     }
-    const wagonAudio = window.WagonPrototype?.debugSnapshot?.()?.audio; // Wagon audio owner reports its own physics and loop state.
-    if (wagonAudio) lines.push('Wagon SFX: ' + JSON.stringify(wagonAudio));
+    const wagonDebug = window.WagonPrototype?.debugSnapshot?.(); // One snapshot of the live wagon's audio and saved cargo.
+    if (wagonDebug?.audio) lines.push('Wagon SFX: ' + JSON.stringify(wagonDebug.audio));
+    if (wagonDebug?.cargo) lines.push('Wagon cargo: live=' + JSON.stringify(wagonDebug.cargo)
+      + ' saved=' + JSON.stringify(wagonDebug.savedCargo) + ' restoring=' + wagonDebug.cargoRestoring
+      + ' unsaved=' + wagonDebug.cargoSaving);
     const wingflapDebug = window.AudioSystem?.wingflapSfxDebugSnapshot?.(); // Low-cost flight-footstep readout in the mobile copyable Pixel Probe.
     if (wingflapDebug) {
       const last = wingflapDebug.last;
