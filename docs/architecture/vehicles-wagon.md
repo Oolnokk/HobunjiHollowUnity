@@ -12,8 +12,8 @@ world, not a character (`parkedWagon` in `WorldMetaStore`: wagon, animal, area, 
 called, when it comes to rest and every few seconds on a long drive; it is rebuilt when someone enters that area.
 Utilities → Travel to Wagon takes anyone there from anywhere. Calling it and sending it home need the world owner or a
 farmhand with the `wagon` permission (Farm → Farmhands → Call wagon); sitting and taking the reins are open to
-everyone. Calling another wagon moves the one presence in the world. The dev wagon is never saved. Cargo is not saved
-across a reload. When networking lands, the host must replicate `parkedWagon` and the rig to guests.
+everyone. Calling another wagon moves the one presence in the world. The dev wagon is never saved. Each owned wagon also saves its own cargo slots in its garage record across reloads,
+recalls, and sending it home. The developer wagon remains unsaved. When networking lands, the host must replicate `parkedWagon` and the rig to guests.
 
 **Unstuck.** Whoever holds the reins has it on the Action 3 wheel: the rig hops to nearby clear ground, turned toward
 the longest open run.
@@ -62,9 +62,12 @@ in world space. No gravity or lunge up there. A jump ungrounds you: the game's o
 height with the wagon's momentum, and coming down over the bed stands you in it again, anywhere else puts you on the
 ground. A roll is a sudden duck in place with a smooth rise: the usual cost and i-frames, no travel. The mount button hops you off.
 A driver who gets up leaves the animal carrying on at its pace. Four cargo spots take burdens: the normal drop action
-loads one when aboard or beside the wagon, pick-up takes it back, and sending a wagon home sets its load on the ground.
-Cargo lasts only as long as the wagon is out; it is not saved. All of this is local-player only: co-op will need deck
-and cargo state owned by the host.
+loads one when aboard or beside the wagon, pick-up takes it back. Owned cargo stays with its individual wagon when it is sent home or swapped, until retrieved
+or destroyed. The garage stores only slot IDs, burden kind, display name, local seating height and any remaining fuse;
+Shattercasks rebuilds live models through the existing burden factories when called, and retires the original procedural
+source to prevent duplicates. Actor- and puzzle-owned burdens (babies, key statues) retain their own lifecycle instead
+of being stored as cargo. The developer wagon still sets its load on the ground when removed. All of this is local-player
+only: co-op will need deck and cargo state owned by the host.
 
 **Riding (prototype; replaces the gait and stamina controls described below).** Autorun, braked by default: one
 push forward keeps it going until a back input or hopping off settles it. It turns much harder than a mount, brakes then reverses on back, surges on Dodge and hops on Jump (one wheat

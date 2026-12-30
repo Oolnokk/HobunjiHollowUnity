@@ -523,8 +523,11 @@
     if (!canSpawnHere()) return refuse('The wagon needs an outdoor map.');
     const place = at || findSpawn();
     if (!place) return refuse('Not enough room for the wagon here.');
-    // Only one wagon stands in the world. A load left on a wagon on another map comes along to this one.
-    const load = rig && rig.area !== deps.getCurrentArea() ? rig.cargo.slice() : null;
+    // The one live presence may change, but each owned wagon keeps its own
+    // saved cargo even when it is sent home or another wagon is called.
+    if (rig?.record && rig.world === deps.worldId() && !flushCargoBeforeUnloading()) return refuse('Could not save the wagon cargo. Try again.');
+    if (rig?.record?.id === record?.id && record && rig.world === deps.worldId()) record = rig.record;
+    const load = rig && !rig.record && !record && rig.area !== deps.getCurrentArea() ? rig.cargo.slice() : null;
     if (load) { rig.anchors.forEach(anchor => anchor.clear()); rig.cargo.fill(null); }
     unload();
     const scene = deps.getActiveScene();
@@ -533,16 +536,23 @@
     const model = buildModel(record, wheelRadius(animal));
     scene.add(model.group);
     rig = {
-      area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
+      world: deps.worldId(), area: deps.getCurrentArea(), scene, group: model.group, parts: model, record, livestock: owned,
       fx: buildSkidFx(), sim, animal,
       audio: window.WagonAudio.create(deps.getCurrentArea(), deps.TILE), // One spatial loop owner per live wagon.
       cargo: CARGO.map(() => null), anchors: null,
+      // Saved slots reserve room while their authored models load asynchronously.
+      cargoData: CARGO.map((_, i) => {
+        const payload = record?.cargo?.[i];
+        return typeof payload?.id === 'string' && typeof payload.kind === 'string' ? payload : null;
+      }),
+      cargoRestoring: new Set(), cargoRetryAt: 0, cargoDirty: false,
     };
     mountAnchors();
     load?.forEach((burden, i) => {
       if (!burden?.group || i >= rig.cargo.length) return;
       rig.anchors[i].add(burden.group);
-      burden.plinthAnchor = rig.anchors[i]; burden.mapId = rig.area;
+      burden.plinthAnchor = rig.anchors[i];
+      window.Shattercasks?.rehomeWagonBurden?.(burden, rig.area);
       rig.cargo[i] = burden;
     });
     debug.spawnedIn = rig.area;
@@ -550,6 +560,7 @@
     fitShafts();
     pose(0);
     if (load) trackCargo(true);
+    restoreCargo();
     savePark();
     if (!quiet) deps.showToast(`${record?.name || 'Wagon'} ready. Sit at the reins to drive, or hop into the bed.`, true);
     return true;
@@ -618,6 +629,7 @@
   // Send the wagon home: it leaves the world until someone allowed to calls it again.
   function remove() {
     if (rig?.record && !deps.canSummon()) return refuse("Only the farm's owner or a permitted farmhand can send the wagon home.");
+    if (rig?.record && rig.world === deps.worldId() && !flushCargoBeforeUnloading()) return refuse('Could not save the wagon cargo. Try again.');
     if (rig?.record) storePark(null);
     unload();
     refreshHud();
@@ -628,8 +640,13 @@
     if (aboard() && !leave()) { seat = null; passenger = null; deck = null; syncClaims(); }
     if (rig) {
       rig.audio.stop();
-      rig.cargo.forEach((burden, i) => { // Whatever is still loaded goes on the ground.
+      rig.cargo.forEach((burden, i) => {
         if (!burden) return;
+        if (rig.record) {
+          window.Shattercasks?.suspendWagonBurden?.(burden); // The garage owns the saved item until it is called again.
+          return;
+        }
+        // The unsaved developer wagon still drops its cargo on the ground.
         const at = window.WagonDeck.point(rig.parts.wagon, CARGO[i].u, CARGO[i].w, new window.THREE.Vector3());
         window.Shattercasks?.unloadPlacedBurden?.(burden, rig.anchors[i], at.x, at.z);
       });
@@ -702,8 +719,16 @@
     if (spawn(parkingNear(at), record, owned, true)) restoreRetryAt = 0;
   }
   // The zone's scene was rebuilt, or the wagon changed while nobody was there.
-  function rehome(scene) {
+  function rehome(scene, crossingArea = false) {
     rig.stale = false;
+    // A rebuilt zone may have disposed the old mesh resources and burden
+    // registry. Rebuild saved cargo, not the destroyed scene's objects.
+    if (rig.record && rig.scene !== scene && !crossingArea) {
+      rig.cargo.forEach(b => window.Shattercasks?.suspendWagonBurden?.(b));
+      rig.cargo.fill(null);
+      rig.cargoRestoring = new Set();
+      rig.cargoRetryAt = 0;
+    }
     releaseAnimal();
     rig.scene.remove(rig.group);
     rig.scene.remove(rig.fx.root);
@@ -712,6 +737,7 @@
     rebuildModel();
     scene.add(rig.fx.root);
     pose(0);
+    if (!crossingArea) restoreCargo();
   }
 
   // ── Fast travel ──────────────────────────────────────────────────
@@ -871,7 +897,8 @@
     let best = -1, range = Infinity;
     CARGO.forEach((spot, i) => {
       const d = Math.hypot(spot.u - from.u, spot.w - from.w);
-      if (!!rig.cargo[i] === filled && d < range) { best = i; range = d; }
+      const available = filled ? !!rig.cargo[i] : !rig.cargo[i] && !rig.cargoData?.[i];
+      if (available && d < range) { best = i; range = d; }
     });
     return best;
   }
@@ -881,9 +908,16 @@
     if (!canReachCargo()) return false;
     const i = nearestSlot(false);
     if (i < 0) return false;
-    const burden = window.Shattercasks?.placeHeldBurdenOnSurface?.(rig.anchors[i], 'wagon-bed');
+    const burden = window.Shattercasks?.placeHeldBurdenOnSurface?.(rig.anchors[i], 'wagon-bed', !!rig.record);
     if (!burden) return false;
     rig.cargo[i] = burden;
+    if (rig.record) {
+      rig.cargoData[i] = window.Shattercasks.prepareWagonBurden(burden);
+      if (!saveCargo()) {
+        deps.showToast('Cargo is loaded, but saving failed. Retrying.', false);
+        return true;
+      }
+    }
     deps.showToast(`Loaded ${burden.displayName} onto the wagon.`, true);
     return true;
   }
@@ -892,21 +926,78 @@
     if (!cargoInReach()) return false;
     const i = nearestSlot(true);
     if (i < 0 || !window.Shattercasks?.retrievePlacedBurden?.(rig.cargo[i], rig.anchors[i])) return false;
-    rig.cargo[i] = null;
+    clearCargoSlot(i);
     return true;
+  }
+  function saveCargo() {
+    if (!rig?.record) return true;
+    if (rig.world !== deps.worldId()) return false;
+    const cargo = rig.cargoData.slice(); // Give the garage an immutable slot snapshot.
+    rig.cargoDirty = !window.WagonGarage.saveCargo(rig.record.id, cargo);
+    if (!rig.cargoDirty) rig.record.cargo = cargo;
+    else rig.cargoRetryAt = performance.now() + 1000;
+    return !rig.cargoDirty;
+  }
+  function flushCargoBeforeUnloading() {
+    // Snapshot armed items' remaining fuse when stowing the wagon.
+    rig.cargo.forEach((b, i) => {
+      if (b && Number.isFinite(b.fuseSeconds)) {
+        rig.cargoData[i] = window.Shattercasks.snapshotWagonBurden(b);
+        rig.cargoDirty = true;
+      }
+    });
+    return !rig.cargoDirty || saveCargo();
+  }
+  function clearCargoSlot(i, write = true) {
+    rig.cargo[i] = null;
+    if (rig.record) {
+      rig.cargoData[i] = null;
+      rig.cargoDirty = true;
+      if (write) saveCargo();
+    }
+  }
+  function cargoDestroyed(burden) {
+    // Destruction is an event, so a reload immediately after impact cannot
+    // bring back the object. trackCargo also handles external detachments.
+    const i = rig?.cargo.indexOf(burden) ?? -1;
+    if (i >= 0) clearCargoSlot(i);
+  }
+  function restoreCargo() {
+    if (!rig?.record || rig.area !== deps.getCurrentArea() || rig.scene !== deps.getActiveScene()) return;
+    const owner = rig, now = performance.now();
+    if (now < owner.cargoRetryAt) return;
+    if (owner.cargoDirty && !saveCargo()) return;
+    owner.cargoRetryAt = now + 1000;
+    if (!owner.cargoData.some((data, i) => data && !owner.cargo[i] && !owner.cargoRestoring.has(i))) return;
+    owner.cargoData.forEach((data, i) => {
+      if (!data || owner.cargo[i] || owner.cargoRestoring.has(i)) return;
+      const anchor = owner.anchors[i], scene = owner.scene, area = owner.area, pending = owner.cargoRestoring;
+      const current = () => rig === owner && owner.scene === scene && owner.area === area
+        && owner.cargoRestoring === pending && owner.cargoData[i] === data
+        && deps.getCurrentArea() === area && deps.getActiveScene() === scene;
+      pending.add(i);
+      Promise.resolve(window.Shattercasks?.restoreWagonBurden?.(data, anchor, current)).then(burden => {
+        if (burden && current()) owner.cargo[i] = burden;
+        else if (burden) window.Shattercasks?.suspendWagonBurden?.(burden);
+      }).catch(error => {
+        window.__farmLog?.('[wagon] cargo restore failed: '+error.message, 'warn');
+      }).finally(() => pending.delete(i));
+    });
   }
   // Loads ride along: keep their hit volumes and tile where the wagon is, and forget any that burst or left.
   function trackCargo(moved) {
+    let changed = false; // Batch detachments into one cargo save.
     for (let i = 0; i < CARGO.length; i++) {
       const burden = rig.cargo[i];
       if (!burden) continue;
-      if (burden.exploded || burden.group?.parent !== rig.anchors[i]) { rig.cargo[i] = null; continue; }
+      if (burden.exploded || burden.group?.parent !== rig.anchors[i]) { clearCargoSlot(i, false); changed = true; continue; }
       if (!moved) continue;
       cargoWorld ||= new window.THREE.Vector3();
       const at = window.WagonDeck.point(rig.parts.wagon, CARGO[i].u, CARGO[i].w, cargoWorld);
       burden.col = Math.floor(at.x); burden.row = Math.floor(at.z);
       window.Shattercasks?.refreshBurdenBounds?.(burden);
     }
+    if (rig.cargoDirty && (changed || performance.now() >= rig.cargoRetryAt)) saveCargo();
   }
   function mountAnchors() {
     rig.anchors ||= CARGO.map((spot, i) => {
@@ -1297,8 +1388,8 @@
     Object.assign(rig.sim, { wheat: old.wheat, cruising: old.cruising, speed: old.speed });
     landed = 0; heldBack = 0; presses = {}; tipped = false; pathFollower.caught = false;
     intent = place.heading; rebase = true; carry.lastX = NaN;
-    rehome(scene);
-    for (const burden of rig.cargo) if (burden) burden.mapId = area;
+    rehome(scene, true);
+    for (const burden of rig.cargo) if (burden) window.Shattercasks?.rehomeWagonBurden?.(burden, area);
     trackCargo(true);
     if (aboard()) placeRider();
     deps.faceCameraAlong(place.heading);
@@ -1309,6 +1400,7 @@
 
   // Called from updateMovement. Returns true while the player is aboard (walking is skipped).
   function update(dt) {
+    if (rig && rig.world !== deps.worldId()) unload(); // Never carry a previous world's live objects into its successor.
     restore();
     arrive();
     finishCrossing();
@@ -1325,6 +1417,7 @@
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
     pose(dt);
     trackPark(dt);
+    restoreCargo();
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
     shove(dt);
     if (standing() && !braced()) thrownOut();
@@ -1388,6 +1481,14 @@
     window.Mounts?.showWheat?.(riding() && visible ? rig.sim.wheat : null, !!rig?.sim.boost);
   }
 
+  function flushCargoOnExit() {
+    if (rig?.record && rig.world === deps.worldId()) flushCargoBeforeUnloading();
+  }
+  window.addEventListener?.('pagehide', flushCargoOnExit);
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) flushCargoOnExit();
+  });
+
   function init(injected) {
     deps = injected;
     window.AreaFootprintBlockers?.register('farm-wagon', solid);
@@ -1400,7 +1501,7 @@
   }
 
   window.WagonPrototype = {
-    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, nextDraft,
+    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, nextDraft,
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
     get hitchedLivestockId() { return rig?.livestock?.id || parked()?.livestockId || null; }, // Still in harness while parked out of sight.
@@ -1431,7 +1532,7 @@
     get cameraFovKickDeg() { return fovKick; },
     debugSnapshot() {
       return {
-        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, deck: deck ? { u: deck.u, w: deck.w } : null, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), draft: draftKey,
+        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, deck: deck ? { u: deck.u, w: deck.w } : null, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey,
         audio: rig?.audio.debugSnapshot() ?? null,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>

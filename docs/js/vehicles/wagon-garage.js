@@ -1,7 +1,7 @@
 // Owned wagons: ordering, draft animal, wood finishes and painted patterns. Wagons belong to the world (saved through
 // WorldMetaStore), not to a character. The driving itself is js/vehicles/wagon-prototype.js; the menus are
 // js/vehicles/wagon-ui.js. A wagon record:
-//   { id, name, livestockId, finish: { <part>: dyeId }, paint: { <part>: paintRecord }, overpass: { <side>: paintRecord } }
+//   { id, name, livestockId, finish: { <part>: dyeId }, paint: { <part>: paintRecord }, overpass: { <side>: paintRecord }, cargo: [ burdenSnapshot | null ] }
 // where paintRecord = { patternId, pattern, dyeId }.
 (() => {
   'use strict';
@@ -36,6 +36,15 @@
   }
   const list = () => deps.loadWagons().map(migrate);
   const get = id => list().find(wagon => wagon.id === id) || null;
+  // Update only cargo on the latest garage records; a paint or animal edit
+  // must never overwrite a cargo snapshot (or vice versa).
+  function saveCargo(id, cargo) {
+    const wagons = list();
+    const wagon = wagons.find(entry => entry.id === id);
+    if (!wagon) return false;
+    wagon.cargo = cargo;
+    return deps.saveWagons(wagons);
+  }
   const fail = message => ({ ok: false, message });
 
   // ── Ordering ─────────────────────────────────────────────────────
@@ -175,7 +184,7 @@
   function init(injected) { deps = injected; }
 
   window.WagonGarage = {
-    init, PARTS, SIDES, list, get, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
+    init, PARTS, SIDES, list, get, saveCargo, buy, ingredients, rename, assign, candidates, animalFor, draftOf,
     setFinish, setDecal, preview, dye, summon, isHitched,
     canSummon: () => !!deps?.canSummon(),
   };

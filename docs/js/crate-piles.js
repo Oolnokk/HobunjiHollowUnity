@@ -168,19 +168,23 @@
     if(!pile.persistViaParent){savedCounts.set(key(pile.mapId,pile.id),pile.count);persistSupplies();}
     return true;
   }
+  async function buildCrateBurden() {
+    const data = await window.AuthoredFurniture?.load?.('looseCrate');
+    return data ? {group:window.AuthoredFurniture.buildGroup(data),data,displayName:'Wooden Crate',onImpact:shatterBurden} : null;
+  }
   async function takeCrate(pile) {
     if (!validPile(pile) || pile.mapId !== currentArea() || !window.Shattercasks) return false;
     pile.busy = true;
     try {
-      const furniture = await window.AuthoredFurniture?.load?.('looseCrate');
-      if (!furniture || piles.get(key(pile.mapId,pile.id)) !== pile || pile.count<=0
+      const built = await buildCrateBurden();
+      if (!built || piles.get(key(pile.mapId,pile.id)) !== pile || pile.count<=0
           || pile.group?.parent !== pile.scene || currentArea() !== pile.mapId) return false;
       const p = positionOf(pile.group);
-      const group = window.AuthoredFurniture.buildGroup(furniture);
+      const group = built.group;
       group.position.set(p.x,p.y,p.z);
       const burden = window.Shattercasks.registerBurden({
         id:'loose_crate_'+(++serial),kind:'looseCrate',mapId:pile.mapId,scene:pile.scene,
-        group,data:furniture,displayName:'Wooden Crate',hanging:false,onImpact:shatterBurden,
+        ...built,hanging:false,
       });
       if (!burden) {group.parent?.remove(group);return false;}
       if (!window.Shattercasks.pickUp(burden)) {window.Shattercasks.discardBurden(burden);return false;}
@@ -458,6 +462,8 @@
     savedUncollectedDrops:savedDrops.size,savedCountOverrides:savedCounts.size,
     lastJunkPickupMs,supplySaveQueued,
   });
+  // The same authored crate and impact handler rebuild intact wagon cargo.
+  window.Shattercasks?.registerBurdenFactory?.('looseCrate', buildCrateBurden);
   window.CratePiles={installed:true,registerPile,unregisterPile,nearestInteractable,takeCrate,
     shatterBurden,woodBurst,sweepMelee,hasLungeTarget,tick,forgetPile,releaseZone,debugSnapshot};
 })();
