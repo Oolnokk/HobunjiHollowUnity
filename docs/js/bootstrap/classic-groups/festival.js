@@ -3,8 +3,8 @@
   // festival: preserved parser-time script order. Maintain member versions here, not in index.html.
   const scriptUrls = [
     "js/festival-ancestor-figures.js?v=20261224h6984829",
-    "js/festival-props.js?v=20261224h461f79f",
-    "js/festival-wheel-dance-runtime.js?v=20261204h9ca1faf",
+    "js/festival-props.js?v=20261230heec449a",
+    "js/festival-wheel-dance-runtime.js?v=20261230hdd91f3f",
     "js/npc-festival-dance.js?v=20261130ambientHachutukara2",
     "js/npc-shared-meals.js?v=20261130ambientHachutukara2",
     "js/festival-potluck-contest.js?v=20261212contestIntegrityAudit2",
