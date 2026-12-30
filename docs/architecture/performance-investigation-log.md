@@ -1,5 +1,38 @@
 # Performance investigation log
 
+## 29 Dec 2026: character simulation inside forts and at town festivals
+
+Two paired headless runs per build (main a1f0675 against this change): Gorkunash gathering on a rainy afternoon with 16-17 guests in town, then a fight inside a ruined fort. WebGL renderer with the GL draw calls replaced by no-ops, so the numbers are CPU time only and frame-throttled work runs at a realistic rate. Worlds and garrisons differ per run; whole-frame totals are noisy, the per-system rows are not.
+
+| ms per frame | before (2 runs) | after (2 runs) |
+|---|---|---|
+| **fort** `gameLoop` | 25.1 / 22.0 | 21.5 / 13.8 |
+| fort floor heights (`floorHeightAt`) | 4.68 / 4.65 | 0.03 / 0.03 |
+| **festival** `gameLoop` | 33.3 / 32.4 | 35.1 / 24.8 |
+| guests' walk checks (`canNpcTraverse`) | 2.99 / 2.68 | 0.98 / 0.66 |
+| greeting scan (`tryGreeting`, includes some of the row above) | 1.64 / 1.55 | 0.09 / 0.06 |
+
+The festival's whole frame is **not** shown to be faster: rendering varied by more between runs than the simulation saved.
+
+Same inputs, same page, seeded town queries, identical results before and after (hash of all paths / answers): 120 wide A* searches 1100-1273 -> 675-757 ms; 120 straight-walk checks 23-25 -> 8-9 ms; 12,000 standing checks 40-46 -> 26-30 ms.
+
+**Fort: every height query laid out the whole fort again.** `floorHeightAt` -> `liesFor` -> `planForMap` rebuilt the exterior plan (0.25 ms) for the camera, the player, each bandit and the ceiling test, about 20 times a frame. The tilt of the rooms is now kept per map id until the saved size or damage changes.
+
+**Fort (and anywhere else): one NPC's trip built nine town interiors.** `findNpcAreaLink` warmed every building it passed while searching. When Father Hunundi (who cannot be parked) set out while the player was in a fort, the inn, smithy, store, mine and five more were built in a row, 0.3-0.7 s each. Door metadata already routes through unbuilt rooms, so only the room about to be entered is built; `arrivalSpot` re-reads its real entrance at the door. A search that finds no route still warms as before.
+
+**Everywhere: weather changes repainted the clouds in one ~150 ms frame,** underground too. One band per frame now (three frames of ~40 ms), swapped in together; the mask bake skips clear texels.
+
+**Festival.**
+- `tryGreeting` swept a walking path between every guest and each friend in town, five times a second, before checking they were within greeting range: 25-32 ms spikes. Range is checked first.
+- Walk sweeps remember tiles within one sweep; tile keys are numbers; building footprints reject by bounds; nine furniture point probes are skipped when nothing touches the body's box.
+- A walking guest's head aim refreshed the matrices of the whole body; the skinned-face sampler already refreshes what it reads (checked: 0 difference on 12 live guests after moving and turning them).
+- Species names are normalized once instead of on every hand and foot matrix update.
+- The Boney Shinjimi house search retried a failed 420-tile search every frame; once a second now.
+
+**Seen, not changed.** Guests' pants and legs (`updateWithPants`, 2-3 ms with a crowd) are the largest remaining simulation cost. A single wide path search can still take 15-30 ms: the 4 ms budget only decides whether another may start. Major garbage collections (70-260 ms) remain the worst single frames in both scenes.
+
+**Trap.** Headless Chromium stalls every fetch once six audio elements hold the connection pool; the fort loading screen then sits at 20% on either build. Serve 404 for audio files.
+
 ## 29 Dec 2026: Cloud Forest parapet trace follow-up
 
 The supplied Chrome trace (bb92246, WebGPU, DPR 1.575, Perception off, standing on a fort parapet at night) contained 159 frames, about 13.33 FPS (median 62.77 ms). Main rendering averaged 21.76 ms; sampled render work including auxiliary passes averaged 35.18 ms. Matrix walks and projection were about 5.03 and 4.70 ms respectively. The apparent large geometry eligibility interval mostly belonged to profiler startup, not steady state. Separate spikes included 60.5 ms checkpoint size serialization, 36.6 ms native file write, 30.9 ms file serialization, 14.6 ms motif discovery, 66.8 ms portrait composition (including 33.77 ms native readback), and hostile pathfinding up to 28.8 ms.

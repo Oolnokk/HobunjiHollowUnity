@@ -24,7 +24,7 @@
   // Each further failure from the same tile to the same target doubles the
   // wait, up to this cap; moving, a new target or a success resets it.
   const PATH_FAILURE_RETRY_MAX_MS = 12000;
-  const FURNITURE_SAMPLE_OFFSETS = Object.freeze([[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]); // Reused by every per-frame footprint probe instead of allocating nine offsets per check.
+  const FURNITURE_SAMPLE_OFFSETS = Object.freeze([0, 0, -1, 0, 1, 0, 0, -1, 0, 1, -1, -1, 1, -1, -1, 1, 1, 1]); // Flat dx,dz pairs: walking nested pairs allocated an iterator per sample, the largest garbage source in a crowd.
 
   function init(injectedDeps) { deps = injectedDeps; }
 
@@ -64,7 +64,7 @@
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
         if (tileCache) {
-          const key = c + ',' + r; // Cache key is scoped to one synchronous A* search in a single area.
+          const key = c * 65536 + r; // Numeric: building a string per probe cost more than the lookup. Scoped to one synchronous search in a single area.
           if (tileCache.has(key)) {
             debugStats.pathStructuralTileCacheHits = (debugStats.pathStructuralTileCacheHits || 0) + 1;
             if (!tileCache.get(key)) return false;
@@ -95,11 +95,15 @@
     const buildingGrid = deps.isBuildingArea(area) ? deps.npcGridForArea(area) : null; // Shared by all nine samples rather than looking up the scene/grid each time.
     const blocksPoint = Number.isFinite(radius) && radius >= 0 && deps.furnitureOnlyBlocksMovementAt
       || deps.furnitureBlocksMovementAt; // The furniture-only probe assumes the samples are contained in the structural box.
-    for (const [dx, dz] of FURNITURE_SAMPLE_OFFSETS) {
-      const sx = x + dx * d, sz = z + dz * d;
+    // Every sample lies inside the body box, so when no table, chair or stall
+    // touches the box, the nine point probes need not ask about them again.
+    const skipTables = blocksPoint === deps.furnitureOnlyBlocksMovementAt
+      && window.FurnitureTableSystem?.blocksBox?.(area, x, z, radius) === false;
+    for (let i = 0; i < FURNITURE_SAMPLE_OFFSETS.length; i += 2) {
+      const sx = x + FURNITURE_SAMPLE_OFFSETS[i] * d, sz = z + FURNITURE_SAMPLE_OFFSETS[i + 1] * d;
       if (ignoreFurnitureTile && Math.floor(sx) === ignoreFurnitureTile.c && Math.floor(sz) === ignoreFurnitureTile.r) continue;
       if (buildingGrid?.[Math.floor(sz)]?.[Math.floor(sx)]?.npcFurnitureCollider) return false;
-      if (blocksPoint(area, sx, sz)) return false;
+      if (skipTables ? blocksPoint(area, sx, sz, null, true) : blocksPoint(area, sx, sz)) return false;
     }
     return true;
   }
@@ -172,6 +176,11 @@
     return true;
   }
 
+  // A sweep samples every ~0.16 tiles, so it asks about each tile it crosses
+  // several times. Tiles cannot change during one synchronous sweep; searches
+  // that already share a tile cache keep their own.
+  const sweepTileCache = new Map();
+
   function canNpcTraverse(area, fromX, fromZ, toX, toZ, {
     ignoreFurnitureAtEnd = false,
     ignoreFurnitureTile = null,
@@ -179,7 +188,8 @@
     stepTiles = null,
     structuralTileCache = null,
   } = {}, knownClearCenters = false) {
-    if (!deps || ![fromX, fromZ, toX, toZ].every(Number.isFinite)) return false;
+    if (!deps || !Number.isFinite(fromX) || !Number.isFinite(fromZ) || !Number.isFinite(toX) || !Number.isFinite(toZ)) return false;
+    if (!structuralTileCache) { sweepTileCache.clear(); structuralTileCache = sweepTileCache; }
     const dist = Math.hypot(toX - fromX, toZ - fromZ);
     const configuredStep = Number(deps.npcMovementConfig().beelineSampleStepTiles);
     const collisionRadius = npcCollisionRadiusTiles(); // Reused by every sweep sample rather than rereading NPC settings per position.
@@ -273,7 +283,7 @@
     if (startC === targetC && startR === targetR) return [];
     const minC = Math.min(startC, targetC) - padding, maxC = Math.max(startC, targetC) + padding;
     const minR = Math.min(startR, targetR) - padding, maxR = Math.max(startR, targetR) + padding;
-    const key = (c, r) => c + ',' + r;
+    const key = (c, r) => c * 65536 + r; // Same packing as the shared tile cache; no string per neighbor.
     const heuristic = (c, r) => { const dx = Math.abs(targetC - c), dr = Math.abs(targetR - r); return dx + dr + (Math.SQRT2 - 2) * Math.min(dx, dr); }; // Exact octile lower bound for 8-direction movement.
     const targetKey = key(targetC, targetR);
     const startKey = key(startC, startR);
@@ -319,12 +329,11 @@
       debugStats.pathNodesExpanded = (debugStats.pathNodesExpanded || 0) + 1; // Cumulative node count exposed to the mobile diagnostics panel.
       if (cur.key === targetKey) {
         const path = [];
-        let k = targetKey;
-        while (k !== startKey) {
-          const [col, row] = k.split(',').map(Number);
-          path.push({ col, row });
-          k = cameFrom.get(k);
-          if (!k) return null;
+        let node = cur; // Settled nodes hold their predecessor, so no key has to be unpacked.
+        while (node.key !== startKey) {
+          path.push({ col: node.c, row: node.r });
+          node = cameFrom.get(node.key);
+          if (!node) return null;
         }
         return path.reverse();
       }
@@ -362,7 +371,7 @@
         debugStats.pathEdgeSweeps = (debugStats.pathEdgeSweeps || 0) + 1;
         if (!edgeClear) continue;
         gScore.set(nk, tentative);
-        cameFrom.set(nk, cur.key);
+        cameFrom.set(nk, cur);
         addOpen({ c: nc, r: nr, key: nk, f: tentative + heuristic(nc, nr), escaping:cur.escaping&&!nextClear });
       }
     }
@@ -902,7 +911,29 @@
 
   // Resolves the door an NPC should walk to in order to leave `fromArea`
   // toward `toArea`, plus the spot they should appear at once they arrive.
+  // Authored door metadata is enough to route through interiors that were never
+  // built. Warming every door the search passed used to build all of town's
+  // interiors at once (0.3-1.5 s each) for one NPC's trip, wherever the player
+  // was; now only the room they are about to enter is built. A search that
+  // finds nothing falls back to warming, in case metadata is still missing.
   function findNpcAreaLink(fromArea, toArea, { warmBuildings = true } = {}) {
+    const route = searchAreaLink(fromArea, toArea, false);
+    if (!warmBuildings) return route;
+    if (!route) return searchAreaLink(fromArea, toArea, true);
+    if (deps.isBuildingArea?.(route.toArea) && !deps.buildingScenes.has(route.toArea)) deps.loadBuildingScene(route.toArea);
+    return route;
+  }
+
+  // Where someone leaving by `exit` appears. A room still being built when the
+  // trip was planned had only a placeholder; null when there is nothing better.
+  function arrivalSpot(fromArea, toArea, exit) {
+    if (!deps?.isBuildingArea?.(toArea) || !deps.buildingScenes.get(toArea)) return null;
+    const link = areaLinksFrom(fromArea, { warmBuildings: false })
+      .find(l => l.toArea === toArea && l.exit.c === exit?.c && l.exit.r === exit?.r);
+    return link ? link.spawn : null;
+  }
+
+  function searchAreaLink(fromArea, toArea, warmBuildings) {
     if (fromArea === toArea) return null;
     const visited = new Set([fromArea]);
     const queue = [{ area: fromArea, firstHop: null }]; // Breadth-first traversal queue for a one-hop map-transition route.
@@ -945,6 +976,7 @@
     upgradeCutscenePayload,
     areaLinksFrom,
     findNpcAreaLink,
+    arrivalSpot,
     debugSnapshot,
     updateCliffClimb,
   };

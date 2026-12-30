@@ -145,10 +145,19 @@
     state.home=null;state.target=null;state.reward=null;state.hatTaken=false;state.milksGiven=0;
     bumpEvent('Full moon: magic home planned in '+state.zone);save();
   }
+  const SITE_RETRY_MS=1000;
+  let siteTried='',siteRetryAt=0;
   function ensureSite() {
     if(state.phase!=='planned'||!state.zone)return;
+    // A failed search tries hundreds of tiles, and the same ones next frame:
+    // only changed terrain or a player who moved on can change the answer.
+    const now=Date.now(),tried=state.zone+':'+state.cycle;
+    if(tried===siteTried&&now<siteRetryAt)return;
     const site=chooseHouseSite(state.zone,state.cycle);
-    if(!site)return;
+    if(!site) {
+      if(layout()?.tiles?.length){siteTried=tried;siteRetryAt=now+SITE_RETRY_MS;} // An ungenerated zone is refused at once; keep watching for it.
+      return;
+    }
     state.home={...site,sector:houseSector(site,layout())}; // Preserve the sector across reloads even if the zone layout is not loaded yet.
     state.target={c:site.c+1,r:site.r+3};
     state.phase='roam';

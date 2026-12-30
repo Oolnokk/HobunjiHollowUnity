@@ -156,7 +156,17 @@
   const ALIASES = Object.freeze({ rakakoan: 'kenkari', ghoul: 'mao-ao', 'harlyao-skeleton': 'harlyao', 'mao-ao-skeleton': 'mao-ao' }); // Transform-equivalent NPC-only species inherit shared full-rig defaults; Harlyao Skeleton deliberately shares Harlyao's 1.2x Engh-sho scale.
   const MAOAO_FOOT_SCALE = Object.freeze({ male: AUTHORED_LIMB_SCALES['mao-ao::male'][1], female: AUTHORED_LIMB_SCALES['mao-ao::female'][1] }); // Exact uploaded Mao'ao foot scales for gameplay as well as authoring.
 
+  const normalizedSpecies = new Map(); // Asked for on every hand and foot matrix update; the names are a small fixed set.
   const normalizeSpecies = value => {
+    if (typeof value !== 'string') return normalizeSpeciesText(value);
+    let species = normalizedSpecies.get(value);
+    if (species === undefined) {
+      if (normalizedSpecies.size >= 512) normalizedSpecies.clear();
+      normalizedSpecies.set(value, species = normalizeSpeciesText(value));
+    }
+    return species;
+  };
+  const normalizeSpeciesText = value => {
     const raw = String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-');
     return ALIASES[raw] || raw;
   };

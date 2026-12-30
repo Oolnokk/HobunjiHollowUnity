@@ -33,7 +33,19 @@
   };
   const clampScale = value => Math.max(MIN_SCALE, Math.min(MAX_SCALE, finite(value, 1)));
   const clampOffset = value => Math.max(-MAX_OFFSET_FRACTION, Math.min(MAX_OFFSET_FRACTION, finite(value, 0)));
-  const normalizeKey = value => String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  const normalizeKeyText = value => String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  // Part-scale hooks ask for the same few species names on every matrix update of
+  // every hand and foot; five regex passes each time showed up in crowds.
+  const normalizedKeys = new Map();
+  const normalizeKey = value => {
+    if (typeof value !== 'string') return normalizeKeyText(value);
+    let key = normalizedKeys.get(value);
+    if (key === undefined) {
+      if (normalizedKeys.size >= 512) normalizedKeys.clear();
+      normalizedKeys.set(value, key = normalizeKeyText(value));
+    }
+    return key;
+  };
   const normalizeGender = value => {
     const gender = String(value || '').trim().toLowerCase();
     return gender === 'female' || gender === 'f' ? 'female' : 'male';

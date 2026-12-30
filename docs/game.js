@@ -3823,7 +3823,9 @@
       function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false, playerOnly = false, sharedFoliageChecked = false) {
         if (!skipTable && window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
         if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY, sharedFoliageChecked)) return true;
-        if (interiorFurnitureObjects.some(obj => obj.area === area && !(playerOnly && window.FurnitureTableSystem?.ownsPlacement?.(area,obj.mesh)) && decorativeFurnitureBlocksPoint(obj, x, z))) return true;
+        for (const obj of interiorFurnitureObjects) { // A plain loop: NPC searches ask thousands of times a frame, and a callback allocated its closure each time.
+          if (obj.area === area && !(playerOnly && window.FurnitureTableSystem?.ownsPlacement?.(area,obj.mesh)) && decorativeFurnitureBlocksPoint(obj, x, z)) return true;
+        }
         if (area === 'interior' && _derivedHearthMeshes.some(h => {
           const dx = x - h.cx, dz = z - h.cz;
           const cos = Math.cos(-h.yaw), sin = Math.sin(-h.yaw);
@@ -14419,13 +14421,13 @@
           if (_finiteNpcFacePoint(animalFace)) return animalFace;
         }
 
-        walker.root.updateWorldMatrix?.(true, true); // Resolve this frame's root, chair and prone-pivot transforms before sampling the skinned head.
         const rig = walker.avatarGroup?.userData?.neckRig;
         const centroid = rig?.headCentroidPx;
         if (rig?.available && centroid && window.PNGPlaneAvatar?.resolveSkinnedPixelWorldPosition) {
-          const skinnedFace = window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition(walker.avatarGroup, centroid);
+          const skinnedFace = window.PNGPlaneAvatar.resolveSkinnedPixelWorldPosition(walker.avatarGroup, centroid); // Refreshes the portrait and everything above it (root, chair, prone pivot) itself; legs, hands and held tools are not needed.
           if (_finiteNpcFacePoint(skinnedFace)) return skinnedFace;
         }
+        walker.root.updateWorldMatrix?.(true, true); // Without a skinned head, resolve this frame's root, chair and prone-pivot transforms here.
 
         if (walker.neckJoint?.getWorldPosition) {
           const head = walker.neckJoint.getWorldPosition(walker._faceWorldScratch ||= new THREE.Vector3()); // The bone follows seating and the combat prone pivot even when the source has no centroid.
@@ -16049,7 +16051,7 @@
                 if (Math.hypot(root.position.x - ex, root.position.z - ez) <= arrival) {
                   const hopArea = this._exitToArea || targetArea;
                   window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: transferring via exit spot "${this.area}"→"${hopArea}"${hopArea !== targetArea ? ` (en route to "${targetArea}")` : ''} | playerMap="${currentArea}"`, 'info');
-                  const spawn = this._entrySpot || this._exitSpot;
+                  const spawn = window.NpcPathfinding?.arrivalSpot?.(this.area, hopArea, this._exitSpot) || this._entrySpot || this._exitSpot; // The room may have finished building since the trip was planned.
                   this._exitSpot = null; this._entrySpot = null; this._exitToArea = null;
                   this.transferToArea(hopArea, spawn);
                 } else {
