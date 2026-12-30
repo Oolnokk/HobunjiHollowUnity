@@ -12551,6 +12551,19 @@
       // mouse immediately.
       let s_shoulderSurfOffsetH_current = s_shoulderSurfOffsetH_default;
       let s_shoulderSurfOffsetV_current = s_shoulderSurfOffsetV_default;
+      // Reins camera profile (Settings -> Camera -> Reins *): the wagon driver
+      // seat's own zoom/offsets in the same terms as the regular settings
+      // above, defaults 100% / 0.70 / 0.35, persisted by js/camera-profiles.js.
+      // Applied only while driving (derived from the seat each frame, so every
+      // exit path restores regular framing with no enter/leave bookkeeping);
+      // offsets ease through _current above, zoom through s_zoomCurrent.
+      const s_reinsCamera = window.CameraProfiles?.loadReins(localStorage)
+        || { zoom: 1, offsetH: 0.70, offsetV: 0.35 };
+      let s_zoomCurrent = 1.5; // Eased zoom the camera reads; target is reins zoom while driving, else s_zoomScale.
+      function reinsCameraActive() {
+        return !!window.WagonPrototype?.driving && activeCameraMode === SHOULDER_SURF_MODE
+          && !dialogueZoomActive() && !cutscenePreviewActive;
+      }
       const SHOULDER_SURF_OFFSET_LERP = 6;
       let _shoulderSurfOffsetSliderCombat = false; // last-synced stance, for the slider UI sync below
       // One-shot azimuth snap for whenever shoulder-surf is already the
@@ -15889,6 +15902,7 @@
             window.RigTransformLayers?.clear(root, 'npc-move-bob'); // Remove last frame's visual bounce before any movement mode or early return.
             this._lastUpdateDt = dt; // Animal-facing deadzone/smoothing consumes the same real dt as updateCreatureMesh.
             if (this._familyBabyFollowing && window.FamilyBabyFollow?.updateWalker?.(this, dt)) return;
+            if (this._wagonSeatIndex != null && window.WagonPrototype?.updatePassengerWalker?.(this, dt)) return; // Seated follower: the wagon owns the root/pose.
             if (window.NpcPathfinding?.updateCliffClimb?.(this, dt)) return; // A selected cliff crossing owns all three world coordinates during its hops.
             // Scheduled NPCs don't carry creature Health; a Nazgraku bite provokes
             // a visible nonlethal flight instead of a fake resource-system death.
@@ -25750,7 +25764,7 @@
         // Cutscene/dialogue/portrait framing is deliberately scripted — only
         // clamp the ordinary gameplay camera against tree canopies.
         const ignoreGlobalZoom = modeCfg.ignoreGlobalZoom === true; // Scripted close cameras such as fishing keep their authored world-space distance instead of inheriting the player's shoulder-camera zoom.
-        let effectiveZoomScale = ignoreGlobalZoom ? 1 : s_zoomScale;
+        let effectiveZoomScale = ignoreGlobalZoom ? 1 : s_zoomCurrent; // Eased toward reins/regular zoom in the per-frame sync.
         if (!ignoreGlobalZoom && !cutscenePreviewActive && !dialogueZoomActive()) {
           const approxLookY = camTargetY + (modeCfg.targetYOffsetTiles ?? 0);
           const floor = window.CameraCanopyZoom.floor(tx, tz, approxLookY);
@@ -29771,6 +29785,7 @@
         const min = Number.isFinite(Number(cfg.wheelZoomMin)) ? Number(cfg.wheelZoomMin) : 0.75;
         const max = Number.isFinite(Number(cfg.wheelZoomMax)) ? Number(cfg.wheelZoomMax) : 2.5;
         s_zoomScale = window.FormatUtils.clamp(Number(value) || 1.5, min, max);
+        if (!reinsCameraActive()) s_zoomCurrent = s_zoomScale; // Live drag/wheel tracks immediately; boarding eases instead.
         const zoomSetting = document.getElementById('settingZoom');
         if (zoomSetting) zoomSetting.value = String(s_zoomScale);
         updateCameraPosition();
@@ -29778,6 +29793,44 @@
       document.getElementById('settingZoom').addEventListener('change', e => {
         setCameraZoomScale(parseFloat(e.target.value) || 1.5);
       });
+      function saveReinsCamera() {
+        Object.assign(s_reinsCamera, window.CameraProfiles?.saveReins(localStorage, s_reinsCamera) || s_reinsCamera);
+      }
+      function setReinsZoomScale(value) {
+        const cfg = desktopControlsConfig();
+        const min = Number.isFinite(Number(cfg.wheelZoomMin)) ? Number(cfg.wheelZoomMin) : 0.75;
+        const max = Number.isFinite(Number(cfg.wheelZoomMax)) ? Number(cfg.wheelZoomMax) : 2.5;
+        s_reinsCamera.zoom = window.FormatUtils.clamp(Number(value) || 1, min, max);
+        if (reinsCameraActive()) s_zoomCurrent = s_reinsCamera.zoom;
+        const zoomSetting = document.getElementById('settingReinsZoom');
+        if (zoomSetting) zoomSetting.value = String(s_reinsCamera.zoom);
+        saveReinsCamera();
+        updateCameraPosition();
+      }
+      document.getElementById('settingReinsZoom')?.addEventListener('change', e => {
+        setReinsZoomScale(parseFloat(e.target.value) || 1);
+      });
+      // Reins offset sliders mirror the regular pair: live drag sets _current
+      // directly while driving, and the profile persists on input.
+      for (const [id, key] of [['settingReinsOffsetH', 'offsetH'], ['settingReinsOffsetV', 'offsetV']]) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        el.value = String(s_reinsCamera[key]);
+        const valueEl = document.getElementById(id + 'Value');
+        if (valueEl) valueEl.textContent = s_reinsCamera[key].toFixed(2);
+        el.addEventListener('input', e => {
+          const v = parseFloat(e.target.value) || 0;
+          s_reinsCamera[key] = v;
+          if (reinsCameraActive()) {
+            if (key === 'offsetH') s_shoulderSurfOffsetH_current = v; else s_shoulderSurfOffsetV_current = v;
+          }
+          if (valueEl) valueEl.textContent = v.toFixed(2);
+          saveReinsCamera();
+          updateCameraPosition();
+        });
+      }
+      const reinsZoomEl = document.getElementById('settingReinsZoom');
+      if (reinsZoomEl) reinsZoomEl.value = String(s_reinsCamera.zoom);
       // Shoulder Cam / Character View Pointer Lock now lives in js/shoulder-cam-pointer-lock.js
       // (window.ShoulderCamPointerLock). These thin wrappers keep every existing call site
       // (openMenu/closeMenu above run before this line, but only from user events after boot).
@@ -30251,11 +30304,14 @@
         // transient eased position.
         if (activeCameraMode === SHOULDER_SURF_MODE) {
           const combatStance = shoulderSurfCombatStanceActive();
-          const targetH = combatStance ? s_shoulderSurfOffsetH_combat : s_shoulderSurfOffsetH_default;
-          const targetV = combatStance ? s_shoulderSurfOffsetV_combat : s_shoulderSurfOffsetV_default;
+          const reins = reinsCameraActive(); // Reins profile wins over Default/Combat presets while driving.
+          const targetH = reins ? s_reinsCamera.offsetH : combatStance ? s_shoulderSurfOffsetH_combat : s_shoulderSurfOffsetH_default;
+          const targetV = reins ? s_reinsCamera.offsetV : combatStance ? s_shoulderSurfOffsetV_combat : s_shoulderSurfOffsetV_default;
           s_shoulderSurfOffsetH_current += (targetH - s_shoulderSurfOffsetH_current) * Math.min(1, SHOULDER_SURF_OFFSET_LERP * dt);
           s_shoulderSurfOffsetV_current += (targetV - s_shoulderSurfOffsetV_current) * Math.min(1, SHOULDER_SURF_OFFSET_LERP * dt);
-          if (combatStance !== _shoulderSurfOffsetSliderCombat) {
+          const targetZoom = reins ? s_reinsCamera.zoom : s_zoomScale;
+          s_zoomCurrent += (targetZoom - s_zoomCurrent) * Math.min(1, SHOULDER_SURF_OFFSET_LERP * dt);
+          if (!reins && combatStance !== _shoulderSurfOffsetSliderCombat) {
             _shoulderSurfOffsetSliderCombat = combatStance;
             const hEl = document.getElementById('settingShoulderSurfOffsetH');
             const vEl = document.getElementById('settingShoulderSurfOffsetV');
@@ -33999,7 +34055,8 @@
         if (cameraModeConfig(activeCameraMode).ignoreGlobalZoom === true) return true; // Fixed-distance authored modes consume wheel input without silently changing the gameplay zoom restored afterward.
         const cfg = desktopControlsConfig();
         const step = Number.isFinite(Number(cfg.wheelZoomStep)) ? Number(cfg.wheelZoomStep) : 0.05;
-        setCameraZoomScale(s_zoomScale + (-dir * step));
+        if (reinsCameraActive()) setReinsZoomScale(s_reinsCamera.zoom + (-dir * step));
+        else setCameraZoomScale(s_zoomScale + (-dir * step));
         return true;
       }
       window.addEventListener('wheel', (e) => { if (handleGameWheel(e, true)) e.stopPropagation(); }, { passive: false, capture: true });
@@ -35164,12 +35221,15 @@
         isOutdoorArea: area => area === 'farm' || area === 'town' || _isZoneArea(area),
         isDeepTile: type => CARVED_TILE_TYPES.has(type) && type !== TileType.RAISED,
         isRoadTile: type => type === TileType.PATH || type === TileType.RAMP, // Roads climb on ramps (js/wilderness-roads.js).
+        isPavedRoadAt: (x, z) => currentArea === 'farm' && !!window.FarmPathBricks?.pavedAt?.(x, z), // Farm exit paving is visual-only; without this the wagon road-crossing gate never fires leaving the farm.
         cameraFacingAngleRad,
         faceCameraAlong: heading => { // Shoulder cam looks down the road on boarding.
           cameraAzimuthOffsetDeg = wrapAzimuthDeg(-heading * 180 / Math.PI - 90 - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0));
           _cachedPerspectiveTargetAt = -1;
         },
         hipHeight: () => (Number(playerLegs?.standingPosteriorY) || playerAttachmentAnchorY('posterior') || 0) * (Number(playerMesh?.scale?.y) || 1),
+        findWalker: npcId => findNpcWalker(npcId), // Follower seating resolves NPC walkers by id.
+        isCombatActive: isPlayerInCombat, // Seated followers alight to cover only once the wagon stops.
         showToast,
         closeMenu,
       });
