@@ -9655,7 +9655,7 @@
         TILE, player, getCurrentArea: () => currentArea, getActiveGrid: window.GridTileAccessors.getActiveGrid,
         isWilderness: area => Object.hasOwn(EXTERIOR_ZONES, area),
         isAreaSettled: () => sceneTransDir === 0 && !_layoutSwapInProgress,
-        travelCreatureToward, canEnter: creatureCanEnterTile, surfaceY: npcSurfaceY, scheduleMemberSave: () => scheduleLootMemberSave(),
+        travelCreatureToward, canEnter: creatureCanEnterTile, surfaceY: npcSurfaceYAt, scheduleMemberSave: () => scheduleLootMemberSave(),
         getToddlerWalkSpeed: walker => (npcMovementConfig().speedTilesPerSecond ?? 1.25) * (window.NpcCharacterState?.movementSpeedMultiplier?.(walker.rec?.id) ?? 1) / Math.max(.001, devGlobalSpeedMul), // Compensate for the creature mover applying the global speed multiplier; ordinary humanoid walking does not.
       }); // Uses the exact companion movement executor; no new wildlife combat object or second frame loop.
 
@@ -14919,8 +14919,11 @@
         if (_isZoneArea(area)) return _zoneScenes.get(area)?.grid || null;
         return grid;
       }
-      // Exact rendered substrate for settled portrait clearance. Do not use
-      // npcSurfaceY: it samples tile centers and may include a furniture deck.
+      // Exact rendered substrate at an actual XZ: zones have plateau/ramp
+      // heightfields, the farm the live farmhouse/barn subtle hill, town its
+      // smooth authored contour; other areas retain their flat local tile
+      // surface. Settled portrait clearance uses this directly — do not use
+      // npcSurfaceY for it: that samples tile centers and may include a deck.
       function cardTerrainYAt(area,x,z) {
         const tile=npcGridForArea(area)?.[Math.floor(z)]?.[Math.floor(x)]; // Reject outside-map samples.
         if(!tile)return NaN;
@@ -14929,23 +14932,36 @@
         const base=tileSurfaceYInArea(tile,area)+(window.RuinedForts?.floorHeightAt?.(area,x,z)||0);
         return area==='town' ? base+(Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x,z))||0) : base;
       }
+      // NPC footing at the actor's actual XZ. Porches, stages and stair
+      // bridges are genuine standing floors, not a second render-space
+      // offset, so their absolute top wins over the terrain base — but only
+      // when reachable from currentY under the player's step-up rule, which
+      // HobunjiWalkableElevation.npcSurfaceYAt owns. Walking callers pass
+      // root.position.y; placement callers omit it so an authored station
+      // on a deck (e.g. the inn musician) still resolves to the deck top.
+      function npcSurfaceYAt(area, x, z, currentY) {
+        const base = cardTerrainYAt(area, x, z);
+        if (!Number.isFinite(base)) return 0;
+        return window.HobunjiWalkableElevation?.npcSurfaceYAt?.(x, z, base, area, currentY) ?? base;
+      }
+      // Tile-centre placement sample (spawn, station, seat and probe
+      // queries). Per-frame walking must use npcSurfaceYAt at the real XZ:
+      // a tile centre inside a deck's bounds lifted NPCs walking beside it.
       function npcSurfaceY(area, c, r) {
-        const g = npcGridForArea(area);
-        const tile = g?.[r]?.[c];
-        if (!tile) return 0;
-        // Zones have plateau/ramp heightfields; the farm additionally has the
-        // live farmhouse/barn subtle hill. Other areas retain their flat local
-        // tile surface.
-        const x = c + 0.5, z = r + 0.5; // NPC path nodes sample the same absolute support surface as the player.
-        const base = area === 'farm'
-          ? farmSurfaceYAtWorld(x, z)
-          : (_isZoneArea(area) ? surfaceYAtWorld(area, x, z)
-            : tileSurfaceYInArea(tile, area) + (window.RuinedForts?.floorHeightAt?.(area, x, z) || 0)
-              + (area === 'town' ? (Number(window.HobunjiTownSubtleElevation?.sampleHeightAt?.(x, z)) || 0) : 0));
-        // Porches, stages and stair bridges are genuine standing floors, not a
-        // second render-space offset. Use their absolute top rather than adding
-        // a relative lift to a separately sampled terrain height.
-        return window.HobunjiWalkableElevation?.worldSurfaceTopAt?.(x, z, base, area) ?? base;
+        return npcSurfaceYAt(area, c + 0.5, r + 0.5);
+      }
+      // Walking footing with a tracked physical height, mirroring the player's
+      // physicalFeetY: the smoothed visual root Y lags its target, and using it
+      // as the step-up ceiling eats the musician margin, sinks NPCs on stairs
+      // (lag -> tread ineligible -> dive -> ceiling drops further), and strands
+      // an NPC inside a deck it crossed while unseen. A jump in XZ over a tile
+      // is a teleport/placement, so it resolves without a ceiling.
+      function npcFootingYAt(walker, area, x, z) {
+        const near = Number.isFinite(walker._npcFootingY)
+          && Math.hypot(x - walker._npcFootingX, z - walker._npcFootingZ) <= 1;
+        const y = npcSurfaceYAt(area, x, z, near ? walker._npcFootingY : undefined);
+        walker._npcFootingY = y; walker._npcFootingX = x; walker._npcFootingZ = z;
+        return y;
       }
       function resolveNpcSpawnPosition(rec, target) {
         const legacy = target?.legacyPath || null;
@@ -15363,7 +15379,7 @@
       // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
       window.RemotePlayerAvatar.init({
-        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceY,
+        TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceYAt,
         getCurrentArea: () => currentArea,
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),
         getLocalProfile: () => window.EquipmentPanel?.applyGearClothingToPlayerData?.(_playerData || window.__hobunjiPlayerProfile) || null,
@@ -15953,7 +15969,7 @@
             this._bedLieSurface = null; // Clear stale bedroom contacts before state handlers can return early.
             if (window.NpcCharacterState?.update?.(this, dt, {
               resolveScheduleTarget: resolveNpcScheduleTarget,
-              surfaceY: npcSurfaceY,
+              surfaceY: npcSurfaceYAt,
               shadowSurfaceOffset: characterGroundShadowSurfaceOffset,
             })) return;
             const cfg = npcMovementConfig();
@@ -16010,7 +16026,7 @@
             this._legsPrevX = root.position.x; this._legsPrevZ = root.position.z;
             const dialogueSeatHold = this.pause === Infinity && !cutscenePreviewActive && dialogueOpen && _dialogueWalker === this && seatedAtTarget; // Ordinary paused conversations still anchor their seated participant.
             if (leftSeat && (this.pause !== Infinity || (dialogueOpen && _dialogueWalker === this && !cutscenePreviewActive))) {
-              const floor = npcSurfaceY(this.area, Math.floor(root.position.x), Math.floor(root.position.z));
+              const floor = npcFootingYAt(this, this.area, root.position.x, root.position.z); // Stand up onto the floor under the real XZ, not the tile centre's deck or an overhead bridge.
               root.position.y = floor;
               groundShadow.position.y = characterGroundShadowSurfaceOffset();
             }
@@ -16113,7 +16129,7 @@
               // normally from wherever it was left.
               if (isVisibleArea) {
                 this._updateStationWander(target, dt);
-                const wty = this._cliffNpcY ?? npcSurfaceY(this.area, Math.floor(root.position.x), Math.floor(root.position.z));
+                const wty = this._cliffNpcY ?? npcFootingYAt(this, this.area, root.position.x, root.position.z); // Actual XZ + tracked physical footing ceiling, like the player.
                 root.position.y += (wty - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Framerate-independent ground-snap: same catch-up feel at any dt, not just one frame's worth per call.
                 if (this._moveSpeedTiles > 0.05) {
                   const npcBobEffort = window.FormatUtils.clamp(this._moveSpeedTiles / (cfg.speedTilesPerSecond ?? 1.25), 0, 1);
@@ -16125,7 +16141,7 @@
             }
             if (Math.hypot(root.position.x - tx, root.position.z - tz) <= arrival) this.state = 'idle';
             if (this.state === 'idle' && Math.hypot(root.position.x - tx, root.position.z - tz) <= arrival) {
-              const groundY = npcSurfaceY(this.area, Math.floor(tx), Math.floor(tz));
+              const groundY = npcSurfaceYAt(this.area, tx, tz); // Station placement: authored spot resolves to its deck top (musician on stage), off-deck spots stay on terrain.
               if (seatTransform) {
                 root.position.x = seatTransform.x;
                 root.position.z = seatTransform.z;
@@ -16277,7 +16293,7 @@
               this.routeNode = this.routeTarget; this.routeTarget = null; this.routePath = null; this.state = 'on-route';
             }
             if (this.state === 'breakoff') this.state = 'idle';
-            const ty = this._cliffNpcY ?? npcSurfaceY(this.area, Math.floor(root.position.x), Math.floor(root.position.z));
+            const ty = this._cliffNpcY ?? npcFootingYAt(this, this.area, root.position.x, root.position.z); // Actual XZ + tracked physical footing ceiling, like the player; tile-centre sampling floated NPCs beside decks.
             root.position.y += (ty - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Framerate-independent ground-snap.
             // Bob animation when moving — mirrors the player's own
             // effort-based move bob (updateMovement): amplitude ramps from
@@ -36516,7 +36532,7 @@
         getPlayerLegs: () => playerLegs,
         shoulderOffsetH: () => s_shoulderSurfOffsetH_current, // Dance follow view shares the player's live horizontal shoulder setting.
         refreshActions: refreshActionBar,
-        surfaceY: (x,z) => npcSurfaceY('town',x,z), // Existing terrain and walkable furniture supports remain the floor authority.
+        surfaceY: (x,z,currentY) => npcSurfaceYAt('town',x,z,currentY), // Actual-XZ footing under the step-up ceiling; tile-centre sampling floated dancers beside decks.
         refreshCamera: updateCameraPosition,
         captureCamera: () => ({azimuth:cameraAzimuthOffsetDeg,angle:cameraAngleOffsetDeg}),
         restoreCamera: state => { if(state){cameraAzimuthOffsetDeg=state.azimuth;cameraAngleOffsetDeg=state.angle;} }, // Manual look input during the cinematic never leaks into the restored gameplay view.
@@ -37802,7 +37818,7 @@
         npcWalkers,
         makeNpcWalker,
         despawnNpcWalker: despawnNpcVisitor, // Async builders may explicitly retire unadopted results; normal exits still require membership.
-        npcSurfaceY,
+        npcSurfaceYAt,
         getZoneLayout: zoneId => _zoneLayouts.get(zoneId),
         getTownGrid: () => townGrid,
         isTownTileWalkable: (c, r) => window.NpcPathfinding.isNpcTileWalkable('town', c, r),
@@ -38852,7 +38868,7 @@
 
       window.CutscenePreviewHelpers.init({
         cardTerrainYAt,
-        TILE, TileType, isSolid, npcSurfaceY, sceneForNpcArea, npcGridForArea,
+        TILE, TileType, isSolid, npcSurfaceY, npcSurfaceYAt, sceneForNpcArea, npcGridForArea,
         characterGroundShadowSurfaceOffset, npcSeatTransformForTarget, _zoneScenes, _zoneLayouts,
       });
 
@@ -39397,7 +39413,7 @@
             const arrived = entity.walker.moveToward(tx, tz, dt);
             entity.walker._moveSpeedTiles = dt > 0 ? Math.hypot(entity.root.position.x - beforeX, entity.root.position.z - beforeZ) / dt : 0;
             entity.walker._lastUpdateDt = dt;
-            entity.root.position.y = npcSurfaceY(area, Math.floor(entity.root.position.x), Math.floor(entity.root.position.z));
+            entity.root.position.y = npcFootingYAt(entity.walker, area, entity.root.position.x, entity.root.position.z); // Same actual-XZ tracked footing as scheduled walking.
             entity.walker.legs?.update(dt, entity.walker._moveSpeedTiles, false);
             window.NpcHeldEquipment?.updateCutsceneWalker?.(entity.walker);
             st.c = entity.root.position.x - 0.5;
