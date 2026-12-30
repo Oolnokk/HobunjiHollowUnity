@@ -13,7 +13,7 @@
     "js/npc-farm-plots.js?v=20261228h2ee186e",
     "config/npcs/social-relations.js?v=20261225h22dd422",
     "js/npc-social-seating-bridge.js?v=20261225h441106d",
-    "js/npc-pathfinding.js?v=20261230hd399036",
+    "js/npc-pathfinding.js?v=20261230hbecfaf9",
     "js/nohuknuk-wilderness.js?v=20261210sw05a1",
     "js/npc-route-graph.js?v=20261009h41465f3"
 ]; // Independently versioned modules loaded before game.js.
