@@ -46,7 +46,7 @@
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
   "js/creature-genetics.js?v=20261222h14a1047",
   "js/creature-genetics-render.js?v=20261213coatInversion3",
-  "config/modular-weapons.js?v=20261217h9d7babe",
+  "config/modular-weapons.js?v=20261230h1819bce",
   "js/modular-weapons.js?v=20261224h354c66f",
   "js/rig-transform-layers.js?v=20261215bowShoulderAudit3",
   "js/held-action-animations.js?v=20261230h82be0d8"
