@@ -13,7 +13,7 @@ window.MODULAR_WEAPON_CONFIG = {
     }
   },
   "craftCost": {
-    "gold": 40,
+    "gold": 1000,
     "bars": 5,
     "wood": 5
   },
