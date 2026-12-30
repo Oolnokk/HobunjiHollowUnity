@@ -187,6 +187,10 @@
     }
     _townDecorFurnitureGroups = [];
     window.FurnitureTableSystem?.clearArea('town');
+    // The town scene object is reused across layout rebuilds, so the cover
+    // index keyed by scene identity must be retired once per rebuild or it
+    // keeps phantom candidates for decor that no longer exists.
+    window.NearbyVolumeCollision?.invalidate?.();
     if (!townScene || !townMap) return;
     // Dev Companion map-furniture overlay (js/dev-map-furniture.js) merges in
     // dev-placed/moved/removed pieces; the authored lists pass through otherwise.
@@ -211,12 +215,17 @@
     for (const d of decorDefs) {
       const result = deps.makeDecorativeFurnitureMesh(d.col, d.row, d.key, townScene, 'map_hobunji_town');
       if (!result) continue;
+      // Walkable festival decks own their floor/rail collision precisely; their
+      // aggregate cover circle (rail-height, oversized radius) must never block
+      // movement or supply phantom support. Sight/projectile cover is retained.
+      if (d.key === 'festivalStage' || d.key === 'festivalDanceFloor' || d.key === 'festivalDuelArena') {
+        result.mesh.userData.townFestivalDeckId = 'festival-deck:town:' + (d.id || `${d.key}:${d.col},${d.row}`); // Independent of the base-map support scan; coordinate fallback keeps editor records without ids from sharing one deck id.
+      }
       window.FestivalProps?.decorate(result.mesh, d);
       const y = deps.NORMAL_TOP + _tileVisualHeight(townMap, d.col, d.row);
       applyPlacementTransform(result.mesh, d, y);
       if (d.railingCollision === true) {
         result.mesh.userData.townAuthoredRailCollision = true; // Late authored upgrades repeat the same precise rail registration.
-        if(d.key==='festivalDuelArena'&&d.walkableElevation===true)result.mesh.userData.townFestivalDeckId='festival-deck:town:'+d.id; // Independent of the base-map support scan.
         window.FestivalProps?.onAuthoredFurnitureReady?.(result.mesh);
       }
       // Map Editor keeps the source wall contact in wallAttachment; normalOffset

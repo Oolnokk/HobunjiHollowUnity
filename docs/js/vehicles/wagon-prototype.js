@@ -978,6 +978,8 @@
   function riderWorld() {
     if (seated()) return seatWorld();
     window.WagonDeck.stance(deck, rig.parts.wagon, deckBody);
+    const climb = sideClimb();
+    if (climb) deckBody.y += climb.rise; // Up against a side board, looking over it (see sideClimb).
     return deckBody;
   }
   function placeRider() {
@@ -1191,13 +1193,15 @@
   }
 
   // ── Looking over the side ────────────────────────────────────────
-  // Walking up to the side of a standing wagon climbs it, the way a barricade's back ramp does: the nearer the body,
-  // the higher it rises, until the hips are just over the side boards. The wagon stays solid, so walking and
-  // dodging never cross it; js/wall-tumble.js sends a knockback or lunge over, and an ordinary jump clears it.
-  const SIDE_FULL = 0.42, SIDE_FOOT = 0.95; // Tiles out from the side boards: fully up, and where the climb begins.
+  // From inside the bed, walking to a side board climbs it the way a barricade's back ramp does: the nearer the
+  // edge, the higher the body rises, until the hips are just over the boards, and the camera pulls in to see past
+  // them. The outside of the boards is plain solid wagon: no climb and no peek from the ground. Walking and
+  // dodging never cross a side; thrownOut below sends a knockback or lunge over it, and an ordinary jump clears it.
+  const SIDE_RAMP = 0.14;                  // Tiles of bed width the climb rises over, ending at the side boards. Narrower than the seat-exit offset (|w| ~0.27 of halfW 0.42), so standing up from a seat never triggers the peek; only walking to the board does.
   const SIDE_RISE = 0.6, SIDE_ZOOM = 0.42;  // Highest climb, and the share of camera distance given up at the top.
   const HIPS_OVER = 0.06;
   let sideZoom = 0;
+  const climbAt = { share: 0, rise: 0, bedY: 0 }; // Reused result: read it before the next call.
   // The side boards: the thin tall pieces along the bed's edges. { face: |w| of their outer face, top: local height }.
   function sideBoards() {
     if (rig.parts.sides) return rig.parts.sides;
@@ -1210,32 +1214,28 @@
     }
     return (rig.parts.sides = { face, top });
   }
-  function sideClimb(x, z) {
-    if (!rig || rig.area !== deps.getCurrentArea() || aboard()) return null;
-    if (Math.abs(rig.sim.roll) > 0.3 || Math.abs(rig.sim.speed) > 0.6) return null; // Not up the side of a moving cart.
-    const pose = bodyPose(), at = window.WagonBody.local(pose, x, z), { face, top } = sideBoards();
-    const out = Math.abs(at.w) - face, bed = window.WagonDeck.BED;
-    if (!face || out < -0.05 || out > SIDE_FOOT || at.u < bed.minU - 0.2 || at.u > bed.maxU + 0.2) return null;
-    const ground = deps.surfaceY(x, z), topY = pose.y + top;
-    const most = clamp(topY + HIPS_OVER - deps.hipHeight() - ground, 0, SIDE_RISE);
-    const share = clamp((SIDE_FOOT - out) / (SIDE_FOOT - SIDE_FULL), 0, 1);
-    return { pose, at, face, out, ground, topY, share, rise: most * share };
+  // The peek from the bed, or null: not standing in it (seated, or outside the wagon entirely), mid-bed, or the
+  // cart is tipped or rolling. Early-outs before touching anything whenever the player is not in the bed, which
+  // is every per-frame call from the ground, so those allocate nothing.
+  function sideClimb() {
+    if (!standing() || rig.area !== deps.getCurrentArea()) return null;
+    if (Math.abs(rig.sim.roll) > 0.3 || Math.abs(rig.sim.speed) > 0.6) return null; // No peeking from a moving cart.
+    const bed = window.WagonDeck.BED, ramp = Math.min(SIDE_RAMP, bed.halfW);
+    const share = ramp > 0 ? clamp((Math.abs(deck.w) - (bed.halfW - ramp)) / ramp, 0, 1) : 0;
+    if (!share) return null;
+    const { face, top } = sideBoards();
+    if (!face) return null;
+    const bedY = rig.parts.wagon.position.y + window.WagonDeck.TOP;
+    // Rise only as far as the boards demand: a tall rider may already see over, and then the peek is the zoom.
+    const most = clamp(rig.parts.wagon.position.y + top + HIPS_OVER - deps.hipHeight() - bedY, 0, SIDE_RISE);
+    climbAt.share = share; climbAt.rise = most * share; climbAt.bedY = bedY;
+    return climbAt;
   }
-  // game.js and player-jump.js: the player's footing beside the cart, or null away from it.
-  function sideFootingAt(x, z) {
-    const climb = sideClimb(x, z);
-    return climb ? climb.ground + climb.rise : null;
-  }
-  // js/wall-tumble.js: the wall the player is up looking over, and how to get past it.
-  function sidePerchAt(x, z) {
-    const climb = sideClimb(x, z);
-    if (!climb || climb.share < 0.75) return null;
-    const sign = Math.sign(climb.at.w) || 1, heading = climb.pose.heading;
-    return {
-      dirX: Math.sin(heading) * sign, dirZ: -Math.cos(heading) * sign, // Straight across, into the bed.
-      topY: climb.topY, landY: climb.pose.y + window.WagonDeck.TOP,
-      across: climb.face + climb.out, clear: climb.out + 0.2,
-    };
+  // game.js and player-jump.js: the player's footing up against a side board, or null anywhere else. Callers pass
+  // the player's position; the deck state is the authority, so it is not consulted.
+  function sideFootingAt() {
+    const climb = sideClimb();
+    return climb ? climb.bedY + climb.rise : null;
   }
   // Up in the bed, a knockback or a melee lunge that would carry past a side throws the player over it.
   function thrownOut() {
@@ -1339,7 +1339,7 @@
     const rush = sim.peak > sim.cruise ? clamp((sim.speed - sim.cruise) / (sim.peak - sim.cruise), 0, 1) : 0;
     const wide = riding() ? 11 * rush + (sim.drifting ? 5 : 0) : 0;
     fovKick += (wide - fovKick) * (1 - Math.exp(-3 * dt));
-    const climb = sideClimb(deps.player.x / deps.TILE, deps.player.y / deps.TILE);
+    const climb = sideClimb();
     sideZoom += ((climb ? climb.share : 0) - sideZoom) * (1 - Math.exp(-6 * dt)); // Lean in to see what is over the side.
     if (aboard()) placeRider();
     if (standing()) { // After placing: the wagon's momentum, ready for the next jump.
@@ -1409,7 +1409,7 @@
     get passenger() { return passenger; },
     get riderFacingRad() { return seated() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading - (def().seats[seatIndex()].yaw || 0) : null; },
     get cameraDistanceScale() { return driving() ? 1.55 : 1 - SIDE_ZOOM * sideZoom; },
-    sideFootingAt, sidePerchAt,
+    sideFootingAt,
     get crossing() { return crossing?.to || null; },
     get cameraLiftTiles() { return driving() ? 0.5 : 0; }, // See the road past the animal.
     // The driving view stays on the rider (not the animal, which swings in an arc ahead of the hinge) and takes only
