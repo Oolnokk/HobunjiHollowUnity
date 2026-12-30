@@ -17,6 +17,7 @@ let gustActive = true; // Toggle Living Gust without changing the player's equip
 const deps = {
   TILE: 32,
   player: { x: 0, y: 0, angle: 0, health: 100, stamina: 100 },
+  getCurrentArea: () => 'test-area',
   currentWeaponKey: () => { calls.weaponKey++; return 'test-weapon'; },
   weaponAbility: () => base,
   triggerWeaponHoldVisual(...args) { return this.triggerWeaponSwingVisual(...args); }, triggerWeaponSwingVisual() { calls.swings++; },

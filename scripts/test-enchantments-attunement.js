@@ -1372,7 +1372,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   }
   assert(banditHypeSource.includes('npcDamagePayload?.(c, target, amount, knockbackPxS, opts)'),
     'real NPC damage-to-player and damage-to-NPC owner applies the scaled second payload');
-  assert(banditHypeSource.includes('firstLunge.distancePx * ratio') && banditHypeSource.includes('beginBanditLunge(c, firstLunge.distancePx * ratio'),
+  assert(banditHypeSource.includes('feyHypedNpcMotion: pairedMotion') && banditHypeSource.includes('beginBanditLunge(c, distance, travelS, hitTest, target)'),
     'the second NPC lunge is swept by the original NPC movement owner and scaled by the committed Hyped ratio');
   assert(stagedDuelHypeSource.includes('claimNpcMelee?.(c)'),
     'fully offscreen NPC battles cannot silently discard paid Hyped');
@@ -1436,6 +1436,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
       firstStage.onStrike(firstStage);firstStage.onComplete(firstStage);
       const secondStage=liveStages[firstIndex+1];
       assert(secondStage&&Math.abs(secondStage.totalS-.15)<.00001,'real NPC combo echo stage is sped up 2x');
+      secondStage.t=secondStage.approach.atS; secondStage.approach.tick(secondStage); // Advance the shared late-burst scheduler before resolving the mocked strike.
       secondStage.onStrike(secondStage);secondStage.onComplete(secondStage);
       assert.equal(liveNpcHits.length,2,'real NPC melee damage authority dispatches exactly two independently tested strikes');
       assert(Math.abs(liveNpcHits[0].damage-21.6)<.00001,'each strike is half of 108% of 40 (4 of 8 Hyped spent after combo cost reduction)');
