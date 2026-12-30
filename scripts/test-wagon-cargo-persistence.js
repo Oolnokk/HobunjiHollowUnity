@@ -66,7 +66,7 @@ function boot(memory) {
   for(const file of ['docs/js/world-meta-store.js','docs/js/vehicles/vehicle-defs.js','docs/js/vehicles/wagon-sim.js',
     'docs/js/vehicles/wagon-deck.js','docs/js/vehicles/wagon-garage.js'])vm.runInContext(read(file),context);
   vm.runInContext(read('docs/js/shattercasks.js').replace(/\}\)\(\);\s*$/, `
-    window.testBurdenPersistence = { loadPersistence, persisted, looseFruitHistory };
+    window.testBurdenPersistence = { loadPersistence, persisted, looseFruitHistory, syncToolArchPickup };
   })();`),context);
   vm.runInContext(read('docs/js/crate-piles.js'),context);
   // Exercise the real spawn/restore slot helpers without needing a GPU wagon model.
@@ -102,6 +102,12 @@ function boot(memory) {
     shiftCycle(){cycle++;window.testBurdenPersistence.loadPersistence();},
     setArea(id){area=id;scene=new Group();return scene;},
     gate(p){loadGate=p;},get scene(){return scene;},
+    pickupLabel(){
+      const button={dataset:{},setAttribute(){}};
+      context.document={getElementById:()=>button};
+      try{window.testBurdenPersistence.syncToolArchPickup();return button.title;}
+      finally{delete context.document;}
+    },
     make(kind,id){return burdens.registerBurden({id,kind,group:new Group(),hanging:false,scene,mapId:area});},
   };
 }
@@ -262,4 +268,23 @@ test('destruction retries a failed storage write without restoring the destroyed
   assert.equal(rig.cargoDirty,false);
   assert.equal(memory.wagons[0].cargo[slot],null);
   assert.equal(w.burdens.activeBurdenRecords().length,0);
+});
+
+test('Tool Select retrieves wagon cargo only through the transactional path', () => {
+  const memory=initial(), w=boot(memory), rig=w.attach();
+  const item=w.make('shattercask','source');
+  w.burdens.pickUp(item);w.api.loadBurden();
+  const slot=rig.cargo.indexOf(item);
+  item.col=10;item.row=10; // In ordinary ground pickup range.
+  assert.equal(w.burdens.pickUp(item),false,'ordinary pickup cannot bypass the saved slot');
+  assert.equal(w.burdens.toolArchAction(),'pickup');
+  assert.equal(w.pickupLabel(),'Pick up wagon cargo');
+  memory.failMetaWrites=true;
+  assert.equal(w.burdens.toolArchTap(),false);
+  assert.equal(rig.cargo[slot],item);
+  assert.equal(w.burdens.heldBurdenInfo(),null);
+  memory.failMetaWrites=false;
+  assert.equal(w.burdens.toolArchTap(),true);
+  assert.equal(memory.wagons[0].cargo[slot],null);
+  assert.equal(w.burdens.heldBurdenInfo().id,item.id);
 });

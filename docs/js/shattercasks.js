@@ -1464,7 +1464,7 @@
     window.ActionArcUI?.stowForCarry?.();
   }
   function pickUp(cask) {
-    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area())return false;
+    if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area()||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))return false;
     // The contextual Tool Select press stows whatever is held automatically.
     stowEquipmentForCarry();
     held=cask;cask.carried=true;
@@ -2196,7 +2196,7 @@
     const mag=Math.hypot(forward.x,forward.z)||1;
     let result=null,closest=1.65;
     for(const cask of rec.vases.values()){
-      if(cask.exploded||cask.carried||cask.flying||cask.hanging)continue;
+      if(cask.exploded||cask.carried||cask.flying||cask.hanging||(cask.plinthAttached&&cask.plinthSurfaceId==='wagon-bed'))continue;
       const dx=cask.col+.5-p.x,dz=cask.row+.5-p.z,d=Math.hypot(dx,dz);
       if(d>=closest)continue;
       const vx=cask.col+.5-origin.x,vz=cask.row+.5-origin.z;
@@ -2223,7 +2223,7 @@
     btn.classList?.toggle?.('shattercask-context',!!action);
     if(action){
       btn.dataset.shattercaskIcon=held?'🎒':'✋';
-      const label=held?'Store '+held.displayName+' on back':'Pick up '+facedShattercask().displayName;
+      const label=held?'Store '+held.displayName+' on back':'Pick up '+(facedShattercask()?.displayName||'wagon cargo');
       btn.setAttribute?.('aria-label',label);
       btn.title=label;
     }else{
