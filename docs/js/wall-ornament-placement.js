@@ -7,9 +7,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.WallOrnamentPlacement?.version) >= 6) return;
+  if (Number(window.WallOrnamentPlacement?.version) >= 7) return;
 
-  const VERSION = 6; // Structural layout edits stage their wall records until the authoritative farm save commits.
+  const VERSION = 7; // Structural layout edits stage their wall records until the authoritative farm save commits.
   const DEG = Math.PI / 180; // Shared degree/radian conversion for authored and map yaw values.
   const PLAYER_STORE_PREFIX = 'hobunji_wall_ornaments_v1:'; // Namespaces logical wall placement separately from the ordinary farm layout save.
   const PLAYER_STORE_SCHEMA_VERSION = 1; // Persisted placement schema is intentionally decoupled from runtime VERSION so code revisions never invalidate mounted furniture.
@@ -788,7 +788,7 @@
   // The canonical wall panels already account for partition corridors, doors
   // and lintels. A room edit may not leave the mounting point in a doorway
   // or in open air, even when the anchor tile remains inside the same room.
-  function supportsInteriorPlacement(placement, panels) {
+  function supportsInteriorPlacement(placement, panels, extent = null) {
     if (!placement || !Array.isArray(panels)) return false;
     // Stand-off distance is a visual adjustment, not the supporting surface.
     const point = targetPoint({...placement,normalOffset:0}), normal = wallBasis(placement.wallNormal).normal;
@@ -798,8 +798,9 @@
       const dx = point[0] - panel.position[0], dz = point[2] - panel.position[2];
       return nx * normal[0] + nz * normal[2] > 0.9
         && Math.abs(dx * nx + dz * nz) <= 0.22 // Real brick faces sit slightly in front of the canonical wall plane.
-        && Math.abs(dx * nz - dz * nx) <= panel.width * 0.5 - 0.025
-        && point[1] >= panel.position[1] + 0.025 && point[1] <= panel.position[1] + panel.height - 0.025;
+        && Math.abs(dx * nz - dz * nx) + (extent?.width || 0) * 0.5 <= panel.width * 0.5 - 0.025
+        && point[1] - (extent?.height || 0) * 0.5 >= panel.position[1] + 0.025
+        && point[1] + (extent?.height || 0) * 0.5 <= panel.position[1] + panel.height - 0.025;
     });
   }
 

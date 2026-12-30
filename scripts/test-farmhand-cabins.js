@@ -52,6 +52,13 @@ const shared = {
   getShippingBoxObject:()=>null, getSupplyBoxObject:()=>null, createDayOneTile:()=>({type:'grass'}),
   DECORATIVE_FURNITURE_DEFS:{basicBed:{}}, getInteriorScene:()=>scene, getScene:()=>scene, getBarnTiers:()=>({}),
   makeDecorativeFurnitureMesh:()=>({mesh:new THREE.Group()}), registerChairNpcStation(){return null;}, normalizeNpcArea:area=>area,
+  // Early construction fixture only; the actual game adapter is installed
+  // below before furnished cabin edits. Missing/unknown mounts fail closed.
+  beginCabinRoomEdit(entry) {
+    if(ctx.HouseWindowLinkage?.hasWindowForHome?.(entry.homeId))return {ok:false,message:'Remove mounted cabin windows before editing.'};
+    if(shared.hasMountedCabinDecor?.(entry.homeId))return {ok:false,message:'Remove mounted cabin decorations before editing.'};
+    return {ok:true};
+  },
   transformFurnitureWithHousePiece(){}, rebuildInteriorGeometry:()=>house.computeInteriorLayout(),
   processingFurnitureObjects:[], interiorFurnitureObjects:decor, getWorldRoutes:()=>[], getWorldNpcPaths:()=>[], getWorldTransitions:()=>[],
   getFarmBuildings:()=>[], seedCabinBed(entry) {
@@ -346,7 +353,7 @@ Object.assign(ctx, {
   interiorRoomRect:readRoom, housePieceOwningInteriorCell:roomOwner, homeIdAtInteriorCell:homeAt,
   householdFurniture:homeId=>decor.filter(o=>o.area==='interior' && (pieces.find(p=>p.id===o.ownerPieceId)?.homeId || homeAt(o.col,o.row))===homeId),
   INTERIOR_WALL_HEIGHT:1.75, TileType:{ROCK:'rock',GRASS:'grass'}, interiorGrid:editGrid, npcWalkers:[],
-  _interiorRoomDoorTiles:new Set(), _interiorArrivalTiles:new Set(),
+  _interiorRoomDoorTiles:new Set(), _interiorArrivalTiles:new Set(), _interiorExitTiles:new Set(),
   decorativeFurnitureSize:(key,yaw=0)=>['testTable','hearth'].includes(key) ? (Math.round(yaw/90)%2 ? {fw:1,fd:2} : {fw:2,fd:1}) : {fw:1,fd:1},
   DECORATIVE_FURNITURE_DEFS:{}, normalizeNpcArea:area=>area,
   registerChairNpcStation(){}, unregisterChairNpcStation(){},
@@ -360,6 +367,7 @@ shared.onPieceGeometryChanged=options=>{
   editLayout=house.computeInteriorLayout();
   for (let r=0;r<editGrid.length;r++) for(let c=0;c<editGrid[r].length;c++) editGrid[r][c].type=editLayout.floorSet.has(c+','+r)?'grass':'rock';
   ctx._interiorRoomDoorTiles = new Set(editLayout.doorTiles.map(([c,r])=>c+','+r));
+  ctx._interiorExitTiles = editLayout.exitSet;
   ctx._interiorArrivalTiles = new Set(editLayout.doors.map(d=>d.enter.c+','+d.enter.r));
   realEdits.syncFurnitureWithIndoorRoomOrigins();
 };
@@ -514,7 +522,11 @@ assert.equal(placeChimney().ok,true);
 const chimney=liveStarter.features.find(f=>f.type==='chimney');
 assert.ok(liveStarter._mesh.children.some(m=>m.userData.isChimney));
 assert.ok(house.computeInteriorLayout().hearths.some(h=>h.featureId===chimney.id&&h.cx===starterRect.col+2&&h.cz===starterRect.row+.5));
-assert.equal(house.rotatePiece(reloadedWing.id).ok,false,'remove architectural hearths before editing room arrangement');
+const previousHearth = house.computeInteriorLayout().hearths.find(h=>h.featureId===chimney.id);
+rejectSave=true;
+assert.match(house.rotatePiece(reloadedWing.id).message,/save/i,'an unrelated fixture no longer blocks a room turn');
+assert.deepEqual(house.computeInteriorLayout().hearths.find(h=>h.featureId===chimney.id),previousHearth);
+rejectSave=false;
 rejectSave=true;
 assert.equal(house.removeFeatureAt(fc,fr).ok,false);
 assert.ok(liveStarter.features.includes(chimney));
@@ -695,6 +707,141 @@ async function testCabinWindowRelocation() {
   assert.equal(wall.supportsInteriorPlacement({...movedTorch,wallPoint:[0,.8,0]},ctx.InteriorSceneBuilder.buildWallPanels(editLayout.floorSet,editLayout.exitSet,1.75)),false);
   assert.deepEqual(editor.loadFarmLayout().decor.find(o=>o.id===torch.id).wallPlacement,movedTorch);
   console.log('farmhand cabins: actual indoor torch room rotation, translation and failed-save rollback passed');
+  // A linked primary, its synthetic peer, a chimney and a regular wall torch
+  // all share one layout transaction. Use two distinct north-wall compact cells.
+  const northRun=windows.__test.buildBoundaryRuns().find(r=>r.pieceId===room.id&&r.side==='north');
+  assert.ok(northRun);
+  const raw={wallPoint:[room.col+.5,.7,room.row+.075],wallNormal:[0,0,-1],
+    baseTransform:{position:[room.col+.5,0,room.row+.5],rotY:180}};
+  const roomWindowPlacement=windows.snapExteriorPlayerPlacement('simpleWindow',raw,null,room.id);
+  assert.ok(roomWindowPlacement);
+  const roomWindow={id:'cabin_room_window',key:'simpleWindow',area:'farm',col:room.col,row:room.row,rotYDeg:180,
+    mesh:shared.makeDecorativeFurnitureMesh(room.col,room.row,'simpleWindow',scene).mesh};
+  decor.push(roomWindow);
+  await wall.setPlayerPlacement(roomWindow.id,roomWindowPlacement,{notify:false});
+  await windows.restorePairs({rebuildAfter:false});
+  const roomPeer=decor.find(o=>o.linkedWindowPrimaryId===roomWindow.id);
+  assert.ok(roomPeer?.derivedLinkedWindow);
+  const chimneyResult=house.placeFeature(room.col+1,room.row,room.col+1.5,room.row+.01,'chimney');
+  assert.equal(chimneyResult.ok,true,chimneyResult.message);
+  const roomChimney=room.features.find(f=>f.type==='chimney');
+  const firstRoom=planner.roomRect(room), firstHearth=house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id);
+  const firstWindow=wall.getPlayerPlacement(roomWindow.id), firstPeer=wall.getPlayerPlacement(roomPeer.id);
+  const firstTorch=wall.getPlayerPlacement(torch.id), initialSidecar=storage.get(sidecarKey), firstLayout=storage.get(editor.farmLayoutKey());
+  const firstWindowMesh=roomWindow.mesh.position.toArray(), firstPeerMesh=roomPeer.mesh.position.toArray();
+  rejectSave=true;
+  const rejected=house.rotatePiece(room.id);
+  assert.match(rejected.message,/save/i);
+  assert.equal(room.features.find(f=>f.id===roomChimney.id),roomChimney,'chimney record itself is restored');
+  assert.deepEqual(wall.getPlayerPlacement(roomWindow.id),firstWindow);
+  assert.deepEqual(wall.getPlayerPlacement(roomPeer.id),firstPeer);
+  assert.deepEqual(wall.getPlayerPlacement(torch.id),firstTorch);
+  assert.deepEqual(roomWindow.mesh.position.toArray(),firstWindowMesh);
+  assert.deepEqual(roomPeer.mesh.position.toArray(),firstPeerMesh);
+  assert.deepEqual(house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id),firstHearth);
+  assert.equal(storage.get(sidecarKey),initialSidecar);
+  assert.equal(storage.get(editor.farmLayoutKey()),firstLayout);
+  rejectSave=false;
+  const combinedTurn=house.rotatePiece(room.id);
+  assert.equal(combinedTurn.ok,true,combinedTurn.message);
+  const nextRoom=planner.roomRect(room), nextHearth=house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id);
+  const nextWindow=wall.getPlayerPlacement(roomWindow.id), nextPeer=wall.getPlayerPlacement(roomPeer.id);
+  assert.equal(nextWindow.houseWindowLink.binding.side,'east');
+  assert.equal(nextWindow.houseWindowLink.peerId,roomPeer.id);
+  assert.equal(nextPeer.houseWindowLink.role,'derived');
+  assert.deepEqual(Array.from(nextPeer.wallPoint),[nextRoom.col+firstRoom.h,firstPeer.wallPoint[1],nextRoom.row+firstPeer.wallPoint[0]-firstRoom.col]);
+  assert.deepEqual([roomPeer.ownerPieceId,roomPeer.localCol,roomPeer.localRow],[room.id,nextRoom.w-1,Math.floor(firstPeer.wallPoint[0]-firstRoom.col)]);
+  assert.equal(house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id).yaw,-Math.PI/2);
+  assert.deepEqual([nextHearth.cx,nextHearth.cz],[nextRoom.col+firstRoom.h-(firstHearth.cz-firstRoom.row),nextRoom.row+firstHearth.cx-firstRoom.col]);
+  assert.equal(room.features.find(f=>f.id===roomChimney.id).side,'east');
+  assert.equal(windows.getExteriorWindowCuts(room,room.id).find(c=>c.id===roomWindow.id).side,'east');
+  assert.deepEqual(windows.getInteriorWallOpenings().find(c=>c.id===roomWindow.id).center,nextPeer.wallPoint);
+  assert.notDeepEqual(roomWindow.mesh.position.toArray(),firstWindowMesh);
+  assert.notDeepEqual(roomPeer.mesh.position.toArray(),firstPeerMesh);
+  assert.deepEqual(editor.loadFarmLayout().decor.find(o=>o.id===roomWindow.id).wallPlacement,nextWindow);
+  assert.equal(house.demolish(room.id).ok,false,'a fixture-bearing room may not be demolished');
+  await windows.restorePairs({rebuildAfter:false});
+  assert.equal(decor.filter(o=>o.linkedWindowPrimaryId===roomWindow.id).length,1);
+  assert.deepEqual(wall.getPlayerPlacement(roomPeer.id),nextPeer);
+  // Cover only the window cell, not the chimney further down the same
+  // east wall. Both the interior aperture and the outside cut must survive.
+  inventory.smallDeed=5;
+  const windowOnly=house.placeDeed('smallRoom',room.col+room.w,room.row-1);
+  assert.equal(windowOnly.ok,true,windowOnly.message);
+  const beforeWindowOnly=storage.get(editor.farmLayoutKey());
+  assert.match(house.build(windowOnly.addition.id).message,/cover a window/);
+  assert.equal(storage.get(editor.farmLayoutKey()),beforeWindowOnly);
+  assert.equal(house.demolish(windowOnly.addition.id).ok,true);
+  // Join against the east wall: the foundation exists, but construction
+  // would cover two attached fixtures, so must not mutate the saved cabin.
+  inventory.smallDeed=5;
+  const obstruct=house.placeDeed('smallRoom',room.col+room.w,room.row);
+  assert.equal(obstruct.ok,true,obstruct.message);
+  const obstructionLayout=storage.get(editor.farmLayoutKey()), obstructionSidecar=storage.get(sidecarKey);
+  assert.match(house.build(obstruct.addition.id).message,/cover an existing entrance or chimney|cover a window/);
+  assert.equal(obstruct.addition.stage,'foundation');
+  assert.equal(storage.get(editor.farmLayoutKey()),obstructionLayout);
+  assert.equal(storage.get(sidecarKey),obstructionSidecar);
+  assert.equal(house.demolish(obstruct.addition.id).ok,true);
+  // Add a clear wing westwards, which shifts the existing indoor origins.
+  const added=house.placeDeed('smallRoom',room.col-2,room.row);
+  assert.equal(added.ok,true,added.message);
+  const additionLayout=storage.get(editor.farmLayoutKey()), additionSidecar=storage.get(sidecarKey);
+  rejectSave=true;
+  const failedBuild=house.build(added.addition.id);
+  assert.match(failedBuild.message,/save/i);
+  assert.equal(added.addition.stage,'foundation');
+  assert.equal(storage.get(editor.farmLayoutKey()),additionLayout);
+  assert.equal(storage.get(sidecarKey),additionSidecar);
+  rejectSave=false;
+  const builtWithFixtures=house.build(added.addition.id);
+  assert.equal(builtWithFixtures.ok,true,builtWithFixtures.message);
+  const expandedRoom=planner.roomRect(room), expandedPeer=wall.getPlayerPlacement(roomPeer.id);
+  assert.notDeepEqual(expandedRoom,nextRoom,'the new west room changes the existing indoor origin');
+  assert.deepEqual(Array.from(expandedPeer.wallPoint),[nextPeer.wallPoint[0]+expandedRoom.col-nextRoom.col,nextPeer.wallPoint[1],nextPeer.wallPoint[2]+expandedRoom.row-nextRoom.row]);
+  assert.deepEqual(wall.getPlayerPlacement(roomWindow.id),nextWindow,'an unaffected exterior window keeps its exact slot');
+  assert.equal(house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id).cx,nextHearth.cx+expandedRoom.col-nextRoom.col);
+  rejectSave=true;
+  const failedDemolition=house.demolish(added.addition.id);
+  assert.match(failedDemolition.message,/save/i);
+  assert.ok(pieces.includes(added.addition));
+  assert.deepEqual(wall.getPlayerPlacement(roomPeer.id),expandedPeer);
+  rejectSave=false;
+  assert.equal(house.demolish(added.addition.id).ok,true);
+  assert.deepEqual(wall.getPlayerPlacement(roomPeer.id),nextPeer);
+  assert.deepEqual(house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id),nextHearth);
+  assert.deepEqual(wall.getPlayerPlacement(primary.id),before,'other household window remains unchanged');
+  // Translate the actual furnished room, then rehydrate the resulting
+  // primary, peer and hearth through the normal world-layout restorer.
+  const targetRoomCol=room.col-1,targetRoomRow=room.row;
+  assert.equal(house.canMovePieceTo(room.id,targetRoomCol,targetRoomRow),true);
+  rejectSave=true;
+  assert.match(house.movePiece(room.id,targetRoomCol,targetRoomRow).message,/save/i);
+  assert.deepEqual(wall.getPlayerPlacement(roomWindow.id),nextWindow);
+  assert.deepEqual(wall.getPlayerPlacement(roomPeer.id),nextPeer);
+  rejectSave=false;
+  const combinedMove=house.movePiece(room.id,targetRoomCol,targetRoomRow);
+  assert.equal(combinedMove.ok,true,combinedMove.message);
+  const relocatedRoom=planner.roomRect(room), relocatedWindow=wall.getPlayerPlacement(roomWindow.id), relocatedPeer=wall.getPlayerPlacement(roomPeer.id);
+  assert.ok(Math.abs(relocatedWindow.wallPoint[0]-(nextWindow.wallPoint[0]-1))<1e-6);
+  assert.deepEqual(relocatedWindow.houseWindowLink.binding,nextWindow.houseWindowLink.binding);
+  assert.deepEqual(Array.from(relocatedPeer.wallPoint),[nextPeer.wallPoint[0]+relocatedRoom.col-nextRoom.col,nextPeer.wallPoint[1],nextPeer.wallPoint[2]+relocatedRoom.row-nextRoom.row]);
+  const relocatedHearth=house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id);
+  const relocatedLayout=editor.loadFarmLayout();
+  house.clearAll();decor.length=0;
+  house.seedStarter(26,2);
+  editor.applyFarmLayoutObjects(relocatedLayout);
+  await windows.restorePairs({rebuildAfter:false});
+  const reloadedRoom=pieces.find(p=>p.id===room.id), reloadedRoomPeer=decor.find(o=>o.linkedWindowPrimaryId===roomWindow.id);
+  assert.ok(reloadedRoom && reloadedRoomPeer);
+  assert.equal(reloadedRoomPeer.id,roomPeer.id);
+  assert.equal(reloadedRoomPeer.ownerPieceId,room.id);
+  assert.deepEqual(wall.getPlayerPlacement(roomWindow.id),relocatedWindow);
+  assert.deepEqual(Array.from(wall.getPlayerPlacement(roomPeer.id).wallPoint),Array.from(relocatedPeer.wallPoint));
+  assert.deepEqual(house.computeInteriorLayout().hearths.find(h=>h.featureId===roomChimney.id),relocatedHearth);
+  assert.equal(windows.getExteriorWindowCuts(reloadedRoom,room.id).find(c=>c.id===roomWindow.id).side,'east');
+  console.log('farmhand cabins: combined linked-window, chimney, torch turn, blocked construction, safe expansion and demolition with save rollback passed');
+
   console.log('farmhand cabins: linked-window whole-cabin movement, foreign-slot obstruction, sidecar and layout rollback, indoor fixture parity and committed sidecar recovery passed');
 }
 testCabinWindowRelocation().then(()=>console.log('farmhand cabins: compressed geometry, private expansion, full interiors, connected moves/turns, furniture rollback, removal, joined roofs, private chimneys and fixture save/reload passed')).catch(error=>{console.error(error);process.exitCode=1;});

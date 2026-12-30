@@ -7,9 +7,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.HouseWindowLinkage?.version) >= 17) return;
+  if (Number(window.HouseWindowLinkage?.version) >= 18) return;
 
-  const VERSION = 17; // Household-aware window bindings preserve compressed cabin exteriors and full-size interiors.
+  const VERSION = 18; // Household-aware window bindings preserve compressed cabin exteriors and full-size interiors.
   const WINDOW_KEYS = new Set(['simpleWindow', 'crossbarWindow', 'wideWindow']); // Only authored daylight-window furniture participates.
   const PEER_SUFFIX = ':house-window-peer'; // Deterministic suffix lets a primary decor id regenerate the same opposite-side id after load.
   const INTERIOR_SCALE = 2; // Legacy farmhouse fallback; cabins use their actual planner room rectangles.
@@ -448,6 +448,114 @@
       && candidate.start <= center - halfSlot + 1e-5 && candidate.end >= center + halfSlot - 1e-5);
   }
 
+  // Clockwise quarter-turn in compact grid space. Horizontal walls keep
+  // their along-axis direction; vertical walls reverse it. Store the physical
+  // cell's run rather than resnapping against a possibly split new wall.
+  function rotatedBinding(binding, oldPiece) {
+    const side = binding.side;
+    const nextSide = { north:'east', east:'south', south:'west', west:'north' }[side];
+    if (!nextSide) return null;
+    const reverse = side === 'east' || side === 'west';
+    const start = finite(binding.localStart), end = finite(binding.localEnd,pieceAxisLength(oldPiece,side));
+    return { ...binding, side:nextSide, localStart:reverse ? oldPiece.h-end : start,
+      localEnd:reverse ? oldPiece.h-start : end, u01:reverse ? 1-binding.u01 : binding.u01 };
+  }
+
+  function windowAnchor(placement, area) {
+    const point = placement.wallPoint, normal = placement.wallNormal;
+    const epsilon = area === 'interior' ? 0.05 : 0;
+    return {col:Math.floor(point[0]+normal[0]*epsilon),row:Math.floor(point[2]+normal[2]*epsilon)};
+  }
+  function alignPeerAnchor(peer, placement, room) {
+    const anchor = windowAnchor(placement,'interior');
+    Object.assign(peer,anchor,room ? {ownerPieceId:placement.houseWindowLink.binding.pieceId,
+      localCol:anchor.col-room.col,localRow:anchor.row-room.row} : farmDeps?.furnitureOwnerFields?.(anchor.col,anchor.row));
+  }
+
+  // A room-layout transaction shares the wall placement batch with ordinary
+  // mounts. The primary owns the linkage; a live peer only mirrors it.
+  // Capture before mutating the planner, and prepare against its new layout
+  // before any wall cut or save reads the metadata.
+  function beginCabinTopologyEdit(entry, removing, rotating) {
+    const api = wallApi(), placements = api?.getAllPlayerPlacements?.() || {};
+    const records = activePairRecords(), runs = buildBoundaryRuns();
+    const snapshots = [], ownedIds = new Set();
+    const foreignVisible = records.filter(record => pieceById(record.binding?.pieceId)?.homeId !== entry.homeId && slotStillExposed(record.binding,runs));
+    for (const object of farmDeps?.interiorFurnitureObjects || []) {
+      if (!isWindowObject(object) || object.area !== 'farm' || !placements[object.id] || placements[object.id].houseWindowLink?.role === 'primary') continue;
+      const inferred = bindingFromPlacement('farm',placements[object.id],object.key);
+      const footprint = builtPieces().find(p => object.col>=p.col && object.col<p.col+p.w && object.row>=p.row && object.row<p.row+p.h);
+      if (pieceById(inferred?.pieceId)?.homeId === entry.homeId || footprint?.homeId === entry.homeId)
+        return {ok:false,message:'Wait until the cabin windows have finished restoring.'};
+    }
+    for (const record of records) {
+      const owner = pieceById(record.binding?.pieceId);
+      if (owner?.homeId !== entry.homeId) continue;
+      if (removing && owner.id === entry.id) return {ok:false,message:'Remove this room’s windows before demolishing it.'};
+      const primary = findObject(record.primaryId), stored = placements[record.primaryId];
+      const peerId = stored?.houseWindowLink?.peerId || record.primaryId+PEER_SUFFIX;
+      const peer = findObject(peerId), peerStored = placements[peerId], oldRoom = window.FarmhouseRoomPlanner?.roomRect?.(owner.id);
+      if (!primary || !stored || !oldRoom || !slotStillExposed(record.binding,runs) || (peer && (!peer.derivedLinkedWindow || !peerStored)))
+        return {ok:false,message:'A cabin window needs a valid restored wall before editing.'};
+      const fields = obj => obj && ({col:obj.col,row:obj.row,ownerPieceId:obj.ownerPieceId,localCol:obj.localCol,localRow:obj.localRow,rotYDeg:obj.rotYDeg});
+      snapshots.push({record,ownerId:owner.id,oldPiece:{col:owner.col,row:owner.row,w:owner.w,h:owner.h},oldRoom,
+        primary,stored,peer,peerStored,primaryFields:fields(primary),peerFields:fields(peer)});
+      if (peer) ownedIds.add(peer.id);
+    }
+    let staged = []; // Logical anchors publish with the shared wall transaction only.
+    return {
+      ok:true, ownedIds,
+      prepare(layout, panels) {
+        const nextRuns = buildBoundaryRuns(), updates = {};
+        if (foreignVisible.some(record => !slotStillExposed(record.binding,nextRuns)))
+          return {ok:false,message:'That position would cover an existing household window.'};
+        staged = [];
+        for (const snap of snapshots) {
+          const owner = pieceById(snap.ownerId), room = window.FarmhouseRoomPlanner?.roomRect?.(snap.ownerId);
+          const turn = rotating && snap.ownerId === entry.id;
+          const binding = turn ? rotatedBinding(snap.record.binding,snap.oldPiece) : clone(snap.record.binding);
+          const normalized = binding && snapBindingToExteriorSlot(binding), run = normalized && resolveRun(normalized);
+          if (!owner || !room || !run || !slotStillExposed(normalized,nextRuns)
+            || slotBlockedByWallFeature(run,run.start+(run.end-run.start)*normalized.u01))
+            return {ok:false,message:'This room edit would cover a window or place it behind a fixture.'};
+          const primaryRemap = api.remapInteriorPlacement(snap.stored,snap.oldPiece,owner,turn);
+          const peerRemap = snap.peerStored && api.remapInteriorPlacement(snap.peerStored,snap.oldRoom,room,turn);
+          if (!primaryRemap || (snap.peerStored && !peerRemap)) return {ok:false,message:'A window needs valid saved mounting coordinates.'};
+          const primary = placementForArea('farm',normalized,snap.primary.key,primaryRemap.placement.baseTransform,snap.stored.normalOffset);
+          const peer = placementForArea('interior',normalized,snap.primary.key,peerRemap?.placement.baseTransform,snap.peerStored?.normalOffset ?? snap.stored.normalOffset);
+          if (!primary || !peer || !api.supportsInteriorPlacement(peer,panels,windowSilhouette(snap.primary.key)))
+            return {ok:false,message:'A window would lose its interior wall or overlap a doorway.'};
+          const anchor = windowAnchor(peer,'interior');
+          if (!layout.floorSet.has(anchor.col+','+anchor.row)
+            || anchor.col<room.col || anchor.col>=room.col+room.w || anchor.row<room.row || anchor.row>=room.row+room.h)
+            return {ok:false,message:'A window would lose its room-local wall.'};
+          const peerId = snap.stored.houseWindowLink.peerId || snap.record.primaryId+PEER_SUFFIX;
+          primary.houseWindowLink = pairMetadata(snap.primary.id,peerId,'primary',normalized);
+          peer.houseWindowLink = pairMetadata(snap.primary.id,peerId,'derived',normalized);
+          updates[snap.primary.id] = primary;
+          if (snap.peerStored) updates[peerId] = peer;
+          staged.push({snap,primary,peer,room,turn});
+        }
+        return {ok:true,updates};
+      },
+      apply() {
+        for (const {snap,primary,peer,room,turn} of staged) {
+          Object.assign(snap.primary,windowAnchor(primary,'farm'),{rotYDeg:api.remapInteriorYaw(snap.primaryFields.rotYDeg,turn)});
+          if (snap.peer) {
+            alignPeerAnchor(snap.peer,peer,room);
+            snap.peer.rotYDeg = api.remapInteriorYaw(snap.peerFields.rotYDeg,turn);
+          }
+        }
+      },
+      rollback() {
+        for (const {primary,peer,primaryFields,peerFields} of snapshots) {
+          Object.assign(primary,primaryFields);
+          if (peer) Object.assign(peer,peerFields);
+        }
+      },
+    };
+  }
+
   // Entire cabin moves preserve its indoor coordinate origin and physical
   // slot bindings. Stage only exterior primaries; the derived interior peers,
   // their lights, furnishings, partitions and household fixtures do not move.
@@ -753,8 +861,13 @@
     const peerPlacement = placementForArea('interior', normalizedBinding, peerObject.key, peerStored?.baseTransform || baseTransformForObject(peerObject), peerStored?.normalOffset ?? placement.normalOffset);
     if (!peerPlacement) return false;
     peerPlacement.houseWindowLink = pairMetadata(primaryId, peerId, 'derived', normalizedBinding);
+    alignPeerAnchor(peerObject,peerPlacement,window.FarmhouseRoomPlanner?.roomRect?.(normalizedBinding.pieceId));
     await wallApi()?.setPlayerPlacement?.(peerId, peerPlacement, { notify: false, apply: true });
-    applyLinkedWindowVisualScale(peerObject, normalizedBinding, await wallApi()?.loadAttachment?.(peerObject.key));
+    const peerAttachment = await wallApi()?.loadAttachment?.(peerObject.key);
+    if (findObject(primaryId)!==object || findObject(peerId)!==peerObject
+      || JSON.stringify(wallApi()?.getPlayerPlacement?.(primaryId))!==JSON.stringify(sourcePlacement)
+      || JSON.stringify(wallApi()?.getPlayerPlacement?.(peerId))!==JSON.stringify(peerPlacement)) return false; // A newer layout transaction wins even if an old peer asset was still loading.
+    applyLinkedWindowVisualScale(peerObject, normalizedBinding, peerAttachment);
 
     pairState.set(primaryId, { primaryId, peerId, key: object.key, binding: clone(normalizedBinding) });
     if (!options.skipGeometryRebuild) scheduleGeometryRebuild();
@@ -999,6 +1112,7 @@
     applyNewWindowPreview,
     hasWindowForHome,
     beginCabinRelocation,
+    beginCabinTopologyEdit,
     featureOverlapsWindow,
     shiftInteriorWindow,
     snapExteriorPlayerPlacement,

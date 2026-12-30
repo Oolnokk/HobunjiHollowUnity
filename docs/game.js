@@ -5150,14 +5150,20 @@
         });
       }
 
-      function canPlaceCabinHearth(hearth, homeId) {
+      function cabinHearthFootprint(hearth) {
         const vertical = Math.abs(Math.sin(hearth.yaw)) > 0.5;
-        const width = vertical ? 1 : 2, depth = vertical ? 2 : 1; // Existing derived hearth collision dimensions.
-        const col = hearth.cx - width / 2, row = hearth.cz - depth / 2;
+        const width = vertical ? 1 : 2, depth = vertical ? 2 : 1; // Match the existing derived hearth collision dimensions.
+        return {width,depth,col:hearth.cx-width/2,row:hearth.cz-depth/2,
+          backCol:Math.round(Math.sin(hearth.yaw)),backRow:Math.round(Math.cos(hearth.yaw))};
+      }
+      function canPlaceCabinHearth(hearth, homeId) {
+        const {width,depth,col,row,backCol,backRow} = cabinHearthFootprint(hearth);
         const yaw = Math.round(hearth.yaw * 180 / Math.PI);
         if (!canPlaceDecorativeFurnitureAt(col, row, null, 'hearth', yaw, 'interior')) return false;
         for (let r = row; r < row + depth; r++) for (let c = col; c < col + width; c++) {
-          if (homeIdAtInteriorCell(c,r) !== homeId || furnitureOnlyBlocksMovementAt('interior', c + 0.5, r + 0.5)) return false;
+          if (homeIdAtInteriorCell(c,r) !== homeId || furnitureOnlyBlocksMovementAt('interior', c + 0.5, r + 0.5)
+              || interiorGrid[r-backRow]?.[c-backCol]?.type !== TileType.ROCK
+              || _interiorExitTiles.has((c-backCol)+','+(r-backRow))) return false;
           if (npcWalkers.some(npc => npc.area === 'interior' && npc.root?.position
             && Math.floor(npc.root.position.x) === c && Math.floor(npc.root.position.z) === r)) return false;
         }
@@ -5165,7 +5171,7 @@
       }
 
       function hasMountedCabinDecor(homeId) {
-        const placements = window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}; // Edit-time construction guard; new rooms can change existing wall support.
+        const placements = window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}; // Compatibility guard for an unavailable layout transaction adapter.
         return householdFurniture(homeId).some(obj => placements[obj.id] || obj.derivedLinkedWindow);
       }
       function beginCabinRoomEdit(entry, removing, rotating = false) {
@@ -5179,9 +5185,13 @@
           return { ok: false, message: 'Wait until this room is empty of residents before changing it.' };
         const wallApi = window.WallOrnamentPlacement;
         const wallRecords = wallApi?.getAllPlayerPlacements?.() || {}; // One edit-time snapshot of the affected household's mount records.
-        const mounted = owned.filter(obj => obj.derivedLinkedWindow || wallRecords[obj.id]);
-        if (mounted.some(obj => obj.derivedLinkedWindow) || (mounted.length && !wallApi?.remapInteriorPlacement))
-          return { ok: false, message: 'Remove linked or unresolved wall decorations before changing this room.' };
+        const windowEdit = window.HouseWindowLinkage?.beginCabinTopologyEdit?.(entry,removing,rotating); // Same batch as ordinary wall mounts.
+        if (windowEdit?.ok === false) return windowEdit;
+        if (!windowEdit && window.HouseWindowLinkage?.hasWindowForHome?.(entry.homeId))
+          return {ok:false,message:'Remove mounted cabin windows or wait until they can be checked.'};
+        const mounted = owned.filter(obj => !obj.derivedLinkedWindow && wallRecords[obj.id]);
+        if (owned.some(obj => obj.derivedLinkedWindow && !windowEdit?.ownedIds.has(obj.id)) || (mounted.length && !wallApi?.remapInteriorPlacement))
+          return {ok:false,message:'Unresolved mounted cabin decorations need to finish restoring.'};
         const room = interiorRoomRect(entry);
         const belongsToRoom = obj => obj.ownerPieceId === entry.id || (!obj.ownerPieceId && room
           && obj.col >= room.col && obj.col < room.col + room.w && obj.row >= room.row && obj.row < room.row + room.h);
@@ -5196,7 +5206,7 @@
           mounts.push({ obj, owner, origin, placement:wallRecords[obj.id], col:obj.col, row:obj.row, ownerPieceId:obj.ownerPieceId,
             localCol:obj.localCol, localRow:obj.localRow, rotYDeg:obj.rotYDeg });
         }
-        const mountedIds = new Set(mounted.map(obj => obj.id)); // Wall transforms are staged separately, not snapped by floor-furniture migration.
+        const mountedIds = new Set([...mounted.map(obj=>obj.id),...(windowEdit?.ownedIds || [])]); // Wall contacts and derived peers are not floor furnishings.
         const snapshots = owned.filter(obj => !obj.tableAttachment && !mountedIds.has(obj.id)).map(obj => ({
           obj, ownerPieceId: obj.ownerPieceId, localCol: obj.localCol, localRow: obj.localRow, rotYDeg: obj.rotYDeg,
           yaw: obj.mesh.rotation.y,
@@ -5213,20 +5223,22 @@
           if (!Number.isFinite(obj.localCol)) obj.localCol = obj.col - origin.col;
           if (!Number.isFinite(obj.localRow)) obj.localRow = obj.row - origin.row;
         }
-        let mountTransaction = null; // Sidecar staging is committed only with the world layout.
+        let mountTransaction = null, stagedLayout = null; // Stage wall cuts before the one geometry rebuild; publish only with the world layout.
         return {
           ok: true,
-          stage() {
-            if (!mounts.length) return { ok:true };
-            const layout = window.HousePieces.computeInteriorLayout(); // Edit-time only; use the same canonical floor and door panels as the renderer.
-            const panels = window.InteriorSceneBuilder?.buildWallPanels?.(layout.floorSet,layout.exitSet,INTERIOR_WALL_HEIGHT);
-            const updates = {}, records = [];
+          stage(layout) {
+            stagedLayout = layout;
+            const panels = (mounts.length || windowEdit?.ownedIds.size || window.HouseWindowLinkage?.hasWindowForHome?.(entry.homeId))
+              ? window.InteriorSceneBuilder?.buildWallPanels?.(layout.floorSet,layout.exitSet,INTERIOR_WALL_HEIGHT) : [];
+            const windowUpdates = windowEdit?.prepare(layout,panels);
+            if (windowUpdates?.ok === false) return windowUpdates;
+            const updates = {...windowUpdates?.updates}, records = [];
             for (const snapshot of mounts) {
               const nextRoom = interiorRoomRect(snapshot.owner);
               const turn = rotating && snapshot.owner.id === entry.id;
               const next = wallApi.remapInteriorPlacement(snapshot.placement,snapshot.origin,nextRoom,turn);
               const anchor = next?.anchor;
-              if (!next || !anchor || interiorGrid[anchor.row]?.[anchor.col]?.type !== TileType.GRASS
+              if (!next || !anchor || !layout.floorSet.has(anchor.col+','+anchor.row)
                   || homeIdAtInteriorCell(anchor.col,anchor.row) !== entry.homeId
                   || anchor.col < nextRoom.col || anchor.col >= nextRoom.col + nextRoom.w
                   || anchor.row < nextRoom.row || anchor.row >= nextRoom.row + nextRoom.h
@@ -5235,8 +5247,11 @@
               updates[snapshot.obj.id] = next.placement;
               records.push({ snapshot, nextRoom, anchor, yaw:wallApi.remapInteriorYaw(snapshot.rotYDeg,turn) });
             }
-            mountTransaction = wallApi.beginLayoutPlacementEdit(updates);
-            if (!mountTransaction) return { ok:false, message:'The mounted decorations could not be staged.' };
+            if (Object.keys(updates).length) {
+              mountTransaction = wallApi.beginLayoutPlacementEdit(updates);
+              if (!mountTransaction) return {ok:false,message:'The mounted decorations could not be staged.'};
+            }
+            windowEdit?.apply();
             for (const { snapshot, nextRoom, anchor, yaw } of records) {
               Object.assign(snapshot.obj,{col:anchor.col,row:anchor.row,ownerPieceId:snapshot.owner.id,
                 localCol:anchor.col-nextRoom.col,localRow:anchor.row-nextRoom.row,
@@ -5247,6 +5262,7 @@
           commit() { mountTransaction?.commit(); },
           restore() {
             mountTransaction?.rollback();
+            windowEdit?.rollback();
             for (const { obj,col,row,ownerPieceId,localCol,localRow,rotYDeg } of mounts)
               Object.assign(obj,{col,row,ownerPieceId,localCol,localRow,rotYDeg});
             for (const snapshot of snapshots) {
@@ -5263,6 +5279,21 @@
                 if (!next || ['col','row','w','h'].some(field => next[field] !== occupant.rect?.[field])) return false;
               }
             }
+            const hearthCells = new Set(); // The same two by one cells used by derived hearth movement collision; no self-collision from the live mesh.
+            for (const hearth of stagedLayout?.hearths || []) {
+              const owner = housePieces.find(piece=>piece.id===hearth.pieceId);
+              if (owner?.homeId !== entry.homeId) continue;
+              const {width,depth,col,row,backCol,backRow} = cabinHearthFootprint(hearth);
+              if (!Number.isInteger(col) || !Number.isInteger(row)) return false;
+              for (let r=row;r<row+depth;r++) for (let c=col;c<col+width;c++) {
+                const key = c+','+r;
+                const back = (c-backCol)+','+(r-backRow); // A corridor cannot replace the hearth’s supporting wall.
+                if (hearthCells.has(key) || !stagedLayout.floorSet.has(key) || stagedLayout.floorSet.has(back) || stagedLayout.exitSet.has(back)
+                    || housePieceOwningInteriorCell(c,r)?.id !== owner.id || _interiorRoomDoorTiles.has(key)
+                    || _interiorArrivalTiles.has(key) || occupied.some(n=>n.col===c&&n.row===r)) return false;
+                hearthCells.add(key);
+              }
+            }
             // The geometry callback has already realigned the room's furnishings. Never let automatic recovery dispose of them on a tentative edit.
             for (const obj of owned) {
               if (mountedIds.has(obj.id)) continue; // Mounted objects are validated against their actual wall in stage().
@@ -5271,7 +5302,8 @@
                 for (let c = Math.floor(obj.col + 1e-6); c < Math.ceil(obj.col + size.fw - 1e-6); c++) {
                   if (!interiorGrid[r]?.[c] || interiorGrid[r][c].type === TileType.ROCK
                     || homeIdAtInteriorCell(c,r) !== entry.homeId || _interiorRoomDoorTiles.has(c + ',' + r)
-                    || _interiorArrivalTiles.has(c + ',' + r) || window.FarmhouseRoomPlanner?.cabinHomeAtCell?.(c,r)) return false;
+                    || _interiorArrivalTiles.has(c + ',' + r) || window.FarmhouseRoomPlanner?.cabinHomeAtCell?.(c,r)
+                    || (obj.key !== 'rug' && hearthCells.has(c+','+r))) return false;
                 }
               }
             }

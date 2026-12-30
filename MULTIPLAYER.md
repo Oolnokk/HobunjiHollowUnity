@@ -709,10 +709,24 @@ rejected saves. No new per-frame work. Building an addition with mounts,
 individual room changes with linked windows or chimneys, cabin window offsets,
 and generic exterior cabin mounts remain guarded.
 
+**Stage 15 (implemented; draft):** Individual cabin room translations and
+quarter-turns now preserve linked exterior windows, their full-size interior
+peers and wall cutouts, chimneys, their two-cell hearths, and ordinary indoor
+wall mounts. The transaction preserves compact wall-slot identity, rotates
+the chimney side and exact derived hearth center, and checks canonical indoor
+wall support, floor occupancy, connected passages and exposed foreign
+household fixtures. Additions and empty-room demolition are allowed with
+existing mounts and hearths when those supports remain valid. The layout,
+furnishings and wall placements roll back together when an edit or save
+fails. Tests exercise combined real-geometry moves/turns, obstructed and
+successful additions, empty-room demolition, save failure and reload.
+Preview still checks ground and connectivity; exact fixture validation runs
+on committing the edit, with no new per-frame work.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
-- Complete linked-window and chimney relocation through individual room edits, validate mounted surfaces when adding rooms, and add checked interior window offsets and generic exterior wall mounts.
+- Add checked cabin interior window offsets and generic exterior cabin wall mounts.
 - Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC
