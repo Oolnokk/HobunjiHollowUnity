@@ -19,6 +19,31 @@ assert.equal(sample(0.1, 0.1), 3, 'stacked mini-cliff wins at the actual cap foo
 assert(Math.abs(sample(0.7, 0.1) - 1.4) < 1e-6, 'slope collider follows triangle interpolation');
 assert.equal(sample(0.8, 0.8), null, 'empty space inside a triangle bounding box has no invisible wall');
 assert.equal(sample(2, 2), null, 'outside the rendered geometry is empty');
+{ // The packed index answers like a scan over every triangle, below zero and across tiles included.
+  let seed = 7;
+  const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const triangles = Array.from({ length: 400 }, () => { const x = random() * 24 - 6, z = random() * 24 - 6; return [0, 1, 2].map(() => [x + random() * 3, random() * 9, z + random() * 3].map(Math.fround)); });
+  triangles.push([[1, 1, 1], [2, 5, 1], [3, 2, 1]]); // Edge-on: covers no ground.
+  const packed = window.ZonePlateauMesa.makeTerrainHeightSampler([mesh(triangles.slice(0, 200).flat()), mesh(triangles.slice(200).flat(), triangles.slice(200).flatMap((_, i) => [i * 3, i * 3 + 1, i * 3 + 2]))]);
+  const scan = (x, z) => {
+    let top = null;
+    for (const [a, b, c] of triangles) {
+      const det = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+      if (Math.abs(det) < 1e-9) continue;
+      const u = ((x - a[0]) * (c[2] - a[2]) - (z - a[2]) * (c[0] - a[0])) / det, v = ((b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])) / det;
+      if (u >= 0 && v >= 0 && u + v <= 1) top = Math.max(top ?? -Infinity, a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]));
+    }
+    return top;
+  };
+  let covered = 0;
+  for (let i = 0; i < 3000; i++) {
+    const x = random() * 32 - 10, z = random() * 32 - 10, expected = scan(x, z), actual = packed(x, z);
+    if (expected !== null) covered++;
+    assert(expected === actual || Math.abs(expected - actual) < 1e-6, `height at ${x},${z}: ${actual} instead of ${expected}`);
+  }
+  assert(covered > 500, 'the probes do hit terrain');
+  assert.equal(window.ZonePlateauMesa.makeTerrainHeightSampler([])(0, 0), null, 'a zone without mesas is empty');
+}
 assert.equal(window.ZonePlateauMesa.hasTerrain('not-loaded'), false, 'missing terrain remains distinguishable from empty indexed space');
 
 vm.runInNewContext(fs.readFileSync('docs/js/climb-system.js', 'utf8'), { window, console });

@@ -23,24 +23,32 @@
     let cached = null; // One fixed pixel per owner; rebuild on a mirror, rig or density change.
     const nativeWorldUpdate = THREE.Object3D?.prototype.updateWorldMatrix; // Only collapse the standard Three.js ancestor walk.
     const nativeLocalUpdate = THREE.Object3D?.prototype.updateMatrix; // Custom local matrix solvers must keep their original call order.
-    const refreshed = new Set(), chain = []; // Scratch for one synchronous sample; no live transform survives a call.
+    // Scratch for one synchronous sample; no live transform survives a call.
+    // Counted arrays: clearing a Set (or setting length to 0) drops its storage,
+    // and several samples per hand per frame kept regrowing it.
+    const refreshed = [], chain = [];
+    let refreshedCount = 0, chainCount = 0;
+    function isRefreshed(node) {
+      for(let i=refreshedCount-1;i>=0;i--)if(refreshed[i]===node)return true;
+      return false;
+    }
     function refreshBoneWorld(bone) {
-      chain.length = 0;
-      for(let node=bone;node && !refreshed.has(node);node=node.parent){
+      chainCount = 0;
+      for(let node=bone;node && !isRefreshed(node);node=node.parent){
         if(!nativeWorldUpdate || node.updateWorldMatrix!==nativeWorldUpdate || node.updateMatrix!==nativeLocalUpdate){
-          refreshed.clear(); // Overrides may alter other matrices; don't trust any earlier refresh after invoking one.
+          refreshedCount=0; // Overrides may alter other matrices; don't trust any earlier refresh after invoking one.
           bone.updateWorldMatrix(true,false);
-          chain.length=0;
+          chainCount=0;
           return;
         }
-        chain.push(node);
+        chain[chainCount++]=node;
       }
-      for(let i=chain.length-1;i>=0;i--){
+      for(let i=chainCount-1;i>=0;i--){
         const node=chain[i]; // All of this node's ancestors have already been refreshed.
         node.updateWorldMatrix(false,false);
-        refreshed.add(node);
+        refreshed[refreshedCount++]=node;
       }
-      chain.length=0;
+      chainCount=0;
     }
     function compile(mesh,u,v,pos,uv,indices,weights) {
       const geo=mesh.geometry,grid=geo.userData,rows=grid?.portraitGridRows;
@@ -130,7 +138,7 @@
               out.x+=point.x*t.w;out.y+=point.y*t.w;out.z+=point.z*t.w;
             }
           } finally {
-            refreshed.clear();chain.length=0; // Render composition can change the pose between any two samples.
+            refreshedCount=0;chainCount=0; // Render composition can change the pose between any two samples.
           }
           // In attached mode the final mesh world matrix cancels bindMatrixInverse.
           // Detached skins instead retain their explicit inverse bind and mesh frame.

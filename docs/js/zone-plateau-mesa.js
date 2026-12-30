@@ -342,44 +342,75 @@
 
   const terrainSamplers = new Map(); // Area -> spatially indexed final plateau/minicliff triangles, also used after render batching.
 
+  // These triangles stay for as long as the zone is built. As objects (four each,
+  // plus a list per tile) they held ~47 MB that every major garbage collection
+  // had to walk; flat arrays hold a fraction of that and are never walked. Coordinates keep the precision they came with.
   function makeTerrainHeightSampler(meshes) {
-    const cells = new Map(); // X/Z tile -> triangles whose projected bounds touch that tile.
+    const sources = [];
+    let capacity = 0, float32 = true;
     for (const mesh of meshes) {
       if (!mesh.userData?.hobunjiGroundSurface || !mesh.geometry) continue;
       const positions = mesh.geometry.getAttribute('position').array; // Terrain builders already emit world-space vertices.
       const indices = mesh.geometry.index?.array;
-      for (let i = 0, count = indices?.length ?? positions.length / 3; i < count; i += 3) {
-        const points = [0, 1, 2].map(j => {
-          const k = indices ? indices[i + j] : i + j; // Indexed mesas and unindexed mini-cliff shells share this index.
-          return [positions[k * 3], positions[k * 3 + 1], positions[k * 3 + 2]];
-        });
-        const [a, b, c] = points;
-        const determinant = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]); // X/Z barycentric denominator.
-        if (Math.abs(determinant) < 1e-9) continue;
-        const triangle = { a, b, c, determinant }; // Retained numeric vertices never pin disposed meshes.
-        for (let row = Math.floor(Math.min(a[2], b[2], c[2])); row <= Math.floor(Math.max(a[2], b[2], c[2])); row++) {
-          for (let col = Math.floor(Math.min(a[0], b[0], c[0])); col <= Math.floor(Math.max(a[0], b[0], c[0])); col++) {
-            const key = col + ',' + row; // Same spatial cell convention as the terrain grid.
-            if (!cells.has(key)) cells.set(key, []);
-            cells.get(key).push(triangle);
-          }
-        }
-      }
+      const count = indices?.length ?? positions.length / 3;
+      sources.push({ positions, indices, count });
+      capacity += Math.ceil(count / 3);
+      float32 &&= positions.BYTES_PER_ELEMENT === 4;
     }
-    function topAt(x, z, triangles) {
-      if (!triangles) return null;
+    let corners = float32 ? new Float32Array(capacity * 9) : new Float64Array(capacity * 9); // ax ay az bx by bz cx cy cz; never pins disposed meshes.
+    let total = 0, minCol = Infinity, minRow = Infinity, maxCol = -Infinity, maxRow = -Infinity;
+    for (const { positions, indices, count } of sources) for (let i = 0; i < count; i += 3) {
+      const o = total * 9;
+      for (let j = 0; j < 3; j++) {
+        const k = (indices ? indices[i + j] : i + j) * 3; // Indexed mesas and unindexed mini-cliff shells share this index.
+        corners[o + j * 3] = positions[k]; corners[o + j * 3 + 1] = positions[k + 1]; corners[o + j * 3 + 2] = positions[k + 2];
+      }
+      const ax = corners[o], az = corners[o + 2], bx = corners[o + 3], bz = corners[o + 5], cx = corners[o + 6], cz = corners[o + 8];
+      if (!(Math.abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) >= 1e-9)) continue; // Edge-on (or not a number): covers no ground.
+      minCol = Math.min(minCol, Math.floor(Math.min(ax, bx, cx))); maxCol = Math.max(maxCol, Math.floor(Math.max(ax, bx, cx)));
+      minRow = Math.min(minRow, Math.floor(Math.min(az, bz, cz))); maxRow = Math.max(maxRow, Math.floor(Math.max(az, bz, cz)));
+      total++;
+    }
+    if (total < capacity) corners = corners.slice(0, total * 9);
+    // Tile -> the triangles whose bounds touch it: tile t lists them in ids[starts[t]] up to ids[starts[t + 1]].
+    const cols = total ? maxCol - minCol + 1 : 0, rows = total ? maxRow - minRow + 1 : 0;
+    const starts = new Uint32Array(cols * rows + 1);
+    const eachTile = visit => {
+      for (let t = 0; t < total; t++) {
+        const o = t * 9, ax = corners[o], az = corners[o + 2], bx = corners[o + 3], bz = corners[o + 5], cx = corners[o + 6], cz = corners[o + 8];
+        const c0 = Math.floor(Math.min(ax, bx, cx)) - minCol, c1 = Math.floor(Math.max(ax, bx, cx)) - minCol;
+        const r1 = Math.floor(Math.max(az, bz, cz)) - minRow;
+        for (let r = Math.floor(Math.min(az, bz, cz)) - minRow; r <= r1; r++) for (let c = c0; c <= c1; c++) visit(r * cols + c, t);
+      }
+    };
+    eachTile(tile => { starts[tile + 1]++; });
+    for (let i = 1; i < starts.length; i++) starts[i] += starts[i - 1];
+    const ids = new Uint32Array(starts[starts.length - 1]), next = starts.slice();
+    eachTile((tile, t) => { ids[next[tile]++] = t; });
+
+    function topAt(x, z, tile) {
+      if (tile < 0) return null;
       let top = null; // Highest actual shell surface at the movement probe.
-      for (const { a, b, c, determinant } of triangles) {
-        const dx = x - a[0], dz = z - a[2]; // Probe relative to the triangle origin.
-        const u = (dx * (c[2] - a[2]) - dz * (c[0] - a[0])) / determinant; // First barycentric coordinate.
-        const v = ((b[0] - a[0]) * dz - (b[2] - a[2]) * dx) / determinant; // Second barycentric coordinate.
+      for (let i = starts[tile], end = starts[tile + 1]; i < end; i++) {
+        const o = ids[i] * 9, ax = corners[o], ay = corners[o + 1], az = corners[o + 2];
+        const abx = corners[o + 3] - ax, abz = corners[o + 5] - az, acx = corners[o + 6] - ax, acz = corners[o + 8] - az;
+        const determinant = abx * acz - acx * abz; // X/Z barycentric denominator.
+        const dx = x - ax, dz = z - az; // Probe relative to the triangle origin.
+        const u = (dx * acz - dz * acx) / determinant; // First barycentric coordinate.
+        const v = (abx * dz - abz * dx) / determinant; // Second barycentric coordinate.
         if (u < -1e-6 || v < -1e-6 || u + v > 1.000001) continue;
-        const y = a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]); // Interpolated visible terrain height.
+        const y = ay + u * (corners[o + 4] - ay) + v * (corners[o + 7] - ay); // Interpolated visible terrain height.
         if (top == null || y > top) top = y;
       }
       return top;
     }
-    const cellAt = (col, row) => cells.get(col + ',' + row); // Shares the spatial index with centered and footprint probes.
+    // The tile's list, or -1 where no triangle reaches. Shared by centered and footprint probes.
+    const cellAt = (col, row) => {
+      const c = col - minCol, r = row - minRow;
+      if (!(c >= 0 && r >= 0 && c < cols && r < rows)) return -1;
+      const tile = r * cols + c;
+      return starts[tile + 1] > starts[tile] ? tile : -1;
+    };
     const sample = (x, z) => topAt(x, z, cellAt(Math.floor(x), Math.floor(z)));
     sample.footprintTop = (x, z, radius) => {
       const col = Math.floor(x), row = Math.floor(z); // Reuse the center bucket whenever an offset stays in the same cell.
@@ -390,7 +421,7 @@
       const right = rightCol === col ? center : cellAt(rightCol, row);
       const near = nearRow === row ? center : cellAt(col, nearRow);
       const far = farRow === row ? center : cellAt(col, farRow);
-      if (!center && !left && !right && !near && !far) return null; // Open ground needs no triangle probes.
+      if (center < 0 && left < 0 && right < 0 && near < 0 && far < 0) return null; // Open ground needs no triangle probes.
       const top = Math.max(topAt(x, z, center) ?? -Infinity, topAt(x - radius, z, left) ?? -Infinity,
         topAt(x + radius, z, right) ?? -Infinity, topAt(x, z - radius, near) ?? -Infinity, topAt(x, z + radius, far) ?? -Infinity);
       return Number.isFinite(top) ? top : null;

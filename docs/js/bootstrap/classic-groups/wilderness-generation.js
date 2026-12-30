@@ -4,7 +4,7 @@
   const scriptUrls = [
     "js/wilderness-seclusion.js?v=20261114tothalSecretLos1",
     "js/wilderness-object-footprints.js?v=20261226he956e14",
-    "js/wilderness-map-generator.js?v=20261229h2d1c29e",
+    "js/wilderness-map-generator.js?v=20261230hcd71cdd",
     "js/locale-terrain-placement.js?v=20261229hc87acfe"
   ]; // Version tokens for these modules are owned in their feature manifest.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
