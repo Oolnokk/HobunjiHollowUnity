@@ -14,11 +14,14 @@
     return PASSIVE_GREAT_FEY_IDS.has(String(id || '').toLowerCase());
   }
 
-  // Shared desktop/controller target eligibility. Explicit story-driven
-  // dialogue can still open directly; ordinary reticle actions cannot.
+  // Sleep is an activity, not an interaction ban. Explicit Talk must reach
+  // authored wake-up dialogue (including sleeping Great Fey).
+  function isSleeping(walker) { return !!(walker?._bedLieActive || walker?._animalSleepRequested); }
+
+  // Shared desktop/controller target eligibility; unconscious and otherwise
+  // unavailable actors still cannot be selected.
   function unavailableReason(walker) {
     if (!walker || walker.rec?.dead || walker.rec?.deceased || walker.root?.visible === false || walker.combatTutorialSuspended) return 'unavailable';
-    if (walker._bedLieActive || walker._animalSleepRequested) return 'asleep';
     if (window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(walker.rec?.id)) return 'unconscious';
     if (window.NpcConversations?.isBusy?.(walker)) return 'talking to someone';
     if (window.FamilyBabyBurdens?.isProxyActive?.(walker.rec?.id)) return 'being carried';
@@ -27,7 +30,8 @@
   function activityLabel(walker) {
     const reason=unavailableReason(walker);
     if (reason) return reason;
+    if (isSleeping(walker)) return 'asleep';
     return String(walker.currentScheduleTarget?.activity || '').trim();
   }
-  window.NpcInteractionPolicy = Object.freeze({ isPassiveGreatFey, unavailableReason, activityLabel });
+  window.NpcInteractionPolicy = Object.freeze({ isPassiveGreatFey, isSleeping, unavailableReason, activityLabel });
 })();

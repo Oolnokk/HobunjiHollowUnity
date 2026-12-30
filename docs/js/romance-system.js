@@ -757,7 +757,7 @@
     const started = runtime.start(walker, () => completeSpouseKiss(npcId));
     if (!started) {
       const reason = runtime.diagnostics?.().lastError || 'out-of-range';
-      toast('Move close to your spouse while both of you are standing (' + reason.replace(/-/g, ' ') + ').', false);
+      toast('Move close to your spouse (' + reason.replace(/-/g, ' ') + ').', false);
     }
     return !!started;
   }
