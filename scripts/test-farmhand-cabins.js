@@ -345,7 +345,7 @@ Object.defineProperties(ctx, {
 Object.assign(ctx, {
   interiorRoomRect:readRoom, housePieceOwningInteriorCell:roomOwner, homeIdAtInteriorCell:homeAt,
   householdFurniture:homeId=>decor.filter(o=>o.area==='interior' && (pieces.find(p=>p.id===o.ownerPieceId)?.homeId || homeAt(o.col,o.row))===homeId),
-  TileType:{ROCK:'rock'}, interiorGrid:editGrid, npcWalkers:[],
+  INTERIOR_WALL_HEIGHT:1.75, TileType:{ROCK:'rock',GRASS:'grass'}, interiorGrid:editGrid, npcWalkers:[],
   _interiorRoomDoorTiles:new Set(), _interiorArrivalTiles:new Set(),
   decorativeFurnitureSize:(key,yaw=0)=>['testTable','hearth'].includes(key) ? (Math.round(yaw/90)%2 ? {fw:1,fd:2} : {fw:2,fd:1}) : {fw:1,fd:1},
   DECORATIVE_FURNITURE_DEFS:{}, normalizeNpcArea:area=>area,
@@ -507,7 +507,7 @@ assert.match(house.rotatePiece(reloadedWing.id).message,/mounted cabin windows/)
 assert.match(house.demolish(reloadedWing.id).message,/mounted cabin windows/);
 const priorProfile=profile;
 profile={worldId:'world',characterId:'owner',membershipRole:'owner',isWorldOwner:true};
-assert.match(house.moveCabin(liveStarter.id,fc+1,fr).message,/mounted cabin windows/);
+assert.match(house.moveCabin(liveStarter.id,fc+1,fr).message,/windows could not be checked/);
 profile=priorProfile;
 delete ctx.HouseWindowLinkage;
 assert.equal(placeChimney().ok,true);
@@ -541,4 +541,160 @@ assert.ok(house.cabinForHome('home:a').features.some(f=>f.id===chimney.id),'malf
 const broken=JSON.parse(JSON.stringify(expandedSave));
 broken.housePieces.find(p=>p.id===wing.id).cabinSlot=2;
 assert.throws(()=>editor.applyFarmLayoutObjects(broken),/Invalid cabin room/);
-console.log('farmhand cabins: compressed geometry, private expansion, full interiors, connected moves/turns, furniture rollback, removal, joined roofs, private chimneys and fixture save/reload passed');
+// Exercise the actual wall sidecar, linked-window bridge, HousePieces geometry
+// transaction, and FarmEditor serialization together. No browser timers run
+// here: deterministic explicit restore mirrors the post-rebuild lifecycle.
+async function testCabinWindowRelocation() {
+  ctx.setTimeout = () => 0;
+  ctx.clearTimeout = () => {};
+  ctx.location = {search:''};
+  ctx.URLSearchParams = URLSearchParams;
+  ctx.AuthoredFurniture = { peek: key => key==='simpleWindow' ? JSON.parse(fs.readFileSync('docs/config/furniture-authored/simpleWindow.json','utf8')) : null };
+  shared.getCurrentArea = () => 'farm';
+  shared.DECORATIVE_FURNITURE_DEFS.simpleWindow = {area:'any',fw:1,fd:1,itemKey:'simpleWindowFurniture'};
+  shared.makeDecorativeFurnitureMesh = (col,row,key,targetScene) => {
+    const mesh = new THREE.Group();
+    mesh.position.set(col+.5,0,row+.5);
+    if (key==='simpleWindow') {
+      mesh.userData.daylightWindowVisualRoot = new THREE.Group();
+      mesh.add(mesh.userData.daylightWindowVisualRoot);
+    }
+    targetScene?.add(mesh);
+    return {mesh};
+  };
+  shared.furnitureOwnerFields = (col,row) => {
+    const piece = pieces.find(p => p.stage==='built' && (() => {
+      const rect=planner.roomRect(p);
+      return col>=rect.col && col<rect.col+rect.w && row>=rect.row && row<rect.row+rect.h;
+    })());
+    if (!piece) return {};
+    const rect=planner.roomRect(piece);
+    return {ownerPieceId:piece.id,localCol:col-rect.col,localRow:row-rect.row};
+  };
+  load('docs/js/wall-ornament-placement.js');
+  load('docs/js/house-window-linkage.js');
+  load('docs/js/interior-scene-builder.js');
+  editor.init(shared);
+  const wall = ctx.WallOrnamentPlacement, windows = ctx.HouseWindowLinkage;
+  const cabin = house.cabinForHome('home:a');
+  profile={worldId:'world',characterId:'a',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:a'},
+    farmhandPermissions:{alterFarm:true,placeFurniture:true}};
+  // Use the south wall's first compact cell, distinct from the fixed door.
+  const run=windows.__test.buildBoundaryRuns().find(r=>r.pieceId===cabin.id && r.side==='south');
+  assert.ok(run);
+  const binding=windows.__test.bindingFromPlacement('farm',{wallPoint:[cabin.col+.5,.7,cabin.row+cabin.h-.075],wallNormal:[0,0,1]},'simpleWindow');
+  assert.equal(binding.pieceId,cabin.id);
+  const placement=windows.snapExteriorPlayerPlacement('simpleWindow',{wallPoint:[cabin.col+.5,.7,cabin.row+cabin.h-.075],wallNormal:[0,0,1],
+    baseTransform:{position:[cabin.col+.5,0,cabin.row+1.5],rotY:0}});
+  assert.ok(placement,'fixture has an exposed slot with a separate chimney and entrance');
+  const primary={id:'cabin_move_window',key:'simpleWindow',area:'farm',col:cabin.col,row:cabin.row+1,rotYDeg:0,
+    mesh:shared.makeDecorativeFurnitureMesh(cabin.col,cabin.row+1,'simpleWindow',scene).mesh};
+  decor.push(primary);
+  await wall.setPlayerPlacement(primary.id,placement,{notify:false});
+  await windows.restorePairs({rebuildAfter:false});
+  const peer=decor.find(o=>o.linkedWindowPrimaryId===primary.id);
+  assert.ok(peer?.derivedLinkedWindow);
+  const before=wall.getPlayerPlacement(primary.id), peerBefore=wall.getPlayerPlacement(peer.id);
+  const indoor=planner.roomRect(cabin), old=[cabin.col,cabin.row], anchor=[primary.col,primary.row];
+  const meshBefore=primary.mesh.position.toArray(), hearth=house.computeInteriorLayout().hearths.find(h=>h.pieceId===cabin.id);
+  const otherCabin=house.cabinForHome('home:b'), otherBefore=[otherCabin.col,otherCabin.row];
+  const sidecarKey=[...storage.keys()].find(key=>key.startsWith('hobunji_wall_ornaments_v1:'));
+  assert.ok(sidecarKey);
+  const sidecarBefore=storage.get(sidecarKey), layoutBefore=storage.get(editor.farmLayoutKey());
+  // Cover the resident's existing window by moving another cabin directly
+  // against it; validation is edit-time even for cabins without any windows.
+  const covered=windows.beginCabinRelocation(otherCabin.homeId,0,0);
+  Object.assign(otherCabin,{col:cabin.col,row:cabin.row+cabin.h});
+  assert.match(covered.stage().message,/cover an existing household window/);
+  Object.assign(otherCabin,{col:otherBefore[0],row:otherBefore[1]});
+  covered.rollback();
+  profile={worldId:'world',characterId:'owner',membershipRole:'owner',isWorldOwner:true};
+  assert.equal(windows.canEditWindow(primary),false,'moving a whole home does not grant permission to edit its furnishings');
+  const target=[old[0],old[1]-1];
+  rejectSave=true;
+  const failed=house.moveCabin(cabin.id,...target);
+  assert.match(failed.message,/Could not save the move/);
+  assert.deepEqual([cabin.col,cabin.row],old);
+  assert.deepEqual([primary.col,primary.row],anchor);
+  assert.deepEqual(primary.mesh.position.toArray(),meshBefore);
+  assert.deepEqual(wall.getPlayerPlacement(primary.id),before);
+  assert.equal(storage.get(sidecarKey),sidecarBefore,'failed authoritative save never writes tentative wall metadata');
+  assert.equal(storage.get(editor.farmLayoutKey()),layoutBefore);
+  assert.deepEqual(planner.roomRect(cabin),indoor);
+  rejectSave=false;
+  const moved=house.moveCabin(cabin.id,...target);
+  assert.equal(moved.ok,true,moved.message);
+  const after=wall.getPlayerPlacement(primary.id);
+  assert.deepEqual(Array.from(after.wallPoint),[before.wallPoint[0],before.wallPoint[1],before.wallPoint[2]-1]);
+  assert.deepEqual(Array.from(after.baseTransform.position),[before.baseTransform.position[0],before.baseTransform.position[1],before.baseTransform.position[2]-1]);
+  assert.deepEqual(after.houseWindowLink.binding,before.houseWindowLink.binding);
+  assert.deepEqual([primary.col,primary.row],[anchor[0],anchor[1]-1]);
+  assert.ok(Math.abs(primary.mesh.position.z-(meshBefore[2]-1))<1e-6,'live exterior frame translates with its saved wall');
+  assert.deepEqual(wall.getPlayerPlacement(peer.id),peerBefore,'interior peer is untouched by whole-cabin movement');
+  assert.deepEqual(planner.roomRect(cabin),indoor);
+  assert.deepEqual(house.computeInteriorLayout().hearths.find(h=>h.pieceId===cabin.id),hearth,'private chimney/hearth keeps its exact indoor position');
+  assert.deepEqual([otherCabin.col,otherCabin.row],otherBefore);
+  const saved=editor.loadFarmLayout().decor.find(o=>o.id===primary.id);
+  assert.deepEqual(saved.wallPlacement,after,'layout and sidecar commit one matching placement');
+  assert.equal(saved.row,primary.row);
+  assert.equal(windows.getExteriorWindowCuts(cabin,cabin.id).length,1);
+  await windows.restorePairs({rebuildAfter:false});
+  assert.equal(decor.filter(o=>o.linkedWindowPrimaryId===primary.id).length,1);
+  assert.deepEqual(wall.getPlayerPlacement(peer.id),peerBefore);
+  // Optional sidecar failure AFTER the authoritative farm layout succeeds is
+  // not a rejected move. Retain the committed placement in memory until the
+  // cache can be repaired; the embedded record survives reload independently.
+  const write=localStorage.setItem;
+  localStorage.setItem=(key,value)=>{if(key===sidecarKey)throw Error('sidecar quota');write(key,value);};
+  try {
+    assert.equal(house.moveCabin(cabin.id,...old).ok,true);
+    const committed=wall.getPlayerPlacement(primary.id);
+    assert.deepEqual(Array.from(committed.wallPoint),Array.from(before.wallPoint));
+    assert.deepEqual(editor.loadFarmLayout().decor.find(o=>o.id===primary.id).wallPlacement,committed);
+    assert.equal(wall.debugSnapshot().committedSidecarFallbackCount,1);
+  } finally { localStorage.setItem=write; }
+  await wall.setPlayerPlacement(primary.id,wall.getPlayerPlacement(primary.id),{notify:false});
+  assert.equal(wall.debugSnapshot().committedSidecarFallbackCount,0);
+  // A second household has ordinary indoor wall mounts, without a linked
+  // window or chimney: run actual room geometry and the production edit adapter.
+  profile={worldId:'world',characterId:'b',membershipRole:'farmhand',isWorldOwner:false,residence:{id:'home:b'},
+    farmhandPermissions:{alterFarm:true,placeFurniture:true}};
+  const room=pieces.find(p=>p.id===north.id), rect=planner.roomRect(room);
+  const torch={id:'cabin_room_torch',key:'wallTorch',area:'interior',col:rect.col+1,row:rect.row,rotYDeg:0,
+    ownerPieceId:room.id,localCol:1,localRow:0,mesh:new THREE.Group()};
+  decor.push(torch);
+  const torchPlacement={wallPoint:[rect.col+1.5,.8,rect.row],wallNormal:[0,0,1],
+    baseTransform:{position:[rect.col+1.5,0,rect.row+.5],rotY:0},normalOffset:.012};
+  await wall.setPlayerPlacement(torch.id,torchPlacement,{notify:false});
+  const savedTorch=wall.getPlayerPlacement(torch.id), torchMesh=torch.mesh.position.toArray();
+  const initialTorchSidecar=storage.get(sidecarKey);
+  assert.equal(house.demolish(room.id).ok,false,'a mounted item prevents room demolition');
+  assert.equal(wall.supportsInteriorPlacement(savedTorch,ctx.InteriorSceneBuilder.buildWallPanels(editLayout.floorSet,editLayout.exitSet,1.75)),true);
+  rejectSave=true;
+  const failedTurn=house.rotatePiece(room.id);
+  assert.match(failedTurn.message,/save/i);
+  assert.deepEqual(wall.getPlayerPlacement(torch.id),savedTorch);
+  assert.deepEqual(torch.mesh.position.toArray(),torchMesh);
+  assert.deepEqual([torch.col,torch.row,torch.localCol,torch.localRow,torch.rotYDeg],[rect.col+1,rect.row,1,0,0]);
+  assert.equal(storage.get(sidecarKey),initialTorchSidecar);
+  rejectSave=false;
+  const turned=house.rotatePiece(room.id);
+  assert.equal(turned.ok,true,turned.message);
+  const newRect=planner.roomRect(room), turnedTorch=wall.getPlayerPlacement(torch.id);
+  assert.deepEqual(Array.from(turnedTorch.wallPoint),[newRect.col+rect.h,.8,newRect.row+1.5]);
+  assert.deepEqual(Array.from(turnedTorch.wallNormal).map(v=>v||0),[-1,0,0]);
+  assert.deepEqual([torch.localCol,torch.localRow,(torch.rotYDeg+360)%360],[newRect.w-1,1,270]);
+  assert.deepEqual(editor.loadFarmLayout().decor.find(o=>o.id===torch.id).wallPlacement,turnedTorch);
+  assert.notDeepEqual(torch.mesh.position.toArray(),torchMesh,'mount visual rotates with the room');
+  const targetCol=room.col+1,targetRow=room.row;
+  assert.equal(house.canMovePieceTo(room.id,targetCol,targetRow),true);
+  const movedRoom=house.movePiece(room.id,targetCol,targetRow);
+  assert.equal(movedRoom.ok,true,movedRoom.message);
+  const lastRect=planner.roomRect(room), movedTorch=wall.getPlayerPlacement(torch.id);
+  assert.deepEqual(Array.from(movedTorch.wallPoint),[lastRect.col+lastRect.w,.8,lastRect.row+1.5]);
+  assert.equal(wall.supportsInteriorPlacement({...movedTorch,wallPoint:[0,.8,0]},ctx.InteriorSceneBuilder.buildWallPanels(editLayout.floorSet,editLayout.exitSet,1.75)),false);
+  assert.deepEqual(editor.loadFarmLayout().decor.find(o=>o.id===torch.id).wallPlacement,movedTorch);
+  console.log('farmhand cabins: actual indoor torch room rotation, translation and failed-save rollback passed');
+  console.log('farmhand cabins: linked-window whole-cabin movement, foreign-slot obstruction, sidecar and layout rollback, indoor fixture parity and committed sidecar recovery passed');
+}
+testCabinWindowRelocation().then(()=>console.log('farmhand cabins: compressed geometry, private expansion, full interiors, connected moves/turns, furniture rollback, removal, joined roofs, private chimneys and fixture save/reload passed')).catch(error=>{console.error(error);process.exitCode=1;});

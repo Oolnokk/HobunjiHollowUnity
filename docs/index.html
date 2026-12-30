@@ -894,7 +894,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.MetalCraftShop.init(...) during
        its own setup. -->
-  <script src="config/modular-weapons.js?v=20261217h9d7babe"></script>
+  <script src="config/modular-weapons.js?v=20261230h1819bce"></script>
   <script src="js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script>
   <script src="js/modular-weapons.js?v=20261224h354c66f"></script>
   <script src="js/bandit-captain-armaments.js?v=20261228h2e91e14"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
@@ -902,12 +902,12 @@
   <script src="js/mail-delivery.js?v=20261226hcea680f"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/smithy-menu-ui.js?v=20261213smithyTabs1"></script> <!-- Shared tab/picture-picker/finish-chooser builders for the smith counter pages. -->
   <script src="js/foundry-shop.js?v=20261213he7d0134"></script>
-  <script src="js/metal-reinforcement.js?v=20261223h3cbd306"></script>
+  <script src="js/metal-reinforcement.js?v=20261230haed9d4c"></script>
   <script src="js/metal-rarity.js?v=20261202rarity1"></script>
   <script src="js/tool-reinforcement.js?v=20261223hf6e7ab4"></script>
   <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
   <script src="js/smithy-item-preview.js?v=20261213heea0997"></script>
-  <script src="js/metal-craft-shop.js?v=20261225h9f755ab"></script>
+  <script src="js/metal-craft-shop.js?v=20261230h6c229b5"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
        window.BanditCamps/window.CreatureGenetics/window.CreatureGeneticsRender
@@ -932,7 +932,7 @@
        game.js so its private scene state can be injected during setup. -->
   <script src="js/map-live-preview.js?v=20261029maskSlots2&window=20260926rebase1"></script>
   <!-- Wall-mounted furniture loads synchronously before game.js consumers initialize. -->
-  <script src="js/wall-ornament-placement.js?v=20261230hfc15a29"></script>
+  <script src="js/wall-ornament-placement.js?v=20261230h420a9eb"></script>
   <script src="js/map-live-preview-runtime.js?v=20261208perfIntegration2"></script>
   <!-- Dev Companion map furniture: palette + reticle placement (floor and wall) into town/building interiors via a dev overlay. -->
   <script src="js/dev-map-furniture.js?v=20261002devfurniture1"></script>
@@ -1003,7 +1003,7 @@
   <!-- Load after WeatherFX exists, but before game.js calls WeatherFX.init(), so daylight windows always capture the real overlay dependencies. -->
   <script src="js/daylight-window-runtime.js?v=20261226h410df45"></script>
   <!-- Farmhouse windows mirror one ordinary inventory-owned wall object across the exterior/interior 2x coordinate systems and expose their silhouettes to both wall builders. -->
-  <script src="js/house-window-linkage.js?v=20261230h40b6e79"></script>
+  <script src="js/house-window-linkage.js?v=20261230h5e10ba9"></script>
   <script src="js/daylight-window-overlay-scheduler.js?v=20260926rebase1"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="weather-surfaces"></script> <!-- Rain sheets (which load the sky dome) and outdoor snow/slush surfaces -->
   <!-- Shared Cloud Forest mist cylinders: always in the forest, and wind-driven
@@ -1127,7 +1127,7 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261226h46d36ea"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261230h43586b6"></script>
   <script src="js/wilderness-bedrock.js?v=20261226h70a626e"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
@@ -3438,7 +3438,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261230h5640651"></script>
+  <script src="game.js?v=20261230h271286c"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

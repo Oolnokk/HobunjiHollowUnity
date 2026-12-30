@@ -185,7 +185,7 @@ assert.match(wallPlacement, /onPlayerPlacementChanged/, 'wall bridge must expose
 assert.match(wallPlacement, /onPlayerPlacementRemoved/, 'wall bridge must expose placement-removal listeners');
 assert.match(wallPlacement, /async function setPlayerPlacement/, 'linked systems must be able to apply an exact logical wall placement without faking pointer input');
 assert.match(wallPlacement, /finishPlayerAdjustment\(false\)/, 'Unmount must not immediately re-save the placement it just deleted');
-assert.match(wallPlacement, /const VERSION = 5/, 'player wall placement runtime must use the normal-yaw-persisting v5 contract');
+assert.match(wallPlacement, /beginLayoutPlacementEdit/, 'player wall placement owns structural edit staging');
 assert.match(wallPlacement, /rootYaw = normalizeDegrees\([\s\S]{0,120}yawOf\(wallNormal\)/, 'mounted yaw must be independently derived from each half\'s own wall normal');
 assert.match(wallPlacement, /object\.rotYDeg = derived\.rotY/, 'normal-derived yaw must be copied back onto each ordinary furniture record');
 assert.match(wallPlacement, /PLAYER_STORE_SCHEMA_VERSION = 1/, 'wall placement storage schema must be stable across runtime version bumps');

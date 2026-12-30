@@ -136,7 +136,13 @@ assert.equal(helpersOf(enemy.portrait)[0].visible, false, 'not drawn when the po
 assert.equal(helpersOf(npc.portrait)[0].material.alphaTest, 0.5, 'raised alpha floor keeps faint fringes from cutting mist');
 const detail = occluder.snapshot().detail || occluder.snapshot().records || {};
 assert.ok('player' in detail && 'shoulder_pet_front' in detail, 'player and pet keep their historical diagnostic keys');
-npcPresent = false;
+const npcHelper = helpersOf(npc.portrait)[0], npcParent = npc.rootNode.parent;
+npcPresent = false; // Skipped by the enumeration (the view cull hides it mid-render) but still in the scene.
+for (let i = 0; i < 3; i++) { occluder.sync(); npcPresent = !npcPresent; }
+npcPresent = false; occluder.sync();
+assert.equal(helpersOf(npc.portrait)[0], npcHelper, 'a hidden character keeps the same helper instead of rebuilding it every frame');
+assert.equal(npcHelper.visible, false, 'and it is not drawn meanwhile');
+npcParent.remove(npc.rootNode);
 win.CloudForestFog.update(0.016);
 assert.equal(helpersOf(npc.portrait).length, 0, 'a character that leaves releases its helper');
 assert.equal(helpersOf(player.portrait).length, 1, 'others are kept');

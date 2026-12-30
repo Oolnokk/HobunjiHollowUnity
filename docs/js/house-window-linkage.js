@@ -7,9 +7,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.HouseWindowLinkage?.version) >= 16) return;
+  if (Number(window.HouseWindowLinkage?.version) >= 17) return;
 
-  const VERSION = 16; // Household-aware window bindings preserve compressed cabin exteriors and full-size interiors.
+  const VERSION = 17; // Household-aware window bindings preserve compressed cabin exteriors and full-size interiors.
   const WINDOW_KEYS = new Set(['simpleWindow', 'crossbarWindow', 'wideWindow']); // Only authored daylight-window furniture participates.
   const PEER_SUFFIX = ':house-window-peer'; // Deterministic suffix lets a primary decor id regenerate the same opposite-side id after load.
   const INTERIOR_SCALE = 2; // Legacy farmhouse fallback; cabins use their actual planner room rectangles.
@@ -405,8 +405,17 @@
   function exteriorSlotOccupied(binding, excludePrimaryId = null) {
     const wanted = exteriorSlotId(binding);
     if (!wanted) return true;
+    const run = resolveRun(binding), snapped = snapBindingToExteriorSlot(binding);
     return activePairRecords().some(record => {
       if (record.primaryId === excludePrimaryId) return false;
+      if (run?.piece?.homeId) {
+        // A neighboring structure can split the exposed run without moving
+        // its occupied compact cell. Compare physical slot centers, not run IDs.
+        const other = resolveRun(record.binding);
+        const otherSnapped = snapBindingToExteriorSlot(record.binding);
+        return !!otherSnapped && other?.pieceId === run.pieceId && other.side === run.side
+          && Math.abs(other.start + (other.end-other.start)*otherSnapped.u01 - (run.start + (run.end-run.start)*snapped.u01)) < 1e-5;
+      }
       return exteriorSlotId(record.binding) === wanted;
     });
   }
@@ -428,6 +437,73 @@
 
   function hasWindowForHome(homeId) {
     return activePairRecords().some(record => pieceById(record.binding?.pieceId)?.homeId === homeId);
+  }
+
+  function slotStillExposed(binding, runs) {
+    const run = resolveRun(binding), snapped = snapBindingToExteriorSlot(binding);
+    if (!run || !snapped) return false;
+    const center = run.start + (run.end - run.start) * snapped.u01;
+    const halfSlot = EXTERIOR_SLOT_TILES * exteriorHorizontalScale(run) * 0.5;
+    return runs.some(candidate => candidate.pieceId === run.pieceId && candidate.side === run.side
+      && candidate.start <= center - halfSlot + 1e-5 && candidate.end >= center + halfSlot - 1e-5);
+  }
+
+  // Entire cabin moves preserve its indoor coordinate origin and physical
+  // slot bindings. Stage only exterior primaries; the derived interior peers,
+  // their lights, furnishings, partitions and household fixtures do not move.
+  // The owner moving the structure does NOT get permission to edit its decor.
+  function beginCabinRelocation(homeId, dc, dr) {
+    if (!homeId || ![dc, dr].every(Number.isInteger)) return { ok:false, message:'Invalid cabin relocation.' };
+    const placements = wallApi()?.getAllPlayerPlacements?.() || {};
+    const runs = buildBoundaryRuns(); // One edit-time visibility snapshot; no new frame work.
+    const records = activePairRecords();
+    const visible = records.filter(record => slotStillExposed(record.binding, runs));
+    const owned = records.filter(record => pieceById(record.binding?.pieceId)?.homeId === homeId);
+    const snapshots = [];
+    for (const object of farmDeps?.interiorFurnitureObjects || []) {
+      if (!isWindowObject(object) || object.area !== 'farm' || !placements[object.id]) continue;
+      const placement = placements[object.id];
+      if (placement.houseWindowLink?.role === 'primary') continue;
+      const inferred = bindingFromPlacement('farm', placement, object.key);
+      const anchorPiece = builtPieces().find(piece => object.col >= piece.col && object.col < piece.col + piece.w
+        && object.row >= piece.row && object.row < piece.row + piece.h);
+      if (pieceById(inferred?.pieceId)?.homeId === homeId || anchorPiece?.homeId === homeId)
+        return { ok:false, message:'Wait until the cabin windows have finished restoring.' };
+    }
+    for (const record of owned) {
+      const object = findObject(record.primaryId), placement = placements[record.primaryId];
+      const resolved = placementForArea('farm', record.binding, record.key, placement?.baseTransform, placement?.normalOffset);
+      if (!object || !placement || !resolved || !slotStillExposed(record.binding, runs))
+        return { ok:false, message:'A cabin window needs a valid, exposed wall before moving.' };
+      const next = { ...clone(placement), ...resolved };
+      next.wallPoint[0] += dc; next.wallPoint[2] += dr;
+      if (Array.isArray(next.baseTransform?.position)) {
+        next.baseTransform.position[0] += dc; next.baseTransform.position[2] += dr;
+      }
+      snapshots.push({ object, placement:next, col:object.col, row:object.row });
+    }
+    let transaction = null; // The wall-placement owner stages primary metadata through the farm-save call.
+    return {
+      ok:true,
+      stage() {
+        const nextRuns = buildBoundaryRuns();
+        if (visible.some(record => !slotStillExposed(record.binding, nextRuns)))
+          return { ok:false, message:'That position would cover an existing household window.' };
+        if (!snapshots.length) return { ok:true };
+        const updates = Object.fromEntries(snapshots.map(s => [s.object.id, s.placement]));
+        transaction = wallApi()?.beginLayoutPlacementEdit?.(updates);
+        if (!transaction) return { ok:false, message:'Window placement is still being edited or could not be staged.' };
+        for (const { object, placement } of snapshots) {
+          object.col = Math.floor(placement.wallPoint[0]); object.row = Math.floor(placement.wallPoint[2]);
+        }
+        return { ok:true };
+      },
+      rollback() {
+        transaction?.rollback();
+        for (const { object, col, row } of snapshots) Object.assign(object, { col, row });
+      },
+      commit() { transaction?.commit(); },
+    };
   }
 
   function featureOverlapsWindow(piece, feature) {
@@ -657,7 +733,9 @@
     if (!sourcePlacement) return false;
     sourcePlacement.houseWindowLink = pairMetadata(primaryId, peerId, 'primary', normalizedBinding);
     await wallApi()?.setPlayerPlacement?.(primaryId, sourcePlacement, { notify: false, apply: true });
-    applyLinkedWindowVisualScale(object, normalizedBinding, await wallApi()?.loadAttachment?.(object.key));
+    const attachment = await wallApi()?.loadAttachment?.(object.key);
+    if (JSON.stringify(wallApi()?.getPlayerPlacement?.(primaryId)) !== JSON.stringify(sourcePlacement) || findObject(primaryId) !== object) return false;
+    applyLinkedWindowVisualScale(object, normalizedBinding, attachment);
 
     let peerObject = findObject(peerId);
     if (peerObject?.derivedLinkedWindow && !isObjectMeshSceneAttached(peerObject)) {
@@ -729,6 +807,7 @@
     let restoredAny = false; // Geometry rebuild waits until every surviving/migrated pair has been realigned.
     for (const [id, placement] of Object.entries(placements)) {
       const object = findObject(id);
+      if (JSON.stringify(wallApi()?.getPlayerPlacement?.(id)) !== JSON.stringify(placement)) continue; // A later structural edit supersedes this asynchronous restore snapshot.
       if (!isWindowObject(object) || object.derivedLinkedWindow) continue; // Only the one owned primary is an authoritative restore seed.
       const savedLink = placement?.houseWindowLink;
       if (savedLink && savedLink.role === 'primary' && savedLink.primaryId === id) {
@@ -919,6 +998,7 @@
     canShiftInteriorWindow,
     applyNewWindowPreview,
     hasWindowForHome,
+    beginCabinRelocation,
     featureOverlapsWindow,
     shiftInteriorWindow,
     snapExteriorPlayerPlacement,

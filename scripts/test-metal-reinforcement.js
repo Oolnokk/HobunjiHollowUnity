@@ -39,16 +39,19 @@ assert.equal(R.MATERIAL_BY_KEY.adamaercium.obtainable, false);
 
 // Walk every purchasable reforge from rank 1.
 let status = R.status('nativeCopper', { version: 3, rank: 0 }, keys);
-let steps = 0, ore = 0;
+let steps = 0, ore = 0, labor = 0; // Sum all attainable upgrade fees for the economy regression.
 for (let next; (next = R.next(status, { baseBars: 3 }));) {
   assert.equal(next.rank, status.rank + 1, 'never skips a rank');
   assert(next.multiplier > status.multiplier, 'each reforge improves power');
   assert.equal(next.bars, 3, 'each reforge consumes the original forge bar cost');
   assert(next.oreCount > 0 && next.gold > 0, 'each reforge costs ore and labor');
   assert.equal(R.materialForRank(next.rank).key, next.oreKey);
+  assert.equal(next.gold, Math.round(100 * 1.15 ** steps), 'each individual reforge compounds by 15%, rounded only at purchase');
+  labor += next.gold;
   ore += next.oreCount; steps++;
   status = R.status('nativeCopper', { version: 3, rank: next.rank }, keys);
 }
+assert.equal(labor, 11882, 'all attainable reforges cost 11,882 ganang in labor');
 assert.equal(steps, 21, 'rank 1 → 22 is 21 reforges while Adamaercium is sealed');
 assert.equal(ore, 195 - 15, 'Adamaercium ore (5 + 10) is the only unobtainable cost');
 assert.equal(status.displayRank, 22);
@@ -177,6 +180,10 @@ smith = makeSmith({ inventory: { ore_phosphorus: 5, bar_nativeCopper: 3, gold: 1
 smith.reforge('hatchet_nativeCopper');
 assert.equal(smith.gear.toolReinforcement.hatchet_nativeCopper.rank, 1, 'reforge advances one rank');
 assert.deepEqual([smith.inventory.ore_phosphorus, smith.inventory.bar_nativeCopper, smith.inventory.gold], [0, 0, 100 - R.REFORGE_LABOR_GOLD], 'ore, own-metal bars and labor consumed');
+smith = makeSmith({ inventory: { ore_phosphorus: 5, bar_nativeCopper: 3, gold: 99 } });
+smith.reforge('hatchet_nativeCopper');
+assert.equal(smith.gear.toolReinforcement.hatchet_nativeCopper.rank, 0, 'insufficient labor fee cannot advance rank');
+assert.deepEqual([smith.inventory.ore_phosphorus, smith.inventory.bar_nativeCopper, smith.inventory.gold], [5, 3, 99], 'insufficient labor fee consumes nothing');
 smith = makeSmith({ transactionOk: false, inventory: { ore_phosphorus: 5, bar_nativeCopper: 3, gold: 100 } });
 smith.reforge('hatchet_nativeCopper');
 assert.equal(smith.gear.toolReinforcement.hatchet_nativeCopper.rank, 0, 'failed save rolls the rank back');
@@ -184,6 +191,30 @@ assert.deepEqual([smith.inventory.ore_phosphorus, smith.inventory.bar_nativeCopp
 smith = makeSmith({ inventory: { bar_nativeCopper: 3, gold: 100 } });
 smith.reforge('hatchet_nativeCopper');
 assert.equal(smith.gear.toolReinforcement.hatchet_nativeCopper.rank, 0, 'a missing ore stack counts as zero');
+
+// Exercise the ordinary forge itself, including the exact-fee and duplicate guards.
+const forgeWallet = { gold: 499, bar_nativeCopper: 3 }; // One ganang below the new ordinary labor fee.
+const forgedGear = { tools: {} }; // Fresh character with no crafted weapon.
+const forgeWindow = { MetalReinforcement: R, setInterval: () => 1 };
+const forgeDocument = { getElementById: () => null, querySelector: () => null };
+vm.runInNewContext(shop, { window: forgeWindow, document: forgeDocument });
+forgeWindow.MetalCraftShop.init({
+  inventory: forgeWallet, UNLOCKED_TOOL_SHAPES: ['hatchet'], VERDIGRIS_METAL_KEYS: keys, METAL_DEFS: metalDefs,
+  TOOL_ITEM_DEFS: { hatchet_nativeCopper: { label: 'Copper Hatchet' } }, craftedToolItemKey: (shape, metal) => shape + '_' + metal,
+  metalBarItemKey: metal => 'bar_' + metal, getGearInventory: () => forgedGear,
+  clampInventoryStack() {}, setToolReinforcement() {}, saveGearInventory() {}, refreshMetalToolWorldTexture() {},
+  showToast() {}, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {},
+});
+forgeWindow.MetalCraftShop.__test.craftMetalTool('hatchet', 'nativeCopper');
+assert.deepEqual(forgeWallet, { gold: 499, bar_nativeCopper: 3 }, 'ordinary forge rejects insufficient labor');
+assert.equal(forgedGear.tools.hatchet_nativeCopper, undefined);
+forgeWallet.gold = 500;
+forgeWindow.MetalCraftShop.__test.craftMetalTool('hatchet', 'nativeCopper');
+assert.deepEqual(forgeWallet, { gold: 0, bar_nativeCopper: 0 }, 'ordinary forge consumes exactly 500 ganang and existing bars');
+assert.equal(forgedGear.tools.hatchet_nativeCopper, true);
+forgeWallet.gold = 500; forgeWallet.bar_nativeCopper = 3;
+forgeWindow.MetalCraftShop.__test.craftMetalTool('hatchet', 'nativeCopper');
+assert.deepEqual(forgeWallet, { gold: 500, bar_nativeCopper: 3 }, 'duplicate forge consumes nothing');
 
 assert(html.indexOf('js/metal-reinforcement.js') < html.indexOf('js/metal-craft-shop.js'), 'progression module loads before shop');
 assert(html.indexOf('js/metal-reinforcement.js') < html.indexOf('game.js?v='), 'progression module loads before game.js registers reforge ores');

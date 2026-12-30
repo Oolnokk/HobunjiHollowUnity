@@ -58,11 +58,7 @@ const downhill = shove();
 assert(downhill.actor._knockbackLedgeAir && downhill.sweep.x === 6.5*TILE, 'clear downhill shove enters native ledge transit');
 
 // The real sampler must preserve every cardinal probe, including offsets across cell boundaries.
-let bucketReads = 0; // Count index lookups to verify the open-ground shortcut.
-class CountingMap extends Map {
-  get(key) { bucketReads++; return super.get(key); }
-}
-const mesaContext = {window:{},Map:CountingMap};
+const mesaContext = {window:{}};
 vm.runInNewContext(fs.readFileSync('docs/js/zone-plateau-mesa.js','utf8'),mesaContext);
 const sample = mesaContext.window.ZonePlateauMesa.makeTerrainHeightSampler([{
   userData:{hobunjiGroundSurface:true},
@@ -72,9 +68,5 @@ for(let x=-.4;x<2.4;x+=.13)for(let z=-.4;z<2.4;z+=.17)for(const radius of [0,.32
   const top = Math.max(...[[x,z],[x-radius,z],[x+radius,z],[x,z-radius],[x,z+radius]].map(([sx,sz])=>sample(sx,sz)??-Infinity));
   assert.equal(sample.footprintTop(x,z,radius),Number.isFinite(top)?top:null);
 }
-bucketReads=0;
-assert.equal(sample.footprintTop(7.5,8.5,.32),null);
-assert.equal(bucketReads,1,'an empty footprint within one tile uses a single bucket lookup');
-bucketReads=0;
-assert.equal(sample.footprintTop(7.9,8.9,.32),null);
-assert.equal(bucketReads,3,'an empty footprint near two edges reads only the three touched buckets');
+assert.equal(sample.footprintTop(7.5,8.5,.32),null,'open ground inside one tile'); // The index is flat arrays now: there are no bucket lookups to count.
+assert.equal(sample.footprintTop(7.9,8.9,.32),null,'open ground near two tile edges');

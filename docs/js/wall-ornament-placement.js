@@ -7,9 +7,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.WallOrnamentPlacement?.version) >= 5) return;
+  if (Number(window.WallOrnamentPlacement?.version) >= 6) return;
 
-  const VERSION = 5; // v5 keeps reticle-native placement and mirrors solved wall-normal yaw into the ordinary furniture save field.
+  const VERSION = 6; // Structural layout edits stage their wall records until the authoritative farm save commits.
   const DEG = Math.PI / 180; // Shared degree/radian conversion for authored and map yaw values.
   const PLAYER_STORE_PREFIX = 'hobunji_wall_ornaments_v1:'; // Namespaces logical wall placement separately from the ordinary farm layout save.
   const PLAYER_STORE_SCHEMA_VERSION = 1; // Persisted placement schema is intentionally decoupled from runtime VERSION so code revisions never invalidate mounted furniture.
@@ -17,6 +17,8 @@
   const PLAYER_ALIAS_KEYS = new Set(['wallInnSign', 'wallGeneralStoreSign', 'wallTorch']); // Ordinary inventory-placeable keys shown by Furniture Placer.
   const moduleUrl = typeof document !== 'undefined' && document.currentScript?.src ? document.currentScript.src : ''; // Captured while currentScript still identifies this file.
   const docsBaseUrl = moduleUrl ? new URL('../', moduleUrl) : null; // Used to fetch authored furniture metadata from both game and tool URLs.
+  let layoutPlacementEdit = null; // Synchronous staged wall records visible to the authoritative farm-layout capture.
+  const committedSidecarFallbacks = new Map(); // A committed farm layout remains authoritative if its optional sidecar write fails.
   const attachmentCache = new Map(); // Reuses authored attachment metadata instead of refetching JSON for every placement.
   const playerPlacementListeners = new Set(); // Notifies linked wall systems after a player-owned logical wall placement changes.
   const playerPlacementRemovalListeners = new Set(); // Notifies linked wall systems before a mounted record is fully discarded.
@@ -291,9 +293,14 @@
     return `${PLAYER_STORE_PREFIX}${layoutKey}`;
   }
 
+  function rawPlayerStore(key) {
+    if (layoutPlacementEdit?.key === key) return layoutPlacementEdit.raw;
+    return committedSidecarFallbacks.get(key) ?? localStorage.getItem(key);
+  }
+
   function readPlayerStore() {
     try {
-      const parsed = JSON.parse(localStorage.getItem(playerStorageKey()) || 'null'); // Separate sidecar remains backward-compatible with every previous runtime revision.
+      const parsed = JSON.parse(rawPlayerStore(playerStorageKey()) || 'null'); // Separate sidecar remains backward-compatible with every previous runtime revision.
       if (parsed?.placements && typeof parsed.placements === 'object') {
         return Object.assign({}, parsed, { version: PLAYER_STORE_SCHEMA_VERSION, placements: parsed.placements }); // v1/v2/v3 runtime-written stores all use the same placement shape; never discard them because code VERSION changed.
       }
@@ -301,11 +308,65 @@
     return { version: PLAYER_STORE_SCHEMA_VERSION, placements: {} };
   }
 
+  function persistPlayerStoreRaw(key, raw, retainOnFailure = false) {
+    try {
+      localStorage.setItem(key, raw);
+      committedSidecarFallbacks.delete(key);
+      return true;
+    } catch (error) {
+      // A structural edit has already been saved in the primary layout.
+      // Keep the same records live until storage recovers or layout reload
+      // rehydrates them. Do not revert a successfully committed world.
+      if (retainOnFailure || committedSidecarFallbacks.has(key)) committedSidecarFallbacks.set(key, raw);
+      lastError = `wall store write: ${error?.message || error}`;
+      return false;
+    }
+  }
+
   function writePlayerStore(store) {
     try {
-      const normalized = Object.assign({}, store || {}, { version: PLAYER_STORE_SCHEMA_VERSION, placements: store?.placements && typeof store.placements === 'object' ? store.placements : {} }); // Future runtime bumps keep writing the stable storage contract.
-      localStorage.setItem(playerStorageKey(), JSON.stringify(normalized));
-    } catch (error) { lastError = `wall store write: ${error?.message || error}`; }
+      const normalized = Object.assign({}, store || {}, { version: PLAYER_STORE_SCHEMA_VERSION, placements: store?.placements && typeof store.placements === 'object' ? store.placements : {} }); // Stable sidecar schema.
+      const key = playerStorageKey(), raw = JSON.stringify(normalized);
+      if (layoutPlacementEdit?.key === key) { layoutPlacementEdit.raw = raw; return true; }
+      return persistPlayerStoreRaw(key, raw);
+    } catch (error) { lastError = `wall store write: ${error?.message || error}`; return false; }
+  }
+
+  // Stage an edit-time batch only. FarmEditor captures these records in the
+  // same durable layout as room coordinates; a rejected save leaves the
+  // original sidecar untouched. No callbacks or asynchronous writes occur
+  // until the caller explicitly commits.
+  function beginLayoutPlacementEdit(updates) {
+    if (layoutPlacementEdit || playerObject || !updates || typeof updates !== 'object') return null;
+    const key = playerStorageKey(), store = readPlayerStore();
+    const ids = Object.keys(updates);
+    for (const id of ids) {
+      if (!Object.hasOwn(store.placements, id) || !updates[id]?.wallPoint || !updates[id]?.wallNormal) return null;
+      store.placements[id] = clone(updates[id]);
+    }
+    const edit = { key, raw: JSON.stringify(store) };
+    layoutPlacementEdit = edit;
+    return {
+      rollback() { if (layoutPlacementEdit === edit) layoutPlacementEdit = null; },
+      commit() {
+        if (layoutPlacementEdit !== edit) return false;
+        layoutPlacementEdit = null;
+        persistPlayerStoreRaw(key, edit.raw, true); // The embedded farm layout is durable even if this optional cache fails.
+        if (key === playerStorageKey()) {
+          for (const id of ids) {
+            const object = placedObjectById(id);
+            if (!object?.mesh) continue;
+            const attachment = attachmentCache.get(sourceKeyFor(object.key, objectDef(object)));
+            try {
+              if (attachment) setMeshTransform(object, attachment, updates[id]);
+              else delete object.mesh.userData.wallOrnamentPlacementSignature; // Cold metadata is resolved by the existing restore pass.
+            } catch (error) { lastError = `wall layout visual ${id}: ${error?.message || error}`; }
+          }
+          syncStoredPlayerPlacements();
+        }
+        return true;
+      },
+    };
   }
 
   function isPlayerMounted(id) {
@@ -386,16 +447,18 @@
 
   async function applyStoredPlayerPlacement(object, placement) {
     const def = objectDef(object); // Alias metadata selects the canonical authored attachment JSON.
+    const key = playerStorageKey(), mesh = object?.mesh; // Guard pending metadata loads against a later layout transaction or character switch.
     const attachment = await loadAttachment(object?.key, def); // Async only on first encounter; cache makes subsequent restores immediate.
-    if (!attachment || !object?.mesh) return false;
+    if (!attachment || !mesh || object.mesh !== mesh || key !== playerStorageKey() || placedObjectById(object.id) !== object) return false;
     const signature = JSON.stringify(placement); // Compared before transform application to keep the low-frequency restore pass cheap.
+    if (JSON.stringify(getPlayerPlacement(object.id)) !== signature) return false;
     if (object.mesh.userData.wallOrnamentPlacementSignature === signature) return true;
     return !!setMeshTransform(object, attachment, placement);
   }
 
   function readRestoreSnapshot() {
     const key = playerStorageKey(); // World-specific namespace; never reuse another world's placement records.
-    const raw = localStorage.getItem(key); // Read once to detect direct writes/imports, including same-tab writes.
+    const raw = rawPlayerStore(key); // Read once to detect direct writes/imports and committed sidecar fallback.
     if (restoreStoreCache?.key === key && restoreStoreCache.raw === raw) return restoreStoreCache;
     const parsed = JSON.parse(raw || 'null');
     const entries = new Map(); // Precompute once per changed sidecar, not per timer tick or mesh.
@@ -697,6 +760,47 @@
     if (playerObject.mesh) playerObject.mesh.visible = true;
     playerPreviewValid = true;
     return true;
+  }
+
+  // Structural edits remap the same authored wall contact, tangent offsets
+  // and ordinary floor fallback through the full indoor room space. The
+  // clockwise quarter-turn matches the room planner and floor furniture.
+  function remapInteriorPlacement(placement, oldRoom, newRoom, rotate = false) {
+    const validPoint = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+    if (!validPoint(placement?.wallPoint) || !validPoint(placement?.wallNormal)
+        || !oldRoom || !newRoom || ![oldRoom.col, oldRoom.row, oldRoom.w, oldRoom.h, newRoom.col, newRoom.row, newRoom.w, newRoom.h].every(Number.isFinite)
+        || Math.hypot(placement.wallNormal[0],placement.wallNormal[2]) < 0.9) return null;
+    const transformPoint = point => {
+      const x = point[0] - oldRoom.col, z = point[2] - oldRoom.row;
+      return [newRoom.col + (rotate ? oldRoom.h - z : x), point[1], newRoom.row + (rotate ? x : z)];
+    };
+    const next = clone(placement);
+    next.wallPoint = transformPoint(next.wallPoint);
+    if (rotate) next.wallNormal = [-next.wallNormal[2], next.wallNormal[1], next.wallNormal[0]];
+    if (next.baseTransform?.position) {
+      if (!validPoint(next.baseTransform.position)) return null;
+      next.baseTransform.position = transformPoint(next.baseTransform.position);
+      if (rotate) next.baseTransform.rotY = normalizeDegrees(finite(next.baseTransform.rotY) - 90);
+    }
+    return { placement: next, anchor: playerAnchorCell(next, 'interior') };
+  }
+
+  // The canonical wall panels already account for partition corridors, doors
+  // and lintels. A room edit may not leave the mounting point in a doorway
+  // or in open air, even when the anchor tile remains inside the same room.
+  function supportsInteriorPlacement(placement, panels) {
+    if (!placement || !Array.isArray(panels)) return false;
+    // Stand-off distance is a visual adjustment, not the supporting surface.
+    const point = targetPoint({...placement,normalOffset:0}), normal = wallBasis(placement.wallNormal).normal;
+    return panels.some(panel => {
+      const yaw = finite(panel.rotationDeg?.[1]) * DEG;
+      const nx = Math.sin(yaw), nz = Math.cos(yaw);
+      const dx = point[0] - panel.position[0], dz = point[2] - panel.position[2];
+      return nx * normal[0] + nz * normal[2] > 0.9
+        && Math.abs(dx * nx + dz * nz) <= 0.22 // Real brick faces sit slightly in front of the canonical wall plane.
+        && Math.abs(dx * nz - dz * nx) <= panel.width * 0.5 - 0.025
+        && point[1] >= panel.position[1] + 0.025 && point[1] <= panel.position[1] + panel.height - 0.025;
+    });
   }
 
   function playerAnchorCell(placement, area) {
@@ -1118,6 +1222,8 @@
       runtimeReady: !!runtimeDeps,
       playerAdjusting: playerObject ? { id: playerObject.id, key: playerObject.key, mode: playerMode, reticlePreviewValid: playerPreviewValid, placement: clone(playerPlacement), attachmentSurfaceId: playerAttachment?.attachmentSurfaceId || null } : null,
       mountedPlayerIds: Object.keys(store.placements || {}),
+      layoutEditStaged: !!layoutPlacementEdit,
+      committedSidecarFallbackCount: committedSidecarFallbacks.size,
       restore: { ...restoreStats }, // Cumulative work and skips, available without DevTools.
       mapEditorInstalled,
       mapEditorArmedKey: mapEditorArmKey,
@@ -1133,6 +1239,10 @@
     isPlayerMounted,
     getPlayerPlacement,
     getAllPlayerPlacements,
+    beginLayoutPlacementEdit,
+    remapInteriorPlacement,
+    remapInteriorYaw: (yaw, rotate) => normalizeDegrees(finite(yaw) - (rotate ? 90 : 0)),
+    supportsInteriorPlacement,
     setPlayerPlacement,
     removePlayerPlacement,
     onPlayerPlacementChanged,

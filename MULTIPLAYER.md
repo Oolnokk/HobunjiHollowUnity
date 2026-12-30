@@ -694,10 +694,25 @@ exterior cabin ornaments, whole-cabin relocation with linked windows, and
 topology edits with mounted décor remain guarded until their transformations
 and save rollback are implemented. No new continuous simulation loop.
 
+**Stage 14 (implemented; draft):** The owner can relocate a whole cabin with
+linked windows, preserving its room-local interior, stable pair identities,
+chimneys, hearths, furniture and other households. A move that would cover an
+existing exposed window is refused. Ordinary interior wall mounts now follow
+their room's full-size translation and quarter-turn; all affected mounting
+points are checked against the canonical indoor wall panels before saving.
+An occupied/furnished room still cannot be demolished. Wall placement changes
+are staged with the authoritative farmhouse layout and only published to the
+optional sidecar after the layout save succeeds; a cache failure after a
+successful layout save retains the committed metadata. Tests exercise the real
+layout serializer, planner, wall bridge, and room-edit adapter, including
+rejected saves. No new per-frame work. Building an addition with mounts,
+individual room changes with linked windows or chimneys, cabin window offsets,
+and generic exterior cabin mounts remain guarded.
+
 Keep this PR in draft until the remaining behavior is tested.
 
 **Next stages (required before the offline feature is complete):**
-- Complete transactional relocation of mounted windows, wall decorations and architectural fixtures through whole-cabin and room layout edits; add checked interior window offsets and generic exterior wall mounts.
+- Complete linked-window and chimney relocation through individual room edits, validate mounted surfaces when adding rooms, and add checked interior window offsets and generic exterior wall mounts.
 - Playtest household visits, kinship, schedules and the existing active-family lifecycle in live cabin play; expand inactive child social/carry schedules.
 - Simulate all households (not just the selected character's RomanceSystem /
   RomanceFamily singleton), using member-scoped family states, a single NPC

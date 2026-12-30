@@ -9073,6 +9073,8 @@
         };
       });
     withLifeTotemLocales(workspace, settings.zoneMapId || 'generated', (settings.locales || []).find(l => l?.category === 'life_totem'));
+    map = null; // The export is a copy. Keeping the last zone's working tiles held ~17 MB for the rest of the session.
+    sightBlockerKeyCache = null;
     return workspace;
   }
 

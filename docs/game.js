@@ -5165,7 +5165,7 @@
       }
 
       function hasMountedCabinDecor(homeId) {
-        const placements = window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}; // Edit-time guard only; mounted transforms cannot yet follow topology changes.
+        const placements = window.WallOrnamentPlacement?.getAllPlayerPlacements?.() || {}; // Edit-time construction guard; new rooms can change existing wall support.
         return householdFurniture(homeId).some(obj => placements[obj.id] || obj.derivedLinkedWindow);
       }
       function beginCabinRoomEdit(entry, removing, rotating = false) {
@@ -5177,14 +5177,27 @@
         }).filter(occupant => homeIdAtInteriorCell(occupant.col,occupant.row) === entry.homeId); // Edit-time only; do not strand a sleeping or visiting NPC in an altered room.
         if (occupied.some(occupant => occupant.ownerId === entry.id && (removing || rotating)))
           return { ok: false, message: 'Wait until this room is empty of residents before changing it.' };
-        if (hasMountedCabinDecor(entry.homeId))
-          return { ok: false, message: 'Remove wall-mounted decorations in this cabin before changing its layout.' };
+        const wallApi = window.WallOrnamentPlacement;
+        const wallRecords = wallApi?.getAllPlayerPlacements?.() || {}; // One edit-time snapshot of the affected household's mount records.
+        const mounted = owned.filter(obj => obj.derivedLinkedWindow || wallRecords[obj.id]);
+        if (mounted.some(obj => obj.derivedLinkedWindow) || (mounted.length && !wallApi?.remapInteriorPlacement))
+          return { ok: false, message: 'Remove linked or unresolved wall decorations before changing this room.' };
         const room = interiorRoomRect(entry);
         const belongsToRoom = obj => obj.ownerPieceId === entry.id || (!obj.ownerPieceId && room
           && obj.col >= room.col && obj.col < room.col + room.w && obj.row >= room.row && obj.row < room.row + room.h);
         if (removing && owned.some(belongsToRoom))
           return { ok: false, message: 'Empty this room before demolishing it, including beds and attached furniture.' };
-        const snapshots = owned.filter(obj => !obj.tableAttachment).map(obj => ({
+        const mounts = [];
+        for (const obj of mounted) {
+          const owner = housePieces.find(piece => piece.id === obj.ownerPieceId) || housePieceOwningInteriorCell(obj.col,obj.row);
+          const origin = interiorRoomRect(owner);
+          if (!owner || owner.homeId !== entry.homeId || !origin || !wallApi.remapInteriorPlacement(wallRecords[obj.id], origin, origin))
+            return { ok:false, message:'A wall decoration needs a valid room-local mounting point before editing.' };
+          mounts.push({ obj, owner, origin, placement:wallRecords[obj.id], col:obj.col, row:obj.row, ownerPieceId:obj.ownerPieceId,
+            localCol:obj.localCol, localRow:obj.localRow, rotYDeg:obj.rotYDeg });
+        }
+        const mountedIds = new Set(mounted.map(obj => obj.id)); // Wall transforms are staged separately, not snapped by floor-furniture migration.
+        const snapshots = owned.filter(obj => !obj.tableAttachment && !mountedIds.has(obj.id)).map(obj => ({
           obj, ownerPieceId: obj.ownerPieceId, localCol: obj.localCol, localRow: obj.localRow, rotYDeg: obj.rotYDeg,
           yaw: obj.mesh.rotation.y,
         }));
@@ -5200,9 +5213,42 @@
           if (!Number.isFinite(obj.localCol)) obj.localCol = obj.col - origin.col;
           if (!Number.isFinite(obj.localRow)) obj.localRow = obj.row - origin.row;
         }
+        let mountTransaction = null; // Sidecar staging is committed only with the world layout.
         return {
           ok: true,
+          stage() {
+            if (!mounts.length) return { ok:true };
+            const layout = window.HousePieces.computeInteriorLayout(); // Edit-time only; use the same canonical floor and door panels as the renderer.
+            const panels = window.InteriorSceneBuilder?.buildWallPanels?.(layout.floorSet,layout.exitSet,INTERIOR_WALL_HEIGHT);
+            const updates = {}, records = [];
+            for (const snapshot of mounts) {
+              const nextRoom = interiorRoomRect(snapshot.owner);
+              const turn = rotating && snapshot.owner.id === entry.id;
+              const next = wallApi.remapInteriorPlacement(snapshot.placement,snapshot.origin,nextRoom,turn);
+              const anchor = next?.anchor;
+              if (!next || !anchor || interiorGrid[anchor.row]?.[anchor.col]?.type !== TileType.GRASS
+                  || homeIdAtInteriorCell(anchor.col,anchor.row) !== entry.homeId
+                  || anchor.col < nextRoom.col || anchor.col >= nextRoom.col + nextRoom.w
+                  || anchor.row < nextRoom.row || anchor.row >= nextRoom.row + nextRoom.h
+                  || !wallApi.supportsInteriorPlacement(next.placement,panels))
+                return { ok:false, message:'A mounted decoration would lose its wall surface or block a doorway.' };
+              updates[snapshot.obj.id] = next.placement;
+              records.push({ snapshot, nextRoom, anchor, yaw:wallApi.remapInteriorYaw(snapshot.rotYDeg,turn) });
+            }
+            mountTransaction = wallApi.beginLayoutPlacementEdit(updates);
+            if (!mountTransaction) return { ok:false, message:'The mounted decorations could not be staged.' };
+            for (const { snapshot, nextRoom, anchor, yaw } of records) {
+              Object.assign(snapshot.obj,{col:anchor.col,row:anchor.row,ownerPieceId:snapshot.owner.id,
+                localCol:anchor.col-nextRoom.col,localRow:anchor.row-nextRoom.row,
+                rotYDeg:yaw});
+            }
+            return { ok:true };
+          },
+          commit() { mountTransaction?.commit(); },
           restore() {
+            mountTransaction?.rollback();
+            for (const { obj,col,row,ownerPieceId,localCol,localRow,rotYDeg } of mounts)
+              Object.assign(obj,{col,row,ownerPieceId,localCol,localRow,rotYDeg});
             for (const snapshot of snapshots) {
               const { obj, ownerPieceId, localCol, localRow, rotYDeg, yaw } = snapshot;
               Object.assign(obj, { ownerPieceId, localCol, localRow, rotYDeg, _roomTransformDirty: true });
@@ -5219,6 +5265,7 @@
             }
             // The geometry callback has already realigned the room's furnishings. Never let automatic recovery dispose of them on a tentative edit.
             for (const obj of owned) {
+              if (mountedIds.has(obj.id)) continue; // Mounted objects are validated against their actual wall in stage().
               const size = decorativeFurnitureSize(obj.key, obj.rotYDeg || 0, obj);
               for (let r = Math.floor(obj.row + 1e-6); r < Math.ceil(obj.row + size.fd - 1e-6); r++) {
                 for (let c = Math.floor(obj.col + 1e-6); c < Math.ceil(obj.col + size.fw - 1e-6); c++) {
