@@ -226,7 +226,7 @@ function harness({ rock = null, furniture = null, wall = null, pit = null, start
     const frames = Math.ceil(seconds * 60);
     for (let i = 0; i < frames; i++) window.PlayerJump.tick(1 / 60);
   }
-  return { window, context, grid, player, input, advance, setArea: area => { activeArea = area; }, setCanJump: allowed => { canJump = !!allowed; } };
+  return { window, context, grid, scene, player, input, advance, setArea: area => { activeArea = area; }, setCanJump: allowed => { canJump = !!allowed; } };
 }
 
 {
@@ -920,4 +920,113 @@ console.log('player-jump ok');
   }
   assert(h.player.x>4.5*TILE,'movement across the arena advances horizontally');
   assert.equal(h.window.DevRandomRuin.groundLandings,2);
+}
+
+{
+  // Gorkunash regression: real bandstand/dancefloor/buffet recipes and records
+  // (shifted into the harness grid, relative geometry unchanged). Their
+  // aggregate cover circles must not trap supported walking or falling, while
+  // the buffet's precise parts still block and support.
+  const map = JSON.parse(read('docs/config/maps/hobunji_hollow_town.map.json'));
+  const decor = map.layouts.find(l => l.id === 'festival_gorkunash').decor;
+  const identity = (x, y, z) => [1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1];
+  function authoredRoot(h, tables, record, def, cx, cz, marker) {
+    const recipe = JSON.parse(read(`docs/config/furniture-authored/${record.key}.json`));
+    const root = { name: 'authored_furniture_' + record.key, visible: true, parent: h.scene, children: [],
+      position: { x: cx, y: 0, z: cz }, scale: { x: 1, y: 1, z: 1 },
+      matrixWorld: { elements: identity(cx, 0, cz) },
+      userData: { authoredFurnitureKey: record.key,
+        partById: new Map(recipe.parts.map(part => [part.id, part])),
+        ...(marker ? { townFestivalDeckId: marker } : {}) } };
+    root.userData.meshById = new Map(recipe.parts.map(part => {
+      const t = part.transform;
+      return [part.id, { parent: root, visible: true, userData: { authoredPart: part },
+        geometry: { boundingBox: { min: { x: -Math.abs(t.sx)/2, y: -Math.abs(t.sy)/2, z: -Math.abs(t.sz)/2 },
+          max: { x: Math.abs(t.sx)/2, y: Math.abs(t.sy)/2, z: Math.abs(t.sz)/2 } } },
+        matrix: { elements: identity(t.x, t.y, t.z) },
+        matrixWorld: { elements: identity(cx + t.x, t.y, cz + t.z) } }];
+    }));
+    h.scene.children.push(root);
+    tables.registerPlacement('town', { ...record, col: cx - def.fw/2, row: cz - def.fd/2 }, root, def);
+    return root;
+  }
+  function festivalHarness(start) {
+    let tables = null; // Filled after the real furniture modules load into the harness window.
+    const h = harness({ start, heightBlocked: (x, z, feetY) =>
+      !!tables?.blocksPlayerBox('town', x, z, .17, feetY) }); // Native height probe's precise-furniture channel.
+    h.setArea('town');
+    vm.runInNewContext(read('docs/js/player-furniture-collision.js'), h.context);
+    vm.runInNewContext(read('docs/js/furniture-table-system.js'), h.context);
+    tables = h.window.FurnitureTableSystem;
+    tables.init({});
+    return { h, tables };
+  }
+
+  const { h, tables } = festivalHarness({ x: 2.5, z: 3.5 });
+  const stage = decor.find(p => p.id === 'gorkunash_bandstand');
+  const dance = decor.find(p => p.id === 'gorkunash_dancefloor');
+  const buffet = decor.find(p => p.id === 'gorkunash_feast');
+  authoredRoot(h, tables, stage, { fw: 2, fd: 2, walkable: true }, 2.5, 3.5, 'festival-deck:town:' + stage.id);
+  authoredRoot(h, tables, dance, { fw: 2, fd: 2, walkable: true }, 7, 3.5, 'festival-deck:town:' + dance.id);
+  authoredRoot(h, tables, buffet, { fw: 4, fd: 1 }, 7, 6);
+  h.window.NearbyVolumeCollision.invalidate();
+  // The stage support registry's public contract: slab top only, inside its bounds.
+  h.window.HobunjiWalkableElevation = {
+    worldSurfaceTopAt(x, z, base, area, maxY = Infinity) {
+      return area === 'town' && Math.abs(x - 2.5) <= 1.876 && Math.abs(z - 3.5) <= 1.258 && .27 <= maxY ? .27 : base;
+    },
+  };
+  assert.equal(h.window.NearbyVolumeCollision.movementCoverNear(2.5, 3.5)
+    .filter(c => ['festivalStage', 'festivalDanceFloor'].includes(c.key)).length, 0,
+    'deck aggregate circles are not movement cover');
+  assert.equal(h.window.PlayerJump.canOccupyAir(4.8, 4.9, .2), true,
+    'dancefloor corner beside the buffet has no phantom collision');
+  assert(tables.blocksPlayerBox('town', 7, 6, .17, 0), 'buffet precise slab still blocks the body');
+  assert(Math.abs(tables.playerSupportAt('town', 7, 6, 1).y - .54) < 1e-9,
+    'buffet precise top still supports landing');
+
+  // Jump east off the bandstand: airborne travel across the dancefloor edge
+  // must not be trapped inside the stage aggregate (rail-height top).
+  h.player.physicalFeetY = .27;
+  h.input.x = 1;
+  assert(h.window.PlayerJump.start());
+  h.advance(1.5);
+  assert(h.player.x / TILE > 4.9, 'jumping off the bandstand clears its slab instead of trapping');
+  assert.equal(h.player._freeJump, null, 'bandstand walk-off lands back on ordinary ground');
+  assert(Math.abs(h.player.physicalFeetY) < .01, 'bandstand walk-off ends at ground height');
+
+  // Walk (not jump) north off the buffet table toward the dancefloor.
+  h.player.x = 7 * TILE; h.player.y = 6 * TILE;
+  h.player._freeJump = { area: 'town', phase: 'supported', feetY: .54, launchGround: .54,
+    vy: 0, vx: 0, vz: 0, elapsed: 0, source: 'free jump', safeX: 7, safeZ: 6 };
+  h.player.physicalFeetY = .54;
+  h.input.x = 0; h.input.y = -1;
+  h.advance(1.5);
+  assert(h.player.y / TILE < 5.2, 'walking off the buffet clears its slab instead of trapping');
+  assert.equal(h.player._freeJump, null, 'buffet walk-off lands back on ordinary ground');
+  assert(Math.abs(h.player.physicalFeetY) < .01, 'buffet walk-off ends at ground height');
+
+  // Rug is flat and walkable: its aggregate must not block airborne movement
+  // or supply phantom support. The overhead arch is NOT exempt: no precise
+  // part query replaces its circle (town arch meshes reparent under the span,
+  // so precise geometry never even registers), and exempting it would delete
+  // the posts' only jump-phase collision. Its aggregate staying is pre-existing.
+  const archHarness = festivalHarness({ x: 3, z: 3.5 });
+  const arch = decor.find(p => p.id === 'gorkunash_road_arch_0');
+  const archRoot = authoredRoot(archHarness.h, archHarness.tables, arch, { fw: 1, fd: 1, walkable: true }, 4.5, 3.5);
+  authoredRoot(archHarness.h, archHarness.tables, { id: 'test-rug', key: 'rug' },
+    { fw: 2, fd: 2, walkable: true }, 7.5, 6.5);
+  archHarness.h.window.NearbyVolumeCollision.invalidate();
+  assert.equal(archHarness.tables.hasPreciseRoot(archRoot, 4.5, 3.5, .17), false,
+    'arch is not aggregate-exempt (posts have no precise replacement query)');
+  assert.equal(archHarness.h.window.PlayerJump.canOccupyAir(7.5, 6.5, .1), true,
+    'rug aggregate does not block airborne movement');
+  assert.equal(archHarness.h.window.PlayerJump.lungeSupportAt(7.5, 6.5, 1).y, 0,
+    'rug aggregate supplies no phantom support');
+  archHarness.h.player.x = 7.5 * TILE; archHarness.h.player.y = 6.5 * TILE; // On the rug.
+  archHarness.h.input.x = 1;
+  assert(archHarness.h.window.PlayerJump.start());
+  archHarness.h.advance(1.2);
+  assert(archHarness.h.player.x / TILE > 8.2, 'jump travels across the rug');
+  assert.equal(archHarness.h.player._freeJump, null, 'rug jump lands on ordinary ground');
 }

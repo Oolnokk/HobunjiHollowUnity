@@ -444,7 +444,7 @@
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {
     // These standalone tools do not load the gameplay rig ledger. Share the
     // canonical compositor before any preview attaches its shoulder anchors.
-    handScripts.unshift(new URL('js/rig-transform-layers.js?v=20261215bowShoulderAudit3', docsBase).href);
+    handScripts.unshift(new URL('js/rig-transform-layers.js?v=20261230hab452af', docsBase).href);
   }
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time

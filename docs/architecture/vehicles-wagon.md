@@ -304,7 +304,8 @@ takes itself, its animal, load and riders to the other map and keeps driving (`j
 for the geometry, `seekRoadEnd`/`finishCrossing` in `wagon-prototype.js`). It uses the same travel spots and gates
 as walking. An unattended wagon never leaves. Co-op riders are not handled yet.
 
-**Looking over the side.** Walking up to a standing wagon climbs its side like a barricade's back ramp and pulls the
-camera in. Walking and dodging never cross the side; a knockback or melee lunge heading into it tumbles the player
-over (`js/wall-tumble.js`, also used by barricades), from outside into the bed or from the bed out, and an
-intentional jump clears it.
+**Looking over the side.** From inside the bed, walking to a side board of a standing wagon climbs it like a
+barricade's back ramp — the body rises until the hips are just over the boards — and pulls the camera in. The
+outside of the boards is plain solid wagon: no climb or peek from the ground. Walking and dodging never cross the
+side; a knockback or melee lunge that would carry past it throws the player out of the bed over it (`thrownOut`
+in `wagon-prototype.js`, launching through `js/wall-tumble.js`), and an intentional jump clears it.

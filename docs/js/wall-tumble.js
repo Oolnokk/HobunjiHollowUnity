@@ -1,5 +1,6 @@
 // Going over a low wall you have climbed up to look over (window.WallTumble): the back ramp of a barricade
-// (js/combat/battle-barricades.js) or the side of a wagon (js/vehicles/wagon-prototype.js).
+// (js/combat/battle-barricades.js). Wagon side boards are climbed from inside the bed, and the wagon throws a
+// rider over them itself (thrownOut in js/vehicles/wagon-prototype.js), so they are not a perch here.
 //
 // Walking and dodging stop at the top of the climb. Only three things carry the player over: a knockback, a melee
 // attack's lunge, or an intentional jump. Jumps are ordinary free jumps (js/player-jump.js); this file turns the
@@ -57,7 +58,7 @@
     const push = impulse(p, deps.TILE);
     if (!push) return false;
     const x = p.x / deps.TILE, z = p.y / deps.TILE;
-    const wall = window.BattleBarricades?.perchAt?.(deps.getCurrentArea(), x, z) || window.WagonPrototype?.sidePerchAt?.(x, z);
+    const wall = window.BattleBarricades?.perchAt?.(deps.getCurrentArea(), x, z);
     if (!wall || push.x * wall.dirX + push.y * wall.dirZ < TOWARD) return false;
     return launch(wall, push.cause);
   }

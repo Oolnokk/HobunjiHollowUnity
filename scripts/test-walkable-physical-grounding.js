@@ -3,6 +3,7 @@
 
 const assert = require('node:assert/strict'); // Runs the actual move-height functions without booting a WebGL world.
 const fs = require('node:fs'); // Reads production game and elevation modules, not duplicate test implementations.
+const vm = require('node:vm'); // Installs the real walkable-elevation owner so NPC footing runs production support selection.
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Checks normal movement, NPC footing and water behavior.
 const jump = fs.readFileSync('docs/js/player-jump.js', 'utf8'); // Checks jump launch and landing physics.
 const walkable = fs.readFileSync('docs/js/town-player-body-elevation-bridge.js', 'utf8'); // Checks real porch top selection and render-bridge removal.
@@ -42,19 +43,59 @@ const sampleActiveSurface = new Function('currentArea', '_isZoneArea', 'farmSurf
 );
 assert.equal(sampleActiveSurface(0.5, 0.5), 0.47, 'town standing ground includes smooth authored visual terrain, once');
 
-const npcGround = new Function('npcGridForArea', 'farmSurfaceYAtWorld', '_isZoneArea',
+// Real owner module + real game.js NPC footing functions. Town base terrain
+// is tile 0.1 + subtle 0.23 = 0.33 everywhere below.
+const npcWindow = {
+  PlayerBodyTransformComposer: { clearChannel() {}, getPlayerMesh: () => null, getVisualRoots: () => [] },
+  HobunjiTownSubtleElevation: { sampleHeightAt: () => 0.23 },
+  PlayerJump: { config: { maxStepUp: 0.25 } }, // Same step-up the player walking rule reads.
+};
+npcWindow.window = npcWindow;
+vm.runInNewContext(walkable, {
+  console, Map, Set, Promise, Math, Number, String, Object, Array, JSON,
+  window: npcWindow,
+  location: { search: '', pathname: '/docs/index.html' },
+  document: { readyState: 'complete', getElementById: () => null },
+}, { filename: 'town-player-body-elevation-bridge.js' });
+const walkableApi = npcWindow.HobunjiWalkableElevation;
+assert.ok(walkableApi?.npcSurfaceYAt, 'walkable elevation owner exposes NPC footing');
+// Stage deck spanning tiles x=0..2 (centres on-deck) but not their edges.
+walkableApi.registerBox({ minX: 0.2, maxX: 2.8, minZ: 0.2, maxZ: 0.8, baseY: 0, topY: 0.55 }, { id: 'test-stage' });
+// Overhead bridge deck no ground walker can step onto.
+walkableApi.registerBox({ minX: 5.2, maxX: 5.8, minZ: 0.2, maxZ: 0.8, baseY: 0, topY: 1.2 }, { id: 'test-overhead' });
+// Inn-stage-like deck 0.27 above base terrain: past the bare 0.25 step-up,
+// inside it once the owner's edge epsilon applies, as for the player.
+walkableApi.registerBox({ minX: 8.2, maxX: 8.8, minZ: 0.2, maxZ: 0.8, baseY: 0, topY: 0.6 }, { id: 'test-inn-stage' });
+
+const npcFooting = new Function('npcGridForArea', 'farmSurfaceYAtWorld', '_isZoneArea',
   'surfaceYAtWorld', 'tileSurfaceYInArea', 'window',
-  extract(game, '      function npcSurfaceY(', '      function resolveNpcSpawnPosition(') +
-  '\nreturn npcSurfaceY;')(
-  () => [[{ type: 'grass' }]], () => 0.2, () => false, () => 0.9, () => 0.1,
-  {
-    HobunjiTownSubtleElevation: { sampleHeightAt: () => 0.23 },
-    HobunjiWalkableElevation: { worldSurfaceTopAt: (_x, _z, baseY, _area, maxTopY = Infinity) =>
-      maxTopY >= 0.55 ? Math.max(baseY, 0.55) : baseY },
-  },
+  extract(game, '      function cardTerrainYAt(', '      function resolveNpcSpawnPosition(') +
+  '\nreturn { npcSurfaceY, npcSurfaceYAt };')(
+  () => [Array.from({ length: 10 }, () => ({ type: 'grass' }))],
+  () => 0.2, () => false, () => 0.9, () => 0.1, npcWindow,
 );
+const npcGround = npcFooting.npcSurfaceY;
+const npcGroundAt = npcFooting.npcSurfaceYAt;
 assert.equal(npcGround('town', 0, 0), 0.55, 'NPCs stand on absolute bridge/porch top, not base plus a relative lift');
 assert.equal(npcGround('farm', 0, 0), 0.55, "a supported farm NPC also uses the surface's true top");
+// Walking samples the actual XZ: beside the deck inside a tile whose centre
+// is on-deck, footing stays on terrain instead of floating at deck height.
+assert.equal(npcGroundAt('town', 0.05, 0.5, 0.33), 0.33, 'off-deck NPC is not lifted by its tile centre being on-deck');
+assert.equal(npcGroundAt('town', 2.95, 0.5, 0.33), 0.33, 'off-deck NPC past the far edge is not lifted either');
+// Equal XZ (or equal footing across a tile boundary) means equal height,
+// regardless of which tile each NPC is counted in or crossing order.
+assert.equal(npcGroundAt('town', 0.9, 0.5, 0.33), npcGroundAt('town', 1.1, 0.5, 0.33),
+  'NPCs side by side across a tile boundary on the same deck share one height');
+assert.equal(npcGroundAt('town', 1.5, 0.5, 0.33), 0.55, 'on-deck walker within step-up reaches the deck top');
+// Reachability ceiling: a ground walker under an overhead deck stays on
+// terrain; one already on that deck keeps it; placement still resolves it.
+assert.equal(npcGroundAt('town', 5.5, 0.5, 0.33), 0.33, 'ceiling prevents snapping up to an unreachable overhead top');
+assert.equal(npcGroundAt('town', 5.5, 0.5, 1.2), 1.2, 'NPC already on the overhead deck keeps its footing');
+assert.equal(npcGroundAt('town', 5.5, 0.5), 1.2, 'station placement on a deck resolves to the deck top');
+// Musician step-up: 0.27 deck over 0.33 base is reachable while walking
+// (0.25 step-up + owner edge epsilon, same as the player) and at the station.
+assert.equal(npcGroundAt('town', 8.5, 0.5, 0.33), 0.6, 'musician can step up onto the 0.27 inn-stage deck while walking');
+assert.equal(npcGroundAt('town', 8.5, 0.5), 0.6, 'musician station still reaches the deck top');
 
 const physicalJumpGround = new Function('deps', 'window', 'tileAt',
   extract(jump, '  function groundAt(', '  function coverAtTile(') + '\nreturn groundAt;')(
