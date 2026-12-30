@@ -684,8 +684,18 @@
   // How each room of a damaged fort has tipped; null in a tower, which leans its own way.
   function liesFor(mapId) {
     if (isTowerMapId(mapId) || !root.RuinedFortDamage) return null;
-    return root.RuinedFortDamage.rooms(planForMap(mapId), INTERIOR.rooms);
+    // Every floor-height query comes through here (camera, player and each bandit,
+    // many times a frame) and laying out the whole fort costs about 0.2 ms. The map
+    // id carries the seed; only the saved size and damage can change the answer.
+    const state = stateForMap(mapId), size = state?.size ?? 0, damage = state?.damage;
+    let known = liesCache.get(mapId);
+    if (!known || known.size !== size || known.damage !== damage) {
+      known = { size, damage, lies: root.RuinedFortDamage.rooms(planForMap(mapId), INTERIOR.rooms) };
+      liesCache.set(mapId, known);
+    }
+    return known.lies; // Shared: read only.
   }
+  const liesCache = new Map(); // mapId -> { size, damage, lies }
   // The interior as furnishers see it: also which wall of each room leans in over the floor.
   // Every lever inside this fort as { index, at: [col, row, wall] }: its own, and
   // any roof lever with no roof to stand on. `index` is the lever's saved number.
@@ -754,16 +764,16 @@
   const besideDoor = (interior, c, r, wall) => [...interior.doors, interior.exit].some(([x, y]) =>
     Math.abs(x - c) + Math.abs(y - r) < 2 || (wall === 'n' || wall === 's' ? Math.abs(x - c) <= 1 && Math.abs(y - r) <= 1 : Math.abs(y - r) <= 1 && Math.abs(x - c) <= 1));
 
-  const floorCache = new Map(); // mapId|falls -> corner heights
+  const floorCache = new Map(); // mapId -> { lies, heights }: corner heights, for as long as liesFor() gives the same answer
 
   function floorFor(mapId) {
-    const lies = liesFor(mapId), key = mapId + '|' + (lies ? lies.map(l => l.sx + ',' + l.sz).join() : '');
-    let heights = floorCache.get(key);
+    const lies = liesFor(mapId), known = floorCache.get(mapId);
+    let heights = known?.lies === lies ? known.heights : null;
     if (!heights) {
       const interior = interiorFor(mapId);
       const lean = isTowerMapId(mapId) ? leanFor(parseInt(mapId.slice(TOWER_PREFIX.length), 36) >>> 0) : null;
       heights = root.RuinedFortInterior.cornerHeights(mapId, interior.cols, interior.rows, areasFor(interior), lean, lies);
-      floorCache.set(key, heights);
+      floorCache.set(mapId, { lies, heights });
     }
     return heights;
   }

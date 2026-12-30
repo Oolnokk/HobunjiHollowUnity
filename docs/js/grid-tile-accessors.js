@@ -100,6 +100,18 @@
     const originX = bldg.gridX ?? bldg.col ?? 0;
     const originZ = bldg.gridZ ?? bldg.row ?? 0;
 
+    // Nearly every query is nowhere near this building. Only its bounds have to
+    // be current to say so; a tile inside them still goes through the full
+    // freshness check below.
+    const known = buildingFootprintCache.get(bldg);
+    if (known && (col < known.minCol || col > known.maxCol || row < known.minRow || row > known.maxRow)
+      && known.piece === piece && known.footprint === piece?.footprint && known.originX === originX && known.originZ === originZ
+      && known.rotation === (bldg.rotationDeg || bldg.rotation || 0)
+      && known.structuralLength === known.structuralCells.length && known.structuralCells === piece.footprint.cells) {
+      buildingFootprintCacheHits++;
+      return false;
+    }
+
     if (!piece?.footprint) return _buildingFootprintBbox(bldg, originX, originZ, col, row);
 
     const structuralCells = piece.footprint.cells || EMPTY_FOOTPRINT_CELLS;
@@ -112,7 +124,7 @@
     const porchCells = extensions.porches || EMPTY_FOOTPRINT_CELLS; // Included in authored bounds so structural cells rotate around the full piece.
     const porchStairCells = extensions.porchStairs || EMPTY_FOOTPRINT_CELLS; // Included in authored bounds while remaining walkable.
     const rotation = bldg.rotationDeg || bldg.rotation || 0;
-    const previous = buildingFootprintCache.get(bldg);
+    const previous = known;
     const cacheValid = previous
       && previous.piece === piece
       && previous.originX === originX
@@ -141,13 +153,19 @@
     const maxY = Math.max(...allBuildingCells.map(cell => cell.y));
     const width = maxX - minX + 1;
     const depth = maxY - minY + 1;
+    let minCol = Infinity, minRow = Infinity, maxCol = -Infinity, maxRow = -Infinity; // Bounds of the blocked tiles, for the early rejection above.
     const blocked = new Set(); // Queried by every subsequent collision check for this unchanged building footprint.
     for (const cell of collisionCells) {
       const rotated = rotateBuildingCollisionCell(cell.x - minX, cell.y - minY, width, depth, rotation);
-      blocked.add((originX + rotated.x) * 65536 + originZ + rotated.y);
+      const blockedCol = originX + rotated.x, blockedRow = originZ + rotated.y;
+      minCol = Math.min(minCol, blockedCol); maxCol = Math.max(maxCol, blockedCol);
+      minRow = Math.min(minRow, blockedRow); maxRow = Math.max(maxRow, blockedRow);
+      blocked.add(blockedCol * 65536 + blockedRow);
     }
     buildingFootprintCache.set(bldg, {
       piece,
+      footprint: piece.footprint,
+      minCol, minRow, maxCol, maxRow,
       originX,
       originZ,
       rotation,

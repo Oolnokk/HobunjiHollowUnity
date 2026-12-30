@@ -1042,9 +1042,12 @@
       : walker.root?.position;
     if (!location) return false;
     const distance = Math.hypot(location.x - target.x, location.z - target.z);
-    const obstructed = !babyAnchor && !walker._seatedStationKey && !target.seated
+    const inRange = distance <= state.settings.greetingRadiusTiles;
+    // Swept only for someone close enough to greet: a festival scan pairs every
+    // guest with every friend in town, and each sweep ran the whole way between them.
+    const obstructed = inRange && !babyAnchor && !walker._seatedStationKey && !target.seated
       && window.NpcPathfinding?.canNpcBeeline?.(walker.area,location.x,location.z,Math.floor(target.x),Math.floor(target.z),true) === false;
-    if (distance > state.settings.greetingRadiusTiles || obstructed) {
+    if (!inRange || obstructed) {
       state.proximity.delete(proximityKey);
       return false;
     }
