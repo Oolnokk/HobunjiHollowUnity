@@ -156,7 +156,7 @@
        Storage and IndexedDB before any actual game or save writer is loaded. -->
   <script src="js/precreator-arena.js?v=20261222h8f4e924"></script>
   <!-- Reset after the splash and storage guards, but before even the renderer reads a preference. -->
-  <script src="js/all-settings-reset.js?v=20261226hd8e13ab"></script>
+  <script src="js/all-settings-reset.js?v=20261230hcc4a7c0"></script>
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
        r128 compatibility layer). Built by scripts/three-vendor; see docs/architecture/webgpu-migration.md.
        WebGPU is preferred when the API is exposed; ?renderer=webgl (or localStorage hobunjiRenderer=webgl)
@@ -950,7 +950,7 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
-  <script src="js/vehicles/vehicle-defs.js?v=20261229h5b97e2c"></script>
+  <script src="js/vehicles/vehicle-defs.js?v=20261230h1ea2bab"></script>
   <script src="js/path-follow.js?v=0"></script> <!-- Mounts and wagons keep to paths when the reins are let go. -->
   <script src="js/vehicles/wagon-sim.js?v=20261229hf6277f1"></script>
   <script src="js/vehicles/wagon-deck.js?v=20261229h51d6fd9"></script>
@@ -965,6 +965,7 @@
   <script src="js/vehicles/wagon-workshop.js?v=1"></script> <!-- GTA-style 3D wagon editor in its own barn. -->
   <script src="js/dev-spawner.js?v=20261212h86eb655"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
+  <script src="js/camera-profiles.js?v=1"></script> <!-- Camera setting profiles (window.CameraProfiles): reins zoom/offsets, defaults + persistence; before game.js. -->
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
   <script src="js/ranged-held-view-deadzone.js?v=20261215pitchSafe2"></script> <!-- Reduces end-on crossbow viewing without changing its aim elevation (window.RangedHeldViewDeadzone); before game.js. -->
   <script src="js/dev-inspect-tools.js?v=20261224h0343dae"></script> <!-- Developer-only fly camera, enemy freeze and random dungeon jump (window.DevInspectTools); before game.js. -->
@@ -1082,7 +1083,7 @@
        parser-time dependencies after BorderTerrain: loading them indirectly
        from house-pieces.js ran the cliff adapter before BorderTerrain existed,
        so the adapter returned without ever wrapping the farm border build. -->
-  <script src="js/farm-path-bricks.js?v=20261205h42f5d05"></script>
+  <script src="js/farm-path-bricks.js?v=20261230h5a6fd68"></script>
   <script src="js/farm-border-cliff-edge.js?v=20261130farmRebase1"></script>
   <!-- Procedural den-cavern floor generation (window.CavernGenerator) —
        pure data generation, no scene-graph/window.* system reads at load
@@ -2525,6 +2526,40 @@
               <span id="settingShoulderSurfOffsetVValue" class="settings-slider-value">0.05</span>
             </div>
           </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Reins Zoom</div>
+              <div class="settings-desc">Camera distance while driving a wagon from the reins — separate from the regular Zoom above</div>
+            </div>
+            <select id="settingReinsZoom" style="font-size:12px;padding:5px 8px;background:rgba(255,255,255,.06);border:1px solid var(--border-bright);border-radius:6px;color:var(--text);align-self:center">
+              <option value="0.75">75%</option>
+              <option value="1" selected>100%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+              <option value="1.75">175%</option>
+              <option value="2">200%</option>
+            </select>
+          </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Reins Cam Offset — Horizontal</div>
+              <div class="settings-desc">Shifts the driving camera's framing left/right relative to the head, only while at the reins</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input type="range" id="settingReinsOffsetH" min="-1" max="1" step="0.05" value="0.70" style="align-self:center">
+              <span id="settingReinsOffsetHValue" class="settings-slider-value">0.70</span>
+            </div>
+          </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Reins Cam Offset — Vertical</div>
+              <div class="settings-desc">Raises/lowers the driving camera's framing relative to the head, only while at the reins</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input type="range" id="settingReinsOffsetV" min="-1" max="1" step="0.05" value="0.35" style="align-self:center">
+              <span id="settingReinsOffsetVValue" class="settings-slider-value">0.35</span>
+            </div>
+          </label>
           </div>
           <div data-ctrl-subtab id="settingsSection7" aria-label="Input">
           <label class="settings-row">
@@ -3416,7 +3451,7 @@
   <script src="js/romance-family.js?v=20261228hac7ea84"></script>
   <script src="js/romance-wedding.js?v=20261126h44c94f3"></script>
   <script src="js/hakaru-story-cutscenes.js?v=20261227hakaru1"></script> <!-- Namu'i/Taku'a friendship scenes: the argument and Spearhead's burnt paperwork. -->
-  <script src="js/npc-following.js?v=20261224hc89cbf5"></script>
+  <script src="js/npc-following.js?v=20261230hb7f2661"></script>
   <!-- Shared spouse kiss motion/height solver. Loads before RomanceSystem.init but after the player render/leg APIs. -->
   <script src="js/spouse-kiss-motion.js?v=20261230h48833ab"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="spouse-social"></script> <!-- Independently versioned, useful spouse dialogue and in-law relations. -->
@@ -3441,7 +3476,7 @@
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
-  <script src="js/banubu-snore.js?v=20261110banubuNightAudit3"></script>
+  <script src="js/banubu-snore.js?v=20261230h229ee9f"></script>
   <script src="js/ui-element-editor.js?v=20261112keyPack2"></script>
   <script src="js/controller-menu-dismissal.js?v=20261122ha0c2da7"></script> <!-- Shared legacy Close/Escape policy; load before controller navigation. -->
   <script src="js/controller-ui-nav.js?v=20261228hd1f4af4"></script>

@@ -237,6 +237,7 @@
     };
     state.lastDateRawDay[npcId] = rawDay();
     state.lastDatedNpcId = npcId; // The latest date replaces the prior partner even if it ends early.
+    window.NpcFollowing?.noteFollowersChanged?.(); // Wagon seating re-runs assignment for the new follower.
     say(findWalker(npcId), "I'd love to. Let's go together!");
     toast(`💕 You're on a date with ${npcName(npcId)} for ${num(cfg().dateDurationHours, 4)} hours.`, true);
     persist();
@@ -258,6 +259,7 @@
       say(walker, 'Right behind you!');
     }
     if (walker && mode === 'wait') walker.catchup = 1;
+    window.NpcFollowing?.noteFollowersChanged?.(); // Wait/follow flips wagon-seat eligibility.
     persist();
     return true;
   }
@@ -287,6 +289,7 @@
     const total = Math.round(date.romanceGained);
     debug.lastDateEnd = { npcId: date.npcId, reason, romanceGained: total, at: Date.now() };
     state.date = null;
+    window.NpcFollowing?.noteFollowersChanged?.(); // A seated date partner alights at the next stop.
     const name = npcName(date.npcId);
     const farewell = reason === 'expired' ? 'I had a lovely time. I should head home now.' : reason === 'dismissed-early' ? 'Oh… already? Alright then.' : 'Thanks for today. See you around!';
     say(walker, farewell, reason !== 'dismissed-early');

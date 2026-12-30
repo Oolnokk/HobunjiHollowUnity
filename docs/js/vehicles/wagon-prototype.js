@@ -7,6 +7,15 @@
   let rig = null;        // { area, sim, group, parts } while a wagon exists
   let seat = null;       // index into def.seats while the local player has the reins
   let passenger = null;  // ...or on another seat, which game.js runs as an ordinary sit.
+  // Follower NPCs claimed into passenger seats, index-aligned with def.seats
+  // (session state, never saved). Entry: { id, kind, walker, phase, t, from,
+  // spot, queued } with phase boarding|seated|alighting. The local player's
+  // seat/passenger scalars above remain their cache; every boarding, swap and
+  // prompt checks both, so a follower's seat is never silently stolen.
+  const occupants = [];
+  let seenFollowersVersion = -1; // NpcFollowing.followersVersion at last assignment pass.
+  let assignRetryAt = Infinity;  // Next catch-up assignment retry (far follower / tipped wagon).
+  const followerModes = new Map(); // id -> mode, rebuilt only when the version changes.
   let selfQuery = 0;     // Set while the wagon asks the world about ground: its own body is not an obstacle to it.
   let deck = null;       // js/vehicles/wagon-deck.js state while the local player is up and walking in the bed
   // Cargo spots in the bed, wagon-local; each holds one physical burden (js/shattercasks.js). Set by the chassis file.
@@ -118,7 +127,7 @@
     return !tile || !!window.MapBoundaryGuard?.isBoundaryTile?.(tile);
   };
   const sealed = (x, z, r) => sealedTile(x - r, z - r) || sealedTile(x + r, z - r) || sealedTile(x - r, z + r) || sealedTile(x + r, z + r);
-  const env = { blocked, sealed, wall, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)), ground: groundY, rock: rockAt };
+  const env = { blocked, sealed, wall, onRoad: (x, z) => deps.isRoadTile(tileType(x, z)) || !!deps.isPavedRoadAt?.(x, z), ground: groundY, rock: rockAt }; // Farm exit corridor is paved, not PATH tiles (js/farm-path-bricks.js).
 
   // ── Model ────────────────────────────────────────────────────────
   // Built from furniture parts (ProceduralFurniture.buildPartMesh): every face is flat, so each gets one inked PNG
@@ -469,7 +478,7 @@
     const K = window.CharacterVisuals?.KINDS;
     if (!K) return;
     window.CharacterVisuals.forEachCharacter(rig.area, (kind, root, entity) => {
-      if (entity === rig.animal) return;
+      if (entity === rig.animal || entity?._wagonSeatIndex != null) return; // Seated followers ride inside the body boxes.
       if (kind === K.NPC) step(root.position.x, root.position.z, 0.22, (x, z) => { root.position.x = x; root.position.z = z; });
       else if (Number.isFinite(entity?.x) && Number.isFinite(entity?.y)) step(entity.x / T, entity.y / T, 0.3, (x, z) => { entity.x = x * T; entity.y = z * T; });
     }, K && [K.NPC, K.ENEMY, K.CREATURE, K.COMPANION]);
@@ -644,6 +653,7 @@
   }
   // Take the wagon out of the scene, without forgetting where the farm's wagon is parked.
   function unload() {
+    clearOccupants(true); // Followers step down beside the wagon before it leaves the world.
     if (aboard() && !leave()) { seat = null; passenger = null; deck = null; syncClaims(); }
     if (rig) {
       rig.audio.stop();
@@ -805,12 +815,199 @@
   const seatBox = (at, half, up) => ({ min: { x: at.x - half, y: at.y - half, z: at.z - half }, max: { x: at.x + half, y: at.y + up, z: at.z + half } });
   function aimedReins(px, pz) {
     const index = def().seats.findIndex(s => s.drives);
-    if (index < 0 || seat === index) return null;
+    if (index < 0 || seat === index || occupants[index]) return null;
     const at = seatWorld(index);
     if (Math.hypot(at.x - px, at.z - pz) > REINS_REACH) return null;
     if (window.InteractionTargeting?.focusCandidates([{ index, at, box: seatBox(at, 0.55, 0.9) }], 40)?.candidate) return index;
     const aim = deps.aimPoint?.();
     return aim && Math.hypot(at.x - aim.x, at.z - aim.z) < REINS_AIM ? index : null;
+  }
+
+  // ── Follower passengers ──────────────────────────────────────────
+  // Taking the reins seats following NPCs (NpcFollowing.followers: date
+  // partner first, then companions in follow order) into free passenger
+  // seats in def order; extras keep following on foot. Assignment is
+  // event-driven (reins-take, followersVersion change, a seat freeing, a
+  // throttled catch-up retry) — never a per-frame scan. Cargo never blocks
+  // a seat: cargo spots sit behind the rear bench.
+  const PASSENGER_BOARD_SECONDS = 0.45; // Player sit-in is 0.35 s; NPCs hop in a touch slower.
+  const PASSENGER_BOARD_RANGE = 6.5;    // Tiles from the seat; farther followers catch up on foot first.
+  const PASSENGER_ALIGHT_SPEED = 0.3;   // Never eject at speed: exits queue until the wagon settles.
+  const passengerSeatAt = { x: 0, y: 0, z: 0 }; // Scratch, reused every pin.
+  const passengerSeatRaw = { x: 0, y: 0, z: 0 };
+  const seatOccupied = index => seat === index || passenger === index || !!occupants[index];
+  function passengerSeatFor(id) {
+    if (!rig) return null;
+    const index = occupants.findIndex(o => o?.id === id);
+    if (index < 0) return null;
+    const at = seatWorld(index);
+    return { area: rig.area, c: Math.floor(at.x), r: Math.floor(at.z), pose: 'sit',
+      activity: 'riding in the wagon', stationId: 'wagon-seat:' + def().seats[index].id,
+      run: false, overrideOwner: 'wagon-passengers' };
+  }
+  function refreshFollowerModes() {
+    const version = window.NpcFollowing?.followersVersion ?? 0;
+    if (version === seenFollowersVersion) return false;
+    seenFollowersVersion = version;
+    followerModes.clear();
+    for (const f of window.NpcFollowing?.followers?.() || []) followerModes.set(f.id, f.mode);
+    return true;
+  }
+  function assignFollowers() {
+    if (!rig || !driving() || rig.area !== deps.getCurrentArea() || crossing || rig.pendingUnhitch) return;
+    refreshFollowerModes();
+    if (Math.abs(rig.sim.roll) > 0.3) { assignRetryAt = performance.now() + 500; return; } // Passenger seats need a level wagon.
+    assignRetryAt = Infinity;
+    for (const follower of window.NpcFollowing?.followers?.() || []) {
+      if (follower.mode !== 'follow') continue;
+      if (occupants.some(o => o?.id === follower.id)) continue;
+      const index = def().seats.findIndex((s, i) => !s.drives && !seatOccupied(i));
+      if (index < 0) return; // No room: extras keep following on foot.
+      const walker = deps.findWalker?.(follower.id);
+      if (!walker?.root || walker.area !== rig.area || walker.animalDef
+        || walker.rec?.dead || walker.rec?.deceased || walker.rec?.talkOnly) continue;
+      const at = seatWorld(index), pos = walker.root.position;
+      if (Math.hypot(at.x - pos.x, at.z - pos.z) > PASSENGER_BOARD_RANGE) {
+        assignRetryAt = performance.now() + 500; // Catch-up boarding once they're in range and we slow down.
+        continue;
+      }
+      occupants[index] = { id: follower.id, kind: follower.kind, walker, phase: 'boarding', t: 0,
+        from: { x: pos.x, y: pos.y, z: pos.z }, spot: null, queued: false,
+        scheduleTarget: { area: rig.area, c: Math.floor(at.x), r: Math.floor(at.z), pose: 'sit',
+          activity: 'riding in the wagon', stationId: 'wagon-seat:' + def().seats[index].id,
+          run: false, overrideOwner: 'wagon-passengers' } };
+      walker._wagonSeatIndex = index;
+      walker.catchup = 1;
+      window.FurnitureTableSystem?.setSeatTarget?.(follower.id, null);
+    }
+  }
+  function releaseOccupant(index) {
+    const entry = occupants[index];
+    if (!entry) return;
+    occupants[index] = null;
+    const walker = entry.walker;
+    if (walker && walker._wagonSeatIndex === index) {
+      walker._wagonSeatIndex = null;
+      walker._seatedPose = undefined;
+      if (String(walker._seatedStationKey || '').startsWith('wagon-seat:')) walker._seatedStationKey = null;
+      walker.resetRouteState?.();
+    }
+    assignRetryAt = 0; // A freed seat can take the next follower on the next pass.
+  }
+  // Open ground beside the wagon near a seat, staggered longitudinally so
+  // several followers don't stack on one spot.
+  function passengerAlightSpot(index) {
+    const s = def().seats[index], a = axle(rig.sim), h = rig.sim.wagonHeading;
+    const side = s.right < 0 ? -1 : 1;
+    for (const dist of [1.5, 2.2, 3]) {
+      for (const sign of [side, -side]) {
+        const x = a.x + Math.cos(h) * s.fwd - Math.sin(h) * sign * dist;
+        const z = a.z + Math.sin(h) * s.fwd + Math.cos(h) * sign * dist;
+        if (!blocked(x, z, 0.3, a.x, a.z)) return { x, z };
+      }
+    }
+    const at = seatWorld(index);
+    return { x: at.x, z: at.z };
+  }
+  function clearOccupants(placeBeside) {
+    for (let index = 0; index < occupants.length; index++) {
+      const entry = occupants[index];
+      if (!entry) continue;
+      if (placeBeside && rig && entry.walker?.root && entry.walker.area === rig.area
+        && rig.area === deps.getCurrentArea()) {
+        const spot = passengerAlightSpot(index);
+        entry.walker.root.position.x = spot.x;
+        entry.walker.root.position.z = spot.z;
+        entry.walker.root.position.y = deps.surfaceY(spot.x, spot.z);
+      }
+      releaseOccupant(index);
+    }
+  }
+  // Per-frame validation is O(occupants) with no allocation: queue or start
+  // alighting, drop stale claims, and re-run assignment only on events.
+  function updatePassengers() {
+    if (!rig) return;
+    const changed = refreshFollowerModes();
+    const settled = !crossing && Math.abs(rig.sim.speed) < PASSENGER_ALIGHT_SPEED
+      && Math.abs(rig.sim.roll) <= 0.3 && !rig.sim.air;
+    for (let index = 0; index < occupants.length; index++) {
+      const entry = occupants[index];
+      if (!entry) continue;
+      const walker = entry.walker;
+      if (!walker?.root || walker.rec?.dead || walker.rec?.deceased
+        || (walker.area !== rig.area && !crossing)) { releaseOccupant(index); continue; }
+      // Alight when the player leaves the reins, the follower stops
+      // following (dismiss/wait/date end), or combat starts at a stop —
+      // a moving wagon is the cover, so combat never ejects at speed.
+      const desired = !driving() || followerModes.get(entry.id) !== 'follow'
+        || (!!deps.isCombatActive?.() && settled);
+      entry.queued = desired && !settled;
+      if (desired && settled && entry.phase !== 'alighting') {
+        entry.phase = 'alighting'; entry.t = 0;
+        entry.from = { x: walker.root.position.x, y: walker.root.position.y, z: walker.root.position.z };
+        entry.spot = passengerAlightSpot(index);
+      } else if (!desired && entry.phase === 'alighting') {
+        entry.phase = 'boarding'; entry.t = 0; // Player retook the reins: climb back in.
+        entry.from = { x: walker.root.position.x, y: walker.root.position.y, z: walker.root.position.z };
+        entry.spot = null;
+      }
+    }
+    if (driving() && (changed || performance.now() >= assignRetryAt)) assignFollowers();
+  }
+  const smooth01 = t => t * t * (3 - 2 * t);
+  function passengerRootTarget(index, walker, out) {
+    seatWorldInto(index, out);
+    const posterior = Number(walker.legs?.standingPosteriorY);
+    const scaleY = Number(walker._npcCharacterRigRoot?.scale?.y);
+    out.y -= Number.isFinite(posterior) && posterior > 0
+      ? posterior * (Number.isFinite(scaleY) && scaleY > 0 ? scaleY : 1) : 0.32;
+    return out;
+  }
+  // Walker-update early return (mirrors FamilyBabyFollow): the wagon owns a
+  // claimed follower's root, seated pose and facing until they alight.
+  function updatePassengerWalker(walker, dt) {
+    const index = walker?._wagonSeatIndex;
+    if (index == null || !rig) return false;
+    const entry = occupants[index];
+    if (!entry || entry.walker !== walker || !walker.root) return false;
+    const pos = walker.root.position;
+    const at = passengerRootTarget(index, walker, passengerSeatAt);
+    const seatY = seatWorldInto(index, passengerSeatRaw).y;
+    if (entry.phase === 'boarding') {
+      entry.t += dt / PASSENGER_BOARD_SECONDS;
+      const k = smooth01(Math.min(1, entry.t));
+      pos.x = entry.from.x + (at.x - entry.from.x) * k;
+      pos.y = entry.from.y + (at.y - entry.from.y) * k;
+      pos.z = entry.from.z + (at.z - entry.from.z) * k;
+      if (entry.t >= 1) entry.phase = 'seated';
+    } else if (entry.phase === 'alighting' && !crossing
+      && Math.abs(rig.sim.speed) < PASSENGER_ALIGHT_SPEED) {
+      entry.t += dt / PASSENGER_BOARD_SECONDS;
+      const k = smooth01(Math.min(1, entry.t));
+      const groundY = deps.surfaceY(entry.spot.x, entry.spot.z);
+      pos.x = entry.from.x + (entry.spot.x - entry.from.x) * k;
+      pos.y = entry.from.y + (groundY - entry.from.y) * k;
+      pos.z = entry.from.z + (entry.spot.z - entry.from.z) * k;
+      if (entry.t >= 1) { releaseOccupant(index); return true; }
+    } else {
+      pos.x = at.x; pos.y = at.y; pos.z = at.z; // Seated pin (also pauses alighting at speed).
+    }
+    entry.seatedPose ||= { seatY: 0, normalDeg: 0, footprintHalfDepth: 0.18, anchorZ: 0 };
+    entry.seatedPose.seatY = seatY;
+    walker._seatedPose = entry.seatedPose;
+    walker._seatedStationKey = 'wagon-seat:' + def().seats[index].id;
+    walker._moveSpeedTiles = 0;
+    entry.scheduleTarget.area = rig.area;
+    entry.scheduleTarget.c = Math.floor(pos.x);
+    entry.scheduleTarget.r = Math.floor(pos.z);
+    walker.currentScheduleTarget = entry.scheduleTarget;
+    walker.applyFacingDeadzone?.(-(rig.sim.wagonHeading - (def().seats[index].yaw || 0)) + Math.PI / 2, 1);
+    walker.legs?.update?.(dt, 0, false, walker._seatedPose);
+    if (walker.groundShadow) {
+      walker.groundShadow.position.y = deps.surfaceY(pos.x, pos.z) - pos.y + 0.02;
+    }
+    walker._legsPrevX = pos.x; walker._legsPrevZ = pos.z;
+    return true;
   }
   function aimedSeat() {
     const p = deps.player, px = p.x / deps.TILE, pz = p.y / deps.TILE;
@@ -819,7 +1016,7 @@
     // A sideways wagon can still be driven; only ordinary seating needs a level bed.
     if (Math.abs(rig.sim.roll) > 0.3) return null;
     const near = def().seats.map((s, index) => ({ index, at: seatWorld(index) }))
-      .filter(c => Math.hypot(c.at.x - px, c.at.z - pz) <= SEAT_REACH);
+      .filter(c => !occupants[c.index] && Math.hypot(c.at.x - px, c.at.z - pz) <= SEAT_REACH);
     if (!near.length) return null;
     for (const c of near) c.box = seatBox(c.at, 0.25, 0.45);
     const hit = window.InteractionTargeting?.focusCandidates(near, 40)?.candidate;
@@ -848,12 +1045,14 @@
   }
   function takeSeat(index) {
     if (!rig || rig.area !== deps.getCurrentArea() || seated() || !def().seats[index]) return { ok: false, message: 'Cannot sit right now.' };
+    if (occupants[index]) return { ok: false, message: 'That seat is taken.' };
     if (def().seats[index].drives) {
       if (deps.player._freeJump) window.PlayerJump?.release?.('took the reins');
       deck = null; seat = index;
       heldBack = 0; presses = {}; tipped = false;
       intent = rig.sim.heading; rebase = true;
       syncClaims(); placeRider(); refreshHud();
+      assignFollowers(); // Following NPCs hop into free passenger seats.
       return { ok: true, message: 'You take the reins.' };
     }
     if (Math.abs(rig.sim.roll) > 0.3) return { ok: false, message: 'Wait until the wagon levels.' };
@@ -1099,19 +1298,19 @@
     refreshHud();
   }
 
-  function seatWorld(index = seatIndex()) {
+  function seatWorldInto(index, out) {
     const s = def().seats[index], a = axle(rig.sim), h = rig.sim.wagonHeading;
     const tilt = Math.sin(rig.parts.wagon.rotation.z) * s.fwd; // Riders see-saw with the bed.
     const height = s.height - rig.parts.drop;
     const roll = rig.sim.roll + rig.sim.rockRoll, beam = def().beamHeight, up = height - beam;
     const right = up * Math.sin(roll) + s.right * Math.cos(roll); // ...and swing round with it.
     const lift = up * Math.cos(roll) - s.right * Math.sin(roll) - up + 0.35 * Math.abs(Math.sin(rig.sim.roll));
-    return {
-      x: a.x + Math.cos(h) * s.fwd - Math.sin(h) * right,
-      z: a.z + Math.sin(h) * s.fwd + Math.cos(h) * right,
-      y: (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + height + tilt + lift + (rig.shake || 0),
-    };
+    out.x = a.x + Math.cos(h) * s.fwd - Math.sin(h) * right;
+    out.z = a.z + Math.sin(h) * s.fwd + Math.cos(h) * right;
+    out.y = (rig.sim.lift[2].y ?? deps.surfaceY(a.x, a.z)) + height + tilt + lift + (rig.shake || 0);
+    return out;
   }
+  function seatWorld(index = seatIndex()) { return seatWorldInto(index, { x: 0, y: 0, z: 0 }); }
   const braced = () => standing() && Math.abs(rig.sim.roll) > 0.3; // Tipping through a gap: hang on until it levels.
   function riderWorld() {
     if (seated()) return seatWorld();
@@ -1151,6 +1350,7 @@
     landed = 0; heldBack = 0; presses = {}; tipped = false;
     intent = best.heading; rebase = true;
     pose(0);
+    for (const entry of occupants) if (entry) { entry.phase = 'seated'; entry.spot = null; }
     trackCargo(true);
     placeRider();
     deps.faceCameraAlong(best.heading);
@@ -1170,6 +1370,35 @@
     if (index < 0) return false;
     return leaveSeatFor(() => { passenger = null; return takeSeat(index).ok; }, true);
   }
+  // Seat swapping from the hold-X wheel, from any seat including the reins. One guard for option
+  // generation and execution: destination exists, isn't the current seat, no crossing/unhitch in
+  // flight, and passenger destinations need a level wagon (the reins stay reachable while tipped,
+  // matching boarding). Cargo never blocks a swap: cargo spots sit behind the rear bench and a
+  // direct swap never enters the bed. A follower's seat is never a swap
+  // destination: it simply doesn't appear on the wheel.
+  function canSwapTo(index) {
+    return !!rig && rig.area === deps.getCurrentArea() && seated() && !!def().seats[index]
+      && index !== seatIndex() && !occupants[index] && !crossing && !rig.pendingUnhitch
+      && (def().seats[index].drives || Math.abs(rig.sim.roll) <= 0.3);
+  }
+  function swapSeat(index) {
+    if (!canSwapTo(index)) return false; // Validate the destination before leaving the current seat.
+    const from = seatIndex(), wasDriving = riding();
+    if (passenger !== null) { deps.endMovingSeat(); passenger = null; }
+    else { seat = null; presses = {}; tipped = false; heldBack = 0; } // Cruising/boost survive: the animal carries on.
+    if (takeSeat(index).ok) return true;
+    // beginMovingSeat refused (dialogue/harvest/mounted): restore the old seat rather than
+    // leaving the player aboard but seatless, which would drop them out of wagon update.
+    if (wasDriving) { seat = from; syncClaims(); placeRider(); refreshHud(); }
+    else if (!takeSeat(from).ok) intoBed(from);
+    return false;
+  }
+  const seatSwapOptions = () => def().seats
+    .map((s, index) => ({ s, index }))
+    .filter(({ index }) => canSwapTo(index))
+    .map(({ s, index }) => s.drives
+      ? { id: 'reins', icon: '🛞', label: 'Take reins', run: () => swapSeat(index) }
+      : { id: `seat:${s.id}`, icon: '💺', label: `Sit: ${s.label}`, run: () => swapSeat(index) });
 
   // ── Riding controls ──────────────────────────────────────────────
   // Holding Action 3 aboard opens the shared command wheel; Dodge and Jump are the mount's accelerate and jump.
@@ -1178,14 +1407,14 @@
       owner: WHEEL_OWNER, debugId: WHEEL_OWNER, lockReason: 'Choosing a wagon action',
       centerLabel: () => 'Wagon',
       blocked: () => !seated(),
-      options: () => !riding() ? [
-        ...(seat === null ? [{ id: 'reins', icon: '🛞', label: 'Take reins', run: takeReins }] : []),
-        { id: 'off', icon: '🦶', label: 'Hop off', run: () => leaveSeatFor(leave) },
-      ] : [
-        { id: 'off', icon: '🦶', label: 'Hop off', run: leave },
-        { id: 'unstuck', icon: '🧭', label: 'Unstuck', run: unstick },
-        ...(rig?.record ? [] : [{ id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft }]),
-        ...(!rig?.record || deps.canSummon() ? [{ id: 'remove', icon: '✖', label: rig?.record ? 'Send home' : 'Remove', run: remove }] : []),
+      options: () => [
+        ...seatSwapOptions(),
+        { id: 'off', icon: '🦶', label: 'Hop off', run: () => riding() ? leave() : leaveSeatFor(leave) },
+        ...(riding() ? [
+          { id: 'unstuck', icon: '🧭', label: 'Unstuck', run: unstick },
+          ...(rig?.record ? [] : [{ id: 'swap', icon: '🐾', label: 'Swap animal', run: nextDraft }]),
+          ...(!rig?.record || deps.canSummon() ? [{ id: 'remove', icon: '✖', label: rig?.record ? 'Send home' : 'Remove', run: remove }] : []),
+        ] : []),
       ],
     };
   }
@@ -1437,6 +1666,18 @@
     landed = 0; heldBack = 0; presses = {}; tipped = false; pathFollower.caught = false;
     intent = place.heading; rebase = true; carry.lastX = NaN;
     rehome(scene, true);
+    for (let index = 0; index < occupants.length; index++) {
+      const entry = occupants[index];
+      if (!entry?.walker) continue;
+      const spot = passengerAlightSpot(index); // Spawn tile beside the wagon, then the pin reseats them.
+      entry.walker.transferToArea?.(area, { c: Math.floor(spot.x), r: Math.floor(spot.z) });
+      if (entry.walker.area !== area) entry.walker.area = area;
+      entry.phase = 'seated'; entry.spot = null; entry.queued = false;
+      const at = seatWorld(index);
+      entry.walker.root.position.x = at.x;
+      entry.walker.root.position.y = at.y;
+      entry.walker.root.position.z = at.z;
+    }
     for (const burden of rig.cargo) if (burden) window.Shattercasks?.rehomeWagonBurden?.(burden, area);
     trackCargo(true);
     if (aboard()) placeRider();
@@ -1462,8 +1703,8 @@
     finishCrossing();
     if (!rig || rig.area !== deps.getCurrentArea()) sideZoom = 0;
     if (!rig) return false;
-    if (crossing && rig.area === deps.getCurrentArea()) { if (aboard()) placeRider(); return aboard(); } // Holds at the road's end while the screen covers.
-    if (rig.area !== deps.getCurrentArea()) { rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
+    if (crossing && rig.area === deps.getCurrentArea()) { updatePassengers(); if (aboard()) placeRider(); return aboard(); } // Holds at the road's end while the screen covers.
+    if (rig.area !== deps.getCurrentArea()) { rig.audio.stop(); rig.sim.cruising = false; rig.sim.boost = 0; if (!crossing) clearOccupants(false); if (aboard()) { seat = null; passenger = null; deck = null; refreshHud(); } syncClaims(); return false; }
     syncClaims();
     // With nobody at the reins the animal carries on (keeping to a path it is on), so a passenger can feel the ride.
     const course = driving() ? null : pathCourse();
@@ -1472,6 +1713,7 @@
     window.WagonSim.step(rig.sim, input, env, dt);
     if (rig.sim.drifts !== drifts && riding()) window.GameFeel?.addTrauma?.(0.16); // A kick as the wheels break loose.
     pose(dt);
+    updatePassengers();
     trackPark(dt);
     restoreCargo();
     trackCargo(Math.abs(rig.sim.speed) > 0.01 || rig.sim.air || Math.abs(rig.sim.roll) > 0.01);
@@ -1559,7 +1801,8 @@
   }
 
   window.WagonPrototype = {
-    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, nextDraft,
+    init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider, seatedPose, cameraSource, handleToggleMount, travel, unstick, spawn, summon, poseDeckLegs, loadBurden, unloadCargo, cargoInReach, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave, nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor,
+    get seatOccupants() { return def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, kind: occupants[i].kind, phase: occupants[i].phase, queued: occupants[i].queued } : null); },
     get riding() { return riding(); },
     get standing() { return standing() && !braced() && rig.area === deps.getCurrentArea(); },
     get hitchedLivestockId() { return rig?.livestock?.id || parked()?.livestockId || null; }, // Still in harness while parked out of sight.
@@ -1567,10 +1810,10 @@
     get driving() { return driving(); },
     get passenger() { return passenger; },
     get riderFacingRad() { return seated() && rig.area === deps.getCurrentArea() ? rig.sim.wagonHeading - (def().seats[seatIndex()].yaw || 0) : null; },
-    get cameraDistanceScale() { return driving() ? 1.55 : 1 - SIDE_ZOOM * sideZoom; },
+    get cameraDistanceScale() { return driving() ? 1 : 1 - SIDE_ZOOM * sideZoom; }, // Driving distance is the reins camera profile's zoom now (js/camera-profiles.js), no hidden pull-back.
     sideFootingAt,
     get crossing() { return crossing?.to || null; },
-    get cameraLiftTiles() { return driving() ? 0.5 : 0; }, // See the road past the animal.
+    get cameraLiftTiles() { return 0; }, // Driving lift folded into the reins profile's vertical offset (default 0.35).
     // The driving view stays on the rider (not the animal, which swings in an arc ahead of the hinge) and takes only
     // part of a jump, so the cart leaps within a steady frame. Passengers and walkers in the bed keep the ordinary
     // view; it is only handed their position so it does not trail behind a moving cart.
@@ -1590,7 +1833,7 @@
     get cameraFovKickDeg() { return fovKick; },
     debugSnapshot() {
       return {
-        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, deck: deck ? { u: deck.u, w: deck.w } : null, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey,
+        ...debug, seat: seated() ? def().seats[seatIndex()].id : null, passengers: def().seats.map((_, i) => occupants[i] ? { id: occupants[i].id, phase: occupants[i].phase, queued: occupants[i].queued } : null), deck: deck ? { u: deck.u, w: deck.w } : null, duck: duckDrop(), cargo: rig?.cargo.map(b => b?.displayName || null), savedCargo: rig?.cargoData?.map(b => b?.kind || null), cargoSaving: !!rig?.cargoDirty, cargoRestoring: rig?.cargoRestoring?.size || 0, draft: draftKey,
         audio: rig?.audio.debugSnapshot() ?? null,
         animal: rig?.animal ? { kind: rig.animal.creatureKey, frame: rig.animal.currentFrameUrl, visible: !!rig.animal.avatarRef?.group?.visible } : null,
         sim: rig ? (({ x, z, heading, wagonHeading, speed, wheat, boost, cruising, air, jumps, onRoad, bumps, travelled, drifting, drifts, roll, rockRoll, avoid, squeezes }) =>

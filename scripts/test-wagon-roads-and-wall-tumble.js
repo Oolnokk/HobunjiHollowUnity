@@ -24,6 +24,25 @@ assert.ok(Math.abs(inward - Math.PI / 2) < 1e-6);
 const pose = R.arrivalPose({ x: 10.5, z: 2.5 }, inward, { fits: (x, z) => z >= 3.5, onRoad, lead: 1.05 });
 assert.ok(pose && pose.z >= 3.5 && onRoad(pose.x, pose.z) && Math.abs(pose.heading - Math.PI / 2) < 1e-6);
 
+// Farm exit: the entrance corridor is paved visually but not PATH tiles, so the wagon road
+// predicate must come from FarmPathBricks.pavedAt or leaving the farm never triggers a crossing.
+const fs = require('node:fs');
+const vm = require('node:vm');
+const bricksWindow = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/farm-path-bricks.js'), 'utf8'),
+  { window: bricksWindow, console, setTimeout });
+const pavedAt = bricksWindow.FarmPathBricks.pavedAt;
+assert.equal(pavedAt(17.5, 2.5), true, 'entrance corridor counts as paved before the async build');
+assert.equal(pavedAt(10.5, 2.5), false, 'grass beside the corridor is not road');
+assert.equal(bricksWindow.FarmPathBricks.suppressesGrassAt(17, 2), true, 'grass suppression shares the corridor set');
+const farmExits = [{ col: 17, row: 0 }];
+const farmAt = z => ({ animal: { x: 17.5, z }, hinge: { x: 17.5, z: z + 1.3 }, heading: north, moving: true });
+assert.equal(R.reached(farmAt(2.5), farmExits, pavedAt), farmExits[0], 'driving north up the paved corridor leaves the farm');
+assert.equal(R.reached({ ...farmAt(2.5), moving: false }, farmExits, pavedAt), null, 'stopped on the corridor stays');
+assert.equal(R.reached({ ...farmAt(2.5), heading: -north }, farmExits, pavedAt), null, 'driving back into the farm stays');
+assert.equal(R.reached({ animal: { x: 10.5, z: 2.5 }, hinge: { x: 10.5, z: 3.8 }, heading: north, moving: true }, farmExits, pavedAt), null,
+  'grass beside the corridor does not cross');
+
 // Tumbling: only a knockback or lunge that heads into the wall launches a flight.
 const TILE = 55, flights = [];
 const player = { x: 5 * TILE, y: 5 * TILE, health: 10, physicalFeetY: 0.5 };

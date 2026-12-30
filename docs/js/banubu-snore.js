@@ -375,7 +375,7 @@
   function update(frameContext = {}) {
     const timestamp = finite(frameContext.timestamp, nowMs());
     const alpha = window.ZoneDenTotemFeatures?.updateBanubuVisibility?.() // Keep the cave facade and its interaction gate driven by the same dusk/dawn alpha.
-      ?? (window.Fishing?.timeOfDay?.() === 'night' ? 1 : 0);
+      ?? (window.Music?.isNightTime?.() ? 1 : 0); // Fallback only: Music's 19:00-07:00 night, not Fishing's bands (00:00-08:00 is 'dawn' there).
     const deps = gameDeps();
     syncBanubuEntranceVisibility(deps, alpha); // Prevent daytime entry through a completely invisible cave mouth. // Dialogue state is authoritative even while a slowed snore is already playing.
     const insideBanubu = currentArea(deps) === BANUBU_INTERIOR_ID; // Reused for one-shot discovery on interior transitions.
@@ -399,7 +399,10 @@
     if (snorePlaying) return;
     if (timestamp < nextAttemptAtMs) return;
 
-    const night = window.Fishing?.timeOfDay?.() === 'night';
+    // The exterior snore follows the cave facade's own dusk/dawn alpha (visible ~17:09-07:51, opaque
+    // 20:00-05:00), the same >0.05 threshold that makes the entrance interactable. Fishing's time bands
+    // call 00:00-08:00 'dawn', which silenced the snore for the whole second half of the night.
+    const night = alpha > 0.05;
     debugState.night = night;
     if (!night && currentArea(deps) !== BANUBU_INTERIOR_ID) {
       setStatus('daytime');

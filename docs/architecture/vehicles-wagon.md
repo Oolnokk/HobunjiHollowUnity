@@ -22,7 +22,17 @@ the longest open run.
 bed). There is no boarding button. Only the reins seat (`drives`) hands over the driving camera and controls; the others
 run game.js's ordinary sit interaction (`beginMovingSeat`), following the moving seat. The reins remain accessible
 while tipped through a gap, including direct passenger-to-driver transfers; standing in the bed and boarding
-ordinary passenger seats still require the wagon to level.
+ordinary passenger seats still require the wagon to level. Holding Action 3 in any seat, reins included,
+offers a direct swap to every other seat (`swapSeat` in `wagon-prototype.js`): passenger destinations need a
+level wagon, the reins stay reachable while tipped, cruising survives a driver swapping to the back, and a
+refused moving-seat start rolls back to the original seat. The reins seat has its own camera profile
+(Settings → Camera → Reins Zoom/Offsets, defaults 100% / 0.70 / 0.35 in regular camera terms, persisted by
+`js/camera-profiles.js`); it applies only while driving and replaces the old hidden pull-back/lift. Taking the reins seats following NPCs
+(date partner first, then companions in follow order) into free passenger seats; extras follow on foot.
+Occupancy is session state in `wagon-prototype.js` (`occupants`, index-aligned with seats): prompts, boarding
+and seat swaps all refuse an occupied seat, the wagon pins a seated follower's root/pose in walker update,
+and exits (player leaves the reins, dismissal/wait/date end, combat at a stop) queue until the wagon settles
+— never an ejection at speed. Seated followers travel through road crossings with the wagon.
 
 **Solid body.** `wagon-body.js` gives the cart one box per built chassis piece and a round-topped one per wheel, turned
 with the wagon, and `wagon-prototype.js` registers it with `AreaFootprintBlockers`, so the player, NPCs, animals, shoves
@@ -307,7 +317,10 @@ also stops the loop through the same audio scheduler. The wagon debug snapshot i
 **Leaving by road.** A moving wagon with the local player aboard that reaches the travel spot at the end of a road
 takes itself, its animal, load and riders to the other map and keeps driving (`js/vehicles/wagon-road-crossing.js`
 for the geometry, `seekRoadEnd`/`finishCrossing` in `wagon-prototype.js`). It uses the same travel spots and gates
-as walking. An unattended wagon never leaves. Co-op riders are not handled yet.
+as walking. An unattended wagon never leaves. Seated follower NPCs travel with it; co-op riders are not handled yet. The farm exit corridor is
+paved visually but deliberately not PATH tiles, so the wagon road predicate also asks
+`FarmPathBricks.pavedAt` (via the `isPavedRoadAt` dep) — driving north out of the farm crosses like any
+other road end.
 
 **Looking over the side.** From inside the bed, walking to a side board of a standing wagon climbs it like a
 barricade's back ramp — the body rises until the hips are just over the boards — and pulls the camera in. The
