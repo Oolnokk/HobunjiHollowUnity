@@ -16,7 +16,7 @@ const vector = () => ({ set(x,y,z) { Object.assign(this,{x,y,z}); }, setScalar()
 ctx.THREE = { MathUtils: { degToRad: n => n * Math.PI / 180 } };
 vm.runInNewContext(read('docs/js/cutscene-preview-helpers.js'), ctx);
 const helper = ctx.window.CutscenePreviewHelpers;
-helper.init({ TILE: 32, npcSurfaceY: () => 2, npcSeatTransformForTarget: () => ({ x:9.5,z:8.5,y:0.4,facingRad:0 }), characterGroundShadowSurfaceOffset: () => 0 });
+helper.init({ TILE: 32, npcSurfaceY: () => 2, npcSurfaceYAt: () => 2, npcSeatTransformForTarget: () => ({ x:9.5,z:8.5,y:0.4,facingRad:0 }), characterGroundShadowSurfaceOffset: () => 0 });
 const walker = { rot:0.7, legs:{standingPosteriorY:0.9,update(...args){this.last=args;}}, avatarGroup:{userData:{portraitModelHeight:2},rotation:{},position:{}} };
 const entity = {kind:'npc',walker,root:{position:vector(),rotation:{},scale:vector()}};
 helper.cutscenePreviewApplyState(entity,'office',{c:9,r:8,rotation:0,pose:'sit',seatTarget:{}});

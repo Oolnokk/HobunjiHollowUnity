@@ -88,14 +88,14 @@
     const c = Math.floor(player.x / tile + Math.cos(angle + Math.PI) * 1.4);
     const r = Math.floor(player.y / tile + Math.sin(angle + Math.PI) * 1.4);
     const grid = deps.getActiveGrid?.(), ownerTile = grid?.[pr]?.[pc];
-    const ownerY = deps.surfaceY(area, pc, pr);
+    const ownerY = deps.surfaceY(area, pc + 0.5, pr + 0.5); // Tile-centre placement probe at actual XZ.
     const probe = { _familyBabyFollower: true, areaId: area, areaGrid: grid, def: { canSwim: false, canClimb: false } };
     for (let radius = 0; radius <= 4; radius++) {
       for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
         const tc = c + dx, tr = r + dz, ground = grid?.[tr]?.[tc];
         if (!ground || ground.incline || (ownerTile && (ground.elevTier || 0) !== (ownerTile.elevTier || 0))) continue;
-        if (Math.abs(deps.surfaceY(area, tc, tr) - ownerY) > 0.55) continue;
+        if (Math.abs(deps.surfaceY(area, tc + 0.5, tr + 0.5) - ownerY) > 0.55) continue;
         if (deps.canEnter && !deps.canEnter(probe.def, (tc + .5) * tile, (tr + .5) * tile, NaN, NaN, probe, true)) continue;
         return { area, c: tc, r: tr };
       }
@@ -155,7 +155,8 @@
     const recovered = !tumbling && nav.tickRecovery(actor, deps.player, goal, dt); // Exact animal companion unseen-stall timing and safe candidate search.
     const p = walker.root.position;
     p.x = actor.x / deps.TILE; p.z = actor.y / deps.TILE;
-    const surface = deps.surfaceY(area, Math.floor(p.x), Math.floor(p.z));
+    const surface = deps.surfaceY(area, p.x, p.z, recovered ? undefined : (entry._footingY ?? p.y)); // Actual XZ + tracked footing; recovery is a placement.
+    if (Number.isFinite(surface)) entry._footingY = surface;
     if (Number.isFinite(surface)) p.y = recovered ? surface : p.y + (surface - p.y) * (1 - Math.exp(-13.4 * dt));
     const distanceMoved = recovered ? 0 : Math.hypot(actor.x - beforeX, actor.y - beforeY); // Shared motion threshold and gait speed.
     const moved = distanceMoved > 0.001;

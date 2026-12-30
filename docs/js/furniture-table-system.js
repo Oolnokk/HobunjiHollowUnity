@@ -658,15 +658,25 @@
     collisionStats.playerPreparations++;
     return entry.playerShapes=api.prepare(entry.root,entry.playerShapeCache);
   }
-  function hasPrecisePlacement(area,id) {
-    const entry=playerEntry(area,id); // Interior generated tile may be bypassed only when its exact live owner is present.
-    return !!(entry?.root?.parent&&solid(entry)&&entry.playerEnvelope&&window.PlayerFurnitureCollision?.source(entry.root)===entry.playerEnvelopeSource
+  function preciseGeometryReady(entry) {
+    return !!(entry?.root?.parent&&entry.playerEnvelope&&window.PlayerFurnitureCollision?.source(entry.root)===entry.playerEnvelopeSource
       && !(entry.playerShapeStamp!=null&&entry.playerShapeStamp===deps?.frameId?.()&&!entry.playerShapes));
   }
+  function hasPrecisePlacement(area,id) {
+    const entry=playerEntry(area,id); // Interior generated tile may be bypassed only when its exact live owner is present.
+    return !!(entry&&solid(entry)&&preciseGeometryReady(entry));
+  }
+  // Flat walkable pieces whose aggregate circle is pure phantom: their floor
+  // support lives in HobunjiWalkableElevation (decks) or is ground-flat (rug),
+  // and no precise part query replaces the circle for non-solid pieces, so
+  // exempting anything taller (arch posts, wall ornaments, nonColliding loot)
+  // would silently delete its only jump-phase collision.
+  const AGGREGATE_EXEMPT_KEYS = new Set(['festivalStage','festivalDanceFloor','festivalDuelArena','rug']);
   function hasPreciseRoot(root,x,z,half=0) {
     const relation=root?.userData?.furnitureRelationship;
     const entry=relation&&playerEntry(relation.area,relation.id);
-    if(!entry||entry.root!==root||!hasPrecisePlacement(relation.area,entry.id))return false;
+    if(!entry||entry.root!==root||!preciseGeometryReady(entry))return false;
+    if(!solid(entry))return AGGREGATE_EXEMPT_KEYS.has(entry.record.key); // Envelope-ready is enough; preparing shapes nobody queries would allocate per frame.
     const b=playerIndexes.has(entry.area)?entry.playerBounds:playerBounds(entry);
     if(Number.isFinite(x)&&Number.isFinite(z)&&!nearPlayerBounds(b,x,z,half))return true; // No distant shape preparation.
     return !!preciseParts(entry,deps?.frameId?.());

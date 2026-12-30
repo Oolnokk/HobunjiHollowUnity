@@ -434,7 +434,7 @@
     new URL('js/camera-relative-hand-geometry.js?v=20261216habeec20', docsBase).href, // Camera-relative shoulder tilt + far wing behind the portrait, over any animated pose.
     new URL('js/procedural-hand-attachments.js?v=20261229h051b4ec', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261215bicepRebase3', docsBase).href,
-    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261230h759ffb1', docsBase).href,
+    new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261230h89100c1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261229h87855ee', docsBase).href,
     new URL('js/shoulder-view-offsets.js?v=20261216shoulderView2', docsBase).href, // Authored view-angle shoulder target offsets, read by the shoulder aim below.
     new URL('js/arm-elbow-limits.js?v=1', docsBase).href, // Elbow joint limits + automatic elbow placement, read by the shoulder aim below.
@@ -444,7 +444,7 @@
   if (isAttackEditor || isAnimationAuthor || /\/tools\/omgurku-calibration\//.test(location.pathname)) {
     // These standalone tools do not load the gameplay rig ledger. Share the
     // canonical compositor before any preview attaches its shoulder anchors.
-    handScripts.unshift(new URL('js/rig-transform-layers.js?v=20261215bowShoulderAudit3', docsBase).href);
+    handScripts.unshift(new URL('js/rig-transform-layers.js?v=20261230hab452af', docsBase).href);
   }
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time

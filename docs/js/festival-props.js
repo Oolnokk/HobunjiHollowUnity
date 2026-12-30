@@ -39,7 +39,7 @@
     // Register the final authored narrow colliders and the deck from its explicitly walkable part, never its fence.
     elevation?.registerFurnitureRails?.(root);
     if(data.townFestivalDeckId && [...data.meshById.values()].some(mesh=>mesh.userData?.authoredPart?.walkableElevation===true)){
-      elevation?.registerObject?.(root,{id:data.townFestivalDeckId,kind:'festival-deck',area:'town',sourceKey:'festivalDuelArena'});
+      elevation?.registerObject?.(root,{id:data.townFestivalDeckId,kind:'festival-deck',area:'town',sourceKey:data.authoredFurnitureKey||'festivalDuelArena'});
     }
   }
   function onAuthoredFurnitureReady(root) {

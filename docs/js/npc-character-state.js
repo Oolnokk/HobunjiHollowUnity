@@ -98,7 +98,8 @@
     if (walker.currentScheduleTarget === undefined) {
       walker.currentScheduleTarget = options.resolveScheduleTarget?.(walker.rec) || null; // Standalone walkers without a game-loop decision keep their schedule fallback.
     } // Live walkers already resolved/normalized their sleep or seat pose before movement locks; do not overwrite it.
-    const groundY = options.surfaceY?.(walker.area, Math.floor(root.position.x), Math.floor(root.position.z));
+    const groundY = options.surfaceY?.(walker.area, root.position.x, root.position.z, walker._npcFootingY ?? root.position.y); // Actual XZ: a locked NPC beside a deck must not float to its tile centre's height.
+    if (Number.isFinite(groundY)) { walker._npcFootingY = groundY; walker._npcFootingX = root.position.x; walker._npcFootingZ = root.position.z; }
     if (!Number.isFinite(groundY)) return;
     if (!poseLocked && !seat) root.position.y += (groundY - root.position.y) * (1 - Math.exp(-13.4 * dt)); // Exclusive paired choreography owns the actual hop/bow elevation, not the ordinary NPC ground follower.
     if (walker.groundShadow) {

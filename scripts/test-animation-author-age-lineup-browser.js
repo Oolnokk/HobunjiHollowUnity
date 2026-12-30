@@ -89,7 +89,7 @@ async function main() {
       }
       document.getElementById('maaFullScaleAgeApply').click();
       const applied = config?.snapshot?.();
-      if (!applied?.applied || !near(applied.profiles.baby[selectedKey].height, .67) || !near(applied.profiles.baby[selectedKey].hand, 1.44) || !near(window.HobunjiRomanceConfig.family.phaseScales.basket.height, baseline.height)) {
+      if (!applied?.applied || !near(applied.profiles.baby[selectedKey].height, baseline.height * .67) || !near(applied.profiles.baby[selectedKey].hand, baseline.hand * 1.44) || !near(window.HobunjiRomanceConfig.family.phaseScales.basket.height, baseline.height)) {
         throw Error('Apply did not update the actual game family phase config');
       }
       document.getElementById('maaFullScaleAgeUnapply').click();

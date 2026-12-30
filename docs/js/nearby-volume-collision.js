@@ -486,8 +486,9 @@
   }
 
   // Read-only walking/jumping cover query. Ordinary props reuse projectile
-  // bounds even outside combat. The town bridge and fenced festival deck have
-  // authored floor supports and narrow railing blockers in HobunjiWalkableElevation instead.
+  // bounds even outside combat. The town bridge and walkable festival decks
+  // (bandstand, dancefloor, duel arena) register authored floor supports
+  // separately; their aggregate circle is rail/post height, not a volume.
   function movementCoverNear(x, z, radius = 0.2) {
     if (!deps || !Number.isFinite(x) || !Number.isFinite(z)) return [];
     if (deps.getActiveScene?.() !== cachedScene) rebuild();
@@ -498,8 +499,9 @@
         // when walking. As movement cover its rim pinned anyone standing on the
         // ledge beneath it. Projectiles and sight still see it.
         if (candidate.key === 'nest' || candidate.key === 'nestBranch') return false;
-        // Fenced decks already register their floor and rails separately. Their
-        // aggregate cover top is railing height, not a movement volume or landing.
+        // Festival decks register their floor separately (stage posts/back-rail
+        // have no rail collision, as on the ground). Their aggregate cover top
+        // is rail/post height, not a movement volume or landing.
         // Keep the cover envelope for projectile/sight queries only.
         if (candidate.node.userData?.townBridgeCrossing === true ||
             candidate.node.userData?.townFestivalDeckId) return false;

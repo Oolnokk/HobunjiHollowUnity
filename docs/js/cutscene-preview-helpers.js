@@ -185,7 +185,17 @@
       const seatTransform = st.pose === 'sit' ? (seatOverride || deps.npcSeatTransformForTarget?.(st.seatTarget)) : null; // Reuses the exact normal-NPC furniture seat anchor for authored seated cutscene actors.
       const seatCol = seatTransform ? Math.floor(seatTransform.x) : Math.round(st.c); // Selects the floor tile beneath an authored seat for building-height lookup.
       const seatRow = seatTransform ? Math.floor(seatTransform.z) : Math.round(st.r); // Selects the floor tile beneath an authored seat for building-height lookup.
-      const npcSurfY = deps.npcSurfaceY(area, seatCol, seatRow); // Keeps chairs on raised/interior surfaces while their local seat Y bends only the legs.
+      // Standing actors sample their actual XZ: holding in place keeps the
+      // step-up ceiling from the current root Y (no pop onto an overhead deck
+      // when a move ends beside/under it), while a teleport/authored placement
+      // (XZ jump, or a seat) resolves without a ceiling.
+      const targetX = seatTransform?.x ?? (st.c + 0.5), targetZ = seatTransform?.z ?? (st.r + 0.5);
+      const holding = !seatTransform && Math.hypot(entity.root.position.x - targetX, entity.root.position.z - targetZ) <= 1;
+      const npcSurfY = seatTransform
+        ? deps.npcSurfaceY(area, seatCol, seatRow) // Keeps chairs on raised/interior surfaces while their local seat Y bends only the legs.
+        : (deps.npcSurfaceYAt ? deps.npcSurfaceYAt(area, targetX, targetZ, holding ? entity.root.position.y : undefined)
+           : deps.npcSurfaceY(area, seatCol, seatRow));
+      if (entity.walker) { entity.walker._npcFootingY = npcSurfY; entity.walker._npcFootingX = targetX; entity.walker._npcFootingZ = targetZ; }
       const actorRot = seatTransform?.facingRad ?? THREE.MathUtils.degToRad(st.rotation); // Makes a seated actor face the chair's authored yaw while normalDeg remains reserved for seat-surface pitch/roll.
       if (!Number.isFinite(entity.walker.rot)) entity.walker.rot = actorRot;
       const standingPosteriorY = Number(entity.walker.legs?.standingPosteriorY); // Normal schedule seating lowers the entire avatar to put its posterior on the seat.

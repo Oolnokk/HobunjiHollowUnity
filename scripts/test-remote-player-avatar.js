@@ -25,7 +25,7 @@ const makeWalker = () => {
 avatar.init({
   TILE: 64,
   getCurrentArea: () => area,
-  npcSurfaceY: () => 0.5,
+  npcSurfaceYAt: () => 0.5,
   getActiveScene: () => ({ add(r) { r.parent = this; } }),
   getLocalProfile: () => ({ appearance: { speciesId: 'x' }, equippedCosmetics: [], appliedDyes: {} }),
   makeNpcWalker: async rec => { const wk = makeWalker(); wk.rec = rec; built.push(rec.id); if (releaseBuild) await releaseBuild; return wk; },

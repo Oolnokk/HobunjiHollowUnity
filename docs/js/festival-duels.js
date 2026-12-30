@@ -194,7 +194,7 @@
   function available(w, allowTravel = false) {
     const rec=w?.rec;
     return !!rec?.id && !rec.dead && !rec.deceased && !w._doorstepVisitor && !!w.root && (allowTravel || (w.area===areaId && !!w.root.parent))
-      && !w.combatTutorialSuspended && !w._npcUpdateError && !window.FamilyBabyBurdens?.isProxyActive?.(rec.id)
+      && !w.combatTutorialSuspended && !w._npcUpdateError && !window.FamilyBabyBurdens?.isProxyActive?.(rec.id) && !window.NpcInteractionPolicy?.isSleeping?.(w)
       && (!w.currentScheduleTarget?.overrideOwner || ['festivals','festival-duels','fight-club'].includes(w.currentScheduleTarget.overrideOwner));
   }
   function canInvite(w) {

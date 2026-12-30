@@ -422,4 +422,56 @@ const resumedGrants=awarded.filter(entry=>entry.reason==='festival_potluck_win')
 assert.equal(resumedGrants.length,completed.favorRecipients.length,'every recipient receives one payout');
 assert.equal(new Set(resumedGrants.map(entry=>entry.id)).size,resumedGrants.length,'no recipient receives a duplicate after recovery');
 Object.assign(gorkunash,oldDate);
+// Town decor rebuilds must mark every walkable festival deck (bandstand and
+// dancefloor, not just the duel arena) so NearbyVolumeCollision drops their
+// aggregate movement circle, and must invalidate its per-scene candidate cache
+// once per rebuild so a reused town scene cannot retain stale cover.
+{
+  const gorkunashDecor = town.layouts.find(l => l.id === 'festival_gorkunash').decor;
+  const arenaRecord = town.layouts.find(l => l.id === 'festival_hachutukara').decor.find(p => p.key === 'festivalDuelArena');
+  const records = ['gorkunash_bandstand', 'gorkunash_dancefloor', 'gorkunash_feast', 'gorkunash_road_arch_0']
+    .map(id => gorkunashDecor.find(p => p.id === id)).concat(arenaRecord);
+  const widths = { festivalStage: 2, festivalDanceFloor: 2, servingTable: 4, festivalArch: 1, festivalDuelArena: 6 };
+  const scene = { children: [],
+    add(root) { root.parent = this; this.children.push(root); },
+    remove(root) { const i = this.children.indexOf(root); if (i >= 0) this.children.splice(i, 1); root.parent = null; } };
+  const townMap = { decor: records, furniture: [] };
+  let invalidations = 0;
+  const win = { ProceduralFurniture: {}, StructurePreload: { ensureReady: () => Promise.resolve({ ready: false }) },
+    NearbyVolumeCollision: { invalidate() { invalidations++; } } };
+  const ctx = vm.createContext({ window: win, console });
+  vm.runInContext(fs.readFileSync('docs/js/town-zone-buildings.js', 'utf8'), ctx, { filename: 'town-zone-buildings.js' });
+  win.TownZoneBuildings.init({
+    getTownScene: () => scene, getTownZone: () => townMap, NORMAL_TOP: 0, PLATEAU_UNIT: 1,
+    DECORATIVE_FURNITURE_DEFS: {}, PROCESSING_FURNITURE_DEFS: {}, debugLog() {},
+    makeDecorativeFurnitureMesh(col, row, key, targetScene) {
+      const root = { parent: null, userData: {}, position: { x: col + widths[key] / 2, y: 0, z: row + 1 },
+        rotation: { y: 0 }, scale: { x: 1, y: 1, z: 1, set(x, y, z) { Object.assign(this, { x, y, z }); } },
+        traverse() {} };
+      targetScene.add(root);
+      return { mesh: root };
+    },
+  });
+  win.TownZoneBuildings.spawnTownDecorFurniture();
+  const byId = id => scene.children.find(root => root.userData.mapEditorRef?.id === id);
+  assert.equal(byId('gorkunash_bandstand').userData.townFestivalDeckId, 'festival-deck:town:gorkunash_bandstand',
+    'bandstand gets the festival-deck movement-cover exclusion');
+  assert.equal(byId('gorkunash_dancefloor').userData.townFestivalDeckId, 'festival-deck:town:gorkunash_dancefloor',
+    'dancefloor gets the festival-deck movement-cover exclusion');
+  assert.equal(byId(arenaRecord.id).userData.townFestivalDeckId, 'festival-deck:town:' + arenaRecord.id,
+    'duel arena marker is unchanged');
+  assert.equal(byId('gorkunash_feast').userData.townFestivalDeckId, undefined, 'buffet table is not a deck');
+  assert.equal(byId('gorkunash_road_arch_0').userData.townFestivalDeckId, undefined, 'road arch is not a deck');
+  assert.equal(invalidations, 1, 'one cover invalidation per town decor rebuild');
+  const stale = byId('gorkunash_bandstand');
+  win.TownZoneBuildings.spawnTownDecorFurniture(); // Layout reflection reuses the same scene object.
+  assert.equal(stale.parent, null, 'rebuild removes the previous bandstand root');
+  assert.equal(byId('gorkunash_bandstand').userData.townFestivalDeckId, 'festival-deck:town:gorkunash_bandstand',
+    'rebuilt bandstand is marked again');
+  assert.equal(invalidations, 2, 'rebuild invalidates stale cover candidates again');
+  townMap.decor = [];
+  win.TownZoneBuildings.spawnTownDecorFurniture(); // Festival ends: decor empties on the same scene.
+  assert.equal(scene.children.length, 0, 'empty rebuild removes every festival root');
+  assert.equal(invalidations, 3, 'empty rebuild still invalidates stale cover candidates');
+}
 console.log('Gorkunash locale placement, schedule shifts, seven-pot contest food, potluck, save, and heart conversion passed.');

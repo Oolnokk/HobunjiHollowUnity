@@ -8,7 +8,8 @@
 // `walkableElevation: true` in the map JSON.
 //
 // HobunjiWalkableElevation.surfaceLiftAt/worldSurfaceTopAt are the shared
-// support authority; player and NPC movement use absolute worldSurfaceTopAt,
+// support authority; player movement uses absolute worldSurfaceTopAt under
+// a step-up ceiling and NPC movement uses npcSurfaceYAt (same ceiling),
 // while the existing terrain sampler owns smooth town ground displacement.
 (() => {
   'use strict';
@@ -285,6 +286,22 @@
   function worldSurfaceTopAt(worldX, worldZ, fallbackY = 0, area = activeArea(), maxTopY = Infinity) {
     const entry = supportAt(worldX, worldZ, area, maxTopY); // Normal walking and jump takeoff pass an approach ceiling; cameras can still inspect every overhead deck.
     return entry ? Math.max(finite(fallbackY, 0), entry.bounds.topY) : finite(fallbackY, 0); // Never sink an actor below existing raised terrain.
+  }
+
+  // NPC footing at the actor's actual XZ, under the same reachability rule
+  // ordinary player walking uses (game.js playerReachableWalkableSupportAt):
+  // a support top is eligible only within one step-up of the higher of the
+  // terrain under the actor and the actor's current foot height. Sampling
+  // the tile centre with no ceiling lifted NPCs standing beside a stage
+  // onto its deck height, and let same-path NPCs disagree by tile. Omitting
+  // currentY is placement (spawn/station arrival), where an authored spot
+  // on a deck must resolve to that deck's top regardless of approach height.
+  // One indexed support query, no allocation, same as worldSurfaceTopAt.
+  function npcSurfaceYAt(worldX, worldZ, baseY = 0, area = activeArea(), currentY = NaN) {
+    const base = finite(baseY, 0);
+    const stepUp = finite(window.PlayerJump?.config?.maxStepUp, 0.25); // Shared with the player; the fallback mirrors PlayerJump's own default.
+    const maxTopY = Number.isFinite(currentY) ? Math.max(base, currentY) + stepUp : Infinity;
+    return worldSurfaceTopAt(worldX, worldZ, base, area, maxTopY);
   }
 
   function normalizePiece(pieceData) {
@@ -734,9 +751,10 @@
     return activeFurnitureSync;
   }
 
-  // NPCs use game.js npcSurfaceY(), which resolves an absolute floor through
-  // worldSurfaceTopAt(). Do not apply a separate post-render lift: it used
-  // to stack a second offset on walking NPCs' already-lifted root Y.
+  // NPCs use game.js npcSurfaceYAt()/npcSurfaceY(), which resolve an
+  // absolute floor through npcSurfaceYAt() above. Do not apply a separate
+  // post-render lift: it used to stack a second offset on walking NPCs'
+  // already-lifted root Y.
 
   function clearChannel(reason, playerMesh = null) {
     composer.clearChannel(CHANNEL);
@@ -924,6 +942,7 @@
     supportAt,
     surfaceLiftAt,
     worldSurfaceTopAt,
+    npcSurfaceYAt, // NPC footing: actual-XZ sample under the player's step-up reachability ceiling.
     hasSupports: () => supports.size > 0,
     syncFurnitureSupports,
     refreshFurniture: () => {

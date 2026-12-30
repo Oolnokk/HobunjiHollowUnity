@@ -6,7 +6,7 @@
   const SIDES=['left','right']; // Fixed two-hand/two-leg work, independent of the festival crowd.
   let lastStartFailure=null; // Mobile diagnostics distinguish preparation failures from an actual pose/reach failure.
   function failStart(code,actor=null,details={}){lastStartFailure={code,actor,...details};return false;}
-  let deps=null, session=null, lastStopReason='', lastPoseRelease=null; // One scoped pair and its last compositor rollback result for mobile diagnostics.
+  let deps=null, session=null, lastStopReason='', lastPoseRelease=null, lastPoseConflict=null; // One scoped pair, its last compositor rollback result, and the last rejected pose overwrite for mobile diagnostics.
   function init(value){deps=value;}
   function sample(seconds,out={}) {
     const progress=((Math.max(0,Number(seconds)||0)%DURATION_S)+DURATION_S)%DURATION_S/DURATION_S; // Simulation time, including exact pause behavior.
@@ -21,6 +21,11 @@
     if(!legs?.motionAnatomy){failStart('legs-not-ready',who);return null;}
     if(!hands?.shoulderPositionLocal){failStart('hands-not-ready',who);return null;}
     if(!neck?.neckJoint){failStart('neck-not-ready',who);return null;}
+    // Mirror the spouse kiss: the pair owns both knee poles, so a held weapon's/instrument's stance
+    // yaw and drop are zeroed at dance start (without sheathing) instead of leaking into the dance
+    // and stranding the player in combat stance after a cancel. Refreshing the leg handle first
+    // re-allows an immediate drop change the ordinary suppressed update may have gated off.
+    legs.update?.(0,0,false,null);legs.setStanceYawDeg?.(0);legs.setStanceDrop?.(0,true);
     root.updateWorldMatrix(true,true);
     const scale=root.getWorldScale(new T.Vector3()); // Actual body scaling, including any scene/instance scale.
     if([scale.x,scale.y,scale.z].some(v=>!Number.isFinite(v)||Math.abs(v)<1e-6)){failStart('invalid-rig-scale',who,{scale:{x:scale.x,y:scale.y,z:scale.z}});return null;} // Independent width/height and mirrored PNG roots are intentional; only singular transforms cannot be solved.
@@ -64,7 +69,7 @@
     if(!session)return false;
     const old=session;session=null; // Clear before releasing locks or camera selection can reenter gameplay.
     const claimedPose = !!old.poseSession; // Scoped ownership prevents a late dance cleanup from overwriting a newer scene/animation.
-    const poseRelease = old.poseSession?.release({restoreUnaffectedProperties:true}); // Restore surviving dance twists even when ordinary world movement has reclaimed root position.
+    const poseRelease = old.poseSession?.release({restoreUnaffectedProperties:true,restorePartialYawWrites:true}); // Restore surviving dance twists even when ordinary world movement has reclaimed root position; a partial rotation.y write must not strand the authored tilt.
     lastPoseRelease = poseRelease || null; // Diagnostic count of skipped transforms held by newer owners.
     window.WorldActionInputClaims?.clearClaims?.('paired-dance');
     for(const actor of old.actors) {
@@ -85,7 +90,7 @@
     if(old.cameraRecord && window.CinematicCameraRuntime?.activeRecord?.()===old.cameraRecord)window.CinematicCameraRuntime.deactivate(); // Never cancel a new cutscene/dialogue that took over.
     deps?.restoreCamera?.(old.cameraState);
     old.lock?.release?.();lastStopReason=String(reason);
-    window.__farmLog?.('[festival dance] stopped: '+lastStopReason,'social');
+    window.__farmLog?.('[festival dance] stopped: '+lastStopReason+(lastStopReason==='pose-owner-taken-over'&&lastPoseConflict?' conflict='+JSON.stringify(lastPoseConflict):''),'social'); // Failure-path only: names the displaced transform in the mobile log/Pixel Probe.
     deps?.refreshActions?.();
     return true;
   }
@@ -121,7 +126,8 @@
       up:new T.Vector3(0,1,0),xAxis:new T.Vector3(1,0,0),radial:new T.Vector3(),delta:new T.Vector3(),
       contacts:[new T.Vector3(),new T.Vector3()],cameraPosition:new T.Vector3(),cameraTarget:new T.Vector3(),cameraState:deps?.captureCamera?.(),
       cameraMode:'orbit',orbitAzimuth:0,shoulderOffsetH:0, // Show both dancers first; action 2 offers the close follow view.
-      supportPoint:new T.Vector3(),lastSupport:null,cameraRecord:null,lock:null,nativeResets:0,reachFallbacks:0,unjoinedHandFrames:0}; // Temporary anatomical mismatches must not cancel the entire pair.
+      supportPoint:new T.Vector3(),lastSupport:null,cameraRecord:null,lock:null,nativeResets:0,partialYawResets:0,reachFallbacks:0,unjoinedHandFrames:0}; // Temporary anatomical mismatches must not cancel the entire pair.
+    lastPoseConflict=null; // A new pair's diagnostics must not report the previous dance's cancelling writer.
     try {
       if(!applyFrame()){stop('anatomical-reach');return failStart('anatomical-reach');}
     } catch(error) {
@@ -186,7 +192,7 @@
     actor.grounded=index===support;actor.crouch=actor.grounded ? .22*amplitude : 0;
     actor.airBlend=amplitude;actor.lift=actor.grounded?0:s.hopHeight*amplitude;
     s.radial.copy(actor.hipLocal).multiply(actor.worldScale).applyQuaternion(actor.root.quaternion);
-    actor.floor=deps?.surfaceY?.(actor.root.position.x,actor.root.position.z) ?? s.anchor.y;
+    actor.floor=deps?.surfaceY?.(actor.root.position.x,actor.root.position.z,actor.floor) ?? s.anchor.y; // Tracked floor is the step-up ceiling; first frame is placement.
     actor.root.position.y=actor.floor+actor.soleHeight+actor.legLength/actor.scale*actor.verticalFactor*(.995-actor.crouch)+actor.lift-s.radial.y; // Root height follows the posterior, not a portrait bounding-box guess.
     actor.root.updateWorldMatrix(true,false);
   }
@@ -294,31 +300,59 @@
     const pitch=Math.max(-32*Math.PI/180,Math.min(32*Math.PI/180,-Math.atan2(actor.targetLocal.y,Math.max(.0001,Math.hypot(actor.targetLocal.x,actor.targetLocal.z))))); // Exact preview gaze limits and parent-space direction; no camera deadzone.
     actor.neck.rotation.set(pitch,yaw,0,'XYZ');
   }
-  function expectedNativeReset(node,property,current,base) {
+  function expectedOverwriteKind(node,property,current,base,applied) {
     const actor=session?.actors.find(a=>a.root===node||a.legs.group===node||a.neck===node); // Only the two captured rigs may renew ordinary animation baselines.
-    if(!actor)return false;
+    if(!actor)return null;
     if(node===actor.root && property==='position') {
       // Player grounding and NPC idle movement rewrite visual roots from their unmoving logical tile every frame.
-      return Math.hypot(current.x-base.x,current.z-base.z)<.35 && Math.abs(current.y-base.y)<.65;
+      return Math.hypot(current.x-base.x,current.z-base.z)<.35 && Math.abs(current.y-base.y)<.65 ? 'native-reset' : null;
     }
     if(property==='quaternion') {
       // Standard locomotion/facing/idle pose may reset a joint to its pre-dance quaternion.
       const dot=Math.abs(current.x*base.x+current.y*base.y+current.z*base.z+current.w*base.w);
-      return dot>.98;
+      if(dot>.98)return 'native-reset';
+      // Ordinary facing maintenance assigns only rotation.y, preserving the dance tilt in Euler X/Z.
+      // The compositor owns that recognition; the dance reapplies its full pose this same frame.
+      if(window.ActorRigCompositor?.isPartialYawWrite?.(current,applied,base))return 'partial-yaw';
+      // Facing maintenance writes root and legs as a pair (applyFacingDeadzone): the legs half is a
+      // pure-yaw compensation against the identity the dance stamps, with no tilt to leak, so the
+      // compositor's tilt guard rightly rejects it there. Accept it here by shape; the dance
+      // reapplies identity this same frame, and a real takeover still cancels via root/position.
+      if(node===actor.legs.group && Math.abs(current.x)<5e-4 && Math.abs(current.z)<5e-4)return 'partial-yaw';
     }
-    return false;
+    return null;
+  }
+  function recordPoseConflict(node,property,current,base,applied) {
+    // Failure path only (a rejected overwrite ends the dance): identify the displaced transform so a
+    // single Pixel Probe repro names the cancelling writer's target instead of guessing from the tilt.
+    const index=session?.actors.findIndex(a=>a.root===node||a.legs.group===node||a.neck===node) ?? -1;
+    const actor=index>=0?session.actors[index]:null;
+    const role=!actor?'unknown':node===actor.root?'root':node===actor.legs.group?'legs':'neck';
+    const angleDeg=(a,b)=>2*Math.acos(Math.min(1,Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w)))*180/Math.PI;
+    lastPoseConflict={actor:index===0?'player':index===1?'partner':'unknown',node:role,property,
+      ...(property==='quaternion'
+        ? {currentEulerDeg:window.ActorRigCompositor?.quaternionEulerDeg?.(current) ?? null,
+           appliedEulerDeg:window.ActorRigCompositor?.quaternionEulerDeg?.(applied) ?? null,
+           baseEulerDeg:window.ActorRigCompositor?.quaternionEulerDeg?.(base) ?? null,
+           angleFromAppliedDeg:angleDeg(current,applied),angleFromBaseDeg:angleDeg(current,base)}
+        : {current:{x:current.x,y:current.y,z:current.z},applied:{x:applied.x,y:applied.y,z:applied.z},
+           base:{x:base.x,y:base.y,z:base.z}})};
   }
   function applyFrame() {
     const s=session;if(!s)return false;
     if(s.poseSession) {
-      let resets=0; // Count only accepted native overwrites, not arbitrary teleports or new cutscene poses.
-      const accepted=s.poseSession.acceptExpectedOverwrites?.((node,property,current,base)=> {
-        const known=expectedNativeReset(node,property,current,base);
-        if(known)resets++;
-        return known;
+      let resets=0,partialYawResets=0; // Count only accepted native overwrites, not arbitrary teleports or new cutscene poses.
+      const accepted=s.poseSession.acceptExpectedOverwrites?.((node,property,current,base,applied)=> {
+        const kind=expectedOverwriteKind(node,property,current,base,applied);
+        if(kind){resets++;if(kind==='partial-yaw')partialYawResets++;}
+        else recordPoseConflict(node,property,current,base,applied); // Rejected writers are identified for Pixel Probe before the dance ends.
+        return !!kind;
       });
-      if(!accepted || !s.poseSession.owns())return false; // Unknown writers still end the dance without taking over their pose.
-      s.nativeResets+=resets;
+      if(!accepted || !s.poseSession.owns()){ // Unknown writers still end the dance without taking over their pose.
+        if(!lastPoseConflict)lastPoseConflict={actor:'unknown',node:'unknown',property:'unknown',reason:'parent-changed-or-claim-lost'}; // Reparent/newer-owner cancellations never reach the accept callback; still name the class for Pixel Probe.
+        return false;
+      }
+      s.nativeResets+=resets;s.partialYawResets+=partialYawResets;
     }
     try {
     const pose=sample(s.elapsed,s.pose),rock=Math.sin(pose.progress*Math.PI*8),amplitude=Math.abs(rock),support=rock>=0?1:0; // Lower dancer supports the alternating hop and bends smoothly with it.
@@ -332,7 +366,7 @@
       s.radial.set(0,0,i===support?0:(i===0?-1:1)*s.separation).applyQuaternion(s.yaw);
       s.delta.copy(actor.hipLocal).multiply(actor.worldScale).applyQuaternion(actor.root.quaternion); // Rock around the real posterior so a body tilt does not drag planted hips sideways.
       actor.root.position.x=s.supportPoint.x+s.radial.x-s.delta.x;actor.root.position.z=s.supportPoint.z+s.radial.z-s.delta.z;
-      const floor=deps?.surfaceY?.(actor.root.position.x,actor.root.position.z) ?? actor.floor; // Reuse the existing support registry after pivot transfer, including raised furniture.
+      const floor=deps?.surfaceY?.(actor.root.position.x,actor.root.position.z,actor.floor) ?? actor.floor; // Reuse the existing support registry after pivot transfer, including raised furniture.
       actor.root.position.y+=floor-actor.floor;actor.floor=floor;
       actor.root.updateWorldMatrix(true,false);
       prepareGrounding(actor);
@@ -368,8 +402,8 @@
     deps?.refreshCamera?.(); // Reuses game.js's cinematic collision/framing owner after this frame's paired pose settles.
   }
   function diagnostics() {
-    return {latestChange:'Paired dance is composed after ordinary pre-render, begins with a wide two-actor orbit, and does not abort when anatomical hand contacts briefly cannot meet.',
-      active:!!session,lastStopReason,lastStartFailure,lastPoseRelease,poseOwnership:session?.poseSession?'actor-rig-compositor':'legacy-fallback',suppressedNpcSocialRenderFrames:window.NpcSocialInhibition?.getDebug?.()?.poseOwnedSkips ?? 0,...(session?{npcId:session.walker.rec.id,elapsedS:session.elapsed,nativeResets:session.nativeResets,reachFallbacks:session.reachFallbacks,unjoinedHandFrames:session.unjoinedHandFrames,progress:session.pose.progress,
+    return {latestChange:'Paired dance zeroes weapon stance yaw/drop at start, accepts partial rotation.y facing writes that preserve its tilt, restores the clean quaternion after such a write, and reports rejected pose overwrites in lastPoseConflict.',
+      active:!!session,lastStopReason,lastStartFailure,lastPoseRelease,lastPoseConflict,poseOwnership:session?.poseSession?'actor-rig-compositor':'legacy-fallback',suppressedNpcSocialRenderFrames:window.NpcSocialInhibition?.getDebug?.()?.poseOwnedSkips ?? 0,...(session?{npcId:session.walker.rec.id,elapsedS:session.elapsed,nativeResets:session.nativeResets,partialYawResets:session.partialYawResets,reachFallbacks:session.reachFallbacks,unjoinedHandFrames:session.unjoinedHandFrames,progress:session.pose.progress,
         baseTiltDeg:session.baseTilt*180/Math.PI,authorDurationS:DURATION_S,authorRevolutions:2,
         actors:session.actors.map(a=>({species:a.model.userData.speciesId,gender:a.model.userData.gender,rigScale:{x:a.worldScale.x,y:a.worldScale.y,z:a.worldScale.z},verticalLegFactor:a.verticalFactor,pantsDepthBias:a.pants?.maskUniforms?.uPantsDepthBias?.value??null,grounded:a.grounded,crouch:a.crouch,supportSlides:a.supportSlides,legLength:a.legLength,armReach:a.reach,neckDeg:{pitch:a.neck.rotation.x*180/Math.PI,yaw:a.neck.rotation.y*180/Math.PI},handReachRatio:Object.fromEntries(SIDES.map(side=>[side,a.handTargets[side].distanceTo(a.worldShoulders[side])/a.reach[side]]))})),
         cameraMode:session.cameraMode,shoulderOffsetH:session.shoulderOffsetH,orbitAzimuthDeg:session.orbitAzimuth*180/Math.PI,orbitSpeedDegS:-4,
