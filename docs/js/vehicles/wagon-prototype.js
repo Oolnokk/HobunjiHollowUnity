@@ -782,6 +782,8 @@
     const p = deps.player, px = p.x / deps.TILE, pz = p.y / deps.TILE;
     const reins = aimedReins(px, pz);
     if (reins !== null) return reins;
+    // A sideways wagon can still be driven; only ordinary seating needs a level bed.
+    if (Math.abs(rig.sim.roll) > 0.3) return null;
     const near = def().seats.map((s, index) => ({ index, at: seatWorld(index) }))
       .filter(c => Math.hypot(c.at.x - px, c.at.z - pz) <= SEAT_REACH);
     if (!near.length) return null;
@@ -799,7 +801,7 @@
   }
   // The world interactable for the seat being looked at, in the shape furniture seats use.
   function seatInteraction() {
-    if (!rig || rig.area !== deps.getCurrentArea() || seated() || Math.abs(rig.sim.roll) > 0.3) return null;
+    if (!rig || rig.area !== deps.getCurrentArea() || seated()) return null;
     if (deps.player._freeJump?.phase === 'air' || (window.Mounts?.rideState || 'none') !== 'none') return null;
     const index = aimedSeat();
     if (index === null) return null;
@@ -811,7 +813,7 @@
     };
   }
   function takeSeat(index) {
-    if (!rig || seated()) return { ok: false, message: 'Cannot sit right now.' };
+    if (!rig || rig.area !== deps.getCurrentArea() || seated() || !def().seats[index]) return { ok: false, message: 'Cannot sit right now.' };
     if (def().seats[index].drives) {
       if (deps.player._freeJump) window.PlayerJump?.release?.('took the reins');
       deck = null; seat = index;
@@ -820,6 +822,7 @@
       syncClaims(); placeRider(); refreshHud();
       return { ok: true, message: 'You take the reins.' };
     }
+    if (Math.abs(rig.sim.roll) > 0.3) return { ok: false, message: 'Wait until the wagon levels.' };
     const source = {
       live() {
         if (passenger !== index || !rig || rig.area !== deps.getCurrentArea()) return null;
@@ -1017,12 +1020,16 @@
   }
 
   // From another seat: straight to the empty reins, or down off the wagon.
-  function leaveSeatFor(next) {
-    if (passenger === null || Math.abs(rig.sim.roll) > 0.3) return false;
+  function leaveSeatFor(next, allowTipped = false) {
+    if (passenger === null || !rig || rig.area !== deps.getCurrentArea() || (!allowTipped && Math.abs(rig.sim.roll) > 0.3)) return false;
     deps.endMovingSeat();
     return next();
   }
-  const takeReins = () => leaveSeatFor(() => { passenger = null; return takeSeat(def().seats.findIndex(s => s.drives)).ok; });
+  function takeReins() {
+    const index = def().seats.findIndex(s => s.drives); // Validate the destination before leaving the passenger seat.
+    if (index < 0) return false;
+    return leaveSeatFor(() => { passenger = null; return takeSeat(index).ok; }, true);
+  }
 
   // ── Riding controls ──────────────────────────────────────────────
   // Holding Action 3 aboard opens the shared command wheel; Dodge and Jump are the mount's accelerate and jump.
