@@ -20,7 +20,8 @@
   // conversion. Deliberately not RECORD_VERSION: a later format bump must never
   // reset ranks that players earned.
   const FIRST_TRUSTED_VERSION = 3;
-  const REFORGE_LABOR_GOLD = 20; // Smith's fee per reforge, on top of ore and structural bars.
+  const REFORGE_LABOR_GOLD = 100; // First reforge's labor fee, on top of ore and structural bars.
+  const REFORGE_LABOR_GROWTH = 1.15; // Compounds for each subsequent rank, before rounding to whole ganang.
 
   // One catalog entry per upgrade ore. `ranks` are zero-based internal ranks it
   // reforges into (display = rank + 1); `orePerRank` is the matching ore cost.
@@ -107,7 +108,7 @@
     const oreCount = material.orePerRank[material.ranks.indexOf(rank)];
     return {
       rank, displayRank: rank + 1, material: material.key, oreKey: material.key, oreCount,
-      bars: Math.max(0, Math.ceil(Number(opts.baseBars) || 0)), gold: REFORGE_LABOR_GOLD,
+      bars: Math.max(0, Math.ceil(Number(opts.baseBars) || 0)), gold: Math.round(REFORGE_LABOR_GOLD * REFORGE_LABOR_GROWTH ** (rank - 1)),
       multiplier: multiplierAtRank(rank), label: rankLabel(rank),
     };
   }

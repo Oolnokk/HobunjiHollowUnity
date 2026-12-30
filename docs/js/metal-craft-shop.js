@@ -30,7 +30,7 @@
 
   let metalCraftActiveShape = null; // set from deps.UNLOCKED_TOOL_SHAPES[0] on first render
   const CRAFT_BAR_COST    = 3;  // bars of the chosen metal, for a new tool and again for each reforge
-  const CRAFT_LABOR_GOLD  = 15; // gold labor fee, same for crafting new or reinforcing
+  const CRAFT_LABOR_GOLD  = 500; // Labor for new standard smith-crafted weapons/tools; reforging uses its own rank curve.
   const PLATE_BAR_COST    = 1;  // bars of the plating metal (cosmetic or resistant)
   const PLATE_LABOR_GOLD  = 8;
   // Permanent cosmetic finish unlock price, in Motes of Prowess (1 per ordinary kill).
@@ -633,6 +633,6 @@
     init,
     render: renderMetalCraftShopPage,
     refreshAllMetalToolWorldTextures,
-    __test: Object.freeze({ resolvedForEditing, updateToolPatternPlacement, cosmeticFinishUnlocks, unlockCosmeticFinish, applyMetalToolPlating, COSMETIC_FINISH_MOTE_COST }),
+    __test: Object.freeze({ craftMetalTool, resolvedForEditing, updateToolPatternPlacement, cosmeticFinishUnlocks, unlockCosmeticFinish, applyMetalToolPlating, COSMETIC_FINISH_MOTE_COST }),
   };
 })();

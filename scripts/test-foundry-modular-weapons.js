@@ -187,9 +187,15 @@ enabled.shafts.dagger.mounts.push({ type: 'eye', start: { x: 211, y: 617 }, end:
 api.replace(enabled);
 assert.equal(api.isDisallowed('dagger', 'warhammer'), false);
 assert.equal(api.getConfig().shafts.dagger.overrides.warhammer.disallow, false);
+assert.equal(api.getConfig().craftCost.gold, 1000, 'shipped labor fee survives imported attachment drafts');
+inventory.gold = 999;
+const shortOfLabor = plain(inventory); // Exactly one ganang short must leave materials and gear intact.
+assert.equal(window.FoundryShop.craft('dagger', 'warhammer', 'nativeCopper').ok, false);
+assert.deepEqual(inventory, shortOfLabor);
+inventory.gold = 1000;
 assert.equal(window.FoundryShop.craft('dagger', 'warhammer', 'nativeCopper').ok, true);
 assert.equal(gear.tools[key], true);
-assert.equal(inventory.gold, 960);
+assert.equal(inventory.gold, 0, 'modular weapon consumes exactly 1,000 ganang');
 assert.equal(inventory.bar_nativeCopper, 15);
 assert.equal(inventory.shadewoodLog, 45);
 const afterCraft = plain(inventory); // A stale purchase button cannot consume twice.
@@ -258,12 +264,12 @@ api.replace(thrustHaft); api.registerDefinitions(defs, shapes, metals, ['nativeC
 assert.equal(defs[api.itemKey('dagger', 'dagger-sword', 'nativeCopper')].animStyle, 'thrust',
   'A naturally thrusting haft remains thrusting even if its tang turns sideways');
 api.replace(olderMotion); api.registerDefinitions(defs, shapes, metals, ['nativeCopper']); // Restore the real catalog for the remaining Foundry transaction.
-const spearInventory = { gold: 100, pineLog: 20, bar_nativeCopper: 10 }, spearGear = { tools: {} }; // The allowed spear/hammer path must actually craft, not merely appear unlocked.
+const spearInventory = { gold: 1100, pineLog: 20, bar_nativeCopper: 10 }, spearGear = { tools: {} }; // The allowed spear/hammer path must actually craft, not merely appear unlocked.
 const spearWithEye = plain(api.getConfig()); // Give this thrusting haft an additional sleeve for hammer heads.
 spearWithEye.shafts['fishing-spear'].mounts.push({ type: 'eye', start: { x: 199, y: 834 }, end: { x: 199, y: 754 } });
 api.replace(spearWithEye);
 window.FoundryShop.init({ inventory: spearInventory, TOOL_ITEM_DEFS: defs, UNLOCKED_TOOL_SHAPES: ['fishingspear', 'warhammer'], VERDIGRIS_METAL_KEYS: ['nativeCopper'], METAL_DEFS: { nativeCopper: { tier: 1, label: 'Native Copper' } }, getGearInventory: () => spearGear,
   metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, setToolReinforcement(itemKey, rank) { assert.equal(rank, 0); }, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {} });
 assert.equal(window.FoundryShop.craft('fishing-spear', 'warhammer', 'nativeCopper').ok, true);
-assert.equal(spearGear.tools[spearHammer], true); assert.equal(spearInventory.gold, 60);
+assert.equal(spearGear.tools[spearHammer], true); assert.equal(spearInventory.gold, 100);
 console.log('Foundry/modular weapons: transactions, unlocks, save/restore, damage, donor grips/scales and override inheritance passed.');
