@@ -388,7 +388,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261231h76c6f51"></script>
+  <script src="js/held-action-animations.js?v=20261231h0926cd8"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261230h8e8197c"></script>
@@ -591,7 +591,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261231h1164b9c"></script>
+  <script src="js/bandit-camps.js?v=20261231h59719fe"></script>
   <script src="js/ruined-fort-damage.js?v=20261227h720a11c"></script>
   <script src="js/ruined-fort-interior.js?v=20261227hf47ccda"></script>
   <script src="js/ruined-fort-banners.js?v=1"></script>
@@ -802,7 +802,7 @@
   <script src="js/cliff-wall-travel.js?v=20261231h06341ed"></script> <!-- Continuous wall movement with handhold-node budget resets (window.CliffWallTravel). -->
   <script src="js/fall-system.js?v=20261231hc9a6dbb"></script>
   <script src="js/player-air-motion-config.js?v=20261210movementComposer2"></script>
-  <script src="js/player-jump.js?v=20261229hbda954b"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261231h7b6af61"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261224hbc525b2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261227h2d89dab"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261231h35e46d6"></script>
@@ -966,13 +966,14 @@
   <script src="js/vehicles/wagon-road-crossing.js?v=0"></script> <!-- Wagons leave the map by the roads that connect it. -->
   <script src="js/vehicles/wagon-combat.js?v=20261231h75643c8"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
   <script src="js/vehicles/wagon-batches.js?v=1"></script> <!-- One draw per look for each rigid wagon piece. -->
+  <script src="js/vehicles/wagon-weapon-rest.js?v=1"></script> <!-- Keeps weapons carried in a wagon bed out of its boards. -->
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
   <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
   <script src="js/vehicles/wagon-upgrades.js?v=20261231h6be73b6"></script> <!-- Upgrade catalog, blast health, repair rules. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231h993b8d4"></script> <!-- The wagon out in the world; game.js calls init(...). -->
-  <script src="js/vehicles/enemy-wagons.js?v=1"></script> <!-- Bandit crews that hunt on wagons. -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231h987a41c"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/enemy-wagons.js?v=20261231haeada61"></script> <!-- Bandit crews that hunt on wagons. -->
   <script src="js/vehicles/wagon-garage.js?v=20261231h8d8fab4"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
@@ -3516,7 +3517,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231hc2a086e"></script>
+  <script src="game.js?v=20261231h72da4dc"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

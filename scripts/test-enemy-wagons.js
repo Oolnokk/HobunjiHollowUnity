@@ -158,3 +158,30 @@ test('leaving the map takes the whole crew with it', async () => {
   g.go('town'); g.run(0.1);
   assert.equal(g.hostiles.size, 0); assert.equal(g.gone.length, 3); assert.equal(g.E.list.length, 0);
 });
+
+test('wagon encounters need a prosperous town, come one at a time and arrive hunting', async () => {
+  const g = setup(), share = g.E.encounterShare;
+  for (const v of [undefined, NaN, 0, 7, 7.9]) assert.equal(share(v), 0);
+  assert.equal(share(8), 0.25); assert.ok(share(10) > share(8) && share(12) > share(10)); assert.equal(share(12), 0.5); assert.equal(share(40), 0.5);
+  g.player.x = 40; g.player.y = 40;
+  const tiers = [], make = g.context.BanditCombat.makeEntity;
+  g.context.BanditCombat.makeEntity = (cfg, rank, tier, ...rest) => { tiers.push(tier); return make(cfg, rank, tier, ...rest); };
+  const first = await g.E.startEncounter(0);
+  assert.equal(first.members.length, 3); assert.deepEqual(tiers, [3, 3, 3], 'never an easy one');
+  assert.ok(first.members.every(c => c.ruinWaveAwareness), 'they know where you are');
+  const away = Math.hypot(first.wagon.sim.x - 40, first.wagon.sim.z - 40); assert.ok(away > 6 && away < 14, `at a distance (${away})`);
+  assert.equal(await g.E.startEncounter(5), null, 'one at a time');
+  tiers.length = 0; for (const c of first.members) c.health = 0;
+  assert.equal(await g.E.startEncounter(6), null, 'the beaten one is still in sight');
+  first.wagon.sim.x += 60; g.context.BarrelRaiders = { raid: {} };
+  assert.equal(await g.E.startEncounter(6), null, 'not on top of a barrel raid');
+  g.context.BarrelRaiders = null;
+  await g.E.startEncounter(6); assert.deepEqual(tiers, [6, 6, 6]); assert.equal(g.E.list.length, 1, 'the beaten one is gone');
+});
+
+test('no crew is built when there is no room for the wagon', async () => {
+  const g = setup(); let built = 0;
+  g.context.BanditCombat.makeEntity = async () => { built++; return null; };
+  g.context.WagonPrototype.roomNear([9]); g.context.AreaFootprintBlockers.register('full', { area: 'farm', blocksBox: () => true });
+  assert.equal(await g.E.startEncounter(4), null); assert.equal(built, 0);
+});

@@ -648,6 +648,10 @@
           const body = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
           SAP.applyShoulderRest?.(THREE,this,mesh,avatar,body,targetPose,0,itemKey,null,shoulderNeutralFrame);
         }
+        if (mesh && window.WagonPrototype?.standing) { // In a wagon bed: keep it out of the boards.
+          const beforePosition = this.position.clone(), beforeQuaternion = this.quaternion.clone();
+          if (window.WagonPrototype.restPlayerWeapon(this, mesh, itemKey, attackInProgress || authoredToolActionActive)) { savedPosition ||= beforePosition; savedQuaternion ||= beforeQuaternion; }
+        }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
       } finally {

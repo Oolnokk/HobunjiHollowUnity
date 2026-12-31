@@ -15,6 +15,9 @@
   const LEAP = 3.4;          // Fighters try the jump across from here in (WagonCombat decides whether it is on).
   const STUCK_S = 2.2, BACK_OFF_S = 1.1;
   const SPAWN_AT = [9, 11, 13, 7]; // Tiles from the player to look for room.
+  // Out in the wilderness they are a prosperous town's problem: a share of the random encounters
+  // js/bandit-camps.js rolls, from this Town Value up, most often once the town is fully grown.
+  const ENCOUNTER = { minTownValue: 8, fullTownValue: 12, share: [0.25, 0.5], minTier: 3, forgetTiles: 30 };
   const HUNTING = new Set(['chase', 'searching']);
 
   let deps = null;
@@ -69,13 +72,15 @@
 
   // Builds a crew of `fighters` plus a driver and puts them on a wagon near the player, or at `at` ({ x, z, heading }).
   // `tier` (0-7) is the bandits' and the wagon's: it carries every upgrade up to it. Resolves to the wagon, or null.
-  async function spawn({ tier = 1, fighters = 2, at = null, kind } = {}) {
+  // `aware` crews already know where the player is.
+  async function spawn({ tier = 1, fighters = 2, at = null, kind, aware = false } = {}) {
     const area = deps?.getCurrentArea();
+    if (!deps || !at && !window.WagonPrototype.roomNear(SPAWN_AT)) return null; // Before anyone's portrait is built.
     const cfg = await window.BanditCombat?.loadGangConfig?.();
     if (!cfg || deps.getCurrentArea() !== area) return null;
     const x = deps.player.x, y = deps.player.y, ranks = ['lieutenant', ...Array(Math.max(0, fighters)).fill('grunt')];
-    const made = (await Promise.all(ranks.map(rank => window.BanditCombat.makeEntity(cfg, rank, Math.min(3, tier), x, y, {
-      zoneId: area, extra: { homeX: x, homeY: y, state: 'idle' } })))).filter(Boolean);
+    const made = (await Promise.all(ranks.map(rank => window.BanditCombat.makeEntity(cfg, rank, tier, x, y, {
+      zoneId: area, extra: { homeX: x, homeY: y, state: 'idle', ...(aware ? { isAmbushBandit: true, ruinWaveAwareness: true } : {}) } })))).filter(Boolean);
     const discard = () => { for (const c of made) window.BanditCombat.discardEntity?.(c); return null; };
     if (!made.length || deps.getCurrentArea() !== area) return discard(); // Portraits take a while: the player may have left.
     const mind = { members: made };
@@ -98,6 +103,25 @@
     return wagon;
   }
 
+  // Chance that a random encounter is a wagon rather than bandits on foot.
+  function encounterShare(townValue = window.TownMine?.getTownValue?.()) {
+    const value = Math.floor(Number(townValue) || 0), { minTownValue: from, fullTownValue: full, share } = ENCOUNTER;
+    return value < from ? 0 : share[0] + (share[1] - share[0]) * Math.min(1, (value - from) / (full - from));
+  }
+  // The random encounter: one hunting wagon at a time. Resolves to { wagon, members }, or null.
+  async function startEncounter(tier) {
+    if (window.BarrelRaiders?.raid) return null; // js/barrel-raiders.js already has bandits after them.
+    for (const { wagon, members } of [...live]) { // A beaten one, left well behind, makes way for the next.
+      const { sim } = wagon, away = Math.hypot(deps.player.x / deps.TILE - sim.x, deps.player.y / deps.TILE - sim.z);
+      if (members.some(fit) || wagon.playerAboard || away < ENCOUNTER.forgetTiles) return null;
+      wagon.release();
+    }
+    const wagon = await spawn({ tier: Math.max(ENCOUNTER.minTier, tier), aware: true });
+    if (!wagon) return null;
+    deps.showToast('A bandit wagon is hunting you!', false);
+    return [...live].find(e => e.wagon === wagon) || null;
+  }
+
   function init(injected) {
     deps = injected;
     document.getElementById('devEnemyWagonBtn')?.addEventListener('click', async () => {
@@ -107,5 +131,5 @@
     });
   }
 
-  window.EnemyWagons = { init, spawn, decide, get list() { return [...live].map(e => e.wagon); } };
+  window.EnemyWagons = { init, spawn, decide, encounterShare, startEncounter, get list() { return [...live].map(e => e.wagon); } };
 })();

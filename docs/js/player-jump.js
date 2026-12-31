@@ -838,6 +838,8 @@
     heldPoseGroundY() {
       const player=deps?.player; // Physical support, never the cosmetic body sink or weapon transform.
       if(!player||!(deps.TILE>0))return null;
+      const bed=window.WagonPrototype?.standingFloorY; // In a wagon bed the planks are the floor, not the road below.
+      if(Number.isFinite(bed))return bed;
       const flight=player._freeJump;
       const airborne=flight?.phase==='air'||flight?.phase==='rope';
       const ruin=window.DevRandomRuin?.getPlayerGroundSupportY?.();

@@ -2123,14 +2123,15 @@
   // The side boards: the thin tall pieces along the bed's edges. { face: |w| of their outer face, top: local height }.
   function sideBoards() {
     if (rig.parts.sides) return rig.parts.sides;
-    let face = 0, top = -Infinity;
+    let face = 0, top = -Infinity, inner = Infinity;
     for (const box of rig.parts.body) {
       const w = (box.minW + box.maxW) / 2;
       if (box.wheel || box.maxW - box.minW > 0.15 || Math.abs(w) < 0.4) continue;
       face = Math.max(face, Math.abs(box.minW), Math.abs(box.maxW));
+      inner = Math.min(inner, Math.abs(box.minW), Math.abs(box.maxW));
       top = Math.max(top, box.maxY);
     }
-    return (rig.parts.sides = { face, top });
+    return (rig.parts.sides = { face, top, inner });
   }
   // The peek from the bed, or null: not standing in it (seated, or outside the wagon entirely), mid-bed, or the
   // cart is tipped (braced riders hang on instead). Speed does not gate it: getting up from a seat and walking
@@ -2368,6 +2369,23 @@
     c.x = world.x * deps.TILE; c.y = world.z * deps.TILE;
     c.shaftSupportY = bedY();
     deps.updateCreatureMesh?.(c, dt, c.facing); // Re-pose after the clamp so the mesh never draws past a board.
+    restBoarderWeapon(c);
+  }
+  // A weapon carried in this wagon's bed, kept out of its planks and boards: js/vehicles/wagon-weapon-rest.js.
+  const bedSpace = {};
+  function restWeapon(holder, mesh, key, live) {
+    const { inner, top } = sideBoards(), bed = window.WagonDeck.BED;
+    if (!window.WagonWeaponRest || !Number.isFinite(inner)) return false;
+    const gap = Math.max(0, inner - bed.halfW);
+    Object.assign(bedSpace, { minU: bed.minU - gap, maxU: bed.maxU + gap, halfW: inner, floor: window.WagonDeck.TOP, rim: top });
+    rig.parts.wagon.updateWorldMatrix(true, false);
+    return window.WagonWeaponRest.rest(holder, mesh, rig.parts.wagon, bedSpace, window.HobunjiHandToolGrips?.primaryGripHolderPointForTool?.(key, 'melee'), live);
+  }
+  function restBoarderWeapon(c) {
+    const holder = c._banditToolHolder;
+    if (!holder?.children?.[0] || c.prone || !(c.health > 0)) return;
+    const live = !!(c._banditToolTimeline?.live || c._banditAction || c._banditPreparedCharge || c._rangedAction || c._banditFlaskActionActive);
+    restWeapon(holder, holder.children[0], c.avatarRef?.handRigAvatarRoot?.userData?.proceduralHandToolKey || c.def?.weaponKey, live);
   }
   // Called at the end of game.js's hostile loop, after boarders' ordinary AI has moved them.
   // This pass is also the registry's reaper: the hostile loop skips dead,
@@ -3299,6 +3317,7 @@
   }
 
   const standingNow = underPlayer(() => standing() && !braced() && rig.area === deps.getCurrentArea());
+  const floorNow = underPlayer(() => bedY());
   const cameraTarget = underPlayer(() => {
     if (!aboard() || rig.area !== deps.getCurrentArea()) return null;
     if (!driving()) {
@@ -3317,11 +3336,14 @@
   window.WagonPrototype = {
     init, wheelRadius, setChassis, buildShowroom, disposeShowroom, update, pinRider: underPlayer(pinRider), seatedPose, cameraSource, handleToggleMount: underPlayer(handleToggleMount), travel, unstick, spawn, summon, poseDeckLegs: underPlayer(poseDeckLegs), loadBurden, unloadCargo, cargoInReach, cargoEntries, releaseCargo, canLeapFromMount, leapFromMount, cargoDestroyed, cargoRegistryReset, standUp, seatInteraction, takeSeat, passengerControl, passengerWheel, landAboard, refresh, remove, leave: underPlayer(leave), forceLeave: underPlayer(forceLeave), nextDraft, updatePassengerWalker, updatePassengers, passengerSeatFor, canSwapDraft, swapDraft, applyTempLivery, openDraftLiveryMenu, tempLiveryFor,
     spawnDriven, tickDriven, steerToward,
+    roomNear: distances => !!chassisParts.length && canSpawnHere() && !!findSpawn(distances), // Would spawnDriven find a place?
     get drivenWagons() { return [...driven].map(w => w.handle); },
     get wallSession() { return cart().wallTravel?.session || null; },
     get seatOccupants() { return def().seats.map((_, i) => cart().occupants[i] ? { id: cart().occupants[i].id, kind: cart().occupants[i].kind, phase: cart().occupants[i].phase, queued: cart().occupants[i].queued } : null); },
     get riding() { return riding(); },
     get standing() { return standingNow(); },
+    get standingFloorY() { return standingNow() ? floorNow() : null; }, // The planks under the player, or null.
+    restPlayerWeapon: underPlayer(restWeapon),
     get draftOverrideId() { return rig?.draftOverride?.stableId || null; },
     get draftBusyIds() { return draftBusyIds(); },
     get tempLivery() { return rig?.tempLivery || null; },
