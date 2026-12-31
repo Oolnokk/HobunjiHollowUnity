@@ -61,12 +61,15 @@
   function beginSharedThrowVisual(){
     const anim=throwAnimation(),ranged=window.RangedWeapons;
     if(!anim?.poses || !ranged?.triggerPlayerVisual)return false;
-    ranged.triggerPlayerVisual(Number(anim.durationS)||1.04,{
+    // burdenCarry: the hands hold physical furniture, not the ranged tool,
+    // so the pose owner must start/advance in the carry state (heldMode
+    // 'none', activeTool whatever was last out) instead of refusing.
+    const started=ranged.triggerPlayerVisual(Number(anim.durationS)||1.04,{
       sequence:'attack',pose:anim.poses,gripMode:anim.gripMode||'palm-parallel',
-      held:true,alignToReticle:true,
+      held:true,alignToReticle:true,burdenCarry:true,animation:anim,
       windupFrac:anim.windupFrac,strikeFrac:anim.strikeFrac,holdFrac:anim.holdFrac,
     });
-    return true;
+    return started!==false; // Honest: a refused visual falls back to SHATTER_RELEASE_FALLBACK timing.
   }
   function releaseSharedThrowVisual(){
     const ranged=window.RangedWeapons;
@@ -823,7 +826,8 @@
   }
   function heldItemHolder(){
     const d=carryDeps();
-    return d?.getHeldItemHandTarget?.()?.holder
+    return d?.heldItemHolder // The throw socket itself; getHeldItemHandTarget is null while carrying (no held plane).
+      ||d?.getHeldItemHandTarget?.()?.holder
       ||d?.playerMesh?.children?.find(o=>o?.type==='Group'&&o.userData?.isPngPlane&&!String(o.name||'').trim())||null;
   }
   // "billboardAnchor.position" is the exact point on the authored furniture
@@ -1859,8 +1863,8 @@
   }
   function startShatterAim(){
     if(!held||aimingThrow)return false;
-    const socketBase=currentThrowSocketPose(); // Capture before the shared pose starts moving the holder.
-    const sharedPose=beginSharedThrowVisual();
+    const sharedPose=beginSharedThrowVisual(); // Seats the socket at authored neutral first.
+    const socketBase=currentThrowSocketPose(); // Capture that neutral socket; the burden follows its delta.
     aimingThrow={vase:held,phase:'aim',elapsed:0,target:throwTarget(),rayElapsed:0,sharedPose,
       socketBase:sharedPose?socketBase:null};
     showThrowRing(aimingThrow.target);
@@ -2944,7 +2948,8 @@
     if(held) {
       setHeldRearXray(held); // Recheck both rigid/skinned rear portraits after async avatar rebuilds (7 Hz).
       const p=playerPosition(),equipment=switchEquipment();
-      if(equipment.weapon!==lastEquipment.weapon||equipment.tool!==lastEquipment.tool||equipment.item!==lastEquipment.item)drop();
+      if(aimingThrow)Object.assign(lastEquipment,equipment); // A selection change mid-aim must not drop the burden out of a held throw; absorb it into the snapshot.
+      else if(equipment.weapon!==lastEquipment.weapon||equipment.tool!==lastEquipment.tool||equipment.item!==lastEquipment.item)drop();
       // The held visual already follows the player at full frame rate above.
     }
     prompt();

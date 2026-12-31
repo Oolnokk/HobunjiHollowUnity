@@ -819,6 +819,68 @@ async function arenaScenario() {
     'drop disposes the back-only overlay and detaches its render pass');
   assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,0,
     'post-drop diagnostics confirm there is no leftover overlay');
+  // Held throw: holding Action 1 aims with the shared windup (burdenCarry
+  // entry), an equipment-selection change mid-hold must not drop the burden
+  // out of the throw, and release launches instead of putting it down.
+  {
+    const throwAnim={durationS:1.04,windupFrac:.49,strikeFrac:.57,holdFrac:.82,gripMode:'palm-parallel',
+      poses:{neutral:{},windup:{},strike:{}}};
+    game.HeldActionAnimations={throwFlask:throwAnim};
+    const visualCalls=[];let refuseVisual=false;
+    game.RangedWeapons={
+      triggerPlayerVisual(durationS,options){visualCalls.push({durationS,options});return !refuseVisual;},
+      releasePlayerHold(){},cancelPlayerHold(){},playerWindupPoseProgress:()=>1,
+      thrownAimDirection:()=>({x:1,y:.5,z:0}),predictThrownFlight:()=>null,
+      createThrownFlight:launch=>({x:launch.origin.x,y:launch.origin.y,z:launch.origin.z,vy:1}),
+      stepThrownFlight:()=>null,
+    };
+    let equippedWeapon='hatchet';
+    deps.getEquippedWeaponKey=()=>equippedWeapon;
+    const heldThrow=game.Shattercasks.registerHangingBurden({id:'held-throw-check',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'shattercask',hanging:false});
+    assert(game.Shattercasks.pickUp(heldThrow));
+    assert(game.WorldActionInputClaims.dispatch('action1','press',{source:'desktop-mouse'}),
+      'holding Action 1 starts burden aim');
+    assert.equal(visualCalls.length,1);
+    assert.equal(visualCalls[0].options.burdenCarry,true,'burden aim requests the carry-state windup entry');
+    assert.equal(visualCalls[0].options.animation,throwAnim,'authored throw animation reaches the pose owner');
+    assert.equal(game.Shattercasks.debugSnapshot().throwAim.sharedPose,true,'accepted visual is reported honestly');
+    equippedWeapon='crossbow'; // Selection changes during the hold (wheel/second input).
+    game.Combat.update(.2);game.Combat.update(.2); // Cross the 140ms equipment poll while aiming.
+    assert.equal(game.Shattercasks.debugSnapshot().held,heldThrow.id,
+      'equipment poll does not drop the burden mid-aim');
+    assert(game.Shattercasks.debugSnapshot().throwAim,'aim survives the equipment poll');
+    assert(game.WorldActionInputClaims.dispatch('action1','release',{source:'desktop-mouse'}),
+      'releasing Action 1 releases the held throw');
+    game.Combat.update(.2);
+    assert.equal(game.Shattercasks.debugSnapshot().held,null,'release launches the burden instead of putting it down');
+    assert(game.Shattercasks.debugSnapshot().throwFlight,'launched burden is in flight');
+    assert(game.Shattercasks.discardBurden(heldThrow));
+    // A refused visual reports sharedPose false so release uses fallback timing.
+    refuseVisual=true;
+    const fallbackThrow=game.Shattercasks.registerHangingBurden({id:'held-throw-fallback',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
+    assert(game.Shattercasks.pickUp(fallbackThrow));
+    assert(game.Shattercasks.startShatterAim());
+    assert.equal(game.Shattercasks.debugSnapshot().throwAim.sharedPose,false,
+      'refused visual is not reported as a shared pose');
+    game.Shattercasks.cancelShatterAim();
+    assert.equal(game.Shattercasks.debugSnapshot().held,fallbackThrow.id,'cancel leaves the burden held');
+    assert(game.WorldActionInputClaims.dispatch('action2','press',{source:'desktop-mouse'}),
+      'Action 2 still drops when not aiming');
+    assert.equal(game.Shattercasks.debugSnapshot().held,null);
+    game.WorldActionInputClaims.dispatch('action2','release',{source:'desktop-mouse'});
+    assert(game.Shattercasks.discardBurden(fallbackThrow));
+    // Toddler/baby burdens share the identical held-throw path.
+    refuseVisual=false;
+    const baby=game.Shattercasks.registerHangingBurden({id:'held-throw-baby',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'familyBaby',hanging:false});
+    assert(game.Shattercasks.pickUp(baby));
+    assert.equal(game.Shattercasks.actionButtons()[0].label,'Throw Baby');
+    assert(game.Shattercasks.startShatterAim());
+    assert.equal(visualCalls[visualCalls.length-1].options.burdenCarry,true,
+      'baby burden aim uses the same carry-state windup');
+    game.Shattercasks.cancelShatterAim();
+    assert(game.Shattercasks.discardBurden(baby));
+    delete game.HeldActionAnimations;delete game.RangedWeapons;delete deps.getEquippedWeaponKey;
+  }
   // Non-cask Burdens still use their legacy carrier-specific ordering.
   const legacy=game.Shattercasks.registerHangingBurden({id:'legacy-carry-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
   assert(game.Shattercasks.pickUp(legacy));

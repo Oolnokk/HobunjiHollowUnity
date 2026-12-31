@@ -641,10 +641,12 @@
   }
 
   function triggerPlayerVisual(durationS, options = {}) {
+    const started = deps.triggerRangedWeaponVisual?.(durationS, options);
+    if (started === false) return false; // A refused pose must not leave a held grip behind.
     const grip = window.ProceduralHandGripRuntime;
     if (options?.held) grip?.beginHeld?.(options.gripMode);
     else if (options?.gripMode) grip?.beginTemporary?.(options.gripMode, durationS);
-    return deps.triggerRangedWeaponVisual?.(durationS, options);
+    return started;
   }
 
   function playerWindupPoseProgress() {
