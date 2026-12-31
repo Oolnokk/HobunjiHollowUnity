@@ -38,14 +38,28 @@
   });
   const tuning = { ...DEFAULTS };
 
+  const CLAMPS = Object.freeze({
+    TRAPPED_S: [0.1, 5], COOLDOWN_S: [1, 60], MIN_MOVE_FRAC: [0, 1], CLEAR_DECAY: [0, 2],
+    BEARING_PROBE_TILES: [0.1, 2], BEARING_BLOCKED_MIN: [1, 8], KNOCKBACK_PX_S: [0, 2000],
+    FOOTING_DAMAGE_MULTIPLIER: [0, 10], LICH_RADIUS_TILES: [0.5, 5], LICH_DAMAGE: [0, 200],
+    LICH_WINDUP_S: [0.1, 3], LICH_STRIKE_S: [0.01, 1], LICH_RECOVER_S: [0, 2],
+    VETERAN_RADIUS_TILES: [0.5, 5], VETERAN_DAMAGE: [0, 200], VETERAN_WINDUP_S: [0.1, 3],
+    VETERAN_SPIN_S: [0.05, 2], VETERAN_RECOVER_S: [0, 2], CROUCH_SCALE_Y: [0.1, 1],
+    CROUCH_SCALE_Y_LONG: [0.1, 1], FURY_ALPHA_MIN: [0.34, 0.9], FURY_ALPHA_MAX: [0.34, 0.9],
+  }); // Alpha range matches perception-mask encode/decode constants; config cannot desync them.
   function applyConfig(config) {
     const section = config?.creatureAttacks?.bossRadialThrow || config?.bossRadialThrow;
     if (!section || typeof section !== 'object') return;
     for (const key of Object.keys(DEFAULTS)) {
       const value = Number(section[key]);
-      if (Number.isFinite(value) && value > 0) tuning[key] = value;
+      if (!Number.isFinite(value)) continue;
+      const [lo, hi] = CLAMPS[key];
+      tuning[key] = Math.max(lo, Math.min(hi, value));
     }
+    tuning.BEARING_BLOCKED_MIN = Math.round(tuning.BEARING_BLOCKED_MIN);
+    if (tuning.FURY_ALPHA_MAX < tuning.FURY_ALPHA_MIN) tuning.FURY_ALPHA_MAX = tuning.FURY_ALPHA_MIN;
   }
+  const nowMs = () => window.SimClock?.now?.() ?? performance.now(); // Gameplay timers follow sim clock (co-op offset), not wall clock.
   applyConfig(window.__attackValuesConfig);
   window.addEventListener?.('hobunji-attack-values-loaded', event => applyConfig(event?.detail));
 
@@ -63,13 +77,18 @@
   function radiusTiles(kind) { return kind === 'lich' ? tuning.LICH_RADIUS_TILES : tuning.VETERAN_RADIUS_TILES; }
 
   function stateFor(c) {
-    return c._bossRadial || (c._bossRadial = { trappedS: 0, cooldownUntilMs: 0, active: false, lastTriggerAtMs: 0 });
+    return c._bossRadial || (c._bossRadial = { trappedS: 0, cooldownUntilMs: 0, active: false, lastTriggerAtMs: 0, lastBlockedAtMs: -Infinity, nextCheckMs: 0 });
   }
 
-  function guardsClear(c, kind) {
+  function guardsClear(c, kind, deps) {
     if (!c || !(Number(c.health) > 0) || c.prone || c.knockbackT > 0 || c.dodging || c._enemyDodge) return false;
     if (c._animalSleeping || c.state === 'sleeping' || c._downed || c._deathTransitionStarted) return false;
     if (c.onBranch || c._cliffClimb || c.climbing || c._climbLeap) return false;
+    if (c._wagonAboard || c._wagonBoarding || c._battleTrapHeld || c._hookCaptured || c._hookFlight) return false;
+    if (c.tzatzulCapturedBy || c.tzatzulCarrying || c._attachment || c._knockbackLedgeFall || c._knockbackLedgeAir) return false;
+    if (c._inCutscene || c._festivalDuel) return false;
+    const swimming = deps?.isCreatureSwimming || window.Combat?.deps?.isCreatureSwimming;
+    if (swimming?.(c)) return false;
     if (window.Combat?.isStaggered?.(c)) return false;
     if (kind === 'veteran') {
       if (c._animalAttack || c.telegraphState || c.isCompanion) return false;
@@ -88,17 +107,20 @@
     const st = stateFor(c);
     if (st.active) return;
     if (!intent && kind === 'veteran' && (c.state === 'chase' || c.state === 'patrol-chase')) intent = 'chase';
-    if (!intent || !guardsClear(c, kind)) {
+    if (!guardsClear(c, kind)) { st.trappedS = 0; return; } // Guard failure (prone/captured/aboard...) voids any banked trap.
+    if (!intent) {
       st.trappedS = Math.max(0, st.trappedS - dt * tuning.CLEAR_DECAY);
       return;
     }
+    if (nowMs() < st.cooldownUntilMs) return; // No banking during cooldown; re-trap after it expires.
     if (!(step > 0)) return;
     const frac = (Number(moved) || 0) / step;
     if (frac < tuning.MIN_MOVE_FRAC && (blockedX || blockedY)) {
       let rate = 1;
       if (c._collisionRepositionDebug?.active && c._collisionRepositionDebug.mode === 'blocked') rate *= 2;
       if (window.KnockbackCollisionImpact?.hasRecentObstacleImpact?.(c)) rate *= 2;
-      st.trappedS += dt * rate;
+      st.trappedS = Math.min(tuning.TRAPPED_S, st.trappedS + dt * rate);
+      st.lastBlockedAtMs = nowMs();
     } else {
       st.trappedS = Math.max(0, st.trappedS - dt * tuning.CLEAR_DECAY);
     }
@@ -113,10 +135,20 @@
       if (!victim || victim === boss || seen.has(victim)) return;
       if (!(Number(victim.health) > 0) || victim._downed || victim._denHidden || victim._deathTransitionStarted) return;
       if (victim.stableRole === 'shoulderPet') return;
+      if (victim._seatedStationKey || victim.seated || victim._seated) return; // Seated victims: prone+seated soft-locks; exclude.
+      if (isPlayer && deps?.getPlayerSeat?.()) return;
       if (boss.areaId && victim.areaId && victim.areaId !== boss.areaId) return;
       if (!Number.isFinite(victim.x) || !Number.isFinite(victim.y)) return;
       const dist = Math.hypot(victim.x - boss.x, victim.y - boss.y);
       if (dist > radiusPx) return;
+      const bossY = deps?.getActorWorldY?.(boss), victimY = deps?.getActorWorldY?.(victim);
+      if (Number.isFinite(bossY) && Number.isFinite(victimY) && Math.abs(victimY - bossY) > 1) return; // Different floor/cliff.
+      const seg = window.NearbyVolumeCollision?.segmentHit;
+      if (seg && dist > tile * 0.3) {
+        const hit = seg({ x: boss.x / tile, y: Number.isFinite(bossY) ? bossY : 0.5, z: boss.y / tile },
+          { x: victim.x / tile, y: Number.isFinite(victimY) ? victimY : 0.5, z: victim.y / tile }, 0.05);
+        if (hit && hit.t > 0.05 && hit.t < 0.95) return; // Wall between boss and victim.
+      }
       seen.add(victim);
       out.push({ victim, isPlayer: !!isPlayer, dist });
     };
@@ -129,7 +161,8 @@
       // NPC walkers have no Combat Health: they participate as nonlethal
       // scare/repel proxies (WildlifeFoodWeb.npcWalkerStrike), never as
       // fabricated damage targets. Root position is tile-space.
-      if (!walker?.root?.position || (walker.area && boss.areaId && walker.area !== boss.areaId)) continue;
+      if (!walker?.root?.position || walker._seatedStationKey || (walker.area && boss.areaId && walker.area !== boss.areaId)) continue;
+      if (Math.hypot(walker.root.position.x * tile - boss.x, walker.root.position.z * tile - boss.y) > radiusPx) continue;
       const proxy = {
         isNpcWalker: true, walker, health: 1, maxHealth: 1, areaId: walker.area,
         x: walker.root.position.x * tile, y: walker.root.position.z * tile,
@@ -159,11 +192,12 @@
   // time and cooldown already pass.
   function readyOpponents(c, kind, deps) {
     const st = stateFor(c);
-    if (st.active || performance.now() < st.cooldownUntilMs) return null;
+    if (st.active || nowMs() < st.cooldownUntilMs) return null;
     if (st.trappedS < tuning.TRAPPED_S) return null;
-    if (performance.now() < (st.nextCheckMs || 0)) return null; // Roster/bearing scans at 4Hz, not per frame.
-    st.nextCheckMs = performance.now() + 250;
-    if (!guardsClear(c, kind)) return null;
+    if (nowMs() - st.lastBlockedAtMs > 500) { st.trappedS = 0; return null; } // Stale banked trap expires.
+    if (nowMs() < (st.nextCheckMs || 0)) return null; // Roster/bearing scans at 4Hz, not per frame.
+    st.nextCheckMs = nowMs() + 250;
+    if (!guardsClear(c, kind, deps)) return null;
     const opponents = opponentsInRadius(c, kind, deps);
     if (!opponents.length) return null;
     if (bearingsBlocked(c, deps) < tuning.BEARING_BLOCKED_MIN) return null;
@@ -173,8 +207,8 @@
   function armCooldown(c) {
     const st = stateFor(c);
     st.trappedS = 0;
-    st.cooldownUntilMs = performance.now() + tuning.COOLDOWN_S * 1000;
-    st.lastTriggerAtMs = performance.now();
+    st.cooldownUntilMs = nowMs() + tuning.COOLDOWN_S * 1000;
+    st.lastTriggerAtMs = nowMs();
   }
 
   // The strike itself: one roster scan, every victim routed through the
@@ -232,13 +266,15 @@
   }
 
   function lockSpinFrame(c, deps) {
-    if (!c.def?.sprites?.run?.[0] || !c.avatarRef) return;
+    if (!c.def?.sprites?.run?.[0] || !c.avatarRef) return false;
     const frameUrl = c.def.sprites.run[0];
     const genotypeKind = deps.genotypeKindFor ? deps.genotypeKindFor(c) : null;
-    // Scarred render genotype, never the plain one: a plain bind would flash
-    // the raw sprite and unpin the veteran composite (see #2991).
-    deps.setCreatureFrame?.(c.avatarRef, frameUrl, genotypeKind, 'run1', c._veteranRenderGenotype || c.genotype);
-    c.currentFrameUrl = frameUrl;
+    // Scarred render genotype via its owner, never the plain one: a plain
+    // bind would flash the raw sprite and unpin the composite (see #2991).
+    const genotype = deps.renderGenotypeFor?.(c) ?? window.VeteranWildlife?.renderGenotypeFor?.(c) ?? c.genotype;
+    const applied = deps.setCreatureFrame?.(c.avatarRef, frameUrl, genotypeKind, 'run1', genotype);
+    if (applied !== false) c.currentFrameUrl = frameUrl;
+    return applied !== false;
   }
 
   function emitDustRing(c, deps) {
@@ -269,6 +305,7 @@
   }
 
   function veteranCleanup(c, state) {
+    if (Number.isFinite(state?.baseGroupRot)) { c.groupRot = state.baseGroupRot; c.pngRot = state.baseGroupRot; }
     furyActors.delete(c);
     c._furyAlpha = 0;
     c._bossRadialCrouch = false;
@@ -279,7 +316,7 @@
   }
 
   function veteranUpdate(c, state, dt, deps) {
-    if (c.prone || !(Number(c.health) > 0)) { veteranCancel(c, state); return false; }
+    if (c.prone || !(Number(c.health) > 0) || c._wagonAboard || c._battleTrapHeld || c._hookCaptured || c.tzatzulCapturedBy || c._attachment) { veteranCancel(c, state); return false; }
     state.t += dt;
     if (state.stage === 'windup') {
       const t = Math.min(1, state.t / tuning.VETERAN_WINDUP_S);
@@ -289,7 +326,7 @@
         state.stage = 'spin';
         state.t = 0;
         c.scaleY = 1;
-        lockSpinFrame(c, deps);
+        state.frameLocked = lockSpinFrame(c, deps);
         state.dust = emitDustRing(c, deps);
         radialStrike(c, 'veteran', deps);
         state.struck = true;
@@ -297,6 +334,7 @@
       return true;
     }
     if (state.stage === 'spin') {
+      if (!state.frameLocked) state.frameLocked = lockSpinFrame(c, deps); // Composite may still be composing at spin start.
       const t = Math.min(1, state.t / tuning.VETERAN_SPIN_S);
       // Unwrapped yaw: the renderer override applies it verbatim so the
       // sprite planes rotate through the perp deadzone instead of snapping.
@@ -343,7 +381,7 @@
     label: 'Radial Throw',
     noHypedEcho: true, // Cooldown-gated boss escape, not a paid special: never consumes/replays a Fey-Hyped credit.
     ownsApproach: true, // Stationary telegraph; no companion approach lunge.
-    canStart: c => kindOf(c) === 'veteran' && guardsClear(c, 'veteran'),
+    canStart: c => kindOf(c) === 'veteran' && guardsClear(c, 'veteran', window.Combat?.deps),
     start: veteranStart,
     update: veteranUpdate,
     cancel: veteranCancel,
@@ -376,7 +414,9 @@
     hold: Object.freeze({ x: 0.3, y: 0.38, z: 0.26, pitch: 10, yaw: 40, bodyYaw: 20, roll: 25, bodySink: 2 }),
   });
 
-  function lichCleanup(lich) {
+  function lichCleanup(lich, action) {
+    if (action && lich._banditAction && lich._banditAction !== action) return; // Late cancel must not null a newer action.
+    const radial = lich._lichRadial;
     lich._lichRadial = null;
     lich._lichRadialCurl = 0;
     lich._banditAction = null; // Done/cancelled action must not read as busy forever in updateLichAI.
@@ -392,17 +432,20 @@
     lich._banditSwingPower = 1;
     lich._banditSwingPoseScale = 1;
     lich._lichCastingAbility = null;
-    lich.avatarRef?.legs?.releaseExternalFootTargets?.();
-    lich.avatarRef?.setHeadAdditiveRotation?.(0);
+    if (radial?.footTargets) lich.avatarRef?.legs?.releaseExternalFootTargets?.(radial.footTargets, true);
+    for (const joint of [lich.avatarRef?.neckJoint?.front, lich.avatarRef?.neckJoint?.back]) {
+      if (joint?.rotation && !lich._specialStage) joint.rotation.x = 0;
+    }
   }
 
-  function tryStartLich(lich, deps) {
-    if (!deps || lich._banditAction || !readyOpponents(lich, 'lich', deps)) return false;
+  function tryStartLich(lich, banditDeps) {
+    const deps = { ...window.Combat?.deps, ...banditDeps }; // Unify rosters: Bandit deps lack players/companions/walkers/burst.
+    if (!banditDeps || lich._banditAction || !readyOpponents(lich, 'lich', deps)) return false;
     const begin = window.Combat?.beginStagedAction;
     if (typeof begin !== 'function') return false;
     const st = stateFor(lich);
     st.active = true;
-    lich._lichRadial = { startedAtMs: performance.now() };
+    lich._lichRadial = { startedAtMs: nowMs(), areaId: lich.areaId || null };
     lich.telegraphState = 'windup';
     lich._banditSwingAnim = 'thrust';
     lich._banditSwingPose = LICH_POSE;
@@ -418,12 +461,18 @@
       strikeS: tuning.LICH_STRIKE_S,
       recoverS: tuning.LICH_RECOVER_S,
       data: { isBandit: true, attacker: lich, lichCast: true, ability: 'radialThrow' },
+      onUpdate: action => {
+        if (lich.prone || !(Number(lich.health) > 0) || lich._wagonAboard || lich._battleTrapHeld
+          || lich._hookCaptured || lich.tzatzulCapturedBy
+          || (lich._lichRadial?.areaId && lich.areaId && lich.areaId !== lich._lichRadial.areaId)) action.cancel();
+      },
       onStrike: () => {
+        if (lich.prone || !(Number(lich.health) > 0)) return;
         lich.telegraphState = 'strike';
         radialStrike(lich, 'lich', deps);
       },
-      onComplete: () => lichCleanup(lich),
-      onCancel: () => lichCleanup(lich),
+      onComplete: action => lichCleanup(lich, action),
+      onCancel: action => lichCleanup(lich, action),
     });
     if (!lich._banditAction) { lichCleanup(lich); return false; }
     armCooldown(lich);
@@ -444,23 +493,32 @@
     if (action.t < action.windupS) curl = easeOutCubic(action.t / Math.max(0.01, action.windupS));
     else if (action.t < action.windupS + action.strikeS) curl = 1 - easeOutCubic((action.t - action.windupS) / Math.max(0.01, action.strikeS));
     lich._lichRadialCurl = curl;
-    lich.avatarRef?.setHeadAdditiveRotation?.(-28 * curl); // Head tucks down into the ball, snaps up at fan-out.
+    for (const joint of [lich.avatarRef?.neckJoint?.front, lich.avatarRef?.neckJoint?.back]) {
+      if (joint?.rotation) joint.rotation.x = -0.49 * curl - 0.38 * (Number(lich._specialKneelBlend) || 0);
+    } // Head tucks into the ball; special-lich tick composes the same sum.
     const legs = lich.avatarRef?.legs;
     if (legs?.applyWorldFootTargets && legs?.getRestStance && window.THREE?.Vector3) {
       if (curl > 0.05) {
-        const stance = legs.getRestStance();
+        const radial = lich._lichRadial;
+        if (!radial.stance) radial.stance = legs.getRestStance(); // Rest stance is static; cache per radial.
+        const stance = radial.stance;
         const root = legs.group;
         if (root?.localToWorld && stance.left && stance.right) {
           root.updateWorldMatrix?.(true, false);
           const lift = modelHeight * 0.34 * curl;
           const tuck = modelHeight * 0.1 * curl;
-          const foot = (side, sign) => {
-            const a = stance[side].ankle;
-            return root.localToWorld(new THREE.Vector3(a.x - sign * tuck, a.y + lift, a.z));
-          };
-          legs.applyWorldFootTargets({ left: foot('left', -1), right: foot('right', 1) }, null, false, true); // Deep fold: feet tucked up under the curled body.
+          if (!radial.footTargets) {
+            radial.footTargets = { left: new window.THREE.Vector3(), right: new window.THREE.Vector3() };
+            legs.setExternalFootTargets?.(radial.footTargets, { allowDeepFold: true });
+          }
+          const la = stance.left.ankle, ra = stance.right.ankle;
+          radial.footTargets.left.set(la.x + tuck, la.y + lift, la.z); root.localToWorld(radial.footTargets.left);
+          radial.footTargets.right.set(ra.x - tuck, ra.y + lift, ra.z); root.localToWorld(radial.footTargets.right);
         }
-      } else legs.releaseExternalFootTargets?.();
+      } else if (lich._lichRadial.footTargets) {
+        legs.releaseExternalFootTargets?.(lich._lichRadial.footTargets, true);
+        lich._lichRadial.footTargets = null;
+      }
     }
     return modelHeight * 0.16 * curl;
   }
@@ -474,15 +532,20 @@
 
   // PerceptionMode merges these ahead of its own targets so fury wins the
   // mask dedupe even while Sense Mode is on.
+  const furyScratch = [];
   function furyTargets() {
     if (!furyActors.size) return null;
-    const out = [];
+    let n = 0;
     for (const c of furyActors) {
       const root = c.avatarRef?.group;
       if (!root || !(Number(c.health) > 0)) continue;
-      out.push({ root, category: 'fury', alpha: Math.max(0, Math.min(1, Number(c._furyAlpha) || 0)), creature: c });
+      const entry = furyScratch[n] || (furyScratch[n] = { root: null, category: 'fury', alpha: 0, creature: null });
+      entry.root = root; entry.creature = c;
+      entry.alpha = Math.max(0, Math.min(1, Number(c._furyAlpha) || 0));
+      n++;
     }
-    return out.length ? out : null;
+    furyScratch.length = n;
+    return n ? furyScratch : null;
   }
 
   window.BossRadialThrow = Object.freeze({

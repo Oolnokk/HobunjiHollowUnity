@@ -21,8 +21,8 @@
     "js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6",
     "js/combat/combat-enemy-dodge.js?v=20261231h6ef4787",
     "js/combat/combat-maskbound-headtaker.js?v=20261227he5f2128",
-    "js/combat/combat-lich.js?v=20261231h43ed943",
-    "js/combat/combat-special-liches.js?v=20261214burst75"
+    "js/combat/combat-lich.js?v=20261231haudit2995",
+    "js/combat/combat-special-liches.js?v=20261231h8eb07a1"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.

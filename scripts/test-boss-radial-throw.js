@@ -15,6 +15,7 @@ const sandbox = {
   performance: { now: () => nowMs },
 };
 sandbox.window = {
+  THREE: { Vector3: class { set(x,y,z){this.x=x;this.y=y;this.z=z;return this;} } },
   addEventListener() {},
   Combat: {
     deps: null,
@@ -77,6 +78,7 @@ function makeDeps(over = {}) {
     spawnBurstEffect() {},
     setCreatureFrame(ref, url, kind, frame, genotype) { hits.push({ via: 'frame', url, frame, genotype }); },
     genotypeKindFor: () => 'nelk',
+    renderGenotypeFor: c => c._veteranRenderGenotype || c.genotype,
     ...over,
   };
 }
@@ -132,6 +134,7 @@ function pin(c, seconds, intent) {
   pin(c, 2);
   assert.equal(B.tryStartVeteran(c, deps.player), false, 'cooldown blocks re-trigger');
   nowMs += 7100;
+  pin(c, 2); // Re-trap after cooldown; no banking during cooldown.
   assert.equal(B.tryStartVeteran(c, deps.player), true, 'cooldown expiry + re-trap re-arms');
   B.cancel(c);
 
@@ -197,7 +200,10 @@ function pin(c, seconds, intent) {
   const lich = {
     id: 'lich1', isHarlyaoLich: true, lichType: 'kanthic', health: 300, maxHealth: 300,
     x: 0, y: 0, areaId: 'a', facing: 0, def: {},
-    avatarRef: { modelHeight: 1.8, legs: { released: 0, releaseExternalFootTargets() { this.released++; } } },
+    avatarRef: { modelHeight: 1.8, neckJoint: { front: { rotation: { x: 0 } }, back: { rotation: { x: 0 } } },
+      legs: { released: 0, group: { updateWorldMatrix() {}, localToWorld(v) { return v; } },
+        getRestStance: () => ({ left: { ankle: { x: -0.1, y: 0, z: 0 } }, right: { ankle: { x: 0.1, y: 0, z: 0 } } }),
+        applyWorldFootTargets() {}, setExternalFootTargets() {}, releaseExternalFootTargets() { this.released++; return true; } } },
   };
   pin(lich, 2, 'retreat');
   assert.equal(B.tryStartLich(lich, deps), true, 'pinned lich starts radial throw');
@@ -244,5 +250,54 @@ function pin(c, seconds, intent) {
 B.applyConfig({ creatureAttacks: { bossRadialThrow: { COOLDOWN_S: 5, KNOCKBACK_PX_S: 'junk' } } });
 assert.equal(B.tuning.COOLDOWN_S, 5, 'config applies');
 assert.equal(B.tuning.KNOCKBACK_PX_S, 750, 'junk config ignored');
+
+
+// Audit fixes: stale bank, guards, victim filters, lich prone cancel, spin facing, config clamps.
+{
+  const deps = makeDeps(); sandbox.window.Combat.deps = deps;
+  const stale = veteran(); pin(stale, 2); nowMs += 600;
+  assert.equal(B.tryStartVeteran(stale, deps.player), false, 'stale banked trap expires');
+  assert.equal(stale._bossRadial.trappedS, 0, 'stale trap zeroed');
+  const aboard = veteran({ _wagonAboard: true }); pin(aboard, 2);
+  assert.equal(aboard._bossRadial.trappedS, 0, 'wagon-aboard boss never arms');
+  const swimmer = veteran(); pin(swimmer, 2);
+  sandbox.window.Combat.deps = makeDeps({ isCreatureSwimming: () => true });
+  assert.equal(B.tryStartVeteran(swimmer, deps.player), false, 'swimming boss cannot radial');
+  sandbox.window.Combat.deps = deps;
+  const seatedDeps = makeDeps({ getPlayerSeat: () => ({ phase: 'active' }) });
+  assert.equal(B.opponentsInRadius(veteran(), 'veteran', seatedDeps).length, 0, 'seated player excluded (no prone soft-lock)');
+  const highDeps = makeDeps({ getActorWorldY: a => a.id === 'player' ? 3 : 0 });
+  assert.equal(B.opponentsInRadius(veteran(), 'veteran', highDeps).length, 0, 'victim on another floor excluded');
+  sandbox.window.NearbyVolumeCollision = { segmentHit: () => ({ t: 0.5 }) };
+  assert.equal(B.opponentsInRadius(veteran(), 'veteran', deps).length, 0, 'victim behind wall excluded');
+  delete sandbox.window.NearbyVolumeCollision;
+  // Cancel mid-spin restores facing.
+  const c = veteran(); pin(c, 2);
+  assert.equal(B.tryStartVeteran(c, deps.player), true);
+  const aa = sandbox.window.Combat.animalAttacks;
+  aa.update(c, 0.7); aa.update(c, 0.2);
+  assert.ok(c._furySpinYaw > 1, 'mid-spin yaw unwrapped');
+  c.groupRot = c._furySpinYaw; c.pngRot = c._furySpinYaw; // Renderer copies spin yaw into persistent state.
+  B.cancel(c);
+  assert.equal(c.groupRot, 1, 'cancel mid-spin restores groupRot');
+  assert.equal(c.pngRot, 1, 'cancel mid-spin restores pngRot');
+  // Lich prone during windup cancels via staged onUpdate, strike never fires.
+  hits.length = 0;
+  const lich = { id: 'lich2', isHarlyaoLich: true, health: 300, maxHealth: 300, x: 0, y: 0, areaId: 'a', facing: 0, def: {},
+    avatarRef: { modelHeight: 1.8, neckJoint: { front: { rotation: { x: 0 } }, back: { rotation: { x: 0 } } },
+      legs: { released: 0, releaseExternalFootTargets() { this.released++; return true; } } } };
+  pin(lich, 2, 'retreat');
+  assert.equal(B.tryStartLich(lich, deps), true);
+  lich.prone = true;
+  lich._banditAction.onUpdate(lich._banditAction);
+  assert.equal(lich._lichRadial, null, 'prone lich radial cancelled in staged owner');
+  assert.equal(lich._banditAction, null, 'prone lich staged action cleared');
+  assert.equal(hits.filter(h => h.via === 'authority').length, 0, 'prone lich never strikes');
+}
+B.applyConfig({ creatureAttacks: { bossRadialThrow: { FURY_ALPHA_MIN: 0, FURY_ALPHA_MAX: 5, BEARING_BLOCKED_MIN: 99, MIN_MOVE_FRAC: 9 } } });
+assert.equal(B.tuning.FURY_ALPHA_MIN, 0.34, 'fury alpha min clamped to encode range');
+assert.equal(B.tuning.FURY_ALPHA_MAX, 0.9, 'fury alpha max clamped to encode range');
+assert.equal(B.tuning.BEARING_BLOCKED_MIN, 8, 'bearing min clamped');
+assert.equal(B.tuning.MIN_MOVE_FRAC, 1, 'move frac clamped');
 
 console.log('Boss radial throw: trapped tracking, gating, strike, veteran spin, lich curl passed');

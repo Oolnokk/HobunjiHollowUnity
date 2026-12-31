@@ -16,7 +16,7 @@
     "js/combat/impact-ragdoll-playback.js?v=20261215windPronePitch2",
     "js/combat/combat-enemy-telegraph.js?v=20261214hcc3088f",
     "js/combat/combat-animal-attacks.js?v=20261231he90c0c2",
-    "js/combat/boss-radial-throw.js?v=1",
+    "js/combat/boss-radial-throw.js?v=20261231haudit2995",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261231h9d70b9d",
     "js/combat/combat-attach.js?v=20261224hd5bf124",
     "js/combat/combat-hip-grip.js?v=20261214wildlifeMerge15",

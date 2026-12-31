@@ -326,4 +326,22 @@ api.editAgeStageOverall('0');
 api.editAgeIdentityOverall('0');
 assert.deepEqual(api.individualAgeValues(entry), beforeNegative, 'clamped negative additive excursion restores authored values at 0');
 assert.ok(Math.abs(api.speciesGenderAgeMultipliers(entry).width - 1.5) < 1e-10, 'ratio survives clamped negative excursion');
+
+// Audit: fallback identity preview clamps like export/apply; donor identity jump not absorbed.
+{
+  const fallback = {...entry,key:'unknown-species::male',species:'unknown-species',gender:'male'};
+  api.editAgeStageOverall('-50');
+  const fb = api.individualAgeValues(fallback);
+  assert.ok(fb.height >= .1 && fb.hand >= .5, 'fallback preview clamped to gameplay bounds at -50pts');
+  api.editAgeStageOverall('100');
+  assert.ok(api.individualAgeValues(fallback).hand <= 2, 'fallback preview clamped at +100pts');
+  api.editAgeStageOverall('0');
+  // Corrupt additive types sanitize to 0, not +100.
+  const corrupt = JSON.parse(stored.get('hobunjiFullCharacterScale.ageModes.v1'));
+  corrupt.ageStageOverallAdditives.baby = true;
+  stored.set('hobunjiFullCharacterScale.ageModes.v1', JSON.stringify(corrupt));
+  api.loadAgeModifiers();
+  assert.equal(api.ageStageOverall(), 0, 'boolean additive sanitizes to 0');
+}
+
 console.log('Animation Author age-wide lineup, dropdown selection, runtime sharing, and autosave checks passed.');

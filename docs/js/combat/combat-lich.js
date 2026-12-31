@@ -1932,6 +1932,7 @@
     const oldBlend = Number.isFinite(lich._specialHoverBlend) ? lich._specialHoverBlend : hoverTarget; // Lerp state is per-entity, independent of other liches.
     lich._specialHoverBlend = lich.isSpecialLich ? oldBlend + (hoverTarget - oldBlend) * Math.min(1, Math.max(0, dt) * 3.2) : hoverTarget;
     legs?.setHoverMode?.(hovering && lich._specialHoverBlend > .45);
+    if (!hovering && lich._lichRadial) window.BossRadialThrow?.cancel?.(lich); // Prone/dead/arena-exit cancels radial; presentation must not gate it.
     if (!hovering) {
       lich.groundLift = baseGroundLift;
       lich._lichHoverOffsetWorld = 0;

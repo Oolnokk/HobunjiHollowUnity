@@ -60,7 +60,7 @@
         // Sprite animations can swap the source's texture; follow it.
         const toggled = !mat.map !== !map;
         mat.map = map;
-        mat.alphaTest = map ? Math.max(0.35, Number(source?.alphaTest) || 0) : 0;
+        mat.alphaTest = map ? Math.max(0.35, Number(source?.alphaTest) || 0) * (encodedAlpha === null ? 1 : encodedAlpha) : 0; // Same encoded scaling as creation; frame swaps must not erode the silhouette.
         if (toggled) mat.needsUpdate = true;
       }
       return mat;
