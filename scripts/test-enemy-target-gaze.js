@@ -21,4 +21,12 @@ assert(game.includes('c._gazeVisible = _areaScopeDepth === 0'));assert(game.incl
 assert(pora.includes("faceWalker: walker, faceMode: 'head'"));assert(!pora.includes('walker._speechLook'));
 assert(tz.includes('else window.PerpRotation?.clearHeadtrackHint?.(bird.perpState)'));
 assert(game.includes('c._warningHopY'));assert(!game.includes('c._warningDisplay && c.group'));
+// Head aim holds one sight verdict instead of tracing every frame of a chase; a new foe is always asked about.
+let traces=0,clear=true;window.RangedWeapons={hasLineOfSight:()=>{traces++;return clear;}};
+const looker={id:7,health:1},foe={},other={};
+for(let t=0;t<200;t+=16)assert.equal(G.seesTarget(looker,foe,t),true);
+assert.equal(traces,1,'one trace while the verdict holds');
+clear=false;assert.equal(G.seesTarget(looker,other,201),false);assert.equal(traces,2,'another foe is a new question');
+clear=true;assert.equal(G.seesTarget(looker,other,201+400),true,'a held verdict expires');
+delete window.RangedWeapons;assert.equal(G.seesTarget({},foe,0),true);
 console.log('enemy target gaze passed');

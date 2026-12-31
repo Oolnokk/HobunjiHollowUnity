@@ -2940,7 +2940,7 @@
   const _gazeScratch = { yawDeg: 0, pitchDeg: 0 };
   function lookAtTarget(c, dt, targetPlayer) {
     if (!targetPlayer || targetPlayer.health <= 0 || c._gazeVisible !== true || (window.EnemyTargetGaze && !window.EnemyTargetGaze.guardsClear(c))
-        || window.RangedWeapons?.hasLineOfSight?.(c, targetPlayer) === false) { restNeckLook(c, dt); c._gazeActive = false; return false; }
+        || window.EnemyTargetGaze?.seesTarget?.(c, targetPlayer, performance.now()) === false) { restNeckLook(c, dt); c._gazeActive = false; return false; }
     const rawAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
     // 'headtrack' tier of the sprite's dead-zone corrective direction, so the
     // player can read WHO a bandit/barbarian is going for even while its

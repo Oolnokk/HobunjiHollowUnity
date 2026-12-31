@@ -963,11 +963,12 @@
   <script src="js/wall-tumble.js?v=20261230h40a6187"></script> <!-- Knockback and lunges over a wall being looked over; game.js calls init(...). -->
   <script src="js/vehicles/wagon-road-crossing.js?v=0"></script> <!-- Wagons leave the map by the roads that connect it. -->
   <script src="js/vehicles/wagon-combat.js?v=1"></script> <!-- Wagon combat rules: boarding, boards as collision, prone launch. -->
+  <script src="js/vehicles/wagon-batches.js?v=1"></script> <!-- One draw per look for each rigid wagon piece. -->
   <script src="js/vehicles/wagon-body.js?v=1"></script> <!-- The cart's solid shape, registered by wagon-prototype.js. -->
   <script src="js/vehicles/wagon-liveries.js?v=1"></script> <!-- Saved livery presets (character save). -->
   <script src="js/vehicles/wagon-draft-swap.js?v=1"></script> <!-- Draft-animal swap transition. -->
   <script src="js/vehicles/wagon-reins-menu.js?v=1"></script> <!-- Reins Draft & Livery panel. -->
-  <script src="js/vehicles/wagon-prototype.js?v=20261231hd37677d"></script> <!-- The wagon out in the world; game.js calls init(...). -->
+  <script src="js/vehicles/wagon-prototype.js?v=20261231h519a3bc"></script> <!-- The wagon out in the world; game.js calls init(...). -->
   <script src="js/vehicles/wagon-garage.js?v=20261231h7d8e469"></script>
   <script src="js/vehicles/wagon-ui.js?v=20261228hd964525"></script>
   <script src="js/vehicles/vehicle-summon.js?v=20261229h3893d50"></script>
@@ -3492,7 +3493,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261231h11f7013"></script>
+  <script src="game.js?v=20261231hc390a02"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261222h38e49e2"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

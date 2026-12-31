@@ -251,6 +251,8 @@
     return Number.isFinite(tall) ? Math.min(radius, Math.max(min, tall * perHeight)) : radius;
   }
 
+  const shadowed = root => root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+
   function buildModel(record, radius = def().wheel.radius, withChassis = true) {
     const group = new THREE.Group();
     group.name = 'wagonPrototype';
@@ -264,18 +266,28 @@
     hitch(wagon, 'drawbar', [(1.0 + L) / 2, shaftY - 0.05, 0], [Math.max(0.05, L - 1.0), 0.1, 0.16], DARK_WOOD); // Fixed to the wagon; ends at the hinge.
     hitch(wagon, 'hingePin', [L, shaftY, 0], [0.12, 0.22, 0.12], WHEEL);
     const axleY = Math.min(0.45, (window.WagonDeck?.TOP ?? 1) - 0.055); // Under the planks, never through a low bed.
+    // Plain wheels are copies sharing one geometry; painted ones own their asynchronous overlays, so each is built.
+    let firstWheel = null;
+    const nextWheel = () => {
+      if (firstWheel && !record?.paint?.wheels) return firstWheel.clone();
+      const wheel = buildWheel(radius, wheelPart);
+      shadowed(wheel);
+      if (window.WagonBatches?.bake(wheel)) firstWheel = wheel;
+      return wheel;
+    };
     const wheels = wheelPairs.flatMap(at => {
       wheelPart(wagon, 'axle', [at.x, axleY, 0], [0.1, 0.1, at.z * 2 - 0.02], WHEEL);
       return [at.z, -at.z].map(z => {
-        const wheel = buildWheel(radius, wheelPart);
+        const wheel = nextWheel();
         wheel.position.set(at.x, 0.47, z); // Local height: the whole wagon drops by `drop`, which puts the rim on the ground.
         wagon.add(wheel);
         return wheel;
       });
     });
-    group.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    shadowed(group);
     const body = window.WagonBody.fromMeshes(wagon.children.filter(o => o.isMesh))
       .concat(wheels.map(wheel => window.WagonBody.wheel(wheel.position.x, wheel.position.z, wheel.position.y, radius + 0.05)));
+    window.WagonBatches?.bake(wagon, mesh => cameraObstacles.includes(mesh)); // After the body: it reads the separate parts.
     return { group, wagon, wheels, radius, body, cameraObstacles, drop: def().wheel.radius - radius };
   }
 
@@ -288,7 +300,8 @@
     finisher(record, 'hitch')(shafts, 'link', [CROSSBAR / 2, 0, 0], [CROSSBAR, 0.09, 0.14], DARK_WOOD);
     pole(shafts, 'crossbar', [CROSSBAR, 0, 0], [0.1, 0.09, shaftSpread * 2 + 0.09], DARK_WOOD);
     for (const z of [shaftSpread, -shaftSpread]) pole(shafts, 'shaft', [CROSSBAR + length / 2, 0, z], [length, 0.09, 0.09], DARK_WOOD);
-    shafts.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    shadowed(shafts);
+    window.WagonBatches?.bake(shafts);
     return shafts;
   }
   function releaseShafts() {
