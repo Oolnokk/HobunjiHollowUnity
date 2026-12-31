@@ -26617,7 +26617,7 @@
       let combatSwingAimTargetOverride = null; // Optional finite world point used by fishing so a camera move cannot redirect the held throw away from the selected water tile.
       let combatSwingToolEndFlip = false; // Requests the same visible tip↔handle in-plane reversal previewed by the Attack Animation Editor.
       let fishingThrowSpinVisual = null; // Carries the shared thrown-weapon spin basis/revolutions while the harpoon slot owns a fishing throw pose.
-      let combatSwingBurdenCarry = false; // A carried Burden (shattercask/statue/baby) owns the throw pose while heldMode==='none'; the held-item holder is its socket.
+      let combatSwingBurdenCarry = false; // A carried Burden (shattercask/statue/baby) owns the throw pose/hands until it ends, whatever heldMode a mid-aim selection set; the held-item holder is its socket.
       let combatSwingBurdenAnimation = null; // Authored throw animation sampled onto heldItemHolder during a burden carry throw.
       // Swing interpolation, per-style rest poses and pose / legacy-arc sampling
       // are shared with every BanditCombat humanoid (bandits, ghouls, skeletons,
@@ -27327,21 +27327,25 @@
       let _heldDrinkAnimDuration = 0;
       const _heldDrinkIdleStart = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(), active: false }; // Saved visible carry transform used by drinking and processor insertion.
 
-      function heldActionPoseAt(animation, progress) {
+      const _heldPoseScratch = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, bodyYaw: 0, headRelative: false }; // Reused by applyHeldDrinkPose every frame; external poseAt callers still get a fresh object.
+      const _heldEmptyPose = Object.freeze({});
+      function heldActionPoseAt(animation, progress, out = null) {
         const windupFrac = window.FormatUtils.clamp(Number(animation.windupFrac) || 0.38, 0.01, 0.97);
         const strikeFrac = window.FormatUtils.clamp(Number(animation.strikeFrac) || 0.62, windupFrac + 0.01, 0.98);
         const holdFrac = window.FormatUtils.clamp(Number(animation.holdFrac) || 0.78, strikeFrac, 0.99);
-        const neutral = animation.poses?.neutral || {};
+        const neutral = animation.poses?.neutral || _heldEmptyPose;
         const windup = animation.poses?.windup || neutral;
         const strike = animation.poses?.strike || windup;
-        const channel = key => fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac,
-          Number(windup[key]) || 0, Number(strike[key]) || 0, Number(neutral[key]) || 0);
-        return {
-          x: channel('x'), y: channel('y'), z: channel('z'),
-          pitch: channel('pitch'), yaw: channel('yaw'), roll: channel('roll'),
-          bodyYaw: channel('bodyYaw'),
-          headRelative: animation.headRelative === true || neutral.headRelative === true,
-        };
+        const pose = out || { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0, bodyYaw: 0, headRelative: false };
+        pose.x = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.x) || 0, Number(strike.x) || 0, Number(neutral.x) || 0);
+        pose.y = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.y) || 0, Number(strike.y) || 0, Number(neutral.y) || 0);
+        pose.z = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.z) || 0, Number(strike.z) || 0, Number(neutral.z) || 0);
+        pose.pitch = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.pitch) || 0, Number(strike.pitch) || 0, Number(neutral.pitch) || 0);
+        pose.yaw = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.yaw) || 0, Number(strike.yaw) || 0, Number(neutral.yaw) || 0);
+        pose.roll = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.roll) || 0, Number(strike.roll) || 0, Number(neutral.roll) || 0);
+        pose.bodyYaw = fourPhaseLerp(progress, windupFrac, strikeFrac, holdFrac, Number(windup.bodyYaw) || 0, Number(strike.bodyYaw) || 0, Number(neutral.bodyYaw) || 0);
+        pose.headRelative = animation.headRelative === true || neutral.headRelative === true;
+        return pose;
       }
 
       // Consumed by procedural-hand-frame-driver.js: bag items have no toolHolder, so the
@@ -27498,7 +27502,7 @@
         heldItemHolder.scale.lerp(_heldDrinkIdleStart.scale, idleWeight);
       }
       function applyHeldDrinkPose(animation, progress) {
-        const pose = heldActionPoseAt(animation, progress);
+        const pose = heldActionPoseAt(animation, progress, _heldPoseScratch); // Sampled and consumed this frame; no per-frame pose object.
         const windupFrac = Math.max(0.01, Number(animation.windupFrac) || 0.38); // Transition completes at the original authored windup.
         const t = Math.max(0, Math.min(1, progress / windupFrac));
         const idleBlend = t * t * (3 - 2 * t); // Smooth wrist ascent from the actual idle hand position.
@@ -27506,7 +27510,8 @@
         if (_heldItemPlane) _heldItemPlane.rotation.x = Math.PI / 2;
         if (pose.headRelative && SharedAttackPose.headFrame(_headFrame, playerAvatarGroup)) {
           SharedAttackPose.placeAtMouth(heldItemHolder, _headFrame, pose, 0.5, heldItemAperture(), playerMesh); // Bottle opening mates with the mouth; rotation/scale come from the head.
-          Object.assign(_heldAttachJob.pose, { x: pose.x, y: pose.y, z: pose.z, pitch: pose.pitch, yaw: pose.yaw, roll: pose.roll });
+          _heldAttachJob.pose.x = pose.x; _heldAttachJob.pose.y = pose.y; _heldAttachJob.pose.z = pose.z;
+          _heldAttachJob.pose.pitch = pose.pitch; _heldAttachJob.pose.yaw = pose.yaw; _heldAttachJob.pose.roll = pose.roll;
           _heldAttachJob.stamp = _heldAttachStamp; // Replayed against the drawn head by the composer's post-head-aim hook.
           _heldAttachJob.idleBlend = idleBlend; // The render-time head correction uses the same neutral-start blend.
         } else {
@@ -28172,21 +28177,42 @@
           }
           return;
         }
-        if (heldMode === 'none') {
-          toolHolder.visible = false;
-          heldItemHolder.visible = false;
-          // Carrying a Burden stows held equipment, but a held throw still
-          // owes its windup: advance the shared pose clock and sample the
-          // authored throw onto the held-item socket the burden follows.
-          // The holder stays invisible (no tool/held plane resurrects).
-          if (combatSwingBurdenCarry && combatSwingAnim && combatSwingBurdenAnimation) {
+        // A burden throw owns the hands until its pose ends naturally,
+        // whatever equipment selection did mid-aim: pickup stowed gear
+        // (heldMode 'none'), but a mid-hold arch/second-pointer selection can
+        // flip heldMode to 'tool'/'item' while the burden stays in the throw
+        // (the equipment poll absorbs that change). Advancing here, before
+        // the heldMode branches, keeps the socket sampling and clears the
+        // carry ownership at natural end in every mode instead of freezing
+        // in 'item', leaking the flags past the tool branch's natural end,
+        // or resurrecting a tool/held plane over the burden. The absorbed
+        // selection takes visual effect once the throw pose finishes.
+        // (Quick-drink/action-lock/music returns above still preempt: a
+        // quick drink cannot queue while a burden is held, and a tools lock
+        // freezes presentation until it releases, then this resumes/clears.)
+        if (combatSwingBurdenCarry) {
+          if (!combatSwingAnim) {
+            combatSwingBurdenCarry = false; // Self-heal a stale carry flag; no pose owns the hands.
+            combatSwingBurdenAnimation = null;
+          } else {
+            toolHolder.visible = false;
+            heldItemHolder.visible = false;
             const progress = advanceCombatSwingClock(dt);
-            applyHeldDrinkPose(combatSwingBurdenAnimation, progress);
+            if (combatSwingBurdenAnimation) applyHeldDrinkPose(combatSwingBurdenAnimation, progress);
             if (toolSwingT <= 0 && !combatSwingHeld) {
               combatSwingBurdenCarry = false;
               combatSwingBurdenAnimation = null;
+              combatSwingAnim = null; combatSwingPose = null; combatSwingHoldS = 0;
+              combatSwingWindupSlowdown = 0; combatSwingWindupPoseProgress = 0;
+              combatSwingAlignToReticle = false; combatSwingAimTargetOverride = null;
+              combatSwingToolEndFlip = false; combatSwingSequence = 'attack'; combatSwingSequenceHoldFrac = null;
             }
+            return;
           }
+        }
+        if (heldMode === 'none') {
+          toolHolder.visible = false;
+          heldItemHolder.visible = false;
           return;
         }
         // While a bag item is selected (heldMode === 'item' — the arch shows
@@ -28777,6 +28803,7 @@
         if (combatSwingAnim && toolSwingT <= 0) {
           const finishedFishingThrow = fishingThrowSpinVisual !== null; // Used to clear the temporary palm-parallel fishing grip only after Strike/return finishes.
           combatSwingAnim = null; combatSwingPose = null; combatSwingHoldS = 0; combatSwingHeld = false; combatSwingWindupSlowdown = 0; combatSwingWindupPoseProgress = 0; combatSwingAlignToReticle = false; combatSwingAimTargetOverride = null; combatSwingToolEndFlip = false; combatSwingSequence = 'attack'; combatSwingSequenceHoldFrac = null; combatSwingAfflictionIds = []; combatSwingAfflictionMuls = {}; combatSwingCone = null; fishingThrowSpinVisual = null;
+          combatSwingBurdenCarry = false; combatSwingBurdenAnimation = null; // A burden pose normally ends in its own branch above; never leak its ownership past a natural end.
           if (finishedFishingThrow) window.ProceduralHandGripRuntime?.clear?.();
         }
       }
@@ -30745,9 +30772,14 @@
       function setActiveTool(tool, opts = {}) {
         if (!toolActions[tool]) return;
         equipmentSelectionEpoch++;
+        // A burden throw owns the hands/pose until it ends naturally; a
+        // mid-aim selection is absorbed (see the equipment poll) and takes
+        // visual effect afterward, so it must not cancel the shared pose
+        // the way a jug/adventuring switch normally cancels a swing hold.
+        const burdenThrowOwnsPose=combatSwingBurdenCarry&&!!combatSwingAnim;
         const selectingJug=tool==='adventuring'&&equipmentSlots.adventuring==='jug'; // Separates the liquid pose owner from all legacy attack/charge clocks.
         if(!selectingJug)window.AdventuringJug?.cancelGesture?.('tool-switch');
-        else if(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose){
+        else if(!burdenThrowOwnsPose&&(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose)){
           cancelChargeAction('jug-equipped');
           (window.Combat?.deps?.cancelWeaponSwingHold||cancelWeaponSwingHold)(); // Clears the shared visual and procedural grip owner too.
           cancelPlayerToolAnimationForInteraction();
@@ -30756,7 +30788,7 @@
         releaseManualClothingForEquipmentSwitch(); // Tool and weapon selection relinquish an explicit clothing Hold.
         if (activeTool === 'adventuring' && tool !== 'adventuring') {
           if (pendingAction?.tool === 'adventuring') pendingAction = null;
-          if (combatSwingAnim && toolSwingT > 0) {
+          if (!burdenThrowOwnsPose && combatSwingAnim && toolSwingT > 0) {
             (window.Combat?.deps?.cancelWeaponSwingHold || cancelWeaponSwingHold)();
             combatSwingAnim = null;
             combatSwingPose = null;
