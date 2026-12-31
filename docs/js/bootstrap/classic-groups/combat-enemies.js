@@ -10,7 +10,7 @@
     "js/combat/melee-hud-reticle.js?v=20261215reticleReach1",
     "js/combat/enemy-loadout-rules.js?v=20261213classFlurry1",
     "js/combat/npc-duel-staging.js?v=20261219hfd58e16",
-    "js/combat/npc-combat-profiles.js?v=20261213comboDeepRepair1",
+    "js/combat/npc-combat-profiles.js?v=20261231hd3333a1",
     "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
     "js/combat/bandit-equipment-pools.js?v=20261215statueRevival1",
     "js/combat/combat-bandit.js?v=20261231hc93b364",
