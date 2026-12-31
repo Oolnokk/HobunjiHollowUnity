@@ -25124,13 +25124,23 @@
         }
         return false;
       }
-      function currentAreaOcclusionMeshes() {
+      // Dynamic obstacle owners append their live meshes: barricades for every consumer, the wagon's
+      // sides/bottom only for the shoulder/aim boom (`cameraBoom`, set by occlusionSafeCameraPosition).
+      // The wagon is deliberately kept out of the sight/auto-target lists this collector also feeds —
+      // its front board stands above the player's centre, so centre-to-centre rays would eat it and
+      // ranged aim from the bed would get harder, the opposite of the boom collision's purpose; enemy
+      // shots still meet the wagon body itself. The follow boom is excluded too: its 3-tile minimum
+      // plus rise-over lift would turn the boards all around a standing rider into a near-permanent
+      // overhead zoom, where the side peek already frames the view over the boards.
+      function currentAreaOcclusionMeshes(cameraBoom = false) {
         if (_isZoneArea(currentArea)) {
           const meshes = (_zoneScenes.get(currentArea)?.occlusionMeshes || []).slice();
           for (const entry of (_zoneBuildingGroups.get(currentArea) || [])) if (entry.group) meshes.push(entry.group);
           const fort = window.RuinedForts?.cameraObstacles?.(currentArea); // Built after the zone's cached list.
           if (fort) meshes.push(fort);
-          return window.BattleBarricades?.addCameraObstacles(currentArea, meshes) || meshes;
+          window.BattleBarricades?.addCameraObstacles(currentArea, meshes);
+          if (cameraBoom) window.WagonPrototype?.addCameraObstacles?.(currentArea, meshes);
+          return meshes;
         }
         const meshes = [];
         // Generic building interiors (map_i_* — dens, shops, workshops...):
@@ -25168,7 +25178,9 @@
               : obj.key === sitInteraction.furnitureKey && obj.col === sitInteraction.col && obj.row === sitInteraction.row);
           if (obj.area === currentArea && obj.mesh && !isActiveSeat) meshes.push(obj.mesh);
         }
-        return window.BattleBarricades?.addCameraObstacles(currentArea, meshes) || meshes;
+        window.BattleBarricades?.addCameraObstacles(currentArea, meshes);
+        if (cameraBoom) window.WagonPrototype?.addCameraObstacles?.(currentArea, meshes);
+        return meshes;
       }
       let enemySightOccluderFrame = -1; // Rebuilds the NPC sight obstacle list once per gameplay frame, not once per hostile.
       let enemySightOccluderArea = null; // Prevents an old area's wall meshes surviving a fast doorway transition.
@@ -25327,7 +25339,7 @@
       }
       function occlusionSafeCameraPosition(lookAtX, lookAtY, lookAtZ, idealX, idealY, idealZ) {
         const originalIdealX = idealX, originalIdealZ = idealZ; // Authored X/Z intent, preserved for diagnostics.
-        const horizontalObstacles = currentAreaOcclusionMeshes() // Same tagged walls/furniture used by the existing full 3D boom collision,
+        const horizontalObstacles = currentAreaOcclusionMeshes(activeCameraMode === SHOULDER_SURF_MODE && !cutscenePreviewActive && !dialogueZoomActive()) // Same tagged walls/furniture used by the existing full 3D boom collision, plus the wagon boards around a standing rider in shoulder/aim view,
           .concat(window.RuinedForts?.roofCameraWalls?.(currentArea) || []); // plus the parapet rails and open canopy walls while the player is up on a fort.
         const activeCinematicShot = window.CinematicCameraRuntime?.activeRecord?.(); // The active authored shot alone controls whether extra horizontal collision probes run.
         const horizontalSqueezeEnabled = activeCinematicShot?.camera?.horizontalCameraCollision === true; // Off in ordinary gameplay, interiors and unmarked cutscenes.
@@ -25676,8 +25688,12 @@
           }
         }
         const shell = currentArea === 'map_i_dev_random_ruin' ? obstacles
-          : (list => window.BattleBarricades?.addCameraObstacles(currentArea, list) || list)([window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean));
-        if (shell.length) { // Recheck the final camera against ruin and fort masonry: the framing
+          : [window.RuinedForts?.cameraObstacles?.(currentArea), ...(window.RuinedForts?.roofCameraWalls?.(currentArea) || [])].filter(Boolean);
+        if (currentArea !== 'map_i_dev_random_ruin') {
+          window.BattleBarricades?.addCameraObstacles(currentArea, shell);
+          if (shoulderBoom) window.WagonPrototype?.addCameraObstacles?.(currentArea, shell); // Only where the shoulder setback could push back across the boards; the follow boom stays outside them by design.
+        }
+        if (shell.length) { // Recheck the final camera against ruin/fort masonry and the wagon boards: the framing
           // minimum and lateral shoulder shift can otherwise put it back across a wall.
           const originX = shoulderBoom && Number.isFinite(camTargetX) ? camTargetX : lookAtX;
           const originZ = shoulderBoom && Number.isFinite(camTargetZ) ? camTargetZ : lookAtZ;
